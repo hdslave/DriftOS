@@ -39,11 +39,13 @@ void ForkJoin::workerLoop() noexcept
                 base::os::wakeOne(state_);
                 break;
             }
-            const auto track = pending & (0u - pending);
-            if (! state_.compare_exchange_weak(work, (work ^ track) | kBusy, std::memory_order_acq_rel))
+            // Pinned work first, all of it in one call; then the shared bits, lowest first.
+            const auto pinned = pending & pinned_.load(std::memory_order_relaxed);
+            const auto take = pinned != 0 ? pinned : lowest(pending, width_.load(std::memory_order_relaxed));
+            if (! state_.compare_exchange_weak(work, (work ^ take) | kBusy, std::memory_order_acq_rel))
                 continue;
-            job_(ctx_, track);
-            ++renderedTracks_;
+            job_(ctx_, take);
+            renderedTracks_ += static_cast<unsigned>(std::popcount(take));
             work = state_.load(std::memory_order_acquire);
         }
         base::os::waitWhileEqual(bell_, bell);
@@ -72,6 +74,8 @@ void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB)
     }
     job_ = job;
     ctx_ = ctx;
+    pinned_.store(0, std::memory_order_relaxed);
+    width_.store(1, std::memory_order_relaxed);
     state_.store(maskB, std::memory_order_release);
     wake();
     ++forks_;
@@ -87,18 +91,75 @@ void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB)
         job(ctx, pending);
         break;
     }
-    if (state_.load(std::memory_order_acquire) == 0)
+    join();
+}
+
+void ForkJoin::share(Job job, void* ctx, std::uint32_t mine, std::uint32_t pinned, std::uint32_t shared,
+                     int width) noexcept
+{
+    if ((pinned | shared) == 0 || ! hasWorker() || stop_.load(std::memory_order_relaxed))
+    {
+        job(ctx, mine | pinned | shared);
+        return;
+    }
+    job_ = job;
+    ctx_ = ctx;
+    width = width < 2 ? 1 : 2;
+    pinned_.store(pinned, std::memory_order_relaxed);
+    width_.store(width, std::memory_order_relaxed);
+    state_.store(pinned | shared, std::memory_order_release);
+    wake();
+    ++forks_;
+    pinnedForks_ += pinned != 0 ? 1u : 0u;
+    if (mine != 0)
+        job(ctx, mine);
+
+    // Then the shared bits, `width` at a time, lowest first, as the helper takes them: whichever thread is free renders
+    // the next. The pinned bits stay for the helper.
+    auto work = state_.load(std::memory_order_acquire);
+    while (const auto open = work & ~kBusy & ~pinned)
+    {
+        const auto take = lowest(open, width);
+        if (! state_.compare_exchange_weak(work, work ^ take, std::memory_order_acq_rel, std::memory_order_acquire))
+            continue;
+        takebacks_ += static_cast<unsigned>(std::popcount(take));
+        job(ctx, take);
+        work = state_.load(std::memory_order_acquire);
+    }
+    // Nothing else left here: if the helper has not started the pinned work yet (it is late to wake), render all of it
+    // now rather than wait for the wake and then the work. All of it or none: the helper claims the pinned bits in
+    // one call, so while every one of them is still in the word it has none of them, and after this CAS it never will.
+    // A helper held up with a stale pinned_ may have taken only some; then they stay its own.
+    while (pinned != 0 && (work & pinned) == pinned)
+    {
+        if (! state_.compare_exchange_weak(work, work & ~pinned, std::memory_order_acq_rel, std::memory_order_acquire))
+            continue;
+        ++pinnedTakebacks_;
+        job(ctx, pinned);
+        break;
+    }
+    join();
+}
+
+// Waits until the helper has finished its in-flight bits (after share(), possibly the pinned work).
+void ForkJoin::join() noexcept
+{
+    auto now = state_.load(std::memory_order_acquire);
+    if (now == 0)
         return;
     const auto started = timing_ ? base::os::monotonicNs() : 0;
     // Relaxed spin (no barrier per load on ARMv7); the acquire load below is the one that joins the helper's writes.
     for (int i = 0; i < kSpinLoads && state_.load(std::memory_order_relaxed) != 0; ++i)
     {
     }
-    if (state_.load(std::memory_order_acquire) != 0)
+    if ((now = state_.load(std::memory_order_acquire)) != 0)
     {
         ++sleeps_;
-        while (state_.load(std::memory_order_acquire) != 0)
-            base::os::waitWhileEqual(state_, kBusy);
+        // Only the helper's last store (0, then wakeOne) ends the wait; a word that changed in between (pinned work
+        // claimed: kBusy) is waited on again.
+        do
+            base::os::waitWhileEqual(state_, now);
+        while ((now = state_.load(std::memory_order_acquire)) != 0);
     }
     if (timing_)
         waits_.add(base::os::monotonicNs() - started);

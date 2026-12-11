@@ -1,6 +1,14 @@
 // Two-way track render. The audio thread publishes a mask and renders its own tracks, then takes back any
-// unclaimed tracks. It joins only a track already claimed by the helper. The caller sums in track order.
+// unclaimed tracks. It waits only for work the helper has already claimed. The caller sums in track order.
 // The owner detaches and stops the helper only after the device callback has stopped.
+//
+// run(): the helper claims maskB one bit at a time, lowest first; the caller renders maskA, then takes back what the
+// helper has not started, in one call.
+// share(): the helper renders `pinned` first, in one call; then both threads claim the bits of `shared`, lowest first,
+// `width` at a time, until none is left: neither waits while the other has work it could take. The caller takes the
+// pinned work only as a whole, only after its own and the shared work, and only if the helper has not started it (a
+// late wake): the pinned bits are always rendered in one call on one thread. A bit is any unit of work the job knows
+// (engine/mix/TrackSlot numbers its tracks heaviest first).
 #pragma once
 
 #include "base/rt/TimingHistogram.h"
@@ -28,27 +36,50 @@ public:
     // Audio thread. wake() may also be called early; the bell alone never publishes work.
     void wake() noexcept;
     void run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB) noexcept;
+    // mine, pinned and shared are disjoint and leave kBusy clear; width is 1 or 2. Without a helper the caller renders
+    // all of it in one call.
+    void share(Job job, void* ctx, std::uint32_t mine, std::uint32_t pinned, std::uint32_t shared, int width) noexcept;
 
     // Caller thread, or after audio stops.
     std::uint64_t forks() const noexcept { return forks_; }
     std::uint64_t sleeps() const noexcept { return sleeps_; }
+    // run(): the bits taken back; share(): the shared bits the caller took.
     std::uint64_t takebacks() const noexcept { return takebacks_; }
+    // share() calls with pinned work, and those in which the caller rendered it because the helper had not started.
+    std::uint64_t pinnedForks() const noexcept { return pinnedForks_; }
+    std::uint64_t pinnedTakebacks() const noexcept { return pinnedTakebacks_; }
     const base::rt::TimingHistogram& waits() const noexcept { return waits_; }
-    std::uint64_t renderedTracks() const noexcept { return renderedTracks_; } // after joining the helper
+    std::uint64_t renderedTracks() const noexcept { return renderedTracks_; } // bits, after joining the helper
     // Wake-ups that found no track to render after the helper's short wait: against forks(), how often the wake at
     // the start of a block came too early to be a head start (after joining the helper).
     std::uint64_t idleWakes() const noexcept { return idleWakes_; }
 
 private:
+    void join() noexcept;
+    static std::uint32_t lowest(std::uint32_t bits, int width) noexcept
+    {
+        const auto first = bits & (0u - bits);
+        if (width < 2)
+            return first;
+        const auto rest = bits ^ first;
+        return first | (rest & (0u - rest));
+    }
+
     static constexpr int kSpinLoads = 256;
     static constexpr int kEarlyLoads = 512;
     alignas(64) std::atomic<std::uint32_t> bell_ {0};
     alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
     alignas(64) Job job_ = nullptr;
     void* ctx_ = nullptr;
+    // How the helper claims (share()): written before the work is published, read by the helper before its claim. A
+    // helper held up past the end of a fork can read the next fork's values for a word the CAS then rejects, or for
+    // the same word of the next fork: either way it only changes how many bits it takes at once. The caller uses its
+    // own copy of pinned, and takes the pinned bits only while all of them are unclaimed.
+    std::atomic<std::uint32_t> pinned_ {0};
+    std::atomic<int> width_ {1};
     std::atomic<bool> worker_ {false}, stop_ {false};
     bool timing_ = false;
-    std::uint64_t forks_ = 0, sleeps_ = 0, takebacks_ = 0;
+    std::uint64_t forks_ = 0, sleeps_ = 0, takebacks_ = 0, pinnedForks_ = 0, pinnedTakebacks_ = 0;
     base::rt::TimingHistogram waits_;
     alignas(64) std::uint64_t renderedTracks_ = 0; // helper thread only
     std::uint64_t idleWakes_ = 0;                  // helper thread only

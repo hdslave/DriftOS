@@ -28,6 +28,9 @@ public:
     // The slot runs it no more (another scene's took its place, it was uninstalled): a plug-in that is processing
     // stops processing in this call, on the audio thread. Run again later, it starts again.
     virtual void drop(const ProcessContext& ctx) noexcept = 0;
+    // The code it runs in, as engine::sources::InstrumentSource::library(): one key per loaded plug-in binary; null =
+    // not known (every null key counts as one binary). Any thread.
+    virtual const void* library() const noexcept { return nullptr; }
 
 protected:
     ~HostedEffect() = default; // owned above fx (refcounted by the plug-in host and the bridge)

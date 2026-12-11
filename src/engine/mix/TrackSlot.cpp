@@ -2,6 +2,7 @@
 
 #include "base/os/Time.h"
 #include "base/rt/TimingHistogram.h"
+#include "engine/fx/FxPlugin.h"
 #include "engine/fx/FxSlotBank.h"
 #include "engine/mix/Xfader.h"
 #include "engine/parallel/ForkJoin.h"
@@ -11,6 +12,11 @@
 
 namespace engine::mix
 {
+namespace
+{
+constexpr int kKeysPerTrack = 1 + sources::SourceBank::kFading + fxbank::kInsertUnits;
+}
+
 // The track's source into its block; true = the block holds audio for the strip.
 bool TrackSlots::renderSource(std::size_t t) noexcept
 {
@@ -29,18 +35,31 @@ bool TrackSlots::renderSource(std::size_t t) noexcept
 void TrackSlots::renderTrack(int track) noexcept
 {
     const auto t = static_cast<std::size_t>(track & (kTracks - 1));
-    const auto start = track == measureTrack_ ? base::os::monotonicNs() : 0;
+    const auto bit = 1u << t;
+    const bool timed = (measured_ & bit) != 0;
+    const auto start = timed ? base::os::monotonicNs() : 0;
     const bool on = renderSource(t);
     if (mixer_ != nullptr)
         mixer_->stripTrack(static_cast<int>(t), *b_, *hooks_, on);
-    if (track == measureTrack_)
+    if (timed)
     {
+        const auto ns = base::os::monotonicNs() - start;
         // The microseconds, held to 1 … 5000, without a 64-bit division on the audio thread.
-        const auto sample = static_cast<unsigned>(std::clamp<std::uint64_t>(
-            base::rt::TimingHistogram::microseconds(base::os::monotonicNs() - start), 1, 5000));
-        auto& cost = track_[t].costUs;
-        cost = cost == 0 ? sample : (3 * cost + sample + 3) / 4;
+        const auto sample =
+            static_cast<unsigned>(std::clamp<std::uint64_t>(base::rt::TimingHistogram::microseconds(ns), 1, 5000));
+        auto& s = track_[t];
+        s.costUs = s.costUs == 0 ? sample : (3 * s.costUs + sample + 3) / 4;
+        if ((hosted_ & bit) != 0)
+            s.peakNs = heldPeak(s.peakNs, ns);
     }
+}
+
+std::uint32_t TrackSlots::heldPeak(std::uint32_t peak, std::int64_t ns) noexcept
+{
+    // The block's time, or the last peak less 1/4096 (at least 1 ns): a half-life of about 2,840 timed blocks, 4 s at
+    // 64 frames when the plug-in is timed every block.
+    const auto block = static_cast<std::uint32_t>(std::clamp<std::int64_t>(ns, 1, 5'000'000));
+    return std::max(block, peak - ((peak + 4095u) >> 12));
 }
 
 void TrackSlots::job(void* self, std::uint32_t mask) noexcept
@@ -55,12 +74,22 @@ void TrackSlots::job(void* self, std::uint32_t mask) noexcept
         s->renderTrack(__builtin_ctz(m));
 }
 
+void TrackSlots::itemJob(void* self, std::uint32_t items) noexcept
+{
+    const auto* s = static_cast<const TrackSlots*>(self);
+    std::uint32_t tracks = 0;
+    for (std::uint32_t m = items; m != 0; m &= m - 1)
+        tracks |= 1u << s->itemTrack_[static_cast<std::size_t>(__builtin_ctz(m))];
+    job(self, tracks);
+}
+
 // The crossfader's high-pass is a recursive filter, so its cost is one sample waiting for the last; two tracks'
 // filters side by side wait once for both (Xfader::processPair). A track whose high-pass runs is therefore held
 // after its insert until the next such track of this thread's set is there, and the two go through the crossfader
 // together. Each track still gets Mixer::stripTrack's steps in their order on its own block and state, so the
-// result is the same bits. The track being timed is rendered on its own, and so is every track of the core 3
-// helper, which takes its tracks one at a time (ForkJoin): pairs form among the calling thread's tracks.
+// result is the same bits. The tracks being timed are rendered on their own. Pairs form among the tracks of one call:
+// a fixed or alternating split's caller part (its helper takes its tracks one at a time), and under the adaptive
+// split a thread's plug-in units and each two shared tracks a thread takes (ForkJoin::share's width).
 void TrackSlots::renderPaired(std::uint32_t mask) noexcept
 {
     Xfader& xf = *hooks_->xfader;
@@ -69,7 +98,7 @@ void TrackSlots::renderPaired(std::uint32_t mask) noexcept
     for (std::uint32_t m = mask; m != 0; m &= m - 1)
     {
         const int track = __builtin_ctz(m);
-        if (track == measureTrack_ || ! xf.filters(track))
+        if (((measured_ >> track) & 1u) != 0 || ! xf.filters(track))
         {
             renderTrack(track);
             continue;
@@ -124,71 +153,232 @@ std::uint32_t TrackSlots::hostedTracks() noexcept
     return mask;
 }
 
-std::uint32_t TrackSlots::chooseHelperTracks() noexcept
+int TrackSlots::pluginKeys(int track, bool& hosted, const void** keys) noexcept
 {
-    constexpr unsigned kNewTrackUs = 20;
-    constexpr unsigned kMinimumWorkUs = 70;
-    constexpr unsigned kHandoffUs = 15;
-    constexpr unsigned kRebalanceUs = 10;
-    std::array<unsigned, kTracks> weights {};
+    int n = 0;
+    hosted = false;
+    if (sources_ != nullptr)
+    {
+        if (const auto* inst = sources_->instrument(track); inst != nullptr)
+            keys[n++] = inst->library();
+        for (int i = 0; i < sources::SourceBank::kFading; ++i)
+            if (const auto* fading = sources_->fading(track, i); fading != nullptr)
+                keys[n++] = fading->library();
+        hosted = n != 0 || sources_->type(track) == notes::TrackType::Plugin;
+    }
+    if (fx_ != nullptr)
+        for (int slot = 0; slot < fxbank::kInsertUnits; ++slot)
+            if (const auto* plugin = fx_->plugin(fxbank::insertSlot(track, slot)); plugin != nullptr)
+            {
+                keys[n++] = plugin->library();
+                hosted = true;
+            }
+    return n;
+}
+
+TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsigned serialUs,
+                                          unsigned poolUs) noexcept
+{
+    count = std::clamp(count, 0, kTracks);
     std::array<int, kTracks> order {};
-    unsigned total = 0, caller = 0, helper = kHandoffUs, oldHelper = kHandoffUs;
-    std::uint32_t eligible = 0;
-    int count = 0;
+    for (int u = 0; u < count; ++u)
+        order[static_cast<std::size_t>(u)] = u;
+    std::sort(order.begin(), order.begin() + count, [units](int a, int b)
+              { return units[a].us > units[b].us || (units[a].us == units[b].us && a < b); });
+
+    // The block lasts at least each thread's own units, and the shared tracks fill both threads from where those end.
+    const auto blockUs = [&](std::uint32_t onHelper)
+    {
+        unsigned caller = serialUs, helper = 0;
+        for (int u = 0; u < count; ++u)
+            (((onHelper >> u) & 1u) != 0 ? helper : caller) += units[u].us;
+        const unsigned start = helper != 0 ? kHelperStartUs : kHandoffUs;
+        unsigned span = std::max(caller, helper != 0 ? start + helper : 0u);
+        if (poolUs != 0)
+            span = std::max(span, (caller + start + helper + poolUs + 1) / 2);
+        return span;
+    };
+    std::uint32_t previous = 0, balanced = 0;
+    unsigned caller = serialUs, helper = 0;
+    for (int k = 0; k < count; ++k)
+    {
+        const int u = order[static_cast<std::size_t>(k)];
+        if (units[u].callerOnly)
+        {
+            caller += units[u].us;
+            continue;
+        }
+        if (units[u].onHelper)
+            previous |= 1u << u;
+        // Heaviest first, each to the thread that would finish it first (the audio thread on a tie).
+        const unsigned helperAt = helper != 0 ? helper : kHelperStartUs;
+        if (helperAt < caller)
+        {
+            balanced |= 1u << u;
+            helper = helperAt + units[u].us;
+        }
+        else
+            caller += units[u].us;
+    }
+    // The units stay where they were unless all on the audio thread, or the balanced homes, are kPluginMoveUs better.
+    Homes homes {previous, blockUs(previous)};
+    for (const std::uint32_t option : {0u, balanced})
+        if (const auto s = blockUs(option); s + kPluginMoveUs < homes.spanUs)
+            homes = {option, s};
+    return homes;
+}
+
+TrackSlots::Plan TrackSlots::planAdaptive() noexcept
+{
+    constexpr unsigned kNewTrackUs = 20;    // a track not timed yet
+    constexpr unsigned kMinimumWorkUs = 70; // less busy work than this, with no plug-in: no fork
+    constexpr unsigned kRebalanceUs = 10;   // a fork must shorten the block by more than this
+
+    // 1. Busy tracks: plug-in hosts joined per binary (union-find, the lowest track the root), the others weighed.
+    std::array<std::uint8_t, kTracks> parent {};
+    std::array<unsigned, kTracks> weight {};
+    struct Key
+    {
+        const void* key;
+        int track;
+    };
+    std::array<Key, kTracks * kKeysPerTrack> keys {};
+    int numKeys = 0;
+    const auto find = [&parent](int t)
+    {
+        while (parent[static_cast<std::size_t>(t)] != t)
+        {
+            const auto up = parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(t)])];
+            parent[static_cast<std::size_t>(t)] = up;
+            t = up;
+        }
+        return t;
+    };
+    std::uint32_t busy = 0, hosted = 0, pool = 0;
+    unsigned serialUs = 0, poolUs = 0;
     for (int track = 0; track < kTracks; ++track)
     {
         const auto i = static_cast<std::size_t>(track);
         const auto bit = 1u << track;
-        const bool hosted = hostsPlugin(track);
-        const bool busy = hosted || (keepAlive_ & bit) != 0 ||
-                          (sources_ != nullptr && (sources_->sounding(track) ||
-                                                   sources_->sample(track).voice().hasPendingEvents() ||
-                                                   sources_->sample(track).hasPendingStarts())) ||
-                          (fx_ != nullptr && fx_->insertRings(track));
-        if (! busy)
+        parent[i] = static_cast<std::uint8_t>(track);
+        bool host = false;
+        const void* own[kKeysPerTrack];
+        const int n = pluginKeys(track, host, own);
+        const bool isBusy = host || (keepAlive_ & bit) != 0 ||
+                            (sources_ != nullptr && (sources_->sounding(track) ||
+                                                     sources_->sample(track).voice().hasPendingEvents() ||
+                                                     sources_->sample(track).hasPendingStarts())) ||
+                            (fx_ != nullptr && fx_->insertRings(track));
+        if (! isBusy)
             continue;
-        const auto weight = track_[i].costUs == 0 ? kNewTrackUs : track_[i].costUs;
-        total += weight;
-        weights[i] = weight;
-        if ((serial_ & bit) != 0 || hosted)
+        busy |= bit;
+        if (host)
         {
-            caller += weight;
+            hosted |= bit;
+            if ((hosted_ & bit) == 0)
+                track_[i].peakNs = 0; // a plug-in new on this track: the old peak was another's
+            for (int k = 0; k < n; ++k)
+            {
+                int j = 0;
+                while (j < numKeys && keys[static_cast<std::size_t>(j)].key != own[k])
+                    ++j;
+                if (j == numKeys)
+                    keys[static_cast<std::size_t>(numKeys++)] = {own[k], track};
+                else if (const int a = find(keys[static_cast<std::size_t>(j)].track), b = find(track); a != b)
+                    parent[static_cast<std::size_t>(std::max(a, b))] = static_cast<std::uint8_t>(std::min(a, b));
+            }
             continue;
         }
-        eligible |= bit;
-        order[static_cast<std::size_t>(count++)] = track;
-        if ((previousHelper_ & bit) != 0)
-            oldHelper += weight;
-    }
-    measureTrack_ = weights[static_cast<std::size_t>(nextMeasurement_)] == 0 ? -1 : nextMeasurement_;
-    nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
-    if (total < kMinimumWorkUs || eligible == 0)
-        return 0;
-
-    std::sort(order.begin(), order.begin() + count, [&weights](int a, int b)
-              {
-                  return weights[static_cast<std::size_t>(a)] > weights[static_cast<std::size_t>(b)];
-              });
-    std::uint32_t chosen = 0;
-    for (int i = 0; i < count; ++i)
-    {
-        const int track = order[static_cast<std::size_t>(i)];
-        const auto weight = weights[static_cast<std::size_t>(track)];
-        if (helper < caller || (helper == caller && chosen == 0))
-        {
-            helper += weight;
-            chosen |= 1u << track;
-        }
+        const auto w = track_[i].costUs == 0 ? kNewTrackUs : track_[i].costUs;
+        weight[i] = w;
+        if ((serial_ & bit) != 0)
+            serialUs += w;
         else
-            caller += weight;
+        {
+            pool |= bit;
+            poolUs += w;
+        }
     }
-    const auto best = std::max(caller, helper);
-    if (best + kRebalanceUs >= total)
-        return 0;
-    const auto old = previousHelper_ & eligible;
-    if (old != 0 && std::max(oldHelper, total - (oldHelper - kHandoffUs)) <= best + kRebalanceUs)
-        return old;
-    return chosen;
+    hosted_ = hosted;
+
+    // 2. The units: their tracks and cost (the sum of their tracks' peaks), and where they rendered in the last block.
+    std::array<UnitCost, kTracks> units {};
+    std::array<std::uint32_t, kTracks> unitTracks {};
+    std::array<int, kTracks> unitOf {};
+    int numUnits = 0;
+    for (std::uint32_t m = hosted; m != 0; m &= m - 1)
+    {
+        const int t = __builtin_ctz(m);
+        const int root = find(t); // the unit's lowest track, met first
+        if (root == t)
+            unitOf[static_cast<std::size_t>(t)] = numUnits++;
+        const auto u = static_cast<std::size_t>(unitOf[static_cast<std::size_t>(root)]);
+        unitTracks[u] |= 1u << t;
+        const auto peak = track_[static_cast<std::size_t>(t)].peakNs;
+        units[u].us += peak == 0 ? kNewTrackUs
+                                 : static_cast<unsigned>(
+                                       std::max<std::uint64_t>(base::rt::TimingHistogram::microseconds(peak), 1));
+        units[u].callerOnly = units[u].callerOnly || ((serial_ >> t) & 1u) != 0;
+    }
+    for (int u = 0; u < numUnits; ++u)
+    {
+        const auto i = static_cast<std::size_t>(u);
+        units[i].onHelper = (unitTracks[i] & ~helperHome_) == 0;
+    }
+
+    // Timed this block: one busy track in turn, and with two units or more every plug-in host, whose peaks place the
+    // units. With one unit its tracks are timed only in the turn (one block in 16), so its peak is refreshed and decays
+    // about 16 times more slowly; the choice for one unit (it or the serial tracks on the helper) is coarser anyway.
+    measured_ = numUnits >= 2 ? hosted : 0;
+    if ((((busy & ~measured_) >> nextMeasurement_) & 1u) != 0)
+        measured_ |= 1u << nextMeasurement_;
+    nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
+
+    // 3. The homes (bit u: unit u on the helper).
+    const auto homes = chooseHomes(units.data(), numUnits, serialUs, poolUs);
+    const auto chosen = homes.onHelper;
+    const auto span = homes.spanUs;
+    std::uint32_t pinned = 0;
+    unsigned hostedUs = 0;
+    for (int u = 0; u < numUnits; ++u)
+    {
+        hostedUs += units[static_cast<std::size_t>(u)].us;
+        if (((chosen >> u) & 1u) != 0)
+            pinned |= unitTracks[static_cast<std::size_t>(u)];
+    }
+
+    // 4. Fork when the helper has units, or when sharing the tracks shortens the block (always worth a try beside a
+    // plug-in: its first loud block after a quiet spell is weighed at its quiet peak).
+    const unsigned total = serialUs + hostedUs + poolUs;
+    Plan plan;
+    plan.fork = pinned != 0 || (pool != 0 && (total >= kMinimumWorkUs || hosted != 0) && span + kRebalanceUs < total);
+    helperHome_ = plan.fork ? pinned : 0;
+    if (! plan.fork)
+        return plan;
+
+    // ForkJoin::share's bits: the shared tracks heaviest first (the lowest bits, taken first), then the helper's
+    // units, then the rest (the audio thread's units, the serial tracks and the idle tracks).
+    int n = 0;
+    for (std::uint32_t left = pool; left != 0;)
+    {
+        int heaviest = __builtin_ctz(left);
+        for (std::uint32_t m = left & (left - 1); m != 0; m &= m - 1)
+        {
+            const int t = __builtin_ctz(m);
+            if (weight[static_cast<std::size_t>(t)] > weight[static_cast<std::size_t>(heaviest)])
+                heaviest = t;
+        }
+        itemTrack_[static_cast<std::size_t>(n++)] = static_cast<std::uint8_t>(heaviest);
+        left &= ~(1u << heaviest);
+    }
+    plan.shared = (1u << n) - 1u;
+    for (std::uint32_t m = pinned; m != 0; m &= m - 1)
+        itemTrack_[static_cast<std::size_t>(n++)] = static_cast<std::uint8_t>(__builtin_ctz(m));
+    plan.pinned = ((1u << n) - 1u) & ~plan.shared;
+    for (std::uint32_t m = kAllTracks & ~(pool | pinned); m != 0; m &= m - 1)
+        itemTrack_[static_cast<std::size_t>(n++)] = static_cast<std::uint8_t>(__builtin_ctz(m));
+    plan.mine = ((1u << n) - 1u) & ~(plan.shared | plan.pinned);
+    return plan;
 }
 
 std::uint32_t TrackSlots::helperPart(std::uint32_t busy, std::uint32_t allowed) noexcept
@@ -213,6 +403,18 @@ std::uint32_t TrackSlots::busyTracks() const noexcept
     return busy;
 }
 
+void TrackSlots::exchangeTracks(int a, int b) noexcept
+{
+    if (a < 0 || a >= kTracks || b < 0 || b >= kTracks || a == b)
+        return;
+    std::swap(track_[static_cast<std::size_t>(a)], track_[static_cast<std::size_t>(b)]);
+    for (auto* m : {&hosted_, &helperHome_})
+    {
+        const auto differ = ((*m >> a) ^ (*m >> b)) & 1u;
+        *m ^= (differ << a) | (differ << b);
+    }
+}
+
 void TrackSlots::process(BlockBuffers& b, const Hooks& hooks) noexcept
 {
     b_ = &b;
@@ -221,20 +423,28 @@ void TrackSlots::process(BlockBuffers& b, const Hooks& hooks) noexcept
         mixer_->beginTracks(b);
     if (forkJoin_ != nullptr && forkJoin_->hasWorker())
     {
-        std::uint32_t mask;
         if (split_ == HelperSplit::Adaptive)
-            mask = chooseHelperTracks();
+        {
+            const auto plan = planAdaptive();
+            previousHelper_ = plan.fork ? 1u : 0u;
+            const bool pairs = pairTracks_ && mixer_ != nullptr && hooks.xfader != nullptr && hooks.xfader->filters();
+            if (plan.fork)
+                forkJoin_->share(&TrackSlots::itemJob, this, plan.mine, plan.pinned, plan.shared, pairs ? 2 : 1);
+            else
+                job(this, kAllTracks);
+        }
         else
         {
             const auto allowed = ~serial_ & ~hostedTracks();
-            mask = split_ == HelperSplit::Alternating ? helperPart(busyTracks(), allowed) : helper_ & allowed;
+            const auto mask =
+                split_ == HelperSplit::Alternating ? helperPart(busyTracks(), allowed) : helper_ & allowed;
+            previousHelper_ = mask;
+            forkJoin_->run(&TrackSlots::job, this, kAllTracks & ~mask, mask);
         }
-        previousHelper_ = mask;
-        forkJoin_->run(&TrackSlots::job, this, kAllTracks & ~mask, mask);
     }
     else
         job(this, kAllTracks);
-    measureTrack_ = -1;
+    measured_ = 0;
     std::uint32_t active = 0;
     for (int t = 0; t < kTracks; ++t)
         active |= track_[static_cast<std::size_t>(t)].active ? 1u << t : 0u;

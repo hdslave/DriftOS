@@ -43,7 +43,7 @@ clap_event_transport_t transportOf(const engine::BlockContext& ctx) noexcept
 // still checked.
 template <class Call> decltype(auto) call(bool offline, Call&& c) noexcept
 {
-    const base::os::KeepDenormalMode keepMode;
+    const base::os::KeepFpuMode keepMode;
     if (! offline)
         return c();
     base::rt::ScopedAllowAllocation offlineCall;

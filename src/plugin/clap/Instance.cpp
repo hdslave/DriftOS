@@ -184,6 +184,11 @@ void Instance::checkAudio(const char* what) const noexcept
 
 bool Instance::onMainThread() const noexcept { return base::rt::threadToken() == mainToken_; }
 
+const void* Instance::library() const noexcept
+{
+    return dso_ != nullptr ? static_cast<const void*>(&dso_->entry()) : nullptr;
+}
+
 bool Instance::onAudioThread() const noexcept
 {
     // The thread that started processing, or any real-time thread (the fork-join helper). An offline render may run

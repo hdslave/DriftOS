@@ -22,7 +22,11 @@ and request 64 × 4 for FILTER RETURN, PHONES and FILTER SEND.
 The two configurations differ only in `dsp_threads`. Relaunch between runs. Repeat with a
 light project and a busy project with sample tracks and built-in effects. Keep plug-in load,
 scene changes, recording, and pad and MIDI activity consistent between runs.
-Hosted plug-ins, the analog filter track, SEND, and MASTER run on core 1.
+The analog filter track, SEND and MASTER run on core 1. With `helper active (adaptive)`, the plug-ins on
+tracks are grouped by plug-in file: all instances of one file run on one core in a block. A group moves to core 3
+only when that shortens the block by more than 0.1 ms, judged by its recent peak cost, so one heavy plug-in stays
+on core 1 while the helper renders the other tracks. The remaining busy tracks go to whichever core is free, heaviest
+first. With `helper active (alternating)`, all plug-ins stay on core 1.
 
 Exit through **UTILITY → SYSTEM → EXIT TO BOOTMENU** after each run so the app writes
 the timing summary. On a fresh DriftOS stick the log is at `driftos-data/driftos/logs/driftos.log`.
@@ -34,6 +38,9 @@ From a source checkout the reader is `tests/bench/bench_sp16_codec.py`. With sep
 the files in A, B, A order. By default the reader shows the last completed internal-audio run per file.
 
 Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B on the busy project.
+In the adaptive line, `reclaimed_tracks` counts the shared tracks core 1 rendered itself, `pinned_forks` the
+blocks with a plug-in group planned for core 3, and `reclaimed_groups` the blocks in which core 3 had not started
+that group by the time core 1 ran out of other work, so core 1 rendered it itself (a late helper wake-up).
 `helper active (alternating)` means adaptive scheduling did not activate.
 
 ## Decide what to refine
@@ -74,7 +81,10 @@ Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B o
   DriftOS inserts a fixed 64-frame headphone delay. The built-in `test_tone` plays on MAIN L/R and
   bypasses the engine and helper. It can isolate the MAIN codec path.
 - **Only a plug-in-heavy project misses deadlines.** Keep the codec settings fixed and compare instances or bypass
-  one effect at a time. Check the tracks, SEND and MASTER times. Hosted instruments and effects stay on CPU 1.
+  one effect at a time. Check the tracks, SEND and MASTER times. Under the adaptive split, plug-ins of two different
+  files can run on different cores; `pinned_forks` less `reclaimed_groups` shows how often core 3 ran one, and
+  `helper wait` how long core 1 then waited for it. Under the alternating split, hosted instruments and effects
+  stay on CPU 1.
   Each instance logs a `plugin process` line when it is unloaded or the app exits: the time of its own
   process call per block. Starting processing, parameter flushes outside a block and tail queries are not
   included. Each line is one instance, named by its plug-in's id, so two instances of one
@@ -89,7 +99,8 @@ Confirm `helper active (adaptive)` and a positive `rendered_tracks` count in B o
   `periods` counts the periods read. It can be one more than the periods written when the stream was lost.
   A period cut short by quitting is not read. Only the audio thread's own faults are counted, not the DSP
   helper's on core 3 or any other thread's. A helper fault shows at most as a longer `tracks` time: the audio
-  thread renders the tracks the helper has not started, and waits in `helper wait` for one it has.
+  thread renders the tracks the helper has not started, and waits in `helper wait` for one it has, and for a
+  plug-in group the helper runs.
 - `drain` times step 1 of each engine block: live notes, queued edits and installs. A scene or pattern switch from
   the panel arrives there as a request. When the scene has its own tempo, a tempo edit follows: with the request
   when stopped, otherwise once the switch has happened. The switch itself happens in the transport step, in the
