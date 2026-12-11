@@ -333,6 +333,7 @@ public:
     }
     const fxbank::FxSlotState& fxScene(int s) const noexcept { return fxScenes_[static_cast<std::size_t>(s & (kScenes - 1))]; }
     // FX edits of scene s: the scene's snapshot follows, the bank too when s is current (FX-004: FX are per scene).
+    void setFxSettings(int s, int slot, const fxbank::FxSlotSettings& settings) noexcept;
     void setFxType(int s, int slot, int type) noexcept;
     void setFxBypass(int s, int slot, bool on) noexcept;
     void setFxKnob(int s, int slot, int type, int k, float v01) noexcept;

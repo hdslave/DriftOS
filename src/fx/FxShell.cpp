@@ -246,7 +246,8 @@ void FxShell::prepare(EffectBase* effect, const ShellPolicy& policy, double samp
     cr_ = scratchR;
     for (auto& p : params_)
         p = 0.0f;
-    optionSet_ = 0;
+    static_assert(base::kEffectKnobs <= 32);
+    paramSet_ = optionSet_ = 0;
     clearPending_ = everActivated_ = false;
     dry_ = 1.0f;
     wet_ = 0.0f;
@@ -407,7 +408,11 @@ void FxShell::setParam(int k, float v) noexcept
     if (k < 0 || k >= paramCount_)
         return;
     v = v >= 0.0f ? (v <= 1.0f ? v : 1.0f) : 0.0f; // FX-057; NaN → 0
+    const auto bit = std::uint32_t{1} << k;
+    if ((paramSet_ & bit) != 0 && params_[k] == v)
+        return; // same heard value: don't repeat effect-specific coefficient work
     params_[k] = v;
+    paramSet_ |= bit;
     if (effect_ != nullptr)
         effect_->setParam(k, v);
     updateMix();
@@ -417,8 +422,11 @@ void FxShell::setOption(int which, int value) noexcept
 {
     if (which >= 0 && which < kMaxOptions)
     {
+        const auto bit = std::uint32_t{1} << which;
+        if ((optionSet_ & bit) != 0 && options_[which] == value)
+            return; // reserved action codes (clear/retrigger) are never suppressed
         options_[which] = value;
-        optionSet_ |= 1u << which;
+        optionSet_ |= bit;
     }
     if (effect_ != nullptr)
         effect_->setOption(which, value);

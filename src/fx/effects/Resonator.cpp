@@ -102,6 +102,8 @@ void Resonator::reset() noexcept
 {
     for (auto& v : lastV_)
         v = -1.0f;
+    lastNote_ = lastChord_ = lastSpread_ = lastDecay_ = lastBrightness_ = -1;
+    ageDirty_ = gainDirty_ = true;
     targets(true);
     tune();
     clearState();
@@ -126,28 +128,43 @@ void Resonator::targets(bool snap) noexcept
         lastV_[0] = v_[0];
         lastV_[1] = v_[1];
         lastV_[4] = v_[4];
-        const int n = note(v_[0]), c = chord(v_[1]);
-        const double spread = static_cast<double>(kSpreadSemis) * static_cast<double>(percent(v_[4])) / 100.0;
-        for (int ch = 0; ch < 2; ++ch)
-            for (int v = 0; v < kVoices; ++v)
-            {
-                const double side = (ch == 0 ? -1.0 : 1.0) * static_cast<double>(kSpreadSign[v]);
-                const double m = static_cast<double>(n) + static_cast<double>(kChordTable[c][v]) + side * spread;
-                periodTgt_[ch][v] = fs_ / (440.0 * std::pow(2.0, (m - 69.0) / 12.0));
-            }
-        dirty_ = true;
+        const int n = note(v_[0]), c = chord(v_[1]), spreadStep = percent(v_[4]);
+        if (lastNote_ != n || lastChord_ != c || lastSpread_ != spreadStep)
+        {
+            lastNote_ = n;
+            lastChord_ = c;
+            lastSpread_ = spreadStep;
+            const double spread = static_cast<double>(kSpreadSemis) * static_cast<double>(spreadStep) / 100.0;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int v = 0; v < kVoices; ++v)
+                {
+                    const double side = (ch == 0 ? -1.0 : 1.0) * static_cast<double>(kSpreadSign[v]);
+                    const double m = static_cast<double>(n) + static_cast<double>(kChordTable[c][v]) + side * spread;
+                    periodTgt_[ch][v] = fs_ / (440.0 * std::pow(2.0, (m - 69.0) / 12.0));
+                }
+        }
     }
     if (v_[2] != lastV_[2])
     {
         lastV_[2] = v_[2];
-        decay_ = static_cast<double>(decaySec(v_[2]));
-        dirty_ = true;
+        const int step = percent(v_[2]);
+        if (lastDecay_ != step)
+        {
+            lastDecay_ = step;
+            decay_ = static_cast<double>(decaySec(v_[2]));
+            gainDirty_ = true;
+        }
     }
     if (v_[3] != lastV_[3])
     {
         lastV_[3] = v_[3];
-        bright_ = 1.0 - std::exp(-2.0 * dsp::delay::kPi * static_cast<double>(brightHz(v_[3])) / fs_);
-        dirty_ = true;
+        const int step = percent(v_[3]);
+        if (lastBrightness_ != step)
+        {
+            lastBrightness_ = step;
+            bright_ = 1.0 - std::exp(-2.0 * dsp::delay::kPi * static_cast<double>(brightHz(v_[3])) / fs_);
+            ageDirty_ = true;
+        }
     }
     if (snap)
         for (int ch = 0; ch < 2; ++ch)
@@ -171,25 +188,41 @@ void Resonator::tune() noexcept
             else
                 period_[ch][v] += d * static_cast<double>(kGlide);
         }
-    if (! moving && ! dirty_)
+    if (! moving && ! ageDirty_ && ! gainDirty_)
         return;
-    dirty_ = false;
     const double a = 1.0 - bright_, maxAge = static_cast<double>(len_ - 3);
-    for (int ch = 0; ch < 2; ++ch)
-        for (int v = 0; v < kVoices; ++v)
-        {
-            const double p = period_[ch][v];
-            const double w = 2.0 * dsp::delay::kPi / p;
-            const double lpDelay = std::atan2(a * std::sin(w), 1.0 - a * std::cos(w)) / w; // the one-pole's
-            double age = p - lpDelay;
-            age = age < 1.0 ? 1.0 : (age > maxAge ? maxAge : age);
-            const double whole = std::floor(age);
-            age_[ch][v] = static_cast<int>(whole);
-            frac_[ch][v] = static_cast<float>(age - whole);
-            const double g = std::pow(10.0, -3.0 * p / (fs_ * decay_));
-            gain_[ch][v] = static_cast<float>(g);
-            inGain_[ch][v] = static_cast<float>(std::sqrt(1.0 - g * g));
-        }
+    const auto update = [&]<bool Age, bool Gain>() noexcept {
+        for (int ch = 0; ch < 2; ++ch)
+            for (int v = 0; v < kVoices; ++v)
+            {
+                const double p = period_[ch][v];
+                if constexpr (Age)
+                {
+                    const double w = 2.0 * dsp::delay::kPi / p;
+                    const double lpDelay = std::atan2(a * std::sin(w), 1.0 - a * std::cos(w)) / w;
+                    double age = p - lpDelay;
+                    age = age < 1.0 ? 1.0 : (age > maxAge ? maxAge : age);
+                    const double whole = std::floor(age);
+                    age_[ch][v] = static_cast<int>(whole);
+                    frac_[ch][v] = static_cast<float>(age - whole);
+                }
+                if constexpr (Gain)
+                {
+                    const double g = std::pow(10.0, -3.0 * p / (fs_ * decay_));
+                    gain_[ch][v] = static_cast<float>(g);
+                    inGain_[ch][v] = static_cast<float>(std::sqrt(1.0 - g * g));
+                }
+            }
+    };
+    // The common pitch glide keeps the original fused loop. A decay or tone
+    // edit at stable pitch computes only the constants it actually changes.
+    if (moving || (ageDirty_ && gainDirty_))
+        update.template operator()<true, true>();
+    else if (ageDirty_)
+        update.template operator()<true, false>();
+    else
+        update.template operator()<false, true>();
+    ageDirty_ = gainDirty_ = false;
 }
 
 // ---------------------------------------------------------------------------------------------------- audio

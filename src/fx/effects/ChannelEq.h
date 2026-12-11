@@ -42,10 +42,10 @@ public:
 
 private:
     void clearState() noexcept;
-    void design() noexcept;
+    void design(unsigned mask = 0x1fu, bool snap = false) noexcept;
     bool idleTail() noexcept;
-    void designCut(int stage, bool on, dsp::strip::Svf::Shape shape, float logHz) noexcept;
-    bool cutsChanged() const noexcept;
+    void designCut(int stage, bool on, dsp::strip::Svf::Shape shape, float logHz, bool snap) noexcept;
+    unsigned changedCuts() const noexcept;
     template <bool Vector> void run(float* left, float* right) noexcept;
 
     double fs_ = 44100.0;
@@ -53,6 +53,7 @@ private:
     float v_[kParamCount] = {0.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 1.0f, 0.5f, 0.5f, 0.75f};
     static constexpr int kStages = 5; // LO CUT, LOW, MID, HIGH, HI CUT
     dsp::strip::Svf band_[kStages];
+    float cutMix_[2]{}; // LO/HI cut fade over one engine block, only at on/off boundaries
     dsp::strip::Glide gain_[3], frequency_[5], midQ_; // frequency in log2 Hz, Q in log2 Q
     dsp::strip::GainRamp out_;
     mutable base::Memo<float, bool> loCutOn_, hiCutOn_; // LO CUT's and HI CUT's on / off for the knob's value

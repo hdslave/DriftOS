@@ -1,8 +1,7 @@
 // Effect slot edits (effects/Commands.md, FX-006/007, FX-041…046, FX-060…093; v1 core/commands/fx SelectFxType,
 // SetFxBypass, the knob / option ParamSpecs of fx::registerEffect). A slot is FxSlot order 0 FX1, 1 FX2 (inserts of
 // a track), 2 SEND, 3 MASTER (the scene's); every edit is an edit::SetValue of the whole EffectSlot (exact undo; knob
-// turns of one slot coalesce within the bus's window), reported as Structure::Effect (the engine rebuilds the scene's
-// FX state).
+// turns of one slot coalesce within the bus's window), reported as addressed Structure::Effect (the engine updates only that slot).
 //
 //   selectFxType   the slot changes type: the old type's settings are remembered in the slot (FX-007) and the new
 //                  one comes back with its last values (FX-006), else its defaults for the slot kind (FX-092); NONE

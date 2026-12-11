@@ -618,6 +618,10 @@ TEST_CASE("fx.shell: activation sends the full parameter set and resets; quirk a
     CHECK(shell.param(2) == 1.0f);
     CHECK(shell.dry() == 0.75f);
     CHECK(shell.wet() == 0.25f);
+    const int duplicateBefore = gProbe.params;
+    shell.setParam(5, 0.25f);
+    shell.setParam(2, 1.0f);
+    CHECK(gProbe.params == duplicateBefore); // redundant modulation must not dirty the DSP
     shell.setQuirkProfile(kQuirkProfileReference);
     shell.clearOnNextActivation();
     const int before = gProbe.params;

@@ -24,6 +24,9 @@
 #include "dsp/Oscillator.h"
 #include "dsp/Vec.h"
 #include "engine/fx/FxSlotBank.h"
+#include "engine/Engine.h"
+#include "engine/scene/SceneImage.h"
+#include "model/Project.h"
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
@@ -32,6 +35,7 @@
 #include "fx/effects/SendDelay.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -92,7 +96,7 @@ double effectBudget(std::string_view id)
     };
     static constexpr Row kRows[] =
         {
-            {"chorus", 10000},    {"vintagePitch", 40000}, {"lofi", 12000},        {"oscillator", 1500},
+            {"chorus", 10000},    {"vpitch", 40000}, {"lofi", 12000},        {"oscillator", 1500},
             {"delay", 6000},      {"ducker", 4000},        {"delayBus", 9000},     {"flanger", 10000},
             {"filter", 9000},     {"phaser", 14000},       {"eq2", 9000},          {"distortion", 14000},
             {"reverb", 19000},    {"compressor", 8000},    {"gainTest", 1500},     {"imager", 8000},
@@ -314,6 +318,100 @@ BENCH(fx_effects_off_insert, 200)
     });
     std::printf("BENCH fx_effects: %d processor benches above; the line below is an Off insert\n", timed);
 }
+
+// Every registered effect under live editing, with a fresh signal and one
+// knob moving per block. The host numbers compare builds; only HIL is a budget verdict.
+BENCH(fx_live_parameter_sweeps, 200)
+{
+    const auto& reg = ::fx::EffectRegistry::builtin();
+    const auto ctx = context();
+    const Signal signal;
+    for (const auto& d : reg.all())
+    {
+        if (d.id == "plugin")
+            continue;
+        for (const auto kind : {::fx::SlotKind::Insert, ::fx::SlotKind::Send, ::fx::SlotKind::Master})
+        {
+            if (! ::fx::allows(d.slots, kind))
+                continue;
+            const ::fx::EffectDescriptor* types[] = {&d};
+            auto proc = std::make_unique<::fx::FxProcessor>();
+            proc->build(kind, types);
+            if (! proc->prepare(44100.0, N))
+                continue;
+            std::array<int, base::kEffectKnobs> knobs{};
+            int count = 0;
+            for (int k = 0; k < base::kEffectKnobs; ++k)
+                if (! d.params[static_cast<std::size_t>(k)].empty())
+                {
+                    proc->setParam(0, k, 0.5f);
+                    knobs[static_cast<std::size_t>(count++)] = k;
+                }
+            if (count == 0)
+                continue;
+            proc->requestType(0);
+            alignas(16) float l[N], r[N];
+            unsigned b = 0;
+            auto st = bench::makeState();
+            st.run([&] {
+                const auto block = b++;
+                const int k = knobs[static_cast<std::size_t>(block % static_cast<unsigned>(count))];
+                proc->setParam(0, k, static_cast<float>((block * 17u) & 127u) / 127.0f);
+                const auto i = block % Signal::kBlocks;
+                std::memcpy(l, signal.l[i], sizeof l);
+                std::memcpy(r, signal.r[i], sizeof r);
+                proc->process(l, r, ctx);
+                bench::doNotOptimize(l[5]);
+            });
+            const std::string name = "fx_sweep_" + std::string(d.id) + "_" + slotName(kind); // rt-ok: bench tool
+            const double budget = std::max(d.id == "reverb" ? 40000.0 : 8000.0, effectBudget(d.id) + 2000.0);
+            bench::record(st.result(name.c_str(), budget));
+        }
+    }
+    // The aggregate row only represents the harness overhead, not a sum of all FX.
+    Buffers b;
+    state.run([&] { bench::doNotOptimize(b.l[5]); });
+}
+
+// Direct apples-to-apples control-path comparison: the old scene install
+// versus the new one-slot update. Neither benchmark renders audio; it isolates
+// the additional work the encoder event puts onto the callback.
+void liveEditCost(bench::State& state, bool wholeScene)
+{
+    auto engine = std::make_unique<engine::Engine>();
+    engine::EngineConfig config;
+    config.fxInstances = ::fx::Instances::OnDemand;
+    engine->prepare(config);
+    auto project = model::newProject();
+    for (auto& track : project->scenes[0].tracks)
+        track.insertFx[0].type = model::EffectType::InsertDelay;
+    project->scenes[0].sendFx.type = model::EffectType::Reverb;
+    project->scenes[0].masterFx.type = model::EffectType::Compressor;
+    auto image = engine::scene::buildSceneImage(*project, 0, engine->fx());
+    for (int s = 0; s < engine::fxbank::kFxSlots; ++s)
+    {
+        const int type = image->fx.slot[static_cast<std::size_t>(s)].type;
+        if (type >= 0)
+        {
+            auto instance = engine->fx().slot(s).makeInstance(type);
+            if (auto* rejected = engine->fx().adopt(s, type, instance.release()))
+                delete rejected; // rt-ok: benchmark setup, not timed
+        }
+    }
+    engine->installScene(*image);
+    unsigned turn = 0;
+    state.run([&] {
+        auto& slot = image->fx.slot[0];
+        slot.params[0] = static_cast<float>((++turn * 17u) & 127u) / 127.0f;
+        if (wholeScene)
+            engine->installScene(*image);
+        else
+            engine->setFxSettings(0, 0, slot);
+        bench::doNotOptimize(engine->fx().effective(0, 0));
+    });
+}
+BENCH(fx_live_edit_whole_scene, 50000) { liveEditCost(state, true); }
+BENCH(fx_live_edit_one_slot, 1000) { liveEditCost(state, false); }
 
 // CHANNEL EQ and PARAM EQ with every band working. The per-effect rows above leave their gains at 0 dB, where a
 // band is skipped, so they time one cut at most. Budgets: twice the insert envelope, until the unit measures them.

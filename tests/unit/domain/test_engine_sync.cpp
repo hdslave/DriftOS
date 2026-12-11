@@ -2,6 +2,7 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/FxEdits.h"
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
@@ -205,6 +206,65 @@ TEST_CASE("domain.sync: BAR MODE 4 BARS installs every pattern again with its fi
     CHECK(r.sync.setMaxPatternSteps(r.bus.project(), base::kStepsPerPattern));
     r.settle(16);
     CHECK(r.engine->sequencer().installed(1, 4)->length == base::kStepsPerPattern);
+}
+
+TEST_CASE("domain.sync: live FX knob edits touch one slot and preserve latches on every track", "[domain][fx-live-edit]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[1].insertFx[0].type = model::EffectType::InsertDelay;
+    scene.tracks[2].insertFx[5].type = model::EffectType::InsertDelay;
+    scene.sendFx.type = model::EffectType::SendDelay;
+    scene.masterFx.type = model::EffectType::Compressor;
+    r.bus.replaceProject(std::move(project));
+    r.settle(32);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play));
+    r.settle(2);
+    REQUIRE(r.engine->transport().playing());
+    auto& fx = r.engine->fx();
+    const int first = engine::fxbank::insertSlot(1, 0), second = engine::fxbank::insertSlot(2, 5);
+    const int delay = fx.slot(first).pending();
+    REQUIRE(delay >= 0);
+    REQUIRE(fx.slot(second).pending() == delay);
+    for (const int track : {1, 2})
+    {
+        const int unit = track == 1 ? 0 : 5;
+        engine::fxbank::FxStepLocks locks;
+        locks.type[unit] = static_cast<std::int8_t>(delay);
+        locks.mask[unit] = locks.hold[unit] = 1;
+        locks.value[unit][0] = 0.81f;
+        fx.applyStepLocks(track, locks);
+    }
+    const auto stats = r.sync.stats();
+    const int fx6 = static_cast<int>(base::FxSlot::Fx6), send = static_cast<int>(base::FxSlot::Send),
+              master = static_cast<int>(base::FxSlot::Master);
+    REQUIRE(domain::setFxKnob(r.bus, fx6, 0, 2, 0, 0.24)); // the locked knob's stored value changes
+    REQUIRE(domain::setFxKnob(r.bus, fx6, 0, 2, 1, 0.35));
+    REQUIRE(domain::setFxKnob(r.bus, send, 0, 0, 1, 0.45));
+    REQUIRE(domain::setFxKnob(r.bus, master, 0, 0, 1, 0.65));
+    r.settle();
+    CHECK(r.sync.stats().scenes == stats.scenes);
+    CHECK(r.sync.stats().fxSlots == stats.fxSlots + 4);
+    CHECK(r.sync.stats().failed == stats.failed);
+    CHECK(fx.latchMask(first) == 1);
+    CHECK(fx.latchMask(second) == 1);
+    CHECK(fx.effective(first, 0) == Catch::Approx(0.81f));
+    CHECK(fx.effective(second, 0) == Catch::Approx(0.81f));
+    CHECK(fx.stored(second, delay, 0) == Catch::Approx(0.24f));
+    CHECK(fx.effective(second, 1) == Catch::Approx(0.35f));
+    CHECK(fx.effective(engine::fxbank::kSendSlot, 1) == Catch::Approx(0.45f));
+    CHECK(fx.effective(engine::fxbank::kMasterSlot, 1) == Catch::Approx(0.65f));
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(fx.latchMask(first) == 1);
+    CHECK(fx.latchMask(second) == 1);
+    CHECK(fx.effective(engine::fxbank::kMasterSlot, 1) == Catch::Approx(0.0f));
+    REQUIRE(r.bus.redo());
+    r.settle();
+    CHECK(fx.effective(engine::fxbank::kMasterSlot, 1) == Catch::Approx(0.65f));
+    CHECK(r.sync.stats().scenes == stats.scenes);
+    CHECK(r.engine->transport().playing());
 }
 
 TEST_CASE("domain.sync: RANDOMIZE SLICES preserves the active FX latch through undo and redo", "[slice-reroll]")

@@ -67,7 +67,7 @@ private:
     float lastV_[5]{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
     alignas(16) float osc_[4]{1.0f, 0.0f, 1.0f, 0.0f};              // {cos, sin} L, {cos, sin} R: the oscillators
     alignas(16) float rotC_[4]{1.0f, 1.0f, 1.0f, 1.0f}, rotS_[4]{}; // the step: {cd, cd, cd, cd}, {−sd, sd, −sd, sd}
-    float fb_ = 0.0f, ring_ = 0.0f, delay_ = 88.0f, delayTgt_ = 88.0f;
+    float fb_ = 0.0f, ring_ = 0.0f, fbCur_ = 0.0f, ringCur_ = 0.0f, delay_ = 88.0f, delayTgt_ = 88.0f;
     alignas(16) float coef_[kStages][4]{}; // a² per stage, lanes {L·a, L·b, R·a, R·b}
     // The history two samples back of every stage's input and of the last output (z[s] = stage s's x₋₂, z[s + 1] its
     // y₋₂): the even and the odd samples are two independent chains (the all-passes only look two samples back).

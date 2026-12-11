@@ -44,26 +44,52 @@ int StereoImager::balance(float v) noexcept
 
 // ---------------------------------------------------------------------------------------------------- filters
 
-void StereoImager::Biquad::set(const dsp::BiquadCoefs& c) noexcept
+void StereoImager::Biquad::set(const dsp::BiquadCoefs& c, bool snap) noexcept
 {
-    b0 = c.b0;
-    b1 = c.b1;
-    b2 = c.b2;
-    a1 = c.a1;
-    a2 = c.a2;
+    target = c;
+    if (snap)
+    {
+        b0 = c.b0;
+        b1 = c.b1;
+        b2 = c.b2;
+        a1 = c.a1;
+        a2 = c.a2;
+        moving = false;
+    }
+    else
+        moving = b0 != c.b0 || b1 != c.b1 || b2 != c.b2 || a1 != c.a1 || a2 != c.a2;
 }
 
 void StereoImager::Biquad::run(float* x, int n) noexcept
 {
     float s1 = z1, s2 = z2;
-    for (int i = 0; i < n; ++i)
+    // Interpolate only on a cutoff/shelf edit. Both stable denominator
+    // endpoints lie in the convex second-order stability region.
+    if (moving)
     {
-        const float in = x[i];
-        const float y = b0 * in + s1;
-        s1 = b1 * in - a1 * y + s2;
-        s2 = b2 * in - a2 * y;
-        x[i] = y;
+        const float inv = 1.0f / static_cast<float>(n);
+        const float d0 = (target.b0 - b0) * inv, d1 = (target.b1 - b1) * inv, d2 = (target.b2 - b2) * inv;
+        const float e1 = (target.a1 - a1) * inv, e2 = (target.a2 - a2) * inv;
+        for (int i = 0; i < n; ++i)
+        {
+            const float in = x[i];
+            const float y = b0 * in + s1;
+            s1 = b1 * in - a1 * y + s2;
+            s2 = b2 * in - a2 * y;
+            x[i] = y;
+            b0 += d0; b1 += d1; b2 += d2; a1 += e1; a2 += e2;
+        }
+        set(target, true);
     }
+    else
+        for (int i = 0; i < n; ++i)
+        {
+            const float in = x[i];
+            const float y = b0 * in + s1;
+            s1 = b1 * in - a1 * y + s2;
+            s2 = b2 * in - a2 * y;
+            x[i] = y;
+        }
     z1 = s1;
     z2 = s2;
 }
@@ -127,8 +153,10 @@ void StereoImager::targets(bool snap) noexcept // control rate: only what change
         {
             const auto c =
                 dsp::BiquadCoefs::design(dsp::BiquadCoefs::Type::HighPass, fs_, static_cast<double>(hz), 0.70710678);
-            hp1_.set(c);
-            hp2_.set(c);
+            if (! monoWas_)
+                hp1_.z1 = hp1_.z2 = hp2_.z1 = hp2_.z2 = 0.0f;
+            hp1_.set(c, snap || ! monoWas_);
+            hp2_.set(c, snap || ! monoWas_);
         }
     }
     if (v_[3] != lastV_[3])
@@ -137,8 +165,12 @@ void StereoImager::targets(bool snap) noexcept // control rate: only what change
         const float db = airDb(v_[3]);
         air_ = db > 0.0f;
         if (air_)
+        {
+            if (! airWas_)
+                shelf_.z1 = shelf_.z2 = 0.0f;
             shelf_.set(dsp::BiquadCoefs::design(dsp::BiquadCoefs::Type::HighShelf, fs_, static_cast<double>(kAirHz),
-                                                0.70710678, static_cast<double>(db)));
+                                                0.70710678, static_cast<double>(db)), snap || ! airWas_);
+        }
     }
     if (v_[4] != lastV_[4])
     {
@@ -153,6 +185,8 @@ void StereoImager::targets(bool snap) noexcept // control rate: only what change
         space_ = spaceTgt_;
         gl_ = glTgt_;
         gr_ = grTgt_;
+        monoWas_ = mono_;
+        airWas_ = air_;
     }
 }
 
@@ -198,13 +232,38 @@ void StereoImager::process(float* left, float* right, const ProcessContext&) noe
     }
 
     // MONO BASS, AIR (the side only)
-    if (mono_)
+    // Mono bass and AIR only touch the side; fade the filtered side against
+    // its unfiltered copy at on/off boundaries. The existing scratch buffer
+    // is free after SPACE, and settled bypass still does no filter work.
+    const auto fadeSide = [&](bool on) noexcept {
+        for (int i = 0; i < kN; ++i)
+        {
+            const float f = static_cast<float>(i) * inv;
+            const float g = on ? f : 1.0f - f;
+            s_[i] = d_[i] + (s_[i] - d_[i]) * g;
+        }
+    };
+    if (mono_ || monoWas_)
     {
+        if (mono_ != monoWas_)
+            for (int i = 0; i < kN; ++i)
+                d_[i] = s_[i];
         hp1_.run(s_, kN);
         hp2_.run(s_, kN);
+        if (mono_ != monoWas_)
+            fadeSide(mono_);
     }
-    if (air_)
+    monoWas_ = mono_;
+    if (air_ || airWas_)
+    {
+        if (air_ != airWas_)
+            for (int i = 0; i < kN; ++i)
+                d_[i] = s_[i];
         shelf_.run(s_, kN);
+        if (air_ != airWas_)
+            fadeSide(air_);
+    }
+    airWas_ = air_;
 
     // WIDTH, BALANCE, back to left / right
     const float w0 = width_, dw = (widthTgt_ - width_) * inv;

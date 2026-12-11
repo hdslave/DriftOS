@@ -400,6 +400,15 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed)); // copied: done with it
             return true;
         }
+        case InstallKind::FxSettings:
+        {
+            if (! retired_.canRetire())
+                return false;
+            if (m.object != nullptr && validScene(s) && i >= 0 && i < fxbank::kFxSlots)
+                e.setFxSettings(s, i, *static_cast<const fxbank::FxSlotSettings*>(m.object));
+            retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
+            return true;
+        }
         case InstallKind::Pattern:
         case InstallKind::Motion:
         {

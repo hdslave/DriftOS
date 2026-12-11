@@ -59,7 +59,7 @@ inline edit::ExchangeSlot<model::EffectSlot> busDevices(int scene, std::size_t i
     return {access[index], slots::sceneChange(edit::Structure::Effect, scene)};
 }
 
-inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, int track) noexcept
+inline edit::ExchangeSlot<model::EffectSlot> effectValueUnaddressed(int slot, int scene, int track) noexcept
 {
     using W = edit::StructuralChange;
     using P = model::Project;
@@ -100,6 +100,13 @@ inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, in
         return {[](P& p, const W& w) noexcept -> model::EffectSlot& { return slots::sceneOf(p, w).masterFx; },
                 slots::sceneChange(edit::Structure::Effect, scene)};
     }
+}
+
+inline edit::ExchangeSlot<model::EffectSlot> effectValue(int slot, int scene, int track) noexcept
+{
+    auto out = effectValueUnaddressed(slot, scene, track);
+    out.where.effectSlot = slot;
+    return out;
 }
 
 inline edit::ExchangeSlot<base::InsertOrder> insertOrderValue(int scene, int track) noexcept

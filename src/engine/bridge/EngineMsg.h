@@ -175,6 +175,7 @@ enum class InstallKind : std::uint8_t
     WaveTable,     // voice::wave::WaveTableRef of (scene, index = track): TIME STRETCH WAVE's table, null = none
     FxSpare,       // fx::EffectBase prepared for (scene = insert FX slot, index = type): its RING spare
     LiveSample,    // Sample while the sounding take stays alive until its next loop retrigger
+    FxSettings,    // one fxbank::FxSlotSettings of (scene, index = FX slot), copied and retired
 };
 
 struct InstallMsg
