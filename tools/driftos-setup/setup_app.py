@@ -18,6 +18,7 @@ class App:
         self.w.title("DriftOS Setup")
         self.w.geometry("820x590")
         self.w.minsize(760, 550)
+        self.fit_id = None
         self.q = queue.Queue()
         self.worker_thread = None
         self.poll_id = None
@@ -115,9 +116,10 @@ class App:
         self.again_btn = ttk.Button(actions, text="Start over", command=self.back)
         self.content = ttk.Frame(main)
         self.content.pack(fill="both", expand=True)
+        # Only the visible page participates in geometry negotiation. Using
+        # place() made the page's natural height invisible to the root, so
+        # larger Linux font metrics could silently clip the options row.
         self.pages = [ttk.Frame(self.content) for _ in range(3)]
-        for page in self.pages:
-            page.place(relwidth=1, relheight=1)
 
         first = self.pages[0]
         disk_card = ttk.Frame(first, style="Paper.TFrame", padding=(16, 12))
@@ -158,7 +160,7 @@ class App:
         self.review_notice.pack(anchor="w", pady=(0, 10))
         box = ttk.Frame(second, style="Paper.TFrame", padding=2)
         box.pack(fill="both", expand=True)
-        self.preview = tk.Text(box, height=5, wrap="word", state="disabled", background=self.paper,
+        self.preview = tk.Text(box, width=1, height=5, wrap="word", state="disabled", background=self.paper,
                                foreground=self.ink, selectbackground="#c5e5dd", relief="flat", padx=12, pady=10,
                                highlightthickness=0, font=("TkDefaultFont", 11))
         scroll = ttk.Scrollbar(box, orient="vertical", command=self.preview.yview)
@@ -180,6 +182,8 @@ class App:
                         self.version_box, self.online_btn, self.local_btn, self.advanced_btn, self.install_btn,
                         self.recover_btn, self.apply_btn]
         self.show_page(0)
+        self.status.trace_add("write", self.schedule_fit)
+        self.release_hint.trace_add("write", self.schedule_fit)
         self.w.protocol("WM_DELETE_WINDOW", self.close)
         self.poll_id = self.w.after(80, self.poll)
         if not smoke:
@@ -191,7 +195,9 @@ class App:
 
     def show_page(self, page):
         self.page = page
-        self.pages[page].lift()
+        for panel in self.pages:
+            panel.pack_forget()
+        self.pages[page].pack(fill="both", expand=True)
         titles = (("Welcome to DriftOS", "Choose the USB stick you use with your SP-16. The latest release is selected automatically."),
                   ("Review your changes", "Check the destination and what will change before anything is written."),
                   ("Ready for your SP-16", "You can now close Setup and safely eject the USB stick."))
@@ -215,6 +221,25 @@ class App:
             self.again_btn.pack(side="left")
             self.finish_btn.pack(side="right")
         self.update_actions()
+        self.schedule_fit()
+
+    def schedule_fit(self, *_):
+        if self.fit_id is None:
+            self.fit_id = self.w.after_idle(self.fit_minimum)
+
+    def fit_minimum(self):
+        self.fit_id = None
+        # Pack now propagates the visible page's natural size. Allow one
+        # additional line of status text and preserve space for the footer.
+        self.w.update_idletasks()
+        minimum_w = max(760, self.w.winfo_reqwidth())
+        minimum_h = max(550, self.w.winfo_reqheight() + 24)
+        self.w.minsize(minimum_w, minimum_h)
+        width, height = self.w.winfo_width(), self.w.winfo_height()
+        if width <= 1 or height <= 1:
+            width, height = 820, 590
+        if width < minimum_w or height < minimum_h:
+            self.w.geometry(f"{max(width, minimum_w)}x{max(height, minimum_h)}")
 
     def update_actions(self):
         if self.pending:
@@ -252,10 +277,10 @@ class App:
         if self.pending:
             messagebox.showinfo("Working", "Wait for the current operation to finish. Do not unplug the stick.", parent=self.w)
         else:
-            for callback in (self.poll_id, self.start_id):
+            for callback in (self.poll_id, self.start_id, self.fit_id):
                 if callback is not None:
                     self.w.after_cancel(callback)
-            self.poll_id = self.start_id = None
+            self.poll_id = self.start_id = self.fit_id = None
             self.w.destroy()
 
     def display(self, text):

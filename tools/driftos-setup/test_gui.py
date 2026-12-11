@@ -117,21 +117,58 @@ class GuiTests(unittest.TestCase):
         self.assertIn('Recovery complete', self.app.status.get())
 
     def test_layout_at_minimum_size(self):
-        self.window.geometry('760x550')
-        self.window.update()
-        def visible(widget):
-            self.assertTrue(widget.winfo_ismapped())
-            self.assertGreater(widget.winfo_height(), 10)
-            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), self.window.winfo_rooty() + self.window.winfo_height())
-        for widget in (self.app.disk_box, self.app.version_box, self.app.install_btn, self.app.advanced_btn, self.app.local_btn):
-            visible(widget)
+        def resize_to_minimum():
+            self.window.update()
+            width, height = self.window.minsize()
+            self.window.geometry(f"{width}x{height}")
+            self.window.update()
+            self.assertGreaterEqual(self.window.winfo_width(), width)
+            self.assertGreaterEqual(self.window.winfo_height(), height)
+
+        def visible(name):
+            widget = getattr(self.app, name)
+            self.assertTrue(widget.winfo_ismapped(), f"{name} is not mapped")
+            self.assertGreater(widget.winfo_height(), 10, f"{name} is too short")
+            self.assertGreater(widget.winfo_width(), 10, f"{name} is too narrow")
+            self.assertGreaterEqual(widget.winfo_rooty(), self.window.winfo_rooty(), name)
+            self.assertGreaterEqual(widget.winfo_rootx(), self.window.winfo_rootx(), name)
+            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), self.window.winfo_rooty() + self.window.winfo_height(), name)
+            self.assertLessEqual(widget.winfo_rootx() + widget.winfo_width(), self.window.winfo_rootx() + self.window.winfo_width(), name)
+
+        resize_to_minimum()
+        for name in ("disk_box", "version_box", "install_btn", "advanced_btn", "local_btn", "refresh_btn", "online_btn"):
+            visible(name)
         dialog = self.app.toggle_advanced()
         self.window.update()
         self.assertTrue(dialog.winfo_ismapped())
         dialog.destroy()
         self.ready()
-        for widget in (self.app.preview, self.app.apply_btn, self.app.back_btn):
-            visible(widget)
+        resize_to_minimum()
+        for name in ("preview", "apply_btn", "back_btn"):
+            visible(name)
+        self.assertFalse(self.app.disk_box.winfo_ismapped())
+        self.app.apply_btn.invoke()
+        self.wait_for_work()
+        resize_to_minimum()
+        for name in ("result_head", "result_body", "finish_btn", "again_btn"):
+            visible(name)
+
+    def test_layout_adapts_to_larger_font_metrics(self):
+        from tkinter import ttk
+        self.window.update()
+        _, old_height = self.window.minsize()
+        ttk.Style(self.window).configure("PaperHint.TLabel", font=("TkDefaultFont", 20))
+        self.app.drive_hint.configure(text="Choose the USB stick you use for the SP-16. Keep a separate backup of your library.")
+        self.app.release_hint.set("The release server could not be reached. Try refreshing or select a downloaded ZIP to continue offline.")
+        self.window.update()
+        width, height = self.window.minsize()
+        self.assertGreater(height, old_height)
+        self.window.geometry(f"{width}x{height}")
+        self.window.update()
+        for widget in (self.app.disk_box, self.app.version_box, self.app.local_btn, self.app.install_btn):
+            self.assertTrue(widget.winfo_ismapped(), str(widget))
+            self.assertGreater(widget.winfo_height(), 10, str(widget))
+            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), self.window.winfo_rooty() + self.window.winfo_height(), str(widget))
 
     def test_empty_drive_and_network_failure(self):
         with patch('drives.list_drives', return_value=[]):
