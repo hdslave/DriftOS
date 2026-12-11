@@ -5,7 +5,8 @@
 //   Structure::Project               → installProject: 16 SceneImages, every playable pattern and motion set, the
 //                                      arrangement, no pattern chain, every project / scene / track parameter, the
 //                                      samples (hook)
-//   Scene / Track / Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
+//   Addressed Effect                  → one FX slot snapshot, preserving unrelated live state
+//   Scene / Track / other Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
 //   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
 //   Motion                           → the scene's motion sets
 //   Arrangement                      → the ArrangementPlan
@@ -81,6 +82,7 @@ public:
     void installProject(const model::Project& project);
 
     void installScene(const model::Project& project, int scene, bool projectLoad = false);
+    void installFxSlot(const model::Project& project, int scene, int slot);
     void installPattern(const model::Project& project, int scene, int pattern);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);
@@ -92,6 +94,7 @@ public:
     struct Stats
     {
         std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0, exchanges = 0;
+        std::uint64_t fxSlots = 0;
         std::uint64_t failed = 0; // a bridge queue was full: the state is repaired by the next installProject
     };
     const Stats& stats() const noexcept { return stats_; }

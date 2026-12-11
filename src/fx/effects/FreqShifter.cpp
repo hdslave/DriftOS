@@ -140,7 +140,11 @@ void FreqShifter::targets(bool snap) noexcept
         ring_ = static_cast<float>(percent(v_[4])) / 100.0f;
     }
     if (snap)
+    {
         delay_ = delayTgt_;
+        fbCur_ = fb_;
+        ringCur_ = ring_;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------- audio
@@ -155,17 +159,20 @@ void FreqShifter::process(float* left, float* right, const ProcessContext&) noex
     float da = (delayTgt_ - delay_) / static_cast<float>(kN);
     const float maxStep = kDelayGlide;
     da = da > maxStep ? maxStep : (da < -maxStep ? -maxStep : da);
-    if (fb_ > 0.0f)
+    if (fb_ > 0.0f || fbCur_ > 0.0f)
     {
         readLoop(loopL_, delay_, da, fbL_, kN);
         readLoop(loopR_, delay_, da, fbR_, kN);
-        const F g = F::splat(fb_);
+        const float dfb = (fb_ - fbCur_) / static_cast<float>(kN);
+        const F steps = F::set(0.0f, 1.0f, 2.0f, 3.0f) * dfb;
         for (int i = 0; i < kN; i += 4)
         {
+            const F g = dfb == 0.0f ? F::splat(fb_) : F::splat(fbCur_ + static_cast<float>(i) * dfb) + steps;
             (F::load(left + i) + g * vm::softClip(F::load(fbL_ + i))).store(left + i);
             (F::load(right + i) + g * vm::softClip(F::load(fbR_ + i))).store(right + i);
         }
     }
+    fbCur_ = fb_;
     delay_ = delay_ + da * static_cast<float>(kN);
 
     // the oscillators o = {cos L, sin L, cos R, sin R}, rotated per sample by o·rotC + swapPairs(o)·rotS (a complex
@@ -233,14 +240,29 @@ void FreqShifter::process(float* left, float* right, const ProcessContext&) noex
     o.store(osc_);
 
     // the mixer, four samples per vector: up = I·cos + Q·sin, down = I·cos − Q·sin, y = (up + RING·down)/(1 + RING)
+    const bool ringMoves = ringCur_ != ring_;
+    const float q0 = ringMoves ? (1.0f - ringCur_) / (1.0f + ringCur_) : 0.0f;
+    const float dq = ringMoves ? ((1.0f - ring_) / (1.0f + ring_) - q0) / static_cast<float>(kN) : 0.0f;
     const F ring = F::splat(ring_), norm = F::splat(1.0f / (1.0f + ring_));
+    const F qStep = F::set(0.0f, 1.0f, 2.0f, 3.0f) * dq;
     for (int i = 0; i < kN; i += 4)
     {
         F p0 = F::load(rows_[i]), p1 = F::load(rows_[i + 1]), p2 = F::load(rows_[i + 2]), p3 = F::load(rows_[i + 3]);
         s::transpose4(p0, p1, p2, p3); // p0 = I·cos L, p1 = Q·sin L, p2 = I·cos R, p3 = Q·sin R
-        ((p0 + p1 + ring * (p0 - p1)) * norm).store(left + i);
-        ((p2 + p3 + ring * (p2 - p3)) * norm).store(right + i);
+        if (ringMoves)
+        {
+            // Interpolate the actual normalized quadrature contribution, not a discontinuously switched sideband.
+            const F q = F::splat(q0 + static_cast<float>(i) * dq) + qStep;
+            (p0 + p1 * q).store(left + i);
+            (p2 + p3 * q).store(right + i);
+        }
+        else
+        {
+            ((p0 + p1 + ring * (p0 - p1)) * norm).store(left + i);
+            ((p2 + p3 + ring * (p2 - p3)) * norm).store(right + i);
+        }
     }
+    ringCur_ = ring_;
     loopL_.write(left, kN);
     loopR_.write(right, kN);
 }

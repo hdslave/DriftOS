@@ -75,7 +75,8 @@ private:
     float lastV_[5]{-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
     double periodTgt_[2][kVoices]{}, period_[2][kVoices]{};
     double decay_ = 0.7, bright_ = 0.5; // s; the loop low-pass coefficient
-    bool dirty_ = true;
+    bool ageDirty_ = true, gainDirty_ = true;
+    int lastNote_ = -1, lastChord_ = -1, lastSpread_ = -1, lastDecay_ = -1, lastBrightness_ = -1;
 
     int len_ = 0, w_ = 0;
     int fill_ = 0;                    // samples written since the last clear (capped at len_): older reads return 0

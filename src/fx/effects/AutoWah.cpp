@@ -61,7 +61,7 @@ void AutoWah::setParam(int index, float value01) noexcept
 {
     if (index < 0 || index >= base::kKnobs)
         return;
-    if (v_[index] != value01)
+    if ((index < 4) && v_[index] != value01)
         dirty_ = true;
     v_[index] = value01;
 }

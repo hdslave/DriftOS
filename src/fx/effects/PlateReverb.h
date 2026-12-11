@@ -94,7 +94,7 @@ private:
     float v_[base::kKnobs] = {0.0f, 0.5f, 0.5f, 0.3f, 0.8f, 0.0f}; // the original's defaults (k5 MIX is the shell's)
     // derived (the original's rv_tune)
     float dampC_ = 0.73f, bw_ = 0.83f, hpC_ = 0.0f, lfoInc_ = 0.0f;
-    int preLen_ = 0;
+    int preLen_ = 0, preCur_ = 0; // previous pre-delay tap, crossfaded to preLen_ on a live edit
     int inLen_[4] = {1, 1, 1, 1};
     // ROOM SIZE: the gliding scale and the integer lengths at it
     float sCur_ = 1.0f;

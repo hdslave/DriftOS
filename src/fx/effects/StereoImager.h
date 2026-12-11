@@ -19,8 +19,7 @@
 //   k0 WIDTH     0 … 200 %                       k3 AIR      0 … +12 dB (0.5 dB steps)
 //   k1 SPACE     0 … 100 %                       k4 BALANCE  −100 … +100 (L … R)
 //   k2 MONO BASS OFF, 20 … 400 Hz (log)          k5 MIX      the shell's
-// WIDTH, SPACE and BALANCE ramp over a block when they change (no zipper noise); the filters take a knob change at
-// the next block.
+// WIDTH, SPACE and BALANCE ramp over a block when they change (no zipper noise); filter coefficient changes and bypass transitions also ramp across one block.
 //
 // Real time: no allocation after prepare (the 13.7 ms mid ring, ≈ 2.6 KB at 44.1 kHz), no libm per sample; the
 // matrix, the gains and the ring run four samples per base::simd::F32x4, the three side biquads and the one-pole per
@@ -59,7 +58,9 @@ private:
     struct Biquad // transposed direct form II, one channel (the side)
     {
         float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
-        void set(const dsp::BiquadCoefs& c) noexcept;
+        dsp::BiquadCoefs target{};
+        bool moving = false;
+        void set(const dsp::BiquadCoefs& c, bool snap) noexcept;
         void run(float* x, int n) noexcept;
     };
     void targets(bool snap) noexcept;
@@ -71,7 +72,7 @@ private:
     // ramped gains: current → target over a block
     float width_ = 1.0f, widthTgt_ = 1.0f, space_ = 0.0f, spaceTgt_ = 0.0f;
     float gl_ = 1.0f, glTgt_ = 1.0f, gr_ = 1.0f, grTgt_ = 1.0f;
-    bool mono_ = false, air_ = false;
+    bool mono_ = false, air_ = false, monoWas_ = false, airWas_ = false;
     Biquad hp1_, hp2_, shelf_;
     float spaceA_ = 0.0f, spaceX_ = 0.0f, spaceY_ = 0.0f; // the SPACE high-pass (one-pole) and its state
     int spaceDelay_ = 604;

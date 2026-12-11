@@ -51,6 +51,7 @@ struct StructuralChange
     Structure kind = Structure::Project;
     base::Scope scope {};             // project, a scene, or a track of a scene
     base::PatternIndex pattern {};    // Pattern / Cells / Locks
+    int effectSlot = -1;              // Effect: base::FxSlot address, -1 means a general scene change
     friend auto operator<=> (const StructuralChange&, const StructuralChange&) = default;
 };
 

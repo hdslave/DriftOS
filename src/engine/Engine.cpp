@@ -226,6 +226,31 @@ namespace
 bool validFxSlot(int slot) noexcept { return slot >= 0 && slot < fxbank::kFxSlots; }
 } // namespace
 
+void Engine::setFxSettings(int s, int slot, const fxbank::FxSlotSettings& next) noexcept
+{
+    if (! validFxSlot(slot) || s < 0 || s >= kScenes)
+        return;
+    auto& old = fxScenes_[static_cast<std::size_t>(s)].slot[static_cast<std::size_t>(slot)];
+    const bool changedType = old.type != next.type;
+    if (changedType)
+        setFxType(s, slot, next.type);
+    if (old.bypass != next.bypass)
+        setFxBypass(s, slot, next.bypass != 0);
+    if (next.type < 0)
+        return;
+    // Use the existing live parameter path. In particular setKnob keeps a
+    // currently latched/locked value audible while changing its stored value.
+    // Unchanged knobs/options must not restart ramps or disturb a RING tail.
+    for (int i = 0; i < fxbank::kSlotOptions; ++i)
+        if (((next.optionMask >> i) & 1u) != 0 &&
+            (changedType || ((old.optionMask >> i) & 1u) == 0 || old.options[i] != next.options[i]))
+            setFxOption(s, slot, next.type, i, next.options[i]);
+    for (int k = 0; k < base::kEffectKnobs; ++k)
+        if (changedType || old.params[k] != next.params[k])
+            setFxKnob(s, slot, next.type, k, next.params[k]);
+    old.optionMask = next.optionMask;
+}
+
 void Engine::setFxType(int s, int slot, int type) noexcept
 {
     if (! validFxSlot(slot))

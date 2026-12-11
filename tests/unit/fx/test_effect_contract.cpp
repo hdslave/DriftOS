@@ -7,6 +7,7 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "fx/FxShell.h"
+#include "fx/FxProcessor.h"
 #include "fx/effects/GainTest.h"
 
 #include <catch_amalgamated.hpp>
@@ -157,6 +158,54 @@ TEST_CASE("fx.contract: every registered effect in every slot kind and sample ra
                 else
                     CHECK(first == lat->latencySamples());
             }
+        }
+    }
+}
+
+TEST_CASE("fx.contract: every slot effect survives a live parameter sweep without allocation or nonfinite audio", "[fx][automation]")
+{
+    for (const auto& d : EffectRegistry::builtin().all())
+    {
+        if (d.id == "plugin") // third-party DSP has its own host contract
+            continue;
+        for (const auto kind : {SlotKind::Insert, SlotKind::Send, SlotKind::Master})
+        {
+            if (! allows(d.slots, kind))
+                continue;
+            INFO(d.id << " / " << static_cast<int>(kind));
+            const EffectDescriptor* types[] = {&d};
+            FxProcessor p;
+            p.build(kind, types);
+            REQUIRE(p.prepare(48000.0, N));
+            for (int k = 0; k < base::kEffectKnobs; ++k)
+                if (! d.params[static_cast<std::size_t>(k)].empty())
+                    p.setParam(0, k, 0.5f);
+            p.requestType(0);
+            ProcessContext ctx{48000.0, 123.0, true, 1u, {}, 0};
+            ctx.triggerOffset.fill(-1);
+            ctx.triggerOffset[0] = 0;
+            alignas(16) float l[N], r[N];
+            bool ok = true;
+            {
+                base::rt::ScopedRealtimeThread rt;
+                for (int b = 0; b < 384; ++b)
+                {
+                    // A long, deterministic stream exercises the same instance throughout; no reset at edits.
+                    for (int k = 0; k < base::kEffectKnobs; ++k)
+                        if (! d.params[static_cast<std::size_t>(k)].empty() && (b + k) % 3 == 0)
+                            p.setParam(0, k, static_cast<float>((b * 17 + k * 23) & 127) / 127.0f);
+                    for (int i = 0; i < N; ++i)
+                    {
+                        const float t = static_cast<float>(b * N + i);
+                        l[i] = 0.12f * std::sin(t * 0.031f) + 0.09f * std::sin(t * 0.189f);
+                        r[i] = 0.11f * std::sin(t * 0.037f) + 0.08f * std::sin(t * 0.151f);
+                    }
+                    p.process(l, r, ctx);
+                    for (int i = 0; i < N; ++i)
+                        ok = ok && std::isfinite(l[i]) && std::isfinite(r[i]);
+                }
+            }
+            CHECK(ok);
         }
     }
 }

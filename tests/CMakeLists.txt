@@ -232,3 +232,9 @@ add_dependencies(bench_plugin clap_behaviour_fixture sp16_example_synth)
 target_compile_definitions(bench_plugin PRIVATE CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
 
 app_use_lv2_fixture(bench_plugin)
+
+# Render fingerprints for comparing unchanged FX character on the same toolchain/architecture.
+add_executable(fx_static_fingerprint bench/fx_static_fingerprint.cpp)
+target_link_libraries(fx_static_fingerprint PRIVATE app::fx)
+target_include_directories(fx_static_fingerprint PRIVATE ${PROJECT_SOURCE_DIR}/src)
+app_target_defaults(fx_static_fingerprint)

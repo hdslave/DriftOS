@@ -227,6 +227,7 @@ void PlateReverb::reset() noexcept // the original's rv_init (the knob values ar
     sCur_ = k_ * (0.4f + 0.8f * v_[1]);
     setLengths(sCur_);
     tune();
+    preCur_ = preLen_;
     fbCur_ = feedbackOf(v_[2]);
     clear();
     asleep_ = true;
@@ -271,6 +272,7 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
     const int mapCap = static_cast<int>(mapL.mask);
     const float dampc = dampC_, bw = bw_, hpc = hpC_, lfoInc = lfoInc_;
     const int prel = preLen_;
+    const bool preMoves = preCur_ != prel;
     float lfo = lfo_, band = band_, dampL = dampL_, hpL = hpL_, dampR = dampR_, hpR = hpR_, tankL = tankL_,
           tankR = tankR_;
     std::uint32_t t = w_;
@@ -283,6 +285,11 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
         // PRE DELAY: delay the reverb feed
         pre.p[t & pre.mask] = in;
         in = rd<Guard>(pre, t, static_cast<std::uint32_t>(prel));
+        if (preMoves)
+        {
+            const float old = rd<Guard>(pre, t, static_cast<std::uint32_t>(preCur_));
+            in = old + (in - old) * (static_cast<float>(s) / static_cast<float>(n));
+        }
         // input bandwidth low-pass (TONE) and the four series diffusers
         band += bw * (in - band);
         float x = band;
@@ -439,7 +446,7 @@ bool PlateReverb::fourAtATime() const noexcept
     {
         return static_cast<std::uint32_t>(age) + (kGroup - 1) > mask;
     };
-    if (wraps(preLen_, line_[kPre].mask))
+    if (wraps(preLen_, line_[kPre].mask) || wraps(preCur_, line_[kPre].mask))
         return false;
     // taps 0, 1, 4 read the d1 lines, 2 and 5 the ap2 lines, 3 and 6 the d2 lines (each side's lines are one size).
     // Every tap is at least 1 (scl()), so the ap2 lines, read one sample on, are never read ahead of their frame.
@@ -472,6 +479,7 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
     const int mapCap = static_cast<int>(mapL.mask);
     const float dampc = dampC_, bw = bw_, hpc = hpC_, lfoInc = lfoInc_;
     const auto prel = static_cast<std::uint32_t>(preLen_);
+    const bool preMoves = preCur_ != preLen_;
     const auto u = [](int v) noexcept { return static_cast<std::uint32_t>(v); };
     float lfo = lfo_, band = band_, dampL = dampL_, hpL = hpL_, dampR = dampR_, hpR = hpR_, tankL = tankL_,
           tankR = tankR_;
@@ -504,6 +512,13 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
         put4(pre, t, (F32x4::load(inL + s) + F32x4::load(inR + s)) * 0.5f);
         alignas(16) float fed[kGroup];
         take4(pre, t - prel).store(fed);
+        if (preMoves)
+        {
+            const F32x4 old = take4(pre, t - u(preCur_));
+            const F32x4 mix = (F32x4::splat(static_cast<float>(s)) + F32x4::set(0.0f, 1.0f, 2.0f, 3.0f)) *
+                              (1.0f / static_cast<float>(n));
+            (old + (F32x4::load(fed) - old) * mix).store(fed);
+        }
         for (float& v : fed)
         {
             band += bw * (v - band);
@@ -630,6 +645,7 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
             setLengths(sCur_);
         }
         fb0 = fb1;
+        preCur_ = preLen_;
         if (pin < kSilentIn) // still silent: exact zeros out
         {
             for (int s = 0; s < n; ++s)
@@ -661,6 +677,7 @@ template <bool Vector> void PlateReverb::run(float* left, float* right) noexcept
         pwet = runBlockVector(left, right, left, right, fb0, dfb);
     else
         pwet = runBlock<false>(left, right, left, right, fb0, dfb, mv, s0, ds);
+    preCur_ = preLen_;
     if (! primed_ && w_ >= guardUntil_)
         primed_ = true;
     if (mv)

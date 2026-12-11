@@ -174,6 +174,32 @@ TEST_CASE("fx.imager: MONO BASS takes the low side content out, keeps the high",
     CHECK(db(level(high.l, 2000.0, from, len) / 0.5) == Catch::Approx(0.0).margin(0.5));
 }
 
+TEST_CASE("fx.imager: live MONO BASS and AIR edits start from the previous side signal", "[fx][imager][automation]")
+{
+    auto e = make<fx::StereoImager>({0.5f, 0.0f, 0.0f, 0.0f, 0.5f, 1.0f});
+    Stereo in(N);
+    std::fill(in.l.begin(), in.l.end(), 0.2f);
+    std::fill(in.r.begin(), in.r.end(), -0.2f);
+    auto out = run(*e, in);
+    e->setParam(2, 1.0f);
+    const auto enabled = run(*e, in);
+    CHECK(enabled.l.front() == Catch::Approx(out.l.back()).margin(1e-6));
+    CHECK(enabled.r.front() == Catch::Approx(out.r.back()).margin(1e-6));
+    for (int b = 0; b < 64; ++b)
+        out = run(*e, in);
+    e->setParam(2, 0.0f);
+    const auto disabled = run(*e, in);
+    CHECK(disabled.l.front() == Catch::Approx(out.l.back()).margin(1e-4));
+    CHECK(disabled.r.front() == Catch::Approx(out.r.back()).margin(1e-4));
+    out = run(*e, in);
+    CHECK(out.l.front() == Catch::Approx(in.l.front()).margin(1e-6));
+    CHECK(out.r.front() == Catch::Approx(in.r.front()).margin(1e-6));
+    e->setParam(3, 1.0f);
+    const auto air = run(*e, in);
+    CHECK(air.l.front() == Catch::Approx(out.l.back()).margin(1e-6));
+    CHECK(air.r.front() == Catch::Approx(out.r.back()).margin(1e-6));
+}
+
 namespace
 {
 float shiftV(int i) // the SHIFT knob's step i (−100 … 100)
@@ -181,6 +207,24 @@ float shiftV(int i) // the SHIFT knob's step i (−100 … 100)
     return static_cast<float>(i + 100) / 200.0f;
 }
 } // namespace
+
+TEST_CASE("fx.freqshift: live ring and feedback edits preserve the first sample", "[fx][freqshift][automation]")
+{
+    auto unchanged = make<fx::FreqShifter>({0.645f, 0.0f, 0.37f, 0.0f, 0.0f, 0.5f});
+    auto edited = make<fx::FreqShifter>({0.645f, 0.0f, 0.37f, 0.0f, 0.0f, 0.5f});
+    const auto signal = sine(440.0, 0.3, 0.3f);
+    run(*unchanged, signal);
+    run(*edited, signal);
+    Stereo in(N);
+    for (int i = 0; i < N; ++i)
+        in.l[i] = in.r[i] = 0.3f * static_cast<float>(std::sin(0.15 * static_cast<double>(i)));
+    edited->setParam(1, 0.8f);
+    edited->setParam(4, 1.0f);
+    const auto before = run(*unchanged, in), after = run(*edited, in);
+    CHECK(after.l.front() == Catch::Approx(before.l.front()).margin(1e-6));
+    CHECK(after.r.front() == Catch::Approx(before.r.front()).margin(1e-6));
+    CHECK(finite(after));
+}
 
 TEST_CASE("fx.freqshift: the laws", "[fx][freqshift]")
 {

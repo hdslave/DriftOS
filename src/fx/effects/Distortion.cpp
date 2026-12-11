@@ -82,6 +82,7 @@ void Distortion::initKernel(int fs) noexcept // 0xfa36c
     hp_.p = kFMin;
     pre_.p = kFMax;
     pThr_ = kTenth;
+    snapControls();
 }
 
 void Distortion::prepare(double sampleRate, int)
@@ -197,6 +198,18 @@ void Distortion::reset() noexcept // slot 27 0x115b0c: kernel slot 2 re-init, th
     initKernel((quirks_ & kDistQuirkFixed44k) != 0 ? 44100 : static_cast<int>(fs_));
     for (int k = 0; k < base::kKnobs; ++k)
         apply(k, stored_[k]);
+    snapControls();
+}
+
+void Distortion::snapControls() noexcept
+{
+    driveCur_ = drive_;
+    blendCur_ = blend_;
+    for (auto* pole : {&out_, &hp_, &pre_})
+    {
+        pole->aCur = pole->a;
+        pole->bCur = pole->b;
+    }
 }
 
 float Distortion::shape(float y, float drive, float blend) noexcept
@@ -217,6 +230,26 @@ void Distortion::highPass(float* l, float* r) noexcept
     APP_FX_NOFUSE
     constexpr int n = base::kBlockFrames;
     const float a = hp_.a, b = hp_.b;
+    if (hp_.aCur != a || hp_.bCur != b)
+    {
+        float ac = hp_.aCur, bc = hp_.bCur;
+        const float da = (a - ac) / static_cast<float>(n), db = (b - bc) / static_cast<float>(n);
+        float zl = hp_.z[0], zr = hp_.z[1];
+        for (int i = 0; i < n; ++i)
+        {
+            zl = bc * l[i] + ac * zl;
+            l[i] -= zl;
+            zr = bc * r[i] + ac * zr;
+            r[i] -= zr;
+            ac += da;
+            bc += db;
+        }
+        hp_.z[0] = zl;
+        hp_.z[1] = zr;
+        hp_.aCur = a;
+        hp_.bCur = b;
+        return;
+    }
     if (! scalar_) // L/R lanes (base::simd), bit-equal
     {
         using base::simd::F32x2;
@@ -249,6 +282,26 @@ void Distortion::lowPass(OnePole& f, float* l, float* r) noexcept
     APP_FX_NOFUSE
     constexpr int n = base::kBlockFrames;
     const float a = f.a, b = f.b;
+    if (f.aCur != a || f.bCur != b)
+    {
+        float ac = f.aCur, bc = f.bCur;
+        const float da = (a - ac) / static_cast<float>(n), db = (b - bc) / static_cast<float>(n);
+        float yl = f.z[0], yr = f.z[1];
+        for (int i = 0; i < n; ++i)
+        {
+            yl = bc * l[i] + ac * yl;
+            l[i] = yl;
+            yr = bc * r[i] + ac * yr;
+            r[i] = yr;
+            ac += da;
+            bc += db;
+        }
+        f.z[0] = yl;
+        f.z[1] = yr;
+        f.aCur = a;
+        f.bCur = b;
+        return;
+    }
     if (! scalar_) // L/R lanes (base::simd), bit-equal
     {
         using base::simd::F32x2;
@@ -329,6 +382,18 @@ void Distortion::clipStage(float* x) noexcept
     APP_FX_NOFUSE
     constexpr int n = base::kBlockFrames;
     const float d = drive_, bl = blend_;
+    if (driveCur_ != d || blendCur_ != bl)
+    {
+        float dc = driveCur_, bc = blendCur_;
+        const float dd = (d - dc) / static_cast<float>(n), db = (bl - bc) / static_cast<float>(n);
+        for (int i = 0; i < n; ++i)
+        {
+            x[i] = shape(x[i], dc, bc);
+            dc += dd;
+            bc += db;
+        }
+        return; // both channels start at the same controls; process() commits them after the second
+    }
     if (! scalar_) // four lanes (base::simd), bit-equal to shape()
     {
         using base::simd::F32x4;
@@ -351,11 +416,15 @@ void Distortion::clipStage(float* x) noexcept
 
 void Distortion::process(float* left, float* right, const ProcessContext&) noexcept // kernel process 0xfa78c
 {
+    if (quirks_ == kQuirkProfileReference)
+        snapControls(); // preserve the documented reference behaviour exactly
     highPass(left, right);
     lowPass(pre_, left, right);
     autoGainStage(left, right);
     clipStage(left);
     clipStage(right);
+    driveCur_ = drive_;
+    blendCur_ = blend_;
     lowPass(out_, left, right);
 }
 } // namespace fx

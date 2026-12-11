@@ -70,7 +70,7 @@ void ChannelEq::clearState() noexcept
     midQ_.snap(logValue(midQ(v_[8])));
     const float out = gainDb(v_[5]);
     out_.snap(out == 0.0f ? 1.0f : dsp::strip::dbToGain(out));
-    design();
+    design(0x1fu, true);
 }
 
 void ChannelEq::reset() noexcept
@@ -130,30 +130,44 @@ void ChannelEq::setOption(int which, int value) noexcept
         clearState();
 }
 
-void ChannelEq::designCut(int stage, bool on, dsp::strip::Svf::Shape shape, float logHz) noexcept
+void ChannelEq::designCut(int stage, bool on, dsp::strip::Svf::Shape shape, float logHz, bool snap) noexcept
 {
     auto& cut = band_[stage];
+    float& mix = cutMix_[stage == 0 ? 0 : 1];
     if (on)
+    {
         cut.design(shape, fs_, std::exp2(static_cast<double>(logHz)), 0.7071, 0.0);
-    if (on != cut.on)
-        cut.clear();
+        if (! cut.on && mix == 0.0f)
+            cut.clear();
+    }
+    if (snap)
+    {
+        mix = on ? 1.0f : 0.0f;
+        if (! on)
+            cut.clear();
+    }
     cut.on = on;
 }
 
-// Asked every sub-block; each switch takes a library rounding, so it is kept per knob value.
-bool ChannelEq::cutsChanged() const noexcept
+// The cuts' on/off state is cached per knob value, not recalculated every sub-block.
+unsigned ChannelEq::changedCuts() const noexcept
 {
-    return loCutOn_.get(v_[0], lowCutOn) != band_[0].on || hiCutOn_.get(v_[base::kKnobs], highCutOn) != band_[4].on;
+    return (loCutOn_.get(v_[0], lowCutOn) != band_[0].on ? 1u : 0u) |
+           (hiCutOn_.get(v_[base::kKnobs], highCutOn) != band_[4].on ? 1u << 4 : 0u);
 }
 
-void ChannelEq::design() noexcept
+void ChannelEq::design(unsigned mask, bool snap) noexcept
 {
-    designCut(0, loCutOn_.get(v_[0], lowCutOn), dsp::strip::Svf::HighPass, frequency_[0].cur);
-    designCut(4, hiCutOn_.get(v_[base::kKnobs], highCutOn), dsp::strip::Svf::LowPass, frequency_[4].cur);
+    if ((mask & 1u) != 0)
+        designCut(0, loCutOn_.get(v_[0], lowCutOn), dsp::strip::Svf::HighPass, frequency_[0].cur, snap);
+    if ((mask & (1u << 4)) != 0)
+        designCut(4, hiCutOn_.get(v_[base::kKnobs], highCutOn), dsp::strip::Svf::LowPass, frequency_[4].cur, snap);
     static constexpr dsp::strip::Svf::Shape kShape[3] = {dsp::strip::Svf::LowShelf, dsp::strip::Svf::Bell,
                                                          dsp::strip::Svf::HighShelf};
     for (int b = 0; b < 3; ++b)
     {
+        if ((mask & (1u << (b + 1))) == 0)
+            continue;
         auto& f = band_[b + 1];
         const bool on = gain_[b].cur != 0.0f; // exactly 0 dB = skipped (bit-exact)
         if (on)
@@ -168,9 +182,9 @@ void ChannelEq::design() noexcept
 bool ChannelEq::idleTail() noexcept
 {
     float m = 0.0f;
-    for (const auto& b : band_)
-        if (b.on)
-            m = std::max(m, b.stateMax());
+    for (int i = 0; i < kStages; ++i)
+        if (band_[i].on || (i == 0 && cutMix_[0] != 0.0f) || (i == 4 && cutMix_[1] != 0.0f))
+            m = std::max(m, band_[i].stateMax());
     if (m > 1.0e-9f)
         return false;
     for (auto& b : band_)
@@ -189,8 +203,9 @@ bool ChannelEq::idleTail() noexcept
     moved = moved || midQ_.moving();
     midQ_.snap(midQ_.target);
     out_.snap(out_.target);
-    if (moved || cutsChanged())
-        design();
+    if (moved || changedCuts() != 0 || cutMix_[0] != (band_[0].on ? 1.0f : 0.0f) ||
+        cutMix_[1] != (band_[4].on ? 1.0f : 0.0f))
+        design(0x1fu, true);
     return true;
 }
 
@@ -202,23 +217,76 @@ template <bool Vector> void ChannelEq::run(float* left, float* right) noexcept
         return; // idle: zeros in, zeros out
     for (int s = 0; s < n; s += dsp::strip::kSub)
     {
-        bool changed = false;
-        for (auto& g : gain_)
-            changed = g.step() || changed;
-        for (auto& f : frequency_)
-            changed = f.step() || changed;
-        changed = midQ_.step() || changed;
-        if (changed || cutsChanged())
-            design();
-        Svf* active[kStages]; // the stages that are on, in their order
-        int count = 0;
-        for (auto& b : band_)
-            if (b.on)
-                active[count++] = &b;
-        if (Vector)
-            Svf::cascade(active, count, left + s, right + s, dsp::strip::kSub);
+        unsigned changed = changedCuts();
+        for (int i = 0; i < 3; ++i)
+            if (gain_[i].step())
+                changed |= 1u << (i + 1);
+        for (int i = 0; i < kStages; ++i)
+            if (frequency_[i].step())
+                changed |= 1u << i;
+        if (midQ_.step())
+            changed |= 1u << 2;
+        if (changed != 0)
+            design(changed); // expensive filter design only for the bands that actually moved
+        const bool fading = cutMix_[0] != (band_[0].on ? 1.0f : 0.0f) ||
+                            cutMix_[1] != (band_[4].on ? 1.0f : 0.0f);
+        if (fading)
+        {
+            // Only a transitioning sub-block leaves the paired SIMD cascade.
+            // Preserve the old filter tail and move the blend continuously.
+            float* l = left + s;
+            float* r = right + s;
+            constexpr int sub = dsp::strip::kSub;
+            for (int stage = 0; stage < kStages; ++stage)
+            {
+                auto& band = band_[stage];
+                const int cut = stage == 0 ? 0 : (stage == 4 ? 1 : -1);
+                const float target = band.on ? 1.0f : 0.0f;
+                if (cut >= 0 && cutMix_[cut] != target)
+                {
+                    float dryL[sub], dryR[sub];
+                    for (int i = 0; i < sub; ++i)
+                    {
+                        dryL[i] = l[i];
+                        dryR[i] = r[i];
+                    }
+                    if (Vector)
+                        band.process(l, r, sub);
+                    else
+                        band.processScalar(l, r, sub);
+                    float mix = cutMix_[cut];
+                    const float step = (target > mix ? 1.0f : -1.0f) / static_cast<float>(n);
+                    for (int i = 0; i < sub; ++i)
+                    {
+                        l[i] = dryL[i] + (l[i] - dryL[i]) * mix;
+                        r[i] = dryR[i] + (r[i] - dryR[i]) * mix;
+                        mix = std::clamp(mix + step, 0.0f, 1.0f);
+                    }
+                    cutMix_[cut] = mix;
+                    if (mix == 0.0f)
+                        band.clear();
+                }
+                else if (band.on)
+                {
+                    if (Vector)
+                        band.process(l, r, sub);
+                    else
+                        band.processScalar(l, r, sub);
+                }
+            }
+        }
         else
-            Svf::cascadeScalar(active, count, left + s, right + s, dsp::strip::kSub);
+        {
+            Svf* active[kStages]; // settled stages use the existing exact SIMD/scalar path
+            int count = 0;
+            for (auto& b : band_)
+                if (b.on)
+                    active[count++] = &b;
+            if (Vector)
+                Svf::cascade(active, count, left + s, right + s, dsp::strip::kSub);
+            else
+                Svf::cascadeScalar(active, count, left + s, right + s, dsp::strip::kSub);
+        }
     }
     if (Vector)
         out_.apply(left, right, n);

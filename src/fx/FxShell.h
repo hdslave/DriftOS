@@ -175,7 +175,7 @@ private:
     int paramCount_ = base::kKnobs;
     float params_[base::kEffectKnobs]{};
     int options_[kMaxOptions]{};
-    std::uint32_t optionSet_ = 0;
+    std::uint32_t paramSet_ = 0, optionSet_ = 0;
     std::uint32_t pendingQuirks_ = kQuirkProfileSixteen;
     bool clearPending_ = false, everActivated_ = false;
 
