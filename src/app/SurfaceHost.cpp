@@ -262,7 +262,6 @@ void SurfaceHost::readSettings()
         return;
     const auto get = [this](std::string_view key) { return static_cast<int>(std::lround(settings_->get(key, 0))); };
     surface::SurfaceOptions o = router_.options();
-    o.feel.velocityOn = get("pads.velocity") != 0;
     o.feel.curve = static_cast<domain::VelocityCurve>(std::clamp(get("pads.velocityCurve"), 0,
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec

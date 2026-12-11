@@ -123,6 +123,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         auto p = e.envelope(t.scene, t.track);
         if (mod::applyParam(p, f, v))
             e.setEnvelope(t.scene, t.track, p);
+        if (id == ParamId::EnvVelocitySensitive) // also a PLUGIN track's (midi_rt/TxTrack)
+            e.midi().setTrackParam(t.scene, t.track, id, v);
         return true;
     }
 

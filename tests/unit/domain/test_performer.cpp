@@ -86,8 +86,8 @@ TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder
     CHECK(domain::applyVelocityCurve(1, VelocityCurve::Hard3, 100) == 1); // a hit never becomes silent
     CHECK(domain::applyVelocityCurve(127, VelocityCurve::Hard3, 100) == 127);
     CHECK(domain::applyVelocityCurve(10, VelocityCurve::Fixed, 90) == 90);
-    CHECK(domain::padVelocity(10, {VelocityCurve::Linear, 100, false}) == 127);
-    CHECK(domain::padVelocity(0, {VelocityCurve::Linear, 100, false}) == 0);
+    CHECK(domain::padVelocity(10, {VelocityCurve::Linear, 100}) == 10); // no machine-wide switch: the track decides
+    CHECK(domain::padVelocity(0, {VelocityCurve::Linear, 100}) == 0);
 }
 
 TEST_CASE("aftertouch feel: the defaults pass pad pressure through; THRESHOLD, SENSITIVITY and CURVE shape it",
@@ -148,7 +148,7 @@ TEST_CASE("pad state and notes reach the engine's note router")
     r.settle();
     CHECK_FALSE(r.engine->router().padState().shift);
 
-    r.perf.setFeel({domain::VelocityCurve::Fixed, 77, true});
+    r.perf.setFeel({domain::VelocityCurve::Fixed, 77});
     CHECK(r.perf.padPress(3, 20) == 77);
     CHECK(r.perf.padPress(-1, 20) == 0);
     CHECK(r.perf.padPress(base::kPads, 20) == 0);

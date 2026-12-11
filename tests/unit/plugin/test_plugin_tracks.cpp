@@ -475,3 +475,40 @@ TEST_CASE("plugin tracks: a plug-in that will not start is tried once, stays in 
         rig.block();
     rig.bridge->collect();
 }
+
+TEST_CASE("plugin tracks: TRACK SETTING VELOCITY OFF plays every note at full velocity, ON at the note's own",
+          "[plugin][engine][velocity]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    const auto at = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kTrack});
+    const float soft = 0.5f * 40.0f / 127.0f; // the fixture's L level for a velocity-40 note
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+        rig.block();
+        CHECK(rig.e->midi().track(0, kTrack).velocitySensitive); // ON by default, as on every stock track
+
+        rig.note(40);
+        rig.block();
+        CHECK(rig.block() == Catch::Approx(soft).margin(1e-3));
+
+        REQUIRE(rig.bridge->setParam(params::ParamId::EnvVelocitySensitive, at, 0.0f)); // VELOCITY OFF
+        rig.block();
+        CHECK_FALSE(rig.e->midi().track(0, kTrack).velocitySensitive);
+        CHECK(rig.e->envelope(0, kTrack).velocitySensitive == false); // the SAMPLE side keeps the same switch
+        rig.note(40);
+        rig.block();
+        CHECK(rig.block() == Catch::Approx(0.5f).margin(1e-3)); // full velocity
+
+        REQUIRE(rig.bridge->setParam(params::ParamId::EnvVelocitySensitive, at, 1.0f)); // back ON
+        rig.block();
+        rig.note(40);
+        rig.block();
+        CHECK(rig.block() == Catch::Approx(soft).margin(1e-3));
+    }
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}

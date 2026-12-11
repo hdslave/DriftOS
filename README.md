@@ -196,11 +196,16 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
 - **Notes on PLUGIN tracks.** A PLUGIN track's steps play notes the way a MIDI track's do: NOTE, up to three more
   above it (NOTE2–4) and LENGTH. Set them for the track on the **NOTE** card of its TRACK MENU, and for one step by
-  holding the step and turning the knob. A step always plays at its own velocity, and the track's NOTE (60 by default)
-  is the root for its steps, pads and keys. With REC on, the keys you play on a step are recorded as its chord, with
+  holding the step and turning the knob. A step plays at its own velocity, and the track's NOTE (60 by default)
+  is the root for its steps, pads and keys. With the track's TRACK SETTING **VELOCITY** OFF, its steps, pads and
+  keys all play at full velocity; the steps keep the velocity they were recorded with, so turning it back ON brings
+  the dynamics back. With REC on, the keys you play on a step are recorded as its chord, with
   the loudest velocity and the length you held them; a pad played in SCALE pad mode is recorded with its note. The
   notes a MIDI file import writes on the track's steps play too. NOTE2–4 play on pads as well; a MIDI IN key plays
   alone.
+- **VELOCITY follows LOOP on sample tracks**, as the stock unit sets it: a one-shot plays at the pad's velocity and a
+  loop at a fixed level. Setting a sample track to LOOP turns its TRACK SETTING VELOCITY OFF, and setting it back to
+  one-shot turns it ON. Set VELOCITY yourself afterwards for anything else; one UNDO takes back both.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, External Synth
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,

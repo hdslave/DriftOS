@@ -252,7 +252,8 @@ constexpr Setting kSettings[] = {
     // v2: the input AUDIO INPUT BPM and the AUDIO IN sync hear (an input code, model/InputCodes.h; 0 = LINE IN).
     integer("sync.audioSource", "AUDIO IN SOURCE", 0, 51, 0),
     // ---- pads, metronome, lamps (v1 track.cpp, settings.cpp, transport.cpp)
-    choice("pads.velocity", "PAD VELOCITY", lOffOn, 1), // ON, as the stock unit plays its pads out of the box
+    // No PAD VELOCITY: as on the stock unit, each track decides with TRACK SETTING VELOCITY (env.velocitySensitive);
+    // PAD CURVE FIXED plays every pad at one velocity. A saved pads.velocity is ignored.
     choice("pads.velocityCurve", "PAD CURVE", lCurve, 3),
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),

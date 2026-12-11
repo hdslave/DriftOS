@@ -186,10 +186,10 @@ TEST_CASE("surface in the app: panel pad pressure reaches the audio engine and c
     CHECK(engine.engine().router().padPressure()[0] == 0);
 }
 
-TEST_CASE("surface in the app: PAD VELOCITY is ON by default: a pad plays at its hit's velocity, on both pad paths")
+TEST_CASE("surface in the app: a pad plays at its hit's velocity, on both pad paths; there is no machine-wide PAD VELOCITY")
 {
-    // As the stock unit (OS 1.6) plays a sample track out of the box: a soft hit sounds soft. OFF (set in UTILITY ›
-    // PADS & STRIP) plays every hit at 127; both the panel's fast path (PadTriggers) and the surface's own pads follow.
+    // As on the stock unit (OS 1.6), each track decides with its TRACK SETTING VELOCITY whether its sound follows the
+    // hit; the pads always pass the hit's velocity on. A pads.velocity saved by an older DriftOS changes nothing.
     const bool direct = GENERATE(false, true);
     CAPTURE(direct);
     edit::CommandBus bus;
@@ -217,15 +217,13 @@ TEST_CASE("surface in the app: PAD VELOCITY is ON by default: a pad plays at its
     };
 
     auto& values = gui.shell().values();
-    CHECK(values.get("pads.velocity", 0) == 1);
-    CHECK(gui.surface().router().options().feel.velocityOn);
+    CHECK(values.spec("pads.velocity") == nullptr); // no UTILITY row
     CHECK(hit(40) == 40);
     CHECK(hit(120) == 120);
 
-    values.set("pads.velocity", 0, 0); // PAD VELOCITY OFF: every hit at full velocity
+    values.set("pads.velocity", 0, 0); // what an older DriftOS saved for PAD VELOCITY OFF
     gui.surface().frame(now += 1000.0, nullptr);
-    CHECK_FALSE(gui.surface().router().options().feel.velocityOn);
-    CHECK(hit(40) == 127);
+    CHECK(hit(40) == 40);
 }
 
 TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad at its level")
