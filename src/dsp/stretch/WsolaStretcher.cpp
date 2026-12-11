@@ -143,7 +143,9 @@ void WsolaStretcher::synthesise(std::int64_t anaStart, int anaHop) noexcept
     const Geometry& g = geometry();
     const int w = g.window, hs = g.hop, overlap = w - hs, delta = g.search;
     std::int64_t actual = anaStart;
-    if (anaHop > 0 && delta > 0)
+    // A grain that starts exactly where the previous one continues (every grain at time ratio 1, pitch 1) is its own
+    // best match: searching could only pull it off the input by a few frames, so skip the search.
+    if (anaHop > 0 && delta > 0 && anaStart != prevActual_ + hs)
     {
         // The template: the natural continuation of the previous grain over the overlap.
         float* t = tmpl_.data();
