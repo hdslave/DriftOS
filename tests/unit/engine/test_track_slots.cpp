@@ -1094,4 +1094,8 @@ TEST_CASE("tracks: a plug-in that replaces another starts with its own peak", "[
     h.run(5);
     CHECK(h.side.slots.peakNs(13) < 1'000'000);
     CHECK(light.calls.load() == 5);
+    // With two units every plug-in track is timed in every block, so a cost that rises shows at once.
+    b.cost.store(2000);
+    h.run(1);
+    CHECK(h.side.slots.peakNs(14) > 1'500'000);
 }
