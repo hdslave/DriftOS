@@ -137,6 +137,16 @@ class InstallerTests(unittest.TestCase):
             install(self.root, p, review, self.backup)
         self.assertEqual(self.get("driftos"), b"new user modification")
 
+    def test_previously_current_file_changed_after_review(self):
+        p = package()
+        self.put("autoexec.bin", p.files["autoexec.bin"])
+        review = plan(self.root, p)
+        self.put("autoexec.bin", b"user changed menu")
+        with self.assertRaises(Refused):
+            install(self.root, p, review, self.backup)
+        self.assertEqual(self.get("autoexec.bin"), b"user changed menu")
+        self.assertFalse((self.root / "driftos").exists())
+
     def test_interrupted_update_restores_only_installer_files(self):
         self.put("driftos", b"old app")
         self.put("driftos-data/driftos/Projects/track", b"music")
@@ -191,6 +201,25 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaises(Refused):
             plan(self.root, package())
         self.assertEqual(list(outside.iterdir()), [])
+
+
+
+class DriveDiscoveryTests(unittest.TestCase):
+    def test_linux_only_writable_external_non_system_volumes(self):
+        import drives
+        def partition(name, mount, **kwargs):
+            return dict(name=name, type="part", fstype="vfat", fsver="FAT32", uuid=name,
+                        label=name, mountpoints=[mount], ro=False, **kwargs)
+        data = {"blockdevices": [
+            {"name": "sda", "type": "disk", "tran": "usb", "children": [
+                partition("sda1", "/boot/efi"), partition("sda2", "/media/system-drive")]},
+            {"name": "sdb", "type": "disk", "tran": "usb", "children": [
+                partition("sdb1", "/media/SP16"), partition("sdb2", "/media/EFI", parttype="c12a7328-f81f-11d2-ba4b-00a0c93ec93b")]},
+            {"name": "sdc", "type": "disk", "tran": "sata", "children": [partition("sdc1", "/mnt/internal")]},
+            {"name": "sdd", "type": "disk", "tran": "usb", "ro": True, "children": [partition("sdd1", "/media/readonly")]},
+        ]}
+        with patch("drives.command", return_value=json.dumps(data).encode()), patch("pathlib.Path.is_mount", return_value=True):
+            self.assertEqual([d.label for d in drives.linux_drives()], ["sdb1"])
 
 
 if __name__ == "__main__":

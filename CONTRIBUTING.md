@@ -19,6 +19,23 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 - **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
   derived from disassembly. Test data is generated.
 
+## Release requirement: DriftOS Setup
+
+Every new tagged release (including previews) must ship the desktop Setup applications alongside the stick ZIP:
+
+- `DriftOS-Setup-macOS-universal.zip` (Intel and Apple Silicon in one app)
+- `DriftOS-Setup-Windows-x64.exe`
+- `DriftOS-Setup-Linux-x64.tar.gz`
+- `driftos-setup.sha256` (checksums for all three downloads)
+
+The tag's CI builds and smoke-tests these downloads and blocks the draft release if any are missing. Run the
+[installer tests](tools/driftos-setup/README.md#maintenance) when changing the installer or stick package layout.
+Before publishing, check the draft contains the four named assets, test fresh and populated disposable sticks,
+verify interrupted-update recovery and boot on real SP-16 hardware, and document platform signing status.
+Keep the [Quest Markdown manual](docs/quest/README.md), [web manual](docs/quest/index.html), and generated stick
+`INSTALL.txt` aligned with the Setup workflow. Do not publish an incomplete asset set or silently fall back to
+replacing entire folders.
+
 ## License of contributions
 
 By submitting a contribution, you license it under AGPL-3.0-only. Contributions under `sdk/sp16-clap`

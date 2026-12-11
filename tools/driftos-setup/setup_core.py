@@ -352,9 +352,15 @@ def _install(root, package, reviewed, backup_root, check, progress):
         if file_hash(p) != c["old"]:
             raise Refused(f"File changed since review: {c['name']}")
         bytes_needed += len(package.files[c["name"]]) + (p.stat().st_size if c["old"] else 0)
+    # A user or another application could change a file that was already
+    # current after the review. Do not report a successful mixed release.
+    for name in reviewed.same:
+        if file_hash(target(root, name)) != sha(package.files[name]):
+            raise Refused(f"File changed since review: {name}")
     if shutil.disk_usage(root).free < bytes_needed + 8*1024*1024:
         raise Refused("Not enough free USB space for staging and recovery.")
     local.mkdir(parents=True, exist_ok=False)
+    check()
     tx.mkdir(parents=True, exist_ok=False)
     for c in reviewed.changes:
         check()
@@ -363,10 +369,13 @@ def _install(root, package, reviewed, backup_root, check, progress):
             if sha(body) != c["old"]:
                 raise Refused("A file changed while backing up.")
             for dest in (tx, local):
+                if dest == tx:
+                    check()
                 write_file(target(dest, "backup/" + c["name"]), body, None)
     journal = {"id": op, "before": reviewed.before, "changes": reviewed.changes,
                "version": package.version}
     write_file(target(local, "recovery.json"), encode(journal), None)
+    check()
     pending = target(root, META + "/pending.json")
     # The OS lock excludes concurrent updates. Publish the complete journal
     # atomically before touching any application files.
@@ -385,8 +394,11 @@ def _install(root, package, reviewed, backup_root, check, progress):
             if c["name"] != MIDI:
                 managed[c["name"]] = c["new"]
         for name in reviewed.same:
-            if name != MIDI and file_hash(target(root, name)) == sha(package.files[name]):
+            if name != MIDI:
+                if file_hash(target(root, name)) != sha(package.files[name]):
+                    raise Refused(f"Previously current file changed during installation: {name}")
                 managed[name] = sha(package.files[name])
+        check()
         record = target(root, META + "/receipt.json")
         write_file(record, encode({"version": package.version, "files": managed}), file_hash(record))
         check()
@@ -441,6 +453,7 @@ def _recover(root, check, progress):
     check()
     record = target(root, META + "/receipt.json")
     write_file(record, encode(j["before"]), file_hash(record))
+    check()
     os.replace(pending, target(tx, "rolled-back.json"))
     flush_dir(tx)
     flush_dir(pending.parent)

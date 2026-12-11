@@ -12,6 +12,7 @@ run everything from the repository root.
 | `sixteen-dump/` | canonical JSON dump of a project (C++, built by `tools/CMakeLists.txt`) |
 | `universal-drift.py` | UNIVERSAL PROJECT LOADING: what changed in freesp16, LiveSP16 and SP-16 APP since the revisions in `src/services/universal/upstreams.tsv` (`--fetch`, `--bump APP`; [guide](../src/services/universal/README.md#when-another-app-changes)) |
 | `quick-tests.py` | the quick check: builds and runs only the tests a change touches (`--list` shows which, `--help` how they are chosen); the full suite stays `ctest --preset <preset>` |
+| [`driftos-setup/`](driftos-setup/README.md) | desktop guided installer; one Mac universal build, Windows and Linux builds, file-level backup/recovery and tests; required in every tagged release |
 | `stick-package.py`, `bundled-plugins.tsv`, `bundled-bootmenu.tsv` | build the app executable, stick ZIP with the pinned VHS boot menu and four pinned CLAP releases, and checksums through `scripts/stick-package.sh` |
 
 

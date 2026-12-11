@@ -137,11 +137,11 @@ jobs:
 
   setup:
     name: Setup (${{ matrix.runner }})
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel, windows-2022, ubuntu-22.04]
+        runner: [macos-15, windows-2022, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -153,17 +153,44 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y xvfb xauth libtk8.6
       - run: python -m pip install -r tools/driftos-setup/requirements-build.txt
       - run: python tools/driftos-setup/test_setup.py
-      - run: python tools/driftos-setup/build.py
+      - name: Window workflow tests (Mac/Windows)
+        if: runner.os != 'Linux'
+        run: python tools/driftos-setup/test_gui.py
+      - name: Window workflow tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python tools/driftos-setup/test_gui.py
+      - name: Universal Mac application
+        if: runner.os == 'macOS'
+        run: python tools/driftos-setup/build.py --universal-mac
+      - name: Native Windows/Linux application
+        if: runner.os != 'macOS'
+        run: python tools/driftos-setup/build.py
       - uses: actions/upload-artifact@v4
         with:
           name: setup-${{ matrix.runner }}
           path: deliverables/setup/*
           if-no-files-found: error
 
+  setup-intel:
+    name: Setup (Intel Mac smoke)
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: setup
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-macos-15
+          path: setup-test
+      - name: Launch the exact same Mac app on Intel
+        run: |
+          ditto -x -k setup-test/DriftOS-Setup-macOS-universal.zip setup-test
+          codesign --verify --deep --strict "setup-test/DriftOS Setup.app"
+          "setup-test/DriftOS Setup.app/Contents/MacOS/DriftOS Setup" --smoke-test
+
   release:
     name: draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, build, sdk, stick, setup]
+    needs: [lint, build, sdk, stick, setup, setup-intel]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -188,8 +215,7 @@ jobs:
       - name: Checksum native installers
         working-directory: release-assets
         run: |
-          test -f DriftOS-Setup-macOS-arm64.zip
-          test -f DriftOS-Setup-macOS-x64.zip
+          test -f DriftOS-Setup-macOS-universal.zip
           test -f DriftOS-Setup-Windows-x64.exe
           test -f DriftOS-Setup-Linux-x64.tar.gz
           sha256sum DriftOS-Setup-* > driftos-setup.sha256
@@ -200,4 +226,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Use DriftOS Setup on macOS, Windows or Linux to install or update an existing FAT32 USB stick; it previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and four CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."
+          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and four CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."

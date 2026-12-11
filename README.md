@@ -400,7 +400,10 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 **DriftOS Setup** (macOS, Windows and Linux) is a guided installer for fresh or
 existing FAT32 USB sticks. It checks the release, previews file replacements,
 backs up files before writing, and preserves user libraries. Use the desktop
-installer from the release when available, or [build it from source](tools/driftos-setup/README.md).
+installer included with every new versioned release: one universal ZIP for Intel and Apple
+Silicon Macs, one Windows executable, or one Linux archive. Open it, choose your
+USB stick and review changes. No Python installation needed. [Setup guide and
+source build instructions](tools/driftos-setup/README.md).
 Never format a stick containing your library; keep an independent backup.
 
 
@@ -409,7 +412,7 @@ GitHub requires sign-in for the download. Inside it, use `driftos-*-stick.zip`. 
 before the rename use the hdslaveOS-SP16 name.
 [Sampler releases](https://github.com/hdslave/DriftOS/releases) · [Builds on main](https://github.com/hdslave/DriftOS/actions/workflows/ci.yml?query=branch%3Amain) · [Build the stick ZIP](#build)
 
-Extract the stick ZIP to the root of a FAT32 USB stick. It contains the sampler, the VHS boot menu
+For manual installation on an empty backed-up FAT32 stick, extract the stick ZIP to its root. It contains the sampler, the VHS boot menu
 (`autoexec.bin`), and the bundled plug-ins. For an existing stick, back up `autoexec.bin` before replacing it.
 Other boot menus can launch DriftOS with their usual splash. The VHS transition uses the menu bundled
 with DriftOS, and rear **POWER** shutdown needs boot menu v1.3.0 or later.
@@ -428,8 +431,7 @@ USB stick/
 └── Presets/Plugins/           shared plug-in user presets
 ```
 
-To update a stick that already holds your library, add the new files to the stick's folders. Do not swap the
-folders. On a Mac, Finder's **Replace** on a folder deletes that folder on the stick and everything in it. Never
+Use DriftOS Setup to update a stick that already holds your library. If updating manually, back up the entire stick and add the new files to the stick's folders. Do not swap the folders. On a Mac, Finder's **Replace** on a folder deletes that folder on the stick and everything in it. Never
 choose it for `driftos-data/`, which holds your projects, samples and settings, or for `Plugins/`. Extract with
 `unzip` in Terminal instead. It adds and overwrites files and removes none. Use the stick's name as it appears
 under `/Volumes`:
@@ -438,7 +440,7 @@ under `/Volumes`:
 unzip -o driftos-<version>-stick.zip -d "/Volumes/<stick name>"
 ```
 
-Windows merges folders of the same name when you copy them, so copying everything onto the stick keeps your library.
+On any platform, a manual copy can overwrite same-name files; check the destination and preserve custom boot menus, plug-ins and presets. Setup is recommended because it previews and backs up replacements.
 
 1. Start the SP-16 without the stick and wait for the stock software to reach its home screen.
 2. Insert the stick. When the boot menu appears, turn **SELECT** to **DriftOS** and press it to launch.
@@ -459,8 +461,7 @@ stick the app is running from.
 
 ### Upgrade an hdslaveOS-SP16 stick
 
-1. Back up the stick with the SP-16 off. Extract the DriftOS stick ZIP at its root, including the new `autoexec.bin`.
-   On a Mac, extract with `unzip` as shown in [Run on the SP-16](#run-on-the-sp-16), not with Finder's **Replace**.
+1. Back up the stick with the SP-16 off. Use DriftOS Setup to review and install the newest release. If the existing boot menu is unrecognized, Setup keeps it by default; to use the bundled menu intentionally, select the boot-menu replacement under **Other options**, review and confirm its backup. For manual updates use `unzip` as shown above, not Finder's **Replace**.
 2. Launch **DriftOS**. The bundled boot menu reuses `hdslaveos-sp16-data/hdslaveos-sp16/` when the new data tree
    contains only the bundled files. It uses `hdslaveos-sp16.conf` when `driftos.conf` is absent. If you already have
    a DriftOS library on the stick, the menu opens that library.
@@ -483,8 +484,7 @@ args=--data_dir=/root/data/hdslaveos-sp16
 
 If your previous configuration uses a custom `data_dir`, put that path in the `args` line.
 
-For later app-only updates, replace `driftos` on the stick with the new executable. Use the full stick ZIP to
-update the boot menu or bundled plug-ins (on a Mac, with `unzip`, as above). New **SAVE TO USB** exports go to
+For later updates, reopen DriftOS Setup. It downloads the full stick ZIP and replaces only selected, changed files. Advanced manual app-only updates can replace `driftos` on the stick after backup. New **SAVE TO USB** exports go to
 `driftos-projects/` on the destination drive. **OPEN** also lists exports in `hdslaveos-sp16-projects/`.
 
 Earlier hdslaveOS-SP16 releases keep their original filenames. The v0.0.2 stick ZIP takes a separate
@@ -690,6 +690,10 @@ The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
+**Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
+`DriftOS-Setup-Windows-x64.exe`, `DriftOS-Setup-Linux-x64.tar.gz`, and `driftos-setup.sha256`.
+CI requires all three platform builds and their smoke tests, including the same Mac app on Intel,
+before creating the draft. Keep both versions of the [Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
 the tag's version. For example, to reproduce `v0.0.5-alpha` locally, export `SP16_RELEASE_SUFFIX=-alpha`
 before running the unit build and stick packager. The stick uses the `driftos` executable and paths.

@@ -152,6 +152,9 @@ class PackageTest(unittest.TestCase):
             install = z.read(f"{DOCS}/INSTALL.txt").decode()
             self.assertIn(f"{DISPLAY} {VERSION}", install)
             self.assertIn(BOOT_IMAGE, install)
+            self.assertIn("DriftOS Setup", install)
+            self.assertIn("Recover update", install)
+            self.assertIn("Never", install)
             self.assertIn("Find the source code at\nhttps://github.com/hdslave/DriftOS\n", install)
             for relative, source in expected.items():
                 self.assertEqual(z.read(f"{DOCS}/{relative}"), (ROOT / source).read_bytes())

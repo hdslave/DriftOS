@@ -32,6 +32,8 @@ def mac_drives():
             d = plistlib.loads(command(["/usr/sbin/diskutil", "info", "-plist", str(p)]))
             if (d.get("MountPoint") != str(p) or d.get("Internal") is not False
                     or d.get("BusProtocol") != "USB"
+                    or d.get("WritableVolume") is False
+                    or d.get("Content", "").upper() in ("EFI", "EFI SYSTEM PARTITION")
                     or d.get("FilesystemName", "").upper() not in ("MS-DOS FAT32", "FAT32")
                     and d.get("FileSystemPersonality", "").upper() not in ("MS-DOS FAT32", "FAT32")):
                 continue
@@ -46,7 +48,7 @@ def windows_drives():
     script = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'FAT32' } | "
               "ForEach-Object { $v = $_; $p = Get-Partition -DriveLetter $v.DriveLetter; "
               "$d = Get-Disk -Number $p.DiskNumber; "
-              "if ($d.BusType -eq 'USB' -and !$d.IsBoot -and !$d.IsSystem -and $v.UniqueId) { "
+              "if ($d.BusType -eq 'USB' -and !$d.IsBoot -and !$d.IsSystem -and !$d.IsReadOnly -and $p.Type -ne 'System' -and $v.UniqueId) { "
               "[pscustomobject]@{ letter=[string]$v.DriveLetter; id=$v.UniqueId; "
               "label=$v.FileSystemLabel } } } | ConvertTo-Json -Compress")
     raw = command(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
@@ -60,19 +62,27 @@ def windows_drives():
 
 
 def linux_drives():
-    raw = command(["lsblk", "--json", "--output", "NAME,TYPE,TRAN,RM,HOTPLUG,FSTYPE,FSVER,UUID,LABEL,MOUNTPOINTS"])
+    raw = command(["lsblk", "--json", "--output", "NAME,TYPE,TRAN,RO,PARTTYPE,FSTYPE,FSVER,UUID,LABEL,MOUNTPOINTS"])
+    system_mounts = {"/", "/boot", "/boot/efi", "/usr", "/var", "/home", "/etc", "/opt", "[SWAP]"}
+    efi_types = {"0xef", "ef", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"}
+    def system_disk(node):
+        return (any(m in system_mounts for m in node.get("mountpoints") or []) or
+                any(system_disk(child) for child in node.get("children", [])))
     def walk(node, external=False):
+        if node.get("ro") in (True, 1, "1"):
+            return
         ext = external or (node.get("type") == "disk" and
                            node.get("tran") == "usb")
         if (ext and node.get("fstype") == "vfat" and node.get("fsver") == "FAT32" and
-                node.get("uuid")):
+                node.get("uuid") and (node.get("parttype") or "").lower() not in efi_types):
             for mount in node.get("mountpoints") or []:
-                if mount and mount != "/" and Path(mount).is_mount():
+                if mount and mount not in system_mounts and Path(mount).is_mount():
                     yield Drive(Path(mount), node["name"] + ":" + node["uuid"], node.get("label") or Path(mount).name)
         for child in node.get("children", []):
             yield from walk(child, ext)
     for node in json.loads(raw)["blockdevices"]:
-        yield from walk(node)
+        if not system_disk(node):
+            yield from walk(node)
 
 
 def list_drives():

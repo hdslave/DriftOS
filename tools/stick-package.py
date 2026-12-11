@@ -358,8 +358,15 @@ def install_text(ident: dict) -> str:
         source_url = f"{build_repo}/tree/{revision}"
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-Use DriftOS Setup from the GitHub release for guided installation and safe file-level updates.
-For manual installation, unzip this archive at the root of a FAT32 USB stick. It installs the boot menu ({BOOT_IMAGE}), the {name}
+Use DriftOS Setup from the GitHub release for guided installation and file-level updates.
+Download the Mac universal ZIP (Intel or Apple Silicon), Windows x64 EXE, or Linux x64 archive.
+Connect a FAT32 USB stick, open Setup, choose the stick and release, then Review changes and Install now or
+Update now. Setup verifies the package and backs up overwritten files on the computer and stick. Never format
+a stick containing your library; keep an independent backup. If a copy is interrupted, reconnect the stick and
+choose Recover update before booting the SP-16. Unknown boot menus and conflicting custom files are kept by default.
+For offline setup, choose Use a downloaded ZIP with this stick ZIP and its matching SHA-256 file.
+
+For manual installation on an empty, backed-up FAT32 USB stick, unzip this archive at its root. It installs the boot menu ({BOOT_IMAGE}), the {name}
 executable and four CLAP plug-ins, so a blank stick needs nothing else. Keep both files named as they are.
 Start the SP-16 without the stick, wait for the stock application to reach its home screen, then insert the
 stick and select {display}. The boot menu plays the VHS transition while the sampler starts and handles
@@ -379,7 +386,7 @@ folders. On a Mac, Finder's Replace on a folder deletes that folder on the stick
 choose it for {name}-data/, which holds your projects, samples and settings, or for Plugins/. Extract with unzip
 in Terminal instead. It adds and overwrites files and removes none:
   unzip -o {name}-{version}-stick.zip -d "/Volumes/<stick name>"
-Windows merges folders of the same name when you copy them, so copying everything onto the stick is safe there.
+On any platform a manual copy can overwrite files of the same name. Use Setup to review and back up replacements.
 
 The app stores its projects, samples, and settings under {name}-data/. For optional boot-menu settings,
 put key=value lines in {name}.conf. Anvil, Cortex Filter, Reverie, and Slink are installed in
