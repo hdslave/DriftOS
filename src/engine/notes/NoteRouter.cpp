@@ -643,7 +643,8 @@ void NoteRouter::process() noexcept
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
                                             && pads_.mode == PadMode::Scale));
-        else if (liveHits_ != nullptr && e.kind == NoteKind::Off && e.source == NoteSource::Midi)
+        else if (liveHits_ != nullptr && e.kind == NoteKind::Off &&
+                 (e.source == NoteSource::Midi || e.source == NoteSource::Pad)) // a held key's or pad's length
             liveHits_->onLiveRelease(e);
     }
     numApplied_ = numEvents_;

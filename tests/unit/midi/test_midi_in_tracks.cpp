@@ -597,6 +597,53 @@ TEST_CASE("recording: MIDI IN keys on a PLUGIN track are reported with their pit
     CHECK(lengths[1].amount == Catch::Approx(3.0).margin(0.05));
 }
 
+TEST_CASE("recording: a pad held on a note track reports how long it was held; a SAMPLE track's pad reports none",
+          "[midi-in-tracks][record]")
+{
+    const auto type = GENERATE(TrackType::Plugin, TrackType::Midi, TrackType::Sample);
+    CAPTURE(static_cast<int>(type));
+    Rig r;
+    r.setType(0, type);
+    if (type != TrackType::Sample) // what ParamApply gives a note track (a sample track has no LENGTH)
+        r.e->sequencer().setGateSteps(0, 0, engine::midi_rt::TxTrack {}.length);
+    auto& seq = r.e->sequencer();
+    seq.setRecordArmed(true);
+    seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.play(120.0);
+    while (r.e->transport().ppq() < 4.0 * 0.25) // step 5's line
+        r.blocks(1);
+    r.events(EngineEvent::Kind::RecordedHit);
+    r.all.clear();
+    const auto pad = [&](int velocity) {
+        engine::notes::LiveNote n; // as the panel's pads post it (PadTriggers, Performer)
+        n.pad = 0;
+        n.track = 0;
+        n.velocity = static_cast<std::uint8_t>(velocity);
+        REQUIRE(r.e->router().pushLive(n));
+    };
+    pad(90);
+    r.blocks(stepsAt120(2.5));
+    pad(0); // the pad lifts
+    r.blocks(2);
+    const auto hits = r.events(EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].origin == EngineEvent::kOriginLive);
+    CHECK(hits[0].value == 90);
+    const auto lengths = r.events(EngineEvent::Kind::RecordedLength);
+    if (type == TrackType::Sample)
+    {
+        CHECK(lengths.empty());
+        return;
+    }
+    REQUIRE(lengths.size() == 1);
+    CHECK(lengths[0].origin == EngineEvent::kOriginLive); // a pad's (domain::Recorder keeps it on a PLUGIN track)
+    CHECK(lengths[0].track == 0);
+    CHECK(lengths[0].step == hits[0].step);
+    CHECK(lengths[0].scene == 0);
+    CHECK(lengths[0].pattern == 0);
+    CHECK(lengths[0].amount == Catch::Approx(2.5).margin(0.1));
+}
+
 TEST_CASE("feedback guard: a sustain pedal's lift the unit also sent still reaches a PLUGIN track; its press does not",
           "[midi-echo][keyboard]")
 {
