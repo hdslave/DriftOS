@@ -397,6 +397,13 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 ## Run on the SP-16
 
+**DriftOS Setup** (macOS, Windows and Linux) is a guided installer for fresh or
+existing FAT32 USB sticks. It checks the release, previews file replacements,
+backs up files before writing, and preserves user libraries. Use the desktop
+installer from the release when available, or [build it from source](tools/driftos-setup/README.md).
+Never format a stick containing your library; keep an independent backup.
+
+
 For a DriftOS build from `main`, open a successful GitHub Actions run and download its `stick-package` artifact.
 GitHub requires sign-in for the download. Inside it, use `driftos-*-stick.zip`. The sampler releases published
 before the rename use the hdslaveOS-SP16 name.

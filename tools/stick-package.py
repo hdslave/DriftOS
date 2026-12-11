@@ -358,7 +358,8 @@ def install_text(ident: dict) -> str:
         source_url = f"{build_repo}/tree/{revision}"
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-Unzip this archive at the root of a FAT32 USB stick. It installs the boot menu ({BOOT_IMAGE}), the {name}
+Use DriftOS Setup from the GitHub release for guided installation and safe file-level updates.
+For manual installation, unzip this archive at the root of a FAT32 USB stick. It installs the boot menu ({BOOT_IMAGE}), the {name}
 executable and four CLAP plug-ins, so a blank stick needs nothing else. Keep both files named as they are.
 Start the SP-16 without the stick, wait for the stock application to reach its home screen, then insert the
 stick and select {display}. The boot menu plays the VHS transition while the sampler starts and handles

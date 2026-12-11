@@ -1,0 +1,197 @@
+import hashlib
+import io
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+from collections import namedtuple
+from pathlib import Path
+import zipfile
+
+from setup_core import Package, Refused, MIDI, META, plan, install, recover, target, sha, receipt, exclusive
+
+
+def package(version="0.0.6-alpha", **changes):
+    elf = b"\x7fELF\x01\x01" + bytes(12) + b"\x28\x00" + bytes(32) + version.encode()
+    files = {"driftos": elf, "autoexec.bin": b"b" * 512,
+             MIDI: b"default MIDI", "Plugins/Anvil.clap": b"official",
+             "driftos-data/driftos-docs/INSTALL.txt": b"docs"}
+    files.update(changes)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for k, v in files.items():
+            z.writestr(k, v)
+    name = f"driftos-{version}-stick.zip"
+    return Package.read(buf.getvalue(), f"{sha(buf.getvalue())}  {name}\n".encode(), name)
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "stick"
+        self.root.mkdir()
+        self.backup = Path(self.tmp.name) / "computer"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, name, content):
+        p = self.root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+
+    def get(self, name):
+        return (self.root / name).read_bytes()
+
+    def test_fresh_then_update_and_preserve(self):
+        first = package()
+        install(self.root, first, plan(self.root, first), self.backup)
+        self.put("driftos-data/driftos/Projects/song.prj", b"real project")
+        self.put(MIDI, b"custom MIDI")
+        self.put("Plugins/third-party.clap", b"custom plugin")
+        self.put("Presets/Plugins/my-preset", b"custom preset")
+        second = package("0.0.7-alpha", **{"Plugins/Anvil.clap": b"updated", MIDI: b"new default"})
+        p = plan(self.root, second)
+        self.assertIn(MIDI, p.keep)
+        backup = install(self.root, second, p, self.backup)
+        self.assertEqual(self.get("driftos"), second.files["driftos"])
+        self.assertEqual(self.get("Plugins/Anvil.clap"), b"updated")
+        self.assertEqual((backup / "backup/Plugins/Anvil.clap").read_bytes(), b"official")
+        self.assertEqual(self.get("driftos-data/driftos/Projects/song.prj"), b"real project")
+        self.assertEqual(self.get("Plugins/third-party.clap"), b"custom plugin")
+        self.assertEqual(self.get("Presets/Plugins/my-preset"), b"custom preset")
+        self.assertEqual(self.get(MIDI), b"custom MIDI")
+
+    def test_legacy_conflicts_are_preserved(self):
+        self.put("autoexec.bin", b"custom menu")
+        self.put("Plugins/Anvil.clap", b"custom collision")
+        self.put("hdslaveos-sp16-data/hdslaveos-sp16/song", b"old project")
+        p = package()
+        review = plan(self.root, p)
+        self.assertIn("Plugins/Anvil.clap", review.conflicts)
+        self.assertIn("autoexec.bin", review.keep)
+        install(self.root, p, review, self.backup)
+        self.assertEqual(self.get("autoexec.bin"), b"custom menu")
+        self.assertEqual(self.get("Plugins/Anvil.clap"), b"custom collision")
+        self.assertEqual(self.get("hdslaveos-sp16-data/hdslaveos-sp16/song"), b"old project")
+
+    def test_legacy_bundle_hashes_allow_matching_upgrade(self):
+        self.put("autoexec.bin", b"legacy")
+        self.put("Plugins/Anvil.clap", b"old official plugin")
+        self.put("driftos-data/driftos-docs/BOOTMENU.txt", f"autoexec.bin  SHA-256 {sha(b'legacy')}\n".encode())
+        self.put("driftos-data/driftos-docs/PLUGINS.txt", f"Plugins/Anvil.clap  SHA-256 {sha(b'old official plugin')}\n".encode())
+        p = package()
+        review = plan(self.root, p)
+        self.assertTrue(any(c["name"] == "Plugins/Anvil.clap" for c in review.changes))
+        self.assertTrue(any(c["name"] == "autoexec.bin" for c in review.changes))
+        self.put("Plugins/Anvil.clap", b"modified custom plugin")
+        self.assertIn("Plugins/Anvil.clap", plan(self.root, p).conflicts)
+
+    def test_explicit_replacement_backed_up(self):
+        self.put("autoexec.bin", b"old")
+        self.put("Plugins/Anvil.clap", b"old plugin")
+        p = package()
+        review = plan(self.root, p, replace_untracked=True, bootmenu=True)
+        b = install(self.root, p, review, self.backup)
+        self.assertEqual((b / "backup/autoexec.bin").read_bytes(), b"old")
+        self.assertEqual((b / "backup/Plugins/Anvil.clap").read_bytes(), b"old plugin")
+
+    def test_insufficient_space_refuses_before_copy(self):
+        self.put("driftos", b"original")
+        p = package()
+        usage = namedtuple("usage", "total used free")(100,100,0)
+        with patch("setup_core.shutil.disk_usage", return_value=usage):
+            with self.assertRaises(Refused):
+                install(self.root, p, plan(self.root, p), self.backup)
+        self.assertEqual(self.get("driftos"), b"original")
+        self.assertFalse((self.root / META / "pending.json").exists())
+
+    def test_concurrent_installer_refused(self):
+        p = package()
+        review = plan(self.root, p)
+        with exclusive(self.root, lambda: None):
+            with self.assertRaises(Refused):
+                install(self.root, p, review, self.backup)
+        self.assertFalse((self.root / "driftos").exists())
+
+    def test_corrupt_backup_refuses_recovery(self):
+        self.put("driftos", b"old")
+        p = package()
+        def interrupt(msg):
+            if "driftos-data/" in msg:
+                raise RuntimeError("disconnect")
+        with self.assertRaises(RuntimeError):
+            install(self.root, p, plan(self.root, p), self.backup, progress=interrupt)
+        j = json.loads((self.root / META / "pending.json").read_bytes())
+        (self.root / META / "transactions" / j["id"] / "backup/driftos").write_bytes(b"wrong")
+        with self.assertRaises(Refused):
+            recover(self.root)
+        self.assertEqual(self.get("driftos"), p.files["driftos"])
+
+    def test_changed_after_review_refusal(self):
+        p = package()
+        self.put("driftos", b"old")
+        review = plan(self.root, p)
+        self.put("driftos", b"new user modification")
+        with self.assertRaises(Refused):
+            install(self.root, p, review, self.backup)
+        self.assertEqual(self.get("driftos"), b"new user modification")
+
+    def test_interrupted_update_restores_only_installer_files(self):
+        self.put("driftos", b"old app")
+        self.put("driftos-data/driftos/Projects/track", b"music")
+        p = package()
+        review = plan(self.root, p)
+        def interrupt(msg):
+            if "driftos-data/" in msg:
+                raise RuntimeError("simulated disconnect")
+        with self.assertRaises(RuntimeError):
+            install(self.root, p, review, self.backup, progress=interrupt)
+        self.assertTrue((self.root / META / "pending.json").is_file())
+        self.assertEqual(self.get("driftos"), p.files["driftos"])
+        recover(self.root)
+        self.assertEqual(self.get("driftos"), b"old app")
+        self.assertEqual(self.get("driftos-data/driftos/Projects/track"), b"music")
+        self.assertFalse((self.root / "Plugins/Anvil.clap").exists())
+        self.assertFalse((self.root / META / "pending.json").exists())
+
+    def test_recovery_refuses_after_manual_edit(self):
+        self.put("driftos", b"old")
+        p = package()
+        def interrupt(msg):
+            if "driftos-data/" in msg:
+                raise RuntimeError("disconnect")
+        with self.assertRaises(RuntimeError):
+            install(self.root, p, plan(self.root, p), self.backup, progress=interrupt)
+        self.put("driftos", b"new manual edit")
+        with self.assertRaises(Refused):
+            recover(self.root)
+        self.assertEqual(self.get("driftos"), b"new manual edit")
+
+    def test_no_traversal_or_mutable_library_entries(self):
+        for name in ("../outside", "Plugins/../driftos", "driftos-data/driftos/Projects/song",
+                     "Presets/Plugins/example", "Plugins/CON", "Plugins/anvil.clap"):
+            with self.subTest(name=name), self.assertRaises(Refused):
+                package(**{name: b"bad"})
+
+    def test_wrong_checksum(self):
+        with self.assertRaises(Refused):
+            Package.read(b"not-package", b"0"*64 + b"  driftos-1.2.3-stick.zip", "driftos-1.2.3-stick.zip")
+
+    def test_case_collision(self):
+        self.put("Plugins/anvil.clap", b"existing")
+        with self.assertRaises(Refused):
+            plan(self.root, package())
+
+    @unittest.skipIf(__import__("os").name == "nt", "symlink privileges vary")
+    def test_symlink_rejected(self):
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        (self.root / "Plugins").symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(Refused):
+            plan(self.root, package())
+        self.assertEqual(list(outside.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
