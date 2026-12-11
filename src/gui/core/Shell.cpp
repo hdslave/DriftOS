@@ -272,7 +272,8 @@ bool Shell::open(std::string_view id)
         return true;
     nav_.rememberFocus(focus_.focused);
     const bool fromTrack = id == "mixer" && nav_.current().id == "track.menu";
-    if (! nav_.open(id, fromTrack))
+    const bool returnToCaller = fromTrack || (id == "track.generate" && nav_.current().id != "track.sequence");
+    if (! nav_.open(id, returnToCaller))
     {
         log("NAV %.*s not registered", static_cast<int>(id.size()), id.data());
         return false;

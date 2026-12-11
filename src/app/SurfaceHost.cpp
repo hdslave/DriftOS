@@ -78,7 +78,8 @@ public:
     void open(Destination d) override
     {
         // The breadcrumb's parent first, so BACK returns there (UI-403).
-        const std::string_view parent = d == Destination::SceneManager ? std::string_view {}
+        const std::string_view parent = (d == Destination::SceneManager || d == Destination::Generate)
+                                            ? std::string_view {}
                                         : d == Destination::LiveSampling || (d == Destination::SetScale && noteTrack())
                                             ? std::string_view("track.menu")
                                             : std::string_view("track.playback");
@@ -171,6 +172,7 @@ private:
         case Destination::SetScale: return noteTrack() ? "track.setScaleMidi" : "track.playback.setScale";
         case Destination::SetSlice: return "track.playback.setSlice";
         case Destination::LiveSampling: return "sampling.live";
+        case Destination::Generate: return "track.generate";
         }
         return {};
     }

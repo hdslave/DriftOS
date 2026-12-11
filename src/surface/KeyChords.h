@@ -40,6 +40,7 @@ enum class ChordAction : std::uint8_t
     SetScale,          // open SET SCALE of the selected track
     SetSlice,          // open SET SLICE of the selected track
     LiveSampling,      // open LIVE SAMPLING
+    Generate,          // open GENERATE (shown: close it)
     UndoRecordingPass, // undo the last dynamic-recording pass
     PatternLength,     // pattern-length mode on the step keys
     ClearTriggers,     // clear that pad's track's triggers in the current pattern
@@ -86,6 +87,7 @@ inline constexpr Chord kChords[] = {
     {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "A p.89"}, // UTILITY
     {kHeldShift,             Target::Control, Control::PadModeTrack,   When::Always,      ChordAction::LiveSampling,      "A p.89"},
     {kHeldShift,             Target::Control, Control::Scene,          When::Always,      ChordAction::SceneManager,      "freesp16"},
+    {kHeldShift,             Target::Control, Control::StripHold,      When::Always,      ChordAction::Generate,          "freesp16"},
     {kHeldShift,             Target::Control, Control::PadModeScale,   When::ScaleLit,    ChordAction::SetScale,          "freesp16"},
     {kHeldShift,             Target::Control, Control::PadModeSlice,   When::SliceLit,    ChordAction::SetSlice,          "freesp16"},
     {kHeldShift,             Target::Control, Control::ExtCopy,        When::Always,      ChordAction::Shell,             "freesp16"}, // duplicate

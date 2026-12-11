@@ -148,6 +148,7 @@ struct UiFeed
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
+    std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
     std::uint8_t scene = 0, pattern = 0;    // current scene / pattern (0-based)

@@ -558,3 +558,43 @@ APP_FX_PARAM(Fx5P4, "fx5.p4", 4, 3) APP_FX_PARAM(Fx5P5, "fx5.p5", 4, 4) APP_FX_P
 APP_FX_PARAM(Fx6P1, "fx6.p1", 5, 0) APP_FX_PARAM(Fx6P2, "fx6.p2", 5, 1) APP_FX_PARAM(Fx6P3, "fx6.p3", 5, 2)
 APP_FX_PARAM(Fx6P4, "fx6.p4", 5, 3) APP_FX_PARAM(Fx6P5, "fx6.p5", 5, 4) APP_FX_PARAM(Fx6P6, "fx6.p6", 5, 5)
 #undef APP_FX_PARAM
+
+// GENERATE (model/Generative.h): appended so earlier ParamIds stay put. The sequence page shows them while the
+// track's GENERATE is on.
+APP_PARAM(SeqGenOn, APP_ON(Track, GenerativeSettings, enabled, seq.gen.enabled),
+    .key = "seq.gen.on", .label = "GENERATE", .shortLabel = "GEN", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenHits, APP_ON(Track, GenerativeSettings, hits, seq.gen.hits),
+    .key = "seq.gen.hits", .label = "HITS", .shortLabel = "HITS", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 32, .defaultValue = 4, .scope = ParamScope::Track)
+APP_PARAM(SeqGenLength, APP_ON(Track, GenerativeSettings, length, seq.gen.length),
+    .key = "seq.gen.length", .label = "LENGTH", .shortLabel = "LENGTH", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 32, .defaultValue = 16, .specialValue = 0, .specialLabel = "LOOP",
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenRotate, APP_ON(Track, GenerativeSettings, rotate, seq.gen.rotate),
+    .key = "seq.gen.rotate", .label = "ROTATE", .shortLabel = "ROTATE", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 31, .scope = ParamScope::Track)
+APP_PARAM(SeqGenPart, APP_ON(Track, GenerativeSettings, part, seq.gen.part),
+    .key = "seq.gen.part", .label = "PART", .shortLabel = "PART", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 3, .enumLabels = kGenPartLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenWoggle, APP_ON(Track, GenerativeSettings, woggle, seq.gen.woggle),
+    .key = "seq.gen.woggle", .label = "WOGGLE", .shortLabel = "WOGGLE", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .defaultValue = 40, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenRate, APP_ON(Track, GenerativeSettings, rate, seq.gen.rate),
+    .key = "seq.gen.rate", .label = "RATE", .shortLabel = "RATE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 5, .defaultValue = 3, .enumLabels = kGenRateLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenSmooth, APP_ON(Track, GenerativeSettings, smooth, seq.gen.smooth),
+    .key = "seq.gen.smooth", .label = "SMOOTH", .shortLabel = "SMOOTH", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .defaultValue = 35, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenDisturb, APP_ON(Track, GenerativeSettings, disturb, seq.gen.disturb),
+    .key = "seq.gen.disturb", .label = "DISTURB", .shortLabel = "DISTURB", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .defaultValue = 30, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenBurst, APP_ON(Track, GenerativeSettings, burst, seq.gen.burst),
+    .key = "seq.gen.burst", .label = "BURST", .shortLabel = "BURST", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+APP_PARAM(SeqGenRoute, APP_ON(Track, GenerativeSettings, route, seq.gen.route),
+    .key = "seq.gen.route", .label = "ROUTE", .shortLabel = "ROUTE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 2, .enumLabels = kGenRouteLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenSeed, APP_ON(Track, GenerativeSettings, seed, seq.gen.seed),
+    .key = "seq.gen.seed", .label = "SEED", .shortLabel = "SEED", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 16, .specialValue = 0, .specialLabel = "LINK", .scope = ParamScope::Track)

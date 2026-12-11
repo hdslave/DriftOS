@@ -10,6 +10,14 @@
 - `seq.rate` — a = track, b = RATE 0 1/32, 1 1/16T, 2 1/16, 3 1/8T, 4 1/8, 5 1/4: the grid the track steps on.
 - `seq.reset` — b = RESET 0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS: when the pattern's tracks with a loop or RATE of their own start their loop again (FREE: never during the run; PATTERN: every pass; N BARS: every N × 4 quarters of the run).
 
+- `seq.toggleStep` — a = track 0–15, b = pattern step 0–127: toggles the stored step trigger using the current entry type (used by the bottom interaction strip on `track.generate`).
+- `seq.gen.print` — a = track. Writes the track's GENERATE rhythm into its steps (one undo step; repeated writes coalesce). The Euclidean cell is taken at the playhead's pass. Steps the cell silences are cleared; a hit on an empty step becomes a FULL trigger; a programmed step that still plays is left as it is. GENERATE off does nothing.
+
+Dedicated GENERATE screen (`track.generate`, parent `track.sequence`):
+- Entry / exit: tap `GENERATE` on the `STEP | GENERATE` switcher in `SEQUENCE` (or tap the knob strip tab), or press `SHIFT + STRIP HOLD` from any screen to toggle `track.generate` open and closed (`BACK` returns to `SEQUENCE` or the caller screen; tapping `STEP` or the strip tab returns to `SEQUENCE`).
+- Knob strip: `HITS`, `LENGTH` (0 = LOOP), `ROTATE`, `PART` (BODY / ECHO / GHOST / HALF) | `WOGGLE`, `RATE`; SHIFT page: `SMOOTH`, `DISTURB`, `BURST`, `ROUTE` (PLAY / GATE / ADD), `SEED` (0 = LINK), `TO STEPS` (`seq.gen.print`).
+- Views read: `sequence` (SequenceView.h) and `generate` (GenerateView.h).
+
 Target locks (columns 1–3 while targets exist) are written with `ParamSource::setLock(key, trackScope, step, value)`, step = the pattern step 1–128; v1 grouped one turn's writes into one undo step (the domain's to group).
 
 View read: `sequence` (SequenceView.h): pattern length, the selected track's cells, the playing step (on the track's own loop when it has one), the track's loop, RATE and the pattern's RESET.

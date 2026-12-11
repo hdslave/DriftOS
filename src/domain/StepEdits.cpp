@@ -4,8 +4,10 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
+#include "engine/seq/Generative.h"
 #include "model/BarMode.h"
 #include "model/Project.h"
+#include "model/TrackLoop.h"
 
 #include <algorithm>
 #include <array>
@@ -117,6 +119,59 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
         c.offset = 0;
     }
     return n;
+}
+
+int writeGenerative(edit::CommandBus& bus, TrackPattern at, long long clock, std::uint64_t seed, std::uint64_t starts)
+{
+    const int scene = at.scene & (base::kScenes - 1);
+    const auto track = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    const auto& settings = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.gen;
+    if (! settings.enabled)
+        return 0;
+    const auto spec = engine::seq::specFrom(settings);
+    const auto& now = patternOf(bus.project(), at);
+    const int length = std::clamp(now.length, 1, base::kStepsPerPattern);
+    const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
+    const auto rate = now.loops.rate[track];
+    const bool own = model::trackloop::ownGrid(length, loop, rate);
+    const double step = model::trackloop::quartersPerStep(rate);
+    model::Pattern next = now;
+    base::StepMask clear;
+    int changed = 0;
+    for (int phase = 0; phase < loop.length; ++phase)
+    {
+        const int s = loop.start + phase;
+        if (s < 0 || s >= length)
+            continue;
+        auto& c = next.cells[track][static_cast<std::size_t>(s)];
+        const bool stored = ! c.empty();
+        const long long stepClock = own ? engine::seq::phaseClock(clock, phase, loop.length, step, now.loops.reset, length)
+                                        : engine::seq::stepClock(clock, phase, loop.length);
+        const auto d = engine::seq::decide(spec, stored, phase, loop.length, stepClock, seed, starts);
+        if (! d.play)
+        {
+            if (c.empty())
+                continue;
+            c = {};
+            clear.set(static_cast<std::size_t>(s));
+            ++changed;
+        }
+        else if (d.bare)
+        {
+            c.trig = model::Trig::Full;
+            c.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
+            c.retrig = static_cast<std::uint8_t>(d.ratchet >= 2 ? d.ratchet : 0);
+            ++changed;
+        }
+    }
+    if (clear.any())
+        std::erase_if(next.locks, [&](const model::StepLock& l) {
+            return l.track == track && l.step < base::kStepsPerPattern && clear[l.step];
+        });
+    if (next == now)
+        return 0;
+    commit(bus, at, std::move(next), "GENERATE TO STEPS", edit::Coalesce::Yes);
+    return changed;
 }
 
 bool shiftSteps(edit::CommandBus& bus, TrackPattern at, int bar, int detents, int maxSteps)

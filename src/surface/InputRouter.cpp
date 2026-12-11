@@ -14,7 +14,7 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr std::string_view destinationName(Destination d) noexcept
 {
-    constexpr std::string_view names[] = {"sceneManager", "setScale", "setSlice", "liveSampling"};
+    constexpr std::string_view names[] = {"sceneManager", "setScale", "setSlice", "liveSampling", "generate"};
     return names[static_cast<int>(d)];
 }
 
@@ -89,6 +89,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     case ChordAction::SetScale: open(Destination::SetScale, false); return true;
     case ChordAction::SetSlice: open(Destination::SetSlice, false); return true;
     case ChordAction::LiveSampling: open(Destination::LiveSampling, false); return true;
+    case ChordAction::Generate: open(Destination::Generate, true); return true;
     case ChordAction::UndoRecordingPass:
     {
         const bool ok = perf_.undoRecordingPass();

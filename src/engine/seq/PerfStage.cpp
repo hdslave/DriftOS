@@ -48,14 +48,21 @@ void PerfStage::setRetrig(int scene, int track, int count, int speedIndex) noexc
 RetrigSpec PerfStage::specOf(int scene, const notes::NoteEvent& step) const noexcept
 {
     RetrigSpec s = trackRetrig(scene, step.track);
+    bool countLocked = false;
     if (step.locks != nullptr && step.locks->values != nullptr)
     {
         float v = 0.0f;
         if (step.locks->get(kLockSlotRetrigCount, v))
+        {
             s.count = roundClamp(v, 1, kMaxRetrigCount);
+            countLocked = true;
+        }
         if (step.locks->get(kLockSlotRetrigSpeed, v))
             s.speedIndex = roundClamp(v, 0, kRetrigSpeeds - 1);
     }
+    // A generated burst names its own count. A step lock of RETRIGGER CNT still wins.
+    if (! countLocked && step.ratchet >= 2)
+        s.count = step.ratchet > kMaxRetrigCount ? static_cast<std::uint8_t>(kMaxRetrigCount) : step.ratchet;
     return s;
 }
 

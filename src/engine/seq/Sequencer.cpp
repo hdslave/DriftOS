@@ -75,6 +75,42 @@ void Sequencer::setTrackProbability(int scene, int track, int percent) noexcept
         static_cast<std::uint8_t>(std::clamp(percent, 0, kAlways));
 }
 
+void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcept
+{
+    GenSpec g = spec;
+    g.hits = std::min<std::uint8_t>(g.hits, 32);
+    g.length = std::min<std::uint8_t>(g.length, 32);
+    g.rotate = std::min<std::uint8_t>(g.rotate, 31);
+    g.part = std::min<std::uint8_t>(g.part, 3);
+    g.woggle = std::min<std::uint8_t>(g.woggle, 100);
+    g.rate = g.rate < kGenRates ? g.rate : static_cast<std::uint8_t>(kGenRates - 1);
+    g.smooth = std::min<std::uint8_t>(g.smooth, 100);
+    g.disturb = std::min<std::uint8_t>(g.disturb, 100);
+    g.burst = std::min<std::uint8_t>(g.burst, 100);
+    g.route = std::min<std::uint8_t>(g.route, 2);
+    g.seed = std::min<std::uint8_t>(g.seed, 16);
+    const auto s = static_cast<std::size_t>(scene & kSceneMask);
+    const int t = track & kTrackMask;
+    gen_[s][static_cast<std::size_t>(t)] = g;
+    const auto bit = static_cast<std::uint16_t>(1u << t);
+    // GATE only opens stored steps, so an empty pattern stays quiet. PLAY and ADD can sound on their own.
+    if (g.enabled && g.route != 1)
+        genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] | bit);
+    else
+        genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] & static_cast<std::uint16_t>(~bit));
+}
+
+Sequencer::GenShot Sequencer::genShot(int scene, int track, bool stored, int phase, int span, long long clock) const noexcept
+{
+    const auto d = decide(generative(scene, track), stored, phase, span, clock, seed_, starts_);
+    GenShot s;
+    s.play = d.play;
+    s.bare = d.bare;
+    s.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
+    s.ratchet = static_cast<std::uint8_t>(std::clamp(d.ratchet, 0, 8));
+    return s;
+}
+
 void Sequencer::clearSuppress() noexcept
 {
     suppress_.fill(0);
@@ -482,8 +518,10 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
     const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
-    const unsigned ownTracks = pd->ownGridMask & pd->tracksWithSteps;
-    const unsigned mainTracks = pd->tracksWithSteps & ~(pd->ownGridMask | sources);
+    const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)];
+    const unsigned voiced = pd->tracksWithSteps | gen;
+    const unsigned ownTracks = pd->ownGridMask & voiced;
+    const unsigned mainTracks = voiced & ~(pd->ownGridMask | sources);
     const double scanHi = zeroLockScanEnd(b, kEpsPpq, (pd->zeroVelocityTracks & mainTracks) != 0);
     const auto dryTracks = midiFxOff_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(w.pattern)];
     // MIDI FX SHIFT: each track's steps from where the segment before took them to (decided_), when this one continues it.
@@ -522,7 +560,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     for (int n = nLo; mainTracks != 0 && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
-        unsigned tracks = pd->stepTracks[static_cast<std::size_t>(s)] & mainTracks;
+        unsigned tracks = (pd->stepTracks[static_cast<std::size_t>(s)] | gen) & mainTracks;
         if (tracks == 0)
             continue;
         const double gridAt = w.start + n * kStepPpq;
@@ -535,7 +573,20 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         for (; tracks != 0; tracks &= tracks - 1)
         {
             const int t = std::countr_zero(tracks);
-            const StepCell& c = row[static_cast<std::size_t>(t)];
+            const bool stored = (pd->stepTracks[static_cast<std::size_t>(s)] >> t & 1u) != 0;
+            const long long clock = std::llround((gridAt - w.runStart) / kStepPpq);
+            const auto shot = genShot(w.scene, t, stored, s, len, clock);
+            if (! stored && ! shot.play)
+                continue;
+            StepCell c = row[static_cast<std::size_t>(t)];
+            if (shot.bare)
+            {
+                const auto velocity = shot.velocity;
+                c = {};
+                c.velocity = velocity;
+                c.kind = notes::NoteKind::On;
+                c.lockIndex = kNoLockIndex; // {} would claim lock 0
+            }
             const int off = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
             const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
@@ -560,13 +611,15 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                         (*suppress)[static_cast<std::size_t>(t)][s] = false; // the live hit already sounded this pass
                     continue;
                 }
-                if ((erase_ >> t & 1u) != 0)
+                if (stored && (erase_ >> t & 1u) != 0)
                 {
                     if (! future)
                         push(EngineEvent::Kind::ErasedStep, t, s, 0, 0);
                     continue;
                 }
             }
+            if (! shot.play)
+                continue;
             const int frame = frameAt(at, p0, ppf); // the switcher's rounding (boundary contract)
             if (! future && frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
@@ -592,6 +645,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.ducks = c.kind != notes::NoteKind::LockOnly;
             e.locks = locks;
             e.dry = dry;
+            e.ratchet = shot.bare ? shot.ratchet : static_cast<std::uint8_t>(0);
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)
@@ -789,6 +843,8 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(trackOffset_[s][i], trackOffset_[s][j]);
     std::swap(gate_[s][i], gate_[s][j]);
     std::swap(prob_[s][i], prob_[s][j]);
+    std::swap(gen_[s][i], gen_[s][j]);
+    genVoice_[s] = exchangeBits(genVoice_[s], a, b);
     if (! live)
         return;
     std::swap(suppress_[i], suppress_[j]);

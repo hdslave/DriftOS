@@ -165,6 +165,38 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
                 return false;
             e.sequencer().setTrackProbability(t.scene, t.track, roundi(v));
             return true;
+        case ParamId::SeqGenOn:
+        case ParamId::SeqGenHits:
+        case ParamId::SeqGenLength:
+        case ParamId::SeqGenRotate:
+        case ParamId::SeqGenPart:
+        case ParamId::SeqGenWoggle:
+        case ParamId::SeqGenRate:
+        case ParamId::SeqGenSmooth:
+        case ParamId::SeqGenDisturb:
+        case ParamId::SeqGenBurst:
+        case ParamId::SeqGenRoute:
+        case ParamId::SeqGenSeed:
+        {
+            if (! t.ok)
+                return false;
+            auto g = e.sequencer().generative(t.scene, t.track);
+            const int n = roundi(v);
+            if (id == ParamId::SeqGenOn) g.enabled = on(v);
+            else if (id == ParamId::SeqGenHits) g.hits = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenLength) g.length = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenRotate) g.rotate = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenPart) g.part = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenWoggle) g.woggle = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenRate) g.rate = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenSmooth) g.smooth = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenDisturb) g.disturb = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenBurst) g.burst = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
+            e.sequencer().setGenerative(t.scene, t.track, g);
+            return true;
+        }
         case ParamId::SeqRetriggerCount:
         case ParamId::SeqRetriggerSpeed:
         {

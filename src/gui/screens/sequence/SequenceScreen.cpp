@@ -19,6 +19,9 @@
 //   - POLYMETER (ported from tristantinus's SP-16 APP): SHIFT held shows RESET · RATE · LENGTH on columns 4–6, the
 //     pattern's RESET and the selected track's RATE and loop length (commands `seq.reset`, `seq.rate`, `seq.loop`);
 //     the steps outside the track's loop are dimmed and the playhead walks the track's own loop.
+//   - GENERATE (model/Generative.h): the STEP | GENERATE mode switcher inside the panel, or a tap on the strip tab,
+//     opens the dedicated GENERATE screen (track.generate). When GENERATE is active on the track, the grid shows the
+//     rhythm that will play and a status pill shows the active Euclidean / Wogglebug patch.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
 #include "gui/screens/sequence/SequenceView.h"
@@ -46,6 +49,7 @@ namespace gui::screens
 {
 namespace
 {
+namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
@@ -57,6 +61,7 @@ struct BarButtons
 {
     int first = 0, count = 0, available = 0;
 };
+constexpr RectF kModeSwitch {968, 308, 240, 44}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
 constexpr BottomRow kBottomRow {{16, 512, 472, 88}, {504, 512, 488, 88}, {1008, 512, 120, 88}, {1144, 512, 120, 88}};
 constexpr BottomRow kSliceRow {{16, 512, 400, 88}, {432, 512, 376, 88}, {824, 512, 128, 88}, {968, 512, 128, 88}};
 constexpr RectF kRandomize {1112, 512, 152, 88};
@@ -115,6 +120,27 @@ const ColumnSpec kRateColumn = ownColumn("RATE", kRates - 1, &formatRate);
 const ColumnSpec kLoopColumn = ownColumn("LENGTH", base::kStepsPerPattern, nullptr);
 const ColumnSpec kStockLoopColumn = ownColumn("LENGTH", base::kStockBarsPerPattern * kStepsPerBar, nullptr); // 4 BARS
 bool isLoopColumn(const ColumnSpec* spec) noexcept { return spec == &kLoopColumn || spec == &kStockLoopColumn; }
+constexpr const char* kGenPartNames[4] = {"BODY", "ECHO", "GHOST", "HALF"};
+constexpr const char* kGenRouteNames[3] = {"PLAY", "GATE", "ADD"};
+
+void drawModeSwitch(DrawList& dl, const UiContext& ctx, RectF r, bool genActive, std::uint32_t trackInk, bool focused)
+{
+    const auto& p = ctx.palette;
+    draw::controlFace(dl, p, r, p.surface2, tk::radiusS, false);
+    const float half = r.w * 0.5f;
+    // Left: STEP (currently active screen)
+    const RectF left {r.x + 3, r.y + 3, half - 6, r.h - 6};
+    dl.fill(left, p.accent, tk::radiusXs);
+    dl.text(r.x + half * 0.5f, CapMid {r.y + r.h * 0.5f}, Align::Centre, TextStyleId::Label, p.onAccent, "STEP");
+    // Right: GENERATE (one tap to open track.generate; lit indicator dot when active)
+    const float rx = r.x + half;
+    if (genActive)
+        dl.fill({rx + 8, r.y + r.h * 0.5f - 4, 8, 8}, trackInk, 4);
+    dl.text(rx + half * 0.5f + (genActive ? 4.0f : 0.0f), CapMid {r.y + r.h * 0.5f}, Align::Centre,
+            TextStyleId::Label, genActive ? p.text1 : p.text2, "GENERATE");
+    if (focused)
+        draw::focusRing(dl, p, r, tk::radiusS);
+}
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
 {
@@ -143,6 +169,18 @@ public:
         drewSliceRow_ = slices != 0;
         const auto& row = slices != 0 ? kSliceRow : kBottomRow;
         const bool canRandomize = v.sliceCount > 1 && (slices & barSteps()) != 0;
+        const int genFocus = canRandomize ? 5 : 4;
+        if (v.generative)
+        {
+            char badge[64];
+            std::snprintf(badge, sizeof badge, "GENERATE ON \xC2\xB7 %d/%d %s \xC2\xB7 %s \xC2\xB7 WOG %d%%", v.genHits,
+                          v.genLength, kGenPartNames[std::clamp(v.genPart, 0, 3)],
+                          kGenRouteNames[std::clamp(v.genRoute, 0, 2)], v.genWoggle);
+            dl.text(kModeSwitch.x - 16, CapMid {kModeSwitch.y + kModeSwitch.h * 0.5f}, Align::Right,
+                    TextStyleId::Caption, m.colour, badge);
+        }
+        drawModeSwitch(dl, ctx, kModeSwitch, v.generative, m.colour, focus_ == genFocus);
+
         SegmentedModel type {kTypes, triggerType(), 0, "TRIGGER TYPE", 0, focus_ == 0};
         Segmented::draw(dl, ctx, row.triggerType, type);
         const int count = base::barCount(m.length);
@@ -177,13 +215,16 @@ public:
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            const int last = canRandomizeSlices() ? 4 : 3;
+            const int last = canRandomizeSlices() ? 5 : 4;
             focus_ = std::clamp(focus_ + e.value, 0, last);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            if (focus_ != 4 || canRandomizeSlices())
+            const int genFocus = canRandomizeSlices() ? 5 : 4;
+            if (focus_ == genFocus)
+                host_->open("track.generate");
+            else if (focus_ != 4 || canRandomizeSlices())
                 activate(focus_, -1);
             return true;
         }
@@ -192,7 +233,14 @@ public:
         return false;
     }
 
-    // --- the knob strip (StripOwner): columns 1–3 on the targets, SHIFT ---
+    // --- the knob strip (StripOwner): columns 1–3 on the targets, SHIFT; tab tap opens GENERATE ---
+    bool activateStripTab() override
+    {
+        if (host_ == nullptr)
+            return false;
+        host_->open("track.generate");
+        return true;
+    }
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
         return key == "seq.shift"        ? &kShiftColumn
@@ -489,10 +537,11 @@ private:
         const auto mask = barSteps();
         int triggers = 0;
         for (int n = 0; n < kStepsPerBar; ++n)
-            triggers += (mask >> n & 1u) != 0 &&
-                                v.cells[static_cast<std::size_t>(firstStep() + n)].kind != StepKind::Empty
-                            ? 1
-                            : 0;
+        {
+            const bool on = v.generative ? v.programmed[static_cast<std::size_t>(firstStep() + n)]
+                                         : v.cells[static_cast<std::size_t>(firstStep() + n)].kind != StepKind::Empty;
+            triggers += (mask >> n & 1u) != 0 && on ? 1 : 0;
+        }
         if (triggers == 0)
         {
             host_->showToast("No triggers to clear");
@@ -509,8 +558,10 @@ private:
         int moved = 0;
         for (int n = 0; n < kStepsPerBar; ++n)
         {
-            const auto& c = v.cells[static_cast<std::size_t>(firstStep() + n)];
-            moved += (mask >> n & 1u) != 0 && c.kind != StepKind::Empty && c.offset48 != 0 ? 1 : 0;
+            const auto step = static_cast<std::size_t>(firstStep() + n);
+            const auto& c = v.cells[step];
+            const bool on = v.generative ? v.programmed[step] : c.kind != StepKind::Empty;
+            moved += (mask >> n & 1u) != 0 && on && c.offset48 != 0 ? 1 : 0;
         }
         host_->command({"seq.quantize", host_->state().selectedTrack - 1, bar(), mask});
         char text[48];
@@ -537,6 +588,12 @@ private:
         }
         if (e.value != touch::kDown)
             return false;
+        if (const int seg = segmentAt(kModeSwitch, 2, x, y); seg >= 0)
+        {
+            if (seg == 1)
+                host_->open("track.generate");
+            return true;
+        }
         if (const int n = StepGrid::stepAt(x, y); n > 0)
         {
             touchStep_ = firstStep() + n;

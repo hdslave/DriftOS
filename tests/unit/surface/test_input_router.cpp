@@ -192,6 +192,8 @@ TEST_CASE("key chords: the first matching row in its context")
         return ch != nullptr ? static_cast<int>(ch->action) : -1;
     };
     CHECK(find(Control::Scene, surface::kHeldShift) == int(ChordAction::SceneManager));
+    CHECK(find(Control::StripHold, surface::kHeldShift) == int(ChordAction::Generate));
+    CHECK(find(Control::StripHold, surface::kHeldNone) == -1);
     CHECK(find(Control::Scene, surface::kHeldNone) == -1);
     CHECK(find(Control::PadModeScale, surface::kHeldShift) == -1); // SHIFT + an unlit SCALE: the mode key
     CHECK(find(Control::PadModeScale, surface::kHeldShift, PadMode::Scale) == int(ChordAction::SetScale));

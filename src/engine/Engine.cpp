@@ -131,6 +131,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         sequencer_.setGateSteps(s, t, tr.gateSteps);
         sequencer_.setTrackOffset(s, t, tr.offset48);
         sequencer_.setTrackProbability(s, t, tr.probability);
+        sequencer_.setGenerative(s, t, tr.generative);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
         outputs_.set(mix::RoutingParam::OutAssign, ts, tr.outAssign);
         outputs_.set(mix::RoutingParam::DirectAssign, ts, tr.directOut);
@@ -526,6 +527,8 @@ void Engine::publishFeed() noexcept
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
     feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
     feedAcc_.runStartPpq = sequencer_.runStart();
+    feedAcc_.genSeed = sequencer_.chanceSeed();
+    feedAcc_.genStarts = sequencer_.chanceStarts();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
         const auto& a = midi_.clock().anchor();
