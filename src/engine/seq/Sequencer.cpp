@@ -696,9 +696,10 @@ void Sequencer::onLiveHit(const notes::NoteEvent& e, bool pitched) noexcept
 
 void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, double onPpq, bool waitsForStart) noexcept
 {
-    if (step < 0 || e.source != notes::NoteSource::Midi || e.noteId == notes::kNoNote ||
+    const bool pad = e.source == notes::NoteSource::Pad;
+    if (step < 0 || (e.source != notes::NoteSource::Midi && ! pad) || e.noteId == notes::kNoNote ||
         gate_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(e.track & kTrackMask)] <= 0.0f)
-        return; // not a note track's key (a sample track has no LENGTH)
+        return; // not a note track's key or pad (a sample track has no LENGTH)
     for (auto& k : heldKeys_)
         if (k.noteId == notes::kNoNote)
         {
@@ -708,7 +709,8 @@ void Sequencer::holdKey(const notes::NoteEvent& e, int step, const Where& w, dou
                          static_cast<std::uint8_t>(step),
                          static_cast<std::int8_t>(w.scene),
                          static_cast<std::int8_t>(w.pattern),
-                         waitsForStart};
+                         waitsForStart,
+                         pad ? EngineEvent::kOriginLive : EngineEvent::kOriginMidi};
             return;
         }
 }
@@ -727,7 +729,7 @@ void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
             ev.kind = EngineEvent::Kind::RecordedLength;
             ev.track = k.track;
             ev.step = k.step;
-            ev.origin = EngineEvent::kOriginMidi;
+            ev.origin = k.origin; // a MIDI IN key's, or a pad's (the recorder keeps it on a PLUGIN track)
             ev.scene = k.scene;
             ev.pattern = k.pattern;
             const double released = p0_ + (e.frame + e.recordFrames) * ppf_;

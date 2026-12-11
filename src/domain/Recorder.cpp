@@ -122,6 +122,7 @@ void Recorder::begin()
     bus_.beginGroup("RECORD"); // Performer::undoRecordingPass looks for this label
     open_ = true;
     chords_.clear();
+    padHolds_.clear();
 }
 
 bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
@@ -182,6 +183,8 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     cell.velocity = static_cast<std::uint8_t>(std::clamp<int>(e.value, 1, 127)); // lint-ok: the MIDI velocity range
     cell.offset = static_cast<std::int8_t>(std::clamp<int>(e.offset48, -kMaxOffset, kMaxOffset));
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
+    if (plugin && e.origin == engine::EngineEvent::kOriginLive) // its release sets the step's LENGTH (recordLength)
+        padHolds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f);
     if (padNote)
     {
         bus_.execute(
@@ -326,19 +329,36 @@ void Recorder::exchangeTracks(int scene, int a, int b, bool engineMoved)
         chords.emplace(StepKey {s, p, t, step}, c);
     }
     chords_ = std::move(chords);
+    std::map<StepKey, float> holds;
+    for (auto& [k, h] : padHolds_)
+    {
+        auto [s, p, t, step] = k;
+        if (s == scene)
+            moved(t);
+        holds.emplace(StepKey {s, p, t, step}, h);
+    }
+    padHolds_ = std::move(holds);
 }
 
 bool Recorder::recordLength(const engine::EngineEvent& e)
 {
-    // Only a step this pass recorded a key on (a length after the pass closed has no chord left: ignored).
+    // Only a step this pass recorded a key on, or a pad on a PLUGIN track (a length after the pass closed, or a pad's
+    // on another track, has nothing left to set: ignored).
     const int track = e.track % base::kTracks, step = e.step % base::kStepsPerPattern;
-    const auto it = chords_.find(StepKey {e.scene, e.pattern, track, step});
-    if (! open_ || ! bus_.inGroup() || it == chords_.end())
+    const StepKey key {e.scene, e.pattern, track, step};
+    float* held = nullptr;
+    if (e.origin == engine::EngineEvent::kOriginLive)
+    {
+        if (const auto it = padHolds_.find(key); it != padHolds_.end())
+            held = &it->second;
+    }
+    else if (const auto it = chords_.find(key); it != chords_.end())
+        held = &it->second.length;
+    if (! open_ || ! bus_.inGroup() || held == nullptr)
         return true;
-    Chord& c = it->second;
-    c.length = std::max(c.length, e.amount);
+    *held = std::max(*held, e.amount); // the longest hold on the step this pass
     const double steps =
-        std::clamp(std::round(static_cast<double>(c.length) / kLengthStep) * kLengthStep, kLengthStep, kMaxLength);
+        std::clamp(std::round(static_cast<double>(*held) / kLengthStep) * kLengthStep, kLengthStep, kMaxLength);
     const edit::StepAt at {base::SceneIndex {e.scene}, base::PatternIndex {e.pattern}, base::TrackIndex {track}, step};
     bus_.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::MidiLength, edit::SetStepLock::Lock {steps}));
     return true;
@@ -670,6 +690,7 @@ void Recorder::update(bool armed, bool running)
     {
         open_ = false; // closed elsewhere (SHIFT + REC's undo ends it first)
         chords_.clear();
+        padHolds_.clear();
         waiting_.clear();
         return;
     }
@@ -686,6 +707,7 @@ void Recorder::update(bool armed, bool running)
         bus_.endGroup();
         open_ = false;
         chords_.clear();
+        padHolds_.clear();
         waiting_.clear();
     }
 }

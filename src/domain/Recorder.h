@@ -18,6 +18,11 @@
 //                 the latest one. VELOCITY = the loudest key (cell and lock). RecordedLength sets LENGTH to the
 //                 longest key's hold, in quarter steps (0.25–64); a key held past the pass's end keeps the track's
 //                 LENGTH.
+//   pads on a     (origin kOriginLive) a pad recorded on a PLUGIN track sets its step's LENGTH the same way: the
+//   PLUGIN track  longest hold on the step in the pass, so the step sounds as long as the pad was held (a plug-in's
+//                 slow attack makes that its loudness too). Until the release, and for a pad held past the pass's end,
+//                 the step keeps the LENGTH it had. Sample tracks have no LENGTH; MIDI / AS-1 pad steps keep theirs as
+//                 before.
 //
 // MOTION RECORD moves (ported from tristantinus's SP-16 APP, its own design): a parameter moved while REC + PLAY (a
 // knob, a controller, the touch strip) is one move of its track and parameter while it goes on: until kMotionHoldMs
@@ -200,6 +205,8 @@ private:
         float length = 0.0f; // steps, the longest key's hold so far (0 = none released yet)
     };
     std::map<StepKey, Chord> chords_;
+    // The steps this pass recorded a pad on, on a PLUGIN track: the longest hold so far, in steps (0 = none released).
+    std::map<StepKey, float> padHolds_;
     bool offLaneOn_ = true; // REC INTO OFF LANE: TURN ON
     int maxSteps_ = base::kStepsPerPattern; // BAR MODE
 

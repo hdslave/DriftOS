@@ -43,9 +43,10 @@
 //              the step is not played. Pre-count blocks play nothing; a hit late in the count-in that quantises onto
 //              step 1 is recorded there (SEQ-044, our choice). PAD STARTS SEQ (SEQ-047): the first hit while stopped
 //              and armed is recorded on step 1 and asks the transport to start (takeStartRequest).
-//   key length a MIDI IN key recorded on a note track (a gate: MIDI / AS-1 / PLUGIN; origin kOriginMidi) is remembered
-//              until its Off (onLiveRelease): EngineEvent::RecordedLength {track, step, scene, pattern; amount = the
-//              steps from where the key was heard to where its release was}. Stop and REC off forget held keys (their
+//   key length a MIDI IN key or a pad recorded on a note track (a gate: MIDI / AS-1 / PLUGIN) is remembered until its
+//              Off (onLiveRelease): EngineEvent::RecordedLength {track, step, scene, pattern; origin kOriginMidi for
+//              a key, kOriginLive for a pad; amount = the steps from where it was heard to where its release was}
+//              (domain::Recorder keeps a pad's on a PLUGIN track only). Stop and REC off forget held keys (their
 //              steps keep the track's LENGTH); a key recorded while stopped (PAD STARTS SEQ) counts from the start.
 //   polymeter  (ported from tristantinus's SP-16 APP, its own design; SequencerOwnGrid.cpp) a track whose loop or rate
 //              is its own (PatternData::ownGridMask, model/TrackLoop.h) steps on its own grid from the run's phase
@@ -362,6 +363,7 @@ private:
         std::uint8_t track = 0, step = 0;
         std::int8_t scene = 0, pattern = 0;
         bool waitsForStart = false; // recorded while stopped: measured from the first played block
+        std::uint8_t origin = EngineEvent::kOriginMidi; // a MIDI IN key's, or a pad's (kOriginLive)
     };
     std::array<HeldKey, notes::NoteRouter::kMaxHeldMidi> heldKeys_ {};
 };

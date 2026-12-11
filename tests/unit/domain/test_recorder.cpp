@@ -1113,6 +1113,59 @@ TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loud
     CHECK(lockOf(bus, 2, 4, LockSlot::MidiNote) == nullptr);
 }
 
+TEST_CASE("A pad's hold sets its step's LENGTH on a PLUGIN track only: the longest hold in the pass, in quarter steps",
+          "[midi-in-tracks]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[3].type = model::TrackType::Midi;
+    scene.patterns[0].setLock({6, 2, LockSlot::MidiLength, 8.0}); // an older take's LENGTH on step 7
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    domain::Performer perf(bus, nullptr);
+    const auto pad = [](int track, int step, int velocity) {
+        auto e = hit(track, step, velocity); // origin: live (a pad)
+        e.scene = 0;
+        e.pattern = 0;
+        return e;
+    };
+    const auto lifted = [](int track, int step, float steps) {
+        auto e = released(track, step, steps);
+        e.origin = engine::EngineEvent::kOriginLive;
+        return e;
+    };
+    REQUIRE(rec.onEvent(pad(2, 4, 30), 0, 0)); // a quick soft tap on step 5
+    REQUIRE(rec.onEvent(pad(2, 6, 120), 0, 0)); // a long hard hold on step 7
+    CHECK(lockValue(bus, 2, 6, LockSlot::MidiLength) == 8.0); // until the pad lifts, the step keeps its LENGTH
+    CHECK(rec.onEvent(lifted(2, 4, 0.4f), 0, 0));
+    CHECK(rec.onEvent(lifted(2, 6, 3.1f), 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 0.5); // quarter steps
+    CHECK(lockValue(bus, 2, 6, LockSlot::MidiLength) == 3.0);
+    CHECK(cell(bus, 0, 0, 2, 4).velocity == 30); // and each keeps its velocity
+    CHECK(cell(bus, 0, 0, 2, 6).velocity == 120);
+    REQUIRE(rec.onEvent(pad(2, 6, 60), 0, 0)); // a second, shorter hit on step 7 in the same pass: the longest stays
+    CHECK(rec.onEvent(lifted(2, 6, 1.0f), 0, 0));
+    CHECK(lockValue(bus, 2, 6, LockSlot::MidiLength) == 3.0);
+    CHECK(rec.onEvent(lifted(2, 8, 2.0f), 0, 0)); // no pad was recorded there: nothing
+    CHECK(lockOf(bus, 2, 8, LockSlot::MidiLength) == nullptr);
+
+    REQUIRE(rec.onEvent(pad(3, 4, 90), 0, 0)); // a MIDI track: its pad steps keep the track's LENGTH, as before
+    CHECK(rec.onEvent(lifted(3, 4, 2.0f), 0, 0));
+    CHECK(lockOf(bus, 3, 4, LockSlot::MidiLength) == nullptr);
+    REQUIRE(rec.onEvent(pad(0, 4, 90), 0, 0)); // a SAMPLE track has no LENGTH
+    CHECK(rec.onEvent(lifted(0, 4, 2.0f), 0, 0));
+    CHECK(lockOf(bus, 0, 4, LockSlot::MidiLength) == nullptr);
+
+    rec.update(true, false); // STOP: the pass closes; a pad lifted after it sets nothing
+    CHECK(rec.onEvent(lifted(2, 4, 6.0f), 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 0.5);
+    REQUIRE(perf.undoRecordingPass()); // SHIFT + REC: one step back, the lengths with it
+    CHECK(lockValue(bus, 2, 6, LockSlot::MidiLength) == 8.0);
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiLength) == nullptr);
+}
+
 TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NOTE on a PLUGIN track only",
           "[midi-in-tracks]")
 {
