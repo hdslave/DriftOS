@@ -186,6 +186,48 @@ TEST_CASE("surface in the app: panel pad pressure reaches the audio engine and c
     CHECK(engine.engine().router().padPressure()[0] == 0);
 }
 
+TEST_CASE("surface in the app: PAD VELOCITY is ON by default: a pad plays at its hit's velocity, on both pad paths")
+{
+    // As the stock unit (OS 1.6) plays a sample track out of the box: a soft hit sounds soft. OFF (set in UTILITY ›
+    // PADS & STRIP) plays every hit at 127; both the panel's fast path (PadTriggers) and the surface's own pads follow.
+    const bool direct = GENERATE(false, true);
+    CAPTURE(direct);
+    edit::CommandBus bus;
+    app::EngineHost engine(2, 0, 44100.0);
+    app::GuiHost gui(bus, &engine, {});
+    double now = 1000.0;
+    gui.surface().frame(now, nullptr); // reads the UTILITY settings
+    gui.surface().router().setDirectPads(direct);
+    const auto hit = [&](std::int16_t velocity) {
+        if (direct)
+            engine.triggers().padHit(base::PadIndex::fromNumber(1), velocity, 0);
+        gui.control({.kind = Kind::Press, .control = Control::Pad1, .value = velocity, .source = hal::kSourcePanel},
+                    now += 10.0);
+        engine.engine().processBlock();
+        int played = -1;
+        for (const auto& e : engine.engine().router().blockEvents())
+            if (e.kind == engine::notes::NoteKind::On && e.source == engine::notes::NoteSource::Pad && e.track == 0)
+                played = e.velocity;
+        if (direct)
+            engine.triggers().padRelease(base::PadIndex::fromNumber(1), 0);
+        gui.control({.kind = Kind::Release, .control = Control::Pad1, .value = 0, .source = hal::kSourcePanel},
+                    now += 10.0);
+        engine.engine().processBlock();
+        return played;
+    };
+
+    auto& values = gui.shell().values();
+    CHECK(values.get("pads.velocity", 0) == 1);
+    CHECK(gui.surface().router().options().feel.velocityOn);
+    CHECK(hit(40) == 40);
+    CHECK(hit(120) == 120);
+
+    values.set("pads.velocity", 0, 0); // PAD VELOCITY OFF: every hit at full velocity
+    gui.surface().frame(now += 1000.0, nullptr);
+    CHECK_FALSE(gui.surface().router().options().feel.velocityOn);
+    CHECK(hit(40) == 127);
+}
+
 TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad at its level")
 {
     Rig r;
