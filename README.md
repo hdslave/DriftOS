@@ -534,7 +534,9 @@ Set `audio_diagnostics=1` for both runs in a comparison. On exit the log reports
 MAIN queue depth before writes, MAIN errors and recovery counts, and the number of tracks rendered
 by the helper. It also reports the codec thread's page faults, the engine's message drain and the
 most messages applied in one block once the start-up project is applied, and when, and each hosted
-plug-in's process time.
+plug-in's process time. The `gui` lines cover the screen: frames drawn, late frames and the
+display refreshes they missed, the frame interval, build, raster, present and total times, and the
+texture and vertex bytes each frame handed the GPU.
 PHONES and FILTER SEND each report the negotiated ring, frames queued at the last
 successful start, fallback starts, incomplete writes and underruns. A fallback uses the original
 full-ring start when the requested headroom is unavailable. LINE IN and FILTER RETURN each report

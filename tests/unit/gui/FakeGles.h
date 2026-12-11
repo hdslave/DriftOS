@@ -1,0 +1,105 @@
+// A GLES2 render surface without a GPU: every entry point of hal::Gles2Api is a stub that succeeds, and the calls that
+// hand data to the driver (texImage2D, texSubImage2D, bufferData, bufferSubData) are recorded, so the GLES2 backend's
+// own bookkeeping (gui::FrameTiming's upload fields) can be checked headless. Nothing is drawn: pixels are not
+// checked here (the GPU tests in platform_linux_gpu compare them against the soft rasteriser). Header-only.
+#pragma once
+
+#include "hal/Display.h"
+#include "hal/Gles2.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+
+namespace fakegles
+{
+// What the stubs saw since the last reset() (one fake surface at a time: the stubs are plain function pointers).
+struct Record
+{
+    std::size_t texImageBytes = 0;  // pixel data given to texImage2D (null data counts 0)
+    int texImageCalls = 0;          // texImage2D calls, data or not
+    std::size_t texSubImageBytes = 0;
+    std::size_t bufferBytes = 0;    // bufferSubData, plus bufferData with data
+    void reset() noexcept { *this = {}; }
+};
+
+inline Record& record() noexcept
+{
+    static Record r;
+    return r;
+}
+
+template <class R>
+R zero() noexcept
+{
+    if constexpr (! std::is_void_v<R>)
+        return R {};
+}
+
+inline hal::Gles2Api api()
+{
+    hal::Gles2Api table;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#define FAKE_GLES2_STUB(member, name, ret, params) table.member = [] params -> ret { return zero<ret>(); };
+    APP_HAL_GLES2(FAKE_GLES2_STUB)
+#undef FAKE_GLES2_STUB
+    static unsigned nextName = 1;
+    const auto gen = [](int n, unsigned* names)
+    {
+        for (int i = 0; i < n; ++i)
+            names[i] = nextName++;
+    };
+    table.genTextures = gen;
+    table.genBuffers = gen;
+    table.genFramebuffers = gen;
+    table.createShader = [](unsigned) -> unsigned { return nextName++; };
+    table.createProgram = []() -> unsigned { return nextName++; };
+    table.getShaderiv = [](unsigned, unsigned, int* params) { *params = 1; };
+    table.getProgramiv = [](unsigned, unsigned, int* params) { *params = 1; };
+    table.getIntegerv = [](unsigned, int* data) { *data = 8; };
+    table.checkFramebufferStatus = [](unsigned) -> unsigned { return 0x8CD5; }; // GL_FRAMEBUFFER_COMPLETE
+    table.getString = [](unsigned) -> const unsigned char* { return reinterpret_cast<const unsigned char*>("fake"); };
+    table.texImage2D = [](unsigned, int, int, int width, int height, int, unsigned, unsigned, const void* pixels)
+    {
+        ++record().texImageCalls;
+        if (pixels != nullptr)
+            record().texImageBytes += static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+    };
+    table.texSubImage2D = [](unsigned, int, int, int, int width, int height, unsigned, unsigned, const void*)
+    { record().texSubImageBytes += static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4; };
+    table.bufferData = [](unsigned target, std::ptrdiff_t size, const void* data, unsigned)
+    {
+        if (data != nullptr && target == hal::gl::kArrayBuffer)
+            record().bufferBytes += static_cast<std::size_t>(size);
+    };
+    table.bufferSubData = [](unsigned target, std::ptrdiff_t, std::ptrdiff_t size, const void*)
+    {
+        if (target == hal::gl::kArrayBuffer)
+            record().bufferBytes += static_cast<std::size_t>(size);
+    };
+#pragma GCC diagnostic pop
+    return table;
+}
+
+class Surface final : public hal::RenderSurface
+{
+public:
+    explicit Surface(hal::Size size, bool vertexBuffers = true) : size_(size), api_(api())
+    {
+        if (! vertexBuffers)
+            api_.genBuffers = nullptr; // client-side vertex arrays (the backend's fallback)
+    }
+    hal::RenderBackend backend() const noexcept override { return hal::RenderBackend::Gles2; }
+    hal::Size size() const noexcept override { return size_; }
+    bool makeCurrent() noexcept override { return true; }
+    const hal::Gles2Api* gles() const noexcept override { return &api_; }
+    void present(std::span<const hal::Rect>) override { ++presents_; }
+    int presents() const noexcept { return presents_; }
+
+private:
+    hal::Size size_;
+    hal::Gles2Api api_;
+    int presents_ = 0;
+};
+} // namespace fakegles
