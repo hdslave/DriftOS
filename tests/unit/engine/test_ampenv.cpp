@@ -328,22 +328,69 @@ TEST_CASE("ampenv.gate: a GATE release at frame 20 enters the release at frame 2
     CHECK(zero.finished());
 }
 
-TEST_CASE("ampenv.hold: HOLD shorter than ATTACK releases from the level reached at the hold time (ENV-002)",
+TEST_CASE("ampenv.hold: HOLD shorter than ATTACK lets the attack reach the peak, then releases (ENV-002, stock)",
           "[ampenv]")
 {
-    auto p = envParams(100, 60, 50);
-    auto env = make(p);
-    env.trigger(hit(0), false);
-    std::vector<float> g;
-    render(env, g, 1000);
     using model::ampenv::EnvStage;
-    const auto Na = framesOf(model::ampenv::envSecondsExact(EnvStage::Attack, 100, false, 120));
-    const auto Nh = framesOf(model::ampenv::envSecondsExact(EnvStage::Hold, 60, false, 120));
-    REQUIRE(Nh < Na);
-    const auto top = std::max_element(g.begin(), g.end());
-    CHECK(top - g.begin() == Nh - 1);
-    CHECK(*top == Catch::Approx(static_cast<double>(Nh) / Na).margin(1e-5));
-    CHECK(env.finished());
+    const float peak = model::ampenv::velocityGain(127);
+    for (const int hold : {30, 0})
+    {
+        INFO("hold " << hold);
+        auto env = make(envParams(60, hold, 50)); // attack 93 ms, hold 8.8 ms / 0, release 49 ms
+        env.trigger(hit(0), false);
+        std::vector<float> g;
+        render(env, g, 300);
+        const auto Na = framesOf(model::ampenv::envSecondsExact(EnvStage::Attack, 60, false, 120));
+        const auto Nh = framesOf(model::ampenv::envSecondsExact(EnvStage::Hold, static_cast<std::uint8_t>(hold), false,
+                                                                120));
+        REQUIRE(Nh < Na);
+        REQUIRE(static_cast<std::size_t>(Na) + 1 < g.size());
+        CHECK(firstAt(g, peak) == Na - 1); // the attack runs its full length …
+        CHECK(g[static_cast<std::size_t>(Nh)] < peak);
+        CHECK(g[static_cast<std::size_t>(Na)] < peak); // … and the release follows at once, from the peak
+        CHECK(g[static_cast<std::size_t>(Na)] > peak * 0.99f);
+        CHECK(env.finished());
+    }
+    // Stock-format timing: ATTACK 30 (250 ms) with HOLD 20 (125 ms) releases at 250 ms, as stock 1.60 plays it.
+    auto p = envParams(30, 20, 0);
+    p.stockTiming = true;
+    auto stock = make(p);
+    stock.trigger(hit(0), false);
+    std::vector<float> g;
+    render(stock, g, 200);
+    const auto Na = framesOf(0.250);
+    CHECK(firstAt(g, peak) == Na - 1);
+    CHECK(g[static_cast<std::size_t>(Na)] > 0.0f);
+    CHECK(firstAt(g, 0.0f) == Na + engine::mod::AmpEnvTables::kDeclickFrames - 1);
+}
+
+TEST_CASE("ampenv.hold: HOLD 0 notes in a row each return to the peak, then release (stock)", "[ampenv]")
+{
+    const float peak = model::ampenv::velocityGain(127);
+    for (const bool stock : {false, true})
+        for (const int attack : {0, 10})
+        {
+            INFO("stock timing " << stock << ", attack " << attack);
+            auto p = envParams(attack, 0, stock ? 60 : 80); // RELEASE 1 s stock, 0.5 s ours
+            p.stockTiming = stock;
+            auto env = make(p);
+            std::vector<float> g;
+            constexpr int kStepBlocks = 86; // about 125 ms: a 16th at 120 BPM, inside the release's tail
+            for (int note = 0; note < 4; ++note)
+            {
+                env.trigger(hit(0, 127, NoteKind::On, NoteSource::Sequencer, 0, nullptr, note + 1), false);
+                const auto from = g.size();
+                render(env, g, kStepBlocks);
+                INFO("note " << note + 1);
+                // (ATTACK 0 from silence lands on the peak between frames: the first frame is the release's first step)
+                CHECK(*std::max_element(g.begin() + static_cast<std::ptrdiff_t>(from), g.end()) ==
+                      Catch::Approx(peak).epsilon(1e-4));
+                CHECK(env.stage() == AmpEnvStage::Release);
+                CHECK(env.currentGain() > 0.0f); // still sounding when the next one comes
+                if (note > 0) // the restart rises from the tail without a step (the first note starts from silence)
+                    CHECK(maxStep(g, from - 1, g.size()) <= static_cast<double>(peak) / 32 + 1e-6);
+            }
+        }
 }
 
 TEST_CASE("ampenv.velocity: VELOCITY is the ceiling, scaled by (vel/127)² when sensitive (ENV-005, PLY-041)",

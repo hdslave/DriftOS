@@ -1,5 +1,6 @@
 #include "engine/mod/AmpEnvelopeBank.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -310,17 +311,21 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     const auto hold = tables_.hold(
         static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Hold, e.lockHold >= 0 ? e.lockHold : p.hold)),
         p.sync, p.stockTiming);
-    l.holdEnd = hold;
+    auto attack = tables_.attack(
+        static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Attack, e.lockAttack >= 0 ? e.lockAttack : p.attack)),
+        p.sync, p.stockTiming);
+    if (l.level > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // restart from a level: never a step
+        attack = tables_.declickAttack();
+    // HOLD counts from the trigger and includes the attack, but never cuts it short (ENV-002, as stock 1.60 plays
+    // it): the release starts at whichever ends later, so HOLD 0 releases from the peak once the attack is done.
+    l.holdEnd = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : std::max(hold, attack.frames);
     if (p.bypass) // the peak and HOLD are still the note's: a live bypass off returns to them
     {
         l.peak = peak;
         setLinear(lane, AmpEnvStage::BypassIn, l.level, 1.0f, tables_.bypassRampFrames());
         return;
     }
-    const auto attack = tables_.attack(
-        static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Attack, e.lockAttack >= 0 ? e.lockAttack : p.attack)),
-        p.sync, p.stockTiming);
-    startAttack(lane, peak, attack, hold);
+    startAttack(lane, peak, attack, l.holdEnd);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::bypassChanged(int lane) noexcept
@@ -403,33 +408,18 @@ void AmpEnvelopeLanes<N>::setGeo(int lane, AmpEnvStage st, float asymptote, doub
 }
 
 template <int N>
-void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t hold) noexcept
+void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t holdEnd) noexcept
 {
     auto& l = lanes_[static_cast<std::size_t>(lane)];
     const float from = l.level;
     l.peak = peak;
-    if (from > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // restart from a level: never a step
-        attack = tables_.declickAttack();
-    std::int32_t len = attack.frames;
-    bool complete = true;
-    if (hold != AmpEnvTables::kInfinite && hold < len) // HOLD includes the attack: release starts at hold (ENV-002)
-    {
-        len = hold;
-        complete = false;
-        l.holdAfter = kNoHold;
-    }
-    else
-        l.holdAfter = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : hold - len;
-
+    // holdEnd ≥ the attack (restart()): the attack runs to the peak, the rest of HOLD follows it.
+    l.holdAfter = holdEnd == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : holdEnd - attack.frames;
     if (l.base.attackCurve == EnvCurve::Linear || attack.frames == 0)
-    {
         setLinear(lane, AmpEnvStage::Attack, from, peak, attack.frames);
-        l.len = len;
-        l.snap = complete;
-    }
     else
         setGeo(lane, AmpEnvStage::Attack, peak, static_cast<double>(from) - static_cast<double>(peak), attack.rho, peak,
-               len, complete);
+               attack.frames, true);
 }
 
 template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
@@ -460,7 +450,7 @@ template <int N> void AmpEnvelopeLanes<N>::enterNext(int lane) noexcept
     switch (static_cast<AmpEnvStage>(l.stage))
     {
         case AmpEnvStage::Attack:
-            if (l.holdAfter == kNoHold || l.holdAfter == 0)
+            if (l.holdAfter == 0)
                 startRelease(lane);
             else
                 setConst(lane, AmpEnvStage::Hold, l.peak, l.holdAfter);

@@ -18,6 +18,10 @@
 // Events are sample-accurate: trigger()/release()/kill() of a block are queued per track (≤ kMaxEvents) and applied
 // at their frame inside the next process(); before that frame the previous state continues. A restart (FULL, or HALF
 // and retrigger repeats with Retrigger on, ENV-007) starts the attack from the current level, so it never clicks.
+// HOLD counts from the trigger and includes the attack, but the attack always reaches the peak: the release starts at
+// the later of the two ends, so HOLD 0 releases from the peak as soon as the attack is done (ENV-002; stock 1.60
+// measured with generated tones: ATTACK 250 ms with HOLD 125 ms releases at 250 ms from the peak; HOLD 0 notes in a row
+// each return to the peak).
 //
 // Gain curves (ENV-004): LINEAR = straight ramps; CURVE = attack g = P − (P − g0)·ρ^n reaching −60 dB residual at the
 // attack time then landing on P, release g = L·ρ^n reaching −80 dB at the release time then cut. Each segment's last
@@ -58,7 +62,8 @@ enum class AmpEnvStage : std::uint8_t
 {
     Idle,      // silent, finished
     Attack,    // current level → peak
-    Hold,      // at the peak until `hold` after the trigger (INFINITY: until gate release / the sample ends)
+    Hold,      // at the peak until HOLD after the trigger, if the attack ended first (INFINITY: until gate release /
+               // the sample ends)
     Release,   // → 0 (RELEASE = INFINITY: stays at the level reached, never finishes)
     Kill,      // 64-frame de-click to 0 (choke, panic, Stop)
     BypassIn,  // ENV-009: 2 ms ramp to 1
@@ -142,7 +147,6 @@ private:
         std::int16_t lockVelocity = -1, lockAttack = -1, lockHold = -1, lockRelease = -1; // −1 = not locked
         std::int16_t lockDecay = -1, lockSustain = -1;
     };
-    static constexpr std::int32_t kNoHold = -2; // attack cut short by hold: release follows directly
 
     void enqueue(int lane, const Event&) noexcept;
     void applyEvent(int lane, const Event&) noexcept;
@@ -158,7 +162,7 @@ private:
     void setLinear(int lane, AmpEnvStage, float from, float to, std::int32_t frames) noexcept;
     void setGeo(int lane, AmpEnvStage, float asymptote, double term, double rho, float target, std::int32_t frames,
                 bool snap) noexcept;
-    void startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t hold) noexcept;
+    void startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t holdEnd) noexcept;
     void startRelease(int lane) noexcept;
     void bypassChanged(int lane) noexcept;
 
@@ -173,7 +177,8 @@ private:
         float a = 0.0f, d = 0.0f, target = 0.0f, level = 0.0f, peak = 0.0f;
         float decayGain = 0.0f, decayFactor = 0.0f, sustainGain = 0.0f;
         std::int32_t pos = 0, len = 0, holdAfter = 0;
-        // Since the last restart, for a live BYPASS off: frames (block-exact, saturating), HOLD end (kInfinite = INF),
+        // Since the last restart, for a live BYPASS off: frames (block-exact, saturating), HOLD end (never before the
+        // attack's end; kInfinite = INF),
         // the note's gate mode (gated is cleared by the release).
         std::int32_t age = 0, holdEnd = 0;
         std::int32_t noteId = 0; // the sounding note's id (an Off of another id is ignored)
