@@ -54,10 +54,29 @@ void TrackSlots::renderTrack(int track) noexcept
     }
 }
 
+int TrackSlots::heaviestFirst(std::uint32_t tracks, const unsigned* weight, std::uint8_t* out) noexcept
+{
+    int n = 0;
+    for (std::uint32_t left = tracks & kAllTracks; left != 0;)
+    {
+        int heaviest = __builtin_ctz(left); // the lowest track on a tie
+        for (std::uint32_t m = left & (left - 1); m != 0; m &= m - 1)
+        {
+            const int t = __builtin_ctz(m);
+            if (weight[t] > weight[heaviest])
+                heaviest = t;
+        }
+        out[n++] = static_cast<std::uint8_t>(heaviest);
+        left &= ~(1u << heaviest);
+    }
+    return n;
+}
+
 std::uint32_t TrackSlots::heldPeak(std::uint32_t peak, std::int64_t ns) noexcept
 {
-    // The block's time, or the last peak less 1/4096 (at least 1 ns): a half-life of about 2,840 timed blocks, 4 s at
-    // 64 frames when the plug-in is timed every block.
+    // The block's time, or the last peak less 1/4096 (at least 1 ns): a half-life of about 2,840 timed blocks, about
+    // 4 s at 64 frames when the plug-in is timed every block (two units or more); with one unit, timed one block in
+    // 16, about a minute.
     const auto block = static_cast<std::uint32_t>(std::clamp<std::int64_t>(ns, 1, 5'000'000));
     return std::max(block, peak - ((peak + 4095u) >> 12));
 }
@@ -153,14 +172,21 @@ std::uint32_t TrackSlots::hostedTracks() noexcept
     return mask;
 }
 
-int TrackSlots::pluginKeys(int track, bool& hosted, const void** keys) noexcept
+int TrackSlots::pluginKeys(int track, bool& hosted, const void** keys, std::uintptr_t& plugins) noexcept
 {
     int n = 0;
     hosted = false;
+    plugins = 0;
+    // The instances themselves (not the fading ones, which leave on their own): a new instance is a new cost.
+    const auto mix = [&plugins](const void* p)
+    { plugins = (plugins ^ reinterpret_cast<std::uintptr_t>(p)) * std::uintptr_t {0x9E3779B1u} + 1u; };
     if (sources_ != nullptr)
     {
         if (const auto* inst = sources_->instrument(track); inst != nullptr)
+        {
             keys[n++] = inst->library();
+            mix(inst);
+        }
         for (int i = 0; i < sources::SourceBank::kFading; ++i)
             if (const auto* fading = sources_->fading(track, i); fading != nullptr)
                 keys[n++] = fading->library();
@@ -171,6 +197,7 @@ int TrackSlots::pluginKeys(int track, bool& hosted, const void** keys) noexcept
             if (const auto* plugin = fx_->plugin(fxbank::insertSlot(track, slot)); plugin != nullptr)
             {
                 keys[n++] = plugin->library();
+                mix(plugin);
                 hosted = true;
             }
     return n;
@@ -263,7 +290,8 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         parent[i] = static_cast<std::uint8_t>(track);
         bool host = false;
         const void* own[kKeysPerTrack];
-        const int n = pluginKeys(track, host, own);
+        std::uintptr_t plugins = 0;
+        const int n = pluginKeys(track, host, own, plugins);
         const bool isBusy = host || (keepAlive_ & bit) != 0 ||
                             (sources_ != nullptr && (sources_->sounding(track) ||
                                                      sources_->sample(track).voice().hasPendingEvents() ||
@@ -275,8 +303,10 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         if (host)
         {
             hosted |= bit;
-            if ((hosted_ & bit) == 0)
-                track_[i].peakNs = 0; // a plug-in new on this track: the old peak was another's
+            // A plug-in new on this track, or another instance in place of one: the old peak was another's.
+            if ((hosted_ & bit) == 0 || track_[i].plugins != plugins)
+                track_[i].peakNs = 0;
+            track_[i].plugins = plugins;
             for (int k = 0; k < n; ++k)
             {
                 int j = 0;
@@ -358,19 +388,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
 
     // ForkJoin::share's bits: the shared tracks heaviest first (the lowest bits, taken first), then the helper's
     // units, then the rest (the audio thread's units, the serial tracks and the idle tracks).
-    int n = 0;
-    for (std::uint32_t left = pool; left != 0;)
-    {
-        int heaviest = __builtin_ctz(left);
-        for (std::uint32_t m = left & (left - 1); m != 0; m &= m - 1)
-        {
-            const int t = __builtin_ctz(m);
-            if (weight[static_cast<std::size_t>(t)] > weight[static_cast<std::size_t>(heaviest)])
-                heaviest = t;
-        }
-        itemTrack_[static_cast<std::size_t>(n++)] = static_cast<std::uint8_t>(heaviest);
-        left &= ~(1u << heaviest);
-    }
+    int n = heaviestFirst(pool, weight.data(), itemTrack_.data());
     plan.shared = (1u << n) - 1u;
     for (std::uint32_t m = pinned; m != 0; m &= m - 1)
         itemTrack_[static_cast<std::size_t>(n++)] = static_cast<std::uint8_t>(__builtin_ctz(m));

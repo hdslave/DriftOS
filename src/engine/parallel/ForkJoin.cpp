@@ -130,12 +130,12 @@ void ForkJoin::share(Job job, void* ctx, std::uint32_t mine, std::uint32_t pinne
     // now rather than wait for the wake and then the work. All of it or none: the helper claims the pinned bits in
     // one call, so while every one of them is still in the word it has none of them, and after this CAS it never will.
     // A helper held up with a stale pinned_ may have taken only some; then they stay its own.
-    while (pinned != 0 && (work & pinned) == pinned)
+    while (const auto take = reclaimablePinned(work, pinned))
     {
-        if (! state_.compare_exchange_weak(work, work & ~pinned, std::memory_order_acq_rel, std::memory_order_acquire))
+        if (! state_.compare_exchange_weak(work, work & ~take, std::memory_order_acq_rel, std::memory_order_acquire))
             continue;
         ++pinnedTakebacks_;
-        job(ctx, pinned);
+        job(ctx, take);
         break;
     }
     join();

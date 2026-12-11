@@ -22,6 +22,11 @@
 #include <cstring>
 #include <thread>
 
+#if defined(__linux__)
+#include <csignal>
+#include <pthread.h>
+#endif
+
 using engine::mix::TrackSlots;
 using engine::parallel::ForkJoin;
 using notetest::Rig;
@@ -436,8 +441,9 @@ TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the sh
           "[engine][forkjoin]")
 {
     // Every bit rendered once per call; the pinned bits never split (so never on both threads in one fork); the
-    // caller's own bit never on the helper. The caller's own work (300 µs) gives the helper time to wake and claim the
-    // pinned work, which is slow, so the caller takes shared bits meanwhile.
+    // caller's own bit never on the helper. The caller's own work waits (up to 2 s, for a busy machine) until the
+    // helper has claimed the pinned work, which then waits until the caller has taken shared bits: the caller works
+    // while the helper renders its pinned bits.
     constexpr std::uint32_t kMine = 0x8000u, kPinned = 0x0F00u, kShared = 0x00FFu;
     struct State
     {
@@ -445,7 +451,7 @@ TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the sh
         std::array<std::atomic<int>, 16> renders {};
         std::atomic<std::uint32_t> byCaller {0}, byHelper {0};
         std::atomic<bool> pinnedSplit {false};
-        std::atomic<int> pinnedOnHelper {0};
+        std::atomic<int> pinnedOnHelper {0}, mineCalls {0}, pinnedStarts {0}, sharedCall {0};
     } state;
     const auto job = [](void* ctx, std::uint32_t mask) noexcept
     {
@@ -454,14 +460,28 @@ TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the sh
         (onCaller ? s.byCaller : s.byHelper).fetch_or(mask);
         if ((mask & kPinned) != 0 && (mask & kPinned) != kPinned)
             s.pinnedSplit.store(true);
-        if ((mask & kPinned) != 0 && ! onCaller)
-            ++s.pinnedOnHelper;
+        if ((mask & kPinned) != 0)
+        {
+            ++s.pinnedStarts;
+            if (! onCaller)
+                ++s.pinnedOnHelper;
+        }
         for (std::uint32_t m = mask; m != 0; m &= m - 1)
             ++s.renders[static_cast<std::size_t>(__builtin_ctz(m))];
-        const auto spin = (mask & kPinned) != 0 ? 500 : (mask & kMine) != 0 ? 300 : 0;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(spin);
-        while (std::chrono::steady_clock::now() < until)
+        if ((mask & kMine) != 0)
         {
+            const int call = ++s.mineCalls;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (s.pinnedStarts.load() < call && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+        }
+        if ((mask & kShared) != 0 && onCaller)
+            s.sharedCall.store(s.mineCalls.load());
+        if ((mask & kPinned) != 0 && ! onCaller)
+        {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (s.sharedCall.load() < s.mineCalls.load() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
         }
     };
 
@@ -491,7 +511,7 @@ TEST_CASE("forkjoin.share: pinned work renders in one call on one thread, the sh
     CHECK((state.byHelper.load() & kMine) == 0);
     CHECK_FALSE(state.pinnedSplit.load());
     CHECK(state.pinnedOnHelper.load() + static_cast<int>(fj.pinnedTakebacks()) == kCalls);
-    CHECK(state.pinnedOnHelper.load() > kCalls / 2); // usually all; a helper woken late leaves it to the caller
+    CHECK(state.pinnedOnHelper.load() > kCalls / 2); // all, unless the helper took over 2 s to wake
     CHECK((state.byCaller.load() & kShared) != 0); // the caller worked while the helper ran its pinned bits
     CHECK(fj.forks() == kCalls);
     CHECK(fj.pinnedForks() == kCalls);
@@ -560,6 +580,84 @@ TEST_CASE("forkjoin.share: with width 2 the shared bits go two at a time, lowest
         CHECK(n.load() == 200);
 }
 
+TEST_CASE("forkjoin.share: the caller takes the pinned work only while every bit of it is unclaimed",
+          "[engine][forkjoin]")
+{
+    // A helper that has started the pinned work cleared some of its bits (it claims them all at once, but the word is
+    // read between claims of the shared bits): the audio thread must then leave all of it alone.
+    CHECK(ForkJoin::reclaimablePinned(0b1110u, 0b1110u) == 0b1110u);
+    CHECK(ForkJoin::reclaimablePinned(0b1'1111u, 0b1110u) == 0b1110u); // other bits do not matter
+    CHECK(ForkJoin::reclaimablePinned(0b0110u, 0b1110u) == 0);
+    CHECK(ForkJoin::reclaimablePinned(0b1000u, 0b1110u) == 0);
+    CHECK(ForkJoin::reclaimablePinned(0b0001u, 0b1110u) == 0);
+    CHECK(ForkJoin::reclaimablePinned(0b1111u, 0) == 0);
+}
+
+#if defined(__linux__)
+TEST_CASE("forkjoin.share: the caller waits for the helper's work through signals that end its sleep",
+          "[engine][forkjoin]")
+{
+    // A signal handler installed without SA_RESTART ends a futex wait with EINTR: join must wait again until the
+    // helper is done. The caller's own work waits until the helper has started the pinned work (20 ms), so the caller
+    // cannot take it back and sleeps in join while another thread signals it every millisecond.
+    struct State
+    {
+        std::atomic<bool> started {false}, done {false};
+    } state;
+    struct sigaction quiet {}, old {};
+    quiet.sa_handler = [](int) {};
+    sigemptyset(&quiet.sa_mask);
+    quiet.sa_flags = 0;
+    REQUIRE(sigaction(SIGUSR2, &quiet, &old) == 0);
+    ForkJoin fj;
+    std::thread helper([&] { fj.workerLoop(); });
+    while (! fj.hasWorker())
+        std::this_thread::yield();
+    const auto caller = pthread_self();
+    std::atomic<bool> stopSignals {false};
+    std::thread signaller(
+        [&]
+        {
+            while (! stopSignals.load())
+            {
+                pthread_kill(caller, SIGUSR2);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+    int early = 0;
+    constexpr int kCalls = 5;
+    for (int i = 0; i < kCalls; ++i)
+    {
+        state.started.store(false);
+        state.done.store(false);
+        fj.share([](void* ctx, std::uint32_t mask) noexcept
+                 {
+                     auto& s = *static_cast<State*>(ctx);
+                     if (mask == 0b10u)
+                     {
+                         s.started.store(true);
+                         std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                         s.done.store(true);
+                         return;
+                     }
+                     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+                     while (! s.started.load() && std::chrono::steady_clock::now() < deadline)
+                         std::this_thread::yield();
+                 },
+                 &state, 0b1u, 0b10u, 0, 1);
+        early += state.done.load() ? 0 : 1;
+    }
+    stopSignals.store(true);
+    signaller.join();
+    fj.stop();
+    helper.join();
+    sigaction(SIGUSR2, &old, nullptr);
+    CHECK(early == 0);
+    CHECK(fj.pinnedTakebacks() == 0);
+    CHECK(fj.sleeps() >= kCalls);
+}
+#endif
+
 namespace
 {
 // A plug-in binary as the fork-join sees it (its library() key), with a check that no two of its instances ever run
@@ -577,7 +675,7 @@ struct TimedInstrument final : engine::sources::InstrumentSource
     void push(const engine::notes::NoteEvent&) noexcept override {}
     void allNotesOff(int) noexcept override {}
     bool sounding() const noexcept override { return true; }
-    const void* library() const noexcept override { return binary; }
+    const void* library() const noexcept override { return keyless ? nullptr : binary; }
     bool render(const engine::BlockContext&, float* l, float* r) noexcept override
     {
         if (binary->inside.fetch_add(1) != 0)
@@ -601,7 +699,11 @@ struct TimedInstrument final : engine::sources::InstrumentSource
     float level;
     std::atomic<std::thread::id> lastThread {};
     std::atomic<unsigned> calls {0};
+    bool keyless = false; // a plug-in without a key (an LV2 plug-in): library() is null
 };
+
+// Track t's home in the last block's plan: 1 on the helper.
+unsigned homeOf(const TrackSlots& slots, int t) { return (slots.helperHomes() >> t) & 1u; }
 } // namespace
 
 TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binary's moves to the helper",
@@ -635,8 +737,7 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
         std::this_thread::yield();
     two.slots.setForkJoin(&fj);
     two.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
-    const auto caller = std::this_thread::get_id();
-    int apart = 0, aOnCaller = 0, together = 0;
+    int apart = 0, aTogether = 0, together = 0;
     constexpr int kBlocks = 120;
     for (int block = 0; block < kBlocks; ++block)
     {
@@ -652,8 +753,8 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
                              sizeof(engine::StereoBlock)));
         if (block >= 10)
         {
-            apart += b.lastThread.load() != a1.lastThread.load() ? 1 : 0;
-            aOnCaller += a1.lastThread.load() == caller && a2.lastThread.load() == caller ? 1 : 0;
+            apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
+            aTogether += homeOf(two.slots, 13) == homeOf(two.slots, 15) ? 1 : 0;
             together += a1.lastThread.load() == a2.lastThread.load() ? 1 : 0;
         }
     }
@@ -662,15 +763,14 @@ TEST_CASE("forkjoin.tracks: plug-ins of one binary share a thread; another binar
     CHECK_FALSE(binA.overlapped.load());
     CHECK_FALSE(binB.overlapped.load());
     CHECK(together == kBlocks - 10);
-    // A and B on different threads, except in a block where the helper had not woken by the time the audio thread's
-    // unit was done (it then renders the other too). Usually A, the heavier, is on the audio thread; a timing spike
-    // early on (a cold first block) can make B look heavier, and the peak holds for seconds.
-    CHECK(apart + static_cast<int>(fj.pinnedTakebacks()) >= kBlocks - 10);
-    CHECK(apart >= (kBlocks - 10) * 3 / 4);
-    CHECK(aOnCaller >= (kBlocks - 10) * 3 / 4);
+    CHECK(aTogether == kBlocks - 10);
+    // A and B planned for different threads (which one goes is timing: usually A, the heavier, stays on the audio
+    // thread). Not in every block on a busy machine: a timing spike on a sample track weighs the shared pool, which
+    // can fill the helper by itself for a few blocks.
+    CHECK(apart >= (kBlocks - 10) * 9 / 10);
     CHECK(a1.calls.load() == kBlocks);
     CHECK(a2.calls.load() == kBlocks);
-    CHECK(fj.pinnedForks() >= kBlocks - 10);
+    CHECK(fj.pinnedForks() >= static_cast<std::uint64_t>(apart));
 }
 
 TEST_CASE("forkjoin.tracks: the busy tracks go to the helper while a quiet plug-in suddenly costs a lot",
@@ -767,16 +867,15 @@ TEST_CASE("forkjoin.tracks: an insert plug-in joins its binary's unit", "[engine
         REQUIRE(same(&one.b->mainBus, &two.b->mainBus, sizeof one.b->mainBus));
         if (block >= 10)
         {
-            cWithA += c.lastThread.load() == a.lastThread.load() ? 1 : 0;
-            apart += b.lastThread.load() != a.lastThread.load() ? 1 : 0;
+            const bool sameHome = homeOf(two.slots, 15) == homeOf(two.slots, 13);
+            cWithA += c.lastThread.load() == a.lastThread.load() && sameHome ? 1 : 0;
+            apart += homeOf(two.slots, 13) != homeOf(two.slots, 14) ? 1 : 0;
         }
     }
     fj.stop();
     helper.join();
     CHECK(cWithA == kBlocks - 10);
-    // B apart from A, except in a block where the helper woke too late and the audio thread rendered both.
-    CHECK(apart + static_cast<int>(fj.pinnedTakebacks()) >= kBlocks - 10);
-    CHECK(apart >= (kBlocks - 10) * 3 / 4);
+    CHECK(apart >= (kBlocks - 10) * 9 / 10); // planned apart (see the test before)
     bankOne.clearPlugins();
     bankTwo.clearPlugins();
 }
@@ -808,6 +907,11 @@ TEST_CASE("tracks: a plug-in unit moves to the helper only for a block 0.1 ms sh
     // A unit with a serial track never moves, even if it was on the helper.
     CHECK(homes({{600, true}, {300}}).onHelper == 0b10u);
     CHECK(homes({{600, true, true}}).onHelper == 0);
+    // The helper's start (50 µs) counts on its side: 300 against 50 + 260 is 310 µs, and a 230 µs block split as
+    // 120 against 50 + 110 gains only 70 µs.
+    CHECK(homes({{300}, {260}}).onHelper == 0b10u);
+    CHECK(homes({{300}, {260}}).spanUs == 310);
+    CHECK(homes({{120}, {110}}).onHelper == 0);
     // Serial tracks count on the audio thread.
     CHECK(homes({{300}}, 500).onHelper == 0b1u);
     // A big shared pool fills the helper anyway: the units stay.
@@ -831,4 +935,163 @@ TEST_CASE("tracks: a plug-in's peak cost holds for seconds after it goes quiet",
         small = TrackSlots::heldPeak(small, 1);
     CHECK(small == 1); // even a small peak decays to the block's time
     CHECK(TrackSlots::heldPeak(0, -5) == 1);
+}
+
+TEST_CASE("tracks: the shared tracks are handed out heaviest first", "[engine][forkjoin]")
+{
+    std::array<unsigned, engine::kTracks> weight {};
+    weight[2] = 5;
+    weight[5] = 9;
+    weight[7] = 5;
+    weight[9] = 1;
+    std::array<std::uint8_t, engine::kTracks> order {};
+    const int n = TrackSlots::heaviestFirst(0x0002'0AA4u, weight.data(), order.data()); // 2, 5, 7, 9, 11 and bit 17
+    REQUIRE(n == 5);
+    CHECK(order[0] == 5);
+    CHECK(order[1] == 2); // the lower of two equal weights first
+    CHECK(order[2] == 7);
+    CHECK(order[3] == 9);
+    CHECK(order[4] == 11);
+    CHECK(TrackSlots::heaviestFirst(0, weight.data(), order.data()) == 0);
+}
+
+namespace
+{
+// Two plug-in tracks, 13 and 14, with the adaptive split and a helper thread, on top of Side's sample tracks.
+struct Hosted
+{
+    voicetest::TestBuffer buf {noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u)};
+    Side side {buf};
+    ForkJoin fj;
+    std::thread helper;
+    int block = 0;
+
+    Hosted(engine::sources::InstrumentSource* on13, engine::sources::InstrumentSource* on14)
+    {
+        for (int t = 13; t < 15; ++t)
+            side.rig->sources.setType(t, engine::notes::TrackType::Plugin);
+        side.rig->sources.setInstrument(13, on13, false);
+        side.rig->sources.setInstrument(14, on14, false);
+        helper = std::thread([this] { fj.workerLoop(); });
+        while (! fj.hasWorker())
+            std::this_thread::yield();
+        side.slots.setForkJoin(&fj);
+        side.slots.setHelperSplit(TrackSlots::HelperSplit::Adaptive);
+    }
+    ~Hosted()
+    {
+        fj.stop();
+        helper.join();
+    }
+    void run(int blocks)
+    {
+        for (int i = 0; i < blocks; ++i)
+        {
+            side.slots.wakeHelper();
+            side.block(block++);
+        }
+    }
+};
+} // namespace
+
+TEST_CASE("forkjoin.tracks: a serial track's plug-in stays on the audio thread", "[engine][forkjoin]")
+{
+    // B (200 µs, track 14) would move to the helper beside A (600 µs), but its track runs through the analog filter
+    // (a serial track), so its unit stays on the audio thread.
+    Binary binA, binB;
+    TimedInstrument a(binA, 600, 0.25f), b(binB, 200, 0.125f);
+    Hosted h(&a, &b);
+    h.side.slots.setSerialTracks(1u << 14);
+    const auto caller = std::this_thread::get_id();
+    int bAway = 0;
+    for (int i = 0; i < 60; ++i)
+    {
+        h.run(1);
+        bAway += homeOf(h.side.slots, 14) != 0 || b.lastThread.load() != caller ? 1 : 0;
+    }
+    CHECK(bAway == 0);
+    CHECK(b.calls.load() == 60);
+    CHECK_FALSE(binA.overlapped.load());
+}
+
+TEST_CASE("forkjoin.tracks: plug-ins without a key are one unit", "[engine][forkjoin]")
+{
+    // Two LV2 instances (library() is null: one binary as far as anyone can tell), 600 and 300 µs: split, the block
+    // would be shorter, but they must never run at once.
+    Binary bin;
+    TimedInstrument a(bin, 600, 0.25f), b(bin, 300, 0.125f);
+    a.keyless = b.keyless = true;
+    Hosted h(&a, &b);
+    int together = 0;
+    for (int i = 0; i < 60; ++i)
+    {
+        h.run(1);
+        together += a.lastThread.load() == b.lastThread.load() &&
+                            homeOf(h.side.slots, 13) == homeOf(h.side.slots, 14)
+                        ? 1
+                        : 0;
+    }
+    CHECK(together == 60);
+    CHECK_FALSE(bin.overlapped.load());
+}
+
+TEST_CASE("forkjoin.tracks: a unit on the helper stays there until another home is 0.1 ms better",
+          "[engine][forkjoin]")
+{
+    // A (1 ms) on the audio thread, B (300 µs) on the helper. B then costs 1.1 ms: swapping the two would gain only
+    // 50 µs (1.15 ms against 1.1 ms), so B stays on the helper.
+    Binary binA, binB;
+    TimedInstrument a(binA, 1000, 0.25f), b(binB, 300, 0.125f);
+    Hosted h(&a, &b);
+    h.run(40);
+    if (homeOf(h.side.slots, 14) == 0)
+        SKIP("a timing spike made B look the heavier: nothing to test on this machine now");
+    b.cost.store(1100);
+    int stayed = 0;
+    for (int i = 0; i < 40; ++i)
+    {
+        h.run(1);
+        stayed += homeOf(h.side.slots, 14) != 0 && homeOf(h.side.slots, 13) == 0 ? 1 : 0;
+    }
+    CHECK(stayed == 40);
+}
+
+TEST_CASE("forkjoin.tracks: an exchange of two tracks carries their costs and homes", "[engine][forkjoin]")
+{
+    Binary binA, binB;
+    TimedInstrument a(binA, 600, 0.25f), b(binB, 200, 0.125f);
+    Hosted h(&a, &b);
+    h.run(40);
+    auto& slots = h.side.slots;
+    const auto peak13 = slots.peakNs(13), peak14 = slots.peakNs(14);
+    const auto home13 = homeOf(slots, 13), home14 = homeOf(slots, 14);
+    REQUIRE(peak13 > 0);
+    REQUIRE(peak14 > 0);
+    REQUIRE(peak13 != peak14);
+    REQUIRE(home13 != home14);
+    slots.exchangeTracks(13, 14);
+    CHECK(slots.peakNs(13) == peak14);
+    CHECK(slots.peakNs(14) == peak13);
+    CHECK(homeOf(slots, 13) == home14);
+    CHECK(homeOf(slots, 14) == home13);
+    // The instruments follow their tracks (as Engine::exchangeTracks moves them): nothing is measured anew.
+    h.side.rig->sources.setInstrument(13, &b, false);
+    h.side.rig->sources.setInstrument(14, &a, false);
+    h.run(1);
+    CHECK(slots.peakNs(14) >= peak13 - peak13 / 1000);
+}
+
+TEST_CASE("tracks: a plug-in that replaces another starts with its own peak", "[engine][forkjoin]")
+{
+    // Track 13's 2 ms instrument is replaced by a 5 µs one: its weight is the new one's from the next block on, not
+    // the old peak decaying for seconds.
+    Binary binA, binB, binL;
+    TimedInstrument heavy(binA, 2000, 0.25f), b(binB, 200, 0.125f), light(binL, 5, 0.5f);
+    Hosted h(&heavy, &b);
+    h.run(20);
+    REQUIRE(h.side.slots.peakNs(13) > 1'500'000);
+    h.side.rig->sources.setInstrument(13, &light, false);
+    h.run(5);
+    CHECK(h.side.slots.peakNs(13) < 1'000'000);
+    CHECK(light.calls.load() == 5);
 }

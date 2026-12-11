@@ -15,13 +15,14 @@
 // Adaptive (the helper real-time on its own core, below the audio thread) plans each block (planAdaptive):
 //   units      the tracks that host a plug-in, joined into one unit per plug-in binary they share (an instrument, the
 //              instruments still fading on the track, its insert plug-ins: library()). A unit renders on one thread in
-//              one call, so a binary is never run from two threads in a block.
+//              one call, so a binary never runs on two threads at once (a send or master insert of the same binary
+//              runs on the audio thread after the join).
 //   homes      each unit's thread, chosen by its measured peak cost (with two units or more, every hosted track is
-//              timed every block; the peak decays over seconds, so a plug-in that sleeps between notes keeps its
-//              weight). Units stay on the audio thread unless moving them to the helper shortens the block by
-//              kPluginMoveUs; a unit stays where it is unless another choice is kPluginMoveUs better (chooseHomes).
-//              A unit with a serial track stays on the audio thread. With one unit or none, one busy track is timed
-//              per block in turn, as before.
+//              timed every block and the peak's half-life is about 4 s, so a plug-in that sleeps between notes keeps
+//              its weight; with one unit, about a minute). Units stay on the audio thread unless moving them to the
+//              helper shortens the block by kPluginMoveUs; a unit stays where it is unless another choice is
+//              kPluginMoveUs better (chooseHomes). A unit with a serial track stays on the audio thread. With one unit
+//              or none, one busy track is timed per block in turn, as before.
 //   pool       every other busy track: both threads take them, heaviest first, as they come free (ForkJoin::share),
 //              in pairs while the crossfader's high-passes run. The audio thread renders its own units and the idle
 //              tracks first; the helper its units.
@@ -114,6 +115,15 @@ public:
     static Homes chooseHomes(const UnitCost* units, int count, unsigned serialUs, unsigned poolUs) noexcept;
     // A plug-in host's held peak after a block that took ns.
     static std::uint32_t heldPeak(std::uint32_t peak, std::int64_t ns) noexcept;
+    // The tracks in `tracks` into out, heaviest first by weight[track] (the lowest track on a tie); returns how many.
+    static int heaviestFirst(std::uint32_t tracks, const unsigned* weight, std::uint8_t* out) noexcept;
+    // For the tests: a hosted track's held peak (ns), and the hosted tracks whose unit was planned on the helper in
+    // the last block.
+    std::uint32_t peakNs(int track) const noexcept
+    {
+        return track >= 0 && track < kTracks ? track_[static_cast<std::size_t>(track)].peakNs : 0;
+    }
+    std::uint32_t helperHomes() const noexcept { return helperHome_; }
 
 private:
     static void job(void* self, std::uint32_t mask) noexcept;
@@ -124,7 +134,8 @@ private:
     // thread in every partition, so a plug-in's process-wide state is never used from two cores at once.
     bool hostsPlugin(int track) noexcept;
     // hostsPlugin with the plug-in binaries' keys (library()) into keys; returns how many (≤ kKeysPerTrack).
-    int pluginKeys(int track, bool& hosted, const void** keys) noexcept;
+    // plugins: an identity of the track's own plug-in instances (instrument and inserts), to see one replaced.
+    int pluginKeys(int track, bool& hosted, const void** keys, std::uintptr_t& plugins) noexcept;
     std::uint32_t hostedTracks() noexcept;
     std::uint32_t busyTracks() const noexcept;
     struct Plan
@@ -148,6 +159,7 @@ private:
         bool active = false;
         unsigned costUs = 0;      // the track's render, 3:1 running average of its timed blocks (1 … 5000)
         std::uint32_t peakNs = 0; // a hosted track's: the largest recent block, decaying by 1/4096 a block
+        std::uintptr_t plugins = 0; // the instances the peak was measured with (pluginKeys)
     };
     std::array<TrackSlotState, kTracks> track_ {};
     std::uint32_t keepAlive_ = 0, serial_ = 0, previousHelper_ = 0;

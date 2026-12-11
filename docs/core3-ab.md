@@ -23,10 +23,12 @@ The two configurations differ only in `dsp_threads`. Relaunch between runs. Repe
 light project and a busy project with sample tracks and built-in effects. Keep plug-in load,
 scene changes, recording, and pad and MIDI activity consistent between runs.
 The analog filter track, SEND and MASTER run on core 1. With `helper active (adaptive)`, the plug-ins on
-tracks are grouped by plug-in file: all instances of one file run on one core in a block. A group moves to core 3
-only when that shortens the block by more than 0.1 ms, judged by its recent peak cost, so one heavy plug-in stays
-on core 1 while the helper renders the other tracks. The remaining busy tracks go to whichever core is free, heaviest
-first. With `helper active (alternating)`, all plug-ins stay on core 1.
+tracks are grouped by plug-in file (plug-ins without a file key, such as LV2, count as one file): the instances of
+one file never run on two cores at once. A SEND or MASTER insert of the same file runs on core 1 after the tracks.
+A group moves to core 3 only when that shortens the block by more than 0.1 ms, judged by its recent peak cost, so
+one heavy plug-in stays on core 1 while the helper renders the other tracks. A group with a track on the analog
+filter stays on core 1. The remaining busy tracks go to whichever core is free, heaviest first. With
+`helper active (alternating)`, all plug-ins stay on core 1.
 
 Exit through **UTILITY → SYSTEM → EXIT TO BOOTMENU** after each run so the app writes
 the timing summary. On a fresh DriftOS stick the log is at `driftos-data/driftos/logs/driftos.log`.
@@ -51,8 +53,13 @@ that group by the time core 1 ran out of other work, so core 1 rendered it itsel
 - If a project develops dropouts, try `dsp_adaptive=0` with the helper still enabled to compare with the
   alternating split. Check worst-case preparation, MAIN queue margin, capture, PHONES, filter send, pads,
   and MIDI at the same buffer setting.
-- B measures one track per block for its cost-based split: two clock reads that A does not
-  make. They are part of the helper's cost, not a fault of the comparison.
+- B measures one track per block for its cost-based split, and with two plug-in groups or more every plug-in
+  track in every block: two clock reads per measured track that A does not make. On the unit's Linux 3.0 a clock
+  read is likely a system call (the ARM kernel has no fast user-space clock before 4.1), so with many plug-in
+  tracks this is a few µs per block. They are part of the helper's cost, not a fault of the comparison.
+- If `reclaimed_groups` is close to `pinned_forks`, core 3 is starting late in nearly every block and core 1 renders
+  the group itself. That costs about what running everything on core 1 costs, and a helper that late could not
+  take shared tracks either, so try lengthening the helper's wait before anything else.
 - Read `idle_wakes` against `forks` in the helper's shutdown line. The helper is woken at the
   start of a block and again when the tracks are handed over. If `idle_wakes` is close to
   `forks`, the first wake comes too early to be a head start and costs a second wake-up per

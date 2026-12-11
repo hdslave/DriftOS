@@ -54,6 +54,13 @@ public:
     // the start of a block came too early to be a head start (after joining the helper).
     std::uint64_t idleWakes() const noexcept { return idleWakes_; }
 
+    // The pinned bits the caller may take from the word `work`: all of them while every one is unclaimed (the helper
+    // has not started), otherwise none.
+    static constexpr std::uint32_t reclaimablePinned(std::uint32_t work, std::uint32_t pinned) noexcept
+    {
+        return pinned != 0 && (work & pinned) == pinned ? pinned : 0u;
+    }
+
 private:
     void join() noexcept;
     static std::uint32_t lowest(std::uint32_t bits, int width) noexcept
