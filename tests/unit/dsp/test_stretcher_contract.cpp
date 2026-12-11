@@ -181,3 +181,39 @@ TEST_CASE("test_stretcher_contract: ratio changes every block stay finite and in
         CHECK(std::fabs(static_cast<double>(o.consumed) - expected) <= 8192.0);
     });
 }
+
+TEST_CASE("test_stretcher_contract: wsola at 1.0x plays the input frame for frame", "[contracts][stretch]")
+{
+    // At time ratio 1 and pitch 1 each grain starts where the previous one continues, so the Hann grains add back up
+    // to the input. Decaying stereo bursts (100 Hz left, 103 Hz right) used to pull the search a few frames off the
+    // natural continuation at each new burst, so the output slipped against the input.
+    const int frames = 6 * 24000;
+    std::vector<float> l(static_cast<std::size_t>(frames)), r(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i)
+    {
+        const int p = i % 24000;
+        const double e = std::exp(-p / 3000.0);
+        l[static_cast<std::size_t>(i)] = static_cast<float>(e * std::sin(2.0 * M_PI * 100.0 * p / kRate));
+        r[static_cast<std::size_t>(i)] = static_cast<float>(e * std::sin(2.0 * M_PI * 103.0 * p / kRate));
+    }
+    auto s = dsp::stretch::findBackend("wsola")();
+    s->prepare(kRate, 64, 2);
+    for (const int tier : {0, 1})
+    {
+        INFO("tier " << tier);
+        s->setQuality(tier);
+        s->setRatios(1.0, 1.0);
+        s->reset();
+        const int out = frames - 8192;
+        const auto o = run(*s, l, r, out);
+        CHECK_FALSE(o.allocated);
+        const int lag = s->latencySamples();
+        float worst = 0.0f;
+        for (int i = 4096 + lag; i < out; ++i)
+        {
+            const auto k = static_cast<std::size_t>(i - lag), j = static_cast<std::size_t>(i);
+            worst = std::max({worst, std::fabs(o.l[j] - l[k]), std::fabs(o.r[j] - r[k])});
+        }
+        CHECK(worst < 1.0e-6f);
+    }
+}

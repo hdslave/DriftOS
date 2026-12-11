@@ -226,17 +226,18 @@ dsp::SampleBuffer* stereoSine16()
 }
 
 // 16 looping voices, started from the pads, the transport running.
-void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer* buf, int stretch, Io& io)
+void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer* buf, int stretch, Io& io,
+            bool unity = false)
 {
     for (int t = 0; t < base::kTracks; ++t)
     {
         b.installSample(0, t, buf);
         b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
-        b.setParam(ParamId::PlaybackPitch, trackScope(t), 3.0f);
+        b.setParam(ParamId::PlaybackPitch, trackScope(t), unity ? 0.0f : 3.0f);
         b.setParam(ParamId::PlaybackStretch, trackScope(t), static_cast<float>(stretch));
         e.stretchBank().setSampleTempo(0, t, 120.0f);
     }
-    b.setParam(ParamId::ProjectTempo, base::Scope::project(), 100.0f);
+    b.setParam(ParamId::ProjectTempo, base::Scope::project(), unity ? 120.0f : 100.0f);
     b.transport(engine::TransportCmd::Play);
     e.process(io.io);
     for (int t = 0; t < base::kTracks; ++t)
@@ -575,6 +576,25 @@ BENCH(engine_16_master_tempo, 400000)
     {
         engine::bridge::EngineBridge b(*e);
         voices(*e, b, buf, 2, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+// The same at time ratio 1, pitch 0 (project tempo = sample tempo): WSOLA skips its search.
+BENCH(engine_16_master_tempo_unity, 400000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        voices(*e, b, buf, 2, io, true);
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);
