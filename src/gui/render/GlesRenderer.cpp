@@ -196,6 +196,10 @@ public:
     bool render(const DrawList& list, FrameTiming& t) override
     {
         const double a = nowMs();
+        uploads_ = {};
+        t.textureBytes = 0;
+        t.textureAllocs = 0;
+        t.vertexBytes = 0;
         const auto kind = damage_.compute(list, w_, h_, backing_ == Backing::Backdrop);
         if (kind == FrameDamage::Kind::None)
         {
@@ -263,6 +267,9 @@ public:
         surface_.present({}); // waits for vsync where the platform does
         t.rasterMs = b - a;
         t.presentMs = nowMs() - b;
+        t.textureBytes = uploads_.textureBytes;
+        t.textureAllocs = uploads_.textureAllocs;
+        t.vertexBytes = uploads_.vertexBytes;
         return true;
     }
 
@@ -351,6 +358,7 @@ private:
         g.texParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<int>(gl::kClampToEdge));
         g.texParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<int>(gl::kClampToEdge));
         const auto format = rgb565 ? gl::kRgb : gl::kRgba;
+        ++uploads_.textureAllocs;
         g.texImage2D(gl::kTexture2D, 0, static_cast<int>(format), w_, h_, 0, format,
                      rgb565 ? gl::kUnsignedShort565 : gl::kUnsignedByte, nullptr);
         g.activeTexture(gl::kTexture0);
@@ -498,6 +506,7 @@ private:
         }
         if (verts_.empty())
             return;
+        uploads_.vertexBytes += verts_.size() * sizeof(Vertex); // the VBO upload, or what the client-array draws read
         const bool buffered = uploadVertices();
         if (indexBuffer_ != 0)
             g.bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
@@ -553,8 +562,11 @@ private:
         g.bindTexture(gl::kTexture2D, imageTex_);
         g.pixelStorei(gl::kUnpackAlignment, 4);
         if (img.width != texW_ || img.height != texH_)
+        {
+            ++uploads_.textureAllocs;
             g.texImage2D(gl::kTexture2D, 0, static_cast<int>(gl::kRgba), img.width, img.height, 0, gl::kRgba,
                          gl::kUnsignedByte, nullptr);
+        }
         const ImageRect whole {0, 0, img.width, img.height};
         const bool partial = same && img.serial == texSerial_ + 1 && ! img.dirty.empty();
         const std::span<const ImageRect> rects = partial ? img.dirty : std::span<const ImageRect>(&whole, 1);
@@ -575,6 +587,7 @@ private:
                 src = scratch_.data();
             }
             g.texSubImage2D(gl::kTexture2D, 0, x, y, w, h, gl::kRgba, gl::kUnsignedByte, src);
+            uploads_.textureBytes += static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * sizeof(std::uint32_t);
         }
         g.pixelStorei(gl::kUnpackAlignment, 1);
         g.activeTexture(gl::kTexture0);
@@ -860,6 +873,11 @@ private:
     long marqueePixels_ = 0;
     unsigned steadyScrollFrames_ = 0;
     FrameDamage damage_;
+    struct Uploads
+    {
+        std::size_t textureBytes = 0, vertexBytes = 0;
+        int textureAllocs = 0;
+    } uploads_; // the frame being rendered (FrameTiming's upload fields)
 };
 } // namespace
 

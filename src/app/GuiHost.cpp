@@ -8,6 +8,7 @@
 #include "gui/popups/InputSourcesView.h"
 #include "app/views/Areas.h"
 #include "base/Log.h"
+#include "base/os/Time.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Touch.h"
 #include "gui/render/GlesRenderer.h"
@@ -105,7 +106,10 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     context_.bus = &bus;
     context_.engine = engine;
     if (const auto* display = context_.platform != nullptr ? context_.platform->display() : nullptr)
-        textScrollCadence_ = gui::TextScrollCadence(display->mode().refreshHz);
+    {
+        refreshHz_ = display->mode().refreshHz;
+        textScrollCadence_ = gui::TextScrollCadence(refreshHz_);
+    }
     if (context_.settings == nullptr) // the application's (shared with its subsystems), else the GUI's own
         context_.settings = &settings_;
     context_.settings->attachProject(&bus);
@@ -267,6 +271,10 @@ bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)
 
 bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
 {
+    // Diagnostics: the frame's start, and whether the tick before drew (an interval only between consecutive frames).
+    const std::int64_t startNs = frameStats_ ? base::os::monotonicNs() : 0;
+    const bool tickBeforeDrew = lastTickDrew_;
+    lastTickDrew_ = false;
     auto& state = shell_->state();
     const bool wasPlaying = state.playing;
     engine::UiFeed feed {};
@@ -331,12 +339,41 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         presenter_->setSurface(&surface);
         renderer_->setDamageTracking(dl_.scrollingText());
     }
+    const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
     renderer_->render(dl_, timing);
     if (! blank)
         drawnPluginScan_ = pluginScan;
     ++drawn_;
+    if (frameStats_)
+    {
+        FrameSample sample;
+        sample.intervalNs = tickBeforeDrew ? static_cast<std::int64_t>(std::llround((nowMs - lastDrawnMs_) * 1e6)) : -1;
+        sample.buildNs = renderNs - startNs;
+        sample.totalNs = base::os::monotonicNs() - startNs;
+        sample.screenPixels = static_cast<long>(renderer_->width()) * renderer_->height();
+        frameStats_->add(sample, timing);
+    }
+    lastTickDrew_ = true;
+    lastDrawnMs_ = nowMs;
     return true;
+}
+
+void GuiHost::setFrameDiagnostics(bool on)
+{
+    if (on && ! frameStats_)
+        frameStats_ = std::make_unique<FrameStats>(refreshHz_);
+    else if (! on)
+        frameStats_.reset();
+}
+
+void GuiHost::reportFrameStats() const
+{
+    if (! frameStats_)
+        return;
+    const auto renderer = renderer_ ? renderer_->name() : std::string_view("none");
+    for (const auto& line : frameStats_->summary(renderer))
+        APP_LOG_INFO("gui", "%s", line.c_str());
 }
 
 bool GuiHost::canIdle() const noexcept

@@ -521,6 +521,7 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
@@ -803,6 +804,8 @@ int run(hal::PlatformSettings settings)
     audio.reset(); // the device is closed before the engine it called goes
     engine->stopDspHelper();
     engine->reportDspTiming();
+    if (gui)
+        gui->reportFrameStats();
     extAudio.reset(); // the master is stopped: the bridges can go, then the secondaries close
     if (engine)
         engine->sync().removeExchangeHook(pluginExchange);

@@ -12,6 +12,7 @@
 #include "gui/render/DrawList.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -28,6 +29,11 @@ struct FrameTiming
     double rasterMs = 0;     // CPU time to turn the DrawList into pixels or GL commands
     double presentMs = 0;    // swap / XPutImage until the frame is handed over
     long damagedPixels = -1; // scene redraw area before presentation (0 = unchanged, -1 = unknown)
+    // What the frame handed the GPU driver (GLES2; the software backends leave them 0). Counted on every frame (a few
+    // additions); the frame diagnostics (app/FrameStats) read them.
+    std::size_t textureBytes = 0; // pixel data given to glTexImage2D / glTexSubImage2D (images; the atlas goes at start)
+    int textureAllocs = 0;        // texture storage (re)allocated: an image changed size, the scroll backing was made
+    std::size_t vertexBytes = 0;  // vertex data each draw pass hands over (a VBO upload, or the client array it reads)
 };
 
 // Canvas (1280 x 768 lpx) -> surface pixels: uniform scale, centred, letterbox filled by the caller's bg.
