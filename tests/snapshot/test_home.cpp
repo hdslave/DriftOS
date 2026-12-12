@@ -48,6 +48,7 @@ TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long 
     auto& longTrack = state.tracks[9];
     shortTrack = {.name = "Lead", .pluginName = "Slink", .typeBadge = "PLUG", .hasContent = true};
     longTrack = {.pluginName = "Wavetable Synthesizer Deluxe Performance Edition", .typeBadge = "PLUG", .hasContent = true};
+    fx.shell->selectTrack(10);
 
     const auto frame = [&](double elapsed) {
         fx.dl.clear();

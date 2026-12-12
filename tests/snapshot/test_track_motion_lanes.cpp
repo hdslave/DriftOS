@@ -1,4 +1,4 @@
-// RECORDED MOTION (TRACK MENU › MOTION › RECORDED LANES; ported from tristantinus's SP-16 APP, its own design) against
+// MOTION (TRACK MENU › AUTOMATION › MOTION; ported from tristantinus's SP-16 APP, its own design) against
 // its own frame (tests/snapshot/v1/track_motionLanes.dl): track 1, 16 steps, stopped; three lanes — VOLUME swept up
 // over the first bar and held, FX1 KNOB 2 OFF in two plateaus, CC2 P1 being recorded in a triangle — the first row
 // focused.
@@ -14,7 +14,7 @@ namespace
 constexpr int kSamples = 16 * 8 + 1;
 } // namespace
 
-TEST_CASE("snapshot.track_motionLanes: RECORDED MOTION draws each lane's line, ON / OFF and CLEAR", "[snapshot]")
+TEST_CASE("snapshot.track_motionLanes: MOTION draws each lane's line, ON / OFF and CLEAR", "[snapshot]")
 {
     static std::array<float, kSamples> sweep {}, plateaus {}, triangle {};
     for (int i = 0; i < kSamples; ++i)
