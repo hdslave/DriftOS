@@ -1064,3 +1064,26 @@ BENCH(afs_transport_fade, 6000)
             bench::doNotOptimize(l);
         });
 }
+
+// One shared XY path with the playing pattern's B tracks and the other strips left dry.
+BENCH(engine_xyfx_16_voices_group, 145000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge bridge(*e);
+        voices(*e, bridge, buf, 1, io);
+        using F = engine::fxbank::XyField;
+        e->xyFx().onField(F::Effect, static_cast<float>(engine::fxbank::xyIndexOf("PING-PONG")));
+        e->xyFx().onField(F::Tracks, base::xy::kGroupB);
+        e->xyFx().onField(F::Touch, 1.0f);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}

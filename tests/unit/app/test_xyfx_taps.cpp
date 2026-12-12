@@ -54,6 +54,50 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         path({{1020, 558}});
         CHECK(values.get("xy.limiter", 0) == 1.0f);
     }
+    SECTION("TRACKS edits the pad grid without touching the effect or changing XFADER")
+    {
+        const auto tracks = [&] { return host.router().values().get("xy.tracks", 0); };
+        const auto bypass = [&] { return host.router().values().get("xy.bypass", 0); };
+        REQUIRE(tracks() == -1.0f);
+        REQUIRE(bypass() == 0.0f);
+        path({{1000, 222}});
+        path({{320, 512}}); // bottom left, track 1
+        CHECK(tracks() == 1.0f);
+        path({{760, 296}}); // top right, track 16
+        CHECK(tracks() == 32769.0f);
+        path({{784, 222}}); // BYPASS keeps the custom selection
+        CHECK(bypass() == 1.0f);
+        CHECK(tracks() == 32769.0f);
+        path({{780, 588}});
+        path({{1000, 222}});
+        path({{784, 222}});
+        CHECK(bypass() == 0.0f);
+        CHECK(tracks() == 32769.0f);
+        path({{320, 512}});
+        CHECK(tracks() == 32768.0f);
+        path({{492, 222}});
+        CHECK(tracks() == -2.0f);
+        path({{636, 222}});
+        CHECK(tracks() == -3.0f);
+        path({{784, 222}});
+        CHECK(bypass() == 1.0f);
+        CHECK(tracks() == -3.0f);
+        path({{784, 222}});
+        CHECK(bypass() == 0.0f);
+        CHECK(tracks() == -3.0f);
+        path({{784, 222}});
+        path({{350, 222}}); // a new assignment leaves bypass
+        CHECK(bypass() == 0.0f);
+        CHECK(tracks() == -1.0f);
+        CHECK(host.router().values().get("xy.x", 0) == 0.5f);
+        CHECK(host.router().values().get("xy.y", 0) == 0.5f);
+        CHECK(host.router().values().get("xy.touch", 0) == 0.0f);
+        CHECK(effect() == 0);
+        path({{780, 588}}); // DONE restores the live pad
+        path({{320, 512}});
+        CHECK(host.router().values().get("xy.x", 0) < 0.2f);
+        CHECK(tracks() == -1.0f);
+    }
     // The list's rows are x 24…240, 44 lpx tall, one every 48 lpx from y 184, nine of them in view: row 2 (REVERB) is
     // y 280…324, row 4 (PHASER) 376…420, row 6 (DISTORTION) 472…516. The pad starts at x 264.
     SECTION("a tap that wanders 16 lpx (10 px) down its row picks it")

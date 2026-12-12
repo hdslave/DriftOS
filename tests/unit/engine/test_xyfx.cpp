@@ -218,6 +218,32 @@ TEST_CASE("xyfx: a touch plays the effect on the master; released it fades back 
     CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03)); // 10 ms fade, then the dry master
 }
 
+TEST_CASE("xyfx: pad coordinates and settings recall do not inherit a knob preview", "[xyfx]")
+{
+    Rig r;
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    // Settings replay posts the last coordinates followed by an explicit no-touch.
+    r.set(XyField::X, 0.5f);
+    r.set(XyField::Y, 0.5f);
+    r.set(XyField::Touch, 0);
+    r.run(64);
+    CHECK_FALSE(r.e->xyFx().running());
+
+    // The screen posts both axes before DOWN. A short tap must respect RELEASE immediately.
+    r.set(XyField::Release, 10);
+    r.set(XyField::X, 0.2f);
+    r.set(XyField::Y, 0.7f);
+    r.set(XyField::Touch, 1);
+    r.run(1024);
+    REQUIRE(r.e->xyFx().running());
+    r.set(XyField::Touch, 0);
+    r.run(64);
+    CHECK_FALSE(r.e->xyFx().engaged());
+    CHECK(r.e->xyFx().wetGain() < 1.0f);
+    r.run(512);
+    CHECK_FALSE(r.e->xyFx().running());
+}
+
 TEST_CASE("xyfx: HOLD keeps the last position after the release until HOLD goes off", "[xyfx]")
 {
     Rig r;
@@ -933,4 +959,346 @@ TEST_CASE("xyfx limiter kernels: the ceiling is the LIMITER's −0.3 dB, scalar 
                 }
             }
     }
+}
+
+TEST_CASE("xyfx: track choices crossfade on HOLD and follow the current XFADER groups without engaging it",
+          "[xyfx][routing]")
+{
+    Rig r;
+    const float dry = r.peak();
+    REQUIRE(dry > 0.05f);
+    r.set(XyField::Tracks, 1);
+    r.set(XyField::Hold, 1);
+    r.set(XyField::Touch, 1);
+    r.set(XyField::X, 0.05f);
+    r.set(XyField::Y, 0);
+    r.set(XyField::Touch, 0);
+    REQUIRE(r.peak() < dry * 0.5f);
+    r.set(XyField::Tracks, 2);
+    r.run(64);
+    CHECK(r.e->xyFx().wetGain() > 0.0f);
+    CHECK(r.e->xyFx().wetGain() < 1.0f);
+    CHECK(r.e->xyFx().routedTracks() == 1);
+    CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
+    CHECK(r.e->xyFx().routedTracks() == 2);
+    CHECK(r.e->xyFx().engaged());
+    r.e->xfader().setGroups(0, 0, 1);
+    r.set(XyField::Tracks, base::xy::kGroupB);
+    CHECK(r.peak() < dry * 0.5f);
+    r.e->xfader().setGroups(0, 0, 2);
+    CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
+    r.set(XyField::Tracks, base::xy::kGroupA);
+    CHECK(r.peak() < dry * 0.5f);
+    CHECK_FALSE(r.e->xfader().engaged());
+    r.set(XyField::Tracks, 0);
+    CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
+    CHECK_FALSE(r.e->xyFx().running());
+    r.set(XyField::Effect, static_cast<float>(ownIndex("NOISE SWEEP")));
+    r.set(XyField::Y, 1);
+    CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03)); // BYPASS also silences generators
+}
+
+TEST_CASE("xyfx: an output assignment filters just the selected track's copy", "[xyfx][routing]")
+{
+    const int output = GENERATE(2, 7, 8);
+    Rig r({engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34)});
+    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(r.b->setParam(params::ParamId::TrackOutput, track, 2.0f));
+    const float dry = r.peak();
+    r.set(XyField::Output, static_cast<float>(output));
+    r.run(1024);
+    r.set(XyField::Tracks, 2);
+    r.set(XyField::Touch, 1);
+    r.set(XyField::X, 0.05f);
+    r.set(XyField::Y, 0);
+    CHECK(r.peak(1024, 2) == Catch::Approx(dry).epsilon(0.03));
+    r.set(XyField::Tracks, 1);
+    CHECK(r.peak(1024, 2) == Catch::Approx(output == 8 ? dry : 0.0f).margin(dry * 0.2f));
+    CHECK(r.peak(1024, 3) == Catch::Approx(output == 7 ? dry : 0.0f).margin(dry * 0.2f));
+    CHECK(r.peak() == Catch::Approx(dry).epsilon(0.03));
+}
+
+TEST_CASE("xyfx: one submix of selected strips reaches Master FX alongside dry strips", "[xyfx][mixer]")
+{
+    struct Insert final : engine::mix::BusInsert
+    {
+        int calls = 0;
+        float in = 0;
+        void process(float* left, float* right) noexcept override
+        {
+            ++calls;
+            in = left[0];
+            for (int n = 0; n < engine::kBlockFrames; ++n)
+            {
+                left[n] *= 0.5f;
+                right[n] *= 0.5f;
+            }
+        }
+    } xy, master;
+    auto mixer = std::make_unique<engine::mix::Mixer>();
+    auto b = std::make_unique<engine::BlockBuffers>();
+    engine::mix::Hooks hooks;
+    hooks.xyFx = &xy;
+    hooks.masterFx = &master;
+    b->activeTracks = 0x8003;
+    const auto fill = [](engine::StereoBlock& block, float v) {
+        std::fill_n(block.l, engine::kBlockFrames, v);
+        std::fill_n(block.r, engine::kBlockFrames, -v);
+    };
+    fill(b->track[0], 0.125f);
+    fill(b->track[1], 0.25f);
+    fill(b->track.back(), 0.375f);
+    engine::StereoBlock monitor {};
+    fill(monitor, 0.125f);
+    mixer->setMonitorInput(monitor.l, monitor.r);
+    mixer->setXyTracks(0x8001);
+    mixer->process(*b, hooks);
+    CHECK(xy.calls == 1);
+    CHECK(master.calls == 1);
+    CHECK(xy.in == 0.5f);
+    CHECK(master.in == 0.5f);
+    CHECK(b->master.l[0] == 0.375f);
+    CHECK(b->master.r[0] == -0.375f);
+    CHECK(b->track.back().l[0] == 0.375f); // post-fader output feed stays dry
+    b->activeTracks = 0;
+    mixer->process(*b, hooks);
+    CHECK(xy.calls == 2); // tails keep running on silence
+    CHECK(xy.in == 0.0f);
+}
+
+TEST_CASE("xyfx: no hard edges at the first repeat, echo capture or end of a tape stop", "[xyfx][own]")
+{
+    using namespace engine::fxbank;
+    const auto label = GENERATE("LOOPER", "BEAT REPEAT", "TAPE STOP", "ECHO OUT", "SPIRAL", "PING-PONG");
+    INFO(label);
+    const bool sweep = GENERATE(false, true);
+    CAPTURE(sweep);
+    auto xy = std::make_unique<XyFx>();
+    xy->build(fx::EffectRegistry::builtin());
+    REQUIRE(xy->prepare(base::kEngineRate, engine::kBlockFrames));
+    fx::ProcessContext ctx {};
+    xy->setContext(&ctx);
+    xy->onField(XyField::Effect, static_cast<float>(xyIndexOf(label)));
+    xy->onField(XyField::Touch, 1);
+    xy->onField(XyField::X, 0);
+    xy->onField(XyField::Y, 0.45f);
+    float previous = 0.4f, worst = 0.0f;
+    for (int block = 0; block < 750; ++block)
+    {
+        if (sweep && block % 17 == 0)
+        {
+            xy->onField(XyField::X, static_cast<float>(block % 113) / 112.0f);
+            xy->onField(XyField::Y, static_cast<float>(block % 31) / 30.0f);
+        }
+        engine::StereoBlock audio {};
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+        {
+            const int n = block * engine::kBlockFrames + i;
+            audio.l[i] = audio.r[i] = 0.4f * std::cos(6.2831853f * 121.0f * static_cast<float>(n) / 44100.0f);
+        }
+        xy->process(audio.l, audio.r);
+        for (const float sample : audio.l)
+        {
+            worst = std::max(worst, std::fabs(sample - previous));
+            previous = sample;
+        }
+    }
+    CHECK(worst < (sweep ? 0.10f : 0.04f));
+}
+
+TEST_CASE("xyfx: holding beyond the history length preserves the loop and reassignment drops it", "[xyfx][looper]")
+{
+    using namespace engine::fxbank;
+    auto xy = std::make_unique<XyFx>();
+    xy->build(fx::EffectRegistry::builtin());
+    REQUIRE(xy->prepare(base::kEngineRate, engine::kBlockFrames));
+    fx::ProcessContext ctx {};
+    xy->setContext(&ctx);
+    xy->onField(XyField::Effect, static_cast<float>(xyIndexOf("LOOPER")));
+    xy->onField(XyField::Touch, 1);
+    xy->onField(XyField::X, 0);
+    xy->onField(XyField::Y, 0);
+    const auto play = [&](int blocks, float v) {
+        engine::StereoBlock audio {};
+        for (int i = 0; i < blocks; ++i)
+        {
+            xy->routeOutput(1, 0);
+            std::fill_n(audio.l, engine::kBlockFrames, v);
+            std::fill_n(audio.r, engine::kBlockFrames, -v);
+            xy->process(audio.l, audio.r);
+        }
+        return audio.l[0];
+    };
+    REQUIRE(play(60, 0.25f) == 0.25f);
+    CHECK(play(7100, 0.0f) == 0.25f);
+    xy->onField(XyField::Tracks, 4);
+    CHECK(play(70, 0.0f) == 0.0f);
+    CHECK(xy->routedTracks() == 4);
+}
+
+TEST_CASE("xyfx: switching a held reverb to a quiet track leaves no previous tail", "[xyfx][routing]")
+{
+    using namespace engine::fxbank;
+    auto xy = std::make_unique<XyFx>();
+    xy->build(fx::EffectRegistry::builtin());
+    REQUIRE(xy->prepare(base::kEngineRate, engine::kBlockFrames));
+    fx::ProcessContext ctx {};
+    xy->setContext(&ctx);
+    xy->onField(XyField::Effect, static_cast<float>(xyIndexOf("REVERB")));
+    xy->onField(XyField::Tracks, 1);
+    xy->onField(XyField::Hold, 1);
+    xy->onField(XyField::Touch, 1);
+    float tail = 0;
+    for (int b = 0; b < 350; ++b)
+    {
+        if (b == 300)
+        {
+            xy->onField(XyField::Touch, 0);
+            xy->onField(XyField::Tracks, 2);
+        }
+        xy->routeOutput(1, 0);
+        engine::StereoBlock audio {};
+        const bool quiet = xy->routedTracks() == 2;
+        if (! quiet)
+            for (int i = 0; i < engine::kBlockFrames; ++i)
+                audio.l[i] = audio.r[i] = 0.4f * std::cos(0.037f * static_cast<float>(b * engine::kBlockFrames + i));
+        xy->process(audio.l, audio.r);
+        if (quiet)
+            for (const float sample : audio.l)
+                tail = std::max(tail, std::fabs(sample));
+    }
+    CHECK(xy->routedTracks() == 2);
+    CHECK(xy->running());
+    CHECK(tail < 1.0e-6f);
+}
+
+TEST_CASE("xyfx: retouching during release joins the new play to the wet tail", "[xyfx][own]")
+{
+    using namespace engine::fxbank;
+    const std::string_view label = GENERATE("LOOPER", "BEAT REPEAT", "TAPE STOP", "ECHO OUT", "SPIRAL", "PING-PONG");
+    CAPTURE(label);
+    auto xy = std::make_unique<XyFx>();
+    xy->build(fx::EffectRegistry::builtin());
+    REQUIRE(xy->prepare(base::kEngineRate, engine::kBlockFrames));
+    fx::ProcessContext ctx {};
+    xy->setContext(&ctx);
+    xy->onField(XyField::Effect, static_cast<float>(ownIndex(label)));
+    xy->onField(XyField::Touch, 1);
+    const float x = label == "TAPE STOP" ? 0.99f : (label == "BEAT REPEAT" ? 0.9f : 0.0f);
+    xy->onField(XyField::X, x);
+    xy->onField(XyField::Y, 0.45f);
+    xy->onField(XyField::Mix, 53);
+    xy->onField(XyField::Release, 650);
+    float last = 0, worst = 0, meterError = 0;
+    for (int block = 0; block < 512; ++block)
+    {
+        const bool retouch = block > 0 && block % 85 == 0;
+        if (retouch || block % 85 == 65)
+            xy->onField(XyField::Touch, retouch ? 1 : 0);
+        engine::StereoBlock audio {};
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+        {
+            const float t = 6.2831853f * static_cast<float>(block * engine::kBlockFrames + i) / 44100.0f;
+            audio.l[i] = 0.4f * std::cos(121.0f * t);
+            audio.r[i] = 0.3f * std::sin(371.0f * t);
+        }
+        xy->process(audio.l, audio.r);
+        if (retouch)
+            worst = std::max(worst, std::fabs(audio.l[0] - last));
+        last = audio.l[engine::kBlockFrames - 1];
+        float peak = 0;
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+            peak = std::max({peak, std::fabs(audio.l[i]), std::fabs(audio.r[i])});
+        meterError = std::max(meterError, std::fabs(xy->outPeak() - peak));
+    }
+    CHECK(worst < 0.02f);
+    CHECK(meterError < 1.0e-6f);
+}
+
+TEST_CASE("xyfx: fractional playback follows a 10 kHz tone across the ring boundary", "[xyfx][own]")
+{
+    using namespace engine::fxbank;
+    const bool tape = GENERATE(false, true);
+    CAPTURE(tape);
+    auto xy = std::make_unique<XyFx>();
+    xy->build(fx::EffectRegistry::builtin());
+    REQUIRE(xy->prepare(base::kEngineRate, engine::kBlockFrames));
+    fx::ProcessContext ctx {};
+    xy->setContext(&ctx);
+    const int blocks = static_cast<int>(kLooperSeconds * base::kEngineRate) / engine::kBlockFrames;
+    for (int i = 0; i < blocks - 16; ++i)
+        xy->skipOutputBlock();
+    xy->onField(XyField::Effect, static_cast<float>(ownIndex(tape ? "TAPE STOP" : "LOOPER")));
+    xy->onField(XyField::Touch, 1);
+    xy->onField(XyField::X, 0);
+    if (! tape)
+        xy->onField(XyField::YParam, kLooperSpeed);
+    constexpr float half = 0.47f * 2.5f / 3.0f;
+    xy->onField(XyField::Y, tape ? 0.45f : half);
+    constexpr double omega = 6.283185307179586 * 10000.0 / base::kEngineRate;
+    const double total = static_cast<double>(tapeStopSeconds(0)) * base::kEngineRate;
+    double head = 0, energy = 0, error = 0;
+    for (int first = 0; first < 4000; first += engine::kBlockFrames)
+    {
+        engine::StereoBlock audio {};
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+            audio.l[i] = audio.r[i] = static_cast<float>(0.4 * std::sin(omega * (first + i)));
+        xy->process(audio.l, audio.r);
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+        {
+            const int frame = first + i;
+            if (frame > 500) // past the engage ramp
+            {
+                const double expected = 0.4 * std::sin(omega * head);
+                const double diff = static_cast<double>(audio.l[i]) - expected;
+                error += diff * diff;
+                energy += expected * expected;
+            }
+            head += tape ? std::pow(1.0 - frame / total, 1.9) : static_cast<double>(looperSpeed(half));
+        }
+    }
+    CHECK(error < 0.01 * energy); // at least 20 dB below the ideal tone
+}
+
+TEST_CASE("xyfx: generator cutoff glides and a new touch starts with an empty room", "[xyfx][own]")
+{
+    using namespace engine::fxbank;
+    const auto kind = GENERATE(XyOwn::NoiseSweep, XyOwn::Synth);
+    const bool noise = kind == XyOwn::NoiseSweep;
+    CAPTURE(noise);
+    XyOwnFx sweep;
+    sweep.prepare(base::kEngineRate);
+    sweep.start(kind);
+    XyOwnBlock b {};
+    b.sampleRate = base::kEngineRate;
+    b.knob[0] = 0.4f;
+    b.knob[1] = 0.75f;
+    b.knob[2] = 0.7f;
+    const int cutoff = noise ? 0 : 1;
+    b.knob[cutoff] = 1;
+    for (int i = 0; i < 45; ++i)
+    {
+        engine::StereoBlock audio {};
+        sweep.process(kind, audio.l, audio.r, b);
+    }
+    // The same oscillator/noise and filter state, with and without a large cutoff move.
+    auto steady = sweep;
+    engine::StereoBlock ref {}, moved {};
+    steady.process(kind, ref.l, ref.r, b);
+    b.knob[cutoff] = 0;
+    sweep.process(kind, moved.l, moved.r, b);
+    CHECK(std::fabs(moved.l[0] - ref.l[0]) < (noise ? 0.025f : 0.004f));
+    CHECK(std::fabs(moved.r[0] - ref.r[0]) < (noise ? 0.025f : 0.004f));
+
+    sweep.start(kind);
+    b.knob[noise ? 1 : 2] = 0;
+    float peak = 0;
+    for (int i = 0; i < 50; ++i)
+    {
+        engine::StereoBlock audio {};
+        sweep.process(kind, audio.l, audio.r, b);
+        for (int n = 0; n < engine::kBlockFrames; ++n)
+            peak = std::max({peak, std::fabs(audio.l[n]), std::fabs(audio.r[n])});
+    }
+    CHECK(peak == 0);
 }

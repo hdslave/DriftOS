@@ -69,6 +69,7 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     CHECK(has("X \xC2\xB7 CUT OFF")); // the pad's axes
     CHECK(has("MASTER")); // the destination and the meter
     CHECK(has("OUTPUT"));
+    CHECK(has("TRACKS"));
     CHECK_FALSE(has("READY"));
     CHECK(has("TURN = EFFECT \xC2\xB7 PUSH = HOLD")); // the EFFECT box has the rotary by default
 
@@ -91,6 +92,23 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     CHECK(shows("TURN = SELECT \xC2\xB7 PUSH = SET"));
     turn(-1);
     CHECK(shows("TURN = EFFECT \xC2\xB7 PUSH = HOLD"));
+
+    const auto tap = [&](float x, float y) {
+        touch(fx, gui::touch::kDown, x, y);
+        touch(fx, gui::touch::kUp, x, y);
+    };
+    tap(1000, 222);
+    CHECK(shows("XY FX ASSIGN"));
+    CHECK(shows("FULL MIX"));
+    CHECK(shows("XFADER A"));
+    CHECK(shows("XFADER B"));
+    CHECK(shows("BYPASS"));
+    CHECK(shows("DONE"));
+    CHECK(shows("16"));
+    CHECK_FALSE(shows("X \xC2\xB7 CUT OFF"));
+    tap(760, 588);
+    CHECK_FALSE(shows("XY FX ASSIGN"));
+    CHECK(shows("X \xC2\xB7 CUT OFF"));
 }
 
 TEST_CASE("snapshot.xyfx: output opens a mode-aware picker and the active halo pulses", "[snapshot]")

@@ -215,9 +215,10 @@ void OutputRouterStage::monitor(BlockBuffers& b, Mixer& m) noexcept
     m.setMonitorInput(buses_.inputL, buses_.inputR);
 }
 
-void OutputRouterStage::process(BlockBuffers& b, const Mixer& m, BusInsert* xy, int xyOutput) noexcept
+void OutputRouterStage::process(BlockBuffers& b, const Mixer& m, BusInsert* xy, int xyOutput,
+                                std::uint16_t xyTracks) noexcept
 {
-    const TrackOutputs tracks {b.track.data(), m.stripOutputMask()};
+    const TrackOutputs tracks {b.track.data(), m.stripOutputMask(), xyTracks};
     const float* master[2] = {b.master.l, b.master.r};
     router_.process(tracks, master, outputs_, xy, xyOutput);
     if (((present_ >> kPhonesBit) & 1u) == 0)

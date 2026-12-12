@@ -18,19 +18,37 @@ float clamp01(float v) noexcept
     return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
 }
 // One sample of a TPT state-variable filter (Cytomic): band (normalised to unity at the peak), high- or low-pass.
-struct SvfCoef
-{
-    float a1, a2, a3, k;
-};
-SvfCoef svfCoef(double hz, float q, double sr) noexcept
+XyFilterCoefficients svfCoef(double hz, float q, double sr) noexcept
 {
     const double g = std::tan(kPi * std::clamp(hz, 20.0, 0.45 * sr) / sr);
     const double k = 1.0 / static_cast<double>(std::max(0.5f, q));
     const double a1 = 1.0 / (1.0 + g * (g + k));
     return {static_cast<float>(a1), static_cast<float>(g * a1), static_cast<float>(g * g * a1), static_cast<float>(k)};
 }
+// Step the coefficients together, once per stereo frame. The first frame of
+// a new play uses its own cutoff. Each block starts from the exact last target.
+struct Sweep
+{
+    XyFilterCoefficients current, step;
+    Sweep(XyFilterCoefficients& previous, XyFilterCoefficients target) noexcept
+        : current(previous.a1 > 0.0f ? previous : target),
+          step{(target.a1 - current.a1) / kBlockFrames, (target.a2 - current.a2) / kBlockFrames,
+               (target.a3 - current.a3) / kBlockFrames, (target.k - current.k) / kBlockFrames}
+    {
+        previous = target;
+    }
+    const XyFilterCoefficients& next() noexcept
+    {
+        current.a1 += step.a1;
+        current.a2 += step.a2;
+        current.a3 += step.a3;
+        current.k += step.k;
+        return current;
+    }
+};
+
 enum class SvfMode { Band, High, Low };
-template <SvfMode Mode> float svfTick(float& ic1, float& ic2, const SvfCoef& c, float v0) noexcept
+template <SvfMode Mode> float svfTick(float& ic1, float& ic2, const XyFilterCoefficients& c, float v0) noexcept
 {
     const float v3 = v0 - ic2;
     const float v1 = c.a1 * ic1 + c.a2 * v3;
@@ -70,6 +88,17 @@ float polyBlep(double t, double dt) noexcept
     }
     return 0.0f;
 }
+// SPIRAL soft-clips every feedback sample. The [7/6] Padé approximant of
+// tanh keeps the unity slope and stays within 3e-7 on [-2, 2] in float.
+// Use the original curve outside that interval for hot inputs.
+float spiralFeedback(float x) noexcept
+{
+    if (std::fabs(x) > 2.0f)
+        return std::tanh(x);
+    const float z = x * x;
+    return x * (135135.0f + z * (17325.0f + z * (378.0f + z))) /
+               (135135.0f + z * (62370.0f + z * (3150.0f + 28.0f * z)));
+}
 // The room: Freeverb's comb and all-pass lengths (samples at 44.1 kHz), a short decay, some damping, a little wet.
 constexpr double kRoomCombs[] = {1116.0, 1188.0, 1277.0, 1356.0};
 constexpr double kRoomAllpasses[] = {556.0, 441.0};
@@ -104,6 +133,7 @@ float synthHz(float note) noexcept
 void XyOwnFx::prepare(double sampleRate)
 {
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0; // lint-ok: a fallback rate
+    gatePole_ = std::exp(-1.0f / (0.002f * static_cast<float>(sampleRate_)));
     const auto size = static_cast<std::size_t>(kDelaySeconds * sampleRate_);
     delayL_.assign(size, 0.0f);
     delayR_.assign(size, 0.0f);
@@ -112,41 +142,53 @@ void XyOwnFx::prepare(double sampleRate)
     for (std::size_t ch = 0; ch < 2; ++ch)
     {
         const double spread = ch == 0 ? 0.0 : 23.0;
+        const auto lineSize = [scale, spread](double tuning) {
+            return std::max<std::size_t>(1, static_cast<std::size_t>((tuning + spread) * scale));
+        };
         for (std::size_t i = 0; i < 4; ++i)
-            combs_[ch][i].buf.assign(static_cast<std::size_t>((kRoomCombs[i] + spread) * scale), 0.0f);
+            combs_[ch][i].buf.assign(lineSize(kRoomCombs[i]), 0.0f);
         for (std::size_t i = 0; i < 2; ++i)
-            allpasses_[ch][i].buf.assign(static_cast<std::size_t>((kRoomAllpasses[i] + spread) * scale), 0.0f);
+            allpasses_[ch][i].buf.assign(lineSize(kRoomAllpasses[i]), 0.0f);
     }
+    for (std::size_t v = 0; v < ratios_.size(); ++v)
+        ratios_[v] = std::exp2(kDetune[v] / 12.0f);
     start(XyOwn::None);
 }
 
-void XyOwnFx::start(XyOwn) noexcept
+void XyOwnFx::start(XyOwn kind) noexcept
 {
-    svf_[0] = svf_[1] = {};
-    pink_ = {};
+    write_ = 0; // the line is not cleared (megabytes, on the audio thread): reads past elapsed_ are silence
+
+    lenNow_ = 0.0;
+    lastTone_ = -1.0f;
+    elapsed_ = 0;
+    hp_[0] = hp_[1] = hpIn_[0] = hpIn_[1] = lp_[0] = lp_[1] = 0.0f;
+    capture_ = 1.0f;
     gatePhase_ = 0.0;
-    for (std::size_t v = 0; v < phase_.size(); ++v) // spread starts: no phasing swoosh as the saws begin together
-        phase_[v] = std::fmod(static_cast<double>(v) * 0.618034, 1.0);
-    synthHz_ = 0.0f;
     gate_ = 1.0f;
-    for (auto& ch : combs_) // the room is small (≈ 30 k samples): a new play starts it empty
+    if (kind != XyOwn::NoiseSweep && kind != XyOwn::Synth && kind != XyOwn::None)
+        return; // gate and echo touches never use the generators' room
+    level_ = -1.0f;
+    cutoff_ = {};
+    svf_[0] = svf_[1] = {};
+    if (kind != XyOwn::Synth)
+        pink_ = {};
+    if (kind != XyOwn::NoiseSweep)
+    {
+        for (std::size_t v = 0; v < phase_.size(); ++v) // spread starts to avoid a unison transient
+            phase_[v] = std::fmod(static_cast<double>(v) * 0.618034, 1.0);
+        synthHz_ = 0.0f;
+    }
+    // Each room line ignores samples predating this touch until it has wrapped.
+    for (auto& ch : combs_)
         for (auto& c : ch)
         {
-            std::fill(c.buf.begin(), c.buf.end(), 0.0f);
             c.pos = 0;
             c.lp = 0.0f;
         }
     for (auto& ch : allpasses_)
         for (auto& a : ch)
-        {
-            std::fill(a.buf.begin(), a.buf.end(), 0.0f);
             a.pos = 0;
-        }
-    write_ = 0; // the line is not cleared (megabytes, on the audio thread): reads past elapsed_ are silence
-
-    lenNow_ = 0.0;
-    elapsed_ = 0;
-    hp_[0] = hp_[1] = hpIn_[0] = hpIn_[1] = lp_[0] = lp_[1] = 0.0f;
 }
 
 float XyOwnFx::noise() noexcept
@@ -185,14 +227,15 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
     synthHz_ = to;
     // CUTOFF: from the fundamental to 48 harmonics, following the pitch, so every note is heard at every Y.
     const float y = clamp01(b.knob[1]);
-    const auto c = svfCoef(static_cast<double>(to) * std::pow(48.0, static_cast<double>(y)), 1.6f, b.sampleRate);
+    Sweep sweep(cutoff_, svfCoef(static_cast<double>(to) * std::pow(48.0, static_cast<double>(y)), 1.6f, b.sampleRate));
     const float level = 0.35f * clamp01(b.knob[2]) * clamp01(b.knob[2]);
     const int voices = wave == 0 ? kVoices : 1;
     const float norm = wave == 0 ? 0.42f : 1.0f; // seven saws' sum at about one saw's level
     float gl[kBlockFrames], gr[kBlockFrames];
-    float ratio[kVoices]; // each saw's detune as a ratio: the same every frame, so once a block (a library call each)
-    for (int v = 0; v < voices; ++v)
-        ratio[v] = std::exp2(kDetune[v] / 12.0f);
+    const double invRate = 1.0 / b.sampleRate;
+    float gain = level_ < 0.0f ? level : level_;
+    const float increment = (level - gain) / kBlockFrames;
+    level_ = level;
     for (int n = 0; n < kBlockFrames; ++n)
     {
         const float hz = from + (to - from) * static_cast<float>(n + 1) / static_cast<float>(kBlockFrames);
@@ -200,7 +243,7 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
         for (int v = 0; v < voices; ++v)
         {
             auto& t = phase_[static_cast<std::size_t>(v)];
-            const double dt = static_cast<double>(hz * ratio[v]) / b.sampleRate;
+            const double dt = static_cast<double>(hz * ratios_[static_cast<std::size_t>(v)]) * invRate;
             float o = 0.0f;
             if (wave == 2) // SQUARE: two steps a cycle
             {
@@ -217,10 +260,12 @@ void XyOwnFx::synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept
             sl += o * (0.5f - 0.5f * pan) * 1.41f;
             sr += o * (0.5f + 0.5f * pan) * 1.41f;
         }
+        const auto& c = sweep.next();
         sl = svfTick<SvfMode::Low>(svf_[0].ic1, svf_[0].ic2, c, sl * norm);
         sr = svfTick<SvfMode::Low>(svf_[1].ic1, svf_[1].ic2, c, sr * norm);
-        gl[n] = level * sl;
-        gr[n] = level * sr;
+        gain += increment;
+        gl[n] = gain * sl;
+        gr[n] = gain * sr;
     }
     addWithRoom(l, r, gl, gr);
 }
@@ -236,45 +281,83 @@ void XyOwnFx::addWithRoom(float* l, float* r, const float* gl, const float* gr) 
         }
         return;
     }
+    // Work up to the first line that wraps. The combs advance together so
+    // their independent damping filters can run in parallel. On the first
+    // lap of each line, read silence instead of the preceding play's tail.
+    static constexpr float silence[kBlockFrames] {};
     float* out[2] = {l, r};
     const float* in[2] = {gl, gr};
     for (std::size_t ch = 0; ch < 2; ++ch)
-        for (int n = 0; n < kBlockFrames; ++n)
+    {
+        auto& comb = combs_[ch];
+        auto& pass = allpasses_[ch];
+        Line* lines[] = {&comb[0], &comb[1], &comb[2], &comb[3], &pass[0], &pass[1]};
+        float lp[] = {comb[0].lp, comb[1].lp, comb[2].lp, comb[3].lp};
+        int first = 0;
+        while (first < kBlockFrames)
         {
-            const float x = in[ch][n] * 0.25f; // into four combs in parallel
-            float y = 0.0f;
-            for (auto& c : combs_[ch])
+            int count = kBlockFrames - first;
+            const float* src[std::size(lines)];
+            float* dst[std::size(lines)];
+            for (std::size_t j = 0; j < std::size(lines); ++j)
             {
-                const float o = c.buf[c.pos];
-                c.lp = o + (c.lp - o) * kRoomDamp;
-                c.buf[c.pos] = x + c.lp * kRoomFeedback;
-                c.pos = c.pos + 1 < c.buf.size() ? c.pos + 1 : 0;
-                y += o;
+                auto& line = *lines[j];
+                const auto size = line.buf.size();
+                count = std::min(count, static_cast<int>(size - line.pos));
+                dst[j] = line.buf.data() + line.pos;
+                src[j] = elapsed_ + first < static_cast<std::int64_t>(size) ? silence : dst[j];
             }
-            for (auto& a : allpasses_[ch])
+            for (int i = 0; i < count; ++i)
             {
-                const float o = a.buf[a.pos];
-                a.buf[a.pos] = y + o * 0.5f;
-                a.pos = a.pos + 1 < a.buf.size() ? a.pos + 1 : 0;
-                y = o - y;
+                const float x = in[ch][first + i] * 0.25f;
+                float y = 0.0f;
+                for (std::size_t j = 0; j < std::size(lp); ++j)
+                {
+                    const float o = src[j][i];
+                    lp[j] = o + (lp[j] - o) * kRoomDamp;
+                    dst[j][i] = x + lp[j] * kRoomFeedback;
+                    y += o;
+                }
+                for (std::size_t j = std::size(lp); j < std::size(lines); ++j)
+                {
+                    const float o = src[j][i];
+                    dst[j][i] = y + o * 0.5f;
+                    y = o - y;
+                }
+                out[ch][first + i] += in[ch][first + i] + kRoomWet * y;
             }
-            out[ch][n] += in[ch][n] + kRoomWet * y;
+            first += count;
+            for (auto* line : lines)
+            {
+                line->pos += static_cast<std::size_t>(count);
+                if (line->pos == line->buf.size())
+                    line->pos = 0;
+            }
         }
+        for (std::size_t j = 0; j < std::size(lp); ++j)
+            comb[j].lp = lp[j];
+    }
+    elapsed_ += kBlockFrames;
 }
 
-float XyOwnFx::readDelay(const std::vector<float>& buf, double back) const noexcept
+void XyOwnFx::readDelay(float& left, float& right) const noexcept
 {
-    if (back + 1.0 > base::toDouble(elapsed_))
-        return 0.0f; // before this play: silence (the line holds an earlier play's audio)
-    const auto size = static_cast<double>(buf.size());
-    double pos = static_cast<double>(write_) - back;
-    while (pos < 0.0)
-        pos += size;
+    // Both channels share one read head. Sample zero is the silent start of the capture
+    // ramp, so fractional reads just before it are also silent, even after a retrigger.
+    if (lenNow_ > base::toDouble(elapsed_))
+    {
+        left = right = 0.0f;
+        return;
+    }
+    double pos = static_cast<double>(write_) - lenNow_;
+    if (pos < 0.0)
+        pos += static_cast<double>(delayL_.size());
     const auto i = static_cast<std::size_t>(pos);
+    const auto a = i == delayL_.size() ? 0 : i; // a negative fraction can round up to size
+    const auto b = a + 1 == delayL_.size() ? 0 : a + 1;
     const float f = static_cast<float>(pos - static_cast<double>(i));
-    // i % size and (i + 1) % size: i is inside the line or at its end, so no division (base/IntMath.h)
-    const float a = buf[base::modNear(i, buf.size())], c = buf[base::modNear(i + 1, buf.size())];
-    return a + (c - a) * f;
+    left = delayL_[a] + (delayL_[b] - delayL_[a]) * f;
+    right = delayR_[a] + (delayR_[b] - delayR_[a]) * f;
 }
 
 void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexcept
@@ -283,8 +366,12 @@ void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexc
     {
     case XyOwn::NoiseSweep:
     {
-        const auto c = svfCoef(static_cast<double>(noiseSweepHz(b.knob[0])), 0.7f + 7.3f * clamp01(b.knob[2]), b.sampleRate);
+        const float q = 0.7f + 7.3f * clamp01(b.knob[2]);
+        Sweep sweep(cutoff_, svfCoef(noiseSweepHz(b.knob[0]), q, b.sampleRate));
         const float level = 0.5f * clamp01(b.knob[1]) * clamp01(b.knob[1]);
+        float gain = level_ < 0.0f ? level : level_;
+        const float increment = (level - gain) / kBlockFrames;
+        level_ = level;
         const bool high = b.option[0] == 0, pinkNoise = b.option[1] == 1;
         float gl[kBlockFrames], gr[kBlockFrames];
         for (int n = 0; n < kBlockFrames; ++n)
@@ -293,12 +380,14 @@ void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexc
             if (pinkNoise)
                 for (int ch = 0; ch < 2; ++ch)
                     w[ch] = pink(ch, w[ch]);
+            const auto& c = sweep.next();
             const float sl = high ? svfTick<SvfMode::High>(svf_[0].ic1, svf_[0].ic2, c, w[0])
                                   : svfTick<SvfMode::Band>(svf_[0].ic1, svf_[0].ic2, c, w[0]);
             const float sr = high ? svfTick<SvfMode::High>(svf_[1].ic1, svf_[1].ic2, c, w[1])
                                   : svfTick<SvfMode::Band>(svf_[1].ic1, svf_[1].ic2, c, w[1]);
-            gl[n] = level * sl;
-            gr[n] = level * sr;
+            gain += increment;
+            gl[n] = gain * sl;
+            gr[n] = gain * sr;
         }
         addWithRoom(l, r, gl, gr);
         break;
@@ -308,7 +397,8 @@ void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexc
     {
         const double div = kRepeatBeats[stepOf<std::size(kRepeatBeats)>(b.knob[0])];
         const float depth = clamp01(b.knob[1]);
-        const float a = std::exp(-1.0f / (0.002f * static_cast<float>(b.sampleRate))); // 2 ms edges
+        const float a = b.sampleRate == sampleRate_ ? gatePole_ :
+                        std::exp(-1.0f / (0.002f * static_cast<float>(b.sampleRate))); // 2 ms edges
         // On the transport's grid while it plays (the gate opens on each division), else free from the touch.
         double phase = b.playing && b.ppqEnd > b.ppqStart ? std::fmod(b.ppqStart / div, 1.0) : gatePhase_;
         const double step = blockBeats(b) / div / kBlockFrames;
@@ -341,65 +431,98 @@ void XyOwnFx::echoBlock(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noe
     const double target = std::clamp(beats * beatFrames(b), 64.0, maxLen);
     if (lenNow_ <= 0.0)
         lenNow_ = target; // a new play starts at its time (no glide from nothing)
+    // A large TIME jump stays at the slew limit throughout this block.
+    // Recompute the step only when the head could enter its exponential glide.
+    constexpr double glide = 0.0005, faster = -1.0, slower = 0.75;
+    const double distance = target - lenNow_;
+    const bool moving = distance != 0.0 && distance > faster * (1.0 / glide + kBlockFrames) &&
+                        distance < slower * (1.0 / glide + kBlockFrames);
+    const double stepNow = std::clamp(distance * glide, faster, slower);
     const float y = clamp01(b.knob[1]);
     const auto window = static_cast<std::int64_t>(target); // ECHO OUT: one echo's worth of the master goes in
+    // Once the input starts closing, a change of TIME must not reopen it.
+    int closeAt = kBlockFrames;
+    if (kind == XyOwn::EchoOut && capture_ > 0.0f)
+        closeAt = capture_ < 1.0f ? 0 : static_cast<int>(std::clamp<std::int64_t>(window - elapsed_, 0, kBlockFrames));
     // SPIRAL's high-pass and PING-PONG's low-pass in the loop (one-pole), TONE on the third knob.
-    const float hpA = std::exp(-2.0f * static_cast<float>(kPi) * 100.0f * std::pow(20.0f, clamp01(b.knob[2])) /
-                               static_cast<float>(b.sampleRate));
-    const float lpA = std::exp(-2.0f * static_cast<float>(kPi) * 1000.0f * std::pow(16.0f, clamp01(b.knob[2])) /
-                               static_cast<float>(b.sampleRate));
+    const float tone = clamp01(b.knob[2]);
+    if (kind != XyOwn::EchoOut && (tone != lastTone_ || b.sampleRate != sampleRate_))
+    {
+        const bool spiral = kind == XyOwn::Spiral;
+        const float scale = -2.0f * static_cast<float>(kPi) * (spiral ? 100.0f : 1000.0f);
+        pole_ = std::exp(scale * std::pow(spiral ? 20.0f : 16.0f, tone) / static_cast<float>(b.sampleRate));
+        lastTone_ = b.sampleRate == sampleRate_ ? tone : -1.0f;
+    }
+    const float pole = pole_;
+    float fb = 0.3f + 0.65f * y;
+    if (kind == XyOwn::Spiral)
+        fb = 0.5f + 0.55f * y; // up to 1.05, held by the soft clip
+    else if (kind == XyOwn::PingPong)
+        fb = 0.9f * y;
+    float gain = elapsed_ == 0 ? fb : feedback_;
+    const float increment = (fb - gain) / kBlockFrames;
+    feedback_ = fb;
+    constexpr float step = 1.0f / kBlockFrames;
+    float record = elapsed_ == 0 ? 0.0f : 1.0f;
+    const float recordStep = elapsed_ == 0 ? step : 0.0f;
     const auto size = delayL_.size();
     for (int n = 0; n < kBlockFrames; ++n)
     {
-        lenNow_ += (target - lenNow_) * 0.0005; // a new TIME glides (a tape-like slur, no click)
-        const float dl = readDelay(delayL_, lenNow_), dr = readDelay(delayR_, lenNow_);
+        // Keep the tape glide, but a large TIME sweep must not reverse the read head
+        // or race through the feedback buffer. Playback stays between 1/4 and 2x.
+        lenNow_ += moving ? std::clamp((target - lenNow_) * glide, faster, slower) : stepNow;
+        float dl, dr;
+        readDelay(dl, dr);
+        gain += increment;
         const float inL = l[n], inR = r[n];
         float wl = 0.0f, wr = 0.0f;
         switch (kind)
         {
         case XyOwn::EchoOut:
         {
-            const float fb = 0.3f + 0.65f * y;
-            const bool open = elapsed_ < window; // then the master is cut: only the echoes remain
-            const float gl = open ? inL : 0.0f, gr = open ? inR : 0.0f;
-            wl = gl + dl * fb;
-            wr = gr + dr * fb;
+            // Crossfade the live input into the first repeat. Record the overlap in
+            // the feedback loop too, so the seam stays smooth on every later pass.
+            if (n >= closeAt)
+                capture_ = std::max(0.0f, capture_ - step);
+            const float gl = inL * capture_, gr = inR * capture_;
+            wl = gl * record + dl * gain;
+            wr = gr * record + dr * gain;
             l[n] = gl + dl;
             r[n] = gr + dr;
             break;
         }
         case XyOwn::Spiral:
         {
-            const float fb = 0.5f + 0.55f * y; // up to 1.05: the soft clip holds it
             float h[2] = {dl, dr};
             for (int ch = 0; ch < 2; ++ch) // one-pole high-pass: each repeat thinner
             {
-                hp_[ch] = hpA * (hp_[ch] + h[ch] - hpIn_[ch]);
+                hp_[ch] = pole * (hp_[ch] + h[ch] - hpIn_[ch]);
                 hpIn_[ch] = h[ch];
-                h[ch] = std::tanh(hp_[ch] * fb);
+                h[ch] = spiralFeedback(hp_[ch] * gain);
             }
-            wl = inL + h[0];
-            wr = inR + h[1];
+            wl = inL * record + h[0];
+            wr = inR * record + h[1];
             l[n] = inL + dl;
             r[n] = inR + dr;
             break;
         }
         case XyOwn::PingPong:
         {
-            const float fb = 0.9f * y;
-            lp_[0] = dl + (lp_[0] - dl) * lpA;
-            lp_[1] = dr + (lp_[1] - dr) * lpA;
-            wl = 0.5f * (inL + inR) + lp_[1] * fb; // the input into the left, the left's echo into the right …
-            wr = lp_[0] * fb;                       // … and back
+            lp_[0] = dl + (lp_[0] - dl) * pole;
+            lp_[1] = dr + (lp_[1] - dr) * pole;
+            wl = 0.5f * (inL + inR) * record + lp_[1] * gain; // the input into the left, the left's echo into the right …
+            wr = lp_[0] * gain;                       // … and back
             l[n] = inL + dl;
             r[n] = inR + dr;
             break;
         }
         default: break;
         }
+        record += recordStep;
         delayL_[write_] = std::isfinite(wl) ? wl : 0.0f;
         delayR_[write_] = std::isfinite(wr) ? wr : 0.0f;
-        write_ = base::modNear(write_ + 1, size);
+        if (++write_ == size)
+            write_ = 0;
         ++elapsed_;
     }
 }
