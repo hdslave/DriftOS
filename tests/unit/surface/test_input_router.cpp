@@ -32,6 +32,7 @@ struct FakeShell final : surface::ShellPort
     std::vector<hal::ControlEvent> forwarded;
     std::vector<Destination> opened;
     int backs = 0, ejects = 0, bootmenuExits = 0, selected = 0;
+    bool allowBackExit = false;
     std::uint32_t capture = 0;
     long long steps = 0;
     Destination showingNow = Destination::SetSlice;
@@ -58,6 +59,7 @@ struct FakeShell final : surface::ShellPort
     std::uint32_t captures() const override { return capture; }
     long long knobSteps(int) const override { return steps; }
     void safeEject() override { ++ejects; }
+    bool canHoldBackToExit() const override { return allowBackExit; }
     void exitToBootmenu() override { ++bootmenuExits; }
     bool forwardedControl(Control c) const
     {
@@ -217,6 +219,7 @@ TEST_CASE("key chords: the first matching row in its context")
     CHECK(find(Control::Pad3, surface::kHeldNone) == -1);
     CHECK(find(Control::Pattern, surface::kHeldShift) == int(ChordAction::PatternLength));
     CHECK(find(Control::Home, surface::kHeldShift) == int(ChordAction::Shell));
+    CHECK(find(Control::Back, surface::kHeldShift) == int(ChordAction::BootmenuBack));
     CHECK(find(Control::UsbStop, surface::kHeldShift) == int(ChordAction::ExitToBootmenu));
     CHECK(find(Control::UsbStop, surface::kHeldNone) == int(ChordAction::SafeEject));
     for (const auto& ch : surface::kChords)
@@ -1478,6 +1481,65 @@ TEST_CASE("analog filter: ACTIVE and the pots go to the app's handler, not the s
     r.router.lamps(f, feed, r.now);
     CHECK(f[Control::AfsActive].mode == surface::LampMode::On);
     CHECK(f[Control::AfsOver].mode == surface::LampMode::On);
+}
+
+TEST_CASE("SHIFT + BACK returns once after two seconds together in either panel order")
+{
+    for (bool shiftFirst : {false, true})
+    {
+        Rig r;
+        r.shell.allowBackExit = true;
+        const auto first = shiftFirst ? Control::Shift : Control::Back;
+        const auto second = shiftFirst ? Control::Back : Control::Shift;
+        r.press(first);
+        r.now += 2100;
+        r.router.frame(r.now);
+        r.press(second);
+        r.now += 1999;
+        r.router.frame(r.now);
+        CHECK(r.shell.bootmenuExits == 0);
+        CHECK_FALSE(r.shell.forwardedControl(Control::Back));
+        r.router.frame(++r.now);
+        CHECK(r.shell.bootmenuExits == 1);
+        r.now += 3000;
+        r.router.frame(r.now);
+        r.release(first);
+        r.release(second);
+        CHECK(r.shell.bootmenuExits == 1);
+        CHECK(r.shell.ejects == 0);
+        for (const auto& e : r.shell.forwarded)
+            CHECK_FALSE((e.control == Control::Back && e.kind == Kind::Press));
+    }
+}
+
+TEST_CASE("SHIFT + BACK cancels on either release, a dialog or a competing USB shortcut")
+{
+    for (auto up : {Control::Shift, Control::Back})
+    {
+        Rig r;
+        r.shell.allowBackExit = true;
+        r.press(Control::Shift);
+        r.press(Control::Back);
+        r.now += 1999;
+        r.release(up);
+        r.router.frame(r.now + 3000);
+        CHECK(r.shell.bootmenuExits == 0);
+        CHECK(r.shell.forwardedControl(Control::Back));
+    }
+    Rig r;
+    r.shell.allowBackExit = true;
+    r.press(Control::Shift);
+    r.press(Control::Back);
+    r.shell.allowBackExit = false;
+    r.router.frame(r.now += 2100);
+    r.release(Control::Back);
+    CHECK(r.shell.bootmenuExits == 0);
+    r.shell.allowBackExit = true;
+    r.press(Control::Back);
+    r.tap(Control::UsbStop);
+    r.router.frame(r.now += 2100);
+    CHECK(r.shell.bootmenuExits == 0);
+    CHECK(r.shell.ejects == 0);
 }
 
 TEST_CASE("SHIFT + USB STOP held 1.5 s calls exitToBootmenu once without safeEject; early release cancels")

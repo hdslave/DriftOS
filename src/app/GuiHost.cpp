@@ -149,6 +149,28 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
                 shell_->showToast(allowed.error().message);
             return static_cast<bool>(allowed);
         });
+    // Both panel shortcuts and UTILITY go through the same checked return to the launcher.
+    if (context_.exitToBootmenu)
+        context_.exitToBootmenu = [this, leave = context_.exitToBootmenu] {
+            if (! allowBootmenuExit())
+                return;
+            if (! bus_.dirty())
+            {
+                leave();
+                return;
+            }
+            gui::MessageRequest message;
+            message.title = "QUIT TO BOOT MENU";
+            message.lines = {"The project has unsaved changes.", "Return to the boot menu?",
+                             "DriftOS will keep a recovery copy."};
+            message.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"OK", gui::ButtonStyle::Primary}};
+            message.defaultButton = 0;
+            message.onResult = [this, leave](int button) {
+                if (button == 1 && allowBootmenuExit())
+                    leave();
+            };
+            shell_->showMessage(std::move(message));
+        };
     surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
                                              context_.document, context_.samples);
     surface_->exitToBootmenu = context_.exitToBootmenu;
@@ -170,6 +192,19 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
 }
 
 GuiHost::~GuiHost() = default;
+
+bool GuiHost::allowBootmenuExit()
+{
+    if (! context_.exitToBootmenu || shell_->popupOpen())
+        return false;
+    if (context_.projectChangeBlocked)
+        if (const auto reason = context_.projectChangeBlocked(); ! reason.empty())
+        {
+            shell_->showToast(reason);
+            return false;
+        }
+    return true;
+}
 
 bool GuiHost::admit(const hal::ControlEvent& e, double nowMs)
 {

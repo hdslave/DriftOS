@@ -194,6 +194,7 @@ public:
                 return true;
         return false;
     }
+    bool canHoldBackToExit() const override { return exitToBootmenu_ && ! shell_.popupOpen(); }
     void exitToBootmenu() override
     {
         if (exitToBootmenu_)

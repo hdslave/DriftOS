@@ -80,6 +80,7 @@ class InputRouter
 public:
     static constexpr double kSafeEjectHoldMs = 2000.0;    // USB STOP held (BM)
     static constexpr double kBootmenuExitHoldMs = 1500.0; // SHIFT + USB STOP held (livesp16)
+    static constexpr double kBackExitHoldMs = 2000.0;     // SHIFT + BACK
 
     InputRouter(domain::Performer& perf, ShellPort& shell);
 
@@ -105,6 +106,7 @@ public:
 private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
+    void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
     APP_PRINTF_FORMAT(2, 3) void trace(const char* fmt, ...) const;
@@ -123,5 +125,7 @@ private:
     bool ejected_ = false;
     double bootmenuExitDownMs_ = -1; // SHIFT + USB STOP held since, −1 = up
     bool bootmenuExited_ = false;
+    std::optional<hal::ControlEvent> pendingBack_;
+    double backExitDownMs_ = -1; // both SHIFT and BACK down
 };
 } // namespace surface

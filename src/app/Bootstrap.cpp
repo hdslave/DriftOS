@@ -720,7 +720,8 @@ int run(hal::PlatformSettings settings)
                 if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
                     gui->shell().showToast(*notice);
             const bool standbyRequested = standby.takeRequest();
-            const bool menuRequested = std::exchange(exitToBootmenu, false);
+            // A later input in the same batch can arm a take after the exit was accepted.
+            const bool menuRequested = std::exchange(exitToBootmenu, false) && gui && gui->allowBootmenuExit();
             if (standbyRequested || menuRequested)
             {
                 const bool byKey = std::exchange(standbyByKey, false);

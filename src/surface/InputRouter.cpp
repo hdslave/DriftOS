@@ -136,6 +136,13 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if ((shell_.captures() & kSharePads) != 0)
             shell_.forward(e, nowMs); // SCENE MANAGER's tabs follow the pad, as in PLAY (the shell notes the hit)
         return true;
+    case ChordAction::BootmenuBack:
+        if (! shell_.canHoldBackToExit() || usbStopDownMs_ >= 0 || bootmenuExitDownMs_ >= 0)
+            return false;
+        // The panel reports BACK before SHIFT when both change in one frame.
+        pendingBack_ = e;
+        backExitDownMs_ = shift_ ? nowMs : -1;
+        return true;
     case ChordAction::ExitToBootmenu:
         bootmenuExitDownMs_ = nowMs;
         bootmenuExited_ = false;
@@ -175,10 +182,27 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
     updateSilence(); // PATTERN went down / up, a screen opened that takes the pads
 }
 
+void InputRouter::finishBack(double nowMs)
+{
+    // Deliver a tap while SHIFT is still visible to the shell (CAUTIONS).
+    if (shell_.canHoldBackToExit() && ! steps_.back())
+        shell_.forward(*pendingBack_, nowMs);
+    pendingBack_.reset();
+}
+
 void InputRouter::route(const hal::ControlEvent& e, double nowMs)
 {
     const bool press = e.kind == Kind::Press, release = e.kind == Kind::Release;
     const auto c = e.control;
+    if (pendingBack_)
+    {
+        if (press && c == Control::Shift && ! shift_)
+            backExitDownMs_ = nowMs;
+        else if (release && (c == Control::Back || (c == Control::Shift && shift_)))
+            finishBack(nowMs);
+        else if ((press && c != Control::Shift) || e.kind == Kind::Touch)
+            pendingBack_.reset(); // never replay BACK into a new screen or a USB STOP gesture
+    }
     if (press && c != Control::PadModeTrack) // TRACK held: any other press makes it a modifier, not the mode key
     {
         if (hal::isPad(c))
@@ -393,6 +417,14 @@ void InputRouter::frame(double nowMs)
 {
     pads_.tick(nowMs);
     updateSilence(); // the screen changed without a key (touch)
+    if (pendingBack_ && ! shell_.canHoldBackToExit())
+        pendingBack_.reset();
+    if (pendingBack_ && shift_ && nowMs - backExitDownMs_ >= kBackExitHoldMs)
+    {
+        pendingBack_.reset();
+        trace("SURFACE shift+back held -> exit to bootmenu");
+        shell_.exitToBootmenu();
+    }
     if (usbStopDownMs_ >= 0 && ! ejected_ && nowMs - usbStopDownMs_ >= kSafeEjectHoldMs)
     {
         ejected_ = true;

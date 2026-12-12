@@ -534,9 +534,12 @@ and the boot menu unmounts it. The [bundled VHS menu](tools/launch-transition/RE
 keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can
 cancel shutdown. Update both `driftos` and `autoexec.bin` together to get this behavior.
 If a save or the unmount fails, the unit stays on and reports the reason. The boot stick counts as a connected
-USB device, so **AUTO STANDBY** is inhibited while the stick is inserted. To save and return to the boot menu,
-choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**
-or hold **SHIFT + USB STOP** for 1.5 seconds.
+USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
+
+To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
+**UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.
+If the project has unsaved changes, choose **OK** to return with a recovery copy or **CANCEL** to stay.
+Use **SAVE** first to update the project file. Save or unload any pending live take before leaving.
 
 The **USB CONNECT** light stays on while a stick is mounted. It blinks during sample and preview reads, project
 saves and the **USB STOP** hold. A blinking light can also mean DriftOS cannot verify the USB mounts.

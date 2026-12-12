@@ -76,7 +76,7 @@ public:
 
     // The engine events that are not the recorder's (scene switches, MIDI, overloads …).
     std::function<void(const engine::EngineEvent&)> engineEvent;
-    // Invoked when SHIFT + USB STOP is held 1.5 s (returns to boot menu when launched from it).
+    // Requests a return to the launcher from either boot menu shortcut.
     std::function<void()> exitToBootmenu;
 
 private:

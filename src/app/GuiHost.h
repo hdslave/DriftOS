@@ -47,6 +47,8 @@ public:
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
     bool canIdle() const noexcept;
+    // Check again after draining input, before saving and leaving for the launcher.
+    bool allowBootmenuExit();
 
     gui::Shell& shell() noexcept { return *shell_; }
     UiRouter& router() noexcept { return router_; }
