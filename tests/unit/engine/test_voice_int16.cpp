@@ -142,9 +142,10 @@ TEST_CASE("stretch voice: float and packed pulls match the block reader through 
     using engine::voice::StretchMode;
     const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
     const auto mode = GENERATE(StretchMode::MasterTempo, StretchMode::TwoBand);
+    const bool printed = GENERATE(false, true);
     for (int channels : {1, 2})
     {
-        CAPTURE(format, mode, channels);
+        CAPTURE(format, mode, channels, printed);
         const Pair pair(5000, channels, 715u, format);
         auto render = [&](const SampleBuffer* sample, InterpolatorKind kind)
         {
@@ -156,6 +157,12 @@ TEST_CASE("stretch voice: float and packed pulls match the block reader through 
             v.setSample(sample);
             v.setQuality(kind);
             auto params = playback(3, 4611, true, 137, false, 300.0f);
+            if (printed)
+            {
+                params.region.printedPhrase = true;
+                params.region.loopStart = params.region.start;
+                params.region.initialOffset = 413;
+            }
             params.stretch = mode;
             auto audio = run(v, 224, [&](int block) {
                 bank.beginBlock({});

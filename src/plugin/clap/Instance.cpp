@@ -494,13 +494,13 @@ void Instance::idle(std::uint32_t nowMs)
                     ++paramsSerial_;
                 }
         if (paramsSerial_ != serial)
-            dirty_.store(true, std::memory_order_release);
+            noteStateChange();
     }
     if (rescanParams_.exchange(false, std::memory_order_acq_rel))
     {
         refreshParams();
         if (stateExt_ == nullptr)
-            dirty_.store(true, std::memory_order_release); // its values may have moved: the host keeps them
+            noteStateChange(); // its values may have moved: the host keeps them
     }
     if (rescanNotePorts_.exchange(false, std::memory_order_acq_rel))
     {
@@ -541,20 +541,25 @@ void Instance::drainFromAudio()
     // the queue was emptied leaves the flag raised for the next drain.
     const bool edited = pluginEdited_.exchange(false, std::memory_order_acq_rel);
     OutputEvents::Param p {};
-    bool any = false;
+    bool any = false, own = false;
     while (fromAudio_.pop(p))
         if (p.kind == OutputEvents::Param::Value)
             if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
             {
+                own = own || (! params_[it->second].readOnly() && values_[it->second] != p.value);
                 values_[it->second] = p.value;
                 any = true;
             }
     if (any)
         ++paramsSerial_;
+    // CLAP: a parameter the plug-in changed changes its state, with clap.state or without (counted; the flag below
+    // stays as it was for a plug-in that saves its own state).
+    if (own)
+        edits_.fetch_add(1, std::memory_order_acq_rel);
     // A plug-in without clap.state that changed its own values (not the engine's automation): the host's params-v1
     // state is out of date.
     if (edited && stateExt_ == nullptr)
-        dirty_.store(true, std::memory_order_release);
+        noteStateChange();
 }
 
 void Instance::discardClearedParamEdits()
@@ -662,7 +667,7 @@ int Instance::adoptPluginValues(std::span<const double> before)
             // Read-only, or inactive (the plug-in already holds it: nothing to supersede), or the queue is full.
             values_[k] = v;
             ++paramsSerial_;
-            dirty_.store(true, std::memory_order_release);
+            noteStateChange();
         }
     }
     return taken;
@@ -686,7 +691,7 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
     {
         values_[it->second] = v;
         ++paramsSerial_;
-        dirty_.store(true, std::memory_order_release);
+        noteStateChange(); // the plug-in's state changes with it
     }
     if (! activated_)
     {
@@ -782,7 +787,7 @@ base::Result<void> Instance::loadPreset(std::uint32_t kind, const std::string& l
         return base::Result<void>::failure(presetError_.empty() ? "The plug-in could not load the preset" : presetError_,
                                            location + " " + loadKey);
     refreshParams();
-    dirty_.store(true, std::memory_order_release);
+    noteStateChange();
     processRequested_.store(true, std::memory_order_release);
     return {};
 }
@@ -910,6 +915,7 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     if (! stateExt_->load(plugin_, &is))
         return base::Result<void>::failure("The plug-in rejected the saved state", info_.id);
     refreshParams();
+    edits_.fetch_add(1, std::memory_order_acq_rel); // another state, clean
     clearDirty();
     processRequested_.store(true, std::memory_order_release);
     return {};
@@ -980,6 +986,7 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
         for (const auto& v : apply)
             queueParam(OutputEvents::Param::Value, v.id, v.value);
     }
+    edits_.fetch_add(1, std::memory_order_acq_rel); // another state, clean
     clearDirty();
     processRequested_.store(true, std::memory_order_release);
     return {};

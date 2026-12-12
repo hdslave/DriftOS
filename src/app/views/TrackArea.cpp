@@ -24,6 +24,7 @@ void registerTrackArea(UiRouter& router, AppContext& context)
     track::registerMidiGuides(router, *shared);
     track::registerSynthPresets(router, *shared);
     track::registerSampling(router, *shared);
+    track::registerPluginFreeze(router, *shared);
     track::registerPlugins(router, *shared);
     track::registerPluginPage(router, *shared);
     track::registerMidiFx(router, *shared);

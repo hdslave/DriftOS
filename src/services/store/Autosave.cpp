@@ -152,6 +152,8 @@ std::shared_ptr<Autosave::Job> Autosave::prepare()
     job->full = full_;
     job->taken = pending_;
     job->options.dirty = full_ ? Dirty::all() : Dirty {pending_.project, pending_.scenes};
+    if (! recordingsFrom_.empty())
+        job->options.recordingsFrom = {recordingsFrom_};
     cbor::Value header(cbor::Map {});
     header.set(1, cbor::Value(std::string("freesp16-autosave")));
     header.set(2, cbor::Value(name_));

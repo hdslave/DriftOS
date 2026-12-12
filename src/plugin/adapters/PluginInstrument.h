@@ -28,7 +28,7 @@ class EngineBridge;
 
 namespace plugin::adapters
 {
-class PluginInstrument final : public engine::sources::InstrumentSource
+class PluginInstrument : public engine::sources::InstrumentSource
 {
 public:
     // Message thread. Takes one reference (the caller's).
@@ -62,8 +62,10 @@ public:
     // stops processing on this thread), unheard, so the host can retire it.
     void drop(const engine::BlockContext& ctx) noexcept override;
 
-private:
+protected:
     ~PluginInstrument() override = default;
+
+private:
     std::unique_ptr<clap::Instance> instance_;
     mutable std::atomic<int> refs_ {1};
     std::atomic<bool> bypass_ = false;

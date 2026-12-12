@@ -50,6 +50,10 @@ public:
 
     // ---- audio thread ----
     void setSample(const voice::SampleBuffer* b, bool keepVoice = false) noexcept;
+    bool needsPrintStretch(double bpm) const noexcept;
+    void startPrint(int start, int length, int offset, int frame, bool stepsMuted, float recordedBpm,
+                    double transportBpm, bool wrap) noexcept;
+    float playbackTempo(float sampleBpm) const noexcept { return playingPrint_ ? printTempo_ : sampleBpm; }
     void setPlayback(const voice::PlaybackParams& p) noexcept; // the track's current playback parameters
     // The track's installed slice table (null = the default grid). An On with a slice lock (SLICE pad mode, a
     // sequencer step) plays [start, next start) of that slice with the track's envelope, pitch, loop and FX
@@ -64,7 +68,7 @@ public:
     void fadeBeforeZeroLock(int frame, const notes::LockSet*) noexcept;
     void stopPlayback(bool loopsOnly) noexcept;
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
-    void stop() noexcept;           // TRK-002 (type change): the sounding note fades out over 2 ms
+    void stop() noexcept;           // TRK-002 (type change), a frozen track's STOP: its sounding note fades out (2 ms)
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
     bool render(float* l, float* r) noexcept;
 
@@ -94,6 +98,8 @@ private:
         float cents;
         voice::PlaybackParams params;
         std::int8_t slice; // −1 = the track's region
+        bool rejoin = false; // a printed phrase started off its own loop (a locate, a switch): the old one fades
+        bool rise = false;   // the raw loop taking over from its stretched head on its downbeat: it fades in
     };
 
     struct PendingStart
@@ -124,6 +130,23 @@ private:
     int numStarts_ = 0;
     int onsetFrames_ = 44;
     PendingStart pending_;
+    // A STOP STEPS mute or a choke gates the playing print while its read head follows the transport: it fades out
+    // over the choke fade (printClosing_: its frames so far) and stays silent until the next real hit opens the gate
+    // at its exact frame, including a ratchet.
+    std::uint64_t printMuteFrames_ = 0;
+    int printClosing_ = 0;
+    int printStart_ = -1, printLength_ = 0;
+    bool stretchedPrint_ = false;
+    float printTempo_ = 0;
+    bool playingPrint_ = false;
+    // The track stopped playing the print while its head still sounds: until that head ends or a note takes over
+    // from it, the track's amp envelope (idle: it shaped no note) does not apply to it.
+    bool printFading_ = false;
+    int rising_ = 0; // frames of the raw loop's fade-in still to play (Start::rise)
+    void mutePrint(int frame, bool mute) noexcept;
+    void gatePrint(float* l, float* r, std::uint64_t muted) noexcept;
+    void leavePrint() noexcept;
+    void fadeIn(float* l, float* r, int from, int to) noexcept;
     std::span<const std::int8_t> scalePads_ {};
     std::uint16_t scalePadHits_ = 0;
     const voice::SliceMap* sliceMap_ = nullptr;

@@ -132,7 +132,32 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.condition = static_cast<std::uint8_t>(model::condition::checked(t.seq.condition));
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
     im.generative = seq::specFrom(t.seq.gen);
+    if (t.isFrozen())
+    {
+        const auto& loop = *t.plugin.frozen;
+        const auto pad = static_cast<std::size_t>(std::clamp(loop.padPattern, 0, base::kPatterns - 1));
+        // Every recorded hit must reopen the print after a choke, even with an ALWAYS override on the step.
+        im.condition = model::condition::kAlways;
+        im.generative.enabled = false;
+        im.type = model::TrackType::Sample;
+        im.triggerMode = model::TriggerMode::OneShot;
+        im.playback = {};
+        im.playback.region.start = loop.start[pad];
+        im.playback.region.length = loop.length[pad];
+        im.env.bypass = true;
+        im.playback.printed = true;
+    }
     return im;
+}
+
+bool frozenImageSets(params::ParamId id) noexcept
+{
+    // The frozen branch above: TRIG, the whole playback (the print's region), the envelope bypassed. TRACK TYPE too,
+    // but a change of it makes the track no longer frozen, and EngineSync installs the scene's image again for it.
+    return id == params::ParamId::TrackTriggerMode || id == params::ParamId::SeqGenOn ||
+           id == params::ParamId::SeqCondition ||
+           voice::playbackFieldOf(id) != voice::PlaybackField::Count ||
+           mod::ampEnvFieldOf(id) == mod::AmpEnvField::Bypass;
 }
 
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,

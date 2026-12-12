@@ -12,6 +12,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "model/BarMode.h"
+#include "model/MusicTime.h"
 #include "plugin/host/OfflinePlugins.h"
 #include "plugin/host/PluginRef.h"
 #include "services/library/Locations.h"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -61,7 +63,9 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
     p->settings.currentScene = s;
     p->settings.currentPattern = job.pattern & (base::kPatterns - 1);
     p->settings.playArrangement = job.source == Source::Arrangement;
-    if (job.source != Source::Arrangement)
+    if (job.instrumentOnly && job.source == Source::Track)
+        p->settings.tempo = printTempo(source, s);
+    else if (job.source != Source::Arrangement)
         p->settings.tempo = tempoOf(source, s); // the scene's BPM from the first block on
     if (job.source == Source::Track)
     {
@@ -70,7 +74,10 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& tr = scene.tracks[at(t)];
-            tr.solo = false;
+            if (job.instrumentOnly && t != keep)
+                continue; // peers still send their programmed chokes; only the target has a dry capture tap
+            tr.solo = job.instrumentOnly &&
+                      std::any_of(scene.tracks.begin(), scene.tracks.end(), [](const auto& peer) { return peer.solo; });
             tr.mute = t != keep;
             if (t == keep)
                 tr.send.amount = 0; // no send FX on a direct output
@@ -78,11 +85,20 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
         for (auto& pat : scene.patterns)
             for (int t = 0; t < base::kTracks; ++t)
             {
-                pat.trackSolos[at(t)] = false;
+                if (job.instrumentOnly && t != keep)
+                    continue;
+                pat.trackSolos[at(t)] = job.instrumentOnly && std::any_of(pat.trackSolos.begin(), pat.trackSolos.end(),
+                                                                          [](bool solo) { return solo; });
                 pat.trackMutes[at(t)] = t != keep;
             }
         scene.sendFx.type = model::EffectType::Off;
         scene.masterFx.type = model::EffectType::Off;
+        if (job.instrumentOnly) // a print loops its pattern: no FOLLOW ACTIONS move on from it
+        {
+            scene.follow = {};
+            for (auto& pat : scene.patterns)
+                pat.follow = {};
+        }
     }
     return p;
 }
@@ -101,6 +117,35 @@ void tag(std::vector<std::byte>& b, const char (&t)[5])
 {
     for (int i = 0; i < 4; ++i) // lint-ok: a RIFF tag has four characters
         b.push_back(static_cast<std::byte>(t[i]));
+}
+
+int wavSampleBytes(int bitDepth) noexcept
+{
+    return bitDepth >= 32 ? 4 : bitDepth == 16 ? 2 : 3; // lint-ok: bytes per sample of the bit depths
+}
+
+std::vector<std::byte> wavHeader(std::size_t n, unsigned channels, double sampleRate, int bitDepth)
+{
+    const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
+    const int bytes = wavSampleBytes(bitDepth);
+    const auto dataBytes = static_cast<std::uint32_t>(n * channels * static_cast<std::size_t>(bytes));
+    std::vector<std::byte> b;
+    b.reserve(44u + static_cast<std::size_t>(dataBytes)); // lint-ok: the canonical WAV header size
+    tag(b, "RIFF");
+    put32(b, 36 + dataBytes); // lint-ok: header bytes after the RIFF size
+    tag(b, "WAVE");
+    tag(b, "fmt ");
+    put32(b, 16);                  // lint-ok: the fmt chunk's size
+    put16(b, isFloat ? 3u : 1u);   // IEEE float / PCM
+    put16(b, channels);
+    const auto rate = static_cast<std::uint32_t>(std::lround(sampleRate));
+    put32(b, rate);
+    put32(b, rate * channels * static_cast<std::uint32_t>(bytes));
+    put16(b, channels * static_cast<std::uint32_t>(bytes));
+    put16(b, static_cast<std::uint32_t>(isFloat ? 32 : bitDepth)); // lint-ok: bits per sample
+    tag(b, "data");
+    put32(b, dataBytes);
+    return b;
 }
 
 // The scenes the job plays (bit s): its own, or the arrangement's rows'.
@@ -127,8 +172,14 @@ std::string placeOf(int scene, int track, int fxSlot)
 }
 } // namespace
 
+double printTempo(const model::Project& project, int scene) noexcept
+{
+    return model::musictime::clampBpm(tempoOf(project, scene));
+}
+
 struct OfflineRender::Rig
 {
+    plugin::host::PrintCapture instrument{};
     std::unique_ptr<Engine> engine;
     std::unique_ptr<eb::EngineBridge> bridge;
     std::unique_ptr<EngineSync> sync;
@@ -138,6 +189,8 @@ struct OfflineRender::Rig
     std::array<float*, engine::kDirectFirst> out{};
     std::array<const float*, Engine::kInputs> in {};
     std::vector<float> silence;
+    engine::AudioIO io;
+    bool dryPrint = false;
     std::uint64_t blocks = 0;
 
     ~Rig()
@@ -150,15 +203,12 @@ struct OfflineRender::Rig
 
     void block()
     {
-        engine::AudioIO io;
-        io.in = in.data();
-        io.numIn = Engine::kInputs;
-        io.out = out.data();
-        io.numOut = engine::kDirectFirst;
-        io.frames = engine::kBlockFrames;
         {
             base::rt::ScopedRealtimeThread rt; // the plug-ins' audio thread for this block (offline: they may allocate)
-            engine->process(io);
+            if (dryPrint)
+                engine->processInstrumentBlock();
+            else
+                engine->process(io);
         }
         ++blocks;
         if (plugins) // between blocks: their main-thread work, on the render's clock
@@ -172,31 +222,67 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     : rig_(std::make_unique<Rig>()), job_(job)
 {
     auto& r = *rig_;
-    r.project = prepared(project, job);
+    const bool printing = job.instrumentOnly && job.source == Source::Track;
+    r.dryPrint = printing && ! samples;
+    if (! r.dryPrint)
+        r.project = prepared(project, job);
     r.engine = std::make_unique<Engine>();
-    engine::EngineConfig config;
-    if (job.source != Source::Track)
-        for (const auto port : kMixPorts)
-            config.topology.outputs |= engine::bit(port);
-    r.engine->stretchBank().select(job.stretchBackend);
-    r.engine->prepare(config);
+    if (r.dryPrint)
+        r.engine->prepareInstrumentPrint();
+    else
+    {
+        engine::EngineConfig config;
+        if (printing)
+            config.fxInstances = fx::Instances::OnDemand; // the capture precedes the inserts
+        if (job.source != Source::Track)
+            for (const auto port : kMixPorts)
+                config.topology.outputs |= engine::bit(port);
+        r.engine->stretchBank().select(job.stretchBackend);
+        r.engine->prepare(config);
+    }
     r.bridge = std::make_unique<eb::EngineBridge>(*r.engine);
     r.sync = std::make_unique<EngineSync>(*r.bridge, r.engine->fx());
-    r.bufs.assign(engine::kDirectFirst, std::vector<float>(engine::kBlockFrames, 0.0f));
-    for (int c = 0; c < engine::kDirectFirst; ++c)
-        r.out[at(c)] = r.bufs[at(c)].data();
-    r.silence.assign(engine::kBlockFrames, 0.0f);
-    for (auto& i : r.in)
-        i = r.silence.data();
+    if (! r.dryPrint)
+    {
+        r.bufs.assign(engine::kDirectFirst, std::vector<float>(engine::kBlockFrames, 0.0f));
+        for (int c = 0; c < engine::kDirectFirst; ++c)
+            r.out[at(c)] = r.bufs[at(c)].data();
+        r.silence.assign(engine::kBlockFrames, 0.0f);
+        for (auto& i : r.in)
+            i = r.silence.data();
+        r.io.in = r.in.data();
+        r.io.numIn = Engine::kInputs;
+        r.io.out = r.out.data();
+        r.io.numOut = engine::kDirectFirst;
+        r.io.frames = engine::kBlockFrames;
+    }
     if (samples)
         r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) {
             const auto sample = samples(s, t);
             r.bridge->installSample(s, t, sample.buffer, false, sample.bpm);
         });
-    r.sync->installProject(*r.project);
-    hostPlugins(plugins);
+    // A dry print only reads its source during construction. No second project snapshot per pattern.
+    const auto& p = r.dryPrint ? project : *r.project;
+    const int scene = job.scene & (base::kScenes - 1);
+    const int pattern = job.pattern & (base::kPatterns - 1);
+    const double bpm = r.dryPrint ? printTempo(p, scene) : p.settings.tempo;
+    if (r.dryPrint)
+    {
+        r.sync->startMaxPatternSteps(job.maxSteps);
+        r.sync->installPrintScene(p, scene, pattern, job.track & (base::kTracks - 1), bpm);
+    }
+    else
+        r.sync->installProject(p);
+    hostPlugins(p, plugins);
+    if (printing && (r.sync->stats().failed || ! out_.missing.empty()))
+    {
+        if (out_.missing.empty())
+            out_.missing.emplace_back("Could not prepare the scene for freezing");
+        rig_.reset();
+        done_ = true;
+        return;
+    }
 
-    const auto& p = *r.project;
     out_.sampleRate = r.engine->sampleRate();
     if (job.source == Source::Arrangement)
     {
@@ -211,37 +297,46 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     {
         eb::SwitchMsg m;
         m.op = eb::SwitchOp::Request;
-        m.scene = static_cast<std::uint8_t>(job.scene & (base::kScenes - 1));
-        m.pattern = static_cast<std::uint8_t>(job.pattern & (base::kPatterns - 1));
+        m.scene = static_cast<std::uint8_t>(scene);
+        m.pattern = static_cast<std::uint8_t>(pattern);
         r.bridge->post(m);
         const auto& pat = p.scenes[at(m.scene)].patterns[at(m.pattern)];
-        out_.sixteenths = static_cast<double>(std::max(job.repeats, 1)) * std::clamp(pat.length, 1, base::kStepsPerPattern);
-        nominal_ = framesOf(out_.sixteenths, p.settings.tempo, out_.sampleRate);
+        out_.sixteenths = static_cast<double>(std::max(job.repeats, 1)) * model::playedSteps(pat.length, job.maxSteps);
+        nominal_ = framesOf(out_.sixteenths, bpm, out_.sampleRate);
+    }
+    if (printing)
+        r.project.reset(); // the scene, patterns and plug-in state now belong to the private engine
+    if (! printing || job.remainder != Remainder::Leave)
+        job_.printWindow.reset();
+    if (auto& window = job_.printWindow)
+    {
+        window->first = std::clamp<std::int64_t>(window->first, 0, nominal_);
+        window->end = std::clamp(window->end, window->first, nominal_);
+        const auto frames = static_cast<std::size_t>(window->end - window->first);
+        out_.left.reserve(frames);
+        out_.right.reserve(frames);
     }
 }
 
 OfflineRender::~OfflineRender() = default;
 
-void OfflineRender::hostPlugins(const Plugins& with)
+void OfflineRender::hostPlugins(const model::Project& p, const Plugins& with)
 {
     auto& r = *rig_;
-    const auto& p = *r.project;
     if (with.registry != nullptr)
         r.plugins = std::make_unique<plugin::host::OfflinePlugins>(*with.registry, *r.bridge, r.engine->sampleRate());
     const int keep = job_.source == Source::Track ? (job_.track & (base::kTracks - 1)) : -1; // a stem: its track only
-    // A slot's state: a state that cannot be read leaves the plug-in its defaults, as the live host does.
-    const auto stateOf = [&](const plugin::host::PluginRef& ref, const std::string& where) {
-        std::vector<std::byte> bytes;
+    // A mix can fall back to defaults like the live host. A print would permanently record the wrong patch.
+    using State = base::Result<std::vector<std::byte>>;
+    const auto stateOf = [&](const plugin::host::PluginRef& ref, const std::string& where) -> State {
         if (ref.stateFile.empty())
-            return bytes;
-        auto st = with.state ? with.state(ref.stateFile)
-                             : base::Result<std::vector<std::byte>>::failure("The plug-in state is missing");
-        if (st)
-            bytes = std::move(st.value());
-        else
-            APP_LOG_WARN("render", "%s %s: %s (%s): defaults", where.c_str(), ref.pluginId.c_str(),
-                         st.error().message.c_str(), ref.stateFile.c_str());
-        return bytes;
+            return std::vector<std::byte>{};
+        auto st = with.state ? with.state(ref.stateFile) : State::failure("The plug-in state is missing");
+        if (st || job_.instrumentOnly)
+            return st;
+        APP_LOG_WARN("render", "%s %s: %s (%s): defaults", where.c_str(), ref.pluginId.c_str(),
+                     st.error().message.c_str(), ref.stateFile.c_str());
+        return std::vector<std::byte>{};
     };
     // One slot: its binary, its state, then `add`; one that cannot be hosted is reported.
     const auto host = [&](const plugin::host::PluginRef& ref, const std::string& where, const auto& add) {
@@ -250,7 +345,13 @@ void OfflineRender::hostPlugins(const Plugins& with)
         {
             auto path = with.binary ? with.binary(ref)
                                     : base::Result<std::string>::failure("The plug-in is not installed", ref.pluginId);
-            added = path ? add(path.value(), stateOf(ref, where)) : base::Result<void>(path.error());
+            if (path)
+            {
+                auto state = stateOf(ref, where);
+                added = state ? add(path.value(), state.value()) : base::Result<void>(state.error());
+            }
+            else
+                added = path.error();
         }
         if (added)
             return;
@@ -265,17 +366,23 @@ void OfflineRender::hostPlugins(const Plugins& with)
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto& tr = p.scenes[at(s)].tracks[at(t)];
-            if (tr.type != model::TrackType::Plugin || tr.plugin.id.empty() || (keep >= 0 && t != keep))
+            if (tr.type != model::TrackType::Plugin || tr.isFrozen() || tr.plugin.id.empty() ||
+                (keep >= 0 && t != keep))
                 continue;
             plugin::host::PluginRef ref;
             ref.pluginId = tr.plugin.id;
             ref.stateFile = tr.plugin.state;
             ref.presetRef = tr.plugin.preset;
             ref.bypass = tr.plugin.bypass;
-            host(ref, placeOf(s, t, -1), [&](const std::string& path, const std::vector<std::byte>& state) {
-                return r.plugins->addInstrument(s, t, path, ref.pluginId, state, ref.bypass, ref.presetRef);
-            });
+            host(ref, placeOf(s, t, -1),
+                 [&](const std::string& path, const std::vector<std::byte>& state)
+                 {
+                     return r.plugins->addInstrument(s, t, path, ref.pluginId, state, ref.bypass, ref.presetRef,
+                                                     job_.instrumentOnly ? &r.instrument : nullptr);
+                 });
         }
+        if (job_.instrumentOnly)
+            continue;
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
         {
             int slot = 0, track = 0;
@@ -309,29 +416,46 @@ bool OfflineRender::step(int blocks)
             done_ = true;
             break;
         }
-        if (settle_ < kSettleBlocks)
-        {
-            r.block(); // stopped: the messages and sample swaps land, nothing is recorded
-            r.bridge->collect();
-            if (++settle_ == kSettleBlocks)
-                r.bridge->transport(engine::TransportCmd::Play);
-            continue;
-        }
-        if (! tail_ && nominal_ > 0 && frames_ + engine::kBlockFrames > nominal_ && job_.remainder != Remainder::Cut)
+        const bool settling = settle_ < kSettleBlocks;
+        if (! settling && ! tail_ && nominal_ > 0 && frames_ + engine::kBlockFrames > nominal_ && job_.remainder != Remainder::Cut)
         {
             r.bridge->transport(engine::TransportCmd::Pause); // nothing new starts in the block holding the end
             tail_ = true;
         }
+        if (job_.instrumentOnly)
+            r.instrument.audio.clear(); // a block the instrument does not render is silence
         r.block();
+        if (r.instrument.failed)
+        {
+            out_.missing.emplace_back("Instrument failed during offline rendering");
+            done_ = true;
+            break;
+        }
+        if (settling)
+        {
+            r.bridge->collect(); // stopped: the messages and sample swaps land, nothing is recorded
+            if (++settle_ == kSettleBlocks)
+                r.bridge->transport(engine::TransportCmd::Play);
+            continue;
+        }
         if ((frames_ / engine::kBlockFrames) % 16 == 0) // lint-ok: collect every 16 blocks, not a count
             r.bridge->collect();
         const int output = job_.source == Source::Track ? 0 :
             std::min(static_cast<int>(job_.output), static_cast<int>(Output::Count) - 1);
         const auto channel = static_cast<std::size_t>(kMixPorts[at(output)]) * 2;
-        const auto& l = r.bufs[channel];
-        const auto& rr = r.bufs[channel + 1];
-        out_.left.insert(out_.left.end(), l.begin(), l.end());
-        out_.right.insert(out_.right.end(), rr.begin(), rr.end());
+        const auto* left = job_.instrumentOnly ? r.instrument.audio.l : r.bufs[channel].data();
+        const auto* right = job_.instrumentOnly ? r.instrument.audio.r : r.bufs[channel + 1].data();
+        std::int64_t first = 0, end = engine::kBlockFrames;
+        if (const auto& window = job_.printWindow)
+        {
+            first = std::max(first, window->first - frames_);
+            end = std::min(end, window->end - frames_);
+        }
+        if (first < end)
+        {
+            out_.left.insert(out_.left.end(), left + first, left + end);
+            out_.right.insert(out_.right.end(), right + first, right + end);
+        }
         frames_ += engine::kBlockFrames;
         started_ = true;
 
@@ -355,14 +479,18 @@ bool OfflineRender::step(int blocks)
                 finish();
                 continue;
             }
-            // The tail runs until the last 50 ms are below −90 dBFS (or the limit).
-            tailFrames_ = frames_ - nominal_;
-            const auto window = static_cast<std::int64_t>(0.05 * out_.sampleRate);
-            bool quiet = frames_ - nominal_ >= window;
-            for (std::int64_t i = std::max<std::int64_t>(nominal_, frames_ - window); quiet && i < frames_; ++i)
-                quiet = std::fabs(out_.left[static_cast<std::size_t>(i)]) < kSilence &&
-                        std::fabs(out_.right[static_cast<std::size_t>(i)]) < kSilence;
-            if (quiet || static_cast<double>(tailFrames_) >= kMaxTailSeconds * out_.sampleRate)
+            // Track the last audible frame in this block. The release need not be stored to measure it.
+            const auto elapsed = frames_ - nominal_;
+            for (int back = 0; back < engine::kBlockFrames && back < elapsed; ++back)
+            {
+                const int i = engine::kBlockFrames - 1 - back;
+                if (std::fabs(left[i]) < kSilence && std::fabs(right[i]) < kSilence)
+                    continue;
+                out_.tailFrames = elapsed - back;
+                break;
+            }
+            const auto quietFrames = static_cast<std::int64_t>(0.05 * out_.sampleRate);
+            if (elapsed - out_.tailFrames >= quietFrames || static_cast<double>(elapsed) >= kMaxTailSeconds * out_.sampleRate)
                 finish();
         }
     }
@@ -376,8 +504,12 @@ void OfflineRender::finish()
     done_ = true;
     const auto n = static_cast<std::size_t>(nominal_);
     out_.nominalFrames = nominal_;
+    const double seconds = static_cast<double>(nominal_) / out_.sampleRate;
+    out_.bpm = seconds > 0 ? 240.0 * (out_.sixteenths / 16.0) / seconds : 0.0; // lint-ok: sixteenths per bar
     auto& L = out_.left;
     auto& R = out_.right;
+    if (job_.printWindow)
+        return; // the two channels already hold exactly the requested frames
     if (job_.remainder == Remainder::Cut || L.size() <= n)
     {
         L.resize(n, 0.0f);
@@ -395,14 +527,10 @@ void OfflineRender::finish()
     }
     else // LEAVE: up to the last sample above −90 dBFS
     {
-        std::size_t end = L.size();
-        while (end > n && std::fabs(L[end - 1]) < kSilence && std::fabs(R[end - 1]) < kSilence)
-            --end;
+        const auto end = n + static_cast<std::size_t>(out_.tailFrames);
         L.resize(end);
         R.resize(end);
     }
-    const double seconds = static_cast<double>(nominal_) / out_.sampleRate;
-    out_.bpm = seconds > 0 ? 240.0 * (out_.sixteenths / 16.0) / seconds : 0.0; // lint-ok: sixteenths per bar
 }
 
 float OfflineRender::fraction() const noexcept
@@ -410,7 +538,7 @@ float OfflineRender::fraction() const noexcept
     if (done_)
         return 1.0f;
     double total = static_cast<double>(nominal_);
-    if (nominal_ == 0 && rig_) // a song: its rows at their tempo
+    if (job_.source == Source::Arrangement && nominal_ == 0 && rig_) // a song: its rows at their tempo
     {
         const auto& p = *rig_->project;
         for (const auto& row : p.arrangement.sections)
@@ -444,24 +572,8 @@ std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const fl
     peakDb = written > 0 ? 20.0 * std::log10(written) : -120.0;
 
     const bool isFloat = bitDepth >= 32; // lint-ok: bit depths
-    const int bytes = isFloat ? 4 : bitDepth == 16 ? 2 : 3; // lint-ok: bytes per sample of the bit depths
-    const auto dataBytes = static_cast<std::uint32_t>(n * channels * static_cast<std::size_t>(bytes));
-    std::vector<std::byte> b;
-    b.reserve(44 + dataBytes); // lint-ok: the canonical WAV header size
-    tag(b, "RIFF");
-    put32(b, 36 + dataBytes); // lint-ok: header bytes after the RIFF size
-    tag(b, "WAVE");
-    tag(b, "fmt ");
-    put32(b, 16);                  // lint-ok: the fmt chunk's size
-    put16(b, isFloat ? 3u : 1u);   // IEEE float / PCM
-    put16(b, channels);
-    const auto rate = static_cast<std::uint32_t>(std::lround(sampleRate));
-    put32(b, rate);
-    put32(b, rate * channels * static_cast<std::uint32_t>(bytes));
-    put16(b, channels * static_cast<std::uint32_t>(bytes));
-    put16(b, static_cast<std::uint32_t>(isFloat ? 32 : bitDepth)); // lint-ok: bits per sample
-    tag(b, "data");
-    put32(b, dataBytes);
+    const int bytes = wavSampleBytes(bitDepth);
+    auto b = wavHeader(n, channels, sampleRate, bitDepth);
     const auto sample = [&](float v) {
         const double x = static_cast<double>(v) * gain;
         if (isFloat)
@@ -492,6 +604,55 @@ std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const fl
 std::vector<std::byte> encodeWav(const Rendered& r, int bitDepth, bool normalize, double& peakDb)
 {
     return encodeWav(r.left, r.right, r.sampleRate, bitDepth, normalize, peakDb);
+}
+
+base::Result<std::vector<std::byte>> encodePrintWav(std::vector<Rendered> passes)
+{
+    using Result = base::Result<std::vector<std::byte>>;
+    constexpr std::size_t stereoBytes = 2 * sizeof(float);
+    constexpr std::size_t maxFrames = (UINT32_MAX - 44u) / stereoBytes; // lint-ok: RIFF header and stereo payload
+    std::size_t frames = 0;
+    for (const auto& pass : passes)
+    {
+        if (pass.left.size() <= kPrintSeamFrames || pass.right.size() != pass.left.size())
+            return Result::failure("Incomplete freeze recording");
+        const auto count = pass.left.size() - kPrintSeamFrames;
+        if (count > maxFrames - frames)
+            return Result::failure("Freeze recording too long");
+        frames += count;
+    }
+    if (! frames)
+        return Result::failure("Empty freeze recording");
+
+    // Join each pass to the millisecond before its own downbeat, then interleave straight into the WAV.
+    auto wav = wavHeader(frames, 2, base::kEngineRate, 32); // lint-ok: 32-bit float
+    const auto header = wav.size();
+    wav.resize(header + frames * stereoBytes);
+    auto* out = wav.data() + header;
+    const auto put = [&](float v)
+    {
+        std::memcpy(out, &v, sizeof v);
+        if constexpr (std::endian::native == std::endian::big)
+            std::reverse(out, out + sizeof v);
+        out += sizeof v;
+    };
+    for (auto& pass : passes)
+    {
+        const auto fade = std::min(kPrintSeamFrames, pass.left.size() - kPrintSeamFrames);
+        for (auto* channel : {&pass.left, &pass.right})
+            for (std::size_t i = 0; i < fade; ++i)
+            {
+                auto& last = (*channel)[channel->size() - fade + i];
+                last = std::lerp(last, (*channel)[kPrintSeamFrames - fade + i],
+                                 static_cast<float>(i + 1) / static_cast<float>(fade));
+            }
+        for (std::size_t i = kPrintSeamFrames; i < pass.left.size(); ++i)
+        {
+            put(pass.left[i]);
+            put(pass.right[i]);
+        }
+    }
+    return wav;
 }
 
 base::Result<void> writeWav(const std::filesystem::path& file, const Rendered& r, int bitDepth, bool normalize, double& peakDb)

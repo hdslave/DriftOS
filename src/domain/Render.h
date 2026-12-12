@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,12 @@ enum class Remainder : std::uint8_t
     Leave
 };
 
+// A Freeze needs the printed pass and its seam, but still plays the warm-up and measures the release.
+struct PrintWindow
+{
+    std::int64_t first = 0, end = 0; // absolute frames, end excluded
+};
+
 struct Job
 {
     Source source = Source::Pattern;
@@ -73,8 +80,10 @@ struct Job
     Remainder remainder = Remainder::Cut;
     int bitDepth = 24;                     // 16 / 24 / 32 (= 32-bit float)
     bool normalize = false;                // REN-010: peak to −1 dBFS
+    bool instrumentOnly = false;           // print the selected instrument before the channel strip
     Output output = Output::Main;          // physical stereo pair for a mix render
     int maxSteps = base::kStepsPerPattern; // BAR MODE (model/BarMode.h): the patterns play at most this many steps
+    std::optional<PrintWindow> printWindow; // instrument-only track with LEAVE, otherwise keep the full render
     std::string stretchBackend = "wsola"; // snapshot of STRETCH ENGINE for all jobs in a batch
 };
 
@@ -82,7 +91,8 @@ struct Rendered
 {
     std::vector<float> left, right;
     double sampleRate = 44100.0;
-    std::int64_t nominalFrames = 0;
+    std::int64_t nominalFrames = 0; // entire timeline, even when left/right hold only printWindow
+    std::int64_t tailFrames = 0;    // audible release after the nominal end, independent of the captured window
     double sixteenths = 0; // the musical length (bars = sixteenths / 16)
     double bpm = 0;        // REN-021: from the bars and the nominal length
     bool cancelled = false;
@@ -108,6 +118,9 @@ struct Plugins
     std::function<base::Result<std::vector<std::byte>>(const std::string& stateId)> state; // a state's bytes
 };
 
+// The same rounded, bounded BPM the pattern transport plays, for both the print and its loop metadata.
+double printTempo(const model::Project& project, int scene) noexcept;
+
 class OfflineRender
 {
 public:
@@ -130,14 +143,14 @@ public:
 
 private:
     struct Rig;
-    void hostPlugins(const Plugins& plugins);
+    void hostPlugins(const model::Project& project, const Plugins& plugins);
     void finish();
 
     std::unique_ptr<Rig> rig_;
     Job job_;
     Rendered out_;
     std::int64_t nominal_ = 0; // 0 = until the transport stops (Arrangement)
-    std::int64_t frames_ = 0, tailFrames_ = 0;
+    std::int64_t frames_ = 0;
     bool started_ = false, tail_ = false, done_ = false, cancelled_ = false;
     int settle_ = 0;
 };
@@ -147,6 +160,9 @@ private:
 std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const float> right, double sampleRate,
                                  int bitDepth, bool normalize, double& peakDb); // right empty: mono
 std::vector<std::byte> encodeWav(const Rendered&, int bitDepth, bool normalize, double& peakDb);
+// Each unique print includes a millisecond before its downbeat. The writer consumes these buffers in order.
+inline constexpr std::size_t kPrintSeamFrames = static_cast<std::size_t>(base::kEngineRate / 1000);
+base::Result<std::vector<std::byte>> encodePrintWav(std::vector<Rendered> passes);
 // Writes the file through the store's atomic single-file writer.
 base::Result<void> writeWav(const std::filesystem::path& file, const Rendered&, int bitDepth, bool normalize, double& peakDb);
 // REN-003 names in `dir`: "<project>_<scene>_<pattern>_<n>.wav" (1-based, stems add "_T<track>"), the song

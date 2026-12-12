@@ -154,18 +154,6 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     if (! dis)
         switch (m.thumb)
         {
-        case ModuleCardModel::Thumb::Wave:
-            if (m.wave != nullptr && m.waveTo > m.waveFrom)
-            {
-                const float half = (t.h - 12) / 2, cy = t.y + 6 + half;
-                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, half * 0.92f,
-                                            static_cast<std::int64_t>(m.waveFrom), static_cast<std::int64_t>(m.waveTo),
-                                            m.colour, WaveLook::of(ctx, 0.04f));
-                draw::hline(dl, t.x + 6, t.right() - 6, cy, p.border);
-                if (m.playhead >= 0)
-                    dl.fill({t.x + 6 + (t.w - 12) * std::min(1.0f, m.playhead) - 1, t.y + 4, 2, t.h - 8}, p.playhead);
-            }
-            break;
         case ModuleCardModel::Thumb::Envelope:
         {
             auto e = m.envelope;
@@ -225,8 +213,21 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             }
             break;
         case ModuleCardModel::Thumb::None:
+        case ModuleCardModel::Thumb::Wave:
             break;
         }
+    // A frozen track still shows the recorded waveform when its instrument controls are disabled.
+    if (m.thumb == ModuleCardModel::Thumb::Wave && m.wave != nullptr && m.waveTo > m.waveFrom)
+    {
+        const float half = (t.h - 12) / 2, cy = t.y + 6 + half;
+        WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6,
+                                    2, 1.2f, cy, half * 0.92f, static_cast<std::int64_t>(m.waveFrom),
+                                    static_cast<std::int64_t>(m.waveTo), dis ? p.text3 : m.colour,
+                                    WaveLook::of(ctx, 0.04f));
+        draw::hline(dl, t.x + 6, t.right() - 6, cy, p.border);
+        if (m.playhead >= 0)
+            dl.fill({t.x + 6 + (t.w - 12) * std::min(1.0f, m.playhead) - 1, t.y + 4, 2, t.h - 8}, p.playhead);
+    }
     if (m.bypassed)
     {
         dl.fill(t, theme::withOpacity(p.bg, 0.6f), tk::radiusS);

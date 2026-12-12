@@ -36,6 +36,7 @@
 #include "base/threads/Spawn.h"
 #include "plugin/clap/Instance.h"
 #include "plugin/lv2/Metadata.h"
+#include "services/store/FreezeFiles.h"
 
 #include <charconv>
 #include <cmath>
@@ -187,6 +188,16 @@ int run(hal::PlatformSettings settings)
     APP_LOG_INFO("app", "DriftOS %s on %s: %s", APP_VERSION, base::os::osName(), platform.describe().c_str());
     APP_LOG_INFO("app", "cpu: %s, %d cores, simd %s", base::os::cpuModel().c_str(), base::os::coreCount(),
                  base::simd::backendName());
+
+    // Frozen plug-in tracks' working recordings: on the data volume, beside the projects (on the unit /tmp is a RAM
+    // disk); the folders of earlier runs that no process holds are removed.
+    {
+        const auto freezeRoot =
+            paths.cache.empty() ? std::filesystem::path{} : std::filesystem::path(paths.cache) / "freeze";
+        const int stale = services::store::freeze::setWorkingRoot(freezeRoot);
+        APP_LOG_INFO("app", "freeze recordings: %s (%d earlier folders removed)",
+                     freezeRoot.empty() ? "system temp folder" : freezeRoot.c_str(), stale);
+    }
 
     if (settings.contains("list_audio"))
     {
@@ -468,6 +479,7 @@ int run(hal::PlatformSettings settings)
             o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
             o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
         }
+        o.autosaveCopy = [&document] { return document ? document->autosaveCopy() : std::filesystem::path{}; };
         if (! settingsFile.empty())
             o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
         if (document) // the states the session writes, beside the document's autosave and resume state
@@ -554,6 +566,13 @@ int run(hal::PlatformSettings settings)
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
+        if (plugins) // why an edit's instrument check refused it, or what it did not restore, from any view or key
+            plugins->setNotice(
+                [&gui](const std::string& text)
+                {
+                    if (gui)
+                        gui->shell().showToast(text);
+                });
         loop.setTouchHook([&gui, now](const hal::TouchEvent& t) { gui->touch(t, now()); });
         loop.setDrawHook([&gui, now](hal::RenderSurface& s) { return gui->frame(s, now()); });
         loop.setIdlePredicate([&gui] { return gui->canIdle(); });

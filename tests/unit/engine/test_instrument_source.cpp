@@ -137,9 +137,38 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("instrument: a dry print needs no sample stretchers, including TWO BAND", "[engine][pluginfreeze]")
+{
+    auto e = std::make_unique<Engine>();
+    e->prepareInstrumentPrint();
+    auto& bank = e->stretchBank();
+    CHECK(bank.generation() == 0);
+    CHECK(bank.scratchFrames() == 0);
+    CHECK(bank.lane(0) == nullptr);
+    CHECK(bank.lane(0, true) == nullptr);
+
+    EngineBridge bridge(*e);
+    auto* inst = new MockInstrument(0.25f);
+    REQUIRE(bridge.installRaw(InstallKind::Instrument, 0, 3, inst, &destroyMock));
+    e->router().setTrackParam(0, 3, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    engine::notes::LiveNote note;
+    note.track = 3;
+    note.key = 60;
+    note.velocity = 100;
+    REQUIRE(bridge.postNote(note));
+    {
+        base::rt::ScopedRealtimeThread rt;
+        e->processInstrumentBlock();
+    }
+    CHECK(inst->ons == 1);
+    CHECK(inst->renders == 1);
+    CHECK(bank.generation() == 0);
+}
+
 TEST_CASE("instrument: a PLUGIN track's instrument takes its notes and renders into the track", "[engine][plugin]")
 {
     Rig rig;
+    CHECK(rig.e->stretchBank().lane(0, true) != nullptr);
     int destroyed = 0;
     auto* inst = new MockInstrument(0.25f, &destroyed);
     REQUIRE(rig.bridge->installRaw(InstallKind::Instrument, 0, 3, inst, &destroyMock));

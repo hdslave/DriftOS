@@ -8,9 +8,11 @@
 #include "edit/CommandBus.h"
 #include "domain/MuteMemory.h"
 #include "domain/StepEdits.h"
+#include "domain/PluginState.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/scene/SceneImage.h"
 #include "engine/seq/ChainPlan.h"
 #include "base/Limits.h"
 #include "model/Project.h"
@@ -20,6 +22,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using engine::Engine;
@@ -97,6 +100,55 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.engine->mixer().strip(3, 5).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(133.0));
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
+}
+
+TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[3].tracks[5].volume = 42;
+    auto& scene = p->scenes[3];
+    auto& pat = scene.patterns[2];
+    scene.tracks[5].mute = true;
+    scene.tracks[1].solo = true;
+    scene.follow.action = model::FollowAction::Next;
+    pat.follow.action = model::FollowAction::Next;
+    pat.length = 128;
+    pat.trackMutes[5] = true;
+    pat.trackSolos[1] = true;
+    pat.cells[1][0].trig = model::Trig::Full;
+    p->settings.playArrangement = true;
+    p->arrangement.sections.push_back({6, 0, 1, {}, {}});
+    r.sync.startMaxPatternSteps(64);
+    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    const auto& stats = r.sync.stats();
+    CHECK(stats.failed == 0);
+    CHECK(stats.scenes == 1);
+    CHECK(stats.patterns == 1);
+    CHECK(stats.motions == 1);
+    CHECK(stats.arrangements == 0);
+    CHECK(r.sampleCalls.empty());
+    r.settle();
+    CHECK(r.engine->mixer().strip(3, 5).volume == 42);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+    CHECK_FALSE(r.engine->mixer().strip(3, 5).mute);
+    CHECK(r.engine->mixer().strip(3, 5).solo);
+    const auto* data = r.engine->sequencer().installed(3, 2);
+    REQUIRE(data);
+    CHECK(data->length == 64);
+    CHECK_FALSE(data->follow.on());
+    CHECK(data->trackMutes == 0);
+    CHECK(data->trackSolos == ((1u << 1) | (1u << 5)));
+    CHECK(data->trackSolos == r.engine->switcher().patternSolo(3, 2));
+    CHECK(data->stepTracks[0] == (1u << 1));
+    CHECK(r.engine->sequencer().installed(3, 1) == nullptr);
+    CHECK(r.engine->sequencer().installed(6, 2) == nullptr);
+    CHECK(pat.length == 128);
+    CHECK(pat.trackMutes[5]);
+    CHECK_FALSE(pat.trackSolos[5]);
+    CHECK(pat.follow.on());
+    CHECK(scene.tracks[5].mute);
+    CHECK(p->settings.playArrangement);
 }
 
 TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
@@ -359,4 +411,58 @@ TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the 
     CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
     CHECK(r.engine->mixer().audibleMask() == 0xFFFF);
     CHECK(r.sync.stats().scenes == before.scenes);
+}
+
+TEST_CASE("domain.sync: a frozen track's PITCH, TRIG and ENV BYPASS stay as its scene image plays the print",
+          "[domain][pluginfreeze]")
+{
+    // The image plays a frozen track as a one-shot of its print, without the sample's playback values or envelope.
+    // The model keeps the track's own for when it thaws; an edit of them reaches the engine only for a live track.
+    constexpr int kFrozen = 4, kLive = 5;
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[kFrozen];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "test.synth";
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    track.plugin.frozen = loop;
+    track.seq.gen.enabled = true;
+    track.seq.condition = 1;
+    CHECK(engine::scene::trackImageOf(track).condition == 0);
+    CHECK(engine::scene::frozenImageSets(ParamId::SeqCondition));
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    REQUIRE(r.engine->playback(0, kFrozen).printed);
+    CHECK_FALSE(r.engine->sequencer().generative(0, kFrozen).enabled);
+    REQUIRE(r.engine->envelope(0, kFrozen).bypass);
+    for (const int t : {kFrozen, kLive})
+    {
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, t), 0.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::PlaybackPitch, trackScope(0, t), 7.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackTriggerMode, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::EnvBypass, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::EnvBypass, trackScope(0, t), 0.0));
+    }
+    r.settle();
+    CHECK(r.bus.project().scenes[0].tracks[kFrozen].playback.pitchCents == 700); // the model has them
+    CHECK_FALSE(r.engine->sequencer().generative(0, kFrozen).enabled);
+    CHECK(r.engine->sequencer().generative(0, kLive).enabled);
+    CHECK(r.engine->playback(0, kFrozen).pitchCents == 0.0f);
+    CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::OneShot);
+    CHECK(r.engine->envelope(0, kFrozen).bypass);
+    CHECK(r.engine->playback(0, kLive).pitchCents == Catch::Approx(700.0f));
+    CHECK(r.engine->router().settings(0, kLive).triggerMode == engine::notes::TriggerMode::Gate);
+    CHECK_FALSE(r.engine->envelope(0, kLive).bypass);
+    // Thawed, the track plays with the model's own values again (the host could bring its instrument back).
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, kFrozen, std::nullopt)));
+    r.settle();
+    CHECK(r.engine->sequencer().generative(0, kFrozen).enabled);
+    CHECK(engine::scene::trackImageOf(r.bus.project().scenes[0].tracks[kFrozen]).condition == 1);
+    CHECK(r.engine->playback(0, kFrozen).pitchCents == Catch::Approx(700.0f));
+    CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::Gate);
+    CHECK_FALSE(r.engine->envelope(0, kFrozen).bypass);
 }

@@ -211,6 +211,8 @@ public:
 
     // ---- message thread ----
     void prepare(const EngineConfig& config); // builds and prepares every stage (allocates)
+    // Fresh offline engine only, driven exclusively by processInstrumentBlock(). No sample buffers or XY bus.
+    void prepareInstrumentPrint();
     void setDrainHook(DrainHook hook, void* user) noexcept
     {
         drain_ = hook;
@@ -233,6 +235,9 @@ public:
     // ---- audio thread ----
     void process(const AudioIO& io) noexcept;
     void processBlock() noexcept; // one engine block (process() calls it; tests may drive it directly)
+    // Dedicated offline engine only. Advance one block through the dry instrument tap, with no device,
+    // samples, effects or UI feed. Use this for every block of the print, including settling and release.
+    void processInstrumentBlock() noexcept;
 
     // ---- the stages (set-up and the bridge's typed setters run against these; tests inspect them) ----
     transport::TransportStage& transport() noexcept { return transport_; }
@@ -281,6 +286,7 @@ public:
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
+    void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
     // One pattern's track mute (solo = false) or solo mask, as installScene sets it, without installing the scene again:
     // a mute or solo of MUTE / SOLO MEMORY's PATTERN layer leaves the playing FX locks and voices as they are. The
@@ -389,6 +395,7 @@ public:
     std::int64_t inputTapOrigin() const noexcept { return inputTapOrigin_.load(std::memory_order_acquire); }
 
 private:
+    void prepareStages(const EngineConfig& config, bool dryPrint);
     // The stages' part of exchangeTracks (EngineExchange.cpp): what each stage keeps per track of scene `s` that the
     // scene image does not carry, and the live state of the current scene's lanes.
     void exchangeStageTracks(int s, int a, int b) noexcept;
@@ -404,6 +411,7 @@ private:
     std::atomic<std::int64_t> inputTapOrigin_ {0};
     std::array<float, kBlockFrames> silence_ {};
     void stepDrain() noexcept;
+    void stepEvents() noexcept; // steps 2–8, shared with dry instrument prints
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
@@ -506,6 +514,7 @@ private:
     std::unique_ptr<std::array<fxbank::FxSlotState, kScenes>> fxScenesStore_;
     std::array<fxbank::FxSlotState, kScenes>& fxScenes_;
     std::uint16_t installedScenes_ = 0;
+    std::uint16_t appliedFrozen_ = 0;
     int ribbonBottom_ = -200, ribbonTop_ = 200; // model::RibbonSettings defaults
 
     std::unique_ptr<BlockBuffers> b_;

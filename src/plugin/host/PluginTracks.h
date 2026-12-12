@@ -95,8 +95,20 @@ public:
     bool failed(int scene, int track) const noexcept;
     bool busy() const noexcept; // slots still being taken down
     adapters::PluginInstrument* node(int scene, int track) noexcept;
-    // The slot's state: the live instance's (saved now, with the edits still queued) or the stored bytes.
+    // The slot's state: the live instance's (saved now, with the edits still queued; new bytes become the slot's
+    // unsaved state, which saveDirty() still writes) or the stored bytes.
     base::Result<std::vector<std::byte>> state(int scene, int track);
+    // The live instance and its count of state changes (clap::Instance::stateChanges), taken when its state is saved
+    // for a comparison later (a freeze take's start); none for a slot not live.
+    struct StateMark
+    {
+        std::uint64_t instance = 0, changes = 0;
+    };
+    std::optional<StateMark> stateMark(int scene, int track) const noexcept;
+    // The live instance is the one `mark` names and nothing changed its state since: no edit (saved since or not), no
+    // change the plug-in reported or marked itself, no state loaded, and nothing left to deliver. False for a slot not
+    // live, and for a plug-in whose state is taken on demand.
+    bool stateCurrent(int scene, int track, const StateMark& mark) const noexcept;
     // What a save would record for the slot now, without writing it (a render's copy): a live plug-in that changed is
     // saved now (those bytes become the slot's unsaved state, which saveDirty() still writes), any other slot gives the
     // state it holds (empty = its defaults).
@@ -114,6 +126,7 @@ private:
         bool bypass = false;
         bool stateUnsaved = false;        // `state` is newer than stateFile
         adapters::PluginInstrument* node = nullptr;
+        std::uint64_t instance = 0;              // which live instance `node` is (stateMark)
         std::unique_ptr<clap::Instance> waiting; // replace(): the instance bringUp() takes instead of creating one
         bool unmountWhenDown = false;
         bool failed = false;     // bringUp() gave up (logged): not retried until the slot is mounted again
@@ -139,6 +152,7 @@ private:
     clap::HostInfo info_;
     int current_ = 0, queued_ = -1;
     std::array<std::array<Slot, base::kTracks>, base::kScenes> slots_ {};
+    std::uint64_t instances_ = 0; // live instances brought up so far
     std::string lastError_;
 };
 } // namespace plugin::host

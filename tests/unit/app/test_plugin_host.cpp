@@ -50,7 +50,9 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <string>
 #include <thread>
+#include <vector>
 
 #if defined(CLAP_FIXTURE_DIR) && defined(CLAP_PROBE_TOOL)
 namespace
@@ -213,6 +215,69 @@ TEST_CASE("PluginHost: new assignments respect DSP headroom and an occupied slot
     CHECK_FALSE(host.checkSelection(1, false));
     host.frame(1, 0, -1);
     CHECK(host.tracks().live(0, kTrack)); // recall still works while the DSP budget is reached
+}
+
+TEST_CASE("PluginHost: one edit bringing instruments into the playing and the queued scene counts both")
+{
+    Rig rig;
+    auto options = rig.options();
+    options.maxActive = 1;
+    app::PluginHost host(
+        rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; }, std::move(options));
+    const auto edit = [&]
+    {
+        auto g = std::make_unique<edit::CommandGroup>("PASTE SCENE");
+        for (int s : {0, 1})
+        {
+            auto t =
+                std::make_unique<model::Track>(rig.bus.project().scenes[static_cast<std::size_t>(s)].tracks[kTrack]);
+            t->type = model::TrackType::Plugin;
+            t->plugin.id = "test.synth.clap";
+            g->add(std::make_unique<edit::Exchange<model::Track>>(
+                "TRACK", edit::trackSlot(base::SceneIndex {s}, base::TrackIndex {kTrack}), std::move(t), true));
+        }
+        return rig.bus.execute(std::move(g));
+    };
+    std::vector<std::string> said; // the host's notices: an edit made with no view to say why it was refused
+    host.setNotice([&](const std::string& text) { said.push_back(text); });
+    host.requestScan();
+    host.frame(1, 0, 1); // scene 1 queued: both would be live at once
+    REQUIRE(host.scanned());
+    CHECK_FALSE(edit());
+    CHECK(host.lastError() == "Active plug-in limit reached");
+    CHECK(said == std::vector<std::string> {"Active plug-in limit reached"});
+    CHECK(rig.slot(0, kTrack).id.empty());
+    host.frame(2, 0, -1); // one at a time
+    const bool done = edit();
+    INFO(host.lastError());
+    CHECK(done);
+    CHECK(said.size() == 1);
+}
+
+TEST_CASE("PluginHost: a project whose PLUGIN tracks are all frozen scans for their instruments, for an Unfreeze")
+{
+    Rig rig;
+    auto p = withPlugin(rig.bus.project(), 0, kTrack, "test.synth.clap");
+    p->scenes[0].tracks[kTrack].plugin.frozen = model::FrozenLoop {};
+    rig.bus.replaceProject(std::move(p));
+    auto host = rig.host(true);
+    for (std::uint32_t i = 1; i < 1000 && ! host->scanned(); ++i)
+    {
+        host->frame(i, 0, -1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(host->scanned());
+}
+
+TEST_CASE("PluginHost: Freeze of an instrument that could not be loaded says so, rather than to wait for it")
+{
+    Rig rig;
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "no.such.plugin"));
+    auto host = rig.host();
+    host->frame(1, 0, -1);
+    const auto state = host->freezeState(0, kTrack);
+    REQUIRE_FALSE(state);
+    CHECK(state.error().message == "The instrument could not be loaded");
 }
 
 TEST_CASE("PluginHost: SELECT PLUGIN counts an outgoing instrument until it detaches")

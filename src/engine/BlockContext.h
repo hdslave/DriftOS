@@ -37,6 +37,7 @@ struct BlockContext
     bool playing = false, startedThisBlock = false, stoppedThisBlock = false;
     bool hardStopThisBlock = false;          // the second STOP (Transport::hardStopThisBlock: tails are cut)
     std::uint64_t blockIndex = 0;            // blocks rendered before this one
+    bool locatedThisBlock = false;           // explicit locate or a hard external-clock phase correction
 
     int startFrame = 0; // first playing frame of a start block (pre-count, MIDI Start / Continue)
     double startPpq = 0.0; // transport position at that edge, before rounding to a frame

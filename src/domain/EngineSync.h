@@ -86,12 +86,14 @@ public:
 
     void installScene(const model::Project& project, int scene);
     void installFxSlot(const model::Project& project, int scene, int slot);
-    void installPattern(const model::Project& project, int scene, int pattern);
+    void installPattern(const model::Project& project, int scene, int pattern, int printTrack = -1);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
     bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);
     void sendParam(const model::Project& project, const edit::ParamChange& change);
+    // Fresh offline engine. Loop one pattern with its choke peers, without samples, FX or arrangement.
+    void installPrintScene(const model::Project& project, int scene, int pattern, int track, double bpm);
     void sendMasks(const model::Project& project, int scene, int pattern); // a pattern's mute and solo masks
 
     struct Stats
@@ -103,7 +105,7 @@ public:
     const Stats& stats() const noexcept { return stats_; }
 
 private:
-    void sendAllParams(const model::Project& project);
+    void sendAllParams(const model::Project& project, int printScene = -1, double bpm = 0);
     void sendMidiProgramScope(const model::Project& project);
 
     engine::bridge::EngineBridge& bridge_;

@@ -44,6 +44,8 @@ public:
     void setPluginPlay(const notes::PluginPlaySource* source) noexcept { pluginPlay_ = source; }
     int pluginNotesHeld() const noexcept { return numPluginNotes_; }
     void setType(int track, notes::TrackType) noexcept override;
+    void freezeState(int scene, int track, bool printed, bool plugin) noexcept;
+    void chaseThaws(bool playing) noexcept;
     void setInput(int track, int inputCode) noexcept override;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
@@ -78,7 +80,8 @@ public:
 
 private:
     void deliver(const notes::NoteEvent&, bool resolve) noexcept;
-    void playPlugin(const notes::NoteEvent&, InstrumentSource&) noexcept;
+    notes::PluginPlay resolvePlugin(const notes::NoteEvent&) const noexcept;
+    void playPlugin(const notes::NoteEvent&, InstrumentSource&, const notes::PluginPlay* resolved = nullptr) noexcept;
     // Ends the notes `owner` started on `track` (owner kNoNote: all of the track's) with `end` (an Off or a Choke,
     // for its frame and velocity), each on its own id, key and channel. False = none.
     bool endPluginNotes(int track, std::int32_t owner, notes::NoteEvent end, InstrumentSource& inst) noexcept;
@@ -106,6 +109,20 @@ private:
     };
     static std::size_t idx(int track) noexcept { return static_cast<std::size_t>(track & (kTracks - 1)); }
 
+    // Only note data is retained. Lock pointers belong to one installed pattern.
+    struct HeldPrint
+    {
+        struct Trigger
+        {
+            notes::NoteEvent event;
+            notes::PluginPlay play; // pitches resolved while the trigger's locks are still valid
+        };
+        std::array<Trigger, kPluginNotesPerTrack> notes{};
+        int count = 0, scene = -1;
+        bool printed = false, thawing = false;
+        const notes::PluginPlay* observe(const notes::NoteEvent&, const SourceBank&) noexcept;
+    };
+    std::array<HeldPrint, kTracks> heldPrints_{};
     mod::AmpEnvelopeBank envelopes_;
     std::array<SampleInstrument, kTracks> sample_;
     std::array<ThruSource, kTracks> thru_ {};

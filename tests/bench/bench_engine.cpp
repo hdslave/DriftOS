@@ -26,6 +26,9 @@
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
+//   engine_dry_print           one dry Freeze block with a silent instrument, isolating the engine from plug-in DSP
+//   engine_16_frozen           16 frozen PLUGIN tracks at their print's tempo, all 16 steps on: each plays its print,
+//                              one loop, while its steps keep the print's gate open
 //   engine_16_two_band         the same 16 tracks using TWO BAND
 //   engine_16_retrigger_*      repeated bass pad launches, one callback per timing sample
 //   engine_16_packed_*         16-bit stereo loops at double tempo, one callback per timing sample
@@ -56,6 +59,7 @@
 #include "engine/Engine.h"
 #include "engine/taps/TrackTap.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/scene/SceneImage.h"
 #include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
@@ -68,6 +72,7 @@
 #include "engine/sources/SourceBank.h"
 #include "fx/EffectRegistryOrder.h"
 #include "model/Pattern.h"
+#include "model/Project.h"
 
 #include <algorithm>
 #include <array>
@@ -114,16 +119,21 @@ BENCH(stock_sample_onsets, 120000)
     dsp::freeSampleBuffer(sample);
 }
 
+namespace
+{
+struct ProbeInstrument final : engine::sources::InstrumentSource
+{
+    void push(const engine::notes::NoteEvent& e) noexcept override { last = e.kind; }
+    void allNotesOff(int) noexcept override {}
+    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool sounding() const noexcept override { return false; }
+    engine::notes::NoteKind last = engine::notes::NoteKind::Off;
+};
+} // namespace
+
 BENCH(plugin_half_trigger, 6000)
 {
-    struct Instrument final : engine::sources::InstrumentSource
-    {
-        void push(const engine::notes::NoteEvent& e) noexcept override { last = e.kind; }
-        void allNotesOff(int) noexcept override {}
-        bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
-        bool sounding() const noexcept override { return false; }
-        engine::notes::NoteKind last = engine::notes::NoteKind::Off;
-    } instrument;
+    ProbeInstrument instrument;
     auto sources = std::make_unique<engine::sources::SourceBank>();
     sources->prepare(44100.0, engine::kBlockFrames);
     sources->setType(0, engine::notes::TrackType::Plugin);
@@ -858,6 +868,85 @@ BENCH(engine_16_master_tempo_unity, 400000)
     {
         engine::bridge::EngineBridge b(*e);
         voices(*e, b, buf, 2, io, 0.0f, 120.0f);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_dry_print, 27000) // empty engine + sparse sequencer
+{
+    ProbeInstrument instrument;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[0].type = model::TrackType::Plugin;
+    scene.patterns[0].length = 16;
+    for (int step = 0; step < 16; step += 4)
+        scene.patterns[0].cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+    auto e = std::make_unique<Engine>();
+    e->prepareInstrumentPrint();
+    engine::bridge::EngineBridge bridge(*e);
+    using engine::bridge::InstallKind;
+    bridge.install(InstallKind::Scene, 0, 0, engine::scene::buildSceneImage(*project, 0, e->fx(), 0));
+    bridge.installRaw(InstallKind::Pattern, 0, 0, engine::seq::buildPattern(scene.patterns[0]), &engine::seq::destroyPattern);
+    bridge.installRaw(InstallKind::Instrument, 0, 0, &instrument, [](const void*) noexcept {});
+    e->processInstrumentBlock();
+    bridge.transport(engine::TransportCmd::Play);
+    state.run([&] {
+        e->processInstrumentBlock();
+        bench::doNotOptimize(instrument.last);
+    });
+}
+
+BENCH(engine_16_frozen, 130000)
+{
+    // A pass of 16 steps at 120 BPM (2 s), as a freeze writes the track's WAV.
+    constexpr int kPass = 88200, kSteps = 16;
+    auto* buf = dsp::allocateSampleBuffer(kPass, 2, base::kEngineRate);
+    for (int c = 0; c < 2; ++c)
+    {
+        float* x = dsp::writableChannel(buf, c);
+        for (int i = 0; i < kPass; ++i)
+            x[i] = 0.3f * std::sin(0.031f * static_cast<float>(i) + static_cast<float>(c));
+    }
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.patterns[0].length = kSteps;
+    model::FrozenLoop loop;
+    loop.start[0] = 0;
+    loop.length[0] = kPass;
+    loop.tempo = 120.0;
+    loop.phrases.push_back({"", 0, kPass});
+    engine::seq::PrintRegions prints {};
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        auto& track = scene.tracks[static_cast<std::size_t>(t)];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = "bench.instrument";
+        track.plugin.frozen = loop;
+        for (int i = 0; i < kSteps; ++i)
+            scene.patterns[0].cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(i)].trig = model::Trig::Full;
+        prints[static_cast<std::size_t>(t)] = {0, kPass, 120.0f};
+    }
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        using engine::bridge::InstallKind;
+        b.setParam(ParamId::ProjectTempo, base::Scope::project(), 120.0f);
+        b.install(InstallKind::Scene, 0, 0, engine::scene::buildSceneImage(*project, 0, e->fx(), 0));
+        b.installRaw(InstallKind::Pattern, 0, 0, engine::seq::buildPattern(scene.patterns[0], base::kStepsPerPattern, 0xFFFF, prints),
+                     &engine::seq::destroyPattern);
+        for (int t = 0; t < base::kTracks; ++t)
+            b.installSample(0, t, buf);
+        e->process(io.io);
+        b.transport(engine::TransportCmd::Play);
+        for (int i = 0; i < 1500; ++i) // past the first pass: the loop's own downbeat
+            e->process(io.io);
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);

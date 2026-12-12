@@ -66,6 +66,9 @@ public:
     // The user saved the bundle: the copy is stale. `since`: chunks edited after the save's snapshot (a background
     // save), still unsaved, so the next copy holds them.
     void onSaved(const edit::DirtyChunks& since = {});
+    // Another copy that may hold recordings the project names (the one a restore came from): each write takes from it
+    // what it finds nowhere else, as a SAVE does. "" = none.
+    void keepRecordingsFrom(std::filesystem::path copy) { recordingsFrom_ = std::move(copy); }
 
     bool busy() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
@@ -95,6 +98,7 @@ private:
     std::optional<double> pendingSinceMs_;
     std::string name_ = "untitled";
     std::filesystem::path bundle_;
+    std::filesystem::path recordingsFrom_;
     std::uint32_t base_ = 0;
     std::shared_ptr<Job> job_;
     bool enabled_ = true;

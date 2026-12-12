@@ -415,3 +415,35 @@ TEST_CASE("GENERATE fades a zero-velocity PARAM only when it becomes a note", "[
     r.run(33075 / engine::kBlockFrames + 1);
     CHECK(r.seq.zeroLockFades().size() == (voiced ? 1u : 0u));
 }
+
+TEST_CASE("GENERATE and a frozen track with an empty downbeat share the transport grid", "[seq][generative][frozen]")
+{
+    Rig r;
+    const auto p = pattern(16, 1, {});
+    engine::seq::PrintRegions prints {};
+    prints[1] = {0, 88200, 120.0f};
+    const auto* data = engine::seq::buildPattern(p, base::kStepsPerPattern, 1u << 1, prints);
+    r.owned.push_back(data);
+    r.seq.install(0, 0, data);
+    r.sw.setPatternLength(0, 0, p.length);
+    r.seq.setGenerative(0, 0, still(4, 16));
+    r.clock.play();
+    std::vector<std::int64_t> starts;
+    while (r.clock.ppqAt(r.clock.block) < 4.01)
+    {
+        r.step();
+        for (const auto& print : r.seq.printStarts())
+        {
+            CHECK(print.track == 1);
+            starts.push_back(r.lastBlockStart + print.frame);
+        }
+    }
+    REQUIRE(starts.size() == 2);
+    CHECK(starts[0] == frameOf(0.0));
+    CHECK(starts[1] == frameOf(4.0));
+    CHECK(r.of(NoteKind::On, 1).empty());
+    const auto hits = r.of(NoteKind::On, 0);
+    REQUIRE(hits.size() == 5);
+    for (std::size_t i = 0; i < hits.size(); ++i)
+        CHECK(hits[i].frame == frameOf(static_cast<double>(i)));
+}
