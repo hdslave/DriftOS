@@ -529,8 +529,10 @@ and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note
 name, version, and icon. The boot menu documentation covers multi-app setup and per-app options.
 [Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
 
-Press the rear **POWER** button to save the current session and shut down. The boot menu unmounts the stick
-before asking the panel to cut power.
+Use rear **POWER** to save the current session and shut down. Leave the stick connected while DriftOS saves
+and the boot menu unmounts it. The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
+keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can
+cancel shutdown. Update both `driftos` and `autoexec.bin` together to get this behavior.
 If a save or the unmount fails, the unit stays on and reports the reason. The boot stick counts as a connected
 USB device, so **AUTO STANDBY** is inhibited while the stick is inserted. To save and return to the boot menu,
 choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**

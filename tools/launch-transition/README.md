@@ -19,7 +19,7 @@ that the DriftOS build and the menu match.
 To change only the boot menu on an existing stick, download `driftos-vhs-bootmenu.zip`, back up the stick's existing
 `autoexec.bin`, then copy the ZIP's `autoexec.bin` to the root of the stick. The release also carries the
 corresponding `driftos-vhs-bootmenu-source.tar.gz`.
-[DriftOS VHS boot menu release](https://github.com/hdslave/DriftOS/releases/tag/bootmenu-v1.3.0-driftos-vhs)
+[DriftOS VHS boot menu release](https://github.com/hdslave/DriftOS/releases/tag/bootmenu-v1.3.0-driftos-vhs-panel-v2)
 
 [The pin](../bundled-bootmenu.tsv) names the published release that holds both files, their SHA-256 digests, the
 digest of `autoexec.bin` and the app the menu was built for. The packager downloads the two files, checks all three
@@ -46,8 +46,9 @@ Follow the [boot-menu build instructions](https://github.com/freesp16/bootmenu/t
 
 ## The SP-16 standby handoff
 
-Use DriftOS and the menu built from this checkout together. The published menu pin stays on its existing version
-until a matching menu and source archive are released. An older launcher uses its original muted shutdown path.
+The stick package pairs DriftOS with VHS boot menu `1.3.0-driftos-vhs-panel-v2`. Update both `driftos` and
+`autoexec.bin` together for the panel handoff below. Older launchers use their original muted shutdown path.
+To check the installed menu version, look for `start v1.3.0-driftos-vhs-panel-v2` in `bootmenu.log`.
 
 With app data on the stick, the patched SP-16 launcher sets `BOOTMENU_STANDBY_KEEP_TIMER=2` and supplies a fresh
 receipt path in RAM. During manual shutdown DriftOS checks the project, plug-in and preference writes and checks
