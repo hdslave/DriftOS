@@ -9,6 +9,7 @@
 #include "fx/effects/OscillatorRandomTable.h"
 
 #include <cmath>
+#include <cstdint>
 
 namespace fx
 {
@@ -632,6 +633,65 @@ void ModOscillator::runRandom(float* l, float* r, int n) noexcept // 0x102058
     c_ = cL;
     d40_ = static_cast<double>(cL) * static_cast<double>(k);
     d48_ = static_cast<double>(vL);
+}
+
+void ModOscillator::advance(std::int64_t frames) noexcept
+{
+    APP_FX_NOFUSE
+    if (frames <= 0 || ! valid() || hold_ || wave_ == kRandom || freq_ == 0.0f || ! (P_ > 0.0f))
+        return;
+    // The sine's smoother has a closed form; the other waves (smoothing off in every effect that uses them) run their
+    // last kSettleFrames for real when smoothing is on.
+    const bool settle = wave_ != kSine && ! smoothOff_;
+    const std::int64_t jump = settle ? (frames > kSettleFrames ? frames - kSettleFrames : 0) : frames;
+    if (jump > 0)
+    {
+        const double n = static_cast<double>(jump);
+        // The counter wraps at P (it times every waveform but the sine, which runs on its own recursion).
+        const double c = std::fmod(static_cast<double>(c_) + n, static_cast<double>(P_));
+        c_ = static_cast<float>(c);
+        if (! (c_ < P_))
+            c_ = 0.0f;
+        if (wave_ == kSine)
+        {
+            // y1 = cos θ / sin w, y2 = cos(θ − w) / sin w (resetPhase), θ the phase of the last sample: θ from the
+            // recursion, moved on by n·w.
+            const double s = d38_, cw = d28_, w = slope_, y1 = d40_, y2 = d48_;
+            const double th = std::atan2(y2 - y1 * cw, y1 * s) + std::fmod(w * n, kTwoPi);
+            d40_ = std::cos(th) / s;
+            d48_ = std::cos(th - w) / s;
+            rsCnt_ = 0;
+            if (! smoothOff_)
+            {
+                // The one-pole's steady state for a cosine of frequency w: H = a / (1 − b·e^(−jw)), y = Re(H·e^(jθ)).
+                const double a = static_cast<double>(a_), b = static_cast<double>(b_);
+                const double re = 1.0 - b * std::cos(w), im = b * std::sin(w), den = re * re + im * im;
+                const double hRe = a * re / den, hIm = -a * im / den;
+                const double phiR = std::atan2(static_cast<double>(ph2_), static_cast<double>(ph_));
+                auto out = [&](double t) {
+                    return static_cast<float>(static_cast<double>(off_) +
+                                              static_cast<double>(amp_) * (hRe * std::cos(t) - hIm * std::sin(t)));
+                };
+                sm_[0] = out(th);
+                sm_[1] = out(th + phiR);
+            }
+        }
+        else
+        {
+            const double ck = static_cast<double>(c_) * slope_;
+            d40_ = slope_ < 0.0 ? -ck : ck;
+            if (settle) // the smoother starts at the jumped-to value; the run below brings its lag back
+            {
+                float lc, rc;
+                holdValues(lc, rc);
+                sm_[0] = off_ + amp_ * lc;
+                sm_[1] = off_ + amp_ * rc;
+            }
+        }
+    }
+    float scratchL[64], scratchR[64];
+    for (std::int64_t left = frames - jump; left > 0; left -= 64)
+        process(scratchL, scratchR, static_cast<int>(left < 64 ? left : 64));
 }
 
 void ModOscillator::process(float* l, float* r, int n) noexcept // 0x101bdc

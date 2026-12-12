@@ -71,6 +71,13 @@ public:
 
     // n samples of L and R (any n >= 0).
     void process(float* l, float* r, int n) noexcept;
+    // Moves the oscillator on by `frames` samples without computing them, as if process() had run that long: the
+    // phase jumps to where it would be, and the 50 Hz smoother to its steady state there (the sine, in closed form;
+    // another waveform with smoothing on runs its last kSettleFrames for real). The phase is computed exactly, so it
+    // can differ slightly from a long run of process(), which rounds as it goes. The random waveform and a held
+    // oscillator do not move. Real-time safe: a few libm calls, as resetPhase.
+    static constexpr int kSettleFrames = 512;
+    void advance(std::int64_t frames) noexcept;
 
     int wave() const noexcept { return wave_; }
     float frequency() const noexcept { return freq_; }

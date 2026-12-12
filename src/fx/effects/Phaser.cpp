@@ -287,6 +287,41 @@ void Phaser::kernelVector(float* l, float* r, float dfb, const float* da) noexce
         z[k].store(z_[k]);
 }
 
+void Phaser::coefficientTargets() noexcept
+{
+    APP_FX_NOFUSE
+    const float lo = loT_, rng = hiT_ - lo;
+    const float xr = lR_[N - 1], xl = lL_[N - 1];
+    const float r3 = (xr * xr) * xr, l3 = (xl * xl) * xl;
+    const float wR = lo + rng * r3, wL = lo + l3 * rng;
+    aT_[1] = (wR - 1.0f) / (wR + 1.0f);
+    aT_[0] = (wL - 1.0f) / (wL + 1.0f);
+}
+
+void Phaser::advance(std::int64_t frames) noexcept
+{
+    APP_FX_NOFUSE
+    if (retrig_) // a retrigger that came while the slot slept: the LFO restarts at its peak there, then runs on
+    {
+        lfo_.resetPhase(0.25f);
+        retrig_ = false;
+    }
+    if (frames <= N)
+    {
+        lfo_.advance(frames);
+        return;
+    }
+    // All but the last block jumps; the last runs, so the all-pass coefficients end where that block would leave them.
+    lfo_.advance(frames - N);
+    lfo_.process(lL_, lR_, N);
+    coefficientTargets();
+    if (cntA_ <= 0)
+    {
+        a_[0] = aT_[0];
+        a_[1] = aT_[1];
+    }
+}
+
 void Phaser::process(float* left, float* right, const ProcessContext& ctx) noexcept // slot 25 0x10d630 → 0x10d260
 {
     APP_FX_NOFUSE
@@ -310,14 +345,7 @@ void Phaser::process(float* left, float* right, const ProcessContext& ctx) noexc
     lfo_.process(lL_, lR_, N);
     if (p_[3].changed() || p_[1].changed())
         updateRange(true);
-    {
-        const float lo = loT_, rng = hiT_ - lo;
-        const float xr = lR_[N - 1], xl = lL_[N - 1];
-        const float r3 = (xr * xr) * xr, l3 = (xl * xl) * xl;
-        const float wR = lo + rng * r3, wL = lo + l3 * rng;
-        aT_[1] = (wR - 1.0f) / (wR + 1.0f);
-        aT_[0] = (wL - 1.0f) / (wL + 1.0f);
-    }
+    coefficientTargets();
     const float div = cntA_ > 0 ? static_cast<float>(cntA_) : static_cast<float>(N);
     const float da[2] = {(aT_[0] - a_[0]) / div, (aT_[1] - a_[1]) / div};
     if (p_[4].changed())

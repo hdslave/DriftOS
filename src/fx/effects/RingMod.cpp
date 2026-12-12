@@ -56,6 +56,33 @@ void RingMod::setOption(int which, int value) noexcept
         clearState();
 }
 
+void RingMod::advance(std::int64_t frames) noexcept
+{
+    if (frames <= 0)
+        return;
+    if (dirty_) // a RATE / FREQUENCY change made while the slot slept (the tempo is the last one seen)
+    {
+        const float f = v_[0] < 0.0f ? 0.0f : (v_[0] > 1.0f ? 1.0f : v_[0]);
+        f0_ = static_cast<float>(20.0 * std::pow(250.0, static_cast<double>(f)));
+        lfoHz_ = dsp::modlfo::rateHz(v_[2], sync_, bpm_);
+        dirty_ = false;
+    }
+    if (retrig_)
+    {
+        ph_ = 0.25f;
+        lph_ = 0.0f;
+        retrig_ = false;
+    }
+    const double fs = fs_, n = static_cast<double>(frames);
+    auto wrap = [](double x) {
+        const float v = static_cast<float>(x - std::floor(x));
+        return v < 1.0f ? v : 0.0f;
+    };
+    lph_ = wrap(static_cast<double>(lph_) + static_cast<double>(lfoHz_) / fs * n);
+    // The carrier at its centre frequency: exact with DEPTH 0; with the wobble its phase is only approximate.
+    ph_ = wrap(static_cast<double>(ph_) + static_cast<double>(f0_) / fs * n);
+}
+
 void RingMod::process(float* left, float* right, const ProcessContext& ctx) noexcept
 {
     const auto bpm = static_cast<float>(ctx.bpm);

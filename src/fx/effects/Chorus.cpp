@@ -339,6 +339,16 @@ void Chorus::gainStage(float* l, float* r) noexcept // the output gain of slot 1
         g_ = target_;
 }
 
+void Chorus::advance(std::int64_t frames) noexcept
+{
+    if (retrig_) // a retrigger that came while the slot slept: the LFO restarts there, then runs on
+    {
+        osc_.resetPhase(0.0f);
+        retrig_ = false;
+    }
+    osc_.advance(frames);
+}
+
 void Chorus::process(float* left, float* right, const ProcessContext& ctx) noexcept // slot 25 0x115d70
 {
     APP_FX_NOFUSE

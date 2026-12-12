@@ -255,9 +255,24 @@ void FxProcessor::setQuirkProfile(std::uint32_t mask) noexcept
         s.setQuirkProfile(mask);
 }
 
+void FxProcessor::wake() noexcept
+{
+    if (asleep_ && sleptFrames_ > 0 && hasInstance(cur_))
+        effects_[static_cast<std::size_t>(cur_)]->advance(sleptFrames_);
+    asleep_ = false;
+    quietBlocks_ = 0;
+    sleptFrames_ = 0;
+}
+
 void FxProcessor::retrigger() noexcept
 {
-    wake();
+    // Asleep, the slot stays asleep: the effect marks its LFO restart, and the frames it sleeps from here are the ones
+    // its LFO moves on by when it wakes (in step with a slot that ran). Waking every slot on PLAY cost each sleeping
+    // slot another 0.5 s of full processing.
+    if (asleep_)
+        sleptFrames_ = 0;
+    else
+        wake();
     if (hasInstance(cur_))
         effects_[static_cast<std::size_t>(cur_)]->retrigger();
     if (hasInstance(pend_) && pend_ != cur_)
@@ -360,7 +375,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     if (asleep_)
     {
         if (quietIn)
+        {
+            sleptFrames_ += base::kBlockFrames;
             return kind_ != SlotKind::Send; // the near-silent input passes (Insert), the bus is skipped (Send)
+        }
         wake();
     }
     if (metered_)
