@@ -86,28 +86,23 @@ TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
     return m;
 }
 
-void TrackGrid::bindStripForMode() const
+// Selection and an encoder turn can arrive before the next draw. Resolve the selected track at input time too.
+const StripSpec* TrackGrid::contextualStrip() const
 {
     if (host_ == nullptr || variant_ != TrackTileModel::Variant::Home)
-        return;
-    const int track = trackMode(*host_, host_->state().selectedTrack);
-    const int mode = track == 3 && ! usesAs1(*host_) ? 1 : track;
-    if (mode == boundMode_)
-        return;
-    boundMode_ = mode;
-    switch (mode)
+        return nullptr;
+    switch (trackMode(*host_, host_->state().selectedTrack))
     {
-    case 1: host_->bindStrip(&kHomeMidiStrip); break;
-    case 2: host_->bindStrip(&kHomeThruStrip); break;
-    case 3: host_->bindStrip(&kHomeAs1Strip); break;
-    case 4: host_->bindStrip(&kHomePluginStrip); break;
-    default: host_->bindStrip(nullptr); break;
+    case 1: return &kHomeMidiStrip;
+    case 2: return &kHomeThruStrip;
+    case 3: return usesAs1(*host_) ? &kHomeAs1Strip : &kHomeMidiStrip;
+    case 4: return &kHomePluginStrip;
+    default: return nullptr;
     }
 }
 
 void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
-    bindStripForMode();
     for (int t = 1; t <= kTracks; ++t)
         TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
 }
