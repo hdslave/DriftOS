@@ -1440,6 +1440,279 @@ TEST_CASE("A.4 BANK MSB / LSB / PROG: CC0, CC32, PC on confirm, type change, sce
     }
 }
 
+TEST_CASE("Pattern bank and program are sent at the quantized switch before the first note", "[midi-program-scope]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    using Unit = model::QuantizeUnit;
+    const auto unit = GENERATE(Unit::Off, Unit::Step, Unit::Beat, Unit::Bar, Unit::Pattern);
+    model::Pattern pattern;
+    pattern.midiPrograms[0] = {.bankLsb = 7, .program = 41};
+    pattern.cells[0][0].trig = model::Trig::Full;
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.bankLsb = 2;
+    tx.program = 3;
+    midiTrack(r, 0, tx, type);
+    r.e->sequencer().install(0, 1, data.get());
+    r.e->switcher().setUnit(unit);
+    r.e->switcher().setPatternLength(0, 0, 4);
+    r.blocks(1);
+    r.clear();
+
+    r.e->switcher().request(0, 1);
+    r.blocks(1);
+    CHECK(r.sent(0xc0).empty()); // scene mode ignores same-scene pattern changes
+    r.midi().setProgramPerPattern(true);
+    r.blocks(1);
+    REQUIRE(r.sent(0xc0).size() == 1);
+    CHECK(r.sent(0xc0).front().bytes[1] == 41);
+
+    r.clear();
+    r.e->switcher().request(0, 0);
+    r.blocks(1);
+    REQUIRE(r.sent(0xc0).size() == 1);
+    CHECK(r.sent(0xc0).front().bytes[1] == 3); // pattern 1 inherits the scene's values
+    const int framesToSwitch = unit == Unit::Off ? kBlock : unit == Unit::Step ? 5512 : 22050;
+    const auto boundary = r.frame() + framesToSwitch;
+    r.play();
+    r.blocks(1);
+    r.clear();
+    r.e->switcher().request(0, 1);
+    while (r.frame() <= boundary)
+        r.blocks(1);
+    for (int port : {0, 1})
+    {
+        const auto pcs = r.sent(0xc0, port);
+        REQUIRE(pcs.size() == 1);
+        CHECK(pcs.front().frame == boundary);
+        CHECK(pcs.front().bytes[1] == 41);
+        const auto ccs = r.sent(0xb0, port);
+        REQUIRE(ccs.size() >= 2);
+        CHECK(ccs.back().bytes == std::vector<std::uint8_t>{0xb0, 32, 7});
+        CHECK(ccs.back().frame == boundary);
+        const auto pc = std::find_if(r.out.begin(), r.out.end(), [=](const auto& e) {
+            return e.port == port && e.bytes[0] == 0xc0;
+        });
+        const auto note = std::find_if(r.out.begin(), r.out.end(), [=](const auto& e) {
+            return e.port == port && e.bytes[0] == 0x90;
+        });
+        REQUIRE(note != r.out.end());
+        CHECK(note->frame == boundary);
+        CHECK(pc < note);
+    }
+}
+
+TEST_CASE("MIDI patch recall covers all scene and pattern slots, with all AS-1 policies", "[midi-program-scope]")
+{
+    using Policy = engine::midi_rt::As1SceneProgram;
+    const auto policy = GENERATE(Policy::Changed, Policy::Always, Policy::Hold);
+    const bool perPattern = GENERATE(false, true);
+    using Grid = std::array<std::array<engine::seq::PatternData, base::kPatterns>, base::kScenes>;
+    auto data = std::make_unique<Grid>();
+    Rig r;
+    r.midi().setAs1SceneProgram(policy);
+    r.midi().setProgramPerPattern(perPattern);
+    for (int scene = 0; scene < base::kScenes; ++scene)
+    {
+        engine::midi_rt::TxTrack tx;
+        tx.bankLsb = static_cast<std::uint8_t>(scene % 10);
+        tx.program = static_cast<std::uint8_t>(scene + 1);
+        r.setType(0, TrackType::Midi, scene);
+        r.setType(1, TrackType::As1, scene);
+        r.midi().setTrack(scene, 0, tx);
+        r.midi().setTrack(scene, 1, tx);
+        tx.as1Profile = false;
+        r.setType(2, TrackType::As1, scene); // External Synth with a non-AS-1 profile
+        r.midi().setTrack(scene, 2, tx);
+        for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        {
+            auto& row = (*data)[static_cast<std::size_t>(scene)][static_cast<std::size_t>(pattern)];
+            if (pattern % 4 >= 2)
+            {
+                row.midiPrograms[0] = row.midiPrograms[1] = {.bankLsb = 7, .program = pattern == 15 ? 0 : 41};
+                row.midiPrograms[2] = {.bankMsb = 127, .bankLsb = 7, .program = pattern == 15 ? 127 : 41};
+            }
+            r.e->sequencer().install(scene, pattern, &row);
+        }
+    }
+    int as1Bank = -1, as1Program = -1;
+    for (int scene = 0; scene < base::kScenes; ++scene)
+        for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        {
+            CAPTURE(scene, pattern, perPattern, policy);
+            r.clear();
+            r.e->switcher().request(scene, pattern);
+            r.blocks(1);
+            REQUIRE(r.e->buffers().timing.scene == scene);
+            REQUIRE(r.e->buffers().timing.pattern == pattern);
+            const bool initial = scene == 0 && pattern == 0;
+            const bool recall = pattern == 0 || perPattern;
+            const bool over = perPattern && pattern % 4 >= 2;
+            const int bank = over ? 7 : scene % 10;
+            const int program = over ? (pattern == 15 ? 0 : 41) : scene + 1;
+            const bool recallAs1 = initial || (recall && (policy == Policy::Always ||
+                (policy == Policy::Changed && (bank != as1Bank || program != as1Program))));
+            for (const int port : {0, 1})
+            {
+                std::vector<std::vector<std::uint8_t>> programs;
+                for (const auto& pc : r.sent(0xc0, port))
+                    programs.push_back(pc.bytes);
+                std::vector<std::vector<std::uint8_t>> expected;
+                if (recall)
+                    expected.push_back({0xc0, static_cast<std::uint8_t>(program)});
+                if (recallAs1)
+                    expected.push_back({0xc1, static_cast<std::uint8_t>(program)});
+                if (recall)
+                    expected.push_back({0xc2, static_cast<std::uint8_t>(over && pattern == 15 ? 127 : program)});
+                REQUIRE(programs == expected);
+                for (const int channel : {0, 1, 2})
+                {
+                    if (!(channel == 1 ? recallAs1 : recall))
+                        continue;
+                    const auto ccs = r.sent(0xb0, port);
+                    const auto bankSelect = std::find_if(ccs.begin(), ccs.end(), [=](const auto& cc) {
+                        return cc.bytes[0] == (0xb0 | channel) && cc.bytes[1] == 32;
+                    });
+                    REQUIRE(bankSelect != ccs.end());
+                    CHECK(bankSelect->bytes[2] == bank);
+                    const auto msb = std::find_if(ccs.begin(), ccs.end(), [=](const auto& cc) {
+                        return cc.bytes[0] == (0xb0 | channel) && cc.bytes[1] == 0;
+                    });
+                    REQUIRE(msb != ccs.end());
+                    CHECK(msb->bytes[2] == (channel == 2 && over ? 127 : 0));
+                }
+            }
+            if (recallAs1)
+            {
+                as1Bank = bank;
+                as1Program = program;
+            }
+        }
+}
+
+TEST_CASE("Pattern program recall follows MIDI port attachment and reconnection", "[midi-program-scope]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    engine::seq::PatternData pattern;
+    pattern.midiPrograms[0].program = 74;
+    Rig r;
+    midiTrack(r, 0, {}, type);
+    r.e->sequencer().install(0, 0, &pattern);
+    r.midi().setProgramPerPattern(true);
+    r.midi().hub().setOutputMask(1);
+    r.play();
+    r.blocks(2);
+    r.clear();
+
+    r.midi().hub().setOutputMask(3);
+    r.midi().hub().bumpGeneration(1);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    const auto usb = r.sent(0xc0, 1);
+    REQUIRE(usb.size() == 1);
+    CHECK(usb.front().bytes[1] == 74);
+    r.clear();
+    r.midi().hub().bumpGeneration(1); // same slot, output mask didn't change
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    REQUIRE(r.sent(0xc0, 1).size() == 1);
+    CHECK(r.sent(0xc0, 1).front().bytes[1] == 74);
+}
+
+TEST_CASE("Pattern patch recall follows chains and arranger rows", "[midi-program-scope]")
+{
+    const bool songMode = GENERATE(false, true);
+    const bool perPattern = GENERATE(false, true);
+    engine::seq::ChainPlan chain;
+    chain.length = 2;
+    chain.patterns[1] = 1;
+    engine::seq::ArrangementPlan song;
+    song.count = 3;
+    song.rows[1].pattern = 1;
+    song.rows[2].scene = 1;
+    song.rows[2].pattern = 1;
+    for (int i = 0; i <= song.count; ++i)
+        song.startPpq16[static_cast<std::size_t>(i)] = 4 * i;
+    engine::seq::PatternData first, second, third;
+    first.midiPrograms[0].program = 20;
+    second.midiPrograms[0].program = 21;
+    third.midiPrograms[0].program = 22;
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.program = 8;
+    midiTrack(r, 0, tx);
+    tx.program = 9;
+    r.setType(0, TrackType::Midi, 1);
+    r.midi().setTrack(1, 0, tx);
+    r.midi().setProgramPerPattern(perPattern);
+    r.e->sequencer().install(0, 0, &first);
+    r.e->sequencer().install(0, 1, &second);
+    r.e->sequencer().install(1, 1, &third);
+    r.e->switcher().setPatternLength(0, 0, 4);
+    r.e->switcher().setPatternLength(0, 1, 4);
+    r.e->switcher().setPatternLength(1, 1, 4);
+    if (songMode)
+    {
+        r.e->setArrangementPlan(&song);
+        r.e->arranger().setSongMode(true);
+    }
+    else
+        r.e->setChainPlan(&chain);
+    r.blocks(3);
+    const auto origin = r.frame();
+    r.play();
+    r.blocks(1);
+    r.clear();
+    while (r.frame() <= origin + 2 * 22050)
+        r.blocks(1);
+    std::vector<std::pair<std::int64_t, int>> actual;
+    for (const auto& pc : r.sent(0xc0))
+        actual.emplace_back(pc.frame - origin, pc.bytes[1]);
+    std::vector<std::pair<std::int64_t, int>> expected;
+    if (perPattern)
+        expected.emplace_back(22050, 21);
+    if (songMode || perPattern)
+        expected.emplace_back(44100, songMode ? (perPattern ? 22 : 9) : 20);
+    CHECK(actual == expected);
+}
+
+TEST_CASE("Pattern program retries respect AS-1 HOLD on shared channels", "[midi-program-scope]")
+{
+    using namespace engine::midi_rt;
+    engine::seq::PatternData pattern;
+    pattern.midiPrograms[0].program = 20;
+    pattern.midiPrograms[1].program = 35;
+    Rig r;
+    midiTrack(r, 0);
+    midiTrack(r, 1, {}, TrackType::As1);
+    r.midi().setOutChannel(1, 1);
+    r.midi().setAs1SceneProgram(As1SceneProgram::Hold);
+    r.midi().setProgramPerPattern(true);
+    r.e->sequencer().install(0, 1, &pattern);
+    r.blocks(1);
+    r.clear();
+    MidiOutEvent filler;
+    filler.size = 1;
+    filler.bytes[0] = 0xfe;
+    for (std::size_t i = 0; i < MidiHub::kOutQueue - 2; ++i)
+        REQUIRE(r.midi().hub().pushOut(filler));
+    r.e->switcher().request(0, 1);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    CHECK(r.sent(0x90, 0).empty()); // the note must not arrive on the old patch
+    REQUIRE(r.sent(0xc0, 1).size() == 1);
+    CHECK(r.sent(0xc0, 1).front().bytes[1] == 20);
+    r.clear();
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 1).empty());
+    REQUIRE(r.sent(0xc0, 0).size() == 1);
+    CHECK(r.sent(0xc0, 0).front().bytes[1] == 20);
+}
+
 TEST_CASE("Adding the first MIDI track to a playing scene applies its program policy", "[as1-scene]")
 {
     const auto type = GENERATE(TrackType::Midi, TrackType::As1);

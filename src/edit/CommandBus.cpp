@@ -88,6 +88,7 @@ void CommandBus::recordDirty(const DirtyChunks& chunks, const ChangeSet* changes
         case Structure::Cells:
         case Structure::Locks:
         case Structure::Masks:
+        case Structure::PatternMidiProgram:
             if (change.pattern.valid())
                 r.patterns[static_cast<std::size_t>(change.pattern.value())] = revision;
             else

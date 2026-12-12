@@ -309,6 +309,53 @@ TEST_CASE("ModelParamSource: changing a loop to PLUGIN enables velocity in the s
     CHECK(src.get("env.velocitySensitive", 3) == 1);
 }
 
+TEST_CASE("MIDI Program Change mode edits the current pattern or scene", "[midi-program-scope]")
+{
+    edit::CommandBus bus;
+    int pattern = 0;
+    app::ModelParamSource values(bus, &pattern);
+    app::SettingsValues settings;
+    settings.attachProject(&bus);
+    values.setFallback(&settings);
+    gui::UiState state;
+    state.scene = 2;
+    state.selectedTrack = 3;
+    const auto track = state.trackScope();
+
+    CHECK(values.get("midi.out.programScope", 0) == 0);
+    values.set("midi.program", track, 37);
+    values.set("midi.out.programScope", 0, 1);
+    REQUIRE(bus.project().midi.output.programPerPattern);
+    CHECK(values.get("midi.program", track) == 37);
+    values.set("midi.program", track, 0);
+    CHECK(values.get("midi.program", track) == 0);
+    CHECK(bus.project().scenes[1].tracks[2].midi.program == 37);
+    const auto pinned = state.patternTrackScope();
+    pattern = 1;
+    CHECK(values.get("midi.program", track) == 37);
+    CHECK(values.get("midi.program", pinned) == 0);
+    values.set("midi.bankLsb", pinned, 7);
+    CHECK(values.get("midi.bankLsb", track) == 0);
+    CHECK(values.get("midi.bankLsb", pinned) == 7);
+    bus.undo();
+    CHECK(values.get("midi.bankLsb", pinned) == 0);
+
+    values.set("midi.out.programScope", 0, 0);
+    CHECK(values.get("midi.program", track) == 37);
+    CHECK(values.get("midi.program", pinned) == 0); // a picker still addresses the mode it opened in
+    bus.undo();
+    CHECK(values.get("midi.program", pinned) == 0);
+
+    values.set("midi.program", pinned, -1); // USE SCENE
+    CHECK(values.get("midi.program", pinned) == 37);
+    values.set("midi.program", pinned, 37); // explicitly pin the current scene value
+    values.set("midi.out.programScope", 0, 0);
+    values.set("midi.program", track, 18);
+    values.set("midi.out.programScope", 0, 1);
+    CHECK(values.get("midi.program", pinned) == 37);
+    CHECK(values.get("midi.program", track) == 18);
+}
+
 TEST_CASE("fillUiState: HOME summaries from the model")
 {
     edit::CommandBus bus;

@@ -789,6 +789,37 @@ BENCH(midi_controller_burst, 250000)
     });
 }
 
+// A same-scene pattern switch recalls 16 AS-1 patches over DIN and USB (112 channel messages per port).
+BENCH(midi_pattern_program_recall, 150000)
+{
+    using namespace engine::midi_rt;
+    std::array<engine::seq::PatternData, 2> patterns;
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->midi().hub().setOutputMask(3);
+    e->midi().setUnitOutPorts(3);
+    e->midi().setProgramPerPattern(true);
+    for (int track = 0; track < base::kTracks; ++track)
+    {
+        e->router().setTrackParam(0, track, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::As1));
+        patterns[0].midiPrograms[static_cast<std::size_t>(track)].program = 1;
+        patterns[1].midiPrograms[static_cast<std::size_t>(track)].program = 2;
+    }
+    for (int pattern = 0; pattern < 2; ++pattern)
+        e->sequencer().install(0, pattern, &patterns[static_cast<std::size_t>(pattern)]);
+    Io io;
+    int pattern = 1;
+    state.run([&] {
+        e->switcher().request(0, pattern);
+        e->process(io.io);
+        pattern ^= 1;
+        MidiOutEvent event;
+        for (int port = 0; port < 2; ++port)
+            while (e->midi().hub().popOut(port, event))
+                bench::doNotOptimize(event.bytes);
+    });
+}
+
 // Mute latch (freesp16): the transport running on a 4-step pattern (a pass every 690 blocks), every track re-armed
 // each block (mute / unmute in turn); the latch lands on the 16 mixer strips at each pass end. Over engine_empty: the
 // running transport and the arm checks.

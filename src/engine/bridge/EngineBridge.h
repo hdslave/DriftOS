@@ -60,6 +60,9 @@ public:
 
     // ---- message thread (single producer) ----
     bool post(const EngineMsg& m) noexcept;
+    // Reserve room for the end message so a partially queued load cannot leave bank/program output suspended.
+    bool beginProjectPrograms() noexcept;
+    bool finishProjectPrograms(int scene, int pattern, bool perPattern) noexcept;
     bool setParam(params::ParamId id, base::Scope scope, float value) noexcept
     {
         return post(ParamMsg {id, scope, value});
@@ -156,6 +159,8 @@ private:
     std::array<std::array<Held, base::kTracks>, base::kScenes> waves_ {};
     std::array<std::array<Held, fxbank::kFxSlots>, base::kScenes> fxPlugins_{};
     Held hub_ {}, chain_ {}, arrangement_ {};
+
+    bool postingProjectPrograms_ = false; // message thread only
 
     // Message-thread side (D7): the last instance posted per slot, so a waiting slot is not sent one every collect().
     // The guard ends when the engine has handled the instance (adopted or refused it: fxHandled_ counts the slot's

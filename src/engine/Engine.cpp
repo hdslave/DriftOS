@@ -157,11 +157,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
     fxScenes_[static_cast<std::size_t>(s)].scene = static_cast<std::uint8_t>(s);
     installedScenes_ = static_cast<std::uint16_t>(installedScenes_ | 1u << s);
     if (s == currentScene())
-    {
         activateScene(s);
-        if (im.projectLoad)
-            midi_.requestBankProgram();
-    }
 }
 
 void Engine::setPatternMask(int scene, int pattern, bool solo, std::uint16_t mask) noexcept

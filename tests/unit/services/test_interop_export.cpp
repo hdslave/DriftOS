@@ -464,6 +464,8 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     track.lfo.speed = 129;
     source->settings.masterKey = 9;
     source->settings.sendIntoMaster = true;
+    source->midi.output.programPerPattern = true;
+    source->scenes[0].patterns[1].midiPrograms[2] = {.bankLsb = 4, .program = 0};
     source->scenes[1].stockEnvelopeTiming = true;
     source->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Fx3P1, 0.75});
     source->scenes[0].patterns[0].cells[0][1].trig = model::Trig::Param;
@@ -498,9 +500,12 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->settings.swing == 63);
     CHECK(project->scenes[0].tracks[0].name.empty());
     CHECK_FALSE(project->scenes[0].patterns[0].xfadeB[0]);
+    CHECK_FALSE(project->midi.output.programPerPattern);
     REQUIRE(restoreProjectSidecar(archived.projectSidecar, archived.project, *project));
     CHECK(project->scenes[0].tracks[0].name == "Drum Top");
     CHECK(project->scenes[0].patterns[0].xfadeB[0]);
+    CHECK(project->midi.output.programPerPattern);
+    CHECK(project->scenes[0].patterns[1].midiPrograms[2] == source->scenes[0].patterns[1].midiPrograms[2]);
     CHECK(project->scenes[0].tracks[0].lfo.speed == 129);
     CHECK(project->scenes[0].tracks[0].lfo.destination == "fx3.p2");
     CHECK(project->scenes[0].tracks[0].lfo.destination2 == "track.pan");

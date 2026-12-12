@@ -144,13 +144,15 @@ void OutScheduler::forgetPrograms(int port, std::uint32_t channels) noexcept
         as1Programs_[idx(port, std::countr_zero(left))] = 0;
 }
 
-void OutScheduler::retryProgram(int port, int ch) noexcept
+void OutScheduler::retryProgram(int port, int ch, int track) noexcept
 {
-    failedPrograms_[static_cast<std::size_t>(port)] |= static_cast<std::uint16_t>(1u << ch);
+    auto& failed = failedPrograms_[static_cast<std::size_t>(port)][static_cast<std::size_t>(ch)];
+    if (u8(track + 1) > failed)
+        failed = u8(track + 1);
     retryPrograms_ = true;
 }
 
-OutScheduler::ChannelMasks OutScheduler::takeProgramRetries() noexcept
+OutScheduler::ProgramRetries OutScheduler::takeProgramRetries() noexcept
 {
     const auto failed = failedPrograms_;
     failedPrograms_ = {};
@@ -159,7 +161,8 @@ OutScheduler::ChannelMasks OutScheduler::takeProgramRetries() noexcept
 }
 
 void OutScheduler::bankProgram(int port, int ch, std::span<const std::array<std::uint8_t, 2>> preamble,
-                               std::uint8_t msb, std::uint8_t lsb, std::uint8_t program, std::int64_t frame) noexcept
+                               std::uint8_t msb, std::uint8_t lsb, std::uint8_t program, std::int64_t frame,
+                               int track) noexcept
 {
     if (port < 0 || port >= kMaxPorts || ch < 0 || ch >= kChannels || preamble.size() > 4)
         return;
@@ -167,7 +170,7 @@ void OutScheduler::bankProgram(int port, int ch, std::span<const std::array<std:
     if (count > static_cast<std::size_t>(kMaxBlockEvents - numEvents_))
     {
         dropped_ += count;
-        retryProgram(port, ch);
+        retryProgram(port, ch, track);
         return;
     }
     const auto first = static_cast<std::size_t>(numEvents_);
@@ -177,6 +180,7 @@ void OutScheduler::bankProgram(int port, int ch, std::span<const std::array<std:
     cc(port, ch, 32, lsb, frame); // lint-ok: bank select LSB
     message(port, u8(0xc0 | ch), program, 0, 2, frame);
     events_[first].groupSize = static_cast<std::uint8_t>(count);
+    eventOwners_[first] = static_cast<std::int8_t>(track);
 }
 
 void OutScheduler::allNotesOff(int port) noexcept
@@ -279,14 +283,22 @@ void OutScheduler::endBlock() noexcept
         // A bank/program group ends in a PC. Commit its destination state only after the whole group fits.
         const auto& last = first[count - 1];
         const bool programGroup = count >= 3 && (last.bytes[0] & 0xf0) == 0xc0;
+        // A note-on that fits in the queue must not play the old patch after its bank/program group was dropped.
+        const bool waitsForProgram = count == 1 && (first->bytes[0] & 0xf0) == 0x90 && first->bytes[2] != 0 &&
+                                     failedPrograms_[first->port][static_cast<std::size_t>(channelOf(first->bytes[0]))] != 0;
         touched |= 1u << first->port;
-        if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
+        if (! waitsForProgram && hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
         {
             sent_ += count;
             if (programGroup)
+            {
                 as1Programs_[idx(first->port, channelOf(last.bytes[0]))] =
                     count > 3 && (activePorts & (1u << first->port)) ?
                     programKey(first[count - 3].bytes[2], first[count - 2].bytes[2], last.bytes[1]) : 0;
+                auto& failed = failedPrograms_[first->port][static_cast<std::size_t>(channelOf(last.bytes[0]))];
+                if (failed <= u8(eventOwners_[static_cast<std::size_t>(i)] + 1))
+                    failed = 0;
+            }
             if (activePorts & (1u << first->port))
                 for (int n = 0; n < count; ++n)
                     meterMessage(first[n], eventOwners_[static_cast<std::size_t>(i + n)]);
@@ -294,7 +306,7 @@ void OutScheduler::endBlock() noexcept
         else
         {
             if (programGroup)
-                retryProgram(first->port, channelOf(last.bytes[0]));
+                retryProgram(first->port, channelOf(last.bytes[0]), eventOwners_[static_cast<std::size_t>(i)]);
             failedPorts_ |= 1u << first->port;
             dropped_ += count;
         }

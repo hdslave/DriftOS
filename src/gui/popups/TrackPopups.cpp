@@ -1,8 +1,8 @@
 // Track popups (v1 ui/screens/trackmenu/TrackMenuScreen.cpp "TRACK TYPE", ui/screens/miditrack/MidiTrackScreen.cpp and
 // As1Popups.cpp): the TRACK TYPE ListPopup the context bar's type button opens (UI-225); the MIDI track's SELECT CH
 // list and its BANK SELECT / PROG CHANGE SettingPopups; the AS-1 track's BANK SELECT (U1–U5, F1–F5) and PROG CHANGE
-// (P01–P99) lists (the manual's 7.1 "Preset switch", A p.40-41). Bank and program are per scene and track (sent on the
-// scene switch, MID-050).
+// (P01–P99) lists (the manual's 7.1 "Preset switch", A p.40-41). The project's PROGRAM CHANGE setting chooses
+// whether these edit the track's scene values or its pattern overrides.
 //
 // v2 differs from v1 on purpose: BANK MSB / LSB / PROG are 0–127 with default 0 and always sent (plan Appendix A.4, as
 // the firmware); v1 had −1 = OFF shown "---". The MIDI rows therefore list "000" … "127" and an AS-1 track starts on
@@ -14,7 +14,6 @@
 #include "gui/popups/PluginSelectView.h"
 #include "gui/popups/Popups.h"
 #include "gui/popups/ScanList.h"
-#include "gui/screens/TrackInfo.h"
 #include "gui/widgets/ListPopup.h"
 #include "gui/widgets/SettingPopup.h"
 
@@ -30,9 +29,6 @@ namespace gui::popups
 {
 namespace
 {
-using screens::setTrackParam;
-using screens::trackParam;
-
 // TRACK TYPE items in the mockup's order, valued by the catalogue's track.type (SAMPLE 0, THRU 1, MIDI 2, AS-1 3,
 // PLUGIN 4); the AS-1 item is named as in the manual ("Turn the rotary selector to select [TORAIZ AS-1]", p.40), PLUGIN
 // (a CLAP instrument, freesp16 PR #16) last: choosing it switches the type only, SELECT PLUGIN picks the plug-in.
@@ -49,6 +45,8 @@ constexpr ListSpec kTrackTypeList {
 
 // ---- the AS-1 preset names (plan Appendix A.4: BANK U1–U5, F1–F5 → CC32 LSB 0–9 with MSB 0; PROG P01–P99 → 0–98)
 constexpr int kAs1Banks = 10, kAs1BankMsb = 0, kAs1Programs = 99;
+constexpr int kUseScene = -1;
+constexpr std::string_view kUseSceneLabel = "USE SCENE";
 constexpr std::string_view kAs1BankNames[kAs1Banks] = {"U1", "U2", "U3", "U4", "U5", "F1", "F2", "F3", "F4", "F5"};
 constexpr int as1BankOf(int msb, int lsb) noexcept
 {
@@ -72,45 +70,69 @@ std::string_view as1ProgramText(int shown) noexcept
     return table[static_cast<std::size_t>(shown >= 1 && shown <= kAs1Programs ? shown : 0)].data();
 }
 
-int stored(ScreenHost& h, std::string_view key)
+bool perPattern(ScreenHost& h)
 {
-    return static_cast<int>(std::lround(trackParam(h, key, h.state().selectedTrack, 0)));
-}
-void store(ScreenHost& h, std::string_view key, int v)
-{
-    setTrackParam(h, key, h.state().selectedTrack, static_cast<float>(v));
+    return h.values().spec("midi.out.programScope") != nullptr && h.values().get("midi.out.programScope", 0) >= 0.5f;
 }
 
-// "BANK SELECT · SCENE 01" … per scene (static storage: the popup's title is a view).
-std::string_view sceneTitle(bool bank, int scene0)
+std::uint16_t programScope(ScreenHost& h)
+{
+    return perPattern(h) ? h.state().patternTrackScope() : h.state().trackScope();
+}
+
+int stored(ScreenHost& h, std::uint16_t scope, std::string_view key)
+{
+    return h.values().spec(key) != nullptr ? static_cast<int>(std::lround(h.values().get(key, scope))) : 0;
+}
+
+void store(ScreenHost& h, std::uint16_t scope, std::string_view key, int v)
+{
+    if (const auto* spec = h.values().spec(key))
+        h.values().set(key, scope, v == kUseScene ? static_cast<float>(kUseScene) : spec->clamp(static_cast<float>(v)));
+}
+
+// Static storage: the popup's title is a view.
+std::string_view programTitle(ScreenHost& h, bool bank)
 {
     static const auto titles = [] // rt-ok: message thread, built once
     {
-        std::array<std::array<std::string, base::kScenes>, 2> t;
-        for (int s = 0; s < base::kScenes; ++s)
-        {
-            char b[48];
-            std::snprintf(b, sizeof b, "BANK SELECT \xC2\xB7 SCENE %02d", s + 1);
-            t[0][static_cast<std::size_t>(s)] = b;
-            std::snprintf(b, sizeof b, "PROG CHANGE \xC2\xB7 SCENE %02d", s + 1);
-            t[1][static_cast<std::size_t>(s)] = b;
-        }
+        std::array<std::string, 2 * base::kScenes + 2 * base::kPatterns> t;
+        auto it = t.begin();
+        for (const auto* action : {"BANK SELECT", "PROG CHANGE"})
+            for (const auto* scope : {"SCENE", "PATTERN"})
+            {
+                const int count = std::string_view(scope) == "SCENE" ? base::kScenes : base::kPatterns;
+                for (int i = 1; i <= count; ++i)
+                {
+                    char b[48];
+                    std::snprintf(b, sizeof b, "%s \xC2\xB7 %s %02d", action, scope, i);
+                    *it++ = b;
+                }
+            }
         return t;
     }();
-    return titles[bank ? 0 : 1][static_cast<std::size_t>(scene0 & (base::kScenes - 1))];
+    const auto start = bank ? 0 : base::kScenes + base::kPatterns;
+    const auto i = perPattern(h) ? base::kScenes + ((h.state().pattern - 1) & (base::kPatterns - 1))
+                                 : ((h.state().scene - 1) & (base::kScenes - 1));
+    return titles[static_cast<std::size_t>(start + i)];
 }
 
 std::unique_ptr<PopupWidget> makeAs1Bank(const PopupSpec&, ScreenHost& h)
 {
     ListRequest req;
-    req.title = sceneTitle(true, h.state().scene - 1);
+    req.title = programTitle(h, true);
+    const auto scope = programScope(h);
+    const int baseIndex = (scope >> 8) != 0 ? 1 : 0;
+    if (baseIndex != 0)
+        req.items.push_back({kUseSceneLabel, {}, {}, kUseScene});
     for (int b = 0; b < kAs1Banks; ++b)
         req.items.push_back({kAs1BankNames[b], {}, {}, b});
-    req.current = as1BankOf(stored(h, "midi.bankMsb"), stored(h, "midi.bankLsb"));
-    req.onChoose = [&h](int, const ListItem& it)
+    const int bank = as1BankOf(stored(h, scope, "midi.bankMsb"), stored(h, scope, "midi.bankLsb"));
+    req.current = bank >= 0 ? baseIndex + bank : -1;
+    req.onChoose = [&h, scope](int, const ListItem& it)
     {
-        store(h, "midi.bankMsb", kAs1BankMsb);
-        store(h, "midi.bankLsb", it.value);
+        store(h, scope, "midi.bankMsb", it.value == kUseScene ? kUseScene : kAs1BankMsb);
+        store(h, scope, "midi.bankLsb", it.value);
     };
     return std::make_unique<ListPopup>(std::move(req));
 }
@@ -118,12 +140,18 @@ std::unique_ptr<PopupWidget> makeAs1Bank(const PopupSpec&, ScreenHost& h)
 std::unique_ptr<PopupWidget> makeAs1Program(const PopupSpec&, ScreenHost& h)
 {
     ListRequest req;
-    req.title = sceneTitle(false, h.state().scene - 1);
+    req.title = programTitle(h, false);
+    const auto scope = programScope(h);
+    const int baseIndex = (scope >> 8) != 0 ? 1 : 0;
+    if (baseIndex != 0)
+        req.items.push_back({kUseSceneLabel, {}, {}, kUseScene});
     for (int p = 1; p <= kAs1Programs; ++p)
         req.items.push_back({as1ProgramText(p), {}, {}, p});
-    const int shown = as1ProgramShown(stored(h, "midi.program"));
-    req.current = shown > 0 ? shown - 1 : -1;
-    req.onChoose = [&h](int, const ListItem& it) { store(h, "midi.program", it.value - 1); };
+    const int shown = as1ProgramShown(stored(h, scope, "midi.program"));
+    req.current = shown > 0 ? baseIndex + shown - 1 : -1;
+    req.onChoose = [&h, scope](int, const ListItem& it) {
+        store(h, scope, "midi.program", it.value == kUseScene ? kUseScene : it.value - 1);
+    };
     return std::make_unique<ListPopup>(std::move(req));
 }
 
@@ -147,26 +175,32 @@ std::unique_ptr<PopupWidget> makeSelectCh(const PopupSpec&, ScreenHost& h)
 }
 
 // "000" … "127": the rows' values as the reference shows them (UI-293/294).
-const std::vector<std::string_view>& byteOptions()
+const std::vector<std::string_view>& byteOptions(bool perPattern)
 {
     static const auto table = [] // rt-ok: message thread, built once
     {
         static std::array<char[4], 128> text {};
-        std::vector<std::string_view> out;
+        std::array<std::vector<std::string_view>, 2> out;
+        out[0].reserve(128);
+        out[1].reserve(129);
+        out[1].push_back(kUseSceneLabel);
         for (int v = 0; v < 128; ++v)
         {
             std::snprintf(text[static_cast<std::size_t>(v)], 4, "%03d", v);
-            out.emplace_back(text[static_cast<std::size_t>(v)]);
+            for (auto& options : out)
+                options.emplace_back(text[static_cast<std::size_t>(v)]);
         }
         return out;
     }();
-    return table;
+    return table[perPattern ? 1 : 0];
 }
 
 std::unique_ptr<PopupWidget> settingFor(ScreenHost& h, bool bank)
 {
     SettingRequest req;
-    req.title = sceneTitle(bank, h.state().scene - 1);
+    req.title = programTitle(h, bank);
+    const auto scope = programScope(h);
+    const int baseIndex = (scope >> 8) != 0 ? 1 : 0;
     static constexpr std::string_view kBank[] = {"midi.bankMsb", "midi.bankLsb"}, kProg[] = {"midi.program"};
     static constexpr std::string_view kBankLabels[] = {"BANK MSB", "BANK LSB"}, kProgLabels[] = {"PROG CHANGE"};
     const std::span<const std::string_view> keys = bank ? std::span<const std::string_view>(kBank)
@@ -175,14 +209,14 @@ std::unique_ptr<PopupWidget> settingFor(ScreenHost& h, bool bank)
     {
         SettingRow r;
         r.label = bank ? kBankLabels[i] : kProgLabels[i];
-        r.options = byteOptions(); // a long enum: push opens the nested list
-        r.current = std::clamp(stored(h, keys[i]), 0, 127);
+        r.options = byteOptions(baseIndex != 0); // a long enum: push opens the nested list
+        r.current = baseIndex + std::clamp(stored(h, scope, keys[i]), 0, 127);
         req.rows.push_back(std::move(r));
     }
-    req.onCommit = [&h, keys](int row, int option, float)
+    req.onCommit = [&h, keys, scope, baseIndex](int row, int option, float)
     {
-        if (row >= 0 && row < static_cast<int>(keys.size())) // MID-050: sent on the next scene switch
-            store(h, keys[static_cast<std::size_t>(row)], option);
+        if (row >= 0 && row < static_cast<int>(keys.size()))
+            store(h, scope, keys[static_cast<std::size_t>(row)], option - baseIndex);
     };
     return std::make_unique<SettingPopup>(std::move(req));
 }

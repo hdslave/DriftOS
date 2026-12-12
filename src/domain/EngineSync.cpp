@@ -91,12 +91,11 @@ void EngineSync::sendAllParams(const model::Project& project)
     }
 }
 
-void EngineSync::installScene(const model::Project& project, int scene, bool projectLoad)
+void EngineSync::installScene(const model::Project& project, int scene)
 {
     auto image = engine::scene::buildSceneImage(project, scene, fx_, quirkMask_, maxSteps_);
     if (! image)
         return;
-    image->projectLoad = projectLoad;
     bridge_.prefetchFxScene(image->fx); // D7: the instances the scene's slots need, ahead of the image
     if (bridge_.install(InstallKind::Scene, scene, 0, std::move(image)))
         ++stats_.scenes;
@@ -223,10 +222,17 @@ bool EngineSync::setMaxPatternSteps(const model::Project& project, int steps)
 
 void EngineSync::installProject(const model::Project& project)
 {
+    if (! bridge_.beginProjectPrograms())
+        ++stats_.failed;
     sendAllParams(project);
+    for (int track = 0; track < base::kTracks; ++track)
+        if (! bridge_.control(engine::bridge::ControlId::MidiOutChannel,
+                             static_cast<float>(project.midi.output.channels[static_cast<std::size_t>(track)]),
+                             false, track))
+            ++stats_.failed;
     for (int s = 0; s < base::kScenes; ++s)
     {
-        installScene(project, s, true);
+        installScene(project, s);
         for (int p = 0; p < base::kPatterns; ++p)
             installPattern(project, s, p);
         installMotion(project, s);
@@ -234,6 +240,10 @@ void EngineSync::installProject(const model::Project& project)
     installArrangement(project);
     // A document starts with no pattern chain (the pattern keys' CHAIN belonged to the one that played before).
     if (! bridge_.install(InstallKind::Chain, 0, 0, std::make_unique<engine::seq::ChainPlan>()))
+        ++stats_.failed;
+    if (! bridge_.finishProjectPrograms(project.settings.currentScene & (base::kScenes - 1),
+                                        project.settings.currentPattern & (base::kPatterns - 1),
+                                        project.midi.output.programPerPattern))
         ++stats_.failed;
     if (! sampleHook_)
         return;
@@ -255,6 +265,12 @@ void EngineSync::installProject(const model::Project& project)
         requestScene(row.scene);
     for (int scene = 0; scene < base::kScenes; ++scene)
         requestScene(scene);
+}
+
+void EngineSync::sendMidiProgramScope(const model::Project& project)
+{
+    if (! bridge_.control(engine::bridge::ControlId::MidiProgramScope, 0, project.midi.output.programPerPattern))
+        ++stats_.failed;
 }
 
 void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& project)
@@ -331,6 +347,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
             [[fallthrough]];
         case Structure::Cells:
         case Structure::Locks:
+        case Structure::PatternMidiProgram:
             if (s >= 0 && c.pattern.valid())
                 patterns[static_cast<std::size_t>(s)] |= 1ull << c.pattern.value();
             break;
@@ -356,8 +373,10 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         case Structure::PluginXy:
         case Structure::Name:
         case Structure::Ribbon:
-        case Structure::MidiSettings:
         case Structure::MidiLearn:
+            break;
+        case Structure::MidiSettings:
+            sendMidiProgramScope(project);
             break;
         }
     }

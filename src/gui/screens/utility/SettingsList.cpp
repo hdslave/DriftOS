@@ -150,6 +150,7 @@ constexpr RowSpec kMidiOut[] = {
     {kAction, "CHANNEL MAPPING RESET", {}, "action:reset.midiOut"},
     {kValue, "SONG POSITION", "midi.out.songPosition"},
     {kAction, "CHANNEL MAPPING", {}, "utility.channelMapOut"}, // MID-011, appended
+    {kValue, "PROGRAM CHANGE", "midi.out.programScope"},
 };
 constexpr RowSpec kMidiConnections[] = {
     {kValue, "MIDI OUT MODE (DIN)", "settings.midiOutModeDin"},

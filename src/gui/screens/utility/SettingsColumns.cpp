@@ -113,6 +113,7 @@ constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
 constexpr std::string_view kMuteMemory[] = {"PATTERN", "SCENE"}; // model::mutes::Memory
+constexpr std::string_view kProgramScopes[] = {"SCENE", "PATTERN"};
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
@@ -152,6 +153,7 @@ APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
 APP_LABELS(lMuteMemory, kMuteMemory)
+APP_LABELS(lProgramScope, kProgramScopes)
 APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
@@ -232,6 +234,7 @@ constexpr Setting kSettings[] = {
     choice("midi.out.startStop", "START/STOP/CONTINUE", lEnable, 1),
     choice("midi.out.noteCc", "NOTE/CC", lEnable, 1),
     choice("midi.out.songPosition", "SONG POSITION", lEnable, 1),
+    choice("midi.out.programScope", "PROGRAM CHANGE", lProgramScope, 0),
     channelMap("midi.in.channel", "RECEIVE CH"),
     channelMap("midi.out.channel", "SEND CH"),
     // ---- MIDI / sync preferences (v1 midi.cpp, settings.cpp, Prefs.cpp)

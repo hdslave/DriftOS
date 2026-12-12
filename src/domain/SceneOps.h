@@ -27,7 +27,7 @@ model::Track defaultTrack(int track);
 bool hasContent(const model::Pattern&) noexcept;            // any trigger
 bool hasContent(const model::Project&, int scene) noexcept; // any pattern with content, a sample or a name
 
-// The track's column of a pattern: its cells, locks, pattern mute / solo, XFADER group and MIDI FX OFF.
+// The track's column of a pattern: its cells, locks and per-pattern track settings.
 struct Column
 {
     model::TrackSteps cells {};
@@ -38,6 +38,7 @@ struct Column
     model::TrackRate rate = model::TrackRate::Sixteenth;
     model::FollowRule follow {}; // FOLLOW ACTIONS: the track's rule in the pattern
     bool midiFxOff = false; // the pattern's MIDI FX OFF for the track (FREEZE TO PATTERN)
+    model::PatternMidiProgram midiProgram {};
 };
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);

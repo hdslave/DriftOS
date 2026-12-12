@@ -255,6 +255,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
     {
         auto& pattern = to.patterns[i];
         pattern.xfadeB = from.patterns[i].xfadeB;
+        pattern.midiPrograms = from.patterns[i].midiPrograms;
         if (parts.midiFx)
             pattern.midiFxOff = from.patterns[i].midiFxOff;
         for (const auto& lock : from.patterns[i].locks)
@@ -286,6 +287,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     {
         extras->settings.masterKey = project.settings.masterKey;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
+        extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
             copySceneExtras(project.scenes[i], extras->scenes[i], Parts {});
@@ -410,6 +412,7 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
+    project.midi.output.programPerPattern = extras->midi.output.programPerPattern;
     // Sidecars written before the port do not override newly readable Tristan fields.
     const Parts parts {flag("envelopeAndPressure"), flag("midiMixer"), flag("midiFx"), flag("grainWave")};
     if (parts.envelopeAndPressure)

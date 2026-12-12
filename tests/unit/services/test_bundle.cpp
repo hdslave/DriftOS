@@ -80,6 +80,9 @@ TEST_CASE("bundle: a project saves into 18 files and opens as saved", "[services
     const auto dir = scratch("roundtrip");
     const auto bundle = dir / "Song.sixteen";
     const auto p = sampleProject();
+    p->midi.output.programPerPattern = true;
+    p->scenes[0].patterns[0].midiPrograms[0] = {.bankMsb = 127, .program = 0};
+    p->scenes[14].patterns[15].midiPrograms[15] = {.bankLsb = 127, .program = 127};
     REQUIRE(saveBundle(*p, bundle).ok());
     CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
     CHECK(fs::is_regular_file(bundle / "project.cbor"));

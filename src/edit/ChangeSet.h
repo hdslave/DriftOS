@@ -44,6 +44,7 @@ enum class Structure : std::uint8_t
     MidiControls, // one track's CC assignments and synth profile
     MidiLearn,    // learnt controls
     Masks,        // a pattern's track mute / solo masks only (MUTE / SOLO MEMORY): set without installing the scene
+    PatternMidiProgram, // bank / program overrides: install only the pattern
 };
 
 struct StructuralChange

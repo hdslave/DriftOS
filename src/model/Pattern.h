@@ -5,6 +5,7 @@
 #include "base/Limits.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
+#include "model/PatternMidiProgram.h"
 #include "model/Unknown.h"
 
 #include <array>
@@ -72,6 +73,7 @@ struct Pattern
     std::array<FollowRule, base::kTracks> trackFollow {}; // … and per track: it plays another pattern's steps
     // MIDI FX OFF (FREEZE TO PATTERN): this pattern's steps of these tracks pass their MIDI FX by (pads still use them).
     std::array<bool, base::kTracks> midiFxOff {};
+    std::array<PatternMidiProgram, base::kTracks> midiPrograms {};
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;
 

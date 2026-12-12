@@ -36,8 +36,9 @@
 //                       lane of one of those rows plays in its value's place and, between triggers, is sent when it
 //                       changes (laneOut: at most once per lane slot and kLiveCcIntervalS, the MIDI mixer's pace, only
 //                       for ACTIVE rows of unbypassed pages, never over the sounding note's step lock); BANK MSB / LSB /
-//                       PROGRAM (AS-1: after the NRPN preamble) on a scene change, the first Start and on request; the
-//                       hanging-note guard (stop, type change, port change); clock / S/S/C / SPP out (ClockOut)
+//                       PROGRAM (AS-1: after the NRPN preamble) on a scene change, the first Start and on request. Pattern
+//                       mode adds pattern changes and later transport starts. The hanging-note guard handles stops, type
+//                       and port changes. ClockOut sends clock, S/S/C and SPP.
 //
 // Output ports: MIDI tracks and the clock go to every port of setUnitOutPorts (A.2: the ports whose OUT MODE carries
 // the unit's output; the merge and thru of the other modes are the port threads' business).
@@ -130,7 +131,10 @@ public:
     bool inToNoteTracks() const noexcept { return inToNoteTracks_; }
     void resetNudge() noexcept { nudgeOffset_ = 0.0; } // RESET (A p.72)
     void setAs1SceneProgram(As1SceneProgram policy) noexcept { as1SceneProgram_ = policy; }
-    void requestBankProgram() noexcept { bankPending_ = true; } // popup confirm, type change, project load
+    void requestBankProgram() noexcept { bankPending_ = true; }
+    void setProgramPerPattern(bool on) noexcept;
+    void beginProjectPrograms() noexcept { loadingPrograms_ = true; }
+    void finishProjectPrograms(bool perPattern) noexcept;
     void setBeatGrid(const BeatGrid& g) noexcept { grid_ = g; } // tests; the listener publishes through the hub
     void setAudioGrid(const BeatGrid& g) noexcept { audioGrid_ = g; } // tests; AudioBeatSync publishes through the hub
     // MIDI / AS-1 track values per [scene][track] (Engine::installScene, ParamApply).
@@ -224,7 +228,7 @@ private:
     void laneOut(int scene, std::uint16_t tracks, std::uint32_t ports, std::int64_t at) noexcept;
     void recordScalePadHits(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept;
     void sendBankProgram(int scene, std::uint16_t mask, std::uint32_t ports, std::int64_t at,
-                         bool recall, bool force) noexcept;
+                         std::uint32_t recallPorts, bool force) noexcept;
     void sendControl(std::uint32_t ports, int ch, const TxControl&, std::int64_t at) noexcept;
     void sendCc(std::uint32_t ports, int ch, int cc, int value, std::int64_t at) noexcept;
 
@@ -336,7 +340,9 @@ private:
     std::array<std::array<LaneSent, mod::kMidiMotionRows>, base::kTracks> laneSent_ {};
     std::array<std::uint32_t, base::kTracks> laneValid_ {}, lockedRows_ {};
     std::int64_t nextLaneFrame_ = 0;
-    int lastScene_ = -1;
+    int lastScene_ = -1, lastPattern_ = -1;
+    bool programPerPattern_ = false, loadingPrograms_ = false;
+    std::uint32_t programPorts_ = 0;
     std::array<std::int64_t, kMaxPorts> activityAt_ {};
     // ON CHANGE cache: the last value sent per port / channel / controller (−1 = unknown; invalidated on a scene
     // change, a Start and a reconnect). PB and AT use controllers 128 and 129.

@@ -103,10 +103,24 @@ EngineBridge::~EngineBridge() // rt-ok: message thread (the engine is stopped)
 
 bool EngineBridge::post(const EngineMsg& m) noexcept
 {
-    if (msgs_.push(m))
+    if ((! postingProjectPrograms_ || msgs_.sizeApprox() < msgs_.capacity() - 1) && msgs_.push(m))
         return true;
     dropped_.fetch_add(1, std::memory_order_relaxed);
     return false;
+}
+
+bool EngineBridge::beginProjectPrograms() noexcept
+{
+    if (msgs_.sizeApprox() >= msgs_.capacity() - 1)
+        return false;
+    postingProjectPrograms_ = control(ControlId::MidiProjectPrograms, 0, true);
+    return postingProjectPrograms_;
+}
+
+bool EngineBridge::finishProjectPrograms(int scene, int pattern, bool perPattern) noexcept
+{
+    postingProjectPrograms_ = false;
+    return control(ControlId::MidiProjectPrograms, perPattern ? 1.0f : 0.0f, false, scene, pattern);
 }
 
 bool EngineBridge::installRaw(InstallKind kind, int scene, int index, const void* object,
@@ -728,6 +742,17 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::MidiCcResend: e.midi().setCcResend(v != 0 ? midi_rt::CcResend::OnChange : midi_rt::CcResend::EveryTrigger); break;
         case ControlId::MidiNudgeReset: e.midi().resetNudge(); break;
         case ControlId::MidiBankProgram: e.midi().requestBankProgram(); break;
+        case ControlId::MidiProgramScope: e.midi().setProgramPerPattern(m.flag); break;
+        case ControlId::MidiProjectPrograms:
+            if (m.flag)
+                e.midi().beginProjectPrograms();
+            else
+            {
+                if (! e.transport().playing() && ! e.arranger().engaged())
+                    e.switcher().request(m.a, m.b);
+                e.midi().finishProjectPrograms(v != 0);
+            }
+            break;
         case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
         case ControlId::PreviewPhones: e.setPreviewPhonesOnly(m.flag); break;

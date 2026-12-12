@@ -41,6 +41,7 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps)
     d.length = static_cast<std::uint8_t>(model::playedSteps(in.length, maxSteps));
     d.trackMutes = trackMask(in.trackMutes);
     d.trackSolos = trackMask(in.trackSolos);
+    d.midiPrograms = in.midiPrograms;
 
     // One LockSet per locked (step, track): the model keeps its locks sorted by (step, track, slot).
     std::array<std::array<std::uint16_t, base::kTracks>, base::kStepsPerPattern> index {};

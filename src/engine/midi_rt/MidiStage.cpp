@@ -42,6 +42,8 @@ void MidiStage::prepare(double sampleRate) noexcept
     master_ = Master::Unknown;
     lostHandled_ = false;
     bankPending_ = true;
+    programPorts_ = 0;
+    loadingPrograms_ = false;
     startedOnce_ = false;
     blockStart_ = 0;
     scalePadHits_ = {};
@@ -93,6 +95,22 @@ void MidiStage::setUnitOutPorts(std::uint32_t mask) noexcept
         if (((unitOut_ ^ mask) & (1u << p)) != 0)
             outSched_.forgetPrograms(p);
     unitOut_ = mask;
+}
+
+void MidiStage::setProgramPerPattern(bool on) noexcept
+{
+    if (programPerPattern_ == on)
+        return;
+    programPerPattern_ = on;
+    requestBankProgram();
+}
+
+void MidiStage::finishProjectPrograms(bool perPattern) noexcept
+{
+    programPerPattern_ = perPattern;
+    loadingPrograms_ = false;
+    startedOnce_ = false;
+    requestBankProgram();
 }
 
 void MidiStage::setInChannel(int track, int channel) noexcept

@@ -37,6 +37,39 @@ base::Scope scopeOf(const params::ParamSpec& p, std::uint16_t gui) noexcept
     }
     return base::Scope::ofTrack(scene, base::TrackIndex {gui & (base::kTracks - 1)});
 }
+
+int model::PatternMidiProgram::* programMember(params::ParamId id) noexcept
+{
+    switch (id)
+    {
+    case params::ParamId::MidiBankMsb: return &model::PatternMidiProgram::bankMsb;
+    case params::ParamId::MidiBankLsb: return &model::PatternMidiProgram::bankLsb;
+    case params::ParamId::MidiProgram: return &model::PatternMidiProgram::program;
+    default: return nullptr;
+    }
+}
+
+base::PatternIndex programPattern(std::uint16_t scope, const int* selected) noexcept
+{
+    const int pinned = scope >> 8;
+    return base::PatternIndex {pinned != 0 ? pinned - 1 : (selected != nullptr ? *selected : -1)};
+}
+
+template <typename Project>
+auto& programAt(Project& project, base::Scope track, base::PatternIndex pattern) noexcept
+{
+    return project.scenes[static_cast<std::size_t>(track.scene.value())]
+        .patterns[static_cast<std::size_t>(pattern.value())]
+        .midiPrograms[static_cast<std::size_t>(track.track.value())];
+}
+
+edit::ExchangeSlot<model::PatternMidiProgram> programSlot(base::Scope track, base::PatternIndex pattern) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& c) noexcept -> model::PatternMidiProgram& {
+                return programAt(p, c.scope, c.pattern);
+            },
+            {edit::Structure::PatternMidiProgram, track, pattern}};
+}
 } // namespace
 
 const gui::ColumnSpec* ModelParamSource::spec(std::string_view key) const
@@ -57,8 +90,17 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
         const auto flag = p->id == params::ParamId::TrackMute ? domain::mutes::Flag::Mute : domain::mutes::Flag::Solo;
         return domain::mutes::on(bus_.project(), flag, s.scene.value(), *pattern_, s.track.value()) ? 1.0f : 0.0f;
     }
-    const auto v = params::get(bus_.project(), p->id, scopeOf(*p, scope));
-    return static_cast<float>(v ? *v : p->defaultValue);
+    const auto& project = bus_.project();
+    const auto target = scopeOf(*p, scope);
+    const auto v = params::get(project, p->id, target).value_or(p->defaultValue);
+    if (project.midi.output.programPerPattern || (scope >> 8) != 0)
+        if (const auto member = programMember(p->id))
+            if (const auto pattern = programPattern(scope, pattern_); pattern.valid())
+            {
+                const auto& program = programAt(project, target, pattern);
+                return static_cast<float>(model::PatternMidiProgram::resolve(program.*member, static_cast<int>(v)));
+            }
+    return static_cast<float>(v);
 }
 
 bool ModelParamSource::stockEnvelopeTiming(std::uint16_t scope) const noexcept
@@ -87,7 +129,24 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             bus_.execute(std::move(edit));
         return;
     }
-    const auto now = params::get(bus_.project(), p->id, s);
+    const auto& project = bus_.project();
+    const auto now = params::get(project, p->id, s);
+    if (project.midi.output.programPerPattern || (scope >> 8) != 0)
+        if (const auto member = programMember(p->id))
+            if (const auto pattern = programPattern(scope, pattern_); pattern.valid())
+            {
+                const auto& prev = programAt(project, s, pattern);
+                const bool picker = (scope >> 8) != 0;
+                const int nextValue = picker && value == -1.0f ? -1 : static_cast<int>(v);
+                const int currentValue = picker ? prev.*member : model::PatternMidiProgram::resolve(
+                    prev.*member, static_cast<int>(now.value_or(p->defaultValue)));
+                if (currentValue == nextValue)
+                    return;
+                auto next = std::make_unique<model::PatternMidiProgram>(prev);
+                (*next).*member = nextValue;
+                bus_.execute(edit::makeExchange(p->label, programSlot(s, pattern), std::move(next)));
+                return;
+            }
     if (now && *now == v)
         return; // no command for no change (an encoder at its end stop)
     if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&

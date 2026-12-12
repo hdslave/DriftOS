@@ -282,6 +282,12 @@ APP_FIELD(TrackLoops, rate,   3, "")
 APP_FIELD(TrackLoops, reset,  4, "")
 APP_MODEL_END(TrackLoops)
 
+APP_MODEL_STRUCT(PatternMidiProgram)
+APP_FIELD(PatternMidiProgram, bankMsb, 1, "")
+APP_FIELD(PatternMidiProgram, bankLsb, 2, "")
+APP_FIELD(PatternMidiProgram, program, 3, "")
+APP_MODEL_END(PatternMidiProgram)
+
 APP_MODEL_STRUCT(Pattern)
 APP_FIELD(Pattern, length,     1, "")
 APP_FIELD(Pattern, trackMutes, 2, "")
@@ -293,6 +299,7 @@ APP_FIELD(Pattern, loops,      7, "") // POLYMETER: each track's own loop and ra
 APP_FIELD(Pattern, follow,     8, "") // FOLLOW ACTIONS: the pattern's rule
 APP_FIELD(Pattern, trackFollow, 9, "") // FOLLOW ACTIONS: each track's rule
 APP_FIELD(Pattern, midiFxOff, 10, "") // MIDI FX OFF per track (FREEZE TO PATTERN)
+APP_FIELD(Pattern, midiPrograms, 11, "")
 APP_MODEL_END(Pattern)
 
 APP_MODEL_STRUCT(SceneRouting)
@@ -380,6 +387,7 @@ APP_FIELD(MidiPortSettings, startStop,    2, "")
 APP_FIELD(MidiPortSettings, noteCc,       3, "")
 APP_FIELD(MidiPortSettings, songPosition, 4, "")
 APP_FIELD(MidiPortSettings, channels,     5, "")
+APP_FIELD(MidiPortSettings, programPerPattern, 6, "")
 APP_MODEL_END(MidiPortSettings)
 
 APP_MODEL_STRUCT(MidiSettings)

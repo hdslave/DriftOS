@@ -52,6 +52,7 @@ void writeMidi(model::Project& p, const MidiTarget& t, int v) noexcept
     case MidiField::NoteCc: port.noteCc = v != 0; break;
     case MidiField::SongPosition: port.songPosition = v != 0; break;
     case MidiField::Channel: port.channels[static_cast<std::size_t>(trackOf(t.track))] = v; break;
+    case MidiField::ProgramPerPattern: port.programPerPattern = v != 0; break;
     }
 }
 
@@ -189,6 +190,7 @@ constexpr KeyRow kMidiKeys[] = {
     {"midi.in.channel", false, MidiField::Channel},      {"midi.out.clock", true, MidiField::Clock},
     {"midi.out.startStop", true, MidiField::StartStop},  {"midi.out.noteCc", true, MidiField::NoteCc},
     {"midi.out.songPosition", true, MidiField::SongPosition}, {"midi.out.channel", true, MidiField::Channel},
+    {"midi.out.programScope", true, MidiField::ProgramPerPattern},
 };
 constexpr std::string_view kRibbonBottom = "ribbon.userBottom", kRibbonTop = "ribbon.userTop";
 constexpr std::string_view kAtRelease = "ribbon.atRelease", kAtPlaceRelease = "ribbon.atPlaceRelease";
@@ -212,6 +214,7 @@ int midiValue(const model::Project& p, const MidiTarget& t) noexcept
     case MidiField::NoteCc: return port.noteCc ? 1 : 0;
     case MidiField::SongPosition: return port.songPosition ? 1 : 0;
     case MidiField::Channel: return port.channels[static_cast<std::size_t>(trackOf(t.track))];
+    case MidiField::ProgramPerPattern: return port.programPerPattern ? 1 : 0;
     }
     return 0;
 }

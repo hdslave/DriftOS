@@ -167,6 +167,12 @@ struct UiState
         const int t = track1Based > 0 ? track1Based : selectedTrack;
         return static_cast<std::uint16_t>(((scene - 1) & (base::kScenes - 1)) << 4 | ((t - 1) & (base::kTracks - 1)));
     }
+    // A picker can pin its target even if playback advances while it is open.
+    std::uint16_t patternTrackScope() const noexcept
+    {
+        const int pat = ((pattern - 1) & (base::kPatterns - 1)) + 1;
+        return static_cast<std::uint16_t>(pat << 8 | trackScope());
+    }
 
 private:
     int lastHeldStep() const noexcept

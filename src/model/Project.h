@@ -86,6 +86,7 @@ inline constexpr std::array<int, base::kTracks> kDefaultChannels {1, 2, 3, 4, 5,
 struct MidiPortSettings // MidiSettingData Input / Output
 {
     bool clock = true, startStop = true, noteCc = true, songPosition = true;
+    bool programPerPattern = false; // output only
     std::array<int, base::kTracks> channels = kDefaultChannels; // per track: 1–16 (IN: 0 = OFF)
     Unknown unknown {};
     friend bool operator== (const MidiPortSettings&, const MidiPortSettings&) = default;

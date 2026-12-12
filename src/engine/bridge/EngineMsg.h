@@ -122,7 +122,9 @@ enum class ControlId : std::uint8_t
     MidiClockWhileStopped, // flag
     MidiCcResend,         // value = midi_rt::CcResend
     MidiNudgeReset,       // RESET of the sync nudge offset (A p.72)
-    MidiBankProgram,      // send BANK / PROGRAM of the current scene's MIDI tracks now (popup confirm, type change)
+    MidiBankProgram,      // send BANK / PROGRAM of the current MIDI tracks now
+    MidiProgramScope,    // flag = per pattern (otherwise per scene)
+    MidiProjectPrograms, // flag = begin load; finish: a/b = saved selection, value = per-pattern mode
     PreviewGain,          // value = the BROWSE preview's linear gain (PREVIEW VOLUME)
     PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)

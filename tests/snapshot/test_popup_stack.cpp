@@ -176,6 +176,32 @@ TEST_CASE("popup stack: a long enum row opens the nested list (UID-914)", "[gui]
     CHECK(h.value("midi.program") == 5.0f);
 }
 
+TEST_CASE("Pattern MIDI pickers show their target and let the track inherit its scene", "[midi-program-scope]")
+{
+    const bool as1 = GENERATE(false, true);
+    const bool bank = GENERATE(false, true);
+    Harness h;
+    h.values.set("midi.out.programScope", 0, 1);
+    h.shell->state().pattern = 16;
+    const auto id = as1 ? (bank ? "as1.bankSelect" : "as1.progChange")
+                        : (bank ? "midi.bankSelect" : "midi.progChange");
+    REQUIRE(h.shell->open(id));
+    h.frame();
+    CHECK(h.drewText(bank ? "BANK SELECT \xC2\xB7 PATTERN 16" : "PROG CHANGE \xC2\xB7 PATTERN 16"));
+    if (! as1)
+    {
+        h.press(Control::SelectorPush);
+        h.frame();
+    }
+    auto* list = dynamic_cast<gui::ListPopup*>(h.shell->topPopup());
+    REQUIRE(list != nullptr);
+    CHECK(list->rowCount() == (as1 ? (bank ? 11 : 100) : 129));
+    CHECK(list->focusedItem() == 1);
+    CHECK(h.drewText("USE SCENE"));
+    h.turn(Control::Selector, -1);
+    CHECK(list->focusedItem() == 0);
+}
+
 TEST_CASE("popup stack: a Message defaults to the affirmative button, BACK is CANCEL (UID-906)", "[gui][shell][popup]")
 {
     Harness h;

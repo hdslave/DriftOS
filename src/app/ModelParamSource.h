@@ -4,7 +4,7 @@
 // the fallback source when one is set (null: unknown here).
 //
 // GUI scope (UiState::trackScope): scene in bits 4–7, track in bits 0–3; a Scene or Project parameter ignores the
-// bits it does not use. Message thread only.
+// bits it does not use. Bank/program pickers can pin a pattern with its 1-based index in bits 8–15. Message thread only.
 #pragma once
 
 #include "base/Types.h"

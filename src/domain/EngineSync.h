@@ -8,6 +8,7 @@
 //   Addressed Effect                  → one FX slot snapshot, preserving unrelated live state
 //   Scene / Track / other Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
 //   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
+//   PatternMidiProgram               → that pattern's PatternData
 //   Motion                           → the scene's motion sets
 //   Arrangement                      → the ArrangementPlan
 //   TrackExchange (two tracks swapped) → one bundle: the scene's image, its 16 patterns and motion sets, which the
@@ -18,7 +19,8 @@
 //                                      the two tracks' samples load again.
 //   Sample                           → the sample hook for every track of the scope (the app's library loads it)
 //   Masks                            → the pattern's mute and solo masks alone (ControlId::PatternMasks)
-//   Name, Ribbon, MidiSettings, MidiLearn → nothing in the engine (the GUI, the surface and the MIDI layer read them)
+//   MidiSettings                     → bank/program scope (the MIDI host handles channels and filters)
+//   Name, Ribbon, MidiLearn           → nothing in the engine (the GUI, the surface and the MIDI layer read them)
 //
 // Message thread only. A full bridge queue drops nothing silently: failures are counted (stats()) and the next
 // installProject (or the same edit again) repairs the engine state.
@@ -81,7 +83,7 @@ public:
     // Everything of the project (open, new, import, a resync after a dropped message).
     void installProject(const model::Project& project);
 
-    void installScene(const model::Project& project, int scene, bool projectLoad = false);
+    void installScene(const model::Project& project, int scene);
     void installFxSlot(const model::Project& project, int scene, int slot);
     void installPattern(const model::Project& project, int scene, int pattern);
     void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
@@ -101,6 +103,7 @@ public:
 
 private:
     void sendAllParams(const model::Project& project);
+    void sendMidiProgramScope(const model::Project& project);
 
     engine::bridge::EngineBridge& bridge_;
     const engine::fxbank::FxSlotBank& fx_;

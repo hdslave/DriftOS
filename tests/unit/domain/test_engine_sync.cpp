@@ -101,23 +101,45 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
 
 TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
 {
+    const bool perPattern = GENERATE(false, true);
+    const bool delayedPort = GENERATE(false, true);
     Rig r;
-    r.engine->midi().hub().setOutputMask(1);
+    auto& hub = r.engine->midi().hub();
     r.engine->midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
     for (const auto program : {5, 11})
     {
+        hub.setOutputMask(delayedPort ? 0u : 1u);
         auto project = model::newProject();
-        auto& track = project->scenes[0].tracks[0];
+        // Switch across scenes and patterns during reopen, with a different patch at the previous selection.
+        project->settings.currentScene = program;
+        project->settings.currentPattern = 15;
+        project->midi.output.programPerPattern = perPattern;
+        project->midi.output.channels[0] = 7;
+        for (auto& scene : project->scenes)
+            scene.tracks[0].type = model::TrackType::As1;
+        auto& scene = project->scenes[static_cast<std::size_t>(program)];
+        auto& track = scene.tracks[0];
         track.type = model::TrackType::As1;
         track.midi.program = program;
+        scene.patterns[15].midiPrograms[0].program = program + 21;
         r.bus.replaceProject(std::move(project));
         r.settle(32);
+        if (delayedPort)
+        {
+            hub.setOutputMask(1);
+            r.settle();
+        }
         std::vector<int> programs;
         engine::midi_rt::MidiOutEvent event;
-        while (r.engine->midi().hub().popOut(0, event))
-            if (event.bytes[0] == 0xc0)
+        while (hub.popOut(0, event))
+            if ((event.bytes[0] & 0xf0) == 0xc0)
+            {
+                CHECK(event.bytes[0] == 0xc6);
                 programs.push_back(event.bytes[1]);
-        REQUIRE(programs == std::vector<int>{program});
+            }
+        CHECK(r.engine->buffers().timing.scene == program);
+        CHECK(r.engine->buffers().timing.pattern == 15);
+        REQUIRE(programs == std::vector<int>{perPattern ? program + 21 : program});
     }
 }
 

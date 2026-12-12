@@ -106,6 +106,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
   active pitches. Mirrored DIN and USB output counts once. The note bar turns red after four seconds held while stopped.
+- **MIDI Program Change per pattern**. Under UTILITY › MIDI › PROJECT SETTING (MIDI OUT), set PROGRAM CHANGE to
+  PATTERN. Use BANK SELECT and PROG CHANGE in TRACK MENU to set a MIDI or External Synth track's patch for the pattern.
+  Unedited values use the scene settings. Choose USE SCENE in either picker to restore inheritance. The patch is
+  recalled on pattern entry or when you press PLAY. SCENE is the default, and the choice is saved with the project.
 - **Mix routing**: press the selector on an audio MIXER track to choose a pre- or post-fader send, output, mute, or
   solo. Muting a MIDI or External Synth track in STOP SOUND mode ends its external notes immediately, as does soloing another
   track. The FX MODE menu also sets where the send return enters. RENDER AUDIO exports each of the four stereo output
@@ -584,7 +588,8 @@ Scenes that select the same bank and program on the same output port and channel
 A different bank or program is scheduled at the scene boundary. To keep the current external patch
 even across scenes that request different sounds, set `as1_scene_program=hold` in the stick config.
 Opening a project and the first transport start still recall its programs. Use `always` for a recall
-on every scene change. A THRU track that changes inputs crossfades the two routes over 2 ms.
+on every scene change. In PATTERN mode, the same AS-1 policy applies to pattern switches.
+A THRU track that changes inputs crossfades the two routes over 2 ms.
 
 With `audio_diagnostics=1`, the exit log keeps the first and three most recent fault windows on
 each route. Each window covers up to 16 periods ending at the fault. Faults fewer than 16 periods

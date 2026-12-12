@@ -30,6 +30,7 @@ enum class MidiField : unsigned char
     NoteCc,
     SongPosition,
     Channel, // per track: IN 0 = OFF / 1–16, OUT 1–16 (A p.48: no OFF)
+    ProgramPerPattern, // OUT only
 };
 
 struct MidiTarget

@@ -12,6 +12,7 @@
 #include "engine/notes/NoteEvent.h"
 #include "model/Enums.h"
 #include "model/FollowRule.h"
+#include "model/PatternMidiProgram.h"
 #include "model/TrackLoop.h"
 
 #include <array>
@@ -53,6 +54,7 @@ struct PatternData
     std::uint16_t zeroVelocityTracks = 0; // tracks with a FULL step explicitly locked to AMP ENVELOPE velocity 0
     std::array<std::array<StepCell, base::kTracks>, base::kStepsPerPattern> cells {}; // [step][track]
     std::span<const notes::LockSet> locks {};
+    std::array<model::PatternMidiProgram, base::kTracks> midiPrograms {};
     // POLYMETER (model/TrackLoop.h): bit t = track t steps on its own grid, grids[t]; `reset` = the pattern's RESET.
     std::uint16_t ownGridMask = 0;
     model::PhaseReset reset = model::PhaseReset::Free;
