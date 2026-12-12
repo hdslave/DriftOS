@@ -137,6 +137,16 @@ private:
                 --stop;
             hits_[tail_++ & (kMarkers - 1)] = stop;
         }
+        // The first three tiles have no complete energy history. Anchor the first non-silent sample
+        // after leading zeros so pitching up cannot step straight over a short attack.
+        if (start < 3 * kTile && before == 0.0f && energy_ > 0.0f)
+        {
+            Frame hit = start;
+            while (hit < written && high.at(hit).l == 0.0f && high.at(hit).r == 0.0f)
+                ++hit;
+            if (hit > 0 && hit < written)
+                hits_[tail_++ & (kMarkers - 1)] = hit;
+        }
         if (start >= 3 * kTile && energy_ > peak_ * 0.01f && energy_ > 4.0f * before + 1.0e-9f)
         {
             auto magnitude = [&](Frame i)
@@ -168,7 +178,7 @@ private:
     Stereo first_{}, second_{}, forward_[4 * kTile];
 };
 
-// Normalised stereo-mid correlation. Cache the continuation and a decimated strip around the next nominal
+// Normalised stereo correlation. Cache the continuation and a decimated strip around the next nominal
 // position. Adjacent candidates share all but one point. Spread the dot products over the second half-hop.
 template <int Hop, int Radius> class Band
 {
@@ -242,13 +252,22 @@ private:
         if (std::abs(target - natural) < 1.0e-6 || target >= static_cast<double>(end) ||
             natural >= static_cast<double>(end))
             return;
-        const auto mid = [&](double p)
-        {
-            const auto x = data.read(p, end);
-            return x.l + x.r;
-        };
+        // Use the side signal if the channels cancel in the mid. The channels always share one
+        // alignment. Borrow the candidate buffer for the side samples until the choice is made.
+        float midEnergy = 0.0f, sideEnergy = 0.0f;
         for (int k = 0; k < points_; ++k)
-            reference_[k] = mid(natural + k * kStep);
+        {
+            const auto x = data.read(natural + k * kStep, end);
+            reference_[k] = x.l + x.r;
+            strip_[k] = x.l - x.r;
+            midEnergy += reference_[k] * reference_[k];
+            sideEnergy += strip_[k] * strip_[k];
+        }
+        if (midEnergy == 0.0f && sideEnergy == 0.0f)
+            return;
+        const bool side = midEnergy < 0.01f * sideEnergy;
+        if (side)
+            std::copy_n(strip_, points_, reference_);
         // At high pitch and slow playback a grain can outrun the input. Leave enough source for both
         // halves of its window, even with the filter guard and a partially filled tile.
         const double room = kAhead - kGuard - kTile - 2 * Hop * drift;
@@ -257,8 +276,14 @@ private:
         for (int k = 0; k < kCount + points_ - 1; ++k)
         {
             const double p = origin_ + k * kStep;
-            strip_[k] = p < static_cast<double>(start_) ? 0.0f : mid(p);
+            const auto x = p < static_cast<double>(start_) ? Stereo{} : data.read(p, end);
+            strip_[k] = side ? x.l - x.r : x.l + x.r;
         }
+        // Each alignment advances by one decimated sample. Sum the first window once, then
+        // replace just its outgoing sample. Double precision keeps quiet passages after a hit stable.
+        energy_ = 0.0;
+        for (int k = 0; k < points_; ++k)
+            energy_ += static_cast<double>(strip_[k] * strip_[k]);
         best_ = kCount / 2;
         bestScore_ = 0.0f;
         candidate_ = 0;
@@ -273,13 +298,14 @@ private:
         kernels::dotRun(strip_ + candidate_, 1, reference_, points_, dots, n);
         for (int i = 0; i < n; ++i, ++candidate_)
         {
+            const float* x = strip_ + candidate_;
+            if (candidate_ > 0)
+                energy_ += static_cast<double>(x[points_ - 1] * x[points_ - 1]) - static_cast<double>(x[-1] * x[-1]);
             const double pos = origin_ + candidate_ * kStep;
             scores_[candidate_] = 0;
-            if (candidate_ > lastCandidate_ || pos < static_cast<double>(start_) || dots[i] <= 0.0f)
+            if (candidate_ > lastCandidate_ || pos < static_cast<double>(start_) || dots[i] <= 0.0f || energy_ <= 0.0)
                 continue;
-            const float* x = strip_ + candidate_;
-            const float energy = kernels::dot(x, x, points_);
-            const float score = dots[i] * dots[i] / (energy + 1.0e-9f);
+            const float score = dots[i] * dots[i] / (static_cast<float>(energy_) + 1.0e-9f);
             scores_[candidate_] = score;
             if (score > bestScore_)
             {
@@ -303,7 +329,7 @@ private:
         return origin_ + offset * kStep;
     }
 
-    double current_ = 0, previous_ = 0, origin_ = 0;
+    double current_ = 0, previous_ = 0, origin_ = 0, energy_ = 0;
     int best_ = 0, lastCandidate_ = 0;
     float scores_[kCount];
     Frame start_ = 0;

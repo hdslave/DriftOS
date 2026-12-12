@@ -314,3 +314,47 @@ TEST_CASE("TWO BAND: mono and stereo agree after reset, including the cheaper ti
         CHECK(finite(a.l));
     }
 }
+
+TEST_CASE("TWO BAND: stereo cancellation does not lose pitch or collapse the side signal", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    for (double hz : {55.0, 110.0, 440.0})
+    {
+        INFO(hz);
+        const auto left = sine(88200, hz);
+        auto right = left;
+        for (auto& x : right)
+            x = -x;
+        s->setRatios(1.25, 1.0);
+        s->reset();
+        const auto out = run(*s, left, right, 88200);
+        CHECK(std::abs(frequency(out.l, 5000, 83000) - hz) < 0.5);
+        CHECK(std::abs(20.0 * std::log10(rms(out.l, 5000, 83000) * std::sqrt(8.0))) < 1.0);
+        float mid = 0.0f;
+        for (std::size_t i = 0; i < out.l.size(); ++i)
+            mid = std::max(mid, std::abs(out.l[i] + out.r[i]));
+        CHECK(mid < 1.0e-6f);
+    }
+}
+
+TEST_CASE("TWO BAND: an attack after a short silent lead-in stays on time", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    for (const int hit : {1, 73, 256, 511, 707})
+    {
+        std::vector<float> in(4096);
+        in[static_cast<std::size_t>(hit)] = 1.0f;
+        for (const double time : {0.25, 1.25, 4.0})
+        {
+            CAPTURE(hit, time);
+            s->setRatios(time, 2.0);
+            s->reset();
+            const auto out = run(*s, in, in, 8192);
+            const auto pos = static_cast<std::size_t>(hit * time);
+            CHECK(std::max(out.l[pos], out.l[pos + 1]) == Catch::Approx(1.0f));
+            CHECK(std::count_if(out.l.begin(), out.l.end(), [](float x) { return x > 0.5f; }) == 1);
+        }
+    }
+}
