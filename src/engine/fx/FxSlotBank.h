@@ -189,7 +189,8 @@ public:
     // ---- the mixer seams (engine/mix/Mixer.h Hooks) ----
     const ::fx::ProcessContext& context() const noexcept { return ctx_; }
     // Idle slots get null hooks (Send null = Send FX Off = silent return, which is what an idle Send produces).
-    void fillHooks(mix::Hooks& h) noexcept;
+    // Return the number of active track inserts for this block's time-stretch budget.
+    int fillHooks(mix::Hooks& h) noexcept;
     // Tracks not in `b.activeTracks` whose inserts are not idle (delay/reverb tails): their buffers are cleared so the
     // insert runs from silence; the caller ORs the result into b.activeTracks.
     std::uint32_t claimTailTracks(BlockBuffers& b) noexcept;

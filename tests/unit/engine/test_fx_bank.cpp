@@ -6,6 +6,7 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "dsp/GainLaw.h"
+#include "engine/voice/stretch/StretchGovernor.h"
 #include "fx/FxShell.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/SendDelay.h"
@@ -79,11 +80,87 @@ TEST_CASE("fx.bank: Off slots are idle and leave the buses as they are (FX-023/0
         CHECK(bank.sendIdle());
     }
     engine::mix::Hooks h;
-    bank.fillHooks(h);
+    CHECK(bank.fillHooks(h) == 0);
     for (auto* p : h.insert)
         CHECK(p == nullptr);
     CHECK(h.sendFx == nullptr);
     CHECK(h.masterFx == nullptr);
+}
+
+TEST_CASE("fx.bank: one mixer hook per rack and one stretch charge per active insert", "[fx][bank][stretch]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const int gain = gainTestType(bank);
+    const int controller = typeIndexOf(bank.types(SlotKind::Insert), "afsControl");
+    const int reverb = typeIndexOf(bank.types(SlotKind::Send), "reverb");
+    const int master = typeIndexOf(bank.types(SlotKind::Master), "gainTest");
+    REQUIRE(gain >= 0);
+    REQUIRE(controller >= 0);
+    REQUIRE(reverb >= 0);
+    REQUIRE(master >= 0);
+    auto scene = std::make_unique<FxSlotState>();
+    constexpr int last = base::kTracks - 1;
+    scene->slot[insertSlot(0, 0)].type = static_cast<std::int8_t>(gain);
+    scene->slot[insertSlot(0, kInsertUnits - 1)].type = static_cast<std::int8_t>(gain);
+    scene->slot[insertSlot(1, 0)].type = static_cast<std::int8_t>(controller);
+    scene->slot[insertSlot(last, kInsertUnits - 1)].type = static_cast<std::int8_t>(gain);
+    scene->slot[kSendSlot].type = static_cast<std::int8_t>(reverb);
+    scene->slot[kMasterSlot].type = static_cast<std::int8_t>(master);
+
+    engine::mix::Hooks hooks {};
+    int count = 0;
+    engine::voice::stretch::GovernorInput load;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.applyScene(*scene);
+        bank.beginBlock(banktest::context(), false);
+        count = bank.fillHooks(hooks);
+        load = engine::voice::stretch::governorInput(bank, count);
+    }
+    CHECK(count == 3);
+    CHECK(hooks.insert[0] != nullptr);
+    CHECK(hooks.insert[1] == nullptr); // a settled analog controller processes no samples
+    CHECK(hooks.insert[last] != nullptr);
+    CHECK(load.activeInserts == 4); // three inserts plus the master
+    CHECK(load.reverb == 1);
+
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.exchangeInserts(0, 2);
+        count = bank.fillHooks(hooks);
+    }
+    CHECK(count == 3);
+    CHECK(hooks.insert[0] == nullptr);
+    CHECK(hooks.insert[2] != nullptr);
+    scene->slot.fill({});
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.applyScene(*scene);
+        count = bank.fillHooks(hooks);
+    }
+    // All four outgoing slots stay active through their stop fades, including the retiring controller.
+    CHECK(count == 4);
+    CHECK(hooks.insert[1] != nullptr);
+    {
+        base::rt::ScopedRealtimeThread rt;
+        for (int block = 0; block < 32; ++block)
+        {
+            bank.beginBlock(banktest::context(), false);
+            bank.fillHooks(hooks);
+            for (auto* hook : hooks.insert)
+                if (hook != nullptr)
+                {
+                    Block silence {};
+                    hook->process(silence.l, silence.r);
+                }
+        }
+        count = bank.fillHooks(hooks);
+    }
+    CHECK(count == 0);
+    CHECK(hooks.insert[1] == nullptr);
+    CHECK(hooks.insert[2] == nullptr);
+    CHECK(hooks.insert[last] == nullptr);
 }
 
 TEST_CASE("fx.bank: the translator resolves slot, type, internal index and option position", "[fx][bank]")

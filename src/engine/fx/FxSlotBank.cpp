@@ -57,12 +57,22 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
         bank->processMaster(l, r);
 }
 
-void FxSlotBank::fillHooks(mix::Hooks& h) noexcept
+int FxSlotBank::fillHooks(mix::Hooks& h) noexcept
 {
+    int active = 0;
     for (int t = 0; t < base::kTracks; ++t)
-        h.insert[static_cast<std::size_t>(t)] = insertIdle(t) ? nullptr : &hooks_[static_cast<std::size_t>(t)];
+    {
+        // The mixer needs one hook per rack. The stretch governor charges for every active slot.
+        const int before = active;
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            if (insertProcessesAudio(slot(insertSlot(t, unit))))
+                ++active;
+        const auto i = static_cast<std::size_t>(t);
+        h.insert[i] = active == before ? nullptr : &hooks_[i];
+    }
     h.sendFx = sendIdle() ? nullptr : &hooks_[base::kTracks];
     h.masterFx = masterIdle() ? nullptr : &hooks_[base::kTracks + 1];
+    return active;
 }
 
 std::uint32_t FxSlotBank::claimTailTracks(BlockBuffers& b) noexcept
