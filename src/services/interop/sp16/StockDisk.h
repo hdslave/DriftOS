@@ -46,6 +46,10 @@ fs::path inferDiskRoot(const fs::path& projectFile);
 // (".name.prj", the firmware's staging copies) are listed apart, for recovery; "._name" (macOS metadata), hidden
 // folders and links are skipped. At most kMaxListedProjects files, in folders at most kMaxProjectDepth levels
 // below a Projects folder (`truncated` when the walk stopped there).
+//
+// StockScan::References walks the whole of `root` instead (folders at most kMaxProjectDepth levels deep): FILES uses
+// it to find every stock project that may use a sample before a move, a rename or FIND UNUSED SAMPLES, so a project
+// kept in a backup folder still protects its samples. It runs on a worker, never for the project list.
 inline constexpr std::size_t kMaxListedProjects = 2000;
 inline constexpr int kMaxProjectDepth = 6;
 struct StockProjects
@@ -53,7 +57,12 @@ struct StockProjects
     std::vector<fs::path> projects, hidden;
     bool truncated = false;
 };
-Result<StockProjects> findStockProjects(const fs::path& root);
+enum class StockScan : std::uint8_t
+{
+    ProjectList, // the disk's Projects/ and System/ folders only (fast: the project list on the unit)
+    References   // every folder below root, kMaxProjectDepth deep (sample reference checks)
+};
+Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan = StockScan::ProjectList);
 
 struct StockVolume
 {

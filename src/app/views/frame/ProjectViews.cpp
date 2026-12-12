@@ -15,6 +15,7 @@
 #include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/frame/FrameParts.h"
+#include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
 #include "domain/Projects.h"
 #include "gui/core/UiState.h"
@@ -680,22 +681,14 @@ private:
         error = std::move(why);
         return false;
     }
-    // PRJ-040/041: the pool entries whose file is not where the project says (their tracks stay silent).
+    // PRJ-040/041: the samples the tracks play whose file is gone (domain::libraryFiles::missingSamples).
     std::vector<std::string> missingSamples() const
     {
         services::library::SampleRoots roots;
         if (samples_ != nullptr)
             roots = samples_->tracks().roots();
         roots.bundle = doc_.bundle();
-        std::vector<std::string> missing;
-        for (const auto& ref : doc_.bus().project().samples)
-        {
-            const auto file = services::library::resolveSamplePath(ref.path, roots);
-            std::error_code ec;
-            if (! file || ! fs::is_regular_file(*file, ec))
-                missing.push_back(ref.name.empty() ? ref.path : ref.name);
-        }
-        return missing;
+        return domain::libraryFiles::missingSamples(doc_.bus().project(), roots);
     }
 
     // Why the open project may not be replaced now ("" = it may; AppContext::projectChangeBlocked).

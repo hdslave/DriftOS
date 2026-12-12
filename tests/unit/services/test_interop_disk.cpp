@@ -165,6 +165,26 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     CHECK(inferDiskRoot(f.projects[1]) == root);
     CHECK(inferDiskRoot(f.projects[3]) == root);
     CHECK_FALSE(findStockProjects(disk / "nope"));
+
+    // A sample reference check reads every folder, kMaxProjectDepth deep; hidden folders and links stay out.
+    const auto all = findStockProjects(disk, StockScan::References);
+    REQUIRE(all);
+    const auto& a = all.value();
+    const auto has = [&](const fs::path& p)
+    { return std::find(a.projects.begin(), a.projects.end(), p) != a.projects.end(); };
+    CHECK(has(disk / "Loose.prj"));
+    CHECK(has(prj));
+    CHECK(has(root / "Projects" / "Old" / "nested.prj"));
+    CHECK(has(root / "System" / "data.rsm"));
+    CHECK(has(root / "Samples" / "stray.prj"));
+    CHECK(has(root / "a/b/c/d/e/near.prj"));
+    CHECK_FALSE(has(root / "a/b/c/d/e/f/deep.prj")); // its folder is deeper than kMaxProjectDepth
+    CHECK_FALSE(has(root / ".Trashes" / "gone.prj"));
+    CHECK(std::none_of(a.projects.begin(), a.projects.end(),
+                       [&](const fs::path& p) { return p.string().starts_with((disk / "link").string()); }));
+    CHECK(a.hidden == f.hidden);
+    CHECK_FALSE(a.truncated);
+    CHECK_FALSE(findStockProjects(disk / "nope", StockScan::References));
 }
 
 TEST_CASE("stock disk: a TORAIZ folder and a bare backup folder are disks too", "[services][interop]")
