@@ -4,6 +4,7 @@
 
 #include "base/NearMath.h"
 #include "dsp/BlockOps.h"
+#include "dsp/kernels/xy_limiter_kernels.h"
 #include "engine/fx/FxModel.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/Knobs.h"
@@ -96,6 +97,9 @@ bool XyFx::prepare(double sampleRate, int maxBlock)
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0; // lint-ok: a fallback rate
     gainStep_ = static_cast<float>(1.0 / (kFadeSeconds * sampleRate_));
     nudgeLength_ = static_cast<int>(kNudgeSeconds * sampleRate_);
+    limRel_ = static_cast<float>(
+        std::exp(-static_cast<double>(kBlockFrames) / (dsp::xy_limiter::kReleaseSeconds * sampleRate_)));
+    limGain_ = 1.0f;
     bool ok = true;
     for (auto& p : procs_)
     {
@@ -297,6 +301,11 @@ void XyFx::onField(XyField field, float value, int b) noexcept
         }
         case XyField::Reverse: reverse_ = value >= 0.5f; break;
         case XyField::Output: output_ = std::clamp(roundInt(value), 0, mix::kOutAssigns - 1); break;
+        case XyField::Limiter:
+            limiter_ = on;
+            if (! on)
+                limGain_ = 1.0f; // off: the wet signal passes untouched from this block on
+            break;
         case XyField::Count: break;
     }
 }
@@ -442,6 +451,20 @@ void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) n
     }
 }
 
+void XyFx::limitBlock(float* l, float* r) noexcept
+{
+    namespace xl = dsp::xy_limiter;
+    const float peak = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
+    const float target = xl::targetFor(peak);
+    const float g0 = std::min(limGain_, target);
+    if (g0 == 1.0f)
+        return; // under the ceiling at unity gain: bit-transparent, nothing to do
+    // Apply a new peak's gain to both channels from sample zero. A sustained peak holds that gain.
+    const float g1 = std::min(target, xl::releaseBlock(g0, limRel_));
+    xl::vec::applyRamp(l, r, kBlockFrames, g0, (g1 - g0) / static_cast<float>(kBlockFrames));
+    limGain_ = g1;
+}
+
 void XyFx::process(float* l, float* r) noexcept
 {
     if (hardStopping_ && ! running_ && ! touch_ && ! stripTouch_)
@@ -467,6 +490,7 @@ void XyFx::process(float* l, float* r) noexcept
             frame_ += kBlockFrames;
             return;
         }
+        limGain_ = 1.0f; // a new play starts after a complete fade to dry or a routing change
         if (processorless())
             startOwn();
         else
@@ -514,6 +538,8 @@ void XyFx::process(float* l, float* r) noexcept
         if (pair()) // FILTER / REVERB, FILTER / DELAY: the second effect after the first
             procs_[1].process(l, r, *ctx_);
     }
+    if (limiter_)
+        limitBlock(l, r); // the safety limiter on the wet signal, before the dry/wet crossfade
     float g = gain_;
     const float down = on || hardStopping_ ? gainStep_ : releaseStep_;
     for (int n = 0; n < kBlockFrames; ++n)

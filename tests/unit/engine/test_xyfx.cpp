@@ -3,6 +3,7 @@
 // master when released unless HOLD keeps it, and meters the master before / after it.
 #include "base/rt/RealtimeContract.h"
 #include "dsp/SampleBuffer.h"
+#include "dsp/kernels/xy_limiter_kernels.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/FxModel.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -751,5 +753,184 @@ TEST_CASE("xyfx own: SPIRAL (feedback past 1) and PING-PONG stay bounded", "[xyf
         const float p = r.run(44100 * 5);
         CHECK(p > 0.1f);
         CHECK(p < 4.0f);
+    }
+}
+
+// ---- the safety limiter (XyField::Limiter, xy.limiter, dsp/kernels/xy_limiter_kernels.h) ----
+namespace
+{
+// XyFx alone at 48 kHz: FILTER wide open (X = cutoff top, Y = Q bottom), the pad held, full wet.
+struct XyDirect
+{
+    engine::fxbank::XyFx xy;
+    ::fx::ProcessContext ctx {};
+    double phase = 0.0;
+
+    XyDirect()
+    {
+        xy.build(::fx::EffectRegistry::builtin());
+        xy.prepare(48000.0, engine::kBlockFrames);
+        ctx.sampleRate = 48000.0;
+        ctx.bpm = 120.0;
+        ctx.transportRunning = false;
+        ctx.triggerMask = 0;
+        ctx.triggerOffset.fill(-1);
+        ctx.midiTrackMask = 0;
+        xy.setContext(&ctx);
+        xy.onField(XyField::Effect, 0);
+        xy.onField(XyField::Touch, 1); // X and Y move under a finger, without a knob's extra play time
+        xy.onField(XyField::X, 1.0f);
+        xy.onField(XyField::Y, 0.0f);
+    }
+    // One block of a 100 Hz tone at `peak` through (in place); the output peak. The block is kept in
+    // lastL/lastR for exact comparisons.
+    float block(float peak, float rightGain = 1.0f)
+    {
+        float l[engine::kBlockFrames], r[engine::kBlockFrames];
+        for (int n = 0; n < engine::kBlockFrames; ++n)
+        {
+            phase += 2.0 * 3.141592653589793 / 480.0;
+            l[n] = peak * static_cast<float>(std::sin(phase));
+            r[n] = rightGain * l[n];
+        }
+        base::rt::ScopedRealtimeThread rt;
+        xy.process(l, r);
+        float p = 0.0f;
+        for (int n = 0; n < engine::kBlockFrames; ++n)
+        {
+            REQUIRE(std::isfinite(l[n]));
+            REQUIRE(std::isfinite(r[n]));
+            lastL[n] = l[n];
+            lastR[n] = r[n];
+            p = std::max({p, std::fabs(l[n]), std::fabs(r[n])});
+        }
+        return p;
+    }
+    float settled(float peak, int blocks = 24) // past the engage fade and the shell's input fade
+    {
+        for (int k = 0; k < blocks; ++k)
+            block(peak);
+        return block(peak);
+    }
+    float lastL[engine::kBlockFrames] {}, lastR[engine::kBlockFrames] {};
+};
+} // namespace
+
+TEST_CASE("xyfx limiter: a hot wet signal is capped at the ceiling; off, it passes", "[xyfx][limiter]")
+{
+    namespace xl = dsp::xy_limiter;
+    XyDirect d;
+    REQUIRE(d.xy.limiter()); // on by default
+    d.xy.onField(XyField::Limiter, 0);
+    const float hot = d.settled(2.0f);
+    CHECK(hot > 1.7f); // the wide-open filter passes the tone hot; nothing holds it now
+    d.xy.onField(XyField::Limiter, 1);
+    REQUIRE(d.xy.limiter());
+    CHECK(d.settled(2.0f) <= xl::kCeiling);
+    CHECK(d.xy.limiterGain() < 1.0f);
+}
+
+TEST_CASE("xyfx limiter: under the ceiling it is bit-transparent", "[xyfx][limiter]")
+{
+    XyDirect on, off;
+    off.xy.onField(XyField::Limiter, 0);
+    for (int k = 0; k < 24; ++k)
+    {
+        on.block(0.5f);
+        off.block(0.5f);
+        for (int n = 0; n < engine::kBlockFrames; ++n) // sample for sample, not just the peaks
+        {
+            CHECK(on.lastL[n] == off.lastL[n]);
+            CHECK(on.lastR[n] == off.lastR[n]);
+        }
+    }
+    CHECK(on.xy.limiterGain() == 1.0f);
+}
+
+TEST_CASE("xyfx limiter: the gain is released at once when it goes off, and eases back when the peak passes",
+          "[xyfx][limiter]")
+{
+    XyDirect d;
+    d.settled(2.0f);
+    REQUIRE(d.xy.limiterGain() < 1.0f);
+    d.xy.onField(XyField::Limiter, 0);
+    CHECK(d.xy.limiterGain() == 1.0f);
+    CHECK(d.settled(2.0f, 2) > 1.7f); // untouched from the next block on
+    d.xy.onField(XyField::Limiter, 1);
+    d.settled(2.0f);
+    const float reduced = d.xy.limiterGain();
+    REQUIRE(reduced < 1.0f);
+    d.settled(0.1f, 16);
+    CHECK(d.xy.limiterGain() > reduced);
+    CHECK(d.xy.limiterGain() < 1.0f);
+    d.settled(0.1f, 800); // quiet again: the 50 ms release lands exactly back on unity
+    CHECK(d.xy.limiterGain() == 1.0f);
+}
+
+TEST_CASE("xyfx limiter: the first hot block uses one stereo gain and a fresh play starts at unity", "[xyfx][limiter]")
+{
+    XyDirect limited, reference;
+    reference.xy.onField(XyField::Limiter, 0);
+    limited.settled(0.1f);
+    reference.settled(0.1f);
+    const float peak = reference.block(3.0f, 0.25f);
+    REQUIRE(peak > 1.0f);
+    limited.block(3.0f, 0.25f);
+    const float gain = dsp::xy_limiter::targetFor(peak);
+    for (int i = 0; i < engine::kBlockFrames; ++i)
+    {
+        CHECK(std::abs(limited.lastL[i] - gain * reference.lastL[i]) < 1.0e-6f);
+        CHECK(std::abs(limited.lastR[i] - gain * reference.lastR[i]) < 1.0e-6f);
+    }
+
+    limited.xy.onField(XyField::Touch, 0);
+    limited.settled(3.0f, 64);
+    REQUIRE_FALSE(limited.xy.running());
+    REQUIRE(limited.xy.limiterGain() < 1.0f);
+    limited.xy.onField(XyField::Touch, 1);
+    limited.block(0.1f);
+    CHECK(limited.xy.limiterGain() == 1.0f);
+}
+
+TEST_CASE("xyfx limiter kernels: the ceiling is the LIMITER's −0.3 dB, scalar and vector agree bit for bit",
+          "[xyfx][limiter]")
+{
+    namespace xl = dsp::xy_limiter;
+    CHECK(xl::kCeiling == static_cast<float>(std::pow(10.0, -0.3 / 20.0)));
+    CHECK(xl::targetFor(0.5f) == 1.0f);
+    CHECK(xl::targetFor(xl::kCeiling) == 1.0f);
+    CHECK(xl::targetFor(2.0f) == xl::kCeiling / 2.0f);
+    constexpr float kG0[] = {1.0f, 0.5f, 0.11f}, kStep[] = {-0.01f, 0.0f, 0.002f};
+    for (const int n : {0, 1, 3, 4, 5, 63, 64, 65, 128})
+    {
+        INFO(n);
+        std::vector<float> l(static_cast<std::size_t>(n)), r(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) // [-2, 2), plus the ceiling's own edges
+        {
+            const auto u = static_cast<std::uint32_t>(i * 2654435761u);
+            l[static_cast<std::size_t>(i)] = static_cast<float>(u >> 8) / 8388608.0f - 2.0f;
+            r[static_cast<std::size_t>(i)] = -l[static_cast<std::size_t>(i)];
+        }
+        if (n > 2)
+        {
+            l[0] = xl::kCeiling;
+            l[1] = -xl::kCeiling;
+            r[0] = xl::kCeiling * 1.000001f;
+            r[1] = -xl::kCeiling * 1.000001f;
+        }
+        for (const float g0 : kG0)
+            for (const float step : kStep)
+            {
+                auto a = l, b = r, c = l, e = r;
+                xl::scalar::applyRamp(a.data(), b.data(), n, g0, step);
+                xl::vec::applyRamp(c.data(), e.data(), n, g0, step);
+                CHECK(a == c); // element-wise ==: bit for bit (and UBSan-clean at n = 0)
+                CHECK(b == e);
+                for (int i = 0; i < n; ++i)
+                {
+                    CHECK(std::fabs(c[static_cast<std::size_t>(i)]) <= xl::kCeiling);
+                    CHECK(std::fabs(e[static_cast<std::size_t>(i)]) <= xl::kCeiling);
+                }
+            }
     }
 }

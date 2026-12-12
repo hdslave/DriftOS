@@ -11,6 +11,11 @@
 // XY FX's own effects (LOOPER here; NOISE SWEEP, SWEEP, BEAT REPEAT, GATE, TAPE STOP, ECHO OUT, SPIRAL and PING-PONG in
 // XyOwn.h) run without a library processor; BEAT REPEAT and TAPE STOP read the LOOPER's ring.
 //
+// The safety limiter (LIMITER, on by default) watches the wet signal: a zero-latency stereo peak limiter
+// (dsp/kernels/xy_limiter_kernels.h: instant attack, a 50 ms release, a fixed −0.3 dBFS ceiling, NEON on the unit),
+// so a runaway effect — a resonant filter sweep, a self-oscillating feedback — cannot blow out the bus. Under the
+// ceiling at unity gain it is bit-transparent; off, the wet signal passes untouched.
+//
 // A pair (FILTER / REVERB, FILTER / DELAY) runs two effects in series on two Master processors: knobs 0–5 are the
 // first's, 6–11 the second's (kXyKnobs); by default X sweeps the filter and Y the second effect's MIX.
 //
@@ -139,6 +144,7 @@ enum class XyField : std::uint8_t
     Option,  // b = effect × 16 + which (0–7: the first effect's descriptor option, 8–15: a pair's second's), value
     Reverse, // 0 / 1: LOOPER plays backwards
     Output,  // OutputAssign index: 0 MASTER, 1–4 stereo pairs, 5–12 single jacks
+    Limiter, // 0 / 1: the safety limiter on the wet signal (on by default)
     Count
 };
 
@@ -190,6 +196,8 @@ public:
         return defaults_[static_cast<std::size_t>(effect)].options[which];
     }
     float releaseMs() const noexcept { return releaseMs_; }
+    bool limiter() const noexcept { return limiter_; } // the safety limiter on the wet signal
+    float limiterGain() const noexcept { return limGain_; } // its current gain (tests)
     std::int64_t loopAnchor() const noexcept { return anchor_; } // LOOPER: the loop's first frame (absolute)
     int loopFrames() const noexcept { return loopLen_; }
     std::int64_t frame() const noexcept { return frame_; } // the next block's first frame (absolute)
@@ -218,6 +226,7 @@ private:
     bool playable() const noexcept { return processorless() || type() >= 0; }
     float ownKnob(int k) const noexcept; // an own effect's knob: the axis on it, else its default
     void startOwn() noexcept;            // a new play of an own effect (the loop's anchor, the states)
+    void limitBlock(float* l, float* r) noexcept; // the safety limiter on the wet block (in place)
     void tapeBlock(float* l, float* r) noexcept; // TAPE STOP
     void startLoop() noexcept;                    // the anchor: the nearest beat (or now)
     // The loop's output for this block (in place): LOOPER and BEAT REPEAT (decay: each repeat's gain falls by it).
@@ -254,6 +263,9 @@ private:
     float repeatGain_ = 1.0f;                  // BEAT REPEAT: the current repeat's gain (DECAY)
     std::int64_t tapeElapsed_ = 0;             // TAPE STOP: frames since the touch
     XyOwnFx own_;                              // NOISE SWEEP, SWEEP, GATE, ECHO OUT, SPIRAL, PING-PONG
+    bool limiter_ = true;                      // the safety limiter on the wet signal (on by default)
+    float limGain_ = 1.0f;                      // its current gain (1 = transparent)
+    float limRel_ = 0.97368574f; // lint-ok: one block of the 50 ms release at 48 kHz until prepare
     alignas(16) float dryL_[kBlockFrames] {};
     alignas(16) float dryR_[kBlockFrames] {};
 };
