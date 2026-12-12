@@ -28,9 +28,9 @@ Tap `GENERATE` on the SEQUENCE switch or tap the knob strip tab. `SHIFT + STRIP 
 - REMOVE (`seq.gen.remove`, a = track, b = 0 for Zularic or 1 for Woggle) restores EUCLID and BODY or sets WOGGLE and BURST to zero in one undo step. It preserves the Euclidean controls, clock settings, seed and programmed steps.
 - Views read: `sequence` (SequenceView.h) and `generate` (GenerateView.h).
 
-Target locks (columns 1–3 while targets exist) are written with `ParamSource::setLock(key, trackScope, step, value)`, step = the pattern step 1–128; v1 grouped one turn's writes into one undo step (the domain's to group).
+Selected steps stay selected across bars of the same track and pattern. The status line counts the selection and shows how many steps are on the current bar when others are selected elsewhere. Changing track, scene, pattern or project clears the selection. Turning a knob in columns 1–3 writes the affected locks together through `ParamSource::setLocks` so one undo restores the entire edit. OFFSET starts from each step's own timing. An explicit lock takes priority over a recorded offset or count.
 
-View read: `sequence` (SequenceView.h): pattern length, the selected track's cells, the playing step (on the track's own loop when it has one), the track's loop, RATE and the pattern's RESET.
+The `sequence` view supplies the grid and playing step. The knob strip uses `sequence.controls` for the selected track's stored timing, loop, RATE and RESET between frames. Only an unlocked count that may have a generated burst needs the full grid.
 
 SHIFT page (SEQUENCE SHIFT): while SHIFT is held, the on-screen BAR buttons select bars 5–8; bars past the pattern length are disabled. The strip shows CONDITION on column 2 (`seq.condition`), PROBABILITY on column 3 (`seq.probability`) and POLYMETER's RESET · RATE · LENGTH on columns 4–6 (screen columns `seq.reset`, `seq.rate`, `seq.loopLength`); LENGTH runs 1 to the steps left after the loop's first step. The grid dims the steps outside the selected track's loop.
 
