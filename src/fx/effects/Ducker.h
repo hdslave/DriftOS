@@ -1,7 +1,7 @@
 // Ducker (spec 02-features/effects/ducker.md FX-1210…1282; research docs/effects/ducker.md, CC BY 4.0).
 // A sequencer-triggered gain envelope with NO audio key: on every sounding trigger of the Source track the gain falls
 // from 1 to 1 − Depth over the attack and rises back to 1 over the release, along the curves c = 100^(2v − 1).
-// Operation for operation the MIT model tools/fx/ducker.py (slot 25 `process`, the update 0xf6630, the attack and
+// Reference profile follows the MIT model tools/fx/ducker.py (slot 25 `process`, the update 0xf6630, the attack and
 // release segments, the retrigger re-entry), with std::pow / std::log10 in double rounded to float where the model
 // uses its correctly rounded pow and its fdlibm log10f port (goldens at 1e-6).
 //
@@ -23,6 +23,8 @@
 // Quirks (FX-052/053, per-effect bits of the quirk mask): kQuirkEdgeTrigger = FX-1280 (TRIGGER acts on an off → on
 // edge, so a trigger in the block after a block that fired is missed; Sixteen: every block's trigger fires),
 // kQuirkNoClamp = FX-1225 (Sixteen clamps g at 0). FX-1281 is not reproduced, FX-1282 unreachable (Source clamped).
+// kQuirkRetrigger keeps reference re-entry at block start with the old curve phase. Normally a retrigger starts
+// at its sample offset and sweeps from the current gain to the floor over the selected attack time.
 // The reference constructor leaves the attack/release lengths at 44 samples / step 1.0 until ATTACK, RELEASE,
 // SYNC or BPM changes; a first parameter set equal to those constructor values (e.g. ATTACK 0.5 = 500 ms) would keep
 // them. Sixteen marks the lengths dirty when the instance is prepared or cleared, so they always follow the parameters.
@@ -56,6 +58,7 @@ public:
     };
     static constexpr std::uint32_t kQuirkEdgeTrigger = 1u << 0; // FX-1280
     static constexpr std::uint32_t kQuirkNoClamp = 1u << 1;     // FX-1225
+    static constexpr std::uint32_t kQuirkRetrigger = 1u << 2;
     static constexpr int kStep = 11;                            // control-point spacing (samples)
 
     void prepare(double sampleRate, int maxBlock) override;
@@ -63,10 +66,15 @@ public:
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override;
     void process(float* left, float* right, const ProcessContext&) noexcept override;
+    bool needsSilentInput(const ProcessContext& ctx) const noexcept override
+    {
+        return state_ != 0 || triggeredBy(ctx);
+    }
     void setQuirkProfile(std::uint32_t mask) noexcept override
     {
         edgeTrigger_ = (mask & kQuirkEdgeTrigger) != 0;
         clampGain_ = (mask & kQuirkNoClamp) == 0;
+        legacyRetrigger_ = (mask & kQuirkRetrigger) != 0;
     }
     float telemetry(int which) const noexcept override;
 
@@ -90,12 +98,17 @@ private:
     };
 
     template <bool Vec> void run(float* left, float* right, float bpm, bool trigger, int offset) noexcept;
+    bool triggeredBy(const ProcessContext& ctx) const noexcept
+    {
+        const auto bit = 1u << source_;
+        return (ctx.triggerMask & bit) != 0 && (followMidi_ || (ctx.midiTrackMask & bit) == 0);
+    }
     void update() noexcept;
     int attackSeg(int pos, int n) noexcept;  // returns the new pos (n consumed through n_)
     int releaseSeg(int pos, int n) noexcept;
     void retriggerPhase() noexcept;
     void clear() noexcept;
-    bool computeTrace() noexcept; // fills gbuf_; false when the whole block passes unchanged
+    void traceRange(int pos, int n) noexcept;
 
     Lin p_[base::kKnobs]{{0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {0.0f, 0.0f}, {0.0f, 0.0f}};
     Lin bpmP_{120.0f, 120.0f};
@@ -104,6 +117,9 @@ private:
     int offsetCur_ = 0;
     int source_ = 0;
     bool followMidi_ = false, edgeTrigger_ = false, clampGain_ = true;
+
+    bool legacyRetrigger_ = false;
+    float startReduction01_ = 0.0f; // fraction of DEPTH already reached at the start of this attack
 
     // ducker.py fields (+0x544 … +0x594)
     float attack_ = 0.5f, release_ = 0.5f, ca_ = 1.0f, cr_ = 1.0f, depth_ = 0.0f, bpm_ = 120.0f;

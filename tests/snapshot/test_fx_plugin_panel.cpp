@@ -252,7 +252,13 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     REQUIRE(p.image() != nullptr);
     const auto compact = p.image()->rect;
     CHECK(compact.w == Catch::Approx(540 * gui::touch::kToCanvas));
+    CHECK(compact.y >= 280); // below the device row and its margin
+    CHECK(compact.bottom() <= gui::layout::contentBottom);
     CHECK(compact.w / compact.h == Catch::Approx(780.0 / 285.0));
+    p.tap(1220, 268); // bottom of device six, above the plug-in rail
+    REQUIRE(p.last("fx.toggleBypass") != nullptr);
+    CHECK(p.last("fx.toggleBypass")->a == static_cast<int>(slot));
+    CHECK(p.count("fx.plugin.touch") == 0);
     p.touch(compact.x + compact.w / 2, compact.y + compact.h / 2, gui::touch::kDown);
     const auto* touch = p.last("fx.plugin.touch");
     REQUIRE(touch != nullptr);
@@ -274,12 +280,12 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     REQUIRE(p.shell->current().id == "track.rack");
     const auto touchCount = p.count("fx.plugin.touch");
     REQUIRE(p.drew("XY PAD"));
-    p.tap(1190, 456);
+    p.tap(1190, 520); // lower edge of XY PAD, above the plug and remove keys
     REQUIRE(p.shell->current().id == "track.rack.xy");
     p.shell->back();
     p.settle();
     CHECK(p.shell->state().rackSlot == slot);
-    p.tap(1088, 580); // newly enlarged plug key
+    p.tap(1088, 620); // plug key
     REQUIRE(p.drew("SELECT EFFECT PLUGIN"));
     p.shell->back();
     p.settle();
@@ -309,7 +315,7 @@ TEST_CASE("fx plugin panel: the device chain opens a plug-in editor and BACK ret
     REQUIRE(p.shell->current().id == "track.rack.editor");
     p.shell->back();
     p.settle();
-    p.tap(1120, 580); // newly enlarged × key
+    p.tap(1120, 620); // × key
     REQUIRE(p.last("fx.pluginSelect") != nullptr);
     CHECK(p.last("fx.pluginSelect")->a == static_cast<int>(slot));
     CHECK(p.last("fx.pluginSelect")->c == -1);
@@ -1337,7 +1343,7 @@ TEST_CASE("rack: an empty device offers ADD EFFECT beside ADD PLUG-IN; a tap or 
     p.shell->state().rackSlot = base::FxSlot::Fx1;
     REQUIRE(p.shell->open("track.rack"));
     p.settle();
-    const gui::RectF effect{384, 348, 256, 152}, plug{656, 348, 256, 152};
+    const gui::RectF effect{384, 374, 256, 152}, plug{656, 374, 256, 152};
     const auto in = [&](std::string_view label, gui::RectF r) {
         return std::ranges::any_of(p.texts(label), [&](const auto* c) {
             return c->rect.x >= r.x && c->rect.x < r.right() && c->rect.y >= r.y && c->rect.y < r.bottom();
