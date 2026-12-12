@@ -1,5 +1,4 @@
-// Low words of four successive Q32.32 positions. Adding four steps modulo 2^32 advances the
-// fractions exactly, even in reverse. The caller keeps the 64-bit positions for the sample indices.
+// Four-frame sample interpolation helpers.
 #pragma once
 
 #include "base/simd/F32x4.h"
@@ -8,6 +7,24 @@
 
 namespace base::simd
 {
+// Each input holds the four taps of one output frame. Put corresponding taps in the same vector.
+APP_ALWAYS_INLINE void transposeTaps(F32x4& a, F32x4& b, F32x4& c, F32x4& d) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    // ARMv7 can interleave both halves in one VZIP. Pair even and odd frames first, then merge them.
+    const auto ac = vzipq_f32(a.v, c.v), bd = vzipq_f32(b.v, d.v);
+    const auto lo = vzipq_f32(ac.val[0], bd.val[0]), hi = vzipq_f32(ac.val[1], bd.val[1]);
+    a.v = lo.val[0];
+    b.v = lo.val[1];
+    c.v = hi.val[0];
+    d.v = hi.val[1];
+#else
+    transpose4(a, b, c, d);
+#endif
+}
+
+// Low words of four successive Q32.32 positions. Adding four steps modulo 2^32 advances the
+// fractions exactly, even in reverse. The caller keeps the 64-bit positions for the sample indices.
 class FractionRamp
 {
 public:

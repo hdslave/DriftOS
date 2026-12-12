@@ -3,6 +3,7 @@
 // out-of-bounds read) and the sinc16 quality mode.
 #include "VoiceHarness.h"
 
+#include "base/simd/Interpolation.h"
 #include "engine/voice/InterpKernels.h"
 #include "engine/voice/Interpolators.h"
 
@@ -11,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -98,6 +100,30 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
         }
     }
     CHECK(mismatches == 0);
+}
+
+TEST_CASE("voice.hermite: tap transpose preserves frame order and all sample bits", "[voice][interp][simd]")
+{
+    using base::simd::F32x4;
+    constexpr std::uint32_t bits[4][4] {{0u, 0x80000000u, 1u, 0x80000001u},
+                                        {0x3f800000u, 0xbf800000u, 0x7f800000u, 0xff800000u},
+                                        {0x7fc12345u, 0xffc12345u, 0x007fffffu, 0x807fffffu},
+                                        {0x12345678u, 0xabcdef01u, 0x7f7fffffu, 0xff7fffffu}};
+    F32x4 rows[4];
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        float taps[4];
+        std::memcpy(taps, bits[frame], sizeof taps);
+        rows[frame] = F32x4::load(taps);
+    }
+    base::simd::transposeTaps(rows[0], rows[1], rows[2], rows[3]);
+    for (int tap = 0; tap < 4; ++tap)
+    {
+        float frames[4];
+        rows[tap].store(frames);
+        for (int frame = 0; frame < 4; ++frame)
+            CHECK(std::bit_cast<std::uint32_t>(frames[frame]) == bits[frame][tap]);
+    }
 }
 
 TEST_CASE("voice.hermite: Q32 fractions round and wrap identically in both directions", "[voice][interp][simd]")

@@ -1,9 +1,10 @@
 #include "engine/voice/InterpKernels.h"
 
 #include "base/simd/F32x4.h"
-#include "base/simd/Fractions.h"
+#include "base/simd/Interpolation.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 
@@ -52,12 +53,12 @@ using base::simd::F32x4;
 
 // One channel's 4 output frames: rows a…d are the taps of frames 0…3; transposed, row m holds tap m of every frame.
 // Summed in the scalar reference's order: ((t0·wm1 + t1·w0) + t2·w1) + t3·w2.
-APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::int64_t (&i)[4], F32x4 wm1, F32x4 w0, F32x4 w1,
+APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::ptrdiff_t (&i)[4], F32x4 wm1, F32x4 w0, F32x4 w1,
                                      F32x4 w2) noexcept
 {
-    F32x4 t0 = F32x4::load(s + i[0] - 1), t1 = F32x4::load(s + i[1] - 1);
-    F32x4 t2 = F32x4::load(s + i[2] - 1), t3 = F32x4::load(s + i[3] - 1);
-    base::simd::transpose4(t0, t1, t2, t3);
+    F32x4 t0 = F32x4::load(s + i[0]), t1 = F32x4::load(s + i[1]);
+    F32x4 t2 = F32x4::load(s + i[2]), t3 = F32x4::load(s + i[3]);
+    base::simd::transposeTaps(t0, t1, t2, t3);
     return t0 * wm1 + t1 * w0 + t2 * w1 + t3 * w2;
 }
 
@@ -78,7 +79,9 @@ void hermiteBody(const float* const* src, Fixed& pos, Fixed step, float* const* 
         const F32x4 x = fractions.next([&] {
             return F32x4::set(fractionOf(p), fractionOf(p1), fractionOf(p2), fractionOf(p3));
         });
-        const std::int64_t i[4] = {indexOf(p), indexOf(p1), indexOf(p2), indexOf(p3)};
+        // Both channels use the same first tap. Keep positions in Q32.32 until the address calculation.
+        const auto first = [](Fixed at) { return static_cast<std::ptrdiff_t>(indexOf(at) - 1); };
+        const std::ptrdiff_t i[4] = {first(p), first(p1), first(p2), first(p3)};
         p = p3 + step;
         // hermiteWeights() lane by lane, the same operations in the same order
         const F32x4 x2 = x * x;

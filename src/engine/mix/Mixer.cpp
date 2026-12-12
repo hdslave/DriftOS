@@ -314,11 +314,20 @@ void Mixer::setStrip(int scene, int track, const StripParams& p, int frame) noex
 {
     if (scene < 0 || scene >= kScenes || track < 0 || track >= kTracks)
         return;
-    params_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)] = sanitise(p);
+    auto& stored = params_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
+    const auto next = sanitise(p);
     if (scene != scene_)
+    {
+        stored = next;
         return;
-    retarget(track, frame);
-    updateGates(frame);
+    }
+    const auto previous = stored;
+    stored = next;
+    // A fader move only changes this strip's ramps. Mute, solo and mute mode affect the whole mix.
+    if (previous.volume != stored.volume || previous.pan != stored.pan || previous.send != stored.send)
+        retarget(track, frame);
+    if (previous.mute != stored.mute || previous.solo != stored.solo || previous.stopSteps != stored.stopSteps)
+        updateGates(frame);
 }
 
 void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
