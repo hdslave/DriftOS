@@ -223,6 +223,9 @@ public:
     // allocate in its audio-thread calls (CLAP's offline render), which APP_RT_CHECKS then allows for those calls.
     bool setOfflineRender(bool offline);
     std::uint32_t latency() const noexcept { return latency_; }
+    // Audio thread, after process(): the tail extension's last answer in frames; -1 without the extension,
+    // INT32_MAX for an infinite tail (CLAP: any answer of INT32_MAX or more).
+    int tailFrames() const noexcept;
     NoteDialect noteDialect() const noexcept { return dialect_; }
     bool acceptsMidi() const noexcept { return midiToo_; }
     const PortLayout& ports() const noexcept { return ports_; }

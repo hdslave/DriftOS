@@ -66,6 +66,7 @@ public:
     // The FX slot's calls (fx::HostedEffect).
     void process(const ::fx::ProcessContext& ctx, float* l, float* r) noexcept override;
     int latencySamples() const noexcept override { return static_cast<int>(latency()); }
+    int tailFrames() const noexcept override { return instance_->tailFrames(); }
     const void* library() const noexcept override { return instance_->library(); }
     void drop(const ::fx::ProcessContext& ctx) noexcept override;
 

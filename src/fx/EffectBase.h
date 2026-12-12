@@ -37,6 +37,10 @@ public:
     virtual void process(float* left, float* right, const ProcessContext&) noexcept = 0;
     virtual int latencySamples() const noexcept { return 0; }     // non-zero only with look-ahead (2 ms)
     virtual void retrigger() noexcept {}                          // FX-089/090: transport start, pad/step retrigger
+    // FX sleep (FxProcessor): frames of silent output this instance can hold before more sound is due (an echo, a
+    // hosted plug-in's tail); -1 = the descriptor's quietWindowMs only, kNeverQuiet = never treat it as silent.
+    static constexpr int kNeverQuiet = 0x7fffffff;
+    virtual int quietWindowFrames() const noexcept { return -1; } // audio thread
     virtual void setQuirkProfile(std::uint32_t mask) noexcept { (void) mask; } // FX-052…055: reference quirks on/off (parity mode)
     virtual float telemetry(int which) const noexcept { (void) which; return 0; } // UID-834: gain reduction, duck envelope (UI reads
                                                                     // via the meter feed, never directly)

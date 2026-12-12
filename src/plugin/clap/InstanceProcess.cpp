@@ -293,6 +293,13 @@ void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, 
         stopProcessing();
 }
 
+int Instance::tailFrames() const noexcept
+{
+    if (tailExt_ == nullptr || tailExt_->get == nullptr)
+        return -1;
+    return tailFrames_ >= static_cast<std::uint32_t>(INT32_MAX) ? INT32_MAX : static_cast<int>(tailFrames_);
+}
+
 bool Instance::process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL,
                        float* outR) noexcept
 {
