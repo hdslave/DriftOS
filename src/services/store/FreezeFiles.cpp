@@ -49,6 +49,18 @@ fs::path rootOf(const Working& w)
     return w.root.empty() ? fs::path(base::os::tempDirectory()) : w.root;
 }
 
+// The root can be the shared temporary directory. Only sweep the names runFolder generates.
+bool runName(std::string_view name)
+{
+    if (! name.starts_with(kRunPrefix))
+        return false;
+    name.remove_prefix(kRunPrefix.size());
+    const auto dash = name.find('-');
+    const auto digits = [](std::string_view part)
+    { return ! part.empty() && part.find_first_not_of("0123456789") == std::string_view::npos; };
+    return dash != std::string_view::npos && digits(name.substr(0, dash)) && digits(name.substr(dash + 1));
+}
+
 // Removes the run folders under `root` that no process holds. Where the file system has no locks nothing is removed:
 // a folder in use could not be told apart.
 int sweep(const fs::path& root)
@@ -58,7 +70,7 @@ int sweep(const fs::path& root)
     for (fs::directory_iterator it(root, ec), end; ! ec && it != end; it.increment(ec))
     {
         std::error_code kind;
-        if (it->path().filename().string().starts_with(kRunPrefix) && it->is_directory(kind))
+        if (runName(it->path().filename().string()) && fs::is_directory(it->symlink_status(kind)))
             found.push_back(it->path());
     }
     int removed = 0;
@@ -77,7 +89,7 @@ int sweep(const fs::path& root)
 base::Result<fs::path> runFolder(Working& w)
 {
     std::error_code ec;
-    if (! w.run.empty() && fs::is_directory(w.run, ec))
+    if (! w.run.empty() && fs::is_directory(fs::symlink_status(w.run, ec)))
         return w.run;
     w.run.clear(); // never made, or removed under us (a cleaned temp folder): a new one
     const auto root = rootOf(w);
@@ -193,6 +205,8 @@ base::Result<model::FreezeAudio> open(const fs::path& bundle, const std::string&
     // A link or a special file is not a recording the bundle holds: never followed (a save never follows one either),
     // and never read (a pipe or a device could block the reader for good).
     std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(source.parent_path(), ec)))
+        return lost();
     if (const auto kind = fs::symlink_status(source, ec).type();
         kind != fs::file_type::regular && kind != fs::file_type::not_found && kind != fs::file_type::none)
         return lost();
@@ -221,9 +235,14 @@ base::Result<void> stage(const model::FreezeAudio& audio, const fs::path& stagin
     fs::create_directories(folder, ec);
     if (ec)
         return base::Result<void>::failure("Cannot save freeze recording", ec.message());
+    if (! fs::is_directory(fs::symlink_status(folder, ec)))
+        return base::Result<void>::failure("Cannot save freeze recording", folder.string());
     const auto dest = folder / (audio.id + ".wav");
-    if (fs::exists(dest, ec))
-        return {};
+    const auto status = fs::symlink_status(dest, ec);
+    if (fs::is_regular_file(status))
+        return {}; // another track already staged this recording
+    if (status.type() != fs::file_type::not_found)
+        return base::Result<void>::failure("Cannot save freeze recording", dest.string());
     return linkOrCopyFile(*audio.file, dest);
 }
 } // namespace services::store::freeze

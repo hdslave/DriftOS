@@ -151,6 +151,7 @@ TEST_CASE("freeze files: a link or a special file in a bundle in place of a reco
     fs::copy_file(*made.value().file, elsewhere);
     // A link to the same bytes outside the bundle.
     fs::create_symlink(elsewhere, bundle / "frozen" / (id + ".wav"));
+    CHECK_FALSE(freeze::stage(made.value(), bundle));
     auto linked = freeze::open(bundle, id);
     REQUIRE_FALSE(linked);
     CHECK(linked.error().message == freeze::kRecordingLost);
@@ -158,4 +159,43 @@ TEST_CASE("freeze files: a link or a special file in a bundle in place of a reco
     fs::remove(bundle / "frozen" / (id + ".wav"));
     fs::copy_file(elsewhere, bundle / "frozen" / (id + ".wav"));
     CHECK(freeze::open(bundle, id));
+}
+
+TEST_CASE("freeze files: cleanup leaves unrelated folders and links with the same prefix alone", "[services][freeze]")
+{
+    DefaultRoot restore;
+    const auto root = scratch("sweep");
+    const auto target = root / "other";
+    touch(target / "keep.wav");
+    const auto link = root / "sp16-freeze-1234-2";
+    fs::create_directory_symlink(target, link);
+    constexpr const char* keep[] = {"sp16-freeze-backup", "sp16-freeze-1234-1-old", "sp16-freeze-42-", "sp16-freeze--0"};
+    for (const auto* name : keep)
+        touch(root / name / "keep.wav");
+    touch(root / "sp16-freeze-1234-10" / "0" / "stale.wav");
+    CHECK(freeze::setWorkingRoot(root) == 1);
+    CHECK_FALSE(fs::exists(root / "sp16-freeze-1234-10"));
+    CHECK(fs::is_symlink(link));
+    CHECK(fs::is_regular_file(target / "keep.wav"));
+    for (const auto* name : keep)
+        CHECK(fs::is_regular_file(root / name / "keep.wav"));
+}
+
+TEST_CASE("freeze files: a linked recording folder is not part of the project", "[services][freeze]")
+{
+    DefaultRoot restore;
+    const auto root = scratch("folder-link");
+    freeze::setWorkingRoot(root / "work");
+    const auto wav = bytes("a recording");
+    auto made = freeze::create(wav);
+    REQUIRE(made);
+    const auto other = root / "Other.sixteen";
+    const auto bundle = root / "Song.sixteen";
+    REQUIRE(freeze::stage(made.value(), other));
+    fs::create_directories(bundle);
+    fs::create_directory_symlink(other / "frozen", bundle / "frozen");
+    CHECK_FALSE(freeze::stage(made.value(), bundle));
+    const auto opened = freeze::open(bundle, made.value().id);
+    REQUIRE_FALSE(opened);
+    CHECK(opened.error().message == freeze::kRecordingLost);
 }

@@ -1660,6 +1660,7 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         Thaw
     };
     auto scenario = Scenario::StopSteps;
+    bool velocitySensitive = true;
     SECTION("STOP STEPS silences the print until the next note (live, the preceding gate sounds on)")
     {
         scenario = Scenario::StopSteps;
@@ -1691,6 +1692,8 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     SECTION("thawing mid-gate restores and releases the locked chord")
     {
         scenario = Scenario::Thaw;
+        velocitySensitive = GENERATE(true, false);
+        CAPTURE(velocitySensitive);
     }
     const bool mute = scenario == Scenario::StopSteps || scenario == Scenario::LocatedStopSteps;
     const bool locate = scenario == Scenario::Locate;
@@ -1708,12 +1711,16 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     tr.midi.notes[0] = 60;
     if (mute)
         tr.muteMode = model::MuteMode::Steps;
-    if (thaw)
-        sc.patterns[0].setLock({0, kSynth, model::LockSlot::Note2, 7, model::LockChange::Revert});
     if (locate || midi || tonal || thaw)
     {
         sc.patterns[0].cells[kSynth] = {};
         sc.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
+    }
+    if (thaw)
+    {
+        tr.ampEnv.velocitySensitive = velocitySensitive;
+        sc.patterns[0].cells[kSynth][0].velocity = 40;
+        sc.patterns[0].setLock({0, kSynth, model::LockSlot::Note2, 7, model::LockChange::Revert});
     }
     if (locate || midi)
         sc.patterns[0].cells[kSynth][8].trig = model::Trig::Full;
@@ -1963,8 +1970,9 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         stop();
         cmd(engine::TransportCmd::Play);
         run(200);
-        float before = sample();
-        REQUIRE(before > 0.4f);
+        const float before = sample();
+        const float expected = velocitySensitive ? 0.5f * 40.0f / 127.0f : 0.5f;
+        REQUIRE(before == Catch::Approx(expected).margin(0.001));
         REQUIRE(router.command({"plugin.freeze", 0, kSynth, 0}));
         run(90);
         const auto after = sample();
