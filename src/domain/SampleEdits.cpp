@@ -23,7 +23,14 @@ model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
     model::Playback next = now.playback;
     next.sample = load.ref.id;
     const std::int64_t frames = std::max<std::int64_t>(0, load.frames);
-    if (load.keepRegion)
+    if (load.region)
+    {
+        const auto r = model::playback::clampRegion(*load.region, frames);
+        next.start = r.start;
+        next.loopStart = r.loopStart;
+        next.length = r.length;
+    }
+    else if (load.keepRegion)
     {
         next.start = std::clamp<std::int64_t>(next.start, 0, frames);
         next.length = std::clamp<std::int64_t>(next.length > 0 ? next.length : frames, 0, frames - next.start);

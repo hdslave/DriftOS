@@ -385,3 +385,25 @@ TEST_CASE("live retro: LIVE SAMPLING draws the pending take from the capture sta
     hub.status.liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Done));
     CHECK(seen().drew("NUDGE +0 ms"));
 }
+
+TEST_CASE("live retro: a source change clears the old waveform even while stopped", "[gui][sampling]")
+{
+    base::capture::CaptureRing ring;
+    REQUIRE(ring.allocate(16384));
+    std::array<float, 4096> input {};
+    input.fill(0.75f);
+    ring.write(input.data(), nullptr, 4096);
+    gui::LiveSamplingFeed f;
+    f.ring = &ring;
+    gui::RingView view;
+    view.setFeed(f);
+    view.update();
+    REQUIRE(view.peakAt(0) == 0.75f);
+    f.sourceStart = ring.head();
+    input.fill(0.25f);
+    ring.write(input.data(), nullptr, 4096);
+    view.setFeed(f);
+    view.update();
+    CHECK(view.peakAt(0) < 0.0f);
+    CHECK(view.peakAt(f.sourceStart) == 0.25f);
+}

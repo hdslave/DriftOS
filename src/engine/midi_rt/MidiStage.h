@@ -193,8 +193,8 @@ public:
 
 private:
     static constexpr int kTracksMask = base::kTracks - 1;
-    static void correction(void* self, double ppq, double& bpm, double& phase) noexcept;
-    void correct(double ppq, double& bpm, double& phase) noexcept;
+    static void correction(void* self, double ppq, double& bpm, double& phase, double& tempo) noexcept;
+    void correct(double ppq, double& bpm, double& phase, double& followed) noexcept;
     void updateFollowing() noexcept;
     // MidiInApply.cpp
     void handle(const DueEvent& d) noexcept;

@@ -179,12 +179,12 @@ void MidiStage::updateFollowing() noexcept
         event(static_cast<int>(EngineEvent::Kind::SyncTempo), 0, 0, 0, 0.0f);
 }
 
-void MidiStage::correction(void* self, double ppq, double& bpm, double& phase) noexcept
+void MidiStage::correction(void* self, double ppq, double& bpm, double& phase, double& tempo) noexcept
 {
-    static_cast<MidiStage*>(self)->correct(ppq, bpm, phase);
+    static_cast<MidiStage*>(self)->correct(ppq, bpm, phase, tempo);
 }
 
-void MidiStage::correct(double ppq, double& bpm, double& phase) noexcept
+void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed) noexcept
 {
     auto& tr = engine_->transport().transport();
     // NUDGE while following (FW setMidiNudgeOnUp/Down): a persistent offset of the phase, cleared by RESET.
@@ -257,6 +257,7 @@ void MidiStage::correct(double ppq, double& bpm, double& phase) noexcept
         }
     }
     bpm = b;
+    followed = tempo; // the bars' tempo (Transport::barBpm): the steer is left out
 }
 
 const BeatGrid& MidiStage::activeGrid() const noexcept

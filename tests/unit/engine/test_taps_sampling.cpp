@@ -6,6 +6,8 @@
 // frame a boundary takes (the sequencer's), a RETRO take's SOURCE, a SOURCE sent while a take records, the arm's
 // echo).
 #include "NoteRig.h"
+#include "SeqRig.h"
+#include "engine/transport/Transport.h"
 
 #include "base/rt/RealtimeContract.h"
 #include "engine/seq/ScenePatternSwitcher.h"
@@ -51,6 +53,7 @@ struct Rig
     std::int64_t block = 0;      // blocks run (= ring head / kBlockFrames)
     std::int64_t playFrames = 0; // transport frames since PLAY
     double bpm = kBpm;
+    double barBpm = 0.0; // the bars' tempo (BlockContext::barBpm; 0 = bpm)
     bool playing = false, wasPlaying = false;
     alignas(16) std::array<float, kBlockFrames> inL {}, inR {}, tapL {}, tapR {};
     InputFn input;
@@ -88,6 +91,7 @@ struct Rig
         ctx.sampleRate = kFs;
         const double ppf = bpm / 60.0 / kFs;
         ctx.bpm = bpm;
+        ctx.barBpm = barBpm;
         ctx.playing = playing;
         ctx.startedThisBlock = playing && ! wasPlaying;
         ctx.stoppedThisBlock = ! playing && wasPlaying;
@@ -145,6 +149,21 @@ TEST_CASE("taps.sampling: REC LENGTH n bars is exactly n × 4 × 60 / BPM × fs 
     CHECK(rig.head() - kBlockFrames < rig.st->takeEnd());
     CHECK(rig.hub->status.state.load() == static_cast<int>(RecState::Done));
     CHECK(rig.hub->status.takeEnd.load() == rig.st->takeEnd());
+}
+
+TEST_CASE("taps.sampling: REC LENGTH n bars lasts them at the bars' tempo, a followed clock's without the steer "
+          "that holds its phase, not at the block's steered tempo", "[engine][taps]")
+{
+    Rig rig;
+    rig.bpm = 122.4; // the block's tempo: 120 steered 2 % ahead
+    rig.barBpm = kBpm;
+    rig.run(3);
+    rig.st->setLengthBars(2);
+    rig.st->rec(true, 1, 5);
+    rig.step();
+    REQUIRE(rig.st->state() == RecState::Recording);
+    CHECK(rig.st->takeEnd() == rig.st->takeStart() + 8 * kBeat); // not 8 beats at 122.4 (172,941 frames)
+    CHECK(rig.hub->status.takeBpm.load() == 120.0f);
 }
 
 TEST_CASE("taps.sampling: OFF runs until REC again (at most 32 s); a standby REC cancels", "[engine][taps]")
@@ -601,61 +620,164 @@ TEST_CASE("taps.live: the next boundary follows PATTERN QUANTIZE, a queued switc
     CHECK(next(SwitchUnit::Pattern) == Catch::Approx(32.0));
 }
 
-TEST_CASE("taps.live: a boundary takes the frame the sequencer plays it on: rounded up, one less than a frame before "
-          "the block is its frame 0, PPQ 0 in the block that ends a count-in too", "[engine][taps]")
+TEST_CASE("taps.live: a fractional boundary belongs to the frame containing it, including frame 63", "[engine][taps]")
 {
     using engine::seq::SwitchUnit;
-    namespace mt = model::musictime;
     engine::BlockContext ctx;
-    ctx.sampleRate = kFs;
-    ctx.bpm = kBpm;
     ctx.playing = true;
     engine::BlockBuffers::Timing t;
-    t.patternStartPpq = 0.0;
-    const auto at = [&](double p0)
-    {
+    const auto at = [&](double p0) {
         ctx.ppqStart = p0;
         ctx.ppqEnd = p0 + kBlockFrames * kPpf;
     };
-    // Beat 22 at frame 31.5 of the block: frame 32, where the sequencer plays it (not 31, in the step before).
-    at(22.0 - 31.5 * kPpf);
     for (const auto u : {SwitchUnit::Step, SwitchUnit::Beat})
     {
-        CAPTURE(static_cast<int>(u));
-        CHECK(boundaryFrame(ctx, t, u, 128) == 32);
-        CHECK(boundaryFrame(ctx, t, u, 128) == mt::frameOf(22.0, ctx.ppqStart, kPpf));
-        CHECK(nextBoundaryPpq(ctx, t, u, 128) == Catch::Approx(22.0));
+        at(22.0 - 31.5 * kPpf);
+        CHECK(boundaryFrame(ctx, t, u, 128) == 31);
+        at(22.0 - 63.25 * kPpf);
+        CHECK(boundaryFrame(ctx, t, u, 128) == 63);
+        at(ctx.ppqEnd);
+        CHECK(boundaryFrame(ctx, t, u, 128) == -1);
+        CHECK(nextBoundaryPpq(ctx, t, u, 128) > 22.0);
     }
-    // 0.94 frame before the block: the sequencer plays it on this block's frame 0 (the block before did not have
-    // it), so the take starts there, not a beat later.
-    at(22.0 + 0.94 * kPpf);
-    REQUIRE(mt::inBlock(22.0, ctx.ppqStart, kPpf, kBlockFrames));
-    CHECK(boundaryFrame(ctx, t, SwitchUnit::Beat, 128) == 0);
-    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Beat, 128) == Catch::Approx(22.0));
-    at(22.0 + 0.94 * kPpf - kBlockFrames * kPpf); // the block before: not its own
-    CHECK(boundaryFrame(ctx, t, SwitchUnit::Beat, 128) == -1);
-    // A whole frame before: the block before's last frame; this block's boundary is the next beat.
-    at(22.0 + kPpf);
-    CHECK(boundaryFrame(ctx, t, SwitchUnit::Beat, 128) == -1);
-    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Beat, 128) == Catch::Approx(23.0));
-    // PATTERN: the pass that started 0.94 frame before the block starts on its frame 0, not a pass later.
     t.patternStartPpq = 32.0;
     at(32.0 + 0.94 * kPpf);
-    CHECK(boundaryFrame(ctx, t, SwitchUnit::Pattern, 128) == 0);
-    CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Pattern, 128) == Catch::Approx(32.0));
-    at(32.0 + 1.5 * kPpf); // under way: the pass end
     CHECK(boundaryFrame(ctx, t, SwitchUnit::Pattern, 128) == -1);
     CHECK(nextBoundaryPpq(ctx, t, SwitchUnit::Pattern, 128) == Catch::Approx(64.0));
-    // The block that ends a count-in with PPQ 0 at frame 31.5: playback's first frame, 32, under every unit (the
-    // transport's own start frame, mt::frameOf).
-    t.patternStartPpq = 0.0;
-    at(-31.5 * kPpf);
-    for (const auto u : {SwitchUnit::Off, SwitchUnit::Step, SwitchUnit::Beat, SwitchUnit::Bar, SwitchUnit::Pattern})
+}
+
+TEST_CASE("taps.live: starts respect the transport edge for count-in and MIDI Continue", "[engine][taps]")
+{
+    using engine::seq::SwitchUnit;
+    const double ppq = GENERATE(0.0, 3.0, 3.25);
+    const double offset = GENERATE(31.5, 37.0);
+    engine::transport::Transport transport;
+    transport.prepare(kFs);
+    transport.startAt(ppq, offset, kBpm);
+    engine::BlockContext ctx;
+    transport.advance(ctx);
+    engine::BlockBuffers::Timing timing;
+    engine::seq::ScenePatternSwitcher sw;
+    sw.advance(ctx, timing);
+    REQUIRE(ctx.startedThisBlock);
+    REQUIRE(ctx.startFrame == static_cast<int>(std::ceil(offset)));
+    for (const auto unit : {SwitchUnit::Off, SwitchUnit::Step, SwitchUnit::Beat, SwitchUnit::Bar, SwitchUnit::Pattern})
     {
-        CAPTURE(static_cast<int>(u));
-        CHECK(boundaryFrame(ctx, t, u, 128) == 32);
-        CHECK(nextBoundaryPpq(ctx, t, u, 128) == Catch::Approx(0.0).margin(1e-12));
+        const bool due = unit == SwitchUnit::Off || unit == SwitchUnit::Step || ppq == 0.0 ||
+                         (unit == SwitchUnit::Beat && ppq == 3.0);
+        CHECK(boundaryFrame(ctx, timing, unit, 16) == (due ? ctx.startFrame : -1));
     }
+    CHECK(nextBoundaryPpq(ctx, timing, SwitchUnit::Off, 16) == Catch::Approx(ppq));
+}
+
+TEST_CASE("taps.live: RESAMPLE and RETRO end or start exactly at the sequencer hit and the preview", "[engine][taps]")
+{
+    using engine::seq::SwitchUnit;
+    const bool queued = GENERATE(false, true);
+    const bool retro = GENERATE(false, true);
+    auto seq = std::make_unique<seqtest::Rig>();
+    seq->sw.setUnit(SwitchUnit::Step);
+    seq->setPattern(0, 0, seqtest::pattern(16, 1, {1}));
+    seq->setPattern(0, 1, seqtest::pattern(16, 1, {0}));
+    seq->clock.play();
+    Rig rig;
+    rig.st->setSource(kSourceResample);
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setRetro(retro);
+    live.setLengthIndex(0);
+    std::int64_t hit = -1;
+    for (int k = 0; k < 100 && hit < 0; ++k)
+    {
+        if (k == 1)
+        {
+            live.arm(0, 3);
+            if (queued)
+                seq->sw.request(0, 1);
+        }
+        const auto c = seq->clock.next();
+        seq->sw.advance(c, seq->timing);
+        rig.st->schedule(c, seq->timing, seq->sw, &seq->router);
+        seq->seq.collect(c, seq->timing, seq->router);
+        rig.tapL.fill(0.0f);
+        for (const auto& e : seq->router.pendingEvents())
+            if (e.kind == engine::notes::NoteKind::On && e.track == 1)
+            {
+                hit = rig.head() + e.frame;
+                rig.tapL[e.frame] = 0.75f;
+            }
+        seq->router.process();
+        rig.st->capture(c, *rig.b, rig.tapL.data(), nullptr, 0);
+    }
+    REQUIRE(hit == 5512);
+    const auto boundary = live.take().start + (retro ? live.take().length : 0);
+    REQUIRE(boundary == hit);
+    CHECK(rig.hub->status.liveNextAt.load() == hit);
+    float edge = 0;
+    REQUIRE(rig.hub->ring.read(boundary - (retro ? 1 : 0), 1, &edge, nullptr));
+    CHECK(edge == (retro ? 0.0f : 0.75f));
+}
+
+TEST_CASE("taps.live: the selected tap and its latency apply on the first recording block", "[engine][taps]")
+{
+    using engine::seq::SwitchUnit;
+    const bool retro = GENERATE(false, true);
+    Rig rig;
+    rig.input = [](auto, float& l, float& r) { l = r = 0.25f; };
+    rig.tapL.fill(0.75f);
+    rig.tap = rig.tapL.data();
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setRetro(retro);
+    live.setLengthIndex(2);
+    rig.playing = true;
+    rig.sw.setUnit(retro ? SwitchUnit::Beat : SwitchUnit::Off);
+    if (retro)
+        rig.run(400); // old LINE IN history, now between beats
+    const auto change = rig.head();
+    rig.st->setSource(kSourceResample);
+    live.arm(0, 3);
+    rig.step();
+    REQUIRE(rig.hub->status.latency.load() == 0);
+    if (retro)
+        rig.st->setSource(model::input::kCodeLineL); // deferred while waiting for the beat
+    rig.run(400);
+    base::capture::FinishedTake f;
+    REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+    CHECK(f.sourceStart == change);
+    CHECK(f.start == (retro ? kBeat : 0));
+    CHECK(f.channels == 2);
+    float x = 0;
+    REQUIRE(rig.hub->ring.read(change, 1, &x, nullptr));
+    CHECK(x == 0.75f);
+    REQUIRE(rig.hub->ring.read(f.start + f.length - 1, 1, &x, nullptr));
+    CHECK(x == 0.75f);
+    if (retro)
+    {
+        CHECK(rig.hub->status.ringChannels.load() == 1);
+        CHECK(rig.hub->status.validUntil(f) == rig.hub->status.sourceStart.load());
+    }
+}
+
+TEST_CASE("taps.live: a delayed loop trigger cannot fire in a different scene", "[engine][taps]")
+{
+    Rig rig;
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setRetro(true);
+    live.setLoopAfterRec(true);
+    rig.sw.setUnit(engine::seq::SwitchUnit::Off);
+    rig.playing = true;
+    live.arm(0, 3);
+    rig.step();
+    REQUIRE(live.state() == LiveState::Done);
+    rig.timing.scene = 1;
+    rig.notes->router.setScene(1);
+    rig.step();
+    live.takeReady(3, live.seq());
+    rig.step();
+    CHECK(rig.notes->router.pendingEvents().empty());
+    CHECK(live.state() == LiveState::Done);
 }
 
 TEST_CASE("taps.live: the published next window is where the take records, under every PATTERN QUANTIZE, in an "
@@ -665,7 +787,7 @@ TEST_CASE("taps.live: the published next window is where the take records, under
     const auto unit = GENERATE(SwitchUnit::Off, SwitchUnit::Step, SwitchUnit::Beat, SwitchUnit::Bar,
                                SwitchUnit::Pattern);
     const bool retro = GENERATE(false, true);
-    // 120: every boundary on a frame; 93.3: boundaries between frames (a beat is 28,360.13 frames).
+    // At 120 the odd sixteenths fall between frames. At 93.3 even whole beats do.
     const double bpm = GENERATE(kBpm, 93.3);
     CAPTURE(static_cast<int>(unit), retro, bpm);
     Rig rig(20.0);
@@ -681,21 +803,23 @@ TEST_CASE("taps.live: the published next window is where the take records, under
     rig.run(static_cast<std::int64_t>((20.0 + 1.0 / 3.0) * beat + 100.0) / kBlockFrames); // bar 6, between steps
     const auto& st = rig.hub->status;
     REQUIRE(rig.head() == rig.playFrames); // the ring and the transport both started with the first block
-    // The transport frame of a PPQ by the sequencer's rule (model/MusicTime.h frameOf: the first frame at or after it,
-    // less 1e-4 frame), counted here from PLAY's first frame.
-    const auto frameAt = [&](double ppq) { return static_cast<std::int64_t>(std::ceil(ppq / ppf - 1e-4)); };
+    // Count containing frames from PLAY's first frame, independent of the block-local implementation.
+    const auto frameAt = [&](double ppq) { return static_cast<std::int64_t>(std::floor(ppq / ppf + 1e-6)); };
     // The boundary: the first multiple of the unit whose frame is not before the next block (OFF: that block's start).
     const double u = unit == SwitchUnit::Step   ? 0.25
                      : unit == SwitchUnit::Beat ? 1.0
                      : unit == SwitchUnit::Bar  ? 4.0
                                                 : 32.0;
     std::int64_t boundary = rig.playFrames;
+    std::int64_t length = beatsToFrames(4.0, bpm, kFs);
     if (unit != SwitchUnit::Off)
     {
         double k = std::floor(static_cast<double>(rig.playFrames) * ppf / u) - 1.0;
         while (frameAt(k * u) < rig.playFrames)
             k += 1.0;
         boundary = frameAt(k * u);
+        if (retro)
+            length = boundary - frameAt(k * u - 4.0); // actual distance between the two sequencer edges
     }
     boundary += kBlockFrames; // + LINE IN's latency
     live.arm(0, 1);
@@ -710,7 +834,7 @@ TEST_CASE("taps.live: the published next window is where the take records, under
     REQUIRE_FALSE(predicted.empty());
     const auto at = retro ? live.take().start + live.take().length : live.take().start;
     CHECK(at == boundary);
-    CHECK(live.take().length == beatsToFrames(4.0, bpm, kFs));
+    CHECK(live.take().length == length);
     // The view's window every block it was armed, published a block before: the same frame (OFF: each block's own,
     // so only the last, one block earlier).
     CHECK(std::ranges::all_of(predictedLength, [&](std::int64_t n) { return n == live.take().length; }));
@@ -718,6 +842,48 @@ TEST_CASE("taps.live: the published next window is where the take records, under
     if (unit != SwitchUnit::Off)
         for (const auto p : predicted)
             CHECK(p == at);
+}
+
+TEST_CASE("taps.live: a take lasts its bars at the bars' tempo, a followed clock's without the steer that holds its "
+          "phase, and so does the published window; the boundary still takes the frame of the block's rate",
+          "[engine][taps]")
+{
+    const bool retro = GENERATE(false, true);
+    CAPTURE(retro);
+    Rig rig(20.0);
+    rig.bpm = 122.4; // the block's tempo: 120 steered 2 % ahead
+    rig.barBpm = kBpm;
+    rig.sw.setUnit(engine::seq::SwitchUnit::Beat);
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(4); // 1 bar
+    live.setRetro(retro);
+    rig.playing = true;
+    const double ppf = rig.bpm / 60.0 / kFs;
+    rig.run(static_cast<std::int64_t>(4.5 / ppf) / kBlockFrames); // between beats 4 and 5
+    // The next beat's frame by the sequencer's rule at the block's rate (from PLAY's first frame), + LINE IN's latency.
+    const auto frameAt = [&](double ppq) { return static_cast<std::int64_t>(std::floor(ppq / ppf + 1e-6)); };
+    double k = std::floor(static_cast<double>(rig.playFrames) * ppf);
+    while (frameAt(k) < rig.playFrames)
+        k += 1.0;
+    const std::int64_t boundary = frameAt(k) + kBlockFrames;
+    live.arm(0, 1);
+    const auto& st = rig.hub->status;
+    std::vector<std::int64_t> predictedLength;
+    while (live.state() == LiveState::Armed)
+    {
+        predictedLength.push_back(st.liveNextLength.load());
+        rig.step();
+    }
+    REQUIRE(live.state() != LiveState::Armed);
+    const auto bar = beatsToFrames(4.0, kBpm, kFs);
+    REQUIRE(bar == 4 * kBeat); // not a bar at 122.4 (86,471 frames)
+    CHECK(live.take().length == bar);
+    CHECK((retro ? live.take().start + live.take().length : live.take().start) == boundary);
+    REQUIRE_FALSE(predictedLength.empty());
+    CHECK(std::ranges::all_of(predictedLength, [&](std::int64_t n) { return n == bar; }));
+    CHECK(st.liveMargin.load() == kBeat);
+    CHECK(st.liveBpm.load() == 120.0f);
 }
 
 TEST_CASE("taps.live: 8 BARS is 32 beats; a take that would pass 64 s is halved until it fits (8 bars below 30 BPM: "
@@ -848,4 +1014,170 @@ TEST_CASE("taps.sampling: the per-block calls do not allocate", "[engine][taps][
     }
     REQUIRE(rig.st->live().state() == LiveState::Done);
     CHECK(rig.hub->status.finishedCount.load() == 1);
+}
+
+TEST_CASE("taps.live: RETRO keeps the previous downbeat through fractional bars and tempo edits", "[engine][taps]")
+{
+    const double initial = GENERATE(133.7, 90.0, 120.0);
+    const double changed = initial == 90.0 ? 120.0 : initial == 120.0 ? 90.0 : initial;
+    auto seq = std::make_unique<seqtest::Rig>();
+    seq->setPattern(0, 0, seqtest::pattern(16, 1, {0}));
+    seq->sw.setUnit(engine::seq::SwitchUnit::Bar);
+    seq->clock.setTempo(initial);
+    seq->clock.play();
+    Rig rig;
+    rig.st->setSource(kSourceResample);
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setRetro(true);
+    live.setLengthIndex(4);
+    std::int64_t previous = -1;
+    int hits = 0;
+    bool edited = false;
+    for (int i = 0; i < 10000 && hits < 5; ++i)
+    {
+        if (! edited && hits == 2 && seq->clock.ppqAt(seq->clock.block) >= 6.0)
+        {
+            seq->clock.setTempo(changed);
+            edited = true;
+        }
+        const auto c = seq->clock.next();
+        seq->sw.advance(c, seq->timing);
+        rig.st->schedule(c, seq->timing, seq->sw, &seq->router);
+        seq->seq.collect(c, seq->timing, seq->router);
+        rig.tapL.fill(0.0f);
+        std::int64_t hit = -1;
+        for (const auto& e : seq->router.pendingEvents())
+            if (e.kind == engine::notes::NoteKind::On && e.track == 1)
+            {
+                hit = rig.head() + e.frame;
+                rig.tapL[e.frame] = 0.75f;
+            }
+        seq->router.process();
+        rig.st->capture(c, *rig.b, rig.tapL.data(), nullptr, 0);
+        if (hit < 0)
+            continue;
+        if (previous >= 0)
+        {
+            const auto& take = live.take();
+            REQUIRE(live.state() == LiveState::Done);
+            CHECK(take.start == previous);
+            CHECK(take.start + take.length == hit);
+            CHECK(rig.hub->status.liveNextLength.load() == hit - previous);
+            float first = 0.0f, last = 0.0f;
+            REQUIRE(rig.hub->ring.read(take.start, 1, &first, nullptr));
+            REQUIRE(rig.hub->ring.read(take.start + take.length - 1, 1, &last, nullptr));
+            CHECK(first == 0.75f);
+            CHECK(last == 0.0f);
+        }
+        ++hits;
+        previous = hit;
+        live.arm(0, 3);
+    }
+    CHECK(edited);
+    CHECK(hits == 5);
+}
+
+TEST_CASE("taps.live: sequencer starts, own-grid hits and RETRO agree after count-in and Continue", "[engine][taps]")
+{
+    const double bpm = GENERATE(128.0, 100.9, 93.3, 120.0, 113.0);
+    const int bars = GENERATE(0, 1, 2);
+    CAPTURE(bpm, bars);
+    auto seq = std::make_unique<seqtest::Rig>();
+    auto pat = seqtest::pattern(16, 1, {0, 12});
+    pat.cells[2] = pat.cells[1];
+    pat.loops.length[2] = 12;
+    seq->setPattern(0, 0, pat);
+    seq->sw.setUnit(engine::seq::SwitchUnit::Beat);
+    engine::transport::Transport tr;
+    tr.prepare(kFs);
+    tr.command({engine::TransportCmd::SetTempo, bpm});
+    if (bars == 0)
+        tr.startAt(3.0, 31.5, bpm);
+    else
+        tr.command({engine::TransportCmd::Play, static_cast<double>(bars)});
+    Rig rig;
+    rig.st->setSource(kSourceResample);
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setRetro(true);
+    live.setLengthIndex(2);
+    live.arm(0, 3);
+    std::array<int, 2> hits {};
+    std::int64_t start = -1;
+    for (int i = 0; i < 5000 && (start < 0 || rig.head() < start + 2 * kBlockFrames); ++i)
+    {
+        engine::BlockContext c;
+        tr.advance(c);
+        if (c.startedThisBlock)
+            start = rig.head() + c.startFrame;
+        seq->timing.preCount = tr.preCountThisBlock();
+        seq->sw.advance(c, seq->timing);
+        rig.st->schedule(c, seq->timing, seq->sw, &seq->router);
+        seq->seq.collect(c, seq->timing, seq->router);
+        for (const auto& e : seq->router.pendingEvents())
+            if (e.kind == engine::notes::NoteKind::On && (e.track == 1 || e.track == 2))
+            {
+                CHECK(rig.head() + e.frame == start);
+                ++hits[static_cast<std::size_t>(e.track - 1)];
+            }
+        seq->router.process();
+        rig.st->capture(c, *rig.b, nullptr, nullptr, c.startFrame);
+    }
+    REQUIRE(start >= 0);
+    CHECK(hits[0] == 1);
+    CHECK(hits[1] == 1);
+    CHECK(live.take().start + live.take().length == start);
+}
+
+TEST_CASE("taps.live: project replacement cuts old history and the input pipeline at the exact frame", "[engine][taps]")
+{
+    Rig rig;
+    rig.st->setInputLatency(17);
+    rig.input = [](auto, float& l, float& r) { l = 0.5f; r = 0.25f; };
+    rig.run(10);
+    const auto cut = rig.head();
+    rig.st->newProject();
+    rig.run(2);
+    CHECK(rig.hub->status.sourceStart.load() == cut);
+    std::array<float, 2 * kBlockFrames> l {}, r {};
+    REQUIRE(rig.hub->ring.read(cut, 2 * kBlockFrames, l.data(), r.data()));
+    for (std::size_t i = 0; i < l.size(); ++i)
+    {
+        CHECK(l[i] == (i < kBlockFrames + 17 ? 0.0f : 0.5f));
+        CHECK(r[i] == (i < kBlockFrames + 17 ? 0.0f : 0.25f));
+    }
+}
+
+TEST_CASE("taps.live: the 64 second limit measures the recorded phrase across tempo changes", "[engine][taps]")
+{
+    // 640 Hz makes a block a tenth of a second. Two contiguous tempo segments end exactly at beat 32.
+    const bool slowEnd = GENERATE(false, true);
+    constexpr double rate = 640.0;
+    LiveSampler live;
+    live.prepare(rate);
+    live.setMode(true);
+    live.setRetro(true);
+    live.setLengthIndex(7);
+    live.arm(0, 1);
+    CaptureHub hub;
+    engine::BlockContext c;
+    c.playing = true;
+    c.sampleRate = rate;
+    const int edit = slowEnd ? 155 : 720; // 31 beats at 120, or 24 beats at 20
+    const int stop = edit + (slowEnd ? 30 : 40);
+    for (int block = 0; block <= stop; ++block)
+    {
+        c.bpm = (block < edit) == slowEnd ? 120.0 : 20.0;
+        c.ppqStart = c.ppqEnd;
+        c.ppqEnd += c.bpm / 600.0;
+        const int frame = block == stop ? 0 : -1;
+        live.schedule(c, frame, block * kBlockFrames, 0, nullptr, &hub.status, 32.0);
+    }
+    live.publishNext(c, 32.0, stop * kBlockFrames, 0, &hub.status, 0);
+    // 18.5 seconds fits all eight bars. 76 seconds needs halving to the most recent four bars (28 seconds).
+    CHECK(live.take().length == (slowEnd ? 185 : 280) * kBlockFrames);
+    CHECK(live.take().start == (slowEnd ? 0 : 480) * kBlockFrames);
+    CHECK(hub.status.liveNextLength.load() == live.take().length);
+    CHECK(hub.status.liveNextBars.load() == (slowEnd ? 8.0f : 4.0f));
 }

@@ -170,7 +170,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                     continue;
                 }
             }
-            const int frame = frameAt(at, p0, ppf);
+            const int frame = std::max(firstFrame_, frameAt(at, p0, ppf));
             if (! future && frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
             const auto* locks = pd.lockOf(c);

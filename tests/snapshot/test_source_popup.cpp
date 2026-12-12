@@ -332,6 +332,20 @@ TEST_CASE("source popup: SAMPLING/EDIT's SOURCE chip opens SAMPLING SOURCE, RESA
     CHECK(fx.drewText("Scarlett 8i6 USB"));
 }
 
+TEST_CASE("live retro: LAST TAKE can save earlier live takes after the last one leaves the track", "[gui][live]")
+{
+    SamplingFixture fx;
+    fx.sampling.otherLiveUnsaved = true;
+    REQUIRE(fx.shell->open("sampling.live"));
+    fx.settle();
+    const auto r = gui::layout::railItem(4, true);
+    fx.tap(r.x + r.w / 2, r.y + r.h / 2);
+    REQUIRE(fx.shell->popupDepth() == 1);
+    CHECK(fx.drewText("SAVE ALL LIVE TAKES"));
+    fx.push();
+    CHECK(fx.sentCommand("live.saveAll 0 0 0"));
+}
+
 TEST_CASE("source popup: LIVE SAMPLING's SOURCE rail button marks an unplugged interface's source and opens the "
           "picker", "[gui][popup][source]")
 {
@@ -352,39 +366,6 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE rail button marks an unplugged i
     fx.turn(-1); // IN 3 → IN 2
     fx.push();
     CHECK(fx.sentCommand("sampling.set 0 " + std::to_string(pp::usbMonoCode(2)) + " 0"));
-}
-
-TEST_CASE("source popup: UTILITY › SYNC › AUDIO IN SOURCE picks the input tap's input, inputs only",
-          "[gui][popup][source]")
-{
-    // AUDIO INPUT BPM and the AUDIO IN sync hear one input, set here; BPM/QUANTIZE no longer has a SOURCE button and
-    // the sampler's SOURCE plays no part.
-    gui::screens::utility::forgetUtilityFocus();
-    SourceFixture fx;
-    fx.inputs.interfaceName = "Scarlett 8i6 USB";
-    fx.inputs.state = pp::InputSourcesView::State::Running;
-    fx.inputs.usbInputs = 6;
-    fx.values.set("sync.audioSource", 0, static_cast<float>(pp::usbPairCode(3)));
-    REQUIRE(fx.shell->open("bpmQuantize"));
-    fx.settle();
-    CHECK_FALSE(fx.drewText("USB 3/4"));
-    fx.back();
-    REQUIRE(fx.shell->open("utility.sync"));
-    fx.settle();
-    CHECK(fx.drewText("USB 3/4 \xC2\xB7 Scarlett 8i6 USB"));
-    fx.turn(1); // SYNC SOURCE SELECT → AUDIO IN SOURCE
-    fx.push();
-    REQUIRE(fx.shell->popupDepth() == 1);
-    CHECK(fx.drewText("AUDIO IN SOURCE"));
-    CHECK_FALSE(fx.drewText("L+R MONO")); // an input tap hears the inputs only
-    fx.turn(1); // IN 3/4 → IN 5/6
-    fx.push();
-    CHECK(fx.shell->popupDepth() == 0);
-    CHECK(fx.values.get("sync.audioSource", 0) == static_cast<float>(pp::usbPairCode(5)));
-    CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB"));
-    fx.inputs.usbInputs = 4; // 5/6 gone
-    fx.settle();
-    CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB (NOT CONNECTED)"));
 }
 
 TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is armed, any take records, or an "
@@ -494,4 +475,37 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is
     CHECK(chooses(false, true));
     fx.sampling.hub = nullptr;
     fx.settle();
+}
+
+TEST_CASE("source popup: UTILITY › SYNC › AUDIO IN SOURCE picks the input tap's input, inputs only",
+          "[gui][popup][source]")
+{
+    // AUDIO INPUT BPM and the AUDIO IN sync hear one input, set here; BPM/QUANTIZE no longer has a SOURCE button and
+    // the sampler's SOURCE plays no part.
+    gui::screens::utility::forgetUtilityFocus();
+    SourceFixture fx;
+    fx.inputs.interfaceName = "Scarlett 8i6 USB";
+    fx.inputs.state = pp::InputSourcesView::State::Running;
+    fx.inputs.usbInputs = 6;
+    fx.values.set("sync.audioSource", 0, static_cast<float>(pp::usbPairCode(3)));
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    fx.settle();
+    CHECK_FALSE(fx.drewText("USB 3/4"));
+    fx.back();
+    REQUIRE(fx.shell->open("utility.sync"));
+    fx.settle();
+    CHECK(fx.drewText("USB 3/4 \xC2\xB7 Scarlett 8i6 USB"));
+    fx.turn(1); // SYNC SOURCE SELECT → AUDIO IN SOURCE
+    fx.push();
+    REQUIRE(fx.shell->popupDepth() == 1);
+    CHECK(fx.drewText("AUDIO IN SOURCE"));
+    CHECK_FALSE(fx.drewText("L+R MONO")); // an input tap hears the inputs only
+    fx.turn(1); // IN 3/4 → IN 5/6
+    fx.push();
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK(fx.values.get("sync.audioSource", 0) == static_cast<float>(pp::usbPairCode(5)));
+    CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB"));
+    fx.inputs.usbInputs = 4; // 5/6 gone
+    fx.settle();
+    CHECK(fx.drewText("USB 5/6 \xC2\xB7 Scarlett 8i6 USB (NOT CONNECTED)"));
 }

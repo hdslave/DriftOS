@@ -167,6 +167,7 @@ void Transport::startAt(double ppq, double frame, double bpm) noexcept
     {
         const double base = 1.0 + nudgeDir_ * static_cast<double>(nudgeAmount_);
         syncBpm_ = bpm / base;
+        syncTempo_ = bpm;
     }
     updateRate();
     const double f = frame < 0.0 ? 0.0 : (frame > kBlockFrames - 1 ? kBlockFrames - 1 : frame);
@@ -193,8 +194,10 @@ void Transport::advance(BlockContext& ctx) noexcept
     const bool moving = state_ == State::Playing || state_ == State::PreCount;
     if (moving && correction_ != nullptr && ! armed_) // startAt placed the start itself
     {
-        double b = effectiveBpm(), phase = 0.0;
-        correction_(correctionUser_, position(0), b, phase);
+        double b = effectiveBpm(), phase = 0.0, tempo = 0.0;
+        correction_(correctionUser_, position(0), b, phase, tempo);
+        if (tempo > 0.0)
+            syncTempo_ = tempo;
         if (phase != 0.0)
         {
             locate(position(0) + phase);
@@ -237,11 +240,14 @@ void Transport::advance(BlockContext& ctx) noexcept
     ctx.ppqStart = p0;
     ctx.ppqEnd = p1;
     ctx.bpm = effectiveBpm();
+    ctx.barBpm = barBpm();
     ctx.playing = playing;
     restartedEdge_ = restart && playing;
     if (playing && ! wasPlaying_ && ! armedStart)
         startPpq_ = p0; // Play without pre-count, Continue
     ctx.startedThisBlock = playing && (! wasPlaying_ || restartedEdge_);
+    ctx.startFrame = startFrame_;
+    ctx.startPpq = startPpq_;
     ctx.stoppedThisBlock = ! playing && wasPlaying_;
     ctx.hardStopThisBlock = stopEdge_ == StopAction::All;
     wasPlaying_ = playing;

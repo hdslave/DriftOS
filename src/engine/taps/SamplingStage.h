@@ -23,7 +23,8 @@
 //                OFF   → Recording at frame 0 of this block's capture
 //                dB    → Recording at the first frame whose |x| exceeds the threshold, minus PRE-ROLL
 //                PLAY  → Recording at the sequencer start edge, latency compensated
-//   Recording    REC LENGTH n bars (1–8): end = start + n × 4 × 60 / BPM × fs exactly (BPM at the start) → Done
+//   Recording    REC LENGTH n bars (1–8): end = start + n × 4 × 60 / BPM × fs exactly (BPM at the start:
+//                ctx.barTempo(), a followed clock's without its phase steer) → Done
 //                REC LENGTH OFF: rec(false) ends it, at the latest kOffSeconds (32 s) after the start (A p.83)
 //                any take ends at kMaxTakeSeconds (64 s)
 //   rec(false)   Standby → Cancelled; Recording → Done (end = now)
@@ -88,6 +89,7 @@ public:
     void drop(int scene, int track) noexcept;
     // The hub the services installed (null = none); a new hub resets the state machines. Block start.
     void install(CaptureHub* hub) noexcept;
+    void newProject() noexcept;
 
     // ---- audio thread: per block ----
     void input(BlockBuffers& b) noexcept;
@@ -116,6 +118,7 @@ private:
     bool busy() const noexcept { return state_ == RecState::Standby || state_ == RecState::Recording; }
     void publishTake() noexcept;
     void takeSentSource() noexcept;
+    void selectRingSource() noexcept;
 
     InputStage input_;
     LiveSampler live_;
@@ -129,6 +132,7 @@ private:
     int preRollMs_ = 0;
     int quantize_ = 0;
     int inputLatency_ = 0;
+    std::int64_t inputValidFrom_ = 0; // old project input can still be in the device pipeline
     int monitorL_ = model::input::kInLineL, monitorR_ = model::input::kInLineR;
     bool screenOpen_ = false;
     Source ringSource_ = kSourceLineIn; // fixed while a take (sampling or live) records

@@ -5,8 +5,8 @@
 //   PPQ          transport position in quarter notes (double); one step = 1/16 note = 0.25 quarter (SEQ-002)
 //   Position     BAR:BEAT:STEP, 1-based (SYN-006); a negative PPQ (the recording pre-count, SEQ-044) gives bar −N … −1
 //   ppqPerFrame  quarters per sample frame at a tempo; the engine computes it once per block
-//   frameOf      the first frame of a block at or after a PPQ — the one rounding rule every engine stage uses, so the
-//                metronome, the sequencer and the scene switcher agree on the frame of an event to the sample
+//   frameOf      the first frame at or after a PPQ (transport starts and metronome). Sequenced events and
+//                pattern switches use engine::seq::frameAt, the frame containing the PPQ.
 //   TapTempo     SYN-003: the average of the last 4 tap intervals, from the second tap; restarts after 2 s
 #pragma once
 

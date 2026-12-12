@@ -113,9 +113,10 @@ void RingView::update() noexcept
     if (ring == nullptr || ring->capacity() == 0)
         return;
     const double fpc = framesPerColumn();
-    if (fpc != fpc_)
+    if (fpc != fpc_ || sourceStart_ != feed_.sourceStart)
     {
-        reset(); // a tempo change: the columns are rebuilt from the ring once
+        reset(); // a tempo or SOURCE change: rebuild only the current input
+        sourceStart_ = feed_.sourceStart;
         fpc_ = fpc;
     }
     if (! feed_.playing && done_ >= 0)
@@ -128,7 +129,7 @@ void RingView::update() noexcept
     now_ = ring->head();
     next_ = feed_.nextAt;
     const auto window = static_cast<std::int64_t>(std::ceil(fpc_ * (kPast + 1)));
-    std::int64_t from = std::max<std::int64_t>({done_, now_ - window, ring->oldest()});
+    std::int64_t from = std::max<std::int64_t>({done_, now_ - window, ring->oldest(), sourceStart_});
     if (from < 0)
         from = 0;
     fold(from, now_);

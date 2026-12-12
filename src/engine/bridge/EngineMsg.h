@@ -126,6 +126,7 @@ enum class ControlId : std::uint8_t
     PreviewGain,          // value = the BROWSE preview's linear gain (PREVIEW VOLUME)
     PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)
+    SamplingNewProject,   // invalidate capture history at the next audio block
     LiveMode,             // flag = LIVE SAMPLING open (off disarms an armed track)
     LiveArm,              // a = scene, b = track, value = the arm's id (1 … 2^24 − 1, exact in a float)
     LiveDisarm,           // Armed → Idle, Recording → stops now

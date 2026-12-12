@@ -126,6 +126,7 @@ public:
         if (hb != nullptr)
         {
             const auto& s = hb->status;
+            f.sourceStart = s.sourceStart.load(std::memory_order_acquire);
             f.takeStart = s.liveStart.load(std::memory_order_relaxed);
             f.takeLength = s.liveLength.load(std::memory_order_relaxed);
             f.nextAt = s.liveNextAt.load(std::memory_order_relaxed);
@@ -194,18 +195,21 @@ public:
             }
             return true;
         case kRailSave:
-            if (hasTake())
+            if (const auto* view = settings_.view(); view != nullptr && (view->liveTrack >= 0 || view->otherLiveUnsaved))
             {
                 ListRequest request;
                 request.title = "LAST TAKE";
-                const auto* view = settings_.view();
-                request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view != nullptr && view->liveCanNormalize},
-                                 {view != nullptr && view->overdubActive ? "CANCEL OVERDUB" : "OVERDUB", {}, {}, 2,
-                                  view != nullptr && (view->liveCanOverdub || view->overdubActive)},
-                                 {"UNDO LAYER", {}, {}, 3, view != nullptr && view->liveCanUndoLayer}};
+                if (view->liveTrack >= 0)
+                    request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view->liveCanNormalize},
+                                     {view->overdubActive ? "CANCEL OVERDUB" : "OVERDUB", {}, {}, 2,
+                                      view->liveCanOverdub || view->overdubActive},
+                                     {"UNDO LAYER", {}, {}, 3, view->liveCanUndoLayer}};
+                if (view->otherLiveUnsaved)
+                    request.items.push_back({"SAVE ALL LIVE TAKES", {}, {}, 4});
                 auto* host = host_;
                 request.onChoose = [host](int, const ListItem& item) {
-                    constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub", "live.undoLayer"};
+                    constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub",
+                                                            "live.undoLayer", "live.saveAll"};
                     if (item.value >= 0 && static_cast<std::size_t>(item.value) < std::size(commands))
                         host->command({commands[item.value], 0, 0, 0});
                 };
@@ -222,8 +226,13 @@ public:
             return;
         if (index == kRailLimiter)
             st.onColour = theme::palette(host_->state().skin).warn;
-        else if (index == kRailUnload || index == kRailSave)
+        else if (index == kRailUnload)
             st.disabled = ! hasTake();
+        else if (index == kRailSave)
+        {
+            const auto* v = settings_.view();
+            st.disabled = v == nullptr || (v->liveTrack < 0 && ! v->otherLiveUnsaved);
+        }
         else if (index == kRailSource)
             st.disabled = sourceLocked();
     }

@@ -6,12 +6,13 @@
 //                              switch landing in the block is one too).
 //   schedule(…)                before the PerfStage and the router: Armed + a boundary → Recording with the ring window
 //                              start = head + frame + latency (SMP-027: LINE IN arrives `latency` frames after the
-//                              transport frame it belongs to; 0 for RESAMPLE), end = start + length exactly (length =
-//                              beats × 60 / BPM × fs, rounded once). RETRO (v2: the ring-buffer mode of v1 kept as an
-//                              option) takes the window that ENDS at the boundary instead: Done once the ring holds
-//                              the boundary frame. A window that begins before the ring's first frame (REC soon after
-//                              the ring started) keeps its place: start < 0, and the services fill those frames with
-//                              silence, so the take still ends on the boundary.
+//                              transport frame it belongs to; 0 for RESAMPLE). Quantized RETRO ends on that frame.
+//                              It finds the previous grid frame in the continuous transport history. Forward takes,
+//                              OFF, steered clocks and missing history use beats × 60 / barTempo × fs rounded once.
+//                              A take is Done once the ring reaches its end. A window that begins
+//                              before the ring's first frame (REC soon after the ring started) keeps its place:
+//                              start < 0, and the services fill those frames with silence, so the take still ends on
+//                              the boundary.
 //                              LoopPending + a boundary → one On of the track at that frame with the locks START = LOOP
 //                              START = margin + nudge, LENGTH = the take, LOOP on, PITCH 0, STRETCH off, REVERSE off
 //                              (the take buffer starts one beat — `margin` — before the window) → Looping.
@@ -58,8 +59,7 @@ using base::capture::LiveState;
 
 // The frame (0 … kBlockFrames − 1) of the first PATTERN QUANTIZE boundary in this block, −1 when none (stopped,
 // pre-count). OFF = frame 0 (now); a queued pattern switch landing in the block is the boundary. The frame is the one
-// the sequencer plays the boundary on (model/MusicTime.h frameOf, inBlock): rounded up, so a boundary less than a frame
-// before the block start is its frame 0, and in the block that ends a pre-count it is playback's first frame.
+// the sequencer plays the boundary on (seq::frameAt), never earlier than the transport's start edge.
 int boundaryFrame(const BlockContext& ctx, const BlockBuffers::Timing& timing, seq::SwitchUnit unit,
                   int patternSteps) noexcept;
 // The PPQ of the next PATTERN QUANTIZE boundary at or after this block's start: the one boundaryFrame() finds once it
@@ -122,11 +122,11 @@ public:
     // frame = boundaryFrame() of this block (−1 none); head = ring head at the block start; latency = frames the source
     // lags the transport (SMP-027). router null = no loop trigger (tests).
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
-                  CaptureStatus* status) noexcept;
+                  CaptureStatus* status, double gridPpq = -1.0) noexcept;
     // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength /
-    // liveNextBars). boundaryPpq = nextBoundaryPpq() of this block.
+    // liveNextBars). frame = scheduled frame this block, or -1 to predict from boundaryPpq.
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                     CaptureStatus* status) const noexcept;
+                     CaptureStatus* status, int frame = -1) const noexcept;
     // ---- after the ring write ----
     void afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept;
 
@@ -141,6 +141,20 @@ private:
     void publish(CaptureStatus* s) const noexcept;
     // The REC LENGTH in beats at `bpm`, halved while it would pass kMaxLiveSeconds; 0 = MANUAL (not RETRO).
     double takeBeats(double bpm) const noexcept;
+    // One anchor per tempo change in a continuous run. No per-sample storage or unbounded search.
+    struct TempoPoint
+    {
+        double ppq = 0.0, framesPerBeat = 0.0;
+        std::int64_t frame = 0;
+        int first = 0;
+    };
+    static constexpr unsigned kTempoPoints = 64;
+    std::array<TempoPoint, kTempoPoints> tempo_ {};
+    unsigned tempoNext_ = 0, tempoCount_ = 0;
+    double lastPpq_ = 0.0, lastBpm_ = 0.0;
+    std::int64_t nextHead_ = 0;
+    void rememberTempo(const BlockContext& ctx, std::int64_t head) noexcept;
+    std::int64_t windowFrames(double& beats, double bpm, double gridPpq, std::int64_t end) const noexcept;
 
     double sampleRate_ = 44100.0;
     bool mode_ = false, loopAfterRec_ = false, retro_ = false;
@@ -150,7 +164,7 @@ private:
     int scene_ = 0;
     std::int32_t margin_ = 0;       // one beat at the take's tempo
     std::int32_t pendingNudge_ = 0; // the last setNudge (applies to the next or running take)
-    double bpm_ = 120.0;
+    double bpm_ = 120.0;            // the take's tempo: ctx.barTempo() at its start
     float bars_ = 1.0f;
     std::uint32_t seq_ = 0;
     std::uint32_t armAck_ = 0; // the last arm()'s id

@@ -26,6 +26,7 @@ namespace gui
 struct LiveSamplingFeed
 {
     const base::capture::CaptureRing* ring = nullptr; // null = no ring yet (empty view)
+    std::int64_t sourceStart = 0; // earlier ring frames belong to another SOURCE
     double sampleRate = 44100;
     double bpm = 120;       // the tempo the bars run at (SamplingView::bpm: a followed source's; bar = 4 beats)
     double ppq = 0;         // transport position in quarter notes at the ring's head (< 0: the count-in)
@@ -80,6 +81,7 @@ private:
     std::array<float, kChunk> l_ {}, r_ {};
     std::int64_t now_ = 0, done_ = -1; // done_: frames folded up to (exclusive)
     std::int64_t next_ = -1; // the pending take's boundary against now_: as far ahead as the engine's is of the head
+    std::int64_t sourceStart_ = 0;
     double fpc_ = 0;
     int built_ = 0;
 };

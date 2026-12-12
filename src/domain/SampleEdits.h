@@ -7,6 +7,7 @@
 // The engine follows through domain::EngineSync (Structure::Sample → the app's sample hook). Message thread only.
 #pragma once
 
+#include "model/PlaybackGrid.h"
 #include "model/Project.h"
 
 #include <cstdint>
@@ -29,6 +30,7 @@ struct SampleLoad
     bool resetSlices = false;              // LOAD TO SLICES
     bool keepRegion = false;               // an edit of the same sample (NORMALIZE, FADE): START / LOOP START /
                                            // LENGTH stay (clamped to the new length)
+    std::optional<model::playback::RegionFrames> region {}; // audible selection inside a padded file
 };
 
 // False: nothing to do (an empty id, or the track already plays exactly this).

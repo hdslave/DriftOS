@@ -211,3 +211,22 @@ TEST_CASE("capture.status: finished live takes take the slots in turn, each read
     }
     CHECK(newest == 200000);
 }
+
+TEST_CASE("capture.status: only contiguous source history is available for the edit margin", "[base][capture]")
+{
+    base::capture::CaptureStatus st;
+    base::capture::FinishedTake take {7, 1000, 4000, 500, 3, 1, 1, 750, -250};
+    st.changeSource(750);
+    st.writeFinished(take);
+    base::capture::FinishedTake read;
+    REQUIRE(st.readFinished(0, read));
+    REQUIRE(read.nudge == -250);
+    REQUIRE(read.sourceStart == 750);
+    CHECK(st.validUntil(read) == 5500);
+    st.changeSource(5150);
+    st.changeSource(5250);
+    CHECK(st.validUntil(read) == 5150);
+    for (int i = 0; i < 32; ++i)
+        st.changeSource(5300 + i);
+    CHECK(st.validUntil(read) == 5000);
+}

@@ -40,7 +40,7 @@ struct SamplingView
     const base::capture::CaptureHub* hub = nullptr;
     std::uint32_t unsaved = 0; // bit t = track t of the current scene
     int liveTrack = -1;
-    bool liveUnsaved = false;
+    bool liveUnsaved = false, otherLiveUnsaved = false; // another live take, in any scene
     bool liveCanNormalize = false;
     bool liveCanOverdub = false, overdubActive = false, overdubBuilding = false, liveCanUndoLayer = false;
     double bpm = 120, ppq = 0;

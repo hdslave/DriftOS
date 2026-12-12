@@ -1289,7 +1289,10 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();
-    CHECK(a.bus.project().scenes[0].tracks[3].playback.length == 5000);
+    const auto& region = a.bus.project().scenes[0].tracks[3].playback;
+    CHECK(region.start == 500);
+    CHECK(region.loopStart == 500);
+    CHECK(region.length == 4000); // one beat on each side of the WAV is for NUDGE only
     v = a.view<gui::screens::SamplingView>("sampling");
     CHECK(v->liveTrack == 3);
     CHECK(v->liveUnsaved);
