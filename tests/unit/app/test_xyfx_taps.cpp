@@ -83,4 +83,11 @@ TEST_CASE("a tap on XY FX's effect list that wanders as a finger does on the uni
         path({{120, 392}, {200, 392}, {296, 392}}); // PHASER's row, lifted 56 lpx past its right end
         CHECK(effect() == 2);
     }
+    SECTION("a slide left off its row toward the bezel still picks it (the panel ends first)")
+    {
+        // The pick zone runs 40 lpx past each end of the row (x 24…240); left of it the slop reaches x −16, off the
+        // panel, so a leftward slide can never leave the zone the way a rightward one onto the pad can.
+        path({{120, 296}, {48, 296}, {8, 296}});
+        CHECK(effect() == 2);
+    }
 }
