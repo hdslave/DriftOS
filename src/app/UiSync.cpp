@@ -16,7 +16,7 @@ namespace app
 namespace
 {
 constexpr std::string_view kTypes[] = {"SMPL", "THRU", "MIDI", "SYNTH", "PLUG"}; // model::TrackType order
-constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP", "GRAIN", "WAVE"};
+constexpr std::string_view kStretch[] = {"OFF", "RSMPL", "M.TMP", "GRAIN", "WAVE", "2BAND"};
 constexpr std::string_view kLoop = "\xE2\x9F\xB2", kOneShot = "\xE2\x86\x92"; // ⟲ →
 
 std::string_view fileName(std::string_view path) noexcept

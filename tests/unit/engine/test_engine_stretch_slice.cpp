@@ -153,7 +153,9 @@ TEST_CASE("engine.stretch: priming is granted in track order, the same with the 
             for (int t = 0; t < base::kTracks; ++t)
             {
                 REQUIRE(b.installSample(0, t, buf.get()));
-                REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, t), 2.0f));
+                // MASTER TEMPO and TWO BAND share the same two starts per block.
+                const auto mode = t % 2 == 0 ? model::StretchMode::MasterTempo : model::StretchMode::TwoBand;
+                REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, t), static_cast<float>(mode)));
                 e->stretchBank().setSampleTempo(0, t, 120.0f);
             }
             REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 90.0f));

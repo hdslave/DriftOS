@@ -310,12 +310,12 @@ int SampleInstrument::masterTempoStarts() const noexcept
     if (! voice_.hasSampleForStarts())
         return n;
     if (pending_.frame >= 0 && pending_.frame < kBlockFrames &&
-        pending_.start.params.stretch == voice::StretchMode::MasterTempo)
+        model::usesMasterTempo(pending_.start.params.stretch))
         ++n;
     for (int i = 0; i < numStarts_; ++i)
     {
         const auto& p = starts_[static_cast<std::size_t>(i)].params;
-        if (! p.bypass && p.stretch == voice::StretchMode::MasterTempo)
+        if (! p.bypass && model::usesMasterTempo(p.stretch))
             ++n;
     }
     return n;

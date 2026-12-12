@@ -140,8 +140,9 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     to.midiScale.drumNames = from.midiScale.drumNames;
     if (from.midiScale.type == model::scales::kDrumMap)
         to.midiScale.type = from.midiScale.type;
-    // TIME STRETCH GRAIN and WAVE: the stock file says Off; the mode and its knobs live here.
-    if (from.playback.stretch == model::StretchMode::Grain || from.playback.stretch == model::StretchMode::Wave)
+    // Stock playback falls back to OFF for GRAIN and WAVE and MASTER TEMPO for TWO BAND.
+    if (from.playback.stretch == model::StretchMode::Grain || from.playback.stretch == model::StretchMode::Wave ||
+        from.playback.stretch == model::StretchMode::TwoBand)
         to.playback.stretch = from.playback.stretch;
     if (parts.grainWave)
     {
@@ -156,7 +157,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
 
 bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar
 {
-    return s == model::LockSlot::LfoPhase || s == model::LockSlot::Loop || s == model::LockSlot::TriggerMode ||
+    return s == model::LockSlot::Stretch || s == model::LockSlot::LfoPhase ||
+           s == model::LockSlot::Loop || s == model::LockSlot::TriggerMode ||
            model::fxLockUnit(s) >= static_cast<int>(ir::kStockInserts) ||
            (s >= model::LockSlot::GrainJitter && s <= model::LockSlot::GrainSpread) ||
            (s >= model::LockSlot::WavePosition && s <= model::LockSlot::WaveTone);

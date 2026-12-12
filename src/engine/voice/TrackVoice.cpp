@@ -149,7 +149,7 @@ int TrackVoice::masterTempoStarts() const noexcept
     for (int i = 0; i < numEvents_; ++i)
     {
         const auto& e = events_[static_cast<std::size_t>(i)];
-        if (e.kind == Event::Start && ! e.params.bypass && e.params.stretch == StretchMode::MasterTempo)
+        if (e.kind == Event::Start && ! e.params.bypass && model::usesMasterTempo(e.params.stretch))
             ++n;
     }
     return n;
@@ -168,7 +168,7 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     bypass_ = params.bypass;
     const bool reverse = note_.region.reverse;
     note_ = params;
-    if (! changeDirection || playMode_ == StretchMode::MasterTempo)
+    if (! changeDirection || model::usesMasterTempo(playMode_))
         note_.region.reverse = reverse;
     setHeadRegion(main_, note_.region);
     if (scrubber_.active())
@@ -239,8 +239,9 @@ void TrackVoice::updateRate() noexcept
                 main_.step = stepFor(c);
             }
             break;
+        case StretchMode::TwoBand:
         case StretchMode::MasterTempo:
-            stretch_.blockStart(stretch_.plan(StretchMode::MasterTempo, c, main_.buf));
+            stretch_.blockStart(stretch_.plan(playMode_, c, main_.buf));
             if (stretch_.active())
                 break;
             playMode_ = StretchMode::Resample; // the backend became "none": the note continues resampled
@@ -338,9 +339,9 @@ void TrackVoice::apply(const Event& e) noexcept
     Fixed step = stepFor(appliedCents_); // main_ is idle here: the step of the track's buffer
     playMode_ = note_.stretch;
     deferred_ = false;
-    if (playMode_ == StretchMode::MasterTempo)
+    if (model::usesMasterTempo(playMode_))
     {
-        switch (stretch_.begin(stretch_.plan(StretchMode::MasterTempo, appliedCents_, sample_)))
+        switch (stretch_.begin(stretch_.plan(playMode_, appliedCents_, sample_)))
         {
             case stretch::VoiceStretch::Start::Stretched: step = stepForRate(1.0); break;
             case stretch::VoiceStretch::Start::Deferred: // the priming budget is spent: frame 0 of the next block
@@ -502,7 +503,7 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR) no
     {
         if (resumeStretch_ && ! scratchInput_.active)
         {
-            const auto result = stretch_.begin(stretch_.plan(StretchMode::MasterTempo, totalCents(), main_.buf));
+            const auto result = stretch_.begin(stretch_.plan(playMode_, totalCents(), main_.buf));
             resumeStretch_ = result == stretch::VoiceStretch::Start::Deferred;
         }
         if (! resumeStretch_)

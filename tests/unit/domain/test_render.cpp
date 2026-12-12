@@ -223,3 +223,25 @@ TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo s
     std::vector<model::SampleRef> many(free.size() + 1, refs[0]);
     CHECK_FALSE(placeOnTracks(bus.project(), 1, many));
 }
+
+TEST_CASE("render: STRETCH ENGINE applies to MASTER TEMPO, TWO BAND stays per track", "[stretch]")
+{
+    Burst b(33075);
+    auto* samples = dsp::writableChannel(b.buffer, 0);
+    for (int i = 0; i < b.buffer->frames; ++i)
+        samples[i] = 0.5f * std::sin(static_cast<float>(i) * 0.01f);
+    auto p = project();
+    p->scenes[0].patterns[0].length = 4;
+    auto& playback = p->scenes[0].tracks[0].playback;
+    playback.stretch = model::StretchMode::MasterTempo;
+    playback.pitchCents = 700;
+    Job job;
+    job.stretchBackend = "two-band";
+    const auto global = run(*p, job, b);
+    CHECK(peak(global.left, 1000, 15000) > 0.05f);
+    job.stretchBackend = "none";
+    const auto resampled = run(*p, job, b);
+    CHECK_FALSE(global.left == resampled.left);
+    playback.stretch = model::StretchMode::TwoBand;
+    CHECK(run(*p, job, b).left == global.left);
+}

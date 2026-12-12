@@ -2,6 +2,7 @@
 
 #include "base/Log.h"
 #include "domain/SystemSettings.h"
+#include "dsp/stretch/TimeStretcher.h"
 #include "edit/CommandBus.h"
 #include "model/BarMode.h"
 #include "gui/screens/utility/SettingsColumns.h"
@@ -14,6 +15,13 @@
 namespace app
 {
 namespace utility = gui::screens::utility;
+
+std::string_view stretchBackend(const gui::ParamSource* settings) noexcept
+{
+    const auto engines = dsp::stretch::backends();
+    const auto index = settings ? static_cast<std::size_t>(std::lround(settings->get("audio.stretchBackend", 0))) : 0u;
+    return engines[index < engines.size() ? index : 0].name;
+}
 
 int maxPatternSteps(const gui::ParamSource* settings) noexcept
 {

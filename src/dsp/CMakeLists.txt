@@ -16,5 +16,6 @@ app_module(dsp
         stretch/ScratchScrubber.cpp
         stretch/StretchFft.cpp
         stretch/StretchKernels.cpp
+        stretch/TwoBandStretcher.cpp
         stretch/WsolaStretcher.cpp
     DEPS app::base)

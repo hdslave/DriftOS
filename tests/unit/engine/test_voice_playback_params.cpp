@@ -192,8 +192,10 @@ TEST_CASE("voice.params: TIME STRETCH 4 is WAVE; the WAVE knobs map, clamp and r
     const std::uint16_t scope = (1 << 4) | 2;
     CHECK(block->set(PlaybackField::TimeStretch, scope, 4.0f));
     CHECK(block->at(1, 2).stretch == model::StretchMode::Wave);
-    CHECK(block->set(PlaybackField::TimeStretch, scope, 9.0f)); // past the last mode: WAVE
-    CHECK(block->at(1, 2).stretch == model::StretchMode::Wave);
+    CHECK(block->set(PlaybackField::TimeStretch, scope, 5.0f));
+    CHECK(block->at(1, 2).stretch == model::StretchMode::TwoBand);
+    CHECK(block->set(PlaybackField::TimeStretch, scope, 9.0f)); // past the last mode
+    CHECK(block->at(1, 2).stretch == model::StretchMode::TwoBand);
     CHECK(block->set(PlaybackField::WaveScan, scope, -200.0f));
     CHECK(block->set(PlaybackField::WaveFrameSize, scope, 9.0f));
     CHECK(block->set(PlaybackField::WaveDetune, scope, 300.0f));

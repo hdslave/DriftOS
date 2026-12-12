@@ -75,6 +75,7 @@ struct Job
     bool normalize = false;                // REN-010: peak to −1 dBFS
     Output output = Output::Main;          // physical stereo pair for a mix render
     int maxSteps = base::kStepsPerPattern; // BAR MODE (model/BarMode.h): the patterns play at most this many steps
+    std::string stretchBackend = "wsola"; // snapshot of STRETCH ENGINE for all jobs in a batch
 };
 
 struct Rendered

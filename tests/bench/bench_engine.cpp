@@ -15,6 +15,7 @@
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
+//   engine_16_two_band         the same 16 tracks using TWO BAND
 //   engine_16_grain            16 TIME STRETCH GRAIN voices at the default knobs (a voice = (this − empty) / 16)
 //   engine_16_grain_dense      the same with every grain busy: SIZE and DENSITY at 127, SPREAD 127 (no grain reads
 //                              at the sample's own rate, so none takes the copy path), SPRAY 64
@@ -590,7 +591,9 @@ BENCH(engine_16_voices_forkjoin, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
-BENCH(engine_16_master_tempo, 400000)
+namespace
+{
+void stretchVoices(bench::State& state, int mode)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
@@ -598,7 +601,7 @@ BENCH(engine_16_master_tempo, 400000)
     Io io;
     {
         engine::bridge::EngineBridge b(*e);
-        voices(*e, b, buf, 2, io);
+        voices(*e, b, buf, mode, io);
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);
@@ -607,6 +610,10 @@ BENCH(engine_16_master_tempo, 400000)
     e.reset();
     dsp::freeSampleBuffer(buf);
 }
+} // namespace
+
+BENCH(engine_16_master_tempo, 400000) { stretchVoices(state, 2); }
+BENCH(engine_16_two_band, 400000) { stretchVoices(state, 5); }
 
 // The same at time ratio 1, pitch 0 (project tempo = sample tempo): WSOLA skips its search.
 BENCH(engine_16_master_tempo_unity, 400000)

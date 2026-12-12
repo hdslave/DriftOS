@@ -178,6 +178,7 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     if (job.source != Source::Track)
         for (const auto port : kMixPorts)
             config.topology.outputs |= engine::bit(port);
+    r.engine->stretchBank().select(job.stretchBackend);
     r.engine->prepare(config);
     r.bridge = std::make_unique<eb::EngineBridge>(*r.engine);
     r.sync = std::make_unique<EngineSync>(*r.bridge, r.engine->fx());

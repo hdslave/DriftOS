@@ -1,6 +1,5 @@
 #include "engine/voice/stretch/VoiceStretch.h"
 
-#include "base/IntMath.h"
 #include "engine/Block.h"
 #include "engine/voice/stretch/StretcherBank.h"
 
@@ -21,14 +20,14 @@ void zero(float* const out[2], int n) noexcept
 
 void VoiceStretch::prepare() noexcept
 {
-    active_ = draining_ = false;
+    active_ = feeding_ = false;
     tailLen_ = tailPos_ = 0;
     estimatedFor_ = nullptr;
 }
 
 dsp::stretch::TimeStretcher* VoiceStretch::stretcher() const noexcept
 {
-    return bank_ != nullptr ? bank_->lane(lane_) : nullptr;
+    return bank_ != nullptr ? bank_->lane(lane_, twoBand_) : nullptr;
 }
 
 double VoiceStretch::sampleBpm(const SampleBuffer* b) noexcept
@@ -57,6 +56,7 @@ StretchPlan VoiceStretch::plan(StretchMode mode, float cents, const SampleBuffer
 VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p) noexcept
 {
     active_ = false;
+    twoBand_ = p.mode == StretchMode::TwoBand;
     TimeStretcher* s = stretcher();
     if (s == nullptr || bank_->scratchFrames() == 0 || bank_->holdNew())
         return Start::Resample;
@@ -70,8 +70,8 @@ VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p) noexcept
     s->setRatios(timeRatio_, pitch_);
     generation_ = bank_->generation();
     active_ = true;
-    draining_ = false;
-    inValid_ = inMapped_ = 0.0;
+    feeding_ = false;
+    remainder_ = 0.0;
     fadeIn_ = 0;
     return Start::Stretched;
 }
@@ -86,10 +86,11 @@ void VoiceStretch::blockStart(const StretchPlan& p) noexcept
         active_ = false; // the backend became "none": the caller continues the note without a stretcher
         return;
     }
-    if (bank_->generation() != generation_)
+    if (! twoBand_ && bank_->generation() != generation_)
     {
         s->reset();
         generation_ = bank_->generation();
+        feeding_ = false; // start the new lookahead at the audible playhead
         timeRatio_ = 0.0; // force setRatios
     }
     if (p.timeRatio != timeRatio_ || p.pitchScale != pitch_)
@@ -112,28 +113,23 @@ bool VoiceStretch::render(Head& h, float* const out[2], int n, float* const scra
     int need = s->framesNeeded(n);
     need = std::clamp(need, 0, bank_->scratchFrames());
     float* in[2] = {bank_->scratch(lane_, 0), bank_->scratch(lane_, 1)};
+    // Borrow the head's buffer and geometry. Reading ahead must not move the visible playhead or skip
+    // the buffered part of a note on a STRETCH ENGINE change, including a change to NONE.
+    Head input = h;
+    if (feeding_)
+        input.d = feedD_;
     for (int done = 0; done < need;)
     {
         const int k = std::min(kBlockFrames, need - done);
         float* dst[2] = {in[0] + done, in[1] + done};
-        if (! draining_ && h.active)
-        {
-            if (h.loop)
-                inValid_ += k;
-            else
-            {
-                // The frames left to the region's end, at most k: min(k, (left + step − 1) / step), 0 once past
-                // it. base::stepsUntil gives that without the 64-bit division while the end is further off.
-                inValid_ += static_cast<double>(base::stepsUntil(h.d, h.stopD, h.step, k));
-            }
-            renderHead(h, dst, k, scratch);
-            if (h.finished)
-                draining_ = true;
-        }
+        if (input.active && ! input.finished)
+            renderHead(input, dst, k, scratch);
         else
             zero(dst, k);
         done += k;
     }
+    feedD_ = input.d;
+    feeding_ = true;
     const float* src[2] = {in[0], in[1]};
     s->process(src, need, out, n);
     for (int j = 0; fadeIn_ < kFadeIn && j < n; ++j, ++fadeIn_)
@@ -142,8 +138,12 @@ bool VoiceStretch::render(Head& h, float* const out[2], int n, float* const scra
         out[0][j] *= g;
         out[1][j] *= g;
     }
-    inMapped_ += static_cast<double>(n) / (timeRatio_ > 0.0 ? timeRatio_ : 1.0);
-    return draining_ && inMapped_ >= inValid_;
+    // All engines clamp their time ratio to this range.
+    remainder_ += static_cast<double>(n) / std::clamp(timeRatio_, 0.25, 4.0);
+    const int advance = static_cast<int>(remainder_);
+    remainder_ -= advance;
+    skipHead(h, advance);
+    return h.finished;
 }
 
 void VoiceStretch::handOff(Head& h, float gain, int fadeFrames, float* const scratch[2]) noexcept

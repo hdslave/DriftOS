@@ -591,7 +591,7 @@ void MidiStage::note(const MidiInEvent& e, int frame, bool instrument) noexcept
         if (inChannel_[static_cast<std::size_t>(t)] != ch + 1 || ! trackIs(t, true))
             continue;
         int semis = key - kPitchedRoot;
-        if (engine_->playback(scene, t).stretch == model::StretchMode::MasterTempo)
+        if (model::usesMasterTempo(engine_->playback(scene, t).stretch))
             semis = clampi(semis, -kMasterTempoRange, kMasterTempoRange);
         play(t, semis);
     }

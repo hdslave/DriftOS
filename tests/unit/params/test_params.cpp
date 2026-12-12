@@ -267,11 +267,23 @@ TEST_CASE("TIME STRETCH GRAIN: the fourth mode, CC 14 unchanged, six lockable kn
     CHECK(t.playback.stretch == model::StretchMode::Grain);
 }
 
+TEST_CASE("TIME STRETCH TWO BAND is the sixth mode and sends as MASTER TEMPO", "[params][stretch]")
+{
+    const auto& stretch = params::spec(ParamId::PlaybackStretch);
+    CHECK(text(ParamId::PlaybackStretch, 5) == "TWO BAND");
+    CHECK(stretch.maxValue == 5);
+    CHECK(stretch.fromMidi(127) == 2);
+    CHECK(stretch.toMidi(5) == 127);
+    model::Track track;
+    REQUIRE(params::set(track, ParamId::PlaybackStretch, 5));
+    CHECK(track.playback.stretch == model::StretchMode::TwoBand);
+}
+
 TEST_CASE("TIME STRETCH WAVE: the fifth mode, CC 14 unchanged, five lockable knobs and FRAME SIZE", "[params][wave]")
 {
     CHECK(text(ParamId::PlaybackStretch, 4) == "WAVE");
     const auto& stretch = params::spec(ParamId::PlaybackStretch);
-    CHECK(stretch.maxValue == 4);
+    CHECK(stretch.maxValue >= 4);
     CHECK(stretch.fromMidi(127) == 2); // CC 14 still ends at MASTER TEMPO; WAVE sends as MASTER TEMPO
     CHECK(stretch.toMidi(4) == 127);
 

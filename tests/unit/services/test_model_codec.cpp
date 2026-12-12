@@ -393,6 +393,17 @@ TEST_CASE("model codec: a TIME STRETCH GRAIN track, its knobs and their locks ro
           == std::array<int, model::kGrainKnobs> {0, 32, 40, 80, 0, 0});
 }
 
+TEST_CASE("model codec: TWO BAND and TIME STRETCH step locks round trip", "[services][codec][stretch]")
+{
+    auto project = model::newProject();
+    project->scenes[2].tracks[5].playback.stretch = model::StretchMode::TwoBand;
+    project->scenes[2].patterns[1].setLock({4, 5, model::LockSlot::Stretch, 5, model::LockChange::Hold});
+    DecodeReport report;
+    const auto restored = roundTrip(*project, report);
+    CHECK(report.warnings.empty());
+    CHECK(*restored == *project);
+}
+
 TEST_CASE("model codec: a TIME STRETCH WAVE track, its knobs and their locks round trip", "[services][codec][wave]")
 {
     auto project = model::newProject();

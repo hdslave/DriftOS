@@ -31,9 +31,11 @@ std::unique_ptr<StretcherBank::Set> StretcherBank::build(std::string_view backen
     auto set = std::make_unique<Set>(); // rt-ok: build(), message thread
     set->name = std::string(backend);   // rt-ok: build(), message thread
     set->none = backend == "none";
-    int need = 4 * maxBlock_;
+    int need = std::max(4 * maxBlock_, twoBandPull_);
     for (int t = 0; t < kLanes; ++t)
     {
+        if (create == dsp::stretch::makeTwoBand || set->none)
+            break; // TWO BAND reuses the fixed lanes and NONE needs no DSP
         auto s = create();
         if (! s)
             return nullptr;
@@ -83,6 +85,14 @@ void StretcherBank::prepare(double sampleRate, int maxBlock)
 {
     sampleRate_ = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
     maxBlock_ = std::max(1, maxBlock);
+    for (auto& s : twoBand_)
+    {
+        s = dsp::stretch::makeTwoBand();
+        s->prepare(sampleRate_, maxBlock_, 2);
+    }
+    twoBand_.front()->setRatios(0.25, 1.0);
+    twoBandPull_ = twoBand_.front()->framesNeeded(maxBlock_);
+    twoBand_.front()->setRatios(1.0, 1.0);
     prepared_ = true;
     auto set = build(selected_);
     if (! set)
@@ -139,18 +149,22 @@ void StretcherBank::beginBlock(const GovernorInput& fx) noexcept
     in.masterTempoVoices = players_.exchange(0, std::memory_order_relaxed);
     decision_ = govern(in, config_);
     primes_ = kMaxPrimesPerBlock;
-    if (current_ != nullptr)
+    if (current_ != nullptr && current_->lanes.front())
         for (const auto& s : current_->lanes)
             s->setQuality(decision_.tier); // grain backends: from each lane's next note
+    if (prepared_)
+        for (const auto& s : twoBand_)
+            s->setQuality(decision_.tier);
     holdFlag_.store(decision_.holdNew, std::memory_order_relaxed);
     tierFlag_.store(decision_.tier, std::memory_order_relaxed);
 }
 
-TimeStretcher* StretcherBank::lane(int track) noexcept
+TimeStretcher* StretcherBank::lane(int track, bool twoBand) noexcept
 {
-    if (current_ == nullptr || current_->none)
+    if (current_ == nullptr || (current_->none && ! twoBand))
         return nullptr;
-    return current_->lanes[laneOf_[static_cast<std::size_t>(track & (kLanes - 1))]].get();
+    const auto physical = laneOf_[static_cast<std::size_t>(track & (kLanes - 1))];
+    return twoBand || ! current_->lanes[physical] ? twoBand_[physical].get() : current_->lanes[physical].get();
 }
 
 float* StretcherBank::scratch(int lane, int c) noexcept

@@ -14,7 +14,12 @@ enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps
 // GRAIN plays the sample as a cloud of short windowed grains (engine/voice/grain/GrainCloud.h); WAVE plays its region
 // as a wavetable (engine/voice/wave/WaveTable.h).
-enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo, Grain, Wave };
+enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo, Grain, Wave, TwoBand };
+// TWO BAND fixes the engine for this track. MASTER TEMPO uses the machine preference.
+constexpr bool usesMasterTempo(StretchMode mode) noexcept
+{
+    return mode == StretchMode::MasterTempo || mode == StretchMode::TwoBand;
+}
 inline constexpr int kGrainKnobs = 6; // TIME STRETCH GRAIN's knobs (PLAYBACK's SHIFT layer; Playback::grain)
 inline constexpr int kWaveKnobs = 6;  // TIME STRETCH WAVE's knobs (PLAYBACK's SHIFT layer; Playback::wave)
 enum class EnvelopeCurve : std::uint8_t { Linear, Curve };

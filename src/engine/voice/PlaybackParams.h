@@ -5,7 +5,7 @@
 // Units on the wire (parameter changes and lock values: the ParamSpec units of params/catalogue.def):
 //   playback.start / loopStart / length   frames (exact as float below 2^24 frames)
 //   playback.pitch                        semitones (kPitchCentsPerUnit converts; the voice works in cents)
-//   playback.loop / reverse / bypass      0 / 1;  playback.stretch  0 OFF, 1 RESAMPLE, 2 MASTER TEMPO, 3 GRAIN
+//   playback.loop / reverse / bypass      0 / 1;  playback.stretch  0 OFF, 1 RESAMPLE, 2 MASTER TEMPO, 3 GRAIN, 4 WAVE, 5 TWO BAND
 //   playback.grain.*                      the GRAIN knobs (catalogue units: SPEED −64…63, the others 0–127)
 #pragma once
 

@@ -7,10 +7,11 @@ namespace dsp::stretch
 {
 namespace
 {
-constexpr std::array<BackendEntry, 3> kBackends {{
+constexpr std::array<BackendEntry, 4> kBackends {{
     {"wsola", &makeWsola},
     {"pvoc", &makePvoc},
     {"none", &makeNone},
+    {"two-band", &makeTwoBand},
 }};
 } // namespace
 
