@@ -949,6 +949,15 @@ TEST_CASE("tracks: a plug-in unit moves to the helper only for a block 0.1 ms sh
     // A unit with a serial track never moves, even if it was on the helper.
     CHECK(homes({{600, true}, {300}}).onHelper == 0b10u);
     CHECK(homes({{600, true, true}}).onHelper == 0);
+    // A lighter plug-in tied to the analog filter still needs the caller. Leaving both there costs 1230 µs.
+    CHECK(homes({{920}, {310, true}}).onHelper == 0b01u);
+    CHECK(homes({{920}, {310, true}}).spanUs == 970);
+    CHECK(homes({{310, true}, {920}}).onHelper == 0b10u);
+    CHECK(homes({{920}, {150, true}}).onHelper == 0); // exactly 100 µs saved
+    CHECK(homes({{920}, {151, true}}).onHelper == 0b01u);
+    CHECK(homes({{920}, {310, true}}, 0, 2000).onHelper == 0);
+    CHECK(homes({{920, true}, {310, true}}).onHelper == 0);
+    CHECK(homes({{920}, {310, true}, {200}}).onHelper == 0b001u);
     // The helper's start (50 µs) counts on its side: 300 against 50 + 260 is 310 µs, and a 230 µs block split as
     // 120 against 50 + 110 gains only 70 µs.
     CHECK(homes({{300}, {260}}).onHelper == 0b10u);

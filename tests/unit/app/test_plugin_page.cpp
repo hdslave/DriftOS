@@ -63,6 +63,7 @@ struct Rig
     edit::CommandBus ownBus;
     edit::CommandBus* bus = &ownBus;
     std::function<fs::path()> where = [this] { return bundle; };
+    float audioLoad = 0.0f;
     Rig()
     {
         fs::remove_all(dir);
@@ -80,6 +81,7 @@ struct Rig
         o.scan.workDir = dir.string();
         o.searchPaths = {clapDir.string()};
         o.background = false;
+        o.audioLoad = [this] { return audioLoad; };
         o.autosaveMs = 1u << 30; // only the saves the test asks for
         o.sessionFolder = (dir / "session").string();
         return std::make_unique<app::PluginHost>(libraries, engine.bridge(), 44100.0, *bus, where, o);
@@ -279,6 +281,40 @@ TEST_CASE("plugin page: the canvas opens with the page, renders on request with 
     CHECK_FALSE(v->screenOpen);
     CHECK(v->screen.pixels == nullptr);
     CHECK_FALSE(page.command("plugin.selector", 1));
+}
+
+TEST_CASE("plugin page: a busy audio period slows painting without deferring encoder edits",
+          "[app][plugin][page][screen]")
+{
+    using Screen = plugin::clap::PluginScreen;
+    Rig rig;
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    makePlugin(*rig.bus, rig.engine, kSynth, "Example Synth");
+    host->frame(0, 0, -1);
+    page.router->frame(0);
+    REQUIRE(page.view()->status == Status::Live);
+    rig.audioLoad = 0.8f;
+    REQUIRE(page.command("plugin.screen", 1));
+    page.router->frame(1);
+    REQUIRE(page.view()->screenOpen);
+    const auto first = page.view()->screen.serial;
+    const std::string before(page.view()->slots[1].value);
+    REQUIRE(page.command("plugin.turn", 1, 100, 0));
+    rig.blocks();
+    page.router->frame(1 + Screen::kMinFrameMs);
+    CHECK(page.view()->slots[1].value != before);
+    CHECK(page.view()->screen.serial == first);
+    page.router->frame(Screen::kLoadedFrameMs);
+    CHECK(page.view()->screen.serial == first);
+    page.router->frame(1 + Screen::kLoadedFrameMs);
+    CHECK(page.view()->screen.serial == first + 1);
+
+    REQUIRE(page.command("plugin.turn", 1, -100, 0));
+    rig.blocks();
+    rig.audioLoad = 0.79f;
+    page.router->frame(1 + Screen::kLoadedFrameMs + Screen::kMinFrameMs);
+    CHECK(page.view()->screen.serial == first + 2);
 }
 
 TEST_CASE("plugin page: an org.sixteen.screen/1 plug-in's knob bank names the encoders; its screen input switches it",

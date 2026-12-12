@@ -113,7 +113,8 @@ struct Page
         controls->idle(nowMs); // gestures that paused end; the plug-in's page changes
         if (! screen->isOpen() || sh.screenBlank()) // (blanked: what it asks for renders when the screen wakes)
             return;
-        const auto d = screen->frame(nowMs);
+        // Keep input and gestures live above. Only the canvas follows the measured audio load.
+        const auto d = screen->frame(nowMs, sh.ctx.plugins->audioLoadHigh());
         if (d.empty())
             return;
         dirty.clear();

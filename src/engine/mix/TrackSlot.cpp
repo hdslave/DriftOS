@@ -227,13 +227,14 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
             span = std::max(span, (caller + start + helper + poolUs + 1) / 2);
         return span;
     };
-    std::uint32_t previous = 0, balanced = 0;
+    std::uint32_t previous = 0, balanced = 0, fixed = 0;
     unsigned caller = serialUs, helper = 0;
     for (int k = 0; k < count; ++k)
     {
         const int u = order[static_cast<std::size_t>(k)];
         if (units[u].callerOnly)
         {
+            fixed |= 1u << u;
             caller += units[u].us;
             continue;
         }
@@ -249,7 +250,16 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
         else
             caller += units[u].us;
     }
-    // The units stay where they were unless all on the audio thread, or the balanced homes, are kPluginMoveUs better.
+    // A smaller serial unit may turn up after the heaviest instrument was assigned to the audio thread.
+    // Also price the opposite assignment of movable units in that case. Keep serial units on the caller.
+    if (fixed != 0)
+    {
+        const auto opposite = ((1u << count) - 1u) & ~(fixed | balanced);
+        if (blockUs(opposite) < blockUs(balanced))
+            balanced = opposite;
+    }
+
+    // Keep the previous homes unless the estimated saving exceeds the cost of moving.
     Homes homes {previous, blockUs(previous)};
     for (const std::uint32_t option : {0u, balanced})
         if (const auto s = blockUs(option); s + kPluginMoveUs < homes.spanUs)
