@@ -37,8 +37,8 @@
 
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
-#include "engine/mix/TrackSlot.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mod/ModMatrix.h"
