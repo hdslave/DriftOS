@@ -1,6 +1,7 @@
 #include "engine/voice/InterpKernels.h"
 
 #include "base/simd/F32x4.h"
+#include "base/simd/Fractions.h"
 
 #include <cmath>
 #include <cstring>
@@ -69,11 +70,14 @@ void hermiteBody(const float* const* src, Fixed& pos, Fixed step, float* const* 
     const float* s1 = Channels == 2 ? src[1] : nullptr;
     float* d0 = dst[0];
     float* d1 = Channels == 2 ? dst[1] : nullptr;
+    base::simd::FractionRamp fractions(static_cast<std::uint32_t>(pos), static_cast<std::uint32_t>(step));
     Fixed p = pos;
     for (int g = 0; g < groups; ++g)
     {
         const Fixed p1 = p + step, p2 = p1 + step, p3 = p2 + step;
-        const F32x4 x = F32x4::set(fractionOf(p), fractionOf(p1), fractionOf(p2), fractionOf(p3));
+        const F32x4 x = fractions.next([&] {
+            return F32x4::set(fractionOf(p), fractionOf(p1), fractionOf(p2), fractionOf(p3));
+        });
         const std::int64_t i[4] = {indexOf(p), indexOf(p1), indexOf(p2), indexOf(p3)};
         p = p3 + step;
         // hermiteWeights() lane by lane, the same operations in the same order
@@ -93,6 +97,8 @@ void hermiteBody(const float* const* src, Fixed& pos, Fixed step, float* const* 
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
 {
     const int groups = frames / 4;
+    if (groups == 0)
+        return scalar::hermite4(src, channels, pos, step, dst, frames);
     Fixed p = pos;
     if (channels == 2)
         hermiteBody<2>(src, p, step, dst, groups);

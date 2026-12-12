@@ -1,4 +1,4 @@
-// Integer PCM conversion steps for the codec (platform/imx6/io/CodecMap) and the int16 sample reader
+// Integer PCM conversion steps for the codec (platform/imx6/io/CodecMap) and the packed sample readers
 // (dsp/SampleBuffer), one source per architecture (NEON on ARM, SSE2 on x86-64, plain lanes elsewhere or with
 // APP_SIMD_SCALAR). Each step gives the bits of the per-sample scalar form (platform::shared::toS16 / toS24 / fromS24
 // with a gain, dsp::toFloat): tests/unit/platform_imx6/test_codec_simd.cpp and tests/unit/dsp/test_sample_buffer.cpp
@@ -11,7 +11,7 @@
 //   loadDeinterleaved   the inverse (vld2q)
 //   signExtend24        bit 23 copied into the top byte (S24_LE's padding is never trusted)
 //   storeS32Transposed  four channels of four 32-bit samples → four frames, high 16-bit half first
-//   loadS16             four int16 as floats (exact)
+//   readS16, readS24LE  convert whole groups to normalized floats, returning the number of samples consumed
 #pragma once
 
 #include "base/simd/F32x4.h" // the backend selection (APP_SIMD_NEON / APP_SIMD_SSE2 / APP_SIMD_PLAIN)
@@ -156,15 +156,59 @@ APP_ALWAYS_INLINE void storeS32Transposed(const I32x4* cols, std::int16_t* dst, 
 #endif
 }
 
-APP_ALWAYS_INLINE F32x4 loadS16(const std::int16_t* p) noexcept
+APP_ALWAYS_INLINE int readS16(const std::int16_t* src, int count, float* dst) noexcept
+{
+    int i = 0;
+#if APP_SIMD_NEON
+    // Fixed-point conversion folds the exact scale of 2^-15 into the conversion.
+    for (; i <= count - 8; i += 8)
+    {
+        const auto v = vld1q_s16(src + i);
+        vst1q_f32(dst + i, vcvtq_n_f32_s32(vmovl_s16(vget_low_s16(v)), 15));
+        vst1q_f32(dst + i + 4, vcvtq_n_f32_s32(vmovl_s16(vget_high_s16(v)), 15));
+    }
+    if (i <= count - 4)
+    {
+        vst1q_f32(dst + i, vcvtq_n_f32_s32(vmovl_s16(vld1_s16(src + i)), 15));
+        i += 4;
+    }
+#else
+    for (; i <= count - 4; i += 4)
+    {
+#if APP_SIMD_SSE2
+        const __m128i v = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src + i));
+        const F32x4 samples {_mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(v, v), 16))};
+#else
+        const auto samples = F32x4::set(src[i], src[i + 1], src[i + 2], src[i + 3]);
+#endif
+        (samples * F32x4::splat(0x1p-15f)).store(dst + i);
+    }
+#endif
+    return i;
+}
+
+APP_ALWAYS_INLINE int readS24LE(const std::uint8_t* src, int count, float* dst) noexcept
 {
 #if APP_SIMD_NEON
-    return {vcvtq_f32_s32(vmovl_s16(vld1_s16(p)))};
-#elif APP_SIMD_SSE2
-    const __m128i v = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(p));
-    return {_mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(v, v), 16))}; // each sample twice, then sign-extended
+    // Load exactly eight triples. Put each signed value in bits 31..8 as in the scalar reader.
+    int i = 0;
+    for (; i <= count - 8; i += 8, src += 24)
+    {
+        const auto bytes = vld3_u8(src);
+        const auto hi = vaddw_u8(vshll_n_u8(bytes.val[2], 8), bytes.val[1]);
+        const auto lo = vshll_n_u8(bytes.val[0], 8);
+        const auto unpack = [](uint16x4_t h, uint16x4_t l) {
+            return vcvtq_n_f32_s32(vreinterpretq_s32_u32(vaddw_u16(vshll_n_u16(h, 16), l)), 31);
+        };
+        vst1q_f32(dst + i, unpack(vget_low_u16(hi), vget_low_u16(lo)));
+        vst1q_f32(dst + i + 4, unpack(vget_high_u16(hi), vget_high_u16(lo)));
+    }
+    return i;
 #else
-    return F32x4::set(p[0], p[1], p[2], p[3]);
+    (void) src;
+    (void) count;
+    (void) dst;
+    return 0;
 #endif
 }
 } // namespace base::simd

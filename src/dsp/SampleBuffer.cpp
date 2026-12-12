@@ -67,26 +67,24 @@ void readFrames(const SampleBuffer& b, int c, std::int64_t start, int count, flo
     if (hi <= lo)
         return;
     // The pointers start at frame start + lo, inside the sample (start alone may lie before it).
+    const int length = static_cast<int>(hi - lo); // bounded by count
+    float* const dst = out + lo;
     if (b.format == SampleFormat::Int16)
     {
-        // Four at a time: v · 2^−15 is exact in both forms (the ARMv7 compiler keeps float loops scalar on its own).
         const std::int16_t* s = static_cast<const std::int16_t*>(b.data[c & 1]) + (start + lo);
-        const auto scale = base::simd::F32x4::splat(kInt16Scale);
-        std::int64_t i = 0;
-        for (; i + 4 <= hi - lo; i += 4)
-            (base::simd::loadS16(s + i) * scale).store(out + lo + i);
-        for (; i < hi - lo; ++i)
-            out[lo + i] = toFloat(s[i]);
+        for (int i = base::simd::readS16(s, length, dst); i < length; ++i)
+            dst[i] = toFloat(s[i]);
     }
     else if (b.format == SampleFormat::Int24)
     {
         const Int24* s = static_cast<const Int24*>(b.data[c & 1]) + (start + lo);
-        for (std::int64_t i = 0; i < hi - lo; ++i)
-            out[lo + i] = toFloat(s[i]);
+        const int done = base::simd::readS24LE(reinterpret_cast<const std::uint8_t*>(s), length, dst);
+        for (int i = done; i < length; ++i)
+            dst[i] = toFloat(s[i]);
     }
     else
-        std::memcpy(out + lo, static_cast<const float*>(b.data[c & 1]) + (start + lo),
-                    static_cast<std::size_t>(hi - lo) * sizeof(float));
+        std::memcpy(dst, static_cast<const float*>(b.data[c & 1]) + (start + lo),
+                    static_cast<std::size_t>(length) * sizeof(float));
 }
 
 bool packInt16(const float* in, std::int16_t* out, std::int64_t count) noexcept

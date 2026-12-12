@@ -5,7 +5,7 @@
 // ≤ 6 k, bench_engine's 16 voices ≤ 111 k); a host or qemu-arm run ranks the pairs, the unit measures them.
 //
 //   voice_{float,int16}_copy         one stereo voice, unpitched forward (the copy path), looping
-//   voice_{float,int16}_hermite      +3 semitones, Hermite (the default interpolator)
+//   voice_{float,int16,int24}_hermite  +3 semitones, Hermite (the default interpolator)
 //   voice_{float,int16}_sinc         +3 semitones, the 16-tap sinc (render mode)
 //   voice_{float,int16}_reverse      −7 semitones, reverse loop, Hermite
 //   voice_{float,int16}_hermite_16x  +48 semitones (the pitch limit: an int16 voice converts its window in passes)
@@ -50,6 +50,9 @@ Ptr sixteenBit(dsp::SampleFormat format, int frames = 44100)
             const auto v = static_cast<std::int16_t>(9000.0 * std::sin(0.031 * i + c) + noise(rng));
             if (format == dsp::SampleFormat::Int16)
                 dsp::writableInt16(b.get(), c)[i] = v;
+            else if (format == dsp::SampleFormat::Int24)
+                dsp::writableInt24(b.get(), c)[i] = {{0, static_cast<std::uint8_t>(v),
+                                                      static_cast<std::uint8_t>(v >> 8)}};
             else
                 dsp::writableChannel(b.get(), c)[i] = dsp::toFloat(v);
         }
@@ -178,6 +181,10 @@ BENCH(voice_float_copy, 6000) { voiceBench(state, F32, InterpolatorKind::Hermite
 BENCH(voice_int16_copy, 6000) { voiceBench(state, I16, InterpolatorKind::Hermite4, 0.0f, false); }
 BENCH(voice_float_hermite, 6000) { voiceBench(state, F32, InterpolatorKind::Hermite4, 300.0f, false); }
 BENCH(voice_int16_hermite, 6000) { voiceBench(state, I16, InterpolatorKind::Hermite4, 300.0f, false); }
+BENCH(voice_int24_hermite, 6000)
+{
+    voiceBench(state, dsp::SampleFormat::Int24, InterpolatorKind::Hermite4, 300.0f, false);
+}
 BENCH(voice_float_sinc, 12000) { voiceBench(state, F32, InterpolatorKind::Sinc16, 300.0f, false); }
 BENCH(voice_int16_sinc, 12000) { voiceBench(state, I16, InterpolatorKind::Sinc16, 300.0f, false); }
 BENCH(voice_float_reverse, 6000) { voiceBench(state, F32, InterpolatorKind::Hermite4, -700.0f, true); }

@@ -100,6 +100,27 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
     CHECK(mismatches == 0);
 }
 
+TEST_CASE("voice.hermite: Q32 fractions round and wrap identically in both directions", "[voice][interp][simd]")
+{
+    const auto l = noise(512, 19), r = noise(512, 29);
+    const float* src[] {l.data() + 256, r.data() + 256};
+    float reference[2][67] {}, result[2][67] {};
+    float* ds[] {reference[0], reference[1]};
+    float* dv[] {result[0], result[1]};
+    for (auto low : {0u, 1u, 0x7fffffbfu, 0x7fffffc0u, 0x80000081u, 0xffffff7fu, 0xffffff80u, 0xffffffffu})
+        for (auto step : {k::kOne + 1, -k::kOne - 1, k::kOne / 3, -k::kOne / 3})
+            for (int frames : {3, 4, 5, 8, 15, 64, 67})
+            {
+                CAPTURE(low, step, frames);
+                const k::Fixed start = -k::kOne + low;
+                k::scalar::hermite4(src, 2, start, step, ds, frames);
+                k::vector::hermite4(src, 2, start, step, dv, frames);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < frames; ++i)
+                        CHECK(std::bit_cast<std::uint32_t>(dv[c][i]) == std::bit_cast<std::uint32_t>(ds[c][i]));
+            }
+}
+
 TEST_CASE("voice.hermite: the copy fast path equals the interpolated path at rate ±1", "[voice][interp]")
 {
     const auto l = noise(300, 3);

@@ -217,6 +217,41 @@ TEST_CASE("sample buffer: packInt16 refuses what int16 cannot hold bit for bit",
     }
 }
 
+TEST_CASE("sample buffer: packed reads preserve every bit across unaligned groups and tails",
+          "[dsp][sample][int16][int24]")
+{
+    constexpr int n = 139;
+    for (const auto format : {SampleFormat::Int16, SampleFormat::Int24})
+    {
+        Ptr b(dsp::allocateSampleBuffer(n, 1, 44100.0, format));
+        REQUIRE(b);
+        for (int i = 0; i < n; ++i)
+        {
+            const auto v = static_cast<std::uint32_t>(i) * 0x91abedu;
+            if (format == SampleFormat::Int16)
+                dsp::writableInt16(b.get(), 0)[i] = static_cast<std::int16_t>(v);
+            else
+                dsp::writableInt24(b.get(), 0)[i] = {{static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8),
+                                                      static_cast<std::uint8_t>(v >> 16)}};
+        }
+        for (int start : {-3, 1, 2, 7, n - 9})
+            for (int count : {3, 4, 7, 8, 9, 12, 15, 16, 17, 63, 64, 65, 127, 128})
+            {
+                CAPTURE(format, start, count);
+                std::vector<float> out(static_cast<std::size_t>(count + 2), 9.0f);
+                dsp::readFrames(*b, 0, start, count, out.data() + 1);
+                CHECK(out.front() == 9.0f);
+                CHECK(out.back() == 9.0f);
+                for (int i = 0; i < count; ++i)
+                {
+                    const int at = start + i;
+                    const float expected = at < 0 || at >= n ? 0.0f : dsp::sampleAt(*b, 0, at);
+                    CHECK(bitsOf(out[static_cast<std::size_t>(i + 1)]) == bitsOf(expected));
+                }
+            }
+    }
+}
+
 TEST_CASE("sample buffer: readFrames gives any window, silent outside the sample", "[dsp][sample][int16][int24]")
 {
     for (const auto format : {SampleFormat::Float32, SampleFormat::Int16, SampleFormat::Int24})
