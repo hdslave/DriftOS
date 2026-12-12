@@ -676,7 +676,7 @@ void ModOscillator::advance(std::int64_t frames) noexcept
                 // PLAY resets phase while the smoother still holds its old value. After n samples
                 // the difference from steady state has decayed by b^n, even for a one-block rest.
                 const double decay = std::pow(b, n);
-                const double oldL = sm_[0], oldR = sm_[1];
+                const double oldL = static_cast<double>(sm_[0]), oldR = static_cast<double>(sm_[1]);
                 sm_[0] = static_cast<float>(steady(th) + decay * (oldL - steady(start)));
                 sm_[1] = static_cast<float>(steady(th + phiR) + decay * (oldR - steady(start + phiR)));
             }
