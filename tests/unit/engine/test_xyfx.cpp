@@ -778,9 +778,9 @@ struct XyDirect
         ctx.midiTrackMask = 0;
         xy.setContext(&ctx);
         xy.onField(XyField::Effect, 0);
+        xy.onField(XyField::Touch, 1); // X and Y move under a finger, without a knob's extra play time
         xy.onField(XyField::X, 1.0f);
         xy.onField(XyField::Y, 0.0f);
-        xy.onField(XyField::Touch, 1);
     }
     // One block of a 100 Hz tone at `peak` through (in place); the output peak. The block is kept in
     // lastL/lastR for exact comparisons.
@@ -886,6 +886,7 @@ TEST_CASE("xyfx limiter: the first hot block uses one stereo gain and a fresh pl
     limited.xy.onField(XyField::Touch, 0);
     limited.settled(3.0f, 64);
     REQUIRE_FALSE(limited.xy.running());
+    REQUIRE(limited.xy.limiterGain() < 1.0f);
     limited.xy.onField(XyField::Touch, 1);
     limited.block(0.1f);
     CHECK(limited.xy.limiterGain() == 1.0f);
