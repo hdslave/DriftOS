@@ -690,6 +690,7 @@ Ableton Link joins every IPv4 network interface that has an address, so it needs
   Link. When Link starts, the log records the USB network drivers the running kernel offers, for example
   `ABLETON LINK: USB network drivers (3.0.35): host none; gadget none`. A USB interface that has an address shows in
   the status line with `(USB)`.
+  Plans for Link over the USB-B cable are in [docs/link-usb-b.md](docs/link-usb-b.md).
 
 With `log_file=1` in `driftos.conf`, the log (`driftos-data/driftos/logs/driftos.log` on a fresh stick) adds a
 status line whenever the peers or the interfaces change: `ABLETON LINK: 1 peer, 120.0 BPM; eth0 169.254.3.7
