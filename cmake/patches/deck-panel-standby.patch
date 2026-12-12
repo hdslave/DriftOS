@@ -1,0 +1,74 @@
+diff --git a/src/deck/platforms/sp16/io/PanelLink.cpp b/src/deck/platforms/sp16/io/PanelLink.cpp
+index ded2940..82e450f 100644
+--- a/src/deck/platforms/sp16/io/PanelLink.cpp
++++ b/src/deck/platforms/sp16/io/PanelLink.cpp
+@@ -42,2 +42,3 @@ base::Result<void> PanelLink::start(hal::TriggerSink* triggers)
+     decoder_.reset();
++    powerHeld_.store(false, std::memory_order_release);
+     touchDecoder_.reset();
+@@ -61,2 +62,27 @@ base::Result<void> PanelLink::start(hal::TriggerSink* triggers)
+ void PanelLink::stop()
++{
++    stopReader();
++    device_.close();
++}
++
++bool PanelLink::releaseForStandby(TxFrame& frame)
++{
++    if (options_.decoder.unit != Unit::Sp16 || ! running())
++        return false;
++    stopReader();
++    // Keep repeating the current lamps and mute state until the launcher finishes unmounting.
++    frame = staged_;
++    frame.setHardMute(lamps_.hardMuted());
++    frame.setStandby(false);
++    frame.finish();
++    if (! device_.transmit(frame.data(), kFrameBytes))
++    {
++        device_.close();
++        return false;
++    }
++    device_.closeKeepingTimer();
++    return true;
++}
++
++void PanelLink::stopReader()
+ {
+@@ -66,3 +92,2 @@ void PanelLink::stop()
+         thread_.join();
+-    device_.close(); // timer off first (the EBUSY rule)
+     for (int* fd : {&wakeRead_, &wakeWrite_})
+@@ -176,2 +201,4 @@ void PanelLink::run() noexcept
+                 decoder_.decode(frame, t, batch_); // pad hits reach the TriggerSink inside
++                powerHeld_.store((decoder_.powerLevel() == 0) == options_.decoder.powerActiveLow,
++                                 std::memory_order_release);
+                 frames_.fetch_add(1, std::memory_order_relaxed);
+diff --git a/src/deck/platforms/sp16/io/PanelLink.h b/src/deck/platforms/sp16/io/PanelLink.h
+index 513f8b3..59b91df 100644
+--- a/src/deck/platforms/sp16/io/PanelLink.h
++++ b/src/deck/platforms/sp16/io/PanelLink.h
+@@ -83,2 +83,4 @@ public:
+     void stop() override;
++    bool powerHeld() const noexcept { return running() && powerHeld_.load(std::memory_order_acquire); }
++    bool releaseForStandby(TxFrame& frame);
+     bool pop(hal::ControlEvent& out) noexcept override { return queue_.pop(out); }
+@@ -98,2 +100,3 @@ public:
+ private:
++    void stopReader();
+     void run() noexcept;
+@@ -117,2 +120,3 @@ private:
+     base::os::Thread thread_;
++    std::atomic<bool> powerHeld_ {false};
+     std::atomic<bool> quit_ {false}, running_ {false};
+diff --git a/src/deck/platforms/sp16/io/SpiDevice.h b/src/deck/platforms/sp16/io/SpiDevice.h
+index d953f2f..44c9c62 100644
+--- a/src/deck/platforms/sp16/io/SpiDevice.h
++++ b/src/deck/platforms/sp16/io/SpiDevice.h
+@@ -80,2 +80,7 @@ public:
+     base::Result<void> open(std::span<const SpiStep> steps, bool keepRunning = false);
++    void closeKeepingTimer() noexcept
++    {
++        keepRunning_ = true;
++        close();
++    }
+     void close() noexcept; // timer off (unless kept running), close(2)

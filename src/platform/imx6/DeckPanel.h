@@ -27,6 +27,8 @@ public:
     hal::PanelCaps caps() const noexcept override { return {true, true, true, true}; }
     base::Result<void> start(hal::TriggerSink* triggers) override;
     void stop() override;
+    bool powerHeld() const noexcept override;
+    std::vector<std::uint8_t> releaseForStandby() override;
     bool pop(hal::ControlEvent& out) noexcept override;
     void setLamp(hal::Control control, hal::Rgb rgb, std::uint8_t level) noexcept override;
     void commitLamps() noexcept override;

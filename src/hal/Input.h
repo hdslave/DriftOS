@@ -77,6 +77,10 @@ public:
     // Starts the device's reader thread. `triggers` may be null (no engine yet). [message]
     virtual base::Result<void> start(TriggerSink* triggers) = 0;
     virtual void stop() = 0;
+    // Latest valid POWER level, including changes while the UI is saving. [message]
+    virtual bool powerHeld() const noexcept { return false; }
+    // Leave the exchange running and return the queued frame for the launcher. Empty on failure. [message]
+    virtual std::vector<std::uint8_t> releaseForStandby() { return {}; }
     virtual bool pop(ControlEvent& out) noexcept = 0; // [ui]
     // Lamps are staged with setLamp and sent together by commitLamps. [ui]
     virtual void setLamp(Control, Rgb, std::uint8_t /*level*/) noexcept {}

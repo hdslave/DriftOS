@@ -38,11 +38,45 @@ settings when launching DriftOS. See the [USB upgrade instructions](../../README
 git clone --depth 1 --branch v1.3.0 https://github.com/freesp16/bootmenu.git ../bootmenu-vhs
 git -C ../bootmenu-vhs apply "$PWD/tools/launch-transition/bootmenu-v1.3.0.patch"
 cp tools/launch-transition/vhs.c tools/launch-transition/vhs.h ../bootmenu-vhs/src/
-(cd ../bootmenu-vhs && BM_VERSION=1.3.0-driftos-vhs tools/build.sh)
+(cd ../bootmenu-vhs && BM_VERSION=1.3.0-driftos-vhs-panel-v2 tools/build.sh)
 ```
 
 Follow the [boot-menu build instructions](https://github.com/freesp16/bootmenu/tree/v1.3.0#building) to create
 `out/autoexec.bin` from the compiled menu. Back up the stick's existing `autoexec.bin` before replacing it.
+
+## The SP-16 standby handoff
+
+Use DriftOS and the menu built from this checkout together. The published menu pin stays on its existing version
+until a matching menu and source archive are released. An older launcher uses its original muted shutdown path.
+
+With app data on the stick, the patched SP-16 launcher sets `BOOTMENU_STANDBY_KEEP_TIMER=2` and supplies a fresh
+receipt path in RAM. During manual shutdown DriftOS checks the project, plug-in and preference writes and checks
+POWER again before quitting. It writes `panel-power` to the receipt and saves the last panel frame beside it as
+`ready.panel`. Software requests use `panel-software`. The panel driver keeps repeating the frame while the sampler
+closes its devices. A failed panel handoff prevents exit status 76.
+
+The launcher requires the receipt and status 76. It releases the storage binds, joins the log writer, copies the
+last log lines, syncs, unmounts the stick normally, waits for a final sync and verifies that no mount of the same
+device remains. The menu verifies the running timer, word size, byte order, frame length, interval and saved frame.
+For POWER it discards the first reply, then requires a new, valid reply with the input still low. It preserves the
+lamp and HardMute state, sets standby and updates the CRC. An invalid or missing reading never authorizes standby.
+
+A release during save keeps DriftOS open. A release after unmount sends no standby frame. The launcher attempts
+to remount the same FAT32 device with its previous options and restart the app from its saved session. If identity
+or mount checks fail it leaves the unit powered on. Software requests skip only the key check. An empty receipt
+retains compatibility with older apps. A `keep-timer` receipt uses the earlier muted timer handoff.
+
+To test the menu with generated packets on a Linux host after applying the patch, run
+
+```sh
+cc -std=gnu99 -Wall -Wextra -Werror -I../bootmenu-vhs/src tools/launch-transition/test-standby.c -o build/test-standby
+build/test-standby
+```
+
+To exercise the sampler side with Deck and a simulated SP-16, build the unit executable, then run
+`EMU_STANDBY=panel EMU_DISPLAY=fb scripts/emu-smoke.sh /path/to/djs1000-emulator`. The probe holds POWER
+through the save and checks the receipt, lamps and flags before the launcher takes over. The default smoke
+test covers the older launcher.
 
 ## Using the renderer
 

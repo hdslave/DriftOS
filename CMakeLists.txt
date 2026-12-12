@@ -71,6 +71,9 @@ if(APP_PLATFORM STREQUAL "imx6")
         PATCH_COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
             "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-input-wake.patch"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-standby.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
     )
     FetchContent_MakeAvailable(deck)
     set_property(DIRECTORY "${deck_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)

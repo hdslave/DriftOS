@@ -12,6 +12,7 @@
 #   EMU_UNIT=sp16|djs1000 selects the unit under test (default: sp16).
 #   EMU_DISPLAY=x11|fb selects the display (default: x11).
 #   EMU_TONE=1 runs the diagnostic tone and checks that it stays on MAIN.
+#   EMU_STANDBY=panel checks the SP-16 running-panel handoff with an active-low POWER input.
 #   EMU_STANDBY=refuse simulates a launcher with an unverified boot-stick mount.
 #   EMU_APP_BINARY / EMU_OUTPUT_DIR override the executable or evidence directory.
 #   EMU_APP_ARGS="--audio_inputs=-1 …" adds arguments to the app's command line.
@@ -35,7 +36,11 @@ esac
 display=${EMU_DISPLAY:-x11}
 case "$display" in x11|fb) ;; *) echo "EMU_DISPLAY must be x11 or fb" >&2; exit 2 ;; esac
 standby=${EMU_STANDBY:-allow}
-case "$standby" in allow|refuse) ;; *) echo "EMU_STANDBY must be allow or refuse" >&2; exit 2 ;; esac
+case "$standby" in
+  allow|refuse) ;;
+  panel) [ "$unit" = sp16 ] || { echo "panel handoff requires sp16" >&2; exit 2; } ;;
+  *) echo "EMU_STANDBY must be allow, panel or refuse" >&2; exit 2 ;;
+esac
 out=${EMU_OUTPUT_DIR:-"$root/build/$smoke"}
 mkdir -p "$out"
 docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":/probe.py:ro -v "$emu":/emu:ro -v "$out":/out -e SECS="$secs" -e TEST_DISPLAY="$display" -e UNIT="$unit" -e PROFILE="$profile" -e STANDBY="$standby" -e TONE="${EMU_TONE:-0}" -e APP_ARGS="${EMU_APP_ARGS:-}" -e HOST_UID="$(id -u)" \
@@ -62,13 +67,17 @@ docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":
   export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=$SYS QEMU_CPU=cortex-a9
   app_status=0
   expected_status=76
-  if [ "$STANDBY" = refuse ]; then
+  power_key=high
+  if [ "$STANDBY" = panel ]; then
+    power_key=low
+    export BOOTMENU_STANDBY_KEEP_TIMER=2
+  elif [ "$STANDBY" = refuse ]; then
     expected_status=0
     export BOOTMENU_STICK=/media/unverified-stick
   fi
   timeout "$SECS" qemu-arm -L "$SYS" -E BOOTMENU_UNIT="$UNIT" -E LD_PRELOAD=/out/libdjsdev.so \
     -E BOOTMENU_STANDBY_READY=/tmp/bootmenu-power/ready \
-    /application --display="$TEST_DISPLAY" --power_key=high --log_level=debug --console=1 $tone_arg $APP_ARGS <&4 >/out/run.log 2>&1 \
+    /application --display="$TEST_DISPLAY" --power_key="$power_key" --log_level=debug --console=1 $tone_arg $APP_ARGS <&4 >/out/run.log 2>&1 \
     || app_status=$?
   echo "exit status $app_status" >>/out/run.log
   if [ "$app_status" -ne "$expected_status" ]; then
@@ -119,8 +128,11 @@ check "pad 4 is released"               'input: release pad.4'
 check "the touch strip is touched"      'input: touch strip [0-9]+ \(source 3\)'
 check "the touch strip is released"     'input: release strip [0-9]+ \(source 3\)'
 check "POWER is pressed"                'POWER key: saving, then standby'
-if [ "$standby" = allow ]; then
-  check "the standby is handed over"    'standby: everything written and checked'
+if [ "$standby" != refuse ]; then
+  check "the standby is handed over"    'standby: storage checks complete'
+  if [ "$standby" = panel ]; then
+    check "Deck kept the panel running" 'standby: leaving the panel link running'
+  fi
   check "the receipt is written"        'the standby receipt exists'
   check "the app quits for standby"     'app: quit \(standby\)'
   check "exit status 76 for the launcher" '^exit status 76$'
