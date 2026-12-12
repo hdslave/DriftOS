@@ -12,7 +12,9 @@ public:
 
     // countFrames is needed for probing. A subsequent decode already knows the
     // count and can open a fresh reader without scanning the stream again.
-    static base::Result<std::unique_ptr<CompressedAudio>> open(ByteSource&, AudioContainer, bool countFrames);
+    // dataOffset skips leading metadata. All seeks and decoder byte positions are relative to it.
+    static base::Result<std::unique_ptr<CompressedAudio>> open(ByteSource&, AudioContainer, bool countFrames,
+                                                               std::int64_t dataOffset);
 
     const AudioFileInfo& info() const noexcept { return info_; }
     virtual bool seek(std::int64_t frame) noexcept = 0;
