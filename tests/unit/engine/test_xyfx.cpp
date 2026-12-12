@@ -784,13 +784,14 @@ struct XyDirect
     }
     // One block of a 100 Hz tone at `peak` through (in place); the output peak. The block is kept in
     // lastL/lastR for exact comparisons.
-    float block(float peak)
+    float block(float peak, float rightGain = 1.0f)
     {
         float l[engine::kBlockFrames], r[engine::kBlockFrames];
         for (int n = 0; n < engine::kBlockFrames; ++n)
         {
             phase += 2.0 * 3.141592653589793 / 480.0;
-            l[n] = r[n] = peak * static_cast<float>(std::sin(phase));
+            l[n] = peak * static_cast<float>(std::sin(phase));
+            r[n] = rightGain * l[n];
         }
         base::rt::ScopedRealtimeThread rt;
         xy.process(l, r);
@@ -856,8 +857,38 @@ TEST_CASE("xyfx limiter: the gain is released at once when it goes off, and ease
     CHECK(d.xy.limiterGain() == 1.0f);
     CHECK(d.settled(2.0f, 2) > 1.7f); // untouched from the next block on
     d.xy.onField(XyField::Limiter, 1);
+    d.settled(2.0f);
+    const float reduced = d.xy.limiterGain();
+    REQUIRE(reduced < 1.0f);
+    d.settled(0.1f, 16);
+    CHECK(d.xy.limiterGain() > reduced);
+    CHECK(d.xy.limiterGain() < 1.0f);
     d.settled(0.1f, 800); // quiet again: the 50 ms release lands exactly back on unity
     CHECK(d.xy.limiterGain() == 1.0f);
+}
+
+TEST_CASE("xyfx limiter: the first hot block uses one stereo gain and a fresh play starts at unity", "[xyfx][limiter]")
+{
+    XyDirect limited, reference;
+    reference.xy.onField(XyField::Limiter, 0);
+    limited.settled(0.1f);
+    reference.settled(0.1f);
+    const float peak = reference.block(3.0f, 0.25f);
+    REQUIRE(peak > 1.0f);
+    limited.block(3.0f, 0.25f);
+    const float gain = dsp::xy_limiter::targetFor(peak);
+    for (int i = 0; i < engine::kBlockFrames; ++i)
+    {
+        CHECK(std::abs(limited.lastL[i] - gain * reference.lastL[i]) < 1.0e-6f);
+        CHECK(std::abs(limited.lastR[i] - gain * reference.lastR[i]) < 1.0e-6f);
+    }
+
+    limited.xy.onField(XyField::Touch, 0);
+    limited.settled(3.0f, 64);
+    REQUIRE_FALSE(limited.xy.running());
+    limited.xy.onField(XyField::Touch, 1);
+    limited.block(0.1f);
+    CHECK(limited.xy.limiterGain() == 1.0f);
 }
 
 TEST_CASE("xyfx limiter kernels: the ceiling is the LIMITER's −0.3 dB, scalar and vector agree bit for bit",

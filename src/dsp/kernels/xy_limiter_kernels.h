@@ -5,12 +5,12 @@
 //   target   peak > ceiling ? ceiling / peak : 1 (instant attack: the gain falls to the need at once)
 //   gain     rises back towards 1 with the exponential per-block coefficient (50 ms), landing exactly on 1 once
 //            float rounding stalls the rise, so a block under the ceiling at unity gain is bit-transparent
-//   out      the wet block × the linear ramp gain0 → gain1, hard-clamped to ±ceiling: the output never exceeds
-//            the ceiling, even on the block a peak arrives on (the ramp's first samples pass hot; the clamp holds)
+//   out      apply the smaller of the old gain and target immediately on both channels, ramp any release up to
+//            the target and clamp to ±ceiling for rounding at the limit
 //
 // Cost on the SP-16's Cortex-A9 (NEON, 64 frames): one peak scan plus, only while limiting, one ramped
 // multiply-clamp pass — about two NEON operations a sample, no delay line, no per-sample gain recurrence, no
-// logarithm. Off, or under the ceiling at unity gain, it is one peak scan and an early return. Real-time safe.
+// logarithm. At unity under the ceiling it returns after the peak scan. Off skips the scan too.
 //
 // scalar:: and vec:: (base::simd: NEON on ARM, SSE2 on x86-64 — never fused, so every path rounds alike) are bit
 // for bit equal (tests/unit/engine/test_xyfx.cpp). Hot helpers are inline (the device ABI is softfp: float

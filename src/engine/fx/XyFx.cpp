@@ -456,10 +456,11 @@ void XyFx::limitBlock(float* l, float* r) noexcept
     namespace xl = dsp::xy_limiter;
     const float peak = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
     const float target = xl::targetFor(peak);
-    const float g0 = limGain_;
-    if (g0 == 1.0f && target == 1.0f)
+    const float g0 = std::min(limGain_, target);
+    if (g0 == 1.0f)
         return; // under the ceiling at unity gain: bit-transparent, nothing to do
-    const float g1 = target < g0 ? target : xl::releaseBlock(g0, limRel_); // instant attack, 50 ms release
+    // Apply a new peak's gain to both channels from sample zero. A sustained peak holds that gain.
+    const float g1 = std::min(target, xl::releaseBlock(g0, limRel_));
     xl::vec::applyRamp(l, r, kBlockFrames, g0, (g1 - g0) / static_cast<float>(kBlockFrames));
     limGain_ = g1;
 }
@@ -489,6 +490,7 @@ void XyFx::process(float* l, float* r) noexcept
             frame_ += kBlockFrames;
             return;
         }
+        limGain_ = 1.0f; // a new play starts after a complete fade to dry or a routing change
         if (processorless())
             startOwn();
         else

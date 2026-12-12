@@ -834,6 +834,28 @@ BENCH(engine_xyfx_reverb, 37000)
     });
 }
 
+BENCH(engine_xyfx_limiter, 19500)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto& xy = e->xyFx();
+    using F = engine::fxbank::XyField;
+    fx::ProcessContext context {};
+    context.sampleRate = 48000.0;
+    context.bpm = 120.0;
+    xy.setContext(&context);
+    xy.onField(F::Touch, 1.0f);
+    xy.onField(F::X, 1.0f);
+    xy.onField(F::Y, 0.0f);
+    float l[engine::kBlockFrames], r[engine::kBlockFrames];
+    state.run([&] {
+        std::fill_n(l, engine::kBlockFrames, 2.0f);
+        std::fill_n(r, engine::kBlockFrames, 0.5f);
+        xy.process(l, r);
+        bench::doNotOptimize(l[0]);
+    });
+}
+
 // The same effect through a routed output: includes the jack's level tap.
 BENCH(engine_xyfx_reverb_individual_out, 42000)
 {
