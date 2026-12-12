@@ -757,8 +757,9 @@ TEST_CASE("FREEZE TO PATTERN: expanding to two passes keeps another track's cond
     pat.setLock({0, 0, model::LockSlot::Condition, 4.0}); // 2:2
     const bool own = GENERATE(false, true);
     const int condition = GENERATE(1, 2, 4, 7); // 1ST, !1ST, 2:2, 3:3
-    CAPTURE(own, condition);
-    pat.cells[1][2].trig = model::Trig::Full;
+    const bool param = GENERATE(false, true);
+    CAPTURE(own, condition, param);
+    pat.cells[1][2].trig = param ? model::Trig::Param : model::Trig::Full;
     if (own)
     {
         pat.loops.length[1] = 5;
@@ -781,7 +782,7 @@ TEST_CASE("FREEZE TO PATTERN: expanding to two passes keeps another track's cond
         r.clock.play();
         r.runUntilPpq(15.95);
         std::vector<std::int64_t> frames;
-        for (const auto& hit : r.of(seqtest::NoteKind::On, 1))
+        for (const auto& hit : r.of(param ? seqtest::NoteKind::LockOnly : seqtest::NoteKind::On, 1))
             frames.push_back(hit.frame);
         return frames;
     };
@@ -827,6 +828,7 @@ TEST_CASE("FREEZE TO PATTERN: only reachable conditions can lengthen a take", "[
     p->scenes[0].tracks[0].seq.condition = 37; // 8:8
     step(*p, 0);
     pat.setLock({0, 0, model::LockSlot::Condition, 0.0}); // ALWAYS overrides 8:8
+    pat.cells[0][2].trig = model::Trig::Param; // the lock-only step sends no MIDI note on pass eight
     step(*p, 4);
     pat.setLock({4, 0, model::LockSlot::Probability, 0.0});
     step(*p, 12);
@@ -836,6 +838,33 @@ TEST_CASE("FREEZE TO PATTERN: only reachable conditions can lengthen a take", "[
     REQUIRE(f.command);
     CHECK(f.report.passes == 1);
     CHECK(f.report.notes == 4);
+    edit::CommandBus bus(std::move(p));
+    bus.execute(std::move(f.command));
+    sameNotes(bus.project(), bus.project(), f.report.target, 0, 8 * 32);
+}
+
+TEST_CASE("FREEZE TO PATTERN: only PLAY and ADD can turn a PARAM step into a conditional note",
+          "[domain][midi-fx][freeze][condition][generative]")
+{
+    auto p = midiProject(16);
+    auto& gen = p->scenes[0].tracks[0].seq.gen;
+    gen.enabled = true;
+    gen.route = GENERATE(model::GenRoute::Gate, model::GenRoute::Play, model::GenRoute::Add);
+    CAPTURE(gen.route);
+    gen.hits = 2;
+    gen.length = 16;
+    auto& pat = p->scenes[0].patterns[0];
+    pat.cells[0][0].trig = model::Trig::Param;
+    pat.setLock({0, 0, model::LockSlot::Condition, 4.0}); // 2:2
+    step(*p, 8);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 2}});
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    CHECK(f.report.passes == (gen.route == model::GenRoute::Gate ? 1 : 2));
+    edit::CommandBus bus(std::move(p));
+    bus.execute(std::move(f.command));
+    sameNotes(bus.project(), bus.project(), f.report.target, 0, 64);
 }
 
 TEST_CASE("FREEZE TO PATTERN: a second freeze keeps the original pass length on remaining tracks",

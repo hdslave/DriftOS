@@ -114,7 +114,9 @@ struct Conditions
     bool recurring = false; // a track made entirely of 1ST hits needs no later grid alignment
 };
 
-Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int track, int length)
+enum class ConditionScope { MidiNotes, AllSteps };
+
+Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int track, int length, ConditionScope scope)
 {
     namespace cond = model::condition;
     namespace tl = model::trackloop;
@@ -126,7 +128,10 @@ Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int t
     Conditions result;
     for (int s = grid.start; s < grid.start + reachable; ++s)
     {
-        if (pat.cells[i][at(s)].empty() && ! generated)
+        // Only PLAY and ADD can voice a PARAM step. Other tracks still need their lock-only
+        // events on the original passes when the frozen pattern grows.
+        const auto& cell = pat.cells[i][at(s)];
+        if (! generated && (cell.empty() || (scope == ConditionScope::MidiNotes && cell.trig == model::Trig::Param)))
             continue;
         const auto* lock = pat.lock(s, track, model::LockSlot::Condition);
         const int value = lock ? cond::fromLock(lock->value) : cond::checked(tr.seq.condition);
@@ -780,7 +785,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     const int length = std::clamp(src.length, 1, kMaxSteps);
     // Identical early passes (even two silent ones) cannot establish a period before a later fill.
     // Keep the usual four bars for a take, extending only to fit a whole condition cycle when needed.
-    const auto conditions = conditionsOf(src, tr, track, length);
+    const auto conditions = conditionsOf(src, tr, track, length, ConditionScope::MidiNotes);
     const int cycle = captureCycle(conditions, src.loops, track, length, p.settings.swing);
     const int capacity = std::clamp(maxSteps, 1, kMaxSteps) / length;
     if (cycle > capacity)
@@ -866,7 +871,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
                 return l.track == t && l.step >= length && l.step < steps;
             });
             // Keep the source's pass boundaries, including on tracks whose own grid crosses them.
-            const auto other = conditionsOf(src, sc.tracks[at(t)], t, length);
+            const auto other = conditionsOf(src, sc.tracks[at(t)], t, length, ConditionScope::AllSteps);
             np->loops.conditionLength[at(t)] = static_cast<std::uint8_t>(other.length);
             auto& start = np->loops.start[at(t)];
             auto& len = np->loops.length[at(t)];
