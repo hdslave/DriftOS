@@ -73,7 +73,7 @@ struct Rig
 };
 } // namespace
 
-TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder, FIXED and OFF ignore the hit")
+TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder, FIXED ignores hit strength")
 {
     using domain::VelocityCurve;
     CHECK(domain::applyVelocityCurve(0, VelocityCurve::Linear, 100) == 0);

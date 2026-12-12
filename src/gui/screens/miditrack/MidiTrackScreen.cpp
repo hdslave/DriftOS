@@ -13,7 +13,7 @@
 //     over the card's number parameter, e.g. `midi.cc1.p3.cc`; miditrack/Commands.md); SHIFT + turn on a column steps that card's CC
 //     number.
 //     A PLUGIN track has the same screen for its steps' notes: NOTE, LENGTH and NOTE2–4. Its VELOCITY knob is blank:
-//     a PLUGIN step plays at its own velocity (the track's VELOCITY is what a MIDI track sends).
+//     TRACK SETTING VELOCITY selects the step's own velocity or full strength before MIDI FX.
 // The popups SELECT CH, BANK SELECT and PROG CHANGE that TRACK MENU's MIDI cards open belong to the popup stack.
 #include "gui/core/Columns.h"
 #include "gui/core/Layout.h"

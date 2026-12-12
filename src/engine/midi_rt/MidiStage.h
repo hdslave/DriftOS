@@ -149,8 +149,8 @@ public:
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
     // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE4 with the
     // step's locks, in the playing scene; a held MIDI IN key plays NOTE + its semitones alone, as on a MIDI track.
-    // The velocity is the trigger's own (a step's, a pad's, a key's): VELOCITY, the setting and its step lock, is what
-    // a MIDI track sends.
+    // TRACK SETTING VELOCITY selects the trigger's strength or full velocity before MIDI FX.
+    // The MIDI NOTE velocity value and its step lock apply only to external instruments.
     notes::PluginPlay pluginPlay(const notes::NoteEvent& on) const noexcept override;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
