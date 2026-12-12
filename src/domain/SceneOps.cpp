@@ -1401,15 +1401,25 @@ std::unique_ptr<edit::Command> changeTrackType(const Project& p, int scene, int 
     dropped = 0;
     if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks)
         return {};
-    const auto& lanes = p.scenes[at(scene)].tracks[at(track)].motion;
-    if (lanes.empty())
+    const auto& current = p.scenes[at(scene)].tracks[at(track)];
+    const auto& lanes = current.motion;
+    // Entering PLUGIN must not inherit a loop's fixed level. Returning to SAMPLE uses its saved LOOP mode.
+    const bool plugin = type == static_cast<double>(model::TrackType::Plugin);
+    const bool sample = type == static_cast<double>(model::TrackType::Sample);
+    const bool sensitive = plugin || ! current.playback.loop;
+    const bool setVelocity = (sample || plugin) && type != static_cast<double>(current.type) &&
+                             current.ampEnv.velocitySensitive != sensitive;
+    if (lanes.empty() && ! setVelocity)
         return {};
     dropped = static_cast<int>(lanes.size());
     auto group = std::make_unique<edit::CommandGroup>("TRACK TYPE");
-    group->add(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track}), type,
-                                                edit::Coalesce::No));
-    group->add(std::make_unique<SetMotion>(scene, track, Lanes {}));
+    const auto scope = base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {track});
+    group->add(std::make_unique<edit::SetParam>(params::ParamId::TrackType, scope, type, edit::Coalesce::No));
+    if (setVelocity)
+        group->add(std::make_unique<edit::SetParam>(params::ParamId::EnvVelocitySensitive, scope, sensitive,
+                                                    edit::Coalesce::No));
+    if (! lanes.empty())
+        group->add(std::make_unique<SetMotion>(scene, track, Lanes {}));
     return group;
 }
 } // namespace domain::scenes

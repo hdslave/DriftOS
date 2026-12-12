@@ -52,8 +52,6 @@ int shapePressure(int raw, const PressureFeel& feel) noexcept
 
 int padVelocity(int raw, const PadFeel& feel) noexcept
 {
-    if (raw <= 0)
-        return 0;
     return applyVelocityCurve(raw, feel.curve, feel.fixed);
 }
 } // namespace domain

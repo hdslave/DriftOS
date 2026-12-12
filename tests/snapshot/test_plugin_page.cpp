@@ -615,7 +615,7 @@ TEST_CASE("track menu: a focused card's scrolling plug-in name is drawn over the
     CHECK(names.onTop == names.names);
 }
 
-TEST_CASE("track menu: a PLUGIN track's NOTE card opens its steps' notes: NOTE, LENGTH and NOTE2-4, no VELOCITY",
+TEST_CASE("track menu: a PLUGIN track's NOTE card has the track VELOCITY switch beside NOTE and LENGTH",
           "[snapshot][plugin][trackmenu][keyboard]")
 {
     PageFixture fx;
@@ -630,7 +630,7 @@ TEST_CASE("track menu: a PLUGIN track's NOTE card opens its steps' notes: NOTE, 
     const auto is = [&](int n, std::string_view key) { return fx.column(n).spec == fx.values.spec(key); };
     REQUIRE(fx.values.spec("midi.note") != nullptr);
     CHECK(is(0, "midi.note"));
-    CHECK(fx.column(1).spec == nullptr); // no VELOCITY: a PLUGIN step plays at its own
+    REQUIRE(is(1, "env.velocitySensitive"));
     CHECK(is(2, "midi.length"));
     CHECK(is(3, "midi.note2"));
     CHECK(is(4, "midi.note3"));
@@ -638,7 +638,11 @@ TEST_CASE("track menu: a PLUGIN track's NOTE card opens its steps' notes: NOTE, 
     const float velocity = fx.value("midi.velocity");
     fx.send(hal::Control::Knob1, Kind::Turn, 2); // NOTE: the track's, for a step without one of its own
     CHECK(fx.value("midi.note") == 62.0f);
-    fx.send(hal::Control::Knob2, Kind::Turn, 5); // the blank knob does nothing
+    REQUIRE(fx.value("env.velocitySensitive") == 1.0f);
+    fx.send(hal::Control::Knob2, Kind::Turn, -1);
+    CHECK(fx.value("env.velocitySensitive") == 0.0f);
+    fx.send(hal::Control::Knob2, Kind::Turn, 1);
+    CHECK(fx.value("env.velocitySensitive") == 1.0f);
     CHECK(fx.value("midi.velocity") == velocity);
     fx.send(hal::Control::Back, Kind::Press);
     CHECK(fx.shell->current().id == "track.menu");

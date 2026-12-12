@@ -420,8 +420,13 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
-    const int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
-    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
+    // A step explicitly locked to OFF plays no keys, including through MIDI FX. Only an unlocked
+    // trigger can inherit track VELOCITY OFF and use the pad or step's own strength.
+    const int locked = lockOr(e, LockSlot::MidiVelocity, -1);
+    if (locked == 0)
+        return r;
+    const int vel = locked > 0 ? locked : s.velocity;
+    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, s.length);
     r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
     r.keys = pitchesOf(e, s, mono);

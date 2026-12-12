@@ -37,6 +37,68 @@ TEST_CASE("snapshot.home: MUTE shows a status badge without the default STOP SOU
     CHECK(hasStatusText("SOUND 15 \xC2\xB7 STEPS 1"));
 }
 
+TEST_CASE("snapshot.home: a PLUGIN track binds VOLUME, PAN, TRANSPOSE and VELOCITY", "[snapshot][plugin]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    auto& lead = state.tracks[0];
+    lead.hasContent = true;
+    lead.typeBadge = "PLUG";
+    lead.pluginName = "Slink";
+    fx.values.set("track.type", state.trackScope(1), 4);
+    fx.shell->selectTrack(1);
+    fx.settle();
+    const auto& columns = fx.shell->strip().model().columns;
+    CHECK(columns[0].spec == fx.values.spec("track.volume"));
+    CHECK(columns[1].spec == fx.values.spec("track.pan"));
+    REQUIRE(columns[2].spec != nullptr);
+    CHECK(columns[2].spec == fx.values.spec("seq.transpose"));
+    CHECK(columns[2].spec->label == "TRANSPOSE");
+    REQUIRE(columns[3].spec != nullptr);
+    CHECK(columns[3].spec == fx.values.spec("env.velocitySensitive"));
+    CHECK(columns[3].spec->label == "VELOCITY");
+    CHECK(columns[4].spec == nullptr);
+    CHECK(columns[5].spec == nullptr);
+
+    fx.shell->selectTrack(2); // a sample track keeps PITCH and the playback columns
+    fx.settle();
+    const auto& sample = fx.shell->strip().model().columns;
+    CHECK(sample[2].spec == fx.values.spec("playback.pitch"));
+    CHECK(sample[3].spec == fx.values.spec("playback.stretch"));
+    CHECK(sample[4].spec == fx.values.spec("playback.loop"));
+    CHECK(sample[5].spec == fx.values.spec("track.triggerMode"));
+}
+
+TEST_CASE("snapshot.home: PLUGIN velocity follows selection before the next draw", "[snapshot][plugin][velocity]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    using gui::theme::Skin;
+    state.skin = GENERATE(Skin::Classic, Skin::Dark, Skin::Light, Skin::DriftOS);
+    CAPTURE(static_cast<int>(state.skin));
+    const auto plugin = state.trackScope(4);
+    fx.values.set("track.type", plugin, 4);
+    const auto turn = [&](hal::Control knob, std::int16_t detents) {
+        fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = knob, .value = detents}, fx.now);
+    };
+    fx.shell->selectTrack(4);
+    turn(hal::Control::Knob4, -1);
+    CHECK(fx.values.get("env.velocitySensitive", plugin) == 0);
+    fx.settle();
+    REQUIRE(fx.shell->open("trackSetting"));
+    turn(hal::Control::Knob1, 1);
+    CHECK(fx.values.get("env.velocitySensitive", plugin) == 1);
+    REQUIRE(fx.shell->open("track.note"));
+    turn(hal::Control::Knob2, -1);
+    CHECK(fx.values.get("env.velocitySensitive", plugin) == 0);
+    CHECK(fx.values.get("midi.velocity", plugin) == 100);
+    fx.shell->home();
+    fx.settle();
+    fx.shell->selectTrack(1);
+    turn(hal::Control::Knob4, -1);
+    CHECK(fx.values.get("env.velocitySensitive", state.trackScope(1)) == 1);
+}
+
 TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long names", "[snapshot][plugin]")
 {
     snapshot::ShellFixture fx;

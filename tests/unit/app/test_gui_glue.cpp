@@ -51,8 +51,10 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
     }
     REQUIRE(fs::exists(file));
     {
-        std::ofstream(file, std::ios::app) << "garbage line\nno.such.key 0 3\n";
+        std::ofstream(file, std::ios::app) << "garbage line\nno.such.key 0 3\npads.velocity 0 0\n";
         app::SettingsValues s(file); // the bad lines are skipped
+        CHECK(s.spec("pads.velocity") == nullptr);
+        CHECK(s.get("pads.velocityCurve", 0) == 3.0f); // LINEAR even with the old global switch saved OFF
         CHECK(s.get("audio.bufferSize", 0) == 1.0f);
         CHECK(s.get("midi.portMode", 3) == 1.0f);
         CHECK(s.get("lamps.motionSteps", 0) == 1);
@@ -261,6 +263,7 @@ TEST_CASE("ModelParamSource: setting a sample track to LOOP turns its VELOCITY O
     CHECK(src.get("env.velocitySensitive", track4) == 1.0f); // another track is unchanged
 
     src.set("env.velocitySensitive", track3, 1.0f); // the user's own choice on the loop stays
+    src.set("playback.loop", track3, 1.0f); // no mode change
     CHECK(src.get("env.velocitySensitive", track3) == 1.0f);
     bus.undo();
     bus.undo(); // LOOP and its VELOCITY in one step
@@ -277,6 +280,33 @@ TEST_CASE("ModelParamSource: setting a sample track to LOOP turns its VELOCITY O
     REQUIRE(src.get("track.type", track4) == static_cast<float>(model::TrackType::Plugin));
     src.set("playback.loop", track4, 1.0f);
     CHECK(src.get("env.velocitySensitive", track4) == 1.0f);
+}
+
+TEST_CASE("ModelParamSource: changing a loop to PLUGIN enables velocity in the same undo step", "[velocity]")
+{
+    edit::CommandBus bus;
+    int pattern = 0;
+    app::ModelParamSource src(bus, &pattern);
+    constexpr auto plugin = static_cast<float>(model::TrackType::Plugin);
+    constexpr auto sample = static_cast<float>(model::TrackType::Sample);
+    constexpr std::uint16_t scope = 0x13; // scene 2, track 4
+    src.set("playback.loop", scope, 1);
+    REQUIRE(src.get("env.velocitySensitive", scope) == 0);
+    src.set("track.type", scope, plugin);
+    REQUIRE(src.get("env.velocitySensitive", scope) == 1);
+    REQUIRE(bus.undo());
+    CHECK(src.get("track.type", scope) == sample);
+    CHECK(src.get("env.velocitySensitive", scope) == 0);
+    REQUIRE(bus.redo());
+    CHECK(src.get("env.velocitySensitive", scope) == 1);
+    src.set("track.type", scope, sample);
+    CHECK(src.get("env.velocitySensitive", scope) == 0);
+    REQUIRE(bus.undo());
+    CHECK(src.get("track.type", scope) == plugin);
+    src.set("env.velocitySensitive", scope, 0);
+    src.set("track.type", scope, plugin); // reselecting the same type preserves an explicit OFF
+    CHECK(src.get("env.velocitySensitive", scope) == 0);
+    CHECK(src.get("env.velocitySensitive", 3) == 1);
 }
 
 TEST_CASE("fillUiState: HOME summaries from the model")

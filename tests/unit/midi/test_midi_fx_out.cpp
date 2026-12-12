@@ -139,6 +139,38 @@ TEST_CASE("MIDI FX out: a MIDI track without MIDI FX keeps the direct path", "[m
     CHECK(on[0].bytes[1] == 60);
 }
 
+TEST_CASE("MIDI tracks: a VELOCITY OFF step silences the whole chord before MIDI FX", "[midi][velocity]")
+{
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    const bool chain = GENERATE(false, true);
+    CAPTURE(static_cast<int>(type), chain);
+    Fx f;
+    f.track().type = type;
+    f.track().midi.notes[1] = 7;
+    if (chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 12}});
+    for (int step : {0, 1, 2})
+    {
+        f.step(step);
+        f.pattern().cells[0][static_cast<std::size_t>(step)].velocity = 47;
+    }
+    f.pattern().setLock({0, 0, model::LockSlot::MidiVelocity, 1.0});
+    f.pattern().setLock({1, 0, model::LockSlot::MidiVelocity, 0.0});
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(3.5 * kSps / engine::kBlockFrames));
+    const auto ons = f.ons();
+    const std::size_t voices = type == model::TrackType::As1 ? 1 : 2;
+    REQUIRE(ons.size() == 2 * voices);
+    for (std::size_t i = 0; i < voices; ++i)
+    {
+        CHECK(ons[i].bytes[2] == 1);
+        CHECK(ons[voices + i].bytes[2] == 100); // no lock, track default
+        CHECK(ons[voices + i].frame == Catch::Approx(2 * kSps).margin(1));
+    }
+    CHECK(ons.front().bytes[1] == (chain ? 72 : 60));
+}
+
 TEST_CASE("MIDI FX out: NOTE ECHO on a MIDI track sends the repeats on the grid, each with its LENGTH", "[midifx][midi]")
 {
     Fx f;
@@ -736,6 +768,52 @@ std::vector<int> pitches(const std::vector<Recorder::Got>& v)
     return p;
 }
 } // namespace
+
+TEST_CASE("PLUGIN velocity controls playback before MIDI FX while REC keeps pad and key strengths", "[midi][velocity]")
+{
+    const bool sensitive = GENERATE(true, false);
+    const bool chain = GENERATE(false, true);
+    CAPTURE(sensitive, chain);
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    REQUIRE(f.track().ampEnv.velocitySensitive);
+    if (! sensitive)
+        f.track().ampEnv.velocitySensitive = false;
+    if (chain)
+        f.slot(0, fxp::Type::Velocity, {{fxp::velocity::Offset, -10}});
+    f.step(0);
+    f.pattern().cells[0][0].velocity = 72;
+    f.pattern().setLock({0, 0, model::LockSlot::Note2, 7.0});
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    f.r.e->sequencer().setRecordArmed(true);
+    f.play();
+    f.r.blocks(4);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.velocity = 40;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.blocks(2);
+    pad.velocity = 0;
+    REQUIRE(f.r.e->router().pushLive(pad));
+    f.r.in(f.r.frame() + 1, {0x90, 65, 113});
+    f.r.blocks(2);
+    f.r.in(f.r.frame() + 1, {0x80, 65, 0});
+    f.r.blocks(2);
+    const auto ons = rec.of(NoteKind::On);
+    const auto heard = [&](int v) { return (sensitive ? v : 127) - (chain ? 10 : 0); };
+    REQUIRE(ons.size() == 4);
+    CHECK(ons[0].e.velocity == heard(72));
+    CHECK(ons[1].e.velocity == heard(72));
+    CHECK(ons[2].e.velocity == heard(40));
+    CHECK(ons[3].e.velocity == heard(113));
+    const auto hits = f.r.events(engine::EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits[0].value == 40);
+    CHECK(hits[1].value == 113);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
 
 TEST_CASE("A PLUGIN track's step plays its NOTE and chord at its own velocity, each note ended on its key after LENGTH",
           "[midi][plugin][keyboard]")

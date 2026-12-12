@@ -2,6 +2,7 @@
 // (Bench.h: host runs rank and guard regressions; the unit measures them).
 //
 //   midifx_stage_off        the stage's block with 16 note tracks and every slot empty (what every block pays)
+//   midifx_note_velocity    simultaneous PLUGIN and MIDI chords, including fixed velocity and silent steps
 //   midifx_stage_16x3       16 tracks × 3 slots (ARP 1/32 → NOTE ECHO 8 repeats → SWING), a 4-note chord per track
 //                           every step: the queues full of echoes, the worst case of the stage alone
 //   engine_midifx_16_tracks a whole engine block with 16 MIDI tracks playing a 16-step pattern each through RATCHET →
@@ -87,6 +88,38 @@ BENCH(midifx_stage_off, 3000)
     state.run([&] {
         r.block();
         bench::doNotOptimize(r.stage->outputs().size());
+    });
+}
+
+// Allow a tenth of engine_midifx_16_tracks for resolving all 16 triggers on a step boundary.
+BENCH(midifx_note_velocity, 6000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    std::array<float, model::kLockSlotCount> values {};
+    engine::notes::LockSet silent;
+    silent.set(static_cast<int>(model::LockSlot::MidiVelocity));
+    silent.values = values.data();
+    std::array<engine::notes::NoteEvent, base::kTracks> hits {};
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        auto& hit = hits[static_cast<std::size_t>(t)];
+        hit.track = static_cast<std::uint8_t>(t);
+        hit.source = engine::notes::NoteSource::Sequencer;
+        hit.velocity = 42;
+        engine::midi_rt::TxTrack tx;
+        tx.notes = {60, 4, 7, 12};
+        tx.velocitySensitive = t % 2 == 0;
+        if (t >= base::kTracks / 2 && t % 2 != 0)
+            hit.locks = &silent;
+        e->midi().setTrack(0, t, tx);
+    }
+    state.run([&] {
+        for (const auto& hit : hits)
+            if (hit.track < base::kTracks / 2)
+                bench::doNotOptimize(e->midi().pluginPlay(hit));
+            else
+                bench::doNotOptimize(e->midi().notePlay(hit, 0, 120.0));
     });
 }
 

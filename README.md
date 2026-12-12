@@ -189,8 +189,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   velocity plays, unless it comes within about 50 ms of the last press (longer at a large audio buffer) or MIDI FX held
   that press back past its release. CHANNEL MAPPING (MIDI IN) shows "TRACK n SENDS HERE" when a track listens where a
   MIDI track sends.
-- **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127 at
-  their velocity, pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
+- **MIDI IN to PLUGIN tracks.** A keyboard on a PLUGIN track's MIDI IN channel plays its instrument: keys 0–127,
+  pitch bend, sustain and the other CCs, channel and poly pressure, and program changes, with the
   transport stopped or playing. Enable the keyboard's input in **MIDI PORTS** and give it the **INSTRUMENT** role
   under **CONTROLLERS**. In **UTILITY → MIDI → PROJECT SETTING (MIDI IN)** turn **NOTE/CC** on and set the track's
   **CHANNEL MAPPING** to the keyboard's channel: track 1 defaults to channel 1, track 2 to channel 2, and so on, and
@@ -198,18 +198,20 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   CC32 select no scene or pattern; a SAMPLE, MIDI or External Synth track on the same channel still gets its own notes. A held
   key keeps playing through a scene switch until you let go, and the sustain pedal is lifted on the instrument you
   leave. A key plays from the track's NOTE: at its default of 60 it plays itself.
-- **Notes on PLUGIN tracks.** A PLUGIN track's steps play notes the way a MIDI track's do: NOTE, up to three more
-  above it (NOTE2–4) and LENGTH. Set them for the track on the **NOTE** card of its TRACK MENU, and for one step by
-  holding the step and turning the knob. A step plays at its own velocity, and the track's NOTE (60 by default)
-  is the root for its steps, pads and keys. With the track's TRACK SETTING **VELOCITY** OFF, its steps, pads and
-  keys all play at full velocity; the steps keep the velocity they were recorded with, so turning it back ON brings
-  the dynamics back. With REC on, the keys you play on a step are recorded as its chord, with
-  the loudest velocity and the length you held them; a pad played in SCALE pad mode is recorded with its note. The
-  notes a MIDI file import writes on the track's steps play too. NOTE2–4 play on pads as well; a MIDI IN key plays
-  alone.
-- **VELOCITY follows LOOP on sample tracks**, as the stock unit sets it: a one-shot plays at the pad's velocity and a
-  loop at a fixed level. Setting a sample track to LOOP turns its TRACK SETTING VELOCITY OFF, and setting it back to
-  one-shot turns it ON. Set VELOCITY yourself afterwards for anything else; one UNDO takes back both.
+- **Notes on PLUGIN tracks.** Set NOTE, LENGTH and up to three extra notes (NOTE2–4) on the **NOTE** card in
+  TRACK MENU. Hold a step and turn a knob to edit that step's notes or length. NOTE defaults to 60 and sets the
+  root for steps, pads and keys. Pads play the chord and MIDI IN keys play individually. REC saves the chord you
+  play on each step with its loudest velocity and the length you held it. SCALE pads record their pitch too.
+  Steps imported from a MIDI file play the same way.
+- **PLUGIN velocity** starts ON. Use knob 4 on HOME, knob 2 on TRACK MENU › NOTE or knob 1 on TRACK SETTING.
+  OFF sends steps, pads and keys at 127 before MIDI FX. REC keeps the velocities you played either way, so turning
+  VELOCITY back ON restores the dynamics.
+- **SAMPLE velocity** starts ON for one-shots. DriftOS uses the track's LOOP setting to choose the default.
+  Turning LOOP on sets VELOCITY to OFF for a fixed level set by AMP ENVELOPE. Turning LOOP off sets VELOCITY to
+  ON. One UNDO restores both settings. You can override VELOCITY in TRACK SETTING. Loading another sample leaves
+  that choice alone. Old machine-wide PAD VELOCITY settings are ignored. PAD CURVE still shapes the pads.
+- **MIDI and External Synth velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
+  to follow the pad or step velocity. Set a step's own VELOCITY lock to OFF to silence its notes.
 - **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, External Synth
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,

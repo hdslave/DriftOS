@@ -488,7 +488,7 @@ TEST_CASE("plugin tracks: TRACK SETTING VELOCITY OFF plays every note at full ve
         PluginTracks tracks(reg, *rig.bridge, 44100.0);
         REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
         rig.block();
-        CHECK(rig.e->midi().track(0, kTrack).velocitySensitive); // ON by default, as on every stock track
+        CHECK(rig.e->midi().track(0, kTrack).velocitySensitive); // ON by default for PLUGIN
 
         rig.note(40);
         rig.block();
