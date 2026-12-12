@@ -191,3 +191,46 @@ TEST_CASE("engine: the AT ATTACK / RELEASE controls reach the follower", "[after
     CHECK(model::aftertouch::releaseIndexNear(60) == 4); // 50 ms, the nearest choice
     CHECK(model::aftertouch::releaseIndexNear(0) == 1);  // INSTANT
 }
+
+TEST_CASE("ribbon: swapping and disabling a fading pad clears its routes before the next press", "[aftertouch][ribbon]")
+{
+    engine::mod::Ribbon ribbon;
+    engine::mod::ModMatrix matrix;
+    PressureFollow follow;
+    ribbon.prepare(base::kEngineRate);
+    follow.setReleaseMs(200.0f);
+    constexpr int last = engine::kTracks - 1;
+    constexpr std::uint16_t high = 1u << last;
+    constexpr auto bank = model::kAftertouchMappings;
+    const auto step = [&](int pressure, std::uint16_t enabled) {
+        follow.process(pressureOf(last, pressure));
+        ribbon.publishPadMappings(matrix, follow.held(), enabled, follow.mappingTimes());
+    };
+
+    ribbon.setItem(bank, 0, {ParamId::TrackPan, 0.0f, 1.0f});
+    step(127, high);
+    step(0, high);
+    REQUIRE(matrix.modulated(last, ParamId::TrackPan));
+    ribbon.exchangeTracks(0, last);
+    matrix.exchangeTracks(0, last);
+    follow.exchangeTracks(0, last);
+    step(0, high);
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+    CHECK_FALSE(matrix.modulated(last, ParamId::TrackPan));
+    CHECK(follow.dest()[0] > 0.0f);
+    CHECK(follow.held()[0] == 0.0f);
+
+    ribbon.setItem(bank, 0, {ParamId::TrackVolume, 0.0f, 1.0f});
+    step(127, 0);
+    CHECK_FALSE(matrix.modulated(last, ParamId::TrackVolume));
+    step(127, high);
+    CHECK(matrix.value(last, ParamId::TrackVolume).apply(0.0f) == Catch::Approx(0.25f));
+    step(0, 0);
+    CHECK_FALSE(matrix.modulated(last, ParamId::TrackVolume));
+    for (int i = 0; i < 150; ++i)
+        step(0, high);
+    CHECK(follow.dest()[0] == 0.0f);
+    CHECK(follow.dest()[last] == 0.0f);
+    step(127, high);
+    CHECK(matrix.value(last, ParamId::TrackVolume).apply(0.0f) == Catch::Approx(0.25f));
+}
