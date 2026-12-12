@@ -270,7 +270,16 @@ constexpr RowSpec kInternalAudio[] = {
     {kValue, "AUDIO DIAGNOSTICS", "audio_diagnostics"},
 };
 constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
-constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}, kInternalSection};
+constexpr RowSpec kSpante[] = {
+    {kValue, "SPANTE 16 TRACKS", "spante.mode"},
+    {kInfo, "DESTINATION", {}, {}, "spante.status"},
+    {kValue, "MAC IP 1", "spante.ip1"},
+    {kValue, "MAC IP 2", "spante.ip2"},
+    {kValue, "MAC IP 3", "spante.ip3"},
+    {kValue, "MAC IP 4", "spante.ip4"},
+};
+constexpr SectionSpec kNetworkSection {"NETWORK AUDIO", kSpante, true};
+constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}, kNetworkSection, kInternalSection};
 
 constexpr RowSpec kPorts[] = {
     {kValue, "MAIN", "audio.out.main"},           {kValue, "ASSIGN 3/4", "audio.out.assign34"},
@@ -280,7 +289,7 @@ constexpr RowSpec kPorts[] = {
 };
 constexpr SectionSpec kOutputMap[] = {{{}, kPorts}};
 // AUDIO: the AUDIO DEVICE and OUTPUT CHANNEL MAP rows on one page (both pages stay for a direct open).
-constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kInternalSection};
+constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kNetworkSection, kInternalSection};
 
 std::span<const SectionSpec> categorySections(std::string_view page) noexcept
 {
@@ -470,6 +479,9 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
         std::vector<SettingsRow> rows;
         for (const auto& spec : s.rows)
         {
+            if (startsWith(spec.binds, "spante.ip") && view != nullptr &&
+                (view->audioOverrides.contains("spante.mode") || values.get("spante.mode", 0) >= 0.5f))
+                continue; // edit a complete destination only while the route is off
             if (spec.info == "needs:keyboard" && view != nullptr && ! view->keyboard)
                 continue; // KEYBOARD MAP on a platform without a keyboard (the hardware)
             if (spec.info == "needs:backlight" && (view == nullptr || ! view->backlight))
@@ -1159,6 +1171,8 @@ private:
             return bytes >= 1e9 ? std::snprintf(buf, size, "%.1f GB", bytes / 1e9)
                                 : std::snprintf(buf, size, "%.0f MB", bytes / 1e6);
         }
+        if (source == "spante.status")
+            return put(v != nullptr ? std::string_view(v->spanteStatus) : std::string_view());
         if (source == "audio.device")
             return put(v != nullptr ? std::string_view(v->audioDevice) : std::string_view());
         if (source == "audio.format")

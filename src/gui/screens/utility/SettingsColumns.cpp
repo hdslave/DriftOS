@@ -149,6 +149,8 @@ constexpr std::string_view kRepeatPriority[] = {"HELD PADS", "STRIP ACTS ON"};
 APP_LABELS(lRepeatPriority, kRepeatPriority)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
+constexpr std::string_view kSpante[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
+APP_LABELS(lSpante, kSpante)
 APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
@@ -315,6 +317,11 @@ constexpr Setting kSettings[] = {
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
+    choice("spante.mode", "SPANTE 16 TRACKS", lSpante, 3),
+    integer("spante.ip1", "MAC IP 1", 0, 223, 0, &formatInteger),
+    integer("spante.ip2", "MAC IP 2", 0, 255, 0, &formatInteger),
+    integer("spante.ip3", "MAC IP 3", 0, 255, 0, &formatInteger),
+    integer("spante.ip4", "MAC IP 4", 0, 255, 0, &formatInteger),
     choice("audio.hybrid", "HYBRID", lOffOn, 0),
     choice("audio.bufferSize", "BUFFER SIZE", lBuffer, 2),
     choice("audio.parityMode", "PARITY MODE", lOffOn, 0),

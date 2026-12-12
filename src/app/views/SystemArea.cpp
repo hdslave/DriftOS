@@ -172,6 +172,8 @@ public:
         auto& v = utility_;
         v.version = APP_VERSION;
         fillAudio(v);
+        if (ctx_.spanteStatus)
+            v.spanteStatus = ctx_.spanteStatus();
         v.midiPorts = ctx_.midi != nullptr ? ctx_.midi->portNames() : std::vector<std::string> {};
         v.controllers = controllerCount(ctx_);
         v.keyboard = ctx_.platform == nullptr || ctx_.platform->caps().keyboard;

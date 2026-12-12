@@ -43,6 +43,7 @@ struct UtilityView
     std::vector<std::string> midiPorts; // output port names, port 1 first (MIDI PORTS, SYNC SOURCE)
     int controllers = -1;               // connected controllers (−1 = unknown, "—")
     bool unitAudio = false;
+    std::string spanteStatus;
     std::map<std::string, std::string, std::less<>> audioOverrides; // explicit launch values shown by the SP-16 menu
     bool keyboard = true;               // a computer keyboard drives this platform: the KEYBOARD MAP row is offered
     bool backlight = false;             // the platform drives the display's backlight: LCD BRIGHTNESS is offered

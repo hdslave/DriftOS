@@ -615,6 +615,58 @@ The panel, touch screen and touch strip wake it immediately. Held controls, play
 visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
 comparison.
 
+### Spante network audio to a Mac
+
+Spante sends 16 post-fader mono tracks over Ethernet. Use a trusted
+network. Any local Mac can request a connection and audio is unencrypted.
+
+1. Install [Spante for Mac](https://github.com/hdslave/Spante/releases) and restart
+   once for the bundled **Spante 16** CoreAudio device.
+2. Connect both endpoints to the same wired IPv4 subnet. Open Spante, allow
+   local network access and choose the SP-16 under **Auto**.
+3. Choose **Spante 16** as the DAW input at 48 kHz. Assign mono inputs 1–16
+   to separate tracks. Keep the DAW output on the monitoring interface.
+
+**UTILITY › AUDIO › NETWORK AUDIO** defaults to **AUTO**. While available,
+the SP-16 sends a short discovery broadcast once a second to UDP 52167.
+The sender starts only after the selected Mac returns the unicast challenge.
+Stopping the app releases the stream. Four seconds without renewals also
+release it. Select **OFF** to disable both discovery and audio. The menu
+saves changes in the machine preferences. **DESTINATION** shows the route
+status. Only the Mac can confirm reception. See the [recording guide](https://github.com/hdslave/Spante/blob/main/mac/README.md) for channel mapping and latency checks.
+
+Auto uses the system address on `eth0`. With no usable address after five
+seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address
+on `eth0:spante`. This leaves the link-local address, default route and DNS
+alone. Exiting Auto removes that lease address. Without a DHCP client or
+server the two devices need addresses on the same subnet.
+
+If your network blocks broadcast discovery, choose **OFF** and enter the
+Mac's Ethernet address in **MAC IP 1–4**. Select **MAC IP** for a
+single receiver or **MULTICAST** on both ends for 239.16.0.16. Manual routes
+start after the selector settles. **OFF** stops immediately. An explicit
+`spante=auto`, `spante=off` or `spante=<receiver IPv4>` in `driftos.conf` or
+the launch options locks the menu. Remove it to return control to UTILITY.
+Set `spante_interface=<name>` to select a preconfigured interface.
+
+Tracks 1–8 use UDP 5004 and tracks 9–16 use UDP 5006. Both flows use RTP payload
+type 96 and L24 at 48 kHz with 48 frames per packet. The tap averages left and
+right, follows global mute, and excludes send returns and master processing.
+The engine queues audio without waiting for the network. On the unit the sender
+requests FIFO priority 60 on cores 2 and 3, below the DSP helper and away
+from the display and codec callback. It spaces the two packets half a
+millisecond apart when ready. They share a single timestamp. Check the exit
+log for the actual scheduling grant, deadline error, socket errors, dropped
+blocks, resets, startup trimming and pacing changes.
+
+In direct mode the sender paces packets with the raw monotonic clock so
+system time adjustments do not change the send rate. It falls back to the
+regular monotonic clock if raw time is unavailable. The exit report shows
+the clock and how many pairs were ready without an extra preparation wake.
+Only set `spante_tai_offset` when an external PTPv2 service already
+disciplines system UTC. Enter the TAI minus UTC offset
+in seconds. DriftOS does not configure PTP or verify clock lock.
+
 ## Install CLAP plug-ins
 
 Stick packages built from this revision install the four SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.

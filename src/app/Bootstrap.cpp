@@ -14,6 +14,7 @@
 #include "app/MidiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
+#include "app/SpanteRoute.h"
 #include "app/SampleVolumes.h"
 #include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
@@ -234,6 +235,13 @@ int run(hal::PlatformSettings settings)
     // The device callback: the engine, or a sine for a quick output check (test_tone=<Hz>).
     const double toneHz = getNumber(settings, "test_tone", 0.0);
     TestTone tone(toneHz);
+    std::unique_ptr<spante::Route> ethernet;
+    std::optional<std::string> networkOverride;
+    if (settings.contains("spante"))
+    {
+        networkOverride = get(settings, "spante");
+        audioOverrides.emplace("spante.mode", networkOverride->empty() ? "off" : *networkOverride);
+    }
     std::unique_ptr<hal::AudioDevice> audio;
     // The samples (declared before the engine: the pool outlives the engine's references). $Bundle follows the
     // document, which exists only further down.
@@ -349,6 +357,13 @@ int run(hal::PlatformSettings settings)
                 }
             }
         }
+        if (toneHz <= 0 && (unit || networkOverride))
+        {
+            ethernet = std::make_unique<spante::Route>(format.periodFrames, map, get(settings, "spante_interface"),
+                                                       get(settings, "spante_tai_offset"), unit);
+            ethernet->frame(utility, networkOverride);
+            engine->engine().setTrackTap(&ethernet->tap);
+        }
         hal::AudioCallback& callback = toneHz > 0   ? static_cast<hal::AudioCallback&>(tone)
                                        : converter ? static_cast<hal::AudioCallback&>(*converter)
                                                    : *engine;
@@ -366,6 +381,8 @@ int run(hal::PlatformSettings settings)
             APP_LOG_ERROR("audio", "%s: %s (%s)", request.id.c_str(), started.error().message.c_str(),
                           started.error().detail.c_str());
             audio.reset();
+            engine->engine().setTrackTap(nullptr);
+            ethernet.reset();
             engine->stopDspHelper();
         }
     }
@@ -506,6 +523,7 @@ int run(hal::PlatformSettings settings)
         context.platform = &platform;
         context.settings = &utility;
         context.audioOverrides = std::move(audioOverrides);
+        context.spanteStatus = [&ethernet] { return ethernet ? ethernet->status() : std::string("NO ENGINE"); };
         context.midi = midi.get();
         context.extAudio = extAudio.get();
         context.controllers = &controllers;
@@ -745,6 +763,8 @@ int run(hal::PlatformSettings settings)
             if (extAudio)
                 extAudio->frame(nowMs);
             utilitySync.frame();
+            if (ethernet && ! networkOverride)
+                ethernet->frame(utility, networkOverride);
             if (plugins)
             {
                 const auto f = engine->feed();
@@ -803,6 +823,8 @@ int run(hal::PlatformSettings settings)
     filterCv.stop();
     audio.reset(); // the device is closed before the engine it called goes
     engine->stopDspHelper();
+    engine->engine().setTrackTap(nullptr);
+    ethernet.reset();
     engine->reportDspTiming();
     if (gui)
         gui->reportFrameStats();

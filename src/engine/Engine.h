@@ -77,6 +77,8 @@
 
 namespace engine
 {
+class TrackTap;
+
 // One device callback's buffers: logical channels only (the app maps the device's physical channels).
 //   in[c]   engine input channel c (model/InputCodes.h order), null = absent; numIn ≤ kMaxInputs
 //   out[c]  logical output channel c = OutPort c / 2, side c % 2 (Topology.h order), then the direct outputs from
@@ -195,6 +197,9 @@ public:
     static constexpr int kMaxPeriod = 4096;
     static constexpr int kInputs = model::input::kMaxInputs;
     static constexpr int kOutputs = kOutputChannels;
+    // Set only while audio is stopped. The host owns the tap.
+    void setTrackTap(TrackTap* tap) noexcept { trackTap_ = tap; }
+
     using DrainHook = void (*)(void* user, Engine&) noexcept;
 
     Engine();
@@ -415,6 +420,7 @@ private:
     ::fx::ProcessContext fxContext() const noexcept;
 
     EngineConfig config_ {};
+    TrackTap* trackTap_ = nullptr;
     DrainHook drain_ = nullptr;
     void* drainUser_ = nullptr;
 

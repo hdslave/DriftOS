@@ -14,6 +14,13 @@ TEST_CASE("ThreadMap: unit default follows the plan's core map")
 {
     const ThreadMap m = unitThreadMap();
     REQUIRE(m[Role::Audio].realtime);
+    REQUIRE(m[Role::Spante].realtime);
+    REQUIRE(m[Role::Spante].cores == 0b1100);
+    REQUIRE(m[Role::Spante].priority == 60);
+    REQUIRE(m[Role::Spante].priority < m[Role::Dsp].priority);
+    REQUIRE((m[Role::Spante].cores & (m[Role::Audio].cores | m[Role::Render].cores | m[Role::Ui].cores)) == 0);
+    REQUIRE(m[Role::Spante].priority < m[Role::Strip].priority);
+    REQUIRE(roleFromName("spante") == Role::Spante);
     REQUIRE(m[Role::Audio].priority == 80);
     REQUIRE(m[Role::Audio].cores == 0b0010);
     REQUIRE(m[Role::Dsp].cores == 0b1000);
@@ -60,6 +67,7 @@ TEST_CASE("ThreadMap: fitToLimit keeps the real-time order inside a small range"
     ThreadMap none = unitThreadMap();
     none.fitToLimit(0);
     REQUIRE_FALSE(none[Role::Audio].realtime);
+    REQUIRE_FALSE(none[Role::Spante].realtime);
 }
 
 TEST_CASE("spawn: runs the body with the role applied and DSP roles flush denormals")

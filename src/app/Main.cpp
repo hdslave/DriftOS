@@ -2,6 +2,7 @@
 #include "app/Bootstrap.h"
 #include "app/Settings.h"
 #include "base/os/Process.h"
+#include "base/os/WiredLease.h"
 #include "platform/shared/system/SharedFolder.h"
 #include "plugin/scan/Probe.h"
 #include "plugin/scan/ScanTool.h"
@@ -12,6 +13,10 @@
 
 int main(int argc, char** argv)
 {
+#if defined(APP_PLATFORM_imx6)
+    if (argc == 2 && base::os::isLeaseEvent(argv[0], argv[1]))
+        return base::os::leaseEvent(argv[1]);
+#endif
     // The CLAP scanner's probe process (plugin/scan): load one plug-in binary in isolation, report, exit.
     if (argc > 1 && std::string_view(argv[1]) == plugin::scan::kProbeFlag)
         return plugin::scan::probeMain(std::span<const char* const>(argv + 2, static_cast<std::size_t>(argc - 2)));

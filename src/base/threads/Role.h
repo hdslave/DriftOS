@@ -29,6 +29,7 @@ enum class Role : std::uint8_t
     Pdjl,     // PRO DJ LINK
     Watchdog, // heartbeat monitor
     BeatSync, // AUDIO IN sync: the input's beat tracker (app/AudioBeatSync)
+    Spante,   // paced track output, independent of display and audio rendering
     Count
 };
 
@@ -36,7 +37,7 @@ inline constexpr std::size_t kRoleCount = static_cast<std::size_t>(Role::Count);
 
 inline constexpr std::array<std::string_view, kRoleCount> kRoleNames {
     "ui",       "render",    "worker",  "audio",    "dsp",    "stream",  "recorder", "clock",   "midi_in",
-    "panel",    "usb_audio", "midi_out", "strip",   "devmgr", "hotplug", "pdjl",     "watchdog", "beat_sync"};
+    "panel",    "usb_audio", "midi_out", "strip",   "devmgr", "hotplug", "pdjl",     "watchdog", "beat_sync", "spante"};
 
 constexpr std::string_view roleName(Role r) noexcept { return kRoleNames[static_cast<std::size_t>(r)]; }
 
@@ -49,5 +50,5 @@ constexpr std::optional<Role> roleFromName(std::string_view name) noexcept
 }
 
 // Roles whose threads run DSP: denormals are flushed to zero on them.
-constexpr bool runsDsp(Role r) noexcept { return r == Role::Audio || r == Role::Dsp || r == Role::UsbAudio; }
+constexpr bool runsDsp(Role r) noexcept { return r == Role::Audio || r == Role::Dsp || r == Role::UsbAudio || r == Role::Spante; }
 } // namespace base::threads

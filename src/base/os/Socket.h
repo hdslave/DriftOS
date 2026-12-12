@@ -1,4 +1,4 @@
-// Minimal UDP networking for PRO DJ LINK (UDP 50000–50002, broadcast) and network interface facts.
+// UDP networking for PRO DJ LINK, track output and network interface facts.
 #pragma once
 
 #include "base/Result.h"
@@ -56,6 +56,8 @@ public:
 
     bool valid() const noexcept { return handle_ >= 0; }
     std::uint16_t localPort() const noexcept;
+    // Outgoing RTP. Disable broadcast, set expedited forwarding and limit multicast to one hop.
+    bool configureAudio(Ipv4 destination, Ipv4 interfaceAddress) noexcept;
     bool sendTo(Ipv4 to, std::uint16_t port, std::span<const std::byte> payload) noexcept;
     // Non-blocking receive: false when nothing is waiting. Use a Poller to wait.
     bool receive(std::span<std::byte> buffer, Datagram& info) noexcept;

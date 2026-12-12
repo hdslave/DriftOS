@@ -1,4 +1,5 @@
 #include "engine/Engine.h"
+#include "engine/taps/TrackTap.h"
 
 #include "base/os/Time.h"
 
@@ -936,6 +937,12 @@ void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
     outputs_.output(b);
+    if (trackTap_ != nullptr)
+    {
+        bool silent = false;
+        const float* gain = outputs_.router().muteAllGains(silent);
+        trackTap_->capture(b.track, silent ? 0 : mixer_.stripOutputMask(), gain);
+    }
     afs_.routeOutputs(b);
     afs_.endBlock();
     for (int c = 0; c < kOutputs; ++c)

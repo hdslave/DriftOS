@@ -169,6 +169,7 @@ ThreadMap unitThreadMap()
     m[Role::DevMgr] = normal(0, c2);
     m[Role::Hotplug] = normal(0, c2);
     m[Role::Pdjl] = normal(0, c2);
+    m[Role::Spante] = fifo(60, c2 | c3); // below DSP and controls, clear of UI and the codec callback
     m[Role::Watchdog] = fifo(90, c0 | c2 | c3);
     m[Role::BeatSync] = normal(0, c2); // ~1 % of a core; its beats are time-stamped, so lateness costs nothing
     return m;

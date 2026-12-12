@@ -25,6 +25,14 @@ timespec toTimespec(std::int64_t ns) noexcept
 } // namespace
 
 std::int64_t monotonicNs() noexcept { return read(CLOCK_MONOTONIC); }
+std::int64_t rawMonotonicNs() noexcept
+{
+#ifdef CLOCK_MONOTONIC_RAW
+    return read(CLOCK_MONOTONIC_RAW, -1);
+#else
+    return -1;
+#endif
+}
 std::int64_t threadCpuNs() noexcept { return read(CLOCK_THREAD_CPUTIME_ID, -1); }
 std::int64_t wallNs() noexcept { return read(CLOCK_REALTIME); }
 

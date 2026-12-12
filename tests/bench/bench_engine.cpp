@@ -37,6 +37,7 @@
 
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
+#include "engine/taps/TrackTap.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
@@ -370,6 +371,28 @@ BENCH(engine_16_voices, 111000)
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_voices_tap, 123000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    engine::TrackTap tap;
+    e->setTrackTap(&tap);
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(tap.consume([](const auto& block) {
+                bench::doNotOptimize(block.samples);
+            }));
         });
     }
     e.reset();

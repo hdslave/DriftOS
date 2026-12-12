@@ -1,5 +1,5 @@
 // Clocks and sleeping. All engine/MIDI timing uses the monotonic clock in nanoseconds; the wall clock is for file
-// dates and logs only (on the unit it starts at 2016 every boot).
+// dates, logs and explicitly synchronized network audio only.
 #pragma once
 
 #include <cstdint>
@@ -7,6 +7,9 @@
 namespace base::os
 {
 std::int64_t monotonicNs() noexcept; // never jumps; arbitrary origin
+// Unadjusted oscillator for pacing direct media against a physical sample clock.
+// Its epoch is unrelated to monotonicNs(). Returns -1 when unavailable.
+std::int64_t rawMonotonicNs() noexcept;
 std::int64_t threadCpuNs() noexcept; // time spent running by the calling thread; -1 if unavailable
 std::int64_t wallNs() noexcept;      // Unix time
 

@@ -63,6 +63,14 @@ TEST_CASE("Time: monotonic advances, absolute sleep does not return early")
     REQUIRE(wallNs() > 1'400'000'000'000'000'000LL); // after 2014
 }
 
+TEST_CASE("Time: raw media clock advances independently or reports unavailable")
+{
+    const auto a = rawMonotonicNs();
+    sleepForNs(1'000'000);
+    const auto b = rawMonotonicNs();
+    CHECK(((a == -1 && b == -1) || (a >= 0 && b > a)));
+}
+
 TEST_CASE("Timer + Poller: periodic expirations wake the poller")
 {
     Timer t;
@@ -430,6 +438,16 @@ TEST_CASE("FolderLock: one holder at a time, released when it goes; no file is l
     CHECK_FALSE(FolderLock::acquire((dir / "missing").string()));
     again = FolderLock {};
     fs::remove_all(dir);
+}
+
+TEST_CASE("Socket: RTP unicast requires no multicast interface")
+{
+    auto tx = UdpSocket::bind(Ipv4::loopback(), 0, false);
+    REQUIRE(tx.ok());
+    CHECK(tx.value().configureAudio(Ipv4::loopback(), Ipv4::loopback()));
+    // A local loopback subnet broadcast must fail on an RTP socket.
+    CHECK_FALSE(tx.value().sendTo({{127, 255, 255, 255}}, 5004, {}));
+    CHECK(tx.value().configureAudio({{239, 16, 0, 16}}, Ipv4::any()));
 }
 
 TEST_CASE("Socket: UDP over loopback, interfaces listed")
