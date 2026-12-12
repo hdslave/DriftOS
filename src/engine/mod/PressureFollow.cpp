@@ -63,8 +63,10 @@ void PressureFollow::process(std::span<const std::uint8_t> pressure) noexcept
     for (std::size_t t = 0; t < value_.size(); ++t)
     {
         const std::uint8_t raw = t < pressure.size() ? pressure[t] : std::uint8_t {0};
-        const float p = static_cast<float>(std::min<int>(raw, 127)) / kMaxPressure; // lint-ok: pressure 0–127
         float v = value_[t];
+        if (raw == 0 && v == 0.0f) // Fully released. held_ is always zero when value_ is zero.
+            continue;
+        const float p = static_cast<float>(std::min<int>(raw, 127)) / kMaxPressure; // lint-ok: pressure 0–127
         if (p > v)
             v = attackCoef_ >= 1.0f ? p : v + (p - v) * attackCoef_;
         else if (p < v)

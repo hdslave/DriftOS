@@ -51,5 +51,6 @@ struct GovernorDecision
 GovernorDecision govern(const GovernorInput&, const GovernorConfig& = {}) noexcept;
 
 // The FX part of the input from the slot bank (audio thread, block start; masterTempoVoices left at 0).
-GovernorInput governorInput(const fxbank::FxSlotBank&) noexcept;
+// Pass the count from fillHooks so the governor only needs to inspect the buses.
+GovernorInput governorInput(const fxbank::FxSlotBank&, int activeTrackInserts) noexcept;
 } // namespace engine::voice::stretch

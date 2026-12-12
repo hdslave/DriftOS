@@ -124,6 +124,45 @@ TEST_CASE("fx sleep: a silent track skipped by the mixer keeps time from the las
     CHECK(effect->phase() == Catch::Approx(std::fmod(cycles, 1.0)).margin(1.0e-5));
 }
 
+TEST_CASE("forkjoin.tracks: silent racks follow this block's inserts and analog return", "[engine][forkjoin][fx]")
+{
+    auto rig = notetest::makeRig();
+    auto buffers = std::make_unique<engine::BlockBuffers>();
+    engine::fxbank::FxSlotBank bank;
+    banktest::build(bank);
+    TrackSlots tracks;
+    tracks.attach(&rig->sources, &bank, &rig->mixer);
+    engine::mix::Hooks hooks {};
+    const auto block = [&](std::uint32_t keepAlive) {
+        base::rt::ScopedRealtimeThread rt;
+        bank.beginBlock(banktest::context(), false);
+        bank.fillHooks(hooks);
+        tracks.setKeepAlive(keepAlive);
+        tracks.process(*buffers, hooks);
+        return buffers->activeTracks;
+    };
+
+    constexpr int last = engine::kTracks - 1;
+    constexpr int slot = engine::fxbank::insertSlot(last, engine::fxbank::kInsertUnits - 1);
+    CHECK(block(0) == 0);
+    CHECK(hooks.insert[last] == nullptr);
+    const int tremolo = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "tremolo");
+    REQUIRE(tremolo >= 0);
+    bank.setType(slot, tremolo);
+    buffers->track[0].l[0] = buffers->track[last].r[0] = 1.0f;
+    CHECK(block(1u) == ((1u << last) | 1u));
+    CHECK(hooks.insert[0] == nullptr);
+    CHECK(hooks.insert[last] != nullptr);
+    CHECK(buffers->track[0].l[0] == 0.0f);
+    CHECK(buffers->track[last].r[0] == 0.0f);
+    CHECK(block(0) == (1u << last));
+    bank.setType(slot, -1);
+    for (int i = 0; i < 32; ++i)
+        block(0);
+    CHECK(hooks.insert[last] == nullptr);
+    CHECK(block(0) == 0);
+}
+
 TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one thread", "[engine][forkjoin]")
 {
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));
@@ -929,6 +968,15 @@ TEST_CASE("tracks: a plug-in unit moves to the helper only for a block 0.1 ms sh
     const auto homes = [](std::initializer_list<Unit> units, unsigned serialUs = 0, unsigned poolUs = 0)
     { return TrackSlots::chooseHomes(units.begin(), static_cast<int>(units.size()), serialUs, poolUs); };
 
+    // Even with no hosted instrument, the shared pool starts after the handoff and rounds up.
+    CHECK(homes({}, 85, 201).spanUs == 151);
+    CHECK(homes({}, 85, 0).spanUs == 85);
+    CHECK(homes({{310, true, true}, {170, true}}, 20, 70).spanUs == 500);
+    // The swapped placement excludes both fixed groups and the serial work outside them.
+    const auto swap = homes({{900}, {230, true}, {210, true}, {190}}, 40, 0);
+    CHECK(swap.onHelper == 0b0001u);
+    CHECK(swap.spanUs == 950);
+    CHECK(homes({{900, false, true}, {230, true}, {210, true}, {190}}, 40, 0).onHelper == swap.onHelper);
     // Nothing to gain from a lone unit: the helper would only add its start.
     CHECK(homes({{300}}).onHelper == 0);
     CHECK(homes({{300}}).spanUs == 300);
@@ -949,6 +997,15 @@ TEST_CASE("tracks: a plug-in unit moves to the helper only for a block 0.1 ms sh
     // A unit with a serial track never moves, even if it was on the helper.
     CHECK(homes({{600, true}, {300}}).onHelper == 0b10u);
     CHECK(homes({{600, true, true}}).onHelper == 0);
+    // A lighter plug-in tied to the analog filter still needs the caller. Leaving both there costs 1230 µs.
+    CHECK(homes({{920}, {310, true}}).onHelper == 0b01u);
+    CHECK(homes({{920}, {310, true}}).spanUs == 970);
+    CHECK(homes({{310, true}, {920}}).onHelper == 0b10u);
+    CHECK(homes({{920}, {150, true}}).onHelper == 0); // exactly 100 µs saved
+    CHECK(homes({{920}, {151, true}}).onHelper == 0b01u);
+    CHECK(homes({{920}, {310, true}}, 0, 2000).onHelper == 0);
+    CHECK(homes({{920, true}, {310, true}}).onHelper == 0);
+    CHECK(homes({{920}, {310, true}, {200}}).onHelper == 0b001u);
     // The helper's start (50 µs) counts on its side: 300 against 50 + 260 is 310 µs, and a 230 µs block split as
     // 120 against 50 + 110 gains only 70 µs.
     CHECK(homes({{300}, {260}}).onHelper == 0b10u);
@@ -1035,6 +1092,33 @@ struct Hosted
     }
 };
 } // namespace
+
+TEST_CASE("forkjoin.tracks: peak sampling follows shared and independent plug-in binaries", "[engine][forkjoin]")
+{
+    Binary shared, other;
+    TimedInstrument a(shared, 0, 0.25f), b(shared, 0, 0.125f), c(other, 0, 0.125f);
+    Hosted h(&a, &b);
+    // One binary on tracks 13 and 14. Only the track whose turn it is gets timed.
+    h.run(13);
+    auto& slots = h.side.slots;
+    CHECK(slots.peakNs(13) == 0);
+    CHECK(slots.peakNs(14) == 0);
+    h.run(1);
+    CHECK(slots.peakNs(13) > 0);
+    CHECK(slots.peakNs(14) == 0);
+
+    // A second binary starts on track 14. Both tracks are sampled even as the rotation wraps.
+    h.side.rig->sources.setInstrument(14, &c, false);
+    h.run(2);
+    CHECK(slots.peakNs(14) > 0);
+    h.side.rig->sources.setInstrument(14, &b, false);
+    h.run(1);
+    CHECK(slots.peakNs(14) == 0); // new instance, one binary again, rotation now on track zero
+    h.side.rig->sources.setInstrument(14, &c, false);
+    h.run(1);
+    CHECK(slots.peakNs(14) > 0);
+    CHECK_FALSE(shared.overlapped.load());
+}
 
 TEST_CASE("forkjoin.tracks: a serial track's plug-in stays on the audio thread", "[engine][forkjoin]")
 {

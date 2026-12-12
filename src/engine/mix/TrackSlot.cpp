@@ -23,13 +23,18 @@ bool TrackSlots::renderSource(std::size_t t) noexcept
     auto& blk = b_->track[t];
     bool on = sources_ != nullptr &&
               sources_->render(static_cast<int>(t), b_->inputs.data(), static_cast<int>(b_->inputs.size()), blk.l, blk.r);
-    if (! on && ((fx_ != nullptr && fx_->insertRings(static_cast<int>(t))) || ((keepAlive_ >> t) & 1u) != 0))
+    if (! on)
     {
-        blk.clear(); // the inserts still ring, or the analog filter's return sounds: they run on silence
-        on = true;
+        // fillHooks has already visited all six slots. A null hook rules out a tail for this block.
+        const bool insert = fx_ != nullptr && hooks_->insert[t] != nullptr;
+        if (((keepAlive_ >> t) & 1u) != 0 || (insert && fx_->insertRings(static_cast<int>(t))))
+        {
+            blk.clear(); // an insert tail or the analog filter's return needs silence at the input
+            on = true;
+        }
+        else if (insert)
+            fx_->skipSilentInserts(static_cast<int>(t));
     }
-    if (! on && fx_ != nullptr && hooks_->insert[t] != nullptr)
-        fx_->skipSilentInserts(static_cast<int>(t));
     track_[t].active = on;
     return on;
 }
@@ -209,51 +214,65 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
                                           unsigned poolUs) noexcept
 {
     count = std::clamp(count, 0, kTracks);
-    std::array<int, kTracks> order {};
-    for (int u = 0; u < count; ++u)
-        order[static_cast<std::size_t>(u)] = u;
-    std::sort(order.begin(), order.begin() + count, [units](int a, int b)
-              { return units[a].us > units[b].us || (units[a].us == units[b].us && a < b); });
-
-    // The block lasts at least each thread's own units, and the shared tracks fill both threads from where those end.
-    const auto blockUs = [&](std::uint32_t onHelper)
+    // Price each placement from the two running costs. A shared track can fill either thread once it is free.
+    const auto blockUs = [poolUs](unsigned total, unsigned helper)
     {
-        unsigned caller = serialUs, helper = 0;
-        for (int u = 0; u < count; ++u)
-            (((onHelper >> u) & 1u) != 0 ? helper : caller) += units[u].us;
         const unsigned start = helper != 0 ? kHelperStartUs : kHandoffUs;
-        unsigned span = std::max(caller, helper != 0 ? start + helper : 0u);
+        unsigned span = std::max(total - helper, helper != 0 ? start + helper : 0u);
         if (poolUs != 0)
-            span = std::max(span, (caller + start + helper + poolUs + 1) / 2);
+            span = std::max(span, (total + start + poolUs + 1) / 2);
         return span;
     };
-    std::uint32_t previous = 0, balanced = 0;
-    unsigned caller = serialUs, helper = 0;
+    if (count == 0)
+        return {0, blockUs(serialUs, 0)};
+
+    std::array<int, kTracks> order;
+    for (int u = 0; u < count; ++u)
+        order[static_cast<std::size_t>(u)] = u;
+    if (count > 1)
+        std::sort(order.begin(), order.begin() + count, [units](int a, int b)
+                  { return units[a].us > units[b].us || (units[a].us == units[b].us && a < b); });
+
+    std::uint32_t previous = 0, balanced = 0, fixed = 0;
+    unsigned caller = serialUs, helper = 0, previousUs = 0, fixedUs = serialUs;
     for (int k = 0; k < count; ++k)
     {
         const int u = order[static_cast<std::size_t>(k)];
-        if (units[u].callerOnly)
+        const auto& unit = units[u];
+        if (unit.callerOnly)
         {
-            caller += units[u].us;
+            fixed |= 1u << u;
+            fixedUs += unit.us;
+            caller += unit.us;
             continue;
         }
-        if (units[u].onHelper)
+        if (unit.onHelper)
+        {
             previous |= 1u << u;
-        // Heaviest first, each to the thread that would finish it first (the audio thread on a tie).
-        const unsigned helperAt = helper != 0 ? helper : kHelperStartUs;
-        if (helperAt < caller)
+            previousUs += unit.us;
+        }
+        // Heaviest first. The helper's start counts once, with ties staying on the audio thread.
+        if (helper + kHelperStartUs < caller)
         {
             balanced |= 1u << u;
-            helper = helperAt + units[u].us;
+            helper += unit.us;
         }
         else
-            caller += units[u].us;
+            caller += unit.us;
     }
-    // The units stay where they were unless all on the audio thread, or the balanced homes, are kPluginMoveUs better.
-    Homes homes {previous, blockUs(previous)};
-    for (const std::uint32_t option : {0u, balanced})
-        if (const auto s = blockUs(option); s + kPluginMoveUs < homes.spanUs)
-            homes = {option, s};
+
+    const unsigned total = caller + helper;
+    Homes best {balanced, blockUs(total, helper)};
+    // A lighter serial unit may have arrived after the heaviest instrument. Only movable costs can swap sides.
+    if (fixed != 0)
+        if (const unsigned swapped = blockUs(total, caller - fixedUs); swapped < best.spanUs)
+            best = {((1u << count) - 1u) & ~(fixed | balanced), swapped};
+
+    // Putting everything on the caller could save at most the helper's start, less than the migration threshold.
+    static_assert(kHelperStartUs <= kPluginMoveUs && kHandoffUs <= kHelperStartUs);
+    const Homes homes {previous, blockUs(total, previousUs)};
+    if (best.spanUs + kPluginMoveUs < homes.spanUs)
+        return best;
     return homes;
 }
 
@@ -264,14 +283,16 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     constexpr unsigned kRebalanceUs = 10;   // a fork must shorten the block by more than this
 
     // 1. Busy tracks: plug-in hosts joined per binary (union-find, the lowest track the root), the others weighed.
-    std::array<std::uint8_t, kTracks> parent {};
-    std::array<unsigned, kTracks> weight {};
+    // Scan in track order. Only visited tracks can be parents, and only pool tracks need weights.
+    std::array<std::uint8_t, kTracks> parent;
+    std::array<unsigned, kTracks> weight;
     struct Key
     {
         const void* key;
         int track;
     };
-    std::array<Key, kTracks * kKeysPerTrack> keys {};
+    // Only the prefix written in this block is searched. Avoid clearing the full rack on each audio period.
+    std::array<Key, kTracks * kKeysPerTrack> keys;
     int numKeys = 0;
     const auto find = [&parent](int t)
     {
@@ -294,11 +315,13 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         const void* own[kKeysPerTrack];
         std::uintptr_t plugins = 0;
         const int n = pluginKeys(track, host, own, plugins);
+        // pluginKeys already counted the current instrument and every fading one.
         const bool isBusy = host || (keepAlive_ & bit) != 0 ||
-                            (sources_ != nullptr && (sources_->sounding(track) ||
+                            (sources_ != nullptr && (sources_->sample(track).sounding() ||
+                                                     sources_->thru(track).sounding() ||
                                                      sources_->sample(track).voice().hasPendingEvents() ||
                                                      sources_->sample(track).hasPendingStarts())) ||
-                            (fx_ != nullptr && fx_->insertRings(track));
+                            (fx_ != nullptr && hooks_->insert[i] != nullptr && fx_->insertRings(track));
         if (! isBusy)
             continue;
         busy |= bit;
@@ -336,7 +359,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     // 2. The units: their tracks and cost (the sum of their tracks' peaks), and where they rendered in the last block.
     std::array<UnitCost, kTracks> units {};
     std::array<std::uint32_t, kTracks> unitTracks {};
-    std::array<int, kTracks> unitOf {};
+    std::array<int, kTracks> unitOf; // Only roots are read, after their own iteration sets the unit.
     int numUnits = 0;
     for (std::uint32_t m = hosted; m != 0; m &= m - 1)
     {
@@ -361,9 +384,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     // Timed this block: one busy track in turn, and with two units or more every plug-in host, whose peaks place the
     // units. With one unit its tracks are timed only in the turn (one block in 16), so its peak is refreshed and decays
     // about 16 times more slowly; the choice for one unit (it or the serial tracks on the helper) is coarser anyway.
-    measured_ = numUnits >= 2 ? hosted : 0;
-    if ((((busy & ~measured_) >> nextMeasurement_) & 1u) != 0)
-        measured_ |= 1u << nextMeasurement_;
+    measured_ = (numUnits >= 2 ? hosted : 0) | (busy & (1u << nextMeasurement_));
     nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
 
     // 3. The homes (bit u: unit u on the helper).
@@ -418,7 +439,8 @@ std::uint32_t TrackSlots::busyTracks() const noexcept
 {
     std::uint32_t busy = keepAlive_;
     for (int t = 0; t < kTracks; ++t)
-        if ((sources_ != nullptr && sources_->sounding(t)) || (fx_ != nullptr && fx_->insertRings(t)))
+        if ((sources_ != nullptr && sources_->sounding(t)) ||
+            (fx_ != nullptr && hooks_->insert[static_cast<std::size_t>(t)] != nullptr && fx_->insertRings(t)))
             busy |= 1u << t;
     return busy;
 }

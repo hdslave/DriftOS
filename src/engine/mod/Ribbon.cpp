@@ -3,6 +3,7 @@
 #include "engine/ExchangeBits.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <utility>
 
@@ -276,11 +277,16 @@ void Ribbon::publishPadMappings(ModMatrix& matrix, std::span<const float> pressu
     constexpr auto source = ModSource::AftertouchMappings;
     const auto& mappings = items_[model::kAftertouchMappings];
     std::uint16_t active = 0;
-    for (std::size_t t = 0; t < kTracks; ++t)
+    // A published track can still be fading or need one last clear after being disabled.
+    // All other disabled tracks already have zero level and weights.
+    for (std::uint32_t tracks = enabled | padMappingsPublished_; tracks != 0; tracks &= tracks - 1)
     {
+        const auto t = static_cast<std::size_t>(std::countr_zero(tracks));
         const auto bit = static_cast<std::uint16_t>(1u << t);
         const bool trackEnabled = (enabled & bit) != 0;
         const float pressure01 = trackEnabled && t < pressure.size() ? pressure[t] : 0.0f;
+        if (pressure01 <= 0.0f && (padMappingsPublished_ & bit) == 0)
+            continue;
         auto& level = padMappingLevel_[t];
         auto& weights = padMappingWeight_[t];
         bool ended = false; // a place finished its fade this block (the others may still be fading)

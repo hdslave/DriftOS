@@ -855,7 +855,8 @@ void Engine::stepTracks() noexcept
     fx_.beginBlock(fxContext(), ctx_.startedThisBlock);
     // Time stretch (step 8a): a queued backend swap, the governor (FX load + last block's MASTER TEMPO voices), the
     // tempo pair of every voice, and the priming budget handed out in track order before the parallel render.
-    stretch_.beginBlock(voice::stretch::governorInput(fx_));
+    const int activeInserts = fx_.fillHooks(hooks_);
+    stretch_.beginBlock(voice::stretch::governorInput(fx_, activeInserts));
     const int scene = router_.scene();
     for (const auto& fade : sequencer_.zeroLockFades())
         if (fade.scene == scene && sources_.type(fade.track) == notes::TrackType::Sample &&
@@ -876,7 +877,6 @@ void Engine::stepTracks() noexcept
         src.voice().setTempo(ctx_.bpm, stretch_.sampleTempo(scene, t));
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
-    fx_.fillHooks(hooks_);
     // Tracks on a direct output leave the main bus (faded) for it (step 12).
     mixer_.setMainExcluded(outputs_.directTracks());
     // The analog filter (step 9 to 13): its ports this block, its track point around that track's inserts.

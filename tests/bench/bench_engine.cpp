@@ -41,6 +41,7 @@
 #include "engine/Engine.h"
 #include "engine/taps/TrackTap.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mod/ModMatrix.h"
@@ -597,6 +598,18 @@ BENCH(engine_16_voices_usb_direct, 111000)
     }
     renderEngine.reset();
     dsp::freeSampleBuffer(sample);
+}
+
+// Assign a heavy instrument, a serial plug-in group and a smaller insert group under measured load.
+BENCH(engine_plugin_homes, 3000)
+{
+    using Slots = engine::mix::TrackSlots;
+    Slots::UnitCost units[] {{920}, {310, true}, {200}};
+    state.run([&] {
+        bench::doNotOptimize(units);
+        const auto homes = Slots::chooseHomes(units, 3, 0, 0);
+        bench::doNotOptimize(homes);
+    });
 }
 
 BENCH(engine_16_voices_forkjoin, 111000)
