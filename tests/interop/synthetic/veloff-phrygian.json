@@ -1,0 +1,117 @@
+{
+  "name": "VelOffPhr",
+  "project": {
+    "projectBpm": 120.0
+  },
+  "scenes": {
+    "1": {
+      "patterns": {
+        "1": {
+          "Length": 16,
+          "steps": [
+            {
+              "locks": {
+                "0": {
+                  "idx": 128,
+                  "raw": 53
+                },
+                "4": {
+                  "idx": 132,
+                  "raw": 100
+                },
+                "6": {
+                  "idx": 134,
+                  "raw": 4
+                }
+              },
+              "step": 1,
+              "track": 1,
+              "type": 15
+            },
+            {
+              "locks": {
+                "0": {
+                  "idx": 128,
+                  "raw": 54
+                },
+                "4": {
+                  "idx": 132,
+                  "raw": 100
+                },
+                "6": {
+                  "idx": 134,
+                  "raw": 4
+                }
+              },
+              "step": 5,
+              "track": 1,
+              "type": 15
+            },
+            {
+              "locks": {
+                "0": {
+                  "idx": 128,
+                  "raw": 89
+                },
+                "4": {
+                  "idx": 132,
+                  "raw": 0
+                },
+                "6": {
+                  "idx": 134,
+                  "raw": 4
+                }
+              },
+              "step": 9,
+              "track": 1,
+              "type": 15
+            },
+            {
+              "locks": {
+                "0": {
+                  "idx": 128,
+                  "raw": 89
+                },
+                "6": {
+                  "idx": 134,
+                  "raw": 4
+                }
+              },
+              "step": 13,
+              "track": 1,
+              "type": 15
+            }
+          ]
+        }
+      },
+      "props": {
+        "name": "VEL"
+      },
+      "tracks": {
+        "1": {
+          "MidiTrackData/MidiModeData": {
+            "midimode": 0
+          },
+          "MidiTrackData/MidiNoteData": {
+            "length": 4,
+            "note1": 53,
+            "velocity": 100
+          },
+          "ScaleSettingMidi": {
+            "rootNote": 53,
+            "scalePosition": 60,
+            "scaleTypeMidi": "Phrygian"
+          },
+          "TrackData": {
+            "trackMode": "Midi"
+          }
+        }
+      }
+    }
+  },
+  "schema": "observed",
+  "version": [
+    3,
+    1
+  ]
+}
