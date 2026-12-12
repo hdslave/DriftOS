@@ -746,7 +746,7 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
         host.touch({hal::TouchEvent::Kind::Up, x, y}, ++now);
     };
     using enum hal::ControlEvent::Kind;
-    using enum hal::Control;
+    using hal::Control::Back, hal::Control::Selector, hal::Control::SelectorPush;
     using enum base::FxSlot;
     struct Page { base::FxSlot slot; std::string_view screen; };
     constexpr Page pages[] = {{Fx1, "track.fx1"}, {Fx2, "track.fx2"}, {Fx3, "track.fx3"},
