@@ -205,6 +205,8 @@ public:
     // master's).
     static constexpr int kMainFadeFrames = 128;
     void setMainExcluded(std::uint32_t mask) noexcept { mainExcluded_ = mask & ((1u << kTracks) - 1u); }
+    // Nonzero splits selected post-fader strips into one XY submix before Master FX. Zero keeps the whole-bus hook.
+    void setXyTracks(std::uint16_t mask) noexcept { xyTracks_ = mask; }
     void processSend(BlockBuffers& b, const Hooks& h) noexcept;   // step 9:  send bus → FX → return
     void processMaster(BlockBuffers& b, const Hooks& h) noexcept; // steps 10–11 (+ trim of step 13)
 
@@ -296,7 +298,8 @@ private:
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
     GainRamp returnRamp_, masterRamp_, trimRamp_, returnRoute_;
     SoftLimiter limiter_;
-    StereoBlock return_ {};
+    StereoBlock return_ {}, xyBus_ {};
+    std::uint16_t xyTracks_ = 0;
     bool returnActive_ = false;
     bool sendUsed_ = false; // the send bus holds this block's taps (else its content is stale)
     std::uint16_t stripOut_ = 0;             // tracks whose post-fader block is valid

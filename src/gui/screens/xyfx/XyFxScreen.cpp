@@ -4,7 +4,7 @@
 //   - centre, the pad (600 × 480, an 8 × 8 grid): a finger on it plays the effect, X right and Y up; the crosshair, a
 //     ring and a fading trail follow it, the values ride next to the finger; lifted, the effect fades out unless
 //     HOLD keeps the last position;
-//   - right, the output picker and the effect's X / Y knobs and their values (the Master FX texts:
+//   - right, the output picker, track assignment and the effect's X / Y knobs and their values (the Master FX texts:
 //     "2.4 kHz"), the effect's options (FILTER TYPE LPF / HPF / BPF and SLOPE 12 / 24 dB/Oct, DELAY SYNC; kept per
 //     effect), DRY / WET and RELEASE (how long the effect rings out after the release, global; tap or drag the bars),
 //     HOLD, LIMIT (the safety limiter on the wet signal, on by default; a runaway effect cannot blow out the bus)
@@ -23,6 +23,10 @@
 #include "gui/screens/xyfx/XyFxView.h"
 
 #include "base/Limits.h"
+#include "base/XyTracks.h"
+#include "gui/screens/TrackInfo.h"
+#include "gui/screens/xfader/XfaderView.h"
+#include "gui/widgets/TrackTile.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -33,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 
@@ -46,12 +51,25 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kList{16, L::contentTop, 232, L::contentH}, kPad{264, L::contentTop, 600, L::contentH},
     kInfo{880, L::contentTop, 280, L::contentH};
-constexpr RectF kOutputRow{896, 160, 248, 38};
+constexpr RectF kOutputRow{896, 160, 248, 38}, kTracksRow{896, 204, 248, 36};
+constexpr int kChoices[] = {base::xy::kOutput, base::xy::kGroupA, base::xy::kGroupB, 0};
+constexpr int kFirstTrack = static_cast<int>(std::size(kChoices)), kDone = kFirstTrack + base::kTracks;
+
+RectF assignRect(int item) noexcept
+{
+    if (item == kDone)
+        return {712, 560, 136, 56};
+    if (item < kFirstTrack)
+        return {280 + 144 * static_cast<float>(item), 200, 136, 48};
+    const int t = item - kFirstTrack;
+    return {280 + 144 * static_cast<float>(t % 4), 264 + 72 * static_cast<float>(3 - t / 4), 136, 64};
+}
+
 constexpr RectF kHoldRow{896, 536, 80, 44}, kLimitRow{980, 536, 80, 44}, kStripRow{1064, 536, 80, 44};
 // The info column's rows: X / Y (one line each), up to three options (segments, or ‹ value › past 4 values or when
 // the labels do not fit; the same three places for every effect, so nothing moves when the effect changes), the
 // DRY / WET and RELEASE bars (a tap or a drag sets them), HOLD, LIMIT and TOUCH STRIP side by side.
-constexpr float kXRowY = 252, kYRowY = 284;
+constexpr float kXRowY = 260, kYRowY = 290;
 constexpr int kOptRows = 3;
 constexpr RectF kOptRow[kOptRows] = {{896, 312, 248, 40}, {896, 358, 248, 40}, {896, 404, 248, 40}};
 constexpr float kOptSegX = 972; // the segments / the list's arrows from here to 1144
@@ -95,15 +113,23 @@ public:
         if (host_ == nullptr)
             return;
         drawList(dl, ctx);
-        drawPad(dl, ctx);
+        if (assigning_)
+            drawAssignment(dl, ctx);
+        else
+            drawPad(dl, ctx);
         drawInfo(dl, ctx);
     }
 
     bool dirty(double nowMs) const override
     {
-        return host_ != nullptr &&
-               (first_ != drawnFirst_ || pulse(nowMs) != drawnPulse_ || trailTick(nowMs) != drawnTrailTick_ ||
-                outputAvailable() != drawnOutputAvailable_);
+        if (host_ == nullptr)
+            return false;
+        if (assigning_ != drawnAssigning_ || selection() != drawnSelection_ || first_ != drawnFirst_ ||
+            outputAvailable() != drawnOutputAvailable_)
+            return true;
+        if (assigning_)
+            return trackMask() != drawnMask_ || assignmentRow_ != drawnAssignmentRow_;
+        return pulse(nowMs) != drawnPulse_ || trailTick(nowMs) != drawnTrailTick_;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -112,12 +138,18 @@ public:
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            turn(e.value);
+            if (assigning_)
+                assignmentRow_ = std::clamp(assignmentRow_ + e.value, 0, kDone);
+            else
+                turn(e.value);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            push();
+            if (assigning_)
+                choose(assignmentRow_);
+            else
+                push();
             return true;
         }
         if (! touch::isTouch(e))
@@ -167,6 +199,22 @@ public:
         }
         if (e.value != touch::kDown)
             return false;
+        if (assigning_ && contains(kPad, x, y))
+        {
+            for (int i = 0; i <= kDone; ++i)
+                if (contains(assignRect(i), x, y))
+                {
+                    choose(i);
+                    break;
+                }
+            return true;
+        }
+        if (assigning_ && contains(kTracksRow, x, y))
+        {
+            assigning_ = false;
+            return true;
+        }
+        assigning_ = false;
         if (contains(kPad, x, y))
         {
             touching_ = true;
@@ -196,6 +244,9 @@ public:
                 {
                 case RowKind::Output:
                     openOutputList();
+                    break;
+                case RowKind::Tracks:
+                    openAssignment();
                     break;
                 case RowKind::Option:
                     tapOption(row.option, x);
@@ -276,6 +327,7 @@ private:
     enum class RowKind : std::uint8_t
     {
         Output,
+        Tracks,
         Option,
         Reverse,
         Mix,
@@ -290,11 +342,12 @@ private:
         int option = 0;
         RectF r{};
     };
-    static constexpr int kMaxRows = 1 + kOptRows + 5;
+    static constexpr int kMaxRows = 2 + kOptRows + 5;
     int rows(std::array<Row, kMaxRows>& out) const
     {
         int n = 0;
         out[static_cast<std::size_t>(n++)] = {RowKind::Output, 0, kOutputRow};
+        out[static_cast<std::size_t>(n++)] = {RowKind::Tracks, 0, kTracksRow};
         const auto* e = info();
         if (e != nullptr && e->hasReverse)
             out[static_cast<std::size_t>(n++)] = {RowKind::Reverse, 0, kOptRow[0]};
@@ -366,6 +419,9 @@ private:
         case RowKind::Output:
             openOutputList();
             break;
+        case RowKind::Tracks:
+            openAssignment();
+            break;
         case RowKind::Reverse:
             toggle("xy.reverse");
             break;
@@ -436,6 +492,51 @@ private:
         req.onChoose = [v, fx, i](int, const ListItem& it) { v->setOption(fx, i, it.value); };
         releasePad();
         host_->showList(std::move(req));
+    }
+
+    int selection() const
+    {
+        return get("xy.bypass") >= 0.5f ? 0 : static_cast<int>(std::lround(get("xy.tracks")));
+    }
+    int trackMask() const
+    {
+        const auto* xf = host_->viewAs<XfaderView>(kXfaderView);
+        return base::xy::resolve(selection(), xf != nullptr ? xf->groupB : 0);
+    }
+    void openAssignment()
+    {
+        releasePad();
+        assigning_ = true;
+        assignmentRow_ = kFirstTrack + std::clamp(host_->state().selectedTrack - 1, 0, base::kTracks - 1);
+    }
+    void choose(int item)
+    {
+        assignmentRow_ = item;
+        if (item == kDone)
+        {
+            assigning_ = false;
+            return;
+        }
+        if (item < kFirstTrack && kChoices[item] == 0)
+        {
+            if (get("xy.tracks") == 0.0f) // a previously saved empty assignment
+                set("xy.tracks", static_cast<float>(base::xy::kOutput));
+            else
+                toggle("xy.bypass");
+            return;
+        }
+        // From FULL MIX the first tap isolates one track. Editing a group starts from its current members.
+        const int mask = trackMask();
+        const int next = item < kFirstTrack ? kChoices[item]
+                         : (mask == base::xy::kOutput ? 0 : mask) ^ (1 << (item - kFirstTrack));
+        if (next == 0) // removing the last track also leaves something to resume
+            set("xy.bypass", 1.0f);
+        else
+        {
+            set("xy.tracks", static_cast<float>(next));
+            if (get("xy.bypass") >= 0.5f)
+                set("xy.bypass", 0.0f);
+        }
     }
 
     int output() const
@@ -725,6 +826,52 @@ private:
         }
     }
 
+    void drawAssignment(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        drawnAssignmentRow_ = assignmentRow_;
+        drawnMask_ = trackMask();
+        dl.fill(kPad, p.surface1, tk::radiusM);
+        dl.text(280, CapMid{176}, Align::Left, TextStyleId::Label, p.text1, "XY FX ASSIGN");
+        dl.text(848, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, kXyOutputLabels[output()]);
+        constexpr std::string_view labels[] = {"FULL MIX", "XFADER A", "XFADER B", "BYPASS"};
+        for (int i = 0; i < kFirstTrack; ++i)
+        {
+            const auto r = assignRect(i);
+            const bool on = selection() == kChoices[i];
+            const auto ink = kChoices[i] == base::xy::kGroupB ? p.warn : p.accent;
+            dl.fill(r, on ? ink : p.surface3, tk::radiusS);
+            dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2}, Align::Centre, TextStyleId::Label,
+                    on ? p.onAccent : p.text1, labels[i]);
+        }
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto r = assignRect(kFirstTrack + t);
+            const bool on = (drawnMask_ & (1 << t)) != 0;
+            const auto ink = selection() == base::xy::kGroupB ? p.warn : p.accent;
+            dl.fill(r, on ? theme::withOpacity(ink, 0.17f) : p.surface2, tk::radiusS);
+            if (on)
+                dl.stroke(r, ink, 1, tk::radiusS);
+            const RectF num{r.x + 8, r.y + 6, 32, 24};
+            dl.fill(num, theme::trackIndicator(p, padColour(*host_, t + 1)), tk::radiusXs);
+            char number[4];
+            std::snprintf(number, sizeof number, "%d", t + 1);
+            dl.text(num.x + 16, CapMid{num.y + 12}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p), number);
+            dl.text(r.x + r.w - 8, CapMid{r.y + 18}, Align::Right, TextStyleId::Caption, on ? ink : p.text3,
+                    on ? "FX" : "DRY");
+            const auto name = host_->state().tracks[static_cast<std::size_t>(t)].name;
+            TrackTile::drawName(dl, ctx, r.x + 8, r.y + 51, r.w - 16, TextStyleId::Caption,
+                                on ? p.text1 : p.text2, name.empty() ? "--" : name);
+        }
+        dl.text(280, CapMid{588}, Align::Left, TextStyleId::Caption, p.text2,
+                selection() == 0 ? "TAP BYPASS AGAIN TO RESUME" :
+                selection() == base::xy::kOutput ? "TAP A TRACK TO ISOLATE IT" : "TAP TRACKS TO TOGGLE FX");
+        const auto done = assignRect(kDone);
+        dl.fill(done, p.surface3, tk::radiusS);
+        dl.text(done.x + done.w / 2, CapMid{588}, Align::Centre, TextStyleId::Label, p.accent, "DONE");
+        draw::focusRing(dl, p, assignRect(assignmentRow_), tk::radiusS);
+    }
+
     void drawInfo(DrawList& dl, const UiContext& ctx) const
     {
         const auto& p = ctx.palette;
@@ -737,9 +884,19 @@ private:
         dl.text(1114, CapMid{179}, Align::Right, TextStyleId::Label, drawnOutputAvailable_ ? p.text1 : p.warn,
                 kXyOutputLabels[output()]);
         dl.text(1133, CapMid{179}, Align::Right, TextStyleId::Caption, p.accent, "\xE2\x96\xBE");
-        const auto* e = info();
-        dl.text(896, CapMid{220}, Align::Left, TextStyleId::Title, p.text1, e != nullptr ? e->name : std::string_view("--"));
-        draw::hline(dl, 896, 1144, 234, p.border);
+        drawnSelection_ = selection();
+        drawnAssigning_ = assigning_;
+        draw::controlFace(dl, p, kTracksRow, p.surface3, tk::radiusS);
+        dl.text(908, CapMid{222}, Align::Left, TextStyleId::Caption, p.text2, "TRACKS");
+        char countText[20];
+        std::snprintf(countText, sizeof countText, "%d / %d", std::popcount(static_cast<unsigned>(drawnSelection_)),
+                      base::kTracks);
+        const auto label = drawnSelection_ == base::xy::kOutput ? "FULL MIX" :
+                           drawnSelection_ == base::xy::kGroupA ? "XFADER A" :
+                           drawnSelection_ == base::xy::kGroupB ? "XFADER B" :
+                           drawnSelection_ == 0 ? "BYPASS" : countText;
+        dl.text(1114, CapMid{222}, Align::Right, TextStyleId::Label, drawnSelection_ == 0 ? p.warn : p.text1, label);
+        dl.text(1133, CapMid{222}, Align::Right, TextStyleId::Caption, p.accent, "\xE2\x96\xBE");
         const struct
         {
             std::string_view axis;
@@ -918,6 +1075,11 @@ private:
     float pressX_ = 0, pressY_ = 0;
     int pressFirst_ = 0;
     mutable std::array<bool, kOptRows> asList_ {}; // the options drawn as ‹ value › (drawOptions decides)
+    bool assigning_ = false;
+    int assignmentRow_ = 0;
+    mutable int drawnAssignmentRow_ = 0;
+    mutable bool drawnAssigning_ = false;
+    mutable int drawnSelection_ = base::xy::kOutput, drawnMask_ = 0;
     bool infoFocus_ = false, editing_ = false; // the rotary's box (EFFECT by default), a value being edited
     int row_ = 0;                              // the settings row the rotary is on
     static constexpr auto noTrail = static_cast<std::uint64_t>(-1);

@@ -1,7 +1,7 @@
 // XY FX (freesp16; engine/fx/XyFx.h, gui/screens/xyfx): the xy.* values and the view "xyfx".
 //
 //   xy.effect, xy.mix, xy.hold, xy.xParam, xy.yParam, xy.strip,  preferences (the settings file, text values "xy.*")
-//   xy.release, xy.output, xy.limiter
+//   xy.release, xy.output, xy.limiter, xy.tracks, xy.bypass
 //   xy.x, xy.y, xy.touch, xy.reverse                             the pad's position, the finger, LOOPER's REVERSE
 //                                                                (this session)
 //   xy.<effect>[+<second>].<option>                              the effects' options (FILTER TYPE / SLOPE, DELAY
@@ -60,6 +60,8 @@ constexpr Key kKeys[] = {
     {"xy.reverse", XyField::Reverse, false, 0.0f}, // LOOPER's REVERSE (this session)
     {"xy.output", XyField::Output, true, 0.0f},
     {"xy.limiter", XyField::Limiter, true, 1.0f}, // the safety limiter on the wet signal (on by default)
+    {"xy.tracks", XyField::Tracks, true, base::xy::kOutput},
+    {"xy.bypass", XyField::Tracks, true, 0.0f}, // only the effective selection goes to the audio thread
 };
 constexpr int kKeyCount = static_cast<int>(std::size(kKeys));
 
@@ -137,7 +139,9 @@ public:
                   column("RELEASE", K::Integer, 10, engine::fxbank::kXyReleaseMaxMs, 50, 10, &formatRelease),
                   column("REVERSE", K::Bool, 0, 1, 1, 1, &formatOnOff),
                   column("OUTPUT", K::Enum, 0, engine::mix::kOutAssigns - 1, 1, 1, &formatOutput),
-                  column("LIMITER", K::Bool, 0, 1, 1, 1, &formatOnOff)};
+                  column("LIMITER", K::Bool, 0, 1, 1, 1, &formatOnOff),
+                  column("TRACKS", K::Integer, base::xy::kGroupB, base::xy::kAllTracks, 1, 1, nullptr),
+                  column("BYPASS", K::Bool, 0, 1, 1, 1, &formatOnOff)};
         static_assert(gui::kXyOutputLabels.size() == engine::mix::kOutAssigns);
         for (int i = 0; i < kKeyCount; ++i)
         {
@@ -196,7 +200,8 @@ public:
         posted_ = true;
         values_[3] = 0.0f; // no finger survives a restart
         for (int i = 0; i < kKeyCount; ++i)
-            post(i);
+            if (kKeys[i].key != "xy.bypass") // already included with xy.tracks
+                post(i);
         if (resend)
             resend();
     }
@@ -212,9 +217,13 @@ private:
     }
     void post(int i)
     {
-        if (ctx_.engine != nullptr)
-            ctx_.engine->bridge().control(engine::bridge::ControlId::Xy, values_[static_cast<std::size_t>(i)], false,
-                                          static_cast<int>(kKeys[i].field));
+        if (ctx_.engine == nullptr)
+            return;
+        const auto field = kKeys[i].field;
+        float value = values_[static_cast<std::size_t>(i)];
+        if (field == XyField::Tracks)
+            value = get("xy.bypass", 0) >= 0.5f ? 0.0f : get("xy.tracks", 0);
+        ctx_.engine->bridge().control(engine::bridge::ControlId::Xy, value, false, static_cast<int>(field));
     }
 
     AppContext& ctx_;

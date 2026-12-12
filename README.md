@@ -54,6 +54,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   insert controls the board and flags a missing send/return loop.
 - **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in FX1, FX2, FX3, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
+- **XY FX → TRACKS** lets you tap pads to process a group together. The first tap from **FULL MIX** picks just
+  that track. Tap more to add or remove them, then press **DONE** to play the pad. **XFADER A** and **XFADER B**
+  follow the playing pattern’s groups without moving the fader. Tap **BYPASS** to hear the dry mix. Tap it again
+  to resume the same assignment, or choose a new one. DriftOS remembers the assignment and bypass state across
+  effects and restarts. On MASTER, selected tracks pass through XY after their faders and before
+  Master FX, leaving sends and the input monitor separate. On an output pair or jack, only the selected tracks
+  already feeding that output are affected. **FULL MIX** restores the original whole-output effect.
 - **PING PONG DELAY** is available in FX1, FX2, FX3, SEND and MASTER. Its repeats alternate stereo sides in
   PING PONG or CROSS mode. It includes tempo sync, feedback, hi and lo cuts, width, mix and four factory presets.
 - **REVERSE REVERB** is available in FX1, FX2, FX3, SEND and MASTER. Its reflections grow louder up to the set TIME,

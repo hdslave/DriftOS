@@ -897,6 +897,10 @@ void Engine::stepTracks() noexcept
         xfader_.beginBlock(ps, pp, ctx_, static_cast<double>(switcher_.patternLength(ps, pp)) * seq::kQuartersPerStep);
         hooks_.xfader = &xfader_;
     }
+    xyFx_.routeOutput(outputs_.xyOutputs(outputs_.router().mode()), xfader_.groupB());
+    const bool master = xyFx_.routedOutput() == 0 && xyFx_.routedTracks() != 0;
+    hooks_.xyFx = master ? &xyFx_ : nullptr;
+    mixer_.setXyTracks(master && xyFx_.routedTracks() > 0 ? static_cast<std::uint16_t>(xyFx_.routedTracks()) : 0);
     slots_.setKeepAlive(afs_.keepAliveMask());
     slots_.process(b, hooks_);
 }
@@ -906,8 +910,6 @@ void Engine::stepSend() noexcept { mixer_.processSend(*b_, hooks_); }
 void Engine::stepMaster() noexcept
 {
     auto& b = *b_;
-    xyFx_.routeOutput(outputs_.xyOutputs(outputs_.router().mode()));
-    hooks_.xyFx = xyFx_.routedOutput() == 0 ? &xyFx_ : nullptr;
     outputs_.monitor(b, mixer_);
     // PREVIEW MONITOR = HEADPHONES: the headphones' own bus; with no headphone port (the desktop), MAIN as MASTER.
     if (preview_.active() && previewPhonesOnly_ && outputs_.hasPhones())
@@ -931,8 +933,10 @@ void Engine::stepMaster() noexcept
 void Engine::stepOutputs() noexcept
 {
     const int xy = xyFx_.routedOutput();
-    outputs_.process(*b_, mixer_, &xyFx_, xy);
-    if (xy < 0 || (xy > 0 && (outputs_.xyOutputs(outputs_.router().mode()) & (1u << xy)) == 0))
+    const int tracks = xyFx_.routedTracks();
+    outputs_.process(*b_, mixer_, tracks != 0 ? &xyFx_ : nullptr, xy,
+                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0);
+    if (tracks == 0 || xy < 0 || (xy > 0 && (outputs_.xyOutputs(outputs_.router().mode()) & (1u << xy)) == 0))
         xyFx_.skipOutputBlock();
 }
 

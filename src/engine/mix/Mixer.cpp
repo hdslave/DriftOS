@@ -466,6 +466,8 @@ bool Mixer::finishLanes(int track, const float* acc) noexcept
 void Mixer::beginTracks(BlockBuffers& b) noexcept
 {
     b.mainBus.clear();
+    if (xyTracks_ != 0)
+        xyBus_.clear();
     sendUsed_ = false; // the send bus is cleared by its first tap (or by processSend): most blocks have no send
     stripOut_ = 0;
     std::memset(&meters_, 0, sizeof meters_);
@@ -597,14 +599,15 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             continue;
         }
         const auto& blk = b.track[ti];
+        auto& bus = (xyTracks_ & (1u << t)) != 0 ? xyBus_ : b.mainBus;
         const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
         float& g = mainGain_[ti];
         if (g == target)
         {
             if (target != 0.0f)
             {
-                dsp::add(b.mainBus.l, blk.l, kN);
-                dsp::add(b.mainBus.r, blk.r, kN);
+                dsp::add(bus.l, blk.l, kN);
+                dsp::add(bus.r, blk.r, kN);
             }
         }
         else // to or from a direct output: a linear ramp of kMainFadeFrames
@@ -617,8 +620,8 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
             }
             for (int i = 0; i < kN; ++i)
             {
-                b.mainBus.l[i] += blk.l[i] * mainRamp_[i];
-                b.mainBus.r[i] += blk.r[i] * mainRamp_[i];
+                bus.l[i] += blk.l[i] * mainRamp_[i];
+                bus.r[i] += blk.r[i] * mainRamp_[i];
             }
         }
         if (res.send)
@@ -671,6 +674,13 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
+    if (xyTracks_ != 0)
+    {
+        if (h.xyFx != nullptr)
+            processBusFx(*h.xyFx, xyBus_, invalidMaster_);
+        dsp::add(b.mainBus.l, xyBus_.l, kN);
+        dsp::add(b.mainBus.r, xyBus_.r, kN);
+    }
     const StereoBlock* wet = returnActive_ ? &return_ : nullptr;
     auto& m = b.master;
     if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
@@ -710,7 +720,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         dsp::add(m.l, monitorL_, kN);
         dsp::add(m.r, monitorR_, kN);
     }
-    if (h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
+    if (xyTracks_ == 0 && h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
         h.xyFx->process(m.l, m.r);
     applyGain(masterRamp_, busGain_, m.l, m.r, m.l, m.r);
     if (b.auxActive) // post-master additions (preview, metronome)

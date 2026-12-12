@@ -3,7 +3,8 @@
 #include "engine/mix/OutputRouter.h"
 
 #include "base/NearMath.h"
-#include "dsp/BlockOps.h"
+#include "base/simd/F32x4.h"
+#include "dsp/Interp.h"
 #include "dsp/kernels/xy_limiter_kernels.h"
 #include "engine/fx/FxModel.h"
 #include "fx/EffectRegistryOrder.h"
@@ -18,6 +19,61 @@ namespace engine::fxbank
 {
 namespace
 {
+constexpr int kWrapFrames = 256;
+
+float stereoPeak(const float* l, const float* r) noexcept
+{
+    using base::simd::F32x4;
+    static_assert(kBlockFrames % 4 == 0);
+    auto peak = F32x4::zero();
+    for (int n = 0; n < kBlockFrames; n += 4)
+        peak = max(peak, max(abs(F32x4::load(l + n)), abs(F32x4::load(r + n))));
+    return horizontalMax(peak);
+}
+
+// Resolve the absolute anchor once per block. Offsets stay within one
+// revolution, including the short pre-roll immediately before the anchor.
+struct StereoRing
+{
+    const float* l;
+    const float* r;
+    std::size_t size;
+    double start;
+
+    void read(double pos, bool cubic, float& left, float& right) const noexcept
+    {
+        const auto i = static_cast<std::size_t>(pos);
+        const float f = static_cast<float>(pos - static_cast<double>(i));
+        const auto a = i >= size ? i - size : i;
+        if (f == 0.0f) // normal-speed loops and repeats
+        {
+            left = l[a];
+            right = r[a];
+            return;
+        }
+        const auto b = a + 1 == size ? 0 : a + 1;
+        if (cubic)
+        {
+            const auto prev = a == 0 ? size - 1 : a - 1;
+            const auto next = b + 1 == size ? 0 : b + 1;
+            // Catmull-Rom weights shared across the stereo pair.
+            const float u = 1.0f - f, v = 0.5f * f * u;
+            const float w0 = -u * v, w3 = -f * v;
+            const float w1 = (u + w3) - 2.0f * w0, w2 = (f + w0) - 2.0f * w3;
+            const auto interpolate = [&](const float* x) {
+                return (x[prev] * w0 + x[a] * w1) + (x[b] * w2 + x[next] * w3);
+            };
+            left = interpolate(l);
+            right = interpolate(r);
+        }
+        else
+        {
+            left = dsp::interp::linear(l[a], l[b], f);
+            right = dsp::interp::linear(r[a], r[b], f);
+        }
+    }
+};
+
 float clamp01(float v) noexcept
 {
     return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
@@ -112,6 +168,8 @@ bool XyFx::prepare(double sampleRate, int maxBlock)
     own_.prepare(sampleRate_);
     frame_ = anchor_ = historyStart_ = 0;
     routedOutput_ = 0;
+    routedTracks_ = base::xy::kOutput;
+    changingTracks_ = false;
     running_ = hardStopping_ = false;
     gain_ = 0.0f;
     onField(XyField::Release, releaseMs_);
@@ -138,13 +196,28 @@ void XyFx::setKnob(int k, float v) noexcept
 
 void XyFx::setDisabled(bool off) noexcept
 {
-    procs_[0].setDisabled(off);
-    procs_[1].setDisabled(off || ! pair());
+    const auto disable = [](::fx::FxProcessor& p, bool disabled) {
+        if (! disabled && p.disabled())
+        {
+            // XY's outer fade stopped calling process() before the shell's own stop
+            // could finish. Do not play those last blocks into a new track group.
+            if (auto* shell = p.shell(p.current()); shell != nullptr && shell->running())
+            {
+                if (p.current() == p.pending())
+                    shell->activate();
+                else
+                    shell->clearNow();
+            }
+        }
+        p.setDisabled(disabled);
+    };
+    disable(procs_[0], off);
+    disable(procs_[1], off || ! pair());
 }
 
 bool XyFx::engaged() const noexcept
 {
-    return ! hardStopping_ && (touch_ || stripTouch_ || nudgeFrames_ > 0 || (hold_ && latched_));
+    return routedTracks_ != 0 && ! hardStopping_ && (touch_ || stripTouch_ || nudgeFrames_ > 0 || (hold_ && latched_));
 }
 
 void XyFx::stop() noexcept
@@ -154,11 +227,24 @@ void XyFx::stop() noexcept
     hardStopping_ = running_ || touch_ || stripTouch_;
 }
 
-void XyFx::routeOutput(std::uint16_t available) noexcept
+void XyFx::routeOutput(std::uint16_t available, std::uint16_t groupB) noexcept
 {
     const int next = (available & (1u << output_)) != 0 ? output_ : -1;
+    const int tracks = base::xy::resolve(tracks_, groupB);
+    if (tracks == 0)
+        nudgeFrames_ = 0; // no process() while bypassed to count down a knob gesture
+    // A track edit (including a pattern's A/B change) keeps the gesture. Fade to dry on the old
+    // group, then start clean on the new one. Never pass a tail or a loop across groups.
+    changingTracks_ = next == routedOutput_ && tracks != routedTracks_ && running_;
     if (next == routedOutput_)
+    {
+        if (! changingTracks_ && tracks != routedTracks_)
+        {
+            historyStart_ = frame_;
+            routedTracks_ = tracks;
+        }
         return;
+    }
     stop();
     if (running_ && routedOutput_ >= 0 && (available & (1u << routedOutput_)) != 0)
         return; // finish the short fade on the previous output before moving the processor
@@ -169,6 +255,7 @@ void XyFx::routeOutput(std::uint16_t available) noexcept
     gain_ = 0.0f;
     historyStart_ = frame_;
     routedOutput_ = next;
+    routedTracks_ = tracks;
 }
 
 void XyFx::setContact(bool& contact, bool on) noexcept
@@ -262,7 +349,12 @@ void XyFx::onField(XyField field, float value, int b) noexcept
                 nudgeFrames_ = nudgeLength_;
             pushXY();
             break;
-        case XyField::Touch: setContact(touch_, on); break;
+        case XyField::Touch:
+            // Pad-down and settings replay both send X/Y before the contact flag.
+            // Those coordinates must not start a knob preview or delay RELEASE.
+            nudgeFrames_ = 0;
+            setContact(touch_, on);
+            break;
         case XyField::Hold:
             hold_ = on;
             if (! on)
@@ -301,6 +393,7 @@ void XyFx::onField(XyField field, float value, int b) noexcept
         }
         case XyField::Reverse: reverse_ = value >= 0.5f; break;
         case XyField::Output: output_ = std::clamp(roundInt(value), 0, mix::kOutAssigns - 1); break;
+        case XyField::Tracks: tracks_ = std::clamp(roundInt(value), base::xy::kGroupB, base::xy::kAllTracks); break;
         case XyField::Limiter:
             limiter_ = on;
             if (! on)
@@ -345,6 +438,7 @@ void XyFx::startOwn() noexcept
         anchor_ = frame_;
         head_ = 0.0;
         tapeElapsed_ = 0;
+        tapeGain_ = 1.0f;
         break;
     default:
         if (looper())
@@ -357,27 +451,46 @@ void XyFx::startOwn() noexcept
 
 void XyFx::tapeBlock(float* l, float* r) noexcept
 {
-    const auto size = static_cast<std::int64_t>(ringL_.size());
     const double total = static_cast<double>(tapeStopSeconds(ownKnob(0))) * sampleRate_;
-    const double power = 1.0 + 2.0 * static_cast<double>(ownKnob(1)); // CURVE: 1 = linear … 3 = late and sudden
-    for (int n = 0; n < kBlockFrames; ++n)
+    const double power = 1.0 + 2.0 * static_cast<double>(ownKnob(1));
+    double elapsed = base::toDouble(tapeElapsed_);
+    tapeElapsed_ += kBlockFrames;
+    if (elapsed >= total && tapeGain_ == 0.0f)
     {
-        const double t = base::toDouble(tapeElapsed_++) / total;
-        if (t >= 1.0)
+        std::fill_n(l, kBlockFrames, 0.0f);
+        std::fill_n(r, kBlockFrames, 0.0f);
+        return;
+    }
+    // Fit the speed at the start, middle and end of the remaining span of this
+    // block. Second differences advance that curve at audio rate with two adds.
+    const double span = std::clamp(total - elapsed, 1.0, static_cast<double>(kBlockFrames));
+    const auto speed = [total, power](double t) {
+        return t >= total ? 0.0 : std::pow(1.0 - t / total, power);
+    };
+    double rate = speed(elapsed);
+    const double mid = speed(elapsed + 0.5 * span), end = speed(elapsed + span);
+    const double bend = 2.0 * (rate + end - 2.0 * mid);
+    const double curvature = bend / (span * span);
+    double delta = (end - rate - bend) / span + curvature;
+    const double fade = 0.004 * sampleRate_;
+    const float step = static_cast<float>(1.0 / fade);
+    const bool taper = tapeGain_ < 1.0f || elapsed + kBlockFrames >= total - fade;
+    const auto size = static_cast<std::int64_t>(ringL_.size());
+    const StereoRing ring{ringL_.data(), ringR_.data(), ringL_.size(), base::toDouble(ringPlace_.wrap(anchor_, size))};
+    for (int n = 0; n < kBlockFrames; ++n, ++elapsed)
+    {
+        // The outer cubic taps must be part of this touch's recorded audio.
+        ring.read(ring.start + head_, head_ >= 1.0 && head_ + 2.0 <= elapsed, l[n], r[n]);
+        if (taper)
         {
-            l[n] = r[n] = 0.0f; // stopped
-            continue;
+            tapeGain_ = elapsed >= total - fade ? std::max(0.0f, tapeGain_ - step) : std::min(1.0f, tapeGain_ + step);
+            l[n] *= tapeGain_;
+            r[n] *= tapeGain_;
         }
-        const double pos = base::toDouble(anchor_) + head_; // never ahead of now: the speed is ≤ 1
-        // floor(pos) and its two places in the ring, without the library's floor, the 64-bit conversion and the
-        // four 64-bit remainders a frame they were (base/NearMath.h, base/IntMath.h): the values are the same.
-        const auto i = base::floorToInt64(pos);
-        const float f = static_cast<float>(pos - base::toDouble(i));
-        const auto a = static_cast<std::size_t>(ringPlace_.wrap(i, size));
-        const auto b = static_cast<std::size_t>(ringPlace_.wrap(i + 1, size));
-        l[n] = ringL_[a] + (ringL_[b] - ringL_[a]) * f;
-        r[n] = ringR_[a] + (ringR_[b] - ringR_[a]) * f;
-        head_ += std::pow(1.0 - t, power);
+        if (elapsed < total)
+            head_ += std::max(0.0, rate);
+        rate += delta;
+        delta += 2.0 * curvature;
     }
 }
 
@@ -385,7 +498,7 @@ int XyFx::loopLength(double beats) const noexcept
 {
     const double bpm = block_ != nullptr && block_->bpm > 0.0 ? block_->bpm : 120.0;
     double len = beats * 60.0 / bpm * sampleRate_;
-    const double room = static_cast<double>(ringL_.size()) - 2.0 * kBlockFrames; // the history the loop reads back
+    const double room = static_cast<double>(ringL_.size()) - kWrapFrames - kBlockFrames;
     while (len > room && len > 1.0)
         len *= 0.5;
     return std::max(1, static_cast<int>(len));
@@ -396,81 +509,118 @@ void XyFx::startLoop() noexcept
     anchor_ = frame_;
     head_ = 0.0;
     repeatGain_ = 1.0f;
-    if (block_ == nullptr || ! block_->playing || block_->ppqEnd <= block_->ppqStart)
-        return; // stopped: the loop starts at the touch
-    // The nearest beat on the transport's grid (a past one is in the ring; a coming one plays live until it).
-    const double ppqPerFrame = (block_->ppqEnd - block_->ppqStart) / kBlockFrames;
-    const double nearest = std::round(block_->ppqStart);
-    const auto offset = static_cast<std::int64_t>(std::llround((nearest - block_->ppqStart) / ppqPerFrame));
-    const auto history = static_cast<std::int64_t>(ringL_.size()) - 2 * kBlockFrames;
-    anchor_ = std::max(historyStart_, frame_ + std::max(offset, -history));
+    loopLen_ = 0;
+    if (block_ != nullptr && block_->playing && block_->ppqEnd > block_->ppqStart)
+    {
+        // The nearest beat (a past one is in the ring, a coming one plays live until it).
+        const double ppqPerFrame = (block_->ppqEnd - block_->ppqStart) / kBlockFrames;
+        const double nearest = std::round(block_->ppqStart);
+        const auto offset = static_cast<std::int64_t>(std::llround((nearest - block_->ppqStart) / ppqPerFrame));
+        const auto history = static_cast<std::int64_t>(ringL_.size()) - kWrapFrames - kBlockFrames;
+        anchor_ = std::max(historyStart_, frame_ + std::max(offset, -history));
+    }
+    preRoll_ = static_cast<int>(std::min<std::int64_t>(kWrapFrames, anchor_ - historyStart_));
 }
 
-void XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) noexcept
+bool XyFx::loopBlock(float* l, float* r, int length, float speed, float decay) noexcept
 {
     const auto size = static_cast<std::int64_t>(ringL_.size());
+    // Changing division under the read head can skip an entire slice, or interrupt
+    // the wrap blend. Bridge that jump without running a second play head.
+    const bool jump = loopLen_ != 0 && length != loopLen_ &&
+                      (head_ >= length || head_ > loopLen_ - std::min(kWrapFrames, loopLen_ / 4));
     loopLen_ = length;
     const double len = loopLen_;
-    // The wrap blends only as much pre-roll as this output has recorded.
-    const int fade = static_cast<int>(std::min<std::int64_t>({256, loopLen_ / 4, anchor_ - historyStart_}));
-    const auto at = [&](const std::vector<float>& ring, double pos) // pos: absolute frames, linear interpolation
+    // Crossfade into the next repeat at its new gain, including the first pass (still
+    // playing live). Right after a route change there may be no pre-roll to blend in.
+    const int pre = std::min(preRoll_, loopLen_ / 4);
+    const int fade = pre > 0 ? pre : std::min(kBlockFrames, loopLen_ / 4);
+    const float nextGain = 1.0f - 0.5f * decay;
+    const StereoRing ring{ringL_.data(), ringR_.data(), ringL_.size(), base::toDouble(ringPlace_.wrap(anchor_, size))};
+    const double elapsed = base::toDouble(frame_ - anchor_);
+    if (head_ >= len) // the division was shortened
     {
-        const auto i = base::floorToInt64(pos); // as in tapeBlock: no library call, no division
-        const float f = static_cast<float>(pos - base::toDouble(i));
-        const float a = ring[static_cast<std::size_t>(ringPlace_.wrap(i, size))];
-        const float b = ring[static_cast<std::size_t>(ringPlace_.wrap(i + 1, size))];
-        return a + (b - a) * f;
-    };
+        head_ -= len * base::floorExact(head_ / len);
+        repeatGain_ *= nextGain;
+    }
+    // Most blocks are wholly inside the recorded slice. Check both ends once,
+    // including reverse playback, the outer cubic taps and the wrap crossfade.
+    const double end = head_ + static_cast<double>(speed) * kBlockFrames;
+    const double high = std::max(head_, end);
+    if (std::min(head_, end) >= 1.0 && high <= len - std::max(2, fade) && high + 2.0 <= elapsed)
+    {
+        double pos = ring.start + head_;
+        for (int n = 0; n < kBlockFrames; ++n)
+        {
+            ring.read(pos, true, l[n], r[n]);
+            l[n] *= repeatGain_;
+            r[n] *= repeatGain_;
+            pos += static_cast<double>(speed);
+        }
+        head_ = end;
+        return jump;
+    }
     for (int n = 0; n < kBlockFrames; ++n)
     {
-        const std::int64_t now = frame_ + n;
-        if (now < anchor_)
+        const double now = elapsed + n;
+        if (now < 0.0)
             continue; // a coming beat: live until it
-        const double pos = base::toDouble(anchor_) + head_;
-        if (pos < base::toDouble(now)) // written (the first pass at a speed over 1× would read ahead: live)
+        if (head_ < now)
+            ring.read(ring.start + head_, head_ >= 1.0 && head_ + 2.0 <= std::min(now, len), l[n], r[n]);
+        const double toEnd = len - head_;
+        if (toEnd < fade)
         {
-            float vl = at(ringL_, pos), vr = at(ringR_, pos);
-            const double toEnd = len - head_;
-            if (fade > 0 && toEnd < fade)
-            {
-                const float w = static_cast<float>(toEnd / fade);
-                vl = vl * w + at(ringL_, pos - len) * (1.0f - w);
-                vr = vr * w + at(ringR_, pos - len) * (1.0f - w);
-            }
-            l[n] = vl * repeatGain_;
-            r[n] = vr * repeatGain_;
+            float left, right;
+            double pos = pre > 0 ? ring.start - toEnd : ring.start;
+            if (pos < 0.0)
+                pos += static_cast<double>(ring.size);
+            ring.read(pos, false, left, right);
+            const float w = static_cast<float>(toEnd / fade);
+            const float next = (1.0f - w) * nextGain;
+            l[n] = l[n] * w + left * next;
+            r[n] = r[n] * w + right * next;
         }
+        l[n] *= repeatGain_;
+        r[n] *= repeatGain_;
         head_ += static_cast<double>(speed);
         const bool wrapped = head_ >= len || head_ < 0.0;
         if (head_ >= len)
-            head_ -= len * std::floor(head_ / len);
+            head_ -= len * base::floorExact(head_ / len);
         else if (head_ < 0.0)
-            head_ += len * std::ceil(-head_ / len);
+            head_ += len * base::ceilExact(-head_ / len);
         if (wrapped && decay > 0.0f) // BEAT REPEAT's DECAY: each repeat quieter
-            repeatGain_ *= 1.0f - 0.5f * decay;
+            repeatGain_ *= nextGain;
     }
+    return jump;
 }
 
-void XyFx::limitBlock(float* l, float* r) noexcept
+float XyFx::limitBlock(float* l, float* r) noexcept
 {
     namespace xl = dsp::xy_limiter;
-    const float peak = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
+    const float peak = stereoPeak(l, r);
     const float target = xl::targetFor(peak);
     const float g0 = std::min(limGain_, target);
     if (g0 == 1.0f)
-        return; // under the ceiling at unity gain: bit-transparent, nothing to do
+        return peak; // no change, also the output peak when fully wet
     // Apply a new peak's gain to both channels from sample zero. A sustained peak holds that gain.
     const float g1 = std::min(target, xl::releaseBlock(g0, limRel_));
     xl::vec::applyRamp(l, r, kBlockFrames, g0, (g1 - g0) / static_cast<float>(kBlockFrames));
     limGain_ = g1;
+    return -1.0f;
 }
 
 void XyFx::process(float* l, float* r) noexcept
 {
     if (hardStopping_ && ! running_ && ! touch_ && ! stripTouch_)
         hardStopping_ = false;
-    inPeak_ = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
-    if (! ringL_.empty()) // LOOPER: keep the selected bus's history before a touch arrives
+    inPeak_ = stereoPeak(l, r);
+    const bool on = engaged() && ! changingTracks_;
+    // Preserve the original phrase for a long HOLD. A new touch during release starts
+    // recording again immediately, and cannot pick a beat from the gap in the history.
+    if (running_ && (looper() || own() == XyOwn::Repeat) && (wasOn_ || ! on) &&
+        frame_ + kBlockFrames > anchor_ + static_cast<std::int64_t>(ringL_.size()) - preRoll_)
+        historyStart_ = frame_ + kBlockFrames;
+    else if (! ringL_.empty())
     {
         // frame_ % size (the ring is a whole number of blocks): a block on from the last one, without the 64-bit
         // division (base/IntMath.h).
@@ -479,9 +629,9 @@ void XyFx::process(float* l, float* r) noexcept
         std::memcpy(&ringL_[at], l, sizeof(float) * kBlockFrames);
         std::memcpy(&ringR_[at], r, sizeof(float) * kBlockFrames);
     }
-    const bool on = engaged();
     nudgeFrames_ = nudgeFrames_ > kBlockFrames ? nudgeFrames_ - kBlockFrames : 0;
     const float target = on && playable() ? mix_ : 0.0f;
+    bool bridge = false;
     if (! running_)
     {
         if (target <= 0.0f || ctx_ == nullptr)
@@ -498,20 +648,30 @@ void XyFx::process(float* l, float* r) noexcept
         running_ = true;
     }
     else if (processorless() && on && ! wasOn_) // played again during the RELEASE: a new play (a loop's new beat)
+    {
         startOwn();
+        bridge = true;
+    }
     wasOn_ = on;
-    std::memcpy(dryL_, l, sizeof dryL_);
-    std::memcpy(dryR_, r, sizeof dryR_);
+    const bool fullWet = gain_ == 1.0f && target == 1.0f;
+    if (! fullWet)
+    {
+        std::memcpy(dryL_, l, sizeof dryL_);
+        std::memcpy(dryR_, r, sizeof dryR_);
+    }
     if (looper())
     {
         // SPEED only from an axis set to it (else 1×); backwards by DIRECTION's upper half or the REVERSE button.
         const float rate = looperSpeed(looperAxis(kLooperSpeed, 0.5f));
         const bool back = reverse_ || looperReverse(looperAxis(kLooperDirection, 0.0f));
         const double beats = kLooperBeats[looperStep(looperAxis(kLooperLength, kLooperDefaultLength))];
-        loopBlock(l, r, loopLength(beats), back ? -rate : rate, 0.0f);
+        bridge |= loopBlock(l, r, loopLength(beats), back ? -rate : rate, 0.0f);
     }
     else if (own() == XyOwn::Repeat)
-        loopBlock(l, r, loopLength(kRepeatBeats[stepOf<std::size(kRepeatBeats)>(ownKnob(0))]), 1.0f, ownKnob(1));
+    {
+        const auto division = stepOf<std::size(kRepeatBeats)>(ownKnob(0));
+        bridge |= loopBlock(l, r, loopLength(kRepeatBeats[division]), 1.0f, ownKnob(1));
+    }
     else if (own() == XyOwn::TapeStop)
         tapeBlock(l, r);
     else if (own() != XyOwn::None)
@@ -538,17 +698,54 @@ void XyFx::process(float* l, float* r) noexcept
         if (pair()) // FILTER / REVERB, FILTER / DELAY: the second effect after the first
             procs_[1].process(l, r, *ctx_);
     }
-    if (limiter_)
-        limitBlock(l, r); // the safety limiter on the wet signal, before the dry/wet crossfade
-    float g = gain_;
-    const float down = on || hardStopping_ ? gainStep_ : releaseStep_;
-    for (int n = 0; n < kBlockFrames; ++n)
+    using base::simd::F32x4;
+    if (bridge)
     {
-        g = g < target ? std::min(target, g + gainStep_) : std::max(target, g - down);
-        l[n] = dryL_[n] + (l[n] - dryL_[n]) * g;
-        r[n] = dryR_[n] + (r[n] - dryR_[n]) * g;
+        // The previous play can still be almost fully wet at the next touch.
+        // Join the two without a second effect instance or delaying the beat.
+        const auto a = F32x4::splat(lastWetL_), b = F32x4::splat(lastWetR_);
+        constexpr float step = 1.0f / kBlockFrames;
+        auto w = F32x4::set(step, 2 * step, 3 * step, 4 * step);
+        for (int n = 0; n < kBlockFrames; n += 4)
+        {
+            (a + (F32x4::load(l + n) - a) * w).store(l + n);
+            (b + (F32x4::load(r + n) - b) * w).store(r + n);
+            w = w + F32x4::splat(4 * step);
+        }
     }
-    gain_ = g;
+    lastWetL_ = l[kBlockFrames - 1];
+    lastWetR_ = r[kBlockFrames - 1];
+    const float wetPeak = limiter_ ? limitBlock(l, r) : -1.0f;
+    if (fullWet)
+        outPeak_ = wetPeak >= 0.0f ? wetPeak : stereoPeak(l, r);
+    else
+    {
+        // Keep sample-accurate fades, sharing one gain across both channels. A
+        // settled DRY / WET needs only a constant vector, including on the unit.
+        auto peak = F32x4::zero();
+        alignas(16) float ramp[kBlockFrames];
+        const bool moving = gain_ != target;
+        if (gain_ < target)
+            for (auto& g : ramp)
+                g = gain_ = std::min(target, gain_ + gainStep_);
+        else if (moving)
+        {
+            const float down = on || hardStopping_ || changingTracks_ ? gainStep_ : releaseStep_;
+            for (auto& g : ramp)
+                g = gain_ = std::max(target, gain_ - down);
+        }
+        for (int n = 0; n < kBlockFrames; n += 4)
+        {
+            const auto g = moving ? F32x4::load(ramp + n) : F32x4::splat(target);
+            const auto dl = F32x4::load(dryL_ + n), dr = F32x4::load(dryR_ + n);
+            const auto left = dl + (F32x4::load(l + n) - dl) * g;
+            const auto right = dr + (F32x4::load(r + n) - dr) * g;
+            left.store(l + n);
+            right.store(r + n);
+            peak = max(peak, max(abs(left), abs(right)));
+        }
+        outPeak_ = horizontalMax(peak);
+    }
     if (! on && gain_ <= 0.0f) // released and faded out: stop the effect (its tails go with it)
     {
         if (! processorless())
@@ -556,7 +753,6 @@ void XyFx::process(float* l, float* r) noexcept
         running_ = false;
         wasOn_ = false;
     }
-    outPeak_ = std::max(dsp::peakAbs(l, kBlockFrames), dsp::peakAbs(r, kBlockFrames));
     frame_ += kBlockFrames;
 }
 } // namespace engine::fxbank

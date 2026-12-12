@@ -111,6 +111,12 @@ struct XyOwnBlock
     double ppqStart = 0.0, ppqEnd = 0.0;
 };
 
+// Shared by both channels of the generator sweeps.
+struct XyFilterCoefficients
+{
+    float a1 = 0, a2 = 0, a3 = 0, k = 0;
+};
+
 class XyOwnFx
 {
 public:
@@ -132,18 +138,21 @@ private:
     void synthBlock(float* l, float* r, const XyOwnBlock& b) noexcept;
     // NOISE SWEEP's and SYNTH SWEEP's room: a block of the generated sound into l / r, plus a little reverb.
     void addWithRoom(float* l, float* r, const float* gl, const float* gr) noexcept;
-    float readDelay(const std::vector<float>& buf, double back) const noexcept;
+    void readDelay(float& left, float& right) const noexcept;
     void echoBlock(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexcept;
 
     double sampleRate_ = 48000.0; // lint-ok: until prepare
     std::uint32_t seed_ = 0x9E3779B9u;
     std::array<std::array<float, 7>, 2> pink_ {};
     Svf svf_[2] {};
+    XyFilterCoefficients cutoff_ {};
     double gatePhase_ = 0.0;
     // SYNTH SWEEP: seven oscillators (one for SAW / SQUARE), the gliding pitch (0 = jump to the first).
     static constexpr int kVoices = 7;
     std::array<double, kVoices> phase_ {};
     float synthHz_ = 0.0f;
+    float level_ = -1.0f; // previous block's generator gain, negative on first play
+    std::array<float, kVoices> ratios_ {};
     float gate_ = 1.0f;
     // The room (Freeverb's structure, small and fixed): per channel four damped combs into two all-passes.
     struct Line
@@ -158,6 +167,10 @@ private:
     std::vector<float> delayL_, delayR_; // rt-ok: sized in prepare()
     std::size_t write_ = 0;
     double lenNow_ = 0.0;
+    float capture_ = 1.0f; // ECHO OUT's closing input window
+    float feedback_ = 0.0f;
+    float lastTone_ = -1.0f, pole_ = 0.0f;
+    float gatePole_ = 0.0f;
     std::int64_t elapsed_ = 0;
     float hp_[2] {}, hpIn_[2] {}, lp_[2] {};
 };

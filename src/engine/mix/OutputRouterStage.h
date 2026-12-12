@@ -76,7 +76,8 @@ public:
     }
 
     void monitor(BlockBuffers& b, Mixer& m) noexcept;                       // before step 11
-    void process(BlockBuffers& b, const Mixer& m, BusInsert* xy = nullptr, int xyOutput = 0) noexcept; // step 12
+    void process(BlockBuffers& b, const Mixer& m, BusInsert* xy = nullptr, int xyOutput = 0,
+                 std::uint16_t xyTracks = 0) noexcept; // step 12
     void output(BlockBuffers& b) noexcept;              // step 13
 
     // Thru BYPASS of the current scene (bit t), for the engine's FX bypass override.

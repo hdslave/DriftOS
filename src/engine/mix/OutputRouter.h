@@ -97,6 +97,7 @@ struct TrackOutputs
 {
     const StereoBlock* track = nullptr; // kTracks blocks
     std::uint32_t valid = 0;
+    std::uint16_t xyTracks = 0; // nonzero splits only these tracks out of the XY destination
 };
 
 // What the router produced this block, before the output trim (step 13 applies it). pair[p] points at the block OUT
@@ -162,8 +163,8 @@ private:
         OutAssign current {}, pending {}; // the selection playing / selected (research Selector cur / target)
         routing::SelectorFade fade;
     };
-    void addTrack(int track, const StereoBlock& b, const float* gain) noexcept;
-    void processXyOutput(BusInsert& xy, int index) noexcept;
+    void addTrack(int track, const StereoBlock& b, const float* gain, OutAssign xy) noexcept;
+    void processXyOutput(BusInsert& xy, int index, bool split) noexcept;
     bool resolve(OutAssign a, int& pair, int& mono) const noexcept; // false = not routed (master only)
     float* pairFor(int pair) noexcept;                              // the pair's block, cleared on first use
     float* directFor(int pair) noexcept;                            // the same for direct pair 0…3
@@ -187,6 +188,7 @@ private:
     const float* tapL_ = nullptr;
     const float* tapR_ = nullptr;
     alignas(16) float pairBuf_[kRouterPairs][2][kBlockFrames] {};
+    StereoBlock xyBus_ {};
     alignas(16) float xyMono_[kBlockFrames] {};
     alignas(16) float directBuf_[kDirectChannels / 2][2][kBlockFrames]{};
     alignas(16) float modeGain_[kBlockFrames] {};

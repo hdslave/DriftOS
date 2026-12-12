@@ -29,6 +29,7 @@
 
 #include "base/IntMath.h"
 #include "base/Limits.h"
+#include "base/XyTracks.h"
 #include "engine/BlockContext.h"
 #include "engine/fx/XyOwn.h"
 #include "engine/mix/Mixer.h"
@@ -145,6 +146,7 @@ enum class XyField : std::uint8_t
     Reverse, // 0 / 1: LOOPER plays backwards
     Output,  // OutputAssign index: 0 MASTER, 1–4 stereo pairs, 5–12 single jacks
     Limiter, // 0 / 1: the safety limiter on the wet signal (on by default)
+    Tracks,  // base::xy selection, shared by all effects
     Count
 };
 
@@ -162,7 +164,8 @@ public:
     void onField(XyField field, float value, int b = 0) noexcept;
     void onStrip(int position, bool contact) noexcept; // the strip stream while stripEnabled()
     void stop() noexcept; // hard STOP: fade to dry and release the current gesture
-    void routeOutput(std::uint16_t available) noexcept; // once per block, before any output is processed
+    void routeOutput(std::uint16_t available, std::uint16_t groupB) noexcept; // before the strips are summed
+    int routedTracks() const noexcept { return routedTracks_; } // resolved mask or base::xy::kOutput
     int output() const noexcept { return output_; }
     int routedOutput() const noexcept { return routedOutput_; } // −1: the selected output is unavailable
     void skipOutputBlock() noexcept { frame_ += kBlockFrames; }
@@ -226,11 +229,11 @@ private:
     bool playable() const noexcept { return processorless() || type() >= 0; }
     float ownKnob(int k) const noexcept; // an own effect's knob: the axis on it, else its default
     void startOwn() noexcept;            // a new play of an own effect (the loop's anchor, the states)
-    void limitBlock(float* l, float* r) noexcept; // the safety limiter on the wet block (in place)
+    float limitBlock(float* l, float* r) noexcept; // unchanged peak, or −1 if the limiter changed the block
     void tapeBlock(float* l, float* r) noexcept; // TAPE STOP
     void startLoop() noexcept;                    // the anchor: the nearest beat (or now)
     // The loop's output for this block (in place): LOOPER and BEAT REPEAT (decay: each repeat's gain falls by it).
-    void loopBlock(float* l, float* r, int len, float speed, float decay) noexcept;
+    bool loopBlock(float* l, float* r, int len, float speed, float decay) noexcept;
     int loopLength(double beats) const noexcept; // a length in frames (halved to fit the ring)
     float looperAxis(int knob, float otherwise) const noexcept; // the axis on a LOOPER knob (X first)
 
@@ -242,6 +245,8 @@ private:
     double sampleRate_ = 48000.0; // lint-ok: until prepare
     int effect_ = 0, xParam_ = -1, yParam_ = -1;
     int output_ = 0, routedOutput_ = 0;
+    int tracks_ = base::xy::kOutput, routedTracks_ = base::xy::kOutput;
+    bool changingTracks_ = false;
     int appliedKx_ = -1, appliedKy_ = -1;
     float x_ = 0.5f, y_ = 0.5f, mix_ = 1.0f;
     bool touch_ = false, stripTouch_ = false, hold_ = false, latched_ = false, strip_ = false;
@@ -251,16 +256,18 @@ private:
     bool running_ = false;                          // the effect processes (enabled); off once silent and settled
     bool hardStopping_ = false;                    // until the effect fades out and the current touches lift
     float inPeak_ = 0.0f, outPeak_ = 0.0f;
-    // LOOPER: the master's last kLooperSeconds (written every block), the anchor and the read head.
+    // LOOPER: the current route's history, held before the write head would overwrite an active loop.
     std::vector<float> ringL_, ringR_; // rt-ok: sized in prepare()
     std::int64_t frame_ = 0, anchor_ = 0; // absolute frames: the block start, the loop's first frame
     std::int64_t historyStart_ = 0;      // samples before the latest output change belong to the old bus
     base::SteppedRemainder ringPlace_;    // frame_ % the ring's size, a block on from the last block written
     double head_ = 0.0;                    // frames into the loop
-    int loopLen_ = 0;
+    int loopLen_ = 0, preRoll_ = 0;
+    float lastWetL_ = 0.0f, lastWetR_ = 0.0f; // bridge a division change or a new play during RELEASE
     const BlockContext* block_ = nullptr;
     bool wasOn_ = false, reverse_ = false;
     float repeatGain_ = 1.0f;                  // BEAT REPEAT: the current repeat's gain (DECAY)
+    float tapeGain_ = 1.0f;
     std::int64_t tapeElapsed_ = 0;             // TAPE STOP: frames since the touch
     XyOwnFx own_;                              // NOISE SWEEP, SWEEP, GATE, ECHO OUT, SPIRAL, PING-PONG
     bool limiter_ = true;                      // the safety limiter on the wet signal (on by default)
