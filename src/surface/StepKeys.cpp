@@ -198,7 +198,7 @@ bool StepKeys::barKey(int bar)
     return true;
 }
 
-void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing) const noexcept
+void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing, bool showMotion) const noexcept
 {
     const int curScene = perf_.currentScene(), curPattern = perf_.currentPattern();
     const int pendPattern = perf_.pendingPattern();
@@ -270,16 +270,21 @@ void StepKeys::lamps(LampFrame& f, int playStep, double beatPhase, bool playing)
     const int bar0 = shownBar() - 1;
     std::array<std::uint8_t, kKeys> trig {};
     std::uint16_t locked = 0;
+    std::uint16_t motion = showMotion ? perf_.recordedMotionKeys(curScene, curPattern, track, bar0) : 0;
     for (int k = 0; k < kKeys; ++k)
     {
         const int step = bar0 * kKeys + k;
         if (step >= length)
             break;
-        trig[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(perf_.stepTrig(curScene, curPattern, track, step));
+        const auto bit = static_cast<std::uint16_t>(1u << k);
+        const int trigger = perf_.stepTrig(curScene, curPattern, track, step);
+        trig[static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(trigger);
         if (perf_.hasLocks(curScene, curPattern, track, step))
-            locked |= static_cast<std::uint16_t>(1u << k);
+            locked |= bit;
+        if (showMotion && (trigger == 3 || (locked & bit) != 0))
+            motion |= bit;
     }
     const int play = playing && playStep >= 0 && playStep / kKeys == bar0 ? playStep % kKeys + 1 : 0;
-    sequenceStepLamps(trig, locked, ledColour(perf_.track(curScene, track).colour), play, f);
+    sequenceStepLamps(trig, locked, motion, ledColour(perf_.track(curScene, track).colour), play, f);
 }
 } // namespace surface

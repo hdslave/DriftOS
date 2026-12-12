@@ -255,6 +255,76 @@ TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad 
     CHECK(pad2().mode == surface::LampMode::Off);
 }
 
+TEST_CASE("surface in the app: MOTION STEP LEDS only switches the dim white step markers", "[motion]")
+{
+    Rig r;
+    auto& host = r.gui.surface();
+    auto& values = r.gui.shell().values();
+    const auto lamps = [&](int play = -1) {
+        surface::LampFrame f;
+        host.router().lamps(f, {.playing = play >= 0, .playStep = play}, r.now);
+        return f;
+    };
+    using surface::LampMode;
+    constexpr auto white = surface::lampcolour::white;
+    REQUIRE(host.performer().setPatternLength(0, 0, 32));
+    values.set("track.motionRec", 0, 1);
+    REQUIRE(host.recorder().recordMotion(0, 0, 0, "track.pan", 0.875, 10));
+    REQUIRE(host.recorder().recordMotion(0, 0, 0, "track.pan", 3, 20));
+    REQUIRE(host.recorder().recordMotion(0, 0, 0, "track.pan", 31.5, 30));
+    REQUIRE(host.recorder().recordMotion(0, 1, 0, "track.pan", 6, 40)); // another pattern
+    r.frame();
+    values.set("track.motionRec", 0, 0); // the recording remains
+    const auto recorded = r.bus.project().scenes[0].tracks[0].motion;
+    values.setLock("playback.pitch", 0, 2, -4);
+    REQUIRE(host.performer().setStepTrigger(0, 0, 0, 2, true, 3)); // PARAM
+    r.tap(Control::Step4); // recorded movement and a FULL trigger
+    REQUIRE(host.performer().setStepTrigger(0, 0, 0, 4, true, 2)); // HALF
+    r.tap(Control::Step6);
+    values.setLock("playback.pitch", 0, 6, 2); // a locked trigger pulses
+    r.bus.checkpoint();
+
+    REQUIRE(values.spec("lamps.motionSteps") != nullptr);
+    CHECK(values.get("lamps.motionSteps", 0) == 0);
+    const auto off = lamps();
+    for (auto key : {Control::Step1, Control::Step2, Control::Step3})
+        CHECK(off[key].mode == LampMode::Off);
+    CHECK(off[Control::Step4].mode == LampMode::On);
+    CHECK(off[Control::Step4].rgb != white);
+    CHECK(off[Control::Step5].mode == LampMode::Dim);
+    CHECK(off[Control::Step6].mode == LampMode::Pulse);
+    CHECK(lamps(0)[Control::Step1] == surface::LampState {LampMode::On, white});
+
+    values.set("lamps.motionSteps", 0, 1);
+    r.frame();
+    const auto on = lamps();
+    for (auto key : {Control::Step1, Control::Step2, Control::Step3})
+        CHECK(on[key] == surface::LampState {LampMode::Dim, white});
+    for (int k = 4; k <= 16; ++k)
+        CHECK(on[hal::step(k)] == off[hal::step(k)]);
+    CHECK(lamps(0)[Control::Step1] == surface::LampState {LampMode::On, white});
+    CHECK_FALSE(r.bus.dirty());
+
+    r.tap(Control::Bar2);
+    CHECK(lamps()[Control::Step1].mode == LampMode::Off);
+    CHECK(lamps()[Control::Step16].mode == LampMode::Dim);
+    r.tap(Control::Pad2); // the same bar on a track with no motion
+    CHECK(lamps()[Control::Step16].mode == LampMode::Off);
+    r.tap(Control::Pad1);
+    REQUIRE(host.performer().setPatternLength(0, 0, 31));
+    CHECK(lamps()[Control::Step16].mode == LampMode::Off);
+    REQUIRE(r.bus.undo());
+    CHECK(lamps()[Control::Step16].mode == LampMode::Dim);
+    REQUIRE(r.gui.shell().command({"motion.lanes.toggle", 0, 0}));
+    CHECK(lamps()[Control::Step16].mode == LampMode::Off);
+    REQUIRE(r.bus.undo());
+    CHECK(lamps()[Control::Step16].mode == LampMode::Dim);
+    values.set("lamps.motionSteps", 0, 0);
+    r.frame();
+    CHECK(lamps()[Control::Step16].mode == LampMode::Off);
+    CHECK(r.bus.project().scenes[0].tracks[0].motion == recorded);
+}
+
 TEST_CASE("surface in the app: REPEAT ZONES changes the lamps for the current strip position", "[ribbon]")
 {
     Rig r;
@@ -713,7 +783,13 @@ TEST_CASE("surface in the app: a held step edits the bar shown on the panel")
     r.tap(Control::Step1);
     surface::LampFrame lamps;
     r.gui.surface().router().lamps(lamps, {}, r.now);
+    CHECK(lamps[Control::Step1].mode == surface::LampMode::Off); // the lock remains after removing the note
+    REQUIRE(result.lock(16, 0, model::LockSlot::Volume) != nullptr);
+    r.gui.shell().values().set("lamps.motionSteps", 0, 1);
+    r.frame();
+    r.gui.surface().router().lamps(lamps, {}, r.now);
     CHECK(lamps[Control::Step1].mode == surface::LampMode::Dim);
+    CHECK(lamps[Control::Step1].rgb == surface::lampcolour::white);
     r.tap(Control::Step1);
     CHECK(result.cells[0][16] == model::StepCell {model::Trig::Full, 80, -2, 3});
 }
