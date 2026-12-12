@@ -112,6 +112,11 @@ public:
     static constexpr int kSleepBlocks = 345;                              // 0.5 s of 64-frame blocks
     void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0; }
     bool asleep() const noexcept { return asleep_; }
+    bool needsSilentInput(const ProcessContext& ctx) const noexcept
+    {
+        const auto* e = effect(cur_);
+        return kind_ == SlotKind::Insert && e != nullptr && e->needsSilentInput(ctx);
+    }
 
     SlotKind kind() const noexcept { return kind_; }
     int typeCount() const noexcept { return static_cast<int>(effects_.size()); }

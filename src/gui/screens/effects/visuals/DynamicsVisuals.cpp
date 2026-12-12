@@ -19,8 +19,6 @@ namespace gui::screens::fxvis
 {
 namespace
 {
-constexpr double kFlashMs = 150;
-
 class Meters final : public FxVisual
 {
 public:
@@ -171,8 +169,7 @@ public:
         dl.text(120, zone_.y + 22, Align::Centre, TextStyleId::Caption, p.text2, "SOURCE TRIGGER");
         dl.fill({100, zone_.y + 48, 40, 40}, src, 6);
         dl.text(120, CapMid{zone_.y + 68}, Align::Centre, TextStyleId::Label, p.bg, number_.view());
-        const bool flash = ctx.nowMs - model_.lastTriggerMs < kFlashMs;
-        dl.stroke({96, zone_.y + 44, 48, 48}, flash ? p.text1 : src, 2, 6);
+        dl.stroke({96, zone_.y + 44, 48, 48}, model_.sourceFlash ? p.text1 : src, 2, 6);
         dl.text(120, zone_.y + 112, Align::Centre, TextStyleId::Caption, p.text3, "flashes on hit");
         static constexpr std::string_view marks[] = {"0", "50", "100"};
         for (int v = 0; v < 3; ++v)

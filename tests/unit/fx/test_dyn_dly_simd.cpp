@@ -18,6 +18,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -177,6 +178,77 @@ TEST_CASE("fx.dyn: simd_vs_scalar_compressor — kernels and processVector equal
             REQUIRE(same(r1, r2, N));
         }
     }
+}
+
+namespace
+{
+void renderGain(fx::effects::Ducker& duck, float* gain, int offset)
+{
+    float right[N] {};
+    std::fill_n(gain, N, 1.0f);
+    duck.processVector(gain, right, 120.0f, offset >= 0, offset);
+}
+
+fx::effects::Ducker soundingDucker(float curve, int blocks)
+{
+    fx::effects::Ducker duck;
+    duck.prepare(44100, N);
+    duck.setParam(0, 0.03f);
+    duck.setParam(1, curve);
+    duck.setParam(2, 2999.0f / 79999.0f);
+    duck.setParam(5, 1.0f);
+    duck.reset();
+    float gain[N];
+    for (int b = 0; b < blocks; ++b)
+        renderGain(duck, gain, b == 0 ? 0 : -1);
+    return duck;
+}
+} // namespace
+
+TEST_CASE("Ducker: retrigger at the hit sample and use the whole attack to reach the floor", "[fx][ducker]")
+{
+    const float curve = GENERATE(0.2f, 0.5f, 0.8f);
+    const int blocks = GENERATE(10, 80); // in attack, in release
+    CAPTURE(curve, blocks);
+    auto duck = soundingDucker(curve, blocks);
+    float gain[N], continued[N];
+    auto control = duck;
+    renderGain(control, continued, -1);
+    constexpr int offset = 53;
+    renderGain(duck, gain, offset);
+    CHECK(same(continued, gain, offset));
+    CHECK(gain[offset] <= gain[offset - 1]);
+    CHECK(gain[offset] > gain[offset - 1] - 0.005f);
+    const int last = offset + duck.attackSamples() - 1;
+    for (int frame = offset; frame <= last + 1; ++frame)
+    {
+        if (frame % N == 0)
+            renderGain(duck, gain, -1);
+        const float g = gain[frame % N];
+        if (frame == last)
+            CHECK(g < 1.0e-6f);
+        else
+            REQUIRE(g > 1.0e-6f);
+    }
+}
+
+TEST_CASE("Ducker: live DEPTH scales the entire retriggered attack", "[fx][ducker]")
+{
+    const int blocks = GENERATE(10, 80); // retrigger during attack or release
+    const float curve = GENERATE(0.2f, 0.5f, 0.8f);
+    const float depth = GENERATE(0.0f, 0.2f);
+    CAPTURE(blocks, curve, depth);
+    auto duck = soundingDucker(curve, blocks);
+    float gain[N], original[N];
+    renderGain(duck, gain, 53);
+    REQUIRE(duck.gain() < 0.99f);
+    auto control = duck;
+    duck.setParam(5, depth);
+    renderGain(control, original, -1);
+    renderGain(duck, gain, -1);
+    // Allow one control interval to finish and the next to reach the updated target.
+    for (int i = 2 * fx::effects::Ducker::kStep; i < N; ++i)
+        CHECK(std::abs(gain[i] - (1.0f - depth * (1.0f - original[i]))) < 1.0e-6f);
 }
 
 TEST_CASE("fx.dyn: simd_vs_scalar_ducker — processVector equals the scalar reference bit for bit", "[fx][ducker][simd]")
