@@ -1777,7 +1777,9 @@ TEST_CASE("track area: the analog filter controller shows its knobs without comp
     engine.process(period);
     app::GuiHost guiHost {bus, &host, ""};
     auto& shell = guiHost.shell();
-    REQUIRE(shell.open("track.fx2"));
+    const auto page = GENERATE(std::string_view("track.fx2"), std::string_view("track.rack"));
+    shell.state().rackSlot = base::FxSlot::Fx2;
+    REQUIRE(shell.open(page));
     gui::DrawList draw;
     shell.frame(draw, 1000);
     draw.clear();
@@ -1792,6 +1794,7 @@ TEST_CASE("track area: the analog filter controller shows its knobs without comp
     CHECK(drew("DRIVE"));
     CHECK(drew("ACTIVE"));
     CHECK(drew("CONTROLLED BY TRACK 1 · FX1"));
+    CHECK(drew("PASS THROUGH") == (page == "track.rack"));
     CHECK_FALSE(drew("TRANSFER"));
     CHECK_FALSE(drew("GR"));
 

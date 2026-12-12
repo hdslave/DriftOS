@@ -35,6 +35,8 @@ public:
     virtual void setOption(int which, int value) noexcept { (void) which; (void) value; } // type1/type2 enums, sync, lookAhead
     // Exactly 64 frames, planar stereo, in place, wet only (the shell does dry/wet, gate, 10 Hz HPF).
     virtual void process(float* left, float* right, const ProcessContext&) noexcept = 0;
+    // Sidechain events and unfinished envelopes may require processing even when the input is silent.
+    virtual bool needsSilentInput(const ProcessContext&) const noexcept { return false; }
     virtual int latencySamples() const noexcept { return 0; }     // non-zero only with look-ahead (2 ms)
     virtual void retrigger() noexcept {}                          // FX-089/090: transport start, pad/step retrigger
     virtual void setQuirkProfile(std::uint32_t mask) noexcept { (void) mask; } // FX-052…055: reference quirks on/off (parity mode)

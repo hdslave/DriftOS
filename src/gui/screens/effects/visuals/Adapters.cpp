@@ -27,7 +27,6 @@ void common(const VisualInputs& in, VisualModel& m) noexcept
     m.out = in.out;
     m.gainReduction = in.telemetry[0]; // Compressor::kTelGainReduction
     m.envelope = in.telemetry[0];      // Ducker::kTelEnvelope
-    m.lastTriggerMs = in.lastTriggerMs;
 }
 
 // RATE · WIDTH · PHASE · DELAY · (FEEDBACK) · MIX
@@ -133,6 +132,7 @@ void duck(const VisualInputs& in, VisualModel& m) noexcept
     m.releaseFraction = 0.05f + 0.6f * in.knob01[2];
     m.releaseCurve = 2 * in.knob01[3] - 1;
     m.duckDepth = in.knob01[5];
+    m.sourceFlash = in.sourceFlash;
     m.sourceTrack = in.options[1] >= 0 ? in.options[1] + 1 : 1;
     m.sourceColour =
         theme::trackIndicator(theme::palette(in.skin), in.sourcePadColour > 0 ? in.sourcePadColour : m.sourceTrack);
