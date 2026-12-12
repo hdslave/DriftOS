@@ -684,25 +684,30 @@ The panel, touch screen and touch strip wake it immediately. Held controls, play
 visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
 comparison.
 
-### Spante network audio to a Mac
+### SPante network audio to a Mac
 
-Spante sends 16 post-fader mono tracks over Ethernet. Use a trusted
+[SPante](https://github.com/hdslave/SPante) is the network audio protocol
+DriftOS uses to send 16 post-fader mono tracks over Ethernet.
+DriftNet is the Mac receiver. Use a trusted
 network. Any local Mac can request a connection and audio is unencrypted.
 
-1. Install [Spante for Mac](https://github.com/hdslave/Spante/releases) and restart
-   once for the bundled **Spante 16** CoreAudio device.
-2. Connect both endpoints to the same wired IPv4 subnet. Open Spante, allow
+1. Install [DriftNet for Mac](https://github.com/hdslave/DriftNet) and restart
+   once for the bundled **SPante 16** CoreAudio device.
+2. Connect both endpoints to the same wired IPv4 subnet. Open DriftNet, allow
    local network access and choose the SP-16 under **Auto**.
-3. Choose **Spante 16** as the DAW input at 48 kHz. Assign mono inputs 1–16
+3. Choose **SPante 16** as the DAW input at 48 kHz. Assign mono inputs 1–16
    to separate tracks. Keep the DAW output on the monitoring interface.
 
-**UTILITY › AUDIO › NETWORK AUDIO** defaults to **AUTO**. While available,
+Mac versions through 0.3.3 use the names **Spante** and **Spante 16**.
+The same DriftOS settings work with either version.
+
+**UTILITY › AUDIO › NETWORK AUDIO › SPante 16 TRACKS** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also
 release it. Select **OFF** to disable both discovery and audio. The menu
 saves changes in the machine preferences. **DESTINATION** shows the route
-status. Only the Mac can confirm reception. See the [recording guide](https://github.com/hdslave/Spante/blob/main/mac/README.md) for channel mapping and latency checks.
+status. Only the Mac can confirm reception. See the [recording guide](https://github.com/hdslave/DriftNet/blob/main/mac/README.md) for channel mapping and latency checks.
 
 Auto uses the system address on `eth0`. With no usable address after five
 seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address

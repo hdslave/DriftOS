@@ -271,7 +271,7 @@ constexpr RowSpec kInternalAudio[] = {
 };
 constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
 constexpr RowSpec kSpante[] = {
-    {kValue, "SPANTE 16 TRACKS", "spante.mode"},
+    {kValue, "SPante 16 TRACKS", "spante.mode"},
     {kInfo, "DESTINATION", {}, {}, "spante.status"},
     {kValue, "MAC IP 1", "spante.ip1"},
     {kValue, "MAC IP 2", "spante.ip2"},
