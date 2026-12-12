@@ -10,6 +10,7 @@
 #include "engine/mix/TrackSlot.h"
 #include "engine/mix/Xfader.h"
 #include "engine/parallel/ForkJoin.h"
+#include "fx/effects/LfoGain.h"
 #include "fx/effects/Plugin.h"
 #include "unit/engine/FxBankTestUtil.h"
 
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -81,6 +83,46 @@ struct Side
 
 bool same(const void* a, const void* b, std::size_t n) { return std::memcmp(a, b, n) == 0; }
 } // namespace
+
+TEST_CASE("fx sleep: a silent track skipped by the mixer keeps time from the last PLAY", "[engine][fx][sleep]")
+{
+    auto rig = notetest::makeRig();
+    auto buffers = std::make_unique<engine::BlockBuffers>();
+    engine::fxbank::FxSlotBank bank;
+    banktest::build(bank);
+    bank.setSleepWhenSilent(true);
+    constexpr int s = engine::fxbank::insertSlot(0, 0);
+    const int tremolo = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "tremolo");
+    REQUIRE(tremolo >= 0);
+    bank.setType(s, tremolo);
+    bank.setKnob(s, tremolo, 0, 0.5f);
+    TrackSlots tracks;
+    tracks.attach(&rig->sources, &bank, &rig->mixer);
+    engine::mix::Hooks hooks {};
+    const auto block = [&](bool play) {
+        base::rt::ScopedRealtimeThread rt;
+        bank.beginBlock(banktest::context(), play);
+        bank.fillHooks(hooks);
+        tracks.process(*buffers, hooks);
+    };
+    for (int n = 0; n < fx::FxProcessor::kSleepBlocks + 32; ++n)
+        block(false);
+    REQUIRE(bank.slot(s).asleep());
+    block(true);
+    block(false);
+    constexpr int rest = 137;
+    for (int n = 0; n < rest; ++n)
+        block(n == 0);
+    REQUIRE(bank.slot(s).asleep());
+    REQUIRE((buffers->activeTracks & 1u) == 0);
+
+    // Un-bypassing or bypassing wakes the slot before the next audio block.
+    bank.setBypass(s, true);
+    const auto* effect = static_cast<const fx::Tremolo*>(bank.slot(s).effect(tremolo));
+    REQUIRE(effect != nullptr);
+    const double cycles = static_cast<double>(effect->lfoHz()) * (rest * engine::kBlockFrames) / 44100.0;
+    CHECK(effect->phase() == Catch::Approx(std::fmod(cycles, 1.0)).margin(1.0e-5));
+}
 
 TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one thread", "[engine][forkjoin]")
 {

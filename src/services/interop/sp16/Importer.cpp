@@ -535,6 +535,9 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
             out.playback.sample = it->second;
         }
     }
+    // Older or sparse projects can omit the switch. An explicit saved value below always wins.
+    if (out.type == model::TrackType::Sample)
+        out.ampEnv.velocitySensitive = ! out.playback.loop;
     if (const auto& e = t.ampEnv)
     {
         // Stock: k/127 for all three; the model: attack k/127, hold/release k/128 with 1 = INFINITY (128).

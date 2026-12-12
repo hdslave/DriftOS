@@ -1,7 +1,7 @@
 // XY FX (freesp16; engine/fx/XyFx.h, gui/screens/xyfx): the xy.* values and the view "xyfx".
 //
 //   xy.effect, xy.mix, xy.hold, xy.xParam, xy.yParam, xy.strip,  preferences (the settings file, text values "xy.*")
-//   xy.release, xy.output
+//   xy.release, xy.output, xy.limiter
 //   xy.x, xy.y, xy.touch, xy.reverse                             the pad's position, the finger, LOOPER's REVERSE
 //                                                                (this session)
 //   xy.<effect>[+<second>].<option>                              the effects' options (FILTER TYPE / SLOPE, DELAY
@@ -59,6 +59,7 @@ constexpr Key kKeys[] = {
     {"xy.strip", XyField::Strip, true, 0.0f},    {"xy.release", XyField::Release, true, 10.0f},
     {"xy.reverse", XyField::Reverse, false, 0.0f}, // LOOPER's REVERSE (this session)
     {"xy.output", XyField::Output, true, 0.0f},
+    {"xy.limiter", XyField::Limiter, true, 1.0f}, // the safety limiter on the wet signal (on by default)
 };
 constexpr int kKeyCount = static_cast<int>(std::size(kKeys));
 
@@ -135,7 +136,8 @@ public:
                   column("TOUCH STRIP", K::Enum, 0, 1, 1, 1, &formatStrip),
                   column("RELEASE", K::Integer, 10, engine::fxbank::kXyReleaseMaxMs, 50, 10, &formatRelease),
                   column("REVERSE", K::Bool, 0, 1, 1, 1, &formatOnOff),
-                  column("OUTPUT", K::Enum, 0, engine::mix::kOutAssigns - 1, 1, 1, &formatOutput)};
+                  column("OUTPUT", K::Enum, 0, engine::mix::kOutAssigns - 1, 1, 1, &formatOutput),
+                  column("LIMITER", K::Bool, 0, 1, 1, 1, &formatOnOff)};
         static_assert(gui::kXyOutputLabels.size() == engine::mix::kOutAssigns);
         for (int i = 0; i < kKeyCount; ++i)
         {

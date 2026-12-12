@@ -1,13 +1,6 @@
-// ChannelStrip (07-ui-design/screens/mixer.md "ChannelStrip"; UI-270…274, UID-550…563): one track's strip on MIXER /
-// OUTPUT SETTING, 58 wide on a 62 pitch at x = 168 + 62·(n−1), y 152–608: OUT ASSIGN text (badge in the output
-// variant), SEND and PAN MiniRings (r 12, 3 lpx arc over 270° in the track colour), MUTE / SOLO toggles 52 × 44
-// (LED accent / warn), a two-bar meter centred in the strip over y 356–560 with the fader marker drawn across the
-// bars (hardware feedback: wider strips — the rail and the bus pair are compacted for them — meters aligned under
-// the toggles and chip), and the track chip 44 × 32 at
-// y 572. States: selected (one 1.6 lpx track-colour outline inside the strip), muted (rings, meter, chip
-// 40 %, ✕ glyph on the chip), soloed, dimmed by another strip's solo, empty (chip dim), MIDI (no send ring).
-// MIXER adds a peak readout above the bars. A recorded VOLUME / PAN / SEND lane in the current pattern puts MOTION
-// RECORD's M badge (MotionBadge.h) over the meter's foot.
+// MIXER uses the wide strip in every theme: SEND ring, horizontal PAN, peak readout, stereo or MIDI meter
+// and numbered mute/solo button. OUTPUT SETTING uses the narrower strip with an output badge and a PAN ring.
+// A recorded VOLUME / PAN / SEND lane puts MOTION RECORD's M badge over the meter's foot.
 #pragma once
 
 #include "gui/core/Layout.h"
@@ -44,7 +37,7 @@ struct ChannelStripModel
     float holdDb = -120.0f;
     Variant variant = Variant::Mixer;
     // The values heard now where the host has them (ParamSource::liveOf: a modulation, a step lock, a motion lane):
-    // accent marks on the fader and the S / P rings beside the set values (gui/widgets/LiveMarks.h).
+    // accent marks beside the set fader, SEND and PAN values (gui/widgets/LiveMarks.h).
     bool hasLive = false;
     float liveFaderDb = 0, liveVolume01 = 0, livePan = 0, liveSend01 = 0;
     std::uint8_t motion = 0; // MOTION RECORD's M badge over the meter's foot (MotionMark) for VOLUME / PAN / SEND lanes
@@ -79,23 +72,27 @@ public:
     {
         RectF strip, mute, solo, meter;
     };
+    static constexpr float kClassicSendRadius = 16, kClassicSendY = 190.4f;
     static constexpr MixerLayout mixerLayout(int t, bool classic, bool hold = false) noexcept
     {
         if (! classic)
             return {rect(t), muteRect(t), soloRect(t), meterRect(t, hold)};
         constexpr float pitch = 57.6f, w = pitch - 1.6f;
         const float x = 219.2f + pitch * (t - 1);
-        constexpr float bottom = layout::stripY - 3.2f, muteTop = bottom - 46.4f;
-        const float meterTop = hold ? 284.8f : 262.4f;
-        return {{x, 168, w, bottom - 168}, {x, muteTop, w, 46.4f}, {}, {x, meterTop, w, muteTop - 3.2f - meterTop}};
+        // The compact controls leave four more panel pixels for mute without shortening the fader.
+        constexpr float bottom = layout::stripY - 3.2f, muteH = 52.8f, muteTop = bottom - muteH;
+        const float meterTop = hold ? 278.4f : 256.0f;
+        return {{x, 168, w, bottom - 168}, {x, muteTop, w, muteH}, {}, {x, meterTop, w, muteTop - 3.2f - meterTop}};
     }
-    // The Classic strip's meter well (Meter::drawClassicMixerBars): 28 pixels of the strip's 35 on the 800-wide panel,
-    // so it cannot stand in the strip's middle and keep sharp edges. Its middle is the strip's axis: the rings, the
-    // readout and the number chip (as wide as the well, under it) stand on it.
+    // The meter and mute button share a 32-pixel face on a 36-pixel pitch, aligned to whole panel pixels.
     static constexpr RectF classicWell(int t, bool hold = false) noexcept
     {
         const auto layout = mixerLayout(t, true, hold);
-        return {layout.strip.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h};
+        return {layout.strip.x + 1.6f, layout.meter.y, 51.2f, layout.meter.h};
+    }
+    static constexpr RectF classicPanTrack(RectF well) noexcept
+    {
+        return {well.x + 3.2f, 224, well.w - 6.4f, 3.2f};
     }
     // The M badge over the meter's foot (the lowest, almost always lit stretch), centred in the strip.
     static constexpr RectF motionBadge(int t, bool classic, bool hold) noexcept

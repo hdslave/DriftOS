@@ -243,6 +243,40 @@ TEST_CASE("end to end: REC armed + PLAY, a pad hit is recorded into the current 
     CHECK(bus.undoLabel() == "RECORD");
 }
 
+TEST_CASE("end to end: REC keeps soft and hard PLUGIN pad hits with either VELOCITY setting", "[velocity]")
+{
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = model::TrackType::Plugin;
+    REQUIRE(track.ampEnv.velocitySensitive);
+    SECTION("default") {}
+    SECTION("fixed playback") { track.ampEnv.velocitySensitive = false; }
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    r.bus.replaceProject(std::move(project));
+    r.eng->transport().setTempo(120.0);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(8);
+    for (int velocity : {32, 114})
+    {
+        r.perf.padPress(3, velocity);
+        r.run(2);
+        r.perf.padRelease(3);
+        r.run(86); // about one step at 120 BPM
+    }
+    r.perf.stop();
+    r.run(1);
+    std::vector<int> recorded;
+    for (int s = 0; s < base::kStepsPerPattern; ++s)
+    {
+        const auto& step = cell(r.bus, 0, 0, 3, s);
+        if (step.trig == model::Trig::Full)
+            recorded.push_back(step.velocity);
+    }
+    CHECK(recorded == std::vector<int> {32, 114});
+}
+
 // ---- MIDI IN keys on MIDI / AS-1 tracks (origin kOriginMidi): the step's chord, velocity and LENGTH ----
 namespace
 {
@@ -1088,6 +1122,7 @@ TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loud
     auto project = model::newProject();
     auto& scene = project->scenes[0];
     scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[2].ampEnv.velocitySensitive = false; // playback at full level still records the keys' dynamics
     scene.tracks[2].seq.transpose = 2; // playback adds it to the step, so it is taken off
     edit::CommandBus bus(std::move(project));
     domain::Recorder rec(bus);
@@ -1104,7 +1139,8 @@ TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loud
     CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 4.0);
     CHECK(lockValue(bus, 2, 4, LockSlot::Note3) == 7.0);
     CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 0.0); // OFF
-    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr); // the step's own velocity is what plays
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr);
+    CHECK(cell(bus, 0, 0, 2, 6).velocity == 60);
     CHECK(lockValue(bus, 2, 6, LockSlot::MidiNote) == 70.0);
     CHECK(rec.onEvent(released(2, 4, 1.9f), 0, 0));
     CHECK(rec.onEvent(released(2, 4, 0.6f), 0, 0));

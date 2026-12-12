@@ -212,4 +212,5 @@ const fx::EffectDescriptor fx::effects::kInsertDelayEffect{
               .skipWhenSilent = false,
               .clampOutput = false},
     .create = &fx::make<fx::InsertDelay>,
-    .featureFlag = {}};
+    .featureFlag = {},
+    .quietWindowMs = 1000}; // FX sleep waits out the longest gap between repeats (TIME and SYNC stop at 1000 ms)

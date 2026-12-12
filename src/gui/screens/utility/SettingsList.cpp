@@ -169,7 +169,6 @@ constexpr SectionSpec kMidi[] = {
 };
 
 constexpr RowSpec kPadRows[] = {
-    {kValue, "VELOCITY", "pads.velocity"},
     {kValue, "CURVE", "pads.velocityCurve"},
     {kValue, "THRESHOLD", "pads.threshold"},
     {kValue, "SENSITIVITY", "pads.sensitivity"},

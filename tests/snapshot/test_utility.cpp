@@ -273,7 +273,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "CLOCK", "START/STOP/CONTINUE", "NOTE/CC", "CHANNEL MAPPING RESET", "SONG POSITION", "CHANNEL MAPPING",
           "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS", "MIDI IN TO MIDI TRACKS"}},
         {"utility.pads",
-         {"VELOCITY", "CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
+         {"CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
           "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "AFTERTOUCH SETTING", "USER1 SETTING",
           "USER2 SETTING", "PITCH RANGE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY", "SCRATCH LAW",
           "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
@@ -449,7 +449,7 @@ TEST_CASE("snapshot.utility: MOTION STEP LEDS switches on and off in PADS & STRI
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    turn(fx, 8); // MOTION STEP LEDS, after the two brightness settings
+    turn(fx, 7); // from PAD CURVE to MOTION STEP LEDS, after the two brightness settings
     CHECK(fx.values.get("lamps.motionSteps", 0) == 0);
     push(fx);
     turn(fx, 1);

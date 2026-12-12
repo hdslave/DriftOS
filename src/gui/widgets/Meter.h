@@ -70,8 +70,15 @@ public:
     bool dirty(double nowMs) const override;
 
     static constexpr float kClassicPadding = 3.2f, kClassicFaderInset = kClassicPadding + 5.6f;
+    // Centre the two lanes on the track number. Six panel pixels on either side leave room for the fader arrow.
+    static constexpr RectF classicTrackBars(RectF well) noexcept
+    {
+        constexpr float margin = 9.6f;
+        return {well.x + margin, well.y + kClassicPadding, well.w - 2 * margin, well.h - 2 * kClassicPadding};
+    }
     static void drawMidiActivity(DrawList&, const UiContext&, RectF, MidiMeter, bool vertical);
-    static void drawClassicMixerBars(DrawList&, const UiContext&, RectF, const MeterModel&, std::uint32_t washedColour = 0);
+    static void drawClassicMixerBars(DrawList&, const UiContext&, RectF well, RectF bars, const MeterModel&,
+                                     std::uint32_t washedColour = 0);
     static void drawClassicBusPair(DrawList&, const UiContext&, const MeterModel& send, const MeterModel& master);
 
     // A full 88-wide meter column at x, y 152–608: caption and bars centred at x + centre (two 8 lpx bars on a

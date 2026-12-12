@@ -4,6 +4,7 @@
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace fx::effects
@@ -37,6 +38,18 @@ void Plugin::setNode(HostedEffect* node) noexcept
         node_->setMix(mix_);
         node_->setBypass(bypass_);
     }
+}
+
+int Plugin::quietWindowFrames() const noexcept
+{
+    if (node_ == nullptr)
+        return -1;
+    const int tail = node_->tailFrames();
+    if (tail >= kNeverQuiet)
+        return kNeverQuiet;
+    const double frames = (tail >= 0 ? static_cast<double>(tail) : fs_ * kUnknownTailMs / 1000.0) +
+                          static_cast<double>(std::max(0, node_->latencySamples()));
+    return frames >= static_cast<double>(kNeverQuiet) ? kNeverQuiet : static_cast<int>(frames);
 }
 
 void Plugin::process(float* left, float* right, const ProcessContext& ctx) noexcept

@@ -157,6 +157,27 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(reported(im.report, "Input.channelNo[14]"));
 }
 
+TEST_CASE("import: sample velocity defaults follow LOOP only when a project omits the switch", "[interop][velocity]")
+{
+    const Node loop {"PlaybackData", {{"bLoop", Var::ofBool(true)}}, {}};
+    const Node on {"AmpEnvelopeData", {{"bVelocityEffective", Var::ofBool(true)}}, {}};
+    const Node off {"AmpEnvelopeData", {{"bVelocityEffective", Var::ofBool(false)}}, {}};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {loop}},
+        {"TrackData1", {}, {loop, on}},
+        {"TrackData2", {}, {off}},
+        {"TrackData3", {}, {{"AmpEnvelopeData", {}, {}}}},
+    }}}};
+    const auto imported = importTree(stock);
+    REQUIRE(imported);
+    const auto& tracks = imported.value().project->scenes[0].tracks;
+    REQUIRE(tracks[0].playback.loop);
+    CHECK_FALSE(tracks[0].ampEnv.velocitySensitive);
+    CHECK(tracks[1].ampEnv.velocitySensitive);
+    CHECK_FALSE(tracks[2].ampEnv.velocitySensitive);
+    CHECK(tracks[3].ampEnv.velocitySensitive);
+}
+
 TEST_CASE("import: samples resolve once per URL; unknown properties are reported, not dropped", "[services][interop]")
 {
     INTEROP_FIXTURE(g, "basic");

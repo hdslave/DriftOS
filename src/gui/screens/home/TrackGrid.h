@@ -4,6 +4,7 @@
 // second tap or a rotary push (UID-155, UI-401). In TRACK SETTING, choose a pair of pads to exchange their tracks.
 #pragma once
 
+#include "gui/core/Owners.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/widgets/TrackTile.h"
 
@@ -11,7 +12,7 @@
 
 namespace gui::screens
 {
-class TrackGrid final : public Widget
+class TrackGrid final : public Widget, public StripOwner
 {
 public:
     TrackGrid(const BodyArgs&, TrackTileModel::Variant) noexcept;
@@ -19,17 +20,16 @@ public:
     void build(DrawList&, const UiContext&) const override;
     bool handle(const hal::ControlEvent&, UiContext&) override;
     bool dirty(double nowMs) const override;
+    const StripSpec* contextualStrip() const override;
     // The tile model of track t at nowMs (also used by the tests).
     TrackTileModel model(int track, const UiContext&) const noexcept;
 
 private:
-    void bindStripForMode() const;
     void swapSelection(int picked);
     int sourceScene_ = -1;
     int sourceTrack_ = 0;
     ScreenHost* host_;
     TrackTileModel::Variant variant_;
-    mutable int boundMode_ = -1;
     mutable std::array<char[12], base::kTracks> vel_ {}, choke_ {};
 };
 

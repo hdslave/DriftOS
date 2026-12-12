@@ -54,6 +54,49 @@ void LfoGain::setOption(int which, int value) noexcept
         clearState();
 }
 
+void LfoGain::gainsAt(float depth, float shape, float spread, float& gl, float& gr) const noexcept
+{
+    const float a = dsp::modlfo::wave(ph_, shape);
+    const float b = pan_ ? -a : dsp::modlfo::wave(ph_ + spread, shape);
+    if (pan_)
+    {
+        gl = std::sqrt(std::max(0.0f, 0.5f * (1.0f - depth * a)));
+        gr = std::sqrt(std::max(0.0f, 0.5f * (1.0f - depth * b)));
+    }
+    else
+    {
+        gl = 1.0f - depth * 0.5f * (1.0f + a);
+        gr = 1.0f - depth * 0.5f * (1.0f + b);
+    }
+}
+
+void LfoGain::advance(std::int64_t frames) noexcept
+{
+    if (frames <= 0)
+        return;
+    if (dirty_) // a RATE change made while the slot slept (the tempo is the last one seen)
+    {
+        hz_ = dsp::modlfo::rateHz(v_[0], sync_, bpm_);
+        dirty_ = false;
+    }
+    if (retrig_)
+    {
+        ph_ = 0.0f;
+        retrig_ = false;
+    }
+    const double inc = static_cast<double>(hz_ / static_cast<float>(fs_));
+    const double ph = std::fmod(static_cast<double>(ph_) + inc * static_cast<double>(frames), 1.0);
+    ph_ = static_cast<float>(ph);
+    if (! (ph_ < 1.0f))
+        ph_ = 0.0f;
+    // the gains where the last control step would have left them, so the next block ramps on from there
+    auto unit = [](float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); };
+    float gl, gr;
+    gainsAt(unit(v_[1]), unit(v_[2]), pan_ ? 0.5f : unit(v_[3]) * 0.5f, gl, gr);
+    gL_.snap(gl);
+    gR_.snap(gr);
+}
+
 void LfoGain::process(float* left, float* right, const ProcessContext& ctx) noexcept
 {
     const auto bpm = static_cast<float>(ctx.bpm);
@@ -80,18 +123,10 @@ void LfoGain::process(float* left, float* right, const ProcessContext& ctx) noex
     {
         ph_ += inc * static_cast<float>(kCtl);
         ph_ -= base::floorExact(ph_);
-        const float a = dsp::modlfo::wave(ph_, shape);
-        const float b = pan_ ? -a : dsp::modlfo::wave(ph_ + spread, shape);
-        if (pan_)
-        {
-            gL_.set(std::sqrt(std::max(0.0f, 0.5f * (1.0f - depth * a))));
-            gR_.set(std::sqrt(std::max(0.0f, 0.5f * (1.0f - depth * b))));
-        }
-        else
-        {
-            gL_.set(1.0f - depth * 0.5f * (1.0f + a));
-            gR_.set(1.0f - depth * 0.5f * (1.0f + b));
-        }
+        float gl, gr;
+        gainsAt(depth, shape, spread, gl, gr);
+        gL_.set(gl);
+        gR_.set(gr);
         gL_.begin(kCtl);
         gR_.begin(kCtl);
         for (int i = s; i < s + kCtl; ++i)

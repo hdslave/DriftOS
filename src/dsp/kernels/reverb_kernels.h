@@ -103,7 +103,8 @@ public:
             }
             return;
         }
-        int k = 0;
+        // Keep the tail's starting index explicit when the fixed-size block is inlined.
+        const int body = Vec ? n - n % 4 : 0;
         if constexpr (Vec)
         {
             using namespace base::simd;
@@ -111,7 +112,7 @@ public:
                         zero = F32x4::zero(), four = F32x4::splat(4.0f);
             const I32x4 ilen = I32x4::splat(len_), one = I32x4::splat(1), izero = I32x4::splat(0);
             F32x4 kv = F32x4::set(0.0f, 1.0f, 2.0f, 3.0f);
-            for (; k + 4 <= n; k += 4)
+            for (int k = 0; k < body; k += 4)
             {
                 F32x4 p = vp0 + kv * vstep;
                 p = select(lessThan(p, zero), p + vlen, p);
@@ -125,7 +126,7 @@ public:
                 kv = kv + four;
             }
         }
-        for (; k < n; ++k)
+        for (int k = body; k < n; ++k)
         {
             float p = p0 + static_cast<float>(k) * step;
             if (p < 0.0f)

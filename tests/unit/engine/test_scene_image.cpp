@@ -131,6 +131,22 @@ TEST_CASE("scene.image: the stock envelope timing follows project origin", "[eng
     CHECK(engine::scene::buildSceneImage(*p, 1, e->fx())->tracks[0].env.stockTiming);
 }
 
+TEST_CASE("scene.image: a PLUGIN track's TRACK SETTING VELOCITY reaches its MIDI stage", "[engine][scene][velocity]")
+{
+    auto e = makeEngine();
+    auto p = model::newProject();
+    auto& tracks = p->scenes[0].tracks;
+    tracks[3].type = model::TrackType::Plugin;
+    tracks[3].ampEnv.velocitySensitive = false;
+    tracks[4].type = model::TrackType::Plugin;
+    const auto im = engine::scene::buildSceneImage(*p, 0, e->fx());
+    CHECK_FALSE(im->tracks[3].midi.velocitySensitive);
+    CHECK(im->tracks[4].midi.velocitySensitive);
+    e->installScene(*im);
+    CHECK_FALSE(e->midi().track(0, 3).velocitySensitive);
+    CHECK(e->midi().track(0, 4).velocitySensitive);
+}
+
 TEST_CASE("scene.image: install fills the per-scene tables", "[engine][scene]")
 {
     auto e = makeEngine();

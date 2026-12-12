@@ -38,7 +38,7 @@ public:
 
 private:
     engine::bridge::EngineBridge& bridge_;
-    std::atomic<std::uint32_t> feel_ {static_cast<std::uint32_t>(VelocityCurve::Linear) | 100u << 8 | 1u << 16};
+    std::atomic<std::uint32_t> feel_ {static_cast<std::uint32_t>(VelocityCurve::Linear) | 100u << 8};
     std::atomic<std::uint64_t> hits_ {0}, dropped_ {0};
 };
 } // namespace domain

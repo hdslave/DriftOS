@@ -490,6 +490,49 @@ BENCH(fx_delayBus_tape_sweep, 9000)
     delaySweep<::fx::SendDelay>(state, true);
 }
 
+BENCH(fx_sleep_delay_window, 9000)
+{
+    const auto* delay = ::fx::EffectRegistry::builtin().find("delayBus");
+    ::fx::FxProcessor slot;
+    slot.build(::fx::SlotKind::Send, {&delay, 1});
+    slot.prepare(44100.0, N);
+    slot.setSleepWhenSilent(true);
+    slot.requestType(0);
+    const auto ctx = context();
+    float l[N]{}, r[N]{};
+    int silent = 0;
+    state.run([&] {
+        // Retrigger a short burst before the four-second observation window expires.
+        if (++silent == 2000)
+        {
+            l[0] = r[0] = 0.5f;
+            silent = 0;
+        }
+        bench::doNotOptimize(slot.process(l, r, ctx));
+        std::fill_n(l, N, 0.0f);
+        std::fill_n(r, N, 0.0f);
+    });
+}
+
+BENCH(fx_sleep_play, 2000)
+{
+    const auto* chorus = ::fx::EffectRegistry::builtin().find("chorus");
+    ::fx::FxProcessor slot;
+    slot.build(::fx::SlotKind::Insert, {&chorus, 1});
+    slot.prepare(44100.0, N);
+    slot.setSleepWhenSilent(true);
+    slot.requestType(0);
+    const auto ctx = context();
+    float l[N]{}, r[N]{};
+    for (int i = 0; i < ::fx::FxProcessor::kSleepBlocks + 32; ++i)
+        slot.process(l, r, ctx);
+    state.run([&] {
+        slot.retrigger();
+        slot.process(l, r, ctx);
+        bench::doNotOptimize(slot.asleep());
+    });
+}
+
 BENCH(fx_bank_idle, 2000)
 {
     auto bank = std::make_unique<engine::fxbank::FxSlotBank>();

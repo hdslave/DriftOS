@@ -25,6 +25,9 @@ public:
     virtual void setMix(float wet01) noexcept = 0; // any thread
     virtual void setBypass(bool on) noexcept = 0;  // any thread
     virtual int latencySamples() const noexcept = 0;
+    // Its tail in frames, as the plug-in reports it after process() (CLAP tail extension); -1 = not reported,
+    // EffectBase::kNeverQuiet = infinite. Audio thread.
+    virtual int tailFrames() const noexcept { return -1; }
     // The slot runs it no more (another scene's took its place, it was uninstalled): a plug-in that is processing
     // stops processing in this call, on the audio thread. Run again later, it starts again.
     virtual void drop(const ProcessContext& ctx) noexcept = 0;
@@ -48,12 +51,16 @@ public:
     };
     static constexpr int kMix = 5; // the knob (internal index k)
 
-    void prepare(double, int) override {}
+    // FX sleep waits this long after a hosted effect that reports no tail goes quiet: the longest built-in delay.
+    static constexpr double kUnknownTailMs = 4000.0;
+
+    void prepare(double sampleRate, int) override { fs_ = sampleRate; }
     void reset() noexcept override {}
     void setParam(int index, float value01) noexcept override;
     void setOption(int which, int value) noexcept override;
     void process(float* left, float* right, const ProcessContext& ctx) noexcept override;
     int latencySamples() const noexcept override { return node_ != nullptr ? node_->latencySamples() : 0; }
+    int quietWindowFrames() const noexcept override;
 
     // The slot's hosted effect (FxSlotBank; null = none), given the slot's MIX and BYPASS. The one it replaces is not
     // called again here (the bank drops it).
@@ -65,6 +72,7 @@ public:
 
 private:
     HostedEffect* node_ = nullptr;
+    double fs_ = 44100.0;
     float mix_ = 1.0f;
     bool bypass_ = false, send_ = false;
 };

@@ -136,6 +136,19 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             return;
         }
     }
+    if (p->id == params::ParamId::PlaybackLoop && s.isTrack() &&
+        bus_.project().scenes[static_cast<std::size_t>(s.scene.value())]
+                .tracks[static_cast<std::size_t>(s.track.value())]
+                .type == model::TrackType::Sample)
+    {
+        // Use LOOP for the stock one-shot / loop defaults. A later manual velocity edit stays independent.
+        auto change = std::make_unique<edit::CommandGroup>("LOOP");
+        change->add(std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No));
+        change->add(std::make_unique<edit::SetParam>(params::ParamId::EnvVelocitySensitive, s, v >= 0.5 ? 0.0 : 1.0,
+                                                     edit::Coalesce::No));
+        bus_.execute(std::move(change));
+        return;
+    }
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
 }
 

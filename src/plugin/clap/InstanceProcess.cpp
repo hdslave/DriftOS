@@ -279,18 +279,31 @@ void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, 
     quietFrames_ = requestedRest ? 0 : quietFrames_ + frames;
     if (noteEnded_ && voices_ <= 0)
         releasedAndQuiet_.store(true, std::memory_order_release);
+    // An effect can still have input in flight before its reported tail starts. Its own idle
+    // timer must wait for that output even when the enclosing FX slot is still rendering it.
+    const bool effect = role_ == Role::Effect;
+    const auto tailEnd = static_cast<std::int64_t>(tailFrames_) + (effect ? latency_ : 0u);
+    const bool tailDone = tailFrames_ < INT32_MAX && quietFrames_ >= tailEnd;
     bool sleep = false;
     switch (st)
     {
         case CLAP_PROCESS_SLEEP:
         case CLAP_PROCESS_CONTINUE_IF_NOT_QUIET: sleep = true; break;
         case CLAP_PROCESS_TAIL:
-            sleep = tailFrames_ < INT32_MAX && quietFrames_ >= static_cast<std::int64_t>(tailFrames_);
+            // Without a tail extension use the ordinary idle timeout for an effect.
+            sleep = tailDone && (! effect || tailFrames() >= 0 || quietBlocks_ >= kIdleBlocks);
             break;
-        default: sleep = quietBlocks_ >= kIdleBlocks; break;
+        default: sleep = quietBlocks_ >= kIdleBlocks && (! effect || tailDone); break;
     }
     if (sleep)
         stopProcessing();
+}
+
+int Instance::tailFrames() const noexcept
+{
+    if (tailExt_ == nullptr || tailExt_->get == nullptr)
+        return -1;
+    return tailFrames_ >= static_cast<std::uint32_t>(INT32_MAX) ? INT32_MAX : static_cast<int>(tailFrames_);
 }
 
 bool Instance::process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL,

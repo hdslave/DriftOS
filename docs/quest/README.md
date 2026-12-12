@@ -269,6 +269,7 @@ Six places need something to fill them. DriftOS adds seventeen effects to the st
 - **Knobs just work.** A plug-in's parameters land on the six encoders. Some plug-ins also draw their own touch panel.
 - **Presets travel.** SAVE PRESET stores a sound once. It then shows under USER in every project on the stick.
 - **Notes like a MIDI track.** Steps on a PLUGIN track play NOTE plus up to three more notes, with a LENGTH.
+- **PLUGIN velocity.** VELOCITY starts ON. Turn knob 2 on the NOTE card to switch it OFF for full velocity before MIDI FX. REC keeps your dynamics either way.
 - **Add your own.** Put a compatible CLAP plug-in's ARM build, or a whole `.lv2` bundle, in `Plugins/` at the root of the stick.
 - **A DSP budget.** On the SP-16, a new plug-in is checked against the audio load and a limit of eight active plug-ins.
 
@@ -344,6 +345,7 @@ Once slices are on the steps, one button deals them again.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON, REC keeps the phrase that has just played.
 - **OVERDUB.** Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.
+- **SAMPLE velocity.** Turning LOOP on sets VELOCITY to OFF for a fixed level. Turning LOOP off restores velocity response. You can override either choice in TRACK SETTING.
 - **SCRATCH on the touch strip.** <kbd>SHIFT</kbd> + touch-strip <kbd>MODE</kbd> turns the strip into a platter for the playing sample.
 - **More samples in memory.** 16-bit files at the project's sample rate stay 16-bit in memory, and 24-bit files stay 24-bit. That is half or three quarters of the RAM, with the same sound.
 
@@ -373,6 +375,7 @@ Once slices are on the steps, one button deals them again.
 
 - **Eight MIDI FX.** GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On MIDI and External Synth tracks, FREEZE TO PATTERN writes what they play into the next empty pattern.
 - **Play it from a keyboard.** A keyboard on a track's MIDI IN channel plays MIDI, External Synth and PLUGIN tracks. REC records the chords.
+- **MIDI and External Synth velocity.** Pads and steps default to 100. Set the track’s NOTE velocity to OFF to use the played velocity. An OFF lock on a step silences its notes.
 - **A MIDI mixer.** On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send as CC 7, 10 and 91 by default.
 - **Drum Maps.** Give each pad a MIDI note and a sound name from a GM or device map.
 - **INSTRUMENT GUIDE.** On the CC3 and CC4 pages it searches the bundled device profiles and assigns one control at a time. Your own midi.guide CSVs load too.

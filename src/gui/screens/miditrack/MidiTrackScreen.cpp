@@ -1,6 +1,6 @@
 // MIDI track screens (07-ui-design/screens/midi-track.md, UID-800…811; 03-ui/screens.md MIDI NOTE / CC1 / CC2;
 // MID-040…050; v1 ui/screens/miditrack). Screen ids `track.note`, `track.cc1`, `track.cc2` over the midi.*
-// parameters; the knob strips bind at run time (ScreenHost::bindStrip: an AS-1 track has no chord columns).
+// parameters. The NOTE strip follows the selected track, with no chord columns for an AS-1.
 //   - MIDI NOTE: the PianoKeyboard (two octaves in bands, the overview C0–B9 with the shown window framed, ‹ ›); NOTE
 //     in the track colour, NOTE2–4 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
 //     NOTE2–4 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
@@ -12,8 +12,7 @@
 //     Rotary: the card focus; push toggles ACTIVE; SHIFT + push (or a second tap) opens the CC NUMBER list (the popup
 //     over the card's number parameter, e.g. `midi.cc1.p3.cc`; miditrack/Commands.md); SHIFT + turn on a column steps that card's CC
 //     number.
-//     A PLUGIN track has the same screen for its steps' notes: NOTE, LENGTH and NOTE2–4. Its VELOCITY knob is blank:
-//     a PLUGIN step plays at its own velocity (the track's VELOCITY is what a MIDI track sends).
+//     On a PLUGIN track knob 2 is the same VELOCITY switch as on HOME and TRACK SETTING.
 // The popups SELECT CH, BANK SELECT and PROG CHANGE that TRACK MENU's MIDI cards open belong to the popup stack.
 #include "gui/core/Columns.h"
 #include "gui/core/Layout.h"
@@ -49,8 +48,8 @@ constexpr int kChordNotes = base::kMidiNotesPerStep;
 constexpr StripSpec kNoteStrip {"NOTE",
                                 {"midi.note", "midi.velocity", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr StripSpec kAs1NoteStrip {"NOTE", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
-constexpr StripSpec kPluginNoteStrip {"NOTE",
-                                      {"midi.note", "", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
+constexpr StripSpec kPluginNoteStrip {
+    "NOTE", {"midi.note", "env.velocitySensitive", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr std::array<std::string_view, kChordNotes> kNoteIds = {{"midi.note", "midi.note2", "midi.note3", "midi.note4"}};
 
 // The value of a track parameter of the selected track, `fallback` while the ParamSource does not know it.
@@ -64,7 +63,7 @@ void setValue(ScreenHost& h, std::string_view id, float v)
 }
 
 // ---- MIDI NOTE ------------------------------------------------------------------------------------------------------
-class MidiNoteBody final : public Widget
+class MidiNoteBody final : public Widget, public StripOwner
 {
 public:
     explicit MidiNoteBody(const BodyArgs& a) : host_(a.host) {}
@@ -88,20 +87,19 @@ public:
         m.colour = padInk(*host_, host_->state().selectedTrack);
         return m;
     }
-    void build(DrawList& dl, const UiContext& ctx) const override
+    const StripSpec* contextualStrip() const override
     {
         if (host_ == nullptr)
-            return;
+            return nullptr;
         const int mode = trackMode(*host_, host_->state().selectedTrack);
-        const bool mono = as1();
-        if (! bound_ || mode != boundMode_ || mono != boundAs1_)
-        {
-            host_->bindStrip(mono ? &kAs1NoteStrip : (mode == kPlugin ? &kPluginNoteStrip : &kNoteStrip));
-            bound_ = true;
-            boundMode_ = mode;
-            boundAs1_ = mono;
-        }
-        PianoKeyboard::draw(dl, ctx, model());
+        if (mode == kPlugin)
+            return &kPluginNoteStrip;
+        return mode == kAs1 && usesAs1(*host_) ? &kAs1NoteStrip : &kNoteStrip;
+    }
+    void build(DrawList& dl, const UiContext& ctx) const override
+    {
+        if (host_ != nullptr)
+            PianoKeyboard::draw(dl, ctx, model());
     }
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
@@ -140,9 +138,6 @@ private:
     }
     ScreenHost* host_;
     mutable int window_ = -1;
-    mutable bool bound_ = false;
-    mutable int boundMode_ = -1;
-    mutable bool boundAs1_ = false;
 };
 
 // ---- MIDI CC1 / CC2 -------------------------------------------------------------------------------------------------

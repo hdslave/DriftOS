@@ -138,8 +138,8 @@ public:
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
     // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–4 (AS-1: NOTE
-    // alone; −1 = none), VELOCITY (its lock; OFF = the trigger's), LENGTH (its lock) in frames at `bpm`. trackOut sends
-    // them; the MIDI FX stage takes them as its input (engine/EngineMidiFx.cpp).
+    // alone, −1 = none). Track VELOCITY OFF follows the trigger. A step locked to OFF has no notes. LENGTH is in
+    // frames at `bpm`. Both direct out and the MIDI FX stage take these same notes.
     struct NotePlay
     {
         std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
@@ -149,8 +149,8 @@ public:
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
     // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE4 with the
     // step's locks, in the playing scene; a held MIDI IN key plays NOTE + its semitones alone, as on a MIDI track.
-    // The velocity is the trigger's own (a step's, a pad's, a key's): VELOCITY, the setting and its step lock, is what
-    // a MIDI track sends.
+    // TRACK SETTING VELOCITY selects the trigger's own velocity or full strength before MIDI FX. The MIDI NOTE
+    // velocity value and locks only apply to external instruments.
     notes::PluginPlay pluginPlay(const notes::NoteEvent& on) const noexcept override;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 

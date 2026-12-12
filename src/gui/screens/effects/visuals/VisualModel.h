@@ -57,7 +57,7 @@ struct VisualModel
     float preDelayFraction = 0.02f, lengthFraction = 0.75f, damping = 0.3f;
     float rise = 0.0f; // reverseCurve: the steepness of the swell
 
-    // meters: TRANSFER (threshold 0–1 of the 128 lpx graph, ratio ≥ 1, soft knee), IN/OUT (stereo) and GR levels 0–1
+    // meters: TRANSFER (threshold 0–1 of the graph, ratio ≥ 1, soft knee), IN/OUT (stereo) and GR levels 0–1
     float threshold = 0.66f, ratio = 4;
     bool softKnee = false;
     std::array<float, 2> in {}, out {};

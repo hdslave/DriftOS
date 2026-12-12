@@ -48,7 +48,6 @@ TEST_CASE("the fast path plays a pad through the pad curve and releases it")
     triggers.setFeel(feel);
     CHECK(triggers.feel().curve == domain::VelocityCurve::Fixed);
     CHECK(triggers.feel().fixed == 64);
-    CHECK(triggers.feel().velocityOn);
 
     std::thread reader([&] { triggers.padHit(base::PadIndex::fromNumber(3), 120, 0); }); // another thread, as the panel's
     reader.join();
@@ -64,11 +63,10 @@ TEST_CASE("the fast path plays a pad through the pad curve and releases it")
     block(*eng);
     CHECK(triggers.dropped() == 0);
 
-    feel.velocityOn = false; // VELOCITY OFF: every hit full
-    feel.curve = domain::VelocityCurve::Linear;
+    feel.curve = domain::VelocityCurve::Linear; // LINEAR: the hit as played
     triggers.setFeel(feel);
     triggers.padHit(base::PadIndex::fromNumber(1), 10, 0);
     ev = block(*eng);
     REQUIRE_FALSE(ev.empty());
-    CHECK(ev[0].velocity == 127);
+    CHECK(ev[0].velocity == 10);
 }

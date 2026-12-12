@@ -420,8 +420,13 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
-    const int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
-    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
+    // A step explicitly locked to OFF plays no keys, including through MIDI FX. Only an unlocked
+    // trigger can inherit track VELOCITY OFF and use the pad or step's own strength.
+    const int locked = lockOr(e, LockSlot::MidiVelocity, -1);
+    if (locked == 0)
+        return r;
+    const int vel = locked > 0 ? locked : s.velocity;
+    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, s.length);
     r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
     r.keys = pitchesOf(e, s, mono);
@@ -434,7 +439,9 @@ notes::PluginPlay MidiStage::pluginPlay(const notes::NoteEvent& e) const noexcep
     const auto& s = tracks_[static_cast<std::size_t>(playing & (base::kScenes - 1))]
                            [static_cast<std::size_t>(e.track & kTracksMask)];
     notes::PluginPlay r;
-    r.velocity = e.velocity > 0 ? e.velocity : 100;
+    // TRACK SETTING VELOCITY OFF: every note at full velocity, whatever the pad, step or key played (the recorded
+    // step keeps what was played, so turning it back ON brings the dynamics back), as a SAMPLE track does.
+    r.velocity = ! s.velocitySensitive ? 127 : (e.velocity > 0 ? e.velocity : 100); // lint-ok: full MIDI velocity
     r.keys = pitchesOf(e, s, false);
     if (e.source == notes::NoteSource::Midi && e.gate) // a MIDI IN key: its own pitch, no chord
         r.keys[1] = r.keys[2] = r.keys[3] = -1;

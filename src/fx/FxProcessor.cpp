@@ -4,10 +4,21 @@
 #include "dsp/Vec.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 
 namespace fx
 {
+namespace
+{
+// A block below the sleep threshold for the output (−120 dBFS) on both sides.
+bool quietBlock(const float* l, const float* r) noexcept
+{
+    return dsp::vec::peakAbs(l, base::kBlockFrames) <= FxProcessor::kSleepOutput &&
+           dsp::vec::peakAbs(r, base::kBlockFrames) <= FxProcessor::kSleepOutput;
+}
+} // namespace
+
 FxProcessor::~FxProcessor()
 {
     while (auto* e = takeReleased())
@@ -244,9 +255,24 @@ void FxProcessor::setQuirkProfile(std::uint32_t mask) noexcept
         s.setQuirkProfile(mask);
 }
 
+void FxProcessor::wake() noexcept
+{
+    if (asleep_ && sleptFrames_ > 0 && hasInstance(cur_))
+        effects_[static_cast<std::size_t>(cur_)]->advance(sleptFrames_);
+    asleep_ = false;
+    quietBlocks_ = 0;
+    sleptFrames_ = 0;
+}
+
 void FxProcessor::retrigger() noexcept
 {
-    wake();
+    // Asleep, the slot stays asleep: the effect marks its LFO restart, and the frames it sleeps from here are the ones
+    // its LFO moves on by when it wakes (in step with a slot that ran). Waking every slot on PLAY cost each sleeping
+    // slot another 0.5 s of full processing.
+    if (asleep_)
+        sleptFrames_ = 0;
+    else
+        wake();
     if (hasInstance(cur_))
         effects_[static_cast<std::size_t>(cur_)]->retrigger();
     if (hasInstance(pend_) && pend_ != cur_)
@@ -332,9 +358,11 @@ void FxProcessor::updateIdle() noexcept
     }
 }
 
-int FxProcessor::quietWindowFrames(int type) const noexcept
+int FxProcessor::quietWindowFrames(int type, const EffectBase* instance) const noexcept
 {
-    return static_cast<int>(fs_ * types_[static_cast<std::size_t>(type)]->quietWindowMs / 1000.0);
+    const int fixed = static_cast<int>(fs_ * types_[static_cast<std::size_t>(type)]->quietWindowMs / 1000.0);
+    const int own = instance != nullptr ? instance->quietWindowFrames() : -1;
+    return own > fixed ? own : fixed;
 }
 
 bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcept
@@ -347,7 +375,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     if (asleep_)
     {
         if (quietIn)
+        {
+            sleptFrames_ += base::kBlockFrames;
             return kind_ != SlotKind::Send; // the near-silent input passes (Insert), the bus is skipped (Send)
+        }
         wake();
     }
     if (metered_)
@@ -362,6 +393,9 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         c.triggerMask = 0;
         c.triggerOffset.fill(-1);
     }
+    // Bypassed (or crossfading) the slot's output is the dry signal, so the effect's own output is measured here: a
+    // bypassed slot sleeps only once its effect has gone quiet too, so un-bypassing it later sounds as it would have.
+    bool wetQuiet = true;
     switch (kind_)
     {
     case SlotKind::Insert: // InsertProcessorFull.process_block
@@ -379,7 +413,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
             swap();
         run(l, r, c);
         if (crossfade)
+        {
+            wetQuiet = ! quietIn || quietBlock(l, r);
             ms_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
+        }
         if (tailFx_)
             ringTail(l, r, c); // after the bypass crossfade: BYPASS does not cut the tail
         break;
@@ -415,7 +452,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
             swap();
         run(l, r, c);
         if (crossfade)
+        {
+            wetQuiet = ! quietIn || quietBlock(l, r);
             byp_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
+        }
         break;
     }
     }
@@ -432,12 +472,20 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     updateIdle();
     if (quietIn)
     {
+        // An Insert may sleep bypassed (its ms_ Closed); a Send's ms_ is its input mute, which must be Open.
+        const bool mixSteady = kind_ == SlotKind::Insert ? ms_.state() != dsp::MuteSmoother::Ramp
+                                                         : ms_.state() == dsp::MuteSmoother::Open;
         const bool steady = ! idle_ && ! tailFx_ && killPhase_ == 0 && cur_ >= 0 && pend_ == cur_ && hasInstance(cur_) &&
-                            ms_.state() == dsp::MuteSmoother::Open && byp_.state() != dsp::MuteSmoother::Ramp;
-        const bool quietOut = dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepOutput &&
-                              dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepOutput;
-        quietBlocks_ = steady && quietOut ? quietBlocks_ + 1 : 0;
-        asleep_ = quietBlocks_ >= kSleepBlocks && quietBlocks_ * base::kBlockFrames >= quietWindowFrames(cur_);
+                            mixSteady && byp_.state() != dsp::MuteSmoother::Ramp;
+        const bool quietOut = wetQuiet && quietBlock(l, r);
+        quietBlocks_ = steady && quietOut ? std::min(quietBlocks_ + 1, kQuietBlocksCap) : 0;
+        if (quietBlocks_ >= kSleepBlocks)
+        {
+            const int window = quietWindowFrames(cur_, effects_[static_cast<std::size_t>(cur_)].get());
+            // An infinite tail stays active even after INT32_MAX silent frames.
+            asleep_ = window != EffectBase::kNeverQuiet &&
+                      static_cast<std::int64_t>(quietBlocks_) * base::kBlockFrames >= window;
+        }
     }
     else
         quietBlocks_ = 0;
@@ -561,7 +609,7 @@ void FxProcessor::ringTail(float* l, float* r, const ProcessContext& ctx) noexce
     tailGain_ = g;
     const float peak = std::max(dsp::vec::peakAbs(tailL_, base::kBlockFrames), dsp::vec::peakAbs(tailR_, base::kBlockFrames));
     tailQuiet_ = ringIn_ >= 1.0f && peak < kRingSilent ? tailQuiet_ + base::kBlockFrames : 0;
-    if (tailQuiet_ >= std::max(ringQuietFrames_, quietWindowFrames(tailType_)) || (tailKill_ && g <= 0.0f))
+    if (tailQuiet_ >= std::max(ringQuietFrames_, quietWindowFrames(tailType_, tailFx_.get())) || (tailKill_ && g <= 0.0f))
         endTail();
 }
 

@@ -167,7 +167,7 @@ void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterM
     drawBars(dl, ctx, cx - 9, kBusTop, bottom, 10, mm);
 }
 
-void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, const MeterModel& m,
+void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, RectF bars, const MeterModel& m,
                                  std::uint32_t washedColour)
 {
     static const MeterRamp classicRamp(theme::classicMixer), driftosRamp(tk::driftos), lightRamp(theme::lightMixer),
@@ -177,8 +177,8 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
                                            : (p.outlined ? lightRamp : darkRamp);
     constexpr float pixel = 1.6f; // one pixel on the 800-wide display
     constexpr float gap = 2 * pixel, pointerW = 4 * pixel;
-    const float top = well.y + kClassicPadding, bottom = well.bottom() - kClassicPadding;
-    const float barW = (well.w - 2 * kClassicPadding - 2 * gap - pointerW) / 2;
+    const float top = bars.y, bottom = bars.bottom();
+    const float barW = (bars.w - gap) / 2;
     const auto rampRow = [&](float y)
     { return std::clamp(static_cast<int>((y - top) / (bottom - top) * 255), 0, 255); };
     const auto tint = theme::withOpacity(p.playhead, m.dim ? 0.4f : 1.0f);
@@ -190,7 +190,7 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
         dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
     for (int ch = 0; ch < 2; ++ch)
     {
-        const float x = well.x + kClassicPadding + ch * (barW + gap);
+        const float x = bars.x + ch * (barW + gap);
         const RectF lane{x, top, barW, bottom - top};
         dl.fill(lane, p.outlined && m.dim ? p.bg : (mutedPanel ? p.surface1 : p.surface3));
         if (washedColour)
@@ -233,7 +233,7 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     }
     const float travel = well.h - 2 * kClassicFaderInset;
     const float y = well.bottom() - kClassicFaderInset - std::clamp(m.volume01, 0.0f, 1.0f) * travel;
-    const float pointerX = well.right() - kClassicPadding - pointerW;
+    const float pointerX = std::max(bars.right() + pixel, well.right() - kClassicPadding - pointerW);
     for (int i = 0; i < 4; ++i)
     {
         const float halfH = (i + 0.5f) * pixel;
@@ -252,7 +252,10 @@ void Meter::drawClassicBusPair(DrawList& dl, const UiContext& ctx, const MeterMo
         const auto& meter = i == 0 ? send : master;
         if (meter.showHold)
             peakReadout(dl, ctx, well.x + well.w / 2, 203, 60, meter.holdDb, false);
-        drawClassicMixerBars(dl, ctx, well, meter);
+        // The narrower buses reserve six pixels on the right only for the arrow and its gap.
+        const RectF bars{well.x + kClassicPadding, well.y + kClassicPadding,
+                         well.w - 2 * kClassicPadding - 9.6f, well.h - 2 * kClassicPadding};
+        drawClassicMixerBars(dl, ctx, well, bars, meter);
     }
     for (const int db : {3, 0, -10, -20, -30, -40, -50})
     {

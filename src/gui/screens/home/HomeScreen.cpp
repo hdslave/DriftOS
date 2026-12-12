@@ -1,7 +1,8 @@
 // HOME (07-ui-design/screens/home.md; 03-ui/screens.md UI-210…217; UID-500…504; v1 ui/screens/home/HomeScreen.cpp):
 // template content+meter, context bar menu, the TrackTile grid and the MASTER meter, knob strip VOLUME, PAN, PITCH,
 // TIME STRETCH, LOOP, TRIGGER MODE of the selected sample track. THRU has no playback columns. MIDI and AS-1 show
-// note, velocity and length, with the chord intervals available on MIDI tracks.
+// note, velocity and length, with the chord intervals available on MIDI tracks. A PLUGIN track shows VOLUME, PAN and
+// TRANSPOSE, then VELOCITY (the track's ON/OFF switch). The last two knobs stay empty.
 #include "gui/screens/home/TrackGrid.h"
 
 #include "gui/core/Feeds.h"
@@ -33,6 +34,9 @@ constexpr StripSpec kHomeMidiStrip {
     "TRACK {track}",
     {"midi.note", "midi.velocity", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr StripSpec kHomeAs1Strip {"TRACK {track}", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
+constexpr StripSpec kHomePluginStrip {
+    "TRACK {track}",
+    {"track.volume", "track.pan", "seq.transpose", "env.velocitySensitive", "", ""}};
 
 constexpr std::string_view kNumbers[] = {"#01", "#02", "#03", "#04", "#05", "#06", "#07", "#08",
                                          "#09", "#10", "#11", "#12", "#13", "#14", "#15", "#16"};
@@ -82,27 +86,23 @@ TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
     return m;
 }
 
-void TrackGrid::bindStripForMode() const
+// Selection and an encoder turn can arrive before the next draw. Resolve the selected track at input time too.
+const StripSpec* TrackGrid::contextualStrip() const
 {
     if (host_ == nullptr || variant_ != TrackTileModel::Variant::Home)
-        return;
-    const int track = trackMode(*host_, host_->state().selectedTrack);
-    const int mode = track == 3 && ! usesAs1(*host_) ? 1 : track;
-    if (mode == boundMode_)
-        return;
-    boundMode_ = mode;
-    switch (mode)
+        return nullptr;
+    switch (trackMode(*host_, host_->state().selectedTrack))
     {
-    case 1: host_->bindStrip(&kHomeMidiStrip); break;
-    case 2: host_->bindStrip(&kHomeThruStrip); break;
-    case 3: host_->bindStrip(&kHomeAs1Strip); break;
-    default: host_->bindStrip(nullptr); break;
+    case 1: return &kHomeMidiStrip;
+    case 2: return &kHomeThruStrip;
+    case 3: return usesAs1(*host_) ? &kHomeAs1Strip : &kHomeMidiStrip;
+    case 4: return &kHomePluginStrip;
+    default: return nullptr;
     }
 }
 
 void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
-    bindStripForMode();
     for (int t = 1; t <= kTracks; ++t)
         TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
 }

@@ -321,6 +321,30 @@ TEST_CASE("fx.dly: simd_vs_scalar_reverb — processVector equals processScalar 
                                     });
 }
 
+TEST_CASE("fx.dly: gliding reverb reads match through the last sample of every block size", "[fx][reverb][simd]")
+{
+    dsp::reverb::Ring ring;
+    ring.prepare(2 * N + 1);
+    Noise rng;
+    for (int block = 0; block < 3; ++block)
+    {
+        float samples[N];
+        for (float& sample : samples)
+            sample = rng.next(1.0f);
+        ring.write(samples, N);
+    }
+    // A full ring takes the SIMD path. The read starts just before the wrap in both glide directions.
+    for (float step : {-0.125f, 0.125f})
+        for (int n = 0; n <= N; ++n)
+        {
+            CAPTURE(step, n);
+            float reference[N + 4]{}, actual[N + 4]{};
+            ring.readLerp<false>(80.5f, step, reference, n);
+            ring.readLerp<true>(80.5f, step, actual, n);
+            REQUIRE(same(reference, actual, N + 4)); // includes the untouched samples after the tail
+        }
+}
+
 TEST_CASE("fx.dly: simd_vs_scalar kernels — stepped filter, all-pass, FDN", "[fx][delay][reverb][simd]")
 {
     namespace d = dsp::delay;
