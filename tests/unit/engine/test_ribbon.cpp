@@ -2,6 +2,7 @@
 // matrix's set / clear, HOLD, the pad rule, REPEAT on the transport grid and free-running, pressure, the LED mask.
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/Ribbon.h"
+#include "engine/notes/NoteRouter.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1207,4 +1208,309 @@ TEST_CASE("ribbon: pad mappings combine offsets and glide back to the active bas
         ribbon.publishPadMappings(matrix, pressure, 1);
     CHECK(matrix.value(0, ParamId::TrackPan).apply(0.0f) == Catch::Approx(0.75f));
     CHECK_FALSE(matrix.modulated(0, ParamId::EnvAttack));
+}
+
+// Follow the engine's order, including the router's real SCALE keys, pressure and release IDs.
+namespace
+{
+struct PluginRoll
+{
+    engine::notes::NoteRouter router;
+    Ribbon ribbon = makeRibbon();
+
+    PluginRoll()
+    {
+        using namespace engine::notes;
+        router.prepare();
+        router.setTrackParam(0, 2, TrackField::Type, static_cast<float>(TrackType::Plugin));
+        router.setTrackParam(0, 2, TrackField::MidiScaleRoot, 36);
+        router.setSelected(2);
+        router.setPadMode(PadMode::Scale);
+        ribbon.setMode(Mode::Repeat);
+    }
+
+    void pad(int index, int velocity, bool pressure = false)
+    {
+        engine::notes::LiveNote e;
+        e.pad = static_cast<std::int8_t>(index);
+        e.velocity = static_cast<std::uint8_t>(velocity);
+        e.pressure = pressure;
+        REQUIRE(router.pushLive(e));
+    }
+
+    std::span<const NoteEvent> step(long n, bool playing = true)
+    {
+        const auto ctx = block(n, 120.0, playing);
+        ribbon.quantizePadHits(ctx, router);
+        ribbon.collect(ctx, router, router.pendingEvents());
+        router.process();
+        ribbon.observe(router.blockEvents(), router.padState());
+        return router.blockEvents();
+    }
+};
+} // namespace
+
+TEST_CASE("ribbon.repeat: independent plug-in SCALE pads retain their notes across a rate change", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.onStrip(70, true); // 1/16
+    kit.pad(1, 103);
+    kit.pad(3, 77);
+    const auto first = kit.step(0);
+    REQUIRE(first.size() == 2);
+    CHECK(first[0].semitones == 37 - 60);
+    CHECK(first[1].semitones == 39 - 60);
+    CHECK(first[0].noteId != first[1].noteId);
+    const auto snare = first[0].noteId;
+    const auto hat = first[1].noteId;
+    kit.pad(1, 65, true);
+    for (long n = 1; n < 86; ++n)
+        kit.step(n);
+    auto hits = kit.step(86);
+    REQUIRE(hits.size() == 4);
+    CHECK(hits[0].kind == NoteKind::Off);
+    CHECK(hits[0].noteId == snare);
+    CHECK(hits[1].noteId == hat);
+    CHECK(at(86, hits[2]) == 5512);
+    CHECK(hits[2].velocity == 65);
+    CHECK(hits[3].velocity == 77);
+    const auto newHat = hits[3].noteId;
+    kit.ribbon.onStrip(127, true); // 1/32
+    kit.pad(3, 0);
+    hits = kit.step(87);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits.back().kind == NoteKind::Off);
+    CHECK(hits.back().noteId == newHat);
+    for (long n = 88; n < 129; ++n)
+        REQUIRE(kit.step(n).empty());
+    hits = kit.step(129);
+    REQUIRE(hits.size() == 2);
+    CHECK(at(129, hits.back()) == 8268);
+    CHECK(hits.back().semitones == 37 - 60);
+    kit.pad(1, 0);
+    kit.step(130);
+    CHECK(kit.ribbon.heldTracks() == 0);
+    for (long n = 131; n <= 173; ++n)
+        CHECK(kit.step(n).empty());
+}
+
+TEST_CASE("ribbon.repeat: SCALE rolls start after a strike, latch the rate and stop on a lift", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.pad(0, 96);
+    kit.pad(15, 90);
+    REQUIRE(kit.step(0, false).size() == 2);
+    kit.ribbon.setHold(true);
+    kit.ribbon.onStrip(127, true);
+    for (long n = 1; n < 44; ++n)
+        REQUIRE(kit.step(n, false).empty());
+    const auto pair = kit.step(44, false);
+    REQUIRE(pair.size() == 2);
+    CHECK(pair.front().semitones == -24);
+    CHECK(pair.back().semitones == -9);
+    const auto last = pair.back().noteId;
+    kit.ribbon.onStrip(0, false);
+    for (long n = 45; n < 87; ++n)
+        REQUIRE(kit.step(n, false).empty());
+    kit.pad(15, 0); // lift on the very block that repeats, underneath HOLD
+    const auto next = kit.step(87, false);
+    REQUIRE(next.size() == 4); // physical lift, two note ends and one fresh hit
+    CHECK(next[1].kind == NoteKind::Off);
+    CHECK(next[1].noteId == last);
+    CHECK(next[1].frame == 0); // the lift precedes the remaining key's grid line
+    CHECK(next[2].kind == NoteKind::Off);
+    CHECK(next[2].frame == next[3].frame);
+    CHECK(next[3].kind == NoteKind::On);
+    CHECK(next[3].semitones == -24);
+    kit.ribbon.setHold(false);
+    const auto ends = kit.step(88, false);
+    REQUIRE(ends.size() == 1);
+    CHECK(ends.front().kind == NoteKind::Off);
+    for (long n = 89; n < 140; ++n)
+        REQUIRE(kit.step(n, false).empty());
+}
+
+TEST_CASE("ribbon.repeat: rapid SCALE taps in DRUM MAP survive until their first line only", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.router.setTrackParam(0, 2, engine::notes::TrackField::MidiScaleType, model::scales::kDrumMap);
+    kit.router.setDrumNote(0, 2, 1, 60);
+    kit.router.setDrumNote(0, 2, 3, 44);
+    kit.ribbon.onStrip(80, true);
+    kit.pad(1, 104);
+    kit.pad(3, 52);
+    REQUIRE(kit.step(40).empty());
+    kit.pad(1, 0);
+    kit.pad(3, 0);
+    kit.step(41);
+    for (long n = 42; n < 86; ++n)
+        REQUIRE(kit.step(n).empty());
+    auto hits = kit.step(86);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits[0].drumNote == 60);
+    CHECK(hits[1].drumNote == 44);
+    auto ends = kit.step(87);
+    REQUIRE(ends.size() == 2);
+    CHECK(ends[0].kind == NoteKind::Off);
+    CHECK(ends[1].kind == NoteKind::Off);
+    for (long n = 88; n <= 173; ++n)
+        REQUIRE(kit.step(n).empty());
+}
+
+TEST_CASE("ribbon.repeat: all sixteen plug-in pads repeat without exhausting the router", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.setRepeatZones(Ribbon::RepeatZones::Eight);
+    kit.ribbon.onStrip(127, true);
+    for (int i = 0; i < base::kPads; ++i)
+        kit.pad(i, 75 + i);
+    int strikes = 0, lifts = 0;
+    for (long n = 0; n < 345; ++n)
+        for (const auto& e : kit.step(n))
+        {
+            REQUIRE(e.source == NoteSource::Repeat);
+            if (e.kind == NoteKind::On)
+            {
+                CHECK(e.semitones == e.pad - 24);
+                CHECK(e.velocity == e.pad + 75);
+                ++strikes;
+            }
+            else
+                ++lifts;
+        }
+    kit.ribbon.stopRepeats();
+    lifts += static_cast<int>(kit.step(345).size());
+    CHECK(strikes == 17 * base::kPads); // 16 divisions plus the next downbeat
+    CHECK(lifts == strikes);
+    CHECK(kit.ribbon.droppedHits() == 0);
+    CHECK(kit.router.dropped() == 0);
+    for (long n = 346; n < 395; ++n)
+        REQUIRE(kit.step(n).empty());
+}
+
+TEST_CASE("ribbon.repeat: a full router retries the note end after leaving REPEAT", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.onStrip(127, true);
+    kit.pad(0, 112);
+    const auto first = kit.step(0);
+    REQUIRE(first.size() == 1);
+    const auto id = first.front().noteId;
+    kit.ribbon.setMode(Mode::Pitch);
+    for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+        REQUIRE(kit.router.push(NoteEvent {.kind = NoteKind::LockOnly, .source = NoteSource::Sequencer}));
+    kit.step(1);
+    auto end = kit.step(2);
+    REQUIRE(end.size() == 1);
+    CHECK(end.front().kind == NoteKind::Off);
+    CHECK(end.front().noteId == id);
+    CHECK(kit.step(3).empty());
+}
+
+TEST_CASE("ribbon.repeat: striking a SCALE pad twice before its lift leaves no track repeating", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.onStrip(70, true);
+    kit.pad(2, 95);
+    kit.step(0);
+    kit.pad(2, 115); // another down for the same physical pad, with only one lift to come
+    kit.step(40);
+    const auto hits = kit.step(86);
+    REQUIRE_FALSE(hits.empty());
+    CHECK(hits.back().velocity == 115);
+    kit.pad(2, 0);
+    kit.step(87);
+    CHECK(kit.ribbon.heldTracks() == 0);
+    for (long n = 88; n <= 173; ++n)
+        REQUIRE(kit.step(n).empty());
+}
+
+TEST_CASE("ribbon.repeat: a direct re-strike after lifting the strip supersedes a queued hit", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.onStrip(70, true);
+    kit.pad(2, 95);
+    REQUIRE(kit.step(40).empty());
+    kit.pad(2, 0);
+    kit.step(41);
+    kit.ribbon.onStrip(0, false);
+    kit.pad(2, 110);
+    const auto direct = kit.step(42);
+    REQUIRE(direct.size() == 1);
+    CHECK(direct.front().source == NoteSource::Pad);
+    for (long n = 43; n <= 87; ++n)
+        REQUIRE(kit.step(n).empty());
+    kit.pad(2, 0);
+    kit.step(88);
+    CHECK(kit.ribbon.heldTracks() == 0);
+}
+
+TEST_CASE("ribbon.repeat: a direct hit on the grid leaves the other queued tap intact", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.onStrip(70, true);
+    kit.pad(1, 90);
+    kit.pad(3, 80);
+    kit.step(40);
+    kit.pad(1, 0);
+    kit.pad(3, 0);
+    kit.step(41);
+    kit.ribbon.onStrip(0, false);
+    for (long n = 42; n < 86; ++n)
+        REQUIRE(kit.step(n).empty());
+    kit.pad(1, 110);
+    const auto hits = kit.step(86);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits[0].source == NoteSource::Pad);
+    CHECK(hits[0].pad == 1);
+    CHECK(hits[1].source == NoteSource::Repeat);
+    CHECK(hits[1].pad == 3);
+    CHECK(hits[1].velocity == 80);
+}
+
+TEST_CASE("ribbon.repeat: a full live queue retries both halves of a SCALE re-strike", "[ribbon][plugin-roll]")
+{
+    using namespace engine::notes;
+    PluginRoll kit;
+    kit.pad(1, 95);
+    const auto start = kit.step(0);
+    REQUIRE(start.size() == 1);
+    const auto original = start.front().noteId;
+    for (int i = 0; i < NoteRouter::kMaxLiveEvents - 1; ++i)
+        REQUIRE(kit.router.push(NoteEvent {.kind = NoteKind::LockOnly, .source = NoteSource::Sequencer}));
+    CHECK_FALSE(kit.router.pushLive(LiveNote {.pad = 1, .velocity = 100}));
+    CHECK(kit.router.pending() == NoteRouter::kMaxLiveEvents - 1);
+    kit.step(1);
+    kit.pad(1, 100);
+    const auto pair = kit.step(2);
+    REQUIRE(pair.size() == 2);
+    CHECK(pair[0].kind == NoteKind::Off);
+    CHECK(pair[0].noteId == original);
+    CHECK(pair[1].kind == NoteKind::On);
+    CHECK(pair[1].noteId != original);
+    kit.pad(1, 0);
+    kit.step(3);
+    CHECK(kit.ribbon.heldTracks() == 0);
+    CHECK(kit.router.dropped() == 0);
+}
+
+TEST_CASE("ribbon.repeat: a lift and fresh press in one block keep the new pad's route", "[ribbon][plugin-roll]")
+{
+    PluginRoll kit;
+    kit.ribbon.onStrip(70, true);
+    kit.pad(2, 91);
+    kit.step(0);
+    kit.pad(2, 0);
+    kit.router.setTrackParam(0, 5, engine::notes::TrackField::Type, static_cast<float>(engine::notes::TrackType::Plugin));
+    kit.router.setSelected(5);
+    kit.pad(2, 109);
+    kit.step(40);
+    CHECK(kit.ribbon.heldTracks() == (1u << 5));
+    const auto hits = kit.step(86);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].track == 5);
+    CHECK(hits[0].velocity == 109);
+    kit.pad(2, 0);
+    kit.step(87);
+    CHECK(kit.ribbon.heldTracks() == 0);
 }

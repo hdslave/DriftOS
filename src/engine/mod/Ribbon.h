@@ -35,8 +35,8 @@
 //     the press was heard at most kLateMs (≤ 1/4 interval) late, or a line the render had already passed: that note
 //     plays at once and is recorded on its line. A press lifted before its line still plays that one note.
 //     Velocity = the pad's last pressure (pressure 0 → 1), the hit's velocity until a pressure arrives (RIB-003).
-//     A repeat replays the last pad hit of its track: its scale note (SCALE pad mode: the hit's semitones) and, in
-//     the track source, its slice (SLICE pad mode). With REC armed the sequencer records the repeats (RIB-008, ours).
+//     Plug-in SCALE pads repeat independently. Other tracks replay their last pad hit, including its pitch or
+//     slice. With REC armed the sequencer records the repeats (RIB-008, ours).
 //
 // Real-time: fixed arrays, no allocation, no locks, no virtual call; publish() touches the matrix only when the
 // strip's output changed.
@@ -51,6 +51,7 @@
 #include "model/RibbonLaw.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <span>
 
@@ -73,7 +74,9 @@ public:
     using RepeatZones = model::ribbon::RepeatZones;
     using RepeatPriority = model::ribbon::RepeatPriority;
     using UserItem = RibbonItem;
-    static constexpr int kMaxHits = kTracks; // REPEAT: ≤ 1 hit per track per block (1/64 at 300 BPM ≈ 551 frames)
+    // One grid line at most per block. SCALE can put all physical pads on one plug-in track.
+    static constexpr int kMaxHits = kTracks + base::kPads;
+    static_assert(kMaxHits <= 32);
     static constexpr int kMaxOut = 1 + model::ribbon::kUserItems; // per track: the pitch offset or 8 USER items
 
     // ---- message thread (engine set-up) ----
@@ -129,9 +132,32 @@ public:
     {
         std::array<notes::NoteEvent, kMaxHits> hits;
         const int n = collectHits(ctx, hits, pending);
+        // End each previous plug-in strike before its replacement. If the router fills up,
+        // retry the release next block and never overwrite the note ID that still needs it.
+        if (soundingPads_ != 0)
+        {
+            const auto ends = padReleases(pending, {hits.data(), static_cast<std::size_t>(n)});
+            for (auto mask = ends; mask; mask &= mask - 1)
+            {
+                const auto pad = static_cast<std::size_t>(std::countr_zero(mask));
+                const auto& gate = gates_[pad];
+                notes::NoteEvent off {};
+                off.track = gate.track;
+                off.kind = notes::NoteKind::Off;
+                off.source = notes::NoteSource::Repeat;
+                off.noteId = gate.id;
+                off.semitones = gate.semitones;
+                off.frame = gate.end;
+                if (sink.push(off))
+                    soundingPads_ = static_cast<std::uint16_t>(soundingPads_ & ~(1u << pad));
+            }
+        }
         for (int i = 0; i < n; ++i)
-            if (! sink.push(hits[static_cast<std::size_t>(i)]))
+        {
+            const auto& hit = hits[static_cast<std::size_t>(i)];
+            if ((hit.pad >= 0 && (soundingPads_ & (1u << hit.pad))) || ! sink.push(hit))
                 ++dropped_;
+        }
     }
     // Step 6, after the router: the block's applied events (held pads) and the pad state (selected track).
     void observe(std::span<const notes::NoteEvent> events, const notes::PadState& pads) noexcept;
@@ -214,18 +240,40 @@ private:
     float padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (kAutoPlaceRelease * base::kEngineRate));
     bool padMappingsChanged_ = false;
 
-    // Pads (observe): presses minus releases per track, the hit velocity, the last pressure (−1 = none yet).
+    // The low bits of a repeat mask name tracks. The high bits name individual plug-in
+    // SCALE pads. A pad keeps the route it had at the press until the matching lift.
+    struct RepeatNote
+    {
+        double pressFrame = -1e9, catchUpPpq = 0.0;
+        std::int32_t pressId = notes::kNoNote;
+        std::uint8_t track = 0, velocity = 0;
+        std::int8_t semitones = 0, drumNote = -1;
+        std::int16_t pressure = -1;
+    };
+    double blockStart_ = 0.0; // running sample count, including stopped transport
+    std::array<RepeatNote, kMaxHits> notes_ {};
     std::array<std::uint8_t, kTracks> heldCount_ {};
-    std::array<std::uint8_t, kTracks> velocity_ {};
-    std::array<std::int8_t, kTracks> semitones_ {}; // the held pad's note (SCALE pad mode): the repeats play it too
-    std::array<std::int8_t, kTracks> drumNotes_ {};
-    std::array<std::int16_t, kTracks> pressure_ {};
-    std::array<double, kTracks> sincePress_ {}; // frames since the pad's own hit (REPEAT no-flam rule)
+    std::uint32_t heldPads_ = 0; // high bits only
+    std::size_t rememberPress(const notes::NoteEvent&) noexcept;
+    std::uint32_t repeatVoices(std::uint16_t tracks) const noexcept;
+
+    struct PadGate
+    {
+        std::int32_t id = notes::kNoNote;
+        std::uint8_t track = 0;
+        std::int8_t semitones = 0;
+        std::uint8_t end = kBlockFrames;
+    };
+    std::array<PadGate, base::kPads> gates_ {};
+    std::uint16_t soundingPads_ = 0;
+    unsigned padReleases(std::span<const notes::NoteEvent> pending, std::span<const notes::NoteEvent> hits) noexcept;
+    std::uint16_t activePads_ = 0;
+
     std::uint16_t held_ = 0, sticky_ = 0, targets_ = 0;
     std::uint8_t selected_ = 0;
 
     // REPEAT.
-    std::uint16_t stoppedRepeats_ = 0; // held pads silenced by STOP, until a fresh pad or strip press
+    std::uint32_t stoppedRepeats_ = 0; // held pads silenced by STOP, until a fresh pad or strip press
     bool repeatActive_ = false;
     double phase_ = 0.0; // frames since the last repeat hit (or since REPEAT became active)
     std::uint64_t dropped_ = 0;
@@ -237,9 +285,8 @@ private:
     bool gridBoundary_ = false, gridPreCount_ = false;
     double boundaryPpq_ = 0.0;
     double lastQuarters_ = 1.0;         // the rate of the last engaged block (a deferred press after the release)
-    std::uint16_t deferred_ = 0;        // quantised presses whose first note is still to come
-    std::uint16_t catchUp_ = 0;         // …on a line before this block: they play at once
-    std::array<double, kTracks> catchUpPpq_ {};
+    std::uint32_t deferred_ = 0;        // quantised presses whose first note is still to come
+    std::uint32_t catchUp_ = 0;         // …on a line before this block: they play at once
     // The SLICE pad's slice of a quantised press (its lock bank lasts two blocks): the track's repeats carry it.
     static constexpr int kSliceSlot = static_cast<int>(model::LockSlot::Slice);
     std::array<std::array<float, model::kLockSlotCount>, kTracks> sliceValues_ {};

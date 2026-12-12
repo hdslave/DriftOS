@@ -3,6 +3,7 @@
 // block; the unit measures them (HIL), host / qemu runs rank and guard regressions only.
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
+//   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
@@ -472,6 +473,36 @@ BENCH(engine_lfo_sparse_routes, 12000)
     state.run([&] {
         stage->process(context, 0, {}, matrix);
         bench::doNotOptimize(stage->amount(0));
+    });
+}
+
+BENCH(plugin_scale_roll, 18000)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setTrackParam(0, 0, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    router->setPadMode(PadMode::Scale);
+    engine::mod::Ribbon ribbon;
+    ribbon.prepare(base::kEngineRate);
+    ribbon.setMode(engine::mod::RibbonMode::Repeat);
+    ribbon.setRepeatZones(engine::mod::Ribbon::RepeatZones::Eight);
+    ribbon.onStrip(model::ribbon::kPositions - 1, true);
+    for (int pad = 0; pad < base::kPads; ++pad)
+        router->pushLive(LiveNote {.pad = static_cast<std::int8_t>(pad), .velocity = 100});
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    ctx.bpm = 300.0;
+    const double span = ctx.bpm * ctx.frames / (60.0 * ctx.sampleRate);
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        ctx.ppqStart = ctx.ppqEnd;
+        ctx.ppqEnd += span;
+        ribbon.quantizePadHits(ctx, *router);
+        ribbon.collect(ctx, *router, router->pendingEvents());
+        router->process();
+        ribbon.observe(router->blockEvents(), router->padState());
+        bench::doNotOptimize(router->hits(0));
     });
 }
 

@@ -118,6 +118,25 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
             heldPads_[static_cast<std::size_t>(pad)] = HeldPad {static_cast<std::int8_t>(t), e.semitones, e.noteId, 0, true};
         return push(e);
     }
+    // A second down on one SCALE pad replaces its previous press. Reserve both events before changing
+    // the held slot, so a full live queue can retry the press without losing the original lift.
+    if (e.pluginScalePad && pad >= 0)
+    {
+        const auto& old = heldPads_[static_cast<std::size_t>(pad)];
+        if (old.track >= 0 && ! old.toggle)
+        {
+            if (numEvents_ + 2 > kMaxLiveEvents)
+                return false;
+            NoteEvent off {};
+            off.source = NoteSource::Pad;
+            off.kind = NoteKind::Off;
+            off.pad = e.pad;
+            off.track = static_cast<std::uint8_t>(old.track);
+            off.semitones = old.semitones;
+            off.noteId = old.noteId;
+            push(off);
+        }
+    }
     e.noteId = newNoteId();
     if (pad >= 0)
         heldPads_[static_cast<std::size_t>(pad)] = HeldPad {static_cast<std::int8_t>(t), e.semitones, e.noteId};
@@ -214,6 +233,7 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
             {
                 e.track = pads_.selected;
                 const auto& settings = settings_[scene_][pads_.selected];
+                e.pluginScalePad = settings.type == TrackType::Plugin;
                 if (settings.midiScaleType == model::scales::kDrumMap && isNoteTrack(settings.type))
                 {
                     const auto drum = settings.drumNotes[static_cast<std::size_t>(pad)];
