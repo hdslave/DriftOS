@@ -684,6 +684,8 @@ comparison.
    needs no internet connection or desktop software.
 3. Use the live screen in the browser window or choose **Full screen**.
 
+![Dragging the XY FX pad in the browser with the SP-16 Classic theme](.github/screenshots/classic-web-display.png)
+
 | Mouse action over the screen | Sampler action |
 | --- | --- |
 | Left-click | Tap |
