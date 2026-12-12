@@ -82,6 +82,7 @@ base::Result<void> PortManager::attach(int slot, std::unique_ptr<hal::MidiPort> 
     s->port = std::move(port);
     // A new producer / consumer on the slot's queues (the previous threads are gone).
     hub_.releasePort(slot);
+    hub_.bumpGeneration(slot); // tag the new reader's very first message with the new connection
     MergeMsg stale {};
     for (auto& q : (*merge_)[static_cast<std::size_t>(slot)])
     {
@@ -116,7 +117,6 @@ base::Result<void> PortManager::attach(int slot, std::unique_ptr<hal::MidiPort> 
     }
     slots_[static_cast<std::size_t>(slot)] = std::move(s);
     updateMask();
-    hub_.bumpGeneration(slot); // the engine ends what it had sounding on the slot
     return {};
 }
 

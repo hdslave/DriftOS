@@ -710,6 +710,8 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
+        if (lockOr(e, LockSlot::MidiVelocity, -1) == 0)
+            continue;
         for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)
                 keys[static_cast<std::size_t>(note / kKeysPerWord)] |= std::uint64_t {1} << (note % kKeysPerWord);
@@ -831,7 +833,11 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const double at = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
     const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
-    clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
+    auto clockCtx = ctx;
+    if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
+        clockCtx.bpm = follower_.tempo();
+    clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)

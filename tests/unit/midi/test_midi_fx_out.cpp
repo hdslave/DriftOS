@@ -126,6 +126,44 @@ private:
 };
 } // namespace
 
+TEST_CASE("MIDI step velocity OFF silences the locked note before MIDI FX", "[midifx][midi][step-velocity]")
+{
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
+    const int shift = GENERATE(0, 12);
+    const int trackVelocity = GENERATE(0, 94);
+    Fx f;
+    f.track().type = type;
+    f.track().midi.velocity = trackVelocity;
+    if (shift != 0)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, shift}});
+    using model::LockSlot;
+    for (int i = 0; i < 4; ++i)
+    {
+        f.step(i);
+        f.pattern().cells[0][static_cast<std::size_t>(i)].velocity = 127;
+    }
+    f.pattern().setLock({0, 0, LockSlot::MidiNote, 53.0});
+    f.pattern().setLock({0, 0, LockSlot::MidiVelocity, 100.0});
+    f.pattern().setLock({1, 0, LockSlot::MidiNote, 54.0});
+    f.pattern().setLock({1, 0, LockSlot::MidiVelocity, 100.0});
+    f.pattern().setLock({2, 0, LockSlot::MidiNote, 89.0});
+    f.pattern().setLock({2, 0, LockSlot::Note2, 7.0});
+    f.pattern().setLock({2, 0, LockSlot::MidiVelocity, 0.0});
+    f.pattern().setLock({3, 0, LockSlot::MidiNote, 89.0}); // no velocity lock
+    f.install();
+    f.play();
+    f.r.blocks(static_cast<int>(3.5 * kSps / engine::kBlockFrames));
+    const auto on = f.ons();
+    REQUIRE(on.size() == 3);
+    CHECK(on[0].bytes[1] == 53 + shift);
+    CHECK(on[0].bytes[2] == 100);
+    CHECK(on[1].bytes[1] == 54 + shift);
+    CHECK(on[1].bytes[2] == 100);
+    CHECK(on[2].bytes[1] == 89 + shift);
+    CHECK(on[2].bytes[2] == (trackVelocity == 0 ? 127 : trackVelocity));
+    CHECK(std::abs(static_cast<double>(on[2].frame - f.start) - 3.0 * kSps) <= 1.0);
+}
+
 TEST_CASE("MIDI FX out: a MIDI track without MIDI FX keeps the direct path", "[midifx][midi]")
 {
     Fx f;

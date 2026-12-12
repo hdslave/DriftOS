@@ -79,9 +79,8 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
     const TimeAnchor& anchor = clock_.anchor(); // an echo of what we sent: due the output lead + input latency later
     echo_.beginBlock(std::llround(static_cast<double>(anchor.leadNs) / anchor.nsPerFrame) + inputLatency());
     queue_.collect(hub_, clock_, blockStart_, inputLatency());
-    // A port that changed (detached, re-attached): what it held on PLUGIN tracks is released, since its key-ups and
-    // pedal lift will not come, and what it had sent to start more is dropped. After collect(), so that nothing the
-    // old port sent is still on its way; processOut ends the port's sounding notes (changedPorts_).
+    // Release only the old input's keys, including notes mirrored to other outputs. A new reader may
+    // already have supplied events in this block. Their generation distinguishes them from the old ones.
     for (int p = 0; p < kMaxPorts; ++p)
     {
         auto& seen = generation_[static_cast<std::size_t>(p)];
@@ -90,13 +89,28 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         {
             seen = generation;
             changedPorts_ |= 1u << p;
-            queue_.discardPort(p);
+            if (following_ && p == syncPort())
+            {
+                pendingStart_ = Pending::None;
+                resumePpq_ = -1.0;
+                master_ = Master::Unknown;
+                follower_.clearPosition(); // keep the tempo and normal clock-loss policy
+            }
             for (int t = 0; t < base::kTracks; ++t)
-                releasePluginInput(t, p);
+                releaseMidiInput(t, p);
         }
     }
     for (const DueEvent* d = queue_.begin(); d != queue_.end(); ++d)
+    {
+        const auto& e = d->event;
+        if (e.generation != static_cast<std::uint16_t>(generation_[e.port & (kMaxPorts - 1)]))
+        {
+            // Keep scheduled controller moves, but old keys, pedal and transport cannot own the new port.
+            if ((e.bytes[0] & 0xF0) != 0xB0 || ! continuousCc(e.bytes[1]))
+                continue;
+        }
         handle(*d);
+    }
     if (following_)
     {
         follower_.updateDisplay(blockStart_);
@@ -236,6 +250,13 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 return;
             const int pos16 = (e.bytes[1] & 127) | ((e.bytes[2] & 127) << 7);
             const double q = pos16 / 4.0;
+            if (following_ && pendingStart_ != Pending::None)
+            {
+                // The first tick starts the transport and anchors the follower at the same position.
+                startPpq_ = q;
+                follower_.setNextTickPosition(q);
+                return;
+            }
             if (tr.playing() || tr.preCount())
             {
                 // Honoured while playing (plan §9.3; v1 ignored it): the next tick is there, the correction jumps.
@@ -342,18 +363,16 @@ void MidiStage::leaveInstrument(int track, sources::InstrumentSource& old) noexc
     owed = -1;
 }
 
-void MidiStage::releasePluginInput(int track, int port) noexcept
+void MidiStage::releaseMidiInput(int track, int port) noexcept
 {
     if (engine_ == nullptr)
         return;
     auto& router = engine_->router();
     if (router.settings(router.scene(), track).type == model::TrackType::Plugin)
-    {
         liftPluginPedal(track, inChannel(track) - 1, port);
-        router.releaseMidi(track, port);
-    }
     else
         sustainPort_[static_cast<std::size_t>(track)] = -1;
+    router.releaseMidi(track, port);
 }
 
 bool MidiStage::pluginInput(const MidiInEvent& e, int frame) noexcept

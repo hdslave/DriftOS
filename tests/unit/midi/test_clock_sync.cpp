@@ -9,6 +9,7 @@
 // Targets: drift (the last bar's mean error minus the first bar's) < 1 ms over two minutes; locked within 6 ticks of
 // the first; the error stays inside the master's own jitter.
 #include "MidiRig.h"
+#include "midi/Parser.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -234,6 +235,64 @@ TEST_CASE("midi.sync: MIDI Start lands on its tick, the clock out follows the cl
     }
 }
 
+TEST_CASE("midi.sync: real-time ticks interleaved with incoming notes keep the beat and every key", "[clock-notes]")
+{
+    const auto source = GENERATE(SyncSource::DinMidi, SyncSource::UsbMidi);
+    miditest::Rig r;
+    r.setType(0, model::TrackType::Midi);
+    r.e->transport().setTempo(90.0);
+    r.midi().setSyncSource(source);
+    const int port = r.midi().syncPort();
+    midi::Parser parser;
+    constexpr double period = 60.0 * kRate / (base::kPpqn * 120.0);
+    constexpr int ticks = 2 * kTicksPerBar;
+    const auto stamp = [](double frame) { return 1'000'000'000LL + std::llround(frame * 1.0e9 / kRate); };
+    const auto feed = [&](double frame, std::initializer_list<std::uint8_t> bytes) {
+        parser.feed(bytes, stamp(frame), [&](const midi::Message& m) {
+            engine::midi_rt::MidiInEvent e;
+            e.timeNs = m.timeNs;
+            e.port = static_cast<std::uint8_t>(port);
+            e.size = static_cast<std::uint8_t>(m.bytes.size());
+            std::copy(m.bytes.begin(), m.bytes.end(), e.bytes.begin());
+            r.midi().hub().pushIn(port, e);
+        });
+    };
+    engine::AudioIO io;
+    io.frames = engine::kBlockFrames;
+    int n = 0;
+    while (static_cast<double>(r.frame()) < ticks * period)
+    {
+        const auto frame = static_cast<double>(r.frame());
+        if (n < ticks && n * period <= frame)
+        {
+            // Start without a count-in. The clock can split a key message, even in running status.
+            if (n == 0)
+                feed(0, {0xFA, 0x90});
+            if (n % 6 == 0)
+                feed(n * period, {60, 0xF8, 100});
+            else if (n % 6 == 3)
+                feed(n * period, {60, 0xF8, 0});
+            else
+                feed(n * period, {0xF8});
+            ++n;
+        }
+        io.timeNs = stamp(frame);
+        r.e->process(io);
+        r.drain();
+    }
+    CHECK(parser.dropped() == 0);
+    CHECK(r.midi().stats().ticksIn == ticks);
+    CHECK(r.midi().stats().notesIn == ticks / 6);
+    CHECK(r.sent(0x90).size() == ticks / 6);
+    CHECK(r.sent(0x80).size() == ticks / 6);
+    CHECK(r.midi().out().soundingCount() == 0);
+    CHECK(r.midi().syncTempo() == 120.0f);
+    CHECK_FALSE(r.midi().syncLost());
+    REQUIRE(r.e->transport().playing());
+    const double expected = static_cast<double>(r.frame() - r.midi().inputLatency());
+    CHECK(std::abs(r.e->transport().ppq() * base::kPpqn * period - expected) < 1.0);
+}
+
 TEST_CASE("midi.sync: a clock that drops out is kept at its tempo (KEEP TEMPO) or stops (STOP), and is lost after 500 ms")
 {
     for (const auto loss : {engine::midi_rt::ClockLoss::KeepTempo, engine::midi_rt::ClockLoss::Stop})
@@ -345,6 +404,35 @@ TEST_CASE("midi.clockout: a tick on a block boundary goes out once; free-running
     CHECK(free.size() >= 47);
     CHECK(free.size() <= 49);
     CHECK(s.sent(0xFA).empty());
+}
+
+TEST_CASE("midi.clockout: CLOCK WHILE STOPPED uses the incoming tempo and releases it with IN CLOCK", "[clock-edge]")
+{
+    miditest::Rig r;
+    r.e->transport().setTempo(90.0);
+    r.midi().setClockWhileStopped(true);
+    r.midi().setSyncSource(SyncSource::UsbMidi);
+    const double period = 60.0 * kRate / (base::kPpqn * 120.0);
+    Feed f;
+    for (int n = 0; n < 72; ++n)
+        f.q.push_back({1.0 + n * period, 0xF8, 0, 0, 1, 1});
+    while (! f.done())
+    {
+        f.pump(r);
+        r.blocks(1);
+    }
+    REQUIRE_FALSE(r.e->transport().playing());
+    REQUIRE(r.midi().syncTempo() == 120.0f);
+    const auto ticks = r.sent(0xF8, 0);
+    REQUIRE(ticks.size() >= 24);
+    CHECK(std::abs(ticks.back().at - ticks[ticks.size() - 24].at - 23.0 * period) < 1.0);
+
+    r.midi().setEnable(false, Enable::Clock, false);
+    r.clear();
+    r.blocks(static_cast<int>(kRate / engine::kBlockFrames));
+    CHECK_FALSE(r.midi().following());
+    CHECK(r.midi().syncTempo() == 0.0f);
+    CHECK(std::abs(static_cast<int>(r.sent(0xF8).size()) - 36) <= 1);
 }
 
 TEST_CASE("midi.clockout: a MIDI Start while following and playing restarts: Stop, then Start out")
@@ -551,6 +639,44 @@ TEST_CASE("midi.sync: a loop SPP while the unit is stopped and the master plays:
     INFO("after the Continue: max error " << worst << " frames over " << n << " blocks");
     CHECK(n > 100);
     CHECK(worst < 1.0);
+}
+
+TEST_CASE("midi.sync: a song position after Start or Continue applies on the first clock tick", "[clock-edge]")
+{
+    const auto source = GENERATE(SyncSource::DinMidi, SyncSource::UsbMidi);
+    const auto command = GENERATE(0xFA, 0xFB);
+    miditest::Rig r;
+    r.midi().setSyncSource(source);
+    const int port = r.midi().syncPort();
+    r.in(1, {static_cast<std::uint8_t>(command)}, port);
+    r.in(8, {0xF2, 16, 0}, port); // bar 2
+    r.in(12, {0xF2, 32, 0}, 1 - port); // the other input must not move it
+    r.blocks(1);
+    CHECK_FALSE(r.e->transport().playing());
+    r.in(r.frame() + 4, {0xF8}, port);
+    r.blocks(1);
+    REQUIRE(r.e->transport().playing());
+    CHECK(r.e->transport().transport().startPpq() == 4.0);
+    CHECK(r.sent(0xFA).empty());
+    CHECK(r.sent(0xFB).size() == 1);
+    const auto spp = r.sent(0xF2);
+    REQUIRE(spp.size() == 1);
+    CHECK(spp[0].bytes[1] == 16);
+}
+
+TEST_CASE("midi.sync: switching off incoming transport cancels a start waiting for clock", "[clock-edge]")
+{
+    miditest::Rig r;
+    r.midi().setSyncSource(SyncSource::DinMidi);
+    r.in(1, {0xFA});
+    r.blocks(1);
+    REQUIRE_FALSE(r.e->transport().playing());
+    r.midi().setEnable(false, Enable::StartStop, false);
+    r.in(r.frame() + 4, {0xF8});
+    r.blocks(1);
+    CHECK(r.midi().stats().ticksIn == 1);
+    CHECK_FALSE(r.e->transport().playing());
+    CHECK(r.sent(0xFA).empty());
 }
 
 TEST_CASE("midi.sync: an SPP and a Continue with no tick between resume at the SPP")

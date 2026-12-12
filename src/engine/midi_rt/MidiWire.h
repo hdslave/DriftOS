@@ -34,6 +34,7 @@ struct MidiInEvent
     std::uint8_t port = 0;
     std::uint8_t size = 0;    // 1–3
     std::array<std::uint8_t, 3> bytes {};
+    std::uint16_t generation = 0; // identify the reader even across a reconnect within one audio block
 };
 
 // Ordering class at equal deadlines (plan §9.2): realtime < system < channel.
@@ -116,8 +117,9 @@ public:
     static constexpr std::size_t kOutQueue = 2048;
 
     // ---- reader threads (one producer per port) ----
-    bool pushIn(int port, const MidiInEvent& e) noexcept
+    bool pushIn(int port, MidiInEvent e) noexcept
     {
+        e.generation = static_cast<std::uint16_t>(generation(port));
         if (in_[slot(port)].push(e))
             return true;
         inDropped_.fetch_add(1, std::memory_order_relaxed);
