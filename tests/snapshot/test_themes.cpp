@@ -207,6 +207,27 @@ TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks 
     CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 405));
 }
 
+TEST_CASE("snapshot.theme: DRIFTOS keeps large track names on both pad grids", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::DriftOS;
+    for (const std::string_view screen : {"home", "trackSetting"})
+    {
+        CAPTURE(screen);
+        if (screen != "home")
+            REQUIRE(fx.shell->open(screen));
+        const auto& dl = fx.settle();
+        for (const auto label : {"Kick_01", "MIDI CH.10"})
+        {
+            CAPTURE(label);
+            const auto* name = textCmd(dl, label);
+            REQUIRE(name != nullptr);
+            CHECK(name->style == gui::TextStyleId::Value);
+            CHECK(name->textClip.active());
+        }
+    }
+}
+
 TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
@@ -257,6 +278,26 @@ TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band and r
     REQUIRE(tap != nullptr);
     CHECK(tap->style == gui::TextStyleId::ValueL); // TAP's own large key
     CHECK(hasRoundedFace(dl, L::modalPanel, gui::tokens::radiusL));
+}
+
+TEST_CASE("snapshot.theme: LIGHT uses a white TAP key between flashes", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Light;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    const auto& p = gui::tokens::lightContrast;
+    constexpr gui::RectF key{120, 164, 336, 160};
+    CHECK(hasFill(fx.settle(), key, p.surface2));
+    hal::ControlEvent tap;
+    tap.kind = Kind::Press;
+    tap.control = hal::Control::ExtTap;
+    fx.shell->dispatch(tap, fx.now);
+    fx.dl.clear();
+    fx.shell->frame(fx.dl, fx.now + 10);
+    CHECK(hasFill(fx.dl, key, p.accent));
+    CHECK(hasFill(fx.settle(), key, p.surface2));
+    fx.shell->state().syncBadge = "MIDI";
+    CHECK(hasFill(fx.settle(), key, p.surface1));
 }
 
 TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at once", "[snapshot][theme]")

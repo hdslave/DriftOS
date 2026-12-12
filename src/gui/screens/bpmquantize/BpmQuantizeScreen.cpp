@@ -71,7 +71,8 @@ public:
         const bool flash = ctx.nowMs - tapAtMs_ < tk::motionFastMs;
         const std::string_view tapLabel = v.audioSync ? "BEAT 1" : "TAP";
         const bool tapOff = ! tapEnabled(v, external);
-        const auto face = tapOff ? p.surface1 : (flash ? p.accent : p.surface3);
+        const auto idle = p.outlined ? p.surface2 : p.surface3;
+        const auto face = tapOff ? p.surface1 : (flash ? p.accent : idle);
         draw::controlFace(dl, p, kTap, face, tk::radiusS);
         dl.text(kTap.x + kTap.w / 2, CapMid{kTap.y + kTap.h / 2}, Align::Centre,
                 fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value}, tapLabel, kTap.w - 16),

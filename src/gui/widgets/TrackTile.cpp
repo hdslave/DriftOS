@@ -315,7 +315,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             badge(dl, ctx, nameX + nameW - w, b.y + (sample ? 50 : 45), kUnsaved, p.surface1, p.warn, w);
             nameW -= w + 8;
         }
-        const auto style = sample ? TextStyleId::Value : TextStyleId::Title;
+        const auto style = p.driftos || sample ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
                                                    - (stockHome && ! sample ? 2 * kPanelPixel : 0);
