@@ -56,21 +56,27 @@ POWER again before quitting. It writes `panel-power` to the receipt and saves th
 closes its devices. A failed panel handoff prevents exit status 76.
 
 The launcher requires the receipt and status 76. It releases the storage binds, joins the log writer, copies the
-last log lines, syncs, unmounts the stick normally, waits for a final sync and verifies that no mount of the same
-device remains. The menu verifies the running timer, word size, byte order, frame length, interval and saved frame.
+last log lines, syncs and checks the mount again. It unmounts the stick normally, waits for a final sync and checks
+that no mount of the same device remains. A busy bind stays on the cleanup list and blocks another app from
+starting over it. Only stick removal permits lazy cleanup. When apps use private mount namespaces, the launcher
+also checks for a surviving helper with its own mount of the stick.
+
+The menu verifies the running timer, word size, byte order, frame length, interval and saved frame.
 For POWER it discards the first reply, then requires a new, valid reply with the input still low. It preserves the
 lamp and HardMute state, sets standby and updates the CRC. An invalid or missing reading never authorizes standby.
 
 A release during save keeps DriftOS open. A release after unmount sends no standby frame. The launcher attempts
 to remount the same FAT32 device with its previous options and restart the app from its saved session. If identity
 or mount checks fail it leaves the unit powered on. Software requests skip only the key check. An empty receipt
-retains compatibility with older apps. A `keep-timer` receipt uses the earlier muted timer handoff.
+retains compatibility with older apps. A `keep-timer` receipt uses the earlier muted timer handoff. DriftOS
+refuses unknown protocol versions. Each nonempty marker must be exactly one newline-terminated line.
 
 To test the menu with generated packets on a Linux host after applying the patch, run
 
 ```sh
 cc -std=gnu99 -Wall -Wextra -Werror -I../bootmenu-vhs/src tools/launch-transition/test-standby.c -o build/test-standby
 build/test-standby
+sh tools/launch-transition/test-standby-launcher.sh ../bootmenu-vhs/image/launcher.sh
 ```
 
 To exercise the sampler side with Deck and a simulated SP-16, build the unit executable, then run
