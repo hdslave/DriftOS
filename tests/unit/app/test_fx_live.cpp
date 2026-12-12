@@ -2,10 +2,12 @@
 // shows (FxMeteredSlot) and view "fx.live" reads its peaks and telemetry back from the UiFeed (the visual zone's
 // IN / OUT / GR bars, the duck dot, the LIMIT LED). Without an engine there is no live view.
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
 #include "engine/fx/FxSlotBank.h"
@@ -110,6 +112,53 @@ TEST_CASE("fx live: fx.meter meters the panel's slot and fx.live reads it back f
     CHECK(r.host.feed().fx.meteredSlot == engine::fxbank::kSendSlot);
     REQUIRE(r.live() != nullptr);
     CHECK(r.live()->valid);
+}
+
+TEST_CASE("Ducker: DEPTH edits only gain and the source outline follows stopped pad hits", "[app][ducker][fx]")
+{
+    Rig r;
+    app::GuiHost gui {r.bus, &r.host, ""};
+    auto& shell = gui.shell();
+    shell.selectTrack(5);
+    REQUIRE(domain::selectFxType(r.bus, 0, 0, 4, model::EffectType::Ducker));
+    REQUIRE(domain::setFxOption(r.bus, 0, 0, 4, "type1", 0));
+    REQUIRE(shell.open("track.rack"));
+    gui::DrawList dl;
+    double now = 1000;
+    shell.frame(dl, now); // bind the meter and let the screen transition finish
+    const auto outline = [&]() -> std::uint32_t {
+        dl.clear();
+        shell.frame(dl, now);
+        for (const auto& cmd : dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.x == 96 && cmd.rect.w == 48)
+                return cmd.argb;
+        FAIL("Missing SOURCE outline");
+        return 0;
+    };
+    r.run(8);
+    now += 1000;
+    const auto unlit = outline();
+    engine::notes::NoteEvent ev;
+    ev.track = 0;
+    ev.velocity = 100;
+    REQUIRE(r.host.engine().router().push(ev));
+    r.run(20);
+    now += 30;
+    CHECK(shell.dirty(now));
+    CHECK(outline() != unlit);
+    r.run(100);
+    now += 145;
+    CHECK(shell.dirty(now));
+    CHECK(outline() == unlit);
+
+    const auto& effect = domain::fxSlotOf(r.bus.project(), 0, 0, 4);
+    const auto& playback = r.bus.project().scenes[0].tracks[4].playback;
+    const auto pitch = playback.pitchCents;
+    const auto depth = effect.params[5];
+    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob6, -4}, ++now);
+    r.bus.flush();
+    CHECK(effect.params[5] < depth);
+    CHECK(playback.pitchCents == pitch);
 }
 
 TEST_CASE("fx live: no engine, no live view", "[app][fx]")

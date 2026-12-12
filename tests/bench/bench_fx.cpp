@@ -526,6 +526,21 @@ BENCH(fx_bank_idle, 2000)
     });
 }
 
+BENCH(fx_bank_ducker_flash, 4000)
+{
+    auto bank = std::make_unique<engine::fxbank::FxSlotBank>();
+    bank->build(::fx::EffectRegistry::builtin(), {}, ::fx::Instances::OnDemand);
+    bank->prepare(base::kEngineRate, N);
+    auto ctx = context();
+    ctx.triggerMask = (1u << base::kTracks) - 1u;
+    engine::fxbank::FxMeterFeed feed;
+    state.run([&] {
+        bank->beginBlock(ctx, false);
+        bank->publish(feed);
+        bench::doNotOptimize(feed.triggerFlash);
+    });
+}
+
 BENCH(fx_bank_lock_ends, 60000)
 {
     auto bank = std::make_unique<engine::fxbank::FxSlotBank>();
