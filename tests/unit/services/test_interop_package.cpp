@@ -10,6 +10,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <map>
 
@@ -389,4 +391,57 @@ TEST_CASE("package: conflicting sample names are refused before any extraction",
     REQUIRE(unpackSamples(pack, folder));
     CHECK(fs::file_size(folder / "Kick.wav") == 5);
     CHECK(fs::file_size(folder / "Kick (1).wav") == 4);
+}
+
+TEST_CASE("package: a matching scene id must not replace a different sample or sidecar",
+          "[services][interop][project-io]")
+{
+    const auto disk = interop_test::runDir() / "scene-reuse";
+    fs::create_directories(disk);
+    const auto file = disk / "Beat.scn";
+    const auto folder = disk / "Samples" / "[Imported]" / "Beat";
+    const Node playback {"PlaybackData", {{"audioSourceUrl", Var::ofString("$Int0/%Smp/kick.wav")}}, {}};
+    const Node root {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+                     {{"SceneData0", {}, {{"TrackData0", {}, {playback}}}}}};
+    const auto audio = noise(131073, 9);
+    auto pack = packTree(root, "Beat", [&](const std::string&) -> std::optional<PackSample> {
+        return PackSample {audio, bytes("first")};
+    }, 0);
+    REQUIRE(pack);
+    REQUIRE(pack->files.size() == 2);
+    const auto load = [&] {
+        const auto zip = writePackage(pack.value());
+        REQUIRE(zip);
+        REQUIRE(base::os::writeFileSynced(file.string(), zip.value()));
+        const auto imported = importScenePackageFile(file, disk);
+        REQUIRE(imported);
+        return imported->folder;
+    };
+    REQUIRE(load() == "Beat");
+    const auto kick = folder / "kick.wav";
+    // Reopening an identical package should not rewrite the original sample.
+    fs::last_write_time(kick, fs::last_write_time(kick) - std::chrono::hours(1));
+    const auto stamp = fs::last_write_time(kick);
+    CHECK(load() == "Beat");
+    CHECK(fs::last_write_time(kick) == stamp);
+
+    // The scene id records names and sizes only. Even a change in the last byte matters.
+    pack->files[0].data.back() ^= std::byte {1};
+    CHECK(load() == "Beat (1)");
+    const auto kept = base::os::readFile(kick.string());
+    REQUIRE(kept);
+    CHECK(std::ranges::equal(kept.value(), audio));
+    pack->files[0].data = audio;
+    pack->files[1].data = bytes("other");
+    CHECK(load() == "Beat (2)");
+    const auto sidecar = base::os::readFile((folder / "kick.wav.dat").string());
+    REQUIRE(sidecar);
+    CHECK(sidecar.value() == bytes("first"));
+    CHECK_FALSE(unpackSamples(pack.value(), folder));
+    CHECK(unpackSamples(pack.value(), folder.parent_path() / "Beat (2)"));
+
+    // A plain project package without the sidecar must not pick up old settings from this folder.
+    pack->scenePack.reset();
+    pack->files.pop_back();
+    CHECK(importFolder(pack.value(), disk / "Samples", "Beat").filename() == "Beat (3)");
 }
