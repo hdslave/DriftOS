@@ -5,6 +5,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       ControllerHost.cpp ControllerProfiles.cpp
                       PowerHost.cpp TemperatureReadout.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
                       StandbyHandoff.cpp WaveTables.cpp
+                      units/djs1000/DeckTempo.cpp units/djs1000/DjsSection.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp
                       views/system/Files.cpp views/system/Chop.cpp views/system/ChopStretch.cpp views/system/ChopWaveform.cpp views/FolderCounts.cpp
                       views/frame/ProjectViews.cpp views/frame/RenderViews.cpp views/frame/XyFxViews.cpp views/frame/XfaderViews.cpp

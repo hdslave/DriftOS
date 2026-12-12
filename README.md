@@ -12,6 +12,9 @@ the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code 
 [Issues](https://github.com/hdslave/DriftOS/issues) · [Contributing](CONTRIBUTING.md) ·
 [LiveSP16 core tracking](UPSTREAM.md) · [Quest manual: DriftOS vs stock](docs/quest/README.md)
 
+The i.MX6 build also has an experimental DJS-1000 profile. The boot menu selects it automatically. It uses
+stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
+
 ![Home screen cycling through every theme: DARK, LIGHT, DRIFTOS and SP-16 CLASSIC](.github/screenshots/home-themes.gif)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |

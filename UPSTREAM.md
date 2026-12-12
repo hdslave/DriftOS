@@ -1,3 +1,15 @@
+# Deck hardware integration
+
+The unit build pins Deck at `8d3297f4` for the SPI panel and touchscreen. DriftOS maps the panel events and pad
+triggers to its own HAL and uses its SP-16 audio, strip, display, storage and standby paths. The local Deck input
+notification patch preserves the native idle UI wake on control and touch events. Release source archives include
+the Deck source used in the unit build. [Pinned Deck source](https://github.com/freesp16/deck/commit/8d3297f44b15708f442ed833814bceec390c03fd)
+
+The DJS-1000 uses Deck's panel map and stereo S24 codec group. DriftOS maps the second output pair to PHONES and
+keeps LINE IN available for sampling. The fader, RANGE, RESET, SYNC, MASTER, FX and LIVE SAMPLING handlers are
+adapted from Jérémi Panneton's FreeSP-16 work. FX ON and LEVEL address the first Master FX slot. HOT SLICE is
+recognized by the panel map and has no application behavior yet. [Initial DJS-1000 port](https://github.com/freesp16/freesp16/pull/32) · [DJ controls and audio routing](https://github.com/freesp16/freesp16/commit/55ca9ab8)
+
 # LiveSP16 v2 core tracking
 
 DriftOS incorporates selected AGPL-3.0-only core changes from

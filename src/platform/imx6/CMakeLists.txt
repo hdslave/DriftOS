@@ -2,13 +2,15 @@
 # and host-tested on every Linux build); this target adds the ALSA, frame-buffer and /proc pieces of the unit itself.
 app_module(platform
     SOURCES
+        DeckPanel.cpp
         Imx6Platform.cpp
         audio/AnalogLoop.cpp
         audio/CodecGroup.cpp
+        audio/DeckDjsAudio.cpp
         audio/Imx6AudioSystem.cpp
         display/Imx6Display.cpp
         midi/Imx6MidiSystem.cpp
         system/Imx6Power.cpp
         system/Imx6Storage.cpp
         system/Imx6Tuning.cpp
-    DEPS app::platform_imx6_io app::platform_shared app::platform_shared_linux)
+    DEPS app::platform_imx6_io app::platform_shared app::platform_shared_linux deck::platform)

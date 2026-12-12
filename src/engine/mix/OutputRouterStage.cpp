@@ -50,6 +50,17 @@ constexpr auto kOutputKnobGains = [] {
     return gains;
 }();
 
+// An SP-16 project can select a cue on an output pair the current device lacks. Keep its saved cue and
+// monitor MAIN until that pair becomes available. HeadphoneRouter still applies the current assign mode.
+int availableCue(int cue, std::uint8_t ports) noexcept
+{
+    constexpr int out12 = static_cast<int>(Cue::Out12), mono1 = static_cast<int>(Cue::Mono1);
+    if (cue < out12)
+        return cue;
+    const int pair = cue < mono1 ? cue - out12 : (cue - mono1) / 2;
+    return (ports & (1u << pair)) != 0 ? cue : static_cast<int>(Cue::Master);
+}
+
 int toIndex(float v, int lo, int hi) noexcept
 {
     if (! (v == v))
@@ -113,7 +124,7 @@ bool OutputRouterStage::set(RoutingParam p, base::Scope scope, float value) noex
                 return false;
             cue_[sc] = static_cast<std::uint8_t>(toIndex(value, 0, kCues - 1));
             if (current)
-                phones_.setCue(cue_[sc]);
+                phones_.setCue(availableCue(cue_[sc], present_));
             return true;
         case RoutingParam::MonitorLevel: monitor_.setLevel(value); return true;
         case RoutingParam::Monitor: monitor_.setOn(value >= 0.5f); return true;
@@ -165,7 +176,7 @@ void OutputRouterStage::setScene(int scene) noexcept
     const auto m = static_cast<AssignMode>(mode_[static_cast<std::size_t>(scene)]);
     router_.setMode(m);
     phones_.setMode(m);
-    phones_.setCue(cue_[static_cast<std::size_t>(scene)]);
+    phones_.setCue(availableCue(cue_[static_cast<std::size_t>(scene)], present_));
     for (int t = 0; t < kTracks; ++t)
         applyTrackAssign(t);
     bypassDirty_ = true;
@@ -178,6 +189,7 @@ void OutputRouterStage::setTopology(const AudioTopology& t) noexcept
     {
         present_ = portMask;
         router_.setPresent(static_cast<std::uint8_t>(present_ & kPairMask));
+        phones_.setCue(availableCue(cue_[static_cast<std::size_t>(scene_)], present_));
         xyEightChannel_ = 0;
         for (int p = 0; p < kRouterPairs; ++p)
             if ((present_ & (1u << p)) != 0)

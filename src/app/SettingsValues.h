@@ -40,6 +40,10 @@ public:
     // The project-stored keys go to `bus`'s project (null: kept here like the rest).
     void attachProject(edit::CommandBus* bus) noexcept { bus_ = bus; }
 
+    // A hardware control can override an unscoped setting for this session. UTILITY edits clear the override.
+    void setSession(std::string_view key, float value);
+    bool inSession(std::string_view key) const { return sessions_.contains(key); }
+
     // Text preferences ("" when not set).
     std::string text(std::string_view key) const;
     void setText(std::string_view key, std::string value);
@@ -58,6 +62,7 @@ private:
     std::filesystem::path file_;
     std::map<std::pair<std::string, std::uint16_t>, float, std::less<>> values_;
     std::map<std::string, std::string, std::less<>> texts_;
+    std::map<std::string, float, std::less<>> sessions_;
     edit::CommandBus* bus_ = nullptr;
     std::uint64_t revision_ = 0;
     bool unsaved_ = false;

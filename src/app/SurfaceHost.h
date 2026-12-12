@@ -48,6 +48,7 @@ class Platform;
 
 namespace app
 {
+class DjsSection;
 class Document;
 class EngineHost;
 class SettingsValues;
@@ -99,6 +100,7 @@ private:
     domain::Recorder recorder_;
     std::unique_ptr<Port> port_;
     surface::InputRouter router_;
+    std::unique_ptr<DjsSection> djs_;
     double settingsReadMs_ = -1e12, lampsMs_ = -1e12;
     std::uint64_t settingsReadRevision_ = 0;
     double lampFeedAtMs_ = 0.0;

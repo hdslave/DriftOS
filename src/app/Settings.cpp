@@ -122,6 +122,7 @@ const char* usage() noexcept
            "\n"
            "  audio_device=<id>     null | offline | file:<out.wav> | jack | a device id from --list_audio\n"
            "  audio_rate=<hz>       44100 (default)\n"
+           "  unit=sp16|djs1000     override the boot menu unit on the i.MX6 build\n"
            "  audio_period=<frames> 64 for SP-16 internal audio, 256 elsewhere by default\n"
            "  audio_periods=<n>      2 for SP-16 internal audio, 3 elsewhere by default\n"
            "  audio_filter_return_headroom=0|1 request at least four FILTER RETURN capture periods (default 1)\n"

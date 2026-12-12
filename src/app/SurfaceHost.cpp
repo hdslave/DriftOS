@@ -4,6 +4,7 @@
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
+#include "app/units/djs1000/DjsSection.h"
 #include "base/Log.h"
 #include "engine/ExchangeBits.h"
 #include "engine/bridge/EngineBridge.h"
@@ -190,6 +191,8 @@ SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* e
       port_(std::make_unique<Port>(shell, perf_, platform, document, exitToBootmenu)),
       router_(perf_, *port_)
 {
+    if (platform_ != nullptr && platform_->board().id == "djs1000")
+        djs_ = std::make_unique<DjsSection>(shell_, *port_, engine_, settings_);
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
     // A lane being recorded rests in the engine while its move goes on (the knob / strip is heard).
     recorder_.onLive = [this](int scene, int track, std::string_view key, bool live)
@@ -252,7 +255,8 @@ SurfaceHost::~SurfaceHost()
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = std::max(nowMs_, nowMs);
-    router_.handle(e, nowMs);
+    if (djs_ == nullptr || ! djs_->control(e))
+        router_.handle(e, nowMs);
     changed_ = true;
 }
 
@@ -330,6 +334,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
         perf_.observeChain(feed->chainActive, feed->chainNext);
+        if (djs_)
+            djs_->frame(*feed, perf_.nudging() != 0);
     }
     if (engine_ != nullptr)
     {
@@ -462,6 +468,8 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;
     router_.lamps(f, lf, nowMs);
+    if (djs_)
+        djs_->lamps(f);
     lampsAnimating_ = surface::apply(f, nowMs, router_.options().brightness, *panel);
 }
 } // namespace app

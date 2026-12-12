@@ -1,6 +1,7 @@
 // The unit's audio devices (see Imx6AudioSystem.h).
 #include "platform/imx6/audio/Imx6AudioSystem.h"
 
+#include "deck/platforms/sp16/boards/Djs1000Board.h"
 #include "platform/imx6/io/CodecMap.h"
 #include "platform/shared/Settings.h"
 #include "platform/shared/audio/SoftwareDevices.h"
@@ -40,18 +41,23 @@ float gainSetting(const hal::PlatformSettings& s, const char* key)
 }
 } // namespace
 
-Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal::PlatformSettings& settings)
-    : map_(map)
+Imx6AudioSystem::Imx6AudioSystem(const base::threads::ThreadMap& map, const hal::PlatformSettings& settings,
+                                 DjsAudioState* djs)
+    : map_(map), djs_(djs)
 {
-    codec_.mainPcm = pcmSetting(settings, "main_pcm", boards::kMainPcm);
-    codec_.phonesPcm = pcmSetting(settings, "phones_pcm", boards::kPhonesPcm);
-    codec_.lineInPcm = pcmSetting(settings, "line_in_pcm", boards::kPhonesPcm);
+    namespace deckBoards = deck::platform::imx6::boards;
+    const auto* phonesPcm = djs_ ? deckBoards::kDjsPhonesPcm : boards::kPhonesPcm;
+    codec_.mainPcm = pcmSetting(settings, "main_pcm", djs_ ? deckBoards::kDjsMainPcm : boards::kMainPcm);
+    codec_.phonesPcm = pcmSetting(settings, "phones_pcm", phonesPcm);
+    codec_.lineInPcm = pcmSetting(settings, "line_in_pcm", phonesPcm);
+    codec_.mainGain = gainSetting(settings, "main_gain");
+    codec_.phonesGain = gainSetting(settings, "phones_gain");
+    if (djs_)
+        return; // the DJS-1000 has no TDM DAC or physical filter loop
     codec_.loopPcm = pcmSetting(settings, "filter_loop", boards::kLoopPcm);
     configure(settings);
     codec_.lockMemory = shared::settingBool(settings, "lock_memory", true);
     codec_.pcmTraceDirectory = shared::setting(settings, "audio_pcm_trace");
-    codec_.mainGain = gainSetting(settings, "main_gain");
-    codec_.phonesGain = gainSetting(settings, "phones_gain");
     // The analog loop's unity round-trip calibration (CodecOptions::sendGain / returnGain).
     codec_.sendGain = gainSetting(settings, "filter_send_gain", CodecOptions {}.sendGain, 1.0f);
     codec_.returnGain = gainSetting(settings, "filter_return_gain", CodecOptions {}.returnGain, 4.0f);
@@ -79,6 +85,12 @@ hal::AudioDeviceInfo Imx6AudioSystem::internal() const
     i.name = "Internal (MAIN, OUT 3-8, PHONES, LINE IN, FILTER LOOP)";
     i.kind = hal::AudioDeviceKind::Internal;
     const bool phones = ! codec_.phonesPcm.empty(), lineIn = ! codec_.lineInPcm.empty(), loop = ! codec_.loopPcm.empty();
+    if (djs_)
+    {
+        i.name = "Internal (MAIN, PHONES, LINE IN)";
+        i.layouts = {{44100.0, lineIn ? 2 : 0, phones ? 4 : 2, {hal::SampleFormat::S24}}};
+        return i;
+    }
     i.layouts = {{44100.0, lineIn ? (loop ? 4 : 2) : 0, 2 * io::kTdmPairs + (phones ? (loop ? 4 : 2) : 0),
                   {hal::SampleFormat::S16, hal::SampleFormat::S24}}};
     return i;
@@ -113,6 +125,10 @@ base::Result<std::unique_ptr<hal::AudioDevice>> Imx6AudioSystem::open(const hal:
         return shared::openSoftwareDevice(request, map_);
     if (request.id == "default" || request.id == "int")
     {
+        if (djs_)
+            return openDeckDjsAudio(internal(), request,
+                                    {codec_.mainPcm, codec_.phonesPcm, codec_.lineInPcm,
+                                     codec_.mainGain, codec_.phonesGain, *djs_}, map_);
         auto d = CodecGroup::open(internal(), request, codec_, map_);
         if (! d)
             return d.error();

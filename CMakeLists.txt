@@ -53,6 +53,28 @@ if(APP_PLATFORM STREQUAL "imx6" OR DEFINED SP16_ARCH_FLAGS)
 endif()
 add_subdirectory(third_party/serd) # LV2 Turtle metadata
 add_subdirectory(third_party/clap) # PLUGIN tracks (header-only)
+if(APP_PLATFORM STREQUAL "imx6")
+    include(FetchContent)
+    # Release source archives carry the exact Deck tree used by the unit build.
+    set(deck_bundled "${CMAKE_CURRENT_SOURCE_DIR}/third_party/deck")
+    if(NOT FETCHCONTENT_SOURCE_DIR_DECK AND EXISTS "${deck_bundled}/CMakeLists.txt")
+        set(FETCHCONTENT_SOURCE_DIR_DECK "${deck_bundled}")
+    endif()
+    if(NOT FETCHCONTENT_SOURCE_DIR_DECK)
+        find_package(Git REQUIRED)
+    endif()
+    set(DECK_PLATFORM sp16)
+    FetchContent_Declare(deck
+        GIT_REPOSITORY https://github.com/freesp16/deck.git
+        GIT_TAG 8d3297f44b15708f442ed833814bceec390c03fd
+        GIT_SUBMODULES ""
+        PATCH_COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-input-wake.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+    )
+    FetchContent_MakeAvailable(deck)
+    set_property(DIRECTORY "${deck_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+endif()
 add_subdirectory(src)
 add_subdirectory(tools)
 

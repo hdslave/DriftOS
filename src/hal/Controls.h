@@ -137,6 +137,17 @@ enum class LampKind : std::uint8_t
     X(ExtBrowse, "ext.browse", Button, None, 0, 0, false) \
     X(ExtUtility, "ext.utility", Button, None, 0, 0, false) \
     X(ExtProject, "ext.project", Button, None, 0, 0, false) \
+    X(PadModeHotSlice, "padmode.hotslice", Button, Mono, 0, 1, false) \
+    X(TempoFader, "tempo", Absolute, None, 1023, 0, false) \
+    X(TempoRange, "tempo.range", Button, None, 0, 0, false) \
+    X(TempoReset, "tempo.reset", Button, Mono, 0, 0, false) \
+    X(Sync, "sync", Button, Mono, 0, 0, false) \
+    X(Master, "master", Button, Mono, 0, 0, false) \
+    X(FxOn, "fx.on", Button, Mono, 0, 0, false) \
+    X(FxSelect, "fx", Button, Mono, 0, 0, false) \
+    X(FxLevel, "fx.level", Absolute, None, 1023, 0, false) \
+    X(LiveSampling, "livesampling", Button, Mono, 0, 0, false) \
+    X(PhonesLevel, "phones.level", Absolute, None, 1023, 0, false) \
 // clang-format on
 
 enum class Control : std::uint16_t

@@ -231,6 +231,8 @@ MidiHost::Config MidiHost::wanted() const
     }
     // SYNC SOURCE: INTERNAL | MIDI CLOCK on SYNC PORT p | PRO DJ LINK | AUDIO IN.
     const int source = intOf(settings_, "midi.syncSource");
+    if (source == 1 && settings_.inSession("midi.syncSource"))
+        c.in[0] = true; // the DJS-1000 SYNC button follows MIDI clock for this session
     const int port = std::clamp(intOf(settings_, "midi.syncPort"), 1, kSlots);
     c.pdjl = source == 2;
     c.audioSync = source == 3;

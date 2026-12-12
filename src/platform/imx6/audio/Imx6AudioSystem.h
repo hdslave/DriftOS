@@ -10,6 +10,7 @@
 #include "hal/Platform.h"
 #include "platform/imx6/audio/AnalogLoop.h"
 #include "platform/imx6/audio/CodecGroup.h"
+#include "platform/imx6/audio/DeckDjsAudio.h"
 #include "platform/shared/linux/system/Uevent.h"
 
 #include <memory>
@@ -19,7 +20,8 @@ namespace platform::imx6
 class Imx6AudioSystem final : public hal::AudioSystem
 {
 public:
-    Imx6AudioSystem(const base::threads::ThreadMap& map, const hal::PlatformSettings& settings);
+    Imx6AudioSystem(const base::threads::ThreadMap& map, const hal::PlatformSettings& settings,
+                    DjsAudioState* djs = nullptr);
     void configure(const hal::PlatformSettings& settings);
     std::vector<hal::AudioDeviceInfo> list() override;
     base::Result<std::unique_ptr<hal::AudioDevice>> open(const hal::AudioRequest& request) override;
@@ -31,6 +33,7 @@ private:
     hal::AudioDeviceInfo internal() const;
 
     const base::threads::ThreadMap& map_;
+    DjsAudioState* djs_;
     CodecOptions codec_;
     std::unique_ptr<Imx6AnalogLoop> loop_;
     std::string mapNote_;

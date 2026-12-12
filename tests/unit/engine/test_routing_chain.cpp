@@ -187,6 +187,28 @@ TEST_CASE("routing.chain: absent ports are not rendered; the headphones skip the
     CHECK(c.port(OutPort::Main, 0)[0] == 0.5f);
 }
 
+TEST_CASE("routing.chain: an unavailable headphone cue falls back to MAIN and is restored with the port",
+          "[routing][djs1000]")
+{
+    using engine::mix::Cue;
+    ChainRig c;
+    const auto ports = static_cast<std::uint8_t>(engine::bit(OutPort::Main) | engine::bit(OutPort::Phones));
+    const auto cue = GENERATE(Cue::Out34, Cue::Mono4);
+    c.stage->setTopology({ports, 0, false});
+    c.stage->setHeadphoneVolume(127.0f);
+    c.stage->set(RoutingParam::HeadphoneCue, routingtest::sceneScope(0), static_cast<float>(cue));
+    for (int b = 0; b < 5; ++b)
+        c.dc(1);
+    CHECK(c.stage->headphones().audible() == Cue::Master);
+    CHECK(c.port(OutPort::Phones, 0)[0] == 0.5f);
+
+    c.stage->setTopology({static_cast<std::uint8_t>(ports | engine::bit(OutPort::Out34)), 0, false});
+    for (int b = 0; b < 5; ++b)
+        c.dc(1);
+    CHECK(c.stage->headphones().audible() == cue);
+    CHECK(c.port(OutPort::Phones, 0)[0] == 0.0f);
+}
+
 TEST_CASE("routing.chain: the input monitor feeds the master (before the fader) and the headphones (MIX-050)", "[routing]")
 {
     ChainRig c;
