@@ -17,9 +17,15 @@
 //                 on the Cortex-A9: ldrexd/strexd, no libatomic). A take is published as {seq, start, end}: the audio
 //                 thread writes start / end before it stores the state with release; readers load the state with
 //                 acquire.
+//   FinishedTake  the finished live takes, kept apart from the live state so that arming the next take (REC again
+//                 before this one is built, in its trailing beat) cannot lose it: the last kFinishedSlots of them, in
+//                 slots taken in turn, so takes that finish between two of the reader's frames are all there. Each
+//                 slot is a seqlock: writeFinished() (the audio thread, the one writer) makes the slot's count odd
+//                 while it writes; readFinished() returns false when it overlapped a write (the reader tries again).
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -133,6 +139,18 @@ private:
     alignas(64) std::atomic<std::int64_t> head_ {0};
 };
 
+struct FinishedTake
+{
+    std::uint32_t seq = 0;               // the take's liveSeq (0 = none yet)
+    std::int64_t start = -1, length = 0; // ring window (latency compensated, no nudge; start may be < 0: RETRO)
+    std::int32_t margin = 0;             // one beat at the take's tempo (frames)
+    std::int32_t track = 0, scene = 0;
+    std::int32_t channels = 2;           // the ring's source when the take finished: 1 = mono on both sides
+    std::int64_t sourceStart = 0;        // first frame of the current uninterrupted SOURCE
+    std::int32_t nudge = 0;              // audible window at completion, even if another take is armed
+};
+inline constexpr int kFinishedSlots = 4;
+
 struct CaptureStatus
 {
     // ---- sampling (SMP-001…005) ----
@@ -143,13 +161,15 @@ struct CaptureStatus
     std::atomic<std::int32_t> takeChannels {2};      // 1 = mono source (LINE IN L or R), 2 = stereo
     std::atomic<std::int32_t> takeTrack {0};         // the target track
     std::atomic<std::int32_t> takeScene {0};
-    std::atomic<float> takeBpm {120.0f};             // the sequencer BPM at the start (SMP-007)
+    std::atomic<float> takeBpm {120.0f};             // the sequencer BPM at the start (SMP-007; barTempo())
     std::atomic<std::int32_t> takeBars {0};          // REC LENGTH bars (0 = OFF: not synced)
     std::atomic<std::int32_t> takeQuantize {0};      // REC QUANTIZE of the take in beats (0 = OFF)
     std::atomic<float> startInBeats {-1.0f};         // standby with REC QUANTIZE: beats to the start (−1 = stopped)
     // ---- live sampling (SMP-020…027) ----
     std::atomic<std::uint32_t> liveSeq {0};          // +1 at every take that starts recording
     std::atomic<std::int32_t> liveState {0};         // LiveState
+    std::atomic<std::uint32_t> liveArmAck {0};       // the id of the last LIVE ARM the engine has processed, taken or
+                                                     // refused (stored after the state it left: read it first)
     std::atomic<std::int64_t> liveStart {-1};        // ring frame of the take window (latency compensated, no nudge)
     std::atomic<std::int64_t> liveLength {0};        // frames (exactly the record length)
     std::atomic<std::int32_t> liveTrack {0}, liveScene {0};
@@ -157,6 +177,10 @@ struct CaptureStatus
     std::atomic<std::int32_t> liveMargin {0};        // one beat at the take's tempo (frames)
     std::atomic<float> liveBpm {120.0f};
     std::atomic<float> liveBars {1.0f};              // the record length in bars (1/4 … 8, or MANUAL's measure)
+    std::atomic<std::int64_t> liveNextAt {-1};       // every block: ring frame of the next PATTERN QUANTIZE boundary
+                                                     // (latency compensated; −1 = no block yet)
+    std::atomic<std::int64_t> liveNextLength {0};    // … and the frames a take armed now records (0 = MANUAL)
+    std::atomic<float> liveNextBars {0.0f};          // … in bars (REC LENGTH, halved past the 64 s take limit)
     std::atomic<std::int64_t> loopStartFrame {-1};   // ring frame (transport) of the last loop-after-rec trigger
     std::atomic<std::int32_t> overdubState {0};
     std::atomic<std::uint32_t> overdubSeq {0};
@@ -169,6 +193,94 @@ struct CaptureStatus
     std::atomic<std::int32_t> latency {0};           // what the ring's source lags the transport (frames)
     std::atomic<std::int32_t> ringChannels {2};      // 1 = the ring holds a mono source on both sides
     std::atomic<std::uint64_t> blocks {0};           // engine blocks captured (liveness)
+    // The ring is continuous even across SOURCE changes. Each take remembers the first valid frame. Retain
+    // recent changes too, since another source can start during the trailing beat kept for NUDGE.
+    std::atomic<std::int64_t> sourceStart {0};
+    std::array<std::atomic<std::int64_t>, 16> sourceChanges {};
+    unsigned changeIndex = 0; // writer only
+
+    void changeSource(std::int64_t head) noexcept
+    {
+        sourceChanges[changeIndex++ % sourceChanges.size()].store(head, std::memory_order_relaxed);
+        sourceStart.store(head, std::memory_order_release);
+    }
+
+    // Reader, after the trailing beat has been written. The source was locked until the take ended.
+    // If even the change history wrapped, omit the uncertain tail and preserve the entire recorded window.
+    std::int64_t validUntil(const FinishedTake& take) const noexcept
+    {
+        const auto end = take.start + take.length;
+        auto limit = end + take.margin;
+        const auto latest = sourceStart.load(std::memory_order_acquire);
+        if (latest == take.sourceStart)
+            return limit;
+        bool found = false;
+        for (const auto& change : sourceChanges)
+        {
+            const auto frame = change.load(std::memory_order_relaxed);
+            if (frame > latest)
+                return end; // a concurrent SOURCE change could have wrapped the history during this scan
+            found |= frame == take.sourceStart;
+            if (frame > take.sourceStart)
+                limit = std::min(limit, frame);
+        }
+        return found ? limit : end;
+    }
+
+    // ---- the finished live takes (FinishedTake; read and write them through the two functions below) ----
+    struct FinishedSlot
+    {
+        std::atomic<std::uint32_t> writes {0}; // odd while the audio thread writes the slot
+        std::atomic<std::uint32_t> seq {0};
+        std::atomic<std::int64_t> start {-1}, length {0};
+        std::atomic<std::int32_t> margin {0}, track {0}, scene {0}, channels {2}, nudge {0};
+        std::atomic<std::int64_t> sourceStart {0};
+    };
+    std::array<FinishedSlot, kFinishedSlots> finished {};
+    std::atomic<std::uint32_t> finishedCount {0}; // records written; the next goes to slot finishedCount % slots
+
+    // The audio thread (the one writer), when a live take is complete: the slot after the last one written.
+    void writeFinished(const FinishedTake& t) noexcept
+    {
+        constexpr auto rx = std::memory_order_relaxed;
+        const auto n = finishedCount.load(rx);
+        auto& f = finished[n % kFinishedSlots];
+        const auto w = f.writes.load(rx);
+        f.writes.store(w + 1, rx);
+        std::atomic_thread_fence(std::memory_order_release);
+        f.seq.store(t.seq, rx);
+        f.start.store(t.start, rx);
+        f.length.store(t.length, rx);
+        f.margin.store(t.margin, rx);
+        f.track.store(t.track, rx);
+        f.scene.store(t.scene, rx);
+        f.channels.store(t.channels, rx);
+        f.sourceStart.store(t.sourceStart, rx);
+        f.nudge.store(t.nudge, rx);
+        f.writes.store(w + 2, std::memory_order_release);
+        finishedCount.store(n + 1, std::memory_order_release);
+    }
+    // Any thread: slot `slot` (0 … kFinishedSlots − 1) whole, or false when a write overlapped the read. seq 0 =
+    // never written.
+    bool readFinished(int slot, FinishedTake& t) const noexcept
+    {
+        constexpr auto rx = std::memory_order_relaxed;
+        const auto& f = finished[static_cast<std::size_t>(slot) % kFinishedSlots];
+        const auto w = f.writes.load(std::memory_order_acquire);
+        if ((w & 1u) != 0)
+            return false;
+        t.seq = f.seq.load(rx);
+        t.start = f.start.load(rx);
+        t.length = f.length.load(rx);
+        t.margin = f.margin.load(rx);
+        t.track = f.track.load(rx);
+        t.scene = f.scene.load(rx);
+        t.channels = f.channels.load(rx);
+        t.sourceStart = f.sourceStart.load(rx);
+        t.nudge = f.nudge.load(rx);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        return f.writes.load(rx) == w;
+    }
 };
 static_assert(std::atomic<std::int64_t>::is_always_lock_free && std::atomic<float>::is_always_lock_free,
               "the capture status must not need libatomic");

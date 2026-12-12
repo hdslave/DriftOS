@@ -18,6 +18,7 @@
 //                                      the bundle cannot be posted, the scene is installed as for a Track change and
 //                                      the two tracks' samples load again.
 //   Sample                           → the sample hook for every track of the scope (the app's library loads it)
+//                                      and the region parameters for an individual track assignment
 //   Masks                            → the pattern's mute and solo masks alone (ControlId::PatternMasks)
 //   MidiSettings                     → bank/program scope (the MIDI host handles channels and filters)
 //   Name, Ribbon, MidiLearn           → nothing in the engine (the GUI, the surface and the MIDI layer read them)

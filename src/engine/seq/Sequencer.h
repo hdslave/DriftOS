@@ -340,7 +340,7 @@ private:
 
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;
-    int boundaryFrame_ = 0;
+    int boundaryFrame_ = 0, firstFrame_ = 0; // start block: no step before the transport edge
     double p0_ = 0.0, ppf_ = 0.0, p1_ = 0.0, zeroLockUntil_ = 0.0;
     int zeroFadeFrames_ = 44;
     std::array<ZeroLockFade, notes::NoteRouter::kMaxEvents> zeroFades_ {};

@@ -20,6 +20,17 @@ constexpr double kEpsPpq = 1e-9;
 constexpr int kMaxGridPerSegment = 16; // lint-ok: ≥ (block + early + late window) / step at any tempo up to 999 BPM
 constexpr float kMinGateSteps = 0.25f;
 
+// Some callers start at the block origin without supplying a separate edge. A real count-in
+// may put the target just before the block, by strictly less than one frame.
+double playbackBegin(const BlockContext& ctx) noexcept
+{
+    if (! ctx.startedThisBlock)
+        return ctx.ppqStart;
+    const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
+    const double ppf = (ctx.ppqEnd - ctx.ppqStart) / frames;
+    return ctx.startPpq > ctx.ppqStart - ppf && ctx.startPpq < ctx.ppqEnd ? ctx.startPpq : ctx.ppqStart;
+}
+
 // Asked every block while a pattern plays. Each is the plain expression's value without the library call it was on
 // the unit (a floor, a 64-bit division, a remainder): base/NearMath.h, base/IntMath.h.
 int floorDiv(double x) noexcept { return static_cast<int>(base::floorExact(x)); } // (int) std::floor(x)
@@ -304,6 +315,9 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     preCount_ = timing.preCount;
     p0_ = p0;
     p1_ = p1;
+    firstFrame_ = ctx.startedThisBlock ? ctx.startFrame : 0;
+    // Include the start PPQ exactly once. Keep p0_ as the origin for timing subsequent steps.
+    const double from = playbackBegin(ctx);
     ppf_ = playing_ ? (p1 - p0) / frames : ctx.bpm / (60.0 * sampleRate_);
     boundary_ = false;
     for (auto& k : heldKeys_)
@@ -311,7 +325,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
             k = HeldKey {}; // stop ends the take's held keys (the recorder's pass has closed)
         else if (k.noteId != notes::kNoNote && k.waitsForStart && playing_)
         {
-            k.onPpq = p0; // PAD STARTS SEQ: the key's step starts with the pass
+            k.onPpq = from; // PAD STARTS SEQ: the key's step starts with the pass
             k.waitsForStart = false;
         }
     if (! playing_)
@@ -329,7 +343,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     if (const auto* pd = installed(cur_.scene, cur_.pattern))
     {
         const int len = pd->length > 0 ? pd->length : 1;
-        const int n = floorDiv((p0 - cur_.start + kEpsPpq) / kStepPpq);
+        const int n = floorDiv((from - cur_.start + kEpsPpq) / kStepPpq);
         playStep_ = n >= 0 ? base::modNear(n, len) : (cur_.first ? 0 : wrapStep(n, len));
     }
     else
@@ -339,7 +353,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         return; // the transport plays the count-in, no pattern (SEQ-044)
 
     // FOLLOW ACTIONS: a STOP's pass end ends this block's events.
-    const double end = fenced_ && fence_ < p1 ? std::max(fence_, p0) : p1;
+    const double end = fenced_ && fence_ < p1 ? std::max(fence_, from) : p1;
     zeroLockUntil_ = timing.nextSwitchPpq;
     if (fenced_)
         zeroLockUntil_ = std::min(zeroLockUntil_, fence_);
@@ -347,26 +361,26 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         zeroLockUntil_ = std::min(zeroLockUntil_, cutAt_);
     fenced_ = false;
     const auto& b = timing.boundary;
-    if (b.has && hadPrev && b.ppq > p0 && b.ppq < end)
+    if (b.has && hadPrev && b.ppq > from && b.ppq < end)
     {
         // Old pattern: [p0, B) and frames [0, boundary.frame); new pattern: [B, p1), from boundary.frame on.
         boundary_ = true;
         boundaryFrame_ = b.frame;
-        emit(prev_, p0, b.ppq, false, router, b.frame);
+        emit(prev_, from, b.ppq, false, router, b.frame);
         emit(cur_, b.ppq, end, true, router, kBlockFrames);
     }
-    else if (cutPending_ && cutAt_ > p0 && cutAt_ < end)
+    else if (cutPending_ && cutAt_ > from && cutAt_ < end)
     {
         // FOLLOW ACTIONS: tracks take another pattern's steps at this pass end, split like a switch.
-        emit(cur_, p0, cutAt_, true, router, kBlockFrames);
+        emit(cur_, from, cutAt_, true, router, kBlockFrames);
         applyCut();
         emit(cur_, cutAt_, end, true, router, kBlockFrames);
     }
     else
     {
-        if (cutPending_ && cutAt_ <= p0)
+        if (cutPending_ && cutAt_ <= from)
             applyCut();
-        emit(cur_, p0, end, true, router, kBlockFrames);
+        emit(cur_, from, end, true, router, kBlockFrames);
     }
     if (srcMask_ != 0 && (cur_.scene != srcScene_ || cur_.pattern != srcPattern_))
         clearSources(); // another pattern plays: every track is back on its own steps
@@ -424,7 +438,7 @@ Sequencer::Where Sequencer::follow(const BlockContext& ctx, const BlockBuffers::
     w.origin = w.start;
     // A new run plays from the switch's boundary (CONTINUE: a pass that began before it), else from this block's start
     // (a start edge, a locate), never before its pass (the pre-count).
-    w.runStart = std::max(timing.boundary.has ? timing.boundary.ppq : ctx.ppqStart, w.start);
+    w.runStart = std::max(timing.boundary.has ? timing.boundary.ppq : playbackBegin(ctx), w.start);
     // POLYMETER: a start edge on the same pattern (CONTINUE after a pause, play from the top) keeps the phase origin
     // when it is not later than the pass it starts in.
     if (hasPrev_ && ctx.startedThisBlock && w.scene == cur_.scene && w.pattern == cur_.pattern &&
@@ -567,7 +581,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                     continue;
                 }
             }
-            const int frame = frameAt(at, p0, ppf); // the switcher's rounding (boundary contract)
+            const int frame = std::max(firstFrame_, frameAt(at, p0, ppf)); // the switcher's rounding (boundary contract)
             if (! future && frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
             const auto* locks = pd->lockOf(c);

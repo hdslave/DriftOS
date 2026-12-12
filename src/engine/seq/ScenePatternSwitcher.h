@@ -90,13 +90,20 @@ constexpr double unitQuarters(SwitchUnit u, double lenQ) noexcept
     return lenQ;
 }
 
-// Frame of PPQ `t` inside a block that starts at `p0` (see the boundary contract above), clamped to the block.
-constexpr int frameAt(double t, double p0, double ppqPerFrame) noexcept
+// The sequencer's rounding, also used to predict a boundary beyond this block.
+constexpr int framesUntil(double t, double p0, double ppqPerFrame) noexcept
 {
     if (! (ppqPerFrame > 0.0))
         return 0;
     const double f = (t - p0) / ppqPerFrame + 1e-6;
-    const int i = f < 0.0 ? 0 : static_cast<int>(f);
+    constexpr int limit = 1 << 30;
+    return ! (f > 0.0) ? 0 : (f >= limit ? limit : static_cast<int>(f));
+}
+
+// Frame of PPQ `t` inside a block that starts at `p0`, clamped to the block.
+constexpr int frameAt(double t, double p0, double ppqPerFrame) noexcept
+{
+    const int i = framesUntil(t, p0, ppqPerFrame);
     return i > kBlockFrames - 1 ? kBlockFrames - 1 : i;
 }
 

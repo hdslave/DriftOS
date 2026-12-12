@@ -3,6 +3,7 @@
 // block; the unit measures them (HIL), host / qemu runs rank and guard regressions only.
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
+//   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
@@ -262,6 +263,40 @@ BENCH(engine_empty, 15000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(live_retro_capture, 2500)
+{
+    base::capture::CaptureHub hub;
+    if (! hub.ring.allocate(static_cast<std::int64_t>(base::kEngineRate)))
+        return;
+    engine::taps::SamplingStage stage;
+    stage.prepare(base::kEngineRate);
+    stage.install(&hub);
+    stage.setSource(engine::taps::kSourceResample);
+    stage.live().setMode(true);
+    stage.live().setRetro(true);
+    stage.live().setLengthIndex(2);
+    engine::seq::ScenePatternSwitcher sw;
+    sw.setUnit(engine::seq::SwitchUnit::Beat);
+    auto b = std::make_unique<engine::BlockBuffers>();
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    ctx.bpm = 93.3;
+    const double step = ctx.bpm * engine::kBlockFrames / (60.0 * base::kEngineRate);
+    std::array<float, engine::kBlockFrames> tap {};
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        if (stage.live().state() != base::capture::LiveState::Armed)
+            stage.live().arm(0, 0);
+        ctx.ppqStart = ctx.ppqEnd;
+        ctx.ppqEnd += step;
+        if (ctx.ppqStart >= b->timing.patternStartPpq + 4.0)
+            b->timing.patternStartPpq += 4.0;
+        stage.schedule(ctx, b->timing, sw, nullptr);
+        stage.capture(ctx, *b, tap.data(), tap.data(), 0);
+        bench::doNotOptimize(hub.ring.head());
     });
 }
 

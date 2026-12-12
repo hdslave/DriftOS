@@ -756,8 +756,9 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::MidiInToMidiTracks: e.midi().setInToNoteTracks(m.flag); break;
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
         case ControlId::PreviewPhones: e.setPreviewPhonesOnly(m.flag); break;
+        case ControlId::SamplingNewProject: smp.newProject(); break;
         case ControlId::LiveMode: smp.live().setMode(m.flag); break;
-        case ControlId::LiveArm: smp.live().arm(m.a, m.b); break;
+        case ControlId::LiveArm: smp.live().arm(m.a, m.b, static_cast<std::uint32_t>(m.value)); break;
         case ControlId::LiveDisarm: smp.live().disarm(); break;
         case ControlId::LiveOverdub: smp.overdub(m.flag, m.a, m.b); break;
         case ControlId::LiveLength: smp.live().setLengthIndex(v); break;

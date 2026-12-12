@@ -4,6 +4,8 @@
 #include "engine/taps/Threshold.h"
 #include "model/MusicTime.h"
 
+#include <algorithm>
+
 namespace engine::taps
 {
 namespace
@@ -24,8 +26,28 @@ void SamplingStage::prepare(double sampleRate) noexcept
 
 void SamplingStage::setSource(int code) noexcept
 {
-    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
-        source_ = static_cast<Source>(model::input::clampCode(code));
+    sentSource_ = static_cast<Source>(model::input::clampCode(code));
+    takeSentSource();
+}
+
+// Lock SOURCE as soon as RETRO is armed. Forward recording can still change it up to the boundary.
+void SamplingStage::takeSentSource() noexcept
+{
+    const bool retroArmed = live_.state() == LiveState::Armed && live_.retro();
+    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub() && ! retroArmed)
+        source_ = sentSource_;
+}
+
+// Select the tap and mark the first valid history frame together, before computing any latency. Several source
+// messages drained before the same block are one transition. Nothing has been recorded between them.
+void SamplingStage::selectRingSource() noexcept
+{
+    takeSentSource();
+    if (hub_ != nullptr && ringSource_ != source_)
+    {
+        ringSource_ = source_;
+        hub_->status.changeSource(hub_->ring.head());
+    }
 }
 
 void SamplingStage::install(CaptureHub* hub) noexcept
@@ -34,6 +56,7 @@ void SamplingStage::install(CaptureHub* hub) noexcept
         return;
     const bool replaced = hub_ != nullptr; // the first hub keeps a REC / arm of this same block (same drain)
     hub_ = hub;
+    inputValidFrom_ = 0;
     if (replaced || hub == nullptr)
     {
         state_ = busy() ? RecState::Cancelled : state_;
@@ -44,6 +67,21 @@ void SamplingStage::install(CaptureHub* hub) noexcept
     statusDirty_ = true;
 }
 
+void SamplingStage::newProject() noexcept
+{
+    if (hub_ == nullptr)
+        return;
+    // Keep the allocated ring. No take, preview or edit margin may read across this block.
+    const auto head = hub_->ring.head();
+    inputValidFrom_ = head + latencyFor(kSourceLineIn);
+    hub_->status.changeSource(head);
+    state_ = RecState::Idle;
+    start_ = end_ = cap_ = -1;
+    stopRequested_ = false;
+    statusDirty_ = true;
+    live_.reset();
+}
+
 void SamplingStage::rec(bool on, int scene, int track) noexcept
 {
     if (on)
@@ -51,8 +89,8 @@ void SamplingStage::rec(bool on, int scene, int track) noexcept
         if (busy() || live_.capturingOverdub())
             return; // (without a hub the take waits in standby: the services post the hub first, same drain)
         ++seq_;
-        takeSource_ = live_.state() == LiveState::Recording ? ringSource_ : source_;
-        ringSource_ = takeSource_;
+        takeSentSource();
+        takeSource_ = source_;
         takeThreshold_ = threshold_;
         takeBars_ = lengthBars_;
         takeBeats_ = kQuantizeBeats[static_cast<std::size_t>(quantize_)];
@@ -76,11 +114,7 @@ void SamplingStage::rec(bool on, int scene, int track) noexcept
 void SamplingStage::overdub(bool on, int scene, int track) noexcept
 {
     if (! on || (! busy() && ! isResample(source_)))
-    {
-        if (on)
-            ringSource_ = source_;
         live_.setOverdub(on, scene, track);
-    }
 }
 
 void SamplingStage::drop(int scene, int track) noexcept
@@ -130,8 +164,16 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
         return;
     if (live_.capturingOverdub() && (timing.scene != live_.scene() || timing.sceneChanged))
         live_.setOverdub(false, live_.scene(), live_.take().track);
-    const int frame = boundaryFrame(ctx, timing, switcher.unit(), switcher.currentLength());
-    live_.schedule(ctx, frame, hub_->ring.head(), latencyFor(ringSource_), router, &hub_->status);
+    const auto unit = switcher.unit();
+    const int steps = switcher.currentLength();
+    const auto head = hub_->ring.head();
+    selectRingSource();
+    const int latency = latencyFor(ringSource_);
+    const int frame = boundaryFrame(ctx, timing, unit, steps);
+    const double boundary = unit == seq::SwitchUnit::Off && ! timing.boundary.has && frame >= 0
+                                ? -1.0 : nextBoundaryPpq(ctx, timing, unit, steps);
+    live_.schedule(ctx, frame, head, latency, router, &hub_->status, boundary);
+    live_.publishNext(ctx, boundary, head, latency, &hub_->status, frame);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)
@@ -145,11 +187,9 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
 void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, const float* tapL, const float* tapR,
                             int startFrame) noexcept
 {
+    selectRingSource(); // also handles capture without schedule (standalone SAMPLING/EDIT)
     if (hub_ == nullptr)
         return;
-    // The SOURCE block (SMP-001): fixed while a take records (sampling or live).
-    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub())
-        ringSource_ = source_;
     const float* l = zeros_.data();
     const float* r = zeros_.data();
     if (isResample(ringSource_))
@@ -174,9 +214,22 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     }
     auto& ring = hub_->ring;
     const std::int64_t head = ring.head(); // ring index of this block's frame 0
+    // The first input arriving after a project switch can still belong to the previous project.
+    // RESAMPLE has no input delay. Preserve the valid suffix of a partial block.
+    std::array<float, kBlockFrames> cleanL, cleanR;
+    if (head < inputValidFrom_ && ! isResample(ringSource_))
+    {
+        const auto skip = static_cast<std::size_t>(std::min<std::int64_t>(inputValidFrom_ - head, kBlockFrames));
+        std::fill_n(cleanL.data(), skip, 0.0f);
+        std::fill_n(cleanR.data(), skip, 0.0f);
+        std::copy_n(l + skip, kBlockFrames - skip, cleanL.data() + skip);
+        std::copy_n(r + skip, kBlockFrames - skip, cleanR.data() + skip);
+        l = cleanL.data();
+        r = cleanR.data();
+    }
     ring.write(l, r, kBlockFrames);
     const std::int64_t after = head + kBlockFrames;
-    const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
+    const double bpm = ctx.barTempo() > 0.0 ? ctx.barTempo() : kFallbackBpm; // a followed clock's without its steer
 
     if (state_ == RecState::Standby)
     {
@@ -197,7 +250,7 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
         {
             const auto pre = static_cast<std::int64_t>(preRollMs_ * sampleRate_ / kMsPerSecond + 0.5);
             start = head + f - pre;
-            const std::int64_t oldest = ring.oldest();
+            const auto oldest = std::max(ring.oldest(), hub_->status.sourceStart.load(rx));
             start = start < oldest ? oldest : start;
         }
         if (start >= 0)
@@ -244,6 +297,7 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
         publishTake();
     const int channels = isMonoSource(ringSource_) ? 1 : 2;
     live_.afterWrite(after, channels, &hub_->status);
+    takeSentSource(); // a deferred change must be available even if the next drain immediately arms RETRO
 
     // Meters and liveness (SMP-003).
     auto& s = hub_->status;

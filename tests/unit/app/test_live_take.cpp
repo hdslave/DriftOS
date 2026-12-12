@@ -14,6 +14,7 @@
 #include "base/threads/ThreadMap.h"
 #include "domain/SampleEdits.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "gui/screens/sampling/SamplingView.h"
@@ -53,7 +54,15 @@ struct Rig
         ctx.document = doc;
         app::registerAreas(router, ctx);
     }
-    bool cmd(std::string_view id, int a = 0, int b = 0, int c = 0) { return router.command({id, a, b, c}); }
+    bool cmd(std::string_view id, int a = 0, int b = 0, int c = 0)
+    {
+        const bool ok = router.command({id, a, b, c});
+        if (ok && id == "live.arm")
+            ++armsSent; // the session numbers its requests 1, 2, …
+        return ok;
+    }
+    // The engine has every arm sent so far, taken or refused: its status echoes the last one's id.
+    void engineHasArms() { status().liveArmAck = armsSent; }
     edit::CommandBus& bus() { return *ctx.bus; }
     const model::Track& track(int scene, int t)
     {
@@ -120,6 +129,7 @@ struct Rig
         st.liveTrack = t;
         st.liveScene = scene;
         st.liveState = static_cast<std::int32_t>(cap::LiveState::Armed);
+        engineHasArms();
         router.frame(0);
     }
     // The armed live take complete, and on its track.
@@ -132,7 +142,19 @@ struct Rig
         st.ringChannels = stereo ? 2 : 1;
         st.liveSeq = st.liveSeq + 1;
         st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
+        st.writeFinished(
+            {st.liveSeq.load(), 2000, 4000, 500, st.liveTrack.load(), st.liveScene.load(), stereo ? 2 : 1});
         settle();
+    }
+    // The engine's record of a finished take (as LiveSampler::afterWrite writes it), the live state Done.
+    void finished(std::int64_t start, std::int64_t length, int t, int channels = 2)
+    {
+        auto& st = status();
+        st.liveSeq = st.liveSeq + 1;
+        st.liveTrack = t;
+        st.liveScene = 0;
+        st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
+        st.writeFinished({st.liveSeq.load(), start, length, 500, t, 0, channels});
     }
     // Another sample onto a track (as BROWSE loads one).
     bool load(int scene, int t, const std::string& id)
@@ -149,6 +171,7 @@ struct Rig
     app::SampleHost samples;
     app::AppContext ctx;
     app::UiRouter router;
+    std::uint32_t armsSent = 0;
 };
 } // namespace
 
@@ -216,6 +239,140 @@ TEST_CASE("live take: an armed or recording take holds its slot, also against un
     // The arm sent but not reported by the engine yet holds the slot too.
     REQUIRE(r.cmd("live.arm", 2, 3));
     CHECK_FALSE(r.cmd("scene.swap", 2, 7));
+}
+
+TEST_CASE("live take: a take finished in the engine holds its slot before the next frame notes it, also once the "
+          "next take is armed")
+{
+    Rig r(scratch("finished-gap"));
+    REQUIRE(r.load(0, 5, "other"));
+    r.arm(0, 3);
+    REQUIRE(r.cmd("track.copy", 0, 5, 1));
+    // The engine: track 4's take complete and, REC again, track 7 armed; no frame since.
+    auto& st = r.status();
+    st.liveSeq = st.liveSeq + 1;
+    st.writeFinished({st.liveSeq.load(), 2000, 4000, 500, 3, 0});
+    st.liveTrack = 6;
+    st.liveState = static_cast<std::int32_t>(cap::LiveState::Armed);
+    CHECK_FALSE(r.cmd("track.paste", 0, 3, 1));
+    CHECK(r.cmd("track.paste", 0, 7, 1)); // a slot nothing is on its way to
+    r.settle();                           // noted and, its trailing beat in the ring, built
+    CHECK(r.view().liveTrack == 3);
+    CHECK(r.view().liveUnsaved);
+    CHECK_FALSE(r.cmd("track.paste", 0, 6, 1)); // the armed take's slot
+}
+
+TEST_CASE("live take: takes that finish between two frames are all built, oldest first, each with its own channels")
+{
+    Rig r(scratch("two-finished"));
+    r.arm(0, 3); // the ring: 16,384 frames
+    r.finished(2000, 4000, 3, 1); // mono when it finished
+    r.finished(8000, 4000, 4, 2); // REC again, and that one finished too, before the app's next frame
+    r.status().ringChannels = 2;  // the source since: stereo
+    r.settle();
+    CHECK(r.view().liveTrack == 4); // the newest is the live take now
+    CHECK((r.view().unsaved >> 3 & 1u) == 1u);
+    CHECK((r.view().unsaved >> 4 & 1u) == 1u);
+    const auto* first = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
+    const auto* second = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {4});
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    CHECK(first->frames == 4000 + 2 * 500);
+    CHECK(first->channels == 1);
+    CHECK(second->frames == 4000 + 2 * 500);
+    CHECK(second->channels == 2);
+}
+
+TEST_CASE("live take: four takes that finish between two frames, the record slots wrapped, are built oldest first")
+{
+    const auto lib = scratch("four-finished");
+    Rig r(lib);
+    r.arm(0, 3); // the ring: 16,384 frames
+    r.finished(2000, 4000, 1);
+    r.finished(2000, 4000, 2);
+    r.settle(); // built: the slots hold takes 1 and 2
+    REQUIRE(r.view().liveTrack == 2);
+    for (const int t : {3, 4, 5, 6}) // the slots now hold takes 5, 6, 3, 4
+        r.finished(2000, 4000, t);
+    r.settle();
+    CHECK(r.view().liveTrack == 6); // the newest, built last
+    r.settle();
+    std::vector<std::string> files; // each built once: one recording each, none twice
+    for (const auto& e : fs::directory_iterator(lib / "Recordings"))
+        files.push_back(e.path().filename().string());
+    std::sort(files.begin(), files.end());
+    CHECK(files == std::vector<std::string> {"REC S01 T02 001.wav", "REC S01 T03 001.wav", "REC S01 T04 001.wav",
+                                             "REC S01 T05 001.wav", "REC S01 T06 001.wav", "REC S01 T07 001.wav"});
+    for (const int t : {1, 2, 3, 4, 5, 6})
+    {
+        CAPTURE(t);
+        CHECK((r.view().unsaved >> t & 1u) == 1u);
+        CHECK(r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {t}) != nullptr);
+    }
+}
+
+TEST_CASE("live take: REC again in a take's trailing beat holds the new slot until the engine has the arm; an arm the "
+          "engine refused ends when the engine echoes it, before any take is built")
+{
+    Rig r(scratch("arm-request"));
+    REQUIRE(r.load(0, 5, "other"));
+    REQUIRE(r.cmd("track.copy", 0, 5, 1));
+    r.arm(0, 3);
+    // Track 4's take complete, REC for track 7 in its trailing beat; the engine has not taken the arm yet, and the
+    // frame that builds track 4's take comes first.
+    r.finished(2000, 4000, 3);
+    REQUIRE(r.cmd("live.arm", 0, 6));
+    r.settle();
+    REQUIRE(r.view().liveTrack == 3);
+    CHECK_FALSE(r.cmd("track.paste", 0, 6, 1)); // still on its way
+    CHECK(r.cmd("live.disarm", 0, 6));
+    CHECK(r.cmd("track.paste", 0, 6, 1));
+
+    // REC while a take records: the engine refuses that arm (one take at a time). Its echo ends the request at once,
+    // not the recording take's end.
+    REQUIRE(r.cmd("live.arm", 0, 2));
+    auto& st = r.status();
+    st.liveSeq = st.liveSeq + 1;
+    st.liveTrack = 2;
+    st.liveState = static_cast<std::int32_t>(cap::LiveState::Recording);
+    r.engineHasArms();
+    r.settle();
+    REQUIRE(r.cmd("live.arm", 0, 7));
+    r.settle();
+    CHECK_FALSE(r.cmd("track.paste", 0, 7, 1)); // on its way: the engine has not had it yet
+    r.engineHasArms(); // refused: the status still names the take recording on track 3
+    r.settle();
+    CHECK(r.cmd("track.paste", 0, 7, 1));
+    CHECK_FALSE(r.cmd("track.paste", 0, 2, 1)); // the recording take's own slot stays held
+    st.writeFinished({st.liveSeq.load(), 8000, 4000, 500, 2, 0});
+    st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
+    r.settle();
+    REQUIRE(r.view().liveTrack == 2);
+
+    // REC in the frame OVERDUB is sent: the status does not show the overdub yet, so the session sends the arm, and
+    // the engine refuses it (an overdub armed). No take is recording to end the request: the echo does.
+    REQUIRE(r.cmd("live.arm", 0, 4));
+    r.settle();
+    CHECK_FALSE(r.cmd("track.paste", 0, 4, 1));
+    r.engineHasArms();
+    r.settle();
+    CHECK(r.cmd("track.paste", 0, 4, 1));
+}
+
+TEST_CASE("live take: a new project forgets a finished take that is not built yet")
+{
+    Rig r(scratch("queued-forget"));
+    r.arm(0, 3); // the ring: 16,384 frames
+    r.finished(20000, 4000, 3); // its trailing beat not in the ring yet
+    r.settle();
+    REQUIRE(r.view().liveTrack == -1);
+    REQUIRE_FALSE(r.cmd("track.delete", 0, 3, 1)); // on its way
+    static_cast<void>(r.bus().replaceProject(model::newProject()));
+    r.bus().flush();
+    r.fillRing(); // 32,768 frames: the take's end and its beat are in the ring now
+    r.settle();
+    CHECK(r.view().liveTrack == -1);
+    CHECK(r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3}) == nullptr);
 }
 
 TEST_CASE("live take: UNLOAD puts back the track's sample from before the take; one that replaced the take stays")
@@ -395,11 +552,13 @@ TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAM
     REQUIRE(rig.cmd("live.screen", 1));
     CHECK(rig.view().hub == nullptr);
 
-    // RETRO on: the ring at once, so the bars before REC are in it; the live sampler is told.
+    // RETRO on: the ring at once, in the engine and filling, so the bars before REC are in it; the sampler is told.
     REQUIRE(rig.cmd("sampling.set", kLiveRetro, 1));
     CHECK(rig.view().settings[kLiveRetro] == 1.0f);
     REQUIRE(rig.view().hub != nullptr);
     runBlock(host);
+    CHECK(host.engine().sampling().hub() == rig.view().hub);
+    CHECK(rig.view().hub->ring.head() == engine::kBlockFrames);
     CHECK(host.engine().sampling().live().retro());
 
     // Off again: the sampler is told; the ring stays (as after any REC).
@@ -419,4 +578,841 @@ TEST_CASE("live take: RETRO set with LIVE SAMPLING closed starts the capture rin
     REQUIRE(rig.cmd("live.screen", 1));
     CHECK(rig.view().hub != nullptr);
     REQUIRE(rig.cmd("live.screen", 0));
+}
+
+namespace
+{
+constexpr std::int64_t kBeatFrames = 22050;          // one beat at 120 BPM, 44.1 kHz
+constexpr std::int64_t kBarFrames = 4 * kBeatFrames; // REC LENGTH 1 BAR (the default)
+
+// LINE IN for the end-to-end takes: one level a beat, 40 levels (10 bars, more than an 8-bar take and its margins), so
+// a take's frames tell where they came from.
+float marker(std::int64_t frame)
+{
+    return 0.02f * static_cast<float>(1 + (frame / kBeatFrames) % 40);
+}
+
+// One engine block with LINE IN L = R = marker(frame of the first block + i); frame advances by the block.
+void runMarked(app::EngineHost& host, std::int64_t& frame)
+{
+    std::vector<float> line(engine::kBlockFrames), silence(engine::kBlockFrames);
+    for (int i = 0; i < engine::kBlockFrames; ++i)
+        line[static_cast<std::size_t>(i)] = marker(frame + i);
+    std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+    std::array<const float*, engine::Engine::kInputs> in {};
+    for (std::size_t c = 0; c < out.size(); ++c)
+        out[c] = bufs[c].data();
+    for (auto& i : in)
+        i = silence.data();
+    in[model::input::kInLineL] = line.data();
+    in[model::input::kInLineR] = line.data();
+    engine::AudioIO io;
+    io.in = in.data();
+    io.numIn = engine::Engine::kInputs;
+    io.out = out.data();
+    io.numOut = engine::Engine::kOutputs;
+    io.frames = engine::kBlockFrames;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        host.engine().process(io);
+    }
+    frame += engine::kBlockFrames;
+}
+
+struct RetroRun
+{
+    std::int64_t retroFrame = 0, armFrame = 0, builtFrame = -1, start = 0, length = 0, margin = 0, latency = 0;
+};
+
+// The transport plays from the first block; RETRO goes on (the ring starts) at retroAt, REC is pressed at armAt;
+// blocks run, with the frame hook after each, until the take is on track 4 (or 3 bars after REC). retro false: RETRO
+// stays off and the ring starts with REC (the first arm allocates it); retroFrame is then the arm's frame. length:
+// REC LENGTH's setting (live.length: 0 = 1/4 BAR … 5 = 8 BARS; 2 = 1 BAR, the default).
+RetroRun retroTake(Rig& rig, app::EngineHost& host, std::int64_t retroAt, std::int64_t armAt, bool retro = true,
+                   int length = 2)
+{
+    RetroRun r;
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, length));
+    std::int64_t frame = 0;
+    while (frame < retroAt)
+        runMarked(host, frame);
+    r.retroFrame = frame; // the ring's frame 0 is this input frame
+    if (retro)
+        REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 1));
+    while (frame < armAt)
+        runMarked(host, frame);
+    r.armFrame = frame;
+    if (! retro)
+        r.retroFrame = frame;
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    while (frame < armAt + 3 * kBarFrames && r.builtFrame < 0)
+    {
+        runMarked(host, frame);
+        rig.settle();
+        if (rig.view().liveTrack == 3 && rig.view().liveUnsaved)
+            r.builtFrame = frame;
+    }
+    const auto& st = rig.status();
+    r.start = st.liveStart.load();
+    r.length = st.liveLength.load();
+    r.margin = st.liveMargin.load();
+    r.latency = st.latency.load();
+    return r;
+}
+
+// Frames of the take on track 4 (or `track` + 1) that are not the input frame first + j (silence before the ring's
+// first frame, ring).
+std::int64_t misplaced(Rig& rig, std::int64_t first, std::int64_t ring, std::int64_t& frames, int track = 3)
+{
+    const auto* b = rig.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {track});
+    REQUIRE(b != nullptr);
+    frames = b->frames;
+    std::int64_t bad = 0;
+    for (std::int64_t j = 0; j < b->frames; ++j)
+        for (int c = 0; c < b->channels; ++c)
+            if (std::abs(dsp::sampleAt(*b, c, j) - (first + j < ring ? 0.0f : marker(first + j))) > 2e-3f)
+                ++bad;
+    return bad;
+}
+} // namespace
+
+TEST_CASE("live take: a RETRO take through the engine is the bar that ends at the next bar line, frame-exact, with a "
+          "beat either side")
+{
+    Rig rig(scratch("retro-engine"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    // RETRO on from the first block (the ring starts with the transport); REC halfway through the third bar.
+    const auto r = retroTake(rig, host, 0, 2 * kBarFrames + kBarFrames / 2);
+    REQUIRE(r.builtFrame > 0);
+    CAPTURE(r.armFrame, r.builtFrame, r.start, r.length, r.margin, r.latency);
+    CHECK(r.length == kBarFrames);
+    CHECK(r.margin == kBeatFrames);
+    // The window ends at the first bar line after REC (the transport's, in input frames, plus the input latency the
+    // engine compensates) and so began a bar earlier, before REC.
+    CHECK(r.start + r.length - r.latency == 3 * kBarFrames);
+    CHECK(r.start < r.armFrame);
+    // Complete one beat (the after-margin) past that bar line, not a bar later.
+    CHECK(r.builtFrame >= r.start + r.length + r.margin);
+    CHECK(r.builtFrame < r.start + r.length + r.margin + 2 * engine::kBlockFrames);
+    // The take on the track: the margin, the window and the margin, every frame from where the ring says.
+    // LINE IN reaches the ring one block late (the latency compensated above), so the take is what the transport
+    // played: the bar before the bar line, a beat either side.
+    REQUIRE(r.retroFrame == 0);
+    REQUIRE(r.latency == engine::kBlockFrames);
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, 2 * kBarFrames - kBeatFrames, 0, frames) == 0);
+    CHECK(frames == r.length + 2 * r.margin);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: REC LENGTH 8 BARS through the engine is the 8 bars that end at the next bar line, frame-exact")
+{
+    Rig rig(scratch("retro-8-bars"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    // RETRO on from the first block; REC halfway through the ninth bar: the window is bars 2 … 9.
+    const auto r = retroTake(rig, host, 0, 8 * kBarFrames + kBarFrames / 2, true, 5);
+    REQUIRE(r.builtFrame > 0);
+    CAPTURE(r.armFrame, r.builtFrame, r.start, r.length, r.margin, r.latency);
+    CHECK(r.length == 8 * kBarFrames);
+    CHECK(rig.status().liveBars.load() == 8.0f);
+    CHECK(r.start + r.length - r.latency == 9 * kBarFrames);
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, kBarFrames - kBeatFrames, 0, frames) == 0);
+    CHECK(frames == r.length + 2 * r.margin);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: REC again in a finished take's trailing beat keeps that take; the next take records too; REC "
+          "while it records is refused and frees its slot")
+{
+    Rig rig(scratch("rec-twice"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.load(0, 5, "other")); // for a paste
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < kBarFrames / 2)
+        runMarked(host, frame);
+    const auto ring = frame; // RETRO off: the first REC starts the ring (its first frame is LINE IN's a block earlier)
+    REQUIRE(rig.cmd("live.arm", 0, 3)); // 1 BAR on track 4: the second bar
+    const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
+    while (frame < 3 * kBarFrames && state() != cap::LiveState::Done)
+    {
+        runMarked(host, frame);
+        rig.settle();
+    }
+    REQUIRE(state() == cap::LiveState::Done);
+    runMarked(host, frame);
+    rig.settle();
+    REQUIRE(rig.view().liveTrack != 3); // complete, in its trailing beat: not built yet
+    // REC again, for track 5: the next take arms at once; the finished one's slot is still held.
+    REQUIRE(rig.cmd("live.arm", 0, 4));
+    runMarked(host, frame);
+    rig.settle();
+    CHECK(state() == cap::LiveState::Armed);
+    CHECK(rig.status().liveTrack.load() == 4);
+    REQUIRE(rig.cmd("track.copy", 0, 5, 1));
+    CHECK_FALSE(rig.cmd("track.paste", 0, 3, 1));
+    CHECK(rig.cmd("track.paste", 0, 7, 1)); // another track takes the paste
+    // Both are built: track 4's a beat after its bar, while track 5's is still armed (not when that one ends);
+    // track 5's (the bar after the next bar line) a beat after its own bar.
+    std::int64_t firstBuilt = -1;
+    bool refused = false;
+    while (frame < 6 * kBarFrames && ! (rig.view().liveTrack == 4 && rig.view().liveUnsaved))
+    {
+        if (! refused && state() == cap::LiveState::Recording && rig.status().liveTrack.load() == 4)
+        {
+            // REC for track 7 while track 5's take records: the engine refuses it (one take at a time) and echoes it,
+            // so track 7 is free a block later, not when track 5's take is built.
+            REQUIRE(rig.cmd("live.arm", 0, 6));
+            CHECK_FALSE(rig.cmd("track.paste", 0, 6, 1)); // on its way
+            runMarked(host, frame);
+            rig.settle();
+            CHECK(state() == cap::LiveState::Recording);
+            CHECK(rig.status().liveTrack.load() == 4);
+            CHECK(rig.cmd("track.paste", 0, 6, 1));
+            refused = true;
+        }
+        runMarked(host, frame);
+        rig.settle();
+        if (firstBuilt < 0 && rig.view().liveTrack == 3)
+            firstBuilt = frame;
+    }
+    CHECK(refused);
+    CAPTURE(firstBuilt);
+    CHECK(firstBuilt >= 2 * kBarFrames + kBeatFrames);
+    CHECK(firstBuilt <= 2 * kBarFrames + kBeatFrames + 3 * engine::kBlockFrames);
+    REQUIRE(rig.view().liveTrack == 4);
+    CHECK((rig.view().unsaved >> 3 & 1u) == 1u); // the first take is still an unsaved take of its track
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, kBarFrames - kBeatFrames, ring - engine::kBlockFrames, frames, 3) == 0);
+    CHECK(frames == kBarFrames + 2 * kBeatFrames);
+    CHECK(misplaced(rig, 3 * kBarFrames - kBeatFrames, ring - engine::kBlockFrames, frames, 4) == 0);
+    CHECK(frames == kBarFrames + 2 * kBeatFrames);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: PATTERN QUANTIZE as the menu sets it places the take and the window the ring view draws, in "
+          "an 8-bar pattern")
+{
+    const int unit = GENERATE(1, 3, 4); // the menu's STEP, BAR, PATTERN (project.patternQuantize)
+    CAPTURE(unit);
+    Rig rig(scratch("pattern-quantize"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    // The project reaches the engine as in the app: every edit through the bus's apply hook.
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    auto pattern = std::make_unique<model::Pattern>(rig.bus().project().scenes[0].patterns[0]);
+    pattern->length = 128; // 8 bars (PATTERN LENGTH's edit)
+    const auto slot = edit::patternSlot(base::SceneIndex {0}, base::PatternIndex {0});
+    rig.bus().execute(edit::makeExchange("PATTERN LENGTH", slot, std::move(pattern)));
+    rig.bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize, base::Scope::project(), unit));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    const std::int64_t armAt = 2 * kBarFrames + kBarFrames / 2 + 5612; // just past step 41 (of 128) in bar 3
+    while (frame < armAt)
+        runMarked(host, frame);
+    const auto ring = frame; // RETRO off: the ring starts with REC
+    // The transport's PPQ 0 in input frames: here it starts a block late (the block that installs the project).
+    const auto origin = frame - std::llround(host.feed().ppq * static_cast<double>(kBeatFrames));
+    REQUIRE(origin >= 0);
+    REQUIRE(origin <= engine::kBlockFrames);
+    REQUIRE(rig.cmd("live.arm", 0, 3)); // 1 BAR on track 4
+    // The take's first frame, in input frames: the next step (42: a whole frame), bar line, or the pattern's end.
+    const std::int64_t boundary =
+        origin + (unit == 1 ? std::int64_t {231525} : unit == 3 ? 3 * kBarFrames : 8 * kBarFrames);
+    const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
+    std::vector<std::int64_t> predicted, predictedLength;
+    while (frame < boundary + 2 * kBarFrames && ! (rig.view().liveTrack == 3 && rig.view().liveUnsaved))
+    {
+        if (state() == cap::LiveState::Armed)
+        {
+            predicted.push_back(rig.status().liveNextAt.load());
+            predictedLength.push_back(rig.status().liveNextLength.load());
+        }
+        runMarked(host, frame);
+        rig.settle();
+    }
+    REQUIRE(rig.view().liveTrack == 3);
+    const auto& st = rig.status();
+    REQUIRE_FALSE(predicted.empty());
+    CAPTURE(origin, predicted.front(), predicted.back(), predicted.size(), st.liveStart.load(), st.liveLength.load());
+    CHECK(st.liveLength.load() == kBarFrames);
+    CHECK(predicted.back() == st.liveStart.load()); // the window the ring view drew while armed …
+    std::int64_t off = 0; // … every frame it was armed (to the frame's rounding)
+    for (const auto at : predicted)
+        off = std::max<std::int64_t>(off, std::llabs(at - st.liveStart.load()));
+    CHECK(off <= 1);
+    CHECK(std::ranges::all_of(predictedLength, [](std::int64_t n) { return n == kBarFrames; }));
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, boundary - kBeatFrames, ring - engine::kBlockFrames, frames) == 0);
+    CHECK(frames == kBarFrames + 2 * kBeatFrames);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: armed in the pre-count, the take starts on playback's first frame, where the ring view drew it "
+          "all along, with PATTERN QUANTIZE OFF too, also where PPQ 0 falls between two frames")
+{
+    const int unit = GENERATE(0, 4); // the menu's OFF, PATTERN (project.patternQuantize)
+    // 120: PPQ 0 on a frame; 100.9: in the last frame of a block (63.94 frames in); 93.3: halfway into a frame.
+    const double bpm = GENERATE(120.0, 100.9, 93.3);
+    CAPTURE(unit, bpm);
+    const double beat = 60.0 * 44100.0 / bpm;
+    Rig rig(scratch("pre-count"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    rig.bus().execute(
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize, base::Scope::project(), unit));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, bpm));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 1.0)); // a 1-bar count-in, then PPQ 0
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < kBarFrames / 2)
+        runMarked(host, frame);
+    REQUIRE_FALSE(host.feed().playing); // counting in
+    const auto ring = frame;
+    REQUIRE(rig.cmd("live.arm", 0, 3)); // 1 BAR on track 4
+    const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
+    std::vector<std::int64_t> predicted;
+    while (frame < 4 * kBarFrames && ! (rig.view().liveTrack == 3 && rig.view().liveUnsaved))
+    {
+        if (state() == cap::LiveState::Armed)
+            predicted.push_back(rig.status().liveNextAt.load());
+        runMarked(host, frame);
+        rig.settle();
+    }
+    REQUIRE(rig.view().liveTrack == 3);
+    REQUIRE(host.feed().playing);
+    // Playback's first frame, as the transport starts it (model/MusicTime.h frameOf: the first frame at or after PPQ 0,
+    // a bar of the count-in after frame 0), in input frames: LINE IN arrives a block later (its latency).
+    const auto latency = static_cast<std::int64_t>(rig.status().latency.load());
+    REQUIRE(latency == engine::kBlockFrames);
+    const auto origin = static_cast<std::int64_t>(std::ceil(4.0 * beat - 1e-4)) + latency;
+    CAPTURE(origin, rig.status().liveStart.load(), predicted.size());
+    CHECK(rig.status().liveStart.load() + ring - engine::kBlockFrames == origin); // the ring began a block before REC
+    REQUIRE(predicted.size() > 100); // most of the count-in
+    for (const auto at : predicted) // drawn there the whole count-in, to the frame, not at NOW
+        CHECK(at == rig.status().liveStart.load());
+    const auto margin = static_cast<std::int64_t>(beat + 0.5), length = static_cast<std::int64_t>(4.0 * beat + 0.5);
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, origin - margin, ring - engine::kBlockFrames, frames) == 0);
+    CHECK(frames == length + 2 * margin);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a LIVE ARM the engine's message queue has no room for is refused and holds no slot; the next "
+          "arm's id follows the last one sent")
+{
+    Rig rig(scratch("lost-arm"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.load(0, 5, "other"));
+    REQUIRE(rig.cmd("track.copy", 0, 5, 1));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < 8 * engine::kBlockFrames)
+        runMarked(host, frame);
+    rig.settle();
+    // The queue full (the engine's blocks late): the arm is lost, so no echo could ever free its slot.
+    int posted = 0;
+    while (posted < 10000 && host.bridge().transport(engine::TransportCmd::SetTempo, 120.0))
+        ++posted;
+    REQUIRE(posted < 10000);
+    CHECK_FALSE(rig.router.command({"live.arm", 0, 3, 0}));
+    rig.settle();
+    CHECK(rig.cmd("track.paste", 0, 3, 1)); // nothing held
+    // Room again: the next REC is sent, numbered 1 (the lost one took no number), and the engine echoes it.
+    while (frame < 16 * engine::kBlockFrames)
+        runMarked(host, frame);
+    REQUIRE(rig.cmd("live.arm", 0, 4));
+    CHECK_FALSE(rig.cmd("track.paste", 0, 4, 1)); // on its way
+    runMarked(host, frame);
+    rig.settle();
+    CHECK(rig.status().liveArmAck.load() == 1);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Armed);
+    REQUIRE(rig.cmd("live.disarm"));
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a full queue at screen open retries LIVE mode and RETRO before REC")
+{
+    Rig rig(scratch("retro-resume"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.load(0, 5, "other"));
+    REQUIRE(rig.cmd("track.copy", 0, 5, 1));
+    const auto& live = host.engine().sampling().live();
+    const auto fill = [&] {
+        int posted = 0;
+        while (posted < 10000 && host.bridge().transport(engine::TransportCmd::SetTempo, 120.0))
+            ++posted;
+        REQUIRE(posted < 10000);
+    };
+    fill();
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, 0));
+    CHECK_FALSE(rig.cmd("live.arm", 0, 3));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    REQUIRE(host.engine().sampling().hub() == rig.view().hub);
+    CHECK(live.mode());
+    CHECK(live.retro());
+    CHECK(live.lengthIndex() == 2);
+
+    // With a hub already installed, a setting lost on the way to the engine must reach it before the next arm,
+    // even when REC arrives before the next UI frame.
+    fill();
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 0));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, 4));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    runBlock(host);
+    CHECK_FALSE(live.retro());
+    CHECK(live.lengthIndex() == 6);
+    CHECK(rig.status().liveArmAck.load() == 1);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Armed);
+
+    // A missed STOP goes through before the next REC, once there is space in the queue.
+    fill();
+    REQUIRE(rig.cmd("live.disarm"));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Idle);
+    // Close and immediately reopen before the queued arm reaches the engine. Keep its slot until the echo.
+    REQUIRE(rig.cmd("live.arm", 0, 4));
+    fill();
+    REQUIRE(rig.cmd("live.screen", 0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    CHECK_FALSE(rig.cmd("track.paste", 0, 4, 1));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    rig.settle();
+    CHECK(live.mode());
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Idle);
+    REQUIRE(rig.cmd("track.paste", 0, 4, 1));
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    runBlock(host);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Armed);
+
+    // Closing the screen must still cancel the arm if the queue was full when the user left.
+    fill();
+    REQUIRE(rig.cmd("live.screen", 0));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    CHECK_FALSE(live.mode());
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Idle);
+}
+
+TEST_CASE("live take: following AUDIO IN, the ring view's bars run at the followed tempo the BPM readout shows, steady "
+          "while the follower steers the block's tempo")
+{
+    Rig rig(scratch("followed-tempo"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    runMarked(host, frame);
+    rig.settle();
+    CHECK(rig.view().bpm == 120.0); // INTERNAL: the stored tempo
+    host.engine().midi().setSyncSource(engine::midi_rt::SyncSource::AudioIn);
+    engine::midi_rt::BeatGrid g;
+    g.valid = true;
+    g.bpm = 90.0;
+    g.beatFrame = 0.0;
+    g.beatInBar = 1;
+    g.mode = engine::midi_rt::BeatGrid::Beat;
+    host.engine().midi().hub().publishAudioGrid(g);
+    while (frame < 3 * 44100) // locked on
+        runMarked(host, frame);
+    // 10 ms later beats: steered over the next second and a half, the block's tempo off 90 by up to 2 %.
+    g.beatFrame = 0.010 * 44100.0;
+    host.engine().midi().hub().publishAudioGrid(g);
+    double lo = 1e9, hi = 0.0;
+    int frames = 0, steady = 0;
+    for (int b = 0; b < 1000; ++b)
+    {
+        runMarked(host, frame);
+        const double block = host.engine().transport().effectiveBpm();
+        lo = std::min(lo, block);
+        hi = std::max(hi, block);
+        if (b % 8 == 0)
+        {
+            rig.settle();
+            ++frames;
+            steady += rig.view().bpm == 90.0 ? 1 : 0;
+        }
+    }
+    CAPTURE(lo, hi);
+    REQUIRE(hi - lo > 0.05); // the follower did steer
+    CHECK(steady == frames);
+    CHECK(host.feed().bpm == 120.0f); // the stored tempo, not what the view runs at
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: following AUDIO IN, a take lasts its bar at the followed tempo, not at the tempo the follower "
+          "steered the block it started in to; the ring view's window had that length all along")
+{
+    Rig rig(scratch("followed-length"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    rig.bus().execute( // PATTERN QUANTIZE BEAT: the take starts within a beat, while the follower still steers
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize, base::Scope::project(), 2));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    runMarked(host, frame);
+    host.engine().midi().setSyncSource(engine::midi_rt::SyncSource::AudioIn);
+    engine::midi_rt::BeatGrid g;
+    g.valid = true;
+    g.bpm = 90.0;
+    g.beatFrame = 0.0;
+    g.beatInBar = 1;
+    g.mode = engine::midi_rt::BeatGrid::Beat;
+    host.engine().midi().hub().publishAudioGrid(g);
+    while (frame < 3 * 44100) // locked on
+        runMarked(host, frame);
+    g.beatFrame = 0.010 * 44100.0; // 10 ms later beats: the follower steers the block's tempo off 90
+    host.engine().midi().hub().publishAudioGrid(g);
+    runMarked(host, frame);
+    const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
+    REQUIRE(rig.cmd("live.arm", 0, 3)); // 1 BAR on track 4
+    std::vector<std::int64_t> predictedLength;
+    double startBpm = 0.0;
+    while (frame < 6 * 44100 && state() != cap::LiveState::Recording)
+    {
+        if (state() == cap::LiveState::Armed)
+            predictedLength.push_back(rig.status().liveNextLength.load());
+        runMarked(host, frame);
+        rig.settle();
+        startBpm = host.engine().transport().effectiveBpm(); // the tempo of the block just run
+    }
+    REQUIRE(state() == cap::LiveState::Recording);
+    CAPTURE(startBpm);
+    REQUIRE(std::fabs(startBpm - 90.0) > 0.05); // the take started in a steered block
+    constexpr std::int64_t kBar = 117600;        // 4 × 60 / 90 × 44,100 frames
+    const auto& st = rig.status();
+    CHECK(st.liveLength.load() == kBar);
+    CHECK(st.liveMargin.load() == 29400); // a beat at 90
+    CHECK(st.liveBpm.load() == 90.0f);
+    REQUIRE_FALSE(predictedLength.empty());
+    CHECK(std::ranges::all_of(predictedLength, [](std::int64_t n) { return n == kBar; }));
+    REQUIRE(rig.cmd("live.disarm"));
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: REC LENGTH 1/4 BAR … 8 BARS reach the live sampler as 1 … 32 beats")
+{
+    Rig rig(scratch("length"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.cmd("live.screen", 1));
+    constexpr std::array<double, 6> kBars {0.25, 0.5, 1, 2, 4, 8};
+    for (int v = 5; v >= 0; --v)
+    {
+        REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, v));
+        runBlock(host);
+        const int index = host.engine().sampling().live().lengthIndex();
+        REQUIRE(index >= 0);
+        REQUIRE(index < engine::taps::kLiveManual);
+        CHECK(engine::taps::kLiveBeats[static_cast<std::size_t>(index)] == 4.0 * kBars[static_cast<std::size_t>(v)]);
+    }
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a RETRO take pressed before the ring holds a bar still ends at the bar line; the frames from "
+          "before the ring are silent")
+{
+    Rig rig(scratch("retro-short"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    // RETRO on (the ring starts) three quarters into the first bar, REC at once: the bar line is a beat away.
+    const auto r = retroTake(rig, host, 3 * kBeatFrames, 3 * kBeatFrames + 2 * engine::kBlockFrames);
+    REQUIRE(r.builtFrame > 0);
+    const auto ring = r.retroFrame; // input frame of the ring's frame 0
+    CAPTURE(ring, r.armFrame, r.builtFrame, r.start, r.length, r.margin, r.latency);
+    // The window still ends at the bar line, so it begins before the ring did; complete a beat past the bar line.
+    CHECK(r.length == kBarFrames);
+    CHECK(ring + r.start + r.length - r.latency == kBarFrames);
+    CHECK(r.builtFrame >= ring + r.start + r.length + r.margin);
+    CHECK(r.builtFrame < ring + r.start + r.length + r.margin + 2 * engine::kBlockFrames);
+    // Before the ring started there is nothing: those frames are silence; the rest are the input, in place (the ring's
+    // first frame is LINE IN's of a block earlier).
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, -kBeatFrames, ring - engine::kBlockFrames, frames) == 0);
+    CHECK(frames == r.length + 2 * r.margin);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a first take whose window starts less than a beat into the ring keeps its window a beat into "
+          "the take")
+{
+    Rig rig(scratch("first-take"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    // RETRO off: REC three and a half beats in allocates the ring; the bar line is half a beat later.
+    const auto r = retroTake(rig, host, 0, 7 * kBeatFrames / 2, false);
+    REQUIRE(r.builtFrame > 0);
+    const auto ring = r.retroFrame;
+    CAPTURE(ring, r.builtFrame, r.start, r.length, r.margin, r.latency);
+    CHECK(ring + r.start - r.latency == kBarFrames); // the window starts at the bar line
+    CHECK(r.start < r.margin);                       // less than a beat into the ring
+    // The leading beat before the ring is silence; the window is the second bar, a beat into the take, where the
+    // loop's START (margin + nudge) and NORMALIZE look for it.
+    std::int64_t frames = 0;
+    CHECK(misplaced(rig, kBarFrames - kBeatFrames, ring - engine::kBlockFrames, frames) == 0);
+    CHECK(frames == r.length + 2 * r.margin);
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a source change silences only the unavailable history and trailing margin in the written WAV")
+{
+    Rig r(scratch("source-history"));
+    r.arm(0, 3, true);
+    auto& st = r.status();
+    st.changeSource(3200);
+    st.liveSeq = 1;
+    st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
+    st.writeFinished({1, 2000, 4000, 500, 3, 0, 2, 3200});
+    st.changeSource(6200);
+    st.changeSource(6400); // returning to the original source cannot restore a continuous margin
+    r.settle();
+    const auto* b = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
+    REQUIRE(b != nullptr);
+    REQUIRE(b->frames == 5000);
+    for (int channel = 0; channel < 2; ++channel)
+    {
+        int wrong = 0;
+        for (int i = 0; i < 5000; ++i)
+        {
+            const int frame = 1500 + i;
+            const double gain = frame < 3200 || frame >= 6200 ? 0.0 : (frame < 6000 ? 0.25 : 0.8);
+            const double want = gain * (channel == 0 ? 1.0 : 0.5) * std::sin(0.01 * frame);
+            if (std::abs(static_cast<double>(dsp::sampleAt(*b, channel, i)) - want) > 0.0001)
+                ++wrong;
+        }
+        CHECK(wrong == 0);
+    }
+}
+
+TEST_CASE("live take: the stored region, engine and reopened project play just the nudged window")
+{
+    const auto dir = scratch("window");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    Rig r(dir, &doc.bus(), &doc);
+    app::EngineHost host {2, 0, 44100.0};
+    r.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    r.arm(0, 3);
+    r.finishLive();
+    const auto check = [&](std::int64_t start) {
+        r.router.frame(0);
+        runBlock(host);
+        const auto& p = r.track(0, 3).playback;
+        CHECK(p.start == start);
+        CHECK(p.loopStart == start);
+        CHECK(p.length == 4000);
+        const auto& region = host.engine().playback(0, 3).region;
+        CHECK(region.start == start);
+        CHECK(region.loopStart == start);
+        CHECK(region.length == 4000);
+    };
+    check(500);
+    const auto* sample = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
+    REQUIRE(sample != nullptr);
+    REQUIRE(sample->frames == 5000);
+    REQUIRE(host.bridge().installSample(0, 3, sample));
+    runBlock(host);
+    const auto playPad = [&](std::int64_t start) {
+        REQUIRE(host.bridge().postNote({.pad = 3, .track = 3, .velocity = 127}));
+        runBlock(host);
+        const auto& voice = host.engine().sources().sample(3).voice();
+        REQUIRE(voice.mainActive());
+        CHECK(voice.position() == start + engine::kBlockFrames);
+        for (int k = 1; k < 62; ++k)
+            runBlock(host);
+        REQUIRE(voice.mainActive());
+        runBlock(host); // 4032 frames, past the region and still inside the padded file
+        CHECK_FALSE(voice.mainActive());
+    };
+    playPad(500);
+    REQUIRE(r.cmd("live.nudge", -700));
+    check(0);
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 125));
+    check(625);
+    REQUIRE(r.bus().undo());
+    check(0);
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == -500.0f);
+    REQUIRE(r.bus().redo());
+    check(625);
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == 125.0f);
+    playPad(625);
+    REQUIRE(r.cmd("live.save"));
+    const auto saved = doc.projectsDir() / "Take.sixteen";
+    REQUIRE(doc.saveAs(saved));
+    REQUIRE(doc.open(saved));
+    REQUIRE_FALSE(r.track(0, 3).playback.sample.empty());
+    for (int i = 0; i < 8; ++i)
+    {
+        runBlock(host);
+        host.collect();
+    }
+    check(625);
+    playPad(625);
+    r.bus().setApplyHook({});
+}
+
+TEST_CASE("live take: a second take cannot change the first one's region during decoding")
+{
+    Rig r(scratch("two-windows"));
+    r.arm(0, 3);
+    auto& st = r.status();
+    st.liveSeq = 2;
+    st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
+    st.liveTrack = 4;
+    st.writeFinished({1, 2000, 4000, 500, 3, 0, 2, 0, -125});
+    st.writeFinished({2, 8000, 1000, 250, 4, 0, 1});
+    r.settle();
+    CHECK(r.track(0, 3).playback.start == 375);
+    CHECK(r.track(0, 3).playback.loopStart == 375);
+    CHECK(r.track(0, 3).playback.length == 4000);
+    CHECK(r.track(0, 4).playback.start == 250);
+    CHECK(r.track(0, 4).playback.length == 1000);
+}
+
+TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV margins", "[retro]")
+{
+    const auto dir = scratch("retro-project-history");
+    app::Document::Config dc;
+    dc.dataDir = dir;
+    dc.autosave = false;
+    app::Document doc(dc);
+    (void) doc.start(0);
+    app::EngineHost host {2, 0, 44100.0};
+    Rig r(dir, &doc.bus(), &doc);
+    r.ctx.engine = &host;
+    r.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(r.bus().project());
+    const auto* pv = static_cast<const gui::screens::ProjectView*>(r.router.view("project"));
+    REQUIRE(pv != nullptr);
+    REQUIRE(pv->source != nullptr);
+    auto& src = *pv->source;
+    const auto create = [&](const std::string& name) {
+        bool ok = false;
+        src.create(name, [&](bool k, std::string) { ok = k; });
+        REQUIRE(ok);
+        doc.bus().flush();
+        r.router.frame(0);
+        for (int i = 0; i < 8; ++i)
+        {
+            runBlock(host);
+            host.collect();
+        }
+    };
+    create("First");
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveRetro, 1));
+    REQUIRE(r.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < 2 * kBarFrames)
+        runMarked(host, frame);
+    const auto* hub = r.view().hub;
+    REQUIRE(hub != nullptr);
+    const auto cut = hub->ring.head();
+    REQUIRE(cut >= 2 * kBarFrames);
+    REQUIRE(r.cmd("live.screen", 0));
+    create("Second");
+    REQUIRE(r.view().hub == hub);
+    // Project installation is spread over several blocks. The capture reset follows the last
+    // install in the bridge queue, after the old project's input and before the next arm.
+    const auto first = r.status().sourceStart.load();
+    REQUIRE(first >= cut);
+    REQUIRE(first < hub->ring.head());
+    REQUIRE(r.cmd("live.screen", 1));
+    REQUIRE(r.cmd("live.arm", 0, 3));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    frame = 0;
+    for (int i = 0; i < 400; ++i)
+        runMarked(host, frame);
+    r.settle();
+    REQUIRE(r.view().liveUnsaved);
+    // Only the trailing margin has input from Second. The previous bar and leading margin
+    // are silent, despite a full ring window of marked audio remaining from First.
+    std::int64_t frames = 0;
+    CHECK(misplaced(r, -kBarFrames - kBeatFrames, 0, frames) == 0);
+    CHECK(frames == kBarFrames + 2 * kBeatFrames);
+    r.bus().setApplyHook({});
+}
+
+TEST_CASE("live take: saving the last pad leaves earlier takes guarded until SAVE ALL LIVE TAKES", "[retro]")
+{
+    const auto dir = scratch("retro-many");
+    app::Document::Config dc;
+    dc.dataDir = dir;
+    dc.autosave = false;
+    app::Document doc(dc);
+    (void) doc.start(0);
+    Rig r(dir, &doc.bus(), &doc);
+    const auto* pv = static_cast<const gui::screens::ProjectView*>(r.router.view("project"));
+    REQUIRE(pv != nullptr);
+    REQUIRE(pv->source != nullptr);
+    auto& src = *pv->source;
+    bool ok = false;
+    src.create("First", [&](bool k, std::string) { ok = k; });
+    REQUIRE(ok);
+    doc.bus().flush();
+    REQUIRE(r.cmd("sampling.screen", 1));
+    r.sampleTake(0, 1);
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveRetro, 1));
+    for (const int track : {3, 4})
+    {
+        r.arm(0, track);
+        r.finishLive();
+        REQUIRE(r.view().liveUnsaved);
+    }
+    REQUIRE(r.cmd("live.save"));
+    CHECK_FALSE(r.view().liveUnsaved);
+    CHECK(r.view().otherLiveUnsaved);
+    CHECK(r.view().unsaved == ((1u << 1) | (1u << 3)));
+    src.create("Second", [&](bool k, std::string) { ok = k; });
+    REQUIRE_FALSE(ok);
+    CHECK(src.currentName() == "First");
+    REQUIRE(r.cmd("live.saveAll"));
+    CHECK_FALSE(r.view().otherLiveUnsaved);
+    CHECK(r.view().unsaved == (1u << 1)); // SAMPLING/EDIT is independent
+    CHECK_FALSE(r.cmd("live.saveAll"));
+    src.create("Second", [&](bool k, std::string) { ok = k; });
+    CHECK(ok);
 }

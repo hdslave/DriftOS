@@ -309,7 +309,7 @@ TEST_CASE("transport.sync: the correction hook may change the effective tempo an
     struct Hook
     {
         double bpm = 0, phase = 0;
-        static void fn(void* u, double, double& b, double& p) noexcept
+        static void fn(void* u, double, double& b, double& p, double&) noexcept
         {
             auto* h = static_cast<Hook*>(u);
             if (h->bpm > 0)
@@ -332,6 +332,60 @@ TEST_CASE("transport.sync: the correction hook may change the effective tempo an
     t.setCorrection(nullptr, nullptr);
     c = block(t);
     CHECK(c.bpm == 120.0);
+}
+
+TEST_CASE("transport.sync: a bar lasts at the followed tempo the hook names, without the steer it puts on the "
+          "effective tempo; at startAt's tempo; at the stored tempo, without a nudge, when nothing is followed",
+          "[transport]")
+{
+    Transport t;
+    t.prepare(44100.0);
+    t.setTempo(100.0);
+    struct Hook
+    {
+        double bpm = 0, tempo = 0;
+        static void fn(void* u, double, double& b, double&, double& tempo) noexcept
+        {
+            auto* h = static_cast<Hook*>(u);
+            if (h->bpm > 0)
+                b = h->bpm;
+            tempo = h->tempo;
+        }
+    } hook;
+    t.command({TransportCmd::Play, 0});
+    auto c = block(t);
+    CHECK(c.barBpm == 100.0);
+    t.setNudge(1, 0.03f); // a nudge moves the phase: the effective tempo, not the bars'
+    c = block(t);
+    CHECK(c.bpm > 102.9);
+    CHECK(c.barBpm == 100.0);
+    t.setNudge(0, 0.03f);
+    t.setCorrection(&Hook::fn, &hook);
+    hook.bpm = 122.4; // 120 steered 2 % ahead to catch up with the clock
+    hook.tempo = 120.0;
+    c = block(t);
+    CHECK(c.bpm == 122.4);
+    CHECK(c.barBpm == 120.0);
+    CHECK(t.barBpm() == 120.0);
+    hook.bpm = 117.6; // a block that names no tempo (a lost clock keeps its rate): the last one stays
+    hook.tempo = 0.0;
+    c = block(t);
+    CHECK(c.bpm == 117.6);
+    CHECK(c.barBpm == 120.0);
+    t.setCorrection(nullptr, nullptr);
+    c = block(t);
+    CHECK(c.bpm == 100.0);
+    CHECK(c.barBpm == 100.0);
+    t.setCorrection(&Hook::fn, &hook); // a new follow: the last one's tempo is gone; none named, the steered one
+    hook.bpm = 126.0;
+    c = block(t);
+    CHECK(c.bpm == 126.0);
+    CHECK(c.barBpm == 126.0);
+    hook.bpm = 0.0;
+    t.startAt(0.0, 0.0, 133.7); // a MIDI Start, at the follower's tempo
+    c = block(t);
+    CHECK(c.bpm == 133.7);
+    CHECK(c.barBpm == 133.7);
 }
 
 TEST_CASE("transport.tempo: the clock's BPM range is the project.tempo catalogue row", "[transport]")

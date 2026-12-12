@@ -1371,10 +1371,15 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     st.ringChannels = 1;
     st.liveSeq = 1;
     st.liveState = static_cast<std::int32_t>(base::capture::LiveState::Done);
+    st.writeFinished({1, 2000, 4000, 500, 3, 0, 1}); // the record the take is built from (mono)
+    st.liveArmAck = 1; // the engine had the arm (its echo): the take ran between two frames, never seen armed
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();
-    CHECK(a.bus.project().scenes[0].tracks[3].playback.length == 5000);
+    const auto& region = a.bus.project().scenes[0].tracks[3].playback;
+    CHECK(region.start == 500);
+    CHECK(region.loopStart == 500);
+    CHECK(region.length == 4000); // one beat on each side of the WAV is for NUDGE only
     v = a.view<gui::screens::SamplingView>("sampling");
     CHECK(v->liveTrack == 3);
     CHECK(v->liveUnsaved);

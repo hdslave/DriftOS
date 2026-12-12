@@ -2,11 +2,12 @@
 // called directly): view "sampling", kept current by the app's sampling session. Null = no sampler (the screens show
 // their empty state; REC still sends its command).
 //   hub        the capture hub (ring + status; base/rt/CaptureHub.h): the INPUT meter, the growing take, the ring
-//              view. Null until the first REC / arm allocated the ring.
+//              view. Null until the first REC / arm, or RETRO on with LIVE SAMPLING open, allocated the ring.
 //   unsaved    bit t = track t (0-based) of the current scene plays an unsaved take (RECORDED TEMP., SMP-010): the
 //              leave question (UID-784)
 //   liveTrack  the live take's track (0-based), −1 = none; liveUnsaved = it is not saved yet (UNSAVED TAKE, UID-789)
-//   bpm / ppq / playing   the transport (the ring view's bar lines; stopped = frozen)
+//   bpm / ppq / playing   the transport (the ring view's bar lines; stopped = frozen); bpm = the tempo the bars run
+//              at: a followed source's as the BPM readout shows it, else the stored tempo
 //   settings   the session values the screens' columns show (sampling.* / live.*: no catalogue row, v1 session
 //              state), indexed by SamplingSetting; the screens write them with `sampling.set` (sampling/Commands.md)
 #pragma once
@@ -39,7 +40,7 @@ struct SamplingView
     const base::capture::CaptureHub* hub = nullptr;
     std::uint32_t unsaved = 0; // bit t = track t of the current scene
     int liveTrack = -1;
-    bool liveUnsaved = false;
+    bool liveUnsaved = false, otherLiveUnsaved = false; // another live take, in any scene
     bool liveCanNormalize = false;
     bool liveCanOverdub = false, overdubActive = false, overdubBuilding = false, liveCanUndoLayer = false;
     double bpm = 120, ppq = 0;

@@ -3,15 +3,16 @@
 // geometry (rail · INPUT meter · editor · overview), SCENE | PATTERN enabled (live sampling follows pattern changes).
 //   - Rail (compact, five items): REC (Rec Toggle: off / armed blinking — starts at the next pattern-quantize
 //     boundary — / recording), SOURCE (the sampler's input: the side's tag and the source; opens the SOURCE picker,
-//     gui/popups/SourcePicker.h, not while a take records), SOFT LIMITER, UNLOAD (the take leaves the track,
-//     undoable), LAST TAKE (SAVE or NORMALIZE; disabled with no take).
+//     gui/popups/SourcePicker.h, not while a take records or a RETRO take is armed), SOFT LIMITER, UNLOAD (the take
+//     leaves the track, undoable), LAST TAKE (SAVE or NORMALIZE; disabled with no take).
 //   - The RingView (gui/widgets/RingView.h: 6 bars back, 2 forward of NOW at 75 %, bar lines, the pending take
 //     region, the countdown chip) and the TakeStrip (LAST TAKE, its window offset by NUDGE, `NUDGE +12 ms`).
 //   - Knobs TRACK (live.track, the selected track on entry; SHIFT + knob 1 = SOURCE, SAMPLING/EDIT's, as the
 //     sub-readout), REC LENGTH, LOOP AFTER REC, NUDGE (shown in ms, one 64-frame step per detent, one frame with
 //     SHIFT; the take window follows live, SMP-024), RETRO (live.retro: REC takes the REC LENGTH that ends at the
-//     next boundary, already played; the ring view shows that window behind NOW and a RETRO tag; every take is
-//     written to <library>/Recordings), MONITOR LEVEL (project.monitorVolume).
+//     next PATTERN QUANTIZE boundary, so most or all of it has played; the ring view draws that window ending at the
+//     boundary, and a RETRO tag; every take is written to <library>/Recordings), MONITOR LEVEL
+//     (project.monitorVolume).
 //   - An `UNSAVED TAKE` badge (top right of the ring view) stays until the take is saved (UID-789).
 // While the screen is open live mode and the input monitor are on (`live.screen`); both go off when it closes. The
 // REC key arms / disarms like the rail item. The sampler is the app's (the "sampling" view, sampling/Commands.md).
@@ -32,6 +33,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace gui::screens
 {
@@ -45,7 +47,22 @@ using smp::LiveState;
 
 constexpr int kRailRec = 0, kRailSource = 1, kRailLimiter = 2, kRailUnload = 3, kRailSave = 4;
 constexpr int kColTrack = 0;
-constexpr float kLiveBars[] = {0.25f, 0.5f, 1, 2, 4, 8}; // live.length
+
+// SOURCE is fixed while a take records (SMP-001), while a RETRO take is armed (its window is filling) and while an
+// overdub is armed or recording (the engine holds the ring on its source then too): the rail item, its look, SHIFT +
+// knob 1, and a SOURCE picker still open when REC lands (REC passes popups).
+bool liveSourceLocked(ScreenHost& host)
+{
+    const smp::Settings settings(&host);
+    const auto* v = settings.view();
+    const auto* hb = v != nullptr ? v->hub : nullptr;
+    if (hb == nullptr)
+        return false;
+    const auto ls = static_cast<LiveState>(hb->status.liveState.load(std::memory_order_acquire));
+    const auto od = static_cast<base::capture::OverdubState>(hb->status.overdubState.load(std::memory_order_acquire));
+    return ls == LiveState::Recording || (ls == LiveState::Armed && settings.get(kLiveRetro) != 0) ||
+           od == base::capture::OverdubState::Armed || od == base::capture::OverdubState::Recording;
+}
 
 class LiveSampling final : public Widget, public RailOwner, public StripOwner
 {
@@ -78,6 +95,7 @@ public:
         return hb != nullptr ? static_cast<LiveState>(hb->status.liveState.load(std::memory_order_acquire))
                              : LiveState::Idle;
     }
+    bool sourceLocked() const { return host_ != nullptr && liveSourceLocked(*host_); }
     bool hasTake() const noexcept
     {
         const auto* v = settings_.view();
@@ -95,7 +113,8 @@ public:
         const auto* hb = hub();
         input_.update(hb, ctx.nowMs);
         smp::drawInputMeter(dl, ctx, input_, -120.0f);
-        // The ring view: the hub's ring and live status, the transport's tempo and position.
+        // The ring view: the hub's ring and live status, the transport's position and the tempo the bars run at (the
+        // view's: a followed source's shown tempo, else the stored one).
         const auto* v = settings_.view();
         LiveSamplingFeed f;
         f.ring = hb != nullptr ? &hb->ring : nullptr;
@@ -107,11 +126,14 @@ public:
         if (hb != nullptr)
         {
             const auto& s = hb->status;
+            f.sourceStart = s.sourceStart.load(std::memory_order_acquire);
             f.takeStart = s.liveStart.load(std::memory_order_relaxed);
             f.takeLength = s.liveLength.load(std::memory_order_relaxed);
+            f.nextAt = s.liveNextAt.load(std::memory_order_relaxed);
+            f.nextLength = s.liveNextLength.load(std::memory_order_relaxed);
+            f.nextBars = s.liveNextBars.load(std::memory_order_relaxed);
+            f.takeBars = s.liveBars.load(std::memory_order_relaxed);
         }
-        const int lengthIndex = std::clamp(static_cast<int>(std::lround(settings_.get(kLiveLength))), 0, 5);
-        f.bars = kLiveBars[lengthIndex];
         f.retro = settings_.get(kLiveRetro) != 0;
         f.colour = padInk(*host_, target() + 1);
         ring_.setFeed(f);
@@ -154,9 +176,16 @@ public:
         case kRailRec:
             toggleRec();
             return true;
-        case kRailSource: // fixed while a take records (SMP-001)
-            if (liveState() != LiveState::Recording)
-                popups::openSourcePicker(*host_, popups::samplingSourceRequest(*host_, "LIVE SAMPLING SOURCE"));
+        case kRailSource: // fixed while a take records, a RETRO take is armed or an overdub runs (sourceLocked)
+            if (! sourceLocked())
+            {
+                auto request = popups::samplingSourceRequest(*host_, "LIVE SAMPLING SOURCE");
+                request.write = [host = host_, write = std::move(request.write)](int code) {
+                    if (! liveSourceLocked(*host))
+                        write(code);
+                };
+                popups::openSourcePicker(*host_, std::move(request));
+            }
             return true;
         case kRailUnload:
             if (const auto* v = settings_.view(); v != nullptr && v->liveTrack >= 0) // hasTake()
@@ -166,18 +195,21 @@ public:
             }
             return true;
         case kRailSave:
-            if (hasTake())
+            if (const auto* view = settings_.view(); view != nullptr && (view->liveTrack >= 0 || view->otherLiveUnsaved))
             {
                 ListRequest request;
                 request.title = "LAST TAKE";
-                const auto* view = settings_.view();
-                request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view != nullptr && view->liveCanNormalize},
-                                 {view != nullptr && view->overdubActive ? "CANCEL OVERDUB" : "OVERDUB", {}, {}, 2,
-                                  view != nullptr && (view->liveCanOverdub || view->overdubActive)},
-                                 {"UNDO LAYER", {}, {}, 3, view != nullptr && view->liveCanUndoLayer}};
+                if (view->liveTrack >= 0)
+                    request.items = {{"SAVE", {}, {}, 0}, {"NORMALIZE", {}, {}, 1, view->liveCanNormalize},
+                                     {view->overdubActive ? "CANCEL OVERDUB" : "OVERDUB", {}, {}, 2,
+                                      view->liveCanOverdub || view->overdubActive},
+                                     {"UNDO LAYER", {}, {}, 3, view->liveCanUndoLayer}};
+                if (view->otherLiveUnsaved)
+                    request.items.push_back({"SAVE ALL LIVE TAKES", {}, {}, 4});
                 auto* host = host_;
                 request.onChoose = [host](int, const ListItem& item) {
-                    constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub", "live.undoLayer"};
+                    constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub",
+                                                            "live.undoLayer", "live.saveAll"};
                     if (item.value >= 0 && static_cast<std::size_t>(item.value) < std::size(commands))
                         host->command({commands[item.value], 0, 0, 0});
                 };
@@ -194,10 +226,15 @@ public:
             return;
         if (index == kRailLimiter)
             st.onColour = theme::palette(host_->state().skin).warn;
-        else if (index == kRailUnload || index == kRailSave)
+        else if (index == kRailUnload)
             st.disabled = ! hasTake();
+        else if (index == kRailSave)
+        {
+            const auto* v = settings_.view();
+            st.disabled = v == nullptr || (v->liveTrack < 0 && ! v->otherLiveUnsaved);
+        }
         else if (index == kRailSource)
-            st.disabled = liveState() == LiveState::Recording;
+            st.disabled = sourceLocked();
     }
     bool railDraw(int index, const RailItemSpec&, const RailItemState& st, DrawList& dl,
                   const UiContext& ctx) const override
@@ -266,9 +303,9 @@ public:
             return false;
         if (column0 == kColTrack)
         {
-            if (host_->state().shift) // SHIFT + knob 1: the SOURCE, fixed while a take records (SMP-001)
+            if (host_->state().shift) // SHIFT + knob 1: the SOURCE (sourceLocked: fixed)
             {
-                if (liveState() != LiveState::Recording)
+                if (! sourceLocked())
                 {
                     const auto& source = smp::settingColumns()[kSmpSource];
                     settings_.set(kSmpSource, source.clamp(settings_.get(kSmpSource) + static_cast<float>(detents)));
@@ -298,7 +335,7 @@ private:
         TakeStripModel m;
         m.colour = f.colour;
         const auto* hb = hub();
-        if (hb == nullptr || f.takeStart < 0 || f.takeLength <= 0)
+        if (hb == nullptr || f.takeLength <= 0) // a RETRO window may begin before the ring (start < 0)
             return m;
         const double window = 8.0 * 4.0 * 60.0 / f.bpm * f.sampleRate;
         const auto now = ring_.nowFrame();

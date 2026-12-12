@@ -24,8 +24,8 @@
 //               edge (ctx.startedThisBlock) and restartedThisBlock() (MIDI clock out sends Stop, then Start)
 //
 // Per block (advance): ctx.ppqStart/ppqEnd = [p0, p1) of this block (equal while stopped or paused), ctx.bpm = the
-// effective tempo (nudge applied), ctx.playing, ctx.startedThisBlock / stoppedThisBlock (Playing entered / left),
-// ctx.hardStopThisBlock (= hardStopThisBlock()).
+// effective tempo (nudge applied), ctx.barBpm = barBpm(), ctx.playing, ctx.startedThisBlock / stoppedThisBlock
+// (Playing entered / left), ctx.hardStopThisBlock (= hardStopThisBlock()).
 // The block in which a pre-count reaches 0 is a Playing block with ppqStart < 0 < ppqEnd: playback starts on frame
 // startFrame() = frameOf(0, p0, ppqPerFrame) (176,400 frames after a 2-bar pre-count at 120 BPM, 44.1 kHz).
 #pragma once
@@ -52,8 +52,9 @@ enum class State : std::uint8_t
 };
 
 // External tempo/phase correction (SYN-012): called once per block before the position advances; it may change
-// the effective BPM (`bpm`, in and out) and request a phase jump in quarters (`phase`, 0 = none). Null = internal clock.
-using CorrectionFn = void (*)(void* user, double ppq, double& bpm, double& phase) noexcept;
+// the effective BPM (`bpm`, in and out), request a phase jump in quarters (`phase`, 0 = none) and name the followed
+// tempo the effective BPM steers around to hold the phase (`tempo`, 0 = the last one stays). Null = internal clock.
+using CorrectionFn = void (*)(void* user, double ppq, double& bpm, double& phase, double& tempo) noexcept;
 
 class Transport
 {
@@ -71,6 +72,7 @@ public:
         correctionUser_ = user;
         rebase();
         syncBpm_ = 0.0;
+        syncTempo_ = 0.0;
         updateRate();
     }
     void startAt(double ppq, double frame, double bpm) noexcept; // above; bpm ≤ 0 keeps the rate
@@ -83,6 +85,10 @@ public:
     {
         return (syncBpm_ > 0.0 ? syncBpm_ : bpm_) * (1.0 + nudgeDir_ * static_cast<double>(nudgeAmount_));
     }
+    // The tempo a bar lasts at: while a clock is followed, its tempo (the hook's or startAt's) without the steer
+    // that holds its phase (the steered one until it names one); else the stored tempo. No nudge (it moves the
+    // phase). What a take of bars is sized at.
+    double barBpm() const noexcept { return syncBpm_ > 0.0 ? (syncTempo_ > 0.0 ? syncTempo_ : syncBpm_) : bpm_; }
     double ppqPerFrame() const noexcept { return ppf_; }    // effective, quarters per frame
     double sampleRate() const noexcept { return sampleRate_; }
     int nudge() const noexcept { return nudgeDir_; }
@@ -93,7 +99,7 @@ public:
     bool hardStopThisBlock() const noexcept { return stopEdge_ == StopAction::All; }
     bool locatedThisBlock() const noexcept { return locatedEdge_; } // the position jumped (Locate, Stop to 0, Play)
     bool preCountThisBlock() const noexcept { return preCountBlock_; } // the block was (entirely) pre-count
-    int startFrame() const noexcept { return startFrame_; }          // frame of the start edge (0 unless pre-count)
+    int startFrame() const noexcept { return startFrame_; }          // frame of the start edge (pre-count or startAt)
     double startPpq() const noexcept { return startPpq_; }           // the position on startFrame() (0, or startAt's)
     bool restartedThisBlock() const noexcept { return restartedEdge_; } // started again while it was playing
 
@@ -108,6 +114,7 @@ private:
     double sampleRate_ = base::kEngineRate;
     double bpm_ = 120.0;
     double syncBpm_ = 0.0; // the correction hook's tempo, 0 = the stored tempo
+    double syncTempo_ = 0.0; // the followed tempo without the steer (the hook's `tempo`, startAt's), 0 = none yet
     int nudgeDir_ = 0;
     float nudgeAmount_ = 0.03f;
     double ppf_ = 120.0 / (60.0 * base::kEngineRate);
