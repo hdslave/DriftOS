@@ -69,6 +69,126 @@ int paramEvents(Rig& r, params::ParamId id)
 }
 } // namespace
 
+TEST_CASE("MIDI IN releases held keys when the input disappears or NOTE/CC is disabled", "[midi-recovery]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    const bool disconnect = GENERATE(false, true);
+    CAPTURE(type, disconnect);
+    Rig r;
+    midiTrack(r, 0, {}, type);
+    r.midi().setUnitOutPorts(1); // output on DIN, two independent keyboards
+    r.in(1, {0x90, 60, 100}, 1);
+    r.in(2, {0x90, 65, 100}, 0);
+    r.blocks(1);
+    REQUIRE(r.midi().out().soundingCount() == 2);
+    r.clear();
+    if (disconnect)
+        r.midi().hub().bumpGeneration(1);
+    else
+        r.midi().setEnable(false, Enable::NoteCc, false);
+    r.blocks(1);
+    CHECK(r.midi().out().soundingCount() == (disconnect ? 1 : 0));
+    if (disconnect)
+    {
+        const auto off = r.sent(0x80);
+        REQUIRE(off.size() == 1);
+        CHECK(off.front().bytes[1] == 60);
+        noteIn(r, 0, 65, 0);
+        r.blocks(1);
+    }
+    CHECK(r.sent(0x80).size() == 2);
+    CHECK(r.midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("MIDI reconnect accepts the first new key and clock without starting on an old command", "[midi-recovery]")
+{
+    Rig r;
+    midiTrack(r, 0);
+    r.midi().setSyncSource(engine::midi_rt::SyncSource::UsbMidi);
+    r.in(1, {0xFA}, 1); // disconnected between Start and the first clock
+    r.blocks(1);
+    auto& hub = r.midi().hub();
+    REQUIRE(hub.pushIn(1, {0, 1, 3, {0x90, 59, 100}}));
+    hub.bumpGeneration(1);
+    REQUIRE(hub.pushIn(1, {0, 1, 1, {0xF8}}));
+    REQUIRE(hub.pushIn(1, {0, 1, 3, {0x90, 63, 100}}));
+    r.blocks(2);
+    CHECK_FALSE(r.e->transport().playing());
+    CHECK(r.midi().stats().ticksIn == 1);
+    const auto on = r.sent(0x90);
+    REQUIRE(on.size() == 1);
+    CHECK(on[0].bytes[1] == 63);
+    r.in(r.frame() + 1, {0x90, 63, 0}, 1);
+    r.blocks(1);
+    CHECK(r.midi().out().soundingCount() == 0);
+}
+
+TEST_CASE("A burst on one MIDI input cannot swallow another port's tick and key release", "[midi-recovery]")
+{
+    Rig r;
+    midiTrack(r, 0);
+    r.midi().setUnitOutPorts(1);
+    r.midi().setSyncSource(engine::midi_rt::SyncSource::UsbMidi);
+    r.in(1, {0x90, 62, 100}, 1);
+    r.blocks(1);
+    REQUIRE(r.midi().out().soundingCount() == 1);
+    auto& hub = r.midi().hub();
+    constexpr int burst = engine::midi_rt::InQueue::kMaxPending + 80;
+    for (int i = 0; i < burst; ++i)
+        REQUIRE(hub.pushIn(0, {0, 0, 3, {0xB0, 1, 30}}));
+    REQUIRE(hub.pushIn(1, {0, 1, 1, {0xF8}}));
+    REQUIRE(hub.pushIn(1, {0, 1, 3, {0x80, 62, 0}}));
+    r.blocks(1);
+    CHECK(r.midi().stats().ticksIn == 1);
+    CHECK(r.midi().out().soundingCount() == 0);
+    r.blocks(4);
+    CHECK(r.midi().stats().received == burst + 2);
+    CHECK(r.midi().stats().dropped == 0);
+}
+
+TEST_CASE("A full MIDI output retries its key release before a new strike", "[midi-recovery]")
+{
+    using namespace engine::midi_rt;
+    const bool blockFull = GENERATE(false, true);
+    CAPTURE(blockFull);
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(1);
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    scheduler.beginBlock(0);
+    scheduler.note(0, 3, 60, 88, 0, 64);
+    scheduler.endBlock();
+    MidiOutEvent e;
+    REQUIRE(hub->popOut(0, e));
+    REQUIRE(e.bytes[0] == 0x93);
+    scheduler.beginBlock(64);
+    if (blockFull)
+        for (int i = 0; i < OutScheduler::kMaxBlockEvents; ++i)
+            scheduler.cc(0, 3, 1, 30, 64);
+    else
+        while (hub->pushOut({.port = 0, .size = 3, .bytes = {0xB3, 1, 30}})) {}
+    scheduler.endBlock(); // the timed Off is due, but cannot be queued
+    scheduler.beginBlock(128);
+    scheduler.endBlock(); // still full
+    while (hub->popOut(0, e))
+        if (e.bytes[0] != 0xB3)
+            FAIL("Unexpected message in the full queue");
+    scheduler.beginBlock(192);
+    scheduler.note(0, 3, 60, 99, 192, 64);
+    scheduler.endBlock();
+    REQUIRE(hub->popOut(0, e));
+    CHECK(e.bytes[0] == 0x83);
+    CHECK(e.bytes[1] == 60);
+    REQUIRE(hub->popOut(0, e));
+    CHECK(e.bytes[0] == 0x93);
+    CHECK_FALSE(hub->popOut(0, e));
+    scheduler.beginBlock(256);
+    scheduler.endBlock();
+    REQUIRE(hub->popOut(0, e));
+    CHECK(e.bytes[0] == 0x83);
+    CHECK_FALSE(hub->popOut(0, e));
+}
+
 TEST_CASE("MIDI IN TO MIDI TRACKS: a key on a MIDI / AS-1 track's channel is sent by it until the key's Off",
           "[midi-in-tracks]")
 {

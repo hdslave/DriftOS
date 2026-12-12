@@ -138,8 +138,8 @@ public:
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
     // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–4 (AS-1: NOTE
-    // alone; −1 = none), VELOCITY (track OFF uses the trigger, step OFF silences all keys), LENGTH in frames. trackOut sends
-    // them; the MIDI FX stage takes them as its input (engine/EngineMidiFx.cpp).
+    // alone, −1 = none). Track VELOCITY OFF follows the trigger. A step locked to OFF has no notes. LENGTH is in
+    // frames at `bpm`. Both direct out and the MIDI FX stage take these same notes.
     struct NotePlay
     {
         std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
@@ -164,7 +164,11 @@ public:
     void leaveInstrument(int track, sources::InstrumentSource& old) noexcept;
     void processOut(const BlockContext& ctx, std::uint16_t sampleScaleHits) noexcept; // step 8 (after the router and the modulation)
     // Tests: an event scheduled at an exact engine frame (as if it arrived with the fixed latency applied).
-    void injectAt(const MidiInEvent& e, double frame) noexcept { queue_.schedule(e, frame); }
+    void injectAt(MidiInEvent e, double frame) noexcept
+    {
+        e.generation = static_cast<std::uint16_t>(hub_.generation(e.port));
+        queue_.schedule(e, frame);
+    }
 
     // ---- reads ----
     bool following() const noexcept { return following_; }
@@ -204,7 +208,7 @@ private:
     void liftPluginPedal(int track, int channel, int port = -1) noexcept;
     bool pushPedalLift(int track, int channel, int port = 0) noexcept;
     void retryOwed() noexcept;
-    void releasePluginInput(int track, int port = -1) noexcept;
+    void releaseMidiInput(int track, int port = -1) noexcept;
     void note(const MidiInEvent& e, int frame, bool instrument) noexcept;
     bool keyboardNote(const MidiInEvent& e, int frame) noexcept; // true: a MIDI / AS-1 track listens on the channel
     void controlChange(int ch, int cc, int value, int frame) noexcept;

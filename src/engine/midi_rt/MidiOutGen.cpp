@@ -40,13 +40,6 @@ float lockOr(const notes::NoteEvent& e, LockSlot slot, float fallback) noexcept
 }
 bool isNoteOut(model::TrackType t) noexcept { return t == model::TrackType::Midi || t == model::TrackType::As1; }
 
-int midiVelocity(const notes::NoteEvent& e, const TxTrack& track) noexcept
-{
-    // Track OFF inherits the trigger's velocity. A step explicitly locked to OFF is silent.
-    const int unlocked = track.velocity > 0 ? track.velocity : (e.velocity > 0 ? e.velocity : 100);
-    return lockOr(e, LockSlot::MidiVelocity, unlocked);
-}
-
 std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, const TxTrack& track, bool mono) noexcept
 {
     if (e.drumNote >= 0)
@@ -427,9 +420,13 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
-    r.velocity = midiVelocity(e, s);
-    if (r.velocity == 0)
-        return r; // leave every key empty for both direct output and MIDI FX
+    // A step explicitly locked to OFF plays no keys, including through MIDI FX. Only an unlocked
+    // trigger can inherit track VELOCITY OFF and use the pad or step's own strength.
+    const int locked = lockOr(e, LockSlot::MidiVelocity, -1);
+    if (locked == 0)
+        return r;
+    const int vel = locked > 0 ? locked : s.velocity;
+    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100);
     const float steps = lockOr(e, LockSlot::MidiLength, s.length);
     r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
     r.keys = pitchesOf(e, s, mono);
@@ -695,7 +692,7 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
-        if (midiVelocity(e, tx) == 0)
+        if (lockOr(e, LockSlot::MidiVelocity, -1) == 0)
             continue;
         for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)

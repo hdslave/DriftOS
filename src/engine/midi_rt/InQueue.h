@@ -64,17 +64,13 @@ public:
     static constexpr int kMaxDue = 256;     // events handed out per block; the rest waits for the next block
 
     void prepare() noexcept { numPending_ = numDue_ = 0; }
-    // After collect(), for a port that changed (detached, re-attached): its Note Ons and sustain-pedal presses still
-    // scheduled or due are dropped. The keys it held on PLUGIN tracks are released at the change, and these would
-    // start what nothing ends. Everything else of the port stays (key-ups, other CCs, clock and transport).
-    void discardPort(int port) noexcept;
     static int latencyFor(int periodFrames) noexcept
     {
         const int p = periodFrames < kBlockFrames ? kBlockFrames : periodFrames;
         const int up = (p + kBlockFrames - 1) / kBlockFrames * kBlockFrames;
         return p % kBlockFrames == 0 ? up : up + kBlockFrames;
     }
-    // Drains the ports' queues, schedules them, and collects the events of [blockStart, blockStart + 64) in time
+    // Takes a bounded share from each port and collects the events of [blockStart, blockStart + 64) in time
     // order (equal times: arrival order).
     void collect(MidiHub& hub, const AudioClock& clock, std::int64_t blockStart, int latency) noexcept;
     // Tests and the headless loopback: one event at an exact engine frame.

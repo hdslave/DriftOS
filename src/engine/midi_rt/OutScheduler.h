@@ -35,7 +35,7 @@ public:
     void reset() noexcept; // forget everything (prepare)
 
     // The block whose messages are collected: [blockStart, blockStart + 64).
-    void beginBlock(std::int64_t blockStart) noexcept { blockStart_ = blockStart; failedPorts_ = 0; }
+    void beginBlock(std::int64_t blockStart) noexcept;
     // owner = the track that plays the note (its notes end with trackNotesOff), −1 = none.
     void note(int port, int ch, int note, int vel, std::int64_t frame, std::int64_t lengthFrames, int owner = -1) noexcept;
     void noteOff(int port, int ch, int note, std::int64_t frame) noexcept;
@@ -80,6 +80,7 @@ private:
         return static_cast<std::size_t>((port & (kMaxPorts - 1)) * kChannels + (ch & (kChannels - 1)));
     }
     void push(const MidiOutEvent& e) noexcept;
+    void deferNoteOff(const MidiOutEvent& e) noexcept;
     void setSounding(int port, int ch, int note, bool on) noexcept;
     void removePendingOff(int port, int ch, int note) noexcept;
 
@@ -102,6 +103,8 @@ private:
     std::array<PendingOff, kMaxPendingOffs> offs_;
     int numEvents_ = 0, numOffs_ = 0;
     std::array<std::array<std::uint32_t, 4>, kMaxPorts * kChannels> sounding_ {};
+    decltype(sounding_) deferredOffs_ {};
+    std::uint32_t deferredPorts_ = 0;
     void retryProgram(int port, int ch) noexcept;
     std::array<int, kMaxPorts * kChannels> as1Programs_ {}; // one plus the last queued AS-1 bank/program, zero = unknown
     ChannelMasks failedPrograms_ {};

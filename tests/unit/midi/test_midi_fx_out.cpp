@@ -126,19 +126,6 @@ private:
 };
 } // namespace
 
-TEST_CASE("MIDI FX out: a MIDI track without MIDI FX keeps the direct path", "[midifx][midi]")
-{
-    Fx f;
-    f.install();
-    f.r.press(0, 5);
-    f.r.blocks(1);
-    CHECK(f.r.e->midiFx().routed() == 0);
-    const auto on = f.ons();
-    REQUIRE(on.size() == 1);
-    CHECK(on[0].frame == 5);
-    CHECK(on[0].bytes[1] == 60);
-}
-
 TEST_CASE("MIDI step velocity OFF silences the locked note before MIDI FX", "[midifx][midi][step-velocity]")
 {
     const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1);
@@ -175,6 +162,19 @@ TEST_CASE("MIDI step velocity OFF silences the locked note before MIDI FX", "[mi
     CHECK(on[2].bytes[1] == 89 + shift);
     CHECK(on[2].bytes[2] == (trackVelocity == 0 ? 127 : trackVelocity));
     CHECK(std::abs(static_cast<double>(on[2].frame - f.start) - 3.0 * kSps) <= 1.0);
+}
+
+TEST_CASE("MIDI FX out: a MIDI track without MIDI FX keeps the direct path", "[midifx][midi]")
+{
+    Fx f;
+    f.install();
+    f.r.press(0, 5);
+    f.r.blocks(1);
+    CHECK(f.r.e->midiFx().routed() == 0);
+    const auto on = f.ons();
+    REQUIRE(on.size() == 1);
+    CHECK(on[0].frame == 5);
+    CHECK(on[0].bytes[1] == 60);
 }
 
 TEST_CASE("MIDI FX out: NOTE ECHO on a MIDI track sends the repeats on the grid, each with its LENGTH", "[midifx][midi]")

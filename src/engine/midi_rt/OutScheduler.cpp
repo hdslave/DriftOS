@@ -17,6 +17,8 @@ void OutScheduler::reset() noexcept
     as1Programs_ = {};
     failedPrograms_ = {};
     retryPrograms_ = false;
+    deferredOffs_ = {};
+    deferredPorts_ = 0;
     activity_ = {};
     meterOwners_ = {};
     meterRefs_ = {};
@@ -24,10 +26,45 @@ void OutScheduler::reset() noexcept
         s = {};
 }
 
+void OutScheduler::deferNoteOff(const MidiOutEvent& e) noexcept
+{
+    if ((e.bytes[0] & 0xF0) != 0x80 || e.size != 3 || e.bytes[1] >= 128)
+        return;
+    const auto note = e.bytes[1];
+    deferredOffs_[idx(e.port, channelOf(e.bytes[0]))][note >> 5] |= 1u << (note & 31);
+    deferredPorts_ |= 1u << e.port;
+}
+
+void OutScheduler::beginBlock(std::int64_t blockStart) noexcept
+{
+    blockStart_ = blockStart;
+    failedPorts_ = 0;
+    // Retry before any fresh strike of the same key. An unavailable writer may take more than one block.
+    for (auto ports = deferredPorts_; ports != 0; ports &= ports - 1)
+    {
+        const int port = std::countr_zero(ports);
+        for (int ch = 0; ch < kChannels; ++ch)
+        {
+            auto& words = deferredOffs_[idx(port, ch)];
+            for (std::size_t w = 0; w < words.size(); ++w)
+                while (words[w] != 0)
+                {
+                    if (numEvents_ == kMaxBlockEvents)
+                        return;
+                    const int note = static_cast<int>(w) * 32 + std::countr_zero(words[w]);
+                    message(port, u8(0x80 | ch), u8(note), 0, 3, blockStart_);
+                    words[w] &= words[w] - 1;
+                }
+        }
+        deferredPorts_ &= ~(1u << port);
+    }
+}
+
 void OutScheduler::push(const MidiOutEvent& e) noexcept
 {
     if (numEvents_ == kMaxBlockEvents)
     {
+        deferNoteOff(e);
         ++dropped_;
         return;
     }
@@ -82,7 +119,12 @@ void OutScheduler::note(int port, int ch, int note, int vel, std::int64_t t, std
     }
     const int on = numEvents_;
     message(port, u8(0x90 | ch), u8(note), u8(vel), 3, t);
-    if (numEvents_ > on && owner >= 0 && owner < base::kTracks)
+    if (numEvents_ == on)
+    {
+        setSounding(port, ch, note, false);
+        return;
+    }
+    if (owner >= 0 && owner < base::kTracks)
         eventOwners_[static_cast<std::size_t>(on)] = static_cast<std::int8_t>(owner);
     setSounding(port, ch, note, true);
     if (numOffs_ == kMaxPendingOffs)
@@ -280,7 +322,12 @@ void OutScheduler::endBlock() noexcept
         const auto& last = first[count - 1];
         const bool programGroup = count >= 3 && (last.bytes[0] & 0xf0) == 0xc0;
         touched |= 1u << first->port;
-        if (hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
+        // A writer can free some space mid-block. Never let a retrigger overtake its failed release.
+        const auto key = first->bytes[1];
+        const bool blocked = (deferredPorts_ & (1u << first->port)) && (first->bytes[0] & 0xF0) == 0x90 &&
+                             key < 128 && (deferredOffs_[idx(first->port, channelOf(first->bytes[0]))][key >> 5] &
+                                           (1u << (key & 31)));
+        if (! blocked && hub_ != nullptr && (count == 1 ? hub_->pushOut(*first) : hub_->pushOutGroup({first, count})))
         {
             sent_ += count;
             if (programGroup)
@@ -293,6 +340,7 @@ void OutScheduler::endBlock() noexcept
         }
         else
         {
+            deferNoteOff(*first);
             if (programGroup)
                 retryProgram(first->port, channelOf(last.bytes[0]));
             failedPorts_ |= 1u << first->port;
