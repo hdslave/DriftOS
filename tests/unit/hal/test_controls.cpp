@@ -55,12 +55,16 @@ TEST_CASE("control table is consistent")
             REQUIRE(c.maxValue == 1023);
         if (c.kind == ControlKind::LampOnly)
             REQUIRE(c.lamp != LampKind::None);
-        if (c.group == 1)
+        if (c.group == 1 && c.reference) // HOT SLICE belongs to the DJS-1000
             ++padModes;
         if (c.name.starts_with("ext."))
             REQUIRE_FALSE(c.reference);
     }
     REQUIRE(padModes == 4);
+    REQUIRE(info(Control::UsbConnect).kind == ControlKind::LampOnly);
+    REQUIRE(info(Control::UsbConnect).lamp == LampKind::Mono);
+    REQUIRE(info(Control::UsbStop).kind == ControlKind::Button);
+    REQUIRE(info(Control::UsbStop).lamp == LampKind::Mono);
     REQUIRE(info(Control::MainVolume).kind == ControlKind::Absolute);
     REQUIRE(kindName(ControlEvent::Kind::Pressure) == "pressure");
 }

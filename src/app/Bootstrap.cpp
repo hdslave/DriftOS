@@ -305,8 +305,16 @@ int run(hal::PlatformSettings settings)
     double volumesAtMs = 0;
 
     if (auto* panel = platform.panel())
+    {
         if (auto r = engine->attachPanel(*panel); ! r) // the pads' fast path to the engine (plan §7.3)
             APP_LOG_WARN("input", "panel: %s", r.error().message.c_str());
+        else if (const auto usb = platform.storage().usbMedia(); ! usb.verified || ! usb.roots.empty())
+        {
+            // The first normal lamp frame comes after project resume and plug-in discovery.
+            panel->setLamp(hal::Control::UsbConnect, {0, 255, 0}, 255);
+            panel->commitLamps();
+        }
+    }
 
     // The document: the last project (resume), autosave, the save at shutdown. Every applied change reaches the engine
     // (EngineSync), the opened project first. Without a document (document=0): a new project in a bare command bus.

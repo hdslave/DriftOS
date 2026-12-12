@@ -1248,6 +1248,46 @@ TEST_CASE("encoders: the panel's fast turns accelerate, capped by the column; ot
         CHECK(e.value == 1);
 }
 
+TEST_CASE("USB CONNECT follows the mount, activity and plain USB STOP hold")
+{
+    Rig r;
+    surface::LampFrame frame;
+    surface::LampFeed feed;
+    const auto lamp = [&] {
+        frame[Control::UsbStop].mode = surface::LampMode::On;
+        r.router.lamps(frame, feed, r.now);
+        CHECK(frame[Control::UsbStop].mode == surface::LampMode::Off);
+        return frame[Control::UsbConnect];
+    };
+    using surface::LampMode;
+    CHECK(lamp().mode == LampMode::Off);
+    feed.usbMounted = true;
+    CHECK(lamp().mode == LampMode::On);
+    feed.usbBusy = true;
+    CHECK(lamp().mode == LampMode::BlinkFast);
+    feed.usbBusy = false;
+    r.press(Control::Shift);
+    r.press(Control::UsbStop);
+    CHECK(lamp().mode == LampMode::On);
+    r.release(Control::UsbStop);
+    r.release(Control::Shift);
+    r.press(Control::UsbStop);
+    CHECK(lamp().mode == LampMode::BlinkFast);
+    CHECK(lamp().sinceMs == r.now);
+    r.release(Control::UsbStop);
+    CHECK(lamp().mode == LampMode::On);
+    r.press(Control::UsbStop);
+    r.now += surface::InputRouter::kSafeEjectHoldMs;
+    r.router.frame(r.now);
+    CHECK(r.shell.ejects == 1);
+    CHECK(lamp().mode == LampMode::On); // busy or protected media remains mounted
+    feed.usbMounted = false;
+    CHECK(lamp().mode == LampMode::Off);
+    r.release(Control::UsbStop);
+    feed.usbMounted = true;
+    CHECK(lamp().mode == LampMode::On); // reinserted
+}
+
 TEST_CASE("USB STOP held 2 s asks for the safe eject once; the other keys go to the shell")
 {
     Rig r;

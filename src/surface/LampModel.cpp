@@ -47,6 +47,11 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
     m.afsActive = feed.afsActive;
     m.over = feed.afsOver;
     modeLamps(m, f);
+    const bool stopping = usbStopDownMs_ >= 0 && ! ejected_;
+    const auto usb = ! feed.usbMounted ? LampMode::Off
+                   : stopping || feed.usbBusy ? LampMode::BlinkFast : LampMode::On;
+    f[hal::Control::UsbStop] = {}; // The key's red WAKE UP lamp stays dark while the sampler runs.
+    f[hal::Control::UsbConnect] = {usb, lampcolour::green, stopping ? usbStopDownMs_ : 0.0};
     if (pads_.latching()) // mute latch: MUTE and TRACK blink fast while the gesture is open
         f[hal::Control::PadModeMute] = f[hal::Control::PadModeTrack] =
             LampState {LampMode::BlinkFast, lampcolour::white, pads_.latchSinceMs()};
