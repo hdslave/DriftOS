@@ -23,6 +23,7 @@
 //   engine_16_wave_busy        the same at WAVE's dearest: DETUNE 127 (two oscillators), MORPH 127 between two frames,
 //                              SCAN 40 (the position moving), TONE 64 (the low-pass running)
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
+//   mixer_strip_edits          one fader edit per track while the pan and send are modulated
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
@@ -704,6 +705,29 @@ BENCH(engine_16_wave, 400000)
 BENCH(engine_16_wave_busy, 600000)
 {
     waveVoices(state, true);
+}
+
+BENCH(mixer_strip_edits, 15000)
+{
+    using engine::mix::Mixer;
+    auto mixer = std::make_unique<Mixer>();
+    mixer->prepare(base::kEngineRate, N);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        mixer->setModulation(t, Mixer::StripMod::Pan, 12.0f, true, -8.0f);
+        mixer->setModulation(t, Mixer::StripMod::Send, 3.0f);
+    }
+    int v = 0;
+    state.run([&] {
+        v = (v + 1) & 127;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            auto p = mixer->strip(0, t);
+            p.volume = static_cast<std::uint8_t>((v + t) & 127);
+            mixer->setStrip(0, t, p, 0);
+        }
+        bench::doNotOptimize(mixer->audibleMask());
+    });
 }
 
 BENCH(bridge_drain_512, 60000)

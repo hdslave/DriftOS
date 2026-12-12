@@ -286,13 +286,15 @@ void Mixer::updateGates(int frame) noexcept
     std::uint16_t mute = patternMute_, solo = patternSolo_, baseMute = patternMute_, lockMute = 0, steps = 0;
     for (int t = 0; t < kTracks; ++t)
     {
-        const StripParams p = effective(t);
+        // Only a mute lock can override a gate. Leave gain, pan and send modulation to retarget().
         const auto& own = params_[static_cast<std::size_t>(scene_)][static_cast<std::size_t>(t)];
-        mute = static_cast<std::uint16_t>(mute | (p.mute ? 1u << t : 0u));
-        solo = static_cast<std::uint16_t>(solo | (p.solo ? 1u << t : 0u));
+        const auto& lock = locks_[static_cast<std::size_t>(t)];
+        const bool gateMute = (lock.mask & 8u) != 0 ? lock.mute : own.mute;
+        mute = static_cast<std::uint16_t>(mute | (gateMute ? 1u << t : 0u));
+        solo = static_cast<std::uint16_t>(solo | (own.solo ? 1u << t : 0u));
         baseMute = static_cast<std::uint16_t>(baseMute | (own.mute ? 1u << t : 0u));
         steps = static_cast<std::uint16_t>(steps | (own.stopSteps ? 1u << t : 0u));
-        if (p.mute && ! own.mute)
+        if (gateMute && ! own.mute)
             lockMute = static_cast<std::uint16_t>(lockMute | 1u << t); // a step's MUTE lock (it silences its step)
     }
     const std::uint16_t soloMask = solo != 0 ? solo : 0xFFFFu;
