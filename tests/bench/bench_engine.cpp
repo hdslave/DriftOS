@@ -10,6 +10,9 @@
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
 //   sequencer_zero_locks       sparse pattern with AMP ENVELOPE velocity zero on triggered steps
 //   sequencer_polymeter        eight bars with short independent loops, mixed rates, swing, and step probability
+//   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
+//   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
+//   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
@@ -127,21 +130,22 @@ namespace
 {
 constexpr int N = engine::kBlockFrames;
 
-void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false)
+void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1)
 {
+    const bool generate = genCell >= 0;
     model::Pattern pattern;
     pattern.length = base::kStepsPerPattern;
     for (int t = 0; t < base::kTracks; ++t)
     {
         if (polymeter)
         {
-            pattern.loops.length[t] = static_cast<std::uint8_t>(5 + t % 8);
+            pattern.loops.length[t] = generate ? 0 : static_cast<std::uint8_t>(5 + t % 8);
             pattern.loops.rate[t] = t % 2 == 0 ? model::TrackRate::ThirtySecond : model::TrackRate::SixteenthTriplet;
             for (int s = 0; s < pattern.loops.length[t]; ++s)
                 pattern.cells[t][s].trig = model::Trig::Full;
             pattern.setLock({1, static_cast<std::uint8_t>(t), model::LockSlot::Probability, 37.0});
         }
-        else
+        else if (! generate)
         {
             for (int s = t % 4; s < pattern.length; s += base::kStepsPerBar)
             {
@@ -157,6 +161,22 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false)
     sequencer->prepare(base::kEngineRate);
     sequencer->install(0, 0, data);
     sequencer->setSwing(25);
+    if (generate)
+    {
+        engine::seq::GenSpec g;
+        g.enabled = true;
+        g.cell = static_cast<std::uint8_t>(genCell);
+        g.part = static_cast<std::uint8_t>(model::GenPart::Half);
+        g.hits = 32;
+        g.length = 0; // follow the full eight-bar pattern
+        g.rate = 0;
+        g.woggle = 80;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            g.seed = static_cast<std::uint8_t>(t + 1);
+            sequencer->setGenerative(0, t, g);
+        }
+    }
     router->prepare();
     engine::BlockContext ctx {};
     ctx.playing = ctx.startedThisBlock = true;
@@ -314,6 +334,21 @@ BENCH(sequencer_zero_locks, 12000)
 BENCH(sequencer_polymeter, 18000)
 {
     sequencerBench(state, true);
+}
+
+BENCH(sequencer_generate, 18000)
+{
+    sequencerBench(state, true, false, model::kGenCellRandom);
+}
+
+BENCH(sequencer_generate_main, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellRandom);
+}
+
+BENCH(sequencer_generate_euclid, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid);
 }
 
 BENCH(sequencer_gate_offs, 10000)

@@ -153,6 +153,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         spec != nullptr && spec->has(params::kLfoTarget) && ! lfoId(from))
         to.lfo.destination = from.lfo.destination;
     to.seq.probability = from.seq.probability; // step chance: no stock field
+    to.seq.gen = from.seq.gen;                 // GENERATE: no stock field
 }
 
 bool nativeLock(model::LockSlot s) noexcept // a lock slot the stock file has no place for, kept by the sidecar

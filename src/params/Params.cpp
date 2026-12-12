@@ -36,6 +36,17 @@ constexpr std::string_view kWaveFrameLabels[] = {"AUTO", "256", "512", "1024", "
 constexpr double kStretchCcModes = 2.0; // the last TIME STRETCH mode CC 14 reaches (MASTER TEMPO)
 constexpr std::string_view kCurveLabels[] = {"LINEAR", "CURVE"};
 constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16"};
+constexpr std::string_view kGenPartLabels[] = {"BODY", "ECHO", "GHOST", "HALF"};
+constexpr std::string_view kGenRateLabels[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
+constexpr std::string_view kGenRouteLabels[] = {"PLAY", "GATE", "ADD"};
+constexpr auto kGenCellLabels = [] {
+    std::array<std::string_view, model::kGenCells> labels {};
+    labels.front() = "EUCLID";
+    for (std::size_t i = 0; i < model::kGenRhythms.size(); ++i)
+        labels[i + 1] = model::kGenRhythms[i].name;
+    labels.back() = "RANDOM";
+    return labels;
+}();
 constexpr std::string_view kShiftAreaLabels[] = {"BAR", "ALL"};
 constexpr std::string_view kScaleLabels[] = {
     "CHROMATIC",  "IONIAN",    "DORIAN",      "PHRYGIAN",   "LYDIAN",    "MIXOLYDIAN",  "AEOLIAN",  "LOCRIAN",

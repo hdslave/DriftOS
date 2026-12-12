@@ -23,6 +23,7 @@
 #include "engine/mod/AmpEnvelopeParams.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/notes/mfx/MidiFxStage.h"
+#include "engine/seq/Generative.h"
 #include "engine/seq/Retrigger.h"
 #include "engine/voice/PlaybackParams.h"
 #include "model/Enums.h"
@@ -70,6 +71,7 @@ struct TrackImage
     std::int16_t offset48 = 0;
     notes::mfx::TrackImage midiFx {}; // MIDI FX1–FX3 (types params::midifx::Type, values clamped to their ranges)
     std::uint8_t probability = 100; // seq.probability: the chance of a step without its own lock (%)
+    seq::GenSpec generative {};     // GENERATE (seq.gen): the Euclidean cell and its clocked chaos
 };
 
 struct SceneImage

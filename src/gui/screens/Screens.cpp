@@ -12,6 +12,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerPlayback(screens, bodies);
     registerLfo(screens, bodies);
     registerSequence(screens, bodies);
+    registerGenerate(screens, bodies);
     registerMotion(screens, bodies);
     registerMidiTrack(screens, bodies);
     registerEffects(screens, bodies);

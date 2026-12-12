@@ -103,6 +103,19 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps)
                 c.retrigCount = m.retrig;
             if (lk != nullptr && lk->get(slot(model::LockSlot::RetriggerSpeed), v))
                 c.retrigSpeed = static_cast<std::uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 5) + 1);
+            // A generated note can also use an empty step's offset and zero-velocity lock.
+            if (s < d.length)
+            {
+                const auto track = static_cast<std::uint16_t>(1u << t);
+                if (c.offset48 != 0)
+                    d.stepOffsetTracks |= track;
+                if (m.trig != model::Trig::Half && lk != nullptr && lk->get(slot(model::LockSlot::Velocity), v) &&
+                    v == 0.0f)
+                {
+                    c.flags |= StepCell::kZeroVelocity;
+                    d.zeroVelocityTracks |= track;
+                }
+            }
             if (m.empty())
                 continue;
             c.velocity = static_cast<std::uint8_t>(std::clamp<int>(m.velocity, 1, 127));
@@ -114,14 +127,6 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps)
                 const auto track = static_cast<std::uint16_t>(1u << t);
                 d.stepTracks[static_cast<std::size_t>(s)] |= track;
                 d.tracksWithSteps |= track;
-                if (c.kind == notes::NoteKind::On && lk != nullptr && lk->get(slot(model::LockSlot::Velocity), v) &&
-                    v == 0.0f)
-                {
-                    c.flags |= StepCell::kZeroVelocity;
-                    d.zeroVelocityTracks |= track;
-                }
-                if (c.offset48 != 0)
-                    d.stepOffsetTracks |= track;
             }
         }
 

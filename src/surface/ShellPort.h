@@ -18,6 +18,7 @@ enum class Destination : std::uint8_t
     SetScale,     // SHIFT + lit SCALE
     SetSlice,     // SHIFT + lit SLICE
     LiveSampling, // SHIFT + TRACK
+    Generate,     // SHIFT + STRIP HOLD
 };
 
 // Controls the current screen takes for itself (its body handles them; the surface leaves them alone).

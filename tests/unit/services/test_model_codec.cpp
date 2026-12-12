@@ -99,6 +99,35 @@ TEST_CASE("model codec: a new project is almost empty on disk", "[services][code
     CHECK(*back == *p);
 }
 
+TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[services][codec][generative]")
+{
+    DecodeReport report;
+    model::SequencerSettings seq;
+    fromCbor(cbor::Value(cbor::Map{}), seq, report);
+    CHECK(seq.gen.woggle == 0);
+    CHECK(toCbor(seq).find(7) == nullptr);
+
+    // Before plain Euclidean became the default, a saved GEN ON with WOGGLE at 40% omitted tag 6.
+    cbor::Value legacy(cbor::Map{});
+    legacy.map().emplace_back(1, cbor::Value(true));
+    fromCbor(legacy, seq.gen, report);
+    CHECK(seq.gen.enabled);
+    CHECK(seq.gen.woggle == 40);
+
+    for (int depth : {0, 40, 79})
+    {
+        seq.gen.woggle = depth;
+        const auto saved = toCbor(seq);
+        REQUIRE(saved.find(7) != nullptr);
+        REQUIRE(saved.find(7)->find(6) != nullptr);
+        CHECK(saved.find(7)->find(6)->asInt() == depth);
+        model::SequencerSettings copy;
+        fromCbor(saved, copy, report);
+        CHECK(copy == seq);
+    }
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: random projects round-trip exactly and deterministically", "[services][codec]")
 {
     for (unsigned seed = 1; seed <= 6; ++seed)

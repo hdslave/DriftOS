@@ -4,6 +4,7 @@
 
 #include "base/FxSlot.h"
 #include "model/Enums.h"
+#include "model/Generative.h"
 #include "model/Scales.h"
 #include "model/Unknown.h"
 
@@ -54,6 +55,7 @@ struct SequencerSettings // SequencerData
     int stepShiftArea = 1;           // BAR, ALL*
     int transpose = 0; // −24…+24 (MIDI tracks: semitones added to NOTE, A p.50)
     int probability = 100; // % chance that a step without its own PROBABILITY lock plays (100 = always)
+    GenerativeSettings gen {}; // GENERATE: Euclidean cell + clocked chaos (model/Generative.h)
     Unknown unknown {};
     friend bool operator== (const SequencerSettings&, const SequencerSettings&) = default;
 };

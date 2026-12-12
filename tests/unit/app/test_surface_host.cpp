@@ -92,6 +92,10 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns to their pa
     CHECK(r.screen() == "track.playback.setScale");
     r.tap(Control::Back);
     CHECK(r.screen() == "track.playback");
+    r.shiftTap(Control::StripHold); // SHIFT + HOLD toggles GENERATE from any screen
+    CHECK(r.screen() == "track.generate");
+    r.shiftTap(Control::StripHold);
+    CHECK(r.screen() == "track.playback");
 }
 
 TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach the status row")

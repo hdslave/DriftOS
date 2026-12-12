@@ -6,8 +6,10 @@
 #include "gui/widgets/StepGrid.h"
 
 #include "base/Limits.h"
+#include "base/StepMask.h"
 
 #include <array>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -22,5 +24,12 @@ struct SequenceView
     // POLYMETER: the selected track's loop (first step 0-based, steps), RATE (0 1/32 … 5 1/4, 2 = 1/16) and the
     // pattern's RESET (0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS). playStep follows the track's own loop.
     int loopStart = 0, loopLength = kStepsPerBar, rate = 2, reset = 0;
+    // GENERATE: the grid shows the rhythm the track will play. `programmed` is the stored triggers underneath it
+    // (bit s = step s holds one), so CLEAR still counts those.
+    bool generative = false;
+    std::string_view genCell = "EUCLID";
+    int genHits = 4, genLength = 16, genPart = 0, genRoute = 0, genWoggle = 0, genBurst = 0;
+    base::StepMask programmed {};
+    base::StepMask stepOffsets{}; // QUANTIZE clears step offsets, never the track default
 };
 } // namespace gui::screens

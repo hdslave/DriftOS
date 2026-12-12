@@ -82,6 +82,7 @@ struct NoteEvent
     std::int8_t drumNote = -1;       // absolute MIDI note for a DRUM MAP pad
     bool padReleased = false;       // pressure reset on a TOGGLE lift, with the note still latched
     bool dry = false;               // a step of a pattern whose MIDI FX are OFF for its track: the chain passes it by
+    std::uint8_t ratchet = 0;       // step count 1–16, including GENERATE bursts, or 0 for the track default
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.

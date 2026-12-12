@@ -27,6 +27,11 @@
 //              not move it, our choice). Pending Offs wait in a fixed min-heap of absolute frames; a refused push is
 //              retried at the next block start; a full heap sends its earliest Off at once (counted). When the
 //              transport stops or pauses every pending Off goes out at frame 0 of that block: no stuck notes.
+//   generate   (GENERATE, model/Generative.h, engine/seq/Generative.h) a track with it on takes its triggers from a
+//              Euclidean cell instead of, or together with, the stored steps (PLAY / GATE / ADD). The cell and the
+//              chaos that moves it are a pure function of the transport clock, so a render repeats. A stored step
+//              still contributes its velocity, offset, locks and retrigger when the cell hits it. Empty steps the
+//              cell adds are full notes. The track is scanned even when the pattern stores no trigger for it.
 //   chance     (STEP PROBABILITY, after tristantinus's SP-16 APP) a step plays with its PROBABILITY lock's chance, else its
 //              track's (setTrackProbability, 0–100 %, 100 = always): a step that loses its roll emits nothing — no
 //              note, no locks, no Off, no ratchets. The roll is a hash of the seed, the transport starts since prepare(),
@@ -71,6 +76,7 @@
 #include "engine/BlockContext.h"
 #include "engine/EngineEvent.h"
 #include "engine/notes/NoteRouter.h"
+#include "engine/seq/Generative.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
 
@@ -136,6 +142,13 @@ public:
         anyEarly_ = earlyTracks_ != 0;
     }
     void setTrackProbability(int scene, int track, int percent) noexcept; // 0–100 (seq.probability)
+    void setGenerative(int scene, int track, const GenSpec&) noexcept;
+    const GenSpec& generative(int scene, int track) const noexcept
+    {
+        return gen_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+    }
+    std::uint64_t chanceSeed() const noexcept { return seed_; }
+    std::uint64_t chanceStarts() const noexcept { return starts_; }
     void setChanceSeed(std::uint64_t seed) noexcept { seed_ = seed; }    // message thread, before the transport runs
     void setRecordArmed(bool armed) noexcept;
     void setRecordQuantize(model::QuantizeUnit q) noexcept { quantize_ = q; }
@@ -277,6 +290,8 @@ private:
     void applyCut() noexcept;
     void clearSources() noexcept;
 
+    bool generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span,
+                      GenClock clock) const noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     bool stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
@@ -290,6 +305,8 @@ private:
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};
     std::array<std::array<std::uint8_t, kTracks>, kScenes> prob_ {}; // seq.probability (filled with 100)
+    std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};
+    std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern

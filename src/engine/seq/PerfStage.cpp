@@ -48,6 +48,9 @@ void PerfStage::setRetrig(int scene, int track, int count, int speedIndex) noexc
 RetrigSpec PerfStage::specOf(int scene, const notes::NoteEvent& step) const noexcept
 {
     RetrigSpec s = trackRetrig(scene, step.track);
+    // An explicit single hit also overrides track repeats. A lock overrides both a saved count and a burst.
+    if (step.ratchet != 0)
+        s.count = step.ratchet > kMaxRetrigCount ? static_cast<std::uint8_t>(kMaxRetrigCount) : step.ratchet;
     if (step.locks != nullptr && step.locks->values != nullptr)
     {
         float v = 0.0f;
@@ -96,6 +99,7 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
 
     // The block's step and choke points, in frame order (stable: push order within a frame). The pending events are
     // the sequencer's steps and the live hits; repeats pushed below land after this snapshot.
+    const int routerScene = router.scene();
     const auto events = router.pendingEvents();
     const auto count = events.size();
     std::array<std::uint8_t, notes::NoteRouter::kMaxEvents> order; // written before read
@@ -106,8 +110,9 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
         const bool step = isStep(e);
         if (! step && e.kind != NoteKind::On && e.kind != NoteKind::Choke)
             continue;
-        if (! step && retrig.pendingMask() == 0)
-            continue; // nothing to choke
+        // This block can arm repeats before a pad hits, even if none were pending on entry.
+        if (! step && e.kind == NoteKind::On && router.settings(routerScene, e.track).chokeGroup == 0)
+            continue;
         int j = n++;
         while (j > 0 && events[order[static_cast<std::size_t>(j - 1)]].frame > e.frame)
         {
@@ -119,7 +124,6 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
 
     Sink sink {router, seq_};
     const double stepSamples = stepSamplesAt(ctx.sampleRate > 0.0 ? ctx.sampleRate : sampleRate_, ctx.bpm);
-    const int routerScene = router.scene();
     auto cutScene = [&] {
         for (std::uint32_t m = retrig.pendingMask(); m != 0; m &= m - 1)
             emitted_ += retrig.emitUntil(__builtin_ctz(m), sceneCut, sink);

@@ -37,6 +37,7 @@
 #include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/sequence/SequenceView.h"
 #include "gui/screens/trackmenu/FxIconMotion.h"
 #include "gui/screens/trackmenu/TrackNameView.h"
 
@@ -1297,6 +1298,13 @@ private:
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, p.text1, "SEQUENCE");
+        if (const auto* sv = host_->viewAs<SequenceView>("sequence"); sv != nullptr && sv->generative)
+        {
+            const RectF badge {r.right() - 78, r.y + 5, 62, 18};
+            dl.fill(badge, theme::trackColour(state().selectedTrack), tk::radiusXs);
+            dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
+                    theme::trackLabelInk(p), "GEN ON");
+        }
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
         static constexpr std::string_view steps[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
