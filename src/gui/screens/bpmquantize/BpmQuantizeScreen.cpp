@@ -162,7 +162,7 @@ public:
         if (p.driftos)
         {
             if (! q.focused)
-                dl.stroke(kQuantize, p.border, 1.6f);
+                dl.stroke(kQuantize, p.border, 1.6f, tk::radiusM);
             draw::hline(dl, kQuantize.x, kQuantize.right(), 632, p.border);
         }
         const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];

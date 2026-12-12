@@ -34,9 +34,10 @@ void Modal::build(DrawList& dl, const UiContext& ctx) const
     const auto& p = ctx.palette;
     if (p.driftos)
     {
-        dl.fill(b, p.surface1);
-        dl.fill({b.x, b.y, b.w, L::modalTitleH}, p.surface3);
-        dl.stroke(b, p.borderStrong, 2);
+        dl.fill(b, p.surface1, theme::tk::radiusL);
+        dl.fill({b.x, b.y, b.w, L::modalTitleH}, p.surface3, theme::tk::radiusL);
+        dl.fill({b.x, b.y + L::modalTitleH - theme::tk::radiusL, b.w, theme::tk::radiusL}, p.surface3);
+        dl.stroke(b, p.borderStrong, 2, theme::tk::radiusL);
         draw::hline(dl, b.x + 2, b.right() - 2, b.y + L::modalTitleH, p.border);
         const float cy = b.y + L::modalTitleH / 2;
         dl.text(b.x + 32, CapMid{cy}, Align::Left, TextStyleId::Value, p.text1, title_);

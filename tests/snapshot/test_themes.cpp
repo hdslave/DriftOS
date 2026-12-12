@@ -74,14 +74,10 @@ const DrawCmd* textCmd(const gui::DrawList& dl, std::string_view text)
             return &d;
     return nullptr;
 }
-// No rounded rectangle except circles (indicator dots, round knobs): the DRIFTOS panel is square-cornered.
-bool squareCorners(const gui::DrawList& dl)
+bool hasRoundedFace(const gui::DrawList& dl, gui::RectF r, float radius)
 {
-    for (const auto& d : dl.commands())
-        if ((d.op == DrawCmd::Op::Fill || d.op == DrawCmd::Op::Stroke) && d.radius > 0 &&
-            ! (d.rect.w == d.rect.h && 2 * d.radius >= d.rect.w))
-            return false;
-    return true;
+    return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+                       { return c.op == DrawCmd::Op::Fill && same(c.rect, r) && c.radius == radius; });
 }
 } // namespace
 
@@ -149,7 +145,7 @@ TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once",
     REQUIRE(cmds[1].image != nullptr);
     CHECK(cmds[1].image->width == 800);
     CHECK(cmds[1].image->height == 480);
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, {16, 58, 126, 78}, gui::tokens::radiusM));
 
     push(fx);
     send(fx, Kind::Turn, hal::Control::Selector, -2); // back to DARK
@@ -171,17 +167,23 @@ TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks 
     const auto* flare = imageAt(dl, L::canvas);
     REQUIRE(flare != nullptr);
 
-    // The pads on the Home grid, square, surface-2 (track 1 has a sample); track 1's plate in DRIFTOS's ink for its
-    // PAD COLOR, RED.
-    CHECK(hasFill(dl, L::trackTile(1), p.surface2));
-    CHECK(hasFill(dl, L::trackTile(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
-    CHECK(hasFillColour(dl, gui::theme::trackColour(p, 1)));
+    // Only a loaded pad has a solid number plate. Empty pads let the backdrop through.
+    const auto pad = L::trackTile(1);
+    const auto empty = L::trackTile(16);
+    CHECK(hasFill(dl, pad, p.surface2));
+    CHECK(hasFill(dl, empty, gui::theme::withOpacity(p.surface1, 0.76f)));
+    CHECK(hasFill(dl, {pad.x + 16, pad.y + 12, 32, 28}, gui::theme::trackColour(p, 1)));
     CHECK(gui::theme::trackColour(p, 1) == 0xFFFF8B7Fu);
+    const gui::RectF outline{empty.x + 16, empty.y + 12, 32, 28};
+    const auto cmds = dl.commands();
+    CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+                      { return d.op == DrawCmd::Op::Stroke && same(d.rect, outline); }));
+    CHECK_FALSE(hasRoundedFace(dl, outline, gui::tokens::radiusS));
     // The selected pad carries the selection print at native panel resolution.
-    const auto* print = imageAt(dl, L::trackTile(1));
+    const auto* print = imageAt(dl, {pad.x + 3.2f, pad.y + 3.2f, pad.w - 6.4f, pad.h - 6.4f});
     REQUIRE(print != nullptr);
-    CHECK(print->width == 170);
-    CHECK(print->height == 70);
+    CHECK(print->width == 166);
+    CHECK(print->height == 66);
     // The knob strip's wash: one 800 × 75 image over the whole strip.
     const auto* wash = imageAt(dl, L::knobStrip);
     REQUIRE(wash != nullptr);
@@ -189,7 +191,9 @@ TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks 
     CHECK(wash->height == 75);
     // The Classic header: PROJECT's key in the stock display's place, the ARRANGER key a note on a staff.
     CHECK(hasFill(dl, {29, 58, 113, 78}, p.surface2));
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, {29, 58, 113, 78}, gui::tokens::radiusM));
+    CHECK(hasRoundedFace(dl, pad, gui::tokens::radiusM));
+    CHECK(hasRoundedFace(dl, empty, gui::tokens::radiusM));
 
     // On the unit's 800 × 480 the gap between two pads shows the backdrop's own pixel, the wash its own.
     const auto image = snapshot::render(dl, 800, 480);
@@ -211,14 +215,14 @@ TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on th
     REQUIRE(fx.shell->current().id == "track.menu");
     const auto& p = gui::tokens::driftos;
     CHECK(imageAt(dl, L::canvas) != nullptr);
-    const gui::RectF frame {16, 152, 1248, 456};
-    CHECK(hasFill(dl, frame, p.bg)); // the Classic geometry: the frame's inside in bg, square
+    const gui::RectF frame {16, 152, 1248, 472};
+    CHECK(hasFill(dl, frame, p.bg));
     const auto cmds = dl.commands();
     CHECK(std::any_of(cmds.begin(), cmds.end(),
                       [&](const DrawCmd& d)
                       {
                           return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) &&
-                                 d.argb == gui::theme::trackColour(p, 1) && d.radius == 0;
+                                 d.argb == gui::theme::trackColour(p, 1) && d.radius == gui::tokens::radiusL;
                       }));
     CHECK(imageAt(dl, L::knobStrip) != nullptr);
     // The focused module card is printed with the selection ink: an image inside the frame other than the strip's.
@@ -229,10 +233,10 @@ TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on th
                                  d.rect.bottom() <= frame.bottom() && d.image != nullptr && d.image->stride == 800 &&
                                  d.image->height < 160;
                       }));
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, frame, gui::tokens::radiusL));
 }
 
-TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band, square, over its scrim",
+TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band and rounded rim over its scrim",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
@@ -251,7 +255,7 @@ TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band, squa
     const auto* tap = textCmd(dl, "TAP");
     REQUIRE(tap != nullptr);
     CHECK(tap->style == gui::TextStyleId::ValueL); // TAP's own large key
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, L::modalPanel, gui::tokens::radiusL));
 }
 
 TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at once", "[snapshot][theme]")
@@ -291,7 +295,7 @@ TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[s
             {
                 CAPTURE(track);
                 const auto& summary = fx.shell->state().tracks[static_cast<std::size_t>(track - 1)];
-                const auto fill = p.driftos && ! summary.hasContent ? gui::theme::withOpacity(p.surface2, 0.76f)
+                const auto fill = p.driftos && ! summary.hasContent ? gui::theme::withOpacity(p.surface1, 0.76f)
                                                                   : p.surface2;
                 CHECK(hasFill(dl, L::trackTile(track), fill));
             }
@@ -625,7 +629,7 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
         fx.shell->state().skin = Skin::Classic;
         REQUIRE(fx.shell->open("track.menu"));
         const auto& dl = fx.settle();
-        const gui::RectF frame {16, 152, 1248, 456};
+        const gui::RectF frame {16, 152, 1248, 472};
         const auto cmds = dl.commands();
         CHECK(std::any_of(
             cmds.begin(), cmds.end(), [&](const DrawCmd& d)

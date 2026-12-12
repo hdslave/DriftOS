@@ -24,26 +24,11 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
             compactPair ? -2.4f : 0.0f);
 }
 
-// A key's face: `fill` at the token radius; square with an edge in the Classic geometry. DRIFTOS adds a light top edge
-// and a dark foot (a key stands apart from the flat panels behind it) and prints a selected key with its selection ink.
-// LIGHT retains rounded corners and adds a one-device-pixel edge at the SP-16's native resolution.
-inline void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius,
-                        bool selected = false)
-{
-    dl.fill(r, fill, p.classic ? 2 : radius);
-    if (p.driftos && selected)
-        theme::drawSelectionInk(dl, r, p.bg);
-    if (p.driftos)
-    {
-        dl.stroke({r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f}, p.border, 1.6f);
-        dl.fill({r.x + 1.6f, r.y, r.w - 3.2f, 1.6f}, selected ? p.accent : p.borderStrong);
-        dl.fill({r.x + 1.6f, r.bottom() - 1.6f, r.w - 3.2f, 1.6f}, p.surface1);
-    }
-    else if (p.classic)
-        dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, p.border, 1.5f, 2);
-    else if (p.outlined)
-        dl.stroke({r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f}, p.border, 1.6f, radius);
-}
+// Key geometry is shared with hit testing. DRIFTOS softens the edges inside those same bounds.
+void controlFace(DrawList&, const tk::Palette&, RectF, std::uint32_t fill, float radius, bool selected = false);
+
+// A readout set into a key, with a fine lower lip in DRIFTOS.
+void readoutWell(DrawList&, const tk::Palette&, RectF);
 
 // A toggle's lamp in its slot. DRIFTOS tells on from off by length as well as colour (a short low bar when off).
 void toggleLamp(DrawList&, const tk::Palette&, RectF slot, bool on, std::uint32_t onColour, bool disabled = false);
@@ -54,34 +39,18 @@ void plotPanel(DrawList&, const tk::Palette&, RectF, float radius);
 // A focused list row: the accent-weak wash; DRIFTOS prints it with the selection ink and rings it.
 void selectedRow(DrawList&, const tk::Palette&, RectF);
 
-// A number plate (a track chip): the token chip; on the DRIFTOS panel a plate with two opposite corners cut.
-inline void labelPlate(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t ink)
-{
-    if (! p.driftos)
-    {
-        dl.fill(r, ink, tk::radiusXs);
-        return;
-    }
-    constexpr int cut = 4;
-    dl.fill({r.x, r.y + cut, r.w, r.h - 2 * cut}, ink);
-    for (int i = 0; i < cut; ++i)
-    {
-        const float inset = static_cast<float>(cut - i);
-        dl.fill({r.x + inset, r.y + static_cast<float>(i), r.w - inset, 1}, ink);
-        dl.fill({r.x, r.bottom() - 1 - static_cast<float>(i), r.w - inset, 1}, ink);
-    }
-}
-
 // The white Classic cursor uses a diagonal at the lower-right corner.
 void classicFocusRing(DrawList&, RectF, std::uint32_t ink);
 
 // 2 lpx accent ring, 2 lpx outside the item, radius = item radius + 2 (UID-150; mock.py focus()).
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
-    if (p.driftos) // two rings inside the item: accent, then a fine strong border
+    if (p.driftos)
     {
-        dl.stroke({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, p.accent, 2);
-        dl.stroke({r.x + 4, r.y + 4, r.w - 8, r.h - 8}, p.borderStrong, 1);
+        // One bright, two-pixel rim, entirely inside the key. List rows stay flush at their ends.
+        const float inset = 1.6f;
+        dl.stroke({r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset}, p.accent, 2 * inset,
+                  std::max(0.0f, itemRadius - inset));
         return;
     }
     if (p.classic)

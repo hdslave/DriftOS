@@ -399,9 +399,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 UTILITY › DISPLAY › THEME offers four looks. The picture at the top of this page cycles the Home screen through them, one frame each:
 
 - **SP-16 CLASSIC** is the default on a fresh start. It uses a grey-blue palette with muted accents.
-- **DRIFTOS** is hdslave's skin for the SP-16 display, on the stock display's layout
-  (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
-  as the backdrop.
+- **DRIFTOS** pairs rounded aubergine keys and recessed readouts with lilac highlights over hdslave's flare
+  backdrop. On Home, filled track numbers mark loaded pads and outlined numbers mark empty pads.
 - **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
 - **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
   Its Mixer shares the DRIFTOS and SP-16 CLASSIC layout, with dimmed channels in solo view.

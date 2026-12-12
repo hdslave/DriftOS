@@ -50,7 +50,7 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
     if (stepperShown(m) && p.driftos)
     {
         const float x = r.right() - 64;
-        dl.fill({x, r.y + 4, 60, r.h - 8}, p.surface2);
+        dl.fill({x, r.y + 4, 60, r.h - 8}, p.surface2, tk::radiusXs);
         draw::vline(dl, x, r.y + 4, r.bottom() - 4, p.border);
         draw::hline(dl, x + 10, r.right() - 14, r.y + r.h / 2, p.borderStrong);
         dl.text(x + 30, r.y + r.h / 4, Align::Centre, TextStyleId::Value, p.text2, "+");

@@ -28,7 +28,7 @@ BORDERS = ["hairline", "focus", "track-frame"]
 GROUPS = ["meta", "color", "font", "space", "radius", "border", "elevation", "motion", "size"]
 COLOUR_GROUPS = ["dark", "light", "track", "scene"]
 # The app's palettes (app-tokens.json) and the Palette flags each sets: classic = the SP-16 Classic control geometry
-# (square keys, the stock header and pad grid), driftos = the DRIFTOS inks and backdrop, outlined = LIGHT's
+# (the stock header and pad grid), driftos = the DRIFTOS keys, inks and backdrop, outlined = LIGHT's
 # high-contrast rounded panel edges. customTrackColours selects app-specific track inks, independent of geometry.
 APP_PALETTES = {"driftos": ["classic", "driftos", "customTrackColours"],
                 "classic": ["classic", "customTrackColours"], "light-contrast": ["outlined"]}

@@ -141,7 +141,17 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float tx = cx - tw / 2, ty = c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY;
     if (s.kind == ColumnSpec::Kind::Bool || (p.classic && (s.kind == ColumnSpec::Kind::Enum || c.stepped)))
         return; // the Classic geometry shows a choice by its value alone
-    dl.fill({tx, ty, tw, 2}, p.borderStrong, 1);
+    if (p.driftos)
+    {
+        // A calibrated scale and a round index distinguish the setting from the live mark's vertical line.
+        for (int i = 0; i <= 8; ++i)
+        {
+            const float x = tx + tw * static_cast<float>(i) / 8;
+            const float h = i % 4 == 0 ? 8.0f : 5.0f;
+            dl.fill({x - 0.8f, ty + 1 - h / 2, 1.6f, h}, p.borderStrong);
+        }
+    }
+    dl.fill({tx, ty, tw, 2}, p.driftos ? p.border : p.borderStrong, 1);
     if (s.kind == ColumnSpec::Kind::Enum || c.stepped)
     {
         dl.text(tx - 4, CapMid{ty + 1}, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xB9");  // ‹
@@ -158,6 +168,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     }
     else
         dl.fill({tx, ty, std::max(2.0f, tw * t), 2}, ink, 1);
+    if (p.driftos)
+        dl.fill({tx + tw * t - 4, ty - 3, 8, 8}, grey ? p.text3 : p.text1, 4);
     if (c.hasLive)
         live::trackMark(dl, p, tx, tw, ty, t, s.normalised(c.live), grey); // gui/widgets/LiveMarks.h
 }

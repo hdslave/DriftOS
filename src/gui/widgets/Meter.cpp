@@ -187,7 +187,15 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     if (p.outlined)
         draw::controlFace(dl, p, well, mutedPanel ? p.bg : (m.dim ? p.surface1 : p.surface2), 2);
     else
-        dl.fill(well, mutedPanel ? mutedFace : p.surface1, 2);
+        dl.fill(well, mutedPanel ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
+    // The wide audio channels have space for a dB scale on the left, opposite the fader pointer.
+    if (p.driftos && bars.x - well.x >= 5 * pixel)
+        for (const int db : {0, -10, -20, -30, -40, -50})
+        {
+            const float y = mixerLevelY(static_cast<float>(db), top, bottom);
+            dl.fill({well.x + pixel, y, (db == 0 ? 4 : 2) * pixel, pixel},
+                    m.dim ? p.border : (db == 0 ? p.text3 : p.borderStrong));
+        }
     for (int ch = 0; ch < 2; ++ch)
     {
         const float x = bars.x + ch * (barW + gap);
@@ -373,6 +381,9 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
             dl.text(x + 25, CapMid{y + 0.5f}, Align::Right, TextStyleId::Body, ctx.palette.text2, label);
             dl.fill({x + 29, y, 5, 1}, ctx.palette.borderStrong);
         }
+        if (ctx.palette.driftos)
+            for (int db = -5; db > -50; db -= 10)
+                dl.fill({x + 31, meterY(static_cast<float>(db), top, bottom, m.topDb), 3, 1.6f}, ctx.palette.borderStrong);
         drawBars(dl, ctx, x + 38, top, bottom, 16, m);
         return;
     }

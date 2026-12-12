@@ -131,7 +131,7 @@ struct Canvas
 std::vector<std::uint32_t> selectionPrint()
 {
     Canvas c(kPrintW, kPrintH);
-    constexpr std::array<Stop, 3> paper {{{0, 0xFF210B38u}, {0.56f, 0xFF1D0B38u}, {1, 0xFF310E43u}}};
+    constexpr std::array<Stop, 3> paper {{{0, 0xFF3D175Eu}, {0.56f, 0xFF2B104Bu}, {1, 0xFF481764u}}};
     const float radius = std::hypot(176.0f - 15.0f, 0.0f - 63.0f); // the paper's radial ramp from (15, 63)
     for (int y = 0; y < kPrintH; ++y)
         for (int x = 0; x < kPrintW; ++x)
@@ -148,7 +148,7 @@ std::vector<std::uint32_t> selectionPrint()
             c.cubic(x + 136, 67 - 2.0f * n, x + 155, 61 - 2.0f * n, x + 171, 54 - 2.3f * n, x + 185, 52 - 2.3f * n,
                     1.05f);
         }
-    constexpr std::array<Stop, 3> lineInk {{{0, 0xFF51136Du}, {0.55f, 0xFF421C70u}, {1, 0xFF372175u}}};
+    constexpr std::array<Stop, 3> lineInk {{{0, 0xFF632585u}, {0.55f, 0xFF5B2895u}, {1, 0xFF6B33A2u}}};
     c.lay([&](int x) { return ramp(lineInk, static_cast<float>(x) / kPrintW); });
     return std::move(c.px);
 }
@@ -160,7 +160,7 @@ std::vector<std::uint32_t> knobWash()
     Canvas c(kWashW, kWashH);
     static constexpr int bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
     constexpr std::array<Stop, 4> wash {
-        {{0, 0xFF432054u}, {0.38f, 0xFF2A1040u}, {0.74f, 0xFF1F0B38u}, {1, 0xFF1F0B38u}}};
+        {{0, 0xFF552173u}, {0.38f, 0xFF2D1150u}, {0.74f, 0xFF18092Du}, {1, 0xFF18092Du}}};
     for (int y = 0; y < kWashH; ++y)
     {
         const auto ink = ramp(wash, static_cast<float>(y) / (kWashH - 1));
@@ -253,6 +253,9 @@ void drawFlare(DrawList& dl, RectF bounds)
 void drawSelectionInk(DrawList& dl, RectF bounds, std::uint32_t ink)
 {
     static PrintCrops crops;
+    // The print has square edges. Keep it inside the rounded bezel, two panel pixels from each edge.
+    constexpr float inset = 3.2f;
+    bounds = {bounds.x + inset, bounds.y + inset, bounds.w - 2 * inset, bounds.h - 2 * inset};
     const int w = std::clamp(static_cast<int>(std::lround(bounds.w * kPanelScale)), 1, kPrintW);
     const int h = std::clamp(static_cast<int>(std::lround(bounds.h * kPanelScale)), 1, kPrintH);
     dl.image(bounds, crops.crop(w, h), ink | 0x00FFFFFFu);

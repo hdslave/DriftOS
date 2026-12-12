@@ -71,31 +71,31 @@
         "$value": "#020004"
       },
       "surface-1": {
-        "$value": "#211333"
+        "$value": "#190B2D"
       },
       "surface-2": {
-        "$value": "#2E1B46"
+        "$value": "#2C144B"
       },
       "surface-3": {
-        "$value": "#38264F"
+        "$value": "#40216A"
       },
       "overlay": {
         "$value": "#020004C7"
       },
       "border": {
-        "$value": "#493560"
+        "$value": "#542D78"
       },
       "border-strong": {
-        "$value": "#685080"
+        "$value": "#9663C0"
       },
       "text-1": {
-        "$value": "#F9F3F6"
+        "$value": "#FAF8FF"
       },
       "text-2": {
-        "$value": "#E0D0EE"
+        "$value": "#E8D5FF"
       },
       "text-3": {
-        "$value": "#9F8DAE"
+        "$value": "#C4A0E5"
       },
       "accent": {
         "$value": "#D398FF"
@@ -107,7 +107,7 @@
         "$value": "#020004"
       },
       "mod": {
-        "$value": "#A69DFF"
+        "$value": "#D3AEFF"
       },
       "play": {
         "$value": "#C2F769"
@@ -119,7 +119,7 @@
         "$value": "#FFD473"
       },
       "playhead": {
-        "$value": "#F9F3F6"
+        "$value": "#FAF8FF"
       },
       "meter-low": {
         "$value": "#C2F769"

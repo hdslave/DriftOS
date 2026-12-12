@@ -137,7 +137,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         if (p.outlined)
             draw::controlFace(dl, p, well, m.mute ? p.bg : (m.otherSolo ? p.surface1 : p.surface2), 2);
         else
-            dl.fill(well, m.mute ? mutedFace : p.surface1, 2);
+            dl.fill(well, m.mute ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
         Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
         const float inset = Meter::kClassicFaderInset;
         dl.fill({cx - 19.2f, well.bottom() - inset - m.volume01 * (well.h - 2 * inset) - 1, 38.4f, 2}, label);
@@ -153,9 +153,10 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
 
     // A 32 × 24 panel-pixel face on the full 35 × 33 touch target.
     const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
-    dl.fill(chip, pad, 3);
+    dl.fill(chip, pad, p.driftos ? tk::radiusS : 3);
     if (m.otherSolo && ! m.mute)
-        dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
+        dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f,
+                  p.driftos ? tk::radiusS - 0.8f : 2);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
     draw::classicTrackNumber(dl, chip, numberInk, number);

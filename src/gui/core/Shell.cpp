@@ -742,7 +742,6 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     animateTrackText_ = animate;
     trackTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
-    dl.setSquareCorners(base.driftos);
     dl.setClassicText(classic);
     dl.fill(L::canvas, base.bg);
     if (base.driftos) // the panel-sized backdrop under everything, never faded
@@ -761,7 +760,6 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     if (slide != 0)
     {
         slideList_.clear();
-        slideList_.setSquareCorners(base.driftos);
         slideList_.setClassicText(classic);
     }
     for (std::size_t i = 0; i < rail_.size(); ++i)

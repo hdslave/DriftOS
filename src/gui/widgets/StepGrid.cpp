@@ -27,6 +27,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     const float dim = m.muted ? 0.4f : 1.0f;
     const auto colour = theme::withOpacity(m.colour, dim);
+    const auto keys = m.muted ? theme::faded(p, dim) : p;
     for (int n = 1; n <= kStepsPerBar; ++n)
     {
         const auto r = cell(n);
@@ -39,7 +40,10 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const bool target = (m.targets >> (n - 1) & 1u) != 0;
         if (target)
             dl.fill({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.accentWeak, tk::radiusM);
-        dl.fill(r, theme::withOpacity(p.driftos ? p.surface2 : p.surface3, dim), tk::radiusS);
+        if (p.driftos)
+            draw::controlFace(dl, keys, r, keys.surface2, tk::radiusS);
+        else
+            dl.fill(r, theme::withOpacity(p.surface3, dim), tk::radiusS);
         const auto& c = m.cells[static_cast<std::size_t>(n - 1)];
         // A locked step (any p-lock) in a lighter tint of the track colour, as on the step keys.
         const auto cellColour = c.locked ? theme::withOpacity(0xFF000000u | theme::lockedTint(m.colour), dim) : colour;
@@ -59,7 +63,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             break;
         }
         if (p.driftos && (c.kind == StepKind::Full || c.kind == StepKind::Half))
-            dl.fill({r.x + 1, r.bottom() - 4, r.w - 2, 3}, theme::withOpacity(p.bg, 0.4f * dim));
+            dl.fill({r.x + 4, r.bottom() - 5, r.w - 8, 3}, theme::withOpacity(p.bg, 0.4f * dim), 1.5f);
         if (c.kind != StepKind::Empty && c.retrigCount > 1)
         {
             char buf[16]; // lint-ok: text buffer size
@@ -76,7 +80,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         if ((m.outside >> (n - 1) & 1u) != 0) // POLYMETER: not in the track's loop
             dl.fill(r, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
         if (p.driftos && boxed)
-            dl.fill({r.x - 3, r.y, 2, r.h}, p.text2);
+            dl.fill({r.x - 4, r.y + 8, 2, r.h - 16}, keys.text2, 1);
         if (n == m.playStep)
             dl.stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, p.driftos ? p.warn : p.playhead, 2, tk::radiusM);
         if ((m.heldSteps >> (n - 1) & 1u) != 0)

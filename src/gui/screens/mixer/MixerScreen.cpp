@@ -91,7 +91,10 @@ void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view 
                 bool compact = false)
 {
     const auto& p = ctx.palette;
-    dl.fill(box, pressed ? p.surface3 : (p.driftos ? p.surface1 : p.bg), 3);
+    if (p.driftos && ! pressed)
+        draw::readoutWell(dl, p, box);
+    else
+        dl.fill(box, pressed ? p.surface3 : p.bg, 3);
     const float room = box.w - 8;
     auto style = TextStyleId::Value;
     for (const auto candidate : {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption})
@@ -481,7 +484,7 @@ private:
             }
         }
         if (st.focused)
-            draw::focusRing(dl, p, focus, 2);
+            draw::focusRing(dl, p, focus, p.driftos ? tk::radiusS : 2);
     }
 
     // ANALOG FILTER SETTING on the narrow rail: the OptionSelector look with a short caption, the insert track as the

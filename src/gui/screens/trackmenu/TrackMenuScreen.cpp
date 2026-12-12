@@ -290,8 +290,9 @@ public:
         bindFocused();
         ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
-        dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, p.classic ? 2 : tk::radiusM);
-        dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, p.classic ? 2 : tk::radiusM);
+        const float corner = p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM);
+        dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, corner);
+        dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, corner);
         draw::hline(dl, 32, 1248, 256, p.border);
         identity(dl, ctx, t, colour);
         const auto& c = chain();

@@ -12,9 +12,6 @@
 // redraw only what changed. invalidate()/invalidateAll() add explicit damage on top (the shell forwards Widget::dirty
 // rects, or forces a full redraw); clear() drops it with the commands.
 //
-// Square corners (setSquareCorners, a skin's choice, the DRIFTOS theme's): every rounded rectangle appended after it is
-// square, except a circle (a square rect with a radius of half its side or more: indicator dots, round knobs).
-//
 // Images (Op::Image, a CLAP plug-in's canvas, a skin's artwork): the list holds a pointer to the producer's Image,
 // which must stay as it is while a frame that names it is drawn. Its serial says when the pixels changed and its dirty
 // rectangles what changed since the serial before, so the damage covers only those and a GPU backend uploads only
@@ -203,8 +200,6 @@ public:
     bool invalidatedAll() const noexcept { return damageAll_; }
 
     // Kept across clear(): the shell sets it at the start of every frame.
-    void setSquareCorners(bool square) noexcept { squareCorners_ = square; }
-    bool squareCorners() const noexcept { return squareCorners_; }
     void setClassicText(bool classic) noexcept { classicText_ = classic; }
     bool scrollingText() const noexcept { return scrollingText_; }
     int maxTextScrollTravel() const noexcept { return maxTextScrollTravel_; }
@@ -220,13 +215,13 @@ public:
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, false, r, corner(r, radius), 0, argb, 0,
+            cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, false, r, radius, 0, argb, 0,
                              0, nullptr});
     }
     void stroke(RectF r, std::uint32_t argb, float width, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, false, r, corner(r, radius), width,
+            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, false, r, radius, width,
                              argb, 0, 0, nullptr});
     }
     // `img` scaled into r; only argb's alpha is used (the opacity). An image without pixels draws nothing.
@@ -273,15 +268,10 @@ public:
     std::string_view textOf(const DrawCmd& c) const noexcept { return {text_.data() + c.textOffset, c.textLength}; }
 
 private:
-    float corner(RectF r, float radius) const noexcept
-    {
-        return squareCorners_ && ! (r.w == r.h && 2 * radius >= r.w) ? 0.0f : radius;
-    }
     std::vector<DrawCmd> cmds_;
     std::vector<char> text_;
     std::vector<RectF> damage_;
     bool damageAll_ = false;
-    bool squareCorners_ = false;
     bool classicText_ = false;
     bool scrollingText_ = false;
     int maxTextScrollTravel_ = 0;

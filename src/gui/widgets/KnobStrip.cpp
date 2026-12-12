@@ -54,8 +54,20 @@ void KnobStrip::build(DrawList& dl, const UiContext& ctx) const
             p.driftos ? (step ? p.mod : p.text2) : (step ? p.onAccent : p.text1), label);
 
     for (int n = 1; n < base::kKnobs; ++n)
-        if (! p.driftos && (model_.groupMask & (1u << n)))
+    {
+        const bool group = model_.groupMask & (1u << n);
+        if (p.driftos)
+        {
+            // Engraved dividers sit between readouts, clear of the outer encoders' wider spacing.
+            if (! model_.columns[n - 1].spec || ! model_.columns[n].spec)
+                continue;
+            const float x = (ParamColumn::readoutCentre(n - 1, p) + ParamColumn::readoutCentre(n, p)) / 2;
+            draw::vline(dl, x, L::separatorY0, L::separatorY1 - 12, p.bg);
+            draw::vline(dl, x + 1.6f, L::separatorY0, L::separatorY1 - 12, group ? p.borderStrong : p.border);
+        }
+        else if (group)
             draw::vline(dl, L::columnX(n), L::separatorY0, L::separatorY1, p.borderStrong);
+    }
     for (int n = 0; n < base::kKnobs; ++n)
         ParamColumn::draw(dl, ctx, n, model_.columns[static_cast<std::size_t>(n)]);
 }

@@ -1,8 +1,9 @@
-// The THEME skins' building blocks (gui/theme/Skin.h, Theme.h, ThemeArt.h, DrawList square corners): the saved value →
-// skin → palette mapping, the DRIFTOS track inks, the square-cornered DrawList, the artwork images and the Classic
+// The THEME skins' building blocks (gui/theme/Skin.h, Theme.h, ThemeArt.h, Draw.h): the saved value →
+// skin → palette mapping, the DRIFTOS track inks, the key edges, the artwork images and the Classic
 // header's two glyphs.
 #include "gui/render/DrawList.h"
 #include "gui/theme/ClassicMixer.h"
+#include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
 #include "gui/theme/ThemeArt.h"
@@ -148,36 +149,27 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
         }
 }
 
-TEST_CASE("theme.skins: a square-cornered DrawList keeps only circles round", "[ui][theme][render]")
+TEST_CASE("theme.skins: DRIFTOS key edges follow the face and fade with it", "[ui][theme][render]")
 {
     gui::DrawList dl;
-    dl.fill({0, 0, 100, 40}, 0xFF000000u, 8);
-    dl.setSquareCorners(true);
-    dl.fill({0, 0, 100, 40}, 0xFF000000u, 8);      // a key: square
-    dl.stroke({0, 0, 100, 40}, 0xFF000000u, 2, 6); // its outline: square
-    dl.fill({0, 0, 12, 12}, 0xFF000000u, 6);       // a dot: round
-    dl.fill({0, 0, 12, 12}, 0xFF000000u, 2);       // a small square key: square
-    dl.clear();                                    // kept across frames
-    dl.fill({0, 0, 40, 40}, 0xFF000000u, 30);      // a knob: round
-    dl.setSquareCorners(false);
-    dl.fill({0, 0, 100, 40}, 0xFF000000u, 8);
+    const auto p = gui::theme::faded(tk::driftos, 0.5f);
+    constexpr gui::RectF key{20, 20, 100, 40};
+    const bool selected = GENERATE(false, true);
+    gui::draw::controlFace(dl, p, key, p.surface2, tk::radiusM, selected);
+    gui::draw::focusRing(dl, p, key, tk::radiusM);
     const auto c = dl.commands();
-    REQUIRE(c.size() == 2);
-    CHECK(c[0].radius == 30);
-    CHECK(c[1].radius == 8);
-
-    gui::DrawList sq;
-    sq.setSquareCorners(true);
-    sq.fill({0, 0, 100, 40}, 0xFF000000u, 8);
-    sq.stroke({0, 0, 100, 40}, 0xFF000000u, 2, 6);
-    sq.fill({0, 0, 12, 12}, 0xFF000000u, 6);
-    sq.fill({0, 0, 12, 12}, 0xFF000000u, 2);
-    const auto s = sq.commands();
-    REQUIRE(s.size() == 4);
-    CHECK(s[0].radius == 0);
-    CHECK(s[1].radius == 0);
-    CHECK(s[2].radius == 6);
-    CHECK(s[3].radius == 0);
+    REQUIRE_FALSE(c.empty());
+    CHECK(c.front().radius == tk::radiusM);
+    CHECK(c.back().argb == p.accent);
+    CHECK(c.back().radius + c.back().strokeWidth / 2 == c.front().radius);
+    for (const auto& cmd : c)
+    {
+        CHECK((cmd.argb >> 24) <= 128);
+        CHECK(cmd.rect.x - cmd.strokeWidth / 2 >= key.x);
+        CHECK(cmd.rect.y - cmd.strokeWidth / 2 >= key.y);
+        CHECK(cmd.rect.right() + cmd.strokeWidth / 2 <= key.right());
+        CHECK(cmd.rect.bottom() + cmd.strokeWidth / 2 <= key.bottom());
+    }
 }
 
 TEST_CASE("theme.skins: the DRIFTOS artwork is made once at panel resolution and reused", "[ui][theme]")
@@ -203,13 +195,13 @@ TEST_CASE("theme.skins: the DRIFTOS artwork is made once at panel resolution and
     CHECK((flare.pixels[0] >> 24) == 0xFFu); // opaque art
     CHECK(c[1].image->width == 800);
     CHECK(c[1].image->height == 75);
-    CHECK(c[2].image->width == 170); // 272 × 102 lpx at 0.625
-    CHECK(c[2].image->height == 64);
+    CHECK(c[2].image->width == 166); // 272 × 102 lpx at 0.625 less the inset on each side
+    CHECK(c[2].image->height == 60);
     CHECK(c[2].image->stride == 800); // a crop of the 800-wide print
     CHECK(c[3].image == c[2].image);
     CHECK(c[2].argb == 0x80FFFFFFu); // only the ink's alpha: the print fades with the screen
-    CHECK(c[4].image->width == 780);
-    CHECK(c[4].image->height == 28);
+    CHECK(c[4].image->width == 776);
+    CHECK(c[4].image->height == 24);
     // Drawn again: the same images (the renderers keep a texture or a damage entry per image).
     gui::DrawList again;
     gui::theme::drawFlare(again, {0, 0, 1280, 768});

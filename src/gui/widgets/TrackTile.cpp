@@ -227,21 +227,31 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     const bool stockHome = stock && ! setting;
 
     // DRIFTOS: an empty pad's face lets the backdrop through; a selected or focused pad carries the selection print.
-    const auto face = p.driftos && ! s.hasContent ? theme::withOpacity(p.surface2, 0.76f) : p.surface2;
-    draw::controlFace(dl, p, b, s.muted && ! stockHome ? theme::withOpacity(p.surface2, 0.4f) : face, tk::radiusM);
+    if (p.driftos && ! s.hasContent)
+    {
+        dl.fill(b, theme::withOpacity(p.surface1, s.muted ? 0.4f : 0.76f), tk::radiusM);
+        dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f}, p.border, 1.6f, tk::radiusM - 0.8f);
+    }
+    else
+        draw::controlFace(dl, p, b, s.muted && ! stockHome ? theme::withOpacity(p.surface2, 0.4f) : p.surface2,
+                          tk::radiusM);
     if (p.driftos && (m.selected || m.focused))
         theme::drawSelectionInk(dl, b, s.muted ? theme::withOpacity(p.bg, 0.4f) : p.bg);
     if (m.flash > 0) // hit: fill flashes to the track colour at 30 % and decays (motion.pad-flash)
-        dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), p.classic ? 2 : tk::radiusM);
+        dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), stock ? 2 : tk::radiusM);
     if (s.soloed)
-        dl.fill({b.x + 8, b.y, b.w - 16, 2}, p.warn, 1);
+        dl.fill({b.x + 8, b.y + (p.driftos ? 4 : 0), b.w - 16, 2}, p.warn, 1);
 
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
     const RectF plate {b.x + (p.driftos ? 16.0f : 12.0f), b.y + 12, p.driftos ? 32.0f : 36.0f, 28};
     if (! stock)
     {
-        draw::labelPlate(dl, p, plate, s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true));
+        const auto tint = s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true);
+        if (p.driftos && ! s.hasContent)
+            dl.stroke(plate, tint, 1.6f, tk::radiusS);
+        else
+            dl.fill(plate, tint, p.driftos ? tk::radiusS : tk::radiusXs);
         dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre,
                 p.driftos ? TextStyleId::BodyStrong : TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
     }
@@ -258,6 +268,26 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         x = badge(dl, ctx, x, b.y, m.chokeBadge, p.surface1, ink, 80, true);
         badge(dl, ctx, x, b.y, m.colourBadge, colour, theme::trackLabelInk(p), 48, true);
     }
+    else if (p.driftos)
+    {
+        // Print the mode directly on the pad. The number is the only filled label.
+        const float mid = plate.y + plate.h / 2;
+        const float typeX = plate.right() + 10;
+        dl.text(typeX, CapMid{mid}, Align::Left, TextStyleId::BodyStrong, s.hasContent ? colour : p.text3,
+                s.hasContent ? s.typeBadge : "SMPL");
+        if (s.hasContent && s.typeBadge == "SMPL")
+        {
+            const float split = typeX + 58;
+            draw::vline(dl, split, mid - 9, mid + 9, p.borderStrong);
+            dl.text(split + 10, CapMid{mid}, Align::Left, TextStyleId::Body,
+                    s.stretchBadge == "OFF" ? p.text3 : p.text2, s.stretchBadge);
+            const float iconX = meterX - (s.missing ? 62 : 50);
+            playbackBadge(dl, {iconX, plate.y, 36, plate.h}, 0, colour, s.loopGlyph);
+        }
+        if (s.missing)
+            glyph::draw(dl, glyph::Kind::Caution, meterX - tk::sizeIconS - 2, mid - tk::sizeIconS / 2,
+                        tk::sizeIconS, p.warn);
+    }
     else if (! s.hasContent)
         badge(dl, ctx, b.x + 54, b.y, "SMPL", p.surface1, p.text3, 0);
     else
@@ -271,6 +301,9 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         }
         if (s.missing && x + tk::sizeIconS <= meterX - 4) // UID-504
             glyph::draw(dl, glyph::Kind::Caution, x, b.y + 18, tk::sizeIconS, p.warn);
+    }
+    if (! stock && ! setting && s.hasContent)
+    {
         const int segs = levelSegments(m.levelDb);
         constexpr float segGap = 2;
         const float segH = (b.h - 24 - segGap * (kLevelSegments - 1)) / kLevelSegments;
@@ -303,7 +336,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             badge(dl, ctx, nameX + nameW - w, b.y + (sample ? 50 : 45), kUnsaved, p.surface1, p.warn, w);
             nameW -= w + 8;
         }
-        const auto style = p.driftos || sample ? TextStyleId::Value : TextStyleId::Title;
+        const auto style = sample ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
                                                    - (stockHome && ! sample ? 2 * kPanelPixel : 0);
@@ -321,7 +354,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     // selected, else the accent when the rotary's focus is on it — no second ring outside the tile. The Classic
     // geometry draws its cursor instead.
     if (p.classic && (m.selected || m.focused))
-        draw::focusRing(dl, p, b, 2);
+        draw::focusRing(dl, p, b, tk::radiusM);
     else if (m.selected || m.focused)
         dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f},
                   m.selected ? theme::trackColour(p, colourIndex, p.outlined) : p.accent, 1.6f, tk::radiusM);

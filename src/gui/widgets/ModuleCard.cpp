@@ -93,7 +93,7 @@ void ModuleCard::dashedRect(DrawList& dl, RectF r, std::uint32_t c)
 
 void ModuleCard::outline(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t colour, float radius)
 {
-    dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, colour, 1.5f, p.classic ? 2 : radius);
+    dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, colour, 1.5f, p.classic && ! p.driftos ? 2 : radius);
 }
 
 void ModuleCard::emptyPlace(DrawList& dl, const UiContext& ctx, RectF r, float radius, bool strong)
@@ -150,7 +150,7 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
     // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
     const RectF t = thumb(r);
-    dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
+    dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic && ! p.driftos ? 2 : tk::radiusS);
     if (! dis)
         switch (m.thumb)
         {

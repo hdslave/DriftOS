@@ -166,9 +166,9 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
-        if (rows.wellH > 0) // DRIFTOS: surface-1, square; the stock display's: bg
-            dl.fill({cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH},
-                    p.driftos ? p.surface1 : p.bg, p.driftos ? 0 : 2);
+        if (rows.wellH > 0)
+            draw::readoutWell(dl, p, {cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop,
+                                      r.w / 2 - 2 * rows.wellInset, rows.wellH});
         const auto caption = i == 0 ? text.capA : text.capB;
         dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption);
         dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
@@ -338,7 +338,7 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             if (p.classic) // the stock header: icons only, ARRANGER a note on a staff, UTILITY a gear
             {
                 if (p.driftos && sel)
-                    draw::focusRing(dl, p, r, 0);
+                    draw::focusRing(dl, p, r, tk::radiusM);
                 const auto icon = i == 3 ? glyph::Kind::Score : (i == 4 ? glyph::Kind::Gear : icons[i]);
                 glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
                 continue;
@@ -390,8 +390,8 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         const auto t = slots.trackType();
         draw::controlFace(dl, p, t, m.pressed == TrackType ? p.surface3 : p.surface2, tk::radiusM);
         if (rows.wellH > 0)
-            dl.fill({t.x + rows.wellInset, t.y + rows.wellTop, t.w - 2 * rows.wellInset, rows.wellH},
-                    p.driftos ? p.surface1 : p.bg, p.driftos ? 0 : 2);
+            draw::readoutWell(dl, p, {t.x + rows.wellInset, t.y + rows.wellTop,
+                                      t.w - 2 * rows.wellInset, rows.wellH});
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.captionMid}, Align::Centre, type.caption, p.text2, "TRACK TYPE");
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.valueMid}, Align::Centre,
                 smaller(type.value, fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType,
