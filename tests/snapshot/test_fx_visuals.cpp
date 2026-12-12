@@ -1,6 +1,5 @@
 // The EffectPanel's visual zone (UID-834/835; v1 screens/effects/visuals): every visual kind an effect names draws in
-// the zone (32, 336, 1216 × 152); "none" leaves it empty; the live parts read view "fx.live". The renderers are v1's
-// (their DrawLists are v1's command for command); this checks the panel feeds them.
+// the zone (32, 336, 1216 × 152); "none" leaves it empty on the insert page; the live parts read view "fx.live".
 #include "gui/core/Touch.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
@@ -230,5 +229,18 @@ TEST_CASE("fx visuals: the compressor's IN / GR bars follow view fx.live", "[sna
     p.fx.views["fx.live"] = &live;
     const auto& dl = p.fx.settle();
     CHECK(count(dl, pal.meterLow) == 4); // IN L/R and OUT L/R
-    CHECK(count(dl, pal.text2) >= 1);    // the GR bar (from the top, text-2)
+    // Stereo levels grow from the left. Reduction measures back from the right edge of the same scale.
+    const float end = kZone.right() - 24;
+    const float start = kZone.x + 16 + kZone.w * 0.4f + 92;
+    const auto bars = [&](std::uint32_t colour, float x, float fraction) {
+        int n = 0;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Fill && inZone(c) && c.argb == colour &&
+                c.rect.x == Catch::Approx(x) && c.rect.w == Catch::Approx((end - start) * fraction))
+                ++n;
+        return n;
+    };
+    CHECK(bars(pal.meterLow, start, 0.7f) == 2);
+    CHECK(bars(pal.meterLow, start, 0.4f) == 2);
+    CHECK(bars(pal.text2, (start + end) / 2, 0.5f) == 1);
 }

@@ -145,7 +145,8 @@ public:
         for (int unit = 0; unit < kInsertUnits; ++unit)
         {
             const auto& p = slot(insertSlot(track, unit));
-            if (! p.asleep() && insertProcessesAudio(p))
+            // A hit on another track can wake a sleeping insert before its own voice starts.
+            if (insertProcessesAudio(p) && (! p.asleep() || (ctx_.triggerMask != 0 && p.needsSilentInput(ctx_))))
                 return true;
         }
         return false;
@@ -294,7 +295,8 @@ private:
     int analogControllerSlot_ = -1;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;
     std::uint16_t midiMask_ = 0;
-    std::uint32_t triggerFlash_ = 0;
+    std::array<std::uint64_t, base::kTracks> flashUntil_ {};
+    std::uint64_t flashBlocks_ = 0;
     std::uint64_t blockIndex_ = 0;
     int metered_ = -1;
     bool restartLfos_ = true;

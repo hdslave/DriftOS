@@ -1,6 +1,5 @@
-// Ducker — see Ducker.h. Line for line the MIT model tools/fx/ducker.py (research pinned commit 8901c97); F(x) there =
-// a float32 rounding here (float + − × ÷ of two floats equal the model's double operation rounded once; its double
-// steps — the curve pow and the target sum — are written out in double).
+// The reference profile follows the MIT model tools/fx/ducker.py (research pinned commit 8901c97).
+// Its F(x) rounds to float32. The curve pow and target sum are calculated in double. See Ducker.h.
 #include "base/Limits.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/effects/Effects.h"
@@ -9,6 +8,7 @@
 #include "dsp/Vec.h"
 #include "dsp/kernels/ducker_tables.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 
@@ -85,6 +85,7 @@ void Ducker::clear() noexcept // ducker.py constructor state (+ Sixteen's dirty 
     sync_ = trig_ = offset_ = 0;
     dirty_ = true;
     g_ = 1.0f;
+    startReduction01_ = 0.0f;
     incA_ = incR_ = 0.0f;
     cnt_ = 0;
     aDone_ = rDone_ = false;
@@ -156,8 +157,16 @@ void Ducker::update() noexcept // 0xf6630
     }
     else
         fire = trigCur_ != 0;
-    if (fire)
+    if (fire && ! legacyRetrigger_)
     {
+        // Keep the current segment intact until the hit within this block.
+        offset_ = std::clamp(offsetCur_, 0, base::kBlockFrames - 1);
+        trig_ = 1;
+        trigCur_ = 0;
+    }
+    else if (fire)
+    {
+        startReduction01_ = 0.0f;
         if (state_ == 0 || state_ == 2)
         {
             cnt_ = 0;
@@ -234,7 +243,7 @@ void Ducker::update() noexcept // 0xf6630
 int Ducker::attackSeg(int pos, int n) noexcept // 0xf69e4
 {
     APP_FX_NOFUSE
-    const float c = ca_, D = depth_;
+    const float c = ca_, D = depth_, span = D * (1.0f - startReduction01_);
     const int Na = na_;
     float g = g_, x = x_, inc = incA_;
     int cnt = cnt_, i = i_;
@@ -252,7 +261,7 @@ int Ducker::attackSeg(int pos, int n) noexcept // 0xf69e4
     {
         int r5 = Na - i;
         const double cm1 = static_cast<double>(c - 1.0f);
-        const double oneMinusD = static_cast<double>(1.0f - D), dd = static_cast<double>(D);
+        const double oneMinusD = static_cast<double>(1.0f - D), dd = static_cast<double>(span);
         for (;;)
         {
             if (--cnt <= 0)
@@ -295,7 +304,7 @@ int Ducker::attackSeg(int pos, int n) noexcept // 0xf69e4
                 float s14 = 0.0f, s15 = 1.0f - D;
                 if (x <= 1.0f)
                     s14 = 1.0f - x;
-                s15 = (s15 + D * s14) - g;
+                s15 = (s15 + span * s14) - g;
                 if (x > 1.0f)
                     x = 1.0f;
                 inc = s15 / static_cast<float>(cnt);
@@ -414,20 +423,12 @@ void Ducker::retriggerPhase() noexcept // the release → attack re-entry (FX-12
         x_ = (1.0f - g_) / D;
 }
 
-bool Ducker::computeTrace() noexcept // slot 25 0xf6ef4 after the update
+void Ducker::traceRange(int pos, int n) noexcept
 {
-    int n = base::kBlockFrames, pos = 0;
-    bool touched = false;
     while (n > 0)
     {
         if (state_ == 1)
         {
-            if (! touched)
-            {
-                for (int i = 0; i < base::kBlockFrames; ++i)
-                    gbuf_[i] = 1.0f;
-                touched = true;
-            }
             pos = attackSeg(pos, n);
             n = n_;
             if (aDone_)
@@ -440,12 +441,6 @@ bool Ducker::computeTrace() noexcept // slot 25 0xf6ef4 after the update
         {
             if (trig_ == 0)
             {
-                if (! touched)
-                {
-                    for (int i = 0; i < base::kBlockFrames; ++i)
-                        gbuf_[i] = 1.0f;
-                    touched = true;
-                }
                 pos = releaseSeg(pos, n);
                 n = n_;
                 if (rDone_)
@@ -477,7 +472,6 @@ bool Ducker::computeTrace() noexcept // slot 25 0xf6ef4 after the update
             state_ = 1;
         }
     }
-    return touched;
 }
 
 template <bool Vec> void Ducker::run(float* left, float* right, float bpm, bool trigger, int offset) noexcept
@@ -488,8 +482,22 @@ template <bool Vec> void Ducker::run(float* left, float* right, float bpm, bool 
     update();
     if (state_ == 0 && trig_ == 0)
         return; // FX-1260: an idle Ducker passes its input unchanged
-    if (! computeTrace())
-        return;
+    std::fill_n(gbuf_, base::kBlockFrames, 1.0f);
+    int pos = 0;
+    if (trig_ != 0 && ! legacyRetrigger_)
+    {
+        trig_ = 0;
+        pos = offset_;
+        traceRange(0, pos);
+        // Starting partway through the curve but counting a full attack pins gain at the floor
+        // early. Sweep only the remaining distance, starting at the last pre-hit sample.
+        // Store a fraction so a live DEPTH change scales the whole attack, including its starting level.
+        startReduction01_ = depth_ > kEpsF ? std::clamp((1.0f - g_) / depth_, 0.0f, 1.0f) : 0.0f;
+        x_ = 0.0f;
+        cnt_ = i_ = 0;
+        state_ = 1;
+    }
+    traceRange(pos, base::kBlockFrames - pos);
     dsp::vec::mulv(left, gbuf_, base::kBlockFrames);
     dsp::vec::mulv(right, gbuf_, base::kBlockFrames);
 }
@@ -510,9 +518,7 @@ void Ducker::process(float* left, float* right, const ProcessContext& ctx) noexc
     // The host rule (F201): this block's trigger slot of the Source track (FX-1242/1243); MIDI sources never duck
     // unless FX-1263 is on (FX-1241). BPM as fed by the processor (clamped, FX-049).
     const int s = source_;
-    bool trigger = ((ctx.triggerMask >> s) & 1u) != 0;
-    if (trigger && ((ctx.midiTrackMask >> s) & 1u) != 0 && ! followMidi_)
-        trigger = false;
+    const bool trigger = triggeredBy(ctx);
     int offset = trigger ? ctx.triggerOffset[static_cast<std::size_t>(s)] : 0;
     offset = offset < 0 ? 0 : (offset > base::kBlockFrames - 1 ? base::kBlockFrames - 1 : offset);
     const float bpm = static_cast<float>(ctx.bpm);

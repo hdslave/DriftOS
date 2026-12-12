@@ -115,6 +115,11 @@ public:
     static constexpr int kQuietBlocksCap = 0x3fffffff;                    // the quiet count stops here (no overflow)
     void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0; }
     bool asleep() const noexcept { return asleep_; }
+    bool needsSilentInput(const ProcessContext& ctx) const noexcept
+    {
+        const auto* e = effect(cur_);
+        return kind_ == SlotKind::Insert && e != nullptr && e->needsSilentInput(ctx);
+    }
 
     SlotKind kind() const noexcept { return kind_; }
     int typeCount() const noexcept { return static_cast<int>(effects_.size()); }

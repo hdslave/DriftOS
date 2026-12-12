@@ -127,7 +127,7 @@ struct FxLiveView
     bool valid = false;
     std::array<float, 2> in{}, out{}; // IN / OUT peaks, linear (the engine measures the slot's sum: L = R)
     std::array<float, 2> telemetry{}; // the effect's telemetry(0), (1): Compressor GR, Ducker envelope, A/D LIMIT
-    std::uint32_t triggerMask = 0;    // bit t = track t + 1 triggered in the last block (the Ducker's SOURCE flash)
+    std::uint32_t triggerMask = 0;    // bit t = track t + 1's SOURCE lamp is lit
 };
 
 inline const FxSlotView& fxSlotOf(const FxSlotsView* v, FxSlot s) noexcept
