@@ -126,18 +126,24 @@ bool EngineBridge::finishProjectPrograms(int scene, int pattern, bool perPattern
 bool EngineBridge::installRaw(InstallKind kind, int scene, int index, const void* object,
                               void (*destroy)(const void*) noexcept) noexcept
 {
-    const InstallMsg m {kind, static_cast<std::uint8_t>(scene), static_cast<std::uint8_t>(index), object, destroy};
+    return postInstall({kind, static_cast<std::uint8_t>(scene), static_cast<std::uint8_t>(index), object, destroy});
+}
+
+bool EngineBridge::postInstall(const InstallMsg& m) noexcept
+{
     if (post(m))
         return true;
     freeMsg(m);
     return false;
 }
 
-bool EngineBridge::installSample(int scene, int track, const dsp::SampleBuffer* buffer, bool keepVoice) noexcept
+bool EngineBridge::installSample(int scene, int track, const dsp::SampleBuffer* buffer, bool keepVoice,
+                                 float sampleBpm) noexcept
 {
     if (buffer != nullptr)
         dsp::retain(buffer);
-    return installRaw(keepVoice ? InstallKind::LiveSample : InstallKind::Sample, scene, track, buffer, nullptr);
+    return postInstall({keepVoice ? InstallKind::LiveSample : InstallKind::Sample, static_cast<std::uint8_t>(scene),
+                        static_cast<std::uint8_t>(track), buffer, nullptr, buffer ? sampleBpm : 0.0f});
 }
 
 bool EngineBridge::installTrackExchange(std::unique_ptr<TrackExchange> exchange) noexcept
@@ -449,6 +455,7 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
                     dsp::release(static_cast<const dsp::SampleBuffer*>(m.object));
                 return true;
             }
+            e.stretchBank().setSampleTempo(s, i, m.sampleBpm);
             e.setSample(s, i, static_cast<const dsp::SampleBuffer*>(m.object), m.kind == InstallKind::LiveSample);
             return true;
         case InstallKind::Preview:

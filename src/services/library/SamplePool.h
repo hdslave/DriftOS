@@ -65,6 +65,13 @@ private:
     const dsp::SampleBuffer* b_ = nullptr;
 };
 
+// Tempo belongs to the file. Different files may share decoded audio but have different sidecars.
+struct SidecarTempo
+{
+    double bpm = 0, bars = 0;
+    friend bool operator== (const SidecarTempo&, const SidecarTempo&) = default;
+};
+
 struct LoadInfo
 {
     std::filesystem::path file;
@@ -142,6 +149,7 @@ public:
 
     const Overview& overview(const dsp::SampleBuffer*) const;
     const dsp::SampleBuffer* find(const std::filesystem::path& file, double engineRate) const;
+    SidecarTempo tempo(const std::filesystem::path& file, double engineRate) const;
     bool uses(const std::filesystem::path& file) const; // referenced at any rate (BROWSE refuses to move it)
 
     // Frees unreferenced buffers above the cache budget (oldest first) and replaced ones; call once per frame (cheap

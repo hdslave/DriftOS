@@ -233,11 +233,10 @@ void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer*
 {
     for (int t = 0; t < base::kTracks; ++t)
     {
-        b.installSample(0, t, buf);
+        b.installSample(0, t, buf, false, 120.0f);
         b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
         b.setParam(ParamId::PlaybackPitch, trackScope(t), unity ? 0.0f : 3.0f);
         b.setParam(ParamId::PlaybackStretch, trackScope(t), static_cast<float>(stretch));
-        e.stretchBank().setSampleTempo(0, t, 120.0f);
     }
     b.setParam(ParamId::ProjectTempo, base::Scope::project(), unity ? 120.0f : 100.0f);
     b.transport(engine::TransportCmd::Play);

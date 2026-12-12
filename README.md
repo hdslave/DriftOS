@@ -229,6 +229,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   On HOME, turn TIME STRETCH past WAVE to use it on one sample track. Longer grains carry the bass, shorter grains
   carry the highs, and both line up at detected hits. Pitch stays independent of tempo over ±12 semitones.
   For all MASTER TEMPO tracks, choose **UTILITY → AUDIO → STRETCH ENGINE → TWO BAND**. WSOLA remains the default.
+  Playback and RENDER AUDIO use the sample’s saved BPM, then its bar count, and estimate the tempo from length if neither is available.
   The track mode saves with the project. The engine preference stays on the machine and also applies to RENDER AUDIO.
   A stock SP-16 reads TWO BAND as MASTER TEMPO. DriftOS restores TWO BAND from the project sidecar.
 - **TIME STRETCH GRAIN and WAVE** from tristantinus's SP-16 APP, ported with the author's permission. Set TIME STRETCH

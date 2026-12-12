@@ -189,7 +189,10 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     for (auto& i : r.in)
         i = r.silence.data();
     if (samples)
-        r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) { r.bridge->installSample(s, t, samples(s, t)); });
+        r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) {
+            const auto sample = samples(s, t);
+            r.bridge->installSample(s, t, sample.buffer, false, sample.bpm);
+        });
     r.sync->installProject(*r.project);
     hostPlugins(plugins);
 

@@ -210,7 +210,9 @@ private:
         rd::SampleLookup lookup;
         if (samples != nullptr)
             lookup = [samples](int s, int t) {
-                return samples->tracks().current(base::SceneIndex {s}, base::TrackIndex {t});
+                const base::SceneIndex scene {s};
+                const base::TrackIndex track {t};
+                return rd::RenderSample {samples->tracks().current(scene, track), samples->sourceBpm(scene, track)};
             };
         const auto& job = queue_[static_cast<std::size_t>(status_.index)];
         if (c_.plugins == nullptr)

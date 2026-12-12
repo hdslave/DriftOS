@@ -106,11 +106,12 @@ TEST_CASE("engine.stretch: a MASTER TEMPO pad hit follows the transport tempo at
         e->prepare(engine::EngineConfig {});
         {
             EngineBridge b(*e);
-            REQUIRE(b.installSample(0, 0, buf.get()));
+            REQUIRE(b.installSample(0, 0, buf.get(), false, 120.0f));
             REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, 0), 2.0f)); // MASTER TEMPO
             REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 60.0f));
-            e->stretchBank().setSampleTempo(0, 0, 120.0f);
+            CHECK(e->stretchBank().sampleTempo(0, 0) == 0.0f); // pending with the sample until the next block
             render(*e, 1024, 256);
+            CHECK(e->stretchBank().sampleTempo(0, 0) == 120.0f);
             REQUIRE(b.postNote(pad(0, 0)));
             const auto out = render(*e, 3 * 44100, 256);
             CHECK(peak(out.l) > 0.1f);
@@ -129,6 +130,7 @@ TEST_CASE("engine.stretch: a MASTER TEMPO pad hit follows the transport tempo at
             e->stretchBank().collect();
             REQUIRE(b.installSample(0, 0, nullptr));
             render(*e, 16384, 256);
+            CHECK(e->stretchBank().sampleTempo(0, 0) == 0.0f);
         }
     }
     CHECK(buf.refs() == 0);
@@ -152,11 +154,10 @@ TEST_CASE("engine.stretch: priming is granted in track order, the same with the 
             EngineBridge b(*e);
             for (int t = 0; t < base::kTracks; ++t)
             {
-                REQUIRE(b.installSample(0, t, buf.get()));
+                REQUIRE(b.installSample(0, t, buf.get(), false, 120.0f));
                 // MASTER TEMPO and TWO BAND share the same two starts per block.
                 const auto mode = t % 2 == 0 ? model::StretchMode::MasterTempo : model::StretchMode::TwoBand;
                 REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, t), static_cast<float>(mode)));
-                e->stretchBank().setSampleTempo(0, t, 120.0f);
             }
             REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 90.0f));
             render(*e, 256, 64);

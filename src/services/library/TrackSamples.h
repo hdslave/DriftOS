@@ -9,7 +9,7 @@
 //   done(scene, track, Result<SampleHandle>, LoadInfo)   on the message thread (Workers::pump), once per load that is
 //                                              not superseded: a retained buffer, or an error text
 //   progress(scene, track)                     0…1 of the load in flight (1 when idle)
-//   onInstalled(scene, track, buffer)          the slot's buffer changed (nullptr = cleared): the composition root
+//   onInstalled(scene, track, buffer)          the slot's buffer or tempo changed (nullptr = cleared): the composition root
 //                                              wires it to engine::bridge::EngineBridge::installSample (which takes
 //                                              the engine's own reference)
 //   pool().residentBytes() / limitBytes()      the memory meter;  pool().collect() once per frame frees what nobody
@@ -78,6 +78,7 @@ public:
     {
         return slot(s, t).buffer.get();
     }
+    SidecarTempo tempo(base::SceneIndex s, base::TrackIndex t) const noexcept { return slot(s, t).tempo; }
     bool loading(base::SceneIndex s, base::TrackIndex t) const noexcept { return slot(s, t).request != 0; }
     float progress(base::SceneIndex, base::TrackIndex) const;
     // The model path the slot loads, else the one it holds or failed on ("" = none); the last error text ("" = none).
@@ -100,6 +101,7 @@ private:
         std::filesystem::path file; // resolved under the roots at the time of the load
         double rate = 0;     // engine rate of `buffer`
         SampleHandle buffer; // the document's reference
+        SidecarTempo tempo;  // belongs to the installed file, even while another load is pending
         std::string pending; // model path of the load in flight
         std::filesystem::path pendingFile;
         double pendingRate = 0;

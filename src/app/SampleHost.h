@@ -41,6 +41,8 @@ public:
 
     // Installs loaded buffers into this engine and becomes its sync's sample hook.
     void attach(EngineHost& engine);
+    // The installed loop's BPM or bar-derived tempo. Zero leaves the engine's length estimate in charge.
+    float sourceBpm(base::SceneIndex scene, base::TrackIndex track) const noexcept;
     void detach(); // before the engine goes: nothing reaches it any more
     // Once per UI frame: completed loads are delivered (and installed), unreferenced buffers beyond the cache freed.
     void frame();

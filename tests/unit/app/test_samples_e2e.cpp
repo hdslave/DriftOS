@@ -9,6 +9,7 @@
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "model/Project.h"
+#include "services/interop/sp16/ValueTreeCodec.h"
 #include "services/store/Bundle.h"
 
 #include <catch_amalgamated.hpp>
@@ -186,4 +187,46 @@ TEST_CASE("app: switching bundles reloads identical sample aliases at their new 
     rig.engine.sync().installProject(*p);
     REQUIRE(rig.waitLoaded());
     CHECK(rig.samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0))->frames == 22050);
+}
+
+TEST_CASE("app: TIME STRETCH follows each file's tempo even when decoded audio is shared", "[app][stretch]")
+{
+    using namespace services::interop::sp16;
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "stretch-samples";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    for (const char* name : {"tagged.wav", "bars.wav", "plain.wav"})
+        writeTone(lib / "Samples" / name, 88200);
+    auto tag = [&](const char* name, double bpm) {
+        Node n;
+        n.type = "SampleAdjunctData";
+        n.props = {{"bar", Var::ofDouble(1.0)}, {"bpm", Var::ofDouble(bpm)}};
+        const auto bytes = encodeTree(n);
+        std::ofstream file(lib / "Samples" / name, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        REQUIRE(file.good());
+    };
+    tag("tagged.wav.dat", 96.5); // explicit BPM takes precedence over the bar count
+    tag("bars.wav.dat", 0.0);    // one bar in two seconds = 120 BPM
+    Rig rig(lib);
+    const base::SceneIndex scene {0};
+    const base::TrackIndex track {0};
+    auto& tracks = rig.samples.tracks();
+    auto& bank = rig.engine.engine().stretchBank();
+    auto load = [&](const char* name, float expected) {
+        tracks.loadFile(scene, track, lib / "Samples" / name, 44100, {});
+        REQUIRE(rig.waitLoaded());
+        rig.run(4);
+        CHECK(bank.sampleTempo(0, 0) == expected);
+    };
+    load("tagged.wav", 96.5f);
+    const auto* shared = tracks.current(scene, track);
+    load("bars.wav", 120.0f);
+    CHECK(tracks.current(scene, track) == shared);
+    load("plain.wav", 0.0f);
+    CHECK(tracks.current(scene, track) == shared);
+    load("tagged.wav", 96.5f); // pool cache hit
+    tracks.clear(scene, track);
+    rig.run(4);
+    CHECK(bank.sampleTempo(0, 0) == 0.0f);
 }
