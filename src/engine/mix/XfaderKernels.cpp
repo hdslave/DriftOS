@@ -151,7 +151,7 @@ void ramp(float from, float step, float* l, float* r, int n) noexcept
 {
     using base::simd::F32x4;
     alignas(16) float k[kBlockFrames];
-    for (int done = 0; done < n; done += kBlockFrames) // the gains first (each one rounded add after the last)
+    for (int done = 0; done < n;) // the gains first (each one rounded add after the last)
     {
         const int m = n - done < kBlockFrames ? n - done : kBlockFrames;
         for (int i = 0; i < m; ++i)
@@ -159,18 +159,19 @@ void ramp(float from, float step, float* l, float* r, int n) noexcept
             from += step;
             k[i] = from;
         }
-        int i = 0;
-        for (; i + 4 <= m; i += 4)
+        const int body = m - m % 4;
+        for (int i = 0; i < body; i += 4)
         {
             const F32x4 g = F32x4::load(k + i);
             (F32x4::load(l + done + i) * g).store(l + done + i);
             (F32x4::load(r + done + i) * g).store(r + done + i);
         }
-        for (; i < m; ++i)
+        for (int i = body; i < m; ++i)
         {
             l[done + i] *= k[i];
             r[done + i] *= k[i];
         }
+        done += m;
     }
 }
 } // namespace vector
