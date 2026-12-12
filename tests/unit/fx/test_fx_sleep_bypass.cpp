@@ -37,11 +37,11 @@ int blocksOf(double ms)
 struct Slot
 {
     fx::FxProcessor p;
-    Slot(const char* id, bool sleep)
+    Slot(const char* id, bool sleep, fx::SlotKind kind = fx::SlotKind::Insert)
     {
         const auto* d = fx::EffectRegistry::builtin().find(id);
         REQUIRE(d);
-        p.build(fx::SlotKind::Insert, {&d, 1});
+        p.build(kind, {&d, 1});
         REQUIRE(p.prepare(kFs, N));
         p.setSleepWhenSilent(sleep);
     }
@@ -88,8 +88,10 @@ TEST_CASE("fx sleep: a bypassed delay does not sleep through the repeats inside 
 {
     // One burst into DELAY, bypassed right after it; un-bypassed while repeats are still circulating. With sleep on
     // the output must be exactly the output with sleep off: the bypassed slot may not freeze the repeats.
-    auto run = [](bool sleep, int unbypassAt, int& firstAsleep) {
-        Slot s("delay", sleep);
+    const auto kind = GENERATE(fx::SlotKind::Insert, fx::SlotKind::Send);
+    const bool send = kind == fx::SlotKind::Send;
+    auto run = [&](bool sleep, int unbypassAt, int& firstAsleep) {
+        Slot s(send ? "delayBus" : "delay", sleep, kind);
         s.p.setParam(0, 0, 0.4f);  // time
         s.p.setParam(0, 1, 0.5f);  // feedback: each repeat at half the level of the one before
         s.p.setParam(0, 5, 1.0f);  // mix
@@ -112,7 +114,7 @@ TEST_CASE("fx sleep: a bypassed delay does not sleep through the repeats inside 
         return out;
     };
     int never = 0;
-    const int unbypassAt = blocksOf(2500.0); // well past 0.5 s of quiet dry output
+    const int unbypassAt = blocksOf(send ? 5000.0 : 2500.0); // past each delay's quiet window
     const auto awake = run(false, unbypassAt, never);
     // repeats are still due after the un-bypass, or this test checks nothing
     float after = 0.0f;
