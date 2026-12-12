@@ -118,6 +118,7 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept
         case ParamId::MidiNote3: t.notes[2] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
         case ParamId::MidiNote4: t.notes[3] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
         case ParamId::MidiVelocity: t.velocity = clampTo<std::uint8_t>(v, 0, kValueMax); return true;
+        case ParamId::EnvVelocitySensitive: t.velocitySensitive = on; return true;
         case ParamId::MidiLength: t.length = clampLength(v); return true;
         case ParamId::MidiPitchBend: t.pitchBend = clampTo<std::int16_t>(v, kBendMin, kBendMax); return true;
         case ParamId::MidiPitchBendActive: t.pitchBendActive = on; return true;

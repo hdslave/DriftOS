@@ -54,8 +54,6 @@ int padVelocity(int raw, const PadFeel& feel) noexcept
 {
     if (raw <= 0)
         return 0;
-    if (! feel.velocityOn)
-        return kMaxVelocity;
     return applyVelocityCurve(raw, feel.curve, feel.fixed);
 }
 } // namespace domain

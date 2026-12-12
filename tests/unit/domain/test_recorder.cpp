@@ -1088,6 +1088,7 @@ TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loud
     auto project = model::newProject();
     auto& scene = project->scenes[0];
     scene.tracks[2].type = model::TrackType::Plugin;
+    scene.tracks[2].ampEnv.velocitySensitive = false; // playback at full level still records the keys' dynamics
     scene.tracks[2].seq.transpose = 2; // playback adds it to the step, so it is taken off
     edit::CommandBus bus(std::move(project));
     domain::Recorder rec(bus);
@@ -1104,7 +1105,8 @@ TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loud
     CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 4.0);
     CHECK(lockValue(bus, 2, 4, LockSlot::Note3) == 7.0);
     CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 0.0); // OFF
-    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr); // the step's own velocity is what plays
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr);
+    CHECK(cell(bus, 0, 0, 2, 6).velocity == 60);
     CHECK(lockValue(bus, 2, 6, LockSlot::MidiNote) == 70.0);
     CHECK(rec.onEvent(released(2, 4, 1.9f), 0, 0));
     CHECK(rec.onEvent(released(2, 4, 0.6f), 0, 0));

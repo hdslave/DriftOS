@@ -14,6 +14,7 @@
 #include "engine/seq/PatternData.h"
 #include "model/Project.h"
 #include "params/MidiFx.h"
+#include "params/Params.h"
 
 #include <array>
 #include <cmath>
@@ -103,6 +104,22 @@ BENCH(midifx_stage_16x3, 120000)
     state.run([&] {
         r.block();
         bench::doNotOptimize(r.stage->outputs().size());
+    });
+}
+
+BENCH(plugin_track_velocity, 3000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    for (int t = 0; t < base::kTracks; ++t)
+        e->midi().setTrackParam(0, t, params::ParamId::EnvVelocitySensitive, static_cast<float>(t % 2));
+    engine::notes::NoteEvent hit {.velocity = 40};
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            hit.track = static_cast<std::uint8_t>(t);
+            bench::doNotOptimize(e->midi().pluginPlay(hit));
+        }
     });
 }
 

@@ -848,7 +848,9 @@ TEST_CASE("A PLUGIN track's chord goes through its MIDI FX chain: a step's by it
     Recorder rec(*f.r.e);
     SECTION("a step")
     {
+        f.track().ampEnv.velocitySensitive = false;
         f.step(1);
+        f.pattern().cells[0][1].velocity = 36;
         f.pattern().setLock({1, 0, model::LockSlot::MidiNote, 65.0});
         f.install();
         f.r.e->setInstrument(0, 0, &rec);
@@ -857,6 +859,9 @@ TEST_CASE("A PLUGIN track's chord goes through its MIDI FX chain: a step's by it
         const auto ons = rec.of(NoteKind::On);
         REQUIRE(ons.size() == 2);
         CHECK(pitches(ons) == std::vector<int> {77, 81});
+        CHECK(ons[0].e.velocity == 127);
+        CHECK(ons[1].e.velocity == 127);
+        CHECK(f.pattern().cells[0][1].velocity == 36);
         CHECK(endedOnKey(rec, std::llround(kSps)));
     }
     SECTION("a pad")
