@@ -71,14 +71,10 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
     const float cy = layout::statusCentreY;
     std::array<int, kMaxSegments> idx{};
     const int n = layout(model_.breadcrumb, ctx.measure, idx);
-    if (p.classic) // the Classic geometry: a surface band, the breadcrumb level with the header keys
-        dl.fill(layout::statusRow, p.surface1);
-    float x = p.classic && model_.classicLayout ? 29.0f : layout::breadcrumbX; // the body's left edge
-    if (p.driftos)
-    {
-        dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
-        dl.fill({0, layout::statusH - 1.6f, layout::canvasW, 1.6f}, p.border);
-    }
+    dl.fill(layout::statusRow, p.surface1);
+    float x = model_.alignToPads ? layout::padSlotA.x : layout::breadcrumbX;
+    dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
+    dl.fill({0, layout::statusH - 1.6f, layout::canvasW, 1.6f}, p.border);
     for (int i = 0; i < n; ++i)
     {
         const bool last = i == n - 1;

@@ -605,13 +605,13 @@ void Shell::updateFrameModels(double nowMs)
                     state_.padMuteView,
                     muteModeSummary(),
                     state_.cpuTemp.view(),
-                    s.classicLayout,
+                    s.alignToPads,
                     {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)}});
     drawnPadMuteView_ = state_.padMuteView;
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
-    cb.classicLayout = s.classicLayout;
+    cb.alignToPads = s.alignToPads;
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
@@ -1097,14 +1097,14 @@ void Shell::contextAction(ContextBar::Item item)
     }
 }
 
-void Shell::releaseButton(float x, float y, const UiContext& ctx)
+void Shell::releaseButton(float x, float y)
 {
     const auto held = std::exchange(heldButton_, HeldButton{});
     if (held.kind == HeldButton::Kind::None || held.changes != nav_.changes())
         return; // nothing held, or the screen changed under the finger: the lift does nothing
     if (held.kind == HeldButton::Kind::Context)
     {
-        if (contextBar_.hit(x, y, ctx.palette.classic) == held.index)
+        if (contextBar_.hit(x, y) == held.index)
             contextAction(static_cast<ContextBar::Item>(held.index));
         return;
     }
@@ -1148,7 +1148,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         touchOwner_ = TouchOwner::None;
         if (body_)
             body_->handle(e, ctx);
-        releaseButton(x, y, ctx);
+        releaseButton(x, y);
         return;
     }
     if (e.value != touch::kDown)
@@ -1192,7 +1192,7 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (y >= L::contextY && y < L::bodyY)
     {
-        const auto item = contextBar_.hit(x, y, ctx.palette.classic); // the Classic header's keys sit elsewhere
+        const auto item = contextBar_.hit(x, y);
         if (! ctx.touchOnRelease)
             contextAction(item);
         else if (item != ContextBar::None)

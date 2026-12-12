@@ -1265,13 +1265,13 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     const auto hit = gui::ContextBar::presetKeyHit();
     CHECK(hit.h >= 44);
     CHECK(hit.x + hit.w <= prev.x);
+    constexpr float midY = gui::layout::slotE.y + gui::layout::slotE.h / 2;
     // A long name is shortened before the key.
     fx1.name = "Bell Ringer Through The Long Night Hall";
     p.settle();
     const gui::DrawCmd* name = nullptr;
     for (const auto& c : p.dl.commands())
-        if (c.op == gui::DrawCmd::Op::Text && c.rect.x == gui::layout::slotE.x + 72 &&
-            c.rect.y == gui::layout::slotE.y + 50)
+        if (c.op == gui::DrawCmd::Op::Text && c.rect.x == gui::layout::slotE.x + 72 && c.rect.y == midY + 14)
             name = &c;
     REQUIRE(name != nullptr);
     const auto shown = p.dl.textOf(*name);
@@ -1286,7 +1286,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     auto caption = p.texts(longName);
     REQUIRE(caption.size() == 1);
     CHECK(caption[0]->rect.x == gui::layout::slotE.x + 72);
-    CHECK(caption[0]->rect.y == gui::layout::slotE.y + 21);
+    CHECK(caption[0]->rect.y == midY - 15);
     CHECK(caption[0]->textClip.active());
     CHECK(caption[0]->textClip.left == caption[0]->rect.x);
     CHECK(caption[0]->textClip.right == key.x - 8);
@@ -1299,8 +1299,7 @@ TEST_CASE("fx plugin panel: while the plug-in's screen is open, the PRESET card 
     CHECK_FALSE(p.dl.scrollingText());
     const gui::DrawCmd* cut = nullptr;
     for (const auto& c : p.dl.commands())
-        if (c.op == gui::DrawCmd::Op::Text && c.rect.x == gui::layout::slotE.x + 72 &&
-            c.rect.y == gui::layout::slotE.y + 21)
+        if (c.op == gui::DrawCmd::Op::Text && c.rect.x == gui::layout::slotE.x + 72 && c.rect.y == midY - 15)
             cut = &c;
     REQUIRE(cut != nullptr);
     const auto cutText = p.dl.textOf(*cut);

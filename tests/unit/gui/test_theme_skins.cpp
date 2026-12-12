@@ -59,23 +59,15 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(&palette(Skin::Classic) == &tk::classic);
     CHECK(&palette(true) == &tk::dark);
     CHECK(&palette(false) == &tk::lightContrast);
-    // The palettes' geometry: the spec's are the token look, DRIFTOS is its inks on the Classic geometry.
     CHECK_FALSE(tk::dark.classic);
     CHECK_FALSE(tk::dark.driftos);
     CHECK_FALSE(tk::lightContrast.classic);
     CHECK_FALSE(tk::lightContrast.driftos);
-    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").classic);
-    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").outlined);
-    CHECK(gui::theme::screenPalette(Skin::Light, "mixer").bg == tk::lightContrast.bg);
-    CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "home").classic);
-    CHECK_FALSE(gui::theme::screenPalette(Skin::Light, "mixer.output").classic);
-    CHECK(gui::theme::screenPalette(Skin::Dark, "mixer").classic);
-    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer").outlined);
-    CHECK(gui::theme::screenPalette(Skin::Dark, "mixer").bg == tk::dark.bg);
-    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "home").classic);
-    CHECK_FALSE(gui::theme::screenPalette(Skin::Dark, "mixer.output").classic);
-    CHECK_FALSE(gui::theme::darkMixer.customTrackColours);
-    CHECK_FALSE(gui::theme::lightMixer.customTrackColours);
+    for (const auto skin : {Skin::Light, Skin::Dark, Skin::DriftOS})
+        for (const std::string_view screen : {"home", "mixer", "mixer.output"})
+            CHECK(&gui::theme::screenPalette(skin, screen) == &palette(skin));
+    CHECK_FALSE(tk::dark.customTrackColours);
+    CHECK_FALSE(tk::lightContrast.customTrackColours);
     CHECK(tk::classic.customTrackColours);
     CHECK(tk::driftos.customTrackColours);
     CHECK(&gui::theme::screenPalette(Skin::Classic, "mixer") == &gui::theme::classicMixer);
@@ -87,7 +79,7 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(gui::theme::trackLabelInk(tk::lightContrast, true) == tk::lightContrast.onAccent);
     CHECK(tk::driftos.classic);
     CHECK(tk::driftos.driftos);
-    CHECK(tk::classic.classic); // SP-16 CLASSIC: the geometry without DRIFTOS's inks
+    CHECK(tk::classic.classic);
     CHECK_FALSE(tk::classic.driftos);
     CHECK(tk::classic.bg == 0xFF080B0Du);
     CHECK(tk::driftos.bg == 0xFF020004u); // app-tokens.json color.driftos
@@ -101,11 +93,9 @@ TEST_CASE("theme.skins: DRIFTOS and SP-16 CLASSIC have their own track inks; the
     for (int t = 1; t <= 16; ++t)
     {
         CHECK(trackColour(tk::dark, t) == trackColour(t));
-        CHECK(trackColour(gui::theme::darkMixer, t) == trackColour(t));
-        CHECK(trackColour(gui::theme::darkMixer, t, true) == trackColour(t, true));
+        CHECK(trackColour(tk::dark, t, true) == trackColour(t, true));
+        CHECK(trackColour(tk::lightContrast, t) == trackColour(t));
         CHECK(trackColour(tk::lightContrast, t, true) == trackColour(t, true));
-        CHECK(trackColour(gui::theme::lightMixer, t) == trackColour(t));
-        CHECK(trackColour(gui::theme::lightMixer, t, true) == trackColour(t, true));
         CHECK(trackIndicator(tk::dark, t) == trackColour(t));
         CHECK(trackIndicator(tk::driftos, t) == trackColour(tk::driftos, t));
         CHECK(trackColour(tk::driftos, t) != trackColour(t));
@@ -136,8 +126,6 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
                              {&tk::lightContrast, 3.0},
                              {&tk::driftos, 1.0},
                              {&tk::classic, 10.0},
-                             {&gui::theme::darkMixer, 3.0},
-                             {&gui::theme::lightMixer, 3.0},
                              {&gui::theme::classicMixer, 10.0}};
     for (const auto& s : skins)
         for (int t = 1; t <= 16; ++t)
@@ -149,10 +137,11 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
         }
 }
 
-TEST_CASE("theme.skins: DRIFTOS key edges follow the face and fade with it", "[ui][theme][render]")
+TEST_CASE("theme.skins: rounded key edges follow the face and fade with it", "[ui][theme][render]")
 {
     gui::DrawList dl;
-    const auto p = gui::theme::faded(tk::driftos, 0.5f);
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light);
+    const auto p = gui::theme::faded(gui::theme::palette(skin), 0.5f);
     constexpr gui::RectF key{20, 20, 100, 40};
     const bool selected = GENERATE(false, true);
     gui::draw::controlFace(dl, p, key, p.surface2, tk::radiusM, selected);

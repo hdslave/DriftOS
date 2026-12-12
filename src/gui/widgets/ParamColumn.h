@@ -1,7 +1,7 @@
 // ParamColumn (components/frame.md "ParamColumn"; UID-003, UID-160…166, UID-315, UI-003, UI-203): one of the six
 // knob-strip columns, x = 16 + 208·(n−1), 208 wide, its readout spread toward the first and last encoders
-// (readoutCentre). Caption = ParamSpec.label (with the 6 lpx mod dot when lockable), value = ParamSpec.format in the
-// compact value style, value track 115.2 × 2 below the value (continuous fill / bipolar from the centre / enum ‹ ›).
+// (readoutCentre). Lockable captions use the modulation colour. Continuous values have a graduated scale and
+// round index below the readout. Discrete choices use the readout alone.
 // States: recently touched (accent underline 600 ms), locked (1.5 lpx mod outline, lock glyph, value in mod), disabled,
 // read-only, inactive, sub-readout, FINE while SHIFT is held, empty (nothing drawn, UID-311), MOTION RECORD's M badge
 // (a recorded lane under the column in the current pattern; MotionBadge.h) at the right end of the value row.
@@ -27,7 +27,7 @@ struct ParamColumnModel
     bool fine = false;             // SHIFT held: FINE caption (UID-161)
     std::string_view subReadout{}; // second line below the value track
     std::string_view valueText{};  // replaces the ParamSpec's format (StripOwner, e.g. LFO SPEED in SYNC)
-    bool stepped = false;          // draw the enum ‹ › track (a list walked by its owner)
+    bool stepped = false;          // discrete list walked by its owner
     bool compactReadout = false;   // Classic Home: the caption in text-2
     // The value the engine applies now (ParamSource::liveOf: a modulation or a step lock moving the knob), drawn as a
     // mod tick on the value track while it differs from `value`; the readout stays the set value.

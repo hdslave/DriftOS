@@ -1,8 +1,5 @@
-// BigValueField (screens/bpm-quantize.md "BigValueField"; UID-629, UID-630): a focusable value box (surface-2,
-// radius 8) with one number in `display` (56) and its fraction or unit in `value-l` text-2 after it on the same
-// baseline, the two centred as a group in the room the stepper leaves. While it can be edited with the rotary and has
-// the focus it shows the stepper mark at its right edge: a 2 lpx border-strong arc with `+` (top), `↕` (accent while
-// focused) and `−` (bottom). Focused = accent ring.
+// BigValueField (UID-629, UID-630) centres the number and fraction or unit in the space beside the stepper.
+// A focused, editable field shows + and − in the upper and lower halves of the same strip that stepAt() tests.
 // Disabled (tempo following an external clock): number text-2, no stepper, a source badge (`MIDI`, `LINK`; surface-3,
 // caption) at the top-left. A tap on the stepper's upper / lower half steps the value by one detent (stepAt()).
 #pragma once

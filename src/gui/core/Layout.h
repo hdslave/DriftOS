@@ -1,7 +1,7 @@
 // Layout constants of 07-ui-design/03-layout-grid.md (UID-100…125) on the 1280 × 768 lpx canvas: the four fixed
 // regions, the context-bar slots, the body templates, rails, the knob strip and the popup catalogue
 // (screens/popups-and-feedback.md). Region heights and the rail width come from the size tokens; paddings from the
-// spacing scale (UID-050). Every rect is a multiple of 4 lpx (UID-103; tests/unit/ui/test_layout.cpp checks it).
+// spacing scale (UID-050). The header and pad grid align to the panel.
 // Screen packages check their own rects with insideTemplate() in their tests.
 #pragma once
 
@@ -38,16 +38,14 @@ inline constexpr float breadcrumbX = pad, breadcrumbMaxW = 560, statusCentreY = 
 inline constexpr float notifyX0 = 320, notifyX1 = 880;
 inline constexpr float indicatorsRight = canvasW - pad, indicatorPitch = 48;
 
-// Context bar: controls y 52–124 (72 tall, 12 padding), slots A–E (03-layout-grid.md "Context bar slots").
-inline constexpr float ctlY = contextY + tk::space[3], ctlH = 72;
-inline constexpr RectF slotA{16, ctlY, 96, ctlH};
-inline constexpr RectF slotB{120, ctlY, 256, ctlH}; // BPM 120–248 · QUANTIZE 248–376
-inline constexpr RectF slotC{384, ctlY, 256, ctlH}; // SCENE 384–512 · PATTERN 512–640
-inline constexpr RectF slotD{648, ctlY, 160, ctlH}; // BAR:BEAT:STEP readout
+// HOME, TRACK SETTING and MIXER align the first key with the pad grid. Other screens extend it to the body margin.
+inline constexpr float ctlY = 58, ctlH = 78;
+inline constexpr RectF slotA{pad, ctlY, 142 - pad, ctlH}, padSlotA{29, ctlY, 113, ctlH};
+inline constexpr RectF slotB{152, ctlY, 236, ctlH}, menuTempo{152, ctlY, 228, ctlH};
+inline constexpr RectF slotC{398, ctlY, 236, ctlH}, menuScene{390, ctlY, 192, ctlH};
+inline constexpr RectF slotD{644, ctlY, 161, ctlH}, menuPosition{592, ctlY, 151, ctlH};
 inline constexpr RectF slotE{824, ctlY, 440, ctlH};
-// Menu headers use a narrower SCENE / PATTERN pair to fit the fifth button.
-inline constexpr RectF menuScene{384, ctlY, 192, ctlH}, menuPosition{584, ctlY, 160, ctlH};
-// Menu: TRACKS, MIXER, XY FX (freesp16), ARRANGER, UTILITY — five 96-wide buttons on 8 lpx gaps filling slot E:
+// Menu: TRACKS, MIXER, XY FX (freesp16), ARRANGER, UTILITY — five 96-wide buttons on 8 lpx gaps ending at the right margin:
 // 752, 856, 960, 1064, 1168.
 inline constexpr int menuCount = 5;
 inline constexpr float menuButtonW = 96, menuPitch = menuButtonW + gap;
@@ -59,7 +57,6 @@ inline constexpr RectF menuButton(int i) noexcept
 inline constexpr float pairW = 216; // TRACK TYPE + BYPASS
 inline constexpr RectF trackTypeBox{slotE.x, ctlY, pairW, ctlH};
 inline constexpr RectF bypassBox{slotE.x + pairW + gap, ctlY, pairW, ctlH};
-inline constexpr float captionY = 72, valueY = 104; // context items: caption y+20, value y+52
 
 // Body templates (03-layout-grid.md "Body layouts"). Empty rects (w = 0) mean the template has no such column.
 struct BodyRects

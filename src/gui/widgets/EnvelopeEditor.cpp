@@ -232,7 +232,7 @@ float EnvelopeEditor::fitWindow(const EnvelopeModel& m) noexcept
     return std::ceil(target / 5.0f - 1e-3f) * 5.0f;
 }
 
-RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h, bool separateHandles) noexcept
+RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h) noexcept
 {
     const float right = kPlot.right() - 56; // INFINITY handles sit at x 1176
     switch (h)
@@ -244,8 +244,8 @@ RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h, bool separateHan
         const float left = (m.holdInf ? right : xOf(m, holdEnd(m))) - 14;
         const float attackLeft = xOf(m, m.attackS) + 2;
         // Keep both 28 lpx handles and their 12 lpx touch margins apart when the stages coincide.
-        constexpr float touchWidth = 28 + 2 * 12;
-        const bool stacked = separateHandles && std::abs(left - attackLeft) < touchWidth;
+        constexpr float touchWidth = 28 + 2 * kHandleMargin;
+        const bool stacked = std::abs(left - attackLeft) < touchWidth;
         return {left, kPlot.y + 4 + (stacked ? touchWidth : 0), 28, 28};
     }
     default:
@@ -326,9 +326,9 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         const float y = yAt(poly, x);
         dl.fill({x - 7, y - 7, 14, 14}, p.playhead, 7);
     }
-    handle(dl, ctx, handleRect(m, 0, p.driftos), "A", false, m.activeHandle == 0);
-    handle(dl, ctx, handleRect(m, 1, p.driftos), "H", m.holdInf, m.activeHandle == 1);
-    handle(dl, ctx, handleRect(m, 2, p.driftos), "R", m.releaseInf, m.activeHandle == 2);
+    handle(dl, ctx, handleRect(m, 0), "A", false, m.activeHandle == 0);
+    handle(dl, ctx, handleRect(m, 1), "H", m.holdInf, m.activeHandle == 1);
+    handle(dl, ctx, handleRect(m, 2), "R", m.releaseInf, m.activeHandle == 2);
 }
 
 void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext&, RectF r, const EnvelopeModel& m)

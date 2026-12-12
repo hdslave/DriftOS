@@ -39,8 +39,9 @@ class EnvelopeEditor
 public:
     static constexpr RectF kPanel{224, 152, 1040, 456}, kPlot{256, 184, 976, 376};
     static void draw(DrawList&, const UiContext&, const EnvelopeModel&);
-    // Handle top-left positions (A, H, R) for hit tests.
-    static RectF handleRect(const EnvelopeModel&, int handle, bool separateHandles = false) noexcept;
+    // The touch margin also determines how far to separate coincident A and H handles.
+    static constexpr float kHandleMargin = 12;
+    static RectF handleRect(const EnvelopeModel&, int handle) noexcept;
     // The window that puts the release end at ≈ 85 % of the plot, rounded to 100 ms / 1 s / 5 s steps.
     static float fitWindow(const EnvelopeModel&) noexcept;
     // x of time s, y of level 0–1 in the plot.

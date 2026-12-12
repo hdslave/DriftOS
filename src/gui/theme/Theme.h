@@ -2,7 +2,7 @@
 // palettes in resources/design/app-tokens.json) plus the THEME choice and the motion helpers. Components reference
 // token names only (UID-050, UID-230); no colour, size or duration is written in a component. DARK is the spec's palette
 // (UID-051, UID-017); LIGHT, DRIFTOS and SP-16 CLASSIC use the app's palettes. The choice reaches every widget through
-// UiContext::palette, whose flags (Palette::classic, Palette::driftos) select the geometry a skin draws. Ported from
+// UiContext::palette, whose flags select the face, typography and artwork for each skin. Ported from
 // v1 ui/theme/Theme.h.
 #pragma once
 

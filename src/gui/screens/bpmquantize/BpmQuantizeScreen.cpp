@@ -65,41 +65,17 @@ public:
         const auto& p = ctx.palette;
         const bool external = host_ != nullptr && ! host_->state().syncBadge.empty();
         publish();
-        // Centred title (bpm-quantize.md "Title bar"): the Modal draws it at the left; repaint the band's text area.
-        // DRIFTOS keeps the Modal's own title.
-        if (! p.driftos)
-        {
-            const auto panel = layout::modalPanel;
-            dl.fill({panel.x + 12, panel.y + 8, 360, 40}, p.classic ? p.accentWeak : p.surface2); // the band's colour
-            dl.text(panel.x + panel.w / 2, CapMid{panel.y + 28}, Align::Centre, TextStyleId::Title, p.text1,
-                    "BPM/QUANTIZE");
-        }
-
-        const float tempoCaptionX = p.driftos ? kBpm.x : kTap.x;
-        caption(dl, ctx, tempoCaptionX, 148, kBpm.right() - tempoCaptionX, "BPM");
+        caption(dl, ctx, kBpm.x, 148, kBpm.w, "BPM");
         caption(dl, ctx, 824, 148, 336, "SWING");
         const auto v = view();
         const bool flash = ctx.nowMs - tapAtMs_ < tk::motionFastMs;
         const std::string_view tapLabel = v.audioSync ? "BEAT 1" : "TAP";
         const bool tapOff = ! tapEnabled(v, external);
-        if (p.driftos) // TAP: its own raised key, lit in the accent while a tap flashes
-        {
-            const auto face = tapOff ? p.surface1 : (flash ? p.accent : p.surface3);
-            draw::controlFace(dl, p, kTap, face, tk::radiusS);
-            dl.text(kTap.x + kTap.w / 2, CapMid{kTap.y + kTap.h / 2}, Align::Centre,
-                    fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value}, tapLabel, kTap.w - 16),
-                    tapOff ? p.text3 : (flash ? p.onAccent : p.text1), tapLabel);
-        }
-        else
-        {
-            Button::draw(dl, ctx, kTap, {tapLabel, ButtonStyle::Plain, tapOff, flash});
-            if (flash)
-            {
-                dl.fill(kTap, p.accentWeak, tk::radiusS);
-                dl.text(kTap.x + kTap.w / 2, CapMid{kTap.y + kTap.h / 2}, Align::Centre, TextStyleId::Label, p.text1,
-                        tapLabel);
-            }
-        }
+        const auto face = tapOff ? p.surface1 : (flash ? p.accent : p.surface3);
+        draw::controlFace(dl, p, kTap, face, tk::radiusS);
+        dl.text(kTap.x + kTap.w / 2, CapMid{kTap.y + kTap.h / 2}, Align::Centre,
+                fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value}, tapLabel, kTap.w - 16),
+                tapOff ? p.text3 : (flash ? p.onAccent : p.text1), tapLabel);
 
         // Under an external clock the followed tempo (the context bar's text), not the project's stored one.
         const float bpm = external ? std::strtof(host_->state().bpm.text, nullptr) : value(kTempo, 120.0f);
@@ -116,13 +92,8 @@ public:
 
         caption(dl, ctx, 120, 356, kAudio.w, "AUDIO INPUT BPM");
         caption(dl, ctx, 472, 356, 568, "NUDGE");
-        if (p.driftos)
-        {
-            caption(dl, ctx, kMetronome.x, 356, kMetronome.w, "METRONOME");
-            draw::plotPanel(dl, p, kAudio, tk::radiusM);
-        }
-        else
-            dl.fill(kAudio, p.surface2, tk::radiusM);
+        caption(dl, ctx, kMetronome.x, 356, kMetronome.w, "METRONOME");
+        draw::plotPanel(dl, p, kAudio, tk::radiusM);
         builtAt_ = ctx.nowMs;
         if (v.audioSync && v.syncState != 0) // AUDIO IN sync: the followed grid's tempo (warning colour: holding)
         {
@@ -144,10 +115,7 @@ public:
         Button::draw(dl, ctx, kFaster, {"\xE2\x96\xB6", ButtonStyle::Plain, external, held_ > 0});
         // Metronome: LED toggle with the metronome icon (UID-634).
         const bool on = view().metronome;
-        if (p.driftos)
-            draw::controlFace(dl, p, kMetronome, on ? p.surface3 : p.surface2, tk::radiusS);
-        else
-            dl.fill(kMetronome, p.surface2, tk::radiusS);
+        draw::controlFace(dl, p, kMetronome, on ? p.surface3 : p.surface2, tk::radiusS);
         draw::toggleLamp(dl, p, {kMetronome.x + 12, kMetronome.y + 8, kMetronome.w - 24, 4}, on, p.accent);
         const float mx = kMetronome.x + 40, my = kMetronome.y + 76;
         glyph::line(dl, mx, my, mx + 8, my - 40, 2, p.text1);
@@ -159,12 +127,9 @@ public:
         caption(dl, ctx, 120, 500, 1040, "QUANTIZE");
         SegmentedModel q {kQuantizeLabels, quantize(), 0, {}, p.surface1, focus_ == 2};
         Segmented::draw(dl, ctx, kQuantize, q);
-        if (p.driftos)
-        {
-            if (! q.focused)
-                dl.stroke(kQuantize, p.border, 1.6f, tk::radiusM);
-            draw::hline(dl, kQuantize.x, kQuantize.right(), 632, p.border);
-        }
+        if (! q.focused)
+            dl.stroke(kQuantize, p.border, 1.6f, tk::radiusM);
+        draw::hline(dl, kQuantize.x, kQuantize.right(), 632, p.border);
         const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];
         masterKeyText_.format("KEY  %.*s", static_cast<int>(key.size()), key.data());
         Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 3});
@@ -311,17 +276,11 @@ private:
     }
     void caption(DrawList& dl, const UiContext& ctx, float x, float y, float w, std::string_view text) const
     {
-        if (ctx.palette.driftos)
-        {
-            constexpr auto style = TextStyleId::BodyStrong;
-            const float width = ctx.measure ? ctx.measure(style, text) : 9.0f * static_cast<float>(text.size());
-            dl.text(x, y, Align::Left, style, ctx.palette.text2, text);
-            if (width + 16 < w)
-                draw::hline(dl, x + width + 12, x + w, y, ctx.palette.border);
-            return;
-        }
-        const float cw = ctx.measure ? ctx.measure(TextStyleId::Caption, text) : 8.0f * static_cast<float>(text.size());
-        draw::captionLine(dl, ctx.palette, x, y, w, text, cw, ctx.palette.surface1);
+        constexpr auto style = TextStyleId::BodyStrong;
+        const float width = ctx.measure ? ctx.measure(style, text) : 9.0f * static_cast<float>(text.size());
+        dl.text(x, y, Align::Left, style, ctx.palette.text2, text);
+        if (width + 16 < w)
+            draw::hline(dl, x + width + 12, x + w, y, ctx.palette.border);
     }
     // The context bar's BPM | QUANTIZE readout follows the values at once (UID-628). Under an external clock the BPM
     // text is the followed tempo, never the project's.

@@ -396,14 +396,15 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## Themes
 
-UTILITY › DISPLAY › THEME offers four looks. The picture at the top of this page cycles the Home screen through them, one frame each:
+Switch themes in **UTILITY › DISPLAY › THEME**. The header keys, touch targets, wide Mixer, encoder scales
+and tempo controls stay in the same places. The slideshow above shows Home in each theme.
 
-- **SP-16 CLASSIC** is the default on a fresh start. It uses a grey-blue palette with muted accents.
-- **DRIFTOS** pairs rounded aubergine keys and recessed readouts with lilac highlights over hdslave's flare
-  backdrop. On Home, filled track numbers mark loaded pads and outlined numbers mark empty pads.
-- **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
-- **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
-  Its Mixer shares the DRIFTOS and SP-16 CLASSIC layout, with dimmed channels in solo view.
+- **SP-16 CLASSIC** is the default on a fresh start. It keeps the coloured track strips and horizontal pad meters.
+- **DRIFTOS** pairs rounded aubergine keys and recessed readouts with lilac highlights over hdslave's flare backdrop.
+- **DARK** uses charcoal keys on a black panel with blue highlights.
+- **LIGHT** uses white keys with defined edges and high-contrast labels.
+
+On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and outlines mark empty pads.
 
 DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 

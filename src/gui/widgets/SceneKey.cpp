@@ -16,10 +16,7 @@ constexpr const char* kNumbers[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8"
 void SceneKey::draw(DrawList& dl, const UiContext& ctx, RectF r, const SceneKeyModel& m)
 {
     const auto& p = ctx.palette;
-    if (p.driftos)
-        draw::controlFace(dl, p, r, p.surface2, tk::radiusS, m.focused);
-    else
-        dl.fill(r, p.surface2, tk::radiusS);
+    draw::controlFace(dl, p, r, p.surface2, tk::radiusS, m.focused);
     if (m.current && ! m.disabled)
         dl.fill(r, theme::withOpacity(m.colour, 0.2f), tk::radiusS);
     const RectF led{r.x + 8, r.y + 6, r.w - 16, 4};
@@ -33,7 +30,7 @@ void SceneKey::draw(DrawList& dl, const UiContext& ctx, RectF r, const SceneKeyM
     else
         dl.fill(led, m.current ? m.colour : (m.hasContent ? p.text2 : p.border), 2);
     const auto ink = m.disabled ? p.text3 : (m.hasContent || m.current ? p.text1 : p.text2);
-    dl.text(r.x + r.w / 2, r.y + r.h / 2 + 6, Align::Centre, p.driftos ? TextStyleId::Value : TextStyleId::ValueS, ink,
+    dl.text(r.x + r.w / 2, r.y + r.h / 2 + 6, Align::Centre, TextStyleId::Value, ink,
             kNumbers[(m.index - 1) & (base::kScenes - 1)]);
     if (m.hasContent && ! m.current && ! m.disabled)
         dl.fill({r.x + r.w / 2 - 3, r.y + r.h - 12, 6, 4}, m.colour, 2);

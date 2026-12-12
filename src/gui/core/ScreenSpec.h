@@ -67,10 +67,8 @@ struct ScreenSpec
     StripSpec strip;
     std::string_view meter {};
     std::string_view featureFlag {};
-    // In the Classic geometry (DRIFTOS, SP-16 CLASSIC) this screen's body stands in the stock display's places, 29 lpx
-    // from the left (HOME's pads, TRACK SETTING, the wide MIXER). The breadcrumb and the header's first key start at
-    // the body's left edge: there on these screens, at the 16 lpx margin on every other.
-    bool classicLayout = false;
+    // HOME, TRACK SETTING and MIXER align their first key and breadcrumb with the pad grid.
+    bool alignToPads = false;
 };
 
 class ScreenRegistry

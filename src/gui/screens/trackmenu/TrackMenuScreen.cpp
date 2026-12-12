@@ -1201,7 +1201,7 @@ private:
             if (a.binds == "track.motionRec") // MOTION RECORD: the label raised, ENABLED (rec) / DISABLED under it
             {
                 Toggle::draw(dl, ctx, r, {{}, on, false, false, focused, p.rec}, Toggle::Lamp::FullWidth);
-                dl.text(r.x + r.w / 2, r.y + (p.driftos ? 34 : 36), Align::Centre, controlLabelStyle(ctx, a.label, r.w),
+                dl.text(r.x + r.w / 2, r.y + 34, Align::Centre, controlLabelStyle(ctx, a.label, r.w),
                         p.text1, a.label);
                 dl.text(r.x + r.w / 2, r.y + 56, Align::Centre, TextStyleId::Caption, on ? p.rec : p.text3,
                         on ? "ENABLED" : "DISABLED");

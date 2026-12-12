@@ -169,24 +169,23 @@ void Message::build(DrawList& dl, const UiContext& ctx) const
     const auto ink = req_.icon == glyph::Kind::Caution ? p.warn : (req_.icon == glyph::Kind::Error ? p.rec : p.accent);
     glyph::draw(dl, req_.icon, b.x + tk::space[5], b.y + 20, 32, ink);
     const float margin = tk::space[5];
-    const float bodyInset = p.driftos ? margin : 72;
     const auto fits = [&](TextStyleId style, std::string_view text, float inset)
-    { return p.driftos && ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
-    const auto titleStyle = fits(TextStyleId::Value, req_.title, 72) ? TextStyleId::Value : TextStyleId::Title;
+    { return ctx.measure && ctx.measure(style, text) <= b.w - inset - margin; };
+    const auto titleStyle = fits(TextStyleId::Value, req_.title, kTextX) ? TextStyleId::Value : TextStyleId::Title;
     char fitted[192];
     const auto title = TrackTile::middleTruncate(req_.title, b.w - kTextX - margin, titleStyle,
                                                 ctx.measure, fitted, sizeof fitted);
     dl.text(b.x + kTextX, CapMid{b.y + 36}, Align::Left, titleStyle, p.text1, title);
     // Use a single size throughout the paragraph, including messages with long filenames.
     const bool largeBody = std::all_of(req_.lines.begin(), req_.lines.end(),
-                                       [&](const auto& line) { return fits(TextStyleId::ValueS, line, bodyInset); });
+                                       [&](const auto& line) { return fits(TextStyleId::ValueS, line, margin); });
     const auto bodyStyle = largeBody ? TextStyleId::ValueS : TextStyleId::Body;
-    const float bodyWidth = b.w - bodyInset - margin;
+    const float bodyWidth = b.w - 2 * margin;
     for (std::size_t i = 0; i < req_.lines.size(); ++i)
     {
         const auto line = TrackTile::middleTruncate(req_.lines[i], bodyWidth, bodyStyle, ctx.measure, fitted, sizeof fitted);
-        dl.text(b.x + bodyInset, CapMid{b.y + kBodyTop + kLinePitch * static_cast<float>(i)}, Align::Left,
-                bodyStyle, p.text2, line);
+        dl.text(b.x + margin, CapMid{b.y + kBodyTop + kLinePitch * static_cast<float>(i)}, Align::Left, bodyStyle,
+                p.text2, line);
     }
     if (p.driftos)
     {

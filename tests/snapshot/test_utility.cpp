@@ -195,7 +195,7 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.audio"));
     fx.settle();
-    shiftTurn(fx, 2); // DEVICE → OUTPUT CHANNEL MAP → SP-16 AUDIO
+    shiftTurn(fx, 3); // DEVICE → OUTPUT CHANNEL MAP → NETWORK AUDIO → SP-16 AUDIO
     for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
     {
         CAPTURE(key);
@@ -281,8 +281,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN", "FILTER RETURN HEADROOM", "PHONES / SEND HEADROOM",
-          "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
+          "HEADPHONES", "AFS SEND", "AFS RETURN", "SPANTE 16 TRACKS", "DESTINATION", "FILTER RETURN HEADROOM",
+          "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE", "TOUCH PANEL CALIBRATION"}},

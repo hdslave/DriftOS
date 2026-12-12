@@ -2,8 +2,7 @@
 // the elevation-2 popup panel with its title band and ✕ (popups-and-feedback.md "Layout"), the scrim (overlay token),
 // and the section caption on a hairline. Every colour comes from the palette passed in; sizes from the tokens. The
 // skins' own faces (a key, a toggle lamp, a plot's recess, a selected row) are here too, so each widget asks for the
-// part and the palette's flags choose its look: the token look, the SP-16 Classic geometry (Palette::classic) or the
-// DRIFTOS inks on that geometry (Palette::driftos).
+// same part at the same bounds and the palette chooses its finish.
 #pragma once
 
 #include "gui/render/DrawList.h"
@@ -24,10 +23,10 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
             compactPair ? -2.4f : 0.0f);
 }
 
-// Key geometry is shared with hit testing. DRIFTOS softens the edges inside those same bounds.
+// Key geometry is shared with hit testing. A rounded edge stays inside those same bounds.
 void controlFace(DrawList&, const tk::Palette&, RectF, std::uint32_t fill, float radius, bool selected = false);
 
-// A readout set into a key, with a fine lower lip in DRIFTOS.
+// A readout set into a key, with a fine lower lip.
 void readoutWell(DrawList&, const tk::Palette&, RectF);
 
 // A toggle's lamp in its slot. DRIFTOS tells on from off by length as well as colour (a short low bar when off).
@@ -42,25 +41,17 @@ void selectedRow(DrawList&, const tk::Palette&, RectF);
 // The white Classic cursor uses a diagonal at the lower-right corner.
 void classicFocusRing(DrawList&, RectF, std::uint32_t ink);
 
-// 2 lpx accent ring, 2 lpx outside the item, radius = item radius + 2 (UID-150; mock.py focus()).
+// Keep focus inside the touch target. SP-16 CLASSIC keeps its diagonal cursor.
 inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRadius)
 {
-    if (p.driftos)
-    {
-        // One bright, two-pixel rim, entirely inside the key. List rows stay flush at their ends.
-        const float inset = 1.6f;
-        dl.stroke({r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset}, p.accent, 2 * inset,
-                  std::max(0.0f, itemRadius - inset));
-        return;
-    }
-    if (p.classic)
+    if (p.classic && ! p.driftos)
     {
         classicFocusRing(dl, r, p.text1);
         return;
     }
-    const float o = tk::sizeFocusRingOffset + tk::borderFocus * 0.5f + 1; // ring centre 4 lpx outside the edge
-    dl.stroke({r.x - o, r.y - o, r.w + 2 * o, r.h + 2 * o}, p.accent, tk::borderFocus,
-              itemRadius + tk::sizeFocusRingOffset);
+    constexpr float inset = 1.6f;
+    dl.stroke({r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset}, p.accent, 2 * inset,
+              std::max(0.0f, itemRadius - inset));
 }
 
 inline void hline(DrawList& dl, float x0, float x1, float y, std::uint32_t c)

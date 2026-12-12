@@ -91,10 +91,10 @@ void stockValue(DrawList& dl, const UiContext& ctx, RectF box, std::string_view 
                 bool compact = false)
 {
     const auto& p = ctx.palette;
-    if (p.driftos && ! pressed)
+    if (! pressed)
         draw::readoutWell(dl, p, box);
     else
-        dl.fill(box, pressed ? p.surface3 : p.bg, 3);
+        dl.fill(box, p.surface3, 3);
     const float room = box.w - 8;
     auto style = TextStyleId::Value;
     for (const auto candidate : {TextStyleId::Value, TextStyleId::ValueS, TextStyleId::Label, TextStyleId::Caption})
@@ -357,7 +357,7 @@ public:
 private:
     bool wideMixer() const noexcept
     {
-        return host_ && theme::mixerPalette(host_->state().skin).classic;
+        return host_ != nullptr; // All themes use the wide mixer when attached to the shell.
     }
 
     int soloCount() const noexcept
@@ -813,6 +813,6 @@ void registerMixer(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kMixerRail,
                             .bodyComponent = "ChannelStrip",
                             .strip = kMixerStrip,
-                            .classicLayout = true});
+                            .alignToPads = true});
 }
 } // namespace gui::screens

@@ -208,6 +208,6 @@ void registerHome(ScreenRegistry& screens, BodyRegistry& bodies)
                             .bodyComponent = "TrackTile",
                             .strip = kHomeStrip,
                             .meter = "master",
-                            .classicLayout = true});
+                            .alignToPads = true});
 }
 } // namespace gui::screens

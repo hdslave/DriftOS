@@ -1,5 +1,5 @@
 // StatusRow (components/frame.md "StatusRow", "Breadcrumb", "StatusIndicators"; UID-300, UI-200/201): y 0–40 on `bg`.
-// Breadcrumb at x 16 in the label style, ancestors text-2, current text-1, `›` separators in text-3 with 8 lpx gaps,
+// Breadcrumb aligned to the first header key, ancestors text-2, current text-1, `›` separators in text-3 with 8 lpx gaps,
 // middle segments collapse to `…` beyond 560 lpx. Indicators right-aligned to x 1264, 40 apart: PLAY ▶, REC ●, OUT,
 // IN, the SYNC badge when active, and independently enabled DSP usage and CPU temperature.
 // The centre notification slot belongs to toasts and caution chips. MUTE or SOLO sits before the indicators.
@@ -28,7 +28,7 @@ struct StatusRowModel
     UiState::PadMuteView padMute = UiState::PadMuteView::None;
     std::string_view muteMode{}; // the MUTE badge's detail (the tracks' MUTE MODE), empty = none
     std::string_view cpuTemp{};  // CPU TEMP ON: "47°C" (or "N/A"); empty = hidden
-    bool classicLayout = false;  // where the Classic breadcrumb starts
+    bool alignToPads = false;  // align the breadcrumb with the pad grid
     std::span<const std::string_view> stripOwners{}; // the active owner, then those waiting
 };
 

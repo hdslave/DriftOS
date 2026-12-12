@@ -170,8 +170,8 @@ void Meter::drawColumn(DrawList& dl, const UiContext& ctx, float x, const MeterM
 void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well, RectF bars, const MeterModel& m,
                                  std::uint32_t washedColour)
 {
-    static const MeterRamp classicRamp(theme::classicMixer), driftosRamp(tk::driftos), lightRamp(theme::lightMixer),
-        darkRamp(theme::darkMixer);
+    static const MeterRamp classicRamp(theme::classicMixer), driftosRamp(tk::driftos), lightRamp(tk::lightContrast),
+        darkRamp(tk::dark);
     const auto& p = ctx.palette;
     const auto& ramp = p.customTrackColours ? (p.driftos ? driftosRamp : classicRamp)
                                            : (p.outlined ? lightRamp : darkRamp);
@@ -189,7 +189,7 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     else
         dl.fill(well, mutedPanel ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
     // The wide audio channels have space for a dB scale on the left, opposite the fader pointer.
-    if (p.driftos && bars.x - well.x >= 5 * pixel)
+    if (bars.x - well.x >= 5 * pixel)
         for (const int db : {0, -10, -20, -30, -40, -50})
         {
             const float y = mixerLevelY(static_cast<float>(db), top, bottom);
@@ -367,9 +367,9 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
         drawnXyAvailable_ = feeds_->xyAvailable(drawnXyOutput_);
     }
     redraw_.record(m);
-    if (ctx.palette.classic && column_.x == 1176) // lint-ok: the right meter column (layout::bodyRects meterR)
+    if (column_.x == 1176) // lint-ok: the right meter column (layout::bodyRects meterR)
     {
-        // The Classic geometry's master meter: the stock display's taller bars with a dB scale on their left.
+        // The master meter uses the full height with a dB scale on the left.
         constexpr float top = 221, bottom = layout::contentBottom - 2;
         const float x = column_.x;
         dl.text(x + 38, 183, Align::Centre, TextStyleId::ValueS, ctx.palette.text2, m.caption);
@@ -381,9 +381,8 @@ void Meter::build(DrawList& dl, const UiContext& ctx) const
             dl.text(x + 25, CapMid{y + 0.5f}, Align::Right, TextStyleId::Body, ctx.palette.text2, label);
             dl.fill({x + 29, y, 5, 1}, ctx.palette.borderStrong);
         }
-        if (ctx.palette.driftos)
-            for (int db = -5; db > -50; db -= 10)
-                dl.fill({x + 31, meterY(static_cast<float>(db), top, bottom, m.topDb), 3, 1.6f}, ctx.palette.borderStrong);
+        for (int db = -5; db > -50; db -= 10)
+            dl.fill({x + 31, meterY(static_cast<float>(db), top, bottom, m.topDb), 3, 1.6f}, ctx.palette.borderStrong);
         drawBars(dl, ctx, x + 38, top, bottom, 16, m);
         return;
     }

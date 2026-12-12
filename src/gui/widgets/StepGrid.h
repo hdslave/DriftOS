@@ -1,7 +1,7 @@
 // StepGrid (components/visuals.md "StepGrid"; screens/sequence.md "Layout", UID-750…761): the SEQUENCE screen's 16
 // step cells of one bar of one track (the micro-timing ruler under them is StepRuler.h, on the same model).
 //   StepGrid: panel 16, 152, 1248 × 336 (surface-1, radius 8); cells x = 72 + 72·(n−1), y 200, 56 × 88 (radius 6):
-//     empty surface-3, FULL track-colour fill, HALF the bottom half (OQ-09), PARAM a 2 lpx outline + 8 lpx mod dot,
+//     empty key face, FULL track-colour fill, HALF the bottom half (OQ-09), PARAM a 2 lpx outline + 8 lpx mod dot,
 //     `×n` (caption, on-accent) when RETRIGGER CNT > 1; numbers above at y 184 (1, 5, 9, 13 boxed 28 × 20); targets on
 //     an 8 lpx accent-weak halo; the playing step outlined 2 lpx playhead; held steps get a focus ring; a muted
 //     track draws its cells at 40 %.

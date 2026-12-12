@@ -45,7 +45,7 @@ TEST_CASE("snapshot.track_cc2: mapped captions stay readable and scroll inside t
     };
     frame(0);
     CHECK(caption(longName).style == gui::TextStyleId::BodyStrong);
-    CHECK(caption(longName).argb == gui::theme::palette(gui::theme::Skin::Dark).text1);
+    CHECK(caption(longName).argb == gui::theme::palette(gui::theme::Skin::Dark).mod);
     CHECK(caption(longName).marquee);
     CHECK(caption(longName).scrollPixels == 0);
     CHECK(caption(longerName).scrollPixels == 0);

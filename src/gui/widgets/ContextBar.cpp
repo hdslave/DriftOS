@@ -15,68 +15,18 @@ namespace
 namespace tk = ::gui::tokens;
 namespace L = layout;
 
-// The touch regions and the painted faces share one layout: the token slots, or the SP-16 Classic header (larger keys
-// in the stock display's places).
+// Draw and hit-test the same keys in every theme.
 struct HeaderLayout
 {
     RectF project, tempo, scene, position;
-    float menuLeft, menuPitch;
-    RectF menu(int i) const
-    {
-        return {menuLeft + menuPitch * static_cast<float>(i), project.y, L::menuButtonW, project.h};
-    }
-    // Slot E's boxes (the track's, the PRESET card, TRACK TYPE and BYPASS) at the keys' top and height.
-    constexpr RectF wide() const { return {L::slotE.x, project.y, L::slotE.w, project.h}; }
-    constexpr RectF trackType() const { return {L::trackTypeBox.x, project.y, L::trackTypeBox.w, project.h}; }
-    constexpr RectF bypass() const { return {L::bypassBox.x, project.y, L::bypassBox.w, project.h}; }
-    constexpr RectF presetNext() const
-    {
-        const auto r = wide();
-        return {r.x + r.w - 8 - 48, r.y + 8, 48, r.h - 16};
-    }
-    constexpr RectF presetPrev() const
-    {
-        const auto r = presetNext();
-        return {r.x - 8 - 48, r.y, r.w, r.h};
-    }
-    // The card's key: 64 wide, as tall as ‹ ›, 8 lpx from ‹ as ‹ is from ›; touched over the card's height.
-    constexpr RectF presetKey() const
-    {
-        const auto r = presetPrev();
-        return {r.x - 8 - 64, r.y, 64, r.h};
-    }
-    constexpr RectF presetKeyHit() const
-    {
-        const auto k = presetKey();
-        const auto r = wide();
-        return {k.x - 6, r.y, k.w + 12, r.h}; // 6 lpx short of ‹
-    }
 };
 
-constexpr HeaderLayout normalHeader {L::slotA, L::slotB, L::slotC, L::slotD, L::menuX0, L::menuPitch};
-constexpr HeaderLayout menuHeader {L::slotA, L::slotB, L::menuScene, L::menuPosition, L::menuX0, L::menuPitch};
-constexpr HeaderLayout classicHeader {
-    {29, 58, 113, 78}, {152, 58, 236, 78}, {398, 58, 236, 78}, {644, 58, 161, 78}, 806, 114};
-constexpr HeaderLayout classicMenuHeader {
-    {29, 58, 113, 78}, {152, 58, 228, 78}, {390, 58, 192, 78}, {592, 58, 151, 78}, 752, L::menuPitch};
-// The Classic header over a body that keeps the 16 lpx margin (every screen but ScreenSpec::classicLayout's): slot A
-// reaches that margin, so the header and the body share a left edge. Its right edge and the other keys stay.
-constexpr HeaderLayout atMargin(HeaderLayout h) noexcept
+constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
-    h.project = {L::slotA.x, h.project.y, h.project.x + h.project.w - L::slotA.x, h.project.h};
-    return h;
-}
-constexpr HeaderLayout classicMarginHeader = atMargin(classicHeader),
-                       classicMarginMenuHeader = atMargin(classicMenuHeader);
-
-const HeaderLayout& headerLayout(const ContextBarModel& model, bool classic) noexcept
-{
-    const bool menu = model.kind == ContextBarKind::Menu && ! model.preset;
-    if (classic && model.classicLayout)
-        return menu ? classicMenuHeader : classicHeader;
-    if (classic)
-        return menu ? classicMarginMenuHeader : classicMarginHeader;
-    return menu ? menuHeader : normalHeader;
+    const auto project = model.alignToPads ? L::padSlotA : L::slotA;
+    if (model.kind == ContextBarKind::Menu && ! model.preset)
+        return {project, L::menuTempo, L::menuScene, L::menuPosition};
+    return {project, L::slotB, L::slotC, L::slotD};
 }
 
 bool in(const RectF& r, float x, float y) noexcept
@@ -101,20 +51,13 @@ TextStyleId smaller(TextStyleId a, TextStyleId b) noexcept
     return theme::textStyle(a).size <= theme::textStyle(b).size ? a : b;
 }
 
-// A header key's two lines in each geometry: the caption's and the value's middle below the key's top, and the
-// value's well (Classic geometry: w = 0 in the token one, which has none) inset from the half key.
+// Caption, readout and well measured from the key top.
 struct KeyRows
 {
     float captionMid, valueMid;
     float wellInset, wellTop, wellH;
 };
-constexpr KeyRows tokenRows{18.5f, 49.0f, 0, 0, 0};     // the mockups' two lines (y + 20, y + 52 by their x-height)
-constexpr KeyRows stockRows{17.0f, 49.5f, 6, 32, 35};   // the stock display's black well
-constexpr KeyRows driftosRows{18.0f, 51.5f, 8, 34, 35}; // a recessed well under the caption
-constexpr const KeyRows& keyRows(const tk::Palette& p) noexcept
-{
-    return p.driftos ? driftosRows : (p.classic ? stockRows : tokenRows);
-}
+constexpr KeyRows rows{18.0f, 51.5f, 8, 34, 35};
 
 // The type of the header's captions and of its readouts: one size for all of them, the largest in which every one
 // fits its half key (the caption) or its well (the readout).
@@ -132,7 +75,6 @@ HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLa
                       const SplitText& scene)
 {
     const bool stock = p.classic && ! p.driftos;
-    const auto& rows = keyRows(p);
     // Captions from body-strong in every theme (as the Classic geometry set them first), a size at a time.
     const auto caption = [&](std::string_view text, float room)
     { return fitStyle(m, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text, room); };
@@ -154,21 +96,19 @@ HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLa
 }
 
 void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitText& text, HeaderType type,
-               bool selected, bool dim, int pressedHalf)
+               bool selected, bool dim, bool pressed)
 {
     const auto& p = ctx.palette;
-    draw::controlFace(dl, p, r, itemFill(p, selected, pressedHalf >= 0), tk::radiusM, selected);
+    draw::controlFace(dl, p, r, itemFill(p, selected, pressed), tk::radiusM, selected);
     if (selected)
         selectedBar(dl, p, r);
     draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.driftos ? p.border : p.borderStrong);
     const auto cap = dim ? p.text3 : p.text2, val = dim ? p.text3 : p.text1;
-    const auto& rows = keyRows(p);
     for (int i = 0; i < 2; ++i)
     {
         const float cx = r.x + r.w / 4 + r.w / 2 * static_cast<float>(i);
-        if (rows.wellH > 0)
-            draw::readoutWell(dl, p, {cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop,
-                                      r.w / 2 - 2 * rows.wellInset, rows.wellH});
+        draw::readoutWell(
+            dl, p, {cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH});
         const auto caption = i == 0 ? text.capA : text.capB;
         dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption);
         dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
@@ -194,11 +134,11 @@ void stepButton(DrawList& dl, const tk::Palette& p, const RectF& r, bool next, b
     glyph::line(dl, cx + 5 * d, cy, cx - 4 * d, cy + 9, 3, p.text1);
 }
 
-void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, const HeaderLayout& slots)
+void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c)
 {
     const auto& p = ctx.palette;
     const auto& m = ctx.measure;
-    const auto r = slots.wide();
+    const auto r = L::slotE;
     const float mid = r.y + r.h / 2; // the chip stands centred; the caption and the name about the middle
     const bool trackChip = c.presetChip.empty();
     const auto colour = trackChip ? theme::trackIndicator(p, c.trackColour) : p.borderStrong;
@@ -212,7 +152,7 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
         dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
     else
         dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Caption, p.text1, c.presetChip);
-    const auto prev = slots.presetPrev(), next = slots.presetNext();
+    const auto prev = ContextBar::presetPrevRect(), next = ContextBar::presetNextRect();
     stepButton(dl, p, prev, false, c.pressed == ContextBar::PresetPrev);
     stepButton(dl, p, next, true, c.pressed == ContextBar::PresetNext);
     const float x = r.x + 72, right = prev.x - 12;
@@ -221,7 +161,7 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
     float textRight = right;
     if (! c.presetKey.empty())
     {
-        const auto k = slots.presetKey();
+        const auto k = ContextBar::presetKeyRect();
         dl.fill(k, c.pressed == ContextBar::PresetKey ? p.surface1 : p.surface3, tk::radiusS);
         dl.text(k.x + k.w / 2, CapMid{k.y + k.h / 2}, Align::Centre,
                 fitStyle(m, {TextStyleId::Label, TextStyleId::Caption}, c.presetKey, k.w - 12), p.text1, c.presetKey);
@@ -253,24 +193,28 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c, co
 }
 } // namespace
 
-RectF ContextBar::presetNextRect(bool classic) noexcept
+RectF ContextBar::presetNextRect() noexcept
 {
-    return (classic ? classicHeader : normalHeader).presetNext();
+    constexpr auto r = L::slotE;
+    return {r.x + r.w - 8 - 48, r.y + 8, 48, r.h - 16};
 }
 
-RectF ContextBar::presetPrevRect(bool classic) noexcept
+RectF ContextBar::presetPrevRect() noexcept
 {
-    return (classic ? classicHeader : normalHeader).presetPrev();
+    const auto r = presetNextRect();
+    return {r.x - 8 - 48, r.y, 48, r.h};
 }
 
-RectF ContextBar::presetKeyRect(bool classic) noexcept
+RectF ContextBar::presetKeyRect() noexcept
 {
-    return (classic ? classicHeader : normalHeader).presetKey();
+    const auto r = presetPrevRect();
+    return {r.x - 8 - 64, r.y, 64, r.h};
 }
 
-RectF ContextBar::presetKeyHit(bool classic) noexcept
+RectF ContextBar::presetKeyHit() noexcept
 {
-    return (classic ? classicHeader : normalHeader).presetKeyHit();
+    const auto k = presetKeyRect();
+    return {k.x - 6, L::slotE.y, k.w + 12, L::slotE.h};
 }
 
 RectF ContextBar::bounds() const noexcept
@@ -282,30 +226,21 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
     const auto& m = model_;
-    const auto& slots = headerLayout(m, p.classic);
-    if (! p.driftos) // DRIFTOS: the keys stand on the backdrop
-        dl.fill(L::contextBar, p.classic ? p.bg : p.surface1);
-    if (! p.classic)
-        draw::hline(dl, 0, L::canvasW, L::contextY + L::contextH, p.border);
+    const auto slots = headerLayout(m);
+    if (! p.driftos)
+        dl.fill(L::contextBar, p.bg);
 
-    // Slot A: PROJECT or BACK, centred in the Classic geometry.
     draw::controlFace(dl, p, slots.project, m.pressed == SlotA ? p.surface3 : p.surface2, tk::radiusM);
-    if (p.classic)
-        glyph::draw(dl, m.back ? glyph::Kind::Back : glyph::Kind::Project,
-                    slots.project.x + (slots.project.w - tk::sizeIcon) / 2,
-                    slots.project.y + (slots.project.h - tk::sizeIcon) / 2, tk::sizeIcon, p.text1);
-    else if (m.back)
-        glyph::draw(dl, glyph::Kind::Back, slots.project.x + 38, slots.project.y + 16, tk::sizeIcon, p.text1);
-    else
-        glyph::draw(dl, glyph::Kind::Project, slots.project.x + 40, slots.project.y + 22, tk::sizeIcon, p.text1);
+    glyph::draw(dl, m.back ? glyph::Kind::Back : glyph::Kind::Project,
+                slots.project.x + (slots.project.w - tk::sizeIcon) / 2,
+                slots.project.y + (slots.project.h - tk::sizeIcon) / 2, tk::sizeIcon, p.text1);
 
     const SplitText tempo{"BPM", m.bpm, "QUANTIZE", m.quantize}, scene{"SCENE", m.scene, "PATTERN", m.pattern};
     const auto type = headerType(p, ctx.measure, slots, tempo, scene);
-    splitItem(dl, ctx, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize ? 0 : -1);
+    splitItem(dl, ctx, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize);
     splitItem(dl, ctx, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
-              m.pressed == Scene || m.pressed == Pattern ? 0 : -1);
+              m.pressed == Scene || m.pressed == Pattern);
     // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs.
-    const auto& rows = keyRows(p);
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
     dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
             fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP",
@@ -319,43 +254,31 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 
     if (m.preset)
     {
-        presetCard(dl, ctx, m, slots);
+        presetCard(dl, ctx, m);
         return;
     }
     switch (m.kind)
     {
     case ContextBarKind::Menu:
     {
-        static constexpr std::string_view captions[] = {"TRACKS", "MIXER", "XY FX", "ARRANGER", "UTILITY"};
         static constexpr glyph::Kind icons[] = {glyph::Kind::Tracks, glyph::Kind::Mixer, glyph::Kind::XyPad,
-                                                glyph::Kind::Arranger, glyph::Kind::Utility};
-        static_assert(std::size(captions) == L::menuCount);
+                                                glyph::Kind::Score, glyph::Kind::Gear};
+        static_assert(std::size(icons) == L::menuCount);
         for (int i = 0; i < L::menuCount; ++i)
         {
-            const auto r = slots.menu(i);
+            const auto r = L::menuButton(i);
             const bool sel = m.menuSelected == i;
             draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
-            if (p.classic) // the stock header: icons only, ARRANGER a note on a staff, UTILITY a gear
-            {
-                if (p.driftos && sel)
-                    draw::focusRing(dl, p, r, tk::radiusM);
-                const auto icon = i == 3 ? glyph::Kind::Score : (i == 4 ? glyph::Kind::Gear : icons[i]);
-                glyph::draw(dl, icon, r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
-                continue;
-            }
             if (sel)
-                selectedBar(dl, p, r);
-            glyph::draw(dl, icons[i], r.x + (r.w - tk::sizeIcon) / 2, r.y + 12, tk::sizeIcon,
-                        sel ? p.accent : p.text1);
-            const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, captions[i], r.w - 8);
-            dl.text(r.x + r.w / 2, CapMid{r.y + 53}, Align::Centre, style, sel ? p.accent : p.text1, captions[i]);
+                draw::focusRing(dl, p, r, tk::radiusM);
+            glyph::draw(dl, icons[i], r.x + (r.w - 34) / 2, r.y + (r.h - 34) / 2, 34, sel ? p.accent : p.text1);
         }
         break;
     }
     case ContextBarKind::TrackContext:
     {
         // One line about the box's middle: the chip, the name and the badges.
-        const auto r = slots.wide();
+        const auto r = L::slotE;
         const float mid = r.y + r.h / 2;
         const auto colour = theme::trackIndicator(p, m.trackColour);
         dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, tk::radiusM);
@@ -385,20 +308,17 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     }
     case ContextBarKind::TrackTypeBypass:
     {
-        // TRACK TYPE: a key like the header's, its caption and its value on their rows (the Classic geometry's value
-        // in the same well).
-        const auto t = slots.trackType();
+        // TRACK TYPE: use the same caption and readout rows as the other keys.
+        const auto t = L::trackTypeBox;
         draw::controlFace(dl, p, t, m.pressed == TrackType ? p.surface3 : p.surface2, tk::radiusM);
-        if (rows.wellH > 0)
-            draw::readoutWell(dl, p, {t.x + rows.wellInset, t.y + rows.wellTop,
-                                      t.w - 2 * rows.wellInset, rows.wellH});
+        draw::readoutWell(dl, p, {t.x + rows.wellInset, t.y + rows.wellTop, t.w - 2 * rows.wellInset, rows.wellH});
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.captionMid}, Align::Centre, type.caption, p.text2, "TRACK TYPE");
         dl.text(t.x + t.w / 2, CapMid{t.y + rows.valueMid}, Align::Centre,
                 smaller(type.value, fitStyle(ctx.measure, {TextStyleId::Value, TextStyleId::ValueS}, m.trackType,
                                              t.w - 2 * rows.wellInset - 12)),
                 p.text1, m.trackType);
         // BYPASS: a Toggle-styled item, warn LED bar when active (a bypassed track is a caution state).
-        const auto b = slots.bypass();
+        const auto b = L::bypassBox;
         draw::controlFace(dl, p, b, m.pressed == Bypass ? p.surface3 : p.surface2, tk::radiusS);
         dl.fill({b.x + 16, b.y + 8, b.w - 32, 4}, m.bypass ? p.warn : p.borderStrong, 2);
         dl.text(b.x + b.w / 2, CapMid{b.y + b.h / 2 + 6}, Align::Centre, TextStyleId::Label, p.text1, "BYPASS");
@@ -409,9 +329,9 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     }
 }
 
-ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
+ContextBar::Item ContextBar::hit(float x, float y) const noexcept
 {
-    const auto& slots = headerLayout(model_, classic);
+    const auto slots = headerLayout(model_);
     if (in(slots.project, x, y))
         return SlotA;
     if (in(slots.tempo, x, y))
@@ -422,29 +342,29 @@ ContextBar::Item ContextBar::hit(float x, float y, bool classic) const noexcept
         return Position;
     if (model_.preset)
     {
-        if (in(slots.presetPrev(), x, y))
+        if (in(ContextBar::presetPrevRect(), x, y))
             return PresetPrev;
-        if (in(slots.presetNext(), x, y))
+        if (in(ContextBar::presetNextRect(), x, y))
             return PresetNext;
-        if (! model_.presetKey.empty() && in(slots.presetKeyHit(), x, y))
+        if (! model_.presetKey.empty() && in(ContextBar::presetKeyHit(), x, y))
             return PresetKey;
-        return in(slots.wide(), x, y) ? PresetCard : None;
+        return in(L::slotE, x, y) ? PresetCard : None;
     }
     switch (model_.kind)
     {
     case ContextBarKind::Menu:
         for (int i = 0; i < L::menuCount; ++i)
-            if (in(slots.menu(i), x, y))
+            if (in(L::menuButton(i), x, y))
                 return static_cast<Item>(Menu0 + i);
         break;
     case ContextBarKind::TrackContext:
-        if (in(slots.wide(), x, y))
+        if (in(L::slotE, x, y))
             return TrackBox;
         break;
     case ContextBarKind::TrackTypeBypass:
-        if (in(slots.trackType(), x, y))
+        if (in(L::trackTypeBox, x, y))
             return TrackType;
-        if (in(slots.bypass(), x, y))
+        if (in(L::bypassBox, x, y))
             return Bypass;
         break;
     case ContextBarKind::None:

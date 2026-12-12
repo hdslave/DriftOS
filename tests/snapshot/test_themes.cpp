@@ -7,6 +7,7 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/widgets/EnvelopeEditor.h"
 #include "gui/widgets/Meter.h"
 
 #include <catch_amalgamated.hpp>
@@ -645,39 +646,60 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
     CHECK(hasFill(dl, L::canvas, p.overlay));
     CHECK(hasFill(dl, L::modalPanel, p.surface1)); // the panel: a key face, no drop shadow
     CHECK(hasFill(dl, {L::modalPanel.x, L::modalPanel.y, L::modalPanel.w, L::modalTitleH}, p.accentWeak)); // title band
-    // BPM/QUANTIZE centres its title over the band in the band's own colour (no darker patch).
-    CHECK(hasFill(dl, {L::modalPanel.x + 12, L::modalPanel.y + 8, 360, 40}, p.accentWeak));
+    const auto* title = textCmd(dl, "BPM/QUANTIZE");
+    REQUIRE(title != nullptr);
+    CHECK(title->align == gui::Align::Left);
     const auto cmds = dl.commands();
     CHECK(std::none_of(
         cmds.begin(), cmds.end(), [&](const DrawCmd& d)
         { return d.op == DrawCmd::Op::Fill && d.argb == gui::theme::withOpacity(gui::tokens::elevation2Shadow, 1); }));
 }
 
-TEST_CASE("snapshot.theme: LIGHT has visible edges on every HOME pad and readable track numbers", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: rounded HOME pads share number plates and visible edges", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Light;
-    const auto& p = gui::theme::palette(Skin::Light);
+    const auto skin = GENERATE(Skin::Light, Skin::Dark, Skin::DriftOS);
+    fx.shell->state().skin = skin;
+    const auto& p = gui::theme::palette(skin);
     const auto& dl = fx.settle();
     for (int t = 1; t <= base::kTracks; ++t)
     {
         CAPTURE(t);
         const auto r = L::trackTile(t);
         const gui::RectF edge{r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f};
-        CHECK(hasFill(dl, r, p.surface2));
+        const bool loaded = fx.shell->state().tracks[t - 1].hasContent;
+        if (loaded || skin != Skin::DriftOS)
+            CHECK(hasFill(dl, r, p.surface2));
         CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
         {
             return c.op == DrawCmd::Op::Stroke && c.argb == p.border && same(c.rect, edge) &&
-                   c.radius == gui::tokens::radiusM;
+                   c.radius == gui::tokens::radiusM - 0.8f;
         }));
         const auto number = std::find_if(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
         {
-            return c.op == DrawCmd::Op::Text && c.rect.x == r.x + 30 && c.rect.y > r.y + 12 && c.rect.y < r.y + 40 &&
+            return c.op == DrawCmd::Op::Text && c.rect.x == r.x + 32 && c.rect.y > r.y + 12 && c.rect.y < r.y + 40 &&
                    dl.textOf(c) == std::to_string(t);
         });
         REQUIRE(number != dl.commands().end());
-        CHECK(number->argb == gui::theme::trackLabelInk(p, ! fx.shell->state().tracks[t - 1].hasContent));
+        CHECK(number->argb == (loaded ? gui::theme::trackLabelInk(p) : p.text1));
+        const gui::RectF plate{r.x + 16, r.y + 12, 32, 28};
+        const auto op = loaded ? DrawCmd::Op::Fill : DrawCmd::Op::Stroke;
+        CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+                          { return c.op == op && same(c.rect, plate); }));
     }
+}
+
+TEST_CASE("snapshot.theme: simultaneous attack and hold have separate touch areas", "[snapshot][theme]")
+{
+    using Editor = gui::EnvelopeEditor;
+    gui::EnvelopeModel m;
+    m.holdInf = false;
+    m.holdS = m.attackS = 0.25f;
+    const auto attack = Editor::handleRect(m, 0);
+    const auto hold = Editor::handleRect(m, 1);
+    CHECK(attack.bottom() + Editor::kHandleMargin <= hold.y - Editor::kHandleMargin);
+    m.holdS = 0.75f;
+    CHECK(attack.y == Editor::handleRect(m, 1).y);
 }
 
 TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; OFF shortens long names",

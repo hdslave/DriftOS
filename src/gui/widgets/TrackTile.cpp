@@ -26,20 +26,13 @@ float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
     return ctx.measure ? ctx.measure(s, t) : 8.0f * static_cast<float>(t.size());
 }
 
-// A header badge 28 tall at y + 12, its text in Label (Caption when Label overflows); w = 0 sizes it to the text + 16
-// (+ 12 on the DRIFTOS panel). `large`: DRIFTOS sets the text one size up (Body Strong) when it fits. Returns the
-// next x.
+// Track settings and the unsaved-take badge use a fixed plate with a fitted caption.
 float badge(DrawList& dl, const UiContext& ctx, float x, float y, std::string_view text, std::uint32_t fill,
             std::uint32_t ink, float w, bool large = false)
 {
-    const bool big = large && ctx.palette.driftos;
     const auto style =
-        w > 0 ? (big ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text,
-                                w - 8)
-                     : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, text, w - 8))
-              : TextStyleId::Label;
-    if (w <= 0)
-        w = textW(ctx, style, text) + (ctx.palette.driftos ? 12 : 16);
+        large ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text, w - 8)
+              : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, text, w - 8);
     dl.fill({x, y + 12, w, 28}, fill, tk::radiusXs);
     dl.text(x + w / 2, CapMid{y + 26}, Align::Centre, style, ink, text);
     return x + w + 6;
@@ -240,20 +233,19 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     if (m.flash > 0) // hit: fill flashes to the track colour at 30 % and decays (motion.pad-flash)
         dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), stock ? 2 : tk::radiusM);
     if (s.soloed)
-        dl.fill({b.x + 8, b.y + (p.driftos ? 4 : 0), b.w - 16, 2}, p.warn, 1);
+        dl.fill({b.x + 8, b.y + 4, b.w - 16, 2}, p.warn, 1);
 
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    const RectF plate {b.x + (p.driftos ? 16.0f : 12.0f), b.y + 12, p.driftos ? 32.0f : 36.0f, 28};
+    const RectF plate{b.x + 16, b.y + 12, 32, 28};
     if (! stock)
     {
-        const auto tint = s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true);
-        if (p.driftos && ! s.hasContent)
-            dl.stroke(plate, tint, 1.6f, tk::radiusS);
+        if (s.hasContent)
+            dl.fill(plate, colour, tk::radiusS);
         else
-            dl.fill(plate, tint, p.driftos ? tk::radiusS : tk::radiusXs);
-        dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre,
-                p.driftos ? TextStyleId::BodyStrong : TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
+            dl.stroke(plate, theme::trackIndicator(p, colourIndex, true), 1.6f, tk::radiusS);
+        dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre, TextStyleId::BodyStrong,
+                s.hasContent ? theme::trackLabelInk(p) : p.text1, number);
     }
 
     // The mini level: a vertical bar of 10 segments along the right edge (lit from the bottom), so the header badges
@@ -268,12 +260,13 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         x = badge(dl, ctx, x, b.y, m.chokeBadge, p.surface1, ink, 80, true);
         badge(dl, ctx, x, b.y, m.colourBadge, colour, theme::trackLabelInk(p), 48, true);
     }
-    else if (p.driftos)
+    else
     {
         // Print the mode directly on the pad. The number is the only filled label.
+        const auto modeInk = p.outlined ? theme::trackColour(p, colourIndex, true) : colour;
         const float mid = plate.y + plate.h / 2;
         const float typeX = plate.right() + 10;
-        dl.text(typeX, CapMid{mid}, Align::Left, TextStyleId::BodyStrong, s.hasContent ? colour : p.text3,
+        dl.text(typeX, CapMid{mid}, Align::Left, TextStyleId::BodyStrong, s.hasContent ? modeInk : p.text3,
                 s.hasContent ? s.typeBadge : "SMPL");
         if (s.hasContent && s.typeBadge == "SMPL")
         {
@@ -282,25 +275,11 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             dl.text(split + 10, CapMid{mid}, Align::Left, TextStyleId::Body,
                     s.stretchBadge == "OFF" ? p.text3 : p.text2, s.stretchBadge);
             const float iconX = meterX - (s.missing ? 62 : 50);
-            playbackBadge(dl, {iconX, plate.y, 36, plate.h}, 0, colour, s.loopGlyph);
+            playbackBadge(dl, {iconX, plate.y, 36, plate.h}, 0, modeInk, s.loopGlyph);
         }
         if (s.missing)
             glyph::draw(dl, glyph::Kind::Caution, meterX - tk::sizeIconS - 2, mid - tk::sizeIconS / 2,
                         tk::sizeIconS, p.warn);
-    }
-    else if (! s.hasContent)
-        badge(dl, ctx, b.x + 54, b.y, "SMPL", p.surface1, p.text3, 0);
-    else
-    {
-        float x = badge(dl, ctx, b.x + 54, b.y, s.typeBadge, p.surface3, p.text1, 0);
-        if (s.typeBadge == "SMPL")
-        {
-            x = badge(dl, ctx, x, b.y, s.stretchBadge, p.surface1, p.text2, 0);
-            const auto loopInk = p.outlined ? theme::trackColour(p, colourIndex, true) : colour;
-            x = badge(dl, ctx, x, b.y, s.loopGlyph, p.surface1, loopInk, 32);
-        }
-        if (s.missing && x + tk::sizeIconS <= meterX - 4) // UID-504
-            glyph::draw(dl, glyph::Kind::Caution, x, b.y + 18, tk::sizeIconS, p.warn);
     }
     if (! stock && ! setting && s.hasContent)
     {
@@ -350,13 +329,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row
         MotionBadge::draw(dl, ctx, motionBadge(b, p, s), static_cast<MotionMark>(s.motion));
 
-    // One thin outline inside the tile (1 device px at x0.625, as on MIXER): the track colour when
-    // selected, else the accent when the rotary's focus is on it — no second ring outside the tile. The Classic
-    // geometry draws its cursor instead.
-    if (p.classic && (m.selected || m.focused))
+    if (m.selected || m.focused)
         draw::focusRing(dl, p, b, tk::radiusM);
-    else if (m.selected || m.focused)
-        dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f},
-                  m.selected ? theme::trackColour(p, colourIndex, p.outlined) : p.accent, 1.6f, tk::radiusM);
 }
 } // namespace gui

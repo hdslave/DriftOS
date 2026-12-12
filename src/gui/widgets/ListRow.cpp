@@ -55,10 +55,8 @@ void ListRow::draw(DrawList& dl, const UiContext& ctx, RectF r, const ListRowMod
     }
     dl.fill(r, m.zebra % 2 == 0 ? p.surface2 : p.surface1);
     // With a detail column, the Classic cursor lights the focused label cell.
-    if (p.classic)
-        draw::hline(dl, r.x, r.right(), r.bottom() - 1, p.border);
-    const bool split = p.classic && m.valueX >= 0;
-    const bool litLabel = split && m.focused && ! p.driftos;
+    draw::hline(dl, r.x, r.right(), r.bottom() - 1, p.border);
+    const bool litLabel = m.valueX >= 0 && p.classic && m.focused && ! p.driftos;
     if (m.focused)
     {
         draw::selectedRow(dl, p, r);

@@ -1,10 +1,9 @@
-// The Classic geometry's left edge (ScreenSpec::classicLayout): the breadcrumb and the header's first key start where
-// the screen's body does: 29 lpx in on HOME, TRACK SETTING and the wide MIXER (the stock display's places), at the
-// 16 lpx margin on every other screen. The key's touch area is its face. DARK and LIGHT use the Classic header only on MIXER.
+// The breadcrumb and first key follow the body edge. The key's touch area is its face in every theme.
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
+#include "gui/widgets/ContextBar.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -50,11 +49,11 @@ Edges edges(const gui::DrawList& dl, float keyTop)
 }
 } // namespace
 
-TEST_CASE("snapshot.header: the Classic header starts at the body's left edge", "[snapshot]")
+TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snapshot]")
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
-    for (const auto skin : {Skin::Classic, Skin::DriftOS})
+    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light})
     {
         CAPTURE(static_cast<int>(skin));
         for (const std::string_view stockPlaces : {"home", "trackSetting", "mixer"})
@@ -93,40 +92,87 @@ TEST_CASE("snapshot.header: the Classic header starts at the body's left edge", 
         tap(fx, 20, keyMidY);
         CHECK(fx.shell->current().id == "track.menu");
     }
-    for (const auto skin : {Skin::Dark, Skin::Light})
-        for (const std::string_view screen : {"home", "utility"})
-        {
-            CAPTURE(static_cast<int>(skin), screen);
-            snapshot::ShellFixture fx;
-            fx.shell->state().skin = skin;
-            if (screen != "home")
-                REQUIRE(fx.shell->open(screen));
-            const auto e = edges(fx.settle(), gui::layout::ctlY);
-            CHECK(e.crumb == gui::layout::breadcrumbX);
-            CHECK(e.key == gui::layout::slotA.x);
-            tap(fx, 20, keyMidY);
-            CHECK(fx.shell->current().id == "project");
-        }
 }
 
-
-TEST_CASE("snapshot.header: DARK and LIGHT use the wide header and matching touch regions only on MIXER",
-          "[snapshot][wide-mixer]")
+TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and release", "[snapshot][wide-mixer]")
 {
+    using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(gui::theme::Skin::Light, gui::theme::Skin::Dark);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark);
     for (const bool onRelease : {false, true})
     {
         fx.values.set("ui.touchRelease", 0, onRelease ? 1.0f : 0.0f);
-        fx.shell->home();
-        CHECK(edges(fx.settle(), gui::layout::ctlY).key == gui::layout::slotA.x);
-        REQUIRE(fx.shell->open("mixer"));
-        const auto e = edges(fx.settle(), 58);
-        CHECK(e.crumb == 29);
-        CHECK(e.key == 29);
-        tap(fx, 20, 97);
-        CHECK(fx.shell->current().id == "mixer");
-        tap(fx, 40, 97);
-        CHECK(fx.shell->current().id == "project");
+        for (const std::string_view screen : {"home", "mixer"})
+        {
+            CAPTURE(onRelease, screen);
+            fx.shell->home();
+            if (screen != "home")
+                REQUIRE(fx.shell->open(screen));
+            CHECK(edges(fx.settle(), gui::layout::ctlY).key == 29);
+            tap(fx, 20, 97);
+            CHECK(fx.shell->current().id == screen);
+            tap(fx, 40, 97);
+            CHECK(fx.shell->current().id == "project");
+        }
     }
+}
+
+TEST_CASE("snapshot.header: the menu and preset touch regions follow their visible keys", "[snapshot][theme]")
+{
+    using Bar = gui::ContextBar;
+    namespace L = gui::layout;
+    Bar bar;
+    CHECK(bar.hit(265, 97) == Bar::Bpm);
+    CHECK(bar.hit(266, 97) == Bar::Quantize);
+    CHECK(bar.hit(485, 97) == Bar::Scene);
+    CHECK(bar.hit(486, 97) == Bar::Pattern);
+    for (int i = 0; i < L::menuCount; ++i)
+    {
+        const auto r = L::menuButton(i);
+        CHECK(bar.hit(r.x + 1, r.y + 1) == Bar::Menu0 + i);
+        CHECK(bar.hit(r.right() - 1, r.bottom() - 1) == Bar::Menu0 + i);
+        CHECK(bar.hit(r.right() + 1, 97) == Bar::None);
+    }
+    gui::ContextBarModel m;
+    m.preset = true;
+    m.presetKey = "FX";
+    bar.set(m);
+    CHECK(bar.hit(269, 97) == Bar::Bpm);
+    CHECK(bar.hit(270, 97) == Bar::Quantize);
+    CHECK(bar.hit(L::slotE.x + 10, 97) == Bar::PresetCard);
+    const auto centre = [&](gui::RectF r) { return bar.hit(r.x + r.w / 2, r.y + r.h / 2); };
+    CHECK(centre(Bar::presetKeyRect()) == Bar::PresetKey);
+    CHECK(centre(Bar::presetPrevRect()) == Bar::PresetPrev);
+    CHECK(centre(Bar::presetNextRect()) == Bar::PresetNext);
+}
+
+TEST_CASE("snapshot.header: the tempo and swing steppers respond at their drawn marks in every theme",
+          "[snapshot][theme]")
+{
+    using gui::theme::Skin;
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark);
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    const auto tapMark = [&](std::string_view mark)
+    {
+        const auto& dl = fx.settle();
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == mark)
+            {
+                tap(fx, c.rect.x, c.rect.y);
+                return;
+            }
+        FAIL("missing stepper mark " << mark);
+    };
+    const auto checkSteps = [&](std::string_view key)
+    {
+        const auto before = fx.values.get(key, 0);
+        tapMark("+");
+        CHECK(fx.values.get(key, 0) > before);
+        tapMark("−");
+        CHECK(fx.values.get(key, 0) == before);
+    };
+    checkSteps("project.tempo");
+    tap(fx, 900, 244); // focus SWING
+    checkSteps("project.swing");
 }

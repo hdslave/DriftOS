@@ -83,9 +83,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         : TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
     const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label);
     constexpr float captionY = L::columnCaptionY;
-    if (s.lockable && ! p.classic)
-        dl.fill({cx - labelWidth / 2 - 13, captionY - 3, 6, 6}, p.mod, 3);
-    const auto captionInk = p.classic && s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
+    const auto captionInk = s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
     const auto labelInk = c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
     if (scrollCaption)
         TrackTile::drawName(dl, ctx, cx - captionRoom / 2, captionY + capMidAboveCentre(captionStyle), captionRoom,
@@ -139,25 +137,16 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     // Value track 115.2 × 2 (72 panel pixels) centred under the readout.
     constexpr float tw = 115.2f;
     const float tx = cx - tw / 2, ty = c.subReadout.empty() ? L::columnTrackY : L::columnTrackTightY;
-    if (s.kind == ColumnSpec::Kind::Bool || (p.classic && (s.kind == ColumnSpec::Kind::Enum || c.stepped)))
-        return; // the Classic geometry shows a choice by its value alone
-    if (p.driftos)
+    if (s.kind == ColumnSpec::Kind::Bool || s.kind == ColumnSpec::Kind::Enum || c.stepped)
+        return; // Discrete choices show their value alone.
+    // A calibrated scale and a round index distinguish the setting from the live mark's vertical line.
+    for (int i = 0; i <= 8; ++i)
     {
-        // A calibrated scale and a round index distinguish the setting from the live mark's vertical line.
-        for (int i = 0; i <= 8; ++i)
-        {
-            const float x = tx + tw * static_cast<float>(i) / 8;
-            const float h = i % 4 == 0 ? 8.0f : 5.0f;
-            dl.fill({x - 0.8f, ty + 1 - h / 2, 1.6f, h}, p.borderStrong);
-        }
+        const float x = tx + tw * static_cast<float>(i) / 8;
+        const float h = i % 4 == 0 ? 8.0f : 5.0f;
+        dl.fill({x - 0.8f, ty + 1 - h / 2, 1.6f, h}, p.borderStrong);
     }
-    dl.fill({tx, ty, tw, 2}, p.driftos ? p.border : p.borderStrong, 1);
-    if (s.kind == ColumnSpec::Kind::Enum || c.stepped)
-    {
-        dl.text(tx - 4, CapMid{ty + 1}, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xB9");  // ‹
-        dl.text(tx + tw + 4, CapMid{ty + 1}, Align::Centre, TextStyleId::Body, p.text3, "\xE2\x80\xBA"); // ›
-        return;
-    }
+    dl.fill({tx, ty, tw, 2}, p.border, 1);
     const float t = s.normalised(c.value);
     const auto ink = grey ? p.text3 : p.text2;
     if (s.bipolar)
@@ -168,8 +157,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     }
     else
         dl.fill({tx, ty, std::max(2.0f, tw * t), 2}, ink, 1);
-    if (p.driftos)
-        dl.fill({tx + tw * t - 4, ty - 3, 8, 8}, grey ? p.text3 : p.text1, 4);
+    dl.fill({tx + tw * t - 4, ty - 3, 8, 8}, grey ? p.text3 : p.text1, 4);
     if (c.hasLive)
         live::trackMark(dl, p, tx, tw, ty, t, s.normalised(c.live), grey); // gui/widgets/LiveMarks.h
 }
