@@ -6,6 +6,7 @@
 #include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/Scales.h"
+#include "model/StepCondition.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -128,6 +129,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
             dst.values[static_cast<std::size_t>(v)] =
                 params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
     }
+    im.condition = static_cast<std::uint8_t>(model::condition::checked(t.seq.condition));
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
     im.generative = seq::specFrom(t.seq.gen);
     return im;

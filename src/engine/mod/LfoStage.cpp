@@ -3,6 +3,7 @@
 #include "engine/ExchangeBits.h"
 #include "engine/mix/Mixer.h"
 #include "engine/sources/SourceBank.h"
+#include "model/EnvTime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -62,6 +63,8 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
     p.depth2 = signedDepth(l.depth2);
     p.envelopeDestination = envelope;
     p.envelopeDepth = signedDepth(l.envelopeDepth);
+    p.envelopeAttack = knobByte(l.envelopeAttack);
+    p.envelopeHold = knobByte(l.envelopeHold);
     p.envelopeDecay = knobByte(l.envelopeDecay);
     p.aftertouchDestination = aftertouch;
     p.aftertouchDepth = signedDepth(l.aftertouchDepth);
@@ -80,12 +83,14 @@ void LfoStage::prepare(double sampleRate) noexcept
     applied2_.fill(kNoDest);
     appliedEnvelope_.fill(kNoDest);
     appliedAftertouch_.fill(kNoDest);
-    envelope_.fill(0.0f);
+    envelope_.fill({});
     const double blockSeconds = static_cast<double>(kBlockFrames) / (sampleRate > 0 ? sampleRate : base::kEngineRate);
     for (std::size_t i = 1; i < decayFactor_.size(); ++i)
     {
         // Logarithmic decay from 10 ms to 10 s, measured to −60 dB. Compute once, before audio starts.
-        const double seconds = 0.01 * std::pow(1000.0, static_cast<double>(i - 1) / 126.0); // rt-ok: prepare only
+        const double seconds = model::ampenv::decaySeconds(static_cast<int>(i));
+        durationBlocks_[i] = std::max(1, static_cast<int>(std::lround(seconds / blockSeconds)));
+        attackStep_[i] = 1.0f / static_cast<float>(durationBlocks_[i]);
         decayFactor_[i] = static_cast<float>(std::pow(0.001, blockSeconds / seconds)); // rt-ok: prepare only
     }
     dirty_ = 0xFFFF;
@@ -189,7 +194,7 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
     {
         scene_ = scene;
         dirty_ = 0xFFFF; // the scene's own LFO settings; the phases keep running
-        envelope_.fill(0.0f);
+        envelope_.fill({});
     }
     const auto& sp = params_[static_cast<std::size_t>(scene)];
     const bool start = ctx.startedThisBlock;
@@ -205,11 +210,12 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         if (e.source == notes::NoteSource::Sequencer &&
             (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::LockOnly))
             applyLocks(e.track, e.locks);
-        if (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half)
-            envelope_[t] = 1.0f;
-        else if (e.kind == notes::NoteKind::Choke || e.kind == notes::NoteKind::AllOff)
-            envelope_[t] = 0.0f;
         const auto& p = sp[t];
+        if (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half)
+            envelope_[t] = {p.envelopeAttack == 0 ? 1.0f : 0.0f, attackStep_[p.envelopeAttack],
+                            durationBlocks_[p.envelopeAttack], durationBlocks_[p.envelopeHold]};
+        else if (e.kind == notes::NoteKind::Choke || e.kind == notes::NoteKind::AllOff)
+            envelope_[t] = {};
         if (p.mode == model::LfoTriggerMode::Free)
             continue;
         const bool pad = p.triggerOn != model::LfoTriggerOn::Step && padTrigger(e);
@@ -240,7 +246,7 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         // Unrouted oscillators still advance. A reconfigured track also clears any previous routes.
         if (! reconfigured && (routed_ & bit) == 0)
         {
-            envelope_[i] = 0.0f;
+            envelope_[i] = {};
             continue;
         }
 
@@ -258,21 +264,31 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         const auto dest2 = p.bypass || p.depth2 == 0 ? kNoDest : p.destination2;
         publishRoute(matrix, t, ModSource::LfoSecond, dest2, applied2_[i], v * depthAmount(p.depth2));
 
-        auto& level = envelope_[i];
+        auto& shape = envelope_[i];
         const auto envDest = p.envelopeDepth == 0 ? kNoDest : p.envelopeDestination;
         float env = 0.0f;
         if (envDest < kNoDest)
         {
             if (p.envelopeDecay > 0)
             {
-                env = level;
-                level = level > 0.0001f ? level * decayFactor_[p.envelopeDecay] : 0.0f;
+                // Capture attack and hold on a hit. Zero for both preserves the original decay-only route.
+                env = shape.level;
+                if (shape.attackLeft > 0)
+                    shape.level = --shape.attackLeft == 0 ? 1.0f : shape.level + shape.rise;
+                else if (shape.holdLeft > 0)
+                    --shape.holdLeft;
+                else
+                    shape.level = env > 0.0001f ? env * decayFactor_[p.envelopeDecay] : 0.0f;
             }
-            else if (sources != nullptr)
-                env = clampF(sources->envelopes().currentGain(t), 0.0f, 1.0f);
+            else
+            {
+                shape = {};
+                if (sources != nullptr)
+                    env = clampF(sources->envelopes().currentGain(t), 0.0f, 1.0f);
+            }
         }
         else
-            level = 0.0f;
+            shape = {};
         publishRoute(matrix, t, ModSource::Envelope, env > 0.0f ? envDest : kNoDest,
                      appliedEnvelope_[i], env * depthAmount(p.envelopeDepth));
 

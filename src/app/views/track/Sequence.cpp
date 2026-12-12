@@ -16,6 +16,7 @@
 #include "gui/screens/sequence/GenerateView.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "model/Project.h"
+#include "model/StepCondition.h"
 #include "model/TrackLoop.h"
 
 #include <algorithm>
@@ -148,7 +149,7 @@ struct SequencePart
         if (! feed.playing || feed.scene != sh.scene() || feed.pattern != sh.pattern())
             return {.seed = feed.genSeed, .starts = feed.genStarts};
         return {feed.heardPpq,        feed.runStartPpq, feed.phaseOriginPpq,
-                feed.patternStartPpq, feed.genSeed,     feed.genStarts};
+                feed.patternStartPpq, feed.genSeed,     feed.genStarts, feed.patternPass};
     }
 
     // The cell as it will sound: PLAY replaces the triggers, GATE opens the stored ones, ADD fills the gaps.
@@ -317,7 +318,7 @@ struct SequencePart
                 genView.basePartMask |= std::uint32_t {1} << i;
         }
 
-        // STORED and the write marks describe the edit. OUT describes notes after routing and probability.
+        // STORED and the write marks describe the edit. OUT describes notes after routing, conditions and probability.
         const auto run = engine::seq::GenClock::at(pos.runStart);
         for (int phase = 0; phase < genView.loopLength; ++phase)
         {
@@ -333,11 +334,14 @@ struct SequencePart
             genView.param.set(su, param);
             genView.gated.set(su, st && ! d.play);
             genView.added.set(su, voiced);
+            const auto* lock = pat.lock(s, t, model::LockSlot::Condition);
+            const int condition = lock ? model::condition::fromLock(lock->value) : track.seq.condition;
             const auto* probability = pat.lock(s, t, model::LockSlot::Probability);
             const int chance = probability ? static_cast<int>(std::lround(probability->value)) : track.seq.probability;
             const auto grid = own ? run.tick + clock.tick : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
-            const bool note =
-                d.play && (! param || voiced) && engine::seq::Sequencer::chanceWins(seed, starts, grid, t, chance);
+            const bool note = d.play && (! param || voiced) &&
+                              model::condition::plays(condition, pos.passAt(clock, genView.patternLength)) &&
+                              engine::seq::Sequencer::chanceWins(seed, starts, grid, t, chance);
             if (note)
             {
                 genView.output.set(su);

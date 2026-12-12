@@ -32,6 +32,8 @@
 //              chaos that moves it are a pure function of the transport clock, so a render repeats. A stored step
 //              still contributes its velocity, offset, locks and retrigger when the cell hits it. Empty steps the
 //              cell adds are full notes. The track is scanned even when the pattern stores no trigger for it.
+//   condition  The step's CONDITION lock overrides its track's default. Test the unswung pattern pass before
+//              rolling probability, even for independent loops, displaced steps and the zero-velocity lookahead.
 //   chance     (STEP PROBABILITY, after tristantinus's SP-16 APP) a step plays with its PROBABILITY lock's chance, else its
 //              track's (setTrackProbability, 0–100 %, 100 = always): a step that loses its roll emits nothing — no
 //              note, no locks, no Off, no ratchets. The roll is a hash of the seed, the transport starts since prepare(),
@@ -141,6 +143,7 @@ public:
         earlyTracks_ = ppq < 0.0 ? earlyTracks_ | bit : earlyTracks_ & ~bit;
         anyEarly_ = earlyTracks_ != 0;
     }
+    void setTrackCondition(int scene, int track, int value) noexcept;
     void setTrackProbability(int scene, int track, int percent) noexcept; // 0–100 (seq.probability)
     void setGenerative(int scene, int track, const GenSpec&) noexcept;
     const GenSpec& generative(int scene, int track) const noexcept
@@ -208,6 +211,7 @@ public:
     std::uint64_t offsForced() const noexcept { return offsForced_; } // Offs sent early because the heap was full
     std::int64_t clock() const noexcept { return clock_; }           // absolute frame of the next block
     double phaseOrigin() const noexcept { return cur_.origin; }       // POLYMETER: where the current run began (PPQ)
+    long long patternPass() const noexcept { return cur_.pass; }
     double runStart() const noexcept { return cur_.runStart; }        // where the current run began to play (PPQ)
     // FOLLOW ACTIONS (FollowPlayer.h, step 5 of this block): from `at`, track t of (scene, pattern) plays the steps of
     // pattern sources[t] of the scene (−1 = its own); the next set replaces any set not yet taken over.
@@ -293,6 +297,7 @@ private:
     bool generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span,
                       GenClock clock) const noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
+    bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
     bool stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
@@ -304,6 +309,7 @@ private:
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};
+    std::array<std::array<std::uint8_t, kTracks>, kScenes> condition_ {};
     std::array<std::array<std::uint8_t, kTracks>, kScenes> prob_ {}; // seq.probability (filled with 100)
     std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)

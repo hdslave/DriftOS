@@ -75,6 +75,17 @@ TEST_CASE("generative: an own-grid step's clock is its RATE, and a 1/16 track ma
     CHECK(pos.cycle(16, {0, 3}, TrackRate::ThirtySecond, PhaseReset::Bar1).tick == 420);
 }
 
+TEST_CASE("generative: a free-running preview assigns each hit to its pattern pass", "[seq][generative][condition]")
+{
+    // A CONTINUE two beats into pass zero. The third pass starts six beats after CONTINUE.
+    const engine::seq::GenPosition pos{.heard = 9.0, .runStart = 2.0, .patternStart = 8.0, .patternPass = 2};
+    const auto start = engine::seq::GenClock::at(6.0);
+    CHECK(pos.passAt(start.advance(-1), 16) == 1);
+    CHECK(pos.passAt(start, 16) == 2);
+    CHECK(pos.passAt(start.advance(15), 16) == 2);
+    CHECK(pos.passAt(start.advance(16), 16) == 3);
+}
+
 TEST_CASE("generative: chaos is a function of the clock, and WOGGLE 0 leaves the cell still", "[seq][generative]")
 {
     const auto g = still(4, 16);

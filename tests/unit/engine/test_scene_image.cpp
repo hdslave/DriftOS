@@ -58,6 +58,7 @@ model::Project makeProject()
             tr.seq.retriggerCount = 1 + (t & 7);
             tr.seq.offset = t - 4;
             tr.seq.transpose = s;
+            tr.seq.condition = t;
             tr.seq.probability = 100 - 5 * t;
             tr.ampEnv.attack = 0.5;
             tr.ampEnv.volume = 90 + s;
@@ -89,6 +90,7 @@ TEST_CASE("scene.image: built from the model", "[engine][scene]")
     CHECK(im->tracks[0].offset48 == -4);
     CHECK(im->tracks[0].transpose == 2);
     CHECK(im->tracks[0].probability == 100);
+    CHECK(im->tracks[6].condition == 6);
     CHECK(im->tracks[6].probability == 70);
     CHECK(im->tracks[7].env.attack == 64);
     CHECK(im->tracks[7].env.velocity == 92);

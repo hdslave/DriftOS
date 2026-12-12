@@ -397,7 +397,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::OutputAssign::Mono8, "OutputAssign");
     check(model::DirectOut::Ch8, "DirectOut");
     check(model::AfsRouteMode::Master, "AfsRouteMode");
-    check(model::LockSlot::Fx6P6, "LockSlot");
+    check(model::LockSlot::Condition, "LockSlot");
     check(model::TrackRate::Quarter, "TrackRate");
     check(model::PhaseReset::Bars16, "PhaseReset");
     check(model::FollowAction::Stop, "FollowAction");
@@ -558,7 +558,7 @@ TEST_CASE("model codec: a list entry is left out when the enum that says what it
         {0, 3, model::LockSlot::Pitch, -5.0, model::LockChange::Revert},
         {0, 3, model::LockSlot::Count_, 0.5, model::LockChange::Hold}, // not a slot (the list's end)
         {0, 3, static_cast<model::LockSlot>(200), 0.5, model::LockChange::Hold},
-        {1, 3, model::LockSlot::Fx6P6, 0.25, model::LockChange::Ring},         // the last slot: kept
+        {1, 3, model::LockSlot::Fx6P6, 0.25, model::LockChange::Ring},         // the last FX slot: kept
         {2, 3, model::LockSlot::Pan, 0.25, static_cast<model::LockChange>(4)}, // one past RING: kept as REVERT
     };
     auto& slot = p->scenes[1].tracks[2].insertFx[0];
@@ -773,6 +773,12 @@ TEST_CASE("model codec: envelope routing and aftertouch settings round trip", "[
     auto& track = project->scenes[0].tracks[0];
     track.lfo.envelopeDestination = "fx3.p5";
     track.lfo.envelopeDepth = 38;
+    track.lfo.envelopeAttack = 53;
+    track.lfo.envelopeHold = 18;
+    track.seq.condition = 2;
+    track.seq.probability = 70;
+    project->scenes[0].patterns[0].setLock({15, 0, model::LockSlot::Condition, 37});
+    project->scenes[0].patterns[0].setLock({15, 0, model::LockSlot::Probability, 45});
     track.lfo.envelopeDecay = 0;
     track.lfo.aftertouchDestination = "track.pan";
     track.lfo.aftertouchDepth = -33;

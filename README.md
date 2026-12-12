@@ -175,6 +175,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   on knobs 3–6. A scene counts plays or bars. On the TRACK tab, knobs 3–6 edit the chosen track's rule. Switches land
   on the pass end. A pattern chain counts as one pattern, and the action ends it. Song mode and your own scene or
   pattern choices go first. RENDER AUDIO repeats the same choices every time. Saved in native projects.
+- **Conditional trigs** on SEQUENCE. Hold SHIFT and turn knob 2 for CONDITION. Hold a step or select targets to
+  edit just those steps. With no selection, you set the track default. ALWAYS overrides a track condition.
+  Pick 1ST for the first pass after PLAY or a pattern change, !1ST for every later pass, or A:B for pass A of
+  each B passes (2–8). A fill on 4:4 at 50% has a one-in-two chance on every fourth pass. SHIFT shows the
+  conditions and chances under the triggers. These settings travel with the project and the stock sidecar.
 - **STEP PROBABILITY** from tristantinus's EMBER16, ported with the author's permission: each step can have a chance
   to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
   With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
@@ -333,14 +338,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   read-only ones, and never runs while the clock is unset.
 - **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
   DESTINATION 2 and DEPTH 2.
-- **Envelope and aftertouch routing** lives under LFO → SETTING. Audio tracks have ENV DEST and AT DEST
-  with independent bipolar depths. ENV DECAY sets a retriggered decay time or follows the sample amp envelope at AMP.
+- **Modulation envelope** on sample tracks. On AMP ENVELOPE, tap ENV DEST or turn knob 6 to choose a target
+  such as a filter's CUT OFF. Hold SHIFT to see the second envelope. Drag A, H and D or turn knobs 1, 2 and 5
+  for attack, hold and decay. Knob 6 sets signed depth (−64 to +63). Zero depth or NONE switches it off.
+  Set ENV DECAY to AMP to follow the volume envelope instead.
+- **Envelope and aftertouch routing** is also available under LFO → SETTING. Audio tracks have ENV DEST and AT DEST
+  with independent bipolar depths.
   MIDI and External Synth tracks offer live pad pressure under AT MODE (OFF, CHANNEL, or POLY).
 - **TRACK MENU MIXER** shows the track meter and puts VOLUME, PAN and SEND on the encoders. Tap the focused
   card to open MIXER.
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
   following tracks' scale roots together as one undoable edit.
-- **Amp decay and sustain** are on the AMP ENVELOPE SHIFT page. DECAY OFF keeps the original attack, hold,
+- **Amp decay and sustain** stay on AMP ENVELOPE with SHIFT held, knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold,
   and release. The Playback REVERSE control changes direction while a sample plays in OFF or RESAMPLE stretch mode.
 - **Aftertouch mappings** in UTILITY → PADS let you assign up to eight destinations with independent bottom
   and top values. Enable AT MAPPINGS in the sample track's LFO settings to use the mappings during play.

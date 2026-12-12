@@ -87,6 +87,11 @@ TEST_CASE("bridge.param: dispatch to the stages", "[engine][bridge]")
     CHECK(e->perf().trackRetrig(1, 6).count == 4);
     CHECK(e->perf().trackRetrig(1, 6).speedIndex == 3);
     CHECK(e->sequencer().trackProbability(1, 6) == 100);
+    CHECK(applyParam(*e, ParamId::SeqCondition, trackScope(1, 6), 4));
+    CHECK(applyParam(*e, ParamId::EnvelopeModAttack, trackScope(1, 6), 38));
+    CHECK(applyParam(*e, ParamId::EnvelopeModHold, trackScope(1, 6), 21));
+    CHECK(e->lfos().params(1, 6).envelopeAttack == 38);
+    CHECK(e->lfos().params(1, 6).envelopeHold == 21);
     CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 6), 35.4f));
     CHECK(e->sequencer().trackProbability(1, 6) == 35);
     CHECK(applyParam(*e, ParamId::SeqProbability, trackScope(1, 6), 140.0f)); // clamped to always

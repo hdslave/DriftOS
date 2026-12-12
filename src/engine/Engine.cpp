@@ -131,6 +131,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         perf_.setRetrig(s, t, tr.retrig.count, tr.retrig.speedIndex);
         sequencer_.setGateSteps(s, t, tr.gateSteps);
         sequencer_.setTrackOffset(s, t, tr.offset48);
+        sequencer_.setTrackCondition(s, t, tr.condition);
         sequencer_.setTrackProbability(s, t, tr.probability);
         sequencer_.setGenerative(s, t, tr.generative);
         const base::Scope ts = base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t});
@@ -548,6 +549,7 @@ void Engine::publishFeed() noexcept
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
     feedAcc_.phaseOriginPpq = sequencer_.phaseOrigin();
+    feedAcc_.patternPass = sequencer_.patternPass();
     feedAcc_.runStartPpq = sequencer_.runStart();
     feedAcc_.genSeed = sequencer_.chanceSeed();
     feedAcc_.genStarts = sequencer_.chanceStarts();

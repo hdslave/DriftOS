@@ -36,7 +36,8 @@ bool trackShowsUs(const Value& t)
         return true;
     if (anyOf(member(t, tag<&Track::ampEnv>()), {tag<&model::AmpEnvelope::decay>(), tag<&model::AmpEnvelope::sustain>()}))
         return true;
-    if (anyOf(member(t, tag<&Track::seq>()), {tag<&model::SequencerSettings::probability>()}))
+    if (anyOf(member(t, tag<&Track::seq>()),
+              {tag<&model::SequencerSettings::probability>(), tag<&model::SequencerSettings::condition>()}))
         return true;
     if (const auto* s = member(t, tag<&Track::slices>()))
     {
@@ -59,7 +60,8 @@ bool trackShowsUs(const Value& t)
     if (anyOf(member(t, tag<&Track::lfo>()),
               {tag<&Lfo::destination2>(), tag<&Lfo::depth2>(), tag<&Lfo::envelopeDestination>(),
                tag<&Lfo::envelopeDepth>(), tag<&Lfo::envelopeDecay>(), tag<&Lfo::aftertouchDestination>(),
-               tag<&Lfo::aftertouchDepth>(), tag<&Lfo::useAftertouchMappings>()}))
+               tag<&Lfo::aftertouchDepth>(), tag<&Lfo::useAftertouchMappings>(),
+               tag<&Lfo::envelopeAttack>(), tag<&Lfo::envelopeHold>()}))
         return true;
     using model::MidiTrack;
     if (anyOf(member(t, tag<&Track::midi>()),

@@ -22,6 +22,7 @@ struct EnvelopeModel
 {
     float attackS = 0, holdS = 0, releaseS = 0, peak = 1; // hold measured from the trigger (includes the attack)
     float decayS = 0, sustainGain = 0;
+    bool modulation = false; // A/H/D, with an exponential fall after HOLD
     bool holdInf = true, releaseInf = false, sync = false;
     EnvCurve a = EnvCurve::Linear, r = EnvCurve::Linear;
     float playheadS = -1; // < 0 = none

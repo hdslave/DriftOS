@@ -189,6 +189,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto* locks = pd.lockOf(c);
             // STEP PROBABILITY: rolled on the grid point's place since the start, in 1/24 steps (every RATE's points
             // fall on whole ones), so each point of the track's own grid has its own roll.
+            if (! conditionMet(w, t, locks, gridAt))
+                continue;
             if (! stepWins(w.scene, t, locks, gridAt, kChancePpq))
             {
                 if (! future)

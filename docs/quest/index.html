@@ -690,8 +690,8 @@ footer p + p{margin-top:8px}
       <li>Press <kbd>BACK</kbd> to exit LENGTH mode.</li>
     </ol>
   </div>
-  <h3 class="sub">Polymeter and probability</h3>
-  <p class="sub-lead">Two more ways to keep a loop from sounding the same every time round: POLYMETER lets each track loop its own steps at its own rate, and STEP PROBABILITY gives each step a chance of playing.</p>
+  <h3 class="sub">Polymeter, conditions and probability</h3>
+  <p class="sub-lead">POLYMETER gives each track its own loop and rate. CONDITION picks which passes can play a step. PROBABILITY sets the chance it plays on those passes.</p>
   <div class="pair">
     <figure class="shot">
       <img src="img/polymeter.svg" width="960" height="540" loading="lazy" alt="Three rings with 16, 12 and 7 dots turn on one clock, beside three lanes of 16, 12 and 7 steps whose playheads wrap at different times.">
@@ -704,16 +704,17 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it</span>
-    <p>POLYMETER: in TRACK MENU › SEQUENCE, hold <kbd>SHIFT</kbd> for RESET, RATE and LENGTH. STEP PROBABILITY: on SEQUENCE, hold <kbd>SHIFT</kbd> and turn knob 3. With a step held it sets that step. Otherwise it sets the track's default.</p>
+    <p>In TRACK MENU › SEQUENCE, hold a step and <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set RESET, RATE and LENGTH.</p>
   </div>
   <figure class="shot screen">
     <div class="screen-frame"><img src="img/shot-sequence.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SEQUENCE screen with SHIFT held, on an eight-bar pattern. Eight of the sixteen steps hold triggers, each showing a slice number. The bar buttons read BAR5, BAR6, BAR7 and BAR8. The six knobs read OFFSET 0, RETRIGGER CNT 1, PROBABILITY 100, RESET FREE, RATE 1/16 and LENGTH 128."></div>
-    <figcaption><span class="lab">Screenshot</span>SEQUENCE with SHIFT held, on an eight-bar pattern. The bar buttons read BAR5 to BAR8. Knob 3 is PROBABILITY, and knobs 4 to 6 are POLYMETER's RESET, RATE and LENGTH.</figcaption>
+    <figcaption><span class="lab">Screenshot</span>An earlier SEQUENCE screen with SHIFT held. Knob 2 now shows CONDITION beside PROBABILITY.</figcaption>
   </figure>
   <div class="also">
     <h3>Also new</h3>
     <ul>
       <li><b>POLYMETER rates.</b> <small>A track's own rate runs from 1/32 to 1/4, with triplets.</small></li>
+      <li><b>CONDITION.</b> <small>Choose 1ST for the first pass after pressing PLAY or starting a new pattern, !1ST for later passes, or A:B for pass A of every B passes (2–8). ALWAYS lets a step ignore the track condition. A short track loop still counts passes of the whole pattern.</small></li>
       <li><b>STEP PROBABILITY.</b> <small>From 0 to 100 % for each step, plus a default for the track. A step that loses plays nothing.</small></li>
       <li><b>PATTERN CHAIN.</b> <small>In PATTERN mode, hold one pattern key and press another. Those two and the patterns between them play in turn and loop.</small></li>
       <li><b>FOLLOW ACTIONS.</b> <small>After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.</small></li>
@@ -995,6 +996,7 @@ footer p + p{margin-top:8px}
     <h3>Also new</h3>
     <ul>
       <li><b>Recorded motion.</b> <small>VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes, and so do touch-strip moves. An M badge marks anything that has one.</small></li>
+      <li><b>Modulation envelope.</b> <small>On a sample track, add a filter, open AMP ENVELOPE and select its CUT OFF with ENV DEST or knob 6. Hold <kbd>SHIFT</kbd> to see the second envelope. Use knobs 1, 2 and 5 or drag A, H and D to shape its attack, hold and decay. Turn knob 6 right for positive depth or left for negative depth. At zero the filter stays put. Set ENV DECAY to AMP to follow the volume envelope.</small></li>
       <li><b>Envelope and aftertouch routes.</b> <small>On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.</small></li>
       <li><b>See what you hear.</b> <small>When something modulates a knob, a dot or tick marks the value in use right now.</small></li>
       <li><b>Master Key.</b> <small>One key change on BPM/QUANTIZE moves the scale root of every track set to follow it.</small></li>
@@ -1120,7 +1122,7 @@ footer p + p{margin-top:8px}
     <div class="grp">
       <h3>Sound and effects</h3>
       <ul>
-        <li><b>DECAY and SUSTAIN.</b> <small>On the AMP ENVELOPE SHIFT page. DECAY OFF keeps the original attack, hold and release.</small></li>
+        <li><b>DECAY and SUSTAIN.</b> <small>Hold SHIFT on AMP ENVELOPE and turn knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold and release.</small></li>
         <li><b>REVERSE while it plays.</b> <small>PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF or RESAMPLE.</small></li>
         <li><b>TAPE delay.</b> <small>Set a delay's MODE to TAPE. Changing TIME bends the echo's pitch, and each repeat gets darker.</small></li>
         <li><b>Drag the EQ curve.</b> <small>Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.</small></li>
@@ -1173,7 +1175,7 @@ footer p + p{margin-top:8px}
         <tr><th scope="row">Amp envelope stages</th><td>Attack, hold, release</td><td>Those plus <b>DECAY</b> and <b>SUSTAIN</b></td></tr>
         <tr><th scope="row">Touch-strip REPEAT rates</th><td>4</td><td>4, <b>6</b> or <b>8</b></td></tr>
         <tr><th scope="row">MIDI CC pages</th><td>CC1, CC2</td><td>Those plus <b>CC3</b> and <b>CC4</b> (7-bit CC, 14-bit CC or NRPN)</td></tr>
-        <tr><th scope="row">Step probability, polymeter, follow actions, MIDI FX</th><td>Not available</td><td><b>Included</b></td></tr>
+        <tr><th scope="row">Step conditions, probability, polymeter, follow actions, MIDI FX</th><td>Not available</td><td><b>Included</b></td></tr>
         <tr><th scope="row">Recorded motion lanes</th><td>Not available</td><td><b>Included</b></td></tr>
         <tr><th scope="row">Sync</th><td>MIDI clock, PRO DJ LINK</td><td>Adds <b>Ableton Link</b></td></tr>
         <tr><th scope="row">Screen themes</th><td>1</td><td><b>4</b></td></tr>

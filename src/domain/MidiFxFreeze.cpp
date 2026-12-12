@@ -755,6 +755,8 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
             lock(*np, c.step, track, model::LockSlot::RetriggerCount, 1);
         if (c.offset == 0 && tr.seq.offset != 0)
             lock(*np, c.step, track, model::LockSlot::Offset, 0); // the track's OFF SET would move the step
+        if (tr.seq.condition != 0)
+            lock(*np, c.step, track, model::LockSlot::Condition, 0); // the rendered notes already passed the condition
         if (tr.seq.probability < 100)
             lock(*np, c.step, track, model::LockSlot::Probability, 100); // the render rolled the track's chance already
         f.report.notes += c.n;

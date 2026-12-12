@@ -87,7 +87,15 @@ Poly shape(const EnvelopeModel& m, RectF plot)
         return poly;
     }
     const float xr = X(holdEnd(m) + m.releaseS);
-    if (m.r == EnvCurve::Curve && xr - xh > 4) // kit mock: Q(xh + 60, bottom − 20) at a 585 lpx release
+    if (m.modulation)
+    {
+        for (int i = 1; i <= 40; ++i)
+        {
+            const float t = static_cast<float>(i) / 40;
+            poly.add(std::lerp(xh, xr, t), bottom - plot.h * std::pow(0.001f, t));
+        }
+    }
+    else if (m.r == EnvCurve::Curve && xr - xh > 4) // kit mock: Q(xh + 60, bottom − 20) at a 585 lpx release
     {
         const float cx = xh + (xr - xh) * 0.103f, cy = bottom - (bottom - top) * 0.053f;
         for (int i = 1; i <= 40; ++i)
@@ -293,7 +301,10 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
     }
     draw::hline(dl, plot.x, plot.right(), plot.bottom(), p.borderStrong);
     char vel[8];
-    std::snprintf(vel, sizeof vel, "%d", m.velocity);
+    if (m.modulation)
+        std::snprintf(vel, sizeof vel, "%+d", m.velocity);
+    else
+        std::snprintf(vel, sizeof vel, "%d", m.velocity);
     dl.text(plot.x - 4, plot.y + 4, Align::Right, TextStyleId::Caption, p.text3, vel); // three figures in the gutter
 
     const auto poly = shape(m, plot);
@@ -328,7 +339,7 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
     }
     handle(dl, ctx, handleRect(m, 0), "A", false, m.activeHandle == 0);
     handle(dl, ctx, handleRect(m, 1), "H", m.holdInf, m.activeHandle == 1);
-    handle(dl, ctx, handleRect(m, 2), "R", m.releaseInf, m.activeHandle == 2);
+    handle(dl, ctx, handleRect(m, 2), m.modulation ? "D" : "R", m.releaseInf, m.activeHandle == 2);
 }
 
 void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext&, RectF r, const EnvelopeModel& m)

@@ -61,11 +61,16 @@ template <env::EnvStage S> int formatEnv(const void*, float v, char* buf, int n)
     return env::formatEnvTime(S, env::clampIndex(S, v), false, buf, n);
 }
 
-int formatAmpDecay(const void*, float v, char* buf, int n) noexcept
+int formatDecayTime(const void* ctx, float v, char* buf, int n) noexcept
 {
     const double seconds = env::decaySeconds(static_cast<int>(std::lround(v)));
     if (seconds == 0.0)
-        return put(buf, n, "OFF");
+    {
+        const auto& spec = *static_cast<const params::ParamSpec*>(ctx);
+        if (spec.id == params::ParamId::EnvelopeModDecay)
+            return put(buf, n, "AMP");
+        return put(buf, n, spec.id == params::ParamId::EnvDecay ? "OFF" : "0 ms");
+    }
     return seconds < 1.0 ? put(buf, n, "%ld ms", std::lround(seconds * 1000.0)) : put(buf, n, "%.1f s", seconds);
 }
 
@@ -146,7 +151,11 @@ constexpr Override kOverrides[] = {
     {"env.attack", &formatEnv<env::EnvStage::Attack>},
     {"env.hold", &formatEnv<env::EnvStage::Hold>},
     {"env.release", &formatEnv<env::EnvStage::Release>},
-    {"env.decay", &formatAmpDecay},
+    {"env.decay", &formatDecayTime, false, "AMP DECAY"},
+    {"env.sustain", nullptr, false, "AMP SUSTAIN"},
+    {"lfo.envelopeAttack", &formatDecayTime},
+    {"lfo.envelopeHold", &formatDecayTime},
+    {"lfo.envelopeDecay", &formatDecayTime},
     {"env.velocitySensitive", nullptr, true},
     {"lfo.phase", &formatLfoPhase},
     {"lfo.speed", &formatLfoSpeed},

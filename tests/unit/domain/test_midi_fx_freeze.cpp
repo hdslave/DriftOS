@@ -373,8 +373,10 @@ TEST_CASE("FREEZE TO PATTERN: the render rolled the track's PROBABILITY; the fro
           "[domain][midi-fx][freeze][probability]")
 {
     const int chance = GENERATE(100, 50);
-    CAPTURE(chance);
+    const int condition = GENERATE(0, 2); // ALWAYS and !1ST (capture starts after warm-up)
+    CAPTURE(chance, condition);
     auto p = midiProject(16);
+    p->scenes[0].tracks[0].seq.condition = condition;
     p->scenes[0].tracks[0].seq.probability = chance;
     for (int s = 0; s < 16; ++s)
         step(*p, s);
@@ -392,6 +394,7 @@ TEST_CASE("FREEZE TO PATTERN: the render rolled the track's PROBABILITY; the fro
         if (target.cells[0][static_cast<std::size_t>(s)].trig == model::Trig::Full)
         {
             ++frozen;
+            CHECK(lockOf(target, s, model::LockSlot::Condition) == (condition != 0 ? 0.0 : -999.0));
             CHECK(lockOf(target, s, model::LockSlot::Probability) == (chance < 100 ? 100.0 : -999.0));
         }
     CHECK(frozen == r.steps);

@@ -12,6 +12,7 @@
 #include "gui/core/Shell.h"
 #include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
+#include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Progress.h"
@@ -1181,4 +1182,82 @@ TEST_CASE("surface in the app: the feed's chain next pattern blinks its key unti
     r.gui.surface().frame(r.now += 10, &f);
     CHECK_FALSE(perf.chainNextIs(0, 3));
     CHECK(perf.hasChain());
+}
+
+TEST_CASE("surface: SHIFT on SEQUENCE edits CONDITION separately from chance and retrigger count", "[condition]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("track.sequence"));
+    auto& values = r.gui.shell().values();
+    const auto& track = r.bus.project().scenes[0].tracks[0];
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob2, 1);
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK(track.seq.condition == 1);
+    CHECK(track.seq.retriggerCount == 1);
+    r.tap(Control::Step2);
+    r.tap(Control::Step3);
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob2, 3);
+    r.ev(Kind::Release, Control::Shift, 0);
+    float v = 0;
+    for (int i : {2, 3})
+    {
+        REQUIRE(values.lockOf("seq.condition", 0, i, v));
+        CHECK(v == 4); // 2:2
+    }
+    r.ev(Kind::Press, Control::Step6);
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob2, -1);
+    r.ev(Kind::Turn, Control::Knob3, -40);
+    r.ev(Kind::Release, Control::Shift, 0);
+    r.ev(Kind::Release, Control::Step6, 0);
+    REQUIRE(values.lockOf("seq.condition", 0, 6, v));
+    CHECK(v == 0); // ALWAYS overrides the track
+    REQUIRE(values.lockOf("seq.probability", 0, 6, v));
+    CHECK(v == 60);
+    CHECK(track.seq.condition == 1);
+    CHECK(track.seq.probability == 100);
+    CHECK(track.seq.retriggerCount == 1);
+}
+
+TEST_CASE("surface: AMP routes to filter cutoff and SHIFT edits a separate envelope", "[envmod]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].insertFx[0].type = model::EffectType::MultiModeFilter;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.ampEnvelope"));
+    const auto& track = r.bus.project().scenes[0].tracks[0];
+    const auto amp = track.ampEnv;
+    const auto* list = shell.viewAs<gui::screens::LfoTargetsView>("lfo.envelopeTargets");
+    REQUIRE(list != nullptr);
+    const auto cutoff = std::find_if(list->targets.begin(), list->targets.end(),
+                                     [](const auto& row) { return row.name.ends_with("CUT OFF"); });
+    REQUIRE(cutoff != list->targets.end());
+    r.ev(Kind::Turn, Control::Knob6, static_cast<int>(cutoff - list->targets.begin()));
+    CHECK(track.lfo.envelopeDestination == "fx1.p1");
+    CHECK(track.lfo.destination.empty());
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Turn, Control::Knob1, 14);
+    r.ev(Kind::Turn, Control::Knob2, 25);
+    r.ev(Kind::Turn, Control::Knob5, -10);
+    r.ev(Kind::Turn, Control::Knob6, -42);
+    CHECK(shell.strip().model().tab == "MOD ENVELOPE");
+    CHECK(track.lfo.envelopeAttack == 14);
+    CHECK(track.lfo.envelopeHold == 25);
+    CHECK(track.lfo.envelopeDecay == 54);
+    CHECK(track.lfo.envelopeDepth == -42);
+    CHECK(track.ampEnv == amp);
+    const auto rail = gui::layout::railItem(0);
+    r.touch(rail.x + rail.w / 2, rail.y + rail.h / 2);
+    CHECK(shell.popupOpen());
+    r.tap(Control::Back);
+    r.ev(Kind::Release, Control::Shift, 0);
+    r.ev(Kind::Turn, Control::Knob6, -100);
+    CHECK(track.lfo.envelopeDestination.empty());
+    CHECK(track.lfo.envelopeDepth == -42);
+    CHECK(r.bus.undo());
+    CHECK(track.lfo.envelopeDestination == "fx1.p1");
 }

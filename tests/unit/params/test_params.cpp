@@ -1,4 +1,5 @@
 #include "model/Project.h"
+#include "model/StepCondition.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
@@ -320,4 +321,22 @@ TEST_CASE("TIME STRETCH WAVE: the fifth mode, CC 14 unchanged, five lockable kno
     CHECK(t.playback.wave[2] == 3);
     CHECK(params::set(t, ParamId::PlaybackStretch, 4));
     CHECK(t.playback.stretch == model::StretchMode::Wave);
+}
+
+TEST_CASE("CONDITION labels select the corresponding pass of every cycle", "[params][condition]")
+{
+    using namespace model::condition;
+    CHECK(text(ParamId::SeqCondition, kAlways) == "ALWAYS");
+    CHECK(text(ParamId::SeqCondition, kFirst) == "1ST");
+    CHECK(text(ParamId::SeqCondition, kExceptFirst) == "!1ST");
+    int id = 3;
+    for (int period = 2; period <= 8; ++period)
+        for (int position = 1; position <= period; ++position, ++id)
+        {
+            CHECK(text(ParamId::SeqCondition, id) == std::to_string(position) + ":" + std::to_string(period));
+            for (int pass = 0; pass < 2 * period; ++pass)
+                CHECK(plays(id, pass) == (pass % period == position - 1));
+        }
+    CHECK(id == kLast + 1);
+    CHECK(plays(id, 1));
 }

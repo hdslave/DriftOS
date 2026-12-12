@@ -5,6 +5,7 @@
 #include "engine/ExchangeBits.h"
 #include "engine/mod/AmpEnvelopeParams.h"
 #include "engine/seq/ScenePatternSwitcher.h"
+#include "model/StepCondition.h"
 
 #include <algorithm>
 #include <bit>
@@ -68,6 +69,28 @@ bool Sequencer::chanceWins(std::uint64_t seed, std::uint64_t starts, long long g
     const auto key = static_cast<std::uint64_t>(grid) * kTracks + static_cast<std::uint64_t>(track & kTrackMask);
     const std::uint64_t h = mix64(seed ^ mix64(starts ^ mix64(key)));
     return ((h >> 32) * kAlways >> 32) < static_cast<std::uint64_t>(percent); // a uniform 0–99 below the chance
+}
+
+void Sequencer::setTrackCondition(int scene, int track, int value) noexcept
+{
+    condition_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)] =
+        static_cast<std::uint8_t>(model::condition::checked(value));
+}
+
+bool Sequencer::conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept
+{
+    int value = condition_[static_cast<std::size_t>(w.scene)][static_cast<std::size_t>(track)];
+    float locked = 0;
+    if (locks != nullptr && locks->values != nullptr && locks->get(static_cast<int>(model::LockSlot::Condition), locked))
+        value = model::condition::fromLock(static_cast<double>(locked));
+    if (value == model::condition::kAlways)
+        return true;
+    // Both grids count the playing pattern's passes. An early first step belongs to the next pass,
+    // and a late last step belongs to the previous one, including at a split inside a block.
+    const auto* pattern = installed(w.scene, w.pattern);
+    const double length = std::max<int>(1, pattern->length) * kStepPpq;
+    const auto pass = w.pass + floorDiv((gridPpq - w.start + kEpsPpq) / length);
+    return model::condition::plays(value, pass);
 }
 
 bool Sequencer::stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept
@@ -638,6 +661,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (! future && frame >= frameEnd)
                 continue; // the old pattern's events stop before the boundary frame
             const auto* locks = pd->lockOf(c);
+            if (! conditionMet(w, t, locks, gridAt))
+                continue;
             if (! stepWins(w.scene, t, locks, gridAt, kStepPpq))
             {
                 if (! future)
@@ -858,6 +883,7 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     std::swap(trackOffset_[s][i], trackOffset_[s][j]);
     std::swap(gate_[s][i], gate_[s][j]);
+    std::swap(condition_[s][i], condition_[s][j]);
     std::swap(prob_[s][i], prob_[s][j]);
     std::swap(gen_[s][i], gen_[s][j]);
     genVoice_[s] = exchangeBits(genVoice_[s], a, b);

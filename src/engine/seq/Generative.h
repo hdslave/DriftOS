@@ -129,6 +129,14 @@ struct GenPosition
 {
     double heard = 0, runStart = 0, phaseOrigin = 0, patternStart = 0;
     std::uint64_t seed = 0, starts = 0;
+    long long patternPass = 0;
+
+    // A track cycle can straddle the master pattern boundary.
+    long long passAt(GenClock point, int length) const noexcept
+    {
+        const auto start = GenClock::at(patternStart - runStart);
+        return patternPass + base::floorDivNear(point.tick - start.tick, std::max(1, length) * GenClock::kTicks);
+    }
 
     // First grid point of the current track cycle. Preview and writing must use the same origin as emitGrid.
     GenClock cycle(int length, model::trackloop::Loop loop, model::TrackRate rate, model::PhaseReset reset) const noexcept

@@ -53,6 +53,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/AmpStrip.h"
 #include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/screens/mixer/MidiMix.h"
@@ -118,11 +119,6 @@ constexpr RectF actionRect(int slot) noexcept
 constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
-constexpr StripSpec kAmpStrip {
-    .tab = "AMP ENVELOPE",
-    .columns = {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""},
-    .shiftColumns = {"", "", "env.decay", "env.sustain", "lfo.envelopeDecay", "lfo.envelopeDepth"},
-    .shiftTab = "AMP ENVELOPE SHIFT"};
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
     kNoteStrip {"NOTE", {}}, kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
@@ -174,7 +170,7 @@ struct Chain
 using AK = Action::Kind;
 constexpr Card kNoCard {};
 constexpr Card kPlayback {"playback", "PLAYBACK", Thumb::Wave, "track.playback", &kPlaybackStrip};
-constexpr Card kAmp {"ampEnvelope", "AMP ENVELOPE", Thumb::Envelope, "track.ampEnvelope", &kAmpStrip};
+constexpr Card kAmp {"ampEnvelope", "AMP ENVELOPE", Thumb::Envelope, "track.ampEnvelope", &amp::kStrip};
 constexpr Card kDeviceRack {"deviceRack", "DEVICE CHAIN", Thumb::None, "track.rack", &kChainStrip};
 constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
 constexpr Card kMidiMixer {"mixer", "MIDI MIXER", Thumb::Mixer, "mixer", &kMidiMixStrip};
@@ -344,10 +340,14 @@ public:
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (key == amp::kDestination)
+            return &amp::kDestColumn;
         return MidiFxKnobs::isKey(key) ? midiFxKnobs_.stripSpec(key) : knobs_.stripSpec(key);
     }
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
+        if (boundStrip_ == &amp::kStrip && host_ != nullptr)
+            return amp::column(*host_, column0, c);
         if (midiFxKnobs_.stripColumn(c))
             return;
         if (const int page = focusedCcPage(); page > 0)
@@ -359,6 +359,8 @@ public:
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
+        if (boundStrip_ == &amp::kStrip && host_ != nullptr)
+            return amp::turn(*host_, spec, detents);
         if (midiFxKnobs_.stripTurn(spec, detents, fine))
             return true;
         if (const int page = focusedCcPage(); page > 0)

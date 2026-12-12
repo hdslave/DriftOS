@@ -601,3 +601,14 @@ APP_PARAM(SeqGenSeed, APP_ON(Track, GenerativeSettings, seed, seq.gen.seed),
 APP_PARAM(SeqGenCell, APP_ON(Track, GenerativeSettings, cell, seq.gen.cell),
     .key = "seq.gen.cell", .label = "CELL", .shortLabel = "CELL", .group = "GENERATE", .type = ParamType::Enum,
     .minValue = 0, .maxValue = model::kGenCells - 1, .enumLabels = kGenCellLabels, .scope = ParamScope::Track)
+
+APP_PARAM(SeqCondition, APP_ON(Track, SequencerSettings, condition, seq.condition),
+    .key = "seq.condition", .label = "CONDITION", .shortLabel = "COND", .group = "SEQUENCE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = model::condition::kLast, .enumLabels = kConditionLabels,
+    .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Condition)
+APP_PARAM(EnvelopeModAttack, APP_ON(Track, Lfo, envelopeAttack, lfo.envelopeAttack),
+    .key = "lfo.envelopeAttack", .label = "ENV ATTACK", .shortLabel = "ATTACK", .group = "MODULATION",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+APP_PARAM(EnvelopeModHold, APP_ON(Track, Lfo, envelopeHold, lfo.envelopeHold),
+    .key = "lfo.envelopeHold", .label = "ENV HOLD", .shortLabel = "HOLD", .group = "MODULATION",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)

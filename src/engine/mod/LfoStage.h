@@ -56,7 +56,7 @@ struct LfoParams // [scene][track]; the catalogue's defaults
     std::int8_t depth2 = 0;
     params::ParamId envelopeDestination = kNoDest, aftertouchDestination = kNoDest;
     std::int8_t envelopeDepth = 0, aftertouchDepth = 0;
-    std::uint8_t envelopeDecay = 64;
+    std::uint8_t envelopeAttack = 0, envelopeHold = 0, envelopeDecay = 64;
     bool useAftertouchMappings = false;
 
     static LfoParams fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2 = kNoDest,
@@ -108,7 +108,14 @@ private:
     std::array<params::ParamId, kTracks> applied_ {}; // the destination the matrix holds for each LFO
     std::array<params::ParamId, kTracks> applied2_ {};
     std::array<params::ParamId, kTracks> appliedEnvelope_ {}, appliedAftertouch_ {};
-    std::array<float, kTracks> envelope_ {};
+    struct ModEnvelope
+    {
+        float level = 0.0f, rise = 0.0f;
+        int attackLeft = 0, holdLeft = 0;
+    };
+    std::array<ModEnvelope, kTracks> envelope_ {};
+    std::array<int, 128> durationBlocks_ {};
+    std::array<float, 128> attackStep_ {};
     std::array<float, 128> decayFactor_ {};
     std::array<float, kTracks> amount_ {};
     std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (the law only on change)

@@ -1,8 +1,7 @@
 // AMP ENVELOPE (07-ui-design/screens/amp-envelope-lfo.md; UI-230…234; design ids UID-725…). Template rail+content,
-// context bar trackContext. EnvelopeEditor over the graph panel; rail slot 1 empty (reserved for PRESET, ENV-012 P2),
-// SETTING (slot 2, opens the SETTING popup: Attack Curve, Release Curve, Retrigger) and SYNC (slot 3, env.sync): the
-// shell's rail with a hole at slot 1 (ui/shell/RailOwner.h), SETTING runs this screen's popup (railActivate). Strip
-// VELOCITY, ATTACK, HOLD, RELEASE, TRIGGER MODE.
+// context bar trackContext. EnvelopeEditor over the graph panel. Rail slot 1 selects the modulation destination,
+// SETTING (slot 2) opens Attack Curve, Release Curve and Retrigger, and SYNC (slot 3) toggles env.sync. Strip
+// VELOCITY, ATTACK, HOLD, RELEASE, TRIGGER MODE, ENV DEST. SHIFT shows the modulation envelope.
 // Times come from the model's envSeconds (params/Display.h) (display index 0–127, 128 = INFINITY). The time window auto-fits so the
 // release ends at ≈ 85 % on entry / track change; with UTILITY › AMP ENV AUTO ZOOM ON it also re-fits 600 ms after the
 // last change (never during a drag: the axis is frozen from touch down to up), animated `base`; OFF (the default) it
@@ -18,6 +17,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/AmpStrip.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/EnvelopeEditor.h"
 
@@ -36,10 +36,10 @@ namespace L = layout;
 namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 constexpr double kRefitMs = 600; // amp-envelope-lfo.md: re-fit 600 ms after the last change
-constexpr int kRailSetting = 1;  // rail: hole (PRESET, P2) · SETTING · SYNC
+constexpr int kRailDestination = 0, kRailSetting = 1;
 constexpr std::string_view kStageIds[] = {"env.attack", "env.hold", "env.release"};
 
-class AmpEnvelopeBody final : public Widget, public RailOwner
+class AmpEnvelopeBody final : public Widget, public RailOwner, public StripOwner
 {
 public:
     explicit AmpEnvelopeBody(const BodyArgs& a) noexcept : host_(a.host) {}
@@ -52,9 +52,23 @@ public:
             return m;
         auto& sh = *host_;
         const int t = host_->state().selectedTrack;
-        m = shapeOf([&](std::string_view id, float fallback) { return trackParam(sh, id, t, fallback); });
+        const auto get = [&](std::string_view id, float fallback) { return trackParam(sh, id, t, fallback); };
+        const int decay = static_cast<int>(std::lround(get("lfo.envelopeDecay", 64)));
+        if (sh.state().shift && decay > 0)
+        {
+            m.modulation = true;
+            m.attackS = stageTime(get("lfo.envelopeAttack", 0));
+            m.holdInf = false;
+            m.holdS = m.attackS + stageTime(get("lfo.envelopeHold", 0));
+            m.releaseS = stageTime(static_cast<float>(decay));
+            m.velocity = static_cast<int>(std::lround(get("lfo.envelopeDepth", 0)));
+        }
+        else
+        {
+            m = shapeOf(get);
+            m.gate = trackFlag(sh, "track.triggerMode", t);
+        }
         m.colour = padInk(sh, t);
-        m.gate = trackFlag(sh, "track.triggerMode", t);
         m.activeHandle = active_;
         m.bpm = static_cast<float>(std::max(20.0, std::strtod(host_->state().bpm.text, nullptr)));
         // Playing: the dot rides the envelope of the track's last trigger as the shell's feeds saw it
@@ -66,7 +80,7 @@ public:
         m.playheadS = hit > 0 && since >= 0 && since <= end && since <= window_ ? since : -1;
         playing_ = m.playheadS >= 0;
         // Step hold: the locked shape (UID-166).
-        if (host_->state().stepHeld > 0)
+        if (! m.modulation && host_->state().stepHeld > 0)
         {
             bool any = false;
             ghost_ = shapeOf(
@@ -101,9 +115,10 @@ public:
                 window_ = from_ = to_ = EnvelopeEditor::fitWindow(m);
         }
         const float fit = EnvelopeEditor::fitWindow(m);
-        if (host_->state().selectedTrack != fitTrack_) // another track: its own fit at once
+        if (sh.state().trackScope() != fitScope_ || fitModulation_ != m.modulation)
         {
-            fitTrack_ = host_->state().selectedTrack;
+            fitScope_ = sh.state().trackScope();
+            fitModulation_ = m.modulation;
             window_ = from_ = to_ = fit;
         }
         // UTILITY › AMP ENV AUTO ZOOM ON (v1's ui.envAutoZoom setting: read when the app's ParamSource knows it)
@@ -132,12 +147,42 @@ public:
         EnvelopeEditor::draw(dl, ctx, m);
     }
 
-    // The rotary moves the active handle; SHIFT + push gives the rail (SETTING · SYNC) the focus and turning past SYNC
+    std::string_view stripTab() const override
+    {
+        return host_ != nullptr && host_->state().shift && amp::followsAmp(*host_) ? "AMP FOLLOW" : "";
+    }
+    const ColumnSpec* stripSpec(std::string_view key) const override
+    {
+        return key == amp::kDestination ? &amp::kDestColumn : nullptr;
+    }
+    void stripColumn(int column, ParamColumnModel& c) const override
+    {
+        if (host_ != nullptr)
+            amp::column(*host_, column, c);
+    }
+    bool stripTurn(int, const ColumnSpec& spec, int detents, bool) override
+    {
+        return host_ != nullptr && amp::turn(*host_, spec, detents);
+    }
+    void railState(int index, const RailItemSpec&, RailItemState& st) const override
+    {
+        if (host_ != nullptr && index == kRailDestination)
+            st.value = amp::destination(*host_);
+    }
+
+    // The rotary moves the active handle. SHIFT + push gives the rail the focus and turning past SYNC
     // returns it here (Shell).
     bool railFocusEnter(int) override { return true; }
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
-        if (index != kRailSetting || host_ == nullptr)
+        if (host_ == nullptr)
+            return false;
+        if (index == kRailDestination)
+        {
+            host_->open(amp::kDestination);
+            return true;
+        }
+        if (index != kRailSetting)
             return false; // SYNC: the shell toggles env.sync
         openSetting();
         return true;
@@ -175,11 +220,18 @@ public:
         const auto m = model(ctx.nowMs);
         if (e.value == touch::kDrag && drag_ >= 0)
         {
-            dragTo(drag_, x, y, m);
+            // A scene change can replace the track without changing its pad number.
+            if (dragScope_ == host_->state().trackScope() && dragModulation_ == m.modulation &&
+                host_->state().shift == dragModulation_ && (! dragModulation_ || host_->state().stepHeld == 0))
+                dragTo(drag_, x, y, m);
+            else
+                drag_ = -1;
             return true;
         }
         if (e.value != touch::kDown)
             return false;
+        if (host_->state().shift && (! m.modulation || host_->state().stepHeld > 0))
+            return contains(EnvelopeEditor::kPanel, x, y); // read-only follower or a held step (no shape locks)
         for (int h = 0; h < 3; ++h)
         {
             const auto r = EnvelopeEditor::handleRect(m, h);
@@ -187,6 +239,8 @@ public:
             if (contains({r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad}, x, y))
             {
                 active_ = drag_ = h;
+                dragScope_ = host_->state().trackScope();
+                dragModulation_ = m.modulation;
                 from_ = to_ = window_; // freeze the time axis for the whole drag (a re-fit fed back into the value)
                 return true;
             }
@@ -240,12 +294,44 @@ private:
         return static_cast<float>(best);
     }
 
+    static float stageTime(float index) noexcept
+    {
+        return static_cast<float>(env::decaySeconds(static_cast<int>(std::lround(index))));
+    }
+    static float stageIndex(float duration, int minimum) noexcept
+    {
+        const double seconds = static_cast<double>(duration);
+        // Lower bound on the same time law as the audio stage. DECAY 0 is reserved for AMP follow.
+        int lo = minimum, hi = env::kMaxFiniteIndex;
+        while (lo < hi)
+        {
+            const int mid = (lo + hi) / 2;
+            if (env::decaySeconds(mid) < seconds)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo > minimum && seconds - env::decaySeconds(lo - 1) < env::decaySeconds(lo) - seconds)
+            --lo;
+        return static_cast<float>(lo);
+    }
+
     void dragTo(int h, float x, float y, const EnvelopeModel& m)
     {
         const int t = host_->state().selectedTrack;
         const double bpm = std::max(20.0, std::strtod(host_->state().bpm.text, nullptr));
         const auto& plot = EnvelopeEditor::kPlot;
         const float s = std::max(0.0f, (x - plot.x) / plot.w * m.windowS);
+        if (m.modulation)
+        {
+            if (h == 0)
+                setTrackParam(*host_, "lfo.envelopeAttack", t, stageIndex(s, 0));
+            else if (h == 1)
+                setTrackParam(*host_, "lfo.envelopeHold", t, stageIndex(s - m.attackS, 0));
+            else
+                setTrackParam(*host_, "lfo.envelopeDecay", t, stageIndex(s - m.holdS, 1));
+            return;
+        }
         const bool pastEnd = x > plot.right();
         const bool stockTiming = host_->values().stockEnvelopeTiming(host_->state().trackScope(t));
         if (h == 0)
@@ -269,11 +355,14 @@ private:
 
     ScreenHost* host_;
     int active_ = 1, drag_ = -1;
+    int dragScope_ = -1;
+    bool dragModulation_ = false;
+    mutable bool fitModulation_ = false;
     mutable EnvelopeModel ghost_{};
     mutable float last_[4] = {-1, -1, -1, -1};
     mutable double changedAtMs_ = -1e9, animFromMs_ = -1e9;
     mutable float window_ = 0, from_ = 0, to_ = 0;
-    mutable int fitTrack_ = -1; // the track the window was fitted for
+    mutable int fitScope_ = -1; // scene and track the window was fitted for
     mutable bool playing_ = false;
 };
 
@@ -282,7 +371,7 @@ std::unique_ptr<Widget> makeEnvelopeEditor(const ScreenSpec&, const BodyArgs& a)
     return std::make_unique<AmpEnvelopeBody>(a);
 }
 
-constexpr RailItemSpec kAmpRail[] = {{RailItemSpec::Kind::Button, ""},
+constexpr RailItemSpec kAmpRail[] = {{RailItemSpec::Kind::Option, "ENV DEST", {}, amp::kDestination},
                                      {RailItemSpec::Kind::Button, "SETTING"},
                                      {RailItemSpec::Kind::Toggle, "SYNC", {}, "env.sync"}};
 } // namespace
@@ -298,9 +387,6 @@ void registerAmpEnvelope(ScreenRegistry& screens, BodyRegistry& bodies)
         .contextBar = ContextBarKind::TrackContext,
         .rail = kAmpRail,
         .bodyComponent = "EnvelopeEditor",
-        .strip = {.tab = "AMP ENVELOPE",
-                  .columns = {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""},
-                  .shiftColumns = {"", "", "env.decay", "env.sustain", "lfo.envelopeDecay", "lfo.envelopeDepth"},
-                  .shiftTab = "AMP ENVELOPE SHIFT"}});
+        .strip = amp::kStrip});
 }
 } // namespace gui::screens

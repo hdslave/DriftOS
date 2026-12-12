@@ -13,6 +13,8 @@
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
 //   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
+//   sequencer_conditions       the same grids with different pass conditions on all tracks
+//   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
 //   engine_hard_stop_16        hard stop on 16 ringing sample tracks and a preview, with new pad hits in the same block
@@ -134,7 +136,7 @@ namespace
 {
 constexpr int N = engine::kBlockFrames;
 
-void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1)
+void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1, bool conditions = false)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -148,6 +150,10 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
             for (int s = 0; s < pattern.loops.length[t]; ++s)
                 pattern.cells[t][s].trig = model::Trig::Full;
             pattern.setLock({1, static_cast<std::uint8_t>(t), model::LockSlot::Probability, 37.0});
+            if (conditions)
+                for (int s = 0; s < pattern.loops.length[t]; ++s)
+                    pattern.setLock({static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(t),
+                                     model::LockSlot::Condition, 3.0 + t});
         }
         else if (! generate)
         {
@@ -353,6 +359,36 @@ BENCH(sequencer_generate_main, 18000)
 BENCH(sequencer_generate_euclid, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid);
+}
+
+BENCH(sequencer_conditions, 18000)
+{
+    sequencerBench(state, true, false, -1, true);
+}
+
+BENCH(engine_mod_envelopes, 18000)
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(base::kEngineRate);
+    engine::mod::ModMatrix matrix;
+    engine::mod::LfoParams p;
+    p.envelopeDestination = ParamId::Fx1P1;
+    p.envelopeDepth = 31;
+    p.envelopeAttack = 1;
+    p.envelopeHold = 1;
+    std::array<engine::notes::NoteEvent, base::kTracks> hits {};
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        stage->setParams(0, t, p);
+        hits[t].track = static_cast<std::uint8_t>(t);
+    }
+    engine::BlockContext context {};
+    context.bpm = 120.0;
+    state.run([&] {
+        const bool trigger = (context.blockIndex++ % 32) == 0;
+        stage->process(context, 0, {hits.data(), trigger ? hits.size() : 0}, matrix);
+        bench::doNotOptimize(matrix.value(0, ParamId::Fx1P1).offset01);
+    });
 }
 
 BENCH(sequencer_gate_offs, 10000)

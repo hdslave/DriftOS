@@ -62,9 +62,11 @@ TEST_CASE("seq.stock zero lock: preview the fade across a block without playing 
     p.setLock({1, 0, model::LockSlot::Velocity, 0.0});
     if (GENERATE(false, true))
         p.loops.length[0] = 8; // The same hit on a track with its own grid.
-    const bool skip = GENERATE(false, true);
-    if (skip)
+    const int skip = GENERATE(0, 1, 2);
+    if (skip == 1)
         p.setLock({1, 0, model::LockSlot::Probability, 0.0});
+    if (skip == 2)
+        p.setLock({1, 0, model::LockSlot::Condition, 2.0});
     r.setPattern(0, 0, p);
     r.clock.play();
 
@@ -839,4 +841,111 @@ TEST_CASE("seq.shift: a track exchange takes what a SHIFT already sounded with t
     r.runUntilPpq(1.5);
     CHECK(r.of(NoteKind::On, 1).empty()); // quarter 1's step sounded before the swap: not again
     CHECK(r.of(NoteKind::On, 0).size() == 1);
+}
+
+TEST_CASE("CONDITION and PROBABILITY are independent for track defaults and step locks", "[seq][condition]")
+{
+    Rig r;
+    auto p = pattern(8, 0, {0, 1, 2, 3, 4, 5, 6});
+    r.seq.setTrackCondition(0, 0, 1); // 1ST
+    p.setLock({1, 0, model::LockSlot::Condition, 2}); // !1ST
+    p.setLock({2, 0, model::LockSlot::Condition, 0}); // ALWAYS overrides 1ST
+    p.setLock({3, 0, model::LockSlot::Condition, 4}); // 2:2
+    p.setLock({4, 0, model::LockSlot::Condition, 4});
+    p.setLock({4, 0, model::LockSlot::Probability, 0});
+    p.cells[0][5].trig = model::Trig::Param;
+    p.cells[0][6].trig = model::Trig::Half;
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 0, 0.25f);
+    r.clock.play();
+    r.runUntilPpq(7.95);
+    CHECK(onSteps(r, 0) == std::vector<long long>{0, 2, 9, 10, 11, 17, 18, 25, 26, 27});
+    CHECK(r.of(NoteKind::LockOnly).size() == 1);
+    CHECK(r.of(NoteKind::Half).size() == 1);
+    CHECK(r.of(NoteKind::Off).size() == 11);
+    CHECK(r.seq.chanceSkipped() == 2); // only the eligible passes roll
+}
+
+TEST_CASE("CONDITION starts at pass one on PLAY and on a pattern change", "[seq][condition]")
+{
+    Rig r;
+    r.seq.setTrackCondition(0, 0, 1);
+    r.setPattern(0, 0, pattern(8, 0, {0}));
+    r.setPattern(0, 1, pattern(8, 0, {0}));
+    r.clock.play();
+    r.runUntilPpq(2.5);
+    r.sw.request(0, 1);
+    r.runUntilPpq(6.5);
+    CHECK(onSteps(r, 0) == std::vector<long long>{0, 16});
+    r.clock.stop();
+    r.run(2);
+    r.hits.clear();
+    r.clock.play();
+    r.runUntilPpq(2.5);
+    CHECK(r.of(NoteKind::On).size() == 1);
+}
+
+TEST_CASE("CONDITION uses the pattern pass on both sides of a shifted wrap", "[seq][condition]")
+{
+    const bool own = GENERATE(false, true);
+    Rig r;
+    auto p = pattern(8, 0, {0});
+    if (own)
+        p.loops.length[0] = 4;
+    p.setLock({0, 0, model::LockSlot::Condition, 4}); // 2:2
+    p.setLock({0, 0, model::LockSlot::Offset, -24});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(6.1);
+    const auto hits = r.of(NoteKind::On);
+    REQUIRE(hits.size() == (own ? 3u : 2u));
+    CHECK(hits.front().frame == frameOf(1.875));
+    if (own)
+        CHECK(hits[1].frame == frameOf(2.875)); // two loop turns in one pattern pass
+    CHECK(hits.back().frame == frameOf(5.875));
+}
+
+TEST_CASE("CONDITION keeps the same probability rolls on eligible passes after a track swap", "[seq][condition]")
+{
+    const auto play = [](bool conditional) {
+        Rig r;
+        auto p = pattern(4, 1, {0, 1, 2, 3});
+        if (conditional)
+            r.seq.setTrackCondition(0, 0, 4); // 2:2
+        r.seq.exchangeTracks(0, 0, 1, false);
+        r.seq.setTrackProbability(0, 1, 50);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(16.0 - 0.01);
+        return onSteps(r, 1);
+    };
+    auto every = play(false);
+    std::erase_if(every, [](long long step) { return step / 4 % 2 == 0; });
+    REQUIRE_FALSE(every.empty());
+    CHECK(every.size() < 32);
+    CHECK(play(true) == every);
+}
+
+TEST_CASE("CONDITION 1ST excludes the count-in and keeps a late last step on its original pass", "[seq][condition]")
+{
+    Rig r;
+    const bool own = GENERATE(false, true);
+    const std::uint8_t last = own ? 3 : 7;
+    auto p = pattern(8, 0, {0, last});
+    if (own)
+        p.loops.length[0] = 4;
+    r.seq.setTrackCondition(0, 0, 1);
+    r.seq.setSwing(50);
+    p.setLock({last, 0, model::LockSlot::Offset, 36}); // swing + offset delays the last hit by 1.25 steps
+    r.setPattern(0, 0, p);
+    r.clock.play(-4.0);
+    r.clock.preCount = true;
+    r.runUntilPpq(-0.01);
+    REQUIRE(r.hits.empty());
+    r.clock.preCount = false;
+    r.runUntilPpq(4.1);
+    const auto hits = r.of(NoteKind::On);
+    REQUIRE(hits.size() == (own ? 4u : 2u));
+    CHECK(hits.front().frame == frameOf(4.0));
+    CHECK(hits.back().frame == frameOf(6.0625));
 }

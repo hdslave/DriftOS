@@ -342,6 +342,42 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
     CHECK(pat == *original);
 }
 
+TEST_CASE_METHOD(GenerateArea, "GENERATE applies conditions and probability before and after WRITE STEPS",
+                 "[app][generative][condition]")
+{
+    using namespace seqtest;
+    gen.length = 16;
+    gen.hits = 4;
+    scene.tracks[0].seq.condition = 2; // !1ST
+    pat.setLock({0, 0, model::LockSlot::Condition, 1.0}); // 1ST
+    pat.setLock({4, 0, model::LockSlot::Condition, 0.0}); // ALWAYS
+    pat.setLock({8, 0, model::LockSlot::Probability, 0.0});
+    const auto& v = preview();
+    CHECK(v.added.count() == 4);
+    CHECK(v.output.count() == 2);
+    CHECK(v.output[0]);
+    CHECK(v.output[4]);
+    CHECK(v.wheelOut == 0x11);
+    for (bool write : {false, true})
+    {
+        if (write)
+            REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+        Rig r;
+        r.setPattern(0, 0, pat);
+        r.seq.setTrackCondition(0, 0, 2);
+        if (! write)
+            r.seq.setGenerative(0, 0, engine::seq::specFrom(gen));
+        r.clock.play();
+        r.runUntilPpq(7.95);
+        const auto ons = r.of(NoteKind::On, 0);
+        REQUIRE(ons.size() == 4);
+        CHECK(ons[0].frame == frameOf(0));
+        CHECK(ons[1].frame == frameOf(1));
+        CHECK(ons[2].frame == frameOf(5));
+        CHECK(ons[3].frame == frameOf(7));
+    }
+}
+
 TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed count and writes the same repeats",
                  "[app][generative]")
 {
@@ -387,6 +423,13 @@ TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed 
     dl.clear();
     shell.frame(dl, 1700);
     CHECK(shell.strip().model().columns[1].value == initial.stepBurst[held ? 8 : 0]);
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift}, 1710);
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1720);
+    shell.dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, 1730);
+    REQUIRE(pat.lock(0, 0, LockSlot::Condition));
+    CHECK(pat.lock(0, 0, LockSlot::Condition)->value == 1);
+    CHECK_FALSE(pat.lock(0, 0, LockSlot::RetriggerCount));
+    CHECK(preview().stepBurst[0] == initial.stepBurst[0]);
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1750);
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob2, 1}, 1800);
     shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, 1850);

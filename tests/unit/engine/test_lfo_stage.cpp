@@ -490,3 +490,43 @@ TEST_CASE("lfo: longer sync divisions preserve every original knob value", "[lfo
     CHECK(speed.fromMidi(21) == 21);
     CHECK(speed.toMidi(21) == 21);
 }
+
+TEST_CASE("modulation envelope rises, holds and decays on its own clock, then retriggers or clears", "[envmod]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(engine::kBlockFrames * 1000.0); // 1 ms/block
+    ModMatrix matrix;
+    model::Lfo model;
+    model.envelopeDepth = -64;
+    model.envelopeAttack = model.envelopeHold = model.envelopeDecay = 1; // 10 ms each
+    constexpr auto cutoff = ParamId::Fx1P1;
+    auto p = LfoParams::fromModel(model, engine::mod::kNoDest, engine::mod::kNoDest, cutoff);
+    stage->setParams(0, 0, p);
+    const auto hit = event(NoteKind::On, NoteSource::Sequencer);
+    const auto choke = event(NoteKind::Choke, NoteSource::Pad);
+    auto tick = [&](const NoteEvent* e = nullptr) {
+        base::rt::ScopedRealtimeThread rt;
+        stage->process(stopped(), 0, {e, e == nullptr ? 0u : 1u}, matrix);
+        return matrix.contribution(0, cutoff, ModSource::Envelope);
+    };
+    CHECK(tick(&hit) == 0.0f);
+    for (int i = 1; i < 10; ++i)
+        CHECK(tick() == Catch::Approx(-0.1 * i));
+    for (int i = 10; i <= 20; ++i)
+        CHECK(tick() == -1.0f);
+    for (int i = 21; i < 30; ++i)
+        tick();
+    CHECK(tick() == Catch::Approx(-0.001));
+    CHECK(tick(&hit) == 0.0f);
+    CHECK(tick() < 0);
+    CHECK(tick(&choke) == 0);
+    CHECK(tick() == 0);
+    p.envelopeDepth = 63;
+    stage->setParams(0, 0, p);
+    tick(&hit);
+    CHECK(tick() > 0);
+    p.envelopeDepth = 0;
+    stage->setParams(0, 0, p);
+    CHECK(tick() == 0);
+    CHECK_FALSE(matrix.modulated(0, cutoff));
+}

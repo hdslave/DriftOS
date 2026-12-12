@@ -111,6 +111,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     to.lfo.depth2 = from.lfo.depth2;
     to.lfo.envelopeDestination = from.lfo.envelopeDestination;
     to.lfo.envelopeDepth = from.lfo.envelopeDepth;
+    to.lfo.envelopeAttack = from.lfo.envelopeAttack;
+    to.lfo.envelopeHold = from.lfo.envelopeHold;
     to.lfo.envelopeDecay = from.lfo.envelopeDecay;
     to.lfo.aftertouchDestination = from.lfo.aftertouchDestination;
     to.lfo.aftertouchDepth = from.lfo.aftertouchDepth;
@@ -154,6 +156,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     if (const auto* spec = params::find(from.lfo.destination);
         spec != nullptr && spec->has(params::kLfoTarget) && ! lfoId(from))
         to.lfo.destination = from.lfo.destination;
+    to.seq.condition = from.seq.condition;
     to.seq.probability = from.seq.probability; // step chance: no stock field
     to.seq.gen = from.seq.gen;                 // GENERATE: no stock field
 }
@@ -275,7 +278,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
                 (lock.slot == model::LockSlot::LfoSpeed &&
                  (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value))) ||
                 (parts.envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
-                lock.slot == model::LockSlot::Probability)
+                lock.slot == model::LockSlot::Probability || lock.slot == model::LockSlot::Condition)
                 pattern.setLock(lock);
         copyLockEnds(source, pattern, restore);
     }

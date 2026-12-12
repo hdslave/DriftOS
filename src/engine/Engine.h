@@ -149,6 +149,7 @@ struct UiFeed
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
+    long long patternPass = 0;              // zero-based pass since the pattern began to play
     double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
     std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     float bpm = 0.0f;                       // the stored tempo

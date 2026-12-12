@@ -66,6 +66,8 @@ bool lfo(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::LfoDepth: p.depth = clampTo<std::uint8_t>(v, 0, 127); break;      // lint-ok: the knob range
         case ParamId::LfoDepth2: p.depth2 = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: the signed second depth
         case ParamId::EnvelopeModDepth: p.envelopeDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
+        case ParamId::EnvelopeModAttack: p.envelopeAttack = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
+        case ParamId::EnvelopeModHold: p.envelopeHold = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
         case ParamId::EnvelopeModDecay: p.envelopeDecay = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
         case ParamId::PadAftertouchMappings: p.useAftertouchMappings = on(v); break;
         case ParamId::PadAftertouchDepth: p.aftertouchDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
@@ -145,6 +147,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::LfoDepth:
         case ParamId::LfoDepth2:
         case ParamId::EnvelopeModDepth:
+        case ParamId::EnvelopeModAttack:
+        case ParamId::EnvelopeModHold:
         case ParamId::EnvelopeModDecay:
         case ParamId::PadAftertouchMappings:
         case ParamId::PadAftertouchDepth:
@@ -161,6 +165,11 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             if (! t.ok)
                 return false;
             e.sequencer().setTrackOffset(t.scene, t.track, roundi(v));
+            return true;
+        case ParamId::SeqCondition:
+            if (! t.ok)
+                return false;
+            e.sequencer().setTrackCondition(t.scene, t.track, roundi(v));
             return true;
         case ParamId::SeqProbability:
             if (! t.ok)

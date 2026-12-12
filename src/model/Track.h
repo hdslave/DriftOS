@@ -54,6 +54,7 @@ struct SequencerSettings // SequencerData
     int offset = 0;                  // OFF SET, 1/48 step (−47…+47, model::musictime::kMaxOffset)
     int stepShiftArea = 1;           // BAR, ALL*
     int transpose = 0; // −24…+24 (MIDI tracks: semitones added to NOTE, A p.50)
+    int condition = 0; // default pass condition for steps without their own lock
     int probability = 100; // % chance that a step without its own PROBABILITY lock plays (100 = always)
     GenerativeSettings gen {}; // GENERATE: Euclidean cell + clocked chaos (model/Generative.h)
     Unknown unknown {};
@@ -180,6 +181,7 @@ struct Lfo // LfoData
     std::string destination2 {};
     int depth2 = 0; // signed amount for the second destination
     std::string envelopeDestination {}, aftertouchDestination {};
+    int envelopeAttack = 0, envelopeHold = 0; // separate modulation stages, 0 = instant
     int envelopeDepth = 0, envelopeDecay = 64; // zero decay follows the amp envelope
     bool useAftertouchMappings = false;
     int aftertouchDepth = 0;

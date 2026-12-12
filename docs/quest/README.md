@@ -153,9 +153,9 @@ Use <kbd>BAR 1–4</kbd> to select bars 1 to 4 for editing, or <kbd>SHIFT</kbd> 
 2. **Release <kbd>SHIFT</kbd>**, then press the <kbd>BAR 4</kbd> button on the panel. The pattern now loops after four bars (64 steps).
 3. Press <kbd>BACK</kbd> to exit LENGTH mode.
 
-### Polymeter and probability
+### Polymeter, conditions and probability
 
-Two more ways to keep a loop from sounding the same every time round: POLYMETER lets each track loop its own steps at its own rate, and STEP PROBABILITY gives each step a chance of playing.
+POLYMETER gives each track its own loop and rate. CONDITION picks which passes can play a step. PROBABILITY sets the chance it plays on those passes.
 
 <img src="img/polymeter.svg" alt="Three rings with 16, 12 and 7 dots turn on one clock, beside three lanes of 16, 12 and 7 steps whose playheads wrap at different times." width="100%">
 
@@ -165,15 +165,16 @@ Two more ways to keep a loop from sounding the same every time round: POLYMETER 
 
 *Illustration.* STEP PROBABILITY: some steps only play sometimes.
 
-**Try it.** POLYMETER: in TRACK MENU › SEQUENCE, hold <kbd>SHIFT</kbd> for RESET, RATE and LENGTH. STEP PROBABILITY: on SEQUENCE, hold <kbd>SHIFT</kbd> and turn knob 3. With a step held it sets that step. Otherwise it sets the track's default.
+**Try it.** In TRACK MENU › SEQUENCE, hold a step and <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set RESET, RATE and LENGTH.
 
 <img src="img/shot-sequence.webp" alt="The DriftOS SEQUENCE screen with SHIFT held, on an eight-bar pattern. Eight of the sixteen steps hold triggers, each showing a slice number. The bar buttons read BAR5, BAR6, BAR7 and BAR8. The six knobs read OFFSET 0, RETRIGGER CNT 1, PROBABILITY 100, RESET FREE, RATE 1/16 and LENGTH 128." width="100%">
 
-*Screenshot.* SEQUENCE with SHIFT held, on an eight-bar pattern. The bar buttons read BAR5 to BAR8. Knob 3 is PROBABILITY, and knobs 4 to 6 are POLYMETER's RESET, RATE and LENGTH.
+*Screenshot.* An earlier SEQUENCE screen with SHIFT held. Knob 2 now shows CONDITION beside PROBABILITY.
 
 **Also new**
 
 - **POLYMETER rates.** A track's own rate runs from 1/32 to 1/4, with triplets.
+- **CONDITION.** Choose 1ST for the first pass after pressing PLAY or starting a new pattern, !1ST for later passes, or A:B for pass A of every B passes (2–8). ALWAYS lets a step ignore the track condition. A short track loop still counts passes of the whole pattern.
 - **STEP PROBABILITY.** From 0 to 100 % for each step, plus a default for the track. A step that loses plays nothing.
 - **PATTERN CHAIN.** In PATTERN mode, hold one pattern key and press another. Those two and the patterns between them play in turn and loop.
 - **FOLLOW ACTIONS.** After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.
@@ -408,6 +409,7 @@ Once slices are on the steps, one button deals them again.
 **Also new**
 
 - **Recorded motion.** VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes, and so do touch-strip moves. An M badge marks anything that has one.
+- **Modulation envelope.** On a sample track, add a filter, open AMP ENVELOPE and select its CUT OFF with ENV DEST or knob 6. Hold <kbd>SHIFT</kbd> to see the second envelope. Use knobs 1, 2 and 5 or drag A, H and D to shape its attack, hold and decay. Turn knob 6 right for positive depth or left for negative depth. At zero the filter stays put. Set ENV DECAY to AMP to follow the volume envelope.
 - **Envelope and aftertouch routes.** On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.
 - **See what you hear.** When something modulates a knob, a dot or tick marks the value in use right now.
 - **Master Key.** One key change on BPM/QUANTIZE moves the scale root of every track set to follow it.
@@ -500,7 +502,7 @@ Once slices are on the steps, one button deals them again.
 
 **Sound and effects**
 
-- **DECAY and SUSTAIN.** On the AMP ENVELOPE SHIFT page. DECAY OFF keeps the original attack, hold and release.
+- **DECAY and SUSTAIN.** Hold SHIFT on AMP ENVELOPE and turn knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold and release.
 - **REVERSE while it plays.** PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF or RESAMPLE.
 - **TAPE delay.** Set a delay's MODE to TAPE. Changing TIME bends the echo's pitch, and each repeat gets darker.
 - **Drag the EQ curve.** Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.
@@ -542,7 +544,7 @@ The ten chapters in one table, with three rows from the smaller changes.
 | Amp envelope stages | Attack, hold, release | Those plus **DECAY** and **SUSTAIN** |
 | Touch-strip REPEAT rates | 4 | 4, **6** or **8** |
 | MIDI CC pages | CC1, CC2 | Those plus **CC3** and **CC4** (7-bit CC, 14-bit CC or NRPN) |
-| Step probability, polymeter, follow actions, MIDI FX | Not available | **Included** |
+| Step conditions, probability, polymeter, follow actions, MIDI FX | Not available | **Included** |
 | Recorded motion lanes | Not available | **Included** |
 | Sync | MIDI clock, PRO DJ LINK | Adds **Ableton Link** |
 | Screen themes | 1 | **4** |
