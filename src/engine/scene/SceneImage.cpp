@@ -128,7 +128,27 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
                 params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
     }
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
+    if (t.isFrozen())
+    {
+        const auto& loop = *t.plugin.frozen;
+        const auto pad = static_cast<std::size_t>(std::clamp(loop.padPattern, 0, base::kPatterns - 1));
+        im.type = model::TrackType::Sample;
+        im.triggerMode = model::TriggerMode::OneShot;
+        im.playback = {};
+        im.playback.region.start = loop.start[pad];
+        im.playback.region.length = loop.length[pad];
+        im.env.bypass = true;
+        im.playback.printed = true;
+    }
     return im;
+}
+
+bool frozenImageSets(params::ParamId id) noexcept
+{
+    // The frozen branch above: TRIG, the whole playback (the print's region), the envelope bypassed. TRACK TYPE too,
+    // but a change of it makes the track no longer frozen, and EngineSync installs the scene's image again for it.
+    return id == params::ParamId::TrackTriggerMode || voice::playbackFieldOf(id) != voice::PlaybackField::Count ||
+           mod::ampEnvFieldOf(id) == mod::AmpEnvField::Bypass;
 }
 
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,

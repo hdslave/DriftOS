@@ -2,6 +2,7 @@
 
 #include "base/IntMath.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace engine::voice
@@ -40,7 +41,7 @@ void setGeometry(Head& h, const Region& r) noexcept
         preroll = frames - (reverseStart + length);
     }
     const std::int64_t x = length / 2 < kSeamFrames ? length / 2 : kSeamFrames;
-    h.xfade = x * kOne;
+    h.xfade = r.printedPhrase ? 0 : x * kOne; // the printed loop already contains its seam
     h.xfadeSilent = preroll < x;
 }
 
@@ -188,13 +189,17 @@ void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed ste
     if (buf == nullptr || buf->frames <= 0 || step <= 0)
         return;
     const Region r = region.clamp(buf->frames);
+    if (r.length <= 0)
+        return;
     dsp::retain(buf);
     h.buf = buf;
     h.dir = r.reverse ? -1 : 1;
     h.step = step;
     h.interp = interp;
     setGeometry(h, r);
-    h.d = h.dir > 0 ? r.start * kOne : (1 - r.end()) * kOne;
+    h.padLastFrame = r.printedPhrase;
+    h.d = h.dir > 0 ? (r.start + std::clamp<std::int64_t>(r.initialOffset, 0, r.length - 1)) * kOne
+                    : (1 - r.end()) * kOne;
     h.active = true;
 }
 
@@ -261,13 +266,18 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
             m = framesUntil(h.d, h.stopD, h.step, n - k);
             if (m == 0)
             {
+                if (h.padLastFrame)
+                {
+                    readAt(h, h.stopD - kOne, out, k++, 1);
+                    h.padLastFrame = false;
+                }
                 h.finished = true;
                 break;
             }
             readAt(h, h.d, out, k, m);
             h.d += m * h.step;
             k += m;
-            if (h.d >= h.stopD)
+            if (h.d >= h.stopD && ! h.padLastFrame)
             {
                 h.finished = true;
                 break;

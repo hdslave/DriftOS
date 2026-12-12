@@ -39,8 +39,26 @@ struct Column
     model::FollowRule follow {}; // FOLLOW ACTIONS: the track's rule in the pattern
     bool midiFxOff = false; // the pattern's MIDI FX OFF for the track (FREEZE TO PATTERN)
 };
+// Identifies the sequenced inputs recorded into a phrase, including choke-group peers and the project's SWING (the
+// project's settings.swing, 0–75 % of a step).
+std::string printSignature(const model::Scene&, const model::Pattern&, int track, std::vector<model::MotionLane> lanes,
+                           int swing);
+std::string printSignature(const model::Scene&, int pattern, int track, int swing,
+                           int maxSteps = base::kStepsPerPattern);
+// Why Freeze cannot record the track as one repeating pass per pattern, or "" when it can: every pass of each pattern
+// must play the same notes on the pattern's grid (PROBABILITY 100, no POLYMETER loop or RATE of its own, no FOLLOW
+// ACTIONS), and so must the steps of its choke group's peers; its MIDI FX bypassed where its steps play.
+std::string_view freezeRefusal(const model::Scene&, int track, int maxSteps = base::kStepsPerPattern);
 Column columnOf(const model::Pattern&, int track);
 void putColumn(model::Pattern&, int track, const Column&);
+
+// A pattern clipboard carries coordinates into the frozen track's immutable recording.
+struct PatternPrint
+{
+    std::string audioId;
+    int start = 0, length = 0;
+};
+using PatternPrints = std::array<PatternPrint, base::kTracks>;
 
 class Clipboard
 {
@@ -82,6 +100,7 @@ private:
     Kind kind_ = Kind::None;
     std::unique_ptr<model::Scene> scene_;
     std::unique_ptr<model::Pattern> pattern_;
+    PatternPrints prints_{};
     std::vector<model::Track> tracks_;
     std::vector<Column> columns_; // Track with sequence: per pattern, then per track
     std::vector<std::vector<model::MotionLane>> motion_; // Pattern: each track's lanes of the copied pattern

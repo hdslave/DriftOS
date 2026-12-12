@@ -62,6 +62,7 @@ struct Shared
 // Area parts (one file each under app/views/track/).
 void registerSequence(UiRouter&, Shared&);
 void registerEffects(UiRouter&, Shared&);
+void registerPluginFreeze(UiRouter&, Shared&);
 void registerPlugins(UiRouter&, Shared&);
 void registerPluginPage(UiRouter&, Shared&); // the PLUGIN page and a PLUGIN track's encoders (PluginPage.cpp)
 void registerBrowse(UiRouter&, Shared&);

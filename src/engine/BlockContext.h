@@ -35,5 +35,6 @@ struct BlockContext
     bool playing = false, startedThisBlock = false, stoppedThisBlock = false;
     bool hardStopThisBlock = false;          // the second STOP (Transport::hardStopThisBlock: tails are cut)
     std::uint64_t blockIndex = 0;            // blocks rendered before this one
+    bool locatedThisBlock = false;           // explicit locate or a hard external-clock phase correction
 };
 } // namespace engine

@@ -137,6 +137,7 @@ private:
         int fadeFrames;
         float tailGain, modCents;
         PlaybackParams params;
+        int late; // output frames a deferred start waited past its frame (a printed phrase catches up by them)
     };
 
     void queue(const Event& e) noexcept;

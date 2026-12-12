@@ -16,11 +16,78 @@ void SourceBank::prepare(double sampleRate, int maxBlock)
     pluginNotesOf_.fill(0);
     for (int t = 0; t < kTracks; ++t)
     {
+        heldPrints_[idx(t)] = {};
         auto& s = sample_[idx(t)];
         s.attach(&envelopes_, t);
         s.prepare(sampleRate, maxBlock);
         thru_[idx(t)].setActive(types_[idx(t)] == notes::TrackType::Thru);
         thru_[idx(t)].prepare(sampleRate);
+    }
+}
+
+const notes::PluginPlay* SourceBank::HeldPrint::observe(const notes::NoteEvent& e, const SourceBank& bank) noexcept
+{
+    using notes::NoteKind;
+    if (e.kind == NoteKind::AllOff || (e.kind == NoteKind::Choke && e.noteId == notes::kNoNote))
+        count = 0;
+    else if (e.kind == NoteKind::Off || e.kind == NoteKind::Choke)
+    {
+        for (int i = 0; i < count; ++i)
+            if (notes[i].event.noteId == e.noteId)
+            {
+                // Keep trigger order for the same oldest-first voice limit as live playback.
+                std::move(notes.begin() + i + 1, notes.begin() + count, notes.begin() + i);
+                --count;
+                break;
+            }
+    }
+    else if ((e.kind == NoteKind::On || e.kind == NoteKind::Half) && ! e.stepSuppressed &&
+             e.noteId != notes::kNoNote &&
+             (e.source == notes::NoteSource::Sequencer || e.source == notes::NoteSource::Retrigger))
+    {
+        if (count == static_cast<int>(notes.size()))
+        {
+            std::move(notes.begin() + 1, notes.end(), notes.begin());
+            --count;
+        }
+        auto& on = notes[count++];
+        on.event = e;
+        on.event.frame = 0;
+        on.event.locks = nullptr;
+        on.play = bank.resolvePlugin(e);
+        return &on.play;
+    }
+    return nullptr;
+}
+
+void SourceBank::freezeState(int scene, int track, bool printed, bool plugin) noexcept
+{
+    auto& h = heldPrints_[idx(track)];
+    if (scene != h.scene || (! printed && ! plugin))
+        h.count = 0;
+    h.thawing = scene == h.scene && plugin && ! printed && (h.printed || h.thawing);
+    h.printed = printed;
+    h.scene = scene;
+}
+
+void SourceBank::chaseThaws(bool playing) noexcept
+{
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& h = heldPrints_[idx(t)];
+        if (! playing)
+            h.count = 0;
+        if (h.thawing && types_[idx(t)] == notes::TrackType::Plugin && instruments_[idx(t)])
+        {
+            for (int i = 0; i < h.count; ++i)
+            {
+                // Route through live note ownership so the original trigger's Off ends the whole chord.
+                auto& on = h.notes[i];
+                on.event.track = static_cast<std::uint8_t>(t); // the tracks may have exchanged places
+                playPlugin(on.event, *instruments_[idx(t)], &on.play);
+            }
+            h.thawing = false;
+        }
     }
 }
 
@@ -35,6 +102,10 @@ void SourceBank::push(const notes::NoteEvent& e) noexcept
 void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
 {
     const int t = e.track;
+    auto& h = heldPrints_[idx(t)];
+    const auto* play = resolve && (h.printed || types_[idx(t)] == notes::TrackType::Plugin)
+                           ? h.observe(e, *this)
+                           : nullptr;
     switch (types_[idx(t)])
     {
         case notes::TrackType::Sample: sample_[idx(t)].push(e); return;
@@ -45,7 +116,7 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
             if (auto* inst = instruments_[idx(t)]; inst != nullptr)
             {
                 if (resolve && types_[idx(t)] == notes::TrackType::Plugin)
-                    playPlugin(e, *inst);
+                    playPlugin(e, *inst, play);
                 else
                     inst->push(e);
                 return;
@@ -56,24 +127,27 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
     }
 }
 
+notes::PluginPlay SourceBank::resolvePlugin(const notes::NoteEvent& e) const noexcept
+{
+    if (pluginPlay_ != nullptr)
+        return pluginPlay_->pluginPlay(e);
+    notes::PluginPlay play;
+    play.keys[0] = std::clamp(60 + e.semitones, 0, 127);
+    play.velocity = e.velocity;
+    return play;
+}
+
 // A PLUGIN track's full and half triggers play the track's notes (PluginPlaySource): NOTE with the event's
 // own noteId, NOTE2–4 with ids of their own, each remembered with its pitch. The trigger's Off (or the choke of that
 // one note) then ends every note it started, each on the key it sounds: the Off itself names only the trigger. A
 // track-wide AllOff / Choke forgets the track's notes. The other kinds pass as they are.
-void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst) noexcept
+void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, const notes::PluginPlay* resolved) noexcept
 {
     using notes::NoteKind;
     const bool one = e.noteId != notes::kNoNote;
     if ((e.kind == NoteKind::On || e.kind == NoteKind::Half) && one)
     {
-        notes::PluginPlay play;
-        if (pluginPlay_ != nullptr)
-            play = pluginPlay_->pluginPlay(e);
-        else
-        {
-            play.keys[0] = std::clamp(60 + e.semitones, 0, 127);
-            play.velocity = e.velocity;
-        }
+        const auto play = resolved ? *resolved : resolvePlugin(e);
         const auto count =
             static_cast<int>(std::count_if(play.keys.begin(), play.keys.end(), [](int k) { return k >= 0; }));
         if (count == 0)
@@ -232,6 +306,7 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
         else if (n.track == j)
             n.track = static_cast<std::uint8_t>(i);
     std::swap(pluginNotesOf_[i], pluginNotesOf_[j]);
+    std::swap(heldPrints_[i], heldPrints_[j]);
 }
 
 void SourceBank::forget(const InstrumentSource* inst) noexcept

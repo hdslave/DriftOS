@@ -32,6 +32,45 @@ void destroyMotionSet(const void* p) noexcept
 
 } // namespace
 
+// Source notes stay editable in the document. The sampler plays one region per
+// pattern while frozen, and receives the original notes again on thaw.
+static const engine::seq::PatternData* playbackPattern(const model::Scene& scene, int pattern, int maxSteps)
+{
+    const auto index = static_cast<std::size_t>(pattern);
+    const auto& original = scene.patterns[index];
+    if (std::none_of(scene.tracks.begin(), scene.tracks.end(), [](const auto& t) { return t.isFrozen(); }))
+        return engine::seq::buildPattern(original, maxSteps);
+    auto playback = original;
+    std::uint16_t frozen = 0;
+    engine::seq::PrintRegions prints{};
+    for (std::size_t t = 0; t < scene.tracks.size(); ++t)
+    {
+        const auto& tr = scene.tracks[t];
+        if (! tr.isFrozen())
+            continue;
+        const auto& clip = *tr.plugin.frozen;
+        prints[t] = {clip.start[index], clip.length[index], static_cast<float>(clip.tempo)};
+        frozen |= static_cast<std::uint16_t>(1u << t);
+    }
+    // Keep every real trigger, including unlocked hits that end a Revert lock. The
+    // recording has already baked the synth controls. Timing and channel FX remain live.
+    // Keep note locks for an Unfreeze while the sequencer still holds the trigger.
+    std::erase_if(playback.locks,
+                  [&](const auto& lock)
+                  {
+                      if (lock.track >= base::kTracks || ! (frozen & (1u << lock.track)))
+                          return false;
+                      using Slot = model::LockSlot;
+                      const auto s = lock.slot;
+                      return s != Slot::Volume && s != Slot::Pan && s != Slot::SendAmount && s != Slot::Mute &&
+                             s != Slot::LfoSpeed && s != Slot::LfoDepth && s != Slot::LfoPhase &&
+                             model::fxLockUnit(s) < 0 && s != Slot::Offset && s != Slot::RetriggerCount &&
+                             s != Slot::RetriggerSpeed && s != Slot::MidiLength && s != Slot::Probability &&
+                             s != Slot::MidiNote && s != Slot::Note2 && s != Slot::Note3 && s != Slot::Note4;
+                  });
+    return engine::seq::buildPattern(playback, maxSteps, frozen, prints);
+}
+
 EngineSync::EngineSync(engine::bridge::EngineBridge& bridge, const engine::fxbank::FxSlotBank& fx) noexcept
     : bridge_(bridge), fx_(fx)
 {
@@ -45,6 +84,11 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
     const auto v = params::get(project, c.id, c.scope);
     if (! v)
         return; // a scope that does not fit the parameter
+    if (c.scope.isTrack() && engine::scene::frozenImageSets(c.id) &&
+        project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
+            .tracks[static_cast<std::size_t>(c.scope.track.value())]
+            .isFrozen())
+        return; // the track's scene image plays its print with its own value; the model keeps this one for a thaw
     if (bridge_.setParam(c.id, c.scope, static_cast<float>(*v)))
         ++stats_.params;
     else
@@ -120,8 +164,7 @@ void EngineSync::installFxSlot(const model::Project& project, int scene, int slo
 
 void EngineSync::installPattern(const model::Project& project, int scene, int pattern)
 {
-    const auto& p = project.scenes[static_cast<std::size_t>(scene)].patterns[static_cast<std::size_t>(pattern)];
-    const auto* data = engine::seq::buildPattern(p, maxSteps_);
+    const auto* data = playbackPattern(project.scenes[static_cast<std::size_t>(scene)], pattern, maxSteps_);
     if (bridge_.installRaw(InstallKind::Pattern, scene, pattern, data, &engine::seq::destroyPattern))
         ++stats_.patterns;
     else
@@ -186,8 +229,7 @@ bool EngineSync::installExchange(const model::Project& project, const edit::Trac
     const auto& sc = project.scenes[static_cast<std::size_t>(s)];
     for (int p = 0; p < base::kPatterns; ++p)
     {
-        bundle->patterns[static_cast<std::size_t>(p)] =
-            engine::seq::buildPattern(sc.patterns[static_cast<std::size_t>(p)], maxSteps_);
+        bundle->patterns[static_cast<std::size_t>(p)] = playbackPattern(sc, p, maxSteps_);
         bundle->motion[static_cast<std::size_t>(p)] = engine::mod::buildMotion(sc, p, maxSteps_);
     }
     bridge_.prefetchFxScene(image->fx); // D7, as for a scene image (the current scene's inserts move with their tracks)
@@ -289,6 +331,18 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     std::array<std::bitset<engine::fxbank::kFxSlots>, base::kScenes> fxSlots {};
     static_assert(base::kPatterns <= 8 * sizeof(std::uint64_t) && base::kTracks <= 8 * sizeof(std::uint16_t) &&
                   base::kScenes <= 8 * sizeof(std::uint16_t));
+    for (const auto& change : changes.params())
+        if (change.id == params::ParamId::TrackType && change.scope.isTrack())
+        {
+            const auto s = static_cast<std::size_t>(change.scope.scene.value());
+            const auto t = static_cast<std::size_t>(change.scope.track.value());
+            if (project.scenes[s].tracks[t].plugin.frozen)
+            {
+                scenes |= static_cast<std::uint16_t>(1u << s);
+                patterns[s] = ~0ull;
+                sampleTracks[s] |= static_cast<std::uint16_t>(1u << t);
+            }
+        }
     bool arrangement = false;
     for (const auto& c : changes.structural())
     {

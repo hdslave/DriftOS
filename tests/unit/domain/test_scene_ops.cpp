@@ -4,11 +4,13 @@
 
 #include "edit/CommandBus.h"
 #include "model/Project.h"
+#include "params/MidiFx.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <string>
+#include <vector>
 
 using namespace domain::scenes;
 
@@ -512,4 +514,279 @@ TEST_CASE("scenes: FOLLOW ACTIONS' fields, clamps, undo, and a track's rule with
     {
     }
     CHECK(bus.project() == original);
+}
+
+TEST_CASE("scenes: Freeze refuses a track whose passes differ, and a print's signature holds when its steps play",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    auto& s = p->scenes[0];
+    constexpr int kSynth = 3, kPeer = 5, kOther = 6;
+    s.tracks[kSynth].type = model::TrackType::Plugin;
+    auto& pat = s.patterns[0];
+    pat.length = 16;
+    pat.cells[kSynth][0].trig = model::Trig::Full;
+    pat.cells[kSynth][8].trig = model::Trig::Full;
+    pat.cells[kPeer][4].trig = model::Trig::Full;
+    pat.cells[kOther][4].trig = model::Trig::Full;
+    s.tracks[kOther].seq.probability = 10; // not in the synth's choke group: its chance never matters
+    CHECK(freezeRefusal(s, kSynth).empty());
+    const auto before = printSignature(s, 0, kSynth, 0);
+
+    SECTION("MIDI FX: refused while one plays the steps; bypassed, empty or OFF in the pattern, the steps play dry")
+    {
+        auto& slot = s.tracks[kSynth].midiFx[1];
+        slot.type = static_cast<int>(params::midifx::Type::Echo);
+        CHECK(freezeRefusal(s, kSynth) == "Bypass the track's MIDI FX to freeze");
+        slot.bypass = true;
+        CHECK(freezeRefusal(s, kSynth).empty());
+        slot.bypass = false;
+        pat.midiFxOff[kSynth] = true; // the only pattern with notes
+        CHECK(freezeRefusal(s, kSynth).empty());
+        CHECK(printSignature(s, 0, kSynth, 0) != before);
+        s.patterns[2].cells[kSynth][0].trig = model::Trig::Full; // another pattern plays them through the chain
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        s.patterns[2].cells[kSynth][0].trig = model::Trig::Param; // a lock-only step: no note for the chain
+        CHECK(freezeRefusal(s, kSynth).empty());
+        slot.type = 99; // not an effect: no chain
+        pat.midiFxOff[kSynth] = false;
+        s.patterns[2].cells[kSynth][0].trig = model::Trig::Full;
+        CHECK(freezeRefusal(s, kSynth).empty());
+    }
+    SECTION("PROBABILITY: the track's own, or a step's lock, below 100")
+    {
+        s.tracks[kSynth].seq.probability = 99;
+        CHECK(freezeRefusal(s, kSynth) == "Set the track's PROBABILITY to 100 to freeze");
+        pat.setLock(model::StepLock {0, kSynth, model::LockSlot::Probability, 100.0, model::LockChange::Revert});
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty()); // step 9 still takes the track's
+        pat.setLock(model::StepLock {8, kSynth, model::LockSlot::Probability, 100.0, model::LockChange::Revert});
+        CHECK(freezeRefusal(s, kSynth).empty()); // every step locked to always
+        pat.setLock(model::StepLock {8, kSynth, model::LockSlot::Probability, 99.6, model::LockChange::Revert});
+        CHECK(freezeRefusal(s, kSynth).empty()); // rounds to 100, as the sequencer reads it
+        pat.setLock(model::StepLock {8, kSynth, model::LockSlot::Probability, 99.4, model::LockChange::Revert});
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        s.tracks[kSynth].seq.probability = 100;
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        pat.clearLock(8, kSynth, model::LockSlot::Probability);
+        pat.cells[kSynth][12].trig = model::Trig::Param; // its locks roll too
+        pat.setLock(model::StepLock {12, kSynth, model::LockSlot::Probability, 50.0, model::LockChange::Revert});
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        pat.cells[kSynth][12].trig = model::Trig::Off; // a lock on an empty step never plays
+        CHECK(freezeRefusal(s, kSynth).empty());
+    }
+    SECTION("POLYMETER: a loop or RATE of its own where it has steps")
+    {
+        pat.loops.length[kSynth] = 12;
+        CHECK(freezeRefusal(s, kSynth) == "Clear the track's POLYMETER to freeze");
+        CHECK(printSignature(s, 0, kSynth, 0) != before);
+        pat.loops.length[kSynth] = 16; // the whole pattern
+        CHECK(freezeRefusal(s, kSynth).empty());
+        pat.loops.rate[kSynth] = model::TrackRate::Eighth;
+        CHECK_FALSE(freezeRefusal(s, kSynth).empty());
+        pat.loops.rate[kSynth] = model::TrackRate::Sixteenth;
+        s.patterns[1].loops.start[kSynth] = 4;
+        s.patterns[1].loops.length[kSynth] = 4;
+        CHECK(freezeRefusal(s, kSynth).empty()); // pattern 2 has no steps for it
+        pat.loops.reset = model::PhaseReset::Bars2; // only a track with its own grid hears RESET
+        CHECK(printSignature(s, 0, kSynth, 0) == before);
+    }
+    SECTION("FOLLOW ACTIONS: a track's rule plays another pattern's steps")
+    {
+        s.patterns[7].trackFollow[kSynth].action = model::FollowAction::Next;
+        CHECK(freezeRefusal(s, kSynth) == "Turn off the track's FOLLOW ACTIONS to freeze");
+        s.patterns[7].trackFollow[kSynth].action = model::FollowAction::Off;
+        pat.follow.action = model::FollowAction::Next; // the pattern's own rule switches patterns, as a switch does
+        CHECK(freezeRefusal(s, kSynth).empty());
+        pat.trackFollow[kSynth].action = model::FollowAction::Goto;
+        CHECK(printSignature(s, 0, kSynth, 0) != before);
+    }
+    SECTION("its choke group's peers: their notes choke it, so they too must play every pass")
+    {
+        s.tracks[kSynth].chokeGroup = 2;
+        s.tracks[kPeer].chokeGroup = 2;
+        const auto grouped = printSignature(s, 0, kSynth, 0);
+        s.tracks[kPeer].seq.probability = 50;
+        CHECK(freezeRefusal(s, kSynth) == "Set the choke group's PROBABILITY to 100 to freeze");
+        s.tracks[kPeer].seq.probability = 100;
+        pat.loops.rate[kPeer] = model::TrackRate::SixteenthTriplet;
+        CHECK(freezeRefusal(s, kSynth) == "Clear the choke group's POLYMETER to freeze");
+        CHECK(printSignature(s, 0, kSynth, 0) != grouped);
+        pat.loops.rate[kPeer] = model::TrackRate::Sixteenth;
+        pat.trackFollow[kPeer].action = model::FollowAction::Random;
+        CHECK(freezeRefusal(s, kSynth) == "Turn off the choke group's FOLLOW ACTIONS to freeze");
+        pat.trackFollow[kPeer].action = model::FollowAction::Off;
+        s.tracks[kPeer].midiFx[0].type = static_cast<int>(params::midifx::Type::Arp); // chokes come from its steps
+        CHECK(freezeRefusal(s, kSynth).empty());
+        pat.cells[kPeer][4].trig = model::Trig::Param; // a peer's lock-only step chokes nothing
+        s.tracks[kPeer].seq.probability = 50;
+        CHECK(freezeRefusal(s, kSynth).empty());
+    }
+    SECTION("SWING, and of a choke peer's place only its side")
+    {
+        CHECK(printSignature(s, 0, kSynth, 25) != before);
+        CHECK(printSignature(s, 0, kSynth, 90) == printSignature(s, 0, kSynth, 75)); // as the freeze plays it
+        const auto move = [&](int from, int to)
+        {
+            s.tracks[static_cast<std::size_t>(to)] = s.tracks[static_cast<std::size_t>(from)];
+            s.tracks[static_cast<std::size_t>(from)] = model::Track {};
+            for (auto& x : s.patterns)
+            {
+                x.cells[static_cast<std::size_t>(to)] = x.cells[static_cast<std::size_t>(from)];
+                x.cells[static_cast<std::size_t>(from)] = {};
+            }
+        };
+        constexpr int kSecond = 9;
+        s.tracks[kSynth].chokeGroup = 2;
+        s.tracks[kPeer].chokeGroup = 2;
+        s.tracks[kSecond].chokeGroup = 2;
+        pat.cells[kSecond][12].trig = model::Trig::Full;
+        const auto grouped = printSignature(s, 0, kSynth, 0);
+        move(kPeer, 7); // both peers to other tracks after the synth, in the other order
+        move(kSecond, kPeer);
+        move(7, kSecond);
+        CHECK(printSignature(s, 0, kSynth, 0) == grouped);
+        move(kPeer, 1); // before it: on a frame both play, the synth's note now chokes this peer's
+        CHECK(printSignature(s, 0, kSynth, 0) != grouped);
+    }
+}
+
+TEST_CASE("scenes: a scene pasted over a frozen track checks the instrument it brings back, both ways in the history",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    constexpr int kSynth = 3;
+    auto& live = p->scenes[0].tracks[kSynth];
+    live.type = model::TrackType::Plugin;
+    live.plugin.id = "test.synth";
+    p->scenes[1].tracks[kSynth] = live;
+    p->scenes[1].tracks[kSynth].plugin.frozen = model::FrozenLoop {};
+    p->scenes[1].tracks[kSynth].plugin.frozen->audio.id = std::string(64, 'a');
+    p->scenes[2].tracks[kSynth] = live; // a live one under a scene that names no frozen track
+    p->scenes[2].tracks[0].volume = 50;
+    edit::CommandBus bus(std::move(p));
+    std::vector<edit::InstrumentTracks> checks;
+    bool allow = false;
+    bus.setInstrumentCheck(
+        [&](const edit::InstrumentTracks& r)
+        {
+            checks.push_back(r);
+            return allow;
+        });
+    Clipboard cb;
+    REQUIRE(cb.copyScene(bus.project(), 0));
+    // Refused: the scene and its frozen track stay as they are.
+    CHECK_FALSE(bus.execute(cb.pasteScene(bus.project(), 1)));
+    REQUIRE(checks.size() == 1);
+    CHECK(checks[0].masks[1] == (1u << kSynth));
+    CHECK(checks[0].incoming[1][kSynth] != nullptr);
+    CHECK_FALSE(checks[0].history);
+    CHECK(bus.project().scenes[1].tracks[kSynth].isFrozen());
+    allow = true;
+    REQUIRE(bus.execute(cb.pasteScene(bus.project(), 1)));
+    CHECK_FALSE(bus.project().scenes[1].tracks[kSynth].isFrozen());
+    // UNDO brings the frozen track back (no instrument to load); REDO thaws it again, checked as history.
+    checks.clear();
+    REQUIRE(bus.undo());
+    CHECK(bus.project().scenes[1].tracks[kSynth].isFrozen());
+    CHECK(checks.empty());
+    REQUIRE(bus.redo());
+    REQUIRE(checks.size() == 1);
+    CHECK(checks[0].masks[1] == (1u << kSynth));
+    CHECK(checks[0].history);
+    // No frozen track on either side: no check, as before.
+    checks.clear();
+    REQUIRE(bus.execute(cb.pasteScene(bus.project(), 2)));
+    CHECK(checks.empty());
+}
+
+TEST_CASE("scenes: a frozen track pasted with its sequence stays frozen: each pattern takes the part of the print its "
+          "notes were recorded from, else keeps the one the track played",
+          "[pluginfreeze]")
+{
+    auto p = model::newProject();
+    constexpr int kSynth = 3;
+    auto& s = p->scenes[0];
+    s.tracks[kSynth].type = model::TrackType::Plugin;
+    s.tracks[kSynth].plugin.id = "test.synth";
+    s.patterns[0].length = 16;
+    s.patterns[0].cells[kSynth][0].trig = model::Trig::Full;
+    model::FrozenLoop clip; // as a take records it: one recording per distinct pattern
+    for (int pat = 0; pat < base::kPatterns; ++pat)
+    {
+        const auto at = static_cast<std::size_t>(pat);
+        auto signature = printSignature(s, pat, kSynth, p->settings.swing);
+        const auto same = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                       [&](const auto& phrase) { return phrase.signature == signature; });
+        clip.start[at] = same != clip.phrases.end() ? same->start : 100 * static_cast<int>(clip.phrases.size());
+        clip.length[at] = 100;
+        if (same == clip.phrases.end())
+            clip.phrases.push_back({std::move(signature), clip.start[at], clip.length[at]});
+    }
+    REQUIRE(clip.phrases.size() == 2); // pattern 1, and the empty ones
+    s.tracks[kSynth].plugin.frozen = clip;
+    p->scenes[2].patterns[0].length = 32; // where its pattern 1 is longer than the one recorded
+    p->scenes[3].patterns[2].cells[kSynth][0].trig = model::Trig::Full; // where pattern 3 plays pattern 1's notes
+    edit::CommandBus bus(std::move(p));
+    int checks = 0;
+    bus.setInstrumentCheck(
+        [&](const edit::InstrumentTracks&)
+        {
+            ++checks;
+            return true;
+        });
+    Clipboard cb;
+    REQUIRE(cb.copyTrack(bus.project(), 0, kSynth, true));
+    // The same patterns: the print plays there as it is, each pattern its own recording.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 1, kSynth, true)));
+    const auto& same = bus.project().scenes[1].tracks[kSynth];
+    REQUIRE(same.isFrozen());
+    CHECK(same.plugin.frozen->start == clip.start);
+    CHECK(checks == 0);
+    // A longer pattern: no part of the print was recorded from it, so it keeps the part the track played there; the
+    // track stays frozen until UNFREEZE, with no instrument to bring.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 2, kSynth, true)));
+    const auto& pasted = bus.project().scenes[2].tracks[kSynth];
+    REQUIRE(pasted.isFrozen());
+    CHECK(pasted.plugin.frozen->start == clip.start);
+    CHECK(pasted.plugin.frozen->length == clip.length);
+    CHECK(bus.project().scenes[2].patterns[0].cells[kSynth][0].trig == model::Trig::Full);
+    CHECK(checks == 0);
+    // Without its sequence the destination's notes stay: its pattern 3 plays pattern 1's notes and takes the part
+    // recorded from them; its pattern 1, empty there, takes the empty patterns' part.
+    REQUIRE(bus.execute(cb.pasteTrack(bus.project(), 3, kSynth, false)));
+    const auto& kept = bus.project().scenes[3].tracks[kSynth];
+    REQUIRE(kept.isFrozen());
+    CHECK(kept.plugin.frozen->start[2] == clip.start[0]);
+    CHECK(kept.plugin.frozen->start[0] == clip.start[1]);
+    CHECK(kept.plugin.frozen->start[0] != clip.start[0]);
+    CHECK(checks == 0);
+}
+
+TEST_CASE("scenes: pasting all tracks matches frozen phrases against the pasted choke group", "[pluginfreeze]")
+{
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    auto& synth = scene.tracks[0];
+    synth.type = model::TrackType::Plugin;
+    synth.plugin.id = "test.synth";
+    synth.chokeGroup = scene.tracks[1].chokeGroup = 1;
+    scene.patterns[0].cells[0][0].trig = model::Trig::Full;
+    scene.patterns[0].cells[1][2].trig = model::Trig::Full;
+    auto& clip = synth.plugin.frozen.emplace();
+    clip.phrases.push_back({printSignature(scene, 0, 0, project->settings.swing), 200, 100});
+    clip.length[0] = 100;
+    edit::CommandBus bus(std::move(project));
+    Clipboard clipboard;
+    REQUIRE(clipboard.copyTrack(bus.project(), 0, -1, true));
+    REQUIRE(bus.execute(clipboard.pasteTrack(bus.project(), 1, -1, true)));
+    const auto& dest = bus.project().scenes[1];
+    REQUIRE(dest.tracks[0].isFrozen());
+    CHECK(dest.tracks[0].plugin.frozen->start[0] == 200);
+    CHECK(dest.tracks[1].chokeGroup == 1);
+    CHECK(dest.patterns[0].cells[1][2].trig == model::Trig::Full);
+    REQUIRE(bus.undo());
+    CHECK_FALSE(dest.tracks[0].isFrozen());
+    REQUIRE(bus.redo());
+    REQUIRE(dest.tracks[0].isFrozen());
+    CHECK(dest.tracks[0].plugin.frozen->start[0] == 200);
 }

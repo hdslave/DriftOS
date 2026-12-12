@@ -59,6 +59,16 @@ void TrackSamples::sync(const model::Project& project, SceneIndex s, TrackIndex 
         return;
     const auto& track =
         project.scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
+    if (track.isFrozen())
+    {
+        const auto& audio = track.plugin.frozen->audio;
+        const auto file = audio.file ? fs::path(*audio.file) : fs::path{};
+        const Slot& sl = slot(s, t);
+        if (sl.request ? sl.pending == audio.id && sl.pendingFile == file : sl.path == audio.id && sl.file == file)
+            return;
+        start(s, t, audio.id, file, engineRate, false, std::move(done));
+        return;
+    }
     const std::string& id = track.playback.sample;
     if (id.empty() || track.type != model::TrackType::Sample) // only SAMPLE tracks play a sample
     {

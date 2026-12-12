@@ -17,7 +17,9 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace edit
 {
@@ -54,6 +56,10 @@ public:
     std::string_view redoLabel() const noexcept;
     std::size_t undoDepth() const noexcept { return undo_.size(); }
     std::size_t redoDepth() const noexcept { return redo_.size(); }
+    // Entries are numbered as either stack records them: mark() is the next number. redoSince(mark): the entry redo()
+    // would run next was recorded since then (an undo made since `mark`, which a new edit would drop).
+    std::uint64_t mark() const noexcept { return nextEntry_; }
+    bool redoSince(std::uint64_t mark) const noexcept { return ! redo_.empty() && redo_.back().number >= mark; }
 
     void clear();     // both stacks (project open); dirty() unchanged
     void clearRedo(); // a new edit that bypasses push() (an open group)
@@ -67,7 +73,9 @@ public:
     bool dirty() const noexcept { return state_ != clean_; }
     void seal() noexcept; // the top entry no longer coalesces with the next edit
 
-    std::size_t bytes() const noexcept { return bytes_; }
+    // The entries' memory, plus each recording's working file (FreezeAudio) while nothing but the history holds it:
+    // the file stays on the data volume for as long as an entry does.
+    std::size_t bytes() const noexcept { return bytes_ + fileBytes(); }
     std::size_t capBytes() const noexcept { return cap_; }
     void setCapBytes(std::size_t cap); // evicts at once when lowered
     std::uint64_t evicted() const noexcept { return evicted_; }
@@ -80,18 +88,32 @@ private:
         std::uint64_t restores = 0; // the state id the model is in after running cmd
         double lastMs = 0;          // recorded or last merged
         bool sealed = false;        // never coalesces again (undo/redo/checkpoint boundary)
+        std::uint64_t number = 0;   // mark() when it was recorded
+    };
+
+    // A working file an entry holds (edit::HeldFile, collected when the entry is recorded).
+    struct Held
+    {
+        std::uint64_t entry = 0; // Entry::number
+        const void* key = nullptr;
+        std::weak_ptr<const std::string> file;
+        std::uint64_t bytes = 0;
     };
 
     void pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd, std::uint64_t restores, double nowMs,
                    bool sealed);
+    void forget(const Entry& e) noexcept; // its files
+    std::size_t fileBytes() const noexcept;
     bool transfer(std::deque<Entry>& from, std::deque<Entry>& to, const Runner& run);
     void dropAll(std::deque<Entry>& stack) noexcept;
     void enforceCap(bool newestOnUndo) noexcept;
 
     std::deque<Entry> undo_, redo_; // back() = next to undo / redo
     std::size_t cap_;
-    std::size_t bytes_ = 0;
+    std::size_t bytes_ = 0;  // the entries' memory
+    std::vector<Held> held_; // the working files the entries hold
     std::uint64_t state_ = 0, clean_ = 0, nextState_ = 1;
+    std::uint64_t nextEntry_ = 0;
     std::uint64_t evicted_ = 0;
 };
 } // namespace edit

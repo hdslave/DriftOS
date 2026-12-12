@@ -70,7 +70,10 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
         for (int t = 0; t < base::kTracks; ++t)
         {
             auto& tr = scene.tracks[at(t)];
-            tr.solo = false;
+            if (job.instrumentOnly && t != keep)
+                continue; // peers still send their programmed chokes; only the target has a dry capture tap
+            tr.solo = job.instrumentOnly &&
+                      std::any_of(scene.tracks.begin(), scene.tracks.end(), [](const auto& peer) { return peer.solo; });
             tr.mute = t != keep;
             if (t == keep)
                 tr.send.amount = 0; // no send FX on a direct output
@@ -78,11 +81,20 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, const Job
         for (auto& pat : scene.patterns)
             for (int t = 0; t < base::kTracks; ++t)
             {
-                pat.trackSolos[at(t)] = false;
+                if (job.instrumentOnly && t != keep)
+                    continue;
+                pat.trackSolos[at(t)] = job.instrumentOnly && std::any_of(pat.trackSolos.begin(), pat.trackSolos.end(),
+                                                                          [](bool solo) { return solo; });
                 pat.trackMutes[at(t)] = t != keep;
             }
         scene.sendFx.type = model::EffectType::Off;
         scene.masterFx.type = model::EffectType::Off;
+        if (job.instrumentOnly) // a print loops its pattern: no FOLLOW ACTIONS move on from it
+        {
+            scene.follow = {};
+            for (auto& pat : scene.patterns)
+                pat.follow = {};
+        }
     }
     return p;
 }
@@ -129,6 +141,7 @@ std::string placeOf(int scene, int track, int fxSlot)
 
 struct OfflineRender::Rig
 {
+    plugin::host::PrintCapture instrument{};
     std::unique_ptr<Engine> engine;
     std::unique_ptr<eb::EngineBridge> bridge;
     std::unique_ptr<EngineSync> sync;
@@ -261,17 +274,23 @@ void OfflineRender::hostPlugins(const Plugins& with)
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto& tr = p.scenes[at(s)].tracks[at(t)];
-            if (tr.type != model::TrackType::Plugin || tr.plugin.id.empty() || (keep >= 0 && t != keep))
+            if (tr.type != model::TrackType::Plugin || tr.isFrozen() || tr.plugin.id.empty() ||
+                (keep >= 0 && t != keep))
                 continue;
             plugin::host::PluginRef ref;
             ref.pluginId = tr.plugin.id;
             ref.stateFile = tr.plugin.state;
             ref.presetRef = tr.plugin.preset;
             ref.bypass = tr.plugin.bypass;
-            host(ref, placeOf(s, t, -1), [&](const std::string& path, const std::vector<std::byte>& state) {
-                return r.plugins->addInstrument(s, t, path, ref.pluginId, state, ref.bypass, ref.presetRef);
-            });
+            host(ref, placeOf(s, t, -1),
+                 [&](const std::string& path, const std::vector<std::byte>& state)
+                 {
+                     return r.plugins->addInstrument(s, t, path, ref.pluginId, state, ref.bypass, ref.presetRef,
+                                                     job_.instrumentOnly ? &r.instrument : nullptr);
+                 });
         }
+        if (job_.instrumentOnly)
+            continue;
         for (int e = 0; e < engine::fxbank::kFxSlots; ++e)
         {
             int slot = 0, track = 0;
@@ -305,29 +324,37 @@ bool OfflineRender::step(int blocks)
             done_ = true;
             break;
         }
-        if (settle_ < kSettleBlocks)
-        {
-            r.block(); // stopped: the messages and sample swaps land, nothing is recorded
-            r.bridge->collect();
-            if (++settle_ == kSettleBlocks)
-                r.bridge->transport(engine::TransportCmd::Play);
-            continue;
-        }
-        if (! tail_ && nominal_ > 0 && frames_ + engine::kBlockFrames > nominal_ && job_.remainder != Remainder::Cut)
+        const bool settling = settle_ < kSettleBlocks;
+        if (! settling && ! tail_ && nominal_ > 0 && frames_ + engine::kBlockFrames > nominal_ && job_.remainder != Remainder::Cut)
         {
             r.bridge->transport(engine::TransportCmd::Pause); // nothing new starts in the block holding the end
             tail_ = true;
         }
+        if (job_.instrumentOnly)
+            r.instrument.audio.clear(); // a block the instrument does not render is silence
         r.block();
+        if (r.instrument.failed)
+        {
+            out_.missing.emplace_back("Instrument failed during offline rendering");
+            done_ = true;
+            break;
+        }
+        if (settling)
+        {
+            r.bridge->collect(); // stopped: the messages and sample swaps land, nothing is recorded
+            if (++settle_ == kSettleBlocks)
+                r.bridge->transport(engine::TransportCmd::Play);
+            continue;
+        }
         if ((frames_ / engine::kBlockFrames) % 16 == 0) // lint-ok: collect every 16 blocks, not a count
             r.bridge->collect();
         const int output = job_.source == Source::Track ? 0 :
             std::min(static_cast<int>(job_.output), static_cast<int>(Output::Count) - 1);
         const auto channel = static_cast<std::size_t>(kMixPorts[at(output)]) * 2;
-        const auto& l = r.bufs[channel];
-        const auto& rr = r.bufs[channel + 1];
-        out_.left.insert(out_.left.end(), l.begin(), l.end());
-        out_.right.insert(out_.right.end(), rr.begin(), rr.end());
+        const auto* left = job_.instrumentOnly ? r.instrument.audio.l : r.bufs[channel].data();
+        const auto* right = job_.instrumentOnly ? r.instrument.audio.r : r.bufs[channel + 1].data();
+        out_.left.insert(out_.left.end(), left, left + engine::kBlockFrames);
+        out_.right.insert(out_.right.end(), right, right + engine::kBlockFrames);
         frames_ += engine::kBlockFrames;
         started_ = true;
 

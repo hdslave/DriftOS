@@ -44,9 +44,19 @@ struct StepCell // velocity 0 = empty step (SEQ-010)
 };
 static_assert(sizeof(StepCell) == 8, "a step cell is 8 bytes");
 
+struct PrintRegion
+{
+    int start = 0, length = 0; // frames in the track WAV
+    float tempo = 0;
+    friend bool operator==(const PrintRegion&, const PrintRegion&) = default;
+};
+using PrintRegions = std::array<PrintRegion, base::kTracks>;
+
 struct PatternData
 {
     std::uint8_t length = 16;          // lint-ok: model default; 1–128 steps (the UI enforces 4–128)
+    std::uint16_t frozenTracks = 0;    // printed loops that can join playback partway through a pass
+    PrintRegions prints{};
     std::uint16_t trackMutes = 0, trackSolos = 0; // per-pattern (SCN-011/012), bit t = track t
     std::array<std::uint16_t, base::kStepsPerPattern> stepTracks {}; // bit t = track t has a trigger at this step
     std::uint16_t stepOffsetTracks = 0; // track mask of playable triggers with a nonzero per-step offset
@@ -71,7 +81,8 @@ struct PatternData
 // Message thread (allocates). Lengths outside 1–maxSteps are clamped (BAR MODE, model/BarMode.h: 64 in 4 BARS, the
 // steps past it kept but not played); Off cells are empty; locks of an empty step are kept (a PARAM step needs a trigger
 // to carry them, so they do nothing until one is set).
-const PatternData* buildPattern(const model::Pattern&, int maxSteps = base::kStepsPerPattern);
+const PatternData* buildPattern(const model::Pattern&, int maxSteps = base::kStepsPerPattern,
+                                std::uint16_t frozenTracks = 0, const PrintRegions& prints = {});
 // Frees an object buildPattern made (message thread; the retire queue calls it after the grace period).
 void destroyPattern(const void* object) noexcept;
 // The masks of a model pattern's per-track flags (bit t = track t).

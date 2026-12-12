@@ -16,7 +16,7 @@ struct StoragePaths
 {
     std::string data;    // projects, samples, rendered audio (the unit: <stick>/driftos-data; desktop: XDG data)
     std::string config;  // machine settings, controller profiles
-    std::string cache;   // plugin scan cache, waveform peaks
+    std::string cache;   // plugin scan cache, waveform peaks, frozen tracks' working recordings (freeze/)
     std::string logs;
     std::string temp;
     std::string shared; // Plugins/, shared by every app on the stick (platform/shared/system/SharedFolder.h); "" = data

@@ -274,6 +274,7 @@ public:
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
+    void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
     // One pattern's track mute (solo = false) or solo mask, as installScene sets it, without installing the scene again:
     // a mute or solo of MUTE / SOLO MEMORY's PATTERN layer leaves the playing FX locks and voices as they are. The
@@ -498,6 +499,7 @@ private:
     std::unique_ptr<std::array<fxbank::FxSlotState, kScenes>> fxScenesStore_;
     std::array<fxbank::FxSlotState, kScenes>& fxScenes_;
     std::uint16_t installedScenes_ = 0;
+    std::uint16_t appliedFrozen_ = 0;
     int ribbonBottom_ = -200, ribbonTop_ = 200; // model::RibbonSettings defaults
 
     std::unique_ptr<BlockBuffers> b_;

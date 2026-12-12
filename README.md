@@ -33,7 +33,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on tracks
   and CLAP effects in FX1, FX2, FX3, SEND and MASTER, their parameters on the encoders, PRESETS with user presets, and
   RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
-  ([below](#plug-in-presets)).
+  ([below](#plug-in-presets)). **FREEZE** records a PLUGIN track to audio and unloads its plug-in until UNFREEZE
+  ([below](#freeze-a-plug-in-track)).
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
@@ -646,6 +647,35 @@ is named after an app, so any app on the stick that hosts CLAP plug-ins the same
 presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins, to take the library along. A project
 keeps its own copy of its plug-ins' settings when it is saved, so changing a preset later leaves saved projects as
 they were.
+
+## Freeze a plug-in track
+
+**FREEZE**, beside MUTE MODE at the top of TRACK MENU, records a PLUGIN track to audio. Each pattern is played a few
+times offline and its last pass is kept as one loop, so notes that ring past the pattern's end are in it; patterns
+that play the same share a loop. The loops play in time with the transport, and the plug-in is unloaded, so it no
+longer counts against the plug-in DSP and active limits. **UNFREEZE** brings the plug-in back with the sound
+and preset it had, playing the track's notes live again. If the instrument fails to start or reports a processing
+error during recording, Freeze cancels the take and leaves the live instrument in place.
+
+Freeze follows the current BAR MODE. In 4 BARS it records up to 64 steps and keeps the remaining steps in the
+project. To include those steps in the recording, unfreeze the track, select 8 BARS and freeze it again.
+
+A frozen track stays as it is until UNFREEZE. Edits to its notes or to SWING do not change what it plays, and the
+controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and the
+MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. Copying or swapping patterns
+in a scene moves their loops with them, and deleting a pattern silences its loop.
+
+Compared with the live plug-in, a frozen track that starts from the top, or switches pattern mid-pass, carries the
+tails of the last pass. STOP fades it out over 2 ms without release tails. A STOP STEPS mute or a choke silences the
+loop until the track's next note, and a tempo change stretches it.
+
+The recordings are kept in the project's `frozen/` folder. If one is missing, the PLUGIN card reads **MISSING WAV**.
+**DETACH** looks for it again and, if it is still missing, unfreezes the track to its live plug-in; FREEZE records it
+again.
+
+Builds without FREEZE (hdslaveOS-SP16 0.0.1 and 0.0.2, freesp16 0.2.0 and 0.2.1) load a frozen track unfrozen,
+its plug-in playing live. A SAVE there keeps the recording. A SAVE AS there leaves it behind, so the copy opens here
+as MISSING WAV. Edits made there to a frozen track are not heard here until UNFREEZE.
 
 ## Run on the Linux desktop
 

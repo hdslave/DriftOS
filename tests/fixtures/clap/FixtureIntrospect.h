@@ -42,6 +42,10 @@ struct FixtureIntrospect
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
     std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
+    std::atomic<bool> refuseOfflineStart {false}, failOfflineProcess {false};
+    std::atomic<int> offlineFailures {0};
+    std::atomic<bool> stampState {false};        // state save appends a count of saves: other bytes every time
+    std::atomic<double> selfGain {-1.0};         // >= 0: a live instance's next process() sets and reports Gain
 
     void reset() noexcept
     {
@@ -75,5 +79,10 @@ struct FixtureIntrospect
         localSequence = false;
         sequenceRestBlocks = 0;
         refuseActivate = false;
+        refuseOfflineStart = false;
+        failOfflineProcess = false;
+        offlineFailures = 0;
+        stampState = false;
+        selfGain = -1.0;
     }
 };

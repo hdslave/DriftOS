@@ -204,6 +204,34 @@ void Engine::activateScene(int s) noexcept
     }
     outputs_.setScene(s);
     router_.setScene(s); // the new scene's track types, triggers, scales (and the MIDI stage's per-scene values)
+    for (int t = 0; t < kTracks; ++t)
+        sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin);
+    selectFrozenRegions();
+}
+
+void Engine::selectFrozenRegions() noexcept
+{
+    const auto& timing = b_->timing;
+    const auto* pattern = sequencer_.installed(timing.scene, timing.pattern);
+    const std::uint16_t frozen = pattern ? pattern->frozenTracks : 0;
+    const auto changed = static_cast<std::uint16_t>(appliedFrozen_ | frozen);
+    appliedFrozen_ = frozen;
+    if (! changed)
+        return;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        if (! (changed & (1u << t)))
+            continue;
+        auto playback = playback_.at(timing.scene, t);
+        if (frozen & (1u << t))
+        {
+            const auto region = pattern->prints[t];
+            playback.region.start = region.start;
+            playback.region.length = region.length;
+            playback.bypass = region.length <= 0;
+        }
+        sources_.sample(t).setPlayback(playback);
+    }
 }
 
 void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool keepVoice) noexcept
@@ -214,9 +242,13 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool kee
     const voice::SampleBuffer* old = slot;
     slot = buffer;
     if (s == currentScene())
+    {
         sources_.sample(t).setSample(buffer, keepVoice && buffer != nullptr && sampling_.live().scene() == s &&
                                                 sampling_.live().take().track == t &&
                                                 sampling_.live().state() == taps::LiveState::Looping);
+        if (old != buffer && buffer && transport_.playing())
+            sequencer_.sampleArrived(s, t);
+    }
     if (old != nullptr)
         dsp::release(old);
 }
@@ -731,6 +763,12 @@ void Engine::stepTransport() noexcept
             for (int t = 0; t < kTracks; ++t)
                 sources_.thru(t).scheduleInput(r.frame);
     }
+    else if (r.switched)
+        selectFrozenRegions();
+    // A STOP (or PAUSE) fades a frozen track's print out: the release tails its notes would ring with are not in it.
+    if ((ctx_.stoppedThisBlock || ctx_.hardStopThisBlock) && appliedFrozen_)
+        for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
+            sources_.sample(__builtin_ctz(lanes)).stop();
     // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes). At a
     // switch the old pattern's steps before its frame are routed after this (stepProducers): the mixer and the FX
     // locks (stepModulation) end their latches at the switch frame, after those steps, also in the block a start
@@ -792,8 +830,21 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
+    sources_.chaseThaws(ctx_.playing);
+    if (ctx_.playing)
+        for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
+        {
+            const int t = __builtin_ctz(lanes);
+            if (sources_.sample(t).needsPrintStretch(ctx_.bpm))
+                sequencer_.sampleArrived(tm.scene, t);
+        }
     stepMidiFxBegin();
     sequencer_.collect(ctx_, b.timing, router_);
+    for (const auto& print : sequencer_.printStarts())
+        if (sources_.type(print.track) == notes::TrackType::Sample)
+            sources_.sample(print.track)
+                .startPrint(print.start, print.length, print.offset, print.frame, mixer_.stepsMuted(print.track),
+                            print.tempo, ctx_.bpm, print.wrap);
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
@@ -876,7 +927,7 @@ void Engine::stepTracks() noexcept
         const bool scratch = (scratchTargets & (1u << t)) != 0;
         if (scratch || src.voice().scratchEngaged())
             src.voice().setScratch(scratch, scratchPos, scratchContact, scratchHold, scratchDirect);
-        src.voice().setTempo(ctx_.bpm, stretch_.sampleTempo(scene, t));
+        src.voice().setTempo(ctx_.bpm, src.playbackTempo(stretch_.sampleTempo(scene, t)));
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
     fx_.fillHooks(hooks_);

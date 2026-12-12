@@ -15,6 +15,8 @@
 //   engine_16_voices_post_send those voices feeding a post-fader send and a serial master return
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
+//   engine_16_frozen           16 frozen PLUGIN tracks at their print's tempo, all 16 steps on: each plays its print,
+//                              one loop, while its steps keep the print's gate open
 //   engine_16_grain            16 TIME STRETCH GRAIN voices at the default knobs (a voice = (this − empty) / 16)
 //   engine_16_grain_dense      the same with every grain busy: SIZE and DENSITY at 127, SPREAD 127 (no grain reads
 //                              at the sample's own rate, so none takes the copy path), SPRAY 64
@@ -38,6 +40,7 @@
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/scene/SceneImage.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mod/ModMatrix.h"
@@ -47,6 +50,7 @@
 #include "engine/sources/SourceBank.h"
 #include "fx/EffectRegistryOrder.h"
 #include "model/Pattern.h"
+#include "model/Project.h"
 
 #include <algorithm>
 #include <array>
@@ -595,6 +599,61 @@ BENCH(engine_16_master_tempo_unity, 400000)
     {
         engine::bridge::EngineBridge b(*e);
         voices(*e, b, buf, 2, io, true);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_frozen, 130000)
+{
+    // A pass of 16 steps at 120 BPM (2 s), as a freeze writes the track's WAV.
+    constexpr int kPass = 88200, kSteps = 16;
+    auto* buf = dsp::allocateSampleBuffer(kPass, 2, base::kEngineRate);
+    for (int c = 0; c < 2; ++c)
+    {
+        float* x = dsp::writableChannel(buf, c);
+        for (int i = 0; i < kPass; ++i)
+            x[i] = 0.3f * std::sin(0.031f * static_cast<float>(i) + static_cast<float>(c));
+    }
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.patterns[0].length = kSteps;
+    model::FrozenLoop loop;
+    loop.start[0] = 0;
+    loop.length[0] = kPass;
+    loop.tempo = 120.0;
+    loop.phrases.push_back({"", 0, kPass});
+    engine::seq::PrintRegions prints {};
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        auto& track = scene.tracks[static_cast<std::size_t>(t)];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = "bench.instrument";
+        track.plugin.frozen = loop;
+        for (int i = 0; i < kSteps; ++i)
+            scene.patterns[0].cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(i)].trig = model::Trig::Full;
+        prints[static_cast<std::size_t>(t)] = {0, kPass, 120.0f};
+    }
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        using engine::bridge::InstallKind;
+        b.setParam(ParamId::ProjectTempo, base::Scope::project(), 120.0f);
+        b.install(InstallKind::Scene, 0, 0, engine::scene::buildSceneImage(*project, 0, e->fx(), 0));
+        b.installRaw(InstallKind::Pattern, 0, 0, engine::seq::buildPattern(scene.patterns[0], base::kStepsPerPattern, 0xFFFF, prints),
+                     &engine::seq::destroyPattern);
+        for (int t = 0; t < base::kTracks; ++t)
+            b.installSample(0, t, buf);
+        e->process(io.io);
+        b.transport(engine::TransportCmd::Play);
+        for (int i = 0; i < 1500; ++i) // past the first pass: the loop's own downbeat
+            e->process(io.io);
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);

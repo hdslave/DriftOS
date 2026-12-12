@@ -1,9 +1,15 @@
 #include "domain/SceneOps.h"
 
+#include "base/Sha256.h"
+#include "domain/ModelSlots.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/BarMode.h"
+#include "model/FollowRule.h"
+#include "model/TrackLoop.h"
+#include "params/MidiFx.h"
+#include "services/store/ModelCodec.h"
 
 #include <algorithm>
 #include <array>
@@ -231,6 +237,21 @@ private:
     std::vector<model::MotionLane> lanes_;
     base::PatternIndex pattern_;
 };
+
+PatternPrints patternPrints(const Project& project, int scene, int pattern)
+{
+    PatternPrints prints;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& track = project.scenes[at(scene)].tracks[at(t)];
+        if (track.isFrozen())
+        {
+            const auto& clip = *track.plugin.frozen;
+            prints[at(t)] = {clip.audio.id, clip.start[at(pattern)], clip.length[at(pattern)]};
+        }
+    }
+    return prints;
+}
 
 using Lanes = std::vector<model::MotionLane>;
 constexpr double kMotionSubsteps = 8.0;
@@ -466,6 +487,46 @@ std::vector<Lanes> patternMotion(const Project& p, int scene, int pattern)
     for (const auto& t : p.scenes[at(scene)].tracks)
         out.push_back(lanesOf(t, pattern));
     return out;
+}
+
+void putPatternPrints(edit::CommandGroup& group, const Project& project, int scene, int pattern,
+                      PatternPrints source = {}, const Pattern* notes = nullptr, const std::vector<Lanes>& motion = {})
+{
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& track = project.scenes[at(scene)].tracks[at(t)];
+        if (! track.isFrozen())
+            continue;
+        const auto& clip = *track.plugin.frozen;
+        auto& incoming = source[at(t)];
+        if (notes && incoming.audioId != clip.audio.id)
+        {
+            // A pattern copied from a different instrument brings its notes: the part of this instrument's WAV
+            // recorded from the same notes plays them, else the pattern keeps the part it plays (a frozen track
+            // stays as it is until UNFREEZE, whatever its notes do).
+            const auto signature =
+                printSignature(project.scenes[at(scene)], *notes, t, motion[at(t)], project.settings.swing);
+            const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                            [&](const auto& phrase) { return phrase.signature == signature; });
+            if (match == clip.phrases.end())
+                continue;
+            incoming = {clip.audio.id, match->start, match->length};
+        }
+        edit::StructuralChange where{edit::Structure::Pattern,
+                                     base::Scope::ofTrack(sceneIx(scene), base::TrackIndex{t}),
+                                     base::PatternIndex{pattern}};
+        const edit::ExchangeSlot<int> start{[](Project& p, const edit::StructuralChange& w) noexcept -> int& {
+                                                return slots::trackOf(p, w).plugin.frozen->start[at(w.pattern.value())];
+                                            },
+                                            where};
+        const edit::ExchangeSlot<int> length{
+            [](Project& p, const edit::StructuralChange& w) noexcept -> int&
+            { return slots::trackOf(p, w).plugin.frozen->length[at(w.pattern.value())]; }, where};
+        if (clip.start[at(pattern)] != incoming.start)
+            group.add(edit::makeSetValue("PRINT START", start, incoming.start, edit::Coalesce::No));
+        if (clip.length[at(pattern)] != incoming.length)
+            group.add(edit::makeSetValue("PRINT LENGTH", length, incoming.length, edit::Coalesce::No));
+    }
 }
 
 std::unique_ptr<edit::Command> exchangePattern(std::string_view label, int s, int pat, Pattern value)
@@ -722,6 +783,143 @@ bool hasContent(const Project& p, int scene) noexcept
 
 namespace
 {
+bool ownGrid(int length, const Column& c) noexcept
+{
+    namespace loops = model::trackloop;
+    return loops::ownGrid(length, loops::effectiveLoop(length, c.loopStart, c.loopLength), c.rate);
+}
+
+// When a column's steps play besides the steps themselves: its own loop and RATE with the pattern's RESET
+// (POLYMETER), its FOLLOW rule, and the pattern's MIDI FX OFF for it. Defaults add nothing but MIDI FX OFF.
+services::store::cbor::Array timingOf(const Pattern& p, const Column& c)
+{
+    namespace loops = model::trackloop;
+    services::store::cbor::Array out;
+    if (ownGrid(p.length, c))
+    {
+        const auto loop = loops::effectiveLoop(p.length, c.loopStart, c.loopLength);
+        out = {loop.start, loop.length, static_cast<int>(c.rate), static_cast<int>(p.loops.reset)};
+    }
+    if (const auto rule = model::normalisedRule(c.follow); rule.on())
+        out.push_back(services::store::cbor::Array{static_cast<int>(rule.action), static_cast<int>(rule.count),
+                                                   static_cast<int>(rule.chance), static_cast<int>(rule.target)});
+    out.push_back(c.midiFxOff);
+    return out;
+}
+
+// The chance a step of track `t` plays (Sequencer::chanceOf): its PROBABILITY lock, or the track's PROBABILITY.
+int chanceOf(const Pattern& p, const model::Track& tr, int step, int t)
+{
+    if (const auto* lock = p.lock(step, t, model::LockSlot::Probability))
+        return lock->value == lock->value ? std::clamp(static_cast<int>(std::lround(lock->value)), 0, 100) : 100;
+    return std::clamp(tr.seq.probability, 0, 100);
+}
+} // namespace
+
+std::string printSignature(const Scene& scene, const Pattern& p, int track, Lanes lanes, int swing)
+{
+    using namespace services::store;
+    const auto encoded = []<typename T>(const T& value) { return codec::encodeValue(value, codec::defaultOf<T>()); };
+    for (auto& lane : lanes)
+        lane.pattern = 0;
+    const auto column = columnOf(p, track);
+    cbor::Array inputs{p.length, encoded(column.cells), encoded(column.locks), encoded(lanes), timingOf(p, column),
+                       std::clamp(swing, 0, 75)}; // lint-ok: SWING 0–75 % of a step, as the freeze plays it
+    const auto group = scene.tracks[at(track)].chokeGroup;
+    if (group)
+    {
+        // Mute/solo decide whether a peer can send a choke, even when it has no sample loaded. Of a peer's place only
+        // its side counts: on a frame both play, the later track's note chokes the earlier one (NoteRouter). So the
+        // peers are sorted, and moving one to another track on the same side keeps the phrase.
+        const bool solo = std::any_of(scene.tracks.begin(), scene.tracks.end(), [](const auto& t) { return t.solo; });
+        const bool patternSolo = std::any_of(p.trackSolos.begin(), p.trackSolos.end(), [](bool v) { return v; });
+        std::vector<std::pair<cbor::Bytes, cbor::Array>> peers;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto& peer = scene.tracks[at(t)];
+            if (t == track || peer.chokeGroup != group)
+                continue;
+            const auto other = columnOf(p, t);
+            cbor::Array entry{t > track, encoded(other.cells), encoded(other.locks), encoded(peer.seq), peer.mute,
+                              solo && ! peer.solo, peer.muteMode == model::MuteMode::Steps, other.mute,
+                              patternSolo && ! other.solo, timingOf(p, other)};
+            auto bytes = cbor::encode(cbor::Value(entry));
+            peers.emplace_back(std::move(bytes), std::move(entry));
+        }
+        // Bytewise, shorter first on a common prefix (vector's <). Not vector's <=>: GCC 13 -O3 on 32-bit targets sees
+        // an unbounded memcmp in it (-Wstringop-overread), as in Cbor.cpp.
+        std::sort(peers.begin(), peers.end(),
+                  [](const auto& a, const auto& b)
+                  {
+                      const std::size_t n = std::min(a.first.size(), b.first.size());
+                      for (std::size_t i = 0; i < n; ++i)
+                          if (a.first[i] != b.first[i])
+                              return a.first[i] < b.first[i];
+                      return a.first.size() < b.first.size();
+                  });
+        for (auto& [bytes, entry] : peers)
+            inputs.emplace_back(std::move(entry));
+    }
+    return base::Sha256::hex(base::Sha256::of(cbor::encode(cbor::Value(std::move(inputs)))));
+}
+
+std::string printSignature(const Scene& scene, int pattern, int track, int swing, int maxSteps)
+{
+    const auto& p = scene.patterns[at(pattern)];
+    auto lanes = lanesOf(scene.tracks[at(track)], pattern);
+    if (p.length <= maxSteps)
+        return printSignature(scene, p, track, std::move(lanes), swing);
+    auto played = p;
+    played.length = model::playedSteps(p.length, maxSteps);
+    return printSignature(scene, played, track, std::move(lanes), swing);
+}
+
+std::string_view freezeRefusal(const Scene& scene, int track, int maxSteps)
+{
+    if (track < 0 || track >= base::kTracks)
+        return {};
+    const auto& self = scene.tracks[at(track)];
+    const bool midiFx = std::any_of(self.midiFx.begin(), self.midiFx.end(), [](const model::MidiFxSlot& slot)
+                                    { return params::midifx::def(slot.type) != nullptr && ! slot.bypass; });
+    for (const auto& p : scene.patterns)
+    {
+        const int length = model::playedSteps(p.length, maxSteps);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const bool peer = t != track;
+            const auto& tr = scene.tracks[at(t)];
+            if (peer && (self.chokeGroup == 0 || tr.chokeGroup != self.chokeGroup))
+                continue;
+            const auto column = columnOf(p, t);
+            if (model::normalisedRule(column.follow).on()) // it would play another pattern's steps
+                return peer ? "Turn off the choke group's FOLLOW ACTIONS to freeze"
+                            : "Turn off the track's FOLLOW ACTIONS to freeze";
+            // A peer's notes choke the track; the track's own steps also carry its locks.
+            bool steps = false, notes = false, chance = false;
+            for (int s = 0; s < length; ++s)
+            {
+                const auto trig = column.cells[at(s)].trig;
+                const bool note = trig == model::Trig::Full || trig == model::Trig::Half;
+                if (trig == model::Trig::Off || (peer && ! note))
+                    continue;
+                steps = true;
+                notes = notes || note;
+                chance = chance || chanceOf(p, tr, s, t) < 100;
+            }
+            if (chance) // each pass rolls its steps anew
+                return peer ? "Set the choke group's PROBABILITY to 100 to freeze"
+                            : "Set the track's PROBABILITY to 100 to freeze";
+            if (steps && ownGrid(length, column)) // it wraps on its own loop, not on the pattern's
+                return peer ? "Clear the choke group's POLYMETER to freeze" : "Clear the track's POLYMETER to freeze";
+            if (! peer && notes && midiFx && ! column.midiFxOff) // the steps the recording plays from are not the notes
+                return "Bypass the track's MIDI FX to freeze";
+        }
+    }
+    return {};
+}
+
+namespace
+{
 Column columnValues(const Pattern& p, int track)
 {
     Column c;
@@ -820,6 +1018,7 @@ void Clipboard::clear()
     scene_.reset();
     pattern_.reset();
     tracks_.clear();
+    prints_ = {};
     columns_.clear();
     motion_.clear();
     stepCells_.clear();
@@ -843,6 +1042,7 @@ bool Clipboard::copyPattern(const Project& p, int scene, int pattern)
     clear();
     pattern_ = std::make_unique<Pattern>(patternOf(p, scene, pattern));
     motion_ = patternMotion(p, scene, pattern);
+    prints_ = patternPrints(p, scene, pattern);
     kind_ = Kind::Pattern;
     return true;
 }
@@ -903,7 +1103,8 @@ std::unique_ptr<edit::Command> Clipboard::pasteScene(const Project& p, int scene
     for (const auto& t : scene_->tracks)
         if (! samplesKnown(p, t))
             return nullptr;
-    return edit::makeExchange("PASTE SCENE", edit::sceneSlot(sceneIx(scene)), std::make_unique<Scene>(*scene_));
+    return edit::makeSceneExchange("PASTE SCENE", edit::sceneSlot(sceneIx(scene)), p.scenes[at(scene)],
+                                   std::make_unique<Scene>(*scene_));
 }
 
 std::unique_ptr<edit::Command> Clipboard::pastePattern(const Project& p, int scene, int pattern) const
@@ -914,6 +1115,7 @@ std::unique_ptr<edit::Command> Clipboard::pastePattern(const Project& p, int sce
     if (*pattern_ != patternOf(p, scene, pattern))
         g->add(exchangePattern("PASTE PATTERN", scene, pattern, *pattern_));
     putPatternMotion(*g, p, scene, pattern, motion_);
+    putPatternPrints(*g, p, scene, pattern, prints_, pattern_.get(), motion_);
     return finish(std::move(g));
 }
 
@@ -994,6 +1196,22 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
     const bool sequences = withSequence && withSequence_;
     const auto& destination = p.scenes[at(scene)];
     auto g = std::make_unique<edit::CommandGroup>("PASTE TRACK");
+    // A peer pasted in the same edit can choke the print. Match against the entire resulting scene.
+    std::unique_ptr<Scene> after;
+    if (std::any_of(tracks_.begin(), tracks_.end(), [](const Track& t) { return t.isFrozen(); }))
+    {
+        after = std::make_unique<Scene>(destination);
+        for (int i = 0; i < count; ++i)
+        {
+            auto& incoming = after->tracks[at(first + i)];
+            incoming = tracks_[at(i)];
+            if (! sequences)
+                incoming.motion = destination.tracks[at(first + i)].motion;
+        }
+        if (sequences)
+            for (int pat = 0; pat < base::kPatterns; ++pat)
+                putColumns(after->patterns[at(pat)], first, columns_.data() + pat * count, count);
+    }
     for (int i = 0; i < count; ++i)
     {
         const int t = first + i;
@@ -1001,10 +1219,30 @@ std::unique_ptr<edit::Command> Clipboard::pasteTrack(const Project& p, int scene
         auto next = std::make_unique<Track>(tracks_[at(i)]);
         if (! sequences)
             next->motion = old.motion; // the lanes belong to the patterns
+        if (next->isFrozen())
+        {
+            auto& clip = *next->plugin.frozen;
+            for (int pat = 0; pat < base::kPatterns; ++pat)
+            {
+                const auto signature = printSignature(*after, pat, t, p.settings.swing);
+                const auto match = std::find_if(clip.phrases.begin(), clip.phrases.end(),
+                                                [&](const auto& phrase) { return phrase.signature == signature; });
+                if (match != clip.phrases.end())
+                {
+                    clip.start[at(pat)] = match->start;
+                    clip.length[at(pat)] = match->length;
+                }
+            }
+        }
         if (*next != old)
         {
             const bool motionChanged = next->motion != old.motion;
-            g->add(edit::makeExchange("PASTE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {t}), std::move(next)));
+            const bool frozen = old.isFrozen() || next->isFrozen();
+            if (frozen)
+                g->add(std::make_unique<Touch>(slots::sceneChange(edit::Structure::Scene, scene)));
+            g->add(std::make_unique<edit::Exchange<Track>>("PASTE TRACK",
+                                                           edit::trackSlot(sceneIx(scene), base::TrackIndex {t}),
+                                                           std::move(next), frozen));
             if (motionChanged)
                 g->add(std::make_unique<Touch>(edit::StructuralChange {
                     edit::Structure::Motion, base::Scope::ofTrack(sceneIx(scene), base::TrackIndex {t}), {}}));
@@ -1043,7 +1281,10 @@ std::unique_ptr<edit::Command> swapPatterns(const Project& p, int sa, int pa, in
         g->add(exchangePattern("SWAP PATTERN", sa, pa, patternOf(p, sb, pb)));
         g->add(exchangePattern("SWAP PATTERN", sb, pb, patternOf(p, sa, pa)));
     }
+    const auto aPrints = patternPrints(p, sa, pa), bPrints = patternPrints(p, sb, pb);
     const auto ma = patternMotion(p, sa, pa), mb = patternMotion(p, sb, pb);
+    putPatternPrints(*g, p, sa, pa, bPrints, &patternOf(p, sb, pb), mb);
+    putPatternPrints(*g, p, sb, pb, aPrints, &patternOf(p, sa, pa), ma);
     if (sa == sb)
     {
         for (int t = 0; t < base::kTracks; ++t)
@@ -1128,6 +1369,7 @@ std::unique_ptr<edit::Command> resetPattern(const Project& p, int scene, int pat
     if (patternOf(p, scene, pattern) != Pattern {})
         g->add(exchangePattern("DELETE PATTERN", scene, pattern, Pattern {}));
     putPatternMotion(*g, p, scene, pattern, {});
+    putPatternPrints(*g, p, scene, pattern);
     return finish(std::move(g));
 }
 
@@ -1170,6 +1412,8 @@ std::unique_ptr<edit::Command> resetTrack(const Project& p, int scene, int track
             fresh->motion = old.motion;
         if (*fresh != old)
         {
+            if (old.isFrozen())
+                g->add(std::make_unique<Touch>(slots::sceneChange(edit::Structure::Scene, scene)));
             const bool motionChanged = fresh->motion != old.motion;
             g->add(edit::makeExchange("DELETE TRACK", edit::trackSlot(sceneIx(scene), base::TrackIndex {t}), std::move(fresh)));
             if (motionChanged)

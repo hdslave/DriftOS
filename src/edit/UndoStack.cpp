@@ -1,5 +1,9 @@
 #include "edit/UndoStack.h"
 
+#include "edit/DeepSize.h"
+
+#include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace edit
@@ -65,10 +69,12 @@ bool UndoStack::transfer(std::deque<Entry>& from, std::deque<Entry>& to, const R
     Entry e = std::move(from.back());
     from.pop_back();
     bytes_ -= e.bytes;
+    forget(e);
     if (! from.empty())
         from.back().sealed = true; // turn, undo, turn: the second turn is its own step
     const std::uint64_t before = state_;
     std::unique_ptr<Command> opposite = run(*e.cmd);
+    e.cmd.reset(); // the files only it held go before the cap counts them
     state_ = e.restores;
     if (opposite)
         pushEntry(to, std::move(opposite), before, 0.0, true);
@@ -115,15 +121,61 @@ void UndoStack::setCapBytes(std::size_t cap)
 void UndoStack::pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd, std::uint64_t restores,
                           double nowMs, bool sealed)
 {
-    const std::size_t bytes = cmd->sizeBytes();
+    std::vector<HeldFile> files;
+    struct Collect
+    {
+        explicit Collect(std::vector<HeldFile>& to) noexcept { detail::heldFiles = &to; }
+        ~Collect() { detail::heldFiles = nullptr; }
+        Collect(const Collect&) = delete;
+        Collect& operator= (const Collect&) = delete;
+    };
+    std::size_t bytes = 0;
+    {
+        const Collect collect(files);
+        bytes = cmd->sizeBytes();
+    }
+    const std::uint64_t number = nextEntry_++;
+    held_.reserve(held_.size() + files.size());
+    for (auto& f : files)
+        held_.push_back({number, f.key, std::move(f.file), f.bytes});
     bytes_ += bytes;
-    stack.push_back(Entry {std::move(cmd), bytes, restores, nowMs, sealed});
+    stack.push_back(Entry {std::move(cmd), bytes, restores, nowMs, sealed, number});
+}
+
+void UndoStack::forget(const Entry& e) noexcept
+{
+    if (! held_.empty())
+        std::erase_if(held_, [&](const Held& h) { return h.entry == e.number; });
+}
+
+// Each file once, while every holder of it is an entry's value (the project, the clipboard, a take's copy of the
+// project or an autosave snapshot may hold it too; an entry that shares another's value counts that holder twice).
+std::size_t UndoStack::fileBytes() const noexcept
+{
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < held_.size(); ++i)
+    {
+        long refs = 0;
+        bool counted = false;
+        for (std::size_t j = 0; j < held_.size() && ! counted; ++j)
+            if (held_[j].key == held_[i].key)
+            {
+                counted = j < i;
+                ++refs;
+            }
+        if (! counted && held_[i].file.use_count() <= refs)
+            total += static_cast<std::size_t>(held_[i].bytes);
+    }
+    return total;
 }
 
 void UndoStack::dropAll(std::deque<Entry>& stack) noexcept
 {
     for (const Entry& e : stack)
+    {
         bytes_ -= e.bytes;
+        forget(e);
+    }
     stack.clear();
 }
 
@@ -131,17 +183,13 @@ void UndoStack::dropAll(std::deque<Entry>& stack) noexcept
 void UndoStack::enforceCap(bool newestOnUndo) noexcept
 {
     const std::size_t keepUndo = newestOnUndo ? 1 : 0, keepRedo = newestOnUndo ? 0 : 1;
-    while (bytes_ > cap_ && undo_.size() > keepUndo)
-    {
-        bytes_ -= undo_.front().bytes;
-        undo_.pop_front();
-        ++evicted_;
-    }
-    while (bytes_ > cap_ && redo_.size() > keepRedo)
-    {
-        bytes_ -= redo_.front().bytes;
-        redo_.pop_front();
-        ++evicted_;
-    }
+    for (auto* stack : {&undo_, &redo_})
+        while (bytes() > cap_ && stack->size() > (stack == &undo_ ? keepUndo : keepRedo))
+        {
+            bytes_ -= stack->front().bytes;
+            forget(stack->front());
+            stack->pop_front();
+            ++evicted_;
+        }
 }
 } // namespace edit

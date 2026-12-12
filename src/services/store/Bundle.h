@@ -93,6 +93,12 @@ struct SaveOptions
     // A new bundle made from another app's (services/universal's import): every file of that bundle but its manifest
     // and the chunks this save writes is staged as an independent copy, never a link (a link in it is not followed).
     std::optional<std::filesystem::path> copyFrom {};
+    // Bundles that may hold a frozen track's recording the save finds nowhere else (no working copy, not in the bundle
+    // or copyAssetsFrom): the autosave copy a restore of unsaved changes came from.
+    std::vector<std::filesystem::path> recordingsFrom {};
+    // Scenes whose chunk in the bundle the project was not read from whole (OpenedProject::unreadScenes). While a save
+    // carries such a chunk as it is, it may name recordings the project does not: the save keeps every recording.
+    std::bitset<base::kScenes> unreadScenes {};
 };
 
 struct OpenedProject
@@ -102,6 +108,9 @@ struct OpenedProject
     bool readOnly = false;      // a chunk is newer than this build: saving would lose what it does not understand
     std::string readOnlyReason; // for the user
     std::vector<std::string> recovery; // what start-of-open recovery did (an interrupted save finished)
+    // Scene chunks that could not be read, or did not decode without a warning: the project holds defaults for what
+    // they hold, which may include frozen tracks' recordings. A save that carries one passes it on (SaveOptions).
+    std::bitset<base::kScenes> unreadScenes {};
 };
 
 std::string sceneChunkName(int scene); // "scene-01.cbor" … "scene-16.cbor"
@@ -132,6 +141,9 @@ struct OpenOptions
     // false: the bundle is read as it is, with no recovery of an interrupted save first (another app's bundle, which
     // this app never writes: services/universal's import).
     bool recover = true;
+    // False: frozen tracks keep their recordings' references with no working copy made (an inspection, or a rewrite
+    // whose save keeps the bundle's recordings), and a recording missing or damaged is no warning.
+    bool recordings = true;
 };
 base::Result<OpenedProject> openBundle(const std::filesystem::path& bundle, const OpenOptions& options = {});
 

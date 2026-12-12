@@ -5,12 +5,15 @@
 // (SHIFT: slots 7–8) sending plugin.turn; OPEN UI and the PLUGIN card opening the page; BYPASS through the page, the
 // menu and the TRACK MENU's BYPASS mode (the parameter plugin.bypass); PRESETS (gui/screens/plugin/PluginPresets.cpp)
 // from the page, the menu and the TRACK MENU over a demo plugin.presets source: the list, a load, SAVE PLUGIN PRESET
-// and REPLACE PRESET.
+// and REPLACE PRESET. A frozen track's TRACK MENU: what its print holds drawn disabled, passed by the focus, refused.
+#include "gui/screens/plugin/PluginFreezeView.h"
 #include "snapshot/Fixture.h"
 
 #include "gui/popups/PluginSelectView.h"
+#include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/ContextBar.h"
 #include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
@@ -847,4 +850,189 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     b.select(2);
     CHECK(b.rowRect(rowOf(b, 2) - 1).y == Catch::Approx(top));
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
+}
+
+TEST_CASE("Track Menu Freeze is a one-tap toggle on instrument tracks", "[pluginfreeze][snapshot]")
+{
+    PageFixture fx;
+    using State = gui::screens::PluginFreezeState;
+    gui::screens::PluginFreezeView clip{State::Ready};
+    auto& state = clip.state;
+    fx.views["plugin.freeze"] = &clip;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    REQUIRE(fx.drew("FREEZE"));
+    fx.tap(355, 183);
+    CHECK(fx.sentLast("plugin.freeze 0 0 0"));
+    state = State::Printing;
+    fx.settle();
+    CHECK(fx.drew("CANCEL"));
+    state = State::Frozen;
+    fx.settle();
+    CHECK(fx.drew("UNFREEZE"));
+    fx.tap(355, 183);
+    CHECK(fx.sentLast("plugin.freeze 0 0 0"));
+    state = State::Missing;
+    fx.settle();
+    CHECK(fx.drew("DETACH"));
+    fx.tap(355, 183);
+    CHECK(fx.sentLast("plugin.freeze 0 0 0"));
+    for (int type = 0; type < 4; ++type)
+    {
+        fx.values.set("track.type", fx.shell->state().trackScope(), static_cast<float>(type));
+        fx.shell->home();
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle();
+        CHECK_FALSE(fx.drew("FREEZE"));
+        CHECK_FALSE(fx.drew("UNFREEZE"));
+        CHECK_FALSE(fx.drew("DETACH"));
+    }
+}
+
+TEST_CASE("Track Menu: a frozen track's instrument and notes wait for UNFREEZE, drawn disabled; FX and MIXER stay live",
+          "[pluginfreeze][snapshot]")
+{
+    PageFixture fx;
+    using State = gui::screens::PluginFreezeState;
+    gui::screens::PluginFreezeView clip{State::Ready};
+    gui::screens::MidiFxSlotsView midi;
+    midi.takes = true;
+    fx.views["plugin.freeze"] = &clip;
+    fx.views["midiFx.slots"] = &midi;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto& palette = gui::theme::palette(fx.shell->state().skin);
+    const auto ink = [&](std::string_view text) -> std::uint32_t
+    {
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text)
+                return c.argb;
+        return 0;
+    };
+    // A tap with the frame right after it (a toast is on screen for 2 s; tap() lets 4 s pass).
+    const auto tapNow = [&](float x, float y)
+    {
+        for (const auto phase : {gui::touch::kDown, gui::touch::kUp})
+        {
+            hal::ControlEvent e;
+            e.control = hal::Control::Screen;
+            e.kind = Kind::Touch;
+            e.value = phase;
+            e.x = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
+            e.y = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
+            fx.shell->dispatch(e, fx.now);
+        }
+        fx.now += 100;
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now);
+    };
+    // The strips a full turn of the rotary binds, in focus order.
+    const auto tabs = [&]
+    {
+        std::set<std::string> seen;
+        for (int i = 0; i < 24; ++i)
+        {
+            fx.send(hal::Control::Selector, Kind::Turn, i < 12 ? 1 : -1);
+            seen.insert(std::string(fx.shell->strip().model().tab));
+        }
+        return seen;
+    };
+    const auto card = gui::ModuleCard::rect(0, true);
+    const auto chain = gui::ModuleCard::rect(1, true);
+    const auto note = gui::ModuleCard::rect(6, true);
+    const auto sequence = std::pair{48.0f + 280, 448.0f + 44}; // SEQUENCE beside the MIDI FX tiles
+    const auto midiFx1 = std::pair{616.0f + 100, 448.0f + 44};
+
+    // Live: as any PLUGIN track.
+    CHECK(ink("PRESETS") == palette.text1);
+    CHECK(ink("SEQUENCE") == palette.text1);
+    CHECK(ink("MIDI FX1") == palette.text2);
+    CHECK(ink("PLUGIN : ") == palette.text1);
+    CHECK(ink("Bass Station") == palette.text1);
+    CHECK(ink("NOTE") == palette.text1);
+    CHECK(tabs().contains("SEQUENCE"));
+
+    clip.state = State::Frozen;
+    fx.settle();
+    for (const auto* text : {"PRESETS", "SELECT PLUGIN", "OPEN UI", "NOTE", "SEQUENCE", "MIDI FX1", "MIDI FX3", "FROZEN : "})
+    {
+        INFO(text);
+        CHECK(ink(text) == palette.text3);
+    }
+    CHECK(ink("MOTION RECORD") == palette.text1);
+    CHECK(ink("UNFREEZE") == palette.text1);
+    CHECK(ink("DEVICE CHAIN") == palette.text1);
+    CHECK(ink("MIXER") == palette.text1);
+    CHECK(ink("LFO") == palette.text1);
+    // The focus left SELECT PLUGIN for UNFREEZE (no strip of its own: the screen's); the rotary passes what the print
+    // holds.
+    CHECK(fx.shell->strip().model().tab == "TRACK MENU");
+    {
+        const auto seen = tabs();
+        for (const auto* tab : {"PRESETS", "SELECT PLUGIN", "Main", "NOTE", "SEQUENCE"})
+        {
+            INFO(tab);
+            CHECK_FALSE(seen.contains(tab));
+        }
+        CHECK(std::none_of(seen.begin(), seen.end(), [](const auto& t) { return t.starts_with("MIDI FX"); }));
+        CHECK(seen.contains("DEVICE CHAIN"));
+        CHECK(seen.contains("MIXER"));
+        CHECK(seen.contains("MOTION RECORD"));
+    }
+
+    // A tap says why and opens nothing.
+    tapNow(752 + 80, 168 + 36); // PRESETS
+    CHECK(fx.browser() == nullptr);
+    CHECK(fx.drew("Unfreeze to edit the instrument"));
+    fx.settle();
+    const auto sentBefore = fx.sent.size();
+    fx.tap(card.x + card.w / 2, card.y + card.h / 2);
+    fx.tap(card.x + card.w / 2, card.y + card.h / 2);
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.shell->strip().model().tab != "Main");
+    fx.tap(1088 + 80, 168 + 36); // OPEN UI
+    CHECK(fx.shell->current().id == "track.menu");
+    tapNow(note.x + note.w / 2, note.y + note.h / 2);
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.drew("Unfreeze to edit the notes"));
+    fx.settle();
+    tapNow(sequence.first, sequence.second);
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.drew("Unfreeze to edit the notes"));
+    fx.settle();
+    fx.tap(midiFx1.first, midiFx1.second);
+    CHECK(fx.shell->current().id == "track.menu");
+    CHECK(fx.sent.size() == sentBefore); // no midiFx.select, no plugin.* command
+    // BYPASS mode: the PLUGIN card and the tiles stay as they are.
+    fx.shell->state().bypassMode = true;
+    fx.settle();
+    tapNow(card.x + card.w / 2, card.y + card.h / 2);
+    CHECK(fx.drew("Unfreeze to edit the instrument"));
+    CHECK(fx.value("plugin.bypass") == 0.0f);
+    fx.settle();
+    fx.shell->state().bypassMode = false;
+    fx.settle();
+    // The rack remains interactive. Tapping its header opens the chain without adding a device.
+    fx.tap(chain.x + 48, chain.y + 21);
+    REQUIRE(fx.shell->current().id == "track.rack");
+    fx.send(hal::Control::Back, Kind::Press);
+    REQUIRE(fx.shell->current().id == "track.menu");
+
+    // MISSING WAV holds them too, until DETACH; then they are live again.
+    clip.state = State::Missing;
+    fx.settle();
+    CHECK(ink("PRESETS") == palette.text3);
+    CHECK(ink("MISSING WAV : ") == palette.text3);
+    CHECK(ink("NOTE") == palette.text3);
+    clip.state = State::Ready;
+    fx.settle();
+    CHECK(ink("PRESETS") == palette.text1);
+    CHECK(ink("SEQUENCE") == palette.text1);
+    CHECK(ink("MIDI FX1") == palette.text2);
+    CHECK(ink("PLUGIN : ") == palette.text1);
+    CHECK(ink("Bass Station") == palette.text1);
+    CHECK(ink("NOTE") == palette.text1);
+    fx.tap(note.x + note.w / 2, note.y + note.h / 2);
+    fx.tap(note.x + note.w / 2, note.y + note.h / 2);
+    CHECK(fx.shell->current().id == "track.note");
 }

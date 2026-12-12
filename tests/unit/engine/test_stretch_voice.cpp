@@ -155,6 +155,58 @@ TEST_CASE("stretch voice: two MASTER TEMPO starts prime per block, the third wai
     CHECK(v[2].stretching());
 }
 
+TEST_CASE("stretch voice: a printed phrase that waited for priming begins as far in as its frame puts it",
+          "[stretch][voice]")
+{
+    // Two starts spend the block's priming budget, so a printed phrase's start at frame 32 waits for the next block's
+    // frame 0. A print keeps time with the transport: it begins 32 output frames into the phrase, 32 × 125 / 120 = 33
+    // frames of the recording at this tempo, the way a start on time there from that frame plays.
+    const TestBuffer buf(sine(44100, 440.0));
+    for (const char* backend : {"wsola", "pvoc"})
+    {
+        INFO("backend " << backend);
+        StretcherBank bank;
+        bank.select(backend);
+        bank.prepare(kRate, kBlockFrames);
+        TrackVoice v[4]; // v[3] starts on time at the next block's frame 0, from frame 33
+        std::vector<float> l(kBlockFrames), r(kBlockFrames), tl(kBlockFrames), tr(kBlockFrames);
+        for (int i = 0; i < 4; ++i)
+        {
+            v[i].prepare(kRate, kBlockFrames);
+            v[i].attachStretch(&bank, i);
+            v[i].setSample(buf.get());
+        }
+        auto print = stretchParams(StretchMode::MasterTempo, 0.0f, true);
+        print.region.length = 40000;
+        print.region.printedPhrase = true;
+        auto there = print;
+        there.region.initialOffset = 33;
+        bool waited = false;
+        for (int b = 0; b < 40; ++b)
+        {
+            bank.beginBlock({});
+            {
+                base::rt::ScopedRealtimeThread realtime;
+                for (int i = 0; i < 4; ++i)
+                {
+                    v[i].setTempo(125.0, 120.0f);
+                    if (b == 0 && i < 3)
+                        v[i].start(i < 2 ? stretchParams(StretchMode::MasterTempo) : print, 0.0f, i < 2 ? 0 : 32, 1.0f);
+                    if (b == 1 && i == 3)
+                        v[i].start(there, 0.0f, 0, 1.0f);
+                    v[i].render(l.data(), r.data(), tl.data(), tr.data());
+                }
+            }
+            if (b == 0)
+                waited = v[1].stretching() && ! v[2].mainActive();
+        }
+        REQUIRE(waited);
+        REQUIRE(v[2].stretching());
+        REQUIRE(v[3].stretching());
+        CHECK(v[2].position() == v[3].position());
+    }
+}
+
 TEST_CASE("stretch voice: governor hold and the none backend play MASTER TEMPO as RESAMPLE", "[stretch][voice]")
 {
     const TestBuffer buf(sine(44100, 440.0));

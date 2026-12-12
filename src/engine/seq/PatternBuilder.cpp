@@ -34,11 +34,14 @@ std::uint16_t trackMask(std::span<const bool, base::kTracks> flags) noexcept
     return m;
 }
 
-const PatternData* buildPattern(const model::Pattern& in, int maxSteps)
+const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uint16_t frozenTracks,
+                                const PrintRegions& prints)
 {
     auto* p = new PatternObject; // rt-ok: message-thread builder (the swap's object)
     PatternData& d = *p;
     d.length = static_cast<std::uint8_t>(model::playedSteps(in.length, maxSteps));
+    d.frozenTracks = frozenTracks;
+    d.prints = prints;
     d.trackMutes = trackMask(in.trackMutes);
     d.trackSolos = trackMask(in.trackSolos);
 

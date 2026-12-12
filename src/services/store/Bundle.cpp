@@ -1,4 +1,5 @@
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 
 #include "base/Sha256.h"
 #include "base/os/Cpu.h"
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include <set>
 #include <system_error>
 
 namespace services::store
@@ -322,7 +324,37 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                 return Result<void>::failure("Could not create " + parent.string(), synced.error().detail);
     }
 
+    // A scene chunk carried as it is that the project was not read from whole may name recordings it does not.
+    bool keepRecordings = false;
+    for (int s = 0; s < base::kScenes; ++s)
+        if (options.unreadScenes.test(static_cast<std::size_t>(s)) &&
+            std::none_of(chunks.begin(), chunks.end(), [&](const Chunk& c) { return c.file == sceneChunkName(s); }))
+            keepRecordings = true;
+
     AtomicWriter writer(bundle);
+    std::set<std::filesystem::path> unresolved;
+    for (const auto& scene : project.scenes)
+        for (const auto& track : scene.tracks)
+            if (const auto& clip = track.plugin.frozen)
+            {
+                std::error_code ec;
+                if (clip->audio.file && fs::exists(*clip->audio.file, ec))
+                {
+                    if (auto r = freeze::stage(clip->audio, writer.stagingFolder()); ! r)
+                        return r;
+                    continue;
+                }
+                // No recording at hand: a missing one, or a working copy that went with a cleaned temp folder.
+                // Preserve the reference and any recoverable file. Other project edits can still be saved.
+                const auto relative = fs::path("frozen") / (clip->audio.id + ".wav");
+                if (freeze::owned(relative))
+                    unresolved.insert(relative);
+            }
+    if (options.copyAssetsFrom && ! unresolved.empty() && *options.copyAssetsFrom != bundle)
+        if (auto r = writer.carryOver(*options.copyAssetsFrom,
+                                      [&](const fs::path& rel) { return ! unresolved.contains(rel); });
+            ! r)
+            return r;
     if (options.copyAssetsFrom && ! options.copyAssetsFrom->empty())
         for (const auto* folder : kAssetFolders)
             if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
@@ -357,7 +389,7 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     const auto written = [&](const fs::path& rel)
     {
         const auto name = rel.generic_string();
-        if (name == kManifest)
+        if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! keepRecordings))
             return true;
         if (options.copyAssetsFrom && std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
                                                   [&](const char* folder) { return *rel.begin() == folder; }))
@@ -375,6 +407,13 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     if (options.copyFrom)
         if (auto r = writer.copyOver(*options.copyFrom, written); ! r)
             return r;
+    // A recording still not at hand, from the other bundles that may hold it (a copy staged above is kept).
+    const auto notNeeded = [&](const fs::path& rel) { return ! unresolved.contains(rel); }; // carryOver's skip
+    if (! unresolved.empty())
+        for (const auto& from : options.recordingsFrom)
+            if (! from.empty() && from != bundle)
+                if (auto r = writer.carryOver(from, notNeeded); ! r)
+                    return r;
 
     cbor::Value manifest(cbor::Map {});
     manifest.set(1, kBundleFormat);
@@ -522,6 +561,28 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     if (anyForeign)
         options.adapter->finish(*out.project);
 
+    std::map<std::string, model::FreezeAudio> audio;
+    for (auto& scene : out.project->scenes)
+        for (auto& track : scene.tracks)
+            if (auto& clip = track.plugin.frozen; clip && options.recordings)
+            {
+                auto it = audio.find(clip->audio.id);
+                if (it == audio.end())
+                {
+                    auto file = freeze::open(bundle, clip->audio.id);
+                    if (! file)
+                    {
+                        out.report.warn("frozen", file.error().message);
+                        continue;
+                    }
+                    it = audio.emplace(clip->audio.id, std::move(file.value())).first;
+                }
+                clip->audio = it->second;
+            }
+
+    for (int s = 0; s < base::kScenes; ++s)
+        if (! parts[static_cast<std::size_t>(s) + 1].report.warnings.empty())
+            out.unreadScenes.set(static_cast<std::size_t>(s));
     for (auto& part : parts)
     {
         if (! part.newer.empty())

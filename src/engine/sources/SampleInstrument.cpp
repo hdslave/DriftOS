@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
@@ -53,9 +54,20 @@ void SampleInstrument::fadeBeforeZeroLock(int frame, const notes::LockSet* locks
         voice_.stop(frame, mod::kStockZeroLockFadeMs);
 }
 
+void SampleInstrument::leavePrint() noexcept
+{
+    printFading_ = printFading_ || playingPrint_;
+    playingPrint_ = false;
+}
+
 void SampleInstrument::stop() noexcept
 {
-    voice_.stop(0, kFadeMs); // the sounding note fades out (the envelope keeps applying while it does)
+    // A print heard muted stops at once (its gate would open as it leaves the print); any other sounding note fades out
+    // (its envelope, a print's level). A frozen track's STOP has no release tails to play: they are not in the print.
+    const bool muted = playingPrint_ && (printMuteFrames_ & 1u) != 0;
+    leavePrint();
+    printMuteFrames_ = 0;
+    voice_.stop(0, muted ? 0.0f : kFadeMs);
     numStarts_ = 0;
     pending_.frame = -1;
 }
@@ -85,6 +97,15 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
     swap(numStarts_, o.numStarts_);
     swap(pending_, o.pending_);
     swap(onsetFrames_, o.onsetFrames_);
+    swap(printStart_, o.printStart_);
+    swap(printLength_, o.printLength_);
+    swap(stretchedPrint_, o.stretchedPrint_);
+    swap(printTempo_, o.printTempo_);
+    swap(playingPrint_, o.playingPrint_);
+    swap(printFading_, o.printFading_);
+    swap(rising_, o.rising_);
+    swap(printMuteFrames_, o.printMuteFrames_);
+    swap(printClosing_, o.printClosing_);
     swap(sliceMap_, o.sliceMap_);
     swap(heldSlice_, o.heldSlice_);
     swap(liveSlice_, o.liveSlice_);
@@ -94,8 +115,18 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
 
 void SampleInstrument::setPlayback(const voice::PlaybackParams& p) noexcept
 {
+    const bool keepHead = playingPrint_ && p.printed;
+    if (base_.printed && ! p.printed)
+    {
+        // An empty region has already stopped its head but still holds the print gate closed.
+        stop();
+        printClosing_ = 0;
+        rising_ = 0;
+    }
     const bool changeDirection = base_.region.reverse != p.region.reverse;
     base_ = p;
+    if (keepHead)
+        return; // pad defaults can change while the transport owns the sounding region
     const auto resolved = locks_.resolve(base_, 0, nullptr, nullptr); // held locks stay on the sounding note
     basePitch_ = resolved.pitchCents;
     voice_.update(withNoteSlice(resolved), changeDirection);
@@ -195,12 +226,100 @@ void SampleInstrument::releasePending(std::int32_t noteId) noexcept
         pending_.frame = -1;
 }
 
+void SampleInstrument::mutePrint(int frame, bool mute) noexcept
+{
+    static_assert(kBlockFrames == 64);
+    const auto rest = ~std::uint64_t{0} << clampFrame(frame);
+    if (mute)
+        printMuteFrames_ |= rest;
+    else
+        printMuteFrames_ &= ~rest;
+}
+
+bool SampleInstrument::needsPrintStretch(double bpm) const noexcept
+{
+    return playingPrint_ && ! stretchedPrint_ && printTempo_ > 0 &&
+           std::abs(bpm - static_cast<double>(printTempo_)) >= 0.001;
+}
+
+void SampleInstrument::startPrint(int start, int length, int offset, int frame, bool stepsMuted, float recordedBpm,
+                                  double transportBpm, bool wrap) noexcept
+{
+    if (! base_.printed || ! bank_ || ! hasSample())
+        return;
+    if (length <= 0)
+    {
+        voice_.stop(frame, 0.0f);
+        mutePrint(frame, true);
+        leavePrint(); // (what it played before `frame`, at its own level)
+        return;
+    }
+    const bool stretch = std::abs(transportBpm - static_cast<double>(recordedBpm)) >= 0.001;
+    const bool samePrint = playingPrint_ && printStart_ == start && printLength_ == length;
+    // A raw head that reaches its loop's end on this frame (to the rounding frame) is at the loop's own downbeat,
+    // whatever brought it there: a RESTART switch at the pass end to a pattern that shares the print is a new run to
+    // the sequencer, but the same sound to the print.
+    const bool atEnd = samePrint && ! stretchedPrint_ && offset == 0 && numStarts_ == 0 && voice_.mainActive() &&
+                       std::llabs(voice_.position() + frame - (static_cast<std::int64_t>(start) + length)) <= 1;
+    const bool same = (wrap || atEnd) && samePrint;
+    if (same && stretch && stretchedPrint_ && voice_.mainActive() && voice_.stretching())
+        return; // keep the stretcher history and its continuous input across this downbeat
+    // Only a raw read of the same loop ends exactly where the new one starts (its end pad bridges the two). A stretched
+    // head is somewhere inside its looped stretch, so it fades out under the new one, as a retrigger's does.
+    const bool continues = same && ! stretch && ! stretchedPrint_;
+    // Back at the recorded tempo, the raw loop takes over from the stretched head on the same downbeat: two reads of
+    // one sound at unrelated places, so it fades in as that head fades out (with the stretcher's own fade-in, the way
+    // back to a stretch crossfades too). A stretched print playing without a stretcher (none to be had, or the
+    // governor's hold) does not skip its downbeat either: it starts again on it, the same way, so it takes a stretcher
+    // once there is one. Resampled, its loop is at that downbeat too, so the two reads of one place sum to one. Away
+    // from its downbeat (a tempo change chases it) the print starts again where it already is: it fades in there too.
+    const bool rise = samePrint && ! continues && (stretchedPrint_ || ! wrap);
+    stretchedPrint_ = stretch;
+    printStart_ = start;
+    printLength_ = length;
+    voice::PlaybackParams params;
+    params.region.start = start;
+    params.region.loopStart = start;
+    params.region.loop = stretch;
+    params.region.initialOffset = offset;
+    params.region.length = length;
+    params.region.printedPhrase = true;
+    printTempo_ = recordedBpm;
+    params.stretch = stretch ? voice::StretchMode::MasterTempo : voice::StretchMode::Resample;
+    if (numStarts_ == kMaxStarts)
+        --numStarts_;
+    // Its own downbeat continues the print's last frame; anything else sounding (a pad's one-shot of it) fades out.
+    starts_[numStarts_++] = {clampFrame(frame), 0.0f, params, -1, ! continues, rise};
+    if (! playingPrint_)
+        mutePrint(frame, stepsMuted);
+    playingPrint_ = true;
+    printFading_ = false;
+}
+
 void SampleInstrument::push(const notes::NoteEvent& e) noexcept
 {
     if (bank_ == nullptr)
         return;
     const int frame = clampFrame(e.frame);
     startPendingThrough(frame);
+    if (base_.printed && (e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger) &&
+        (e.kind == NoteKind::On || e.kind == NoteKind::Half || e.kind == NoteKind::LockOnly))
+    {
+        if (e.stepSuppressed)
+            mutePrint(frame, true);
+        else if (e.kind == NoteKind::On || e.kind == NoteKind::Half)
+            mutePrint(frame, false);
+        return; // the router still handles real notes, mixer locks, sidechains and outgoing chokes
+    }
+    if (base_.printed && e.kind == NoteKind::On)
+    {
+        // A live pad auditions the selected region as an ordinary sample. The print it replaces fades out under it;
+        // a muted one stops at once (its gate opens here).
+        if (playingPrint_ && (printMuteFrames_ >> frame & 1u) != 0)
+            voice_.stop(frame, 0.0f);
+        leavePrint();
+        mutePrint(frame, false);
+    }
     const std::uint64_t mask = e.locks != nullptr ? e.locks->mask : 0;
     const std::uint64_t maskHi = e.locks != nullptr ? e.locks->maskHi : 0; // the GRAIN knobs past slot 63
     const float* values = e.locks != nullptr ? e.locks->values : nullptr;
@@ -269,7 +388,14 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
             releasePending(e.kind == NoteKind::Off ? e.noteId : notes::kNoNote);
             bank_->trigger(e, false); // ignored unless that note was started gated
             return;
-        case NoteKind::Choke: choke(frame); return;
+        case NoteKind::Choke:
+            // The print is one recording of the whole track: a choke (sequenced, a pad's or MIDI's) silences all of it
+            // until the track's next note. Its read head keeps its place.
+            if (playingPrint_)
+                mutePrint(frame, true);
+            else
+                choke(frame);
+            return;
         case NoteKind::Bend:
         case NoteKind::Pressure:
         case NoteKind::Cc:
@@ -326,6 +452,8 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     startPendingThrough(kBlockFrames - 1);
     if (pending_.frame >= 0)
         pending_.frame -= kBlockFrames;
+    const auto muted = printMuteFrames_;
+    printMuteFrames_ = (muted >> (kBlockFrames - 1)) ? ~std::uint64_t{0} : 0;
     if (numStarts_ != 0 && voice_.sample() == nullptr && ! voice_.active())
         numStarts_ = 0; // nothing to play (no sample): the track stays silent (and inactive) this block
     // A deferred MASTER TEMPO start (the priming budget was spent) plays at frame 0 of this block: the track is voiced.
@@ -334,38 +462,103 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     {
         if (bank_ != nullptr && ! bank_->finished(lane_))
             bank_->reset(lane_); // events for a silent track (a release, a lock) must not reach the next note
+        rising_ = 0;
+        printFading_ = false;
         return false;
     }
     std::memset(tailL_, 0, sizeof(tailL_));
     std::memset(tailR_, 0, sizeof(tailR_));
     if (numStarts_ != 0)
     {
-        // The envelope first: the gain just before each start frame is the old note's tail gain (PLY-042).
-        const float before = bank_->currentGain(lane_);
-        bank_->renderGain(lane_, gain_);
+        // The envelope first: the gain just before each start frame is the old note's tail gain (PLY-042). A print the
+        // track stopped playing sounds at its own level until the first start.
+        const float before = printFading_ ? 1.0f : bank_->currentGain(lane_);
+        if (! playingPrint_)
+        {
+            bank_->renderGain(lane_, gain_);
+            int first = kBlockFrames;
+            for (int i = 0; i < numStarts_ && printFading_; ++i)
+                first = std::min(first, static_cast<int>(starts_[static_cast<std::size_t>(i)].frame));
+            std::fill_n(gain_, printFading_ ? first : 0, 1.0f);
+            printFading_ = false; // from the first start its head is that note's tail
+        }
+        int riseAt = rising_ > 0 ? 0 : -1; // the fade-in in this block: from riseAt to the next start after it
         for (int i = 0; i < numStarts_; ++i)
         {
             const Start& s = starts_[static_cast<std::size_t>(i)];
-            voice_.start(s.params, s.cents, s.frame, s.frame > 0 ? gain_[s.frame - 1] : before);
+            // A printed loop's own downbeat continues its last frame; any other printed start fades the old head.
+            const float tail = s.frame > 0 ? gain_[s.frame - 1] : before;
+            voice_.start(s.params, s.cents, s.frame, s.params.region.printedPhrase ? (s.rejoin ? 1.0f : 0.0f) : tail);
             noteSlice_ = s.slice; // later knob changes keep the sounding slice's region
+            if (s.rise)
+            {
+                riseAt = s.frame;
+                rising_ = voice_.fadeFrames();
+            }
         }
+        int riseEnd = kBlockFrames;
+        for (int i = 0; i < numStarts_ && riseAt >= 0; ++i)
+            if (const Start& s = starts_[static_cast<std::size_t>(i)]; ! s.rise && s.frame >= riseAt)
+                riseEnd = std::min(riseEnd, static_cast<int>(s.frame));
         numStarts_ = 0;
         voice_.render(l, r, tailL_, tailR_);
-        dsp::multiply(l, gain_, kBlockFrames);
-        dsp::multiply(r, gain_, kBlockFrames);
+        if (! playingPrint_)
+        {
+            dsp::multiply(l, gain_, kBlockFrames);
+            dsp::multiply(r, gain_, kBlockFrames);
+        }
+        if (riseAt >= 0)
+        {
+            fadeIn(l, r, riseAt, riseEnd);
+            if (riseEnd < kBlockFrames)
+                rising_ = 0; // another note started: it is not the loop's
+        }
     }
     else
     {
         voice_.render(l, r, tailL_, tailR_);
-        bank_->process(lane_, l, r);
+        if (! playingPrint_ && ! printFading_)
+            bank_->process(lane_, l, r);
+        fadeIn(l, r, 0, kBlockFrames);
     }
     dsp::add(l, tailL_, kBlockFrames);
     dsp::add(r, tailR_, kBlockFrames);
+    if (muted != 0 || printClosing_ != 0)
+        gatePrint(l, r, muted);
     if (! voice_.active() && ! voice_.deferred())
+    {
         bank_->reset(lane_); // the note is over (sample end, choke, stop, no sample): nothing left to shape
-    else if (voice_.mainActive() && bank_->finished(lane_))
+        printFading_ = false;
+    }
+    else if (! playingPrint_ && ! printFading_ && voice_.mainActive() && bank_->finished(lane_))
         voice_.stop(0, 0.1f); // the envelope ended (silent from here): free the voice next block
     return true;
+}
+
+// The print's gate: a muted frame moves it one frame further into the choke fade (TrackVoice's linear 2 ms law), to
+// silence; an open one plays it at full level (a hit opens the gate at once, on its own attack).
+void SampleInstrument::gatePrint(float* l, float* r, std::uint64_t muted) noexcept
+{
+    const int fade = voice_.fadeFrames();
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        printClosing_ = (muted >> i & 1u) != 0 ? std::min(printClosing_ + 1, fade) : 0;
+        const float g = 1.0f - static_cast<float>(printClosing_) / static_cast<float>(fade);
+        l[i] *= g;
+        r[i] *= g;
+    }
+}
+
+// As the stretched head fades out under it (TrackVoice's linear 2 ms law), so the two sum to one.
+void SampleInstrument::fadeIn(float* l, float* r, int from, int to) noexcept
+{
+    const int n = voice_.fadeFrames();
+    for (int i = from; i < to && rising_ > 0; ++i, --rising_)
+    {
+        const float g = static_cast<float>(n - rising_ + 1) / static_cast<float>(n);
+        l[i] *= g;
+        r[i] *= g;
+    }
 }
 
 float SampleInstrument::heardPitchCents() const noexcept

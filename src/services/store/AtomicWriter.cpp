@@ -275,6 +275,17 @@ private:
 };
 } // namespace
 
+Result<void> linkOrCopyFile(const fs::path& source, const fs::path& dest)
+{
+    std::error_code ec;
+    fs::create_hard_link(source, dest, ec);
+    if (! ec)
+        return {};
+    if (present(dest))
+        return failure("create", dest, "destination already exists");
+    return copyFile(source, dest);
+}
+
 AtomicWriter::AtomicWriter(Path bundle, Mode mode) : bundle_(std::move(bundle)), mode_(mode)
 {
     if (bundle_.has_filename() == false)
@@ -373,19 +384,7 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
         const auto dst = stagingFile(prefix / rel);
         if (present(dst))
             continue; // the caller wrote a newer version
-        if (allowLinks)
-        {
-            std::error_code linkError;
-            fs::create_hard_link(it->path(), dst, linkError);
-            if (linkError)
-            {
-                std::error_code copyError;
-                fs::copy_file(it->path(), dst, copyError);
-                if (copyError)
-                    return failure("copy " + str(it->path()) + " to", dst, copyError.message());
-            }
-        }
-        else if (auto r = copyFile(it->path(), dst); ! r)
+        if (auto r = allowLinks ? linkOrCopyFile(it->path(), dst) : copyFile(it->path(), dst); ! r)
             return r;
     }
     if (ec)
@@ -399,12 +398,7 @@ Result<void> AtomicWriter::linkIn(const Path& relativePath, const Path& source)
         return Result<void>::failure("Could not save: " + initError_);
     if (relativePath.is_absolute() || relativePath.lexically_normal().string().starts_with(".."))
         return Result<void>::failure("Could not save: " + relativePath.string() + " is outside the bundle");
-    const auto dst = stagingFile(relativePath);
-    std::error_code linkError;
-    fs::create_hard_link(source, dst, linkError);
-    if (linkError) // FAT has no hard links: an ordinary copy (synced with the rest at commit)
-        return copyFile(source, dst);
-    return {};
+    return linkOrCopyFile(source, stagingFile(relativePath));
 }
 
 Result<void> AtomicWriter::syncTree(const Path& folder)

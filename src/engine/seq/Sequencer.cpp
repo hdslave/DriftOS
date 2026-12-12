@@ -268,15 +268,60 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
 
 // ---- playback ----
 
+// The transport moves a WAV read head independently of musical notes. An empty
+// downbeat can start a recording without choking another track or changing its mixer locks.
+void Sequencer::startPrints(const PatternData& pd, unsigned lanes, int frame, double fraction, bool wrap) noexcept
+{
+    for (; lanes; lanes &= lanes - 1)
+    {
+        const int track = __builtin_ctz(lanes);
+        const auto region = pd.prints[track];
+        const int offset = static_cast<int>(std::llround(fraction * region.length));
+        if ((region.length == 0 || offset < region.length) && numPrintStarts_ < printStarts_.size())
+        {
+            float bpm = region.tempo;
+            if (bpm <= 0 && region.length > 0)
+                bpm = static_cast<float>(15.0 * base::kEngineRate * pd.length / region.length);
+            printStarts_[numPrintStarts_++] = {track, frame, region.start, region.length, offset, bpm, wrap};
+        }
+    }
+}
+
+void Sequencer::joinFrozen(const BlockContext& ctx, const BlockBuffers::Timing& timing, unsigned rejoin) noexcept
+{
+    const auto arrived = arrivedTracks_;
+    arrivedTracks_ = 0;
+    const auto* pd = installed(timing.scene, timing.pattern);
+    if (! pd || ! ctx.playing || timing.preCount)
+        return;
+    const auto& boundary = timing.boundary;
+    const int frame = boundary.has ? boundary.frame : 0;
+    const double at = boundary.has ? boundary.ppq : ctx.ppqStart;
+    unsigned lanes = pd->frozenTracks;
+    if (! boundary.has && ! ctx.startedThisBlock)
+        lanes &= (timing.scene == arrivedScene_ ? arrived : 0u) | rejoin;
+    const double bars = (at - timing.patternStartPpq) / (kStepPpq * pd->length);
+    const double fraction = bars - std::floor(bars);
+    if (fraction <= kEpsPpq)
+        return;
+    startPrints(*pd, lanes, frame, fraction);
+}
+
 void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept
 {
     pushed_ = 0;
     numZeroFades_ = 0;
+    numPrintStarts_ = 0;
     if (ctx.startedThisBlock)
         ++starts_; // a new start rolls its steps anew
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
     blockStart_ = clock_;
     clock_ += frames;
+    // A running locate (including MIDI song position) can move within the same pattern.
+    unsigned rejoin = ctx.locatedThisBlock ? 0xffffu : 0u;
+    if (arrivedTracks_ || timing.boundary.has || ctx.startedThisBlock || rejoin)
+        joinFrozen(ctx, timing, rejoin);
+    ctxReset_ = rejoin || ctx.startedThisBlock || timing.scene != cur_.scene || timing.pattern != cur_.pattern;
     const Where now = follow(ctx, timing);
     if (ctx.startedThisBlock)
         decidedValid_ = false; // a start: SHIFT's steps are taken afresh (a locate breaks the chain at decidedEnd_)
@@ -519,14 +564,20 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
 
-    for (int n = nLo; mainTracks != 0 && n < nHi; ++n)
+    for (int n = nLo; (mainTracks != 0 || pd->frozenTracks != 0) && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
+        const double gridAt = w.start + n * kStepPpq;
+        const double grid = gridAt + ((s & 1) != 0 ? swing_ : 0.0);
+        if (s == 0 && pd->frozenTracks && grid >= lo && grid < hi)
+        {
+            const int frame = frameAt(grid, p0, ppf);
+            if (frame < frameEnd)
+                startPrints(*pd, pd->frozenTracks, frame, 0.0, ! ctxReset_);
+        }
         unsigned tracks = pd->stepTracks[static_cast<std::size_t>(s)] & mainTracks;
         if (tracks == 0)
             continue;
-        const double gridAt = w.start + n * kStepPpq;
-        const double grid = gridAt + ((s & 1) != 0 ? swing_ : 0.0);
         const auto& row = pd->cells[static_cast<std::size_t>(s)];
         const long long pass = current ? w.pass + floorDiv(static_cast<long long>(n), len) : 0;
         auto* suppress = ! current ? nullptr

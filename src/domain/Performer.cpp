@@ -653,7 +653,8 @@ TrackLook Performer::track(int scene, int track) const noexcept
     l.muted = mutes::on(bus_.project(), mutes::Flag::Mute, scene, currentPattern(), track);
     l.soloed = mutes::on(bus_.project(), mutes::Flag::Solo, scene, currentPattern(), track);
     l.hasContent = t.type != model::TrackType::Sample || ! t.playback.sample.empty();
-    l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
+    l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
+                  (t.type == model::TrackType::Plugin && ! t.isFrozen());
     return l;
 }
 
@@ -750,8 +751,8 @@ int Performer::sceneColour(int scene) const noexcept
 bool Performer::scaleRoot(int scene, int track, int pad) const noexcept
 {
     const auto& t = trackAt(bus_.project(), scene, track);
-    const bool noteTrack =
-        t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
+    const bool noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
+                           (t.type == model::TrackType::Plugin && ! t.isFrozen());
     const auto mask = model::scales::scaleMask(noteTrack ? t.midiScale.type : t.padScale.type);
     const int window = noteTrack ? t.midiScale.position : t.padScale.windowOffset;
     const int degreeOffset = noteTrack ? t.midiScale.degreeOffset : 0;

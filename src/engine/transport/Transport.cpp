@@ -210,6 +210,7 @@ void Transport::advance(BlockContext& ctx) noexcept
         }
     }
 
+    ctx.locatedThisBlock = locatedEdge_;
     const double p0 = position(0);
     double p1 = p0;
     bool armedStart = false; // a pre-count / startAt reached its start in this block

@@ -110,12 +110,33 @@ public:
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void install(int scene, int pattern, const PatternData* p) noexcept
     {
-        patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = p;
+        auto& slot =
+            patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)];
+        if (p && hasPrev_ && cur_.scene == scene && cur_.pattern == pattern)
+            for (unsigned lanes = p->frozenTracks; lanes; lanes &= lanes - 1)
+            {
+                const int t = __builtin_ctz(lanes);
+                if (! slot || ! (slot->frozenTracks & (1u << t)) || slot->prints[t] != p->prints[t])
+                    sampleArrived(scene, t);
+            }
+        slot = p;
     }
     const PatternData* installed(int scene, int pattern) const noexcept
     {
         return patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)];
     }
+    void sampleArrived(int scene, int track) noexcept
+    {
+        arrivedScene_ = scene;
+        arrivedTracks_ |= static_cast<std::uint16_t>(1u << track);
+    }
+    struct PrintStart
+    {
+        int track, frame, start, length, offset;
+        float tempo;
+        bool wrap;
+    };
+    std::span<const PrintStart> printStarts() const noexcept { return {printStarts_.data(), numPrintStarts_}; }
     void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset48) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
@@ -238,6 +259,13 @@ private:
     void push(EngineEvent::Kind kind, int track, int step, int value, int offset48,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
               int pattern = -1) noexcept;
+    void joinFrozen(const BlockContext&, const BlockBuffers::Timing&, unsigned rejoin) noexcept;
+    void startPrints(const PatternData&, unsigned tracks, int frame, double fraction, bool wrap = false) noexcept;
+    std::array<PrintStart, 2 * kTracks> printStarts_{}; // at most one join and one downbeat per lane per block
+    std::size_t numPrintStarts_ = 0;
+    bool ctxReset_ = false;
+    int arrivedScene_ = -1;
+    std::uint16_t arrivedTracks_ = 0;
     void clearSuppress() noexcept;
     void advancePass(long long pass) noexcept;
     // POLYMETER (SequencerOwnGrid.cpp): the own-grid tracks of a segment, and a hit recorded on one.

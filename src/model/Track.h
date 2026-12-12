@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -261,6 +262,33 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
 };
 
+// An immutable WAV. A project, its undo history and an offline render may share the
+// working file. Native bundles store their own copy by content id.
+struct FreezeAudio
+{
+    std::string id;
+    std::shared_ptr<const std::string> file;
+    std::uint64_t bytes = 0; // the working file's size
+    friend bool operator==(const FreezeAudio& a, const FreezeAudio& b) { return a.id == b.id; }
+};
+
+struct FrozenPhrase
+{
+    std::string signature;
+    int start = 0, length = 0;
+    friend bool operator==(const FrozenPhrase&, const FrozenPhrase&) = default;
+};
+
+struct FrozenLoop
+{
+    FreezeAudio audio;
+    std::array<int, base::kPatterns> start{}, length{};
+    int padPattern = 0;
+    double tempo = 0;                  // legacy prints derive their tempo from the original region length
+    std::vector<FrozenPhrase> phrases; // capture-time identities, independent of subsequent pattern edits
+    friend bool operator==(const FrozenLoop&, const FrozenLoop&) = default;
+};
+
 struct PluginInstrument // PLUGIN tracks (plan §10.2)
 {
     std::string id {};    // the CLAP plugin id ("" = none)
@@ -272,6 +300,7 @@ struct PluginInstrument // PLUGIN tracks (plan §10.2)
     std::string preset {};
     PresetMark mark {}; // the preset the state came from, for the screens (any origin, user presets too)
     Unknown unknown {};
+    std::optional<FrozenLoop> frozen{};
     friend bool operator== (const PluginInstrument&, const PluginInstrument&) = default;
 };
 
@@ -341,6 +370,7 @@ struct Track
     PluginInstrument plugin {};
     std::vector<MotionLane> motion {};
     Unknown unknown {};
+    bool isFrozen() const noexcept { return type == TrackType::Plugin && plugin.frozen.has_value(); }
     int masterKeyFollow = 0; // Auto, Follow, Off
     std::array<MidiFxSlot, kMidiFxSlots> midiFx {}; // MIDI FX1–FX3 (empty: the notes play as they are)
     bool usesAs1() const noexcept { return type == TrackType::As1 && isAs1SynthPreset(midi.synthPreset); }

@@ -42,6 +42,7 @@
 
 #include "gui/popups/InputSourcesView.h"
 #include "gui/popups/PluginSelectView.h"
+#include "gui/screens/plugin/PluginFreezeView.h"
 #include "gui/screens/plugin/PluginKnobs.h"
 #include "gui/screens/plugin/PluginView.h"
 
@@ -104,6 +105,7 @@ constexpr float kDragSlop = 40; // canvas units, 25 touchscreen pixels
 // A dragged device scrolls the chain toward an edge once it is this far from where it went down, in that direction.
 constexpr float kRevealSlop = 10;
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
+constexpr RectF kFreeze{288, 162, 148, 42};
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
 // the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
@@ -244,11 +246,11 @@ constexpr int modeIndex(int mode) noexcept
 constexpr std::string_view kAs1Banks[] = {"U1", "U2", "U3", "U4", "U5", "F1", "F2", "F3", "F4", "F5"};
 constexpr int kAs1Programs = 99;
 
-// Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 AUTOMATION, the MUTE MODE button and the name row. The rotary visits them
-// in screen order: the MUTE button (left of the header actions) first.
-constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1;
-constexpr int kSynthItem = kNameItem + 1, kMidiFx0 = kSynthItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
-constexpr int kFocusOrder[] = {kMuteItem, kNameItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
+// The rotary visits the available header controls, actions, cards and sequence controls in screen order.
+constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
+              kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
+              kMidiFx0 = kFreezeItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
                                kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
@@ -261,6 +263,7 @@ public:
             mode_ = trackMode(*host_, host_->state().selectedTrack);
             as1_ = mode_ == 3 && usesAs1(*host_);
             focus_ = s_returnFocus >= 0 && focusable(s_returnFocus) ? s_returnFocus : chain().openFocus;
+            settleFocus();
             s_returnFocus = -1;
             boundFocus_ = -2;
         }
@@ -285,6 +288,7 @@ public:
                 focus_ = chain().openFocus;
             boundFocus_ = -2;
         }
+        settleFocus(); // a Freeze that lands while the focus is on what the print holds
         if (const auto* v = mode_ == kPluginMode ? h.viewAs<PluginPageView>("plugin.page") : nullptr)
             pluginChanges_ = v->changes; // drawn with these values (the strip too, whatever holds the focus)
         bindFocused();
@@ -336,7 +340,8 @@ public:
         if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
             return true; // the MIDI FX tiles
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
-        return v != nullptr && v->changes != pluginChanges_; // the plug-in's values on the strip
+        return (mode_ == kPluginMode && drawnFreeze_ != freezeState()) ||
+               (v != nullptr && v->changes != pluginChanges_); // the plug-in's values on the strip
     }
 
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
@@ -389,10 +394,16 @@ public:
         if (e.value != touch::kDown)
             return false;
         for (int i = 0; i <= kLastItem; ++i)
-            if (focusable(i) && contains(itemRect(i), x, y))
+            if (frozenHeld(i) && contains(itemRect(i), x, y))
+            {
+                host_->showToast(i == kSeqItem || isNoteCard(i) || i >= kMidiFx0 ? "Unfreeze to edit the notes"
+                                                                                   : "Unfreeze to edit the instrument");
+                return true;
+            }
+            else if (focusable(i) && contains(itemRect(i), x, y))
             {
                 // The AUTOMATION bar and the name row (its dialog) open on the first tap.
-                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem;
+                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem && i != kFreezeItem;
                 if (toggleBypass(i))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -453,6 +464,7 @@ private:
                : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
+               : i == kFreezeItem ? kFreeze
                : i == kNameItem   ? kNameHit
                : i == kSynthItem  ? kSynthPreset
                                   : ModuleCard::rect(i - kCard0, compactCards());
@@ -460,8 +472,10 @@ private:
     bool focusable(int i) const noexcept
     {
         const auto& c = chain();
-        if (i < 0 || i > kLastItem)
+        if (i < 0 || i > kLastItem || frozenHeld(i))
             return false;
+        if (i == kFreezeItem)
+            return mode_ == kPluginMode && freezeState() != PluginFreezeState::Empty;
         if (i == kMuteItem || i == kNameItem)
             return true;
         if (i == kSynthItem)
@@ -512,6 +526,8 @@ private:
             return &kMotionStrip;
         if (i == kMuteItem)
             return &kMuteModeStrip;
+        if (i == kFreezeItem)
+            return nullptr;
         if (i == kNameItem)
             return &kNameStrip;
         if (i == kSynthItem)
@@ -599,6 +615,11 @@ private:
     {
         if (! focusable(i))
             return;
+        if (i == kFreezeItem)
+        {
+            host_->command({"plugin.freeze", state().scene - 1, state().selectedTrack - 1, state().pattern - 1});
+            return;
+        }
         if (toggleBypass(i))
             return; // BYPASS mode: the push toggles the module's bypass (UI-221)
         focus_ = i;
@@ -878,14 +899,15 @@ private:
         const auto r = midiFxTile(s);
         const auto& slot = v.slots[static_cast<std::size_t>(s)];
         const bool focused = focus_ == kMidiFx0 + s && state().stepHeld == 0;
+        const bool held = frozenHeld(kMidiFx0 + s); // disabled: the print holds what the slot did to the notes
         const auto* d = params::midifx::def(slot.type);
-        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focused);
-        dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text2,
+        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focused);
+        dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, held ? p.text3 : p.text2,
                 kMidiFxTitles[static_cast<std::size_t>(s)]);
         if (d != nullptr && (slot.bypass || v.patternOff))
-            dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, p.warn,
+            dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, held ? p.text3 : p.warn,
                     slot.bypass ? std::string_view("BYPASS") : std::string_view("OFF"));
-        const bool dim = d == nullptr || slot.bypass || v.patternOff;
+        const bool dim = held || d == nullptr || slot.bypass || v.patternOff;
         dl.text(r.x + 16, r.y + 46, Align::Left, TextStyleId::BodyStrong, dim ? p.text3 : p.text1,
                 d == nullptr ? std::string_view("NONE") : d->rowName);
         if (d != nullptr)
@@ -895,7 +917,7 @@ private:
             if (n > 0)
                 dl.text(r.x + 16, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
         }
-        if (state().bypassMode && d != nullptr)
+        if (state().bypassMode && d != nullptr && ! held)
             ModuleCard::outline(dl, p, r, p.warn, tk::radiusM);
         if (focused)
         {
@@ -905,6 +927,43 @@ private:
     }
 
     // The selected track holds a plug-in in this scene (installed or not).
+    PluginFreezeState freezeState() const
+    {
+        const auto* value = host_->viewAs<PluginFreezeView>("plugin.freeze");
+        return value ? value->state : PluginFreezeState::Empty;
+    }
+
+    bool hasFrozenClip() const
+    {
+        const auto state = freezeState();
+        return state == PluginFreezeState::Frozen || state == PluginFreezeState::Missing;
+    }
+
+    bool isNoteCard(int i) const noexcept
+    {
+        return i >= kCard0 && i < kSeqItem && chain().cards[static_cast<std::size_t>(i - kCard0)].strip == &kNoteStrip;
+    }
+
+    // A frozen track's print holds its instrument and its notes until UNFREEZE: the PLUGIN card, PRESETS, SELECT
+    // PLUGIN, OPEN UI, NOTE, SEQUENCE and the MIDI FX tiles are drawn disabled, the focus passes them and a tap says why.
+    // FX, MIXER, LFO, MOTION, MOTION RECORD, MUTE MODE and the name stay live: they act on the print.
+    bool frozenHeld(int i) const
+    {
+        if (mode_ != kPluginMode || ! hasFrozenClip())
+            return false;
+        if (i == kCard0 || i == kSeqItem || isNoteCard(i) || (i >= kMidiFx0 && i <= kLastItem && midiFx() != nullptr))
+            return true;
+        if (i < 0 || i >= kCard0)
+            return false;
+        const auto* strip = chain().actions[static_cast<std::size_t>(i)].strip;
+        return strip == &kPluginStrip || strip == &kSelectPluginStrip || strip == &kPresetsStrip;
+    }
+    void settleFocus() const
+    {
+        if (frozenHeld(focus_))
+            focus_ = kFreezeItem; // UNFREEZE (DETACH)
+    }
+
     bool holdsPlugin() const
     {
         const auto* v = host_->viewAs<popups::PluginSelectView>("plugin.select");
@@ -997,20 +1056,25 @@ private:
         {
             const auto* v = host_->viewAs<popups::PluginSelectView>("plugin.select");
             const auto name = v == nullptr || v->currentName.empty() ? std::string_view("NONE") : v->currentName;
-            std::snprintf(pluginTitle_.data(), pluginTitle_.size(), "PLUGIN : %.*s", static_cast<int>(name.size()),
-                          name.data());
+            const char* status = drawnFreeze_ == PluginFreezeState::Missing  ? "MISSING WAV"
+                                 : drawnFreeze_ == PluginFreezeState::Frozen ? "FROZEN"
+                                                                             : "PLUGIN";
+            const int lead = std::snprintf(pluginTitle_.data(), pluginTitle_.size(), "%s : ", status);
+            std::snprintf(pluginTitle_.data() + lead, pluginTitle_.size() - static_cast<std::size_t>(lead), "%.*s",
+                          static_cast<int>(name.size()), name.data());
             m.title = pluginTitle_.data();
-            m.nameAt = std::string_view("PLUGIN : ").size();
+            m.nameAt = static_cast<std::size_t>(lead); // the caption stays whole: "MISSING WAV : ", "FROZEN : "
             m.vacant = v == nullptr || v->currentName.empty();
         }
-        m.thumb = cd.thumb;
+        const bool frozenWave = cd.id == "plugin" && drawnFreeze_ == PluginFreezeState::Frozen;
+        m.thumb = frozenWave ? Thumb::Wave : cd.thumb;
         m.port = cd.port;
-        m.state = cd.disabled                                   ? ModuleCardModel::State::Disabled
+        m.state = cd.disabled || frozenHeld(kCard0 + s)      ? ModuleCardModel::State::Disabled
                   : focus_ == kCard0 + s && st.stepHeld == 0 ? ModuleCardModel::State::Focused
-                                                               : ModuleCardModel::State::Rest;
+                                                             : ModuleCardModel::State::Rest;
         m.locked = (lockMask >> s & 1u) != 0;
         const int t = st.selectedTrack;
-        if (cd.thumb == Thumb::Wave)
+        if (m.thumb == Thumb::Wave)
         {
             view_ = sampleOf(*host_, t);
             if (! view_.empty())
@@ -1023,6 +1087,12 @@ private:
                     static_cast<double>(trackParam(*host_, "playback.length", t, static_cast<float>(frames)));
                 m.waveFrom = start; // START is in frames (GRID SNAP only snaps the PLAYBACK flags)
                 m.waveTo = std::min(frames, m.waveFrom + (len > 0 ? len : frames));
+                if (frozenWave)
+                {
+                    const auto* clip = host_->viewAs<PluginFreezeView>("plugin.freeze");
+                    m.waveFrom = clip->start;
+                    m.waveTo = m.waveFrom + clip->length;
+                }
                 const float pos = host_->feeds().position(t);
                 if (pos >= 0)
                     m.playhead = static_cast<float>((static_cast<double>(pos) * frames - m.waveFrom) /
@@ -1046,7 +1116,7 @@ private:
             e.releaseS = e.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm, stockTiming);
         }
         m.bypassed = bypassedCard(kCard0 + s);
-        m.bypassable = st.bypassMode && bypassable(kCard0 + s);
+        m.bypassable = st.bypassMode && bypassable(kCard0 + s) && ! frozenHeld(kCard0 + s);
         return m;
     }
 
@@ -1096,6 +1166,17 @@ private:
             dl.text(kSynthPreset.x + kSynthPreset.w - 14, CapMid{184}, Align::Right, TextStyleId::Caption, p.text1, shortName);
             if (focused)
                 draw::focusRing(dl, p, kSynthPreset, tk::radiusS);
+        }
+        if (mode_ == kPluginMode)
+        {
+            drawnFreeze_ = freezeState();
+            const auto label = drawnFreeze_ == PluginFreezeState::Missing    ? "DETACH"
+                               : drawnFreeze_ == PluginFreezeState::Frozen   ? "UNFREEZE"
+                               : drawnFreeze_ == PluginFreezeState::Printing ? "CANCEL"
+                                                                             : "FREEZE";
+            Button::draw(
+                dl, ctx, kFreeze,
+                {label, ButtonStyle::Plain, drawnFreeze_ == PluginFreezeState::Empty, false, focus_ == kFreezeItem});
         }
         muteModeButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
@@ -1173,7 +1254,7 @@ private:
         case AK::None:
             return;
         case AK::Button:
-            Button::draw(dl, ctx, r, {a.label, ButtonStyle::Plain, false, false, focused});
+            Button::draw(dl, ctx, r, {a.label, ButtonStyle::Plain, frozenHeld(slot), false, focused});
             if (focused && ! p.driftos)
                 ModuleCard::cornerTriangle(dl, r, p.accent);
             return;
@@ -1294,8 +1375,9 @@ private:
             ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
             return;
         }
-        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kSeqItem);
-        dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, p.text1, "SEQUENCE");
+        const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
+        draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
+        dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
         static constexpr std::string_view steps[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
@@ -1303,13 +1385,13 @@ private:
         constexpr int kSteps = static_cast<int>(std::size(steps));
         for (int i = 0; i < kSteps; ++i)
             dl.text(ix + iw * (static_cast<float>(i) + 0.5f) / kSteps, r.y + 40, Align::Centre, TextStyleId::Caption,
-                    p.text2, steps[i]);
+                    held ? p.text3 : p.text2, steps[i]);
         constexpr int kTicks = kSteps * 6; // six ticks per step, the step boundaries tall
         for (int k = 0; k <= kTicks; ++k)
         {
             const bool tall = k % 6 == 0;
             draw::vline(dl, ix + iw * static_cast<float>(k) / kTicks, r.y + (tall ? 56 : 62), r.y + 72,
-                        tall ? p.borderStrong : p.border);
+                        tall && ! held ? p.borderStrong : p.border);
         }
         // The triggers of the shown bar come from the pattern; none are drawn here. MOTION RECORD's recorded movement
         // (ported from tristantinus's SP-16 APP, its own design): a 2 lpx accent line under each step of the shown bar
@@ -1489,6 +1571,7 @@ private:
 
     ScreenHost* host_;
     PluginKnobs knobs_;
+    mutable PluginFreezeState drawnFreeze_ = PluginFreezeState::Empty;
     MidiFxKnobs midiFxKnobs_;
     MidiCcStrip ccStrip_;
     mutable const SynthCcNames* ccNames_ = nullptr;

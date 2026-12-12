@@ -135,6 +135,12 @@ Document::~Document()
         (void) finishSave(false); // the UI that asked is gone
 }
 
+void Document::restored(fs::path copy)
+{
+    restoredFrom_ = std::move(copy);
+    autosave_.keepRecordingsFrom(restoredFrom_); // its own copies too, should the session end before a SAVE
+}
+
 void Document::target(fs::path bundle, std::optional<UsbVolume> volume, std::string manifest)
 {
     bundle_ = std::move(bundle);
@@ -208,6 +214,7 @@ std::vector<std::string> Document::start(double nowMs)
         return log;
     }
     readOnly_ = opened.value().readOnly;
+    unread_ = opened.value().unreadScenes;
     auto volume = externalVolume(d.identity, d.source == d.identity);
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
@@ -223,6 +230,7 @@ std::vector<std::string> Document::start(double nowMs)
         {
             bus_.replaceProject(std::move(copy.value().project));
             bus_.markModified(edit::DirtyChunks::all());
+            restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
     return log;
@@ -248,6 +256,8 @@ void Document::newProject()
 {
     waitForSave();
     readOnly_ = false;
+    unread_ = {};
+    restored({});
     selection_ = {};
     target({});
     bus_.replaceProject(nullptr);
@@ -261,6 +271,8 @@ base::Result<void> Document::open(const fs::path& bundle)
     if (! opened)
         return base::Result<void>::failure(opened.error().message, opened.error().detail);
     readOnly_ = opened.value().readOnly;
+    unread_ = opened.value().unreadScenes;
+    restored({});
     auto manifest = volume ? store::bundleManifestId(bundle) : std::string {};
     target(bundle, std::move(volume), std::move(manifest));
     bus_.replaceProject(std::move(opened.value().project));
@@ -326,6 +338,11 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
         job->options.copyAssetsFrom = job->openBundle; // keep the open file's samples and source files
     // The states the project names, each from where it is now (the session store, else the open bundle).
     job->companions = companions_;
+    // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
+    autosave_.waitForWrite();
+    job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
+    if (! as)
+        job->options.unreadScenes = unread_;
     job->state = bus_.beginCheckpoint();
     job->snapshot = std::make_unique<model::Project>(bus_.project());
     job->selection = selection_;
@@ -347,6 +364,11 @@ base::Result<void> Document::finishSave(bool notify)
             usbVolume_ = std::move(job->volume);
             usbManifest_ = std::move(job->manifest);
         }
+        if (job->as)
+            unread_.reset();
+        else
+            unread_ &= ~job->chunks.scenes;
+        restored({});
         bus_.checkpointAt(job->state);
         autosave_.onSaved(bus_.dirty() ? bus_.dirtyChunks() : edit::DirtyChunks {}); // edits made meanwhile
     }
