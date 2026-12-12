@@ -598,3 +598,6 @@ APP_PARAM(SeqGenRoute, APP_ON(Track, GenerativeSettings, route, seq.gen.route),
 APP_PARAM(SeqGenSeed, APP_ON(Track, GenerativeSettings, seed, seq.gen.seed),
     .key = "seq.gen.seed", .label = "SEED", .shortLabel = "SEED", .group = "GENERATE", .type = ParamType::Integer,
     .minValue = 0, .maxValue = 16, .specialValue = 0, .specialLabel = "LINK", .scope = ParamScope::Track)
+APP_PARAM(SeqGenCell, APP_ON(Track, GenerativeSettings, cell, seq.gen.cell),
+    .key = "seq.gen.cell", .label = "CELL", .shortLabel = "CELL", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = model::kGenCells - 1, .enumLabels = kGenCellLabels, .scope = ParamScope::Track)

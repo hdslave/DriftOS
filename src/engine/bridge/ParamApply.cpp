@@ -177,6 +177,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenBurst:
         case ParamId::SeqGenRoute:
         case ParamId::SeqGenSeed:
+        case ParamId::SeqGenCell:
         {
             if (! t.ok)
                 return false;
@@ -194,6 +195,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenBurst) g.burst = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenCell) g.cell = static_cast<std::uint8_t>(std::clamp(n, 0, model::kGenCells - 1));
             e.sequencer().setGenerative(t.scene, t.track, g);
             return true;
         }

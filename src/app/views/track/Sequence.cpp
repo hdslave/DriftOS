@@ -48,6 +48,7 @@ struct SequencePart
     Shared& sh;
     gui::screens::SequenceView view;
     gui::screens::GenerateView genView;
+    base::StepMask retrigLocked; // steps of the shown track with a RETRIGGER CNT lock
 
     int sliceCount(int t, const model::Track& track) const noexcept
     {
@@ -69,6 +70,7 @@ struct SequencePart
         view.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
         view.maxBars = sh.maxSteps() / base::kStepsPerBar;
         view.programmed.reset();
+        retrigLocked.reset();
         view.generative = false;
         const auto& cells = pat.cells[static_cast<std::size_t>(t)];
         for (int s = 0; s < base::kStepsPerPattern; ++s)
@@ -92,7 +94,10 @@ struct SequencePart
             if (l.slot == model::LockSlot::Offset)
                 v.offset48 = static_cast<int>(std::lround(l.value));
             else if (l.slot == model::LockSlot::RetriggerCount)
+            {
                 v.retrigCount = static_cast<int>(std::lround(l.value));
+                retrigLocked.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
+            }
             else if (l.slot == model::LockSlot::RetriggerSpeed)
                 v.retrigSpeed = static_cast<int>(std::lround(l.value));
             else if (l.slot == model::LockSlot::Slice)
@@ -148,11 +153,11 @@ struct SequencePart
             const auto d = engine::seq::decide(spec, stored, phase, span, clock, seed, starts);
             if (! d.play)
                 cell.kind = StepKind::Empty;
-            else if (d.bare)
+            else if (d.bare || (d.hit && spec.route != 1 && cell.kind == StepKind::Param))
             {
                 cell.kind = StepKind::Full;
-                if (d.ratchet >= 2)
-                    cell.retrigCount = d.ratchet;
+                if (d.burst >= 2 && ! retrigLocked[static_cast<std::size_t>(s)]) // a RETRIGGER CNT lock wins
+                    cell.retrigCount = d.burst;
             }
         }
     }
@@ -200,8 +205,7 @@ struct SequencePart
 
         const auto spec = engine::seq::specFrom(gen);
         const int span = std::max(1, genView.loopLength);
-        const int effLen = spec.length == 0 ? std::clamp(span, 1, base::kStepsPerPattern)
-                                            : std::clamp(static_cast<int>(spec.length), 1, 32);
+        const int effLen = engine::seq::cellSteps(spec, span);
         genView.enabled = spec.enabled;
         genView.hits = spec.hits;
         genView.length = spec.length;
@@ -215,6 +219,11 @@ struct SequencePart
         genView.burst = spec.burst;
         genView.route = spec.route;
         genView.seed = spec.seed;
+        genView.cell = spec.cell;
+        if (const auto* r = model::genRhythm(spec.cell))
+            genView.cellName = r->name;
+        else
+            genView.cellName = spec.cell == model::kGenCellRandom ? "RANDOM" : "EUCLID";
 
         // Live chaos at current transport clock
         const auto live = engine::seq::woggleAt(spec, effLen, now, seed, starts);
@@ -271,12 +280,14 @@ struct SequencePart
         {
             std::uint32_t mask = 0;
             for (int i = 0; i < wheelN; ++i)
-                if (engine::seq::genHit(genView.liveHits, effLen, genView.liveRotate, part, i))
+                if (engine::seq::cellHit(spec, genView.liveHits, effLen, genView.liveRotate, part, i,
+                                         engine::seq::stepClock(now, i, effLen), seed, starts))
                     mask |= std::uint32_t {1} << i;
             genView.partMasks[static_cast<std::size_t>(part)] = mask;
         }
         for (int i = 0; i < wheelN; ++i)
-            if (engine::seq::genHit(spec.hits, effLen, spec.rotate, spec.part, i))
+            if (engine::seq::cellHit(spec, spec.hits, effLen, spec.rotate, spec.part, i,
+                                     engine::seq::stepClock(now, i, effLen), seed, starts))
                 genView.basePartMask |= std::uint32_t {1} << i;
 
         // Pattern-wide interaction (stored vs routed output) + wheel overlays
@@ -299,7 +310,8 @@ struct SequencePart
             else if (st)
                 genView.gated.set(su);
             genView.stepVel[su] = static_cast<std::uint8_t>(std::clamp(d.velocity, 0, 127));
-            genView.stepBurst[su] = static_cast<std::uint8_t>(d.ratchet);
+            const bool voiced = d.bare || (d.hit && spec.route != 1 && pat.cells[ti][su].trig == model::Trig::Param);
+            genView.stepBurst[su] = static_cast<std::uint8_t>(voiced ? d.burst : 0);
             if (phase < wheelN)
             {
                 const auto bit = std::uint32_t {1} << phase;

@@ -7,6 +7,7 @@
 #include "base/StepMask.h"
 
 #include <array>
+#include <string_view>
 #include <cstdint>
 
 namespace gui::screens
@@ -30,6 +31,8 @@ struct GenerateView
     int burst = 0;
     int route = 0; // 0 PLAY, 1 GATE, 2 ADD
     int seed = 0;  // 0 = LINK, 1..16
+    int cell = 0;  // 0 EUCLID, then the rhythms, then RANDOM (seq.gen.cell)
+    std::string_view cellName = "EUCLID"; // static text
 
     // Live Wogglebug state at current transport clock
     int liveHits = 4;

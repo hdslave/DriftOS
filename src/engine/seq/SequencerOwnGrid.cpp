@@ -132,6 +132,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
+            bool sounded = shot.bare;
             if (shot.bare)
             {
                 const auto velocity = shot.velocity;
@@ -139,6 +140,12 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 c.velocity = velocity;
                 c.kind = notes::NoteKind::On;
                 c.lockIndex = kNoLockIndex; // {} would claim lock 0
+            }
+            else if (shot.voice && c.kind == notes::NoteKind::LockOnly)
+            {
+                c.kind = notes::NoteKind::On; // a PARAM step the cell hits sounds, dressed in its locks
+                c.velocity = shot.velocity;
+                sounded = true;
             }
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
@@ -214,7 +221,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             e.ducks = c.kind != notes::NoteKind::LockOnly;
             e.locks = locks;
             e.dry = dry;
-            e.ratchet = shot.bare ? shot.ratchet : static_cast<std::uint8_t>(0);
+            e.ratchet = sounded ? shot.ratchet : static_cast<std::uint8_t>(0);
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             if (gate > 0.0f)
                 e.noteId = router.newNoteId();

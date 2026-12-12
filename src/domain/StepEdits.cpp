@@ -156,11 +156,16 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, long long clock, std
             clear.set(static_cast<std::size_t>(s));
             ++changed;
         }
-        else if (d.bare)
+        else if (d.bare || (d.hit && spec.route != 1 && c.trig == model::Trig::Param))
         {
+            // The cell's own hit, on an empty step or (PLAY, ADD) a PARAM step: a FULL trigger at the chaos's
+            // velocity. A burst becomes a RETRIGGER CNT lock, as the engine plays it (a lock already there wins).
             c.trig = model::Trig::Full;
             c.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
-            c.retrig = static_cast<std::uint8_t>(d.ratchet >= 2 ? d.ratchet : 0);
+            if (d.burst >= 2 && next.lock(s, static_cast<int>(track), model::LockSlot::RetriggerCount) == nullptr)
+                next.setLock(model::StepLock {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(track),
+                                              model::LockSlot::RetriggerCount, static_cast<double>(d.burst),
+                                              model::LockChange::Revert});
             ++changed;
         }
     }

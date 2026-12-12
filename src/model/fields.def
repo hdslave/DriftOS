@@ -53,6 +53,7 @@ APP_FIELD(GenerativeSettings, disturb, 9, "seq.gen.disturb")
 APP_FIELD(GenerativeSettings, burst,  10, "seq.gen.burst")
 APP_FIELD(GenerativeSettings, route,  11, "seq.gen.route")
 APP_FIELD(GenerativeSettings, seed,   12, "seq.gen.seed")
+APP_FIELD(GenerativeSettings, cell,   13, "seq.gen.cell")
 APP_MODEL_END(GenerativeSettings)
 
 APP_MODEL_STRUCT(SequencerSettings)

@@ -89,6 +89,7 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.burst = std::min<std::uint8_t>(g.burst, 100);
     g.route = std::min<std::uint8_t>(g.route, 2);
     g.seed = std::min<std::uint8_t>(g.seed, 16);
+    g.cell = std::min<std::uint8_t>(g.cell, static_cast<std::uint8_t>(model::kGenCells - 1));
     const auto s = static_cast<std::size_t>(scene & kSceneMask);
     const int t = track & kTrackMask;
     gen_[s][static_cast<std::size_t>(t)] = g;
@@ -107,7 +108,9 @@ Sequencer::GenShot Sequencer::genShot(int scene, int track, bool stored, int pha
     s.play = d.play;
     s.bare = d.bare;
     s.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
-    s.ratchet = static_cast<std::uint8_t>(std::clamp(d.ratchet, 0, 8));
+    // The cell sounds a hit itself on an empty step (bare) and, under PLAY and ADD, on a PARAM step: both may burst.
+    s.voice = d.hit && d.play && generative(scene, track).route != 1;
+    s.ratchet = static_cast<std::uint8_t>(std::clamp(d.burst, 0, 8));
     return s;
 }
 
@@ -579,6 +582,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             if (! stored && ! shot.play)
                 continue;
             StepCell c = row[static_cast<std::size_t>(t)];
+            bool sounded = shot.bare;
             if (shot.bare)
             {
                 const auto velocity = shot.velocity;
@@ -586,6 +590,12 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 c.velocity = velocity;
                 c.kind = notes::NoteKind::On;
                 c.lockIndex = kNoLockIndex; // {} would claim lock 0
+            }
+            else if (shot.voice && c.kind == notes::NoteKind::LockOnly)
+            {
+                c.kind = notes::NoteKind::On; // a PARAM step the cell hits sounds, dressed in its locks
+                c.velocity = shot.velocity;
+                sounded = true;
             }
             const int off = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
             const bool dry = (dryTracks >> t & 1u) != 0;
@@ -645,7 +655,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.ducks = c.kind != notes::NoteKind::LockOnly;
             e.locks = locks;
             e.dry = dry;
-            e.ratchet = shot.bare ? shot.ratchet : static_cast<std::uint8_t>(0);
+            e.ratchet = sounded ? shot.ratchet : static_cast<std::uint8_t>(0);
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)

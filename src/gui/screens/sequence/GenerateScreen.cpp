@@ -3,7 +3,7 @@
 // Template full, context bar trackContext. Parent: track.sequence (or the caller screen when opened via SHIFT+HOLD).
 //   - Top bar: ACTIVE (seq.gen.on) toggle lamp, ROUTE (PLAY / GATE / ADD), PART (BODY / ECHO / GHOST / HALF),
 //     WRITE STEPS (seq.gen.print), and STEP | GENERATE mode switcher (one tap back to track.sequence).
-//   - Left module (ZULARIC · EUCLIDEAN): circular polygon wheel with inner stored-step orbit, live playhead spoke,
+//   - Left module (ZULARIC · the CELL's name): circular polygon wheel with inner stored-step orbit, live playhead spoke,
 //     interactive center hub (tap toggles ACTIVE), perimeter touch rotation, and 4-part Zularic family matrix (tap
 //     any row to switch part).
 //   - Right module (WOGGLEBUG · CLOCKED CV): dual oscilloscope trace (stepped S&H + slewed/disturbed CV), clock tick
@@ -20,6 +20,7 @@
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ParamColumn.h"
+#include "params/Params.h"
 
 #include <algorithm>
 #include <array>
@@ -75,20 +76,6 @@ constexpr std::string_view kPartLabels[4] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr std::string_view kModeLabels[2] = {"STEP", "GENERATE"};
 constexpr const char* kRateNames[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
 constexpr int kPressedSeed = 10, kPressedBar = 11;
-
-int formatPrint(const void*, float, char* buf, int n) noexcept
-{
-    return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "WRITE");
-}
-const ColumnSpec kPrintColumn = [] {
-    ColumnSpec c;
-    c.label = "TO STEPS";
-    c.kind = ColumnSpec::Kind::Integer;
-    c.minValue = 0;
-    c.maxValue = 1;
-    c.format = &formatPrint;
-    return c;
-}();
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
 {
@@ -220,32 +207,14 @@ public:
         return false;
     }
 
-    // --- Knob strip (StripOwner): TO STEPS in SHIFT column 6, tab tap jumps back to SEQUENCE ---
+    // --- Knob strip (StripOwner): tab tap jumps back to SEQUENCE. WRITE STEPS is the top bar's button, not a knob, so
+    // a stray turn cannot rewrite the pattern.
     bool activateStripTab() override
     {
         if (host_ == nullptr)
             return false;
         host_->open("track.sequence");
         return true;
-    }
-    const ColumnSpec* stripSpec(std::string_view key) const override
-    {
-        return key == "seq.gen.print" ? &kPrintColumn : nullptr;
-    }
-    void stripColumn(int, ParamColumnModel& c) const override
-    {
-        if (c.spec == &kPrintColumn)
-            c.valueText = "WRITE";
-    }
-    bool stripTurn(int, const ColumnSpec& spec, int detents, bool) override
-    {
-        if (&spec == &kPrintColumn)
-        {
-            if (host_ != nullptr && detents != 0)
-                host_->command({"seq.gen.print", host_->state().selectedTrack - 1, 0, 0});
-            return true;
-        }
-        return false;
     }
 
 private:
@@ -271,6 +240,10 @@ private:
             v.burst = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.burst", t, 0)));
             v.route = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.route", t, 0))), 0, 2);
             v.seed = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.seed", t, 0)));
+            v.cell = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.cell", t, 0)));
+            if (const auto* spec = params::find("seq.gen.cell");
+                spec != nullptr && v.cell >= 0 && static_cast<std::size_t>(v.cell) < spec->enumLabels.size())
+                v.cellName = spec->enumLabels[static_cast<std::size_t>(v.cell)];
         }
         v.effectiveLength = v.length == 0 ? 16 : std::clamp(v.length, 1, 32);
         v.wheelSteps = std::clamp(v.effectiveLength, 1, GenerateView::kMaxWheelSteps);
@@ -362,10 +335,15 @@ private:
         draw::plotPanel(dl, p, kWheelPanel, tk::radiusM);
 
         // Header line
-        dl.text(kWheelPanel.x + 16, CapMid {kWheelPanel.y + 20}, Align::Left, TextStyleId::Label, p.text2,
-                "ZULARIC \xC2\xB7 EUCLIDEAN");
+        char cellHdr[40];
+        std::snprintf(cellHdr, sizeof cellHdr, "ZULARIC \xC2\xB7 %.*s", static_cast<int>(v.cellName.size()),
+                      v.cellName.data());
+        dl.text(kWheelPanel.x + 16, CapMid {kWheelPanel.y + 20}, Align::Left, TextStyleId::Label, p.text2, cellHdr);
         char hdr[48];
-        if (v.hitDelta != 0 || v.rotDelta != 0)
+        const bool rhythm = v.cell != 0 && v.cellName != "RANDOM";
+        if (rhythm)
+            std::snprintf(hdr, sizeof hdr, "%d STEPS \xC2\xB7 ROT %d", v.effectiveLength, v.liveRotate);
+        else if (v.hitDelta != 0 || v.rotDelta != 0)
             std::snprintf(hdr, sizeof hdr, "%d\xE2\x86\x92%d / %d \xC2\xB7 ROT %+d", v.hits, v.liveHits,
                           v.effectiveLength, v.liveRotate);
         else
@@ -935,7 +913,7 @@ void registerGenerate(ScreenRegistry& screens, BodyRegistry& bodies)
                                        "seq.gen.woggle", "seq.gen.rate"},
                                       1u << 4,
                                       {"seq.gen.smooth", "seq.gen.disturb", "seq.gen.burst", "seq.gen.route",
-                                       "seq.gen.seed", "seq.gen.print"},
+                                       "seq.gen.seed", "seq.gen.cell"},
                                       "GENERATE SHIFT"}});
 }
 } // namespace gui::screens

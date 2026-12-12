@@ -292,7 +292,8 @@ private:
     struct GenShot
     {
         bool play = false, bare = false;
-        std::uint8_t velocity = 100, ratchet = 0;
+        bool voice = false; // the cell's own hit (PLAY or ADD): voices an empty or PARAM step
+        std::uint8_t velocity = 100, ratchet = 0; // ratchet: the burst, for a hit the cell voices
     };
     GenShot genShot(int scene, int track, bool stored, int phase, int span, long long clock) const noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
