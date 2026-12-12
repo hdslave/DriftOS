@@ -479,9 +479,13 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
                             mixSteady && byp_.state() != dsp::MuteSmoother::Ramp;
         const bool quietOut = wetQuiet && quietBlock(l, r);
         quietBlocks_ = steady && quietOut ? std::min(quietBlocks_ + 1, kQuietBlocksCap) : 0;
-        asleep_ = quietBlocks_ >= kSleepBlocks &&
-                  static_cast<std::int64_t>(quietBlocks_) * base::kBlockFrames >=
-                      quietWindowFrames(cur_, effects_[static_cast<std::size_t>(cur_)].get());
+        if (quietBlocks_ >= kSleepBlocks)
+        {
+            const int window = quietWindowFrames(cur_, effects_[static_cast<std::size_t>(cur_)].get());
+            // An infinite tail stays active even after INT32_MAX silent frames.
+            asleep_ = window != EffectBase::kNeverQuiet &&
+                      static_cast<std::int64_t>(quietBlocks_) * base::kBlockFrames >= window;
+        }
     }
     else
         quietBlocks_ = 0;
