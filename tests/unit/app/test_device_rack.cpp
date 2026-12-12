@@ -295,27 +295,32 @@ TEST_CASE("the rack's body focus moves to a stop the next track's device has, wh
         host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
         draw();
     };
-    // A focus ring on the effect's option row (y 240) or below: the commands draw::focusRing gives in the shell's
-    // theme, for an item at any place (the rack's keys are at y 154, its devices at y 198).
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::Light,
+                               gui::theme::Skin::DriftOS);
+    CAPTURE(static_cast<int>(skin));
+    shell.state().skin = skin;
+    // Classic snaps each edge to the panel grid. Draw the reference ring at the option's actual
+    // position, since moving one drawn at the origin can change the size and the corner pixels.
     const auto bodyRing = [&] {
-        gui::DrawList ring;
-        gui::draw::focusRing(ring, gui::theme::palette(shell.state().skin), {0, 0, 192, 80}, gui::tokens::radiusS);
-        const auto want = ring.commands();
         const auto got = dl.commands();
-        REQUIRE_FALSE(want.empty());
-        for (std::size_t i = 0; i + want.size() <= got.size(); ++i)
+        const auto same = [](const auto& a, const auto& b) {
+            return a.op == b.op && a.argb == b.argb && a.strokeWidth == b.strokeWidth &&
+                   a.rect.x == b.rect.x && a.rect.y == b.rect.y && a.rect.w == b.rect.w && a.rect.h == b.rect.h;
+        };
+        gui::DrawList ring;
+        for (int column = 0; column < 6; ++column)
         {
-            const float dx = got[i].rect.x - want[0].rect.x, dy = got[i].rect.y - want[0].rect.y;
-            bool same = dy >= 240; // dy: the item's own y
-            for (std::size_t j = 0; j < want.size() && same; ++j)
+            const float x = 24.0f + 208.0f * static_cast<float>(column);
+            for (float height : {80.0f, 56.0f}) // full cell or segmented control, bottom at 320 + rack drop
             {
-                const auto& a = got[i + j];
-                const auto& b = want[j];
-                same = a.op == b.op && a.argb == b.argb && a.strokeWidth == b.strokeWidth &&
-                       a.rect.x == b.rect.x + dx && a.rect.y == b.rect.y + dy;
+                ring.clear();
+                gui::draw::focusRing(ring, gui::theme::palette(skin), {x, 334.0f - height, 192, height},
+                                     gui::tokens::radiusS);
+                const auto want = ring.commands();
+                REQUIRE_FALSE(want.empty());
+                if (std::search(got.begin(), got.end(), want.begin(), want.end(), same) != got.end())
+                    return true;
             }
-            if (same)
-                return true;
         }
         return false;
     };

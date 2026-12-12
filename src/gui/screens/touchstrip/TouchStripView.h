@@ -26,11 +26,13 @@ struct TouchStripView
     std::array<std::array<Place, kPlaces>, kAftertouchMappingBank + 1> user {};
     bool contact = false; // a finger on the strip (any mode)
     int position = 0;     // 0 (bottom) … 127 (top) while touched
-    // SELECT PARAMETER's choices (static storage: the popup keeps the views), grouped by module; ribbon.assignItem's
-    // c is the index into it. selectedSet / selectedPlace = the last ribbon.selectPlace.
+    // SELECT PARAMETER's choices grouped by module. Only the labels depend on the selected track.
+    // ribbon.assignItem's c is the index into it. selectedSet / selectedPlace = the last ribbon.selectPlace.
     struct Target
     {
-        std::string_view key, label, group;
+        std::string_view key;
+        std::string label;
+        std::string_view group;
     };
     std::vector<Target> targets;
     int selectedSet = 0, selectedPlace = 0;

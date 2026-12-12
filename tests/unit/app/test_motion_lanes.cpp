@@ -1,4 +1,4 @@
-// RECORDED MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
+// MOTION and the M badges (ported from tristantinus's SP-16 APP, its own design): the "motion.lanes" view of
 // the selected track's MOTION RECORD lanes (names, the playback's own line, ON / OFF), its commands (toggle, clear one,
 // clear all; one undo step each), the badges' lane lookup (catalogue keys, an insert's knob keys) and their taps on a
 // knob column, a HOME tile and a MIXER strip; the REC-off take-over of a playing lane (engine and badge), the SEQUENCE
@@ -120,7 +120,7 @@ struct Blocks
 };
 } // namespace
 
-TEST_CASE("RECORDED MOTION: the lanes of the track in the pattern with the line they play", "[app][motion-lanes]")
+TEST_CASE("MOTION: the lanes of the track in the pattern with the line they play", "[app][motion-lanes]")
 {
     Area a;
     auto& lanes = doc(a.bus).scenes[0].tracks[0].motion;
@@ -151,7 +151,7 @@ TEST_CASE("RECORDED MOTION: the lanes of the track in the pattern with the line 
     CHECK(v.rows[2].name == "CC2 P1");
 }
 
-TEST_CASE("RECORDED MOTION: ON / OFF, CLEAR and CLEAR ALL are undo steps", "[app][motion-lanes]")
+TEST_CASE("MOTION: ON / OFF, CLEAR and CLEAR ALL are undo steps", "[app][motion-lanes]")
 {
     Area a;
     auto& lanes = doc(a.bus).scenes[0].tracks[0].motion;
@@ -180,7 +180,7 @@ TEST_CASE("RECORDED MOTION: ON / OFF, CLEAR and CLEAR ALL are undo steps", "[app
     REQUIRE(a.bus.undo());
     CHECK(track.motion.size() == 3);
 
-    // A badge's tap: RECORDED MOTION asked to select the lane; SHIFT clears it.
+    // A badge's tap: MOTION asked to select the lane; SHIFT clears it.
     const auto before = a.view().focusRequest;
     CHECK(a.cmd("motion.open", 0, 2, 0));
     CHECK(a.view().focusLane == 2);
@@ -189,7 +189,7 @@ TEST_CASE("RECORDED MOTION: ON / OFF, CLEAR and CLEAR ALL are undo steps", "[app
     CHECK(track.motion.size() == 2);
 }
 
-TEST_CASE("RECORDED MOTION: HOME summaries mark a track with a lane in the current pattern", "[app][motion-lanes]")
+TEST_CASE("MOTION: HOME summaries mark a track with a lane in the current pattern", "[app][motion-lanes]")
 {
     edit::CommandBus bus;
     auto& lanes = doc(bus).scenes[0].tracks[2].motion;
@@ -204,7 +204,7 @@ TEST_CASE("RECORDED MOTION: HOME summaries mark a track with a lane in the curre
     CHECK(st.tracks[2].motion == 1);
 }
 
-TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open RECORDED MOTION; SHIFT asks, then clears",
+TEST_CASE("M badges: a knob column, a HOME tile and a MIXER strip open MOTION; SHIFT asks, then clears",
           "[app][motion-lanes]")
 {
     edit::CommandBus bus;
@@ -718,7 +718,7 @@ TEST_CASE("M badges: a taken-over lane's badge is dim: the accent's weak fill un
     CHECK(dl.commands()[0].argb == p.accent);
 }
 
-TEST_CASE("RECORDED MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps with recorded movement",
+TEST_CASE("MOTION: TRACK MENU's SEQUENCE card underlines the shown bar's steps with recorded movement",
           "[app][motion-lanes]")
 {
     edit::CommandBus bus;
@@ -792,4 +792,303 @@ TEST_CASE("TRACK TYPE: a new type drops the track's recordings in the scene, one
     std::stringstream text;
     text << in.rdbuf();
     CHECK(text.str().find("TRACK TYPE change: 2 motion lane(s) of track 2 dropped") != std::string::npos);
+}
+
+TEST_CASE("AUTOMATION and TRACK MENU show recorded lanes in the parameter list",
+          "[app][motion-lanes]")
+{
+    app::EngineHost engine {2, 0, 44100.0};
+    edit::CommandBus bus;
+    bus.setApplyHook([&engine](const edit::ChangeSet& c, const model::Project& p) { engine.sync().apply(c, p); });
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].motionRec = true;
+    bus.replaceProject(std::move(project));
+    app::GuiHost gui {bus, &engine, ""};
+    auto& shell = gui.shell();
+    auto& values = shell.values();
+    const auto scope = shell.state().trackScope(1);
+    Blocks blocks {engine};
+    double now = 1000;
+    engine::UiFeed feed {};
+    const auto frame = [&] {
+        feed = engine.feed();
+        gui.surface().frame(now += 16, &feed);
+    };
+    gui.surface().performer().toggleRecArm();
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Play));
+    for (int i = 0; i < 400 && engine.feed().heardPpq < 0.5; ++i)
+    {
+        blocks.run(16);
+        frame();
+    }
+    REQUIRE(engine.feed().playing);
+    values.set("track.volume", scope, 64);
+    values.set("env.attack", scope, 40);
+    frame();
+
+    const auto& track = bus.project().scenes[0].tracks[0];
+    REQUIRE(track.motion.size() == 2);
+
+    const auto* mv = static_cast<const gui::screens::MotionView*>(gui.router().view("motion"));
+    REQUIRE(mv != nullptr);
+    CHECK(mv->recordedLanes == 2);
+    CHECK(mv->isRecorded(static_cast<int>(model::LockSlot::Volume)));
+    CHECK(mv->isRecorded(static_cast<int>(model::LockSlot::Attack)));
+
+    const auto textsOf = [&] {
+        gui::DrawList draw;
+        shell.frame(draw, now += 1000);
+        draw.clear();
+        shell.frame(draw, now += 1000);
+        std::vector<std::string> texts;
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Text)
+                texts.emplace_back(draw.textOf(c));
+        return texts;
+    };
+    const auto hasText = [](const std::vector<std::string>& texts, std::string_view needle) {
+        return std::any_of(texts.begin(), texts.end(),
+                           [&](const std::string& t) { return t.find(needle) != std::string::npos; });
+    };
+
+    REQUIRE(shell.open("track.menu"));
+    auto menuTexts = textsOf();
+    CHECK(hasText(menuTexts, "2 PARAMS"));
+    CHECK_FALSE(hasText(menuTexts, "NO AUTOMATION"));
+
+    REQUIRE(shell.open("track.motion"));
+    auto motionTexts = textsOf();
+    CHECK_FALSE(hasText(motionTexts, "NO AUTOMATION ON THIS TRACK"));
+    CHECK(hasText(motionTexts, "VOLUME"));
+    CHECK(hasText(motionTexts, "ATTACK"));
+
+    // End the recording pass before testing CLEAR PARAMETER undo.
+    REQUIRE(engine.bridge().transport(engine::TransportCmd::Stop));
+    blocks.run(4);
+    frame();
+
+    // One parameter with both a step lock and a recorded curve counts once and clears in one undo step.
+    doc(bus).scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Volume, 72.0});
+    mv = static_cast<const gui::screens::MotionView*>(gui.router().view("motion"));
+    REQUIRE(mv != nullptr);
+    CHECK(mv->recordedLanes == 1);
+    CHECK(gui.router().command({"motion.clear", 0, static_cast<int>(model::LockSlot::Volume), -1}));
+    CHECK(track.motion.size() == 1);
+    CHECK(track.motion[0].param == "env.attack");
+    CHECK(bus.project().scenes[0].patterns[0].locks.empty());
+    REQUIRE(bus.undo());
+    CHECK(track.motion.size() == 2);
+    CHECK(bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::Volume) != nullptr);
+
+    // Recorded-only lanes without a LockSlot (e.g. CC3) also appear and clear cleanly.
+    doc(bus).scenes[0].tracks[0].motion.push_back(lane("midi.cc3.p1", 0, {{0, 1000, {}}, {4, 8000, {}}}));
+    motionTexts = textsOf();
+    CHECK(hasText(motionTexts, "CC3 P1"));
+    CHECK(gui.router().command({"motion.clear", 0, -1, 2}));
+    CHECK(track.motion.size() == 2);
+
+    // A stale recorded-only index must not clear a lane from a different pattern.
+    doc(bus).scenes[0].tracks[0].motion.push_back(lane("midi.cc3.p1", 1, {{0, 1000, {}}}));
+    gui.router().command({"motion.clear", 0, -1, 2});
+    CHECK(track.motion.size() == 3);
+
+    // CLEAR ALL removes every step lock and recorded lane in the current pattern as one undo step.
+    {
+        Area a;
+        doc(a.bus).scenes[0].tracks[0].motion.push_back(lane("track.volume", 0, {{0, 10, {}}, {8, 90, {}}}));
+        doc(a.bus).scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Pan, 20.0});
+        REQUIRE(a.cmd("motion.confirmClearAll", 0, 2, 0));
+        CHECK(a.bus.project().scenes[0].tracks[0].motion.empty());
+        CHECK(a.bus.project().scenes[0].patterns[0].locks.empty());
+        REQUIRE(a.bus.undo());
+        CHECK(a.bus.project().scenes[0].tracks[0].motion.size() == 1);
+        CHECK(a.bus.project().scenes[0].patterns[0].locks.size() == 1);
+    }
+}
+
+TEST_CASE("AUTOMATION: four touch rows scroll, draw and zoom on the selected parameter", "[app][motion-lanes]")
+{
+    using Slot = model::LockSlot;
+    using Kind = hal::ControlEvent::Kind;
+    edit::CommandBus bus;
+    auto& pattern = doc(bus).scenes[0].patterns[0];
+    for (auto slot : {Slot::Volume, Slot::Pitch, Slot::Pan, Slot::SendAmount, Slot::Attack})
+        pattern.setLock({0, 0, slot, 10.0});
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList draw;
+    const auto frame = [&] {
+        draw.clear();
+        shell.frame(draw, now += 1000);
+    };
+    const auto shows = [&](std::string_view text) {
+        return std::any_of(draw.commands().begin(), draw.commands().end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == text;
+        });
+    };
+    REQUIRE(shell.open("track.menu"));
+    frame();
+    tap(host, 100, 600, now); // lower edge of the 64-high AUTOMATION bar
+    REQUIRE(shell.current().id == "track.motion");
+    frame();
+    CHECK(shows("AUTOMATION"));
+    CHECK(shows("1–4 / 5"));
+    CHECK_FALSE(shows("ATTACK"));
+
+    // Bottom of row four: a name tap only selects. The next detent brings ATTACK into the same row.
+    tap(host, 72, 528, now);
+    CHECK(pattern.locks.size() == 5);
+    shell.dispatch({Kind::Turn, hal::Control::Selector, 1}, ++now);
+    frame();
+    REQUIRE(shows("2–5 / 5"));
+    CHECK(shows("ATTACK"));
+    tap(host, 362, 528, now); // step 2, below the plot but inside the row
+    const auto* point = pattern.lock(1, 0, Slot::Attack);
+    REQUIRE(point != nullptr);
+    CHECK(point->value == 0);
+    CHECK(pattern.lock(1, 0, Slot::SendAmount) == nullptr);
+    tap(host, 422, 454, now); // the gap between the third and fourth rows
+    CHECK(pattern.locks.size() == 6);
+
+    shell.dispatch({Kind::Press, hal::Control::SelectorPush}, ++now);
+    frame();
+    CHECK(shows("BACK: ALL PARAMETERS"));
+    shell.back();
+    frame();
+    CHECK(shows("2–5 / 5"));
+    tap(host, 1144, 584, now);
+    REQUIRE(shell.current().id == "track.motionLanes");
+    frame();
+    CHECK(shows("NO MOTION ON THIS TRACK IN THIS PATTERN"));
+}
+
+TEST_CASE("AUTOMATION: a stroke cannot follow a row onto another parameter, track or pattern", "[app][motion-lanes]")
+{
+    using Slot = model::LockSlot;
+    using Touch = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    auto& scene = doc(bus).scenes[0];
+    auto& pattern = scene.patterns[0];
+    pattern.setLock({0, 0, Slot::Pan, 10.0});
+    pattern.setLock({0, 1, Slot::Pan, 10.0});
+    scene.patterns[1].setLock({0, 0, Slot::Pan, 10.0});
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.motion"));
+    double now = 1000;
+    gui::DrawList draw;
+    shell.frame(draw, ++now);
+    host.touch({Touch::Down, 226, 145}, ++now);
+    REQUIRE(pattern.lock(1, 0, Slot::Pan) != nullptr);
+    SECTION("same lane fills every step crossed")
+    {
+        host.touch({Touch::Move, 340, 170}, ++now);
+        host.touch({Touch::Up, 340, 170}, ++now);
+        for (int step = 1; step <= 4; ++step)
+            CHECK(pattern.lock(step, 0, Slot::Pan) != nullptr);
+        return;
+    }
+    SECTION("pad selects a different track") { shell.selectTrack(2); }
+    SECTION("pattern switches") { shell.state().pattern = 2; }
+    SECTION("a new lane takes the row") { pattern.setLock({0, 0, Slot::Volume, 90.0}); }
+    host.touch({Touch::Move, 340, 170}, ++now);
+    host.touch({Touch::Up, 340, 170}, ++now);
+    CHECK(pattern.lock(4, 1, Slot::Pan) == nullptr);
+    CHECK(scene.patterns[1].lock(4, 0, Slot::Pan) == nullptr);
+    CHECK(pattern.lock(4, 0, Slot::Volume) == nullptr);
+}
+
+TEST_CASE("AUTOMATION: a pending CLEAR ALL never clears another pattern or project", "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    auto& scene = doc(bus).scenes[0];
+    scene.patterns[0].setLock({0, 0, model::LockSlot::Volume, 10.0});
+    scene.patterns[1].setLock({0, 0, model::LockSlot::Pan, 20.0});
+    scene.tracks[0].motion.push_back(lane("track.pan", 1, {{0, 20, {}}}));
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.motion"));
+    REQUIRE(host.router().command({"motion.confirmClearAll", 0, 1}));
+    auto* message = dynamic_cast<gui::Message*>(shell.topPopup());
+    REQUIRE(message != nullptr);
+    SECTION("same pattern clears only the displayed data")
+    {
+        message->press(1);
+        CHECK(scene.patterns[0].locks.empty());
+        CHECK(scene.patterns[1].locks.size() == 1);
+        CHECK(scene.tracks[0].motion.size() == 1);
+        REQUIRE(bus.undo());
+        CHECK(scene.patterns[0].locks.size() == 1);
+    }
+    SECTION("pattern changes")
+    {
+        shell.state().pattern = 2;
+        message->press(1);
+        CHECK(scene.patterns[1].locks.size() == 1);
+        CHECK(scene.tracks[0].motion.size() == 1);
+    }
+    SECTION("project is replaced")
+    {
+        auto next = model::newProject();
+        next->scenes[0].patterns[0].setLock({0, 0, model::LockSlot::Volume, 30.0});
+        bus.replaceProject(std::move(next));
+        message->press(1);
+        CHECK(bus.project().scenes[0].patterns[0].locks.size() == 1);
+    }
+}
+
+TEST_CASE("AUTOMATION and MOTION read the recorded curves once per frame", "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    const gui::screens::MotionLaneRow rows[] = {{0, "CC3 P1"}, {1, "CC3 P2"}, {2, "CC3 P3"}, {3, "CC3 P4"}};
+    gui::screens::MotionLanesView view;
+    view.rows = rows;
+    int reads = 0;
+    host.router().addView("motion.lanes", [&] {
+        ++reads;
+        return &view;
+    });
+    gui::DrawList draw;
+    double now = 1000;
+    for (const auto id : {"track.motion", "track.motionLanes"})
+    {
+        INFO(id);
+        REQUIRE(host.shell().open(id));
+        reads = 0;
+        draw.clear();
+        host.shell().frame(draw, now += 1000);
+        CHECK(reads == 1);
+    }
+}
+
+TEST_CASE("AUTOMATION: the knob and a new point start at the recorded value under the cursor", "[app][motion-lanes]")
+{
+    edit::CommandBus bus;
+    auto& scene = doc(bus).scenes[0];
+    scene.tracks[0].motion.push_back(lane("track.volume", 0, {{0, 24, {}}, {2, 64, {}}}));
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    REQUIRE(shell.open("track.motion"));
+    gui::DrawList draw;
+    double now = 1000;
+    shell.frame(draw, ++now);
+    const auto& volume = shell.strip().model().columns[1];
+    REQUIRE(volume.spec != nullptr);
+    REQUIRE(volume.value == 24.0f);
+    CHECK_FALSE(volume.locked);
+    using Kind = hal::ControlEvent::Kind;
+    shell.dispatch({Kind::Press, hal::Control::SelectorPush}, ++now); // zoom
+    shell.dispatch({Kind::Turn, hal::Control::Selector, 1}, ++now); // midway between both recorded points
+    draw.clear();
+    shell.frame(draw, ++now);
+    CHECK(volume.value == 44.0f);
+    shell.dispatch({Kind::Press, hal::Control::SelectorPush}, ++now);
+    const auto* point = scene.patterns[0].lock(1, 0, model::LockSlot::Volume);
+    REQUIRE(point != nullptr);
+    CHECK(point->value == 44.0);
+    draw.clear();
+    shell.frame(draw, ++now);
+    CHECK(volume.locked);
 }

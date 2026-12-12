@@ -140,11 +140,11 @@ struct PadLamp
 LampState padLamp(LampPadMode, const PadLamp&) noexcept;
 
 // UI-153: the step keys of the shown bar on the selected track (step entry). trig per step: 0 none, 1 FULL (on),
-// 2 HALF (dim), 3 PARAM; locked bit k = step k + 1 holds locks: a locked trigger breathes in the track colour, locks
-// without a trigger (PARAM, or a trigger toggled off) are dim white, so every edited step shows. playStep = 1…16
-// within the shown bar while playing, else 0 (white).
-void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint32_t trackRgb,
-                       int playStep, LampFrame&) noexcept;
+// 2 HALF (dim), 3 PARAM. A locked trigger breathes in the track colour. On steps without a note, motion bit k
+// lights key k + 1 dim white (PARAM, locks or recorded movement when MOTION STEP LEDS is ON).
+// playStep = 1…16 within the shown bar while playing, else 0. The playhead always wins (bright white).
+void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint16_t motion,
+                       std::uint32_t trackRgb, int playStep, LampFrame&) noexcept;
 // UI-154/161: PATTERN mode (the current scene's patterns) and SCENE mode (scenes): one state per key (Chained: a
 // pattern of the pattern chain, dim white).
 enum class SlotState : std::uint8_t { Empty, Recorded, Current, Pending, Chained };

@@ -223,6 +223,8 @@ public:
     std::pair<int, int> trackLoop(int scene, int pattern, int track) const noexcept;
     int stepTrig(int scene, int pattern, int track, int step) const noexcept; // 0 off, 1 full, 2 half, 3 param
     bool hasLocks(int scene, int pattern, int track, int step) const noexcept;
+    // Bit k marks a point of an enabled MOTION RECORD lane on key k + 1 of the given 0-based bar.
+    std::uint16_t recordedMotionKeys(int scene, int pattern, int track, int bar) const noexcept;
     int sceneColour(int scene) const noexcept; // the scene colour 0–15
     bool scaleRoot(int scene, int track, int pad) const noexcept; // SCALE pads: pad plays a root note of the track's scale
 

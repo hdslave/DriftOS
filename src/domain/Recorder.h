@@ -103,9 +103,9 @@ struct StripTake
     std::uint16_t targets = 0; // bit t = the strip's PITCH / USER act on track t now (the engine's)
 };
 
-// What MOTION RECORD records on a track (its knobs, controllers and the strip): VOLUME, PAN, SEND, PITCH and the insert
-// FX knobs; on a MIDI / AS-1 track also its MIDI rows (PITCH BEND, AFTER TOUCH, the CC1–CC4 values), each only while
-// it is ACTIVE and its page is not bypassed (what is not sent is not recorded).
+// What MOTION RECORD records on a track (its knobs, controllers and the strip): VOLUME, PAN, SEND, PITCH, AMP
+// ENVELOPE, GRAIN / WAVE and the insert FX knobs; on a MIDI / AS-1 track also its MIDI rows (PITCH BEND, AFTER TOUCH,
+// the CC1–CC4 values), each only while it is ACTIVE and its page is not bypassed (what is not sent is not recorded).
 bool motionRecordable(const model::Project&, int scene, int track, std::string_view key) noexcept;
 
 class Recorder
@@ -146,7 +146,7 @@ public:
     void motionFrame(const MotionClock*, double nowMs);
     int motionMoves() const noexcept { return static_cast<int>(moves_.size()); }
     // A move of (scene, pattern, track, key) records now (its hold has not ended; an empty key = any of the track's):
-    // RECORDED MOTION's and the M badges' RECORDING mark.
+    // MOTION's and the M badges' RECORDING mark.
     bool moving(int scene, int pattern, int track, std::string_view key) const noexcept;
     // A move in `scene` began (true) or was forgotten (false): its lane is not played meanwhile.
     std::function<void(int scene, int track, std::string_view key, bool live)> onLive;

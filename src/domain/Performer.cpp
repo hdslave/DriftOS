@@ -727,6 +727,21 @@ bool Performer::hasLocks(int scene, int pattern, int track, int step) const noex
     return it != locks.end() && it->step == first.step && it->track == first.track;
 }
 
+std::uint16_t Performer::recordedMotionKeys(int scene, int pattern, int track, int bar) const noexcept
+{
+    if (bar < 0 || bar >= base::kBarsPerPattern)
+        return 0;
+    const int first = bar * base::kStepsPerBar;
+    const int end = std::min(first + base::kStepsPerBar, patternLength(scene, pattern));
+    std::uint16_t keys = 0;
+    for (const auto& lane : trackAt(bus_.project(), scene, track).motion)
+        if (lane.pattern == pattern && lane.enabled)
+            for (const auto& point : lane.points)
+                if (point.position >= first && point.position < end)
+                    keys |= static_cast<std::uint16_t>(1u << (static_cast<int>(point.position) - first));
+    return keys;
+}
+
 int Performer::sceneColour(int scene) const noexcept
 {
     const int c = bus_.project().scenes[static_cast<std::size_t>(wrap(scene, base::kScenes))].colour;
