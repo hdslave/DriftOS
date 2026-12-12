@@ -302,3 +302,24 @@ TEST_CASE("sp16app: a drum map's machine names are noted", "[universal][sp16app]
     restoreTristanInline(off, *plain.value().project, &quiet);
     CHECK(quiet.items().empty());
 }
+
+TEST_CASE("EMBER16: unsupported fields are reported once per feature", "[universal][sp16app][shared]")
+{
+    const Node pattern {"PatternData0", {{"sp16appPatternLength", Var::ofInt(160)},
+                                         {"sp16appSteps", Var::ofBinary({})},
+                                         {"sp16appMutes", Var::ofInt(1)},
+                                         {"sp16appSolos", Var::ofInt(2)},
+                                         {"sp16appEuclid", Var::ofInt(3)}}, {}};
+    const Node stock {"ProjectData", {{"sp16xPluginFx0", Var::ofString("Other")},
+                                       {"sp16xPluginFx1", Var::ofString("Another")}},
+                      {{"SceneData0", {}, {pattern}}, {"sp16xBanks", {}, {}}}};
+    auto project = model::newProject();
+    MigrationReport report;
+    for (int pass = 0; pass < 2; ++pass)
+        restoreTristanInline(stock, *project, &report);
+    CHECK(report.count(Severity::Lost) == 7);
+    for (const auto* key : {"sp16appPatternLength", "sp16appSteps", "sp16appMutes", "sp16appSolos", "sp16appEuclid",
+                            "sp16xPluginFx", "sp16xBanks"})
+        CHECK(report.toText().find(key) != std::string::npos);
+    CHECK(report.toText().find("step word 25") == std::string::npos);
+}

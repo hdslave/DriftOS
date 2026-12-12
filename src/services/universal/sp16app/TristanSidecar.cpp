@@ -286,6 +286,48 @@ void note(MigrationReport* report, Severity s, std::string path, std::string sto
     report->add(s, std::move(path), std::move(stock), std::move(mapped), std::move(rule), e);
 }
 
+// Only report extensions present in this file. The same key can occur on many patterns and again in the sidecar.
+void noteUnsupported(const Node& root, const model::Project& project, MigrationReport& report)
+{
+    constexpr std::string_view fields[] = {"sp16appPatternLength", "sp16appSteps", "sp16appMutes", "sp16appSolos",
+                                           "sp16appEuclid", "sp16xBanks"};
+    std::set<std::string_view> found;
+    bool ember = false;
+    const auto check = [&](std::string_view key) {
+        if (key.starts_with("sp16app") || key.starts_with("sp16x"))
+            ember = true;
+        if (std::ranges::find(fields, key) != std::end(fields))
+            found.insert(key);
+        if (key.starts_with("sp16xPluginFx"))
+            found.insert("sp16xPluginFx");
+    };
+    const auto visit = [&](const auto& self, const Node& node) -> void {
+        check(node.type);
+        for (const auto& prop : node.props)
+            check(prop.first);
+        for (const auto& c : node.children)
+            self(self, c);
+    };
+    visit(visit, root);
+    for (const auto key : found)
+        note(&report, Severity::Lost, "EMBER16", std::string(key), "not available here",
+             "kept in the source, not applied to playback");
+    if (! ember)
+        return;
+    // Word 25 (slot 22 after the three record headers) is also a stock lock. Its presence alone cannot
+    // identify an EMBER16 probability. Keep the stock reading and flag the ambiguity once.
+    for (const auto& scene : project.scenes)
+        for (const auto& pattern : scene.patterns)
+            for (const auto& lock : pattern.locks)
+                if (lock.slot == model::LockSlot::Slice || lock.slot == model::LockSlot::Cc2P6)
+                {
+                    note(&report, Severity::Info, "EMBER16", "step word 25", "stock SLICE or CC2 P6",
+                         "this word can also mean EMBER16 probability, which DriftOS cannot identify reliably",
+                         Evidence::Assumed);
+                    return;
+                }
+}
+
 // SP-16 APP clips TRANSIENT's output after its MIX; here CLIP is inside the effect, before the slot's MIX. They differ
 // only with CLIP on and MIX below 100 %, on the knob or (an insert's) in a step lock.
 void noteTransientClip(MigrationReport* report, const model::EffectSlot& slot, const std::string& where,
@@ -301,7 +343,7 @@ void noteTransientClip(MigrationReport* report, const model::EffectSlot& slot, c
                 below |= l.track == track && l.slot == model::fxLockSlot(unit, static_cast<int>(kMix)) && l.value < 1.0;
     if (below)
         note(report, Severity::Approx, where + " › TRANSIENT", "CLIP after MIX", "CLIP before MIX",
-             "SP-16 APP soft-clips the mixed signal; here the effect clips before the slot's MIX");
+             "EMBER16 soft-clips the mixed signal before output. DriftOS clips before the slot's MIX.");
 }
 
 std::string modulationTarget(int id)
@@ -698,6 +740,8 @@ int controls(const Node* page, std::span<model::MidiControl> bank, bool& bypass)
 
 int restoreTristanInline(const Node& stock, model::Project& p, MigrationReport* report)
 {
+    if (report)
+        noteUnsupported(stock, p, *report);
     int applied = 0;
     const bool bothBuses = string(&stock, "sp16BusFx") == "BOTH";
     if (bothBuses)
@@ -972,7 +1016,7 @@ Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& 
     const auto* fingerprints = child(&sc, "Fp");
     if (sc.type != "Sp16xSidecar" || integer(&sc, "v") != 1 || extras == nullptr ||
         fingerprints == nullptr || fingerprints->children.empty())
-        return R::failure("The Tristan sidecar is not version 1");
+        return R::failure("Expected an EMBER16 version 1 sidecar");
 
     // The extension records identify fields and children omitted from the saved fingerprint.
     ExtrasMask mask;
@@ -996,11 +1040,11 @@ Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& 
         const std::string name(string(&u, "n"));
         const auto code = string(&u, "h");
         if (u.type != "U" || code.empty())
-            return R::failure("A Tristan sidecar fingerprint is invalid");
+            return R::failure("An EMBER16 sidecar fingerprint is invalid");
         std::uint64_t expected = 0;
         const auto h = std::from_chars(code.data(), code.data() + code.size(), expected, 16);
         if (h.ec != std::errc{} || h.ptr != code.data() + code.size())
-            return R::failure("A Tristan sidecar fingerprint is invalid");
+            return R::failure("An EMBER16 sidecar fingerprint is invalid");
         const auto found = actual.find(name);
         const bool match = found != actual.end() && found->second == expected;
         if (match)
@@ -1013,7 +1057,7 @@ Result<int> restoreTristanSidecar(std::span<const std::byte> bytes, const Node& 
     }
     if (matches.size() != fingerprints->children.size() &&
         (matchingDistinctive == 0 || matchingDistinctive * 2 < distinctive))
-        return R::failure("The Tristan sidecar does not match this stock project");
+        return R::failure("The EMBER16 sidecar does not match this stock project");
     for (const auto& e : extras->children)
     {
         const auto path = string(&e, "p");

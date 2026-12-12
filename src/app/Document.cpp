@@ -54,6 +54,12 @@ fs::path onUsb(const base::os::OpenDirectory& directory, const Document::UsbVolu
         return {};
     return fs::path(directory.path()) / relative;
 }
+
+// Whether a save of `dirty` writes chunk `i` of store::OpenedProject::unknownValues (0: project.cbor, 1 + s: scene s).
+bool rewrites(const store::Dirty& dirty, std::size_t i)
+{
+    return i == 0 ? dirty.project : dirty.scenes.test(i - 1);
+}
 } // namespace
 
 Document::Document(Config config)
@@ -84,6 +90,7 @@ struct Document::SaveJob
     Companions companions;
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
+    int replaced = 0;            // the open file's values this build does not name, in the chunks the save writes
     std::uint64_t state = 0;     // the bus's state in the snapshot: the clean one once written
     store::Selection selection {};
     bool fresh = false, as = false, installed = false, replacedOpenUsb = false;
@@ -208,6 +215,7 @@ std::vector<std::string> Document::start(double nowMs)
         return log;
     }
     readOnly_ = opened.value().readOnly;
+    unknownValues_ = opened.value().unknownValues; // the file's (an autosave copy below marks every chunk changed)
     auto volume = externalVolume(d.identity, d.source == d.identity);
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
@@ -248,6 +256,7 @@ void Document::newProject()
 {
     waitForSave();
     readOnly_ = false;
+    unknownValues_ = {};
     selection_ = {};
     target({});
     bus_.replaceProject(nullptr);
@@ -261,6 +270,7 @@ base::Result<void> Document::open(const fs::path& bundle)
     if (! opened)
         return base::Result<void>::failure(opened.error().message, opened.error().detail);
     readOnly_ = opened.value().readOnly;
+    unknownValues_ = opened.value().unknownValues;
     auto manifest = volume ? store::bundleManifestId(bundle) : std::string {};
     target(bundle, std::move(volume), std::move(manifest));
     bus_.replaceProject(std::move(opened.value().project));
@@ -272,6 +282,7 @@ base::Result<void> Document::open(const fs::path& bundle)
 base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::optional<UsbVolume> volume)
 {
     waitForSave();
+    replacedByLastSave_ = 0;
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
     if (readOnly_)
@@ -324,6 +335,10 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
         job->options.dirty = {job->chunks.project, job->chunks.scenes};
     else if (bundle_.lexically_normal() != bundle.lexically_normal())
         job->options.copyAssetsFrom = job->openBundle; // keep the open file's samples and source files
+    // The chunks not written are carried over as they are, with any value this build does not name.
+    for (std::size_t i = 0; i < unknownValues_.size(); ++i)
+        if (rewrites(job->options.dirty, i))
+            job->replaced += unknownValues_[i];
     // The states the project names, each from where it is now (the session store, else the open bundle).
     job->companions = companions_;
     job->state = bus_.beginCheckpoint();
@@ -349,9 +364,14 @@ base::Result<void> Document::finishSave(bool notify)
         }
         bus_.checkpointAt(job->state);
         autosave_.onSaved(bus_.dirty() ? bus_.dirtyChunks() : edit::DirtyChunks {}); // edits made meanwhile
+        replacedByLastSave_ = job->replaced;
+        for (std::size_t i = 0; i < unknownValues_.size(); ++i) // the written chunks hold the defaults now
+            if (rewrites(job->options.dirty, i))
+                unknownValues_[i] = 0;
     }
     else
     {
+        replacedByLastSave_ = 0;
         bus_.restoreDirtyChunks(job->chunks);
         // The bundle may already have replaced the open USB project before sync or mount verification failed.
         if (job->replacedOpenUsb)
@@ -417,6 +437,7 @@ base::Result<void> Document::create(const fs::path& bundle)
     if (auto saved = store::saveBundle(*project, bundle); ! saved)
         return saved;
     readOnly_ = false;
+    unknownValues_ = {};
     selection_ = {};
     target(bundle);
     bus_.replaceProject(std::move(project));
@@ -458,6 +479,20 @@ void Document::setFileEditInProgress(bool active)
     else
         autosave_.refreshBase();
     fileEditInProgress_ = active;
+}
+
+void Document::sampleLinksUpdated(const fs::path& bundle, const std::string& before, const std::string& after)
+{
+    if (bundle_.empty() || bundle_ != bundle || before.empty() || after.empty())
+        return;
+    if (usbVolume_)
+    {
+        if (usbManifest_ != before)
+            return;
+        usbManifest_ = after;
+        (void) resume_.markLoaded(bundle_, selection_, {}, usbManifest_);
+    }
+    unknownValues_[0] = 0; // scene chunks were carried over unchanged
 }
 
 base::Result<void> Document::prepareStandby()

@@ -2,8 +2,10 @@
 
 #include "base/Sha256.h"
 #include "model/LfoLaw.h"
+#include "model/MusicTime.h"
 #include "params/Params.h"
 #include "services/interop/sp16/StockIR.h"
+#include "services/interop/sp16/StepMatrix.h"
 #include "services/store/Bundle.h"
 #include "services/store/ModelCodec.h"
 #include "services/universal/sp16app/TristanSidecar.h"
@@ -256,23 +258,114 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
     for (std::size_t i = 0; i < from.patterns.size(); ++i)
     {
         auto& pattern = to.patterns[i];
-        pattern.xfadeB = from.patterns[i].xfadeB;
-        pattern.midiPrograms = from.patterns[i].midiPrograms;
+        const auto& source = from.patterns[i];
+        // Only the first 64 steps belong to the stock matrix. A short loop can still have later steps.
+        if (source.length > kStepCount)
+            pattern.length = source.length;
+        for (std::size_t track = 0; track < source.cells.size(); ++track)
+            std::copy(source.cells[track].begin() + kStepCount, source.cells[track].end(),
+                      pattern.cells[track].begin() + kStepCount);
+        pattern.xfadeB = source.xfadeB;
+        pattern.midiPrograms = source.midiPrograms;
         if (parts.midiFx)
-            pattern.midiFxOff = from.patterns[i].midiFxOff;
-        for (const auto& lock : from.patterns[i].locks)
-            if (nativeLock(lock.slot) ||
+            pattern.midiFxOff = source.midiFxOff;
+        for (const auto& lock : source.locks)
+            if (lock.step >= kStepCount || nativeLock(lock.slot) ||
                 (lock.slot == model::LockSlot::LfoSpeed &&
                  (model::lfo::extendedSpeed(lock.value) || lock.value != std::round(lock.value))) ||
                 (parts.envelopeAndPressure && (lock.slot == model::LockSlot::AmpDecay || lock.slot == model::LockSlot::AmpSustain)) ||
                 lock.slot == model::LockSlot::Probability)
                 pattern.setLock(lock);
-        copyLockEnds(from.patterns[i], pattern, restore);
+        copyLockEnds(source, pattern, restore);
     }
 }
+
+bool validPatterns(const model::Project& extras)
+{
+    for (const auto& scene : extras.scenes)
+        for (const auto& pattern : scene.patterns)
+        {
+            if (pattern.length < 1 || pattern.length > base::kStepsPerPattern)
+                return false;
+            for (const auto& track : pattern.cells)
+                for (std::size_t i = kStepCount; i < track.size(); ++i)
+                    if (const auto& cell = track[i]; cell.trig > model::Trig::Param || cell.velocity > 127 ||
+                        std::abs(cell.offset) > model::musictime::kMaxOffset)
+                        return false;
+            for (const auto& lock : pattern.locks)
+                if (lock.step >= base::kStepsPerPattern || lock.track >= base::kTracks ||
+                    lock.slot >= model::LockSlot::Count_ || lock.change > model::LockChange::Ring ||
+                    ! std::isfinite(lock.value))
+                    return false;
+        }
+    return true;
+}
+
+enum class SidecarKind { Foreign, Native, Repacked };
+
+SidecarKind sidecarKind(std::span<const std::byte> bytes)
+{
+    if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes || hasContainerMagic(bytes))
+        return SidecarKind::Foreign;
+    const auto decoded = cbor::decode(bytes);
+    const auto* format = decoded ? decoded->find("format") : nullptr;
+    if (! format || format->asText() != kFormat)
+        return SidecarKind::Foreign;
+    const auto* repacked = decoded->find("repacked");
+    return repacked && repacked->asBool() ? SidecarKind::Repacked : SidecarKind::Native;
+}
+
+Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, const Node& stock,
+                                           model::Project& project, MigrationReport* notes, const char* source);
 } // namespace
 
-Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene, StockProjectLayout layout)
+bool isDriftSidecar(std::span<const std::byte> bytes)
+{
+    return sidecarKind(bytes) != SidecarKind::Foreign;
+}
+
+ProjectExtras restoreProjectExtras(const Node& stock, std::span<const std::byte> sidecar, model::Project& project,
+                                   MigrationReport& report)
+{
+    ProjectExtras result;
+    const auto apply = [&](std::span<const std::byte> bytes, const char* where) {
+        const auto applied = restoreSettings(bytes, stock, project, &report, where);
+        report.add(Severity::Info, where, "extra settings", applied ? "restored" : "ignored",
+                   applied ? "verified against the stock project" : applied.error().message, Evidence::Observed);
+        if (applied)
+        {
+            result.layout = applied.value();
+            result.restored = true;
+        }
+        return applied.ok();
+    };
+    // A repacked project still has the other app's original settings. Replaying them before the verified
+    // DriftOS copy would turn cleared settings back on. Older projects without that copy layer both as before.
+    const auto* extra = stock.prop(kInlineExtras);
+    const auto kind = sidecarKind(sidecar);
+    result.keepSidecar = ! sidecar.empty() && kind == SidecarKind::Foreign;
+    const bool nativeFirst = kind == SidecarKind::Repacked || (kind == SidecarKind::Native && extra != nullptr);
+    if (nativeFirst && apply(sidecar, "Project sidecar"))
+        return result;
+    if (extra != nullptr)
+    {
+        if (extra->t == Var::T::Binary && ! hasContainerMagic(extra->bin))
+        {
+            if (apply(extra->bin, "DriftOS inline settings"))
+                return result;
+        }
+        else
+            report.add(Severity::Info, "DriftOS inline settings", "extra settings", "ignored",
+                       "invalid inline settings", Evidence::Observed);
+    }
+    result.restored = restoreTristanInline(stock, project, &report) > 0;
+    if (! sidecar.empty() && ! nativeFirst)
+        apply(sidecar, "Project sidecar");
+    return result;
+}
+
+Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stock, int sourceScene,
+                                 StockProjectLayout layout, bool repacked)
 {
     auto extras = std::make_unique<model::Project>();
     extras->ribbon.aftertouch = project.ribbon.aftertouch;
@@ -300,7 +393,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     }
 
     auto data = store::toCbor(*extras);
-    if (layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
+    if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
         layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock && stockTiming &&
         data.asMap().empty())
         return Bytes {};
@@ -314,6 +407,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("format", kFormat);
     value.set("stock", std::move(fingerprint.value()));
     value.set("extras", std::move(data));
+    if (repacked)
+        value.set("repacked", cbor::Value(true)); // stock may later strip the inline copy
     value.set("midiMixer", cbor::Value(true));
     value.set("envelopeAndPressure", cbor::Value(true));
     value.set("stockEnvelopeTiming", cbor::Value(stockTiming));
@@ -322,6 +417,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("midiFx", cbor::Value(true));
     value.set("grainWave", cbor::Value(true));
     value.set("plateReverb", cbor::Value(true));
+    value.set("loopVelocity", cbor::Value(true));
     if (layout.lfo == StockLfoLayout::Stock)
         value.set("stockLfoLayout", cbor::Value(true));
     if (layout.sequencer == StockSequencerLayout::Stock)
@@ -339,6 +435,14 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
 Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> bytes, const Node& stock,
                                                  model::Project& project, MigrationReport* notes)
 {
+    return restoreSettings(bytes, stock, project, notes, "Project sidecar");
+}
+
+namespace
+{
+Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, const Node& stock,
+                                           model::Project& project, MigrationReport* notes, const char* source)
+{
     using Outcome = Result<StockProjectLayout>;
     if (bytes.empty() || bytes.size() > kMaxProjectSidecarBytes)
         return Outcome::failure("The stock project sidecar has an invalid size");
@@ -348,7 +452,7 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
         if (! restored)
             return restored.error();
         if (restored.value() == 0)
-            return Outcome::failure("The Tristan sidecar contains no supported extensions for the matching tracks");
+            return Outcome::failure("The EMBER16 sidecar contains no supported extensions for the matching tracks");
         return StockProjectLayout {};
     }
     auto decoded = cbor::decode(bytes);
@@ -371,6 +475,8 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
         flag("stockMixerLockLayout") ? StockMixerLockLayout::Stock : StockMixerLockLayout::Legacy,
         flag("stockOffsetUnits") ? StockOffsetLayout::Stock : StockOffsetLayout::Halved,
     };
+    // Some writers already followed LOOP before they marked that convention. Try the current reading first.
+    // The older default is only for checking an unmarked file's hash, never for playback.
     auto read = importTree(stock, {.layout = layout});
     if (! read)
         return read.error();
@@ -379,15 +485,27 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
         return fingerprint.error();
     if (fingerprint.value() != expected->asText())
     {
-        const auto legacy = stockFingerprint(stock, *read.value().project, true);
-        if (! legacy || legacy.value() != expected->asText())
+        if (! decoded->find("loopVelocity"))
+        {
+            read = importTree(stock, {.layout = layout, .legacyLoopVelocity = true});
+            if (! read)
+                return read.error();
+            fingerprint = stockFingerprint(stock, *read->project);
+            // The old swing conversion maps every rate above 50 to zero. The first new marker after
+            // the swing correction was midiMixer. Later writers must never match through that conversion.
+            if (fingerprint && fingerprint.value() != expected->asText() && ! decoded->find("midiMixer") &&
+                ! decoded->find("plateReverb") && ! decoded->find("stockOffsetUnits"))
+                fingerprint = stockFingerprint(stock, *read->project, true);
+        }
+        if (! fingerprint || fingerprint.value() != expected->asText())
             return Outcome::failure("The sidecar belongs to a different stock project state");
     }
 
     auto extras = std::make_unique<model::Project>();
     store::DecodeReport report;
     store::fromCbor(*data, *extras, report);
-    if (! report.warnings.empty())
+    // A newer enum value can fall back without rejecting the other, verified settings.
+    if (report.damaged > 0 || ! validPatterns(*extras))
         return Outcome::failure("The stock project sidecar has invalid settings");
     // A sidecar written before 13 is checked against that importer's halved OFF SET, but the project keeps 1/48 step,
     // as a new import reads it (an earlier release's 1/24-step export values doubled); a rebased sidecar says Stock.
@@ -454,6 +572,16 @@ Result<StockProjectLayout> restoreProjectSidecar(std::span<const std::byte> byte
                         slot.type = EffectType::Reverb;
                 }
     }
+    if (notes != nullptr)
+        for (const auto& w : report.warnings)
+        {
+            const auto colon = w.find(": ");
+            const auto what = colon == std::string::npos ? w : w.substr(colon + 2);
+            notes->add(Severity::Lost, std::string(source) + " › " + w.substr(0, colon), what,
+                       what.starts_with("unknown value") ? "the default" : "—",
+                       "a value this version does not know (a newer version's)", Evidence::Observed);
+        }
     return layout;
 }
+} // namespace
 } // namespace services::interop::sp16

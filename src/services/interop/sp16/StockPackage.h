@@ -53,6 +53,9 @@ struct StockPackage
 Result<StockPackage> readPackage(std::span<const std::byte> bytes);
 Result<std::vector<std::byte>> writePackage(const StockPackage& package);
 
+// An existing package can be replaced only if every foreign sidecar in it will survive the save.
+Result<void> checkPackageReplacement(const std::filesystem::path& file, std::span<const std::byte> foreign);
+
 // A sample to pack: its bytes and its sidecar's (nullopt: none).
 struct PackSample
 {

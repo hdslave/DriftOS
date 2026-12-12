@@ -8,6 +8,7 @@
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "services/interop/sp16/Exporter.h"
+#include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockPackage.h"
@@ -37,7 +38,7 @@ bool compressed(const fs::path& path)
 namespace
 {
 base::Result<Saved> pack(const model::Project& project, int scene, std::string_view name, const fs::path& folder,
-                         std::string_view extension, const SampleFile& fileOf)
+                         std::string_view extension, const SampleFile& fileOf, const fs::path& sourceBundle)
 {
     using R = base::Result<Saved>;
     if (const auto why = projects::validateName(name))
@@ -48,6 +49,7 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
     std::map<std::string, std::string> urlOf; // pool id → URL (the exporter asks once per track)
     int index = 0;
     sp::ExportOptions eo;
+    eo.explicitLoopVelocity = true;
     eo.sampleUrl = [&](const model::SampleRef& ref) -> std::optional<std::string> {
         if (const auto it = urlOf.find(ref.id); it != urlOf.end())
             return it->second;
@@ -61,10 +63,24 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
         urlOf.emplace(ref.id, url);
         return url;
     };
-    auto ex = sp::exportTree(project, nullptr, eo);
+    // A .scn is a new one-scene project. A whole project's opaque settings cannot be remapped to scene 0.
+    sp::ExportSource source;
+    if (scene < 0)
+    {
+        auto original = sp::readExportSource(project, sourceBundle);
+        if (! original)
+            return original.error();
+        source = std::move(original.value());
+    }
+    Saved out;
+    out.file = folder / (std::string(name) + std::string(extension));
+    if (auto check = sp::checkPackageReplacement(out.file, source.foreignSidecar); ! check)
+        return check.error();
+    const bool repacked = source.tree.has_value();
+    auto ex = sp::exportTree(project, source.tree ? &*source.tree : nullptr, eo);
     if (! ex)
         return ex.error();
-    Saved out;
+    source.tree.reset();
     out.lost = ex.value().report.count(sp::Severity::Lost);
     const auto extended = [](const model::Scene& candidate) {
         return std::any_of(candidate.patterns.begin(), candidate.patterns.end(),
@@ -122,16 +138,25 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
         return *readError;
     if (! packed)
         return packed.error();
-    auto sidecar = sp::makeProjectSidecar(project, packed.value().project, scene);
+    // Bind both copies to the final stock tree, after scene selection and sample URL rewrites.
+    auto& tree = packed->project;
+    std::erase_if(tree.props, [](const auto& prop) { return prop.first == sp::kInlineExtras; });
+    auto sidecar = sp::makeProjectSidecar(project, tree, scene, {}, repacked);
     if (! sidecar)
         return sidecar.error();
-    packed.value().projectSidecar = std::move(sidecar.value());
+    out.inlineOnly = ! source.foreignSidecar.empty() && ! sidecar->empty();
+    packed->projectSidecar = std::move(source.foreignSidecar);
+    if (! sidecar->empty())
+    {
+        if (packed->projectSidecar.empty())
+            packed->projectSidecar = sidecar.value();
+        tree.props.emplace_back(sp::kInlineExtras, sp::Var::ofBinary(std::move(sidecar.value())));
+    }
     auto bytes = sp::writePackage(packed.value());
     if (! bytes)
         return bytes.error();
     std::error_code ec;
     fs::create_directories(folder, ec);
-    out.file = folder / (std::string(name) + std::string(extension));
     const fs::path staging = out.file.string() + ".new";
     if (auto w = base::os::writeFileSynced(staging.string(), bytes.value()); ! w)
         return R::failure("Could not write the package", w.error().detail);
@@ -146,9 +171,9 @@ base::Result<Saved> pack(const model::Project& project, int scene, std::string_v
 } // namespace
 
 base::Result<Saved> savePackage(const model::Project& project, std::string_view name, const fs::path& folder,
-                                const SampleFile& fileOf)
+                                const SampleFile& fileOf, const fs::path& sourceBundle)
 {
-    return pack(project, -1, name, folder, sp::kPackageExtension, fileOf);
+    return pack(project, -1, name, folder, sp::kPackageExtension, fileOf, sourceBundle);
 }
 
 base::Result<Saved> exportScene(const model::Project& project, int scene, std::string_view name, const fs::path& folder,
@@ -156,7 +181,7 @@ base::Result<Saved> exportScene(const model::Project& project, int scene, std::s
 {
     if (scene < 0 || scene >= base::kScenes)
         return base::Result<Saved>::failure("There is no such scene");
-    return pack(project, scene, name, folder, sp::kScenePackExtension, fileOf);
+    return pack(project, scene, name, folder, sp::kScenePackExtension, fileOf, {});
 }
 
 bool importScene(edit::CommandBus& bus, int scene, const model::Project& imported, bool* pressureConflict)

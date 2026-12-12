@@ -1,13 +1,86 @@
 // The native model codec: round trips of random projects, sparse defaults, unknown fields kept, damaged values
 // reported with their paths.
+#include "model/EnvTime.h"
+#include "model/LfoLaw.h"
+#include "model/MuteLayers.h"
+#include "model/RibbonLaw.h"
 #include "services/store/ModelCodec.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <random>
+#include <utility>
 
 using namespace services::store;
 namespace cbor = services::store::cbor;
+
+// Spellings a compiler prints differently from the model's: an unscoped enum at global scope (its Count_ has no "::"),
+// one in an anonymous namespace ("(anonymous namespace)::…" on Clang), names that end in digits.
+enum EnumValuesUnscoped : std::uint8_t { kUnscopedA, kUnscopedB, Count_ };
+namespace
+{
+enum class EnumValuesAnonymous : std::uint8_t { A, B2, C_3 };
+}
+
+// Nested lists for the codec, which no model type has with an enum yet.
+namespace codec_probe
+{
+enum class Kind : std::uint8_t { A, B, C };
+struct Inner
+{
+    Kind kind = Kind::A;
+    model::LockChange change = model::LockChange::Revert; // only describes its entry
+    int x = 0;
+    Kind also = Kind::A;
+    model::Unknown unknown {};
+    friend bool operator==(const Inner&, const Inner&) = default;
+};
+struct Outer
+{
+    Kind kind = Kind::A;
+    std::array<Kind, 2> pair {};
+    std::vector<Inner> inner {};
+    friend bool operator==(const Outer&, const Outer&) = default;
+};
+struct Top
+{
+    std::vector<Outer> outers {};
+    std::vector<Kind> plain {};
+    Kind solo = Kind::A;
+    friend bool operator==(const Top&, const Top&) = default;
+};
+} // namespace codec_probe
+
+template <>
+struct model::Reflect<codec_probe::Inner>
+{
+    using S = codec_probe::Inner;
+    static constexpr std::string_view name = "Inner";
+    static constexpr auto fields = std::make_tuple(Field<S, codec_probe::Kind> {&S::kind, 1, "kind", ""},
+                                                   Field<S, model::LockChange> {&S::change, 2, "change", ""},
+                                                   Field<S, int> {&S::x, 3, "x", ""},
+                                                   Field<S, codec_probe::Kind> {&S::also, 4, "also", ""}, FieldsEnd {});
+};
+template <>
+struct model::Reflect<codec_probe::Outer>
+{
+    using S = codec_probe::Outer;
+    static constexpr std::string_view name = "Outer";
+    static constexpr auto fields = std::make_tuple(Field<S, codec_probe::Kind> {&S::kind, 1, "kind", ""},
+                                                   Field<S, std::array<codec_probe::Kind, 2>> {&S::pair, 2, "pair", ""},
+                                                   Field<S, std::vector<codec_probe::Inner>> {&S::inner, 3, "inner", ""},
+                                                   FieldsEnd {});
+};
+template <>
+struct model::Reflect<codec_probe::Top>
+{
+    using S = codec_probe::Top;
+    static constexpr std::string_view name = "Top";
+    static constexpr auto fields = std::make_tuple(Field<S, std::vector<codec_probe::Outer>> {&S::outers, 1, "outers", ""},
+                                                   Field<S, std::vector<codec_probe::Kind>> {&S::plain, 2, "plain", ""},
+                                                   Field<S, codec_probe::Kind> {&S::solo, 3, "solo", ""}, FieldsEnd {});
+};
 
 namespace
 {
@@ -26,7 +99,12 @@ struct Randomizer
         if constexpr (std::is_same_v<T, bool>)
             v = number(0, 1) == 1;
         else if constexpr (std::is_enum_v<T>)
-            v = static_cast<T>(number(0, 3));
+        {
+            int n = number(0, 3); // one of the enum's values (the codec resets a number the enum does not name)
+            while (n > 0 && ! model::namesValue<T>(n))
+                --n;
+            v = static_cast<T>(n);
+        }
         else if constexpr (std::is_integral_v<T>)
             v = static_cast<T>(number(std::is_signed_v<T> ? -100 : 0, 120));
         else if constexpr (std::is_floating_point_v<T>)
@@ -69,6 +147,19 @@ std::unique_ptr<model::Project> randomProject(unsigned seed, double density)
                     if (r.number(0, 40) == 0)
                         cell = {model::Trig::Full, static_cast<std::uint8_t>(r.number(1, 127)), 0, 0};
     return p;
+}
+
+// How many values from 0 enum E names with no gap, and whether any other number (below 0, or past them) is named too.
+template <typename E>
+std::pair<int, bool> namedRun()
+{
+    int n = 0;
+    while (n < 256 && model::namesValue<E>(n))
+        ++n;
+    bool stray = model::namesValue<E>(-1);
+    for (int v = n; v <= 256; ++v)
+        stray = stray || model::namesValue<E>(v);
+    return {n, stray};
 }
 
 std::unique_ptr<model::Project> roundTrip(const model::Project& p, DecodeReport& report)
@@ -237,11 +328,295 @@ TEST_CASE("model codec: damaged values keep their defaults and are reported by p
     CHECK(s.colour == -1);
     CHECK(s.patterns[0].trackMutes[0]);
     REQUIRE(report.warnings.size() == 5);
+    CHECK(report.damaged == 5);
     CHECK(report.warnings[0] == "scenes[3].name: not text");
     bool sawVolume = false;
     for (const auto& w : report.warnings)
         sawVolume = sawVolume || w == "scenes[3].tracks[2].volume: not an integer";
     CHECK(sawVolume);
+}
+
+TEST_CASE("model enums: every named value is accepted, and no other number", "[services][codec][enum-values]")
+{
+    // Every enum names 0…n−1 (Enums.h appends values and never renumbers them): at least up to the last value this test
+    // knows, so an append needs no change here, and no number past them, so a check that accepts too much shows. An enum
+    // given a gap on purpose would need its own line.
+    const auto check = [](auto last, std::string_view name)
+    {
+        const auto [n, stray] = namedRun<decltype(last)>();
+        INFO(name << ": " << n << " named");
+        CHECK(n > static_cast<int>(last));
+        CHECK(n < 256);
+        CHECK_FALSE(stray);
+    };
+    check(model::TrackType::Plugin, "TrackType");
+    check(model::TriggerMode::Toggle, "TriggerMode");
+    check(model::MuteMode::Steps, "MuteMode");
+    check(model::StretchMode::TwoBand, "StretchMode");
+    check(model::EnvelopeCurve::Curve, "EnvelopeCurve");
+    check(model::EffectType::ReverseReverb, "EffectType");
+    check(model::LfoShape::Pulse12, "LfoShape");
+    check(model::LfoTriggerMode::OneShot, "LfoTriggerMode");
+    check(model::LfoTriggerOn::Both, "LfoTriggerOn");
+    check(model::Trig::Param, "Trig");
+    check(model::LockChange::Ring, "LockChange");
+    check(model::QuantizeUnit::Pattern, "QuantizeUnit");
+    check(model::FxMode::Master, "FxMode");
+    check(model::AssignMode::EightChannel, "AssignMode");
+    check(model::OutputAssign::Mono8, "OutputAssign");
+    check(model::DirectOut::Ch8, "DirectOut");
+    check(model::AfsRouteMode::Master, "AfsRouteMode");
+    check(model::LockSlot::Fx6P6, "LockSlot");
+    check(model::TrackRate::Quarter, "TrackRate");
+    check(model::PhaseReset::Bars16, "PhaseReset");
+    check(model::FollowAction::Stop, "FollowAction");
+    check(model::PresetOrigin::Init, "PresetOrigin");
+    check(model::MidiControlMode::Nrpn, "MidiControlMode");
+    check(model::ampenv::EnvStage::Release, "ampenv::EnvStage");
+    check(model::lfo::SyncTable::Musical, "lfo::SyncTable");
+    check(model::mutes::Memory::Scene, "mutes::Memory");
+    check(model::ribbon::Mode::Scratch, "ribbon::Mode");
+    check(model::ribbon::RepeatZones::Eight, "ribbon::RepeatZones");
+    check(model::ribbon::RepeatPriority::ModeOnly, "ribbon::RepeatPriority");
+    check(model::ribbon::ApplyTo::AllTracks, "ribbon::ApplyTo");
+    // A Count_ that closes a list is not a value.
+    CHECK(namedRun<model::LockSlot>() == std::pair {model::kLockSlotCount, false});
+    CHECK(namedRun<EnumValuesUnscoped>() == std::pair {2, false});
+    CHECK(namedRun<EnumValuesAnonymous>() == std::pair {3, false});
+}
+
+TEST_CASE("model codec: a number its enum does not name keeps the default and is reported by path",
+          "[services][codec][enum-values]")
+{
+    // What a damaged file, a hand edit or a newer build's added value puts in a project. Encoded as numbers as they
+    // are, so the file holds exactly those.
+    auto p = model::newProject();
+    auto& sc = p->scenes[2];
+    sc.afs.emplace().routeMode = static_cast<model::AfsRouteMode>(7);    // OFF … MASTER are 0–3
+    sc.tracks[5].insertFx[1].type = static_cast<model::EffectType>(200);
+    sc.tracks[3].triggerMode = static_cast<model::TriggerMode>(200);
+    sc.tracks[3].muteMode = static_cast<model::MuteMode>(250);
+    sc.tracks[4].output = static_cast<model::OutputAssign>(13);          // one past MONO 8
+    sc.patterns[1].loops.rate[3] = static_cast<model::TrackRate>(6);     // an array element, one past 1/4
+    // The last named values stay.
+    sc.tracks[6].output = model::OutputAssign::Mono8;
+    sc.tracks[7].type = model::TrackType::Plugin;
+    sc.tracks[5].insertFx[0].type = model::EffectType::PingPong;
+
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    const auto& b = back->scenes[2];
+    REQUIRE(b.afs);
+    CHECK(b.afs->routeMode == model::AfsRouteMode::Off);
+    CHECK(b.tracks[5].insertFx[1].type == model::EffectType::Off);
+    CHECK(b.tracks[3].triggerMode == model::TriggerMode::OneShot);
+    CHECK(b.tracks[3].muteMode == model::MuteMode::Sound);
+    CHECK(b.tracks[4].output == model::OutputAssign::Master);
+    CHECK(b.patterns[1].loops.rate[3] == model::TrackRate::Sixteenth);
+    CHECK(b.patterns[1].loops.rate[2] == model::TrackRate::Sixteenth);
+    CHECK(b.tracks[6].output == model::OutputAssign::Mono8);
+    CHECK(b.tracks[7].type == model::TrackType::Plugin);
+    CHECK(b.tracks[5].insertFx[0].type == model::EffectType::PingPong);
+
+    std::vector<std::string> got = report.warnings, want {
+        "scenes[2].tracks[3].triggerMode: unknown value: 200",
+        "scenes[2].tracks[3].muteMode: unknown value: 250",
+        "scenes[2].tracks[4].output: unknown value: 13",
+        "scenes[2].tracks[5].insertFx[1].type: unknown value: 200",
+        "scenes[2].patterns[1].loops.rate[3]: unknown value: 6",
+        "scenes[2].afs.routeMode: unknown value: 7",
+    };
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    CHECK(got == want);
+    CHECK(report.unknownValues == 6);
+    CHECK(report.damaged == 0);
+}
+
+TEST_CASE("model codec: a number outside an enum's 8 bits is damage, not a newer build's value",
+          "[services][codec][enum-values]")
+{
+    // No build writes one (every model enum is 8 bits): like any integer out of range, it keeps the default and counts
+    // as damage, so a sidecar holding one is refused and the library does not trust the project.
+    using codec_probe::Kind;
+    cbor::Value top(cbor::Map {});
+    top.set(3, -1);                                // solo
+    top.set(2, cbor::Array {0, 300, 2});           // plain: the entry keeps its default, as damage does elsewhere
+    top.set(1, cbor::Array {cbor::Map {{1, 256}}}); // outers[0].kind
+    DecodeReport report;
+    codec_probe::Top back;
+    fromCbor(top, back, report);
+    CHECK(back.solo == Kind::A);
+    CHECK(back.plain == std::vector {Kind::A, Kind::A, Kind::C});
+    REQUIRE(back.outers.size() == 1);
+    CHECK(back.outers[0].kind == Kind::A);
+    std::vector<std::string> got = report.warnings, want {
+        "solo: out of range: -1",
+        "plain[1]: out of range: 300",
+        "outers[0].kind: out of range: 256",
+    };
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    CHECK(got == want);
+    CHECK(report.damaged == 3);
+    CHECK(report.unknownValues == 0);
+}
+
+TEST_CASE("model codec: damaged control and lock identifiers cannot activate CC or volume", "[services][codec][enum-values]")
+{
+    DecodeReport report;
+    model::MidiControl control;
+    fromCbor(cbor::Map {{1, 300}, {2, 121}, {4, true}}, control, report);
+    CHECK(control == model::MidiControl {});
+    auto pattern = std::make_unique<model::Pattern>();
+    fromCbor(cbor::Map {{5, cbor::Array {cbor::Map {{3, -1}, {4, 0.5}}, cbor::Map {{3, "broken"}, {4, 0.2}}}}},
+             *pattern, report);
+    CHECK(pattern->locks.empty());
+    CHECK(report.damaged == 3);
+    CHECK(report.unknownValues == 0);
+}
+
+TEST_CASE("model codec: a MIDI control of an unknown mode goes back to its default (off) as a whole",
+          "[services][codec][enum-values]")
+{
+    // Its slot cannot be left out. Kept as a CC7 it would send its number clamped (300 as CC 127) on every step.
+    auto p = model::newProject();
+    auto& midi = p->scenes[1].tracks[3].midi;
+    midi.cc3[0] = {static_cast<model::MidiControlMode>(3), 300, 5000, true}; // CC7, CC14, NRPN are 0–2
+    midi.cc3[1] = {model::MidiControlMode::Nrpn, 1030, 613, true};
+    midi.cc4[2] = {static_cast<model::MidiControlMode>(200), 7, 64, true};
+    midi.cc4[3] = {model::MidiControlMode::Cc14, 1, 9000, false};
+
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    const auto& b = back->scenes[1].tracks[3].midi;
+    CHECK(b.cc3[0] == model::MidiControl {});
+    CHECK_FALSE(b.cc3[0].active);
+    CHECK(b.cc3[1] == midi.cc3[1]);
+    CHECK(b.cc4[2] == model::MidiControl {});
+    CHECK(b.cc4[3] == midi.cc4[3]);
+    std::vector<std::string> got = report.warnings, want {
+        "scenes[1].tracks[3].midi.cc3[0].mode: unknown value: 3",
+        "scenes[1].tracks[3].midi.cc3[0]: reset (it holds an unknown value)",
+        "scenes[1].tracks[3].midi.cc4[2].mode: unknown value: 200",
+        "scenes[1].tracks[3].midi.cc4[2]: reset (it holds an unknown value)",
+    };
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    CHECK(got == want);
+    CHECK(report.unknownValues == 2);
+    CHECK(report.damaged == 0);
+}
+
+TEST_CASE("model codec: a list entry is left out when the enum that says what it is holds an unknown number",
+          "[services][codec][enum-values]")
+{
+    // Such an entry has no default to fall back on: a step lock reset to VOLUME would play, a remembered effect reset to
+    // OFF or a guide label reset to CC would name the wrong thing. An enum that only describes the entry (how a lock
+    // changes, a preset's origin) keeps its default, and the entry stays.
+    auto p = model::newProject();
+    auto& pat = p->scenes[1].patterns[4];
+    pat.locks = {
+        {0, 3, model::LockSlot::Pitch, -5.0, model::LockChange::Revert},
+        {0, 3, model::LockSlot::Count_, 0.5, model::LockChange::Hold}, // not a slot (the list's end)
+        {0, 3, static_cast<model::LockSlot>(200), 0.5, model::LockChange::Hold},
+        {1, 3, model::LockSlot::Fx6P6, 0.25, model::LockChange::Ring},         // the last slot: kept
+        {2, 3, model::LockSlot::Pan, 0.25, static_cast<model::LockChange>(4)}, // one past RING: kept as REVERT
+    };
+    auto& slot = p->scenes[1].tracks[2].insertFx[0];
+    slot.memory = {{.type = static_cast<model::EffectType>(99)},
+                   {.type = model::EffectType::Phaser,
+                    .preset = {.name = "P", .origin = static_cast<model::PresetOrigin>(9)}}};
+    auto& midi = p->scenes[1].tracks[9].midi;
+    midi.guideLabels = {{.slot = 1, .mode = static_cast<model::MidiControlMode>(3), .number = 5, .name = "A"},
+                        {.slot = 2, .mode = model::MidiControlMode::Nrpn, .number = 300, .name = "B"}};
+
+    DecodeReport report;
+    const auto back = roundTrip(*p, report);
+    const auto& b = back->scenes[1];
+    const auto& locks = b.patterns[4].locks;
+    REQUIRE(locks.size() == 3);
+    CHECK(locks[0] == pat.locks[0]);
+    CHECK(locks[1] == pat.locks[3]);
+    auto reverting = pat.locks[4];
+    reverting.change = model::LockChange::Revert;
+    CHECK(locks[2] == reverting);
+    CHECK(std::is_sorted(locks.begin(), locks.end(), model::StepLock::before));
+    const auto& memory = b.tracks[2].insertFx[0].memory;
+    REQUIRE(memory.size() == 1);
+    CHECK(memory[0].type == model::EffectType::Phaser);
+    CHECK(memory[0].preset.name == "P");
+    CHECK(memory[0].preset.origin == model::PresetOrigin::None);
+    REQUIRE(b.tracks[9].midi.guideLabels.size() == 1);
+    CHECK(b.tracks[9].midi.guideLabels[0].name == "B");
+
+    const std::string at = "scenes[1].patterns[4].locks", fx = "scenes[1].tracks[2].insertFx[0].memory";
+    std::vector<std::string> got = report.warnings, want {
+        at + "[1].slot: unknown value: " + std::to_string(model::kLockSlotCount),
+        at + "[1]: left out (it holds an unknown value)",
+        at + "[2].slot: unknown value: 200",
+        at + "[2]: left out (it holds an unknown value)",
+        at + "[4].change: unknown value: 4",
+        fx + "[0].type: unknown value: 99",
+        fx + "[0]: left out (it holds an unknown value)",
+        fx + "[1].preset.origin: unknown value: 9",
+        "scenes[1].tracks[9].midi.guideLabels[0].mode: unknown value: 3",
+        "scenes[1].tracks[9].midi.guideLabels[0]: left out (it holds an unknown value)",
+    };
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    CHECK(got == want);
+    CHECK(report.unknownValues == 6);
+    CHECK(report.damaged == 0);
+}
+
+TEST_CASE("model codec: an entry is left out at the depth of the value that says what it is",
+          "[services][codec][enum-values]")
+{
+    using codec_probe::Kind;
+    const auto bad = [](int v) { return static_cast<Kind>(v); };
+    codec_probe::Top t;
+    t.solo = bad(9); // in no list: the default
+    t.outers = {
+        {bad(7), {}, {{Kind::B, {}, 1}, {bad(8), {}, 2}}},                                  // its own and an inner one
+        {Kind::C, {}, {{bad(5), {}, 3, bad(6)}, {Kind::C, static_cast<model::LockChange>(9), 4}}}, // inner ones only
+        {Kind::B, {bad(3), bad(4)}, {{Kind::A, {}, 5}}},                                    // two in one entry
+        {Kind::B, {Kind::C, Kind::C}, {{Kind::B, {}, 6}}},                                  // none
+    };
+    t.plain = {Kind::A, bad(3), Kind::C, bad(200)};
+
+    DecodeReport report;
+    codec_probe::Top back;
+    fromCbor(toCbor(t), back, report);
+    CHECK(back.solo == Kind::A);
+    REQUIRE(back.outers.size() == 2);
+    CHECK(back.outers[0] == codec_probe::Outer {Kind::C, {}, {{Kind::C, model::LockChange::Revert, 4}}});
+    CHECK(back.outers[1] == t.outers[3]);
+    CHECK(back.plain == std::vector {Kind::A, Kind::C});
+
+    std::vector<std::string> got = report.warnings, want {
+        "solo: unknown value: 9",
+        "outers[0].kind: unknown value: 7",
+        "outers[0].inner[1].kind: unknown value: 8",
+        "outers[0].inner[1]: left out (it holds an unknown value)",
+        "outers[0]: left out (it holds an unknown value)",
+        "outers[1].inner[0].kind: unknown value: 5",
+        "outers[1].inner[0].also: unknown value: 6",
+        "outers[1].inner[0]: left out (it holds an unknown value)",
+        "outers[1].inner[1].change: unknown value: 9",
+        "outers[2].pair[0]: unknown value: 3",
+        "outers[2].pair[1]: unknown value: 4",
+        "outers[2]: left out (it holds an unknown value)",
+        "plain[1]: unknown value: 3",
+        "plain[1]: left out (it holds an unknown value)",
+        "plain[3]: unknown value: 200",
+        "plain[3]: left out (it holds an unknown value)",
+    };
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    CHECK(got == want);
+    CHECK(report.unknownValues == 10);
+    CHECK(report.damaged == 0);
 }
 
 TEST_CASE("model codec: a PLUGIN track's BYPASS is written as plugin field 4 and read back; older files read OFF",

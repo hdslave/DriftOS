@@ -292,7 +292,14 @@ double envIndex(double n, bool infinite)
 // ── pass 2: the nodes ────────────────────────────────────────────────────────────────────────────────────────────
 void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::string& path, bool insert)
 {
-    c.named(in.type, out.type, kEffects, {"FxType_", "EffectType_"}, path + ".effectType", Ob);
+    if (in.type)
+    {
+        if (const auto effect = lookup(*in.type, kEffects, {"FxType_", "EffectType_"}))
+            out.type = *effect;
+        else
+            c.r.add(Severity::Lost, path + ".effectType", *in.type, "not available here",
+                    "effect bypassed, settings kept in the source", Ob);
+    }
     if (in.type && out.type == EffectType::VintagePitch)
         c.approx(path + ".effectType", "string \"" + *in.type + "\"", "VINTAGE PITCH", "DriftOS effect", As);
     if (in.type && out.type == EffectType::PingPong)
@@ -302,7 +309,7 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
         // A track insert's "Reverb" is the SP-16 APP plate; the Send and Master buses keep REVERB.
         out.type = EffectType::PlateReverb;
         c.info(path + ".effectType", "string \"" + *in.type + "\"", "PLATE REVERB",
-               "a track insert's Reverb is the SP-16 APP plate", Doc);
+               "a track insert's Reverb is the EMBER16 plate", Doc);
     }
     if (in.params)
     {
@@ -395,7 +402,8 @@ model::TrackType trackType(Ctx& c, const ir::Track& t, const std::string& path)
         c.approx(path + ".trackMode", "string \"Instrument\"", "TORAIZ AS-1", "written by freesp16 1.x", Doc);
         return model::TrackType::As1;
     }
-    c.lost(path + ".trackMode", "string \"" + m + "\"", "unknown track mode", Fw);
+    c.r.add(Severity::Lost, path + ".trackMode", m, "not available here",
+            "using Sample playback, original track mode kept in the source", Fw);
     return model::TrackType::Sample;
 }
 
@@ -536,7 +544,7 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
         }
     }
     // Older or sparse projects can omit the switch. An explicit saved value below always wins.
-    if (out.type == model::TrackType::Sample)
+    if (out.type == model::TrackType::Sample && ! options.legacyLoopVelocity)
         out.ampEnv.velocitySensitive = ! out.playback.loop;
     if (const auto& e = t.ampEnv)
     {
@@ -698,7 +706,8 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
             const auto stock = "int " + std::to_string(*l->destination);
             const bool legacy = c.layout.lfo == StockLfoLayout::Legacy;
             if (! target || (legacy && target->effect == model::EffectType::Off))
-                c.lost(p + "destination", stock, "unknown destination", Doc);
+                c.r.add(Severity::Lost, p + "destination", stock, "not available here",
+                        "LFO destination kept in the source", Doc);
             else if (const auto* spec = params::find(target->key);
                      ! legacy && (spec == nullptr || ! spec->has(params::kLfoTarget) ||
                                   target->key.starts_with("midi.") != isMidi(out.type)))

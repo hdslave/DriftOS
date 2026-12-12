@@ -146,10 +146,12 @@ Result<std::vector<Recovery>> recoverableProjects(const Catalog& catalog)
     return copies;
 }
 
+// The checks read only a project's samples. A value this build does not name (a newer build's) is not damage: such a
+// project is checked, and References::replaced counts those a move would replace.
 Result<store::OpenedProject> openNative(const fs::path& p)
 {
     auto r = store::openBundle(p, {.threads = 1});
-    if (! r || ! r.value().report.warnings.empty())
+    if (! r || r.value().report.damaged > 0)
         return Result<store::OpenedProject>::failure("Could not check sample references in " + p.filename().string());
     return r;
 }
@@ -350,6 +352,7 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
             if (project.value().readOnly)
                 return Result<References>::failure(path.filename().string() + " uses the sample and is read-only");
             found.native.push_back(path);
+            found.replaced += project.value().unknownValues[0]; // relocate rewrites project.cbor only
         }
     }
     const auto recovery = recoverableProjects(catalog);
@@ -410,8 +413,11 @@ Result<void> copy(const Change& change)
     return {};
 }
 
-Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, const References& confirmed)
+Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, const References& confirmed,
+                      RelinkedProject* relinked)
 {
+    if (relinked)
+        *relinked = {};
     const auto current = references(catalog, changes);
     if (! current)
         return current.error();
@@ -428,6 +434,7 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         }
         copied.push_back(c);
     }
+    const auto open = catalog.roots.bundle.empty() ? fs::path {} : normalized(catalog.roots.bundle);
     for (const auto& path : confirmed.native)
     {
         auto p = openNative(path);
@@ -440,7 +447,12 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         store::SaveOptions opts;
         opts.dirty = store::Dirty::none();
         opts.dirty.project = true;
-        if (! store::saveBundle(*p.value().project, path, opts))
+        const auto before = relinked && path == open ? store::bundleManifestId(path) : std::string {};
+        bool installed = false;
+        const auto saved = store::saveBundle(*p.value().project, path, opts, &installed);
+        if (installed && relinked && path == open)
+            *relinked = {before, store::bundleManifestId(path)};
+        if (! saved)
             return Result<void>::failure("Both file copies were kept because a project could not be saved");
     }
     for (const auto& c : changes)

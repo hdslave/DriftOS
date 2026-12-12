@@ -43,11 +43,13 @@ namespace
 {
 std::string stockSaveMessage(const domain::packages::Saved& saved)
 {
-    std::string text = saved.omittedBars ? "Stock export omitted data after bar 4. Saved " : "Saved ";
+    std::string text = saved.omittedBars ? "Stock plays bars 1–4 only. Saved " : "Saved ";
     text += saved.file.filename().string();
     if (saved.missing > 0)
         text += " (" + std::to_string(saved.missing) + " missing sample" + (saved.missing > 1 ? "s" : "") +
                 " left out)";
+    if (saved.inlineOnly)
+        text += ". Saving in stock may remove DriftOS extras.";
     return text;
 }
 
@@ -61,6 +63,16 @@ using gui::screens::SaveTarget;
 std::int64_t nowSeconds()
 {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// SAVE's message when the file held parameters a newer version wrote, in what the save rewrote: they are their
+// defaults now (app::Document::replacedByLastSave). Empty: nothing to say.
+std::string replacedMessage(int n)
+{
+    if (n <= 0)
+        return {};
+    return n == 1 ? "1 parameter this version does not know was replaced by its default."
+                  : std::to_string(n) + " parameters this version does not know were replaced by their defaults.";
 }
 
 class DocumentProjects final : public gui::screens::ProjectSource
@@ -233,7 +245,7 @@ public:
                                   if (progress)
                                       progress(1.0f);
                                   ++revision_;
-                                  done(r.ok(), r ? std::string() : r.error().message);
+                                  done(r.ok(), r ? replacedMessage(doc_.replacedByLastSave()) : r.error().message);
                               },
                               std::move(volume));
     }
@@ -243,7 +255,8 @@ public:
         const auto roots = sampleRoots();
         const auto r = domain::packages::savePackage(
             doc_.bus().project(), name, doc_.projectsDir(),
-            [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
+            [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); },
+            doc_.bundle());
         if (! r)
             return done(false, r.error().message);
         done(true, stockSaveMessage(r.value()));

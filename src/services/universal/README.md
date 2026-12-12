@@ -7,9 +7,9 @@ whenever one of those apps changes.
 | --- | --- | --- |
 | [freesp16](https://github.com/freesp16/freesp16) | `.sixteen` bundles in its data folder on the stick, and SAVE TO USB's `freesp16-projects/` | `sources/Freesp16.cpp`, `sources/Freesp16Family.cpp` |
 | [LiveSP16](https://github.com/labestiaroot/livesp16) (labestiaroot) | `.sixteen` bundles in its data folder | `sources/LiveSp16.cpp`, `sources/Freesp16Family.cpp` |
-| SP-16 APP (tristantinus) | stock `.prj` files with its extras inline and in `<name>.prj.sp16x` | `sp16app/TristanSidecar.cpp`, called by the stock importer in `services/interop/sp16` |
+| EMBER16 (tristantinus) | stock `.prj` files with its extras inline and in `<name>.prj.sp16x` | `sp16app/TristanSidecar.cpp`, called by the stock importer in `services/interop/sp16` |
 
-Only SP-16 APP's own-design features are read, ported with its author's permission.
+Only EMBER16's own-design features are read, ported with its author's permission.
 
 `upstreams.tsv` pins the revision of each app that its rules were last checked against.
 
@@ -36,8 +36,17 @@ in the other app trades places too. The report says in how many scenes they trad
 LiveSP16 count in 1/24 step, is doubled to this app's 1/48 by the same store rule as this app's own older projects; a
 whole step (±24) becomes ±47, the most OFFSET reaches here, with a note.
 
-SP-16 APP's extras add their notes to the stock import's report, from the `.prj` and from `<name>.prj.sp16x`. A note
-the second pass finds again is not repeated.
+EMBER16's extras add their notes to the stock import's report, from the `.prj` and from `<name>.prj.sp16x`. A note
+the second pass finds again is not repeated. The bundle keeps the original foreign sidecar in
+`source/foreign.prj.sp16x` for SAVE AS PACKAGE. The separate `source/original.prj.sp16x` is the DriftOS copy used
+when refreshing an import. Its fingerprint accounts for the sample paths after unpacking. An unchanged foreign
+sidecar can still fail its own app's fingerprint check after stock fields or sample paths change.
+
+SAVE AS PACKAGE keeps the original properties of imported projects. It marks the DriftOS settings as
+`repacked`, even when every setting has returned to its default. On reopen, a matching DriftOS copy takes
+precedence over the imported properties. If the fingerprint no longer matches, the importer reads the
+other app's settings using its usual checks. Refreshing a native import also checks the archived project's
+content ID and keeps the existing save if that file changed or the archived settings could not be read.
 
 ## How a bundle is read
 
@@ -80,7 +89,7 @@ The laws and tag numbers of each app are in the header comment of its rules file
 | `Sources.h` / `.cpp` | the other apps' folders and the per-app dispatch |
 | `RawTree.h` | helpers for raw CBOR trees, with tags taken from this app's own model fields |
 | `sources/<App>.cpp` | one app's tags and laws; `Freesp16Family.cpp` holds what freesp16 and LiveSP16 share |
-| `sp16app/` | SP-16 APP's extras on the stock project tree |
+| `sp16app/` | EMBER16's extras on the stock project tree |
 | `upstreams.tsv` | each app's rules files, its source, its pinned revision and the paths of it that define its format |
 
 The tests are `tests/unit/universal/` (target `tests_universal`), the OPEN case in
@@ -95,7 +104,7 @@ Run the drift check from the checkout's root. `--fetch` adds a missing remote fe
 tools/universal-drift.py --fetch
 ```
 
-SP-16 APP is read from a local checkout named by `SP16_APP_CHECKOUT`. Without that variable it is skipped.
+EMBER16 is read from a local checkout named by `SP16_APP_CHECKOUT`. Without that variable it is skipped.
 
 ```sh
 SP16_APP_CHECKOUT=/path/to/sp16-app tools/universal-drift.py --app sp16-app
@@ -141,7 +150,7 @@ A checkout that is behind the pin is reported, not compared, and `--bump` only m
 ## Rules for this folder
 
 - Only public sources, or what an app's author allows, go in. Nothing from firmware, disassembly or a private group.
-- SP-16 APP's code is private. Its checkout path comes from `SP16_APP_CHECKOUT` and never goes into this repository.
+- EMBER16's code is private. Its checkout path comes from `SP16_APP_CHECKOUT` and never goes into this repository.
   Only its own-design features are read, credited to tristantinus.
 - The stock importer's table (`services/interop/sp16`) is not changed from here.
 - Never write the other app's files. OPEN always imports a copy.
