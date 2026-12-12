@@ -173,9 +173,10 @@ public:
         if (v.generative)
         {
             char badge[64];
-            std::snprintf(badge, sizeof badge, "GENERATE ON \xC2\xB7 %d/%d %s \xC2\xB7 %s \xC2\xB7 WOG %d%%", v.genHits,
-                          v.genLength, kGenPartNames[std::clamp(v.genPart, 0, 3)],
-                          kGenRouteNames[std::clamp(v.genRoute, 0, 2)], v.genWoggle);
+            std::snprintf(badge, sizeof badge, "%.*s \xC2\xB7 %d/%d %s \xC2\xB7 %s \xC2\xB7 WOG %d%%",
+                          static_cast<int>(v.genCell.size()), v.genCell.data(), v.genHits, v.genLength,
+                          kGenPartNames[std::clamp(v.genPart, 0, 3)], kGenRouteNames[std::clamp(v.genRoute, 0, 2)],
+                          v.genWoggle);
             dl.text(kModeSwitch.x - 16, CapMid {kModeSwitch.y + kModeSwitch.h * 0.5f}, Align::Right,
                     TextStyleId::Caption, m.colour, badge);
         }

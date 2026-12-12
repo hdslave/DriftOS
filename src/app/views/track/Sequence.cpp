@@ -8,6 +8,7 @@
 #include "domain/StepEdits.h"
 #include "dsp/SampleBuffer.h"
 #include "engine/seq/Generative.h"
+#include "engine/seq/Sequencer.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/sequence/GenerateView.h"
@@ -16,6 +17,7 @@
 #include "model/TrackLoop.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -40,6 +42,20 @@ gui::StepKind kindOf(model::Trig t) noexcept
         break;
     }
     return StepKind::Empty;
+}
+
+std::string_view cellName(const engine::seq::GenSpec& spec)
+{
+    if (const auto* rhythm = model::genRhythm(spec.cell))
+        return rhythm->name;
+    return spec.cell == model::kGenCellRandom ? "RANDOM" : "EUCLID";
+}
+
+int cellHits(const engine::seq::GenSpec& spec, int steps, int delta)
+{
+    if (const auto* rhythm = model::genRhythm(spec.cell))
+        return std::popcount(rhythm->hits);
+    return std::clamp(spec.hits + delta, 0, steps);
 }
 
 struct SequencePart
@@ -114,33 +130,36 @@ struct SequencePart
         return &view;
     }
 
+    engine::seq::GenPosition position() const
+    {
+        if (sh.ctx.engine == nullptr)
+            return {};
+        const auto feed = sh.ctx.engine->feed();
+        if (! feed.playing || feed.scene != sh.scene() || feed.pattern != sh.pattern())
+            return {.seed = feed.genSeed, .starts = feed.genStarts};
+        return {feed.heardPpq,        feed.runStartPpq, feed.phaseOriginPpq,
+                feed.patternStartPpq, feed.genSeed,     feed.genStarts};
+    }
+
     // The cell as it will sound: PLAY replaces the triggers, GATE opens the stored ones, ADD fills the gaps.
     void paintGenerative(const model::SequencerSettings& seq)
     {
         view.generative = seq.gen.enabled;
-        view.genHits = seq.gen.hits;
-        view.genLength = seq.gen.length == 0 ? view.loopLength : seq.gen.length;
-        view.genPart = static_cast<int>(seq.gen.part);
-        view.genRoute = static_cast<int>(seq.gen.route);
-        view.genWoggle = seq.gen.woggle;
         if (! seq.gen.enabled)
             return;
         const auto spec = engine::seq::specFrom(seq.gen);
-        long long now = 0;
-        std::uint64_t seed = 0, starts = 0;
-        if (sh.ctx.engine != nullptr)
-        {
-            const auto feed = sh.ctx.engine->feed();
-            seed = feed.genSeed;
-            starts = feed.genStarts;
-            if (feed.playing)
-                now = engine::seq::masterStep(feed.heardPpq, feed.runStartPpq);
-        }
-        const int span = std::max(1, view.loopLength);
+        const auto pos = position();
+        const int span = view.loopLength;
         const auto rate = model::trackloop::rateOf(view.rate);
-        const auto reset = model::trackloop::resetOf(view.reset);
-        const bool own = model::trackloop::ownGrid(view.length, {view.loopStart, view.loopLength}, rate);
-        const double step = model::trackloop::quartersPerStep(rate);
+        const auto cycle = pos.cycle(view.length, {view.loopStart, span}, rate, model::trackloop::resetOf(view.reset));
+        view.genCell = cellName(spec);
+        view.genLength = engine::seq::cellSteps(spec, span);
+        const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
+        const auto live = engine::seq::woggleAt(spec, view.genLength, now, pos.seed, pos.starts);
+        view.genHits = cellHits(spec, view.genLength, live.hitDelta);
+        view.genPart = spec.part;
+        view.genRoute = spec.route;
+        view.genWoggle = spec.woggle;
         for (int phase = 0; phase < view.loopLength; ++phase)
         {
             const int s = view.loopStart + phase;
@@ -148,9 +167,7 @@ struct SequencePart
                 continue;
             auto& cell = view.cells[static_cast<std::size_t>(s)];
             const bool stored = view.programmed[static_cast<std::size_t>(s)];
-            const long long clock = own ? engine::seq::phaseClock(now, phase, span, step, reset, view.length)
-                                        : engine::seq::stepClock(now, phase, span);
-            const auto d = engine::seq::decide(spec, stored, phase, span, clock, seed, starts);
+            const auto d = engine::seq::decide(spec, stored, phase, span, cycle.advance(phase), pos.seed, pos.starts);
             if (! d.play)
                 cell.kind = StepKind::Empty;
             else if (d.bare || (d.hit && spec.route != 1 && cell.kind == StepKind::Param))
@@ -179,28 +196,19 @@ struct SequencePart
         genView.loopStart = loop.start;
         genView.loopLength = loop.length;
 
-        float playFrac = 0;
-        genView.playStep = sh.playStep(genView.patternLength, &playFrac);
-        long long now = 0;
-        std::uint64_t seed = 0, starts = 0;
-        bool playing = false;
-        if (sh.ctx.engine != nullptr)
+        genView.playStep = sh.playStep(genView.patternLength);
+        const bool playing = genView.playStep > 0;
+        const auto pos = position();
+        const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
+        const auto seed = pos.seed, starts = pos.starts;
+        const auto rate = pat.loops.rate[ti];
+        const auto reset = pat.loops.reset;
+        const bool own = tl::ownGrid(genView.patternLength, loop, rate);
+        const auto cycle = pos.cycle(genView.patternLength, loop, rate, reset);
+        if (playing && own)
         {
-            const auto feed = sh.ctx.engine->feed();
-            seed = feed.genSeed;
-            starts = feed.genStarts;
-            playing = feed.playing;
-            if (playing)
-                now = engine::seq::masterStep(feed.heardPpq, feed.runStartPpq);
-            if (genView.playStep > 0 && tl::ownGrid(genView.patternLength, loop, pat.loops.rate[ti]))
-            {
-                const auto g =
-                    tl::gridOf(genView.patternLength, loop.start, loop.length, pat.loops.rate[ti], pat.loops.reset);
-                double f = 0;
-                genView.playStep =
-                    tl::stepAt(g, pat.loops.reset, feed.heardPpq, feed.phaseOriginPpq, feed.patternStartPpq, &f) + 1;
-                playFrac = static_cast<float>(f);
-            }
+            const auto grid = tl::gridOf(genView.patternLength, loop.start, loop.length, rate, reset);
+            genView.playStep = tl::stepAt(grid, reset, pos.heard, pos.phaseOrigin, pos.patternStart) + 1;
         }
 
         const auto spec = engine::seq::specFrom(gen);
@@ -220,18 +228,15 @@ struct SequencePart
         genView.route = spec.route;
         genView.seed = spec.seed;
         genView.cell = spec.cell;
-        if (const auto* r = model::genRhythm(spec.cell))
-            genView.cellName = r->name;
-        else
-            genView.cellName = spec.cell == model::kGenCellRandom ? "RANDOM" : "EUCLID";
+        genView.cellName = cellName(spec);
 
         // Live chaos at current transport clock
         const auto live = engine::seq::woggleAt(spec, effLen, now, seed, starts);
         genView.liveStepped = live.stepped;
         genView.liveWoggled = live.woggled;
-        genView.hitDelta = live.hitDelta;
+        genView.hitDelta = model::genRhythm(spec.cell) ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
-        genView.liveHits = std::clamp(static_cast<int>(spec.hits) + live.hitDelta, 0, effLen);
+        genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
         genView.liveBurst = live.burstRatchet;
@@ -242,9 +247,9 @@ struct SequencePart
         const int winSteps = std::clamp(period * 4, 16, 64);
         genView.traceWindowSteps = winSteps;
         const long long winOrigin = playing ? base::floorDivNear(now, static_cast<std::int64_t>(winSteps)) * winSteps : 0;
+        const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
         genView.tracePlayX =
-            playing ? std::clamp((static_cast<float>(now - winOrigin) + playFrac) / static_cast<float>(winSteps), 0.0f,
-                                 1.0f)
+            playing ? static_cast<float>(std::clamp((elapsed - static_cast<double>(winOrigin)) / winSteps, 0.0, 1.0))
                     : -1.0f;
         for (int i = 0; i < gui::screens::GenerateView::kTraceSamples; ++i)
         {
@@ -253,8 +258,12 @@ struct SequencePart
             const auto ch = engine::seq::woggleAt(spec, effLen, stepAt, seed, starts);
             genView.traceStepped[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(ch.stepped);
             genView.traceWoggled[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(ch.woggled);
-            genView.traceBurst[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(ch.burstRatchet);
-            genView.traceTick[static_cast<std::size_t>(i)] = ch.clockEdge ? 1 : 0;
+            // A short window repeats each sample across several pixels. Mark its edge only once.
+            if (i % (gui::screens::GenerateView::kTraceSamples / winSteps) == 0)
+            {
+                genView.traceBurst[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(ch.burstRatchet);
+                genView.traceTick[static_cast<std::size_t>(i)] = ch.clockEdge ? 1 : 0;
+            }
         }
 
         // Pattern stored triggers
@@ -276,25 +285,28 @@ struct SequencePart
             if (phase >= 0)
                 genView.wheelPlayIndex = phase % wheelN;
         }
-        for (int part = 0; part < 4; ++part)
+        // The wheel follows the current repetition, including fresh RANDOM draws and long cells.
+        const int phaseNow = std::max(0, genView.playStep - 1 - loop.start);
+        const int cellStart = phaseNow - phaseNow % effLen;
+        const int wheelStart = cellStart + ((phaseNow - cellStart) / wheelN) * wheelN;
+        genView.wheelSteps = std::min(wheelN, effLen - (wheelStart - cellStart));
+        auto baseSpec = spec;
+        baseSpec.woggle = 0;
+        for (int i = 0; i < genView.wheelSteps; ++i)
         {
-            std::uint32_t mask = 0;
-            for (int i = 0; i < wheelN; ++i)
-                if (engine::seq::cellHit(spec, genView.liveHits, effLen, genView.liveRotate, part, i,
-                                         engine::seq::stepClock(now, i, effLen), seed, starts))
-                    mask |= std::uint32_t {1} << i;
-            genView.partMasks[static_cast<std::size_t>(part)] = mask;
-        }
-        for (int i = 0; i < wheelN; ++i)
-            if (engine::seq::cellHit(spec, spec.hits, effLen, spec.rotate, spec.part, i,
-                                     engine::seq::stepClock(now, i, effLen), seed, starts))
+            const int phase = wheelStart + i;
+            const auto clock = cycle.advance(phase);
+            const auto c = engine::seq::woggleAt(spec, effLen, clock.sixteenth(), seed, starts);
+            for (int part = 0; part < 4; ++part)
+                if (engine::seq::cellHit(spec, cellHits(spec, effLen, c.hitDelta), effLen, spec.rotate + c.rotDelta,
+                                         part, phase, clock, seed, starts))
+                    genView.partMasks[static_cast<std::size_t>(part)] |= std::uint32_t{1} << i;
+            if (engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase, clock, seed, starts))
                 genView.basePartMask |= std::uint32_t {1} << i;
+        }
 
-        // Pattern-wide interaction (stored vs routed output) + wheel overlays
-        const auto rate = pat.loops.rate[ti];
-        const auto reset = pat.loops.reset;
-        const bool own = tl::ownGrid(genView.patternLength, loop, rate);
-        const double stepQ = tl::quartersPerStep(rate);
+        // STORED and the write marks describe the edit. OUT describes notes after routing and probability.
+        const auto run = engine::seq::GenClock::at(pos.runStart);
         for (int phase = 0; phase < genView.loopLength; ++phase)
         {
             const int s = genView.loopStart + phase;
@@ -302,27 +314,42 @@ struct SequencePart
                 continue;
             const auto su = static_cast<std::size_t>(s);
             const bool st = genView.stored[su];
-            const long long clock = own ? engine::seq::phaseClock(now, phase, span, stepQ, reset, genView.patternLength)
-                                        : engine::seq::stepClock(now, phase, span);
+            const auto clock = cycle.advance(phase);
             const auto d = engine::seq::decide(previewSpec, st, phase, span, clock, seed, starts);
-            if (d.play)
-                genView.output.set(su);
-            else if (st)
-                genView.gated.set(su);
-            genView.stepVel[su] = static_cast<std::uint8_t>(std::clamp(d.velocity, 0, 127));
-            const bool voiced = d.bare || (d.hit && spec.route != 1 && pat.cells[ti][su].trig == model::Trig::Param);
-            genView.stepBurst[su] = static_cast<std::uint8_t>(voiced ? d.burst : 0);
-            if (phase < wheelN)
+            const bool param = cells[su].trig == model::Trig::Param;
+            const bool voiced = d.bare || (d.hit && spec.route != 1 && param);
+            genView.param.set(su, param);
+            genView.gated.set(su, st && ! d.play);
+            genView.added.set(su, voiced);
+            const auto* probability = pat.lock(s, t, model::LockSlot::Probability);
+            const int chance = probability ? static_cast<int>(std::lround(probability->value)) : track.seq.probability;
+            const auto grid = own ? run.tick + clock.tick : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
+            const bool note =
+                d.play && (! param || voiced) && engine::seq::Sequencer::chanceWins(seed, starts, grid, t, chance);
+            if (note)
             {
-                const auto bit = std::uint32_t {1} << phase;
+                genView.output.set(su);
+                genView.stepVel[su] =
+                    static_cast<std::uint8_t>(voiced ? d.velocity : std::clamp<int>(cells[su].velocity, 1, 127));
+                const auto* count = pat.lock(s, t, model::LockSlot::RetriggerCount);
+                const int repeats = count                    ? static_cast<int>(std::lround(count->value))
+                                    : voiced && d.burst >= 2 ? d.burst
+                                                             : track.seq.retriggerCount;
+                if (repeats > 1)
+                    genView.stepBurst[su] = static_cast<std::uint8_t>(std::min(repeats, 16));
+            }
+            if (phase >= wheelStart && phase < wheelStart + genView.wheelSteps)
+            {
+                const auto index = static_cast<std::size_t>(phase - wheelStart);
+                const auto bit = std::uint32_t{1} << index;
                 if (st)
                     genView.wheelStored |= bit;
-                if (d.play)
+                if (note)
                     genView.wheelOut |= bit;
-                else if (st)
+                else if (genView.gated[su])
                     genView.wheelGated |= bit;
-                genView.wheelVel[static_cast<std::size_t>(phase)] = genView.stepVel[su];
-                genView.wheelBurst[static_cast<std::size_t>(phase)] = genView.stepBurst[su];
+                genView.wheelVel[index] = genView.stepVel[su];
+                genView.wheelBurst[index] = genView.stepBurst[su];
             }
         }
         return &genView;
@@ -412,7 +439,15 @@ void registerSequence(UiRouter& r, Shared& sh)
     r.addView("generate", [part] { return static_cast<const void*>(part->fillGenerate()); });
     r.addCommand("seq.toggleStep", [part](const gui::UiCommand& c) {
         const auto where = part->at(c.a);
-        const int step = std::clamp(c.b, 0, base::kStepsPerPattern - 1);
+        const auto& pat = part->sh.project()
+                              .scenes[static_cast<std::size_t>(where.scene)]
+                              .patterns[static_cast<std::size_t>(where.pattern)];
+        const auto t = static_cast<std::size_t>(where.track);
+        const auto loop =
+            model::trackloop::effectiveLoop(part->sh.playedSteps(pat.length), pat.loops.start[t], pat.loops.length[t]);
+        const int step = c.b;
+        if (step < loop.start || step >= loop.start + loop.length)
+            return false;
         const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
         const auto trig = entry == 1 ? model::Trig::Half : (entry == 2 ? model::Trig::Param : model::Trig::Full);
         domain::toggleStep(part->sh.bus(), where, step, trig);
@@ -456,17 +491,7 @@ void registerSequence(UiRouter& r, Shared& sh)
             part->sh.toast("Turn GENERATE on");
             return false;
         }
-        long long clock = 0;
-        std::uint64_t seed = 0, starts = 0;
-        if (part->sh.ctx.engine != nullptr)
-        {
-            const auto feed = part->sh.ctx.engine->feed();
-            seed = feed.genSeed;
-            starts = feed.genStarts;
-            if (feed.playing)
-                clock = engine::seq::masterStep(feed.heardPpq, feed.runStartPpq);
-        }
-        const int n = domain::writeGenerative(part->sh.bus(), where, clock, seed, starts);
+        const int n = domain::writeGenerative(part->sh.bus(), where, part->position(), part->sh.maxSteps());
         if (n <= 0)
         {
             part->sh.toast("Steps already match");

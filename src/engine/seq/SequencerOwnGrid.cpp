@@ -126,32 +126,25 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         {
             const bool stored = (pd.stepTracks[static_cast<std::size_t>(s)] & track) != 0;
             const double gridAt = origin + static_cast<double>(k) * g.step;
-            const long long clock = std::llround((gridAt - w.runStart) / Sequencer::kStepPpq);
+            const auto clock = GenClock::at(gridAt - w.runStart, g.step);
             const auto shot = genShot(w.scene, t, stored, s - g.start, g.length, clock);
             if (! stored && ! shot.play)
                 continue;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
-            bool sounded = shot.bare;
-            if (shot.bare)
+            // PatternBuilder keeps the step's own locks and timing even without a stored trigger.
+            const bool sounded = shot.bare || (shot.voice && c.kind == notes::NoteKind::LockOnly);
+            if (sounded)
             {
-                const auto velocity = shot.velocity;
-                c = {};
-                c.velocity = velocity;
                 c.kind = notes::NoteKind::On;
-                c.lockIndex = kNoLockIndex; // {} would claim lock 0
-            }
-            else if (shot.voice && c.kind == notes::NoteKind::LockOnly)
-            {
-                c.kind = notes::NoteKind::On; // a PARAM step the cell hits sounds, dressed in its locks
                 c.velocity = shot.velocity;
-                sounded = true;
             }
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
             double at = u + shift;
             const bool future = at >= hi;
-            if (future && (! c.zeroVelocity() || at >= scanHi))
+            const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
+            if (future && (! zeroVelocity || at >= scanHi))
                 continue;
             if (! moved)
             {
@@ -231,7 +224,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             }
             ++pushed_;
-            if (c.zeroVelocity())
+            if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
             {

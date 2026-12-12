@@ -34,6 +34,8 @@ struct GenerateView
     int cell = 0;  // 0 EUCLID, then the rhythms, then RANDOM (seq.gen.cell)
     std::string_view cellName = "EUCLID"; // static text
 
+    bool fixedRhythm() const noexcept { return cell != 0 && cellName != "RANDOM"; }
+
     // Live Wogglebug state at current transport clock
     int liveHits = 4;
     int liveRotate = 0;
@@ -68,7 +70,13 @@ struct GenerateView
     int loopStart = 0;
     int loopLength = base::kStepsPerBar;
     int playStep = 0; // 1..128 while playing, 0 stopped
+    bool editable(int step) const noexcept
+    {
+        return step >= loopStart && step < loopStart + loopLength && step < patternLength;
+    }
     base::StepMask stored {};
+    base::StepMask added {}; // WRITE STEPS adds a note or promotes a PARAM step
+    base::StepMask param {}; // stored lock-only triggers
     base::StepMask output {};
     base::StepMask gated {};
     std::array<std::uint8_t, base::kStepsPerPattern> stepVel {};

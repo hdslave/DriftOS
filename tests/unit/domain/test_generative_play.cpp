@@ -80,7 +80,7 @@ TEST_CASE("domain: GENERATE TO STEPS bakes what the engine plays, bursts and PAR
             REQUIRE(count(live, NoteSource::Retrigger) > 0);  // the chaos does burst here
 
             // The rig's chance seed is 0 and its first start makes starts 1; TO STEPS at clock 0 is that pass.
-            domain::writeGenerative(bus, {0, 0, 0}, 0, 0, 1);
+            domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1});
             GenSpec off = spec;
             off.enabled = false;
             CHECK(heard(pat, off, 4.0 - 0.01) == live);
@@ -107,7 +107,7 @@ TEST_CASE("domain: GENERATE TO STEPS writes a burst as a RETRIGGER CNT lock, nev
         if (decide(spec, false, s, 16, s, 0, 1).ratchet >= 2)
             bursts.insert(s);
     REQUIRE(! bursts.empty());
-    domain::writeGenerative(bus, {0, 0, 0}, 0, 0, 1);
+    domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1});
     for (int s = 0; s < 16; ++s)
     {
         INFO("step " << s);
@@ -300,4 +300,64 @@ TEST_CASE("engine: GENERATE CELL RANDOM hits at HITS / LENGTH, GHOST takes the r
         b.push_back(decide(g, false, s, 16, s + 16, 9, 2).play ? 1 : 0);
     }
     CHECK(a != b);
+}
+
+TEST_CASE("GENERATE uses the new hit's own locks on the main and track grids", "[domain][generative]")
+{
+    for (const auto rate : {model::TrackRate::Sixteenth, model::TrackRate::ThirtySecond})
+    {
+        edit::CommandBus bus;
+        auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+        auto& p = scene.patterns[0];
+        p.length = 16;
+        p.loops.rate[0] = rate;
+        p.setLock({0, 0, model::LockSlot::RetriggerCount, 1.0});
+        p.setLock({0, 0, model::LockSlot::Offset, 12.0});
+        p.setLock({8, 0, model::LockSlot::Probability, 0.0});
+        auto& gen = scene.tracks[0].seq.gen;
+        gen.enabled = true;
+        gen.hits = 2;
+        gen.woggle = 0;
+        gen.burst = 100;
+        gen.rate = 0;
+        const auto spec = engine::seq::specFrom(gen);
+        const double end = 16 * model::trackloop::quartersPerStep(rate) - 0.01;
+        const auto live = heard(p, spec, end);
+        REQUIRE(live.size() == 1);
+        CHECK(std::get<0>(live.front()) > 0);
+        REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 2);
+        CHECK(heard(p, GenSpec {}, end) == live);
+    }
+}
+
+TEST_CASE("GENERATE captures CONTINUE and a fast loop between master ticks", "[domain][generative]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& p = scene.patterns[0];
+    p.length = 16;
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = true;
+    gen.hits = 8;
+    gen.woggle = 100;
+    gen.rate = 0;
+    engine::seq::GenPosition pos {.heard = 1.1, .runStart = 1.0, .starts = 1};
+    SECTION("beat switch four steps into the pass")
+    {
+        domain::writeGenerative(bus, {0, 0, 0}, pos);
+        const auto spec = engine::seq::specFrom(gen);
+        for (int i = 4; i < 16; ++i)
+            CHECK(! p.cells[0][static_cast<std::size_t>(i)].empty() == decide(spec, false, i, 16, i - 4, 0, 1).play);
+    }
+    SECTION("second three-step cycle starts at 0.375 quarters")
+    {
+        p.loops.length[0] = 3;
+        p.loops.rate[0] = model::TrackRate::ThirtySecond;
+        p.loops.reset = model::PhaseReset::Free;
+        pos = {.heard = 0.40, .starts = 1};
+        domain::writeGenerative(bus, {0, 0, 0}, pos);
+        const auto spec = engine::seq::specFrom(gen);
+        for (int i = 0; i < 3; ++i)
+            CHECK(! p.cells[0][static_cast<std::size_t>(i)].empty() == decide(spec, false, i, 3, (4 + i) / 2, 0, 1).play);
+    }
 }

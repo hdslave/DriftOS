@@ -57,16 +57,22 @@ TEST_CASE("generative: euclidean cells put a hit on step 0 and spread the rest",
 TEST_CASE("generative: an own-grid step's clock is its RATE, and a 1/16 track matches the pass clock",
           "[seq][generative]")
 {
-    using engine::seq::phaseClock;
-    using engine::seq::stepClock;
-    // 1/8: two 16ths a step. At 16th 10 the grid point is k = 5; phase 1 of that cycle sounded at 16th 2.
-    CHECK(phaseClock(10, 1, 8, 0.5, model::PhaseReset::Free, 16) == 2);
-    CHECK(phaseClock(10, 5, 8, 0.5, model::PhaseReset::Free, 16) == 10);
-    // RESET PATTERN restarts the count on the pass, so phase 0 of the pass that holds 16th 20 is 16th 16.
-    CHECK(phaseClock(20, 0, 3, 0.5, model::PhaseReset::Pattern, 16) == 16);
-    CHECK(phaseClock(20, 1, 3, 0.5, model::PhaseReset::Pattern, 16) == 18);
+    using model::PhaseReset;
+    using model::TrackRate;
+    engine::seq::GenPosition pos{.heard = 2.5};
+    const auto eighth = pos.cycle(16, {0, 8}, TrackRate::Eighth, PhaseReset::Free);
+    CHECK(eighth.advance(1).sixteenth() == 2);
+    CHECK(eighth.advance(5).sixteenth() == 10);
+    pos.heard = 5.0;
+    pos.patternStart = 4.0;
+    const auto reset = pos.cycle(16, {0, 3}, TrackRate::Eighth, PhaseReset::Pattern);
+    CHECK(reset.sixteenth() == 16);
+    CHECK(reset.advance(1).sixteenth() == 18);
+    const auto main = pos.cycle(16, {0, 16}, TrackRate::Sixteenth, PhaseReset::Free);
     for (int phase = 0; phase < 16; ++phase)
-        CHECK(phaseClock(21, phase, 16, 0.25, model::PhaseReset::Free, 16) == stepClock(21, phase, 16));
+        CHECK(main.advance(phase).sixteenth() == 16 + phase);
+    pos.heard = 4.4;
+    CHECK(pos.cycle(16, {0, 3}, TrackRate::ThirtySecond, PhaseReset::Bar1).tick == 420);
 }
 
 TEST_CASE("generative: chaos is a function of the clock, and WOGGLE 0 leaves the cell still", "[seq][generative]")
@@ -211,4 +217,51 @@ TEST_CASE("generative: a track loop of its own still steps the cell", "[seq][gen
     CHECK(ons[1].frame == frameOf(1.0));
     CHECK(ons[2].frame == frameOf(2.0));
     CHECK(ons[3].frame == frameOf(3.0));
+}
+
+TEST_CASE("GENERATE RANDOM draws on the track grid and HALF alternates actual BODY hits", "[seq][generative]")
+{
+    auto g = still(8, 16);
+    g.cell = model::kGenCellRandom;
+    const auto start = engine::seq::GenClock::at(0.0, 0.125);
+    for (int depth : {0, 75})
+    {
+        g.woggle = static_cast<std::uint8_t>(depth);
+        g.rate = 0;
+        auto half = g;
+        half.part = 3;
+        int hits = 0;
+        bool different = false, previous = false;
+        for (int i = 0; i < 256; ++i)
+        {
+            if (i % 16 == 0)
+                hits = 0;
+            const auto clock = start.advance(i);
+            const bool body = decide(g, false, i % 16, 16, clock, 0, 1).hit;
+            if (i > 0 && i % 2 == 0 && previous != body)
+                different = true;
+            CHECK(decide(half, false, i % 16, 16, clock, 0, 1).hit == (body && hits % 2 == 0));
+            hits += body ? 1 : 0;
+            previous = body;
+        }
+        CHECK(different);
+    }
+}
+
+TEST_CASE("GENERATE fades a zero-velocity PARAM only when it becomes a note", "[seq][generative]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {});
+    p.cells[0][6].trig = model::Trig::Param;
+    p.setLock({6, 0, model::LockSlot::Velocity, 0.0});
+    if (GENERATE(false, true))
+        p.loops.length[0] = 8;
+    const bool voiced = GENERATE(false, true);
+    r.setPattern(0, 0, p);
+    if (voiced)
+        r.seq.setGenerative(0, 0, still(8, 8));
+    r.clock.play();
+    // Step 7 and its fade both fall in the same block at 120 BPM.
+    r.run(33075 / engine::kBlockFrames + 1);
+    CHECK(r.seq.zeroLockFades().size() == (voiced ? 1u : 0u));
 }

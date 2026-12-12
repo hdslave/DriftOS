@@ -1,5 +1,5 @@
 // GENERATE screen (track.generate): navigation in and out from SEQUENCE and HOME, touch & rotary controls,
-// and DRIFTOS visual preview renders.
+// and SP-16 CLASSIC preview renders.
 #include "gui/screens/sequence/GenerateView.h"
 #include "gui/screens/sequence/SequenceView.h"
 #include "snapshot/Screens.h"
@@ -115,6 +115,7 @@ gui::screens::GenerateView makeDemoView(bool enabled, int route, int part)
         const bool hit = ((activeMask >> i) & 1u) != 0;
         const bool out = route == 1 ? (st && hit) : (route == 2 ? (st || hit) : hit);
         const bool bare = out && ! st;
+        v.added.set(static_cast<std::size_t>(i), bare);
         if (out)
         {
             v.wheelOut |= std::uint32_t {1} << i;
@@ -139,9 +140,11 @@ gui::screens::GenerateView makeDemoView(bool enabled, int route, int part)
 
 TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive controls", "[snapshot][generative]")
 {
-    snapshot::ShellFixture fx(false); // default DRIFTOS theme
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
     auto& sh = *fx.shell;
     auto& st = sh.state();
+    st.skin = gui::theme::Skin::Classic;
     st.playing = true;
     const auto scope = st.trackScope();
 
@@ -224,4 +227,66 @@ TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive c
     CHECK(sh.current().id == "track.generate");
     sh.back();
     CHECK(sh.current().id == "home");
+}
+
+TEST_CASE("GENERATE protects hidden cells and fixed preset values", "[snapshot][generative]")
+{
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::PopupRegistry popups;
+    snapshot::TableSource values;
+    values.set("ui.theme", 0, 3);
+    gui::screens::registerAll(screens, bodies);
+    gui::screens::registerPopups(popups);
+    auto v = makeDemoView(true, 0, 0);
+    v.patternLength = 12;
+    v.loopLength = 8;
+    v.cell = 7;
+    v.cellName = "BEMBE";
+    v.liveHits = 7;
+    v.effectiveLength = 12;
+    gui::ShellConfig cfg;
+    cfg.screens = &screens;
+    cfg.bodies = &bodies;
+    cfg.popups = &popups;
+    cfg.values = &values;
+    cfg.measure = &snapshot::measure;
+    cfg.views = [&](std::string_view name) -> const void* { return name == "generate" ? &v : nullptr; };
+    int toggles = 0, writes = 0;
+    cfg.commands = [&](const gui::UiCommand& c)
+    {
+        if (c.id == "seq.toggleStep")
+            ++toggles;
+        if (c.id == "seq.gen.print")
+            ++writes;
+        return true;
+    };
+    gui::Shell sh(std::move(cfg));
+    snapshot::homeTracks(sh.state());
+    gui::DrawList dl;
+    REQUIRE(sh.open("track.generate"));
+    sh.frame(dl, 1000);
+    dl.clear();
+    sh.frame(dl, 1500);
+    const auto& cols = sh.strip().model().columns;
+    CHECK(cols[0].readOnly);
+    CHECK(cols[0].value == 7);
+    CHECK(cols[1].readOnly);
+    CHECK(cols[1].value == 12);
+    const auto scope = sh.state().trackScope();
+    values.set("seq.gen.cell", scope, 7.0f);
+    tap(sh, 152, 231, 1520);
+    CHECK(values.get("seq.gen.cell", scope) == 6);
+    tap(sh, 336, 231, 1560);
+    CHECK(values.get("seq.gen.cell", scope) == 7);
+    tap(sh, 145, 592, 1600);
+    REQUIRE(toggles == 1);
+    tap(sh, 145 + 9 * 72, 592, 1700);
+    tap(sh, 145 + 14 * 72, 592, 1800);
+    CHECK(toggles == 1);
+    tap(sh, 885, 176, 1900);
+    CHECK(writes == 1);
+    v.enabled = false;
+    tap(sh, 885, 176, 2000);
+    CHECK(writes == 1);
 }

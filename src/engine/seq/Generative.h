@@ -13,7 +13,7 @@
 //            sample). DISTURB mixes in a second sample, the kick. WOGGLE scales how far that value moves HITS and
 //            ROTATE. At WOGGLE 0 the cell is still and bare hits use velocity 100. BURST retriggers (2–8) the hits
 //            the generator sounds itself (on an empty or PARAM step), when the stepped sample is hot.
-//   clock    `clock` is the 16th-note index since the run began (the transport's grid, shared by every track). The
+//   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
 #pragma once
 
@@ -96,56 +96,45 @@ inline long long masterStep(double heardPpq, double runStartPpq) noexcept
     return static_cast<long long>(std::floor(steps + 1e-9));
 }
 
-// Clock of loop step `phase` in the pass that contains `now` (the pass restarts every `span` 16ths).
-inline long long stepClock(long long now, int phase, int span) noexcept
+// Keep every grid point distinct, including triplets and 1/32. Wogglebug still reads the nearest
+// transport sixteenth. RANDOM uses the finer grid and delays its draws in track steps.
+struct GenClock
 {
-    if (span < 1)
-        span = 1;
-    long long within = now % span;
-    if (within < 0)
-        within += span;
-    return now - within + phase;
-}
+    static constexpr int kTicks = 24; // per sixteenth, as in STEP PROBABILITY
+    long long tick = 0;
+    int stride = kTicks;
 
-// The transport 16th at which an own-grid loop step sounds, in the cycle that contains `now`. `stepQuarters` is the
-// track's RATE. RESET PATTERN and N BARS start a new cycle on that boundary; FREE counts from the run. A 1/16 track
-// agrees with stepClock.
-inline long long phaseClock(long long now, int phase, int length, double stepQuarters, model::PhaseReset reset,
-                            int patternSteps) noexcept
-{
-    if (length < 1)
-        length = 1;
-    if (phase < 0)
-        phase = 0;
-    else if (phase >= length)
-        phase %= length;
-    constexpr double sixteenth = model::musictime::kQuartersPerStep;
-    if (! (stepQuarters > 0.0))
-        stepQuarters = sixteenth;
-    long long period = 0;
-    if (reset == model::PhaseReset::Pattern)
-        period = patternSteps > 0 ? patternSteps : 1;
-    else if (reset != model::PhaseReset::Free)
-        period = std::llround(model::trackloop::resetQuarters(reset, patternSteps) / sixteenth);
-    long long origin = 0;
-    long long local = now;
-    if (period > 0)
+    static GenClock at(double sinceRun, double step = model::musictime::kQuartersPerStep) noexcept
     {
-        origin = base::floorDivNear(now, period) * period;
-        local = now - origin;
+        constexpr double scale = kTicks / model::musictime::kQuartersPerStep;
+        return {std::llround(sinceRun * scale), static_cast<int>(std::lround(step * scale))};
     }
-    if (local < 0)
-        local = 0;
-    const double localQuarters = static_cast<double>(local) * sixteenth;
-    long long kNow = static_cast<long long>(std::floor(localQuarters / stepQuarters + 1e-9));
-    if (kNow < 0)
-        kNow = 0;
-    long long within = kNow % length;
-    if (within < 0)
-        within += length;
-    const long long k = kNow - within + phase;
-    return origin + std::llround(static_cast<double>(k) * (stepQuarters / sixteenth));
-}
+
+    GenClock advance(int steps) const noexcept { return {tick + static_cast<long long>(steps) * stride, stride}; }
+    long long sixteenth() const noexcept { return (tick + (tick < 0 ? -kTicks / 2 : kTicks / 2)) / kTicks; }
+};
+
+// The audible transport snapshot. CONTINUE can put the start of the pass before the run boundary.
+struct GenPosition
+{
+    double heard = 0, runStart = 0, phaseOrigin = 0, patternStart = 0;
+    std::uint64_t seed = 0, starts = 0;
+
+    // First grid point of the current track cycle. Preview and writing must use the same origin as emitGrid.
+    GenClock cycle(int length, model::trackloop::Loop loop, model::TrackRate rate, model::PhaseReset reset) const noexcept
+    {
+        namespace tl = model::trackloop;
+        if (! tl::ownGrid(length, loop, rate))
+            return GenClock::at(patternStart - runStart);
+        const auto g = tl::gridOf(length, loop.start, loop.length, rate, reset);
+        double origin = reset == model::PhaseReset::Pattern ? patternStart : phaseOrigin;
+        if (g.period > 0 && reset != model::PhaseReset::Pattern)
+            origin += std::floor(std::max(0.0, heard - origin) / g.period + 1e-9) * g.period;
+        const auto k = static_cast<long long>(std::max(0.0, heard - origin) / g.step + 1e-6);
+        const auto first = k - k % g.length;
+        return GenClock::at(origin - runStart + static_cast<double>(first) * g.step, g.step);
+    }
+};
 
 namespace detail
 {
@@ -280,15 +269,16 @@ inline int cellSteps(const GenSpec& spec, int span) noexcept
 
 namespace detail
 {
-// RANDOM: does the step at transport 16th `clock` hit, at a chance of `hits` in `steps`? `salt` splits the stream.
-inline bool chance(const GenSpec& spec, int hits, int steps, long long clock, std::uint64_t seed, std::uint64_t starts,
-                   std::uint64_t salt) noexcept
+// Preserve the original draw on whole sixteenths. Subdivisions have their own salt.
+inline bool chance(const GenSpec& spec, int hits, int steps, GenClock clock, std::uint64_t seed, std::uint64_t starts) noexcept
 {
     if (steps < 1 || hits < 1)
         return false;
     if (hits >= steps)
         return true;
-    const auto key = static_cast<std::uint64_t>(clock) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
+    const auto whole = base::floorDivNear(clock.tick, static_cast<std::int64_t>(GenClock::kTicks));
+    const auto fraction = static_cast<std::uint64_t>(clock.tick - whole * GenClock::kTicks);
+    const auto key = static_cast<std::uint64_t>(whole) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ (fraction << 56);
     const auto h = mix64(seed ^ mix64(starts ^ mix64(key ^ 0x52A9D0Full)));
     return static_cast<int>(h % static_cast<std::uint64_t>(steps)) < hits;
 }
@@ -306,9 +296,9 @@ inline bool everyOther(const Rhythm& body, int at) noexcept
 } // namespace detail
 
 // True when step `index` of the cell is a hit of `part`, with `hits` (EUCLID, RANDOM) and `rotate` already moved by
-// the chaos. `clock` is that step's transport 16th (RANDOM draws on it); EUCLID and the rhythms ignore it. Under
+// the chaos. `clock` identifies the track grid point. Only RANDOM draws on it. Under
 // SEED LINK every RANDOM track draws from one stream: give tracks their own SEED for independent chances.
-inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int part, int index, long long clock,
+inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int part, int index, GenClock clock,
                     std::uint64_t seed, std::uint64_t starts) noexcept
 {
     if (steps < 1)
@@ -317,14 +307,29 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
     {
         const int k = std::clamp(hits, 0, steps);
         // ROTATE delays the draw, so a turned RANDOM track repeats another's hits `rotate` steps later.
-        const auto body = [&](long long c) { return detail::chance(spec, k, steps, c - rotate, seed, starts, 0); };
-        switch (part & 3)
+        const auto draw = clock.advance(-rotate);
+        if (part == 1)
+            return detail::chance(spec, k, steps, draw.advance(-steps / 2), seed, starts);
+        const bool body = detail::chance(spec, k, steps, draw, seed, starts);
+        if (part == 2)
+            return k > 0 && k < steps && ! body;
+        if (part != 3 || ! body)
+            return body;
+
+        // HALF keeps the first, third, ... BODY hit in this cell. Derive parity from earlier draws
+        // so seeking or rendering a block twice never advances a hidden counter.
+        const int phase = detail::wrap(index, steps);
+        if (spec.woggle == 0 && k == steps)
+            return (phase & 1) == 0;
+        bool keep = true;
+        for (int back = 1; back <= phase; ++back)
         {
-        case 1: return body(clock - steps / 2);
-        case 2: return k > 0 && k < steps && ! body(clock);
-        case 3: return body(clock) && detail::chance(spec, 1, 2, clock - rotate, seed, starts, 0x4A1F);
-        default: return body(clock);
+            const auto prev = clock.advance(-back);
+            const auto c = spec.woggle == 0 ? GenChaos {} : woggleAt(spec, steps, prev.sixteenth(), seed, starts);
+            if (detail::chance(spec, spec.hits + c.hitDelta, steps, prev.advance(-spec.rotate - c.rotDelta), seed, starts))
+                keep = ! keep;
         }
+        return keep;
     }
     const auto* rhythm = model::genRhythm(spec.cell);
     if (rhythm == nullptr)
@@ -343,7 +348,7 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
 }
 
 
-inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, long long clock, std::uint64_t seed,
+inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, std::uint64_t seed,
                           std::uint64_t starts) noexcept
 {
     GenDecision d;
@@ -353,7 +358,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         return d;
     }
     const int n = cellSteps(spec, span);
-    const auto c = woggleAt(spec, n, clock, seed, starts);
+    const auto c = woggleAt(spec, n, clock.sixteenth(), seed, starts);
     const int hits = std::clamp(static_cast<int>(spec.hits) + c.hitDelta, 0, n);
     const int rotate = static_cast<int>(spec.rotate) + c.rotDelta;
     const bool hit = cellHit(spec, hits, n, rotate, spec.part, phase, clock, seed, starts);
@@ -378,5 +383,12 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     if (d.bare && c.burstRatchet >= 2)
         d.ratchet = c.burstRatchet;
     return d;
+}
+
+// Straight sixteenths, including callers that evaluate a cell independently of the transport.
+inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, long long clock, std::uint64_t seed,
+                          std::uint64_t starts) noexcept
+{
+    return decide(spec, stored, phase, span, GenClock {clock * GenClock::kTicks}, seed, starts);
 }
 } // namespace engine::seq

@@ -21,6 +21,11 @@
 
 #include <cstdint>
 
+namespace engine::seq
+{
+struct GenPosition;
+}
+
 namespace edit
 {
 class CommandBus;
@@ -85,11 +90,9 @@ bool setLoopReset(edit::CommandBus&, TrackPattern, model::PhaseReset);
 // whole pattern as it plays (BAR MODE's maxSteps) → {0, 0}.
 void storeLoop(model::Pattern&, int track, int start, int length, int maxSteps = base::kStepsPerPattern) noexcept;
 
-// GENERATE → the track's steps (one undo step; knob turns of TO STEPS coalesce). The cell is written as it stands at
-// `clock` (16ths since the run began) with the session's chaos seed and start count. Steps the cell silences are
-// cleared, locks with them; a hit on an empty step becomes a FULL trigger. Programmed steps that still play are left
-// alone. 0 = nothing changed, or GENERATE is off.
-int writeGenerative(edit::CommandBus&, TrackPattern, long long clock, std::uint64_t seed, std::uint64_t starts);
+// WRITE STEPS captures the audible cycle within BAR MODE and the track loop, in its own undo step.
+// Steps the cell silences lose their locks. A retained step keeps its own locks, even on a newly voiced hit.
+int writeGenerative(edit::CommandBus&, TrackPattern, const engine::seq::GenPosition&, int maxSteps = base::kStepsPerPattern);
 
 // The pure rewrites the commands apply (tests, previews).
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;

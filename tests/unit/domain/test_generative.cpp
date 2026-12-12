@@ -2,6 +2,7 @@
 #include "domain/StepEdits.h"
 
 #include "edit/CommandBus.h"
+#include "engine/seq/Generative.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -21,7 +22,7 @@ TEST_CASE("domain: GENERATE TO STEPS writes the cell and undoes", "[domain][gene
     pattern.cells[0][1].trig = model::Trig::Full;
     pattern.cells[0][1].velocity = 20; // a rest of the cell: cleared
 
-    const int n = domain::writeGenerative(bus, {0, 0, 0}, 0, 0, 0);
+    const int n = domain::writeGenerative(bus, {0, 0, 0}, {});
     CHECK(n == 4); // three bare hits written, one stored rest cleared; the downbeat stays
     CHECK(pattern.cells[0][0].velocity == 40);
     CHECK(pattern.cells[0][1].empty());
@@ -39,5 +40,5 @@ TEST_CASE("domain: GENERATE TO STEPS writes the cell and undoes", "[domain][gene
 TEST_CASE("domain: GENERATE TO STEPS does nothing while GENERATE is off", "[domain][generative]")
 {
     edit::CommandBus bus;
-    CHECK(domain::writeGenerative(bus, {0, 0, 0}, 0, 0, 0) == 0);
+    CHECK(domain::writeGenerative(bus, {0, 0, 0}, {}) == 0);
 }

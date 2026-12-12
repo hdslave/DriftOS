@@ -121,7 +121,7 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
     return n;
 }
 
-int writeGenerative(edit::CommandBus& bus, TrackPattern at, long long clock, std::uint64_t seed, std::uint64_t starts)
+int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps)
 {
     const int scene = at.scene & (base::kScenes - 1);
     const auto track = static_cast<std::size_t>(at.track & (base::kTracks - 1));
@@ -130,11 +130,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, long long clock, std
         return 0;
     const auto spec = engine::seq::specFrom(settings);
     const auto& now = patternOf(bus.project(), at);
-    const int length = std::clamp(now.length, 1, base::kStepsPerPattern);
+    const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
-    const auto rate = now.loops.rate[track];
-    const bool own = model::trackloop::ownGrid(length, loop, rate);
-    const double step = model::trackloop::quartersPerStep(rate);
+    const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset);
     model::Pattern next = now;
     base::StepMask clear;
     int changed = 0;
@@ -145,9 +143,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, long long clock, std
             continue;
         auto& c = next.cells[track][static_cast<std::size_t>(s)];
         const bool stored = ! c.empty();
-        const long long stepClock = own ? engine::seq::phaseClock(clock, phase, loop.length, step, now.loops.reset, length)
-                                        : engine::seq::stepClock(clock, phase, loop.length);
-        const auto d = engine::seq::decide(spec, stored, phase, loop.length, stepClock, seed, starts);
+        const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts);
         if (! d.play)
         {
             if (c.empty())
@@ -175,7 +171,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, long long clock, std
         });
     if (next == now)
         return 0;
-    commit(bus, at, std::move(next), "GENERATE TO STEPS", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "GENERATE TO STEPS", edit::Coalesce::No);
     return changed;
 }
 

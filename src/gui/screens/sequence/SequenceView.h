@@ -9,6 +9,7 @@
 #include "base/StepMask.h"
 
 #include <array>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -26,6 +27,7 @@ struct SequenceView
     // GENERATE: the grid shows the rhythm the track will play. `programmed` is the stored triggers underneath it
     // (bit s = step s holds one), so CLEAR still counts those.
     bool generative = false;
+    std::string_view genCell = "EUCLID";
     int genHits = 4, genLength = 16, genPart = 0, genRoute = 0, genWoggle = 40;
     base::StepMask programmed {};
 };

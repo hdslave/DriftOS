@@ -3,12 +3,13 @@
 // Template full, context bar trackContext. Parent: track.sequence (or the caller screen when opened via SHIFT+HOLD).
 //   - Top bar: ACTIVE (seq.gen.on) toggle lamp, ROUTE (PLAY / GATE / ADD), PART (BODY / ECHO / GHOST / HALF),
 //     WRITE STEPS (seq.gen.print), and STEP | GENERATE mode switcher (one tap back to track.sequence).
-//   - Left module (ZULARIC · the CELL's name): circular polygon wheel with inner stored-step orbit, live playhead spoke,
+//   - Left module (ZULARIC · the CELL's name): circular polygon wheel with inner stored-step orbit, live playhead
+//   spoke,
 //     interactive center hub (tap toggles ACTIVE), perimeter touch rotation, and 4-part Zularic family matrix (tap
 //     any row to switch part).
 //   - Right module (WOGGLEBUG · CLOCKED CV): dual oscilloscope trace (stepped S&H + slewed/disturbed CV), clock tick
 //     LEDs, burst trigger markers, and 4 live telemetry tiles (tap SEED tile to cycle LINK / 1..16).
-//   - Bottom strip: 16-step interaction bar comparing STORED triggers vs ROUTED OUTPUT per step; tap any step to
+//   - Bottom strip: 16-step interaction bar comparing STORED triggers vs ROUTED OUTPUT per step; tap an active step to
 //     toggle its stored trigger in the pattern (or use the physical step keys).
 #include "gui/screens/sequence/GenerateView.h"
 
@@ -18,12 +19,14 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/theme/Draw.h"
+#include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ParamColumn.h"
 #include "params/Params.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -48,6 +51,7 @@ constexpr RectF kModeSeg {1004, 152, 260, 48};
 
 // Main twin instrument modules (y 212..540, h 328)
 constexpr RectF kWheelPanel {16, 212, 612, 328};
+constexpr RectF kCellPicker{128, 212, 232, 38};
 constexpr RectF kWogglePanel {648, 212, 616, 328};
 constexpr float kWheelCx = 196, kWheelCy = 392, kWheelOuterR = 112, kWheelInnerR = 76, kWheelHubR = 36;
 constexpr RectF kPartMatrix {364, 256, 248, 268};
@@ -75,7 +79,7 @@ constexpr std::string_view kRouteLabels[3] = {"PLAY", "GATE", "ADD"};
 constexpr std::string_view kPartLabels[4] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr std::string_view kModeLabels[2] = {"STEP", "GENERATE"};
 constexpr const char* kRateNames[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
-constexpr int kPressedSeed = 10, kPressedBar = 11;
+constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13;
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
 {
@@ -217,6 +221,21 @@ public:
         return true;
     }
 
+    // Preset rhythms have a fixed BODY. Leave the user's EUCLID/RANDOM settings intact.
+    void stripColumn(int column, ParamColumnModel& c) const override
+    {
+        if (host_ == nullptr || column > 1 || host_->state().shift)
+            return;
+        const auto* v = host_->viewAs<GenerateView>("generate");
+        if (v != nullptr && v->fixedRhythm())
+        {
+            c.value = static_cast<float>(column == 0 ? v->liveHits : v->effectiveLength);
+            c.readOnly = true;
+            c.disabled = true;
+            c.subReadout = "FIXED";
+        }
+    }
+
 private:
     GenerateView currentView() const
     {
@@ -291,7 +310,10 @@ private:
         case 0: toggleActive(); break;
         case 1: setParam("seq.gen.route", static_cast<float>((v.route + 1) % 3)); break;
         case 2: setParam("seq.gen.part", static_cast<float>((v.part + 1) % 4)); break;
-        case 3: host_->command({"seq.gen.print", host_->state().selectedTrack - 1, 0, 0}); break;
+        case 3:
+            if (v.enabled)
+                host_->command({"seq.gen.print", host_->state().selectedTrack - 1, 0, 0});
+            break;
         case 4: host_->open("track.sequence"); break;
         default: break;
         }
@@ -320,9 +342,22 @@ private:
         // 3. PART (BODY / ECHO / GHOST / HALF)
         drawPillBar(dl, ctx, kPartSeg, kPartLabels, v.part, focus_ == 2, on ? p.accent : p.surface3, on);
 
-        // 4. WRITE TO STEPS
-        Button::draw(dl, ctx, kWriteBtn,
-                     {"WRITE STEPS", ButtonStyle::Plain, ! on, pressed_ == 3, focus_ == 3});
+        // Keep the edit range and the number of changed triggers visible before the tap.
+        if (! on)
+            Button::draw(dl, ctx, kWriteBtn, {"WRITE STEPS", ButtonStyle::Plain, true, false, focus_ == 3});
+        else
+        {
+            draw::controlFace(dl, p, kWriteBtn, pressed_ == 3 ? p.surface3 : p.surface2, tk::radiusS);
+            const float mid = kWriteBtn.x + kWriteBtn.w * 0.5f;
+            dl.text(mid, CapMid{kWriteBtn.y + 14}, Align::Centre, TextStyleId::Label, p.text1, "WRITE STEPS");
+            char range[48];
+            std::snprintf(range, sizeof range, "%d-%d  +%d  -%d", v.loopStart + 1, v.loopStart + v.loopLength,
+                          static_cast<int>(v.added.count()), static_cast<int>(v.gated.count()));
+            dl.text(mid, CapMid{kWriteBtn.y + 34}, Align::Centre, TextStyleId::Caption,
+                    v.gated.any() ? p.warn : p.text2, range);
+            if (focus_ == 3)
+                draw::focusRing(dl, p, kWriteBtn, tk::radiusS);
+        }
 
         // 5. STEP | GENERATE mode switcher
         drawPillBar(dl, ctx, kModeSeg, kModeLabels, 1, focus_ == 4, p.accent);
@@ -335,14 +370,22 @@ private:
         draw::plotPanel(dl, p, kWheelPanel, tk::radiusM);
 
         // Header line
-        char cellHdr[40];
-        std::snprintf(cellHdr, sizeof cellHdr, "ZULARIC \xC2\xB7 %.*s", static_cast<int>(v.cellName.size()),
-                      v.cellName.data());
-        dl.text(kWheelPanel.x + 16, CapMid {kWheelPanel.y + 20}, Align::Left, TextStyleId::Label, p.text2, cellHdr);
+        dl.text(kWheelPanel.x + 16, CapMid{kWheelPanel.y + 20}, Align::Left, TextStyleId::Label, p.text2, "ZULARIC");
+        const float mid = kCellPicker.x + kCellPicker.w * 0.5f;
+        for (int side = 0; side < 2; ++side)
+        {
+            const float x = side == 0 ? kCellPicker.x : kCellPicker.right() - 48;
+            const bool held = pressed_ == (side == 0 ? kPrevCell : kNextCell);
+            dl.fill({x, kCellPicker.y + 3, 48, kCellPicker.h - 6}, held ? p.surface3 : p.surface2, tk::radiusS);
+            glyph::draw(dl, side == 0 ? glyph::Kind::ArrowLeft : glyph::Kind::ArrowRight, x + 14, kCellPicker.y + 9, 20,
+                        p.accent);
+        }
+        const auto style =
+            fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, v.cellName, kCellPicker.w - 104);
+        dl.text(mid, CapMid{kWheelPanel.y + 20}, Align::Centre, style, p.text1, v.cellName);
         char hdr[48];
-        const bool rhythm = v.cell != 0 && v.cellName != "RANDOM";
-        if (rhythm)
-            std::snprintf(hdr, sizeof hdr, "%d STEPS \xC2\xB7 ROT %d", v.effectiveLength, v.liveRotate);
+        if (v.fixedRhythm())
+            std::snprintf(hdr, sizeof hdr, "FIXED %d/%d \xC2\xB7 ROT %d", v.liveHits, v.effectiveLength, v.liveRotate);
         else if (v.hitDelta != 0 || v.rotDelta != 0)
             std::snprintf(hdr, sizeof hdr, "%d\xE2\x86\x92%d / %d \xC2\xB7 ROT %+d", v.hits, v.liveHits,
                           v.effectiveLength, v.liveRotate);
@@ -401,7 +444,6 @@ private:
         }
 
         // Inner orbit: stored step-sequencer triggers
-        const bool isGate = v.route == 1;
         for (int i = 0; i < n; ++i)
         {
             const bool st = ((v.wheelStored >> i) & 1u) != 0;
@@ -411,7 +453,7 @@ private:
             posOf(i, kWheelInnerR, ix, iy);
             const bool gated = ((v.wheelGated >> i) & 1u) != 0;
             if (gated)
-                drawCircleStroke(dl, ix, iy, 4.0f, 1.5f, isGate ? p.warn : p.borderStrong);
+                drawCircleStroke(dl, ix, iy, 4.0f, 1.5f, p.warn);
             else
                 drawCircleFill(dl, ix, iy, 4.0f, p.text2);
         }
@@ -440,7 +482,7 @@ private:
                     drawCircleFill(dl, nx, ny, 2.5f, p.onAccent);
                 }
             }
-            else if (gated && isGate)
+            else if (gated)
             {
                 drawCircleFill(dl, nx, ny, 5.0f, p.bg);
                 drawCircleStroke(dl, nx, ny, 5.0f, 1.5f, p.warn);
@@ -459,11 +501,15 @@ private:
         drawCircleStroke(dl, kWheelCx, kWheelCy, kWheelHubR, v.enabled ? 2.0f : 1.5f,
                          v.enabled ? trackInk : p.borderStrong);
         char hub[24];
-        std::snprintf(hub, sizeof hub, "%d/%d", v.liveHits, v.effectiveLength);
+        if (v.cellName == "RANDOM")
+            std::snprintf(hub, sizeof hub, "%d%%", 100 * v.liveHits / std::max(1, v.effectiveLength));
+        else
+            std::snprintf(hub, sizeof hub, "%d/%d", std::popcount(v.partMasks[static_cast<std::size_t>(v.part & 3)]),
+                          n);
         dl.text(kWheelCx, CapMid {kWheelCy - 7}, Align::Centre, TextStyleId::ValueS, v.enabled ? p.text1 : p.text3,
                 hub);
-        dl.text(kWheelCx, CapMid {kWheelCy + 14}, Align::Centre, TextStyleId::Caption,
-                v.enabled ? trackInk : p.warn, v.enabled ? kPartLabels[v.part & 3] : "OFF");
+        dl.text(kWheelCx, CapMid{kWheelCy + 14}, Align::Centre, TextStyleId::Caption, v.enabled ? trackInk : p.warn,
+                v.enabled ? (v.cellName == "RANDOM" ? "ODDS" : kPartLabels[v.part & 3]) : "OFF");
 
         // Zularic 4-Part Family Matrix (BODY / ECHO / GHOST / HALF)
         for (int pt = 0; pt < 4; ++pt)
@@ -539,7 +585,7 @@ private:
         dl.fill(kScope, p.bg, tk::radiusS);
         dl.stroke(kScope, p.border, 1, tk::radiusS);
         const float midY = kScope.y + kScope.h * 0.5f;
-        const float ampY = (kScope.h - 32.0f) * 0.5f;
+        const float ampY = (kScope.h - 64.0f) * 0.5f;
         draw::hline(dl, kScope.x + 4, kScope.right() - 4, midY, p.borderStrong);
         const auto subGrid = theme::withOpacity(p.border, 0.45f);
         draw::hline(dl, kScope.x + 4, kScope.right() - 4, midY - ampY * 0.5f, subGrid);
@@ -548,7 +594,8 @@ private:
         constexpr int N = GenerateView::kTraceSamples;
         const float dx = (kScope.w - 16.0f) / static_cast<float>(N - 1);
         const float x0 = kScope.x + 8.0f;
-        const float depthScale = std::clamp(static_cast<float>(v.woggle) / 100.0f, 0.08f, 1.0f);
+        const auto rawInk = liveInk == p.accent ? p.text2 : p.accent;
+        const float depthScale = std::clamp(static_cast<float>(v.woggle) / 100.0f, 0.0f, 1.0f);
         const auto yOf = [midY, ampY, depthScale](int val) noexcept {
             const float norm = std::clamp(static_cast<float>(val) / 1000.0f, -1.0f, 1.0f);
             return midY - norm * ampY * depthScale;
@@ -561,20 +608,21 @@ private:
             if (v.traceTick[static_cast<std::size_t>(i)] != 0)
             {
                 draw::vline(dl, x, kScope.y + 12, kScope.bottom() - 14, subGrid);
-                dl.fill({x - 2, kScope.y + 4, 4, 4}, theme::withOpacity(p.mod, 0.85f), 2);
+                dl.fill({x - 2, kScope.y + 4, 4, 4}, theme::withOpacity(rawInk, 0.85f), 2);
             }
             if (v.traceBurst[static_cast<std::size_t>(i)] >= 2)
                 dl.fill({x - 1.5f, kScope.bottom() - 12, 3, 9}, p.mod, 1);
         }
 
-        // Stepped CV trace (staircase in p.mod)
-        const std::uint32_t stepInk = theme::withOpacity(p.mod, v.enabled ? 0.65f : 0.30f);
+        // The stepped source drives BURST independently of the WOGGLE depth.
+        const auto rawY = [midY, ampY](int val) { return midY - ampY * static_cast<float>(val) / 1000.0f; };
+        const std::uint32_t stepInk = theme::withOpacity(rawInk, v.enabled ? 0.80f : 0.40f);
         for (int i = 0; i + 1 < N; ++i)
         {
             const float xa = x0 + dx * static_cast<float>(i);
             const float xb = x0 + dx * static_cast<float>(i + 1);
-            const float ya = yOf(v.traceStepped[static_cast<std::size_t>(i)]);
-            const float yb = yOf(v.traceStepped[static_cast<std::size_t>(i + 1)]);
+            const float ya = rawY(v.traceStepped[static_cast<std::size_t>(i)]);
+            const float yb = rawY(v.traceStepped[static_cast<std::size_t>(i + 1)]);
             dl.fill({xa, ya - 0.75f, xb - xa + 1.0f, 1.5f}, stepInk);
             if (std::abs(yb - ya) > 0.5f)
                 dl.fill({xb - 0.75f, std::min(ya, yb), 1.5f, std::abs(yb - ya)}, stepInk);
@@ -603,8 +651,8 @@ private:
         }
 
         // Scope legend with color swatches
-        dl.fill({kScope.x + 10, kScope.y + 18, 6, 6}, p.mod, 3);
-        dl.text(kScope.x + 22, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, p.mod, "STEPPED");
+        dl.fill({kScope.x + 10, kScope.y + 18, 6, 6}, rawInk, 3);
+        dl.text(kScope.x + 22, CapMid{kScope.y + 21}, Align::Left, TextStyleId::Caption, rawInk, "STEPPED");
         dl.fill({kScope.x + 102, kScope.y + 18, 6, 6}, liveInk, 3);
         dl.text(kScope.x + 114, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, liveInk, "WOGGLED");
         char winLbl[20];
@@ -715,8 +763,8 @@ private:
                 barTxt);
         dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid {kBarTag.y + 34}, Align::Centre, TextStyleId::Caption, p.text3,
                 "STORED");
-        dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid {kBarTag.y + 52}, Align::Centre, TextStyleId::Caption, liveInk,
-                "OUT");
+        dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 52}, Align::Centre, TextStyleId::Caption, liveInk,
+                v.enabled ? "OUT" : "PREVIEW");
 
         // 16 step columns
         for (int i = 0; i < base::kStepsPerBar; ++i)
@@ -724,7 +772,7 @@ private:
             const int s = first + i;
             const auto su = static_cast<std::size_t>(std::clamp(s, 0, base::kStepsPerPattern - 1));
             const RectF r = stepCellRect(i);
-            const bool inside = s >= v.loopStart && s < v.loopStart + v.loopLength && s < v.patternLength;
+            const bool inside = v.editable(s);
             const bool st = inside && v.stored[su];
             const bool out = inside && v.output[su];
             const bool gated = inside && v.gated[su];
@@ -733,7 +781,15 @@ private:
             const bool playing = v.playStep > 0 && v.playStep - 1 == s;
             const bool beat = (i % 4) == 0;
 
-            dl.fill(r, inside ? p.bg : theme::withOpacity(p.bg, 0.5f), tk::radiusXs);
+            if (! inside)
+            {
+                char label[8];
+                std::snprintf(label, sizeof label, "%d", i + 1);
+                dl.text(r.x + r.w * 0.5f, CapMid{r.y + 32}, Align::Centre, TextStyleId::Caption,
+                        theme::withOpacity(p.text3, 0.50f), label);
+                continue;
+            }
+            dl.fill(r, p.bg, tk::radiusXs);
             if (playing)
                 dl.stroke(r, p.playhead, 2.0f, tk::radiusXs);
             else
@@ -742,8 +798,7 @@ private:
             // Step number + burst badge
             char num[8];
             std::snprintf(num, sizeof num, "%d", i + 1);
-            dl.text(r.x + 6, CapMid {r.y + 11}, Align::Left, TextStyleId::Caption,
-                    inside ? (beat ? p.text1 : p.text3) : theme::withOpacity(p.text3, 0.4f), num);
+            dl.text(r.x + 6, CapMid{r.y + 11}, Align::Left, TextStyleId::Caption, beat ? p.text1 : p.text3, num);
             if (burst >= 2)
             {
                 char bx[8];
@@ -753,27 +808,35 @@ private:
 
             // Middle slot: STORED pattern trigger
             const RectF stBox {r.x + 5, r.y + 22, r.w - 10, 14};
-            dl.fill(stBox, st ? p.text2 : p.surface2, 2);
+            dl.fill(stBox, st && ! v.param[su] ? p.text2 : p.surface2, 2);
+            if (v.param[su])
+            {
+                dl.stroke(stBox, p.text2, 1.0f, 2);
+                drawCircleFill(dl, r.x + r.w * 0.5f, stBox.y + 7, 3, p.text2);
+            }
+            if (v.added[su] || gated)
+            {
+                const float x = r.x + (burst >= 2 ? 23.0f : r.w * 0.5f), y = r.y + 11;
+                dl.fill({x - 5, y - 1, 10, 2}, gated ? p.warn : p.accent);
+                if (! gated)
+                    dl.fill({x - 1, y - 5, 2, 10}, p.accent);
+            }
 
             // Bottom slot: ROUTED OUTPUT hit (velocity-scaled height)
             const RectF outBox {r.x + 5, r.y + 40, r.w - 10, 18};
             dl.fill(outBox, p.surface2, 2);
             if (out)
             {
-                const float frac = 0.45f + 0.55f * (static_cast<float>(std::clamp(vel, 40, 127) - 40) / 87.0f);
+                const float frac = 0.15f + 0.85f * static_cast<float>(vel) / 127.0f;
                 const float fh = outBox.h * frac;
                 dl.fill({outBox.x, outBox.bottom() - fh, outBox.w, fh}, liveInk, 2);
                 if (burst >= 2)
                     dl.fill({outBox.x, outBox.y, outBox.w, 3}, p.mod, 1);
             }
-            else if (gated && v.route == 1)
+            else if (gated)
             {
                 dl.stroke(outBox, p.warn, 1.5f, 2);
                 draw::hline(dl, outBox.x + 8, outBox.right() - 8, outBox.y + outBox.h * 0.5f, p.warn);
-            }
-            else if (gated)
-            {
-                dl.stroke(outBox, p.borderStrong, 1.0f, 2);
             }
         }
     }
@@ -811,6 +874,8 @@ private:
         }
         if (contains(kWriteBtn, x, y))
         {
+            if (! currentView().enabled)
+                return true;
             pressed_ = 3;
             focus_ = 3;
             host_->command({"seq.gen.print", host_->state().selectedTrack - 1, 0, 0});
@@ -821,6 +886,23 @@ private:
             focus_ = 4;
             if (seg == 0)
                 host_->open("track.sequence");
+            return true;
+        }
+
+        // The arrows and SHIFT knob 6 operate the same CELL parameter.
+        if (contains(kCellPicker, x, y))
+        {
+            const auto* spec = params::find("seq.gen.cell");
+            if (spec == nullptr || spec->enumLabels.empty())
+                return false;
+            const bool prev = x < kCellPicker.x + 48;
+            if (! prev && x < kCellPicker.right() - 48)
+                return false;
+            pressed_ = prev ? kPrevCell : kNextCell;
+            const int count = static_cast<int>(spec->enumLabels.size());
+            const int cell =
+                static_cast<int>(std::lround(trackParam(*host_, "seq.gen.cell", host_->state().selectedTrack, 0)));
+            setParam("seq.gen.cell", static_cast<float>((cell + (prev ? count - 1 : 1)) % count));
             return true;
         }
 
@@ -873,13 +955,13 @@ private:
             return true;
         }
 
-        // Bottom strip: tap any of the 16 steps to toggle stored trigger
+        // Bottom strip: tap only steps in the played loop to toggle stored trigger
         const int first = shownBar() * base::kStepsPerBar;
         for (int i = 0; i < base::kStepsPerBar; ++i)
             if (contains(stepCellRect(i), x, y))
             {
                 const int s = first + i;
-                if (s < base::kStepsPerPattern)
+                if (currentView().editable(s))
                     host_->command({"seq.toggleStep", host_->state().selectedTrack - 1, s, 0});
                 return true;
             }

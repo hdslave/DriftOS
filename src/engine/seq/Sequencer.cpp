@@ -101,7 +101,7 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
         genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] & static_cast<std::uint16_t>(~bit));
 }
 
-Sequencer::GenShot Sequencer::genShot(int scene, int track, bool stored, int phase, int span, long long clock) const noexcept
+Sequencer::GenShot Sequencer::genShot(int scene, int track, bool stored, int phase, int span, GenClock clock) const noexcept
 {
     const auto d = decide(generative(scene, track), stored, phase, span, clock, seed_, starts_);
     GenShot s;
@@ -577,32 +577,25 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         {
             const int t = std::countr_zero(tracks);
             const bool stored = (pd->stepTracks[static_cast<std::size_t>(s)] >> t & 1u) != 0;
-            const long long clock = std::llround((gridAt - w.runStart) / kStepPpq);
+            const auto clock = GenClock::at(gridAt - w.runStart);
             const auto shot = genShot(w.scene, t, stored, s, len, clock);
             if (! stored && ! shot.play)
                 continue;
             StepCell c = row[static_cast<std::size_t>(t)];
-            bool sounded = shot.bare;
-            if (shot.bare)
+            // PatternBuilder keeps the step's own locks and timing even without a stored trigger.
+            const bool sounded = shot.bare || (shot.voice && c.kind == notes::NoteKind::LockOnly);
+            if (sounded)
             {
-                const auto velocity = shot.velocity;
-                c = {};
-                c.velocity = velocity;
                 c.kind = notes::NoteKind::On;
-                c.lockIndex = kNoLockIndex; // {} would claim lock 0
-            }
-            else if (shot.voice && c.kind == notes::NoteKind::LockOnly)
-            {
-                c.kind = notes::NoteKind::On; // a PARAM step the cell hits sounds, dressed in its locks
                 c.velocity = shot.velocity;
-                sounded = true;
             }
             const int off = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
             const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
             const bool future = at >= hi;
-            if (future && (! c.zeroVelocity() || at >= scanHi))
+            const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
+            if (future && (! zeroVelocity || at >= scanHi))
                 continue;
             if ((segMoved_ >> t & 1u) == 0)
             {
@@ -666,7 +659,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             }
             ++pushed_;
-            if (c.zeroVelocity())
+            if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);
             if (gate > 0.0f)
             {
