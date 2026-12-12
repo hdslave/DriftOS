@@ -7,7 +7,8 @@
 //   - right, the output picker and the effect's X / Y knobs and their values (the Master FX texts:
 //     "2.4 kHz"), the effect's options (FILTER TYPE LPF / HPF / BPF and SLOPE 12 / 24 dB/Oct, DELAY SYNC; kept per
 //     effect), DRY / WET and RELEASE (how long the effect rings out after the release, global; tap or drag the bars),
-//     HOLD and STRIP (OFF / XY: the touch strip plays X and Y together along the diagonal, from any screen; tap to
+//     HOLD, LIMIT (the safety limiter on the wet signal, on by default; a runaway effect cannot blow out the bus)
+//     and STRIP (OFF / XY: the touch strip plays X and Y together along the diagonal, from any screen; tap to
 //     toggle).
 //   - LOOPER: a REVERSE button in the options' place plays the loop backwards.
 //   - two boxes take the rotary, framed in accent like the pad under a finger: EFFECT (the default: turn = the
@@ -46,10 +47,10 @@ using Kind = hal::ControlEvent::Kind;
 constexpr RectF kList{16, L::contentTop, 232, L::contentH}, kPad{264, L::contentTop, 600, L::contentH},
     kInfo{880, L::contentTop, 280, L::contentH};
 constexpr RectF kOutputRow{896, 160, 248, 38};
-constexpr RectF kHoldRow{896, 536, 120, 44}, kStripRow{1024, 536, 120, 44};
+constexpr RectF kHoldRow{896, 536, 80, 44}, kLimitRow{980, 536, 80, 44}, kStripRow{1064, 536, 80, 44};
 // The info column's rows: X / Y (one line each), up to three options (segments, or ‹ value › past 4 values or when
 // the labels do not fit; the same three places for every effect, so nothing moves when the effect changes), the
-// DRY / WET and RELEASE bars (a tap or a drag sets them), HOLD and TOUCH STRIP side by side.
+// DRY / WET and RELEASE bars (a tap or a drag sets them), HOLD, LIMIT and TOUCH STRIP side by side.
 constexpr float kXRowY = 252, kYRowY = 284;
 constexpr int kOptRows = 3;
 constexpr RectF kOptRow[kOptRows] = {{896, 312, 248, 40}, {896, 358, 248, 40}, {896, 404, 248, 40}};
@@ -210,6 +211,9 @@ public:
                 case RowKind::Hold:
                     toggle("xy.hold");
                     break;
+                case RowKind::Limiter:
+                    toggle("xy.limiter");
+                    break;
                 case RowKind::Strip:
                     toggle("xy.strip");
                     break;
@@ -277,6 +281,7 @@ private:
         Mix,
         Release,
         Hold,
+        Limiter,
         Strip
     };
     struct Row
@@ -285,7 +290,7 @@ private:
         int option = 0;
         RectF r{};
     };
-    static constexpr int kMaxRows = 1 + kOptRows + 4;
+    static constexpr int kMaxRows = 1 + kOptRows + 5;
     int rows(std::array<Row, kMaxRows>& out) const
     {
         int n = 0;
@@ -299,6 +304,7 @@ private:
         out[static_cast<std::size_t>(n++)] = {RowKind::Mix, 0, kMixBar};
         out[static_cast<std::size_t>(n++)] = {RowKind::Release, 0, kReleaseBar};
         out[static_cast<std::size_t>(n++)] = {RowKind::Hold, 0, kHoldRow};
+        out[static_cast<std::size_t>(n++)] = {RowKind::Limiter, 0, kLimitRow};
         out[static_cast<std::size_t>(n++)] = {RowKind::Strip, 0, kStripRow};
         return n;
     }
@@ -365,6 +371,9 @@ private:
             break;
         case RowKind::Hold:
             toggle("xy.hold");
+            break;
+        case RowKind::Limiter:
+            toggle("xy.limiter");
             break;
         case RowKind::Strip:
             toggle("xy.strip");
@@ -757,12 +766,14 @@ private:
             std::snprintf(text, sizeof text, "%.2f s", static_cast<double>(release) / 1000.0);
         bar(dl, ctx, kReleaseBar, "RELEASE", text, std::sqrt(std::clamp((release - 10.0f) / 3990.0f, 0.0f, 1.0f)));
         const bool hold = get("xy.hold") >= 0.5f, strip = get("xy.strip") >= 0.5f;
+        const bool limit = get("xy.limiter") >= 0.5f;
         const struct
         {
             RectF r;
             std::string_view name, value;
             bool lit;
         } toggles[] = {{kHoldRow, "HOLD", hold ? "ON" : "OFF", hold},
+                       {kLimitRow, "LIMIT", limit ? "ON" : "OFF", limit},
                        {kStripRow, "STRIP", strip ? "XY" : "OFF", strip}};
         for (const auto& r : toggles)
         {
