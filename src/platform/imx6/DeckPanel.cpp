@@ -88,6 +88,17 @@ void DeckPanel::stop()
     backend_->triggers = nullptr;
 }
 
+bool DeckPanel::powerHeld() const noexcept { return backend_->link.powerHeld(); }
+
+std::vector<std::uint8_t> DeckPanel::releaseForStandby()
+{
+    deck::platform::imx6::io::TxFrame frame;
+    if (! backend_->link.releaseForStandby(frame))
+        return {};
+    backend_->triggers = nullptr;
+    return {frame.bytes().begin(), frame.bytes().end()};
+}
+
 void DeckPanel::commitLamps() noexcept { backend_->link.commitLamps(); }
 void DeckPanel::hardMute(bool on) noexcept { backend_->link.hardMute(on); }
 std::string DeckPanel::describe() const { return "Deck " + backend_->link.describe(); }

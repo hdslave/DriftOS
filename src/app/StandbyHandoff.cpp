@@ -2,19 +2,29 @@
 #include "app/StandbyHandoff.h"
 
 #include "base/Log.h"
+#include "base/os/File.h"
 
 #include <filesystem>
-#include <fstream>
 #include <utility>
 
 namespace app
 {
-StandbyHandoff::StandbyHandoff(std::string receipt)
+StandbyHandoff::StandbyHandoff(std::string receipt, std::string_view protocol)
     : receipt_(std::move(receipt)), offered_(! receipt_.empty() && std::filesystem::path(receipt_).is_absolute())
 {
+    if (offered_)
+        mode_ = protocol == "2" ? Mode::Panel : protocol == "1" ? Mode::Timer : Mode::Legacy;
 }
 
-base::Result<void> StandbyHandoff::prepare(const Persist& persist)
+bool StandbyHandoff::savePanel(std::span<const std::uint8_t> frame) const
+{
+    // Both timer protocols require a complete SP-16 frame to be running before the app exits.
+    if (! ready_ || ! keepTimer() || frame.size() != 128)
+        return false;
+    return ! preservePanel() || base::os::writeFileSynced(receipt_ + ".panel", std::as_bytes(frame)).ok();
+}
+
+base::Result<void> StandbyHandoff::prepare(const Persist& persist, bool byKey)
 {
     ready_ = false;
     if (! offered_) // nothing would release the stick before the power goes
@@ -23,14 +33,15 @@ base::Result<void> StandbyHandoff::prepare(const Persist& persist)
     if (persist)
         if (auto r = persist(); ! r)
             return r;
-    {
-        std::ofstream out(receipt_, std::ios::binary | std::ios::trunc); // an empty file: its existence is the message
-        ready_ = out.is_open() && out.flush();
-    }
+    std::string_view marker;
+    if (preservePanel())
+        marker = byKey ? "panel-power\n" : "panel-software\n";
+    else if (keepTimer())
+        marker = "keep-timer\n";
+    ready_ = base::os::writeFileSynced(receipt_, std::as_bytes(std::span(marker))).ok();
     if (! ready_)
         return base::Result<void>::failure("Could not send the power-off request to Boot menu", receipt_);
-    APP_LOG_INFO("app", "standby: everything written and checked; the boot menu switches the unit off (%s)",
-                 receipt_.c_str());
+    APP_LOG_INFO("app", "standby: storage checks complete, power-off receipt ready (%s)", receipt_.c_str());
     return {};
 }
 } // namespace app

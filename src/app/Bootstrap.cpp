@@ -487,7 +487,8 @@ int run(hal::PlatformSettings settings)
     // The GUI (gui=0: none, the loop's plain frame).
     StripLive strip; // the strip's live contact, for TOUCH STRIP SETTING
     // The standby (the POWER key, AUTO STANDBY): saved and checked, then the boot menu switches the unit off.
-    StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""));
+    StandbyHandoff standby(base::os::environment(StandbyHandoff::kVariable).value_or(""),
+                           djs1000 ? "" : base::os::environment(StandbyHandoff::kKeepTimerVariable).value_or(""));
     const auto bootStick = base::os::environment("BOOTMENU_STICK").value_or("");
     // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (declared before the GUI, which calls it).
     PowerHost power(&platform, &utility, static_cast<double>(base::os::monotonicNs()) / 1e6);
@@ -720,9 +721,13 @@ int run(hal::PlatformSettings settings)
                     }
                     auto result = saveForHandoff();
                     persistFailed = ! result;
+                    // The UI thread cannot consume a release event while it is saving. The reader still can.
+                    if (result && byKey && standby.preservePanel() &&
+                        (! platform.panel() || ! platform.panel()->powerHeld()))
+                        return base::Result<void>::failure("POWER released during save");
                     return result;
                 };
-                const auto r = standbyRequested ? standby.prepare(persist) : saveForHandoff();
+                const auto r = standbyRequested ? standby.prepare(persist, byKey) : saveForHandoff();
                 if (r)
                 {
                     if (! standbyRequested)
@@ -800,8 +805,8 @@ int run(hal::PlatformSettings settings)
     const auto result = loop.run();
     // The boot menu switches the unit off only on the receipt and exit status 76 (a signal since then: a plain quit).
     const bool powerOff = standby.ready() && result.signal == 0;
-    if (powerOff)
-        platform.power().muteOutputs(true); // silent before anything stops: no click when the power goes
+    if (powerOff && ! standby.preservePanel())
+        platform.power().muteOutputs(true); // older launchers use a fixed, muted standby frame
     if (const auto shot = get(settings, "screenshot"); gui && ! shot.empty())
     {
         if (gui->writeScreenshot(shot))
@@ -827,8 +832,19 @@ int run(hal::PlatformSettings settings)
         s->stop();
     if (idleInhibited)
         platform.power().inhibitIdle(false);
+    const bool keepTimer = powerOff && standby.keepTimer();
+    bool panelHandoffFailed = keepTimer;
     if (auto* panel = platform.panel())
-        panel->stop();
+    {
+        if (keepTimer && standby.savePanel(panel->releaseForStandby()))
+            panelHandoffFailed = false;
+        else
+            panel->stop();
+    }
+    if (panelHandoffFailed)
+        APP_LOG_ERROR("app", "standby cancelled: could not hand off the running panel link");
+    else if (keepTimer)
+        APP_LOG_INFO("app", "standby: leaving the panel link running for Boot menu");
     if (audio)
     {
         audio->stop();
@@ -859,12 +875,15 @@ int run(hal::PlatformSettings settings)
     engine.reset();
     const char* why = result.signal != 0    ? "signal"
                       : result.windowClosed ? "window closed"
+                      : panelHandoffFailed  ? "standby cancelled"
                       : powerOff            ? "standby"
                                             : "done";
     APP_LOG_INFO("app", "quit (%s) after %llu frames", why, static_cast<unsigned long long>(result.frames));
     platform.tuning().restore();
     log.drainRealtime();
     log.sync();
+    if (panelHandoffFailed)
+        return 1;
     return powerOff ? StandbyHandoff::kExitCode : 0;
 }
 } // namespace app
