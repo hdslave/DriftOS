@@ -131,6 +131,8 @@ void readProps(const Node& node, Ir& ir, std::span<const PropDesc<Ir>> table, Mi
             }
         if (d == nullptr)
         {
+            if (node.type == "ProjectData" && name == kInlineExtras)
+                continue; // ProjectSidecar verifies it and reports whether the settings were restored.
             report.add(Severity::Info, where + "." + name, describe(value), "", "unused by DriftOS (kept in the source)",
                        Evidence::Documented);
             continue;

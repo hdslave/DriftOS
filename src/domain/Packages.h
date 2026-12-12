@@ -1,6 +1,6 @@
 // SAVE AS PACKAGE (manual A p.74, PRJ-007) and EXPORT / IMPORT SCENE (the PROJECT menu): the open project as a stock .tpkg (services/interop/sp16/StockPackage.h)
-// that the unit's stock firmware opens: its tree through the stock exporter (a fresh tree in the 1.6x schema: what the
-// stock format cannot hold is in the report), every sample it uses with its .dat sidecar when one lies next to it.
+// that the unit's stock firmware opens. Imported projects use the original tree in sourceBundle so other apps'
+// fields survive. A new project gets a fresh stock tree. Include each sample with its .dat when present.
 // Samples whose file cannot be found are left out (their tracks have none in the package; counted). The file is
 // written next to the projects (<folder>/<name>.tpkg) through a staging file, so a failed save never leaves half a
 // package. Blocking file I/O: message thread on request or a worker.
@@ -24,12 +24,14 @@ struct Saved
     int missing = 0; // used but not found: left out
     int lost = 0;    // values the stock format cannot hold (the exporter's report)
     bool omittedBars = false; // the stock file omits data after bar four in an exported scene
+    bool inlineOnly = false;  // another app owns .sp16x, so a stock re-save can drop the DriftOS extras
 };
 
 using SampleFile = std::function<std::optional<std::filesystem::path>(const model::SampleRef&)>;
 
 base::Result<Saved> savePackage(const model::Project& project, std::string_view name,
-                                const std::filesystem::path& folder, const SampleFile& fileOf);
+                                const std::filesystem::path& folder, const SampleFile& fileOf,
+                                const std::filesystem::path& sourceBundle = {});
 
 // EXPORT SCENE: scene `scene` alone as a stock .scn (<folder>/<name>.scn; the unit's folder is Scenes/), its samples
 // embedded and listed in uid.spid.

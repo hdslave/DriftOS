@@ -242,6 +242,39 @@ TEST_CASE("bundle: a chunk from a newer build opens read-only", "[services][bund
     CHECK(opened.value().readOnlyReason.find("scene-05.cbor schema 9") != std::string::npos);
 }
 
+TEST_CASE("bundle: values this build does not name are counted by chunk, and the project opens editable",
+          "[services][bundle][enum-values]")
+{
+    // A newer build's values (written here as the numbers they are) keep their defaults: a save that rewrites their
+    // chunk replaces them, one that carries the chunk over keeps them.
+    const auto dir = scratch("unknown-values");
+    const auto bundle = dir / "Song.sixteen";
+    auto project = sampleProject();
+    project->scenes[4].tracks[2].insertFx[0].type = static_cast<model::EffectType>(99);
+    project->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    REQUIRE(saveBundle(*project, bundle).ok());
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK_FALSE(opened.value().readOnly);
+    CHECK(opened.value().readOnlyReason.empty());
+    CHECK(opened.value().report.unknownValues == 2);
+    CHECK(opened.value().report.damaged == 0);
+    std::array<int, 1 + base::kScenes> expected {};
+    expected[0] = 1; // project.cbor: PATTERN QUANTIZE
+    expected[5] = 1; // scene-05.cbor: the effect
+    CHECK(opened.value().unknownValues == expected);
+
+    SaveOptions projectOnly;
+    projectOnly.dirty = Dirty::none();
+    projectOnly.dirty.project = true;
+    REQUIRE(saveBundle(*opened.value().project, bundle, projectOnly).ok());
+    auto again = openBundle(bundle);
+    REQUIRE(again.ok());
+    expected[0] = 0;
+    CHECK(again.value().unknownValues == expected);
+    CHECK(again.value().report.unknownValues == 1);
+}
+
 TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as the shown 0–50", "[services][bundle]")
 {
     const auto dir = scratch("swing1");

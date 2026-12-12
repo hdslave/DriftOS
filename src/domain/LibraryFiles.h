@@ -45,6 +45,9 @@ struct Change
 struct References
 {
     std::vector<fs::path> native, stock, recovery;
+    // Values this build does not name (a newer version's) in the project.cbor of `native`: a move rewrites that chunk
+    // with the defaults (the scenes are carried over), and the review says so.
+    int replaced = 0;
     friend bool operator==(const References&, const References&) = default;
 };
 
@@ -65,8 +68,15 @@ base::Result<References> references(const Catalog&, std::span<const Change>);
 bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>);
 bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>);
 
+// Report the open bundle's actual project.cbor rewrite even when a later bundle or cleanup fails.
+struct RelinkedProject
+{
+    std::string before, after; // manifest ids, empty if the open project was not rewritten
+};
+
 // Copy first, commit each referenced bundle, then remove originals. A failed bundle write leaves both copies.
-base::Result<void> relocate(const Catalog&, std::span<const Change>, const References& confirmed);
+base::Result<void> relocate(const Catalog&, std::span<const Change>, const References& confirmed,
+                            RelinkedProject* relinked = nullptr);
 base::Result<void> copy(const Change&);
 base::Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::path& file);
 base::Result<void> trash(const TrashSource&);

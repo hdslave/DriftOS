@@ -138,15 +138,18 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
             if (*live != nullptr)
                 (*live)->set(f);
         },
-        [&shell, live](bool ok, std::string why)
+        [&shell, live](bool ok, std::string text)
         {
             if (*live != nullptr)
                 (*live)->done();
             *live = nullptr;
-            if (ok)
-                toast(shell, "Saved");
+            if (! ok)
+                error(shell, std::move(text));
+            else if (! text.empty()) // saved, with what changed (parameters a newer version wrote)
+                message(shell, glyph::Kind::Caution, "SAVE", {"Saved.", std::move(text)},
+                        {{"OK", ButtonStyle::Primary}}, -1, {});
             else
-                error(shell, std::move(why));
+                toast(shell, "Saved");
         });
 }
 

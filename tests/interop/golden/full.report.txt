@@ -7,9 +7,9 @@ info  Project › MysteryData: 2 properties (node unused by DriftOS (kept in the
 approx  Project.monitorVolume: int 300 → 127 (clamped to 0…127; documented)
 approx  Project.swingRate: 16 → 16 % (read as the shown 0–75; assumed)
 info  Scene * › Track *.midimode: int 0 (ignored on a Sample track; firmware) ×254
-lost  Scene 1 › Track 2.trackMode: string "Granular" → default (unknown track mode; firmware)
+lost  Scene 1 › Track 2.trackMode: Granular → not available here (using Sample playback, original track mode kept in the source; firmware)
 lost  Scene 1 › Track 1 › PlaybackData.audioSourceUrl: string "$Int0/%Tmp/kick.wav" → default (sample not found (kept as missing); observed)
-lost  Scene 1 › Track 1 › FX2.effectType: string "SuperFx" → default (unknown name; observed)
+lost  Scene 1 › Track 1 › FX2.effectType: SuperFx → not available here (effect bypassed, settings kept in the source; observed)
 info  Scene * › Track * › MidiOtherData.bankselmsb: int -1 → 0 (no OFF (not sent on this track type); firmware) ×255
 info  Scene * › Track * › MidiOtherData.banksellsb: int -1 → 0 (no OFF (not sent on this track type); firmware) ×255
 info  Scene * › Track * › MidiOtherData.programchange: int -1 → 0 (no OFF (not sent on this track type); firmware) ×255

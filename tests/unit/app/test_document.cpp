@@ -4,7 +4,10 @@
 #include "app/Document.h"
 
 #include "base/os/File.h"
+#include "domain/LibraryFiles.h"
+#include "domain/ModelSlots.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "services/library/Locations.h"
@@ -75,6 +78,101 @@ TEST_CASE("document: new, save, resume at the next start", "[app][document]")
     d.newProject();
     REQUIRE(d.save().ok());
     CHECK(d.bundle() == dir / "Projects" / "Untitled 2.sixteen");
+}
+
+TEST_CASE("document: SAVE says how many values this build does not name it replaced, in the chunks it rewrites",
+          "[app][document][enum-values]")
+{
+    const auto dir = scratch("unknown-values");
+    fs::create_directories(dir / "Projects");
+    const auto bundle = dir / "Projects" / "Newer.sixteen";
+    auto newer = model::newProject(); // a newer build's values, written as the numbers they are
+    newer->scenes[0].tracks[0].insertFx[0].type = static_cast<model::EffectType>(99);       // scene-01.cbor
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);                 // project.cbor
+    newer->settings.tempo = 141;
+    REQUIRE(services::store::saveBundle(*newer, bundle));
+    const auto scene = base::os::readFile((bundle / "scene-01.cbor").string());
+    REQUIRE(scene);
+
+    app::Document d(config(dir, false));
+    REQUIRE(d.open(bundle));
+    CHECK_FALSE(d.readOnly());
+    CHECK(tempo(d) == 141);
+    setTempo(d, 120); // project.cbor only: scene-01.cbor is carried over, with its value
+    REQUIRE(d.save().ok());
+    CHECK(d.replacedByLastSave() == 1);
+    const auto carried = base::os::readFile((bundle / "scene-01.cbor").string());
+    REQUIRE(carried);
+    CHECK(carried.value() == scene.value());
+    auto reopened = services::store::openBundle(bundle);
+    REQUIRE(reopened);
+    CHECK(reopened.value().project->settings.tempo == 120);
+    CHECK(reopened.value().unknownValues[0] == 0);
+    CHECK(reopened.value().unknownValues[1] == 1);
+
+    setTempo(d, 121);
+    REQUIRE(d.save().ok());
+    CHECK(d.replacedByLastSave() == 0); // project.cbor holds the default now
+
+    const auto copy = dir / "Projects" / "Copy.sixteen";
+    REQUIRE(d.saveAs(copy).ok()); // every chunk
+    CHECK(d.replacedByLastSave() == 1);
+    auto copied = services::store::openBundle(copy);
+    REQUIRE(copied);
+    CHECK(copied.value().report.unknownValues == 0);
+    setTempo(d, 122);
+    REQUIRE(d.save().ok());
+    CHECK(d.replacedByLastSave() == 0);
+    d.shutdown();
+}
+
+TEST_CASE("document: a sample move and the next save each report only what they replaced", "[app][document][enum-values]")
+{
+    namespace files = domain::libraryFiles;
+    namespace store = services::store;
+    const bool external = GENERATE(false, true);
+    const auto dir = scratch(external ? "relink-usb" : "relink");
+    const auto bundle = dir / (external ? "Usb" : "Projects") / "Set.sixteen";
+    fs::create_directories(bundle.parent_path());
+    fs::create_directories(dir / "Samples");
+    const auto source = dir / "Samples" / "a.wav";
+    REQUIRE(base::os::writeFileSynced(source.string(), {}));
+    auto newer = model::newProject();
+    newer->samples.push_back({"sha256:a", "$Lib/Samples/a.wav", "a.wav", {}});
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    newer->scenes[0].tracks[0].insertFx[0].type = static_cast<model::EffectType>(99);
+    REQUIRE(store::saveBundle(*newer, bundle));
+    app::Document doc(config(dir, false));
+    REQUIRE(doc.open(bundle));
+    files::Catalog catalog;
+    catalog.projects = doc.projectsDir();
+    catalog.roots.library = dir;
+    catalog.roots.bundle = bundle;
+    const files::Change move {source, dir / "Samples" / "b.wav"};
+    const auto refs = files::references(catalog, {&move, 1});
+    REQUIRE(refs);
+    CHECK(refs->replaced == 1);
+    files::RelinkedProject change;
+    doc.setFileEditInProgress(true);
+    REQUIRE(files::relocate(catalog, {&move, 1}, refs.value(), &change));
+    doc.setFileEditInProgress(false);
+    REQUIRE_FALSE(change.before.empty());
+    CHECK(change.after == store::bundleManifestId(bundle));
+    doc.sampleLinksUpdated(bundle, change.before, change.after);
+    CHECK(doc.isCurrentBundle(bundle));
+    auto pool = doc.bus().project().samples;
+    REQUIRE(files::rebind(pool, catalog.roots, {&move, 1}));
+    REQUIRE(doc.bus().execute(edit::makeSetValue("RELINK MOVED FILES", domain::samplePoolValue(), std::move(pool),
+                                                 edit::Coalesce::No)));
+    setTempo(doc, 137);
+    REQUIRE(doc.save());
+    CHECK(doc.replacedByLastSave() == 0);
+    REQUIRE(doc.saveAs(dir / "Copy.sixteen"));
+    CHECK(doc.replacedByLastSave() == 1);
+    doc.setFileEditInProgress(true);
+    CHECK_FALSE(doc.save());
+    CHECK(doc.replacedByLastSave() == 0);
+    doc.setFileEditInProgress(false);
 }
 
 TEST_CASE("document: unsaved changes at shutdown come back at the next start", "[app][document]")

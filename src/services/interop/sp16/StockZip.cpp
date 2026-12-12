@@ -2,7 +2,9 @@
 
 #include <zlib.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstring>
 #include <limits>
 
@@ -108,6 +110,11 @@ bool isPlainEntryName(std::string_view name) noexcept
 
 R<std::vector<ZipEntry>> readZip(std::span<const std::byte> b, std::size_t maxEntryBytes)
 {
+    return readZipEntries(b, maxEntryBytes, {});
+}
+
+R<std::vector<ZipEntry>> readZipEntries(std::span<const std::byte> b, std::size_t maxEntryBytes, std::string_view suffix)
+{
     using Out = R<std::vector<ZipEntry>>;
     const auto damaged = [](std::string detail) { return Out::failure("The package is damaged", std::move(detail)); };
     if (b.size() < kEndSize)
@@ -149,6 +156,17 @@ R<std::vector<ZipEntry>> readZip(std::span<const std::byte> b, std::size_t maxEn
         ZipEntry e;
         e.name.assign(reinterpret_cast<const char*>(b.data() + at + kCentralSize), nameLen);
         at += kCentralSize + nameLen + extraLen + commentLen;
+        if (! suffix.empty())
+        {
+            // Project sticks are case insensitive. Reject ambiguous matches before inflating another file.
+            if (e.name.size() < suffix.size() ||
+                ! std::equal(suffix.rbegin(), suffix.rend(), e.name.rbegin(), [](unsigned char x, unsigned char y) {
+                    return std::tolower(x) == std::tolower(y);
+                }))
+                continue;
+            if (! entries.empty())
+                return damaged("multiple project sidecars");
+        }
         if ((flags & kFlagEncrypted) != 0)
             return Out::failure("The package is encrypted");
         if (method != kStored && method != kDeflated)

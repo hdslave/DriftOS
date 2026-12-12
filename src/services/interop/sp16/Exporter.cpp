@@ -131,7 +131,7 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     }
     else if (const auto name = sp16AppEffectName(in.type); ! name.empty())
     {
-        c.lost(path + ".effectType", std::string(name), "Off", "an SP-16 APP effect (no stock counterpart)", As);
+        c.lost(path + ".effectType", std::string(name), "Off", "an EMBER16 effect (no stock counterpart)", As);
         out.type = "Off";
     }
     else if (! insert && (in.type == model::EffectType::InsertDelay || in.type == model::EffectType::Ducker))
@@ -339,8 +339,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     }
     {
         const bool asString = orig.seq && orig.seq->stepShiftArea && orig.seq->stepShiftArea->t == Var::T::String;
-        sq.stepShiftArea = asString ? Var::ofString(std::string(*spelling(in.seq.stepShiftArea, kShiftAreas)))
-                                    : Var::ofInt(in.seq.stepShiftArea);
+        const int area = in.seq.stepShiftArea != 0 ? 1 : 0; // any int a native file holds, as STEP SHIFT reads it
+        sq.stepShiftArea = asString ? Var::ofString(std::string(*spelling(area, kShiftAreas))) : Var::ofInt(area);
     }
     sq.transpose = in.seq.transpose;
 
@@ -521,7 +521,7 @@ void clearWord(LockWord& w)
 }
 
 // halvedOffsets: an importer before 13 read the original's OFFSET locks halved (1/24 step) and opening doubled them.
-Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::Scene* origScene,
+Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const model::Scene& scene, const ir::Scene* origScene,
                  const ir::Pattern* origPat, int origVersion, bool preserveOpaqueMidiSequence, bool halvedOffsets,
                  Tally& tally)
 {
@@ -565,6 +565,14 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
             if (cell.offset != 0 || cell.retrig != 0)
                 ++tally.cellExtras;
 
+            // Editing one step re-encodes the entire matrix. Preserve an untouched lock's raw word even if
+            // its imported value was clamped or rounded, including any high word paired with it.
+            const auto unchanged = [&](const LockWord& word, const model::StepLock& lock) {
+                if (word.empty || baseline == nullptr || midi != wasMidi)
+                    return false;
+                const auto* before = baseline->lock(step, t, lock.slot);
+                return before && before->value == lock.value;
+            };
             for (const auto& rule : rules)
             {
                 auto& w = rec.slots[static_cast<std::size_t>(rule.slot)];
@@ -574,7 +582,8 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                     {
                         if (lk->change != model::LockChange::Revert)
                             ++tally.changes;
-                        setWord(w, std::llround(lk->value), tally);
+                        if (! unchanged(w, *lk))
+                            setWord(w, std::llround(lk->value), tally);
                     }
                     else if (cell.velocity != 127)
                         setWord(w, cell.velocity, tally);
@@ -596,6 +605,8 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                 }
                 if (lk->change != model::LockChange::Revert)
                     ++tally.changes;
+                if (unchanged(w, *lk))
+                    continue;
                 const double v = lk->value;
                 switch (rule.codec)
                 {
@@ -665,7 +676,8 @@ Var patternSteps(const model::Pattern& in, const model::Scene& scene, const ir::
                 {
                     if (lk->change != model::LockChange::Revert)
                         ++tally.changes;
-                    setWord(w, std::llround(std::clamp(lk->value, 0.0, 1.0) * kValueFull), tally);
+                    if (! unchanged(w, *lk))
+                        setWord(w, std::llround(std::clamp(lk->value, 0.0, 1.0) * kValueFull), tally);
                 }
                 else
                     clearWord(w);
@@ -792,8 +804,9 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
                        "stock patterns store up to 64 steps", Doc);
             ip->mutes = flags(pat.trackMutes, origPat ? origPat->mutes : ir::V {});
             ip->solos = flags(pat.trackSolos, origPat ? origPat->solos : ir::V {});
-            ip->steps = patternSteps(pat, sc, origScene, origPat, origVersion, preserveOpaqueMidiSequence,
-                                     halvedOffsets, tally);
+            const auto* prior = baseline ? &baseline->scenes[static_cast<std::size_t>(si)].patterns[q] : nullptr;
+            ip->steps = patternSteps(pat, prior, sc, origScene, origPat, origVersion,
+                                     preserveOpaqueMidiSequence, halvedOffsets, tally);
         }
         auto& send = isc->sendFx ? *isc->sendFx : isc->sendFx.emplace();
         effectToIr(c, sc.sendFx, send, where + kArrow + "SendFx", false);
@@ -1010,7 +1023,11 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
 {
     Exported out;
     Ctx c {out.report};
-    ir::Project orig, ref;
+    // An ir::Project is ~0.9 MB: two on the stack overflow ASAN's fake stack (and press the real one).
+    auto origOwned = std::make_unique<ir::Project>();
+    auto refOwned = std::make_unique<ir::Project>();
+    ir::Project& orig = *origOwned;
+    ir::Project& ref = *refOwned;
     std::unique_ptr<model::Project> baseline;
     int origVersion = 3;
     if (original != nullptr)
@@ -1030,7 +1047,9 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         MigrationReport refReport;
         Ctx rc {refReport};
         Tally refTally;
-        ref = toIr(rc, *baseline, baseline.get(), orig, origVersion, options, refTally);
+        // The reference uses the original URLs. Applying a package's sampleUrl callback here too would make
+        // restoreUnchanged put the old disk URLs back in place of the package's new sample references.
+        ref = toIr(rc, *baseline, baseline.get(), orig, origVersion, {}, refTally);
         out.tree = *original;
     }
     else
@@ -1041,6 +1060,25 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
     if (original != nullptr)
     {
         ir::restoreUnchanged(ir, ref, orig);
+        // A missing velocity switch depends on LOOP. Restoring the original omission after changing LOOP
+        // can reverse an explicit user override. Packages also need an unambiguous setting on old readers.
+        for (std::size_t s = 0; s < ir.scenes.size(); ++s)
+            if (auto& scene = ir.scenes[s])
+                for (std::size_t t = 0; t < scene->tracks.size(); ++t)
+                {
+                    auto& track = scene->tracks[t];
+                    const auto& current = project.scenes[s].tracks[t];
+                    if (! track || current.type != model::TrackType::Sample ||
+                        (track->ampEnv && track->ampEnv->velocitySensitive.has_value()))
+                        continue;
+                    const bool loop = current.playback.loop;
+                    if ((options.explicitLoopVelocity && loop) || current.ampEnv.velocitySensitive != ! loop)
+                    {
+                        if (! track->ampEnv)
+                            track->ampEnv.emplace();
+                        track->ampEnv->velocitySensitive = current.ampEnv.velocitySensitive;
+                    }
+                }
         if (origVersion != 3)
         {
             // Older StepData: every blob is written as version 3 (the layout the firmware writes).

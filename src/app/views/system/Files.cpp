@@ -1211,6 +1211,11 @@ private:
                     lines.push_back("Update " + bundle.stem().string());
             if (result.value().native.size() > 3)
                 lines.push_back("and " + std::to_string(result.value().native.size() - 3) + " more");
+            if (const int n = result.value().replaced; n == 1) // parameters a newer version wrote
+                lines.push_back("1 parameter this version does not know is replaced by its default");
+            else if (n > 1)
+                lines.push_back(std::to_string(n) +
+                                " parameters this version does not know are replaced by their defaults");
             if (live)
                 lines.push_back("Update the open project and clear its undo history");
             confirm(title, std::move(lines), "APPLY", [this, scan, saved, refs = result.value(), path, root, live, writable] {
@@ -1219,9 +1224,11 @@ private:
                 if (ctx_.document->bundle() != scan.roots.bundle ||
                     libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved) != live)
                     return ctx_.host->showToast("The open project changed. Review the move again.");
-                job<void>("UPDATE FILES AND PROJECT LINKS", [scan, saved, refs] {
-                    return libfiles::relocate(scan, *saved, refs);
-                }, [this, scan, saved, path, root](const auto& moved) {
+                auto relinked = std::make_shared<libfiles::RelinkedProject>();
+                job<void>("UPDATE FILES AND PROJECT LINKS", [scan, saved, refs, relinked] {
+                    return libfiles::relocate(scan, *saved, refs, relinked.get());
+                }, [this, scan, saved, path, root, relinked](const auto& moved) {
+                    ctx_.document->sampleLinksUpdated(scan.roots.bundle, relinked->before, relinked->after);
                     // Earlier originals can already have moved if a later path fails during cleanup.
                     auto completed = *saved;
                     if (! moved)

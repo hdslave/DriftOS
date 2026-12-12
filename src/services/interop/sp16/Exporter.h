@@ -35,6 +35,7 @@ struct ExportOptions
     // The stock URL of a pool sample ("$Ext0/%Smp/…"); nullopt: not on the stock disk (reported, the track gets none).
     // Null: a "sp16:<url>" id gives back its URL; other samples are reported.
     std::function<std::optional<std::string>(const model::SampleRef&)> sampleUrl;
+    bool explicitLoopVelocity = false; // packages also target readers that defaulted every track to velocity ON
 };
 
 struct Exported

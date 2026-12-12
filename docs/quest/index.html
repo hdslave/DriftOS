@@ -1057,7 +1057,7 @@ footer p + p{margin-top:8px}
   </figure>
   <div class="compare">
     <div class="side stock"><span class="lab">Going in</span><p>DriftOS opens the projects and samples you made with the stock software. Arranger rows come across too.</p></div>
-    <div class="side drift"><span class="lab">Coming back</span><p>A stock export keeps what the stock format can hold. A sidecar saved with it keeps the DriftOS extras, and DriftOS restores them while the stock settings still match.</p></div>
+    <div class="side drift"><span class="lab">Coming back</span><p>SAVE AS PACKAGE keeps the original project's unfamiliar fields. DriftOS restores its own extras when the stock settings still match.</p></div>
   </div>
   <div class="try">
     <span class="lab">Try it</span>
@@ -1066,13 +1066,13 @@ footer p + p{margin-top:8px}
   <div class="also">
     <h3>Know before you export to stock</h3>
     <ul>
-      <li><b>Bars 5 to 8 stay behind.</b> <small>A stock export includes the first four bars and reports what it left out.</small></li>
-      <li><b>TWO BAND becomes MASTER TEMPO.</b> <small>The project sidecar restores TWO BAND in DriftOS.</small></li>
+      <li><b>Stock plays the first four bars.</b> <small>DriftOS keeps bars 5 to 8 in the package, including their steps and locks.</small></li>
+      <li><b>TWO BAND becomes MASTER TEMPO.</b> <small>DriftOS restores TWO BAND from the package.</small></li>
       <li><b>GRAIN and WAVE switch off.</b> <small>The stock software plays those tracks as TIME STRETCH OFF.</small></li>
       <li><b>FLAC and MP3 become WAV.</b> <small>The export converts them.</small></li>
       <li><b>Most extra effects switch off.</b> <small>An effect with no stock counterpart, or a plug-in effect, is written as Off. A PLUGIN track is written as a Sample track.</small></li>
-      <li><b>The sidecar remembers.</b> <small>It keeps devices 3 to 6 and the rack order, extra effects, modulation, Master Key, Drum Maps and the CC3 and CC4 pages.</small></li>
-      <li><b>Native projects keep everything.</b> <small>Save in DriftOS's own format and nothing above applies.</small></li>
+      <li><b>Keep a native copy.</b> <small>DriftOS saves extra bars, devices and settings inside the project and in a matching sidecar. If another app already uses the sidecar, DriftOS keeps that file unchanged. Saving in stock can then erase DriftOS extras.</small></li>
+      <li><b>Opening a newer DriftOS project.</b> <small>Unrecognized settings use defaults. SAVE reports replacements in the parts it rewrites. Use SAVE AS with a new name to keep the original.</small></li>
     </ul>
   </div>
   <div class="chapter-end">

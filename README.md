@@ -41,13 +41,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
 - **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK and LIGHT.
-- **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
+- **Nine more insert effects** from tristantinus's EMBER16, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
   for bands 3 and 4. Both pages are saved in native projects.
-- **PLATE REVERB** from tristantinus's SP-16 APP, ported with the author's permission: a plate reverb beside REVERB
+- **PLATE REVERB** from tristantinus's EMBER16, ported with the author's permission: a plate reverb beside REVERB
   in FX1, FX2, FX3, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
-  glides, and the plate goes quiet on its own once its input and tail fall silent. An SP-16 APP project's track insert
+  glides, and the plate goes quiet on its own once its input and tail fall silent. An EMBER16 project's track insert
   REVERB opens as PLATE REVERB.
 - **ANALOG FILTER CTRL** in FX1, FX2 or FX3 controls the SP-16’s existing analog filter route. Its knobs are
   **HP CUTOFF**, **DRIVE** and **ACTIVE**. Select any of the three on that track’s LFO destination page, or hold
@@ -83,7 +83,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   neighbour and never into the empty places after the chain, so the devices stay together. An empty place between
   devices, from an imported project or an effect chosen on a later FX page, stays open to add a device until a
   device moves. Stock FX1 and FX2
-  open as the first two devices. An SP-16 APP project with a third insert opens it as device three. MIDI CC 110–115
+  open as the first two devices. An EMBER16 project with a third insert opens it as device three. MIDI CC 110–115
   still control that insert after a move.
   A plug-in with a touch panel opens inside the chain. Tap the outward arrows at its upper-right corner for the full-size view, the plug icon
   to choose another plug-in, or **×** to remove it. **XY PAD** opens a touch pad for this device. Tap **X PARAMETER**
@@ -131,7 +131,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **TRACK MENU › AUTOMATION** shows four lanes at a time. Turn the rotary to scroll, tap a name to select a lane,
   or draw step locks directly on its graph. Push the rotary to zoom a lockable lane and press BACK to return.
   Open MOTION to switch individual recordings on or off without losing their curves.
-- **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
+- **Recorded motion** from tristantinus's EMBER16, ported with the author's permission: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
   record as lanes. WAVE FRAME SIZE is excluded. On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
   CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
@@ -152,36 +152,36 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   bars 5–8. The numbered indicators show bars 1–4 and the lights inside the buttons show bars 5–8. The edit bar lights
   steadily and the playing bar flashes. Press the same bar again to follow playback. In LENGTH mode (SHIFT + PATTERN),
   use the same buttons to set the pattern length. Increasing LENGTH fills the added space by repeating the current
-  pattern's steps and their parameter locks. Native projects save all eight bars. Stock exports include the first four
-  and report any omitted sequence data. UTILITY › PLAYBACK › SEQUENCE › BAR MODE switches between 8 BARS (the default)
+  pattern's steps and their parameter locks. Native projects and packages save all eight bars. Stock plays the first four.
+  UTILITY › PLAYBACK › SEQUENCE › BAR MODE switches between 8 BARS (the default)
   and 4 BARS, which works like the stock unit: patterns have up to four bars, BAR 1–4 select the edit bar without
   following playback, and SHIFT + BAR, the bar 5–8 lights and the BAR5–BAR8 page are gone. A longer pattern plays and
   shows its first four bars there; bars 5–8 stay saved and come back in 8 BARS.
-- **POLYMETER** from tristantinus's SP-16 APP, ported with the author's permission: each track can loop its own steps
+- **POLYMETER** from tristantinus's EMBER16, ported with the author's permission: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
   PATTERN works the same on every page: the first press shows LENGTH, the second TRACK LENGTH, and BACK leaves. A
   pattern still ends on its own length; each track wraps on its own. Saved in native projects.
-- **PATTERN CHAIN** after tristantinus's SP-16 APP: in PATTERN mode, hold a pattern key and press another. The
+- **PATTERN CHAIN** after tristantinus's EMBER16: in PATTERN mode, hold a pattern key and press another. The
   patterns from the lower key to the higher one play in turn and loop, starting with the lower one: at once when
   stopped, at PATTERN QUANTIZE while playing. The chain's keys light dim white. SHIFT + a pattern key keeps the
   chain: that pattern plays next, at the end of the current one (at once when stopped), and its key blinks until
   then. One of the chain goes on from there; one outside it plays once, then the chain resumes with the entry after
   the one that was playing. A single pattern key, a switch from SCENE MANAGER or MIDI, another scene or opening a
   project ends the chain, stopped or playing. Song mode does not take a chain, as it takes no pattern switch.
-- **FOLLOW ACTIONS** from tristantinus's SP-16 APP, ported with the author's permission: after COUNT plays, with
+- **FOLLOW ACTIONS** from tristantinus's EMBER16, ported with the author's permission: after COUNT plays, with
   CHANCE, a scene, a pattern or a single track moves on by NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO; scenes and
   patterns can also STOP. In SCENE MANAGER, hold SHIFT on the PATTERN tab to edit the focused scene's or pattern's rule
   on knobs 3–6. A scene counts plays or bars. On the TRACK tab, knobs 3–6 edit the chosen track's rule. Switches land
   on the pass end. A pattern chain counts as one pattern, and the action ends it. Song mode and your own scene or
   pattern choices go first. RENDER AUDIO repeats the same choices every time. Saved in native projects.
-- **STEP PROBABILITY** from tristantinus's SP-16 APP, ported with the author's permission: each step can have a chance
+- **STEP PROBABILITY** from tristantinus's EMBER16, ported with the author's permission: each step can have a chance
   to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
   With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
   track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, External Synth
   and PLUGIN tracks, and on a POLYMETER track's own steps. Every start rolls again. RENDER AUDIO rolls the same way on
-  every render, so stems match the mix. Both values are saved in native projects and in a stock package's sidecar.
-- **Lock end modes** from tristantinus's SP-16 APP, ported with the author's permission: hold a step and tap a locked
+  every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
+- **Lock end modes** from tristantinus's EMBER16, ported with the author's permission: hold a step and tap a locked
   column in the knob strip to change how the lock ends. STEP ends at the next step without a lock of that parameter.
   LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On an
   FX1–FX3 knob a third tap gives RING: at the next step the effect's input goes back to the knob value while its tail
@@ -189,11 +189,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   SEND AMOUNT and MUTE take STEP and LATCH; the FX1–FX3 knobs take all three (PLUGIN FX and ANALOG FILTER CTRL end as
   STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
   glides back over about 11 ms instead of jumping.
-- **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's SP-16 APP, ported with the author's permission: PATTERN, the
+- **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16, ported with the author's permission: PATTERN, the
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
   the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track
   also clears its pattern mutes in that scene. Mute and solo show what actually plays.
-- **MIDI IN to MIDI and External Synth tracks** from tristantinus's SP-16 APP, ported with the author's permission. A keyboard on
+- **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16, ported with the author's permission. A keyboard on
   a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
@@ -226,38 +226,38 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   that choice alone. Old machine-wide PAD VELOCITY settings are ignored. PAD CURVE still shapes the pads.
 - **MIDI and External Synth velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
   to follow the pad or step velocity. Set a step's own VELOCITY lock to OFF to silence its notes.
-- **MIDI FX** from tristantinus's SP-16 APP, ported with the author's permission: three slots in series on MIDI, External Synth
+- **MIDI FX** from tristantinus's EMBER16, ported with the author's permission: three slots in series on MIDI, External Synth
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
   SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
   current pattern's steps dry. FREEZE TO PATTERN (MIDI and External Synth tracks) writes what the effects play into the next
   empty pattern as steps and locks, and queues it. UNDO in its report restores both. With no empty pattern, or with
   SHIFT held, it asks before replacing the shown pattern. Live MIDI IN keys on a MIDI or External Synth track play through its
-  effects too; REC records the keys as you played them. MIDI FX are saved in native projects and in the sidecar of
-  SP-16 projects, and SP-16 APP's MIDI FX load with its projects.
-- **TIME STRETCH → TWO BAND** adapts tristantinus's SP-16 APP master tempo algorithm for streaming playback.
+  effects too. REC records the keys as you played them. Native projects and exported packages keep MIDI FX for
+  DriftOS. EMBER16's MIDI FX load with its projects.
+- **TIME STRETCH → TWO BAND** adapts tristantinus's EMBER16 master tempo algorithm for streaming playback.
   On HOME, turn TIME STRETCH past WAVE to use it on one sample track. Longer grains carry the bass, shorter grains
   carry the highs, and both line up at detected hits. Pitch stays independent of tempo over ±12 semitones.
   For all MASTER TEMPO tracks, choose **UTILITY → AUDIO → STRETCH ENGINE → TWO BAND**. WSOLA remains the default.
   Playback and RENDER AUDIO use the sample’s saved BPM, then its bar count, and estimate the tempo from length if neither is available.
   The track mode saves with the project. The engine preference stays on the machine and also applies to RENDER AUDIO.
-  A stock SP-16 reads TWO BAND as MASTER TEMPO. DriftOS restores TWO BAND from the project sidecar.
-- **TIME STRETCH GRAIN and WAVE** from tristantinus's SP-16 APP, ported with the author's permission. Set TIME STRETCH
+  A stock SP-16 reads TWO BAND as MASTER TEMPO. DriftOS restores TWO BAND from its saved settings in the package.
+- **TIME STRETCH GRAIN and WAVE** from tristantinus's EMBER16, ported with the author's permission. Set TIME STRETCH
   on a sample track to GRAIN to play its sample as a cloud of short grains, or to WAVE to play its region as a
   wavetable oscillator at the pad's pitch. Hold SHIFT on PLAYBACK for each mode's knobs: GRAIN has JITTER, SPEED,
   SIZE, DENSITY, SPRAY and SPREAD; WAVE has POSITION, SCAN, FRAME SIZE, MORPH, DETUNE and TONE. Every knob except
   FRAME SIZE can be step-locked and chosen as an LFO, envelope or aftertouch destination. The waveform shows the live
   grains, or the frame WAVE is playing. Both modes are saved in native projects; a stock export plays them as TIME
   STRETCH OFF.
-- **16- and 24-bit sample memory** (the idea from tristantinus's SP-16 APP): mono and stereo 8- and 16-bit WAV, AIFF
+- **16- and 24-bit sample memory** (the idea from tristantinus's EMBER16): mono and stereo 8- and 16-bit WAV, AIFF
   and FLAC files at the project's sample rate stay 16-bit in memory, and 24-bit ones stay 24-bit. They use half (16-bit)
   or three quarters (24-bit) of the RAM and sound bit for bit as before. Playback, GRAIN and WAVE, CHOP, waveforms,
   render, preview and sample edits all read them. 32-bit, float, MP3, resampled and multichannel files stay float. The
   memory meter shows the smaller size.
-- **Slice 1 can start later** (the idea from tristantinus's SP-16 APP): in SET SLICE, select slice 1 and turn knob 3
+- **Slice 1 can start later** (the idea from tristantinus's EMBER16): in SET SLICE, select slice 1 and turn knob 3
   START to skip silence or a count-in. A detent moves 1/128 of the sample; SHIFT moves one frame. GRID SLICE keeps
-  the moved start and divides only what follows. Pads and slice step locks play from it. Native projects keep it, and
-  SP-16 exports keep it through the sidecar. In CHOP's **EDIT SLICES → WAVEFORM**, knob 1 selects a slice and knobs 3
+  the moved start and divides only what follows. Pads and slice step locks play from it. Native projects and exported
+  packages keep it for DriftOS. In CHOP's **EDIT SLICES → WAVEFORM**, knob 1 selects a slice and knobs 3
   START and 4 END move its lines (1/128 of the view a detent, SHIFT one frame). A touch on the selected line holds it
   in place; drag to move it. **AUTO SLICE** in EDIT SLICES cuts again with the CHOP settings between slice 1's start
   and the end.
@@ -288,7 +288,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Touch-strip REPEAT layouts** from LiveSP16. In UTILITY › PADS › TOUCH STRIP, REPEAT ZONES offers the original
   four rates, six rates with 1/8 and 1/16 triplets, or eight rates from 1/2 to 1/64. REPEAT PRIORITY defaults to
   HELD PADS. Choose STRIP ACTS ON to give the configured target precedence. HOLD keeps the rate for held pads.
-- **Aftertouch feel** from tristantinus's SP-16 APP, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
+- **Aftertouch feel** from tristantinus's EMBER16, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
   FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
   UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a
   pressed sound settles back after a lift. MIDI channel and poly pressure out follow the same times. The defaults
@@ -303,10 +303,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   AMOUNT but the send cannot be heard, a caution toast names the reason for 3 s. The reasons are FX MODE MASTER, no SEND
   FX, SEND return 0, or POST with VOLUME 0. It shows once per change and after a project opens; tracks that fall silent
   together share one toast. The log keeps it.
-- **WAVEFORM STYLE** (UTILITY › DISPLAY): STANDARD, the default, or TWO TONE from tristantinus's SP-16 APP. TWO TONE
+- **WAVEFORM STYLE** (UTILITY › DISPLAY): STANDARD, the default, or TWO TONE from tristantinus's EMBER16. TWO TONE
   draws the peaks in a muted tone and the loudness in a strong tone. It applies to every sample waveform in
   PLAYBACK, SET SLICE, SAMPLING/EDIT, CHOP, the TRACK MENU thumbnail and LIVE SAMPLING, in every theme.
-- **ANIMATED FX ICONS** (UTILITY › DISPLAY, ON by default, from tristantinus's SP-16 APP): while a track plays or has
+- **ANIMATED FX ICONS** (UTILITY › DISPLAY, ON by default, from tristantinus's EMBER16): while a track plays or has
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
@@ -315,20 +315,20 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Long encoder values, including plug-in filter names, scroll within their own column. OFF shortens long names
   in the middle instead. REDUCE MOTION holds them at
   their start.
-- **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's SP-16 APP): ON TOUCH, the default, makes the
+- **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's EMBER16): ON TOUCH, the default, makes the
   header keys, the side buttons and a message's buttons act as soon as you touch them. ON RELEASE lights them on the
   touch and acts when you lift your finger on the same button, as the stock firmware does; sliding off before lifting
   cancels. Screens, lists, tiles and drags respond to the touch either way.
-- **PREVIEW MONITOR** (BROWSE › SETTING, from tristantinus's SP-16 APP): MASTER + HEADPHONES, the default, or
+- **PREVIEW MONITOR** (BROWSE › SETTING, from tristantinus's EMBER16): MASTER + HEADPHONES, the default, or
   HEADPHONES to hear the preview only in the headphones, so it never reaches MAIN or a resample. Without a headphone
   output (the desktop builds) the preview plays on MAIN either way. PREVIEW MONITOR and PREVIEW VOLUME are kept after a
   power-off, and FILES uses the same choices (its PREVIEW SETTING).
-- **1.60 LFO speed and volume knob** (measured on the stock firmware by tristantinus for SP-16 APP): a free-running
+- **1.60 LFO speed and volume knob** (measured on the stock firmware by tristantinus for EMBER16): a free-running
   LFO's SPEED runs as on 1.60, where a higher value is slower: 16 Hz at 0, about 2 Hz at 21 (the default) and one cycle
   in 16 s at 127. Projects keep their SPEED values, so an LFO set earlier now plays at the 1.60 rate. The MAIN VOLUME
   knob sets PHONES and OUT 3-8 on 1.60's curve: about −7 dB at three quarters, −14 dB at half, −25 dB at a quarter and
   −44 dB just above the stop. MAIN itself only goes silent at the stop.
-- **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's SP-16 APP): choose 7 DAYS or 30 DAYS to
+- **TRASH AUTO-EMPTY** (UTILITY › SYSTEM, OFF by default, from tristantinus's EMBER16): choose 7 DAYS or 30 DAYS to
   delete older Trash entries for good each time FILES opens. This covers the library and every writable volume, skips
   read-only ones, and never runs while the clock is unset.
 - **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
@@ -347,8 +347,23 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's
   mappings and leaves conflicting imported mappings off.
 - **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
-- **Stock project sidecars** retain FX3, extra effects, modulation, Master Key, Drum Maps, and CC3/CC4 in packages. An
-  adjacent sidecar matching the stock settings also restores these when opening a stock project file.
+- **Project exchange** has partial support for SP-16 Shared Standard draft 0.1. SAVE AS PACKAGE carries forward the
+  imported project tree, including unfamiliar properties and nodes. DriftOS stores bars 5–8, track names, extra
+  effects, modulation, Master Key, Drum Maps and CC3/CC4 in the project's `driftosExtrasV1` property and, when
+  available, its `.prj.sp16x` sidecar. DriftOS restores these settings only when the stock fingerprint matches.
+  When you reopen a matching package, settings you switched off in DriftOS stay off even if the imported
+  project still contains the other app's original values.
+  If another app owns the sidecar, the package keeps that file byte-for-byte. DriftOS then stores its extras only
+  inside the project. **Keep a native copy before saving in stock**, which can strip those inline settings.
+  After edits, the other app may reject its original sidecar if its fingerprint no longer matches. The shared
+  multi-app sidecar format is still open for agreement.
+  **Keep a native `.sixteen` copy when moving between DriftOS versions.** Older builds read only the first four
+  bars of a package. Saving a package again in `v0.0.5-alpha` also drops per-pattern MIDI programs.
+  Builds without TWO BAND open that mode in a package as MASTER TEMPO and skip its stretch locks.
+  Re-saving a package in a build that predates GENERATE drops its generator settings.
+- **Opening a native project from a newer build.** If the file format is supported, you can keep editing.
+  DriftOS uses defaults for unfamiliar settings and skips locks it cannot identify. SAVE tells you how many
+  values it replaced in the parts it rewrote. Use SAVE AS with a new name to keep the original intact.
 - **FLAC and MP3** can be browsed, previewed, and loaded alongside WAV and AIFF. Stock package export converts
   these compressed samples to WAV.
 - **Ableton Link** is in UTILITY → SYNC. Select it for network tempo and phase, then enable start/stop sync if wanted.
@@ -381,7 +396,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   together. Rename and move show the affected native projects before relinking samples. Trash entries can
   be put back at their original paths. FIND UNUSED SAMPLES checks the open project, saved projects, and
   stock projects on mounted storage. IMPORT TO TRACK inserts a MIDI file into the selected track.
-- **Tristan's version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
+- **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
   modulation, key and MIDI extensions are restored from matching units after a stock edit.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
   MODE option offers TAPE, where the read head glides to the new time, so the echo bends in pitch, and each repeat
@@ -850,7 +865,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
 - [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
-- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed SP-16 APP and gave permission for its features to be ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
+- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed EMBER16 and gave permission for its features to be ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
 - [hdslave](https://github.com/hdslave) created the DRIFTOS theme and original app artwork.
 
 ## License
