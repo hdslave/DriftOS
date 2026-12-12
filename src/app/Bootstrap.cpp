@@ -222,12 +222,14 @@ int run(hal::PlatformSettings settings)
     request.id = get(settings, "audio_device", defaultAudioDevice(platform));
     // Keep the hardware-tested buffer profile for the internal codecs. Larger profiles are explicit settings.
     const bool internalCodecs = unit && (request.id == "default" || request.id == "int");
+    const bool djs1000 = platform.board().id == "djs1000";
+    const bool sp16Codecs = internalCodecs && ! djs1000;
     request.rate = getNumber(settings, "audio_rate", 44100.0);
-    request.periodFrames = static_cast<int>(getNumber(settings, "audio_period", internalCodecs ? 64 : 256));
-    request.periods = static_cast<int>(getNumber(settings, "audio_periods", internalCodecs ? 2 : 3));
+    request.periodFrames = static_cast<int>(getNumber(settings, "audio_period", sp16Codecs ? 64 : 256));
+    request.periods = static_cast<int>(getNumber(settings, "audio_periods", sp16Codecs ? 2 : 3));
     // Inputs: on the unit (a board with LINE IN) all of them (LINE IN, the filter's return); on a desktop (a
     // microphone) only when asked for.
-    const bool boardInputs = platform.board().has(hal::InputPort::LineIn) && platform.board().analogLoop;
+    const bool boardInputs = unit && platform.board().has(hal::InputPort::LineIn);
     // On a computer the analog filter's return (UTILITY AFS RETURN with AFS SEND, both set) needs them too.
     const bool loopInputs = utility.get("audio.in.afsReturn", 0) > 0.5f && utility.get("audio.out.afsSend", 0) > 0.5f;
     request.inputChannels = static_cast<int>(getNumber(settings, "audio_inputs", boardInputs || loopInputs ? -1 : 0));
@@ -266,14 +268,14 @@ int run(hal::PlatformSettings settings)
     std::unique_ptr<audio::MasterRateConverter> converter;
     const bool convert = audio && audio::MasterRateConverter::needed(format.rate);
     // Without a device the engine still runs the model (the GUI's state), only not the sound.
-    // The unit's own codecs (a device with the analog filter loop) carry PHONES, FILTER SEND and the return too.
-    const auto channelMap = audio && audio->analogLoop() != nullptr ? EngineHost::ChannelMap::UnitCodecs
-                                                                    : EngineHost::ChannelMap::Desktop;
+    auto channelMap = EngineHost::ChannelMap::Desktop;
+    if (audio && audio->info().kind == hal::AudioDeviceKind::Internal)
+        channelMap = djs1000 ? EngineHost::ChannelMap::MainPhones : EngineHost::ChannelMap::UnitCodecs;
     const double loopLatency = getNumber(settings, "afs_loop_latency_frames", 0.0);
     const int loopLatencyFrames = loopLatency > 0 && loopLatency <= 65536 ? static_cast<int>(loopLatency) : 0;
     engine = std::make_unique<EngineHost>(audio ? format.outputChannels : 2, audio ? format.inputChannels : 0,
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
-                                          channelMap, loopLatencyFrames);
+                                          channelMap, loopLatencyFrames, audio && audio->analogLoop() != nullptr);
     const auto sceneProgram = get(settings, "as1_scene_program", "changed");
     using engine::midi_rt::As1SceneProgram;
     if (sceneProgram == "hold")
@@ -342,7 +344,7 @@ int run(hal::PlatformSettings settings)
             const bool helperPinned = map[base::threads::Role::Dsp].cores != 0;
             if (getNumber(settings, "dsp_threads", unit && helperPinned ? 1.0 : 0.0) >= 1.0)
             {
-                const bool adaptiveCompatible = internalCodecs && ! converter;
+                const bool adaptiveCompatible = sp16Codecs && ! converter;
                 const bool adaptive = get(settings, "dsp_adaptive", adaptiveCompatible ? "1" : "0") == "1";
                 if (engine->startDspHelper(map, adaptive && adaptiveCompatible, timing))
                 {

@@ -249,3 +249,28 @@ TEST_CASE("EngineHost: the unit's codec group maps PHONES, FILTER SEND and the f
     CHECK(partial.outputPairs() == 5);
     CHECK(partial.inputChannels() == 2);
 }
+
+TEST_CASE("EngineHost: DJS-1000 sends the second pair to PHONES", "[app][engine][routing]")
+{
+    app::EngineHost djs {4, 2, 44100.0, app::EngineHost::ChannelMap::MainPhones};
+    CHECK(djs.outputPairs() == 2);
+    CHECK(djs.inputChannels() == 2);
+    auto& outputs = djs.engine().outputs();
+    CHECK(outputs.hasPhones());
+    outputs.setHeadphoneVolume(127.0f);
+    outputs.set(engine::mix::RoutingParam::Monitor, base::Scope::project(), 1.0f);
+
+    constexpr auto frames = engine::kBlockFrames;
+    std::array<float, frames> left {}, right {};
+    left.fill(0.25f);
+    right.fill(0.125f);
+    const std::array<const float*, 2> input {left.data(), right.data()};
+    std::array<std::array<float, frames>, 4> sound {};
+    const std::array<float*, 4> output {sound[0].data(), sound[1].data(), sound[2].data(), sound[3].data()};
+    for (int block = 0; block < 8; ++block)
+        djs.process({input, output, frames});
+    CHECK(sound[0].back() > sound[1].back());
+    CHECK(sound[1].back() > 0.0f);
+    CHECK(sound[2].back() == sound[0].back());
+    CHECK(sound[3].back() == sound[1].back());
+}

@@ -253,6 +253,28 @@ TEST_CASE("MidiHost: SYNC SOURCE and port, clock loss, PRO DJ LINK")
     CHECK_FALSE(r.host->proDjLink().running());
 }
 
+TEST_CASE("MidiHost: DJS-1000 SYNC follows MIDI clock for the session", "[djs1000]")
+{
+    Rig r;
+    r.system.add("din", "DIN", 0, true);
+    r.settings.set("midi.in.clock", 0, 0);
+    r.start();
+    r.step();
+    CHECK_FALSE(r.midi().following());
+
+    r.settings.setSession("midi.syncSource", 1);
+    r.step();
+    CHECK(r.midi().following());
+    CHECK(r.midi().syncSource() == SyncSource::DinMidi);
+    CHECK_FALSE(r.bus.project().midi.input.clock);
+
+    r.settings.set("midi.syncSource", 0, 1); // choosing MIDI CLOCK in UTILITY clears the button's override
+    r.step();
+    CHECK_FALSE(r.settings.inSession("midi.syncSource"));
+    CHECK_FALSE(r.midi().following());
+    CHECK(r.settings.get("midi.syncSource", 0) == 1.0f);
+}
+
 TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on exit", "[ableton-link]")
 {
     Rig r;

@@ -59,6 +59,8 @@ def module_of(rel: str) -> str:
 
 
 def allowed(src_module: str, target: str) -> bool:
+    if target.startswith("deck/"):
+        return src_module == "platform/imx6"
     # platform/shared is OS-neutral: it never includes its OS sub-folders.
     if src_module == "platform/shared" and target.startswith("platform/shared/linux"):
         return False

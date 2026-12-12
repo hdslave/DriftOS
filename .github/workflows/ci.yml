@@ -118,7 +118,13 @@ jobs:
           read -r name version < <(scripts/stick-package.sh --identity)
           test "$GITHUB_REF_NAME" = "v$version"
           stem="$name-$version"
-          git archive --format=tar.gz --prefix="$stem/" --output="deliverables/package/$stem-source.tar.gz" HEAD
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          git archive --prefix="$stem/" HEAD | tar -xf - -C "$stage"
+          mkdir -p "$stage/$stem/third_party/deck"
+          tar -cf - --exclude=.git -C build/unit-armel/_deps/deck-src . |
+            tar -xf - -C "$stage/$stem/third_party/deck"
+          tar -czf "deliverables/package/$stem-source.tar.gz" -C "$stage" "$stem"
           cd deliverables/package
           sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
       - name: Check the package (every file listed and matching, the boot menu in the stick ZIP)

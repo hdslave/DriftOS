@@ -1,0 +1,23 @@
+diff --git a/src/deck/platforms/sp16/io/PanelLink.cpp b/src/deck/platforms/sp16/io/PanelLink.cpp
+index fc4dfd7..ded2940 100644
+--- a/src/deck/platforms/sp16/io/PanelLink.cpp
++++ b/src/deck/platforms/sp16/io/PanelLink.cpp
+@@ -190,4 +190,8 @@ void PanelLink::run() noexcept
+                     touchDecoder_.setCalibration(touch_.calibration_.read());
+-                if (hal::TouchEvent e; touchDecoder_.decode(frame, t, e) && ! touch_.queue_.push(e))
++                hal::TouchEvent touch;
++                const bool hasTouch = touchDecoder_.decode(frame, t, touch);
++                if (hasTouch && ! touch_.queue_.push(touch))
+                     dropped_.fetch_add(1, std::memory_order_relaxed);
++                if (options_.inputReady && (batch_.count != 0 || hasTouch))
++                    options_.inputReady();
+             }
+diff --git a/src/deck/platforms/sp16/io/PanelLink.h b/src/deck/platforms/sp16/io/PanelLink.h
+index f9db730..513f8b3 100644
+--- a/src/deck/platforms/sp16/io/PanelLink.h
++++ b/src/deck/platforms/sp16/io/PanelLink.h
+@@ -44,2 +44,4 @@ struct PanelLinkOptions
+     std::function<void()> afterStart;
++    // Called on the reader thread after panel or touch events are queued. Use a nonblocking callback.
++    std::function<void()> inputReady;
+ };

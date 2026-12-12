@@ -8,21 +8,18 @@
 
 namespace platform::imx6
 {
-namespace io
-{
-class PanelLink;
-}
+class DeckPanel;
 class Imx6Display;
 
 class Imx6Power final : public hal::Power
 {
 public:
-    Imx6Power(io::PanelLink* panel, Imx6Display* display) : panel_(panel), display_(display) {}
+    Imx6Power(DeckPanel* panel, Imx6Display* display) : panel_(panel), display_(display) {}
     void muteOutputs(bool on) noexcept override;
     void setScreenDimmed(bool on) override;
 
 private:
-    io::PanelLink* panel_; // null: no panel link (panel=0)
+    DeckPanel* panel_; // null: no panel link (panel=0)
     Imx6Display* display_;
 };
 } // namespace platform::imx6
