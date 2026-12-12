@@ -116,6 +116,12 @@ public:
     static constexpr int kQuietBlocksCap = 0x3fffffff;                    // the quiet count stops here (no overflow)
     void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0, sleptFrames_ = 0; }
     bool asleep() const noexcept { return asleep_; }
+    // The mixer can skip a silent track entirely. Count that block just as process() would.
+    void skipSilentBlock() noexcept
+    {
+        if (asleep_)
+            sleptFrames_ += base::kBlockFrames;
+    }
 
     SlotKind kind() const noexcept { return kind_; }
     int typeCount() const noexcept { return static_cast<int>(effects_.size()); }

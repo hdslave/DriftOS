@@ -657,7 +657,8 @@ void ModOscillator::advance(std::int64_t frames) noexcept
             // y1 = cos θ / sin w, y2 = cos(θ − w) / sin w (resetPhase), θ the phase of the last sample: θ from the
             // recursion, moved on by n·w.
             const double s = d38_, cw = d28_, w = slope_, y1 = d40_, y2 = d48_;
-            const double th = std::atan2(y2 - y1 * cw, y1 * s) + std::fmod(w * n, kTwoPi);
+            const double start = std::atan2(y2 - y1 * cw, y1 * s);
+            const double th = start + std::fmod(w * n, kTwoPi);
             d40_ = std::cos(th) / s;
             d48_ = std::cos(th - w) / s;
             rsCnt_ = 0;
@@ -668,12 +669,16 @@ void ModOscillator::advance(std::int64_t frames) noexcept
                 const double re = 1.0 - b * std::cos(w), im = b * std::sin(w), den = re * re + im * im;
                 const double hRe = a * re / den, hIm = -a * im / den;
                 const double phiR = std::atan2(static_cast<double>(ph2_), static_cast<double>(ph_));
-                auto out = [&](double t) {
-                    return static_cast<float>(static_cast<double>(off_) +
-                                              static_cast<double>(amp_) * (hRe * std::cos(t) - hIm * std::sin(t)));
+                const auto steady = [&](double t) {
+                    return static_cast<double>(off_) +
+                           static_cast<double>(amp_) * (hRe * std::cos(t) - hIm * std::sin(t));
                 };
-                sm_[0] = out(th);
-                sm_[1] = out(th + phiR);
+                // PLAY resets phase while the smoother still holds its old value. After n samples
+                // the difference from steady state has decayed by b^n, even for a one-block rest.
+                const double decay = std::pow(b, n);
+                const double oldL = sm_[0], oldR = sm_[1];
+                sm_[0] = static_cast<float>(steady(th) + decay * (oldL - steady(start)));
+                sm_[1] = static_cast<float>(steady(th + phiR) + decay * (oldR - steady(start + phiR)));
             }
         }
         else

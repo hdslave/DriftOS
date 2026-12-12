@@ -28,6 +28,8 @@ bool TrackSlots::renderSource(std::size_t t) noexcept
         blk.clear(); // the inserts still ring, or the analog filter's return sounds: they run on silence
         on = true;
     }
+    if (! on && fx_ != nullptr && hooks_->insert[t] != nullptr)
+        fx_->skipSilentInserts(static_cast<int>(t));
     track_[t].active = on;
     return on;
 }

@@ -306,7 +306,7 @@ void Phaser::advance(std::int64_t frames) noexcept
         lfo_.resetPhase(0.25f);
         retrig_ = false;
     }
-    if (frames <= N)
+    if (frames < N)
     {
         lfo_.advance(frames);
         return;

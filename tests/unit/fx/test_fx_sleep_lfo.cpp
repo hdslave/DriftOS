@@ -56,7 +56,8 @@ TEST_CASE("fx sleep: ModOscillator::advance lands where process() would have", "
         {fx::ModOscillator::kPulse50, 2.2f, false},
     };
     for (const auto& c : cases)
-        for (const std::int64_t frames : {std::int64_t{200}, std::int64_t{64} * 345, std::int64_t{64} * 41343})
+        for (const std::int64_t frames : {std::int64_t{N}, std::int64_t{200}, std::int64_t{64} * 345,
+                                          std::int64_t{64} * 41343})
         {
             INFO("wave " << c.wave << " " << c.hz << " Hz, " << frames << " frames");
             fx::ModOscillator ran, jumped;
@@ -68,6 +69,8 @@ TEST_CASE("fx sleep: ModOscillator::advance lands where process() would have", "
                 o->resetPhase(0.1f);
                 std::vector<float> l(4133), r(4133); // the smoother settled, somewhere inside a cycle
                 o->process(l.data(), r.data(), 4133);
+                if (frames == N)
+                    o->resetPhase(0.0f); // PLAY one block before the next note
             }
             std::vector<float> scratch(static_cast<std::size_t>(frames));
             std::vector<float> scratchR(static_cast<std::size_t>(frames));
@@ -106,7 +109,7 @@ struct Result
     bool asleepBeforePlay = false, asleepAfterPlay = false, wokeEarly = false;
 };
 
-Result scene(const char* id, bool sleep, bool play, int silentBlocks)
+Result scene(const char* id, bool sleep, bool play, int silentBlocks, int blocksAfterPlay = 0)
 {
     const auto* d = fx::EffectRegistry::builtin().find(id);
     REQUIRE(d);
@@ -139,7 +142,7 @@ Result scene(const char* id, bool sleep, bool play, int silentBlocks)
     Result res;
     for (int b = 0; b < blocksOf(500.0); ++b)
         block(true, nullptr);
-    const int playAt = silentBlocks / 2;
+    const int playAt = blocksAfterPlay > 0 ? silentBlocks - blocksAfterPlay : silentBlocks / 2;
     bool wasAsleep = false;
     for (int b = 0; b < silentBlocks; ++b)
     {
@@ -159,6 +162,15 @@ Result scene(const char* id, bool sleep, bool play, int silentBlocks)
     return res;
 }
 } // namespace
+
+TEST_CASE("fx sleep: a phaser wakes one block after PLAY with the restarted coefficients", "[fx][sleep][lfo]")
+{
+    const auto ran = scene("phaser", false, true, 1000, 1);
+    const auto slept = scene("phaser", true, true, 1000, 1);
+    REQUIRE(slept.asleepAfterPlay);
+    CHECK(maxDiff(ran.l, slept.l) < 2.0e-4f);
+    CHECK(maxDiff(ran.r, slept.r) < 2.0e-4f);
+}
 
 TEST_CASE("fx sleep: an LFO effect wakes in step with one that never slept", "[fx][sleep][lfo]")
 {

@@ -158,6 +158,11 @@ public:
     }
     bool sendIdle() const noexcept { return busIdle(base::kSendFxSlots); }
     bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
+    void skipSilentInserts(int track) noexcept
+    {
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            slot(insertSlot(track, unit)).skipSilentBlock();
+    }
     void processInsert(int track, float* l, float* r) noexcept
     {
         for (const int unit : insertOrder_[static_cast<std::size_t>(track)])
