@@ -37,6 +37,38 @@ TEST_CASE("snapshot.home: MUTE shows a status badge without the default STOP SOU
     CHECK(hasStatusText("SOUND 15 \xC2\xB7 STEPS 1"));
 }
 
+TEST_CASE("snapshot.home: a PLUGIN track binds VOLUME, PAN, TRANSPOSE and VELOCITY", "[snapshot][plugin]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    auto& lead = state.tracks[0];
+    lead.hasContent = true;
+    lead.typeBadge = "PLUG";
+    lead.pluginName = "Slink";
+    fx.values.set("track.type", state.trackScope(1), 4);
+    fx.shell->selectTrack(1);
+    fx.settle();
+    const auto& columns = fx.shell->strip().model().columns;
+    CHECK(columns[0].spec == fx.values.spec("track.volume"));
+    CHECK(columns[1].spec == fx.values.spec("track.pan"));
+    REQUIRE(columns[2].spec != nullptr);
+    CHECK(columns[2].spec == fx.values.spec("seq.transpose"));
+    CHECK(columns[2].spec->label == "TRANSPOSE");
+    REQUIRE(columns[3].spec != nullptr);
+    CHECK(columns[3].spec == fx.values.spec("env.velocitySensitive"));
+    CHECK(columns[3].spec->label == "VELOCITY");
+    CHECK(columns[4].spec == nullptr);
+    CHECK(columns[5].spec == nullptr);
+
+    fx.shell->selectTrack(2); // a sample track keeps PITCH and the playback columns
+    fx.settle();
+    const auto& sample = fx.shell->strip().model().columns;
+    CHECK(sample[2].spec == fx.values.spec("playback.pitch"));
+    CHECK(sample[3].spec == fx.values.spec("playback.stretch"));
+    CHECK(sample[4].spec == fx.values.spec("playback.loop"));
+    CHECK(sample[5].spec == fx.values.spec("track.triggerMode"));
+}
+
 TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long names", "[snapshot][plugin]")
 {
     snapshot::ShellFixture fx;
