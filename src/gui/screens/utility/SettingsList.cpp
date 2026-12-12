@@ -204,6 +204,8 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "LCD BRIGHTNESS", "system.lcdBrightness", {}, "needs:backlight"},
     {kValue, "SCREEN SAVER", "system.screenSaver", {}, "needs:screen"},
     {kValue, "THEME", "ui.theme"},
+    {kAction, "WEB DISPLAY", {}, "action:system.webDisplay", "web.code"},
+    {kInfo, "BROWSER ADDRESS", {}, {}, "web.address"},
     {kValue, "UI SCALE", "ui.scale"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
     {kValue, "DSP USAGE", "ui.showDsp"},
@@ -482,6 +484,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
             if (startsWith(spec.binds, "spante.ip") && view != nullptr &&
                 (view->audioOverrides.contains("spante.mode") || values.get("spante.mode", 0) >= 0.5f))
                 continue; // edit a complete destination only while the route is off
+            if (startsWith(spec.info, "web.") && (view == nullptr || view->webCode.empty()))
+                continue;
             if (spec.info == "needs:keyboard" && view != nullptr && ! view->keyboard)
                 continue; // KEYBOARD MAP on a platform without a keyboard (the hardware)
             if (spec.info == "needs:backlight" && (view == nullptr || ! view->backlight))
@@ -707,7 +711,8 @@ public:
     }
     static std::string liveText(const UtilityView& v)
     {
-        return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting;
+        return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting +
+               v.webCode + v.webAddress;
     }
 
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -1171,6 +1176,10 @@ private:
             return bytes >= 1e9 ? std::snprintf(buf, size, "%.1f GB", bytes / 1e9)
                                 : std::snprintf(buf, size, "%.0f MB", bytes / 1e6);
         }
+        if (source == "web.code" && v != nullptr)
+            return put(v->webCode);
+        if (source == "web.address" && v != nullptr)
+            return put(v->webAddress);
         if (source == "spante.status")
             return put(v != nullptr ? std::string_view(v->spanteStatus) : std::string_view());
         if (source == "audio.device")
@@ -1474,7 +1483,7 @@ private:
                                               }});
             return;
         }
-        if (row.action == "system.exitBootmenu" || row.action == "system.files")
+        if (row.action == "system.exitBootmenu" || row.action == "system.files" || row.action == "system.webDisplay")
         {
             host_->command({row.action});
             return;

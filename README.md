@@ -675,6 +675,35 @@ The panel, touch screen and touch strip wake it immediately. Held controls, play
 visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
 comparison.
 
+### Live Web Display over Ethernet
+
+1. Connect the sampler and computer to the same trusted IPv4 network. On the sampler,
+   open **UTILITY › DISPLAY**, select **WEB DISPLAY** and press the selector to turn it on.
+2. Open the **BROWSER ADDRESS** shown below it, including `http://` and port `8080`.
+   Enter the eight-digit code displayed on the sampler. The page comes from DriftOS and
+   needs no internet connection or desktop software.
+3. Use the live screen in the browser window or choose **Full screen**.
+
+| Mouse action over the screen | Sampler action |
+| --- | --- |
+| Left-click | Tap |
+| Hold the left button and move | Touch and drag |
+| Wheel up / down | Turn the selector forward / backward |
+| Right-click | Press and release the selector |
+
+One browser tab controls the screen at a time. The physical touch panel takes priority.
+**Disconnect** closes the viewer. To stop serving the page, turn **WEB DISPLAY** off
+on the sampler. It starts off each launch and generates a new code each time it starts.
+The code, display and input travel over plain HTTP. Use a trusted LAN and keep the port
+off the internet.
+
+The browser shows the same 800 × 480 screen, including the screen saver. The first
+action on a sleeping display wakes it. Capture is capped at 15 frames per second.
+Audio stays on its existing outputs. If the display says **WAITING FOR ETHERNET**,
+check the cable and IPv4 configuration. DriftOS uses the address of `eth0` or an existing
+temporary Spante lease. Reopen the shown address if it changes. On Linux desktop,
+the page is local to the computer unless you select an interface with `network_interface`.
+
 ### Spante network audio to a Mac
 
 Spante sends 16 post-fader mono tracks over Ethernet. Use a trusted

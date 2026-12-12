@@ -381,6 +381,14 @@ bool GuiHost::canIdle() const noexcept
     return ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
 }
 
+bool GuiHost::readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const
+{
+    if (! renderer_ || drawn_ == 0)
+        return false;
+    size = {renderer_->width(), renderer_->height()};
+    return renderer_->readPixels(pixels);
+}
+
 bool GuiHost::writeScreenshot(const std::string& path) const // rt-ok: message thread, on request
 {
     if (! renderer_ || drawn_ == 0)

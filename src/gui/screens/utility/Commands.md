@@ -2,6 +2,7 @@
 
 Values go through the ParamSource by key (gui/screens/utility/SettingsColumns.h); what is not a value:
 
+- `system.webDisplay` toggles the Ethernet browser display for this session.
 - `audio.selectInterface` — a = the AUDIO INTERFACE option (0 = INTERNAL, then the view's `interfaces` in order); the app switches the device and stores the preference `audio.interface` (an option not connected falls back to INTERNAL).
 - `library.selectLocation` — a = the index into the view's `savedLocations` of the location LIBRARY LOCATIONS is about to remove (sent just before the popup `utility.library.remove`); the view reports it as `selectedLocation`.
 - `library.removeLocation` — a = the index into `savedLocations`: removes it from the preference list `library.locations` (sent by REMOVE).
