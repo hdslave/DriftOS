@@ -1,4 +1,4 @@
-// Four-frame sample interpolation helpers.
+// Four-frame interpolation helpers for playback and gain ramps.
 #pragma once
 
 #include "base/simd/F32x4.h"
@@ -7,8 +7,8 @@
 
 namespace base::simd
 {
-// Each input holds the four taps of one output frame. Put corresponding taps in the same vector.
-APP_ALWAYS_INLINE void transposeTaps(F32x4& a, F32x4& b, F32x4& c, F32x4& d) noexcept
+// Each input holds four taps or gains for one frame. Group corresponding values across frames.
+APP_ALWAYS_INLINE void transposeFrames(F32x4& a, F32x4& b, F32x4& c, F32x4& d) noexcept
 {
 #if APP_SIMD_NEON && ! APP_SIMD_NEON_64
     // ARMv7 can interleave both halves in one VZIP. Pair even and odd frames first, then merge them.

@@ -58,7 +58,7 @@ APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::ptrdiff_t (&i)[4
 {
     F32x4 t0 = F32x4::load(s + i[0]), t1 = F32x4::load(s + i[1]);
     F32x4 t2 = F32x4::load(s + i[2]), t3 = F32x4::load(s + i[3]);
-    base::simd::transposeTaps(t0, t1, t2, t3);
+    base::simd::transposeFrames(t0, t1, t2, t3);
     return t0 * wm1 + t1 * w0 + t2 * w1 + t3 * w2;
 }
 

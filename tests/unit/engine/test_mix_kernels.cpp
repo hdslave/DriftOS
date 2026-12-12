@@ -54,7 +54,7 @@ k::StereoMeter refMeter(const float* l, const float* r, int n)
     return m;
 }
 
-// pan → mute → send tap (copy × send) → fader → main, one rounding per multiply, in the kernel's order
+// Pan, mute, fader and optional buses. The send can tap either side of the fader.
 k::StereoMeter refStrip(const k::StripArgs& a, int n)
 {
     for (int i = 0; i < n; ++i)
@@ -66,17 +66,21 @@ k::StereoMeter refStrip(const k::StripArgs& a, int n)
             xl = xl * a.mute[i];
             xr = xr * a.mute[i];
         }
-        if (a.sendL)
-        {
-            a.sendL[i] = a.sendL[i] + xl * g(k::Send);
-            a.sendR[i] = a.sendR[i] + xr * g(k::Send);
-        }
+        const float preL = xl, preR = xr;
         xl = xl * g(k::Fader);
         xr = xr * g(k::Fader);
+        if (a.sendL)
+        {
+            a.sendL[i] = a.sendL[i] + (a.sendPostFader ? xl : preL) * g(k::Send);
+            a.sendR[i] = a.sendR[i] + (a.sendPostFader ? xr : preR) * g(k::Send);
+        }
         a.l[i] = xl;
         a.r[i] = xr;
-        a.mainL[i] = a.mainL[i] + xl;
-        a.mainR[i] = a.mainR[i] + xr;
+        if (a.mainL)
+        {
+            a.mainL[i] = a.mainL[i] + xl;
+            a.mainR[i] = a.mainR[i] + xr;
+        }
     }
     return refMeter(a.l, a.r, n);
 }
@@ -105,13 +109,14 @@ void checkMeter(const k::StereoMeter& a, const k::StereoMeter& b)
 }
 } // namespace
 
-TEST_CASE("mix.kernels: the strip kernel's 8 variants match the per-frame reference bit for bit", "[mixer][kernels]")
+TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit for bit", "[mixer][kernels]")
 {
     mixertest::Noise noise;
-    for (int variant = 0; variant < 8; ++variant)
+    for (int variant = 0; variant < 32; ++variant)
     {
         const bool ramp = (variant & 1) != 0, mute = (variant & 2) != 0, send = (variant & 4) != 0;
-        INFO("ramp " << ramp << " mute " << mute << " send " << send);
+        const bool post = (variant & 8) != 0, mainBus = (variant & 16) == 0;
+        CAPTURE(ramp, mute, send, post, mainBus);
         auto a = std::make_unique<Buffers>(), b = std::make_unique<Buffers>();
         fill(*a, noise);
         *b = *a;
@@ -119,10 +124,11 @@ TEST_CASE("mix.kernels: the strip kernel's 8 variants match the per-frame refere
             k::StripArgs s;
             s.l = x.l;
             s.r = x.r;
-            s.mainL = x.mainL;
-            s.mainR = x.mainR;
+            s.mainL = mainBus ? x.mainL : nullptr;
+            s.mainR = mainBus ? x.mainR : nullptr;
             s.sendL = send ? x.sendL : nullptr;
             s.sendR = send ? x.sendR : nullptr;
+            s.sendPostFader = post;
             s.mute = mute ? x.mute : nullptr;
             s.gains = x.gains;
             s.rampGains = ramp;
@@ -188,6 +194,27 @@ TEST_CASE("mix.kernels: unity sum, ramp fill (both paths) and meters match the r
     CHECK(outA[3 * kN + 37] == 0.3f);
     CHECK(outA[2 * kN + 20] == s.cur[2]);
     CHECK(outA[2 * kN + 21] == s.cur[2] + s.step[2]);
+}
+
+TEST_CASE("mix.kernels: every ramp boundary preserves the output and next accumulator", "[mixer][kernels]")
+{
+    for (int n : {1, 3, 4, 16, 37, kN})
+        for (int start = 0; start <= n; ++start)
+            for (int end = start; end <= n + 1; ++end)
+            {
+                CAPTURE(n, start, end);
+                const k::Ramp4 s {{0.73f, 0.5f, 0.0f, 1.0f},
+                                  {-0.006f, 0.003f, 0.0f, -0.007f},
+                                  {0.13f, 0.8f, 0.0f, 0.3f},
+                                  {start, 0, 0, n},
+                                  {end, n + 1, 0, n + 1}};
+                alignas(16) float ref[k::kLanes * kN] {}, out[k::kLanes * kN] {};
+                alignas(16) float refAcc[k::kLanes], acc[k::kLanes];
+                refRampFill(s, ref, refAcc, n);
+                k::rampFill(s, out, acc, n);
+                REQUIRE(same(ref, out, k::kLanes * kN));
+                REQUIRE(same(refAcc, acc, k::kLanes));
+            }
 }
 
 TEST_CASE("sample guard preserves finite bit patterns and clears either sign of infinity and NaN in every lane", "[mixer]")

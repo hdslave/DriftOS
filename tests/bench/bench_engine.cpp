@@ -24,6 +24,7 @@
 //                              SCAN 40 (the position moving), TONE 64 (the low-pass running)
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
 //   mixer_strip_edits          one fader edit per track while the pan and send are modulated
+//   mixer_partial_ramps        the second block of a 100-frame fader ramp on all 16 tracks
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
@@ -41,6 +42,8 @@
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
+#include "engine/mix/Ramps.h"
+#include "engine/mix/StripKernels.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/PressureFollow.h"
@@ -727,6 +730,28 @@ BENCH(mixer_strip_edits, 15000)
             mixer->setStrip(0, t, p, 0);
         }
         bench::doNotOptimize(mixer->audibleMask());
+    });
+}
+
+BENCH(mixer_partial_ramps, 15000)
+{
+    namespace k = engine::mix::kernels;
+    k::Ramp4 r {};
+    r.cur[k::PanL] = r.target[k::PanL] = 1.0f;
+    r.cur[k::PanR] = r.target[k::PanR] = 1.0f;
+    r.cur[k::Fader] = 1.0f;
+    r.step[k::Fader] = -engine::mix::GainRamp::kInv;
+    r.end[k::Fader] = engine::mix::GainRamp::kLength - N;
+    for (int i = 0; i < N; ++i)
+        r.cur[k::Fader] += r.step[k::Fader];
+    alignas(16) float gains[k::kLanes * N], acc[k::kLanes];
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            k::rampFill(r, gains, acc, N);
+            bench::doNotOptimize(gains);
+            bench::doNotOptimize(acc);
+        }
     });
 }
 

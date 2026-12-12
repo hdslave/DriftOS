@@ -116,7 +116,7 @@ TEST_CASE("voice.hermite: tap transpose preserves frame order and all sample bit
         std::memcpy(taps, bits[frame], sizeof taps);
         rows[frame] = F32x4::load(taps);
     }
-    base::simd::transposeTaps(rows[0], rows[1], rows[2], rows[3]);
+    base::simd::transposeFrames(rows[0], rows[1], rows[2], rows[3]);
     for (int tap = 0; tap < 4; ++tap)
     {
         float frames[4];
