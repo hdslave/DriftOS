@@ -40,7 +40,10 @@ TEST_CASE("snapshot.home: MUTE shows a status badge without the default STOP SOU
 TEST_CASE("snapshot.home: a PLUGIN track binds VOLUME, PAN, TRANSPOSE and VELOCITY", "[snapshot][plugin]")
 {
     snapshot::ShellFixture fx;
+    using gui::theme::Skin;
     auto& state = fx.shell->state();
+    state.skin = GENERATE(Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic);
+    CAPTURE(static_cast<int>(state.skin));
     auto& lead = state.tracks[0];
     lead.hasContent = true;
     lead.typeBadge = "PLUG";
@@ -59,6 +62,30 @@ TEST_CASE("snapshot.home: a PLUGIN track binds VOLUME, PAN, TRANSPOSE and VELOCI
     CHECK(columns[3].spec->label == "VELOCITY");
     CHECK(columns[4].spec == nullptr);
     CHECK(columns[5].spec == nullptr);
+
+    const auto velocityReads = [&](std::string_view value) {
+        const auto x = gui::ParamColumn::readoutCentre(3, gui::theme::palette(state.skin));
+        return std::ranges::any_of(fx.dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && c.rect.x == x && c.rect.y > gui::layout::stripY &&
+                   fx.dl.textOf(c) == value;
+        });
+    };
+    CHECK(velocityReads("ON"));
+    using Kind = hal::ControlEvent::Kind;
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob4, .value = -1}, fx.now);
+    fx.settle();
+    CHECK(velocityReads("OFF"));
+    CHECK(fx.values.get("env.velocitySensitive", state.trackScope(1)) == 0);
+    CHECK(fx.values.get("env.velocitySensitive", state.trackScope(2)) == 1);
+
+    REQUIRE(fx.shell->open("trackSetting"));
+    fx.settle();
+    CHECK(columns[0].spec == fx.values.spec("env.velocitySensitive"));
+    CHECK(columns[0].value == 0);
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob1, .value = 1}, fx.now);
+    fx.shell->home();
+    fx.settle();
+    CHECK(velocityReads("ON"));
 
     fx.shell->selectTrack(2); // a sample track keeps PITCH and the playback columns
     fx.settle();
@@ -117,4 +144,25 @@ TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long 
     CHECK(text("Slink") == nullptr);
     CHECK(text(longTrack.pluginName) == nullptr);
     CHECK_FALSE(fx.dl.scrollingText());
+}
+
+TEST_CASE("snapshot.home: the first turn after selecting a track uses its controls before the next frame",
+          "[snapshot][plugin]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    const auto plugin = state.trackScope(5);
+    fx.values.set("track.type", plugin, 4);
+    fx.shell->selectTrack(5);
+    using Kind = hal::ControlEvent::Kind;
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob3, .value = 1}, fx.now);
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob4, .value = -1}, fx.now);
+    CHECK(fx.values.get("seq.transpose", plugin) == 1);
+    CHECK(fx.values.get("env.velocitySensitive", plugin) == 0);
+    CHECK(fx.values.get("playback.pitch", plugin) == 0);
+    fx.settle();
+
+    fx.shell->selectTrack(2);
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob4, .value = -1}, fx.now);
+    CHECK(fx.values.get("env.velocitySensitive", state.trackScope(2)) == 1);
 }
