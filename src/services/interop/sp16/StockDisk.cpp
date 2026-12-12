@@ -92,6 +92,12 @@ bool isAudio(const fs::path& p)
     const auto e = lower(p.extension().string());
     return e == ".wav" || e == ".aif" || e == ".aiff";
 }
+
+// A stock project file: *.prj whatever its case (FAT sticks: BASIC.PRJ), but not macOS "._" metadata.
+bool isProjectFile(const std::string& name)
+{
+    return name.size() > 4 && iequals(std::string_view(name).substr(name.size() - 4), ".prj") && ! name.starts_with("._");
+}
 } // namespace
 
 Result<WavDat> parseWavDat(std::span<const std::byte> bytes)
@@ -137,33 +143,89 @@ Result<StockProjects> findStockProjects(const fs::path& root)
     std::error_code ec;
     if (! fs::is_directory(root, ec))
         return Result<StockProjects>::failure("No folder at " + root.string());
+    // The disk roots: `root` itself (a volume, a backup folder, or the disk's PIONEER DJ SAMPLER folder) and a
+    // PIONEER DJ SAMPLER / TORAIZ folder directly below it. Only their Projects/ and System/ folders are entered:
+    // the firmware saves its projects there, and walking a whole volume (its samples included) stalls the project
+    // list on the unit. A .prj nested anywhere else is not listed.
+    std::vector<fs::path> disks {root};
+    for (fs::directory_iterator it(root, ec), end; ! ec && it != end; it.increment(ec))
+    {
+        std::error_code e2;
+        if (it->is_symlink(e2) || ! it->is_directory(e2))
+            continue;
+        const auto name = it->path().filename().string();
+        if (std::any_of(kDiskRootNames.begin(), kDiskRootNames.end(),
+                         [&](std::string_view disk) { return iequals(name, disk); }))
+            disks.push_back(it->path());
+    }
     StockProjects out;
     std::size_t listed = 0;
-    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
-         ! ec && it != end; it.increment(ec))
-    {
-        const auto name = it->path().filename().string();
-        if (it->is_symlink(ec))
-        {
-            it.disable_recursion_pending(); // a link: not followed, not listed
-            continue;
-        }
-        if (it->is_directory(ec))
-        {
-            if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth) // its files would be deeper
-                it.disable_recursion_pending();
-            continue;
-        }
-        const bool prj = name.size() > 4 && iequals(std::string_view(name).substr(name.size() - 4), ".prj");
-        const bool rsm = iequals(name, "data.rsm") && iequals(it->path().parent_path().filename().string(), "System");
-        if (! (prj || rsm) || name.starts_with("._"))
-            continue;
+    const auto add = [&](const fs::path& p) {
         if (listed++ >= kMaxListedProjects)
         {
             out.truncated = true;
-            break;
+            return false;
         }
-        (name.starts_with('.') ? out.hidden : out.projects).push_back(it->path());
+        (p.filename().string().starts_with('.') ? out.hidden : out.projects).push_back(p);
+        return true;
+    };
+    for (const auto& disk : disks)
+    {
+        if (out.truncated)
+            break;
+        std::vector<fs::path> projectDirs, systemDirs; // vectors: a case-sensitive disk can hold both cases
+        for (fs::directory_iterator it(disk, ec), end; ! ec && it != end && ! out.truncated; it.increment(ec))
+        {
+            std::error_code e2;
+            if (it->is_symlink(e2))
+                continue; // a link: not followed, not listed
+            if (it->is_directory(e2))
+            {
+                const auto name = it->path().filename().string();
+                if (iequals(name, "Projects"))
+                    projectDirs.push_back(it->path());
+                else if (iequals(name, "System"))
+                    systemDirs.push_back(it->path());
+                continue;
+            }
+            if (isProjectFile(it->path().filename().string()) && it->is_regular_file(e2) && ! add(it->path()))
+                break;
+        }
+        for (const auto& folder : projectDirs)
+        {
+            if (out.truncated)
+                break;
+            for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
+                 ! ec && it != end && ! out.truncated; it.increment(ec))
+            {
+                const auto name = it->path().filename().string();
+                if (it->is_symlink(ec))
+                {
+                    it.disable_recursion_pending(); // a link: not followed, not listed
+                    continue;
+                }
+                if (it->is_directory(ec))
+                {
+                    if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth) // its files would be deeper
+                        it.disable_recursion_pending();
+                    continue;
+                }
+                if (isProjectFile(name))
+                    add(it->path());
+            }
+        }
+        for (const auto& folder : systemDirs) // the resume file: only the disk's own System/data.rsm
+        {
+            if (out.truncated)
+                break;
+            for (fs::directory_iterator it(folder, ec), end; ! ec && it != end && ! out.truncated; it.increment(ec))
+            {
+                std::error_code e2;
+                if (! it->is_symlink(e2) && it->is_regular_file(e2) &&
+                    iequals(it->path().filename().string(), "data.rsm"))
+                    add(it->path());
+            }
+        }
     }
     std::sort(out.projects.begin(), out.projects.end());
     std::sort(out.hidden.begin(), out.hidden.end());

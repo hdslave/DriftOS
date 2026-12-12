@@ -138,11 +138,15 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     REQUIRE(fs::exists(prj));
     fs::copy_file(prj, root / "Projects" / ".Old.prj");           // the firmware's staging copy
     std::ofstream(root / "Projects" / "._Full.prj") << "metadata"; // macOS
+    fs::create_directories(root / "Projects" / "Old");
+    fs::copy_file(prj, root / "Projects" / "Old" / "nested.prj"); // a subfolder of Projects: still reached
+    fs::copy_file(prj, disk / "Loose.prj");                       // at the disk's root: listed
+    fs::copy_file(prj, root / "Samples" / "stray.prj");           // in the sample library: never entered
     fs::create_directories(root / ".Trashes");
     fs::copy_file(prj, root / ".Trashes" / "gone.prj");
     fs::create_directories(root / "a/b/c/d/e/f");
-    fs::copy_file(prj, root / "a/b/c/d/e/f/deep.prj"); // 7 levels below the disk: not reached
-    fs::copy_file(prj, root / "a/b/c/d/e/near.prj");
+    fs::copy_file(prj, root / "a/b/c/d/e/f/deep.prj"); // outside Projects/: not listed
+    fs::copy_file(prj, root / "a/b/c/d/e/near.prj");  // outside Projects/: not listed either
     std::error_code ec;
     fs::create_directory_symlink(root / "Projects", disk / "link", ec);
     REQUIRE_FALSE(ec);
@@ -150,14 +154,43 @@ TEST_CASE("stock disk: the projects and the resume file; hidden staging copies a
     const auto found = findStockProjects(disk);
     REQUIRE(found);
     const auto& f = found.value();
-    REQUIRE(f.projects.size() == 3);
-    CHECK(f.projects[0].filename() == g.prj.filename());
-    CHECK(f.projects[1] == root / "System" / "data.rsm");
-    CHECK(f.projects[2].filename() == "near.prj");
+    REQUIRE(f.projects.size() == 4);
+    CHECK(f.projects[0].filename() == "Loose.prj");
+    CHECK(f.projects[1].filename() == g.prj.filename());
+    CHECK(f.projects[2].filename() == "nested.prj");
+    CHECK(f.projects[3] == root / "System" / "data.rsm");
     REQUIRE(f.hidden.size() == 1);
     CHECK(f.hidden[0].filename() == ".Old.prj");
     CHECK_FALSE(f.truncated);
-    CHECK(inferDiskRoot(f.projects[0]) == root);
     CHECK(inferDiskRoot(f.projects[1]) == root);
+    CHECK(inferDiskRoot(f.projects[3]) == root);
     CHECK_FALSE(findStockProjects(disk / "nope"));
+}
+
+TEST_CASE("stock disk: a TORAIZ folder and a bare backup folder are disks too", "[services][interop]")
+{
+    namespace fs = std::filesystem;
+    const auto disk = interop_test::runDir() / "scan-disks";
+    fs::remove_all(disk);
+    fs::create_directories(disk / "toraiz" / "Projects");
+    fs::create_directories(disk / "toraiz" / "System");
+    fs::create_directories(disk / "backup" / "Projects");
+    fs::create_directories(disk / "backup" / "System");
+    std::ofstream(disk / "toraiz" / "Projects" / "T.prj") << "x";
+    std::ofstream(disk / "toraiz" / "System" / "data.rsm") << "x";
+    std::ofstream(disk / "backup" / "Projects" / "B.prj") << "x";
+    std::ofstream(disk / "backup" / "System" / "data.rsm") << "x";
+    std::ofstream(disk / "backup" / "top.prj") << "x";
+
+    const auto toraiz = findStockProjects(disk / "toraiz");
+    REQUIRE(toraiz);
+    CHECK(toraiz.value().projects.size() == 2);
+    const auto backup = findStockProjects(disk / "backup");
+    REQUIRE(backup);
+    REQUIRE(backup.value().projects.size() == 3);
+    CHECK(backup.value().projects[2].filename() == "top.prj");
+    const auto whole = findStockProjects(disk);
+    REQUIRE(whole);
+    CHECK(whole.value().projects.size() == 2); // only the TORAIZ disk: "backup" is not a disk folder
+    fs::remove_all(disk);
 }

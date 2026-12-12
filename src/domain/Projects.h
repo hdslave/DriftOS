@@ -62,10 +62,10 @@ base::Result<std::filesystem::path> duplicate(const std::filesystem::path& bundl
 // Moves the bundle into `trashFolder` (a unique name there).
 base::Result<void> remove(const std::filesystem::path& bundle, const std::filesystem::path& trashFolder);
 
-// Stock files on a disk (a USB stick from the stock firmware, PRJ-060): every .prj under `root`
-// (services::interop::sp16::findStockProjects: the resume file, hidden staging copies and macOS metadata left out)
-// and the .tpkg packages in the folders that hold them and in "PIONEER DJ SAMPLER/Projects". OPEN imports one as a
-// new project. Sorted by path.
+// Stock files on a disk (a USB stick from the stock firmware, PRJ-060): the .prj files in its Projects/ folders
+// and at its root (services::interop::sp16::findStockProjects: the resume file, hidden staging copies and macOS
+// metadata left out) and the .tpkg packages in the folders that hold them and in "PIONEER DJ SAMPLER/Projects".
+// OPEN imports one as a new project. Sorted by path.
 struct StockFile
 {
     std::string name; // the file's stem
