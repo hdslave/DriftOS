@@ -24,6 +24,7 @@
 #include "gui/screens/Screens.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/StripPreview.h"
+#include "gui/widgets/TrackTile.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -78,16 +79,22 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const auto& p = ctx.palette;
+        // Resolve the selected track's labels once for all rows and the preview.
+        const auto* v = view();
+        std::array<const ColumnSpec*, kPlaces> specs {};
         int count = 0;
         for (int i = 0; i < kPlaces; ++i)
-            count += targetOf(i) != nullptr ? 1 : 0;
+        {
+            specs[i] = targetOf(v, i);
+            count += specs[i] != nullptr ? 1 : 0;
+        }
         // PanelTitle (project.md): USER1, right "n of 8 assigned".
         dl.fill({kListX, 152, kListW, 48}, p.surface1, tk::radiusM);
         dl.fill({kListX, 192, kListW, 8}, p.surface1);
         draw::hline(dl, kListX, kListX + kListW, 200, p.border);
         dl.text(kListX + 24, CapMid{176}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1,
                 set_ == kAftertouchMappingBank ? "AFTERTOUCH" : (set_ == 0 ? "USER1" : "USER2"));
-        if (const auto* v = view(); v != nullptr && v->scratchMode && set_ != kAftertouchMappingBank)
+        if (v != nullptr && v->scratchMode && set_ != kAftertouchMappingBank)
         {
             const std::string_view badge =
                 v->scrubDirect ? "SCRATCH \xC2\xB7 DIRECT" : "SCRATCH \xC2\xB7 VELOCITY";
@@ -130,14 +137,18 @@ public:
             char n[4];
             std::snprintf(n, sizeof n, "%d", i + 1);
             dl.text(row.x + 28, CapMid{cy}, Align::Centre, TextStyleId::Body, p.text2, n);
-            if (const auto* spec = targetOf(i))
+            if (const auto* spec = specs[i])
             {
-                dl.text(row.x + 72, CapMid{cy}, Align::Left, focused ? TextStyleId::BodyStrong : TextStyleId::Body,
-                        p.text1, place(i).path);
-                format(*spec, place(i).target, bottomOf(i), buf, sizeof buf);
+                const auto& item = place(v, i);
+                const auto style = focused ? TextStyleId::BodyStrong : TextStyleId::Body;
+                char fitted[160];
+                const auto name = TrackTile::middleTruncate(item.path, cols.bottom - 72 - 16, style, ctx.measure,
+                                                            fitted, sizeof fitted);
+                dl.text(row.x + 72, CapMid{cy}, Align::Left, style, p.text1, name);
+                format(*spec, item.target, bottomOf(i), buf, sizeof buf);
                 dl.text(row.x + cols.bottom, CapMid{cy}, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2,
                         buf);
-                format(*spec, place(i).target, topOf(i), buf, sizeof buf);
+                format(*spec, item.target, topOf(i), buf, sizeof buf);
                 dl.text(row.x + cols.top, CapMid{cy}, Align::Left, TextStyleId::Body, focused ? p.text1 : p.text2, buf);
                 if (at && releaseText(i, buf, sizeof buf))
                     dl.text(row.x + cols.release, CapMid{cy}, Align::Left, TextStyleId::Body,
@@ -151,17 +162,18 @@ public:
         // StripPreview of the focused place.
         StripPreviewModel pm;
         char top[24] = "\xE2\x80\x94", bottom[24] = "\xE2\x80\x94";
-        if (const auto* spec = targetOf(place_))
+        if (const auto* spec = specs[place_])
         {
-            format(*spec, place(place_).target, topOf(place_), top, sizeof top);
-            format(*spec, place(place_).target, bottomOf(place_), bottom, sizeof bottom);
+            const auto& item = place(v, place_);
+            format(*spec, item.target, topOf(place_), top, sizeof top);
+            format(*spec, item.target, bottomOf(place_), bottom, sizeof bottom);
             pm.top01 = topOf(place_);
             pm.bottom01 = bottomOf(place_);
             pm.empty = false;
         }
         // The finger on the strip, whatever the strip's mode and whether the place has a target (hardware feedback:
         // the preview stayed dark while the strip was in PITCH mode or the place was empty).
-        if (const auto* v = view(); set_ != kAftertouchMappingBank && v != nullptr && v->contact)
+        if (set_ != kAftertouchMappingBank && v != nullptr && v->contact)
             pm.livePosition = v->position;
         shownContact_ = pm.livePosition >= 0;
         pm.topText = top;
@@ -244,16 +256,16 @@ public:
         }
         if (column > 1)
             return;
-        const auto* spec = targetOf(place_);
+        const auto* v = view();
+        const auto* spec = targetOf(v, place_);
         if (spec == nullptr)
         {
             c.disabled = true;
             c.valueText = "\xE2\x80\x94";
             return;
         }
-        const float v = column == 0 ? bottomOf(place_) : topOf(place_);
-        c.value = v;
-        format(*spec, place(place_).target, v, colText_[column], sizeof colText_[column]);
+        c.value = column == 0 ? bottomOf(place_) : topOf(place_);
+        format(*spec, place(v, place_).target, c.value, colText_[column], sizeof colText_[column]);
         c.valueText = colText_[column];
         c.locked = false;
         c.disabled = false;
@@ -297,10 +309,9 @@ private:
     {
         return host_ != nullptr ? host_->viewAs<TouchStripView>(kTouchStripView) : nullptr;
     }
-    const TouchStripView::Place& place(int i) const
+    const TouchStripView::Place& place(const TouchStripView* v, int i) const
     {
         static const TouchStripView::Place empty {}; // rt-ok: message thread
-        const auto* v = view();
         if (v == nullptr)
             return empty;
         return v->user[static_cast<std::size_t>(set_)][static_cast<std::size_t>(std::clamp(i, 0, kPlaces - 1))];
@@ -314,11 +325,12 @@ private:
         const auto* spec = host_->values().spec(kAtPlaceRelease);
         return spec != nullptr && spec->formatValue(host_->values().get(kAtPlaceRelease, scope(i)), buf, n) > 0;
     }
-    const ColumnSpec* targetOf(int i) const
+    const ColumnSpec* targetOf(int i) const { return targetOf(view(), i); }
+    const ColumnSpec* targetOf(const TouchStripView* v, int i) const
     {
         if (host_ == nullptr || i < 0 || i >= kPlaces)
             return nullptr;
-        const auto& p = place(i);
+        const auto& p = place(v, i);
         return p.target.empty() ? nullptr : host_->values().spec(p.target);
     }
     // A normalised item value in the target's units and format ("0.0 st": the catalogue's unit after the value).

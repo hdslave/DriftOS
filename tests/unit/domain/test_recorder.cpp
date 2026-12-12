@@ -669,6 +669,11 @@ TEST_CASE("MOTION RECORD: a MIDI track's rows record while ACTIVE and not bypass
     const auto& p = bus.project();
     // The sample-track parameters record on any track, as before.
     CHECK(domain::motionRecordable(p, 0, 0, "track.volume"));
+    CHECK(domain::motionRecordable(p, 0, 0, "env.attack"));
+    CHECK(domain::motionRecordable(p, 0, 0, "env.release"));
+    CHECK(domain::motionRecordable(p, 0, 0, "playback.grain.speed"));
+    CHECK(domain::motionRecordable(p, 0, 0, "playback.wave.position"));
+    CHECK_FALSE(domain::motionRecordable(p, 0, 0, "playback.wave.frameSize"));
     CHECK(domain::motionRecordable(p, 0, 0, "fx1.p1"));
     CHECK_FALSE(domain::motionRecordable(p, 0, 0, "track.mute"));
     CHECK_FALSE(domain::motionRecordable(p, 0, 0, "midi.cc2.p1")); // a sample track has no MIDI rows

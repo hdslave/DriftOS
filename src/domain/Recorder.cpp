@@ -372,8 +372,34 @@ bool motionRecordable(const model::Project& p, int scene, int track, std::string
     if (spec == nullptr)
         return false;
     using params::ParamId;
-    if (spec->id == ParamId::TrackVolume || spec->id == ParamId::TrackPan || spec->id == ParamId::SendAmount ||
-        spec->id == ParamId::PlaybackPitch || params::fxParamUnit(spec->id) >= 0)
+    switch (spec->id)
+    {
+    case ParamId::TrackVolume:
+    case ParamId::TrackPan:
+    case ParamId::SendAmount:
+    case ParamId::PlaybackPitch:
+    case ParamId::EnvVelocity:
+    case ParamId::EnvAttack:
+    case ParamId::EnvHold:
+    case ParamId::EnvDecay:
+    case ParamId::EnvSustain:
+    case ParamId::EnvRelease:
+    case ParamId::PlaybackGrainJitter:
+    case ParamId::PlaybackGrainSpeed:
+    case ParamId::PlaybackGrainSize:
+    case ParamId::PlaybackGrainDensity:
+    case ParamId::PlaybackGrainSpray:
+    case ParamId::PlaybackGrainSpread:
+    case ParamId::PlaybackWavePosition:
+    case ParamId::PlaybackWaveScan:
+    case ParamId::PlaybackWaveMorph:
+    case ParamId::PlaybackWaveDetune:
+    case ParamId::PlaybackWaveTone:
+        return true;
+    default:
+        break;
+    }
+    if (params::fxParamUnit(spec->id) >= 0)
         return true;
     const auto type = p.scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].type;
     return noteOut(type) && midiRowOn(p, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), key);

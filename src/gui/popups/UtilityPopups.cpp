@@ -120,9 +120,11 @@ std::unique_ptr<PopupWidget> makeStripSelect(const PopupSpec& spec, ScreenHost& 
     r.items.push_back({"NONE", {}, {}, -1});
     r.current = -1; // the place's target; an empty place opens on the first PLAYBACK row (else NONE)
     int playback = -1;
-    for (std::size_t i = 0; i < v->targets.size(); ++i)
+    // ListItem borrows its text. Keep these labels even if the track changes behind the popup.
+    auto targets = std::make_shared<std::vector<TouchStripView::Target>>(v->targets);
+    for (std::size_t i = 0; i < targets->size(); ++i)
     {
-        const auto& t = v->targets[i];
+        const auto& t = (*targets)[i];
         r.items.push_back({t.label, t.group, {}, static_cast<int>(i)});
         if (! current.empty() && t.key == current)
             r.current = static_cast<int>(r.items.size()) - 1;
@@ -131,7 +133,7 @@ std::unique_ptr<PopupWidget> makeStripSelect(const PopupSpec& spec, ScreenHost& 
     }
     if (r.current < 0)
         r.current = current.empty() && playback >= 0 ? playback : 0;
-    r.onChoose = [&h, set, place](int, const ListItem& it) {
+    r.onChoose = [&h, set, place, targets](int, const ListItem& it) {
         if (it.value < 0)
             h.command({"ribbon.deleteItem", set, place});
         else

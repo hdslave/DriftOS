@@ -37,7 +37,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **Themes**: DRIFTOS, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
+- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK and LIGHT.
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
@@ -114,18 +114,22 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   holds the recreations of the SP-16's own effects, the same eleven in every slot, REVERB and DUCKER included, in the
   SP-16's insert order with REVERB after DELAY. NEW holds every effect DriftOS adds, its EQs first and then A to Z,
   and PLUGIN opens the effect plug-in picker. BACK, or the BACK key at the foot of the grid, returns to the groups.
+- **TRACK MENU › AUTOMATION** shows four lanes at a time. Turn the rotary to scroll, tap a name to select a lane,
+  or draw step locks directly on its graph. Push the rotary to zoom a lockable lane and press BACK to return.
+  Open MOTION to switch individual recordings on or off without losing their curves.
 - **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
-  track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
-  External Synth track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
+  track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
+  record as lanes. WAVE FRAME SIZE is excluded. On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
+  CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
   writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
   rests while you move the control, so you hear what you play. On a MIDI or External Synth track a PITCH BEND, AFTER TOUCH or CC
   row goes out with the track's triggers: a turn is heard at the next trigger, and the strip's moves on those rows only
   when the lane plays back. An M badge in the theme's accent marks anything with a lane in the current pattern: knob
   columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane is OFF and red while recording. Tap
-  a badge to open RECORDED MOTION on that lane, or SHIFT + tap to clear after a question: a knob column's lane, every
+  a badge to open MOTION on that lane, or SHIFT + tap to clear after a question: a knob column's lane, every
   lane of a HOME tile's track in the pattern, a MIXER strip's VOLUME lane (else PAN, else SEND), an OUTPUT SETTING
-  strip's VOLUME lane (else PAN). RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with
+  strip's VOLUME lane (else PAN). MOTION (also AUTOMATION › MOTION) pictures each lane as it plays, with
   ON / OFF, CLEAR and CLEAR ALL, each one undo step; during a recording pass they join the pass, which SHIFT + REC
   undoes as one. Recording into a lane that is OFF turns it ON; with UTILITY › PLAYBACK › SEQUENCE › REC INTO OFF
   LANE at LEAVE OFF it stays OFF and keeps what you recorded for when you turn it ON. A new TRACK TYPE drops the
@@ -350,6 +354,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped;
   TRACKS goes back to HOME from any other screen.
+- **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
+  recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
+  colour, and the playhead stays bright white. This setting only changes the step lights.
 - **TRACK MODE** (UTILITY › PADS & STRIP): STANDARD, the default, keeps TRACK as it always was. At **SILENT**:
   - in TRACK mode a pad selects its track without a sound, and the screen stays. SHIFT + pad still pauses a track,
     and SAMPLING/EDIT still records from the pads;
@@ -380,10 +387,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 UTILITY › DISPLAY › THEME offers four looks. The picture at the top of this page cycles the Home screen through them, one frame each:
 
-- **DRIFTOS** (the default on a fresh start): hdslave's skin for the SP-16 display, on the stock display's layout
+- **SP-16 CLASSIC** is the default on a fresh start. It uses a grey-blue palette with muted accents.
+- **DRIFTOS** is hdslave's skin for the SP-16 display, on the stock display's layout
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
   as the backdrop.
-- **SP-16 CLASSIC**: a grey-blue theme with muted accents.
 - **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
 - **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
   Its Mixer shares the DRIFTOS and SP-16 CLASSIC layout, with dimmed channels in solo view.

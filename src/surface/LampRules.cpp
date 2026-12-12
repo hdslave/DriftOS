@@ -193,8 +193,8 @@ LampState padLamp(LampPadMode mode, const PadLamp& p) noexcept
     return base;
 }
 
-void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint32_t trackRgb,
-                       int playStep, LampFrame& f) noexcept
+void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint16_t motion,
+                       std::uint32_t trackRgb, int playStep, LampFrame& f) noexcept
 {
     for (std::size_t i = 0; i < trig.size(); ++i)
     {
@@ -207,9 +207,8 @@ void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t loc
             s = locks ? LampState {LampMode::Pulse, trackRgb, 0, trig[i] == 1 ? kPulseSelectedLevel : kFaintLevel}
                       : trig[i] == 1 ? on(trackRgb) : dim(trackRgb);
             break;
-        case 3: s = dim(lampcolour::white); break;
         default:
-            if (locks)
+            if ((motion >> i & 1u) != 0)
                 s = dim(lampcolour::white);
             break;
         }
