@@ -63,7 +63,8 @@ TEST_CASE("control table is consistent")
     REQUIRE(padModes == 4);
     REQUIRE(info(Control::UsbConnect).kind == ControlKind::LampOnly);
     REQUIRE(info(Control::UsbConnect).lamp == LampKind::Mono);
-    REQUIRE(info(Control::UsbStop).lamp == LampKind::None);
+    REQUIRE(info(Control::UsbStop).kind == ControlKind::Button);
+    REQUIRE(info(Control::UsbStop).lamp == LampKind::Mono);
     REQUIRE(info(Control::MainVolume).kind == ControlKind::Absolute);
     REQUIRE(kindName(ControlEvent::Kind::Pressure) == "pressure");
 }

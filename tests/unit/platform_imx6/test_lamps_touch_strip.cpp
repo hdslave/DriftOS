@@ -74,14 +74,21 @@ TEST_CASE("imx6 lamps: USB CONNECT is independent of WAKE UP, ACTIVE and OVER")
 {
     using hal::Control;
     TxFrame f;
-    CHECK_FALSE(f.setLamp(Control::UsbStop, {255, 255, 255}, 255));
+    REQUIRE(f.setLamp(Control::UsbStop, {255, 0, 0}, 255));
+    CHECK(f.data()[0x65] == 0x04);
     REQUIRE(f.setLamp(Control::UsbConnect, {0, 255, 0}, 64));
+    CHECK(f.data()[0x65] == 0x05);
+    REQUIRE(f.setLamp(Control::UsbStop, {}, 0));
     CHECK(f.data()[0x65] == 0x01);
     REQUIRE(f.setLamp(Control::AfsActive, {255, 0, 0}, 255));
     REQUIRE(f.setLamp(Control::AfsOver, {255, 128, 0}, 255));
     CHECK(f.data()[0x65] == 0x0b);
     REQUIRE(f.setLamp(Control::UsbConnect, {}, 0));
     CHECK(f.data()[0x65] == 0x0a);
+    REQUIRE(f.setLamp(Control::UsbStop, {255, 0, 0}, 1));
+    CHECK(f.data()[0x65] == 0x0e);
+    CHECK_FALSE(f.hardMuted());
+    CHECK_FALSE(f.standby());
     f.finish();
     CHECK(txOk(f));
 }

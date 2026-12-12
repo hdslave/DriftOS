@@ -2,8 +2,9 @@
 
 The unit build pins Deck at `8d3297f4` for the SPI panel and touchscreen. DriftOS maps the panel events and pad
 triggers to its own HAL and uses its SP-16 audio, strip, display, storage and standby paths. The local Deck input
-notification patch preserves the native idle UI wake on control and touch events. The USB CONNECT patch maps
-the SP-16 storage indicator to mono channel 25, as documented by the emulator's panel map (E13). Release source archives include
+notification patch preserves the native idle UI wake on control and touch events. The USB panel patch maps
+the SP-16 USB STOP / WAKE UP key lamp to mono channel 24 and USB CONNECT to mono channel 25, as documented
+by the emulator's panel map. Release source archives include
 the Deck source used in the unit build. [Pinned Deck source](https://github.com/freesp16/deck/commit/8d3297f44b15708f442ed833814bceec390c03fd)
 
 The DJS-1000 uses Deck's panel map and stereo S24 codec group. DriftOS maps the second output pair to PHONES and

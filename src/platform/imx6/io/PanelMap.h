@@ -128,7 +128,7 @@ struct LampRole
     std::uint8_t channel = 0;
 };
 // pads, steps, mono keys and indicators, strip LEDs, BAR keys, bar position lamps
-constexpr std::size_t kLampCount = base::kPads + base::kPads + 17 + 8 + 4 + 4;
+constexpr std::size_t kLampCount = base::kPads + base::kPads + 18 + 8 + 4 + 4;
 inline constexpr auto kLamps = [] {
     std::array<LampRole, kLampCount> t {};
     std::size_t k = 0;
@@ -145,7 +145,7 @@ inline constexpr auto kLamps = [] {
         {Control::StripModeRepeat, false, 11}, {Control::StripModePitch, false, 12},
         {Control::StripModeUser1, false, 13},  {Control::StripModeUser2, false, 14},
         {Control::AfsActive, false, 23},       {Control::AfsOver, false, 34},
-        {Control::UsbConnect, false, 25},
+        {Control::UsbStop, false, 24},         {Control::UsbConnect, false, 25},
     };
     for (const auto& m : mono)
         t[k++] = m;

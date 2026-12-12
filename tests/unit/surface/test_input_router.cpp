@@ -1254,7 +1254,9 @@ TEST_CASE("USB CONNECT follows the mount, activity and plain USB STOP hold")
     surface::LampFrame frame;
     surface::LampFeed feed;
     const auto lamp = [&] {
+        frame[Control::UsbStop].mode = surface::LampMode::On;
         r.router.lamps(frame, feed, r.now);
+        CHECK(frame[Control::UsbStop].mode == surface::LampMode::Off);
         return frame[Control::UsbConnect];
     };
     using surface::LampMode;

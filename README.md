@@ -538,6 +538,8 @@ or hold **SHIFT + USB STOP** for 1.5 seconds.
 
 The **USB CONNECT** light stays on while a stick is mounted. It blinks during sample and preview reads, project
 saves and the **USB STOP** hold. A blinking light can also mean DriftOS cannot verify the USB mounts.
+The separate red **WAKE UP** light on the **USB STOP** key stays off while DriftOS runs.
+
 Hold **USB STOP** for 2 seconds to eject other removable media. If a save or read is busy, wait for it to finish
 and try again. Wait for on-screen confirmation before removing media. **Keep the boot stick inserted until the
 SP-16 has powered off**, even after returning to the boot menu.

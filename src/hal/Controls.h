@@ -93,7 +93,7 @@ enum class LampKind : std::uint8_t
     X(Shift, "shift", Button, None, 0, 0, true) \
     X(Back, "back", Button, None, 0, 0, true) \
     X(Home, "home", Button, None, 0, 0, true) \
-    X(UsbStop, "usb.stop", Button, None, 0, 0, true) \
+    X(UsbStop, "usb.stop", Button, Mono, 0, 0, true) \
     X(Power, "power", Button, None, 0, 0, true) \
     X(StripMode, "strip.mode", Button, None, 0, 0, true) \
     X(StripHold, "strip.hold", Button, Mono, 0, 0, true) \
