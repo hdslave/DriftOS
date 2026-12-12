@@ -449,7 +449,7 @@ TEST_CASE("snapshot.utility: MOTION STEP LEDS switches on and off in PADS & STRI
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
-    turn(fx, 8); // MOTION STEP LEDS, after the two brightness settings
+    turn(fx, 7); // from PAD CURVE to MOTION STEP LEDS, after the two brightness settings
     CHECK(fx.values.get("lamps.motionSteps", 0) == 0);
     push(fx);
     turn(fx, 1);
