@@ -286,6 +286,12 @@ public:
         const auto* pv = pluginView();
         if (pv != nullptr && pv->slots[static_cast<std::size_t>(slot_)].editor && pv->serial != paintedSerial_)
             return true;
+        if (key_.effect == "ducker") // a pad can fire and the lamp can expire with transport stopped
+        {
+            const auto* live = host_->viewAs<FxLiveView>("fx.live");
+            if (sourceLit(live, currentOptions()[1]) != paintedFlash_)
+                return true;
+        }
         if (rack_ && base::isFxSend(slot_) && (track() != key_.track || scene() != key_.scene ||
                                              value(kSendAmount) != paintedSend_))
             return true;
@@ -1292,6 +1298,12 @@ private:
         }
     }
 
+    static bool sourceLit(const FxLiveView* live, int source) noexcept
+    {
+        return live != nullptr && live->valid && source >= 0 && source < base::kTracks &&
+               ((live->triggerMask >> source) & 1u) != 0;
+    }
+
     void paintVisual(DrawList& dl, const UiContext& ctx) const
     {
         const auto& sv = slot();
@@ -1318,6 +1330,7 @@ private:
         fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, eqDrag_.active());
         if (eqDrag_.active())
             fillDragReadout(m);
+        paintedFlash_ = m.sourceFlash;
         visual_->setModel(m);
         visual_->build(dl, ctx);
     }
@@ -1360,12 +1373,8 @@ private:
             in.in = live->in;
             in.out = live->out;
             in.telemetry = live->telemetry;
-            // The Ducker's chip flashes on its SOURCE track's triggers (option 2: track 1–16 → 0–15).
-            const int source = in.options[1] >= 0 ? in.options[1] : 0;
-            if (sv.visual == "duckEnvelope" && ((live->triggerMask >> source) & 1u) != 0)
-                lastTriggerMs_ = nowMs;
+            in.sourceFlash = sourceLit(live, in.options[1]);
         }
-        in.lastTriggerMs = lastTriggerMs_;
         if (st.playing && ! wasPlaying_)
             lfoOriginMs_ = nowMs; // the LFO scroll restarts when the transport starts
         wasPlaying_ = st.playing;
@@ -1840,7 +1849,8 @@ private:
     mutable std::array<StripSpec, 2> strips_ {};
     mutable std::unique_ptr<fxvis::FxVisual> visual_;
     mutable fxvis::VisualAdapter adapter_ = nullptr;
-    mutable double lfoOriginMs_ = 0, lastTriggerMs_ = -1e9;
+    mutable double lfoOriginMs_ = 0;
+    mutable bool paintedFlash_ = false;
     mutable bool wasPlaying_ = false;
     mutable std::size_t stripIndex_ = 0;
     mutable FixedText<40> caption_, mixText_, pageText_;

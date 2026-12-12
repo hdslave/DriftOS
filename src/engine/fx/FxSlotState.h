@@ -103,7 +103,7 @@ struct FxMeterFeed
     float inPeak = 0.0f, outPeak = 0.0f;
     float telemetry[2]{};                        // the metered slot's current effect: telemetry(0), telemetry(1)
     std::array<bool, kFxSlots> running {};       // effect running (not Off, not settled-disabled)
-    std::uint32_t triggerFlash = 0;              // tracks triggered in the last block (Ducker SOURCE flash)
+    std::uint32_t triggerFlash = 0;              // Ducker SOURCE lamps held for 80 ms, one bit per track
     std::array<std::int8_t, kFxSlots> current{}; // current type index per slot, −1 = Off
 };
 

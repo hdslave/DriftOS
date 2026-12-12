@@ -371,7 +371,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         return kind_ != SlotKind::Send;
     const bool quietIn = sleepEnabled_ && kind_ != SlotKind::Master &&
                          dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepInput &&
-                         dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepInput;
+                         dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepInput && ! needsSilentInput(ctx);
     if (asleep_)
     {
         if (quietIn)

@@ -122,6 +122,11 @@ public:
         if (asleep_)
             sleptFrames_ += base::kBlockFrames;
     }
+    bool needsSilentInput(const ProcessContext& ctx) const noexcept
+    {
+        const auto* e = effect(cur_);
+        return kind_ == SlotKind::Insert && e != nullptr && e->needsSilentInput(ctx);
+    }
 
     SlotKind kind() const noexcept { return kind_; }
     int typeCount() const noexcept { return static_cast<int>(effects_.size()); }

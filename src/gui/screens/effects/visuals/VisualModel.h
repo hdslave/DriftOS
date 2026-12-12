@@ -68,7 +68,7 @@ struct VisualModel
     float attackFraction = 0.02f, releaseFraction = 0.2f, attackCurve = 0, releaseCurve = 0, duckDepth = 1;
     int sourceTrack = 1;
     float envelope = 0;
-    double lastTriggerMs = -1e9;
+    bool sourceFlash = false;
     std::uint32_t sourceColour = 0; // the source track's colour (0 = the slot ink)
 
     // pitchSplice (VINTAGE PITCH): the read clock's ratio (0.5 … 2) and its knob values, the added read delay, the
@@ -91,7 +91,7 @@ struct VisualInputs
     int sourcePadColour = 0;              // DUCKER: its SOURCE track's PAD COLOR 1–16 (0 = the track's own number)
     // Live (FxLiveView; all 0 when the slot is not metered).
     std::array<float, 2> in {}, out {}, telemetry {};
-    double lastTriggerMs = -1e9;
+    bool sourceFlash = false;
 };
 using VisualAdapter = void (*)(const VisualInputs&, VisualModel& out) noexcept; // 0–1 → units, per kind
 

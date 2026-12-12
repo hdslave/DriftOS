@@ -207,6 +207,9 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
             return false;
     setFxMode(mode_);
     midiMask_ = 0;
+    flashUntil_.fill(0);
+    // Long enough to span multiple screen frames, with a dark interval between sixteenths at 120 BPM.
+    flashBlocks_ = static_cast<std::uint64_t>(std::ceil(0.080 * sampleRate / base::kBlockFrames));
     analogControllerSlot_ = -1;
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
@@ -564,7 +567,10 @@ void FxSlotBank::silenceAndClear() noexcept
 const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept
 {
     ++blockIndex_;
-    triggerFlash_ = ctx.triggerMask;
+    // A display frame spans many blocks. Hold only the SOURCE lamp, never the DSP trigger or its offset.
+    const auto hits = ctx.triggerMask & ~static_cast<std::uint32_t>(ctx.midiTrackMask) & ((1u << base::kTracks) - 1u);
+    for (std::uint32_t m = hits; m != 0; m &= m - 1)
+        flashUntil_[static_cast<std::size_t>(std::countr_zero(m))] = blockIndex_ + flashBlocks_;
     tickGlides();
     if (startedThisBlock)
         onTransportStart();
@@ -591,7 +597,10 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
 {
     f.blockIndex = blockIndex_;
     f.meteredSlot = static_cast<std::int8_t>(metered_);
-    f.triggerFlash = triggerFlash_;
+    f.triggerFlash = 0;
+    for (std::size_t t = 0; t < flashUntil_.size(); ++t)
+        if (blockIndex_ < flashUntil_[t])
+            f.triggerFlash |= 1u << t;
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& p = slot(s);
