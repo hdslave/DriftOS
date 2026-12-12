@@ -124,6 +124,45 @@ TEST_CASE("fx sleep: a silent track skipped by the mixer keeps time from the las
     CHECK(effect->phase() == Catch::Approx(std::fmod(cycles, 1.0)).margin(1.0e-5));
 }
 
+TEST_CASE("forkjoin.tracks: silent racks follow this block's inserts and analog return", "[engine][forkjoin][fx]")
+{
+    auto rig = notetest::makeRig();
+    auto buffers = std::make_unique<engine::BlockBuffers>();
+    engine::fxbank::FxSlotBank bank;
+    banktest::build(bank);
+    TrackSlots tracks;
+    tracks.attach(&rig->sources, &bank, &rig->mixer);
+    engine::mix::Hooks hooks {};
+    const auto block = [&](std::uint32_t keepAlive) {
+        base::rt::ScopedRealtimeThread rt;
+        bank.beginBlock(banktest::context(), false);
+        bank.fillHooks(hooks);
+        tracks.setKeepAlive(keepAlive);
+        tracks.process(*buffers, hooks);
+        return buffers->activeTracks;
+    };
+
+    constexpr int last = engine::kTracks - 1;
+    constexpr int slot = engine::fxbank::insertSlot(last, engine::fxbank::kInsertUnits - 1);
+    CHECK(block(0) == 0);
+    CHECK(hooks.insert[last] == nullptr);
+    const int tremolo = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "tremolo");
+    REQUIRE(tremolo >= 0);
+    bank.setType(slot, tremolo);
+    buffers->track[0].l[0] = buffers->track[last].r[0] = 1.0f;
+    CHECK(block(1u) == ((1u << last) | 1u));
+    CHECK(hooks.insert[0] == nullptr);
+    CHECK(hooks.insert[last] != nullptr);
+    CHECK(buffers->track[0].l[0] == 0.0f);
+    CHECK(buffers->track[last].r[0] == 0.0f);
+    CHECK(block(0) == (1u << last));
+    bank.setType(slot, -1);
+    for (int i = 0; i < 32; ++i)
+        block(0);
+    CHECK(hooks.insert[last] == nullptr);
+    CHECK(block(0) == 0);
+}
+
 TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one thread", "[engine][forkjoin]")
 {
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));

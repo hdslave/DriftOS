@@ -23,13 +23,18 @@ bool TrackSlots::renderSource(std::size_t t) noexcept
     auto& blk = b_->track[t];
     bool on = sources_ != nullptr &&
               sources_->render(static_cast<int>(t), b_->inputs.data(), static_cast<int>(b_->inputs.size()), blk.l, blk.r);
-    if (! on && ((fx_ != nullptr && fx_->insertRings(static_cast<int>(t))) || ((keepAlive_ >> t) & 1u) != 0))
+    if (! on)
     {
-        blk.clear(); // the inserts still ring, or the analog filter's return sounds: they run on silence
-        on = true;
+        // fillHooks has already visited all six slots. A null hook rules out a tail for this block.
+        const bool insert = fx_ != nullptr && hooks_->insert[t] != nullptr;
+        if (((keepAlive_ >> t) & 1u) != 0 || (insert && fx_->insertRings(static_cast<int>(t))))
+        {
+            blk.clear(); // an insert tail or the analog filter's return needs silence at the input
+            on = true;
+        }
+        else if (insert)
+            fx_->skipSilentInserts(static_cast<int>(t));
     }
-    if (! on && fx_ != nullptr && hooks_->insert[t] != nullptr)
-        fx_->skipSilentInserts(static_cast<int>(t));
     track_[t].active = on;
     return on;
 }
@@ -316,7 +321,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
                                                      sources_->thru(track).sounding() ||
                                                      sources_->sample(track).voice().hasPendingEvents() ||
                                                      sources_->sample(track).hasPendingStarts())) ||
-                            (fx_ != nullptr && fx_->insertRings(track));
+                            (fx_ != nullptr && hooks_->insert[i] != nullptr && fx_->insertRings(track));
         if (! isBusy)
             continue;
         busy |= bit;
@@ -434,7 +439,8 @@ std::uint32_t TrackSlots::busyTracks() const noexcept
 {
     std::uint32_t busy = keepAlive_;
     for (int t = 0; t < kTracks; ++t)
-        if ((sources_ != nullptr && sources_->sounding(t)) || (fx_ != nullptr && fx_->insertRings(t)))
+        if ((sources_ != nullptr && sources_->sounding(t)) ||
+            (fx_ != nullptr && hooks_->insert[static_cast<std::size_t>(t)] != nullptr && fx_->insertRings(t)))
             busy |= 1u << t;
     return busy;
 }
