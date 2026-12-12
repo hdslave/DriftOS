@@ -73,7 +73,7 @@ bool loudNear(const Run& run, int block, int tolerance = 4)
 struct Echo final : fx::HostedEffect
 {
     explicit Echo(int delayFrames, int tailFrames) : delay(delayFrames), tail(tailFrames), ring(delayFrames, 0.0f) {}
-    int delay, tail;
+    int delay, tail, latency = 0;
     std::vector<float> ring;
     int at = 0;
     void process(const fx::ProcessContext&, float* l, float* r) noexcept override
@@ -88,7 +88,7 @@ struct Echo final : fx::HostedEffect
     }
     void setMix(float) noexcept override {}
     void setBypass(bool) noexcept override {}
-    int latencySamples() const noexcept override { return 0; }
+    int latencySamples() const noexcept override { return latency; }
     int tailFrames() const noexcept override { return tail; }
     void drop(const fx::ProcessContext&) noexcept override {}
 };
@@ -164,10 +164,12 @@ TEST_CASE("fx sleep: a PLUGIN slot waits for the hosted effect's tail", "[fx][sl
         int tail;
         bool echoes;
         bool sleeps;
+        int latency = 0;
     };
     const Case cases[] = {
         {-1, true, true},                         // no tail reported: the 4 s fallback covers the 1.5 s repeat
         {delayFrames, true, true},                // reported tail
+        {delayFrames / 2, true, true, delayFrames / 2}, // the echo is later than the tail alone
         {fx::EffectBase::kNeverQuiet, true, false}, // infinite tail: never asleep
         {0, false, true},                         // a plug-in that reports no tail is taken at its word
     };
@@ -186,6 +188,7 @@ TEST_CASE("fx sleep: a PLUGIN slot waits for the hosted effect's tail", "[fx][sl
         auto* plugin = static_cast<fx::effects::Plugin*>(slot.effect(t));
         REQUIRE(plugin != nullptr);
         Echo echo(delayFrames, c.tail);
+        echo.latency = c.latency;
         plugin->setNode(&echo);
         const int at = delayFrames / N;
         const auto run = burst(slot, blocksOf(12000.0));

@@ -75,6 +75,23 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("plugin effect: TAIL keeps a delayed last sample through a silent block", "[plugin][effect][tail]")
+{
+    Rig rig(plugintest::fixture("clap_delay_fixture.clap"), "test.delay");
+    plugintest::Block b;
+    REQUIRE(rig.fx->latency() == 100);
+    REQUIRE(b.l.size() == 64);
+    b.l.back() = 0.5f;
+    rig.audio.run([&] { rig.fx->process(rig.ctx, b.l.data(), b.r.data()); });
+    rig.quiet();
+    CHECK(rig.fx->instance().processingNow());
+    const auto echo = rig.quiet();
+    CHECK(echo.l[rig.fx->latency() - 1 - echo.l.size()] == 0.5f);
+    rig.quiet();
+    rig.quiet();
+    CHECK_FALSE(rig.fx->instance().processingNow());
+}
+
 TEST_CASE("plugin effect: the plug-in's latency is padded to the slot's target", "[plugin][effect][latency]")
 {
     Rig rig(plugintest::fixture("clap_delay_fixture.clap"), "test.delay");
