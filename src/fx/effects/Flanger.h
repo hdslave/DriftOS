@@ -59,6 +59,7 @@ public:
     void setOption(int which, int value) noexcept override; // kOptSync, kRetrigger, kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     void retrigger() noexcept override { retrig_ = true; } // FX-262
+    void advance(std::int64_t frames) noexcept override; // FX sleep: the LFO moves on as if it had run
     void setQuirkProfile(std::uint32_t mask) noexcept override { quirks_ = mask; }
 
     void useScalarKernels(bool on) noexcept { scalar_ = on; } // test hook (simd_vs_scalar_flanger)

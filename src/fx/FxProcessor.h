@@ -107,14 +107,21 @@ public:
     // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
     // bypass ramp, kill or RING tail) stops calling its effect once the type's quiet window also elapses. A bypassed
     // slot counts, but only once the effect's own output (which the bypass drops) is below kSleepOutput too. The first
-    // louder input, or any type / bypass / disable / kill / retrigger, wakes it, with the effect as it was (its tail
-    // below −120 dBFS). Asleep, an Insert slot's track needs no rendering for it (FxSlotBank::insertRings) and a Send
-    // slot's silent bus is skipped.
+    // louder input, or any type / bypass / disable / kill, wakes it, with the effect as it was (its tail below
+    // −120 dBFS) except that an LFO moves on by the time it slept, so it comes back in step. A retrigger (PLAY with LFO
+    // restart on) does not wake it: the effect restarts its LFO and moves it on from there when it wakes. Asleep, an
+    // Insert slot's track needs no rendering for it (FxSlotBank::insertRings) and a Send slot's silent bus is skipped.
     static constexpr float kSleepInput = 1.0e-7f, kSleepOutput = 1.0e-6f; // −140 / −120 dBFS
     static constexpr int kSleepBlocks = 345;                              // 0.5 s of 64-frame blocks
     static constexpr int kQuietBlocksCap = 0x3fffffff;                    // the quiet count stops here (no overflow)
-    void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0; }
+    void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0, sleptFrames_ = 0; }
     bool asleep() const noexcept { return asleep_; }
+    // The mixer can skip a silent track entirely. Count that block just as process() would.
+    void skipSilentBlock() noexcept
+    {
+        if (asleep_)
+            sleptFrames_ += base::kBlockFrames;
+    }
     bool needsSilentInput(const ProcessContext& ctx) const noexcept
     {
         const auto* e = effect(cur_);
@@ -195,13 +202,11 @@ private:
     double fs_ = 44100.0;
     int cur_ = -1, pend_ = -1;
     bool bypass_ = false, disabled_ = false, idle_ = true, metered_ = false;
-    void wake() noexcept
-    {
-        asleep_ = false;
-        quietBlocks_ = 0;
-    }
+    // Wakes a sleeping slot; its effect first moves any LFO on by the frames it slept (EffectBase::advance).
+    void wake() noexcept;
     bool sleepEnabled_ = false, asleep_ = false;
     int quietBlocks_ = 0;
+    std::int64_t sleptFrames_ = 0; // asleep: the silent frames skipped since it fell asleep or was last retriggered
     dsp::MuteSmoother ms_{};     // Insert: bypass crossfade; Send: input mute
     dsp::MuteSmoother kill_{};   // FX-036 output fade
     dsp::MuteSmoother byp_{};    // Send/Master: bypass crossfade (FX-046; the effect keeps running behind it)

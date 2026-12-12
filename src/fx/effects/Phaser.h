@@ -64,6 +64,7 @@ public:
     void setOption(int which, int value) noexcept override; // kOptSync, kOptParityMaths, kRetrigger, kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     void retrigger() noexcept override { retrig_ = true; } // FX-360
+    void advance(std::int64_t frames) noexcept override; // FX sleep: the LFO moves on as if it had run
     void setQuirkProfile(std::uint32_t mask) noexcept override { quirks_ = mask; }
 
     void useScalarKernels(bool on) noexcept { scalar_ = on; } // test hook (simd_vs_scalar_phaser)
@@ -88,6 +89,7 @@ private:
     void initLfo(float hz) noexcept;
     void updateRate(bool apply) noexcept;
     void updateRange(bool setCount) noexcept;
+    void coefficientTargets() noexcept; // aT_ from the last LFO values of the block (lL_, lR_)
     float coefOf(float u) const noexcept; // a = (w − 1)/(w + 1), w = lo + u³·(hi − lo)
     void kernelScalar(float* l, float* r, float dfb, const float* da) noexcept;
     void kernelVector(float* l, float* r, float dfb, const float* da) noexcept; // bit-equal to kernelScalar

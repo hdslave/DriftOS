@@ -514,6 +514,25 @@ BENCH(fx_sleep_delay_window, 9000)
     });
 }
 
+BENCH(fx_sleep_play, 2000)
+{
+    const auto* chorus = ::fx::EffectRegistry::builtin().find("chorus");
+    ::fx::FxProcessor slot;
+    slot.build(::fx::SlotKind::Insert, {&chorus, 1});
+    slot.prepare(44100.0, N);
+    slot.setSleepWhenSilent(true);
+    slot.requestType(0);
+    const auto ctx = context();
+    float l[N]{}, r[N]{};
+    for (int i = 0; i < ::fx::FxProcessor::kSleepBlocks + 32; ++i)
+        slot.process(l, r, ctx);
+    state.run([&] {
+        slot.retrigger();
+        slot.process(l, r, ctx);
+        bench::doNotOptimize(slot.asleep());
+    });
+}
+
 BENCH(fx_bank_idle, 2000)
 {
     auto bank = std::make_unique<engine::fxbank::FxSlotBank>();

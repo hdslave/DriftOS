@@ -365,6 +365,16 @@ void Flanger::gainStage(float* l, float* r) noexcept // after the loop: out *= g
     }
 }
 
+void Flanger::advance(std::int64_t frames) noexcept
+{
+    if (retrig_) // a retrigger that came while the slot slept: the LFO restarts there, then runs on
+    {
+        osc_.resetPhase(0.0f);
+        retrig_ = false;
+    }
+    osc_.advance(frames);
+}
+
 void Flanger::process(float* left, float* right, const ProcessContext& ctx) noexcept // slot 25 0x115f58
 {
     fresh_ = false;

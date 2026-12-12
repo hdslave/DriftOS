@@ -31,6 +31,7 @@ public:
     void setOption(int which, int value) noexcept override; // kOptSync, kRetrigger, kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     void retrigger() noexcept override { retrig_ = true; }
+    void advance(std::int64_t frames) noexcept override; // FX sleep: the LFO moves on as if it had run
 
     float carrierHz() const noexcept { return f0_; }
     float lfoHz() const noexcept { return lfoHz_; }
