@@ -556,4 +556,4 @@ const fx::EffectDescriptor fx::effects::kTapeEchoEffect{
               .clampOutput = false},
     .create = &fx::make<fx::TapeEcho>,
     .featureFlag = {},
-    .quietWindowMs = static_cast<int>(kMaxSeconds * 1000.0) + 1}; // FX sleep waits out the longest gap between repeats
+    .quietWindowMs = static_cast<int>(::fx::kMaxSeconds * 1000.0) + 1}; // FX sleep waits out the longest gap between repeats

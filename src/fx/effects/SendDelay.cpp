@@ -269,4 +269,4 @@ const fx::EffectDescriptor fx::effects::kSendDelayEffect{
               .clampOutput = false},
     .create = &fx::make<fx::SendDelay>,
     .featureFlag = {},
-    .quietWindowMs = static_cast<int>(kMaxMs)}; // FX sleep waits out the longest gap between repeats
+    .quietWindowMs = static_cast<int>(::fx::kMaxMs)}; // FX sleep waits out the longest gap between repeats
