@@ -4,6 +4,7 @@
 #include "dsp/Vec.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 
 namespace fx
@@ -332,9 +333,11 @@ void FxProcessor::updateIdle() noexcept
     }
 }
 
-int FxProcessor::quietWindowFrames(int type) const noexcept
+int FxProcessor::quietWindowFrames(int type, const EffectBase* instance) const noexcept
 {
-    return static_cast<int>(fs_ * types_[static_cast<std::size_t>(type)]->quietWindowMs / 1000.0);
+    const int fixed = static_cast<int>(fs_ * types_[static_cast<std::size_t>(type)]->quietWindowMs / 1000.0);
+    const int own = instance != nullptr ? instance->quietWindowFrames() : -1;
+    return own > fixed ? own : fixed;
 }
 
 bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcept
@@ -436,8 +439,14 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
                             ms_.state() == dsp::MuteSmoother::Open && byp_.state() != dsp::MuteSmoother::Ramp;
         const bool quietOut = dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepOutput &&
                               dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepOutput;
-        quietBlocks_ = steady && quietOut ? quietBlocks_ + 1 : 0;
-        asleep_ = quietBlocks_ >= kSleepBlocks && quietBlocks_ * base::kBlockFrames >= quietWindowFrames(cur_);
+        quietBlocks_ = steady && quietOut ? std::min(quietBlocks_ + 1, kQuietBlocksCap) : 0;
+        if (quietBlocks_ >= kSleepBlocks)
+        {
+            const int window = quietWindowFrames(cur_, effects_[static_cast<std::size_t>(cur_)].get());
+            // An infinite tail stays active even after INT32_MAX silent frames.
+            asleep_ = window != EffectBase::kNeverQuiet &&
+                      static_cast<std::int64_t>(quietBlocks_) * base::kBlockFrames >= window;
+        }
     }
     else
         quietBlocks_ = 0;
@@ -561,7 +570,7 @@ void FxProcessor::ringTail(float* l, float* r, const ProcessContext& ctx) noexce
     tailGain_ = g;
     const float peak = std::max(dsp::vec::peakAbs(tailL_, base::kBlockFrames), dsp::vec::peakAbs(tailR_, base::kBlockFrames));
     tailQuiet_ = ringIn_ >= 1.0f && peak < kRingSilent ? tailQuiet_ + base::kBlockFrames : 0;
-    if (tailQuiet_ >= std::max(ringQuietFrames_, quietWindowFrames(tailType_)) || (tailKill_ && g <= 0.0f))
+    if (tailQuiet_ >= std::max(ringQuietFrames_, quietWindowFrames(tailType_, tailFx_.get())) || (tailKill_ && g <= 0.0f))
         endTail();
 }
 

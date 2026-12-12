@@ -110,6 +110,7 @@ public:
     // no rendering for it (FxSlotBank::insertRings) and a Send slot's silent bus is skipped.
     static constexpr float kSleepInput = 1.0e-7f, kSleepOutput = 1.0e-6f; // −140 / −120 dBFS
     static constexpr int kSleepBlocks = 345;                              // 0.5 s of 64-frame blocks
+    static constexpr int kQuietBlocksCap = 0x3fffffff;                    // the quiet count stops here (no overflow)
     void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0; }
     bool asleep() const noexcept { return asleep_; }
     bool needsSilentInput(const ProcessContext& ctx) const noexcept
@@ -176,7 +177,7 @@ private:
     void swap() noexcept;
     void run(float* l, float* r, const ProcessContext& ctx) noexcept;
     void updateIdle() noexcept;
-    int quietWindowFrames(int type) const noexcept;
+    int quietWindowFrames(int type, const EffectBase* instance) const noexcept;
     void killStep() noexcept;
     void trim() noexcept; // OnDemand: release what is neither current, pending nor prefetched; publish missing/present
     bool release(std::unique_ptr<EffectBase>& e) noexcept; // into the outbox; false = full (kept)

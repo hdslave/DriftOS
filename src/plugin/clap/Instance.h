@@ -10,7 +10,8 @@
 //
 // Sleep      process() status: CONTINUE keeps a transport-aware plug-in running during PLAY, even in silence.
 //            A CONTINUE plug-in may also request processing again from its current process call.
-//            Otherwise, it sleeps after kIdleBlocks quiet blocks with no note held.
+//            Otherwise, it sleeps after kIdleBlocks quiet blocks with no note held. For effects,
+//            CONTINUE and TAIL also wait out processing latency and the reported tail.
 //            CONTINUE_IF_NOT_QUIET sleeps after one quiet block with no note held; TAIL after the tail extension's
 //            frames of quiet; SLEEP at once. Notes, edits, state loads, transport starts, request_process and
 //            non-silent effect input wake it on the audio thread. A plug-in whose start_processing fails is not asked again
@@ -223,6 +224,9 @@ public:
     // allocate in its audio-thread calls (CLAP's offline render), which APP_RT_CHECKS then allows for those calls.
     bool setOfflineRender(bool offline);
     std::uint32_t latency() const noexcept { return latency_; }
+    // Audio thread, after process(): the tail extension's last answer in frames; -1 without the extension,
+    // INT32_MAX for an infinite tail (CLAP: any answer of INT32_MAX or more).
+    int tailFrames() const noexcept;
     NoteDialect noteDialect() const noexcept { return dialect_; }
     bool acceptsMidi() const noexcept { return midiToo_; }
     const PortLayout& ports() const noexcept { return ports_; }
