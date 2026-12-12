@@ -4,10 +4,13 @@
 #include "base/os/File.h"
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
+#include "services/store/Cbor.h"
 
 #include "InteropFixtures.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
 
 using namespace services::interop::sp16;
 namespace store = services::store;
@@ -178,6 +181,187 @@ TEST_CASE("prj bundle: edited, read-only, made here or without its original: not
 }
 
 
+TEST_CASE("prj bundle: sidecars from before LOOP set the velocity default still match sparse stock tracks",
+          "[shared][sp16x][velocity]")
+{
+    const Node loop {"PlaybackData", {{"bLoop", Var::ofBool(true)}}, {}};
+    const Node on {"AmpEnvelopeData", {{"bVelocityEffective", Var::ofBool(true)}}, {}};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {{"TrackData0", {}, {loop}}}}}};
+    auto explicitOn = stock;
+    explicitOn.children.front().children.front().children.push_back(on);
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].name = "KEEP";
+    // Earlier builds hashed a missing switch exactly like an explicit ON.
+    auto bytes = makeProjectSidecar(*p, explicitOn);
+    REQUIRE(bytes);
+    auto old = store::cbor::decode(bytes.value());
+    REQUIRE(old);
+    std::erase_if(old->map(), [](const auto& field) { return field.first.asText() == "loopVelocity"; });
+    auto restored = importTree(stock);
+    REQUIRE(restored);
+    REQUIRE(restoreProjectSidecar(store::cbor::encode(old.value()), stock, *restored->project));
+    CHECK(restored->project->scenes[0].tracks[0].name == "KEEP");
+    CHECK_FALSE(restored->project->scenes[0].tracks[0].ampEnv.velocitySensitive);
+
+    // Removing an explicit ON from a newly saved loop changes its playback and must invalidate its hash.
+    auto changed = importTree(stock);
+    REQUIRE(changed);
+    CHECK_FALSE(restoreProjectSidecar(bytes.value(), stock, *changed->project));
+    CHECK(changed->project->scenes[0].tracks[0].name.empty());
+
+    // Builds after the default changed also wrote unmarked sidecars, with the switch OFF for a loop.
+    auto recent = makeProjectSidecar(*p, stock);
+    REQUIRE(recent);
+    auto unmarked = store::cbor::decode(recent.value());
+    REQUIRE(unmarked);
+    std::erase_if(unmarked->map(), [](const auto& field) { return field.first.asText() == "loopVelocity"; });
+    REQUIRE(restoreProjectSidecar(store::cbor::encode(unmarked.value()), stock, *changed->project));
+    CHECK(changed->project->scenes[0].tracks[0].name == "KEEP");
+    CHECK_FALSE(changed->project->scenes[0].tracks[0].ampEnv.velocitySensitive);
+}
+
+TEST_CASE("prj bundle: a stock swing edit invalidates modern sidecars", "[shared][sp16x]")
+{
+    Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {}};
+    auto source = model::newProject();
+    source->settings.masterKey = 9;
+    auto bytes = makeProjectSidecar(*source, stock);
+    REQUIRE(bytes);
+    stock.props.emplace_back("swingRate", Var::ofDouble(63));
+    auto changed = importTree(stock);
+    REQUIRE(changed);
+    REQUIRE(changed->project->settings.swing == 63);
+    CHECK_FALSE(restoreProjectSidecar(bytes.value(), stock, *changed->project));
+    CHECK(changed->project->settings.masterKey == 0);
+    auto unmarked = store::cbor::decode(bytes.value());
+    REQUIRE(unmarked);
+    std::erase_if(unmarked->map(), [](const auto& field) { return field.first.asText() == "loopVelocity"; });
+    CHECK_FALSE(restoreProjectSidecar(store::cbor::encode(unmarked.value()), stock, *changed->project));
+
+    // The first MIDI mixer writer already used the corrected swing, before Plate Reverb and stock offsets.
+    std::erase_if(unmarked->map(), [](const auto& field) {
+        const auto key = field.first.asText();
+        return key != "format" && key != "stock" && key != "extras" && key != "midiMixer" &&
+               key != "envelopeAndPressure" && key != "stockEnvelopeTiming";
+    });
+    CHECK_FALSE(restoreProjectSidecar(store::cbor::encode(unmarked.value()), stock, *changed->project));
+
+    // Sidecars predating the swing correction hashed a rate above 50 as zero.
+    std::erase_if(unmarked->map(), [](const auto& field) { return field.first.asText() == "midiMixer"; });
+    REQUIRE(restoreProjectSidecar(store::cbor::encode(unmarked.value()), stock, *changed->project));
+    CHECK(changed->project->settings.masterKey == 9);
+    CHECK(changed->project->settings.swing == 63);
+}
+
+TEST_CASE("prj bundle: refresh keeps the native save when its archived inputs cannot be trusted", "[shared][sp16x]")
+{
+    const auto bundle = interop_test::runDir() / "refresh-source.sixteen";
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}, {"masterKey", Var::ofString("8B")}}, {}};
+    REQUIRE(importPrjBytes(writeContainer(stock), "Original.prj", bundle, {}));
+    ageImport(bundle);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    const auto before = projectState(*opened->project);
+    SECTION("a different valid stock project")
+    {
+        const Node other {"ProjectData", {{"versionNo", Var::ofInt(3)}, {"projectBpm", Var::ofDouble(169)}}, {}};
+        REQUIRE(base::os::writeFileSynced((bundle / kOriginalPrjFile).string(), writeContainer(other)));
+        REQUIRE(base::os::writeFileSynced((bundle / "source/original.prj.sp16x").string(), {}));
+    }
+    SECTION("a sidecar too large to read")
+    {
+        fs::resize_file(bundle / "source/original.prj.sp16x", kMaxProjectSidecarBytes + 1);
+    }
+    auto refreshed = refreshImport(opened.value(), bundle);
+    REQUIRE(refreshed);
+    CHECK(refreshed->what == Refresh::NoOriginal);
+    CHECK(projectState(*opened->project) == before);
+    const auto disk = store::openBundle(bundle);
+    REQUIRE(disk);
+    CHECK(projectState(*disk->project) == before);
+}
+
+TEST_CASE("prj bundle: a sidecar's values this build does not name are lost items; such a MIDI control is off",
+          "[sp16x][enum-values]")
+{
+    INTEROP_FIXTURE(g, "midi");
+    const auto bundle = interop_test::runDir() / "sidecar-unknown.sixteen";
+    const auto bytes = interop_test::bytesOf(g.prj);
+    auto tree = readContainer(bytes);
+    REQUIRE(tree);
+    auto source = model::newProject(); // what a newer build's sidecar holds
+    auto& midi = source->scenes[0].tracks[0].midi;
+    midi.cc4[0] = {static_cast<model::MidiControlMode>(3), 300, 5000, true};
+    midi.cc4[1] = {model::MidiControlMode::Nrpn, 1030, 613, true};
+    const auto sidecar = makeProjectSidecar(*source, tree.value());
+    REQUIRE(sidecar);
+    const auto lostPaths = [](const MigrationReport& report)
+    {
+        std::vector<std::string> out;
+        for (const auto& item : report.items())
+            if (item.severity == Severity::Lost && item.path.starts_with("Project sidecar › "))
+                out.push_back(item.path + " = " + item.stockValue);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const std::vector<std::string> want {
+        "Project sidecar › scenes[0].tracks[0].midi.cc4[0] = reset (it holds an unknown value)",
+        "Project sidecar › scenes[0].tracks[0].midi.cc4[0].mode = unknown value: 3",
+    };
+
+    auto imported = importPrjBytes(bytes, "midi.prj", bundle, optionsFor(g), sidecar.value());
+    REQUIRE(imported);
+    CHECK(imported.value().project->scenes[0].tracks[0].midi.cc4[0] == model::MidiControl {});
+    CHECK(imported.value().project->scenes[0].tracks[0].midi.cc4[1] == midi.cc4[1]);
+    CHECK(lostPaths(imported.value().report) == want);
+
+    // A refresh reads the archived sidecar (an older build archived one like this as it was).
+    REQUIRE(base::os::writeFileSynced((bundle / "source/original.prj.sp16x").string(), sidecar.value()));
+    ageImport(bundle);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    auto refreshed = refreshImport(opened.value(), bundle, optionsFor(g));
+    REQUIRE(refreshed);
+    CHECK(refreshed.value().what == Refresh::Reimported);
+    CHECK(lostPaths(refreshed.value().report) == want);
+    CHECK(opened.value().project->scenes[0].tracks[0].midi.cc4[0] == model::MidiControl {});
+    CHECK(opened.value().project->scenes[0].tracks[0].midi.cc4[1] == midi.cc4[1]);
+}
+
+TEST_CASE("prj bundle: an unknown inline enum leaves later bars and the foreign sidecar intact",
+          "[sp16x][enum-values][shared]")
+{
+    const auto bundle = interop_test::runDir() / "mixed.sixteen";
+    Node tree {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {}};
+    auto newer = model::newProject();
+    auto& scene = newer->scenes[0];
+    scene.patterns[0].loops.reset = static_cast<model::PhaseReset>(201);
+    scene.patterns[0].loops.rate[0] = model::TrackRate::Eighth;
+    scene.patterns[0].length = 112;
+    scene.patterns[0].cells[1][96].trig = model::Trig::Full;
+    scene.patterns[0].setLock({96, 1, model::LockSlot::Pitch, -3.0});
+    scene.patterns[0].setLock({97, 1, static_cast<model::LockSlot>(200), 0.5});
+    const auto extras = makeProjectSidecar(*newer, tree);
+    REQUIRE(extras);
+    tree.props.emplace_back(kInlineExtras, Var::ofBinary(extras.value()));
+    const auto foreign = writeContainer({"Sp16xSidecar", {{"v", Var::ofInt(42)}}, {}});
+    auto imported = importPrjBytes(writeContainer(tree), "Mixed.prj", bundle, {}, foreign);
+    REQUIRE(imported);
+    const auto& actual = imported->project->scenes[0];
+    CHECK(actual.patterns[0].loops.reset == model::PhaseReset::Free);
+    CHECK(actual.patterns[0].loops.rate[0] == model::TrackRate::Eighth);
+    CHECK(actual.patterns[0].length == 112);
+    CHECK(actual.patterns[0].cells[1][96].trig == model::Trig::Full);
+    REQUIRE(actual.patterns[0].locks.size() == 1);
+    CHECK(actual.patterns[0].locks[0].slot == model::LockSlot::Pitch);
+    CHECK(imported->report.toJson().find("unknown value: 201") != std::string::npos);
+    CHECK(imported->report.toJson().find("unknown value: 200") != std::string::npos);
+    CHECK(imported->report.toJson().find("DriftOS inline settings › scenes[0].patterns[0].loops.reset") != std::string::npos);
+    const auto archived = readExportSource(*imported->project, bundle);
+    REQUIRE(archived);
+    CHECK(archived->foreignSidecar == foreign);
+}
+
 TEST_CASE("prj bundle replaces archived sidecars when reusing the bundle path", "[sp16x]")
 {
     INTEROP_FIXTURE(g, "midi");
@@ -210,4 +394,28 @@ TEST_CASE("prj bundle replaces archived sidecars when reusing the bundle path", 
     REQUIRE(refreshed);
     CHECK(refreshed.value().what == Refresh::Reimported);
     CHECK_FALSE(opened.value().project->scenes[0].tracks[0].midi.cc4[0].active);
+}
+
+TEST_CASE("prj bundle keeps an opaque sidecar apart from the settings used for refresh", "[interop][sp16x][shared]")
+{
+    const auto bundle = interop_test::runDir() / "opaque.sixteen";
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}, {"masterKey", Var::ofString("8B")}}, {}};
+    const auto bytes = writeContainer(stock);
+    const auto foreign = writeContainer({"Sp16xSidecar", {{"v", Var::ofInt(42)}}, {}});
+    auto im = importPrjBytes(bytes, "Original.prj", bundle, {}, foreign);
+    REQUIRE(im);
+    CHECK(im->project->settings.masterKey == 16);
+    const auto archive = bundle / "source/foreign.prj.sp16x";
+    REQUIRE(fs::is_regular_file(archive));
+    CHECK(interop_test::bytesOf(archive) == foreign);
+    ageImport(bundle);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    auto refreshed = refreshImport(opened.value(), bundle);
+    REQUIRE(refreshed);
+    CHECK(refreshed->what == Refresh::Reimported);
+    CHECK(opened->project->settings.masterKey == 16);
+    CHECK(interop_test::bytesOf(archive) == foreign);
+    REQUIRE(importPrjBytes(bytes, "Other.prj", bundle, {}));
+    CHECK(fs::file_size(archive) == 0);
 }

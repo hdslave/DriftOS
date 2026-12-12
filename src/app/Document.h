@@ -30,6 +30,7 @@
 #include "services/store/Bundle.h"
 #include "services/store/Resume.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -92,6 +93,8 @@ public:
     base::Result<void> prepareStandby();
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
+    // A file move already rewrote project.cbor and reported its replacements in the review.
+    void sampleLinksUpdated(const std::filesystem::path& bundle, const std::string& before, const std::string& after);
     // The companions hook (empty: none): what lives in a folder of the bundle beside the chunks (app/PluginHost:
     // plugins/, the states the project names). Runs with the snapshot and its open bundle on the save worker.
     using Companions = std::function<services::store::Folder(const model::Project&, const std::filesystem::path&)>;
@@ -102,6 +105,9 @@ public:
     bool isCurrentBundle(const std::filesystem::path& bundle) const;
     const std::string& name() const noexcept { return name_; }
     bool readOnly() const noexcept { return readOnly_; }
+    // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
+    // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
+    int replacedByLastSave() const noexcept { return replacedByLastSave_; }
     std::string describe() const;
 
     std::filesystem::path projectsDir() const { return config_.dataDir / "Projects"; }
@@ -127,6 +133,10 @@ private:
     std::string name_ = "Untitled";
     services::store::Selection selection_ {};
     bool readOnly_ = false;
+    // The file's values this build does not name, per chunk (store::OpenedProject::unknownValues): a save that rewrites
+    // a chunk replaces its values by the defaults the model holds.
+    std::array<int, 1 + base::kScenes> unknownValues_ {};
+    int replacedByLastSave_ = 0;
     bool fileEditInProgress_ = false;
     BeforeSave beforeSave_;
     Companions companions_;

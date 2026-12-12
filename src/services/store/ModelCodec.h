@@ -8,10 +8,18 @@
 // a few bytes and a file never stores what a newer build would default differently by accident.
 //
 // Decoding starts from a default-constructed value and overwrites what the file has. A value of the wrong type or out
-// of range keeps the default and adds a warning with its path ("scenes[2].tracks[5].volume"); unknown tags are kept in
-// the struct's `unknown`. Nothing here throws or fails: a damaged chunk loses what is damaged, not the project.
+// of range keeps the default and adds a warning with its path ("scenes[2].tracks[5].volume"). An enum number the enum
+// does not name (model/EnumValues.h; a newer build's added value too) keeps the default as well, except where the enum
+// says what a list entry is (a step lock's slot, a remembered effect's type, a guide label's kind): that entry is left
+// out, since it has no default to fall back on (a step lock of an unknown slot would play as VOLUME). A MIDI control
+// in its fixed slot cannot be left out: one of an unknown mode goes back to its default (off) as a whole. A number
+// outside the enum's 8 bits is damage, as for any integer: no build writes one. store::openBundle counts the unknown
+// values per chunk, and SAVE says how many of them it replaced by their defaults.
+// Unknown tags are kept in the struct's `unknown`. Nothing here throws or fails: a damaged chunk loses what is damaged,
+// not the project.
 #pragma once
 
+#include "model/EnumValues.h"
 #include "model/Reflect.h"
 #include "services/store/Cbor.h"
 
@@ -28,7 +36,37 @@ struct DecodeReport
 {
     std::vector<std::string> warnings; // "<path>: <what>" (bounded: the first 200)
     int unknownFields = 0;             // tags this build does not know (kept, written back)
+    int unknownValues = 0;             // enum numbers this build does not name (warned): the default kept or the entry left out
+    int damaged = 0;                   // every other warning, past the first 200 too
+    // Invalid identifiers and the ones already handled by a nested entry.
+    int entryKinds = 0, absorbed = 0;
     void warn(const std::string& path, const std::string& what)
+    {
+        ++damaged;
+        add(path, what);
+    }
+    void unknownValue(const std::string& path, std::int64_t value, bool entryKind)
+    {
+        ++unknownValues;
+        entryKinds += entryKind ? 1 : 0;
+        add(path, "unknown value: " + std::to_string(value));
+    }
+    void leftOut(const std::string& path) { add(path, "left out (it holds an unknown value)"); }
+    void resetWhole(const std::string& path) { add(path, "reset (it holds an unknown value)"); }
+    void merge(DecodeReport&& part)
+    {
+        for (auto& w : part.warnings)
+            if (warnings.size() < 200)
+                warnings.push_back(std::move(w));
+        unknownFields += part.unknownFields;
+        unknownValues += part.unknownValues;
+        damaged += part.damaged;
+        entryKinds += part.entryKinds;
+        absorbed += part.absorbed;
+    }
+
+private:
+    void add(const std::string& path, const std::string& what)
     {
         if (warnings.size() < 200)
             warnings.push_back(path + ": " + what);
@@ -64,6 +102,19 @@ struct IsOptional<std::optional<T>> : std::true_type
 
 template <typename T>
 inline constexpr bool kScalar = std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_same_v<T, std::string>;
+
+// Enums that only describe the list entry they are in: an unknown number keeps the default there too (a step lock keeps
+// its slot and value and changes as REVERT; remembered settings lose only their preset's origin). Any other enum in a
+// list entry says what the entry is, and an entry holding an unknown one is left out; a new enum in a list entry is
+// that kind until it is listed here.
+template <typename T>
+inline constexpr bool kDescribesEntry = std::is_same_v<T, model::LockChange> || std::is_same_v<T, model::PresetOrigin>;
+
+// Structs an unknown value of their kind makes meaningless where they cannot be left out (a fixed slot): such a struct
+// goes back to its default as a whole. A MIDI control would otherwise keep its number and ACTIVE as a CC7 and send the
+// number, clamped (300 as CC 127, a channel mode message), on every step.
+template <typename S>
+inline constexpr bool kResetsWhole = std::is_same_v<S, model::MidiControl>;
 
 // A default value of T that lives as long as the program (big structs: one heap copy each).
 template <typename T>
@@ -197,30 +248,47 @@ void decodeStruct(const cbor::Value& in, S& out, Path& path, DecodeReport& repor
     if constexpr (std::is_same_v<S, model::GenerativeSettings>)
         if (in.find(kWoggleTag) == nullptr)
             out.woggle = 40;
-    for (const auto& [key, value] : in.asMap())
+    const auto fields = [&]
     {
-        if (! key.isInt())
+        for (const auto& [key, value] : in.asMap())
         {
-            report.warn(path.text, "a text key (ignored)");
-            continue;
-        }
-        bool known = false;
-        model::forEachField<S>(
-            [&](const auto& field)
+            if (! key.isInt())
             {
-                if (known || field.tag != key.asInt())
-                    return;
-                known = true;
-                const auto scope = path.member(field.name);
-                decodeValue(value, out.*(field.member), path, report);
-            });
-        if (! known)
+                report.warn(path.text, "a text key (ignored)");
+                continue;
+            }
+            bool known = false;
+            model::forEachField<S>(
+                [&](const auto& field)
+                {
+                    if (known || field.tag != key.asInt())
+                        return;
+                    known = true;
+                    const auto scope = path.member(field.name);
+                    decodeValue(value, out.*(field.member), path, report);
+                });
+            if (! known)
+            {
+                ++report.unknownFields;
+                if constexpr (model::HasUnknown<S>)
+                    out.unknown.fields.emplace_back(key.asInt(), cbor::encode(value));
+            }
+        }
+    };
+    if constexpr (kResetsWhole<S>)
+    {
+        const S before = out; // its default where it is
+        const int open = report.entryKinds - report.absorbed;
+        fields();
+        if (report.entryKinds - report.absorbed != open)
         {
-            ++report.unknownFields;
-            if constexpr (model::HasUnknown<S>)
-                out.unknown.fields.emplace_back(key.asInt(), cbor::encode(value));
+            report.absorbed = report.entryKinds - open;
+            out = before;
+            report.resetWhole(path.text);
         }
     }
+    else
+        fields();
 }
 
 template <typename T>
@@ -235,18 +303,46 @@ void decodeValue(const cbor::Value& in, T& out, Path& path, DecodeReport& report
         else
             report.warn(path.text, "not a boolean");
     }
-    else if constexpr (std::is_enum_v<T> || std::is_integral_v<T>)
+    else if constexpr (std::is_enum_v<T>)
     {
-        using U = std::conditional_t<std::is_enum_v<T>, std::underlying_type<T>, std::type_identity<T>>;
-        using I = typename U::type;
+        // A damaged identifier is still damage, but falling back to slot 0 or CC7 would turn it into a
+        // different live control. Suppress the whole entry just as for an unrecognized 8-bit identifier.
+        const auto damaged = [&](const std::string& reason) {
+            report.warn(path.text, reason);
+            if constexpr (std::is_same_v<T, model::LockSlot> || std::is_same_v<T, model::MidiControlMode> ||
+                          std::is_same_v<T, model::EffectType>)
+                ++report.entryKinds;
+        };
+        if (! in.isInt())
+        {
+            damaged("not an integer");
+            return;
+        }
+        const auto v = in.asInt();
+        using U = std::underlying_type_t<T>;
+        if (v < static_cast<std::int64_t>(std::numeric_limits<U>::min()) ||
+            v > static_cast<std::int64_t>(std::numeric_limits<U>::max()))
+        {
+            damaged("out of range: " + std::to_string(v));
+            return;
+        }
+        if (! model::namesValue<T>(v))
+        {
+            report.unknownValue(path.text, v, ! kDescribesEntry<T>);
+            return;
+        }
+        out = static_cast<T>(v);
+    }
+    else if constexpr (std::is_integral_v<T>)
+    {
         if (! in.isInt())
         {
             report.warn(path.text, "not an integer");
             return;
         }
         const auto v = in.asInt();
-        if (v < static_cast<std::int64_t>(std::numeric_limits<I>::min()) ||
-            v > static_cast<std::int64_t>(std::numeric_limits<I>::max()))
+        if (v < static_cast<std::int64_t>(std::numeric_limits<T>::min()) ||
+            v > static_cast<std::int64_t>(std::numeric_limits<T>::max()))
         {
             report.warn(path.text, "out of range: " + std::to_string(v));
             return;
@@ -330,8 +426,15 @@ void decodeValue(const cbor::Value& in, T& out, Path& path, DecodeReport& report
         for (std::size_t i = 0; i < in.asArray().size(); ++i)
         {
             out.emplace_back();
-            const auto scope = path.index(i);
+            const auto scope = path.index(i); // the file's index (an entry left out before does not shift it)
+            const int open = report.entryKinds - report.absorbed;
             decodeValue(in.asArray()[i], out.back(), path, report);
+            if (report.entryKinds - report.absorbed != open) // one not already in an inner entry left out
+            {
+                report.absorbed = report.entryKinds - open;
+                out.pop_back();
+                report.leftOut(path.text);
+            }
         }
     }
     else

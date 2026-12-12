@@ -54,6 +54,7 @@ struct ImportOptions
 {
     SampleResolver samples {}; // null: every sample missing
     StockProjectLayout layout {};
+    bool legacyLoopVelocity = false; // only for checking sidecars hashed when omitted velocity always meant ON
 };
 
 struct Imported

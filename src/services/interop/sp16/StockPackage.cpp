@@ -1,6 +1,5 @@
 #include "services/interop/sp16/StockPackage.h"
 #include "services/interop/sp16/ProjectSidecar.h"
-#include "services/universal/sp16app/TristanSidecar.h"
 
 #include "base/Limits.h"
 #include "base/os/File.h"
@@ -55,19 +54,28 @@ std::string uniqueName(std::string name, std::set<std::string>& used)
             return c;
 }
 
-// Calls f(node, track) for every node, `track` the index of the TrackData it is in (-1: none), with the importer's
-// placement rule (the type's number suffix, else its position among the parent's TrackData children).
+// Only stock playback URLs are sample references. Another app's nodes may use the same property name.
 template <typename F>
-void walk(Node& n, int track, F& f)
+void visitPlayback(Node& project, F& f)
 {
-    f(n, track);
-    int pos = 0;
-    for (auto& c : n.children)
+    for (auto& scene : project.children)
     {
-        int t = track;
-        if (const auto [base, suffix] = splitSuffix(c.type); base == "TrackData")
-            t = suffix ? *suffix : pos++;
-        walk(c, t, f);
+        if (splitSuffix(scene.type).first != "SceneData")
+            continue;
+        int pos = 0;
+        for (auto& track : scene.children)
+        {
+            const auto [type, suffix] = splitSuffix(track.type);
+            if (type != "TrackData")
+                continue;
+            const int index = suffix.value_or(pos++);
+            for (auto& child : track.children)
+                if (child.type == "PlaybackData")
+                {
+                    f(child, index);
+                    break;
+                }
+        }
     }
 }
 
@@ -180,15 +188,33 @@ Result<StockPackage> readPackage(std::span<const std::byte> bytes)
     }
     if (! haveProject)
         return Result<StockPackage>::failure("The package holds no project"); // the unit's error 1
-    const auto sidecar = out.projectEntry + std::string(kProjectSidecarSuffix);
-    if (const auto it = std::find_if(out.files.begin(), out.files.end(),
-                                    [&](const ZipEntry& entry) { return entry.name == sidecar; });
-        it != out.files.end())
+    const auto sidecar = lower(out.projectEntry + std::string(kProjectSidecarSuffix));
+    const auto match = [&](const ZipEntry& entry) { return lower(entry.name) == sidecar; };
+    if (const auto it = std::find_if(out.files.begin(), out.files.end(), match); it != out.files.end())
     {
+        if (it->data.size() > kMaxProjectSidecarBytes || std::any_of(it + 1, out.files.end(), match))
+            return Result<StockPackage>::failure("The package has an oversized or duplicate project sidecar");
         out.projectSidecar = std::move(it->data);
         out.files.erase(it);
     }
     return out;
+}
+
+Result<void> checkPackageReplacement(const fs::path& file, std::span<const std::byte> foreign)
+{
+    std::error_code ec;
+    if (! fs::exists(file, ec) && ! ec)
+        return {};
+    auto mapped = base::os::MappedFile::open(file.string());
+    if (! mapped)
+        return Result<void>::failure("Cannot check the existing package. Choose another name.");
+    auto entries = readZipEntries(mapped->bytes(), kMaxProjectSidecarBytes, ".prj.sp16x");
+    if (! entries)
+        return Result<void>::failure("Cannot check the existing package. Choose another name.", entries.error().message);
+    for (const auto& entry : entries.value())
+        if (! entry.data.empty() && ! isDriftSidecar(entry.data) && ! std::ranges::equal(entry.data, foreign))
+            return Result<void>::failure("Another app has settings in this package. Choose another name.");
+    return {};
 }
 
 Result<Bytes> writePackage(const StockPackage& package)
@@ -232,7 +258,8 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
         std::int32_t size = 0, adjunct = 0;
     };
     std::map<std::string, Packed> packed; // original URL → what it became
-    std::set<std::string> used {lower(out.projectEntry), lower(kScenePackIdEntry)};
+    std::set<std::string> used {lower(out.projectEntry), lower(kScenePackIdEntry),
+                                lower(out.projectEntry + std::string(kProjectSidecarSuffix))};
     struct Source
     {
         std::string url;
@@ -278,7 +305,7 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
             ! it->second.entry.empty())
             sources[static_cast<std::size_t>(track)] = Source {original, it->second.size, it->second.adjunct};
     };
-    walk(out.project, -1, visit);
+    visitPlayback(out.project, visit);
     if (failure)
         return std::move(*failure);
     if (scene >= 0)
@@ -340,7 +367,7 @@ Result<Node> unpackSamples(const StockPackage& package, const fs::path& folder)
             url->unterminated = false;
         }
     };
-    walk(tree, -1, visit);
+    visitPlayback(tree, visit);
     return tree;
 }
 
@@ -400,13 +427,7 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     auto im = importTree(u.value().tree, io);
     if (! im)
         return im.error();
-    restoreTristanInline(package.project, *im.value().project, &im.value().report);
-    if (! package.projectSidecar.empty())
-        if (auto restored = restoreProjectSidecar(package.projectSidecar, package.project, *im.value().project,
-                                                  &im.value().report);
-            ! restored)
-            im.value().report.add(Severity::Info, "Project sidecar", "native settings", "ignored",
-                                  restored.error().message, Evidence::Observed);
+    restoreProjectExtras(package.project, package.projectSidecar, *im.value().project, im.value().report);
     ImportedScene out;
     out.folder = u.value().folder.filename().string();
     out.project = std::move(im.value().project);

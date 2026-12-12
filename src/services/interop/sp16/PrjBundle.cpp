@@ -4,7 +4,6 @@
 #include "base/os/File.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/store/ModelCodec.h"
-#include "services/universal/sp16app/TristanSidecar.h"
 
 #include <map>
 #include <optional>
@@ -18,6 +17,19 @@ static_assert(store::kStockMixerLockImporter == kStockMixerLockImporterVersion,
 namespace
 {
 constexpr std::string_view kOriginalSidecarFile = "source/original.prj.sp16x";
+constexpr std::string_view kForeignSidecarFile = "source/foreign.prj.sp16x";
+
+Result<std::vector<std::byte>> readOptionalSidecar(const fs::path& file)
+{
+    std::error_code ec;
+    if (! fs::exists(file, ec) && ! ec)
+        return std::vector<std::byte> {};
+    auto bytes = base::os::readFile(file.string(), kMaxProjectSidecarBytes);
+    if (! bytes)
+        return Result<std::vector<std::byte>>::failure("Could not read " + file.filename().string(), bytes.error().detail);
+    return bytes;
+}
+
 std::vector<std::byte> bytesOf(std::string_view s)
 {
     const auto b = std::as_bytes(std::span(s.data(), s.size()));
@@ -31,15 +43,16 @@ bool missing(const model::SampleRef& s) { return s.id.starts_with("sp16:") && s.
 
 Result<void> save(const model::Project& p, const MigrationReport& report, const fs::path& bundle,
                   const PrjBundleOptions& options, const std::vector<std::byte>* original,
-                  std::vector<std::byte> sidecar = {})
+                  std::vector<std::byte> sidecar = {}, std::span<const std::byte> foreign = {})
 {
     store::SaveOptions so;
     so.appVersion = options.appVersion;
     if (original != nullptr)
     {
         so.extraFiles.emplace_back(std::string(kOriginalPrjFile), *original);
-        // Bundle saves preserve unspecified source files. An empty entry replaces any older sidecar atomically.
+        // Unspecified files survive bundle saves. Clear both entries when a different import reuses the path.
         so.extraFiles.emplace_back(std::string(kOriginalSidecarFile), std::move(sidecar));
+        so.extraFiles.emplace_back(std::string(kForeignSidecarFile), std::vector<std::byte>(foreign.begin(), foreign.end()));
     }
     so.extraFiles.emplace_back(std::string(kImportReportFile), bytesOf(report.toJson()));
     so.extraFiles.emplace_back(std::string(kImportStateFile), bytesOf(projectState(p)));
@@ -53,6 +66,28 @@ void setOrigin(model::Project& p, const std::string& file, std::span<const std::
     p.origin.contentId = base::Sha256::contentId(bytes);
 }
 } // namespace
+
+Result<ExportSource> readExportSource(const model::Project& project, const fs::path& bundle)
+{
+    using R = Result<ExportSource>;
+    ExportSource source;
+    if (project.origin.format != "sp16-prj" || project.origin.contentId.empty())
+        return source;
+    if (bundle.empty())
+        return R::failure("The original project is unavailable");
+    auto bytes = base::os::readFile((bundle / kOriginalPrjFile).string(), kMaxPrjBytes);
+    if (! bytes || base::Sha256::contentId(bytes.value()) != project.origin.contentId)
+        return R::failure("The original project is missing or has changed");
+    auto tree = readContainer(bytes.value());
+    if (! tree)
+        return tree.error();
+    source.tree = std::move(tree.value());
+    auto foreign = readOptionalSidecar(bundle / kForeignSidecarFile);
+    if (! foreign)
+        return foreign.error();
+    source.foreignSidecar = std::move(foreign.value());
+    return source;
+}
 
 std::string projectState(const model::Project& project)
 {
@@ -68,9 +103,10 @@ Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundl
     auto o = options;
     if (o.disk.diskRoot.empty())
         o.disk.diskRoot = inferDiskRoot(fs::absolute(prj));
-    auto sidecar = base::os::readFile(prj.string() + std::string(kProjectSidecarSuffix), kMaxProjectSidecarBytes);
-    const auto extra = sidecar ? std::span<const std::byte>(sidecar.value()) : std::span<const std::byte> {};
-    return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, extra);
+    auto sidecar = readOptionalSidecar(prj.string() + std::string(kProjectSidecarSuffix));
+    if (! sidecar)
+        return sidecar.error();
+    return importPrjBytes(bytes.value(), prj.filename().string(), bundle, o, sidecar.value());
 }
 
 Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const std::string& file, const fs::path& bundle,
@@ -89,29 +125,20 @@ Result<PrjBundleImport> importPrjBytes(std::span<const std::byte> bytes, const s
     auto& p = *im.value().project;
     setOrigin(p, file, bytes);
     const auto& extensionTree = sidecarTree != nullptr ? *sidecarTree : tree.value();
-    bool extensions = restoreTristanInline(extensionTree, p, &im.value().report) > 0;
-    StockProjectLayout layout;
-    if (! sidecar.empty())
-    {
-        const auto applied = restoreProjectSidecar(sidecar, extensionTree, p, &im.value().report);
-        if (applied)
-        {
-            extensions = true;
-            layout = applied.value();
-        }
-        im.value().report.add(Severity::Info, "Project sidecar", "extra settings", applied ? "restored" : "ignored",
-                              applied ? "verified against the stock project" : applied.error().message, Evidence::Observed);
-    }
+    if (sidecar.size() > kMaxProjectSidecarBytes)
+        return Result<PrjBundleImport>::failure("The project sidecar exceeds its size limit");
+    const auto extensions = restoreProjectExtras(extensionTree, sidecar, p, im.value().report);
     std::vector<std::byte> extra;
-    if (extensions)
+    if (extensions.restored)
     {
-        auto rebased = makeProjectSidecar(p, tree.value(), -1, layout);
+        auto rebased = makeProjectSidecar(p, tree.value(), -1, extensions.layout);
         if (! rebased)
             return rebased.error();
         extra = std::move(rebased.value());
     }
     const std::vector<std::byte> original(bytes.begin(), bytes.end());
-    if (auto r = save(p, im.value().report, bundle, options, &original, std::move(extra)); ! r)
+    const auto foreign = extensions.keepSidecar ? sidecar : std::span<const std::byte> {};
+    if (auto r = save(p, im.value().report, bundle, options, &original, std::move(extra), foreign); ! r)
         return r.error();
     return PrjBundleImport {std::move(im.value().project), std::move(im.value().report)};
 }
@@ -131,7 +158,10 @@ Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bu
     out.what = Refresh::NoOriginal;
     const auto state = base::os::readFile((bundle / kImportStateFile).string(), 256);
     auto original = base::os::readFile((bundle / kOriginalPrjFile).string(), kMaxPrjBytes);
-    if (! state || ! original)
+    if (! state || ! original || base::Sha256::contentId(original.value()) != old.origin.contentId)
+        return out;
+    auto sidecar = readOptionalSidecar(bundle / kOriginalSidecarFile);
+    if (! sidecar)
         return out;
     out.what = Refresh::Edited;
     if (textOf(state.value()) != projectState(old))
@@ -168,8 +198,7 @@ Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bu
         return im.error();
     auto& p = *im.value().project;
     setOrigin(p, old.origin.file, original.value());
-    if (auto sidecar = base::os::readFile((bundle / kOriginalSidecarFile).string(), kMaxProjectSidecarBytes);
-        sidecar && ! sidecar.value().empty())
+    if (! sidecar.value().empty())
     {
         auto tree = readContainer(original.value());
         if (! tree)

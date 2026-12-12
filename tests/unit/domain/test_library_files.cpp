@@ -113,6 +113,102 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
 }
 
 
+TEST_CASE("Files moves a sample of a project holding a newer build's values, and counts those the move replaces",
+          "[library-files][enum-values]")
+{
+    const auto path = fs::temp_directory_path() / ("hdslave-files-newer-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Projects");
+    fs::create_directories(path / "Samples");
+    fs::create_directories(path / "Imported");
+    constexpr std::string_view contents = "generated file";
+    const auto bytes = std::as_bytes(std::span(contents));
+    const auto used = path / "Samples" / "used.wav", plain = path / "Samples" / "plain.wav",
+               free = path / "Samples" / "free.wav";
+    for (const auto& f : {used, plain, free})
+        REQUIRE(base::os::writeFileSynced(f.string(), bytes));
+
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    // Saved by a newer build: an effect type (scene-01.cbor) and a PATTERN QUANTIZE (project.cbor) this one does not
+    // name, written as the numbers they are.
+    auto newer = model::newProject();
+    newer->samples.push_back({"sha256:used", "$Lib/Samples/used.wav", "used.wav", {}});
+    newer->scenes[0].tracks[0].insertFx[0].type = static_cast<model::EffectType>(99);
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    const auto newerBundle = domain::projects::bundleFor(catalog.projects, "Newer");
+    REQUIRE(services::store::saveBundle(*newer, newerBundle));
+    auto mine = model::newProject();
+    mine->samples.push_back({"sha256:plain", "$Lib/Samples/plain.wav", "plain.wav", {}});
+    const auto mineBundle = domain::projects::bundleFor(catalog.projects, "Mine");
+    REQUIRE(services::store::saveBundle(*mine, mineBundle));
+
+    // Its samples count as used (the scan does not fail over it).
+    auto unused = files::unused(catalog, path / "Samples", {});
+    REQUIRE(unused);
+    CHECK(unused.value() == std::vector<fs::path> {free});
+
+    // A sample it does not use moves.
+    const files::Change other {plain, path / "Imported" / "plain.wav"};
+    auto refs = files::references(catalog, {&other, 1});
+    REQUIRE(refs);
+    CHECK(refs.value().native == std::vector<fs::path> {mineBundle});
+    CHECK(refs.value().replaced == 0);
+    REQUIRE(files::relocate(catalog, {&other, 1}, refs.value()));
+    CHECK(fs::exists(path / "Imported" / "plain.wav"));
+
+    // One it uses moves too: the review counts the value in project.cbor, which the move rewrites with the default.
+    const files::Change its {used, path / "Imported" / "used.wav"};
+    const auto theirs = files::references(catalog, {&its, 1});
+    REQUIRE(theirs);
+    CHECK(theirs.value().native == std::vector<fs::path> {newerBundle});
+    CHECK(theirs.value().replaced == 1);
+    REQUIRE(files::relocate(catalog, {&its, 1}, theirs.value()));
+    CHECK_FALSE(fs::exists(used));
+    const auto reopened = services::store::openBundle(newerBundle);
+    REQUIRE(reopened);
+    CHECK_FALSE(reopened.value().readOnly);
+    CHECK(reopened.value().project->samples[0].path == "$Lib/Imported/used.wav");
+    CHECK(reopened.value().unknownValues[0] == 0); // replaced
+    CHECK(reopened.value().unknownValues[1] == 1); // scene-01.cbor carried over with its value
+    fs::remove_all(path);
+}
+
+TEST_CASE("Files does not check or rewrite a damaged project", "[library-files][enum-values]")
+{
+    const auto path = fs::temp_directory_path() / ("hdslave-files-damaged-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Projects");
+    fs::create_directories(path / "Samples");
+    constexpr std::string_view contents = "generated file";
+    const auto used = path / "Samples" / "used.wav";
+    REQUIRE(base::os::writeFileSynced(used.string(), std::as_bytes(std::span(contents))));
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    auto project = model::newProject();
+    project->samples.push_back({"sha256:used", "$Lib/Samples/used.wav", "used.wav", {}});
+    const auto bundle = domain::projects::bundleFor(catalog.projects, "Damaged");
+    REQUIRE(services::store::saveBundle(*project, bundle));
+    // One byte of scene 1 changed, its size kept: its checksum no longer matches.
+    const auto chunk = bundle / services::store::sceneChunkName(0);
+    auto data = base::os::readFile(chunk.string(), 1u << 20);
+    REQUIRE(data);
+    REQUIRE_FALSE(data.value().empty());
+    data.value().back() ^= std::byte {0x5a};
+    REQUIRE(base::os::writeFileSynced(chunk.string(), data.value()));
+
+    const auto opened = services::store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened.value().report.damaged > 0);
+    CHECK_FALSE(files::unused(catalog, path / "Samples", {}));
+    const files::Change move {used, path / "Samples" / "moved.wav"};
+    CHECK_FALSE(files::references(catalog, {&move, 1}));
+    CHECK(fs::exists(used));
+    fs::remove_all(path);
+}
+
 TEST_CASE("Files protects stock samples referenced only in sidecar metadata", "[library-files]")
 {
     namespace sp = services::interop::sp16;

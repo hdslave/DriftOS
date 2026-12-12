@@ -112,7 +112,7 @@ TEST_CASE("plate import: a track insert's Reverb is the plate on FX1 and FX3; th
     std::string report;
     auto p = importOf(stock, &report);
     INFO(report);
-    CHECK(report.find("a track insert's Reverb is the SP-16 APP plate") != std::string::npos);
+    CHECK(report.find("a track insert's Reverb is the EMBER16 plate") != std::string::npos);
     CHECK(restoreTristanInline(stock, *p) == 1); // FX3 only: the importer already read FX1
     const auto& scene = p->scenes[0];
     const auto& fx = scene.tracks[0].insertFx;

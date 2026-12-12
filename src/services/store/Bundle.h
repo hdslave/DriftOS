@@ -11,7 +11,8 @@
 // Saves go through AtomicWriter (one complete bundle at every instant). A save names the dirty chunks: the others are
 // hard-linked from the bundle as it is (autosave rewrites only what changed). A chunk whose schema is newer than this
 // build opens the project read-only, with the reason. A chunk that fails its checksum or does not decode keeps the
-// defaults for what it holds (one scene, not the project) and is reported. Worker threads only.
+// defaults for what it holds (one scene, not the project) and is reported. An unrecognized enum value keeps its default.
+// Counts by chunk let a save report just the values it replaced. Worker threads only.
 //
 // freesp16, LiveSP16 and this app write the same manifest, so each chunk this app writes carries its writer in its
 // manifest entry (5: "DriftOS", 6: the writer's chunk revision). The other apps keep an entry's extra keys when they
@@ -24,6 +25,7 @@
 #include "model/Project.h"
 #include "services/store/ModelCodec.h"
 
+#include <array>
 #include <bitset>
 #include <filesystem>
 #include <memory>
@@ -101,6 +103,9 @@ struct OpenedProject
     DecodeReport report;
     bool readOnly = false;      // a chunk is newer than this build: saving would lose what it does not understand
     std::string readOnlyReason; // for the user
+    // The values this build does not name (a newer build's), per chunk: project.cbor, then scene-01 … scene-16. They
+    // hold their defaults in `project`, so a save that rewrites the chunk replaces them (app::Document says how many).
+    std::array<int, 1 + base::kScenes> unknownValues {};
     std::vector<std::string> recovery; // what start-of-open recovery did (an interrupted save finished)
 };
 

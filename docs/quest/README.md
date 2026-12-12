@@ -453,19 +453,19 @@ Once slices are on the steps, one button deals them again.
 
 | Going in | Coming back |
 | --- | --- |
-| DriftOS opens the projects and samples you made with the stock software. Arranger rows come across too. | A stock export keeps what the stock format can hold. A sidecar saved with it keeps the DriftOS extras, and DriftOS restores them while the stock settings still match. |
+| DriftOS opens the projects and samples you made with the stock software. Arranger rows come across too. | SAVE AS PACKAGE keeps the original project's unfamiliar fields. DriftOS restores its own extras when the stock settings still match. |
 
 **Try it.** <kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects too, and projects saved by freesp16 and LiveSP16, badged with that app's name. Opening one of those saves a converted copy in DriftOS's Projects folder and leaves the original as it was. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold.
 
 **Know before you export to stock**
 
-- **Bars 5 to 8 stay behind.** A stock export includes the first four bars and reports what it left out.
-- **TWO BAND becomes MASTER TEMPO.** The project sidecar restores TWO BAND in DriftOS.
+- **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
+- **TWO BAND becomes MASTER TEMPO.** DriftOS restores TWO BAND from the package.
 - **GRAIN and WAVE switch off.** The stock software plays those tracks as TIME STRETCH OFF.
 - **FLAC and MP3 become WAV.** The export converts them.
 - **Most extra effects switch off.** An effect with no stock counterpart, or a plug-in effect, is written as Off. A PLUGIN track is written as a Sample track.
-- **The sidecar remembers.** It keeps devices 3 to 6 and the rack order, extra effects, modulation, Master Key, Drum Maps and the CC3 and CC4 pages.
-- **Native projects keep everything.** Save in DriftOS's own format and nothing above applies.
+- **Keep a native copy.** DriftOS saves extra bars, devices and settings inside the project and in a matching sidecar. If another app already uses the sidecar, DriftOS keeps that file unchanged. Saving in stock can then erase DriftOS extras.
+- **Opening a newer DriftOS project.** Unrecognized settings use defaults. SAVE reports replacements in the parts it rewrites. Use SAVE AS with a new name to keep the original.
 
 <img src="img/divider.svg" alt="" width="100%">
 

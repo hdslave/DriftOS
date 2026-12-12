@@ -522,14 +522,12 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     if (anyForeign)
         options.adapter->finish(*out.project);
 
-    for (auto& part : parts)
+    for (std::size_t i = 0; i < parts.size(); ++i)
     {
-        if (! part.newer.empty())
-            newer(part.newer);
-        for (auto& w : part.report.warnings)
-            if (out.report.warnings.size() < 200)
-                out.report.warnings.push_back(std::move(w));
-        out.report.unknownFields += part.report.unknownFields;
+        if (! parts[i].newer.empty())
+            newer(parts[i].newer);
+        out.unknownValues[i] = parts[i].report.unknownValues;
+        out.report.merge(std::move(parts[i].report));
     }
     // An older stock import's scenes as the unit reads them: a scene saved without the mark converts at every open
     // until this build saves it.

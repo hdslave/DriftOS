@@ -10,6 +10,7 @@
 #include "gui/screens/project/ProjectSource.h"
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
+#include "services/interop/sp16/StockPackage.h"
 #include "services/store/Bundle.h"
 #include "services/universal/RawTree.h"
 #include "services/universal/Universal.h"
@@ -291,7 +292,7 @@ TEST_CASE("Frame area: stock export warns about extended bars in the exported sc
     const auto done = [&](bool k, std::string t) { ok = k, text = std::move(t); };
     src.savePackage("Long Set", done);
     REQUIRE(ok);
-    CHECK(text == "Stock export omitted data after bar 4. Saved Long Set.tpkg");
+    CHECK(text == "Stock plays bars 1–4 only. Saved Long Set.tpkg");
     CHECK(doc.bus().project().scenes[1].patterns[0].length == 128);
 
     src.exportScene("Short Scene", done);
@@ -303,7 +304,7 @@ TEST_CASE("Frame area: stock export warns about extended bars in the exported sc
     doc.bus().replaceProject(std::move(project));
     src.exportScene("Long Scene", done, 1);
     REQUIRE(ok);
-    CHECK(text == "Stock export omitted data after bar 4. Saved Long Scene.scn");
+    CHECK(text == "Stock plays bars 1–4 only. Saved Long Scene.scn");
 }
 
 TEST_CASE("Frame area: OPEN lists stock .prj files in the projects folder and re-imports a freesp16 v1 project")
@@ -328,6 +329,8 @@ TEST_CASE("Frame area: OPEN lists stock .prj files in the projects folder and re
     const auto prj = sp::exportPrj(*stock, {});
     REQUIRE(prj);
     REQUIRE(base::os::writeFileSynced((doc.projectsDir() / "BASIC.PRJ").string(), prj.value()));
+    const std::vector<std::byte> foreign {std::byte {0x42}, std::byte {0x03}};
+    REQUIRE(base::os::writeFileSynced((doc.projectsDir() / "BASIC.PRJ.sp16x").string(), foreign));
     // A v1 bundle that was imported from it (v1's NativeCodec: meta.json, project.json with "origin"), and one made in
     // v1.
     const auto writeText = [](const fs::path& p, std::string_view t) {
@@ -365,6 +368,13 @@ TEST_CASE("Frame area: OPEN lists stock .prj files in the projects folder and re
     REQUIRE(ok);
     CHECK(src.currentName() == "BASIC");
     CHECK(doc.bus().project().settings.tempo == 133);
+    src.savePackage("Exchanged", [&](bool k, std::string w) { ok = k, why = std::move(w); });
+    REQUIRE(ok);
+    const auto bytes = base::os::readFile((doc.projectsDir() / "Exchanged.tpkg").string());
+    REQUIRE(bytes);
+    const auto package = sp::readPackage(bytes.value());
+    REQUIRE(package);
+    CHECK(package->projectSidecar == foreign);
 
     open(v1Row); // was "This is not a project (no manifest)": now its stock source is imported again
     INFO(why);
@@ -593,6 +603,69 @@ TEST_CASE("Frame area: SAVE AS asks before replacing a same-named internal proje
     CHECK(kept.value().project->settings.tempo == originalTempo);
     for (const auto& device : devices)
         fs::remove_all(device);
+}
+
+TEST_CASE("Frame area: SAVE says how many parameters a newer version wrote it replaced by their defaults",
+          "[enum-values]")
+{
+    const auto dir = scratch("unknown-values");
+    fs::create_directories(dir / "Projects");
+    const auto bundle = dir / "Projects" / "Newer.sixteen";
+    auto newer = model::newProject(); // a newer build's PATTERN QUANTIZE (project.cbor), written as the number it is
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    REQUIRE(services::store::saveBundle(*newer, bundle));
+    app::Document::Config dc;
+    dc.dataDir = dir;
+    dc.autosave = false;
+    app::Document doc(dc);
+    (void) doc.start(0);
+    REQUIRE(doc.open(bundle));
+    CHECK_FALSE(doc.readOnly());
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    ProjectDialogHost host(router);
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerProject(screens, bodies);
+    const auto* project = screens.find("project");
+    REQUIRE(project);
+    const auto body = bodies.find(project->bodyComponent)(*project, {.host = &host});
+    gui::FocusState focus;
+    gui::TextMeasure measure;
+    const gui::tokens::Palette palette {};
+    gui::UiContext ui {palette, measure, 0.0, focus};
+    // The screen remembers its row across bodies (and test cases): from the top row, then down to SAVE.
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -20}, ui));
+    REQUIRE(body->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 2}, ui)); // SAVE
+
+    const auto save = [&](double tempo)
+    {
+        doc.bus().execute(
+            std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), tempo));
+        host.message = {};
+        REQUIRE(body->handle({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ui));
+        auto overwrite = std::move(host.message);
+        host.message = {};
+        REQUIRE(overwrite.buttons.size() == 2);
+        CHECK(overwrite.buttons[1].label == "OVERWRITE");
+        overwrite.onResult(1);
+        doc.waitForSave(); // the result comes on a later frame
+    };
+    save(99.0);
+    CHECK(host.message.title == "SAVE");
+    REQUIRE(host.message.lines.size() == 2);
+    CHECK(host.message.lines[0] == "Saved.");
+    CHECK(host.message.lines[1] == "1 parameter this version does not know was replaced by its default.");
+    auto saved = services::store::openBundle(bundle);
+    REQUIRE(saved);
+    CHECK(saved.value().project->settings.tempo == 99.0);
+    CHECK(saved.value().report.unknownValues == 0);
+
+    save(100.0); // nothing left to replace: the toast "Saved", no message
+    CHECK(host.message.lines.empty());
 }
 
 TEST_CASE("Frame area: plain SAVE refuses a vanished USB project volume", "[usb-project]")

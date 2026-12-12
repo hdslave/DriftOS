@@ -38,8 +38,8 @@ std::vector<std::byte> noise(std::size_t n, unsigned seed)
 // A fresh stock tree (the exporter's 1.6x schema) whose scene `s`, track `t` plays `url`.
 Node tree(const std::map<std::pair<int, int>, std::string>& urls)
 {
-    model::Project p;
-    auto ex = exportTree(p, nullptr);
+    auto owned = std::make_unique<model::Project>(); // a Project is ~4 MB: keep it off the stack
+    auto ex = exportTree(*owned, nullptr);
     REQUIRE(ex);
     Node root = std::move(ex.value().tree);
     for (const auto& [at, url] : urls)
@@ -340,4 +340,30 @@ with open(d + "/streamed.zip", "wb") as f:
     REQUIRE(streamed);
     REQUIRE(streamed.value().size() == 1);
     CHECK(streamed.value()[0].data == bytes(std::string(2000, 'z')));
+}
+
+TEST_CASE("package: do not overwrite a foreign sidecar even when the entry uses capitals", "[shared]")
+{
+    const auto folder = interop_test::runDir() / "check-sidecar";
+    fs::create_directories(folder);
+    const auto file = folder / "My.tpkg";
+    const auto foreign = bytes("an unknown sidecar");
+    const auto stock = writeContainer({"ProjectData", {{"versionNo", Var::ofInt(3)}}, {}});
+    std::vector<ZipEntry> entries {{"My.prj", stock, 0}, {"MY.PRJ.SP16X", foreign, 5}};
+    const auto package = writeZip(entries);
+    REQUIRE(package);
+    const auto read = readPackage(package.value());
+    REQUIRE(read);
+    CHECK(read->projectSidecar == foreign);
+    CHECK(read->files.empty());
+    REQUIRE(base::os::writeFileSynced(file.string(), package.value()));
+    CHECK_FALSE(checkPackageReplacement(file, {}));
+    CHECK_FALSE(checkPackageReplacement(file, bytes("different")));
+    CHECK(checkPackageReplacement(file, foreign));
+    entries.push_back({"My.prj.sp16x", foreign, 0});
+    const auto duplicate = writeZip(entries);
+    REQUIRE(duplicate);
+    CHECK_FALSE(readPackage(duplicate.value()));
+    REQUIRE(base::os::writeFileSynced(file.string(), duplicate.value()));
+    CHECK_FALSE(checkPackageReplacement(file, foreign));
 }

@@ -13,6 +13,7 @@
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/store/Bundle.h"
 #include "services/store/Cbor.h"
+#include "services/store/ModelCodec.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -75,6 +76,23 @@ TEST_CASE("export: an unedited import gives back the original tree, for every fi
         if (std::getenv("EXPORT_REPORT") != nullptr)
             std::printf("── %s\n%s", name, e.report.toText().c_str());
     }
+}
+
+TEST_CASE("export: changing LOOP preserves a velocity override on a sparse track", "[services][interop][shared]")
+{
+    const bool loop = GENERATE(false, true);
+    CAPTURE(loop);
+    const Node playback {"PlaybackData", {{"bLoop", Var::ofBool(loop)}}, {}};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {{"TrackData0", {}, {playback}}}}}};
+    auto project = importOf(stock);
+    auto& track = project->scenes[0].tracks[0];
+    REQUIRE(track.ampEnv.velocitySensitive == ! loop);
+    CHECK(exportOf(*project, &stock).tree == stock);
+    track.playback.loop = ! loop; // the user chose the old velocity value after changing LOOP
+    auto exported = exportOf(*project, &stock);
+    const auto restored = importOf(exported.tree);
+    CHECK(restored->scenes[0].tracks[0].playback.loop == ! loop);
+    CHECK(restored->scenes[0].tracks[0].ampEnv.velocitySensitive == ! loop);
 }
 
 TEST_CASE("export: native bars 5–8 are reported without extending the stock matrix", "[services][interop]")
@@ -331,6 +349,99 @@ TEST_CASE("export: what the stock cannot hold is reported", "[services][interop]
     CHECK_FALSE(again.report.exported);
 }
 
+TEST_CASE("export: a native file's numbers its enums do not name export as their defaults",
+          "[services][interop][enum-values]")
+{
+    // A project made in DriftOS whose file holds undeclared numbers (damage, a hand edit, a newer build's value),
+    // opened the way a bundle opens: through the native codec, which keeps the defaults. It exports byte for byte as
+    // the same project with those defaults.
+    const auto made = [](bool damaged)
+    {
+        auto p = model::newProject();
+        auto& sc = p->scenes[0];
+        auto& afs = sc.afs.emplace();
+        if (! damaged)
+            return p;
+        afs.routeMode = static_cast<model::AfsRouteMode>(7);
+        sc.tracks[1].output = static_cast<model::OutputAssign>(40);
+        sc.tracks[2].insertFx[0].type = static_cast<model::EffectType>(99);
+        sc.tracks[3].lfo.shape = static_cast<model::LfoShape>(12);
+        sc.tracks[3].ampEnv.attackCurve = static_cast<model::EnvelopeCurve>(2);
+        sc.routing.assignMode = static_cast<model::AssignMode>(2);
+        return p;
+    };
+    const auto open = [](const model::Project& p, services::store::DecodeReport& report)
+    {
+        auto out = std::make_unique<model::Project>(); // a whole project: too big for the stack
+        services::store::fromCbor(services::store::toCbor(p), *out, report);
+        return out;
+    };
+    services::store::DecodeReport report, clean;
+    const auto opened = open(*made(true), report);
+    const auto expected = open(*made(false), clean);
+    CHECK(report.unknownValues == 6);
+    CHECK(report.damaged == 0);
+    CHECK(clean.warnings.empty());
+    CHECK(writeContainer(exportOf(*opened, nullptr).tree) == writeContainer(exportOf(*expected, nullptr).tree));
+}
+
+TEST_CASE("export: SHIFT AREA is written as STEP SHIFT reads it, 0 as BAR and any other number as ALL",
+          "[services][interop][enum-values]")
+{
+    // A native file can hold any int there, and STEP SHIFT treats every number but 0 as ALL (SequenceScreen). The stock
+    // file has BAR and ALL only, as a name or as 0 and 1, whichever the original used.
+    INTEROP_FIXTURE(g, "full");
+    const auto areas = [](auto& self, Node& n, auto&& f) -> void
+    {
+        if (n.type.starts_with("SequencerData"))
+            for (auto& [key, value] : n.props)
+                if (key == "stepShiftArea")
+                    f(value);
+        for (auto& c : n.children)
+            self(self, c, f);
+    };
+    for (const bool asName : {false, true}) // numbers first: without the rule, a name lookup reads an empty optional
+    {
+        INFO((asName ? "named" : "numbered") << " in the original");
+        auto tree = treeOf(g);
+        int found = 0;
+        areas(areas, tree, [&](Var& v) { v = asName ? Var::ofString("StepShiftArea_Bar") : Var::ofInt(0), ++found; });
+        REQUIRE(found > 0);
+        auto p = importOf(tree);
+        int changed = 0, kept = 0, n = 0;
+        for (auto& sc : p->scenes)
+            for (auto& track : sc.tracks)
+                if (track.seq.stepShiftArea == 0) // BAR, as read
+                    switch (n++ % 3)
+                    {
+                    case 0: track.seq.stepShiftArea = 5, ++changed; break;
+                    case 1: track.seq.stepShiftArea = -3, ++changed; break;
+                    default: ++kept; // unchanged: the original's own spelling is kept
+                    }
+        REQUIRE(changed > 0);
+        REQUIRE(kept > 0);
+        auto out = exportOf(*p, &tree).tree;
+        int all = 0, bar = 0;
+        std::set<std::string> other;
+        areas(areas, out, [&](Var& v)
+              {
+                  if (asName ? v.t == Var::T::String && v.s == "All" : v.t == Var::T::Int && v.i == 1)
+                      ++all;
+                  else if (asName ? v.t == Var::T::String && v.s == "StepShiftArea_Bar" : v.t == Var::T::Int && v.i == 0)
+                      ++bar;
+                  else
+                      other.insert(v.t == Var::T::String ? v.s : "number " + std::to_string(v.number()));
+              });
+        std::string unexpected;
+        for (const auto& name : other)
+            unexpected += " \"" + name + "\"";
+        INFO("unexpected:" << unexpected);
+        CHECK(all == changed);
+        CHECK(bar == kept);
+        CHECK(other.empty());
+    }
+}
+
 TEST_CASE("export: native effects are written as Off and reported by name", "[services][interop]")
 {
     auto p = model::newProject();
@@ -350,7 +461,7 @@ TEST_CASE("export: native effects are written as Off and reported by name", "[se
         INFO(name);
         CHECK(text.find(name) != std::string::npos);
     }
-    CHECK(text.find("an SP-16 APP effect") != std::string::npos);
+    CHECK(text.find("an EMBER16 effect") != std::string::npos);
     const auto again = importTree(e.tree).value();
     for (std::size_t i = 0; i < std::size(ours); ++i)
         CHECK(again.project->scenes[0].tracks[i].insertFx[i % 2].type == model::EffectType::Off);
@@ -1221,6 +1332,13 @@ TEST_CASE("Tristan sidecar restores matching units after a stock edit", "[trista
     CHECK(project->scenes[0].tracks[1].insertFx[2].type == model::EffectType::TapeEcho);
 
     CHECK(project->settings.masterKey == 16);
+    const auto bundle = interop_test::runDir() / "ember.sixteen";
+    auto imported = importPrjBytes(writeContainer(stock), "Ember.prj", bundle, {}, bytes);
+    REQUIRE(imported);
+    CHECK(imported->project->settings.masterKey == 16);
+    const auto source = readExportSource(*imported->project, bundle);
+    REQUIRE(source);
+    CHECK(source->foreignSidecar == bytes);
     stock.children[0].children[0].props[0].second = Var::ofInt(43);
     stock.props.emplace_back("projectBpm", Var::ofInt(135));
     auto edited = importOf(stock);
@@ -1474,6 +1592,51 @@ TEST_CASE("POLYMETER: Tristan track loops import; the stock sidecar carries them
     CHECK(restored->scenes[0].patterns[2].loops == loops);
 }
 
+TEST_CASE("stock project sidecar: a value this build does not name keeps its default; the rest is restored",
+          "[services][interop][sp16x][enum-values]")
+{
+    // A newer build's sidecar: an unknown number is not damage, so it does not cost the rest; damage still does.
+    Node stock {"ProjectData", {}, {{"SceneData0", {}, {{"PatternData2", {}, {}}}}}};
+    auto project = importOf(stock);
+    auto& loops = project->scenes[0].patterns[2].loops;
+    loops.length[0] = 12;
+    loops.rate[1] = model::TrackRate::Eighth;
+    loops.reset = static_cast<model::PhaseReset>(9); // FREE … 16 BARS are 0–6
+    const auto sidecar = makeProjectSidecar(*project, stock);
+    REQUIRE(sidecar);
+    REQUIRE_FALSE(sidecar.value().empty());
+
+    auto restored = importOf(stock);
+    MigrationReport lost;
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock, *restored, &lost));
+    const auto& back = restored->scenes[0].patterns[2].loops;
+    CHECK(back.length[0] == 12);
+    CHECK(back.rate[1] == model::TrackRate::Eighth);
+    CHECK(back.reset == model::PhaseReset::Free);
+    REQUIRE(lost.items().size() == 1);
+    const auto& item = lost.items()[0];
+    CHECK(item.severity == Severity::Lost);
+    CHECK(item.path == "Project sidecar › scenes[0].patterns[2].loops.reset");
+    CHECK(item.stockValue == "unknown value: 9");
+    CHECK(item.mappedValue == "the default");
+
+    // The same sidecar with its settings damaged (not a map) is refused whole.
+    auto decoded = services::store::cbor::decode(sidecar.value());
+    REQUIRE(decoded);
+    auto root = std::move(decoded.value());
+    bool damaged = false;
+    for (auto& [key, value] : root.map())
+        if (key.isText() && key.asText() == "extras")
+            value.set(1, "not settings"), damaged = true; // Project field 1: settings
+    REQUIRE(damaged);
+    const auto bytes = services::store::cbor::encode(root);
+    auto untouched = importOf(stock);
+    const auto refused = restoreProjectSidecar(bytes, stock, *untouched);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().message == "The stock project sidecar has invalid settings");
+    CHECK(untouched->scenes[0].patterns[2].loops == model::TrackLoops {});
+}
+
 TEST_CASE("FOLLOW ACTIONS: Tristan rules import; the stock sidecar carries them", "[tristan-sidecar][follow]")
 {
     const auto packed = [](const model::FollowRule& r) { return Var::ofInt(model::packFollow(r)); };
@@ -1682,4 +1845,61 @@ TEST_CASE("lock ends: SP-16 APP's sp16appLockModes land on the locks read from t
                     q.props.back().second.bin.pop_back();
     auto other = importOf(odd);
     CHECK(restoreTristanInline(odd, *other) == base);
+}
+
+TEST_CASE("stock project sidecar keeps bars 5–8 including steps beyond LENGTH", "[services][interop][sp16x][shared]")
+{
+    auto source = model::newProject();
+    auto& pattern = source->scenes[0].patterns[0];
+    pattern.length = 80;
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.cells[2][64] = {model::Trig::Half, 87, -7, 3};
+    pattern.cells[15][127] = {model::Trig::Param, 99, 13, 1};
+    pattern.setLock({64, 2, LockSlot::Pan, 23});
+    pattern.setLock({127, 15, LockSlot::Offset, -17, model::LockChange::Hold});
+    auto& shortPattern = source->scenes[0].patterns[1];
+    shortPattern.length = 24;
+    shortPattern.cells[0][95].trig = model::Trig::Full;
+    const auto stock = exportOf(*source, nullptr);
+    auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    auto restored = importOf(stock.tree);
+    const auto& result = restored->scenes[0].patterns[0];
+    CHECK(result.length == kStepCount);
+    CHECK_FALSE(result.hasSequenceAfter(kStepCount));
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *restored));
+    CHECK(result.length == pattern.length);
+    CHECK(result.cells == pattern.cells);
+    CHECK(result.locks == pattern.locks);
+    CHECK(restored->scenes[0].patterns[1] == shortPattern);
+}
+
+TEST_CASE("export: editing a trigger keeps another word's exact raw value", "[services][interop][shared]")
+{
+    std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
+    auto& record = records[recordIndex(0, 0)];
+    record.trigger = 0;
+    record.value2 = 0;
+    record.slots[22] = {1, 9999, 22, false};
+    record.slots[5] = {2, 70001, 5, false};
+    const Node pattern {"PatternData0", {{"Steps", Var::ofBinary(encodeSteps(records))},
+                                         {"sp16appEuclid", Var::ofInt(1)}}, {}};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {pattern}}}};
+    auto project = importOf(stock);
+    MigrationReport report;
+    restoreTristanInline(stock, *project, &report);
+    CHECK(report.toText().find("step word 25") != std::string::npos);
+    auto& pat = project->scenes[0].patterns[0];
+    pat.cells[0][0].trig = model::Trig::Half;
+    pat.setLock({0, 0, LockSlot::Volume, 60});
+    const auto exported = exportOf(*project, &stock);
+    const auto* steps = exported.tree.children.at(0).children.at(0).prop("Steps");
+    REQUIRE(steps);
+    const auto edited = decodeSteps(steps->bin);
+    REQUIRE(edited);
+    const auto& hit = edited->at(recordIndex(0, 0));
+    CHECK(hit.typeFlags == 11);
+    CHECK(hit.slots[13].value22 == 60);
+    CHECK(hit.slots[22] == record.slots[22]);
+    CHECK(hit.slots[5] == record.slots[5]);
 }
