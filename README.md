@@ -680,8 +680,10 @@ type 96 and L24 at 48 kHz with 48 frames per packet. The tap averages left and
 right, follows global mute, and excludes send returns and master processing.
 The engine queues audio without waiting for the network. On the unit the sender
 requests FIFO priority 60 on cores 2 and 3, below the DSP helper and away
-from the display and codec callback. It spaces the two packets half a
-millisecond apart when ready. They share a single timestamp. Check the exit
+from the display and codec callback. Direct unicast sends both halves of
+each millisecond together so the Mac can play all 16 tracks without waiting
+for a second scheduled wake. Multicast and external clock modes keep the
+half-millisecond spacing. Both packets share one timestamp. Check the exit
 log for the actual scheduling grant, deadline error, socket errors, dropped
 blocks, resets, startup trimming and pacing changes.
 

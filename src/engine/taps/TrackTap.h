@@ -18,7 +18,9 @@ public:
     static_assert(kCapacity > 0 && (kCapacity & (kCapacity - 1)) == 0);
     static_assert(kBlockFrames % 4 == 0 && std::atomic<std::uint32_t>::is_always_lock_free);
 
-    struct Block
+    // Adjacent slots can be read and written on different cores. Keep
+    // the metadata off the next slot's first line and every row aligned.
+    struct alignas(64) Block
     {
         std::array<std::array<float, kBlockFrames>, kTracks> samples;
         std::uint32_t index;
@@ -45,7 +47,9 @@ public:
         const auto w = written_.load(std::memory_order_relaxed);
         if (w - read_.load(std::memory_order_acquire) == kCapacity)
         {
-            dropped_.fetch_add(1, std::memory_order_relaxed);
+            // Only the audio producer increments this counter. No atomic
+            // read-modify-write retry loop on ARM when the network stalls.
+            dropped_.store(dropped_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
             return;
         }
         auto& block = slots_[w % kCapacity];

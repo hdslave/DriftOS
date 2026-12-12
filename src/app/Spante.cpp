@@ -2,7 +2,7 @@
 
 #include "base/Log.h"
 #include "base/os/Time.h"
-#include "base/simd/F32x4.h"
+#include "base/simd/Packed24.h"
 #include "base/threads/Spawn.h"
 
 #include <algorithm>
@@ -58,7 +58,7 @@ Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_
     put(timestamp, 4);
     put(ssrc, 4);
     using namespace base::simd;
-    static_assert(kFrames % 4 == 0);
+    static_assert(kFrames % 4 == 0 && kChannels % 4 == 0);
     const auto one = F32x4::splat(1.0f);
     const auto zero = I32x4::splat(0);
     const auto lo = F32x4::splat(-1.0f);
@@ -67,23 +67,21 @@ Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_
     // step is one L24 unit. Adding 1 rounds the magnitude to nearest even,
     // then subtracting the bit pattern of 1 gives the integer magnitude.
     // Keep the sign separate so that -1 maps to -8388608 exactly.
-    for (int i = 0; i < kFrames; i += 4)
-        for (int c = 0; c < kChannels; ++c)
+    // Finish four strips before loading the next four. This keeps the
+    // transpose in registers on the unit's 32-bit NEON backend.
+    for (int c = 0; c < kChannels; c += 4)
+        for (int i = 0; i < kFrames; i += 4)
         {
-            const auto x = F32x4::load(audio[flow * kChannels + c].data() + i);
-            const auto finite = lessThan(bitsOf(abs(x)), I32x4::splat(0x7f800000));
-            const auto safe = select(finite, clamp(x, lo, hi), F32x4::zero());
-            const auto magnitude = bitsOf(abs(safe) + one) - bitsOf(one);
-            int words[4];
-            select(lessThan(bitsOf(safe), zero), zero - magnitude, magnitude).store(words);
+            I32x4 cols[4];
             for (int k = 0; k < 4; ++k)
             {
-                const auto word = static_cast<std::uint32_t>(words[k]);
-                auto* dst = pkt.data() + pos + ((i + k) * kChannels + c) * 3;
-                dst[0] = static_cast<std::byte>(word >> 16);
-                dst[1] = static_cast<std::byte>(word >> 8);
-                dst[2] = static_cast<std::byte>(word);
+                const auto x = F32x4::load(audio[flow * kChannels + c + k].data() + i);
+                const auto finite = lessThan(bitsOf(abs(x)), I32x4::splat(0x7f800000));
+                const auto safe = select(finite, clamp(x, lo, hi), F32x4::zero());
+                const auto magnitude = bitsOf(abs(safe) + one) - bitsOf(one);
+                cols[k] = select(lessThan(bitsOf(safe), zero), zero - magnitude, magnitude);
             }
+            storeS24BETransposed(pkt.data() + pos + (i * kChannels + c) * 3, kChannels * 3, cols);
         }
     return pkt;
 }
@@ -273,8 +271,7 @@ void Sender::run() noexcept
         return slot - clock();
     };
     // Convert and pack before the deadline. Never spin on an audio or network core.
-    constexpr std::int64_t lead = 150'000;
-    PacketClock schedule(taiOffset_.has_value());
+    PacketClock schedule(taiOffset_.has_value(), dest_.octets[0] == 239);
     schedule.anchor(clock());
     auto ssrc = static_cast<std::uint32_t>(base::os::monotonicNs()) ^ (socket_.localPort() * 65537u);
     auto seq = static_cast<std::uint16_t>(ssrc);
@@ -301,10 +298,10 @@ void Sender::run() noexcept
             restart(wait);
             continue;
         }
-        const auto ahead = firstSend - lead - now;
+        const auto ahead = schedule.prepareAt() - now;
         if (first && ahead > 0)
         {
-            sleepUntil(firstSend - lead);
+            sleepUntil(schedule.prepareAt());
             continue;
         }
         const auto resets = converter_.resets();
@@ -325,7 +322,7 @@ void Sender::run() noexcept
             // A block can become ready during the preparation window. If a
             // running producer is late, retry the same timestamp without spinning.
             if (ahead > 0)
-                sleepUntil(firstSend - lead);
+                sleepUntil(schedule.prepareAt());
             else if (now < firstSend)
                 sleepUntil(firstSend);
             else if (wait > 0)
@@ -333,7 +330,7 @@ void Sender::run() noexcept
             else if (schedule.empty(now, first))
                 ++rebases_;
             else if (! first)
-                base::os::sleepForNs(lead);
+                base::os::sleepForNs(150'000);
             continue;
         }
         if (ahead > 0)
@@ -342,13 +339,15 @@ void Sender::run() noexcept
         std::array<Packet, kFlows> packets;
         for (unsigned f = 0; f < kFlows; ++f)
             packets[f] = encode(audio, f, seq, ts, ssrc ^ (f << 31), first);
-        // One turn per flow per millisecond. Send the first half early
-        // when available so the second still meets the original deadline.
+        // The Mac needs both halves. Reuse the first send's clock reading
+        // for the second when they share a slot, including the stall check.
         bool interrupted = false;
+        auto remaining = sleepUntil(firstSend);
         for (unsigned f = 0; f < kFlows; ++f)
         {
             const auto slot = f == 0 ? firstSend : deadline;
-            const auto remaining = sleepUntil(slot);
+            if (f != 0 && firstSend != deadline)
+                remaining = sleepUntil(slot);
             if (remaining > 0 || remaining <= -20 * ms)
             {
                 restart(remaining);
@@ -359,7 +358,8 @@ void Sender::run() noexcept
             health_.observe(sent);
             if (! sent)
                 ++errors_;
-            lateness_.add(clock() - slot);
+            remaining = slot - clock();
+            lateness_.add(-remaining);
         }
         if (interrupted)
             continue;

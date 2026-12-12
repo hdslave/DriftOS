@@ -34,10 +34,14 @@ class PacketClock
 {
 public:
     static constexpr std::int64_t kPeriod = 1'000'000;
-    explicit PacketClock(bool external) noexcept : external_(external) {}
+    explicit PacketClock(bool external, bool multicast = false) noexcept
+        : external_(external), stagger_(external || multicast) {}
     void anchor(std::int64_t now) noexcept { tick_ = now / kPeriod + 1; }
     std::int64_t deadline() const noexcept { return tick_ * kPeriod; }
-    std::int64_t firstSend() const noexcept { return deadline() - kPeriod / 2; }
+    // Direct unicast releases the complete 16-channel tick in one wake.
+    // Keep the existing two wire slots for multicast and external clocks.
+    std::int64_t firstSend() const noexcept { return deadline() - (stagger_ ? kPeriod / 2 : 0); }
+    std::int64_t prepareAt() const noexcept { return firstSend() - (stagger_ ? 150'000 : 350'000); }
     std::uint32_t timestamp(bool first) const noexcept
     {
         return first || external_ ? static_cast<std::uint32_t>((tick_ - 1) * kFrames) : next_;
@@ -62,7 +66,7 @@ public:
 private:
     std::int64_t tick_ = 0;
     std::uint32_t next_ = 0;
-    bool external_;
+    bool external_, stagger_;
 };
 
 // One phase accumulator for both flows. Only the network worker touches this FIFO.

@@ -212,13 +212,14 @@ TEST_CASE("Spante bounds startup latency without trimming ongoing bursts", "[spa
     REQUIRE(converter->resets() == 0);
 }
 
-TEST_CASE("Spante spaces two sends while keeping sample time across late production", "[spante]")
+TEST_CASE("Spante pairs Mac sends and preserves sample time across late production", "[spante]")
 {
     constexpr auto ms = PacketClock::kPeriod;
     PacketClock direct(false);
     direct.anchor(100 * ms);
     CHECK(direct.deadline() == 101 * ms);
-    CHECK(direct.firstSend() == direct.deadline() - ms / 2);
+    CHECK(direct.firstSend() == direct.deadline());
+    CHECK(direct.prepareAt() == direct.deadline() - 350'000);
     auto ts = direct.timestamp(true);
     CHECK(ts == 4800);
     direct.sent(ts);
@@ -229,8 +230,14 @@ TEST_CASE("Spante spaces two sends while keeping sample time across late product
     direct.sent(0xffffffd0u);
     CHECK(direct.timestamp(false) == 0);
 
+    PacketClock multicast(false, true);
+    multicast.anchor(100 * ms);
+    CHECK(multicast.firstSend() == multicast.deadline() - ms / 2);
+    CHECK(multicast.prepareAt() == multicast.firstSend() - 150'000);
     PacketClock external(true);
     external.anchor(100 * ms);
+    CHECK(external.firstSend() == external.deadline() - ms / 2);
+    CHECK(external.prepareAt() == multicast.prepareAt());
     external.sent(external.timestamp(true));
     CHECK_FALSE(external.empty(106 * ms, false));
     CHECK(external.deadline() == 102 * ms);
@@ -268,7 +275,15 @@ TEST_CASE("Spante packs every L24 lane exactly including halfway and invalid inp
                 {
                     const float x = audio[flow * kChannels + c][i];
                     const auto y = std::isfinite(x) ? std::clamp(x * scale, -scale, scale - 1.0f) : 0.0f;
-                    const auto ref = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::nearbyint(static_cast<double>(y))));
+                    // GCC can narrow nearbyint(double(y)) to nearbyintf.
+                    // On the unit ABI that rounds 2097154.75 to 2097154.
+                    // Check nearest-even independently of the math library.
+                    const auto magnitude = std::abs(y);
+                    auto whole = static_cast<std::int32_t>(magnitude);
+                    const float fraction = magnitude - static_cast<float>(whole);
+                    if (fraction > 0.5f || (fraction == 0.5f && (whole & 1)))
+                        ++whole;
+                    const auto ref = static_cast<std::uint32_t>(y < 0 ? -whole : whole);
                     for (int shift : {16, 8, 0})
                         equal &= packet[pos++] == static_cast<std::byte>(ref >> shift);
                 }
@@ -277,7 +292,7 @@ TEST_CASE("Spante packs every L24 lane exactly including halfway and invalid inp
     }
 }
 
-TEST_CASE("Spante can prepare a pair early without changing the source rate", "[spante]")
+TEST_CASE("Spante can prepare a staggered pair early without changing the source rate", "[spante]")
 {
     // An independent 44.1 kHz producer commits 64-frame blocks. Try to
     // convert just after the previous deadline, then retry at the usual
@@ -327,6 +342,69 @@ TEST_CASE("Spante can prepare a pair early without changing the source rate", "[
     CHECK(converter->trimmed() == 0);
     for (std::size_t c = 0; c < out.size(); ++c)
         CHECK(std::abs(out[c].back() - b.samples[c][0]) < 0.0001f);
+}
+
+TEST_CASE("Spante prepares all 16 direct channels through jitter without an extra wake per flow", "[spante]")
+{
+    // A 64-frame producer and a 1 ms network clock start out of phase.
+    // Delay each published block by up to 600 us, with independent clocks.
+    for (const int ppm : {-150, 150})
+    {
+        auto converter = std::make_unique<Converter>(base::kBlockFrames);
+        engine::TrackTap::Block block{};
+        Audio out;
+        for (std::size_t c = 0; c < block.samples.size(); ++c)
+            block.samples[c].fill(static_cast<float>(c + 1) / 32.0f);
+        const double nsPerBlock = 1e9 * base::kBlockFrames / (base::kEngineRate * (1.0 + ppm * 1e-6));
+        std::uint32_t seed = 42;
+        std::int64_t next = 370'000;
+        const auto feed = [&](std::int64_t now) {
+            while (next <= now)
+            {
+                converter->append(block);
+                ++block.index;
+                seed = seed * 1664525u + 1013904223u;
+                next = 370'000 + static_cast<std::int64_t>(block.index * nsPerBlock) + seed % 600'001u;
+            }
+        };
+        PacketClock clock(false);
+        clock.anchor(0);
+        int pairs = 0, early = 0;
+        std::uint32_t expected = 0;
+        for (int tick = 0; tick < 4000; ++tick)
+        {
+            const auto start = tick * PacketClock::kPeriod;
+            feed(start);
+            if (pairs && converter->render(out, static_cast<int>(clock.prepareAt() - start)))
+                ++early;
+            else
+            {
+                feed(clock.prepareAt());
+                if (! converter->render(out))
+                {
+                    feed(clock.deadline());
+                    if (! converter->render(out))
+                    {
+                        REQUIRE(pairs == 0);
+                        clock.empty(clock.deadline(), true);
+                        continue;
+                    }
+                }
+            }
+            const auto ts = clock.timestamp(pairs == 0);
+            if (pairs && ts != expected)
+                FAIL("Discontinuous direct RTP time");
+            expected = ts + kFrames;
+            clock.sent(ts);
+            ++pairs;
+        }
+        CHECK(pairs >= 3997);
+        CHECK(early > pairs / 2);
+        CHECK(converter->resets() == 0);
+        CHECK(converter->trimmed() == 0);
+        for (std::size_t c = 0; c < out.size(); ++c)
+            CHECK(std::abs(out[c].back() - block.samples[c][0]) < 0.0001f);
+    }
 }
 
 TEST_CASE("Spante switches the network tap without replaying buffered tracks", "[spante]")
