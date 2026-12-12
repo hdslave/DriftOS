@@ -25,7 +25,7 @@ void dot(DrawList&, const tokens::Palette&, float x, float y, float size = 8);
 void arcDot(DrawList&, const tokens::Palette&, float cx, float cy, float r, float set, float heard, float size = 8);
 // A vertical fader on a meter x … x + w: the cap at yHeard and a span from ySet.
 void faderMark(DrawList&, const tokens::Palette&, float x, float w, float ySet, float yHeard);
-// A MIXER / OUTPUT SETTING strip's marks (ChannelStripModel::hasLive): the fader, the S and P rings.
+// A MIXER / OUTPUT SETTING strip's marks (ChannelStripModel::hasLive): fader, SEND ring and PAN position.
 void channelStrip(DrawList&, const UiContext&, const ChannelStripModel&, bool classic);
 } // namespace live
 } // namespace gui

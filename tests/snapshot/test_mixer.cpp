@@ -15,14 +15,16 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
 {
 gui::RectF wideChip(int t)
 {
-    const auto well = gui::ChannelStrip::classicWell(t, true);
-    return {well.x, gui::ChannelStrip::mixerLayout(t, true).mute.y + 4.8f, well.w, 32};
+    const auto mute = gui::ChannelStrip::mixerLayout(t, true).mute;
+    constexpr float px = gui::touch::kToCanvas;
+    return {mute.x + px, mute.y + 3 * px, 32 * px, 24 * px};
 }
 
 bool filled(const gui::DrawList& dl, gui::RectF r, std::uint32_t ink)
@@ -69,14 +71,50 @@ TEST_CASE("snapshot.mixer: DARK keeps its palette and draws all sixteen wide cha
     {
         CAPTURE(t);
         const auto ink = fx.shell->state().tracks[t - 1].hasContent ? gui::theme::trackColour(t) : p.text3;
-        CHECK(filled(dl, wideChip(t), ink));
-        if (t != 10) // MIDI activity rather than stereo audio meters
-            CHECK(filled(dl, gui::ChannelStrip::classicWell(t, true), p.surface1));
+        const auto chip = wideChip(t);
+        CHECK(filled(dl, chip, ink));
+        const auto well = gui::ChannelStrip::classicWell(t, true);
+        CHECK(filled(dl, {chip.x, well.y, chip.w, well.h}, p.surface1));
+        // The gap between the two lanes sits over the number, including on MIDI track 10.
+        const float cx = chip.x + chip.w / 2;
+        for (int side : {-1, 1})
+        {
+            CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Fill && c.argb == p.surface3 &&
+                       std::abs(c.rect.h - (well.h - 2 * gui::Meter::kClassicPadding)) < 0.01f &&
+                       std::abs(c.rect.x + c.rect.w / 2 - (cx + side * 5.5f * gui::touch::kToCanvas)) < 0.01f;
+            }));
+        }
     }
     CHECK(std::none_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c)
     {
         return c.op == gui::DrawCmd::Op::Text && (dl.textOf(c) == "MUTE" || dl.textOf(c) == "SOLO");
     }));
+}
+
+TEST_CASE("snapshot.mixer: horizontal pan spans left to right above each meter", "[snapshot][wide-mixer]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS,
+                                      gui::theme::Skin::Light, gui::theme::Skin::Dark);
+    REQUIRE(fx.shell->open("mixer"));
+    const auto& state = fx.shell->state();
+    fx.values.set("track.pan", state.trackScope(1), -64);
+    fx.values.set("track.pan", state.trackScope(3), 64);
+    fx.values.set("midi.mix.pan", state.trackScope(10), 96);
+    const auto& dl = fx.settle();
+    constexpr float px = gui::touch::kToCanvas;
+    for (const auto& [t, offset] : {std::pair{1, -14}, {2, 0}, {3, 14}, {10, 7}})
+    {
+        CAPTURE(t);
+        const auto chip = wideChip(t);
+        const float cx = chip.x + chip.w / 2;
+        CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.w == 2 * px && c.rect.h == 6 * px &&
+                   std::abs(c.rect.x + px - (cx + offset * px)) < 0.01f &&
+                   std::abs(c.rect.y + c.rect.h / 2 - 141 * px) < 0.01f;
+        }));
+    }
 }
 
 TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range", "[snapshot]")
@@ -163,10 +201,14 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
             fx.now += elapsed;
             fx.shell->dispatch(e, fx.now);
         };
-        touch(cx, chipY, gui::touch::kDown);
-        touch(cx, chipY, gui::touch::kUp);
+        // The upper edge of the larger mute target used to be part of the fader.
+        const float volume = fx.values.get("track.volume", scope);
+        const float edgeY = 371 * gui::touch::kToCanvas;
+        touch(cx, edgeY, gui::touch::kDown);
+        touch(cx, edgeY, gui::touch::kUp);
         CHECK(fx.shell->state().selectedTrack == 16);
         CHECK(fx.values.get("track.mute", scope) == 1);
+        CHECK(fx.values.get("track.volume", scope) == volume);
         touch(cx, chipY, gui::touch::kDown);
         touch(cx, chipY, gui::touch::kUp, 550);
         CHECK(fx.values.get("track.solo", scope) == 1);
@@ -222,7 +264,9 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
             for (int t = 1; t <= base::kTracks; ++t)
                 state.tracks[t - 1].muted = t == 6 || (solo && t != 2 && t != 11); // UiSync's effective mute
             const auto& dl = fx.settle();
-            int scales = 0, outlines = 0;
+            const auto meter = gui::ChannelStrip::mixerLayout(2, true, true).meter;
+            const auto chip = wideChip(2);
+            int scales = 0, outlines = 0, rings = 0;
             bool soloTab = false;
             for (const auto& cmd : dl.commands())
             {
@@ -236,9 +280,18 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                         ++scales;
                     }
                 }
-                // A dimmed strip's chip outline: just inside the chip, which is as wide as the meter's well.
-                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.y > 579 &&
-                    cmd.rect.w < gui::ChannelStrip::classicWell(1).w && cmd.argb == gui::theme::palette(skin).playhead)
+                // The larger SEND ring stays on its original axis above PAN.
+                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.x >= meter.x && cmd.rect.right() <= meter.right() &&
+                    cmd.rect.bottom() < meter.y && cmd.radius == cmd.rect.w / 2)
+                {
+                    CHECK(cmd.rect.x + cmd.radius == Catch::Approx(chip.x + chip.w / 2));
+                    CHECK(cmd.rect.w + cmd.strokeWidth == Catch::Approx(22 * gui::touch::kToCanvas));
+                    CHECK(cmd.rect.y + cmd.radius == Catch::Approx(119 * gui::touch::kToCanvas));
+                    ++rings;
+                }
+                // A dimmed strip's chip outline sits just inside its face.
+                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.y > chip.y && cmd.rect.bottom() < chip.bottom() &&
+                    cmd.argb == gui::theme::palette(skin).playhead)
                 {
                     const float cx = cmd.rect.x + cmd.rect.w / 2;
                     for (int t : {2, 6, 11})
@@ -249,7 +302,6 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                     ++outlines;
                 }
             }
-            const auto meter = gui::ChannelStrip::mixerLayout(2, true, true).meter;
             const auto& palette = gui::theme::mixerPalette(skin);
             for (const float db : {-12.0f, -3.0f, 0.0f})
             {
@@ -261,6 +313,7 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 }));
             }
             CHECK(scales == 1);
+            CHECK(rings == 1);
             CHECK(outlines == (solo ? 13 : 0));
             CHECK(soloTab == solo);
             if (skin == gui::theme::Skin::Light)

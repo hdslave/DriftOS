@@ -99,29 +99,28 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     if (m.mute || m.solo)
         dl.fill(r, face);
-    const auto ring = [&](float cy, float amount, bool bipolar, std::string_view letter)
-    {
-        constexpr float radius = 13.4f;
-        if (p.driftos)
-            arc(dl, cx, cy, radius, 0.75f * kPi, 2.25f * kPi, 3.2f, ringWell);
-        else
-        {
-            dl.stroke({cx - radius, cy - radius, 2 * radius, 2 * radius}, ringWell, 3.2f, radius);
-            dl.fill({cx - 11, cy + 8, 22, 8}, face);
-        }
-        const float start = bipolar ? 1.5f * kPi : 0.75f * kPi;
-        const float pos = (0.75f + 1.5f * std::clamp(amount, 0.0f, 1.0f)) * kPi;
-        if (std::abs(pos - start) > 0.02f)
-            ChannelStrip::arc(dl, cx, cy, radius, start, pos, 3.2f, dialInk);
-        if (bipolar)
-            dl.fill({cx - 0.8f, cy - radius - 1, 1.6f, 4}, dialInk);
-        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Label, label, letter);
-    };
     if (! m.midi || m.showMidiSend)
-        ring(193.6f, m.send01, false, "S");
-    ring(235.2f, 0.5f + 0.5f * m.pan, true, "P");
+    {
+        constexpr float radius = kClassicSendRadius, cy = kClassicSendY;
+        dl.stroke({cx - radius, cy - radius, 2 * radius, 2 * radius}, ringWell, 3.2f, radius);
+        dl.fill({cx - 12.8f, cy + 9.6f, 25.6f, 8}, face);
+        constexpr float start = 0.75f * kPi;
+        const float pos = (0.75f + 1.5f * std::clamp(m.send01, 0.0f, 1.0f)) * kPi;
+        if (pos - start > 0.02f)
+            ChannelStrip::arc(dl, cx, cy, radius, start, pos, 3.2f, dialInk);
+        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::ValueS, label, "S");
+    }
+
+    // PAN grows left or right from centre. Keep the centre reference visible when panned.
+    const auto pan = classicPanTrack(well);
+    const float panX = cx + std::clamp(m.pan, -1.0f, 1.0f) * pan.w / 2;
+    dl.fill(pan, mixInk(ringWell, label, 0.28f), 1.6f);
+    dl.fill({cx - 0.8f, pan.y - 1.6f, 1.6f, 6.4f}, label);
+    if (panX != cx)
+        dl.fill({std::min(cx, panX), pan.y, std::abs(panX - cx), pan.h}, dialInk);
+    dl.fill({panX - 1.6f, pan.y - 3.2f, 3.2f, 9.6f}, dialInk);
     if (! m.outAssign.empty() && m.outAssign != "--")
-        dl.text(cx, 253, Align::Centre, TextStyleId::Caption, label, m.outAssign);
+        dl.text(cx, CapMid{244.8f}, Align::Centre, TextStyleId::Caption, label, m.outAssign);
 
     MeterModel level;
     level.trackColours = true;
@@ -132,34 +131,34 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     level.dim = m.mute || m.otherSolo;
     level.volume01 = m.volume01;
+    const auto bars = Meter::classicTrackBars(well);
     if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
     {
-        // Sixteen and twenty-four panel pixels about the axis.
-        const auto area = layout.meter;
         if (p.outlined)
             draw::controlFace(dl, p, well, m.mute ? p.bg : (m.otherSolo ? p.surface1 : p.surface2), 2);
-        Meter::drawMidiActivity(dl, ctx, {cx - 12.8f, area.y, 25.6f, area.h}, m.activity, true);
+        else
+            dl.fill(well, m.mute ? mutedFace : p.surface1, 2);
+        Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
         const float inset = Meter::kClassicFaderInset;
-        dl.fill({cx - 19.2f, area.bottom() - inset - m.volume01 * (area.h - 2 * inset) - 1, 38.4f, 2}, label);
+        dl.fill({cx - 19.2f, well.bottom() - inset - m.volume01 * (well.h - 2 * inset) - 1, 38.4f, 2}, label);
     }
     else
-        Meter::drawClassicMixerBars(dl, ctx, well, level, washedColour);
+        Meter::drawClassicMixerBars(dl, ctx, well, bars, level, washedColour);
 
+    const float readoutY = well.y - 12.8f;
     if (m.showHold && m.midi)
-        midiReadout(dl, cx, 272, label, m.activity);
+        midiReadout(dl, cx, readoutY, label, m.activity);
     else if (m.showHold)
-        Meter::peakReadout(dl, ctx, cx, 272, r.w - 6, m.holdDb, level.dim);
+        Meter::peakReadout(dl, ctx, cx, readoutY, r.w - 6, m.holdDb, level.dim);
 
-    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 32};
+    // A 32 × 24 panel-pixel face on the full 35 × 33 touch target.
+    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
     dl.fill(chip, pad, 3);
     if (m.otherSolo && ! m.mute)
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    if (p.driftos)
-        dl.text(cx, CapMid{chip.y + chip.h / 2}, Align::Centre, TextStyleId::ValueS, numberInk, number);
-    else
-        draw::classicTrackNumber(dl, chip, numberInk, number);
+    draw::classicTrackNumber(dl, chip, numberInk, number);
     live::channelStrip(dl, ctx, m, true);
     if (m.motion != 0)
         MotionBadge::draw(dl, ctx, motionBadge(m.track, true, m.showHold), static_cast<MotionMark>(m.motion));
