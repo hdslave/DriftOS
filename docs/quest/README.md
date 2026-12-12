@@ -145,7 +145,13 @@ Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Sam
 | --- | --- |
 | A pattern holds up to 64 steps: four bars. | A pattern runs for up to 128 steps: eight bars. Each track can also loop its own steps, and each step can have a chance of playing. |
 
-**Try it.** <kbd>BAR 1–4</kbd> selects bars 1 to 4. <kbd>SHIFT</kbd> + <kbd>BAR 1–4</kbd> selects bars 5 to 8. <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> opens LENGTH mode, where the same buttons set the pattern length.
+**Try it · From five bars back to four**
+
+Use <kbd>BAR 1–4</kbd> to select bars 1 to 4 for editing, or <kbd>SHIFT</kbd> + <kbd>BAR 1–4</kbd> for bars 5 to 8. In LENGTH mode, the same buttons set the pattern length.
+
+1. If you’re still in LENGTH mode after setting five bars with <kbd>SHIFT</kbd> + <kbd>BAR 1</kbd>, go straight to step 2. Otherwise, press <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> once to enter LENGTH mode.
+2. **Release <kbd>SHIFT</kbd>**, then press the <kbd>BAR 4</kbd> button on the panel. The pattern now loops after four bars (64 steps).
+3. Press <kbd>BACK</kbd> to exit LENGTH mode.
 
 ### Polymeter and probability
 
