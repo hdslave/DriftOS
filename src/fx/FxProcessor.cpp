@@ -9,6 +9,16 @@
 
 namespace fx
 {
+namespace
+{
+// A block below the sleep threshold for the output (−120 dBFS) on both sides.
+bool quietBlock(const float* l, const float* r) noexcept
+{
+    return dsp::vec::peakAbs(l, base::kBlockFrames) <= FxProcessor::kSleepOutput &&
+           dsp::vec::peakAbs(r, base::kBlockFrames) <= FxProcessor::kSleepOutput;
+}
+} // namespace
+
 FxProcessor::~FxProcessor()
 {
     while (auto* e = takeReleased())
@@ -365,6 +375,9 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         c.triggerMask = 0;
         c.triggerOffset.fill(-1);
     }
+    // Bypassed (or crossfading) the slot's output is the dry signal, so the effect's own output is measured here: a
+    // bypassed slot sleeps only once its effect has gone quiet too, so un-bypassing it later sounds as it would have.
+    bool wetQuiet = true;
     switch (kind_)
     {
     case SlotKind::Insert: // InsertProcessorFull.process_block
@@ -382,7 +395,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
             swap();
         run(l, r, c);
         if (crossfade)
+        {
+            wetQuiet = ! quietIn || quietBlock(l, r);
             ms_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
+        }
         if (tailFx_)
             ringTail(l, r, c); // after the bypass crossfade: BYPASS does not cut the tail
         break;
@@ -418,7 +434,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
             swap();
         run(l, r, c);
         if (crossfade)
+        {
+            wetQuiet = ! quietIn || quietBlock(l, r);
             byp_.crossfade(l, r, dryL_, dryR_, base::kBlockFrames);
+        }
         break;
     }
     }
@@ -435,10 +454,12 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     updateIdle();
     if (quietIn)
     {
+        // An Insert may sleep bypassed (its ms_ Closed); a Send's ms_ is its input mute, which must be Open.
+        const bool mixSteady = kind_ == SlotKind::Insert ? ms_.state() != dsp::MuteSmoother::Ramp
+                                                         : ms_.state() == dsp::MuteSmoother::Open;
         const bool steady = ! idle_ && ! tailFx_ && killPhase_ == 0 && cur_ >= 0 && pend_ == cur_ && hasInstance(cur_) &&
-                            ms_.state() == dsp::MuteSmoother::Open && byp_.state() != dsp::MuteSmoother::Ramp;
-        const bool quietOut = dsp::vec::peakAbs(l, base::kBlockFrames) <= kSleepOutput &&
-                              dsp::vec::peakAbs(r, base::kBlockFrames) <= kSleepOutput;
+                            mixSteady && byp_.state() != dsp::MuteSmoother::Ramp;
+        const bool quietOut = wetQuiet && quietBlock(l, r);
         quietBlocks_ = steady && quietOut ? std::min(quietBlocks_ + 1, kQuietBlocksCap) : 0;
         asleep_ = quietBlocks_ >= kSleepBlocks &&
                   static_cast<std::int64_t>(quietBlocks_) * base::kBlockFrames >=
