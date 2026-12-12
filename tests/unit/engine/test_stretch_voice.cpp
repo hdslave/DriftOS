@@ -72,7 +72,7 @@ TEST_CASE("stretch voice: RESAMPLE plays at project / sample BPM and ignores PIT
 
 TEST_CASE("stretch voice: MASTER TEMPO keeps the pitch and follows the tempo", "[stretch][voice]")
 {
-    for (const char* backend : {"wsola", "pvoc"})
+    for (const char* backend : {"wsola", "pvoc", "two-band"})
     {
         INFO("backend " << backend);
         const TestBuffer buf(sine(44100, 440.0), sine(44100, 440.0));
@@ -219,7 +219,7 @@ TEST_CASE("stretch voice: unknown sample BPM uses the PLY-031 estimate, then fol
 TEST_CASE("stretch voice: a retrigger of a stretched loop is click-free", "[stretch][voice]")
 {
     const TestBuffer buf(sine(44100, 220.0, kRate, 0.5f));
-    for (const char* backend : {"pvoc", "wsola"})
+    for (const char* backend : {"pvoc", "wsola", "two-band"})
     {
         INFO("backend " << backend);
         Rig rig(backend);
@@ -270,4 +270,56 @@ TEST_CASE("stretch voice: scratch release waits for a MASTER TEMPO prime", "[str
     });
     CHECK(rig.voice.stretching());
     CHECK(rig.voice.masterTempoStarts() == 0);
+}
+
+TEST_CASE("stretch voice: a TWO BAND track overrides NONE and keeps its note across preference changes",
+          "[stretch][voice][two-band]")
+{
+    const TestBuffer buf(sine(44100, 110.0));
+    Rig rig("none");
+    rig.voice.setSample(buf.get());
+    const auto out = run(rig.voice, 1500, [&](int b) {
+        rig.bank.beginBlock({});
+        rig.voice.setTempo(60.0, 120.0f);
+        if (b == 0)
+            rig.voice.start(stretchParams(StretchMode::TwoBand, 2400.0f), 0.0f, 0, 1.0f);
+    }, [&](int b) {
+        if (b == 150)
+        {
+            CHECK(rig.voice.stretching());
+            CHECK(rig.voice.playMode() == StretchMode::TwoBand);
+            CHECK(rig.voice.position() == b * kBlockFrames / 2);
+            REQUIRE(rig.bank.select("pvoc"));
+        }
+        if (b == 400)
+            REQUIRE(rig.bank.select("none"));
+    });
+    CHECK(std::abs(frequency(out.mainL, 4410, 80000) - 220.0) < 1.0);
+    CHECK(std::abs(lastAbove(out.mainL, 0.1f) - 88200.0) <= 882.0);
+    CHECK(rig.voice.ended());
+}
+
+TEST_CASE("stretch voice: a live MASTER TEMPO engine change keeps the audible position through a one-shot",
+          "[stretch][voice][two-band]")
+{
+    const auto in = sine(12000, 440.0);
+    const TestBuffer buf(in);
+    Rig rig;
+    rig.voice.setSample(buf.get());
+    const auto out = run(rig.voice, 200, [&](int b) {
+        rig.bank.beginBlock({});
+        rig.voice.setTempo(120.0, 120.0f);
+        if (b == 0)
+            rig.voice.start(stretchParams(StretchMode::MasterTempo), 0.0f, 0, 1.0f);
+    }, [&](int b) {
+        if (b == 50)
+            REQUIRE(rig.bank.select("two-band"));
+        if (b == 150) // the input reader has already reached the end
+            REQUIRE(rig.bank.select("none"));
+    });
+    float error = 0;
+    for (std::size_t i = 1024; i < in.size(); ++i)
+        error = std::max(error, std::abs(in[i] - out.mainL[i]));
+    CHECK(error < 1.0e-5f);
+    CHECK(rig.voice.ended());
 }

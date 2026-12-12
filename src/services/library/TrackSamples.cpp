@@ -183,9 +183,11 @@ void TrackSamples::fail(SceneIndex s, TrackIndex t, const base::Error& e, const 
 void TrackSamples::install(SceneIndex s, TrackIndex t, SampleHandle buffer)
 {
     Slot& sl = slot(s, t);
-    if (sl.buffer == buffer)
+    const auto tempo = buffer ? pool_.tempo(sl.file, sl.rate) : SidecarTempo {};
+    if (sl.buffer == buffer && sl.tempo == tempo)
         return;
     sl.buffer = std::move(buffer);
+    sl.tempo = tempo;
     if (onInstalled)
         onInstalled(s, t, sl.buffer.get());
 }

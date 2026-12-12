@@ -30,7 +30,7 @@ namespace L = layout;
 namespace sc = ::params::display::scales;
 
 constexpr std::string_view kMidiDegreeOffset = "midi.scale.degreeOffset";
-constexpr float kStretchResample = 1.0f, kStretchMasterTempo = 2.0f;
+constexpr float kStretchResample = 1.0f, kStretchMasterTempo = 2.0f, kStretchTwoBand = 5.0f;
 constexpr int kSamplePitchLimit = 24, kMasterTempoPitchLimit = 12;
 // Use equal distances from zero on the display and clamp edits to the playable range below.
 constexpr ColumnSpec kMidiAreaColumn {.label = "AREA", .kind = ColumnSpec::Kind::Integer,
@@ -218,7 +218,8 @@ private:
         const float stretch = midi_ ? 0.0f : trackParam(*host_, "playback.stretch", host_->state().selectedTrack);
         if (stretch == kStretchResample)
             return 0;
-        const int sampleLimit = stretch == kStretchMasterTempo ? kMasterTempoPitchLimit : kSamplePitchLimit;
+        const int sampleLimit =
+            stretch == kStretchMasterTempo || stretch == kStretchTwoBand ? kMasterTempoPitchLimit : kSamplePitchLimit;
         const int first = sc::midiFirstPadDegree(m.area, m.degreeOffset);
         const int minPitch = midi_ ? -m.rootNote : -sampleLimit - m.keyShift;
         const int maxPitch = midi_ ? 127 - m.rootNote : sampleLimit - m.keyShift;

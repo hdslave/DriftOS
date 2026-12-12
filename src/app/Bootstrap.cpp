@@ -274,6 +274,14 @@ int run(hal::PlatformSettings settings)
     engine = std::make_unique<EngineHost>(audio ? format.outputChannels : 2, audio ? format.inputChannels : 0,
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
                                           channelMap, loopLatencyFrames);
+    auto& stretchBank = engine->engine().stretchBank();
+    auto stretchRevision = utility.revision();
+    const auto syncStretch = [&] {
+        const auto name = stretchBackend(&utility);
+        if (name != stretchBank.selected())
+            stretchBank.select(name);
+    };
+    syncStretch();
     const auto sceneProgram = get(settings, "as1_scene_program", "changed");
     using engine::midi_rt::As1SceneProgram;
     if (sceneProgram == "hold")
@@ -762,6 +770,12 @@ int run(hal::PlatformSettings settings)
                 midi->frame(nowMs);
             if (extAudio)
                 extAudio->frame(nowMs);
+            if (stretchRevision != utility.revision())
+            {
+                syncStretch();
+                stretchRevision = utility.revision();
+            }
+            stretchBank.collect();
             utilitySync.frame();
             if (ethernet && ! networkOverride)
                 ethernet->frame(utility, networkOverride);

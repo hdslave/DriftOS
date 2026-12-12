@@ -75,6 +75,7 @@ struct Job
     bool normalize = false;                // REN-010: peak to −1 dBFS
     Output output = Output::Main;          // physical stereo pair for a mix render
     int maxSteps = base::kStepsPerPattern; // BAR MODE (model/BarMode.h): the patterns play at most this many steps
+    std::string stretchBackend = "wsola"; // snapshot of STRETCH ENGINE for all jobs in a batch
 };
 
 struct Rendered
@@ -88,8 +89,14 @@ struct Rendered
     std::vector<std::string> missing; // plug-ins rendered as missing: "<where> <plug-in id>: <why>"
 };
 
-// The decoded buffer the document plays on (scene, track), null = none (TrackSamples::current).
-using SampleLookup = std::function<const dsp::SampleBuffer*(int scene, int track)>;
+// A sample and its file-specific tempo travel together, just as on the live engine.
+struct RenderSample
+{
+    RenderSample(const dsp::SampleBuffer* b, float sourceBpm = 0.0f) : buffer(b), bpm(sourceBpm) {}
+    const dsp::SampleBuffer* buffer;
+    float bpm;
+};
+using SampleLookup = std::function<RenderSample(int scene, int track)>;
 
 // What the render needs to host the job's CLAP plug-ins (app/PluginHost::forRender). Without a registry every PLUGIN
 // slot renders as missing: a PLUGIN track silent, an insert or MASTER slot passing its input, a SEND slot silent. The

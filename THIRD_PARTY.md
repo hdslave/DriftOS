@@ -29,7 +29,9 @@ new dependency and its license to this list when it is added to the project.
 | freesp16 boot menu | [v1.3.0, 6c3b071](https://github.com/freesp16/bootmenu/tree/v1.3.0) with [the VHS patch](tools/launch-transition/bootmenu-v1.3.0.patch); the prebuilt image and its source archive are pinned by SHA-256 in `tools/bundled-bootmenu.tsv` | GPL-3.0-or-later (`licenses/BOOTMENU-LICENSE.txt`); the VHS additions AGPL-3.0-only; its Inter subsets SIL OFL 1.1 (notice in the source archive) | the stick ZIP's `autoexec.bin`: a separate program, not linked, not in this repository | starts the app from the stick, plays the launch transition, unmounts the stick before power-off |
 
 Time-stretch: no third-party library. The MASTER TEMPO backends are the project's own code
-(`src/engine/voice/stretch/`: `pvoc` phase vocoder with its own FFT, `wsola` time-domain, `none` resample only).
+in `src/dsp/stretch/`. They include `pvoc` (phase vocoder), `wsola` (time domain), `none` (resample only)
+and `two-band` (a streaming implementation of tristantinus's SP-16 APP transient-locked two-band WSOLA design,
+ported with the author's permission).
 Signalsmith Stretch (MIT) and Rubber Band (GPLv2+ or a commercial licence from its authors, R2 engine) stay candidates should the device bench and a
 listening test reject the own backends; either would then be vendored at a pinned release and listed above.
 

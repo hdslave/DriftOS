@@ -11,7 +11,7 @@
 //                                           of MASTER TEMPO voices of the previous block, refills the priming budget
 //                    lane(t), tryPrime(), countPlayer(), holdNew(), scratch
 //
-// Backends: dsp::stretch::backends() — "wsola" (own time-domain), "pvoc" (own phase vocoder), "none" (resample only =
+// Backends: dsp::stretch::backends() — "wsola", "pvoc", "two-band" and "none" (resample only =
 // MASTER TEMPO plays as RESAMPLE). The default, provisional until a device bench and a listening test decide:
 // kDefaultBackend. Priming: at most kMaxPrimesPerBlock MASTER TEMPO note starts per block; further starts wait for the
 // next block (≤ 1.45 ms late).
@@ -64,7 +64,8 @@ public:
 
     // ---- audio thread ----
     void beginBlock(const GovernorInput& fx) noexcept;
-    TimeStretcher* lane(int track) noexcept; // null when the backend is "none" or nothing is prepared
+    // TWO BAND tracks can play alongside any MASTER TEMPO engine, including "none".
+    TimeStretcher* lane(int track, bool twoBand = false) noexcept;
     // Track exchange (current scene): tracks a and b swap their stretchers, so each stretched note goes on with its own
     // (the voices swap the rest, VoiceStretch::exchange). A new set keeps the mapping (its lanes are all fresh).
     void exchangeLanes(int a, int b) noexcept;
@@ -100,6 +101,9 @@ private:
     std::string selected_ {kDefaultBackend}; // rt-ok: message thread only
     GovernorConfig config_ {};
 
+    // Stable across preference changes. Also used by MASTER TEMPO when the preference is TWO BAND.
+    std::array<std::unique_ptr<TimeStretcher>, kLanes> twoBand_;
+    int twoBandPull_ = 0;
     base::rt::ObjectSwap<Set> swap_;
     const Set* current_ = nullptr;              // audio thread: swap_.current()
     std::uint64_t block_ = 0;                   // audio thread: blocks begun (the retire clock)

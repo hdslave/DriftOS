@@ -87,7 +87,8 @@ void setField(PlaybackParams& p, PlaybackField field, float value) noexcept
                         : m == 1 ? StretchMode::Resample
                         : m == 2 ? StretchMode::MasterTempo
                         : m == 3 ? StretchMode::Grain
-                                 : StretchMode::Wave;
+                        : m == 4 ? StretchMode::Wave
+                                 : StretchMode::TwoBand;
             break;
         }
         case PlaybackField::GrainJitter:

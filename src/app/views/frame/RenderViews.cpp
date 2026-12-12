@@ -79,6 +79,7 @@ public:
         proto.scene = req.scene & (base::kScenes - 1);
         proto.pattern = req.pattern & (base::kPatterns - 1);
         proto.repeats = std::max(1, req.repeats);
+        proto.stretchBackend = stretchBackend(c_.settings);
         proto.maxSteps = maxPatternSteps(c_.settings); // BAR MODE: as the patterns play
         const int depth = static_cast<int>(std::lround(prefs_.get("render.bitDepth", 0)));
         proto.bitDepth = depth <= 0 ? 16 : depth == 1 ? 24 : 32; // lint-ok: the BIT DEPTH values
@@ -209,7 +210,9 @@ private:
         rd::SampleLookup lookup;
         if (samples != nullptr)
             lookup = [samples](int s, int t) {
-                return samples->tracks().current(base::SceneIndex {s}, base::TrackIndex {t});
+                const base::SceneIndex scene {s};
+                const base::TrackIndex track {t};
+                return rd::RenderSample {samples->tracks().current(scene, track), samples->sourceBpm(scene, track)};
             };
         const auto& job = queue_[static_cast<std::size_t>(status_.index)];
         if (c_.plugins == nullptr)

@@ -1008,6 +1008,25 @@ TEST_CASE("stock project sidecar: a TIME STRETCH GRAIN track exports as OFF and 
     CHECK(project->scenes[0].tracks[2].playback.stretch == model::StretchMode::Off);
 }
 
+TEST_CASE("stock project sidecar: TWO BAND falls back to MASTER TEMPO and restores its mode and lock",
+          "[services][interop][sp16x][stretch]")
+{
+    auto source = model::newProject();
+    source->scenes[0].tracks[6].playback.stretch = model::StretchMode::TwoBand;
+    source->scenes[0].patterns[0].setLock({4, 6, model::LockSlot::Stretch, 5});
+    auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("TWO BAND") != std::string::npos);
+    auto extra = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(extra);
+    auto project = importOf(stock.tree);
+    CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::MasterTempo);
+    REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
+    CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::TwoBand);
+    const auto* lock = project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::Stretch);
+    REQUIRE(lock);
+    CHECK(lock->value == 5);
+}
+
 TEST_CASE("stock project sidecar: a TIME STRETCH WAVE track exports as OFF and comes back WAVE",
           "[services][interop][sp16x][wave]")
 {

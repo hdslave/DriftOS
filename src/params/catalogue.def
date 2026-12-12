@@ -75,7 +75,7 @@ APP_PARAM(PlaybackPitch, APP_ON(Track, Playback, pitchCents, playback.pitchCents
     .lockSlot = model::LockSlot::Pitch, .modelScale = 100.0)
 APP_PARAM(PlaybackStretch, APP_ON(Track, Playback, stretch, playback.stretch),
     .key = "playback.stretch", .label = "TIME STRETCH", .shortLabel = "STRETCH", .group = "PLAYBACK",
-    .type = ParamType::Enum, .minValue = 0, .maxValue = 4, .enumLabels = kStretchLabels, .flags = kLockable,
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 5, .enumLabels = kStretchLabels, .flags = kLockable,
     .midiCc = 14, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Stretch)
 APP_PARAM(PlaybackLoop, APP_ON(Track, Playback, loop, playback.loop),
     .key = "playback.loop", .label = "LOOP", .shortLabel = "LOOP", .group = "PLAYBACK", .type = ParamType::Bool,

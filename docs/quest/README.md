@@ -281,11 +281,15 @@ Six places need something to fill them. DriftOS adds seventeen effects to the st
 
 <img src="img/grain-wave.svg" alt="Left, coloured grains pop across a waveform. Right, a stack of single-cycle waves morphs from sine towards square while a highlight scans through the frames." width="100%">
 
-*Illustration.* GRAIN and WAVE sit in the TIME STRETCH list beside the three stock modes.
+*Illustration.* GRAIN and WAVE are two of the six TIME STRETCH modes.
 
 | Stock | DriftOS |
 | --- | --- |
-| TIME STRETCH is OFF, RESAMPLE or MASTER TEMPO. Samples are WAV or AIFF. | Adds GRAIN, a cloud of short grains, and WAVE, a wavetable oscillator at the pad's pitch. Also loads FLAC and MP3. |
+| TIME STRETCH is OFF, RESAMPLE or MASTER TEMPO. Samples are WAV or AIFF. | Adds GRAIN for granular playback, WAVE for wavetable synthesis and TWO BAND for tempo-synced loops. Also loads FLAC and MP3. |
+
+**Try TWO BAND.** On HOME, turn <kbd>TIME STRETCH</kbd> past WAVE to <kbd>TWO BAND</kbd>. Change the tempo on a loop with drums and bass. The two bands use different grain lengths and line up at each detected hit. Adjust pitch up or down by up to an octave. The project remembers this choice for the track.
+
+To use it for all <kbd>MASTER TEMPO</kbd> tracks, set <kbd>UTILITY</kbd> → <kbd>AUDIO</kbd> → <kbd>STRETCH ENGINE</kbd> to <kbd>TWO BAND</kbd>. That setting lives on the machine and applies to RENDER AUDIO too. The default is WSOLA.
 
 **Try it.** Set a sample track's <kbd>TIME STRETCH</kbd> to <kbd>GRAIN</kbd> or <kbd>WAVE</kbd>. On PLAYBACK, hold <kbd>SHIFT</kbd> for that mode's six knobs.
 
@@ -456,6 +460,7 @@ Once slices are on the steps, one button deals them again.
 **Know before you export to stock**
 
 - **Bars 5 to 8 stay behind.** A stock export includes the first four bars and reports what it left out.
+- **TWO BAND becomes MASTER TEMPO.** The project sidecar restores TWO BAND in DriftOS.
 - **GRAIN and WAVE switch off.** The stock software plays those tracks as TIME STRETCH OFF.
 - **FLAC and MP3 become WAV.** The export converts them.
 - **Most extra effects switch off.** An effect with no stock counterpart, or a plug-in effect, is written as Off. A PLUGIN track is written as a Sample track.
@@ -529,7 +534,7 @@ The ten chapters in one table, with three rows from the smaller changes.
 | Effect types | The stock set | The stock set **plus 17 more** |
 | Plug-ins | None | **CLAP and LV2** instruments and effects |
 | Track types | Sample, Thru, MIDI, TORAIZ AS-1 | Sample, Thru, MIDI, **External Synth**, **PLUGIN** |
-| TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN** and **WAVE** |
+| TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
 | Sample files | WAV, AIFF | Those plus **FLAC** and **MP3** |
 | Randomize sequenced slices | Not available | **RANDOMIZE SLICES**: one press, new slices, same triggers |
 | LFO destinations on a track | 1 | **2** |

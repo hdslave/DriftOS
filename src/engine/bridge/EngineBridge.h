@@ -85,7 +85,8 @@ public:
     // Refcounted objects (a CaptureHub: destroy = its release).
     bool installRaw(InstallKind kind, int scene, int index, const void* object, void (*destroy)(const void*) noexcept) noexcept;
     // A sample for (scene, track): retained here, adopted by the engine (null = clear the slot).
-    bool installSample(int scene, int track, const dsp::SampleBuffer* buffer, bool keepVoice = false) noexcept;
+    bool installSample(int scene, int track, const dsp::SampleBuffer* buffer, bool keepVoice = false,
+                       float sampleBpm = 0.0f) noexcept;
     // Tracks `a` and `b` of `scene` exchanged (bridge/TrackExchange.h; the bundle's scene names the scene). False =
     // the queue is full (the bundle is freed here).
     bool installTrackExchange(std::unique_ptr<TrackExchange> exchange) noexcept;
@@ -139,6 +140,7 @@ private:
     void applySwitch(Engine& e, const SwitchMsg& m) noexcept;
     void applyFx(Engine& e, const FxMsg& m) noexcept;
     bool swapHeld(Held& slot, const InstallMsg& m) noexcept; // retires the old object; false = retire queue full
+    bool postInstall(const InstallMsg& m) noexcept;
     static void freeMsg(const EngineMsg& m) noexcept;        // an install that never reached the engine
 
     Engine& engine_;

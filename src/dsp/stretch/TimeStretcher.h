@@ -32,7 +32,7 @@ using StretcherFactory = std::unique_ptr<TimeStretcher> (*)();
 
 struct BackendEntry
 {
-    std::string_view name; // "wsola", "pvoc", "none"
+    std::string_view name; // "wsola", "pvoc", "none", "two-band"
     StretcherFactory create;
 };
 
@@ -41,6 +41,7 @@ std::span<const BackendEntry> backends() noexcept;
 // The factory of `name`, null when unknown.
 StretcherFactory findBackend(std::string_view name) noexcept;
 
+std::unique_ptr<TimeStretcher> makeTwoBand();
 std::unique_ptr<TimeStretcher> makeWsola();
 std::unique_ptr<TimeStretcher> makePvoc();
 std::unique_ptr<TimeStretcher> makeNone(); // resample only: MASTER TEMPO plays as RESAMPLE

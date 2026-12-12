@@ -457,7 +457,7 @@ TEST_CASE("A.3 Note 0-15, any channel: trigger TRACK n+1")
     CHECK(ons(m, 4).empty());
 }
 
-TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24; M.TMP +/-12)")
+TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24, M.TMP and TWO BAND +/-12)")
 {
     Rig r;
     noteIn(r, 0, 72);
@@ -470,14 +470,20 @@ TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24; M.TMP +/-12
     CHECK(v[0].e.semitones == 24);
     CHECK(v[1].e.semitones == -24);
     CHECK(countMidiOns(r) == 2);
-    REQUIRE(engine::bridge::applyParam(*r.e, params::ParamId::PlaybackStretch,
-                                       base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
-                                       static_cast<float>(model::StretchMode::MasterTempo)));
-    r.clear();
-    noteIn(r, 0, 72);
-    r.blocks(2);
-    REQUIRE(ons(r, 0).size() == 1);
-    CHECK(ons(r, 0)[0].e.semitones == 12);
+    for (const auto mode : {model::StretchMode::MasterTempo, model::StretchMode::TwoBand})
+    {
+        REQUIRE(engine::bridge::applyParam(*r.e, params::ParamId::PlaybackStretch,
+                                           base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
+                                           static_cast<float>(mode)));
+        r.clear();
+        noteIn(r, 0, 72);
+        noteIn(r, 0, 24, 100, 0, 2);
+        r.blocks(2);
+        const auto pitched = ons(r, 0);
+        REQUIRE(pitched.size() == 2);
+        CHECK(pitched[0].e.semitones == 12);
+        CHECK(pitched[1].e.semitones == -12);
+    }
 }
 
 TEST_CASE("A.3 Note Off, mapped/any: releases the voices of the same (port, ch, note)")

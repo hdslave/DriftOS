@@ -504,7 +504,7 @@ footer p + p{margin-top:8px}
   <ul class="stats">
     <li><span class="num" data-stock="64" data-driftos="128">128</span><span class="lab2">steps in a pattern</span><span class="was">stock: 64</span></li>
     <li><span class="num" data-stock="2" data-driftos="6">6</span><span class="lab2">effect devices on a track</span><span class="was">stock: 2</span></li>
-    <li><span class="num" data-stock="3" data-driftos="5">5</span><span class="lab2">time stretch modes</span><span class="was">stock: 3</span></li>
+    <li><span class="num" data-stock="3" data-driftos="6">6</span><span class="lab2">time stretch modes</span><span class="was">stock: 3</span></li>
     <li><span class="num" data-stock="4" data-driftos="5">5</span><span class="lab2">track types</span><span class="was">stock: 4</span></li>
     <li><span class="num" data-stock="0" data-driftos="2">2</span><span class="lab2">plug-in formats</span><span class="was">stock: 0</span></li>
     <li><span class="num" data-stock="1" data-driftos="4">4</span><span class="lab2">screen themes</span><span class="was">stock: 1</span></li>
@@ -850,14 +850,16 @@ footer p + p{margin-top:8px}
   </header>
   <figure class="shot">
     <img src="img/grain-wave.svg" width="960" height="540" loading="lazy" alt="Left, coloured grains pop across a waveform. Right, a stack of single-cycle waves morphs from sine towards square while a highlight scans through the frames.">
-    <figcaption><span class="lab">Illustration</span>GRAIN and WAVE sit in the TIME STRETCH list beside the three stock modes.</figcaption>
+    <figcaption><span class="lab">Illustration</span>GRAIN and WAVE are two of the six TIME STRETCH modes.</figcaption>
   </figure>
   <div class="compare">
     <div class="side stock"><span class="lab">Stock</span><p>TIME STRETCH is OFF, RESAMPLE or MASTER TEMPO. Samples are WAV or AIFF.</p></div>
-    <div class="side drift"><span class="lab">DriftOS</span><p>Adds GRAIN, a cloud of short grains, and WAVE, a wavetable oscillator at the pad's pitch. Also loads FLAC and MP3.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Adds GRAIN for granular playback, WAVE for wavetable synthesis and TWO BAND for tempo-synced loops. Also loads FLAC and MP3.</p></div>
   </div>
   <div class="try">
     <span class="lab">Try it</span>
+    <p>On HOME, turn <kbd>TIME STRETCH</kbd> past WAVE to <kbd>TWO BAND</kbd>. Change the tempo on a loop with drums and bass. The two bands use different grain lengths and line up at each detected hit. Adjust pitch up or down by up to an octave. The project remembers this choice for the track.</p>
+    <p>To use it for all <kbd>MASTER TEMPO</kbd> tracks, set <kbd>UTILITY</kbd> → <kbd>AUDIO</kbd> → <kbd>STRETCH ENGINE</kbd> to <kbd>TWO BAND</kbd>. That setting lives on the machine and applies to RENDER AUDIO too. The default is WSOLA.</p>
     <p>Set a sample track's <kbd>TIME STRETCH</kbd> to <kbd>GRAIN</kbd> or <kbd>WAVE</kbd>. On PLAYBACK, hold <kbd>SHIFT</kbd> for that mode's six knobs.</p>
   </div>
   <figure class="shot screen">
@@ -1065,6 +1067,7 @@ footer p + p{margin-top:8px}
     <h3>Know before you export to stock</h3>
     <ul>
       <li><b>Bars 5 to 8 stay behind.</b> <small>A stock export includes the first four bars and reports what it left out.</small></li>
+      <li><b>TWO BAND becomes MASTER TEMPO.</b> <small>The project sidecar restores TWO BAND in DriftOS.</small></li>
       <li><b>GRAIN and WAVE switch off.</b> <small>The stock software plays those tracks as TIME STRETCH OFF.</small></li>
       <li><b>FLAC and MP3 become WAV.</b> <small>The export converts them.</small></li>
       <li><b>Most extra effects switch off.</b> <small>An effect with no stock counterpart, or a plug-in effect, is written as Off. A PLUGIN track is written as a Sample track.</small></li>
@@ -1162,7 +1165,7 @@ footer p + p{margin-top:8px}
         <tr><th scope="row">Effect types</th><td>The stock set</td><td>The stock set <b>plus 17 more</b></td></tr>
         <tr><th scope="row">Plug-ins</th><td>None</td><td><b>CLAP and LV2</b> instruments and effects</td></tr>
         <tr><th scope="row">Track types</th><td>Sample, Thru, MIDI, TORAIZ AS-1</td><td>Sample, Thru, MIDI, <b>External Synth</b>, <b>PLUGIN</b></td></tr>
-        <tr><th scope="row">TIME STRETCH modes</th><td>OFF, RESAMPLE, MASTER TEMPO</td><td>Those plus <b>GRAIN</b> and <b>WAVE</b></td></tr>
+        <tr><th scope="row">TIME STRETCH modes</th><td>OFF, RESAMPLE, MASTER TEMPO</td><td>Those plus <b>GRAIN</b>, <b>WAVE</b> and <b>TWO BAND</b></td></tr>
         <tr><th scope="row">Sample files</th><td>WAV, AIFF</td><td>Those plus <b>FLAC</b> and <b>MP3</b></td></tr>
         <tr><th scope="row">Randomize sequenced slices</th><td>Not available</td><td><b>RANDOMIZE SLICES</b>: one press, new slices, same triggers</td></tr>
         <tr><th scope="row">LFO destinations on a track</th><td>1</td><td><b>2</b></td></tr>

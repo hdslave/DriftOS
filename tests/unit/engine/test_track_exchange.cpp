@@ -224,11 +224,10 @@ TEST_CASE("track exchange: another scene's tables change, the live lanes do not"
     r.installScene(0);
     r.installScene(3);
     r.samples(0);
-    r.samples(3);
+    REQUIRE(r.b->installSample(3, 0, r.bufA, false, 120.0f));
+    REQUIRE(r.b->installSample(3, 1, r.bufB, false, 90.0f));
     auto* inst = new SilentInstrument();
     REQUIRE(r.b->installRaw(InstallKind::Instrument, 3, 0, inst, &destroyInstrument));
-    r.e->stretchBank().setSampleTempo(3, 0, 120.0f);
-    r.e->stretchBank().setSampleTempo(3, 1, 90.0f);
     r.run(1);
     r.pad(0, 100);
     r.run(4);

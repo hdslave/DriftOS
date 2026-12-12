@@ -187,6 +187,7 @@ struct InstallMsg
     std::uint8_t scene = 0, index = 0;
     const void* object = nullptr;
     void (*destroy)(const void*) noexcept = nullptr; // frees `object` off the audio thread (null for samples)
+    float sampleBpm = 0; // install together with the sample, 0 = estimate from length
 };
 
 // Change the armed actions as a unit. Tracks outside changed keep their actions.

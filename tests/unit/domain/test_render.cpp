@@ -45,9 +45,9 @@ std::unique_ptr<model::Project> project()
     return p;
 }
 
-Rendered run(const model::Project& p, const Job& job, const Burst& b)
+Rendered run(const model::Project& p, const Job& job, const Burst& b, float bpm = 0.0f)
 {
-    OfflineRender r(p, job, [&](int s, int t) { return s == 0 && t == 0 ? b.buffer : nullptr; });
+    OfflineRender r(p, job, [&](int s, int t) { return RenderSample {s == 0 && t == 0 ? b.buffer : nullptr, bpm}; });
     int guard = 0;
     while (r.step(256) && ++guard < 100000)
     {
@@ -222,4 +222,42 @@ TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo s
     // Not enough free tracks: refused.
     std::vector<model::SampleRef> many(free.size() + 1, refs[0]);
     CHECK_FALSE(placeOnTracks(bus.project(), 1, many));
+}
+
+TEST_CASE("render: STRETCH ENGINE applies to MASTER TEMPO, TWO BAND stays per track", "[stretch]")
+{
+    Burst b(33075);
+    auto* samples = dsp::writableChannel(b.buffer, 0);
+    for (int i = 0; i < b.buffer->frames; ++i)
+        samples[i] = 0.5f * std::sin(static_cast<float>(i) * 0.01f);
+    auto p = project();
+    p->scenes[0].patterns[0].length = 4;
+    auto& playback = p->scenes[0].tracks[0].playback;
+    playback.stretch = model::StretchMode::MasterTempo;
+    playback.pitchCents = 700;
+    Job job;
+    job.stretchBackend = "two-band";
+    const auto global = run(*p, job, b);
+    CHECK(peak(global.left, 1000, 15000) > 0.05f);
+    job.stretchBackend = "none";
+    const auto resampled = run(*p, job, b);
+    CHECK_FALSE(global.left == resampled.left);
+    playback.stretch = model::StretchMode::TwoBand;
+    CHECK((run(*p, job, b).left == global.left));
+}
+
+TEST_CASE("render: TWO BAND uses the source tempo with the sample", "[stretch]")
+{
+    Burst b(22050);
+    auto p = project();
+    auto& scene = p->scenes[0];
+    scene.patterns[0].length = 12;
+    for (int step : {4, 8})
+        scene.patterns[0].cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Off;
+    scene.tracks[0].playback.stretch = model::StretchMode::TwoBand;
+    // At 120 BPM a half-second source tagged 180 lasts 0.75 s. Tagged 90 it lasts 0.375 s.
+    const auto longer = run(*p, Job {}, b, 180.0f);
+    const auto shorter = run(*p, Job {}, b, 90.0f);
+    CHECK(peak(longer.left, 24000, 30000) > 0.05f);
+    CHECK(peak(shorter.left, 24000, 30000) < 0.001f);
 }

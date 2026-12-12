@@ -225,6 +225,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   SHIFT held, it asks before replacing the shown pattern. Live MIDI IN keys on a MIDI or External Synth track play through its
   effects too; REC records the keys as you played them. MIDI FX are saved in native projects and in the sidecar of
   SP-16 projects, and SP-16 APP's MIDI FX load with its projects.
+- **TIME STRETCH → TWO BAND** adapts tristantinus's SP-16 APP master tempo algorithm for streaming playback.
+  On HOME, turn TIME STRETCH past WAVE to use it on one sample track. Longer grains carry the bass, shorter grains
+  carry the highs, and both line up at detected hits. Pitch stays independent of tempo over ±12 semitones.
+  For all MASTER TEMPO tracks, choose **UTILITY → AUDIO → STRETCH ENGINE → TWO BAND**. WSOLA remains the default.
+  Playback and RENDER AUDIO use the sample’s saved BPM, then its bar count, and estimate the tempo from length if neither is available.
+  The track mode saves with the project. The engine preference stays on the machine and also applies to RENDER AUDIO.
+  A stock SP-16 reads TWO BAND as MASTER TEMPO. DriftOS restores TWO BAND from the project sidecar.
 - **TIME STRETCH GRAIN and WAVE** from tristantinus's SP-16 APP, ported with the author's permission. Set TIME STRETCH
   on a sample track to GRAIN to play its sample as a cloud of short grains, or to WAVE to play its region as a
   wavetable oscillator at the pad's pitch. Hold SHIFT on PLAYBACK for each mode's knobs: GRAIN has JITTER, SPEED,
@@ -831,7 +838,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
 - [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
-- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed SP-16 APP and gave permission for its features to be ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN and WAVE time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
+- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed SP-16 APP and gave permission for its features to be ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
 - [hdslave](https://github.com/hdslave) created the DRIFTOS theme and original app artwork.
 
 ## License

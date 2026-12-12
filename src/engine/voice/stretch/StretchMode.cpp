@@ -40,6 +40,7 @@ StretchPlan planFor(StretchMode mode, double projectBpm, double sampleBpm, float
         case StretchMode::Resample:
             p.rate = known ? project / sampleBpm : 1.0;
             break;
+        case StretchMode::TwoBand:
         case StretchMode::MasterTempo:
         {
             const float m = kMasterTempoMaxCents;

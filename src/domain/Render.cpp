@@ -178,6 +178,7 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     if (job.source != Source::Track)
         for (const auto port : kMixPorts)
             config.topology.outputs |= engine::bit(port);
+    r.engine->stretchBank().select(job.stretchBackend);
     r.engine->prepare(config);
     r.bridge = std::make_unique<eb::EngineBridge>(*r.engine);
     r.sync = std::make_unique<EngineSync>(*r.bridge, r.engine->fx());
@@ -188,7 +189,10 @@ OfflineRender::OfflineRender(const model::Project& project, const Job& job, cons
     for (auto& i : r.in)
         i = r.silence.data();
     if (samples)
-        r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) { r.bridge->installSample(s, t, samples(s, t)); });
+        r.sync->setSampleHook([&r, samples](const model::Project&, int s, int t) {
+            const auto sample = samples(s, t);
+            r.bridge->installSample(s, t, sample.buffer, false, sample.bpm);
+        });
     r.sync->installProject(*r.project);
     hostPlugins(plugins);
 

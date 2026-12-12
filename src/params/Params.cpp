@@ -31,7 +31,7 @@ constexpr std::string_view kDirectOutLabels[] = {"OFF",   "USB1-2", "USB3-4", "U
                                                  "USB 3", "USB 4",  "USB 5",  "USB 6",  "USB 7",  "USB 8"};
 constexpr std::string_view kHeadphoneLabels[] = {"MASTER", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                                  "3",      "4",      "5",      "6",      "7",      "8"};
-constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO", "GRAIN", "WAVE"};
+constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO", "GRAIN", "WAVE", "TWO BAND"};
 constexpr std::string_view kWaveFrameLabels[] = {"AUTO", "256", "512", "1024", "2048", "4096"};
 constexpr double kStretchCcModes = 2.0; // the last TIME STRETCH mode CC 14 reaches (MASTER TEMPO)
 constexpr std::string_view kCurveLabels[] = {"LINEAR", "CURVE"};

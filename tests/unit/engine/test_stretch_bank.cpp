@@ -59,6 +59,34 @@ TEST_CASE("stretch bank: select queues a set, the audio thread installs it, coll
     CHECK(lines.size() == 1);
 }
 
+TEST_CASE("stretch bank: TWO BAND follows track exchanges and shares its lane with MASTER TEMPO", "[stretch][bank]")
+{
+    StretcherBank bank;
+    bank.prepare(44100.0, 64);
+    auto* a = bank.lane(0, true);
+    auto* b = bank.lane(1, true);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a != b);
+    CHECK(a != bank.lane(0));
+    REQUIRE(bank.select("two-band"));
+    {
+        base::rt::ScopedRealtimeThread realtime;
+        bank.exchangeLanes(0, 1);
+        bank.beginBlock({});
+    }
+    CHECK(bank.lane(0) == b);
+    CHECK(bank.lane(1) == a);
+    CHECK(bank.lane(1, true) == a);
+    REQUIRE(bank.select("none"));
+    bank.beginBlock({});
+    CHECK(bank.lane(1) == nullptr);
+    CHECK(bank.lane(1, true) == a);
+    a->setRatios(0.25, 2.0);
+    a->reset();
+    CHECK(a->framesNeeded(64) <= bank.scratchFrames());
+}
+
 TEST_CASE("stretch bank: two primes per block, sample tempos per scene and track", "[stretch][bank]")
 {
     StretcherBank bank;

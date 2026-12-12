@@ -451,6 +451,15 @@ const dsp::SampleBuffer* SamplePool::find(const fs::path& file, double engineRat
     return it != files_.end() ? it->second.buffer : nullptr;
 }
 
+SidecarTempo SamplePool::tempo(const fs::path& file, double engineRate) const
+{
+    const auto it = files_.find(keyOf(file, engineRate));
+    if (it == files_.end())
+        return {};
+    const auto& info = it->second.info;
+    return {info.sidecarBpm, info.sidecarBars};
+}
+
 bool SamplePool::uses(const fs::path& file) const
 {
     const std::string path = file.lexically_normal().string();

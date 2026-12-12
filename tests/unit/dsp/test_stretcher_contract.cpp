@@ -1,5 +1,4 @@
-// test_stretcher_contract: every TimeStretcher in dsp::stretch::backends() — the own backends "pvoc" and
-// "wsola", and "none" — keeps the TimeStretcher contract:
+// Every TimeStretcher in dsp::stretch::backends() keeps the same contract:
 //   - consumption: Σ framesNeeded(n) / Σ n → 1 / timeRatio (steady state within 0.1 %), for time ratios 0.5–2
 //   - length: a finite input comes out timeRatio times as long, within 1 %
 //   - pitch: a 440 Hz sine stays at 440 Hz ± 1 Hz at every time ratio, and moves to 440·pitchScale ± 1 Hz
@@ -33,13 +32,13 @@ template <typename F> void forEachBackend(F&& f)
         f(std::string(e.name), *s);
         ++n;
     }
-    CHECK(n >= 3); // pvoc, wsola, none
+    CHECK(n >= 4); // pvoc, wsola, none, two-band
 }
 } // namespace
 
 TEST_CASE("test_stretcher_contract: the own backends and none are listed", "[contracts][stretch]")
 {
-    for (const char* name : {"pvoc", "wsola", "none"})
+    for (const char* name : {"pvoc", "wsola", "none", "two-band"})
     {
         INFO(name);
         CHECK(dsp::stretch::findBackend(name) != nullptr);
@@ -215,5 +214,147 @@ TEST_CASE("test_stretcher_contract: wsola at 1.0x plays the input frame for fram
             worst = std::max({worst, std::fabs(o.l[j] - l[k]), std::fabs(o.r[j] - r[k])});
         }
         CHECK(worst < 1.0e-6f);
+    }
+}
+
+TEST_CASE("TWO BAND: bass stays in tune and the crossover keeps its level", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    for (const double hz : {55.0, 110.0})
+    {
+        const auto in = sine(88200, hz);
+        const double pitch = std::exp2(7.0 / 12.0);
+        s->setRatios(1.25, pitch);
+        s->reset();
+        const auto o = run(*s, in, in, 88200);
+        CHECK_FALSE(o.allocated);
+        CHECK(std::abs(frequency(o.l, 5000, 83000) - hz * pitch) < 0.5);
+        CHECK(std::abs(20.0 * std::log10(rms(o.l, 5000, 83000) * std::sqrt(8.0))) < 1.0);
+    }
+}
+
+TEST_CASE("TWO BAND: the bass overlap keeps its level at maximum stretch and pitch", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    s->setRatios(4.0, 2.0);
+    s->reset();
+    const auto in = sine(44100, 55.0);
+    const auto o = run(*s, in, in, 54000);
+    double quietest = 1.0;
+    for (std::size_t i = 6000; i < 52000; i += 128)
+        quietest = std::min(quietest, rms(o.l, i, i + 401)); // one 110 Hz cycle
+    CHECK(quietest > 0.34);
+}
+
+TEST_CASE("TWO BAND: pitched stereo hits stay on the timeline across block and ring boundaries", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    const int hits[] = {0, 4999, 12113, 18757, 32580, 46080, 54321, 65536, 87777, 99123};
+    constexpr int frames = 110000;
+    std::vector<float> l(frames), r(frames);
+    for (const int hit : hits)
+    {
+        l[static_cast<std::size_t>(hit)] = 1.0f;
+        r[static_cast<std::size_t>(hit)] = -0.25f;
+    }
+    for (const auto time : {0.5, 1.0, 1.25, 2.0})
+    {
+        INFO(time);
+        s->setRatios(time, time == 1.0 ? 1.0 : 2.0);
+        s->reset();
+        const int length = static_cast<int>(frames * time);
+        const auto a = run(*s, l, r, length, 64);
+        s->reset();
+        const auto b = run(*s, l, r, length, 37);
+        CHECK_FALSE(a.allocated);
+        CHECK((a.l == b.l));
+        CHECK((a.r == b.r));
+        int loud = 0;
+        for (std::size_t i = 0; i < a.l.size(); ++i)
+            loud += std::abs(a.l[i]) > 0.5f ? 1 : 0;
+        CHECK(loud == static_cast<int>(std::size(hits)));
+        for (const int hit : hits)
+        {
+            const auto at = static_cast<std::size_t>(std::lround(hit * time));
+            const auto peak = a.l[at] > 0.5f ? at : at + 1;
+            CHECK(a.l[peak] == Catch::Approx(1.0f));
+            CHECK(a.r[peak] == Catch::Approx(-0.25f));
+        }
+        if (time == 1.0)
+        {
+            CHECK(a.l == l);
+            CHECK(a.r == r);
+        }
+    }
+}
+
+TEST_CASE("TWO BAND: mono and stereo agree after reset, including the cheaper tier", "[stretch][two-band]")
+{
+    auto mono = dsp::stretch::makeTwoBand();
+    auto stereo = dsp::stretch::makeTwoBand();
+    mono->prepare(48000, 64, 1);
+    stereo->prepare(48000, 64, 2);
+    const auto in = sine(96000, 200.0);
+    for (const int tier : {0, 1})
+    {
+        for (auto* s : {mono.get(), stereo.get()})
+        {
+            s->setQuality(tier);
+            s->reset();
+            s->setRatios(0.25, 0.5);
+        }
+        const auto a = run(*mono, in, {}, 22050);
+        const auto b = run(*stereo, in, in, 22050);
+        CHECK((a.l == b.l));
+        CHECK(a.l == b.r);
+        CHECK(rms(a.r, 0, 22050) == 0.0);
+        CHECK(finite(a.l));
+    }
+}
+
+TEST_CASE("TWO BAND: stereo cancellation does not lose pitch or collapse the side signal", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    for (double hz : {55.0, 110.0, 440.0})
+    {
+        INFO(hz);
+        const auto left = sine(88200, hz);
+        auto right = left;
+        for (auto& x : right)
+            x = -x;
+        s->setRatios(1.25, 1.0);
+        s->reset();
+        const auto out = run(*s, left, right, 88200);
+        CHECK(std::abs(frequency(out.l, 5000, 83000) - hz) < 0.5);
+        CHECK(std::abs(20.0 * std::log10(rms(out.l, 5000, 83000) * std::sqrt(8.0))) < 1.0);
+        float mid = 0.0f;
+        for (std::size_t i = 0; i < out.l.size(); ++i)
+            mid = std::max(mid, std::abs(out.l[i] + out.r[i]));
+        CHECK(mid < 1.0e-6f);
+    }
+}
+
+TEST_CASE("TWO BAND: an attack after a short silent lead-in stays on time", "[stretch][two-band]")
+{
+    auto s = dsp::stretch::makeTwoBand();
+    s->prepare(kRate, 64, 2);
+    for (const int hit : {1, 73, 256, 511, 707})
+    {
+        std::vector<float> in(4096);
+        in[static_cast<std::size_t>(hit)] = 1.0f;
+        for (const double time : {0.25, 1.25, 4.0})
+        {
+            CAPTURE(hit, time);
+            s->setRatios(time, 2.0);
+            s->reset();
+            const auto out = run(*s, in, in, 8192);
+            const auto pos = static_cast<std::size_t>(hit * time);
+            CHECK(std::max(out.l[pos], out.l[pos + 1]) == Catch::Approx(1.0f));
+            CHECK(std::count_if(out.l.begin(), out.l.end(), [](float x) { return x > 0.5f; }) == 1);
+        }
     }
 }
