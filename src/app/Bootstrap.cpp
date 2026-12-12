@@ -550,6 +550,15 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
+        {
+            gui::MessageRequest notice;
+            notice.icon = gui::glyph::Kind::Caution;
+            notice.title = "PROJECT RECOVERY";
+            notice.lines = {warning};
+            notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
+            gui->shell().showMessage(std::move(notice));
+        }
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)

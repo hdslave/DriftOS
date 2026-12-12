@@ -54,6 +54,23 @@ std::string uniqueName(std::string name, std::set<std::string>& used)
             return c;
 }
 
+// Check the whole destination before creating it. A case-sensitive ZIP can hold two names that
+// would overwrite one another on a stick, including the scene identifier written after the samples.
+Result<void> checkSampleNames(const StockPackage& package)
+{
+    std::set<std::string> names;
+    if (package.scenePack)
+        names.emplace(kScenePackIdEntry);
+    for (const auto& file : package.files)
+    {
+        if (! isPlainEntryName(file.name))
+            return Result<void>::failure("Invalid package file name", file.name);
+        if (! names.insert(lower(file.name)).second)
+            return Result<void>::failure("Conflicting file names in package: " + file.name);
+    }
+    return {};
+}
+
 // Only stock playback URLs are sample references. Another app's nodes may use the same property name.
 template <typename F>
 void visitPlayback(Node& project, F& f)
@@ -197,6 +214,8 @@ Result<StockPackage> readPackage(std::span<const std::byte> bytes)
         out.projectSidecar = std::move(it->data);
         out.files.erase(it);
     }
+    if (auto checked = checkSampleNames(out); ! checked)
+        return checked.error();
     return out;
 }
 
@@ -342,6 +361,8 @@ fs::path importFolder(const StockPackage& package, const fs::path& samplesRoot, 
 
 Result<Node> unpackSamples(const StockPackage& package, const fs::path& folder)
 {
+    if (auto checked = checkSampleNames(package); ! checked)
+        return checked.error();
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec)

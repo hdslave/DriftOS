@@ -485,7 +485,7 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
 struct Tally
 {
     std::map<std::pair<bool, int>, int> noSlot; // (midi kind, LockSlot) → locks the stock cannot hold
-    int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0;
+    int changes = 0, cellExtras = 0, clamped = 0, sampleVelocity = 0, invalidTracks = 0;
 };
 
 model::Trig trigOf(const StepRecord& rec)
@@ -688,6 +688,11 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
     {
         if (lk.step >= kStepCount)
             continue;
+        if (lk.track >= scene.tracks.size())
+        {
+            ++tally.invalidTracks;
+            continue;
+        }
         const bool midi = isMidi(scene.tracks[lk.track].type);
         if (! covered(midi ? midiLockRules() : sampleLockRules(), lk.slot))
             ++tally.noSlot[{midi, static_cast<int>(lk.slot)}];
@@ -940,6 +945,8 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
 
 void reportTally(Ctx& c, const Tally& t)
 {
+    if (t.invalidTracks > 0)
+        c.lost("Step locks", std::to_string(t.invalidTracks) + " locks", "", "invalid track number", Doc);
     for (const auto& [key, n] : t.noSlot)
         c.lost("Step locks", std::to_string(n) + " locks", "",
                std::string("no stock slot for this parameter on a ") + (key.first ? "MIDI" : "sample") + " track",
@@ -1000,7 +1007,7 @@ void countWritten(MigrationReport& r, const model::Project& p, const Samples& sa
                     }
             }
             for (const auto& lock : pat.locks)
-                if (lock.step < kStepCount)
+                if (lock.step < kStepCount && lock.track < base::kTracks)
                     ++n.locks;
                 else
                     ++n.droppedLocks;

@@ -202,7 +202,7 @@ public:
         ++revision_;
         if (! r)
             return done(false, r.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
@@ -584,7 +584,7 @@ private:
         ++revision_;
         if (! r)
             return done(false, r.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     // A free bundle name for an import: "<name>", "<name> 2", …
@@ -613,7 +613,7 @@ private:
         ++revision_;
         if (! im)
             return done(false, im.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     // OPEN of a freesp16 v1 bundle: v2 cannot read v1's format, so the stock project it was imported from (by name and
@@ -668,7 +668,7 @@ private:
         ++revision_;
         if (! r)
             return done(false, r.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     fs::path pathOf(const ProjectEntry& e) const

@@ -367,3 +367,26 @@ TEST_CASE("package: do not overwrite a foreign sidecar even when the entry uses 
     REQUIRE(base::os::writeFileSynced(file.string(), duplicate.value()));
     CHECK_FALSE(checkPackageReplacement(file, foreign));
 }
+
+TEST_CASE("package: conflicting sample names are refused before any extraction", "[services][interop][project-io]")
+{
+    StockPackage pack;
+    pack.projectEntry = "Song.prj";
+    pack.project.type = "ProjectData";
+    pack.files = {{"Intro.wav", bytes("intro"), 0}, {"Kick.wav", bytes("first"), 0}, {"kick.WAV", bytes("last"), 0}};
+    auto archive = writePackage(pack);
+    REQUIRE(archive);
+    CHECK_FALSE(readPackage(archive.value()));
+    const auto folder = fs::path(APP_ARTIFACT_DIR) / "services" / "ambiguous-pack";
+    fs::remove_all(folder);
+    CHECK_FALSE(unpackSamples(pack, folder));
+    CHECK_FALSE(fs::exists(folder));
+    pack.scenePack = Node {"ScenePackId", {}, {}};
+    pack.files.back().name = "UID.SPID";
+    CHECK_FALSE(unpackSamples(pack, folder));
+    CHECK_FALSE(fs::exists(folder));
+    pack.files.back().name = "Kick (1).wav";
+    REQUIRE(unpackSamples(pack, folder));
+    CHECK(fs::file_size(folder / "Kick.wav") == 5);
+    CHECK(fs::file_size(folder / "Kick (1).wav") == 4);
+}
