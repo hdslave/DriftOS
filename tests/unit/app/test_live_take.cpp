@@ -949,6 +949,85 @@ TEST_CASE("live take: a LIVE ARM the engine's message queue has no room for is r
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
+TEST_CASE("live take: a full queue at screen open retries LIVE mode and RETRO before REC")
+{
+    Rig rig(scratch("retro-resume"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.load(0, 5, "other"));
+    REQUIRE(rig.cmd("track.copy", 0, 5, 1));
+    const auto& live = host.engine().sampling().live();
+    const auto fill = [&] {
+        int posted = 0;
+        while (posted < 10000 && host.bridge().transport(engine::TransportCmd::SetTempo, 120.0))
+            ++posted;
+        REQUIRE(posted < 10000);
+    };
+    fill();
+    REQUIRE(rig.cmd("live.screen", 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 1));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, 0));
+    CHECK_FALSE(rig.cmd("live.arm", 0, 3));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    REQUIRE(host.engine().sampling().hub() == rig.view().hub);
+    CHECK(live.mode());
+    CHECK(live.retro());
+    CHECK(live.lengthIndex() == 2);
+
+    // With a hub already installed, a setting lost on the way to the engine must reach it before the next arm,
+    // even when REC arrives before the next UI frame.
+    fill();
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveRetro, 0));
+    REQUIRE(rig.cmd("sampling.set", gui::screens::kLiveLength, 4));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    runBlock(host);
+    CHECK_FALSE(live.retro());
+    CHECK(live.lengthIndex() == 6);
+    CHECK(rig.status().liveArmAck.load() == 1);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Armed);
+
+    // A missed STOP goes through before the next REC, once there is space in the queue.
+    fill();
+    REQUIRE(rig.cmd("live.disarm"));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Idle);
+    // Close and immediately reopen before the queued arm reaches the engine. Keep its slot until the echo.
+    REQUIRE(rig.cmd("live.arm", 0, 4));
+    fill();
+    REQUIRE(rig.cmd("live.screen", 0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    CHECK_FALSE(rig.cmd("track.paste", 0, 4, 1));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    rig.settle();
+    CHECK(live.mode());
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Idle);
+    REQUIRE(rig.cmd("track.paste", 0, 4, 1));
+    REQUIRE(rig.cmd("live.arm", 0, 3));
+    runBlock(host);
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Armed);
+
+    // Closing the screen must still cancel the arm if the queue was full when the user left.
+    fill();
+    REQUIRE(rig.cmd("live.screen", 0));
+    for (int i = 0; i < 8; ++i)
+        runBlock(host);
+    rig.settle();
+    runBlock(host);
+    CHECK_FALSE(live.mode());
+    CHECK(static_cast<cap::LiveState>(rig.status().liveState.load()) == cap::LiveState::Idle);
+}
+
 TEST_CASE("live take: following AUDIO IN, the ring view's bars run at the followed tempo the BPM readout shows, steady "
           "while the follower steers the block's tempo")
 {

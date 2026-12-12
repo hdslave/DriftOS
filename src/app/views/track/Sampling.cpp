@@ -42,6 +42,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -107,6 +108,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     Shared& sh;
     cap::CaptureHub* hub = nullptr; // our reference (the engine's slot holds its own)
     bool installed = false, projectResetPending = false;
+    std::bitset<gui::screens::kSamplingSettings> pendingSettings;
+    bool disarmPending = false, closePending = false, openPending = false;
+    bool screenPending = false, monitorPending = false;
     std::array<float, gui::screens::kSamplingSettings> settings = gui::screens::kSamplingDefaults;
     std::uint32_t builtSeq = 0, builtLiveSeq = 0;
     std::uint32_t seenLiveSeq = 0;            // the newest finished live take noted (or forgotten: a new project)
@@ -175,7 +179,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         hub->retain(); // the engine slot's reference (a full queue gives it back through the destroy function)
         installed = br->installRaw(engine::bridge::InstallKind::CaptureHub, 0, 0, hub, &cap::releaseCaptureHub);
         if (installed)
-            sendAll();
+            pendingSettings.set();
     }
     // A full queue must not let the next REC see the previous project. Retry before arming
     // and on each frame, in FIFO order with the rest of the sampler controls.
@@ -190,7 +194,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (! ensureHub())
             return false;
         installHub();
-        return (installed || bridge() == nullptr) && resetProjectIfNeeded();
+        return (installed || bridge() == nullptr) && flushControls();
     }
     // RETRO takes bars that have already played, so the ring must be filling before REC: with RETRO on and LIVE
     // SAMPLING open the hub is allocated and installed now, not on the first arm.
@@ -200,31 +204,54 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             ready();
     }
 
-    void send(SamplingSetting s) const
+    bool postSetting(SamplingSetting s) const
     {
         const int v = setting(s);
         switch (s)
         {
-        case gui::screens::kSmpSource: control(ControlId::SamplingSource, static_cast<float>(v)); break;
-        case gui::screens::kSmpThreshold: control(ControlId::SamplingThreshold, static_cast<float>(v)); break;
-        case gui::screens::kSmpLength: control(ControlId::SamplingLength, static_cast<float>(v)); break;
-        case gui::screens::kSmpQuantize: control(ControlId::SamplingQuantize, static_cast<float>(v)); break;
+        case gui::screens::kSmpSource: return control(ControlId::SamplingSource, static_cast<float>(v));
+        case gui::screens::kSmpThreshold: return control(ControlId::SamplingThreshold, static_cast<float>(v));
+        case gui::screens::kSmpLength: return control(ControlId::SamplingLength, static_cast<float>(v));
+        case gui::screens::kSmpQuantize: return control(ControlId::SamplingQuantize, static_cast<float>(v));
         case gui::screens::kLiveLength:
-            control(ControlId::LiveLength,
-                    static_cast<float>(kLiveLengthIndex[static_cast<std::size_t>(std::clamp(v, 0, 5))]));
-            break;
-        case gui::screens::kLiveLoopAfterRec: control(ControlId::LiveLoopAfterRec, 0, v != 0); break;
-        case gui::screens::kLiveNudge: control(ControlId::LiveNudge, static_cast<float>(v)); break;
-        case gui::screens::kLiveRetro: control(ControlId::LiveRetro, 0, v != 0); break;
-        default: break; // live.track: the session's own
+            return control(ControlId::LiveLength,
+                           static_cast<float>(kLiveLengthIndex[static_cast<std::size_t>(std::clamp(v, 0, 5))]));
+        case gui::screens::kLiveLoopAfterRec: return control(ControlId::LiveLoopAfterRec, 0, v != 0);
+        case gui::screens::kLiveNudge: return control(ControlId::LiveNudge, static_cast<float>(v));
+        case gui::screens::kLiveRetro: return control(ControlId::LiveRetro, 0, v != 0);
+        default: return true; // live.track: the session's own
         }
     }
-    void sendAll() const
+    void send(SamplingSetting s)
     {
-        for (int s = 0; s < gui::screens::kSamplingSettings; ++s)
-            send(static_cast<SamplingSetting>(s));
+        pendingSettings.set(static_cast<std::size_t>(s), ! postSetting(s));
     }
-    void monitor() const { control(ControlId::Monitor, 0, samplingOpen || liveOpen); }
+    // A full bridge may accept the hub but only some of its controls. Retry just the missing values on the
+    // message thread, before REC and on each frame. A close must still cancel the old arm on a quick reopen.
+    bool flushControls()
+    {
+        if (! resetProjectIfNeeded())
+            return false;
+        const auto post = [this](bool& pending, ControlId id, bool on) {
+            if (pending)
+                pending = ! control(id, 0, on);
+            return ! pending;
+        };
+        if (! post(disarmPending, ControlId::LiveDisarm, false) || ! post(closePending, ControlId::LiveMode, false) ||
+            ! post(openPending, ControlId::LiveMode, true) ||
+            ! post(screenPending, ControlId::SamplingScreen, samplingOpen) ||
+            ! post(monitorPending, ControlId::Monitor, samplingOpen || liveOpen))
+            return false;
+        if (pendingSettings.any())
+            for (std::size_t i = 0; i < pendingSettings.size(); ++i)
+                if (pendingSettings[i])
+                {
+                    if (! postSetting(static_cast<SamplingSetting>(i)))
+                        return false;
+                    pendingSettings.reset(i);
+                }
+        return true;
+    }
 
     // ---- takes ----
     Take* takeOf(int scene, int track)
@@ -1221,7 +1248,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         if (hub != nullptr && ! installed)
             installHub();
-        resetProjectIfNeeded();
+        flushControls();
         // The SOURCE's channels of the external interface are converted whatever THRU tracks use (the ring, the
         // monitor and the meters read them, PRE-ROLL and LIVE SAMPLING need their past).
         if (auto* ext = sh.ctx.extAudio)
@@ -1450,15 +1477,14 @@ void registerSampling(UiRouter& r, Shared& sh)
     };
     r.addCommand("sampling.screen", [part](const gui::UiCommand& c) {
         part->samplingOpen = c.a != 0;
-        part->control(ControlId::SamplingScreen, 0, part->samplingOpen);
-        part->monitor();
+        part->screenPending = part->monitorPending = true;
+        part->flushControls();
         return true;
     });
     r.addCommand("sampling.record", [part](const gui::UiCommand& c) {
         if (! part->ready())
             return false;
-        part->control(ControlId::SamplingRec, 0, true, c.b & (base::kScenes - 1), c.a & (base::kTracks - 1));
-        return true;
+        return part->control(ControlId::SamplingRec, 0, true, c.b & (base::kScenes - 1), c.a & (base::kTracks - 1));
     });
     r.addCommand("sampling.stop", [part](const gui::UiCommand& c) {
         part->control(ControlId::SamplingRec, 0, false, c.b & (base::kScenes - 1), c.a & (base::kTracks - 1));
@@ -1536,11 +1562,17 @@ void registerSampling(UiRouter& r, Shared& sh)
     });
     r.addCommand("live.screen", [part](const gui::UiCommand& c) {
         part->liveOpen = c.a != 0;
-        part->control(ControlId::LiveMode, 0, part->liveOpen);
-        part->retroRing();
+        part->openPending = part->liveOpen;
         if (! part->liveOpen)
-            part->armRequested = false; // LIVE off disarms (a running take completes: the status shows it)
-        part->monitor();
+        {
+            part->closePending = true;
+            // Keep protecting an arm in flight until the engine acknowledges it. LIVE off leaves a running take alone.
+            if (part->bridge() == nullptr)
+                part->armRequested = false;
+        }
+        part->monitorPending = true;
+        part->flushControls();
+        part->retroRing();
         return true;
     });
     r.addCommand("live.arm", [part](const gui::UiCommand& c) {
@@ -1557,8 +1589,10 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("live.disarm", [part](const gui::UiCommand&) {
-        part->control(ControlId::LiveDisarm, 0);
-        part->armRequested = false;
+        part->disarmPending = true;
+        part->flushControls();
+        if (part->bridge() == nullptr)
+            part->armRequested = false;
         return true;
     });
     r.addCommand("live.nudge", [part](const gui::UiCommand& c) {
