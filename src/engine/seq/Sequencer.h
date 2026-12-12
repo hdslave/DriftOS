@@ -289,13 +289,8 @@ private:
     void applyCut() noexcept;
     void clearSources() noexcept;
 
-    struct GenShot
-    {
-        bool play = false, bare = false;
-        bool voice = false; // the cell's own hit (PLAY or ADD): voices an empty or PARAM step
-        std::uint8_t velocity = 100, ratchet = 0; // ratchet: the burst, for a hit the cell voices
-    };
-    GenShot genShot(int scene, int track, bool stored, int phase, int span, GenClock clock) const noexcept;
+    bool generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span,
+                      GenClock clock) const noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     bool stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).

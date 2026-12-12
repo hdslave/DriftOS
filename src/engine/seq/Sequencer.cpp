@@ -101,17 +101,19 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
         genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] & static_cast<std::uint16_t>(~bit));
 }
 
-Sequencer::GenShot Sequencer::genShot(int scene, int track, bool stored, int phase, int span, GenClock clock) const noexcept
+bool Sequencer::generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span,
+                             GenClock clock) const noexcept
 {
-    const auto d = decide(generative(scene, track), stored, phase, span, clock, seed_, starts_);
-    GenShot s;
-    s.play = d.play;
-    s.bare = d.bare;
-    s.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
-    // The cell sounds a hit itself on an empty step (bare) and, under PLAY and ADD, on a PARAM step: both may burst.
-    s.voice = d.hit && d.play && generative(scene, track).route != 1;
-    s.ratchet = static_cast<std::uint8_t>(std::clamp(d.burst, 0, 8));
-    return s;
+    const auto d = decide(spec, stored, phase, span, clock, seed_, starts_);
+    if (d.bare || (d.hit && spec.route != 1 && cell.kind == notes::NoteKind::LockOnly))
+    {
+        cell.kind = notes::NoteKind::On;
+        cell.velocity = static_cast<std::uint8_t>(d.velocity);
+        // PatternBuilder resolves the step's count lock and saved count. Only an unset count accepts BURST.
+        if (cell.retrigCount == 0)
+            cell.retrigCount = static_cast<std::uint8_t>(d.burst);
+    }
+    return d.play;
 }
 
 void Sequencer::clearSuppress() noexcept
@@ -577,25 +579,13 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
         {
             const int t = std::countr_zero(tracks);
             const bool stored = (pd->stepTracks[static_cast<std::size_t>(s)] >> t & 1u) != 0;
-            const auto clock = GenClock::at(gridAt - w.runStart);
-            const auto shot = genShot(w.scene, t, stored, s, len, clock);
-            if (! stored && ! shot.play)
-                continue;
             StepCell c = row[static_cast<std::size_t>(t)];
-            // PatternBuilder keeps the step's own locks and timing even without a stored trigger.
-            const bool sounded = shot.bare || (shot.voice && c.kind == notes::NoteKind::LockOnly);
-            if (sounded)
-            {
-                c.kind = notes::NoteKind::On;
-                c.velocity = shot.velocity;
-            }
             const int off = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
             const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
             const bool future = at >= hi;
-            const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
-            if (future && (! zeroVelocity || at >= scanHi))
+            if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if ((segMoved_ >> t & 1u) == 0)
             {
@@ -606,6 +596,13 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
+            // Only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
+            const auto& spec = generative(w.scene, t);
+            const bool play =
+                spec.enabled ? generateStep(c, spec, stored, s, len, GenClock::at(gridAt - w.runStart)) : stored;
+            const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
+            if ((! stored && ! play) || (future && ! zeroVelocity))
+                continue;
             if (current)
             {
                 if (suppress != nullptr && (*suppress)[static_cast<std::size_t>(t)][s])
@@ -621,7 +618,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                     continue;
                 }
             }
-            if (! shot.play)
+            if (! play)
                 continue;
             const int frame = frameAt(at, p0, ppf); // the switcher's rounding (boundary contract)
             if (! future && frame >= frameEnd)
@@ -648,7 +645,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.ducks = c.kind != notes::NoteKind::LockOnly;
             e.locks = locks;
             e.dry = dry;
-            e.ratchet = sounded ? shot.ratchet : static_cast<std::uint8_t>(0);
+            e.ratchet = c.retrigCount;
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
             if (gate > 0.0f)

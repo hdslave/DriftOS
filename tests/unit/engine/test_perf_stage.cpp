@@ -287,3 +287,37 @@ TEST_CASE("perf.stage: ratchets of a gated track pair every note with an Off; a 
             }
         }
 }
+
+TEST_CASE("perf.stage: a pad choke cuts a generated burst armed within the same block", "[perf][generative][choke]")
+{
+    seq::PerfStage s;
+    engine::notes::NoteRouter router;
+    router.prepare();
+    router.setChoke(0, 1, 3);
+    router.setChoke(0, 2, 3);
+    Block b(kFastBpm);
+    auto step = stepEvent(1, 0);
+    step.ratchet = 8;
+    s.setRetrig(0, 1, 1, 0);
+    NoteEvent pad{};
+    pad.track = 2;
+    pad.velocity = 100;
+    pad.kind = NoteKind::On;
+    pad.source = NoteSource::Pad;
+    pad.frame = 25;
+    if (GENERATE(false, true))
+    {
+        REQUIRE(router.push(pad));
+        REQUIRE(router.push(step));
+    }
+    else
+    {
+        REQUIRE(router.push(step));
+        REQUIRE(router.push(pad));
+    }
+    s.process(b.ctx, b.timing, router);
+    router.process();
+    s.afterRouter(router);
+    CHECK(retrigFrames(router, 1) == std::vector<int>{10, 20});
+    CHECK_FALSE(s.retrig.pending(1));
+}

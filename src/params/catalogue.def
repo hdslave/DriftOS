@@ -579,7 +579,7 @@ APP_PARAM(SeqGenPart, APP_ON(Track, GenerativeSettings, part, seq.gen.part),
     .minValue = 0, .maxValue = 3, .enumLabels = kGenPartLabels, .scope = ParamScope::Track)
 APP_PARAM(SeqGenWoggle, APP_ON(Track, GenerativeSettings, woggle, seq.gen.woggle),
     .key = "seq.gen.woggle", .label = "WOGGLE", .shortLabel = "WOGGLE", .group = "GENERATE", .type = ParamType::Integer,
-    .minValue = 0, .maxValue = 100, .defaultValue = 40, .unit = "%", .scope = ParamScope::Track)
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
 APP_PARAM(SeqGenRate, APP_ON(Track, GenerativeSettings, rate, seq.gen.rate),
     .key = "seq.gen.rate", .label = "RATE", .shortLabel = "RATE", .group = "GENERATE", .type = ParamType::Enum,
     .minValue = 0, .maxValue = 5, .defaultValue = 3, .enumLabels = kGenRateLabels, .scope = ParamScope::Track)

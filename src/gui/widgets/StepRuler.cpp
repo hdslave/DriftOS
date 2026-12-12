@@ -49,7 +49,8 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             dl.fill(mark, c.kind == StepKind::Full ? m.colour : theme::withOpacity(m.colour, 0.5f));
         const float spacing = StepGrid::kPitch *
                               kRetrigSteps[std::clamp(c.retrigSpeed, 0, static_cast<int>(std::size(kRetrigSteps)) - 1)];
-        const int repeats = std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
+        const int repeats =
+            c.kind == StepKind::Param ? 1 : std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
         for (int r = 1; r < repeats; ++r)
         {
             const float rx = x + spacing * static_cast<float>(r);

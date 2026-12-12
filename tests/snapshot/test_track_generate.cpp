@@ -138,6 +138,94 @@ gui::screens::GenerateView makeDemoView(bool enabled, int route, int part)
 }
 } // namespace
 
+TEST_CASE("GENERATE starts with three controls and reveals the selected modules", "[snapshot][generative]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    REQUIRE(sh.open("track.generate"));
+    auto shows = [&](std::string_view label)
+    {
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == label)
+                return true;
+        return false;
+    };
+    snapshot::writePpm(snapshot::render(fx.settle()), APP_ARTIFACT_DIR "/generate-screen-euclidean.ppm");
+    CHECK(shows("EUCLIDEAN"));
+    CHECK(shows("ZULARIC"));
+    CHECK(shows("WOGGLE CLOCK MOD"));
+    CHECK_FALSE(shows("GHOST"));
+    CHECK_FALSE(shows("BURST"));
+    CHECK_FALSE(shows("SEED"));
+    tap(sh, 840, 300, fx.now + 100);
+    fx.settle();
+    CHECK(shows("GHOST"));
+    CHECK(shows("BEMBE"));
+    CHECK(shows("CLOSE"));
+    CHECK_FALSE(shows("BURST"));
+    tap(sh, 1170, 234, fx.now + 100);
+    fx.settle();
+    CHECK(shows("BURST"));
+    CHECK(shows("GHOST"));
+    CHECK_FALSE(shows("BEMBE"));
+    tap(sh, 530, 234, fx.now + 100);
+    fx.settle();
+    CHECK_FALSE(shows("GHOST"));
+    CHECK(shows("BURST"));
+    tap(sh, 1170, 234, fx.now + 100);
+    fx.settle();
+    CHECK_FALSE(shows("BURST"));
+    CHECK(shows("EUCLIDEAN"));
+}
+
+TEST_CASE("GENERATE accepts touches at the enlarged edges and leaves gaps inactive", "[snapshot][generative]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    const auto scope = sh.state().trackScope();
+    REQUIRE(sh.open("track.sequence"));
+    fx.settle();
+    auto touch = [&](float x, float y)
+    {
+        tap(sh, x, y, fx.now + 100);
+        fx.settle();
+    };
+
+    touch(1212, 356);
+    REQUIRE(sh.current().id == "track.generate");
+    touch(100, 204);
+    CHECK(fx.values.get("seq.gen.on", scope) == 1);
+    touch(476, 204);
+    CHECK(fx.values.get("seq.gen.route", scope) == 2);
+    touch(352, 348);
+    CHECK(fx.values.get("seq.gen.hits", scope) == 3);
+
+    touch(840, 300); // add Zularic
+    touch(380, 264);
+    CHECK(fx.values.get("seq.gen.cell", scope) == 1);
+    touch(252, 244); // name between the arrows
+    touch(380, 272); // gap above the part rows
+    CHECK(fx.values.get("seq.gen.cell", scope) == 1);
+    touch(184, 264);
+    CHECK(fx.values.get("seq.gen.cell", scope) == 0);
+
+    const auto& cols = sh.strip().model().columns;
+    touch(1088, 264); // add Woggle
+    REQUIRE(cols[4].spec != nullptr);
+    touch(1088, 272); // just below CLOSE
+    CHECK(cols[4].spec != nullptr);
+    touch(448, 264);
+    CHECK(cols[3].spec == nullptr);
+    touch(1248, 264);
+    CHECK(cols[4].spec == nullptr);
+    touch(1060, 204);
+    CHECK(sh.current().id == "track.sequence");
+}
+
 TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive controls", "[snapshot][generative]")
 {
     snapshot::ShellFixture fx(false);
@@ -199,9 +287,10 @@ TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive c
     tap(sh, 196, 392); // center hub of Euclidean wheel toggles back on
     CHECK(fx.values.get("seq.gen.on", scope) == 1.0f);
 
-    // Route & Part pills + Zularic matrix row tap
+    // Woggle is already configured. Add Zularic alongside it, then choose a part.
     tap(sh, 330, 176); // GATE (middle segment of kRouteSeg {208,152,252,48})
     CHECK(fx.values.get("seq.gen.route", scope) == 1.0f);
+    tap(sh, 540, 234); // + ZULARIC
     tap(sh, 450, 350); // ECHO row in Zularic 4-part matrix
     CHECK(fx.values.get("seq.gen.part", scope) == 1.0f);
 
@@ -279,12 +368,15 @@ TEST_CASE("GENERATE protects hidden cells and fixed preset values", "[snapshot][
     CHECK(values.get("seq.gen.cell", scope) == 6);
     tap(sh, 336, 231, 1560);
     CHECK(values.get("seq.gen.cell", scope) == 7);
-    tap(sh, 145, 592, 1600);
+    tap(sh, 176, 592, 1600); // right edge of the first step
     REQUIRE(toggles == 1);
+    tap(sh, 182, 592, 1650); // gap between steps 1 and 2
     tap(sh, 145 + 9 * 72, 592, 1700);
     tap(sh, 145 + 14 * 72, 592, 1800);
     CHECK(toggles == 1);
-    tap(sh, 885, 176, 1900);
+    tap(sh, 885, 212, 1850); // gap below WRITE STEPS
+    CHECK(writes == 0);
+    tap(sh, 885, 204, 1900);
     CHECK(writes == 1);
     v.enabled = false;
     tap(sh, 885, 176, 2000);

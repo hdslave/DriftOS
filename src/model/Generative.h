@@ -83,7 +83,7 @@ struct GenerativeSettings
     int length = 16; // steps in the cell, 1–32; 0 = the track's loop (or the pattern)
     int rotate = 0; // 0–31, steps the cell is turned
     GenPart part = GenPart::Body;
-    int woggle = 40;  // 0–100, how far the chaos moves hits and rotation
+    int woggle = 0;  // 0–100, how far the chaos moves hits and rotation
     int rate = 3;     // 0–5: 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars
     int smooth = 35;  // 0–100, slew between chaos samples (0 = a hard step)
     int disturb = 30; // 0–100, mix toward a second random kick

@@ -76,6 +76,10 @@ const T& defaultOf()
 template <typename T>
 cbor::Value encodeValue(const T& v, const T& def);
 
+// Older GENERATE maps omitted WOGGLE at 40%. Keep that meaning for a missing tag in a saved
+// generator, and always write the depth when saving one. An absent generator stays plain Euclidean.
+inline constexpr int kWoggleTag = 6;
+
 template <model::Reflected S, int OmitTag = 0>
 cbor::Value encodeStruct(const S& s, const S& def)
 {
@@ -87,7 +91,7 @@ cbor::Value encodeStruct(const S& s, const S& def)
                 return;
             const auto& value = s.*(field.member);
             const auto& d = def.*(field.member);
-            if (! (value == d))
+            if (! (value == d) || (std::is_same_v<S, model::GenerativeSettings> && field.tag == kWoggleTag))
                 out.map().emplace_back(field.tag, encodeValue(value, d));
         });
     if constexpr (model::HasUnknown<S>)
@@ -190,6 +194,9 @@ void decodeStruct(const cbor::Value& in, S& out, Path& path, DecodeReport& repor
         report.warn(path.text, "not a map (kept the defaults)");
         return;
     }
+    if constexpr (std::is_same_v<S, model::GenerativeSettings>)
+        if (in.find(kWoggleTag) == nullptr)
+            out.woggle = 40;
     for (const auto& [key, value] : in.asMap())
     {
         if (! key.isInt())

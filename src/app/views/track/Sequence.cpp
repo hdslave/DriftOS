@@ -7,6 +7,8 @@
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
 #include "dsp/SampleBuffer.h"
+#include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/Sequencer.h"
 #include "gui/core/Popup.h"
@@ -64,7 +66,7 @@ struct SequencePart
     Shared& sh;
     gui::screens::SequenceView view;
     gui::screens::GenerateView genView;
-    base::StepMask retrigLocked; // steps of the shown track with a RETRIGGER CNT lock
+    base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
 
     int sliceCount(int t, const model::Track& track) const noexcept
     {
@@ -86,7 +88,8 @@ struct SequencePart
         view.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
         view.maxBars = sh.maxSteps() / base::kStepsPerBar;
         view.programmed.reset();
-        retrigLocked.reset();
+        stepCounts.reset();
+        view.stepOffsets.reset();
         view.generative = false;
         const auto& cells = pat.cells[static_cast<std::size_t>(t)];
         for (int s = 0; s < base::kStepsPerPattern; ++s)
@@ -97,7 +100,11 @@ struct SequencePart
             v.kind = kindOf(c.trig);
             if (c.trig != model::Trig::Off)
                 view.programmed.set(static_cast<std::size_t>(s));
-            v.offset48 = c.offset;
+            if (c.retrig != 0)
+                stepCounts.set(static_cast<std::size_t>(s));
+            if (c.offset != 0)
+                view.stepOffsets.set(static_cast<std::size_t>(s));
+            v.offset48 = c.offset != 0 ? c.offset : seq.offset;
             v.retrigCount = c.retrig > 0 ? c.retrig : seq.retriggerCount;
             v.retrigSpeed = seq.retriggerSpeed;
         }
@@ -108,11 +115,14 @@ struct SequencePart
             auto& v = view.cells[l.step & (base::kStepsPerPattern - 1)];
             v.locked = true;
             if (l.slot == model::LockSlot::Offset)
+            {
                 v.offset48 = static_cast<int>(std::lround(l.value));
+                view.stepOffsets.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
+            }
             else if (l.slot == model::LockSlot::RetriggerCount)
             {
                 v.retrigCount = static_cast<int>(std::lround(l.value));
-                retrigLocked.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
+                stepCounts.set(static_cast<std::size_t>(l.step & (base::kStepsPerPattern - 1)));
             }
             else if (l.slot == model::LockSlot::RetriggerSpeed)
                 v.retrigSpeed = static_cast<int>(std::lround(l.value));
@@ -160,6 +170,7 @@ struct SequencePart
         view.genPart = spec.part;
         view.genRoute = spec.route;
         view.genWoggle = spec.woggle;
+        view.genBurst = spec.burst;
         for (int phase = 0; phase < view.loopLength; ++phase)
         {
             const int s = view.loopStart + phase;
@@ -173,7 +184,7 @@ struct SequencePart
             else if (d.bare || (d.hit && spec.route != 1 && cell.kind == StepKind::Param))
             {
                 cell.kind = StepKind::Full;
-                if (d.burst >= 2 && ! retrigLocked[static_cast<std::size_t>(s)]) // a RETRIGGER CNT lock wins
+                if (d.burst >= 2 && ! stepCounts[static_cast<std::size_t>(s)])
                     cell.retrigCount = d.burst;
             }
         }
@@ -189,6 +200,7 @@ struct SequencePart
         const auto& gen = track.seq.gen;
 
         genView = {};
+        genView.projectGeneration = sh.bus().generation();
         genView.patternLength = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
         namespace tl = model::trackloop;
         const auto ti = static_cast<std::size_t>(t);
@@ -333,6 +345,7 @@ struct SequencePart
                     static_cast<std::uint8_t>(voiced ? d.velocity : std::clamp<int>(cells[su].velocity, 1, 127));
                 const auto* count = pat.lock(s, t, model::LockSlot::RetriggerCount);
                 const int repeats = count                    ? static_cast<int>(std::lround(count->value))
+                                    : cells[su].retrig != 0  ? cells[su].retrig
                                     : voiced && d.burst >= 2 ? d.burst
                                                              : track.seq.retriggerCount;
                 if (repeats > 1)
@@ -482,6 +495,21 @@ void registerSequence(UiRouter& r, Shared& sh)
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
     });
+    // A module can affect two controls. Restore the plain rhythm as one undoable edit, keeping
+    // the shared seed, clock settings, underlying Euclidean values and all programmed steps.
+    r.addCommand("seq.gen.remove",
+                 [part](const gui::UiCommand& c)
+                 {
+                     if (c.a < 0 || c.a >= base::kTracks || (c.b != 0 && c.b != 1))
+                         return false;
+                     const bool zularic = c.b == 0;
+                     const auto scope = base::Scope::ofTrack(base::SceneIndex{part->sh.scene()}, base::TrackIndex{c.a});
+                     auto change = std::make_unique<edit::CommandGroup>(zularic ? "REMOVE ZULARIC" : "REMOVE WOGGLE");
+                     for (const auto id : {zularic ? params::ParamId::SeqGenCell : params::ParamId::SeqGenWoggle,
+                                           zularic ? params::ParamId::SeqGenPart : params::ParamId::SeqGenBurst})
+                         change->add(std::make_unique<edit::SetParam>(id, scope, 0.0, edit::Coalesce::No));
+                     return part->sh.bus().execute(std::move(change));
+                 });
     r.addCommand("seq.gen.print", [part](const gui::UiCommand& c) {
         const auto where = part->at(c.a);
         const auto& gen = part->sh.project().scenes[static_cast<std::size_t>(where.scene)]

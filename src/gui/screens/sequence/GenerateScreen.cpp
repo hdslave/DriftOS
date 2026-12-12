@@ -1,16 +1,6 @@
-// GENERATE (model/Generative.h): dedicated alternate generative sequencer screen — a Zularic Repetitor Euclidean
-// rhythm wheel driven by a clocked Wogglebug patched directly into the DriftOS step sequencer.
-// Template full, context bar trackContext. Parent: track.sequence (or the caller screen when opened via SHIFT+HOLD).
-//   - Top bar: ACTIVE (seq.gen.on) toggle lamp, ROUTE (PLAY / GATE / ADD), PART (BODY / ECHO / GHOST / HALF),
-//     WRITE STEPS (seq.gen.print), and STEP | GENERATE mode switcher (one tap back to track.sequence).
-//   - Left module (ZULARIC · the CELL's name): circular polygon wheel with inner stored-step orbit, live playhead
-//   spoke,
-//     interactive center hub (tap toggles ACTIVE), perimeter touch rotation, and 4-part Zularic family matrix (tap
-//     any row to switch part).
-//   - Right module (WOGGLEBUG · CLOCKED CV): dual oscilloscope trace (stepped S&H + slewed/disturbed CV), clock tick
-//     LEDs, burst trigger markers, and 4 live telemetry tiles (tap SEED tile to cycle LINK / 1..16).
-//   - Bottom strip: 16-step interaction bar comparing STORED triggers vs ROUTED OUTPUT per step; tap an active step to
-//     toggle its stored trigger in the pattern (or use the physical step keys).
+// GENERATE starts with a Euclidean wheel and the step sequencer. Zularic (cells and parts)
+// and Woggle (clock modulation and bursts) can be explored independently or together.
+// Opening a panel only changes the controls. Removing a configured module is an undoable edit.
 #include "gui/screens/sequence/GenerateView.h"
 
 #include "gui/core/Layout.h"
@@ -42,34 +32,55 @@ using Kind = hal::ControlEvent::Kind;
 constexpr float kTwoPi = 6.283185307179586f;
 constexpr float kHalfPi = 1.5707963267948966f;
 
-// Top control bar (y 152..200, h 48, 12 lpx gutters across 16..1264)
-constexpr RectF kActiveBtn {16, 152, 180, 48};
-constexpr RectF kRouteSeg {208, 152, 252, 48};
-constexpr RectF kPartSeg {472, 152, 308, 48};
-constexpr RectF kWriteBtn {792, 152, 200, 48};
-constexpr RectF kModeSeg {1004, 152, 260, 48};
+// The top controls are 35 px high on the 800 x 480 panel.
+constexpr RectF kActiveBtn{16, 152, 180, 56};
+constexpr RectF kRouteSeg{208, 152, 276, 56};
+constexpr RectF kRouteHint{496, 152, 284, 56};
+constexpr RectF kWriteBtn{792, 152, 200, 56};
+constexpr RectF kModeSeg{1004, 152, 260, 56};
+constexpr float kTopMid = kActiveBtn.y + kActiveBtn.h * 0.5f;
 
-// Main twin instrument modules (y 212..540, h 328)
-constexpr RectF kWheelPanel {16, 212, 612, 328};
-constexpr RectF kCellPicker{128, 212, 232, 38};
-constexpr RectF kWogglePanel {648, 212, 616, 328};
-constexpr float kWheelCx = 196, kWheelCy = 392, kWheelOuterR = 112, kWheelInnerR = 76, kWheelHubR = 36;
-constexpr RectF kPartMatrix {364, 256, 248, 268};
+constexpr RectF kWheelPanel{16, 216, 612, 328};
+constexpr RectF kWogglePanel{648, 216, 616, 328};
+// The header keys share their full painted bounds with the touch handler.
+constexpr RectF kZularicButton{444, 220, 172, 48};
+constexpr RectF kWoggleButton{1080, 220, 172, 48};
+constexpr float kHeaderMid = kZularicButton.y + kZularicButton.h * 0.5f;
+constexpr RectF kPrevArrow{124, 220, 64, 48};
+constexpr RectF kNextArrow{320, 220, 64, 48};
+constexpr RectF addCard(int i) noexcept
+{
+    return {kWogglePanel.x, kWogglePanel.y + 170.0f * static_cast<float>(i), kWogglePanel.w, 158};
+}
+constexpr RectF rhythmButton(int i) noexcept
+{
+    return {662 + 149.0f * static_cast<float>(i % 4), 276 + 66.0f * static_cast<float>(i / 4), 140, 60};
+}
+constexpr RectF adjustButton(int row, int side) noexcept
+{
+    return {348.0f + 200.0f * static_cast<float>(side), 280.0f + 88.0f * static_cast<float>(row), 68, 72};
+}
+constexpr std::string_view kAdjustKeys[] = {"seq.gen.hits", "seq.gen.length", "seq.gen.rotate"};
+constexpr std::string_view kAdjustNames[] = {"HITS", "LENGTH", "ROTATE"};
+constexpr std::string_view kRouteHints[] = {"Play the generated rhythm", "Keep matching steps only",
+                                            "Fill gaps between steps"};
+constexpr float kWheelCx = 196, kWheelCy = 404, kWheelOuterR = 112, kWheelInnerR = 76, kWheelHubR = 36;
+constexpr RectF kPartMatrix{364, 276, 248, 258};
 constexpr RectF partRowRect(int i) noexcept
 {
-    return {kPartMatrix.x, kPartMatrix.y + 68.0f * static_cast<float>(i), kPartMatrix.w, 60.0f};
+    return {kPartMatrix.x, kPartMatrix.y + 66.0f * static_cast<float>(i), kPartMatrix.w, 60.0f};
 }
 
-constexpr RectF kScope {668, 252, 576, 172};
+constexpr RectF kScope{668, 276, 576, 152};
 constexpr RectF telemetryRect(int i) noexcept
 {
-    return {668.0f + 146.0f * static_cast<float>(i), 436.0f, 138.0f, 88.0f};
+    return {668.0f + 146.0f * static_cast<float>(i), 440.0f, 138.0f, 88.0f};
 }
 
 // Bottom 16-step interaction strip (y 552..632, h 80)
 constexpr RectF kStepPanel {16, 552, 1248, 80};
 constexpr RectF kBarTag {24, 560, 84, 64};
-constexpr float kStepX0 = 116, kStepPitch = 72, kStepW = 60;
+constexpr float kStepX0 = 114, kStepPitch = 72, kStepW = 64;
 constexpr RectF stepCellRect(int n) noexcept
 {
     return {kStepX0 + kStepPitch * static_cast<float>(n), 560.0f, kStepW, 64.0f};
@@ -79,6 +90,15 @@ constexpr std::string_view kRouteLabels[3] = {"PLAY", "GATE", "ADD"};
 constexpr std::string_view kPartLabels[4] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr std::string_view kModeLabels[2] = {"STEP", "GENERATE"};
 constexpr const char* kRateNames[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
+enum Focus
+{
+    Active,
+    Route,
+    Zularic,
+    Woggle,
+    Write,
+    Step
+};
 constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13;
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
@@ -169,6 +189,24 @@ bool fallbackEuclid(int hits, int steps, int rotate, int part, int index) noexce
     }
 }
 
+// An empty column is unbound, so hidden controls cannot respond to a knob, touch or reset.
+constexpr StripSpec generateStrip(bool zularic, bool woggle, bool random = false)
+{
+    return {"GENERATE",
+            {"seq.gen.hits", "seq.gen.length", "seq.gen.rotate", zularic ? "seq.gen.part" : "",
+             woggle ? "seq.gen.woggle" : "", woggle ? "seq.gen.rate" : ""},
+            static_cast<std::uint8_t>(woggle ? 1u << 4 : 0u),
+            {woggle ? "seq.gen.smooth" : "", woggle ? "seq.gen.disturb" : "", woggle ? "seq.gen.burst" : "",
+             "seq.gen.route", woggle || random ? "seq.gen.seed" : "", zularic ? "seq.gen.cell" : ""},
+            "GENERATE SHIFT"};
+}
+
+struct Panels
+{
+    bool zularic = false;
+    bool woggle = false;
+};
+
 class GenerateBody final : public Widget, public StripOwner
 {
 public:
@@ -184,9 +222,17 @@ public:
         const std::uint32_t liveInk = v.enabled ? trackInk : theme::withOpacity(trackInk, 0.42f);
 
         buildTopBar(dl, ctx, v, trackInk);
-        buildWheelModule(dl, ctx, v, trackInk, liveInk);
-        buildPatchBridge(dl, ctx, v, liveInk);
-        buildWoggleModule(dl, ctx, v, trackInk, liveInk);
+        const auto open = panels(v);
+        buildWheelModule(dl, ctx, v, trackInk, liveInk, open);
+        if (open.woggle)
+        {
+            buildPatchBridge(dl, ctx, v, liveInk);
+            buildWoggleModule(dl, ctx, v, trackInk, liveInk);
+        }
+        else if (open.zularic)
+            buildLibrary(dl, ctx, v);
+        else
+            buildAddCards(dl, ctx);
         buildStepStrip(dl, ctx, v, trackInk, liveInk);
     }
 
@@ -198,7 +244,7 @@ public:
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
-            focus_ = std::clamp(focus_ + e.value, 0, 4);
+            focus_ = std::clamp<int>(focus_ + e.value, Active, Step);
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -221,22 +267,73 @@ public:
         return true;
     }
 
-    // Preset rhythms have a fixed BODY. Leave the user's EUCLID/RANDOM settings intact.
+    const StripSpec* contextualStrip() const override
+    {
+        static constexpr auto plain = generateStrip(false, false);
+        static constexpr auto rhythms = generateStrip(true, false);
+        static constexpr auto random = generateStrip(true, false, true);
+        static constexpr auto motion = generateStrip(false, true);
+        static constexpr auto both = generateStrip(true, true);
+        const auto v = currentView();
+        const auto open = panels(v);
+        // Use the same view for both fixed readouts. Rebuilding the preview per knob
+        // would repeat the full pattern and clock calculation.
+        fixedHits_ = v.fixedRhythm() ? v.liveHits : -1;
+        fixedLength_ = v.effectiveLength;
+        if (open.woggle)
+            return open.zularic ? &both : &motion;
+        if (open.zularic)
+            return v.cellName == "RANDOM" ? &random : &rhythms;
+        return &plain;
+    }
+
     void stripColumn(int column, ParamColumnModel& c) const override
     {
-        if (host_ == nullptr || column > 1 || host_->state().shift)
+        if (column > 1 || fixedHits_ < 0 || host_ == nullptr || host_->state().shift)
             return;
-        const auto* v = host_->viewAs<GenerateView>("generate");
-        if (v != nullptr && v->fixedRhythm())
-        {
-            c.value = static_cast<float>(column == 0 ? v->liveHits : v->effectiveLength);
-            c.readOnly = true;
-            c.disabled = true;
-            c.subReadout = "FIXED";
-        }
+        c.value = static_cast<float>(column == 0 ? fixedHits_ : fixedLength_);
+        c.readOnly = true;
+        c.disabled = true;
+        c.subReadout = "FIXED";
+    }
+
+    bool stripTurn(int column, const ColumnSpec&, int, bool) override
+    {
+        // Keep the panel open while dialing an active module back through zero.
+        // A module restored by undo alone should disappear again on redo.
+        const bool shift = host_->state().shift;
+        if (column == (shift ? 5 : 3))
+            open_.zularic = true;
+        if (column == (shift ? 2 : 4))
+            open_.woggle = true;
+        return false; // use the regular parameter edit
     }
 
 private:
+    Panels panels(const GenerateView& v) const
+    {
+        const int scope = host_ != nullptr ? host_->state().trackScope() : 0;
+        if (scope_ != scope || project_ != v.projectGeneration)
+        {
+            scope_ = scope;
+            project_ = v.projectGeneration;
+            open_ = {};
+        }
+        return {open_.zularic || v.hasZularic(), open_.woggle || v.hasWoggle()};
+    }
+
+    void togglePanel(int which, const GenerateView& v)
+    {
+        const auto open = panels(v);
+        const bool z = which == Zularic;
+        const bool shown = z ? open.zularic : open.woggle;
+        const bool configured = z ? v.hasZularic() : v.hasWoggle();
+        if (shown && configured && ! host_->command({"seq.gen.remove", host_->state().selectedTrack - 1, z ? 0 : 1, 0}))
+            return;
+        (z ? open_.zularic : open_.woggle) = ! shown;
+        focus_ = which;
+    }
+
     GenerateView currentView() const
     {
         if (host_ != nullptr)
@@ -252,7 +349,7 @@ private:
             v.length = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.length", t, 16)));
             v.rotate = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.rotate", t, 0)));
             v.part = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.part", t, 0))), 0, 3);
-            v.woggle = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.woggle", t, 40)));
+            v.woggle = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.woggle", t, 0)));
             v.rate = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.rate", t, 3))), 0, 5);
             v.smooth = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.smooth", t, 35)));
             v.disturb = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.disturb", t, 30)));
@@ -292,14 +389,10 @@ private:
 
     void setParam(std::string_view key, float value)
     {
+        if (key == "seq.gen.cell" || key == "seq.gen.part")
+            open_.zularic = true;
         if (host_ != nullptr)
             host_->values().set(key, host_->state().trackScope(), value);
-    }
-
-    void toggleActive()
-    {
-        const auto v = currentView();
-        setParam("seq.gen.on", v.enabled ? 0.0f : 1.0f);
     }
 
     void activateFocus()
@@ -307,14 +400,23 @@ private:
         const auto v = currentView();
         switch (focus_)
         {
-        case 0: toggleActive(); break;
-        case 1: setParam("seq.gen.route", static_cast<float>((v.route + 1) % 3)); break;
-        case 2: setParam("seq.gen.part", static_cast<float>((v.part + 1) % 4)); break;
-        case 3:
+        case Active:
+            setParam("seq.gen.on", v.enabled ? 0.0f : 1.0f);
+            break;
+        case Route:
+            setParam("seq.gen.route", static_cast<float>((v.route + 1) % 3));
+            break;
+        case Zularic:
+        case Woggle:
+            togglePanel(focus_, v);
+            break;
+        case Write:
             if (v.enabled)
                 host_->command({"seq.gen.print", host_->state().selectedTrack - 1, 0, 0});
             break;
-        case 4: host_->open("track.sequence"); break;
+        case Step:
+            host_->open("track.sequence");
+            break;
         default: break;
         }
     }
@@ -324,76 +426,170 @@ private:
         const auto& p = ctx.palette;
         // 1. ACTIVE ON/OFF toggle button with lamp
         const bool on = v.enabled;
-        draw::controlFace(dl, p, kActiveBtn, pressed_ == 0 ? p.surface3 : (on ? p.accentWeak : p.surface2), tk::radiusS,
-                          on);
+        draw::controlFace(dl, p, kActiveBtn, pressed_ == Active ? p.surface3 : (on ? p.accentWeak : p.surface2),
+                          tk::radiusS, on);
         if (on)
             dl.stroke({kActiveBtn.x + 1, kActiveBtn.y + 1, kActiveBtn.w - 2, kActiveBtn.h - 2}, trackInk, 2,
                       tk::radiusS);
-        const RectF lamp {kActiveBtn.x + 16, kActiveBtn.y + 18, 22, 12};
+        const RectF lamp{kActiveBtn.x + 16, kTopMid - 6, 22, 12};
         draw::toggleLamp(dl, p, lamp, on, trackInk);
-        dl.text(kActiveBtn.x + 50, CapMid {kActiveBtn.y + kActiveBtn.h * 0.5f}, Align::Left, TextStyleId::Label,
-                on ? p.text1 : p.text3, on ? "GEN ON" : "GEN OFF");
-        if (focus_ == 0)
+        dl.text(kActiveBtn.x + 50, CapMid{kTopMid}, Align::Left, TextStyleId::Label, on ? p.text1 : p.text3,
+                on ? "GEN ON" : "GEN OFF");
+        if (focus_ == Active)
             draw::focusRing(dl, p, kActiveBtn, tk::radiusS);
 
         // 2. ROUTE (PLAY / GATE / ADD)
-        drawPillBar(dl, ctx, kRouteSeg, kRouteLabels, v.route, focus_ == 1, on ? trackInk : p.surface3, on);
+        drawPillBar(dl, ctx, kRouteSeg, kRouteLabels, v.route, focus_ == Route, on ? trackInk : p.surface3, on);
 
-        // 3. PART (BODY / ECHO / GHOST / HALF)
-        drawPillBar(dl, ctx, kPartSeg, kPartLabels, v.part, focus_ == 2, on ? p.accent : p.surface3, on);
+        const auto hint = kRouteHints[std::clamp(v.route, 0, 2)];
+        dl.text(kRouteHint.x + 6, CapMid{kTopMid}, Align::Left,
+                fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label}, hint, kRouteHint.w - 12), p.text2, hint);
 
         // Keep the edit range and the number of changed triggers visible before the tap.
         if (! on)
-            Button::draw(dl, ctx, kWriteBtn, {"WRITE STEPS", ButtonStyle::Plain, true, false, focus_ == 3});
+            Button::draw(dl, ctx, kWriteBtn, {"WRITE STEPS", ButtonStyle::Plain, true, false, focus_ == Write});
         else
         {
-            draw::controlFace(dl, p, kWriteBtn, pressed_ == 3 ? p.surface3 : p.surface2, tk::radiusS);
+            draw::controlFace(dl, p, kWriteBtn, pressed_ == Write ? p.surface3 : p.surface2, tk::radiusS);
             const float mid = kWriteBtn.x + kWriteBtn.w * 0.5f;
-            dl.text(mid, CapMid{kWriteBtn.y + 14}, Align::Centre, TextStyleId::Label, p.text1, "WRITE STEPS");
+            dl.text(mid, CapMid{kTopMid - 10}, Align::Centre, TextStyleId::Label, p.text1, "WRITE STEPS");
             char range[48];
             std::snprintf(range, sizeof range, "%d-%d  +%d  -%d", v.loopStart + 1, v.loopStart + v.loopLength,
                           static_cast<int>(v.added.count()), static_cast<int>(v.gated.count()));
-            dl.text(mid, CapMid{kWriteBtn.y + 34}, Align::Centre, TextStyleId::Caption,
-                    v.gated.any() ? p.warn : p.text2, range);
-            if (focus_ == 3)
+            dl.text(mid, CapMid{kTopMid + 10}, Align::Centre, TextStyleId::Caption, v.gated.any() ? p.warn : p.text2,
+                    range);
+            if (focus_ == Write)
                 draw::focusRing(dl, p, kWriteBtn, tk::radiusS);
         }
 
         // 5. STEP | GENERATE mode switcher
-        drawPillBar(dl, ctx, kModeSeg, kModeLabels, 1, focus_ == 4, p.accent);
+        drawPillBar(dl, ctx, kModeSeg, kModeLabels, 1, focus_ == Step, p.accent);
+    }
+
+    void buildAddCards(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto r = addCard(i);
+            const auto ink = i == 0 ? p.accent : p.mod;
+            const float cy = r.y + r.h * 0.5f;
+            draw::controlFace(dl, p, r, p.surface2, tk::radiusM);
+            if (focus_ == (i == 0 ? Zularic : Woggle))
+                draw::focusRing(dl, p, r, tk::radiusM);
+            drawCircleStroke(dl, r.x + 52, cy, 25, 2, ink);
+            dl.fill({r.x + 40, cy - 1.5f, 24, 3}, ink);
+            dl.fill({r.x + 50.5f, cy - 12, 3, 24}, ink);
+            dl.text(r.x + 100, CapMid{cy - 21}, Align::Left, TextStyleId::Title, p.text1,
+                    i == 0 ? "ZULARIC" : "WOGGLE CLOCK MOD");
+            dl.text(r.x + 100, CapMid{cy + 18}, Align::Left, TextStyleId::Body, p.text2,
+                    i == 0 ? "Try presets and four variations" : "Vary the rhythm with the beat");
+            // A rhythm and a stepped clock trace, distinct from the live step strip below.
+            const float x = r.right() - 134;
+            if (i == 0)
+            {
+                constexpr unsigned rows[] = {0x49, 0x94, 0x49};
+                for (int row = 0; row < 3; ++row)
+                    for (int bit = 0; bit < 8; ++bit)
+                        dl.fill({x + 14 * static_cast<float>(bit), cy - 25 + 19 * static_cast<float>(row), 10, 13},
+                                (rows[row] >> bit) & 1u ? ink : p.borderStrong, 2);
+            }
+            else
+            {
+                constexpr float levels[] = {10, -22, -4, 23, -14, 4};
+                for (std::size_t k = 0; k < std::size(levels); ++k)
+                {
+                    const float left = x + static_cast<float>(k) * 18;
+                    dl.fill({left, cy + levels[k], 20, 3}, ink);
+                    if (k > 0)
+                        dl.fill({left, cy + std::min(levels[k], levels[k - 1]), 3, std::abs(levels[k] - levels[k - 1])},
+                                ink);
+                }
+            }
+        }
+    }
+
+    void panelButton(DrawList& dl, const UiContext& ctx, int which, bool shown, bool configured = false) const
+    {
+        const bool z = which == Zularic;
+        const auto r = z ? kZularicButton : kWoggleButton;
+        const auto label = shown ? (configured ? "REMOVE" : "CLOSE") : (z ? "+ ZULARIC" : "+ WOGGLE");
+        Button::draw(dl, ctx, r, {label, ButtonStyle::Plain, false, false, focus_ == which});
+    }
+
+    void buildLibrary(DrawList& dl, const UiContext& ctx, const GenerateView& v) const
+    {
+        const auto& p = ctx.palette;
+        draw::plotPanel(dl, p, kWogglePanel, tk::radiusM);
+        dl.text(kWogglePanel.x + 16, CapMid{kHeaderMid}, Align::Left, TextStyleId::Label, p.text2, "CHOOSE A RHYTHM");
+        panelButton(dl, ctx, Woggle, false);
+        if (const auto* spec = params::find("seq.gen.cell"))
+            for (int i = 0; i < static_cast<int>(spec->enumLabels.size()); ++i)
+                Button::draw(dl, ctx, rhythmButton(i),
+                             {spec->enumLabels[static_cast<std::size_t>(i)],
+                              i == v.cell ? ButtonStyle::Primary : ButtonStyle::Plain});
+    }
+
+    void buildAdjustments(DrawList& dl, const UiContext& ctx, const GenerateView& v) const
+    {
+        const auto& p = ctx.palette;
+        const int values[] = {v.hits, v.length, v.rotate};
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto left = adjustButton(i, 0), right = adjustButton(i, 1);
+            const float mid = (left.right() + right.x) * 0.5f;
+            dl.text(mid, CapMid{left.y + 15}, Align::Centre, TextStyleId::Label, p.text2, kAdjustNames[i]);
+            char text[12];
+            std::snprintf(text, sizeof text, "%d", values[i]);
+            dl.text(mid, CapMid{left.y + 50}, Align::Centre, TextStyleId::Value, p.text1,
+                    i == 1 && v.length == 0 ? "LOOP" : text);
+            for (int side = 0; side < 2; ++side)
+            {
+                const auto r = side == 0 ? left : right;
+                const bool limit = side == 0 ? values[i] <= 0 : values[i] >= (i == 2 ? 31 : 32);
+                const auto ink = limit ? p.text3 : p.text1;
+                draw::controlFace(dl, p, r, limit ? p.surface1 : p.surface2, tk::radiusS);
+                const float x = r.x + r.w * 0.5f, y = r.y + r.h * 0.5f;
+                dl.fill({x - 11, y - 1.5f, 22, 3}, ink);
+                if (side == 1)
+                    dl.fill({x - 1.5f, y - 11, 3, 22}, ink);
+            }
+        }
+    }
+
+    void buildCellPicker(DrawList& dl, const UiContext& ctx, const GenerateView& v) const
+    {
+        const auto& p = ctx.palette;
+        dl.text(kWheelPanel.x + 16, CapMid{kHeaderMid}, Align::Left, TextStyleId::Label, p.text2, "ZULARIC");
+        const float mid = (kPrevArrow.right() + kNextArrow.x) * 0.5f;
+        for (int side = 0; side < 2; ++side)
+        {
+            const auto r = side == 0 ? kPrevArrow : kNextArrow;
+            const bool held = pressed_ == (side == 0 ? kPrevCell : kNextCell);
+            draw::controlFace(dl, p, r, held ? p.surface3 : p.surface2, tk::radiusS);
+            glyph::draw(dl, side == 0 ? glyph::Kind::ArrowLeft : glyph::Kind::ArrowRight, r.x + r.w * 0.5f - 12,
+                        kHeaderMid - 12, 24, p.accent);
+        }
+        const auto style = fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, v.cellName,
+                                    kNextArrow.x - kPrevArrow.right() - 8);
+        dl.text(mid, CapMid{kHeaderMid}, Align::Centre, style, p.text1, v.cellName);
     }
 
     void buildWheelModule(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t trackInk,
-                          std::uint32_t liveInk) const
+                          std::uint32_t liveInk, Panels open) const
     {
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kWheelPanel, tk::radiusM);
-
-        // Header line
-        dl.text(kWheelPanel.x + 16, CapMid{kWheelPanel.y + 20}, Align::Left, TextStyleId::Label, p.text2, "ZULARIC");
-        const float mid = kCellPicker.x + kCellPicker.w * 0.5f;
-        for (int side = 0; side < 2; ++side)
-        {
-            const float x = side == 0 ? kCellPicker.x : kCellPicker.right() - 48;
-            const bool held = pressed_ == (side == 0 ? kPrevCell : kNextCell);
-            dl.fill({x, kCellPicker.y + 3, 48, kCellPicker.h - 6}, held ? p.surface3 : p.surface2, tk::radiusS);
-            glyph::draw(dl, side == 0 ? glyph::Kind::ArrowLeft : glyph::Kind::ArrowRight, x + 14, kCellPicker.y + 9, 20,
-                        p.accent);
-        }
-        const auto style =
-            fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, v.cellName, kCellPicker.w - 104);
-        dl.text(mid, CapMid{kWheelPanel.y + 20}, Align::Centre, style, p.text1, v.cellName);
-        char hdr[48];
-        if (v.fixedRhythm())
-            std::snprintf(hdr, sizeof hdr, "FIXED %d/%d \xC2\xB7 ROT %d", v.liveHits, v.effectiveLength, v.liveRotate);
-        else if (v.hitDelta != 0 || v.rotDelta != 0)
-            std::snprintf(hdr, sizeof hdr, "%d\xE2\x86\x92%d / %d \xC2\xB7 ROT %+d", v.hits, v.liveHits,
-                          v.effectiveLength, v.liveRotate);
+        if (open.zularic)
+            buildCellPicker(dl, ctx, v);
         else
-            std::snprintf(hdr, sizeof hdr, "%d / %d \xC2\xB7 ROT %d", v.hits, v.effectiveLength, v.rotate);
-        dl.text(kWheelPanel.right() - 16, CapMid {kWheelPanel.y + 20}, Align::Right, TextStyleId::Caption,
-                (v.hitDelta != 0 || v.rotDelta != 0) ? p.mod : p.text2, hdr);
-        draw::hline(dl, kWheelPanel.x + 12, kWheelPanel.right() - 12, kWheelPanel.y + 38, p.border);
+            dl.text(kWheelPanel.x + 18, CapMid{kHeaderMid}, Align::Left, TextStyleId::BodyStrong, p.text1, "EUCLIDEAN");
+        if (open.zularic || open.woggle)
+            panelButton(dl, ctx, Zularic, open.zularic, v.hasZularic());
+        else
+            dl.text(kWheelPanel.right() - 18, CapMid{kHeaderMid}, Align::Right, TextStyleId::Label, p.text2,
+                    "Tap ring to rotate");
+        draw::hline(dl, kWheelPanel.x + 12, kWheelPanel.right() - 12, 272, p.border);
 
         // Subtle crosshairs & concentric orbits
         const auto hair = theme::withOpacity(p.border, 0.55f);
@@ -509,8 +705,16 @@ private:
         dl.text(kWheelCx, CapMid {kWheelCy - 7}, Align::Centre, TextStyleId::ValueS, v.enabled ? p.text1 : p.text3,
                 hub);
         dl.text(kWheelCx, CapMid{kWheelCy + 14}, Align::Centre, TextStyleId::Caption, v.enabled ? trackInk : p.warn,
-                v.enabled ? (v.cellName == "RANDOM" ? "ODDS" : kPartLabels[v.part & 3]) : "OFF");
+                v.enabled ? (! open.zularic           ? "HITS"
+                             : v.cellName == "RANDOM" ? "ODDS"
+                                                      : kPartLabels[v.part & 3])
+                          : "OFF");
 
+        if (! open.zularic)
+        {
+            buildAdjustments(dl, ctx, v);
+            return;
+        }
         // Zularic 4-Part Family Matrix (BODY / ECHO / GHOST / HALF)
         for (int pt = 0; pt < 4; ++pt)
         {
@@ -569,17 +773,10 @@ private:
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kWogglePanel, tk::radiusM);
 
-        // Header
-        dl.text(kWogglePanel.x + 16, CapMid {kWogglePanel.y + 20}, Align::Left, TextStyleId::Label, p.text2,
-                "WOGGLEBUG \xC2\xB7 CLOCKED CV");
-        char hdr[48];
-        if (v.seed == 0)
-            std::snprintf(hdr, sizeof hdr, "CLK %s \xC2\xB7 SEED LINK", kRateNames[std::clamp(v.rate, 0, 5)]);
-        else
-            std::snprintf(hdr, sizeof hdr, "CLK %s \xC2\xB7 SEED %02d", kRateNames[std::clamp(v.rate, 0, 5)], v.seed);
-        dl.text(kWogglePanel.right() - 16, CapMid {kWogglePanel.y + 20}, Align::Right, TextStyleId::Caption, p.text2,
-                hdr);
-        draw::hline(dl, kWogglePanel.x + 12, kWogglePanel.right() - 12, kWogglePanel.y + 38, p.border);
+        dl.text(kWogglePanel.x + 16, CapMid{kHeaderMid}, Align::Left, TextStyleId::BodyStrong, p.text1, "WOGGLE");
+        dl.text(kWogglePanel.x + 126, CapMid{kHeaderMid}, Align::Left, TextStyleId::Label, p.text2,
+                v.hasWoggle() ? "SHIFT for shape and bursts" : "Turn knob 5 to add motion");
+        panelButton(dl, ctx, Woggle, true, v.hasWoggle());
 
         // Oscilloscope plot well
         dl.fill(kScope, p.bg, tk::radiusS);
@@ -855,48 +1052,85 @@ private:
         // Top bar
         if (contains(kActiveBtn, x, y))
         {
-            pressed_ = 0;
-            focus_ = 0;
-            toggleActive();
+            pressed_ = Active;
+            focus_ = Active;
+            setParam("seq.gen.on", currentView().enabled ? 0.0f : 1.0f);
             return true;
         }
         if (const int seg = segmentAt(kRouteSeg, 3, x, y); seg >= 0)
         {
-            focus_ = 1;
+            focus_ = Route;
             setParam("seq.gen.route", static_cast<float>(seg));
-            return true;
-        }
-        if (const int seg = segmentAt(kPartSeg, 4, x, y); seg >= 0)
-        {
-            focus_ = 2;
-            setParam("seq.gen.part", static_cast<float>(seg));
             return true;
         }
         if (contains(kWriteBtn, x, y))
         {
             if (! currentView().enabled)
                 return true;
-            pressed_ = 3;
-            focus_ = 3;
+            pressed_ = Write;
+            focus_ = Write;
             host_->command({"seq.gen.print", host_->state().selectedTrack - 1, 0, 0});
             return true;
         }
         if (const int seg = segmentAt(kModeSeg, 2, x, y); seg >= 0)
         {
-            focus_ = 4;
+            focus_ = Step;
             if (seg == 0)
                 host_->open("track.sequence");
             return true;
         }
 
+        const auto v = currentView();
+        const auto open = panels(v);
+        if (! open.zularic && ! open.woggle)
+        {
+            for (int i = 0; i < 2; ++i)
+                if (contains(addCard(i), x, y))
+                {
+                    togglePanel(i == 0 ? Zularic : Woggle, v);
+                    return true;
+                }
+        }
+        else if (contains(kZularicButton, x, y) || contains(kWoggleButton, x, y))
+        {
+            togglePanel(contains(kZularicButton, x, y) ? Zularic : Woggle, v);
+            return true;
+        }
+
+        if (! open.zularic)
+        {
+            for (int row = 0; row < 3; ++row)
+                for (int side = 0; side < 2; ++side)
+                    if (contains(adjustButton(row, side), x, y))
+                    {
+                        const auto key = kAdjustKeys[row];
+                        if (const auto* spec = host_->values().spec(key))
+                        {
+                            const auto value = host_->values().get(key, host_->state().trackScope());
+                            const float next = spec->step(value, side == 0 ? -1 : 1, false);
+                            if (next != value)
+                                setParam(key, next);
+                        }
+                        return true;
+                    }
+        }
+        else if (! open.woggle)
+        {
+            if (const auto* spec = params::find("seq.gen.cell"))
+                for (int i = 0; i < static_cast<int>(spec->enumLabels.size()); ++i)
+                    if (contains(rhythmButton(i), x, y))
+                    {
+                        setParam("seq.gen.cell", static_cast<float>(i));
+                        return true;
+                    }
+        }
+
         // The arrows and SHIFT knob 6 operate the same CELL parameter.
-        if (contains(kCellPicker, x, y))
+        const bool prev = contains(kPrevArrow, x, y);
+        if (open.zularic && (prev || contains(kNextArrow, x, y)))
         {
             const auto* spec = params::find("seq.gen.cell");
             if (spec == nullptr || spec->enumLabels.empty())
-                return false;
-            const bool prev = x < kCellPicker.x + 48;
-            if (! prev && x < kCellPicker.right() - 48)
                 return false;
             pressed_ = prev ? kPrevCell : kNextCell;
             const int count = static_cast<int>(spec->enumLabels.size());
@@ -911,12 +1145,11 @@ private:
         const float dist = std::sqrt(dx * dx + dy * dy);
         if (dist <= kWheelHubR + 4.0f)
         {
-            toggleActive();
+            setParam("seq.gen.on", v.enabled ? 0.0f : 1.0f);
             return true;
         }
         if (dist <= kWheelOuterR + 18.0f && contains(kWheelPanel, x, y))
         {
-            const auto v = currentView();
             const int n = std::clamp(v.wheelSteps, 1, GenerateView::kMaxWheelSteps);
             float angle = std::atan2(dy, dx) + kHalfPi;
             if (angle < 0.0f)
@@ -928,18 +1161,16 @@ private:
 
         // Zularic 4-part matrix rows
         for (int pt = 0; pt < 4; ++pt)
-            if (contains(partRowRect(pt), x, y))
+            if (open.zularic && contains(partRowRect(pt), x, y))
             {
-                focus_ = 2;
                 setParam("seq.gen.part", static_cast<float>(pt));
                 return true;
             }
 
         // Wogglebug SEED tile tap cycles LINK -> 1..16 -> LINK
-        if (contains(telemetryRect(3), x, y))
+        if (open.woggle && contains(telemetryRect(3), x, y))
         {
             pressed_ = kPressedSeed;
-            const auto v = currentView();
             setParam("seq.gen.seed", static_cast<float>((v.seed + 1) % 17));
             return true;
         }
@@ -948,7 +1179,6 @@ private:
         if (contains(kBarTag, x, y))
         {
             pressed_ = kPressedBar;
-            const auto v = currentView();
             const int bars = base::barCount(v.patternLength);
             if (bars > 1)
                 host_->state().bars.select((shownBar() + 1) % bars);
@@ -961,7 +1191,7 @@ private:
             if (contains(stepCellRect(i), x, y))
             {
                 const int s = first + i;
-                if (currentView().editable(s))
+                if (v.editable(s))
                     host_->command({"seq.toggleStep", host_->state().selectedTrack - 1, s, 0});
                 return true;
             }
@@ -970,7 +1200,11 @@ private:
     }
 
     ScreenHost* host_;
-    int focus_ = 0;
+    mutable Panels open_;
+    mutable int scope_ = -1;
+    mutable std::uint64_t project_ = 0;
+    mutable int fixedHits_ = -1, fixedLength_ = 0;
+    int focus_ = Active;
     int pressed_ = -1;
 };
 
@@ -983,19 +1217,13 @@ std::unique_ptr<Widget> makeGenerateBody(const ScreenSpec&, const BodyArgs& a)
 void registerGenerate(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("GenerateBody", &makeGenerateBody);
-    screens.add(ScreenSpec {.id = "track.generate",
-                            .title = "GENERATE",
-                            .parent = "track.sequence",
-                            .body = BodyTemplate::Full,
-                            .contextBar = ContextBarKind::TrackContext,
-                            .rail = {},
-                            .bodyComponent = "GenerateBody",
-                            .strip = {"GENERATE",
-                                      {"seq.gen.hits", "seq.gen.length", "seq.gen.rotate", "seq.gen.part",
-                                       "seq.gen.woggle", "seq.gen.rate"},
-                                      1u << 4,
-                                      {"seq.gen.smooth", "seq.gen.disturb", "seq.gen.burst", "seq.gen.route",
-                                       "seq.gen.seed", "seq.gen.cell"},
-                                      "GENERATE SHIFT"}});
+    screens.add(ScreenSpec{.id = "track.generate",
+                           .title = "GENERATE",
+                           .parent = "track.sequence",
+                           .body = BodyTemplate::Full,
+                           .contextBar = ContextBarKind::TrackContext,
+                           .rail = {},
+                           .bodyComponent = "GenerateBody",
+                           .strip = generateStrip(false, false)});
 }
 } // namespace gui::screens

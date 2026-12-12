@@ -17,6 +17,8 @@ struct GenerateView
     static constexpr int kMaxWheelSteps = 32;
     static constexpr int kTraceSamples = 64;
 
+    std::uint64_t projectGeneration = 0;
+
     // Settings
     bool enabled = false;
     int hits = 4;
@@ -24,7 +26,7 @@ struct GenerateView
     int effectiveLength = 16; // resolved 1..128
     int rotate = 0;
     int part = 0;    // 0 BODY, 1 ECHO, 2 GHOST, 3 HALF
-    int woggle = 40; // 0..100
+    int woggle = 0; // 0..100
     int rate = 3;    // 0..5 (1/16, 1/8, 1/4, 1 BAR, 2 BARS, 4 BARS)
     int smooth = 35; // 0..100
     int disturb = 30;
@@ -34,6 +36,8 @@ struct GenerateView
     int cell = 0;  // 0 EUCLID, then the rhythms, then RANDOM (seq.gen.cell)
     std::string_view cellName = "EUCLID"; // static text
 
+    bool hasZularic() const noexcept { return cell != 0 || part != 0; }
+    bool hasWoggle() const noexcept { return woggle != 0 || burst != 0; }
     bool fixedRhythm() const noexcept { return cell != 0 && cellName != "RANDOM"; }
 
     // Live Wogglebug state at current transport clock

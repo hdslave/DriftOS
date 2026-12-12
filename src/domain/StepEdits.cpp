@@ -158,7 +158,8 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             // velocity. A burst becomes a RETRIGGER CNT lock, as the engine plays it (a lock already there wins).
             c.trig = model::Trig::Full;
             c.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
-            if (d.burst >= 2 && next.lock(s, static_cast<int>(track), model::LockSlot::RetriggerCount) == nullptr)
+            if (d.burst >= 2 && c.retrig == 0 &&
+                next.lock(s, static_cast<int>(track), model::LockSlot::RetriggerCount) == nullptr)
                 next.setLock(model::StepLock {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(track),
                                               model::LockSlot::RetriggerCount, static_cast<double>(d.burst),
                                               model::LockChange::Revert});

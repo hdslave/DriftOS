@@ -126,25 +126,13 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         {
             const bool stored = (pd.stepTracks[static_cast<std::size_t>(s)] & track) != 0;
             const double gridAt = origin + static_cast<double>(k) * g.step;
-            const auto clock = GenClock::at(gridAt - w.runStart, g.step);
-            const auto shot = genShot(w.scene, t, stored, s - g.start, g.length, clock);
-            if (! stored && ! shot.play)
-                continue;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
-            // PatternBuilder keeps the step's own locks and timing even without a stored trigger.
-            const bool sounded = shot.bare || (shot.voice && c.kind == notes::NoteKind::LockOnly);
-            if (sounded)
-            {
-                c.kind = notes::NoteKind::On;
-                c.velocity = shot.velocity;
-            }
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
             double at = u + shift;
             const bool future = at >= hi;
-            const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
-            if (future && (! zeroVelocity || at >= scanHi))
+            if (future && (! c.zeroVelocity() || at >= scanHi))
                 continue;
             if (! moved)
             {
@@ -155,6 +143,14 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
+            // Only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
+            const auto& spec = generative(w.scene, t);
+            const bool play = spec.enabled ? generateStep(c, spec, stored, s - g.start, g.length,
+                                                          GenClock::at(gridAt - w.runStart, g.step))
+                                           : stored;
+            const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
+            if ((! stored && ! play) || (future && ! zeroVelocity))
+                continue;
             if (live)
             {
                 if ((ownFirst_ & track) != 0 && k == 0 && std::fabs(origin - w.origin) < 1e-7)
@@ -185,7 +181,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                     continue;
                 }
             }
-            if (! shot.play)
+            if (! play)
                 continue;
             const int frame = frameAt(at, p0, ppf);
             if (! future && frame >= frameEnd)
@@ -214,7 +210,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             e.ducks = c.kind != notes::NoteKind::LockOnly;
             e.locks = locks;
             e.dry = dry;
-            e.ratchet = sounded ? shot.ratchet : static_cast<std::uint8_t>(0);
+            e.ratchet = c.retrigCount;
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             if (gate > 0.0f)
                 e.noteId = router.newNoteId();

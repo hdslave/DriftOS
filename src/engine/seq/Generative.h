@@ -23,6 +23,7 @@
 #include "model/TrackLoop.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 
@@ -35,7 +36,7 @@ struct GenSpec
     std::uint8_t length = 16;
     std::uint8_t rotate = 0;
     std::uint8_t part = 0;
-    std::uint8_t woggle = 40;
+    std::uint8_t woggle = 0;
     std::uint8_t rate = 3;
     std::uint8_t smooth = 35;
     std::uint8_t disturb = 30;
@@ -69,6 +70,15 @@ struct GenChaos
 
 inline constexpr int kGenRates = 6;
 inline constexpr int kGenRateSteps[kGenRates] = {1, 2, 4, 16, 32, 64};
+
+static_assert(
+    []
+    {
+        for (const int period : kGenRateSteps)
+            if (! std::has_single_bit(static_cast<unsigned>(period)))
+                return false;
+        return true;
+    }());
 
 inline GenSpec specFrom(const model::GenerativeSettings& s) noexcept
 {
@@ -138,45 +148,12 @@ struct GenPosition
 
 namespace detail
 {
-struct Rhythm
-{
-    std::uint64_t lo = 0, hi = 0;
-    constexpr bool test(int i) const noexcept
-    {
-        if (i < 0 || i >= 128)
-            return false;
-        return i < 64 ? ((lo >> i) & 1ull) != 0 : ((hi >> (i - 64)) & 1ull) != 0;
-    }
-    constexpr void set(int i) noexcept
-    {
-        if (i < 0 || i >= 128)
-            return;
-        if (i < 64)
-            lo |= std::uint64_t {1} << i;
-        else
-            hi |= std::uint64_t {1} << (i - 64);
-    }
-};
-
 constexpr int wrap(int value, int length) noexcept
 {
     if (length <= 1)
         return 0;
-    int m = value % length;
+    int m = base::modNear(value, length);
     return m < 0 ? m + length : m;
-}
-
-constexpr Rhythm euclid(int hits, int steps) noexcept
-{
-    Rhythm r;
-    if (steps < 1 || hits < 1)
-        return r;
-    if (hits > steps)
-        hits = steps;
-    for (int i = 0; i < steps; ++i)
-        if ((i * hits) % steps < hits)
-            r.set(i);
-    return r;
 }
 
 inline std::uint64_t mix64(std::uint64_t z) noexcept
@@ -198,17 +175,15 @@ inline bool genHit(int hits, int steps, int rotate, int part, int index) noexcep
 {
     if (steps < 1)
         return false;
+    // Only one point is needed. Evaluate the same Euclidean test directly at its rotated index.
+    const int mode = part & 3;
     const int k = std::clamp(hits, 0, steps);
-    const int i = detail::wrap(index, steps);
-    const auto body = detail::euclid(k, steps);
-    const int at = detail::wrap(i - rotate, steps);
-    switch (part & 3)
-    {
-    case 1: return body.test(detail::wrap(at - steps / 2, steps));
-    case 2: return k > 0 && k < steps && ! body.test(at);
-    case 3: return detail::euclid(k / 2, steps).test(at);
-    default: return body.test(at);
-    }
+    const int count = mode == 3 ? k / 2 : k;
+    if (count == 0 || count == steps)
+        return count == steps && mode != 2;
+    const int at = detail::wrap(index - rotate - (mode == 1 ? steps / 2 : 0), steps);
+    const bool hit = (at * count) % steps < count;
+    return mode == 2 ? ! hit : hit;
 }
 
 // Clocked Wogglebug sample at transport 16th `clock` for a cell of `steps` steps.
@@ -218,18 +193,23 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
     GenChaos c;
     const int n = std::clamp(steps, 1, 128);
     const int period = kGenRateSteps[spec.rate < kGenRates ? spec.rate : kGenRates - 1];
-    const long long bucket = base::floorDivNear(clock, static_cast<std::int64_t>(period));
+    // All clock divisions are powers of two. Signed right shift rounds down, including before a restart.
+    const long long bucket = clock >> std::countr_zero(static_cast<unsigned>(period));
     const int pos = static_cast<int>(clock - bucket * period);
     const auto sample = [&](long long index, std::uint64_t salt) noexcept {
         const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
         return detail::bipolar(detail::mix64(seed ^ detail::mix64(starts ^ detail::mix64(key))));
     };
-    const int prev = sample(bucket, 0);
     const int next = sample(bucket + 1, 0);
-    const int slewed = period <= 1 ? next : prev + (next - prev) * pos / period;
-    const int held = slewed + (next - slewed) * (100 - spec.smooth) / 100;
-    const int kick = sample(bucket, 0xD15B0B);
-    const int w = held + (kick - held) * static_cast<int>(spec.disturb) / 100;
+    int w = next;
+    if (period > 1 && spec.smooth != 0)
+    {
+        const int prev = sample(bucket, 0);
+        const int slewed = prev + (next - prev) * pos / period;
+        w = slewed + (next - slewed) * (100 - spec.smooth) / 100;
+    }
+    if (spec.disturb != 0)
+        w += (sample(bucket, 0xD15B0B) - w) * static_cast<int>(spec.disturb) / 100;
     const int depth = spec.woggle;
     const int hitSwing = std::max(1, n / 4);
     const int rotSwing = std::max(1, n / 2);
@@ -282,17 +262,6 @@ inline bool chance(const GenSpec& spec, int hits, int steps, GenClock clock, std
     const auto h = mix64(seed ^ mix64(starts ^ mix64(key ^ 0x52A9D0Full)));
     return static_cast<int>(h % static_cast<std::uint64_t>(steps)) < hits;
 }
-
-// Every other hit of `body` (the first, the third…), counted from the cell's step 0.
-inline bool everyOther(const Rhythm& body, int at) noexcept
-{
-    if (! body.test(at))
-        return false;
-    int rank = 0;
-    for (int i = 0; i < at; ++i)
-        rank += body.test(i) ? 1 : 0;
-    return (rank & 1) == 0;
-}
 } // namespace detail
 
 // True when step `index` of the cell is a hit of `part`, with `hits` (EUCLID, RANDOM) and `rotate` already moved by
@@ -334,19 +303,22 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
     const auto* rhythm = model::genRhythm(spec.cell);
     if (rhythm == nullptr)
         return genHit(hits, steps, rotate, part, index);
-    detail::Rhythm body;
-    body.lo = rhythm->hits;
-    const int i = detail::wrap(index, steps);
-    const int at = detail::wrap(i - rotate, steps);
+    const int at = detail::wrap(index - rotate, steps);
+    const auto bit = [](int i) { return i < 32 ? std::uint32_t{1} << i : 0u; };
+    const auto point = bit(at);
+    const bool body = (rhythm->hits & point) != 0;
     switch (part & 3)
     {
-    case 1: return body.test(detail::wrap(at - steps / 2, steps));
-    case 2: return ! body.test(at);
-    case 3: return detail::everyOther(body, at);
-    default: return body.test(at);
+    case 1:
+        return (rhythm->hits & bit(detail::wrap(at - steps / 2, steps))) != 0;
+    case 2:
+        return ! body;
+    case 3:
+        return body && (std::popcount(rhythm->hits & (point - 1)) & 1) == 0;
+    default:
+        return body;
     }
 }
-
 
 inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, std::uint64_t seed,
                           std::uint64_t starts) noexcept
@@ -358,7 +330,8 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         return d;
     }
     const int n = cellSteps(spec, span);
-    const auto c = woggleAt(spec, n, clock.sixteenth(), seed, starts);
+    const auto c =
+        spec.woggle == 0 && spec.burst == 0 ? GenChaos{} : woggleAt(spec, n, clock.sixteenth(), seed, starts);
     const int hits = std::clamp(static_cast<int>(spec.hits) + c.hitDelta, 0, n);
     const int rotate = static_cast<int>(spec.rotate) + c.rotDelta;
     const bool hit = cellHit(spec, hits, n, rotate, spec.part, phase, clock, seed, starts);

@@ -61,7 +61,7 @@ struct BarButtons
 {
     int first = 0, count = 0, available = 0;
 };
-constexpr RectF kModeSwitch {968, 308, 240, 44}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
+constexpr RectF kModeSwitch{960, 304, 256, 56}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
 constexpr BottomRow kBottomRow {{16, 512, 472, 88}, {504, 512, 488, 88}, {1008, 512, 120, 88}, {1144, 512, 120, 88}};
 constexpr BottomRow kSliceRow {{16, 512, 400, 88}, {432, 512, 376, 88}, {824, 512, 128, 88}, {968, 512, 128, 88}};
 constexpr RectF kRandomize {1112, 512, 152, 88};
@@ -72,7 +72,7 @@ constexpr std::string_view kAllBars[] = {"1", "2", "3", "4", "5", "6", "7", "8"}
 constexpr int kBarsPerBank = base::kBarsPerPattern / 2;
 constexpr std::string_view kColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.retriggerSpeed"};
 constexpr std::string_view kShiftColumnIds[3] = {"seq.offset", "seq.retriggerCount", "seq.probability"};
-constexpr int kTargetColumns = 3, kColShift = 3;
+constexpr int kTargetColumns = 3, kColCount = 1, kColShift = 3;
 constexpr double kLongPressMs = 500;
 constexpr std::uint16_t kBarMask = 0xFFFFu; // lint-ok: one bar's step bits
 
@@ -173,10 +173,15 @@ public:
         if (v.generative)
         {
             char badge[64];
-            std::snprintf(badge, sizeof badge, "%.*s \xC2\xB7 %d/%d %s \xC2\xB7 %s \xC2\xB7 WOG %d%%",
-                          static_cast<int>(v.genCell.size()), v.genCell.data(), v.genHits, v.genLength,
-                          kGenPartNames[std::clamp(v.genPart, 0, 3)], kGenRouteNames[std::clamp(v.genRoute, 0, 2)],
-                          v.genWoggle);
+            char mod[28]{};
+            if (v.genWoggle > 0)
+                std::snprintf(mod, sizeof mod, " \xC2\xB7 WOGGLE %d%%", v.genWoggle);
+            else if (v.genBurst > 0)
+                std::snprintf(mod, sizeof mod, " \xC2\xB7 BURST %d%%", v.genBurst);
+            const auto* part = v.genPart == 0 ? "" : kGenPartNames[std::clamp(v.genPart, 0, 3)];
+            std::snprintf(badge, sizeof badge, "%.*s %d/%d%s%s \xC2\xB7 %s%s", static_cast<int>(v.genCell.size()),
+                          v.genCell.data(), v.genHits, v.genLength, v.genPart == 0 ? "" : " ", part,
+                          kGenRouteNames[std::clamp(v.genRoute, 0, 2)], mod);
             dl.text(kModeSwitch.x - 16, CapMid {kModeSwitch.y + kModeSwitch.h * 0.5f}, Align::Right,
                     TextStyleId::Caption, m.colour, badge);
         }
@@ -254,15 +259,25 @@ public:
     {
         if (loopColumn(c))
             return;
-        if (column >= kTargetColumns || targets_.none() || host_ == nullptr || host_->state().stepHeld > 0)
+        if (column >= kTargetColumns || host_ == nullptr)
             return;
+        const int held = host_->state().heldPatternStep();
+        if (held > 0)
+        {
+            if (column == kColCount && ! c.locked)
+                c.value = targetValue(column, held - 1, &view());
+            return;
+        }
+        if (targets_.none())
+            return;
+        const auto* counts = column == kColCount ? &view() : nullptr;
         float first = 0;
         bool mixed = false;
         int n = 0;
         for (int i = 0; i < base::kStepsPerPattern; ++i)
             if (targets_[i])
             {
-                const float v = targetValue(column, i);
+                const float v = targetValue(column, i, counts);
                 if (n++ == 0)
                     first = v;
                 else if (v != first)
@@ -286,8 +301,11 @@ public:
     {
         if (loopTurn(spec, detents))
             return true;
-        if (host_ == nullptr || host_->state().stepHeld > 0)
-            return false; // hold + turn: the shell writes the held step's lock
+        if (host_ == nullptr)
+            return false;
+        const bool held = host_->state().stepHeld > 0;
+        if (held && column != kColCount)
+            return false; // the shell handles the other held step locks
         const int track = host_->state().selectedTrack - 1;
         if (column == kColShift) // SHIFT (SEQ-036)
         {
@@ -295,20 +313,22 @@ public:
             host_->command({"seq.shift", track, all ? -1 : bar(), detents});
             return true;
         }
-        if (column >= kTargetColumns || targets_.none())
+        const auto steps = held ? host_->state().heldPatternSteps() : targets_;
+        if (column >= kTargetColumns || steps.none())
             return false; // no target: the shell edits the track value
-        // The targets' new values: OFF SET relative to each target's own, counts and speeds stepped from the first.
+        // Held steps move from their own sounding counts. Touch targets share the first count or speed.
+        const auto* counts = column == kColCount ? &view() : nullptr;
         const std::string_view key = columnKey(column);
         const auto scope = host_->state().trackScope();
         float first = 0;
         bool seen = false;
         for (int i = 0; i < base::kStepsPerPattern; ++i)
-            if (targets_[i])
+            if (steps[i])
             {
-                const float own = targetValue(column, i);
+                const float own = targetValue(column, i, counts);
                 if (! seen)
                     first = own, seen = true;
-                host_->values().setLock(key, scope, i + 1, spec.step(column == 0 ? own : first, detents, fine));
+                host_->values().setLock(key, scope, i + 1, spec.step(held || column == 0 ? own : first, detents, fine));
             }
         return true;
     }
@@ -324,12 +344,14 @@ private:
     // loop length.
     bool loopColumn(ParamColumnModel& c) const
     {
+        if (c.spec != &kResetColumn && c.spec != &kRateColumn && ! isLoopColumn(c.spec))
+            return false;
         const auto& v = view();
         if (c.spec == &kResetColumn)
             c.value = static_cast<float>(v.reset);
         else if (c.spec == &kRateColumn)
             c.value = static_cast<float>(v.rate);
-        else if (isLoopColumn(c.spec))
+        else
         {
             c.value = static_cast<float>(v.loopLength);
             const int len = v.loopStart > 0 ? std::snprintf(loopText_.data(), loopText_.size(), "%d\xE2\x80\x93%d",
@@ -337,8 +359,6 @@ private:
                                             : std::snprintf(loopText_.data(), loopText_.size(), "%d", v.loopLength);
             c.valueText = std::string_view(loopText_.data(), static_cast<std::size_t>(std::clamp(len, 0, 23)));
         }
-        else
-            return false;
         return true;
     }
     bool loopTurn(const ColumnSpec& spec, int detents)
@@ -439,14 +459,16 @@ private:
         const auto& ids = host_ != nullptr && host_->state().shift ? kShiftColumnIds : kColumnIds;
         return ids[static_cast<std::size_t>(k)];
     }
-    // Step i's (0-based) value of column k: its lock, else the track value (SEQ-038).
-    float targetValue(int k, int step) const
+    // An unlocked generated step starts its first CNT edit from the burst shown in the grid.
+    float targetValue(int k, int step, const SequenceView* counts) const
     {
         const std::string_view key = columnKey(k);
         const auto scope = host_->state().trackScope();
         float v = 0;
         if (host_->values().lockOf(key, scope, step + 1, v))
             return v;
+        if (counts != nullptr && counts->generative)
+            return static_cast<float>(counts->cells[static_cast<std::size_t>(step)].retrigCount);
         return host_->values().get(key, scope);
     }
 
@@ -560,9 +582,7 @@ private:
         for (int n = 0; n < kStepsPerBar; ++n)
         {
             const auto step = static_cast<std::size_t>(firstStep() + n);
-            const auto& c = v.cells[step];
-            const bool on = v.generative ? v.programmed[step] : c.kind != StepKind::Empty;
-            moved += (mask >> n & 1u) != 0 && on && c.offset48 != 0 ? 1 : 0;
+            moved += (mask >> n & 1u) != 0 && v.stepOffsets[step] ? 1 : 0;
         }
         host_->command({"seq.quantize", host_->state().selectedTrack - 1, bar(), mask});
         char text[48];

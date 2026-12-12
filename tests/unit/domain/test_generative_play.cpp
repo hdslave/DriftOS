@@ -10,6 +10,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -111,7 +112,7 @@ TEST_CASE("domain: GENERATE TO STEPS writes a burst as a RETRIGGER CNT lock, nev
     for (int s = 0; s < 16; ++s)
     {
         INFO("step " << s);
-        CHECK(pat.cells[0][static_cast<std::size_t>(s)].retrig == 0); // the cell field no step playback reads
+        CHECK(pat.cells[0][static_cast<std::size_t>(s)].retrig == 0); // BURST writes an editable count lock
         const auto* lk = pat.lock(s, 0, model::LockSlot::RetriggerCount);
         if (s == 8)
             CHECK((lk != nullptr && lk->value == 3.0));
@@ -360,4 +361,164 @@ TEST_CASE("GENERATE captures CONTINUE and a fast loop between master ticks", "[d
         for (int i = 0; i < 3; ++i)
             CHECK(! p.cells[0][static_cast<std::size_t>(i)].empty() == decide(spec, false, i, 3, (4 + i) / 2, 0, 1).play);
     }
+}
+
+TEST_CASE("GENERATE keeps the step's own repeat count ahead of BURST and track defaults", "[domain][generative]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& p = scene.patterns[0];
+    if (GENERATE(false, true))
+        p.loops.rate[0] = model::TrackRate::ThirtySecond;
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = true;
+    gen.hits = 1;
+    gen.woggle = 0;
+    gen.burst = 100;
+    auto& c = p.cells[0][0];
+    c.trig = GENERATE(model::Trig::Off, model::Trig::Param, model::Trig::Full);
+    c.retrig = GENERATE(1, 3);
+    p.setLock({0, 0, model::LockSlot::RetriggerSpeed, 0.0});
+    const auto spec = engine::seq::specFrom(gen);
+    const auto live = heard(p, spec, 1.0);
+    CHECK(live.size() == c.retrig);
+    domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1});
+    CHECK(p.lock(0, 0, model::LockSlot::RetriggerCount) == nullptr);
+    CHECK(heard(p, {}, 1.0) == live);
+}
+
+TEST_CASE("GENERATE uses step speed, length, offset and locks for the full retrigger train", "[domain][generative]")
+{
+    using model::LockSlot;
+    const int speed = GENERATE(0, 1, 2, 3, 4, 5);
+    const bool fast = GENERATE(false, true);
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& p = scene.patterns[0];
+    p.length = base::kStepsPerPattern;
+    if (fast)
+    {
+        p.loops.rate[0] = model::TrackRate::ThirtySecond;
+        p.cells[0][0].trig = model::Trig::Param;
+    }
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = true;
+    gen.length = 0;
+    gen.hits = 1;
+    gen.burst = 100;
+    gen.woggle = 0;
+    p.setLock({0, 0, LockSlot::RetriggerCount, 16.0});
+    p.setLock({0, 0, LockSlot::RetriggerSpeed, static_cast<double>(speed)});
+    p.setLock({0, 0, LockSlot::Offset, 12.0});
+    p.setLock({0, 0, LockSlot::Probability, 100.0});
+    p.setLock({0, 0, LockSlot::MidiLength, 0.5});
+    p.setLock({0, 0, LockSlot::GrainSize, 37.0});
+    const auto before = p;
+    for (bool write : {false, true})
+    {
+        CAPTURE(speed, fast, write);
+        if (write)
+            REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 1);
+        Rig r;
+        engine::seq::PerfStage perf;
+        perf.setSequencer(&r.seq);
+        r.perf = &perf;
+        r.setPattern(0, 0, p);
+        r.seq.setGenerative(0, 0, write ? GenSpec{} : engine::seq::specFrom(gen));
+        r.seq.setTrackProbability(0, 0, 0);
+        r.seq.setTrackOffset(0, 0, -12);
+        r.seq.setGateSteps(0, 0, 4);
+        r.seq.setEarlyShift(0, -0.5);
+        r.seq.setMidiFxOff(0, 0, 1); // bypass SHIFT for this pattern, including the repeats
+        perf.setRetrig(0, 0, 3, (speed + 1) % engine::seq::kRetrigSpeeds);
+        r.clock.play();
+        r.runUntilPpq(4.1);
+        const auto ons = r.of(NoteKind::On, 0);
+        const auto offs = r.of(NoteKind::Off, 0);
+        REQUIRE(ons.size() == 16);
+        REQUIRE(offs.size() == ons.size());
+        CHECK(r.seq.pendingOffs() == 0);
+        constexpr int divisors[] = {8, 6, 4, 3, 2, 1};
+        const auto frame = [&](std::size_t k)
+        { return frameOf(0.0625) + std::llround(static_cast<double>(k) * 5512.5 / divisors[speed]); };
+        for (std::size_t k = 0; k < ons.size(); ++k)
+        {
+            const auto& note = ons[k].e;
+            CHECK(ons[k].frame == frame(k));
+            CHECK(note.source == (k == 0 ? NoteSource::Sequencer : NoteSource::Retrigger));
+            CHECK(note.dry);
+            CHECK(note.velocity == 100);
+            REQUIRE(note.locks != nullptr);
+            float value = 0;
+            REQUIRE(note.locks->get(static_cast<int>(LockSlot::GrainSize), value));
+            CHECK(value == 37.0f);
+            CHECK(note.noteId != engine::notes::kNoNote);
+            CHECK(offs[k].e.noteId == note.noteId);
+            CHECK(offs[k].e.dry);
+            const auto end = frame(k) + 2756; // LENGTH 0.5 at 120 BPM, clamped to the next repeat
+            CHECK(offs[k].frame == (k + 1 == ons.size() ? end : std::min(end, frame(k + 1))));
+        }
+    }
+    REQUIRE(bus.undo());
+    CHECK(p == before);
+}
+
+TEST_CASE("GENERATE follows the source pattern's loop and count until a switch or STOP", "[domain][generative]")
+{
+    Rig r;
+    engine::seq::PerfStage perf;
+    perf.setSequencer(&r.seq);
+    r.perf = &perf;
+    auto source = pattern(16, 0, {});
+    source.loops.start[0] = 4;
+    source.loops.length[0] = 8;
+    source.loops.rate[0] = model::TrackRate::ThirtySecond;
+    source.cells[0][4].trig = model::Trig::Param;
+    source.setLock({4, 0, model::LockSlot::RetriggerCount, 3.0});
+    source.setLock({4, 0, model::LockSlot::RetriggerSpeed, 0.0});
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    r.setPattern(0, 1, source);
+    r.setPattern(0, 2, pattern(16, 0, {}));
+    GenSpec gen;
+    gen.enabled = true;
+    gen.hits = 1;
+    gen.length = 0;
+    gen.woggle = 0;
+    r.seq.setGenerative(0, 0, gen);
+    r.seq.setGateSteps(0, 0, 8.0f);
+    r.clock.play();
+    r.runUntilPpq(3.9);
+    std::array<std::int8_t, base::kTracks> sources;
+    sources.fill(-1);
+    sources[0] = 1;
+    r.seq.setTrackSources(0, 0, sources, 4.0);
+    r.runUntilPpq(5.01);
+    REQUIRE(r.seq.trackSource(0) == 1);
+    const auto hits = r.of(NoteKind::On, 0);
+    REQUIRE(hits.size() == 5);
+    CHECK(hits[1].frame == frameOf(4.0));
+    CHECK(hits[2].frame == frameOf(4.0) + 689);
+    CHECK(hits[3].frame == frameOf(4.0) + 1378);
+    CHECK(hits[4].frame == frameOf(5.0));
+    REQUIRE(perf.retrig.pending(0));
+    SECTION("stop cancels repeats and releases the gated note")
+    {
+        r.clock.stop();
+        r.run(64);
+        CHECK_FALSE(perf.retrig.pending(0));
+        CHECK(r.seq.pendingOffs() == 0);
+        CHECK(r.of(NoteKind::On, 0).size() == hits.size());
+        CHECK(r.of(NoteKind::Off, 0).size() == hits.size());
+    }
+    SECTION("a pattern change restores the track grid and its own repeat count")
+    {
+        r.sw.setUnit(engine::seq::SwitchUnit::Step);
+        r.sw.request(0, 2);
+        r.runUntilPpq(6.4);
+        CHECK(r.timing.pattern == 2);
+        const auto after = r.of(NoteKind::On, 0);
+        REQUIRE(after.size() == 8);
+        CHECK(after.back().frame == frameOf(5.25));
+    }
+    CHECK(r.seq.trackSource(0) == -1);
 }
