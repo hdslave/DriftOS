@@ -271,6 +271,7 @@ void SurfaceHost::readSettings()
     o.stripRepeatZones = get("ribbon.repeatZones");
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
+    o.motionStepLeds = get("lamps.motionSteps") != 0;
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
     o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
     o.pressureFeel.curve = static_cast<domain::VelocityCurve>(

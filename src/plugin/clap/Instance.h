@@ -231,6 +231,10 @@ public:
     const clap_plugin_t* plugin() const noexcept { return plugin_; }
     const void* extension(const char* id) const noexcept;
     const Dso& dso() const noexcept { return *dso_; }
+    // The binary this instance runs in, as a key: its clap_entry in the loaded image, the same for every instance of
+    // the file however its path was spelled (dlopen maps a file once); null for an LV2 plug-in, which the engine then
+    // counts with every other LV2 plug-in as one.
+    const void* library() const noexcept;
     DsoRegistry& registry() const noexcept { return *registry_; }
     const clap_host_t* host() const noexcept { return &host_; }
     const HostInfo& hostInfo() const noexcept { return hostInfo_; }

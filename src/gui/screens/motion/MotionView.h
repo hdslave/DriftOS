@@ -1,6 +1,6 @@
-// What TRACK MENU's MOTION bar and the MOTION page know of the recorded motion (v1 ui/screens/motion/MotionLanes.h,
+// What TRACK MENU's AUTOMATION bar and the AUTOMATION page know of the recorded motion (v1 ui/screens/motion/MotionLanes.h,
 // which read the document's pattern): view "motion" — the selected track's locks in the current pattern. The app
-// fills it from the model; null = no motion (NO MOTION).
+// fills it from the model; null = no motion (NO AUTOMATION).
 //   slots     every lock slot of the selected track with the parameter key it drives now (the track slots by their
 //             parameter, FX1 / FX2 slots by the effect the FX slot holds; v1 motion::specOf): the lanes' names and
 //             values, and the ADD PARAMETER list. A slot missing here has no lane.
@@ -46,5 +46,10 @@ struct MotionView
     // MOTION RECORD (ported from tristantinus's SP-16 APP, its own design): bit s = step s (0-based) holds a point of
     // an ON recorded lane of the track in this pattern (TRACK MENU's SEQUENCE card underlines those steps).
     base::StepMask recordedSteps;
+    // Bit s = lock slot s holds a recorded MOTION RECORD lane (model::Track::motion) in this pattern.
+    std::uint64_t recordedSlots = 0, recordedSlotsHi = 0;
+    // Recorded lanes in this pattern whose parameter is not already counted in `lanes` / `lanesHi`.
+    int recordedLanes = 0;
+    bool isRecorded(int s) const noexcept { return bit(recordedSlots, recordedSlotsHi, s); }
 };
 } // namespace gui::screens

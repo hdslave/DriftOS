@@ -245,7 +245,7 @@ std::unique_ptr<PopupWidget> makeLfoDestination(const PopupSpec& s, ScreenHost& 
     return std::make_unique<ListPopup>(std::move(req));
 }
 
-// ---- MOTION › ADD PARAMETER: the slots without a lane, by group.
+// ---- AUTOMATION › ADD PARAMETER: the slots without a lane, by group.
 std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
 {
     const auto* v = h.viewAs<screens::MotionView>("motion");
@@ -256,7 +256,7 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     req.grouped = true;
     for (const auto& slot : v->slots)
     {
-        if (v->lane(slot.slot) || v->isAdded(slot.slot))
+        if (v->lane(slot.slot) || v->isAdded(slot.slot) || v->isRecorded(slot.slot))
             continue;
         std::string_view label = slot.key;
         if (const auto* p = params::find(slot.key))

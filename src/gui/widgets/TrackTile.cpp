@@ -307,7 +307,11 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         // Put the two cap heights on the same upper guide in the name row.
         const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
                                                    - (stockHome && ! sample ? 2 * kPanelPixel : 0);
-        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing || ! s.hasContent ? p.text3 : p.text1, name);
+        const auto ink = s.missing || ! s.hasContent ? p.text3 : p.text1;
+        if (setting || m.selected || ! ctx.scrollNames)
+            drawName(dl, ctx, nameX, b.y + nameY, nameW, style, ink, name);
+        else if (nameW > 0)
+            dl.text(nameX, b.y + nameY, Align::Left, style, ink, name, 0, {nameX, nameX + nameW});
     }
 
     if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row

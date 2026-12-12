@@ -446,3 +446,24 @@ TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation 
         h.block();
     h.audio.run([&] { CHECK_FALSE(h.inst->automate(1, 0.5)); }); // detached: refused
 }
+
+TEST_CASE("clap: library() is one key per loaded binary, null without one", "[plugin][clap]")
+{
+    // The fork-join groups plug-in tracks by this key (engine/mix/TrackSlot): every instance of one file shares it,
+    // however the path was spelled; another file's differs; an LV2 instance loads no DSO, so its key is null.
+    DsoRegistry reg;
+    const std::filesystem::path fx(plugintest::effectFixture());
+    auto stereo = make(reg, fx.string(), "test.stereo", Role::Effect);
+    auto mono = make(reg, fx.string(), "test.mono", Role::Effect);
+    REQUIRE(stereo->library() != nullptr);
+    CHECK(mono->library() == stereo->library());
+    auto respelled = make(reg, (fx.parent_path() / "." / fx.filename()).string(), "test.stereo", Role::Effect);
+    CHECK(respelled->library() == stereo->library());
+    auto synth = make(reg, plugintest::behaviourFixture(), "test.synth.clap", Role::Instrument);
+    REQUIRE(synth->library() != nullptr);
+    CHECK(synth->library() != stereo->library());
+    auto lv2 = Instance::create(reg, LV2_FIXTURE_DIR, "lv2:urn:hdslave:test:gain", Role::Effect);
+    INFO((lv2 ? std::string() : lv2.error().message + ": " + lv2.error().detail));
+    REQUIRE(lv2);
+    CHECK(lv2.value()->library() == nullptr);
+}

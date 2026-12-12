@@ -274,9 +274,9 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "MIDI OUT MODE (DIN)", "MIDI OUT MODE (USB)", "MIDI PORTS", "CONTROLLERS", "MIDI IN TO MIDI TRACKS"}},
         {"utility.pads",
          {"CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
-          "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE",
-          "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY", "SCRATCH LAW", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK",
-          "AT RELEASE (PROJECT)"}},
+          "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "AFTERTOUCH SETTING", "USER1 SETTING",
+          "USER2 SETTING", "PITCH RANGE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY", "SCRATCH LAW",
+          "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
@@ -441,6 +441,24 @@ TEST_CASE("snapshot.utility: project values are written on commit only", "[snaps
     CHECK(fx.values.get("midi.in.channel", 2) == 3);
     push(fx);
     CHECK(fx.values.get("midi.in.channel", 2) == 0);
+}
+
+TEST_CASE("snapshot.utility: MOTION STEP LEDS switches on and off in PADS & STRIP", "[snapshot]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("utility.pads"));
+    fx.settle();
+    turn(fx, 8); // MOTION STEP LEDS, after the two brightness settings
+    CHECK(fx.values.get("lamps.motionSteps", 0) == 0);
+    push(fx);
+    turn(fx, 1);
+    push(fx);
+    CHECK(fx.values.get("lamps.motionSteps", 0) == 1);
+    push(fx);
+    turn(fx, -1);
+    push(fx);
+    CHECK(fx.values.get("lamps.motionSteps", 0) == 0);
 }
 
 TEST_CASE("snapshot.utility: PITCH RANGE steps the ribbon's symmetric range", "[snapshot]")

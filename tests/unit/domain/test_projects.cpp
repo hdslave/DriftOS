@@ -109,10 +109,11 @@ TEST_CASE("projects: the stock files of a USB stick are its .prj and its .tpkg p
     const auto disk = root / "PIONEER DJ SAMPLER";
     std::filesystem::create_directories(disk / "Projects" / "Old");
     std::filesystem::create_directories(disk / "System");
+    std::filesystem::create_directories(disk / "Samples");
     const std::vector<std::byte> none;
     for (const auto& p : {disk / "Projects" / "A.prj", disk / "Projects" / "Old" / "B.prj", disk / "Projects" / ".C.prj",
                           disk / "System" / "data.rsm", disk / "Projects" / "Set.tpkg", disk / "Projects" / "._Set.tpkg",
-                          disk / "Projects" / "notes.txt"})
+                          disk / "Projects" / "notes.txt", disk / "Samples" / "stray.prj"})
         REQUIRE(base::os::writeFileSynced(p.string(), none));
     const auto files = domain::projects::stockFiles(root);
     std::vector<std::string> names;

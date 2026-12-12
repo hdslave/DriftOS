@@ -72,7 +72,7 @@ public:
     int shownScene() const noexcept;
 
     // The step, SCENE / PATTERN and BAR key lamps (playStep: 0-based step of the current pattern, −1 = not playing).
-    void lamps(LampFrame&, int playStep, double beatPhase, bool playing) const noexcept;
+    void lamps(LampFrame&, int playStep, double beatPhase, bool playing, bool showMotion) const noexcept;
 
 private:
     struct StepPress

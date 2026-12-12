@@ -85,18 +85,19 @@ bool squareCorners(const gui::DrawList& dl)
 }
 } // namespace
 
-TEST_CASE("snapshot.theme: a fresh start is DRIFTOS; a saved THEME is kept", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept", "[snapshot][theme]")
 {
     {
         snapshot::ShellFixture fx(false); // nothing saved: the setting's default
-        CHECK(fx.values.get("ui.theme", 0) == 2);
-        CHECK(fx.shell->state().skin == Skin::DriftOS);
+        CHECK(fx.values.get("ui.theme", 0) == 3);
+        CHECK(fx.shell->state().skin == Skin::Classic);
         const auto& dl = fx.settle();
         REQUIRE_FALSE(dl.commands().empty());
-        CHECK(dl.commands()[0].argb == gui::tokens::driftos.bg);
-        CHECK(imageAt(dl, L::canvas) != nullptr);
+        CHECK(dl.commands()[0].argb == gui::tokens::classic.bg);
+        CHECK(imageAt(dl, L::canvas) == nullptr);
     }
-    for (const auto& [saved, skin] : {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}})
+    for (const auto& [saved, skin] :
+         {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS}})
     {
         snapshot::ShellFixture fx(false);
         fx.values.set("ui.theme", 0, saved);
@@ -114,7 +115,7 @@ TEST_CASE("snapshot.theme: a fresh start is DRIFTOS; a saved THEME is kept", "[s
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
-    CHECK(textCmd(fx.settle(), "DRIFTOS") != nullptr);
+    CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
 }
 
 TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once", "[snapshot][theme]")
@@ -718,10 +719,9 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
     }
 }
 
-// The GPU backend redraws only the names while they scroll, over a stored picture of the rest (gles2: the reused
-// backdrop). A static command drawn after a name and over it would switch that off for the whole screen; the selected
-// tile's outline is drawn after its name and around it, and must not.
-TEST_CASE("snapshot.theme: HOME's scrolling names, the selected track's too, are drawn over the stored screen",
+// The GPU backend redraws a scrolling name over the stored screen. The selected tile's outline surrounds its name
+// without covering it, so the renderer can keep using the stored screen while the name moves.
+TEST_CASE("snapshot.theme: HOME scrolls only the selected track name over the stored screen",
           "[snapshot][theme]")
 {
     const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic);
@@ -749,15 +749,42 @@ TEST_CASE("snapshot.theme: HOME's scrolling names, the selected track's too, are
     CHECK(names.outlined == (skin != Skin::Classic)); // the outline this test is about (Classic draws a cursor)
     CHECK(names.onTop == names.names);
 
-    // Every track's name too long for its tile: sixteen names, all on top, also while they move.
-    for (auto& t : state.tracks)
+    // Even when every name overflows, only the selected name moves.
+    constexpr std::string_view otherName =
+        "Long sample name from a different recording session with a separate take number and microphone.wav";
+    for (std::size_t i = 1; i < state.tracks.size(); ++i)
     {
-        t.hasContent = true;
-        t.name = selected.name;
+        state.tracks[i].hasContent = true;
+        state.tracks[i].name = otherName;
     }
     names = draw(200);
-    CHECK(names.names == base::kTracks);
-    CHECK(names.onTop == names.names);
-    REQUIRE(textCmd(fx.dl, selected.name) != nullptr);
-    CHECK(textCmd(fx.dl, selected.name)->scrollPixels > 0);
+    CHECK(names.names == 1);
+    CHECK(names.onTop == 1);
+    name = textCmd(fx.dl, selected.name);
+    REQUIRE(name != nullptr);
+    CHECK(name->scrollPixels > 0);
+    const auto* other = textCmd(fx.dl, otherName);
+    REQUIRE(other != nullptr);
+    CHECK(other->textClip.active());
+    CHECK_FALSE(other->marquee);
+    CHECK(other->scrollPixels == 0);
+
+    fx.shell->selectTrack(2);
+    draw(202);
+    names = draw(302);
+    CHECK(names.names == 1);
+    CHECK(names.onTop == 1);
+    other = textCmd(fx.dl, otherName);
+    REQUIRE(other != nullptr);
+    CHECK(other->marquee);
+    CHECK(other->scrollPixels > 0);
+    name = textCmd(fx.dl, selected.name);
+    REQUIRE(name != nullptr);
+    CHECK_FALSE(name->marquee);
+    CHECK(name->scrollPixels == 0);
+
+    state.tracks[2].name = "Hat";
+    fx.shell->selectTrack(3);
+    CHECK(draw(304).names == 0);
+    CHECK_FALSE(fx.shell->textScrollPending());
 }

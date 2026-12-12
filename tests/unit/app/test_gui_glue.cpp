@@ -46,6 +46,8 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         CHECK(s.get("midi.portMode", 3) == 1.0f);
         CHECK(s.get("midi.portMode", 2) == 0.0f); // other scopes keep the default
         CHECK(s.size() == 2);
+        CHECK(s.get("lamps.motionSteps", 0) == 0);
+        s.set("lamps.motionSteps", 0, 1);
     }
     REQUIRE(fs::exists(file));
     {
@@ -53,26 +55,27 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         app::SettingsValues s(file); // the bad lines are skipped
         CHECK(s.get("audio.bufferSize", 0) == 1.0f);
         CHECK(s.get("midi.portMode", 3) == 1.0f);
-        CHECK(s.size() == 2);
+        CHECK(s.get("lamps.motionSteps", 0) == 1);
+        CHECK(s.size() == 3);
         s.set("audio.bufferSize", 0, 1e9f); // clamped into range
         CHECK(s.get("audio.bufferSize", 0) <= s.spec("audio.bufferSize")->maxValue);
     }
 }
 
-TEST_CASE("GuiHost: THEME starts as saved, DRIFTOS when nothing is saved")
+TEST_CASE("GuiHost: THEME starts as saved, SP-16 CLASSIC when nothing is saved")
 {
     edit::CommandBus bus;
     {
         app::GuiHost fresh {bus, nullptr, ""}; // no settings file: the defaults
-        CHECK(fresh.shell().state().skin == gui::theme::Skin::DriftOS);
+        CHECK(fresh.shell().state().skin == gui::theme::Skin::Classic);
     }
     const auto file = scratch("theme") / "settings.txt";
     {
         app::SettingsValues s(file);
-        s.set("ui.theme", 0, 1.0f); // LIGHT, written to the file
+        s.set("ui.theme", 0, 2.0f); // DRIFTOS, the previous default, explicitly saved
     }
     app::GuiHost saved {bus, nullptr, "", file};
-    CHECK(saved.shell().state().skin == gui::theme::Skin::Light);
+    CHECK(saved.shell().state().skin == gui::theme::Skin::DriftOS);
 }
 
 TEST_CASE("GuiHost: quiet meters stop redrawing and wake on new audio", "[meter-redraw]")

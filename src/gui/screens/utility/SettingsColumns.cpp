@@ -269,6 +269,7 @@ constexpr Setting kSettings[] = {
     // Own, beside it: a muted pad OFF (the default) or a steady light in its track colour, under PAD/BUTTON BRIGHTNESS
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).
     choice("lamps.mutedBrightness", "MUTE LED BRIGHTNESS", lMutedBrightness, 0),
+    choice("lamps.motionSteps", "MOTION STEP LEDS", lOffOn, 0, Kind::Bool),
     // ---- the display and power (manual p.43–44; app/PowerHost, domain/PowerPolicy)
     integer("system.lcdBrightness", "LCD BRIGHTNESS", 1, 5, 3),
     choice("system.screenSaver", "SCREEN SAVER", lOffOn, 1, Kind::Bool),
@@ -277,7 +278,7 @@ constexpr Setting kSettings[] = {
     choice("scene.bpmPolicy", "SCENE BPM", lBpmPolicy, 1),
     choice("project.resume", "RESUME", lOffOn, 1, Kind::Bool),
     choice("settings.autosave", "AUTOSAVE", lAutosave, 1),
-    choice("ui.theme", "THEME", lTheme, 2), // DRIFTOS, this fork's own; a saved choice is kept
+    choice("ui.theme", "THEME", lTheme, 3), // SP-16 CLASSIC unless a theme is saved
     integer("ui.scale", "UI SCALE", 100, 200, 100, &formatPercent, 25, 5),
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),

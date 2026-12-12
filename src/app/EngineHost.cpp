@@ -134,13 +134,16 @@ void EngineHost::stopDspHelper() noexcept
     dspThread_.join();
     const auto& waits = dsp_->waits();
     APP_LOG_INFO("dsp",
-                 "helper active (%s): forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu idle_wakes=%llu",
+                 "helper active (%s): forks=%llu rendered_tracks=%llu reclaimed_tracks=%llu sleeps=%llu "
+                 "idle_wakes=%llu pinned_forks=%llu reclaimed_groups=%llu",
                  dspAdaptiveActive_ ? "adaptive" : "alternating",
                  static_cast<unsigned long long>(dsp_->forks()),
                  static_cast<unsigned long long>(dsp_->renderedTracks()),
                  static_cast<unsigned long long>(dsp_->takebacks()),
                  static_cast<unsigned long long>(dsp_->sleeps()),
-                 static_cast<unsigned long long>(dsp_->idleWakes()));
+                 static_cast<unsigned long long>(dsp_->idleWakes()),
+                 static_cast<unsigned long long>(dsp_->pinnedForks()),
+                 static_cast<unsigned long long>(dsp_->pinnedTakebacks()));
     if (waits.count() != 0)
         APP_LOG_INFO("dsp", "helper wait: n=%llu p99_us=%llu p999_us=%llu max_us=%llu",
                      static_cast<unsigned long long>(waits.count()),

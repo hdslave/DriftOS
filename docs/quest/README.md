@@ -117,7 +117,7 @@ Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Sam
 
 | Stock | DriftOS |
 | --- | --- |
-| One look. | Four themes. DRIFTOS, with violet inks and sixteen track colours, is the one a fresh start opens in. |
+| One look. | Four themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
 
 **Try it.** <kbd>UTILITY</kbd> › <kbd>DISPLAY</kbd> › <kbd>THEME</kbd>
 
@@ -145,7 +145,13 @@ Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Sam
 | --- | --- |
 | A pattern holds up to 64 steps: four bars. | A pattern runs for up to 128 steps: eight bars. Each track can also loop its own steps, and each step can have a chance of playing. |
 
-**Try it.** <kbd>BAR 1–4</kbd> selects bars 1 to 4. <kbd>SHIFT</kbd> + <kbd>BAR 1–4</kbd> selects bars 5 to 8. <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> opens LENGTH mode, where the same buttons set the pattern length.
+**Try it · From five bars back to four**
+
+Use <kbd>BAR 1–4</kbd> to select bars 1 to 4 for editing, or <kbd>SHIFT</kbd> + <kbd>BAR 1–4</kbd> for bars 5 to 8. In LENGTH mode, the same buttons set the pattern length.
+
+1. If you’re still in LENGTH mode after setting five bars with <kbd>SHIFT</kbd> + <kbd>BAR 1</kbd>, go straight to step 2. Otherwise, press <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> once to enter LENGTH mode.
+2. **Release <kbd>SHIFT</kbd>**, then press the <kbd>BAR 4</kbd> button on the panel. The pattern now loops after four bars (64 steps).
+3. Press <kbd>BACK</kbd> to exit LENGTH mode.
 
 ### Polymeter and probability
 
@@ -318,13 +324,13 @@ Once slices are on the steps, one button deals them again.
 **Try it**
 
 1. Put triggers on the steps you want. FULL triggers are the ones that count here.
-2. Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>MOTION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.
+2. Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.
 3. Open SEQUENCE. Each of those steps shows its slice number, and <kbd>RANDOMIZE SLICES</kbd> joins the bottom row. Tap it, or turn <kbd>SELECT</kbd> to it and press.
 4. To change only some steps, select them with the step keys first. Each press is one undo step.
 
 <img src="img/shot-motion-slice.webp" alt="The DriftOS MOTION screen for track 1 with one lane, SLICE. Dots mark a value on every second step. The STEP knob reads 15 / 128 and the SLICE knob reads 15. Buttons along the bottom read ADD PARAMETER, CLEAR STEP, CLEAR PARAMETER, CLEAR ALL and RECORDED LANES." width="100%">
 
-*Screenshot.* The SLICE lane on MOTION, where a step gets its slice. Step 15 holds 15 here, which SEQUENCE shows as slice 16.
+*Screenshot.* The SLICE lane on AUTOMATION. This older screenshot shows the previous screen name, MOTION. Step 15 holds 15 here, which SEQUENCE shows as slice 16.
 
 <img src="img/slice-randomize.svg" alt="A bar of sixteen steps with eight triggers, each showing a slice number. A RANDOMIZE SLICES button is pressed once per bar. Every press changes the slice numbers and colours on the eight triggers while the triggers stay on the same steps. Above, the sliced sample lights the slice each step plays." width="100%">
 
@@ -398,7 +404,7 @@ Once slices are on the steps, one button deals them again.
 - **Envelope and aftertouch routes.** On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.
 - **See what you hear.** When something modulates a knob, a dot or tick marks the value in use right now.
 - **Master Key.** One key change on BPM/QUANTIZE moves the scale root of every track set to follow it.
-- **RECORDED MOTION.** Tap an M badge to see that lane as it plays, with ON / OFF and CLEAR.
+- **MOTION.** Tap an M badge or open AUTOMATION › MOTION to see recorded lanes as they play, with ON / OFF and CLEAR.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -496,9 +502,10 @@ Once slices are on the steps, one button deals them again.
 **Screen and system**
 
 - **TWO TONE waveforms.** WAVEFORM STYLE draws peaks in a muted tone and loudness in a strong one.
-- **Draw motion with a finger.** On MOTION, drag across a lane to draw its values. Push the rotary on a lane to zoom it. ADD PARAMETER opens a lane for a parameter that has no motion yet.
+- **Draw motion with a finger.** On AUTOMATION, turn the rotary to scroll through four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the rotary to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.
 - **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
+- **MOTION STEP LEDS.** Turn this on in UTILITY › PADS & STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.
 - **Send hint.** When something modulates SEND AMOUNT but the send cannot be heard, a toast names the reason.
 - **Aftertouch, tuned.** AFTERTOUCH FEEL sets sensitivity, curve, threshold and attack for pad pressure. Aftertouch mappings add up to eight destinations.
 

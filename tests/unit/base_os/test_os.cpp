@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfenv>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -265,6 +266,24 @@ TEST_CASE("Fpu: flush-to-zero toggles and flushes")
         REQUIRE(r == 0.0f);
     }
     REQUIRE(denormalsFlushToZero() == before);
+}
+
+TEST_CASE("Fpu: KeepFpuMode undoes a plug-in's rounding and flush changes")
+{
+    // A call into third-party DSP that leaves the rounding mode changed would change every later track on the thread.
+    const int round = std::fegetround();
+    const bool flush = denormalsFlushToZero();
+    volatile float one = 1.0f, three = 3.0f;
+    const float nearest = one / three;
+    {
+        const KeepFpuMode keep;
+        REQUIRE(std::fesetround(FE_DOWNWARD) == 0); // 1/3 to nearest rounds up, so downward differs
+        setDenormalsFlushToZero(! flush);
+        REQUIRE(one / three < nearest); // the change took effect inside the guard
+    }
+    CHECK(std::fegetround() == round);
+    CHECK(denormalsFlushToZero() == flush);
+    CHECK(one / three == nearest);
 }
 
 TEST_CASE("Cpu: counts and features")
