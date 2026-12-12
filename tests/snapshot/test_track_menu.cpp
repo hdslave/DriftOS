@@ -84,7 +84,7 @@ TEST_CASE("snapshot.track_menu: empty places and BYPASS mode are solid outlines,
                           c.rect.h == r.h;
                });
     };
-    SECTION("THRU: the two empty cards and the absent SEQUENCE and MOTION")
+    SECTION("THRU: the two empty cards and the absent SEQUENCE and AUTOMATION")
     {
         snapshot::ShellFixture fx;
         fx.values.set("track.type", fx.shell->state().trackScope(), 1.0f); // THRU
@@ -95,7 +95,7 @@ TEST_CASE("snapshot.track_menu: empty places and BYPASS mode are solid outlines,
         CHECK(outlined(dl, gui::ModuleCard::rect(0, true), p.border));
         CHECK(outlined(dl, gui::ModuleCard::rect(1, true), p.border));
         CHECK(outlined(dl, {32, 448, 1216, 88}, p.border));
-        CHECK(outlined(dl, {32, 544, 1216, 48}, p.border));
+        CHECK(outlined(dl, {32, 544, 1216, 64}, p.border));
     }
     SECTION("BYPASS mode: a warn outline 4 lpx outside each card it can bypass")
     {

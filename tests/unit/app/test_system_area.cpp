@@ -101,6 +101,66 @@ TEST_CASE("SystemArea: TOUCH STRIP SETTING assigns and deletes the USER places")
     CHECK_FALSE(f.strip().contact);
 }
 
+TEST_CASE("SystemArea: TOUCH STRIP SETTING names the selected track's controls in the picker and assignments")
+{
+    edit::CommandBus bus;
+    auto project = model::newProject();
+    auto& tracks = project->scenes[1].tracks;
+    tracks[1].insertFx[0].type = model::EffectType::MultiModeFilter;
+    tracks[1].insertFx[5].type = model::EffectType::InsertDelay;
+    tracks[1].insertFx[5].sync = true;
+    tracks[2].insertFx[0].type = model::EffectType::InsertDelay;
+    tracks[3].type = model::TrackType::Midi;
+    tracks[3].midi.guideLabels.push_back({2, model::MidiControlMode::Cc7, 7, "Synth level"});
+    project->ribbon.user[0][0].target = "fx1.p1";
+    project->ribbon.user[1][0].target = "midi.cc1.p3";
+    project->ribbon.aftertouch[0].target = "fx6.p1";
+    bus.replaceProject(std::move(project));
+    app::GuiHost app(bus, nullptr, "");
+    auto& shell = app.shell();
+    shell.state().reduceMotion = true;
+    shell.state().scene = 2;
+    shell.state().selectedTrack = 2;
+    double now = 1000;
+    const auto hasText = [&](std::string_view text) {
+        gui::DrawList draw;
+        shell.frame(draw, ++now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
+        });
+    };
+
+    const auto push = [&] {
+        shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, now += 50);
+        shell.dispatch({hal::ControlEvent::Kind::Release, hal::Control::SelectorPush}, now += 50);
+    };
+    REQUIRE(shell.open("utility.touchStrip.user1"));
+    CHECK(hasText("FX1 › CUT OFF"));
+    push();
+    REQUIRE(shell.topPopup() != nullptr);
+    CHECK(hasText("CUT OFF"));
+    CHECK(hasText("GAIN"));
+    CHECK_FALSE(hasText("FX PARAM"));
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 1}, ++now);
+    push();
+    CHECK(bus.project().ribbon.user[0][0].target == "fx1.p2");
+    CHECK(hasText("FX1 › GAIN"));
+
+    shell.state().selectedTrack = 3;
+    CHECK(hasText("FX1 › FEEDBACK"));
+    shell.state().selectedTrack = 1;
+    CHECK(hasText("FX1 › KNOB 2"));
+    shell.state().selectedTrack = 2;
+    REQUIRE(shell.open("utility.aftertouch"));
+    CHECK(hasText("FX6 › DIV"));
+    shell.state().selectedTrack = 4;
+    REQUIRE(shell.open("utility.touchStrip.user2"));
+    CHECK(hasText("MIDI CC1 › CC 7 · Synth level"));
+    push();
+    CHECK(hasText("CC 7 · Synth level"));
+    CHECK(hasText("CC 1 · Modulation"));
+}
+
 TEST_CASE("SystemArea: MIDI channel mapping reset, library locations, the empty state")
 {
     Fixture f;

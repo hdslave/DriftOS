@@ -3,8 +3,8 @@
 // name — the HOME tile header; at its right end the small MUTE button toggling track.muteMode between SOUND = STOP
 // SOUND and STEPS = STOP STEPS), four header action slots, module cards and a device chain on audio tracks, with connectors
 // only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
-// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the MOTION bar (a tap
-// opens the MOTION page). The cards, SEQUENCE and MOTION span x 32…1248, the width of the header's actions; the cards
+// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the AUTOMATION bar.
+// The cards, SEQUENCE and AUTOMATION span x 32…1248, the width of the header's actions. The cards
 // are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
 // thumbnail line: a drag from a device's top 44 lpx moves it, a tap on that band's right 44 lpx toggles its bypass,
 // any other tap opens it; the place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill,
@@ -84,7 +84,7 @@ constexpr int kCards = base::kKnobs + 1; // the longest module chain
 constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
-constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 48};
+constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 64};
 // With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
 constexpr RectF kSequenceMidiFx {32, 448, 568, 88};
 constexpr int kMidiFxSlots = params::midifx::kSlots;
@@ -132,7 +132,7 @@ constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}
     kScaleStrip {"SET SCALE", {"midi.scale.area", "", "midi.scale.root", "", "", ""}},
     // v1's mixer.softLimiter was the project's bSoftLimitter: v2's project.softLimiter.
     kLimiterStrip {"SOFT LIMITER", {"project.softLimiter", "", "", "", "", ""}},
-    kMotionRecStrip {"MOTION RECORD", {"track.motionRec", "", "", "", "", ""}}, kMotionStrip {"MOTION", {}},
+    kMotionRecStrip {"MOTION RECORD", {"track.motionRec", "", "", "", "", ""}}, kMotionStrip {"AUTOMATION", {}},
     // The plug-in's encoders' page (PluginKnobs::strip, bound in its place).
     kPluginStrip {"PLUGIN", {}}, kSelectPluginStrip {"SELECT PLUGIN", {}}, kPresetsStrip {"PRESETS", {}},
     kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}}, kNameStrip {"TRACK NAME", {}},
@@ -244,7 +244,7 @@ constexpr int modeIndex(int mode) noexcept
 constexpr std::string_view kAs1Banks[] = {"U1", "U2", "U3", "U4", "U5", "F1", "F2", "F3", "F4", "F5"};
 constexpr int kAs1Programs = 99;
 
-// Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, the MUTE MODE button and the name row. The rotary visits them
+// Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 AUTOMATION, the MUTE MODE button and the name row. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1;
 constexpr int kSynthItem = kNameItem + 1, kMidiFx0 = kSynthItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
@@ -290,8 +290,8 @@ public:
         bindFocused();
         ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
-        dl.fill({16, 152, 1248, 456}, p.classic ? p.bg : p.surface1, p.classic ? 2 : tk::radiusM);
-        dl.stroke({16, 152, 1248, 456}, colour, tk::borderTrackFrame, p.classic ? 2 : tk::radiusM);
+        dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, p.classic ? 2 : tk::radiusM);
+        dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, p.classic ? 2 : tk::radiusM);
         draw::hline(dl, 32, 1248, 256, p.border);
         identity(dl, ctx, t, colour);
         const auto& c = chain();
@@ -391,7 +391,7 @@ public:
         for (int i = 0; i <= kLastItem; ++i)
             if (focusable(i) && contains(itemRect(i), x, y))
             {
-                // The MOTION bar and the name row (its dialog) open on the first tap.
+                // The AUTOMATION bar and the name row (its dialog) open on the first tap.
                 const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem;
                 if (toggleBypass(i))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
@@ -1328,8 +1328,8 @@ private:
         }
     }
 
-    // MOTION bar: the parameters and steps holding motion in the current pattern, one tick per step that holds some
-    // (the pattern's length across the bar), MOTION RECORD's state; a tap opens the MOTION page.
+    // AUTOMATION bar: the parameters and steps holding motion in the current pattern, one tick per step that holds some
+    // (the pattern's length across the bar), MOTION RECORD's state; a tap opens the AUTOMATION page.
     void motionBar(DrawList& dl, const UiContext& ctx, bool present, std::uint32_t colour) const
     {
         const auto& p = ctx.palette;
@@ -1341,18 +1341,22 @@ private:
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);
         const float cy = r.y + r.h / 2;
-        dl.text(r.x + 24, CapMid{cy}, Align::Left, TextStyleId::Label, p.text1, "MOTION");
+        dl.text(r.x + 24, CapMid{cy}, Align::Left, TextStyleId::Label, p.text1, "AUTOMATION");
+        const float labelW =
+            ctx.measure ? ctx.measure(TextStyleId::Label, "AUTOMATION") : 104.0f; // the caption starts past it
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
-        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) : 0;
-        const base::StepMask stepMask = mv != nullptr ? mv->stepsMask : base::StepMask{};
+        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) + mv->recordedLanes : 0;
+        const base::StepMask stepMask = mv != nullptr ? (mv->stepsMask | mv->recordedSteps) : base::StepMask{};
         const auto steps = static_cast<int>(stepMask.count());
         if (params == 0)
-            motionText_.set("NO MOTION");
+            motionText_.set("NO AUTOMATION");
+        else if (steps == 0)
+            motionText_.format("%d PARAM%s", params, params == 1 ? "" : "S");
         else
             motionText_.format("%d PARAM%s \xC2\xB7 %d STEP%s", params, params == 1 ? "" : "S", steps,
                                steps == 1 ? "" : "S");
-        dl.text(r.x + 128, CapMid{cy}, Align::Left, TextStyleId::Caption, params == 0 ? p.text3 : p.text2,
+        dl.text(r.x + 36 + labelW, CapMid{cy}, Align::Left, TextStyleId::Caption, params == 0 ? p.text3 : p.text2,
                 motionText_.view());
         // The steps holding motion, across the pattern.
         const float x0 = r.x + 360, w = r.w - 360 - 200;

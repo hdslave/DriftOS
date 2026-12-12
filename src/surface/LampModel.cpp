@@ -93,6 +93,6 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         else if (! pads_.latching() && ! onSelected && (armed & bit) != 0) // armed, waiting for the pass end
             f[hal::pad(pad + 1)] = {LampMode::BlinkSlow, p.rgb, pads_.armSinceMs()};
     }
-    steps_.lamps(f, feed.playStep, feed.beatPhase, feed.playing);
+    steps_.lamps(f, feed.playStep, feed.beatPhase, feed.playing, options_.motionStepLeds);
 }
 } // namespace surface

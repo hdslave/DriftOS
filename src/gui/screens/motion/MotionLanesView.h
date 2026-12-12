@@ -1,4 +1,4 @@
-// What RECORDED MOTION shows (ported from tristantinus's SP-16 APP, its own design): view "motion.lanes" — the MOTION
+// What MOTION shows (ported from tristantinus's SP-16 APP, its own design): view "motion.lanes" — the MOTION
 // RECORD lanes of the selected track in the current pattern, one row each, with the playback's own line sampled for
 // the row's picture. The app fills it from the model; null = no lane.
 #pragma once
@@ -18,6 +18,7 @@ struct MotionLaneRow
     int points = 0;
     // The value it plays (0–1 of its range) at every 1/8 step, the pattern's end included.
     std::span<const float> curve{};
+    int lockSlot = -1;       // model::LockSlot (0–127) matching the lane's parameter, or -1 if none (e.g. CC3 / CC4)
 };
 
 struct MotionLanesView

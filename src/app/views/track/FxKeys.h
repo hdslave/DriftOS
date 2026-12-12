@@ -57,6 +57,8 @@ public:
     static constexpr double kLivePollMs = 33.0;             // ≈ 30 updates a second
     std::string_view motionKey(std::string_view key, std::uint16_t scope) const override; // the insert knob's fxN.pK
 
+    // Shared by the effect editor and controls that point at an insert knob by index.
+    static std::string_view knobLabel(const fx::EffectParamDef&, bool sync) noexcept;
     // The key slot `slot` (FxSlot order) binds for a descriptor knob "fx.<effect>.<key>" (its .div form while SYNC
     // is on); "" when there is none. Views into this layer's table (stable).
     std::string_view knobKey(int slot, const fx::EffectDescriptor&, std::string_view param, bool sync) const;
