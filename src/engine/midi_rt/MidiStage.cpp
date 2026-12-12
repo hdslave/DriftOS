@@ -76,12 +76,17 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
     {
         resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
         master_ = Master::Unknown;
+        if (pendingStart_ != Pending::None)
+        {
+            pendingStart_ = Pending::None;
+            follower_.clearPosition();
+        }
     }
     if (output && which == Enable::NoteCc && ! on)
         mixerSent_ = {};
     if (! output && which == Enable::NoteCc && ! on && enables[static_cast<std::size_t>(which)])
         for (int t = 0; t < base::kTracks; ++t)
-            releasePluginInput(t); // IN NOTE/CC off: the key-ups will not arrive
+            releaseMidiInput(t); // IN NOTE/CC off: the key-ups will not arrive
     enables[static_cast<std::size_t>(which)] = on;
 }
 
@@ -118,8 +123,9 @@ void MidiStage::setInChannel(int track, int channel) noexcept
     const int t = track & kTracksMask;
     auto& mapped = inChannel_[static_cast<std::size_t>(t)];
     const auto next = static_cast<std::int8_t>(std::clamp(channel, 0, kChannels));
-    if (mapped != next)
-        releasePluginInput(t);
+    if (mapped != next && engine_ != nullptr &&
+        engine_->router().settings(engine_->router().scene(), t).type == model::TrackType::Plugin)
+        releaseMidiInput(t);
     mapped = next;
 }
 
@@ -194,7 +200,10 @@ void MidiStage::updateFollowing() noexcept
     engine_->transport().transport().setCorrection(want ? &MidiStage::correction : nullptr, want ? this : nullptr);
     correctionInstalled_ = want;
     if (! want)
+    {
+        shownTempo_ = 0.0f;
         event(static_cast<int>(EngineEvent::Kind::SyncTempo), 0, 0, 0, 0.0f);
+    }
 }
 
 void MidiStage::correction(void* self, double ppq, double& bpm, double& phase) noexcept

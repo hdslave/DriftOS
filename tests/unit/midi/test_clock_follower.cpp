@@ -62,6 +62,40 @@ const auto everyTick = [](int) { return true; };
 const auto onTime = [](int) { return 0.0; };
 } // namespace
 
+TEST_CASE("midi.follower: one hour of jittery fractional tempo after a week of uptime", "[clock-hour]")
+{
+    ClockFollower f;
+    f.prepare(kRate);
+    f.setNextTickPosition(0.0);
+    constexpr double period = 60.0 * kRate / (base::kPpqn * 137.3 * 1.0001); // master 100 ppm fast
+    constexpr double origin = 7.0 * 86400 * kRate;
+    constexpr int count = static_cast<int>(3600.0 * kRate / period);
+    constexpr int window = 4 * 4 * base::kPpqn; // four bars
+    std::mt19937 rng(1701);
+    std::uniform_real_distribution<double> jitter(-0.001 * kRate, 0.001 * kRate);
+    double early = 0.0, late = 0.0, peak = 0.0;
+    for (int n = 0; n < count; ++n)
+    {
+        const double ideal = origin + n * period;
+        f.onTick(ideal + jitter(rng));
+        if (n == ClockFollower::kLockTicks - 1)
+            REQUIRE(f.locked());
+        if (n < window)
+            continue;
+        if (! f.hasPosition())
+            FAIL("Lost position on tick " << n);
+        const double error = (f.ppqAt(ideal) * base::kPpqn - n) * period;
+        peak = std::max(peak, std::abs(error));
+        if (n < 2 * window)
+            early += error / window;
+        if (n >= count - window)
+            late += error / window;
+    }
+    CHECK(f.ticks() == count);
+    CHECK(peak < kRate * 0.001);
+    CHECK(std::abs(late - early) < kRate * 0.001);
+}
+
 TEST_CASE("midi.follower: a single late tick is jitter, however late: the tempo and the count hold")
 {
     for (const double bpm : {60.0, 90.0, 120.0, 174.0})

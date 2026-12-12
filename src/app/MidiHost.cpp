@@ -108,8 +108,17 @@ void MidiHost::rescan()
         if (! slot)
             continue;
         auto* port = ports_->port(s);
-        if (listed(slot->id) && (port == nullptr || ! port->lost()))
-            continue;
+        if (listed(slot->id))
+        {
+            if (port == nullptr)
+            {
+                // A busy port can become available without a hot-plug. Keep its slot and retry on each scan.
+                attachSlot(s, true);
+                continue;
+            }
+            if (! port->lost())
+                continue;
+        }
         APP_LOG_INFO("midi", "port %d: %s gone", s + 1, slot->name.c_str());
         ports_->detach(s);
         slot.reset();
@@ -162,15 +171,18 @@ void MidiHost::rescan()
         remember();
 }
 
-void MidiHost::attachSlot(int slot)
+void MidiHost::attachSlot(int slot, bool retry)
 {
     auto& s = slots_[static_cast<std::size_t>(slot)];
     s->attached = false;
+    // Raw MIDI ports can be exclusive. Release the old handle before reopening with new settings.
+    ports_->detach(slot);
     auto opened = system_.open(s->id);
     if (! opened)
     {
-        APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), opened.error().message.c_str(),
-                     opened.error().detail.c_str());
+        if (! retry)
+            APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), opened.error().message.c_str(),
+                         opened.error().detail.c_str());
         return;
     }
     midi::PortOptions o;
@@ -179,7 +191,8 @@ void MidiHost::attachSlot(int slot)
     o.tap = (tapped_ >> slot & 1u) != 0;
     if (auto r = ports_->attach(slot, std::move(opened.value()), o); ! r)
     {
-        APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), r.error().message.c_str(), r.error().detail.c_str());
+        if (! retry)
+            APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), r.error().message.c_str(), r.error().detail.c_str());
         return;
     }
     s->attached = true;

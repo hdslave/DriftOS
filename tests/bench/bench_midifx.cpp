@@ -82,6 +82,29 @@ struct StageRun
 };
 } // namespace
 
+// A block of controller traffic on DIN plus clock and a key release on USB. Target 1% of a 64-frame block
+// at 44.1 kHz on a 1 GHz A9, including the test producer.
+BENCH(midi_input_burst, 14500)
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    AudioClock clock;
+    clock.prepare(base::kEngineRate);
+    InQueue queue;
+    std::int64_t frame = 0;
+    state.run([&] {
+        clock.period(frame, 0, N);
+        const auto now = clock.anchor().ns;
+        for (std::uint8_t v = 0; v < 32; ++v)
+            hub->pushIn(0, {now, 0, 3, {0xB0, 1, v}});
+        hub->pushIn(1, {now, 1, 1, {0xF8}});
+        hub->pushIn(1, {now, 1, 3, {0x80, 60, 0}});
+        queue.collect(*hub, clock, frame, N);
+        bench::doNotOptimize(queue.count());
+        frame += N;
+    });
+}
+
 BENCH(midifx_stage_off, 3000)
 {
     StageRun r;
