@@ -386,6 +386,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FLAC and MP3** can be browsed, previewed, and loaded alongside WAV and AIFF. Stock package export converts
   these compressed samples to WAV.
 - **Ableton Link** is in UTILITY → SYNC. Select it for network tempo and phase, then enable start/stop sync if wanted.
+  See [Ableton Link over Ethernet and USB](#ableton-link-over-ethernet-and-usb) for cabling and the status line.
 - **External Synth presets**. Set TRACK TYPE to EXTERNAL SYNTH, then choose SYNTH PRESET in TRACK MENU. The offline
   catalog includes 473 device profiles sourced from MIDI Guide and Access Virus controller tables. New External
   Synth tracks start with the dedicated TORAIZ AS-1 profile. Search for `Access Virus` to find the A, B, Classic,
@@ -674,6 +675,26 @@ On the native SP-16 display, the UI checks for updates at 12 Hz after a quiet ha
 The panel, touch screen and touch strip wake it immediately. Held controls, playback, animated panel lamps and
 visible text scrolling keep the normal cadence. Set `ui_idle=0` to keep the UI at its normal cadence during an idle
 comparison.
+
+### Ableton Link over Ethernet and USB
+
+Ableton Link joins every IPv4 network interface that has an address, so it needs no setting beyond
+**SYNC SOURCE: ABLETON LINK**.
+
+- **Ethernet.** Connect the SP-16's LAN port to the same switch or router as the computer, or straight to the
+  computer. On a direct cable both ends can use link-local addresses (169.254.x.x). Allow Live or the Link app
+  through the computer's firewall.
+- **USB.** Link can only use USB if the unit's kernel turns the cable into a network interface. That needs a USB
+  Ethernet adapter driver for the USB-A port, or a network gadget for the USB-B port. The stock firmware is only
+  known to ship the USB-B MIDI and mass storage gadgets. DriftOS loads no kernel modules and changes no interface for
+  Link. When Link starts, the log records the USB network drivers the running kernel offers, for example
+  `ABLETON LINK: USB network drivers (3.0.35): host none; gadget none`. A USB interface that has an address shows in
+  the status line with `(USB)`.
+
+With `log_file=1` in `driftos.conf`, the log (`driftos-data/driftos/logs/driftos.log` on a fresh stick) adds a
+status line whenever the peers or the interfaces change: `ABLETON LINK: 1 peer, 120.0 BPM; eth0 169.254.3.7
+(Ethernet)`. Two interfaces on the same subnet, such as two link-local cables, add a warning. Link then measures peers
+over one of them only, so use one cable at a time.
 
 ### Spante network audio to a Mac
 

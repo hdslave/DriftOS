@@ -78,6 +78,11 @@ class Network
 public:
     virtual ~Network() = default;
     virtual std::vector<base::os::NetInterface> interfaces() { return base::os::networkInterfaces(); }
+    // Ableton Link's routes (app/LinkStatus): whether interface `name` belongs to a USB device or the USB-B gadget,
+    // and one log line on the USB network drivers the kernel offers ("" = not reported on this platform). Read only:
+    // nothing loads a driver or configures an interface. [message thread]
+    virtual bool usbInterface(const std::string& /*name*/) { return false; }
+    virtual std::string usbNetworkReport() { return {}; }
 };
 
 struct TuningReport

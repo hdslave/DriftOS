@@ -1,7 +1,10 @@
 #include "app/LinkSync.h"
 
 #include "app/EngineHost.h"
+#include "app/LinkStatus.h"
+#include "base/Log.h"
 #include "base/os/Time.h"
+#include "hal/System.h"
 
 #include <ableton/Link.hpp> // lint-ok: third-party public C++ session API
 
@@ -14,6 +17,7 @@ namespace
 {
 constexpr double kQuantum = 4.0; // lint-ok: the SP-16 transport's 4/4 bar
 constexpr std::int64_t kNsPerUs = 1000;
+constexpr std::int64_t kStatusPeriodNs = 2'000'000'000; // routes and peers: a hot-plugged cable shows within 2 s
 }
 
 struct LinkSync::Session
@@ -22,9 +26,13 @@ struct LinkSync::Session
     ableton::Link link;
 };
 
-LinkSync::LinkSync(EngineHost& engine, double tempo)
-    : engine_(engine), session_(std::make_unique<Session>(tempo)), projectTempo_(tempo)
+LinkSync::LinkSync(EngineHost& engine, double tempo, hal::Network* network)
+    : engine_(engine), session_(std::make_unique<Session>(tempo)), projectTempo_(tempo), network_(network)
 {
+    // Once per session: whether this kernel can offer a USB route at all (the unit; "" elsewhere).
+    if (network_ != nullptr)
+        if (const auto report = network_->usbNetworkReport(); ! report.empty())
+            APP_LOG_INFO("sync", "ABLETON LINK: %s", report.c_str());
 }
 
 LinkSync::~LinkSync()
@@ -92,5 +100,26 @@ void LinkSync::frame(double tempo, bool startStop)
     grid.bpm = state.tempo();
     grid.beatNs = monoNow + (bar - linkNow).count() * kNsPerUs;
     engine_.engine().midi().hub().publishLinkGrid(grid);
+    refreshStatus(monoNow, state.tempo());
+}
+
+void LinkSync::refreshStatus(std::int64_t monoNow, double bpm)
+{
+    if (monoNow < nextStatusNs_)
+        return;
+    nextStatusNs_ = monoNow + kStatusPeriodNs;
+    const auto interfaces = network_ != nullptr ? network_->interfaces() : base::os::networkInterfaces();
+    const auto routes = linkRoutes(interfaces, [this](const std::string& name) {
+        return network_ != nullptr && network_->usbInterface(name);
+    });
+    const auto peers = session_->link.numPeers();
+    status_ = describeLink(peers, bpm, routes);
+    // The tempo moves too often to log; a cable or a computer joining changes the peers or routes.
+    if (peers != peers_ || routes != routes_)
+    {
+        peers_ = peers;
+        routes_ = routes;
+        APP_LOG_INFO("sync", "%s", status_.c_str());
+    }
 }
 } // namespace app
