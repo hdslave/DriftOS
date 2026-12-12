@@ -891,14 +891,14 @@ footer p + p{margin-top:8px}
     <span class="lab">Try it</span>
     <ol>
       <li>Put triggers on the steps you want. FULL triggers are the ones that count here.</li>
-      <li>Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>MOTION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.</li>
+      <li>Give those steps a slice: <kbd>TRACK MENU</kbd> › <kbd>AUTOMATION</kbd> › <kbd>ADD PARAMETER</kbd> › <kbd>SLICE</kbd>. In the SLICE lane, pick a step and set its slice. The lane counts from 0, so its 15 is slice 16. Or record them: in SLICE pad mode, arm <kbd>REC</kbd> and play the pads. Each recorded step keeps the slice its pad played.</li>
       <li>Open SEQUENCE. Each of those steps shows its slice number, and <kbd>RANDOMIZE SLICES</kbd> joins the bottom row. Tap it, or turn <kbd>SELECT</kbd> to it and press.</li>
       <li>To change only some steps, select them with the step keys first. Each press is one undo step.</li>
     </ol>
   </div>
   <figure class="shot screen">
     <div class="screen-frame"><img src="img/shot-motion-slice.webp" width="1280" height="768" loading="lazy" alt="The DriftOS MOTION screen for track 1 with one lane, SLICE. Dots mark a value on every second step. The STEP knob reads 15 / 128 and the SLICE knob reads 15. Buttons along the bottom read ADD PARAMETER, CLEAR STEP, CLEAR PARAMETER, CLEAR ALL and RECORDED LANES."></div>
-    <figcaption><span class="lab">Screenshot</span>The SLICE lane on MOTION, where a step gets its slice. Step 15 holds 15 here, which SEQUENCE shows as slice 16.</figcaption>
+    <figcaption><span class="lab">Screenshot</span>The SLICE lane on AUTOMATION. This older screenshot shows the previous screen name, MOTION. Step 15 holds 15 here, which SEQUENCE shows as slice 16.</figcaption>
   </figure>
   <figure class="shot">
     <img src="img/slice-randomize.svg" width="960" height="540" loading="lazy" alt="A bar of sixteen steps with eight triggers, each showing a slice number. A RANDOMIZE SLICES button is pressed once per bar. Every press changes the slice numbers and colours on the eight triggers while the triggers stay on the same steps. Above, the sliced sample lights the slice each step plays.">
@@ -993,7 +993,7 @@ footer p + p{margin-top:8px}
       <li><b>Envelope and aftertouch routes.</b> <small>On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.</small></li>
       <li><b>See what you hear.</b> <small>When something modulates a knob, a dot or tick marks the value in use right now.</small></li>
       <li><b>Master Key.</b> <small>One key change on BPM/QUANTIZE moves the scale root of every track set to follow it.</small></li>
-      <li><b>RECORDED MOTION.</b> <small>Tap an M badge to see that lane as it plays, with ON / OFF and CLEAR.</small></li>
+      <li><b>MOTION.</b> <small>Tap an M badge or open AUTOMATION › MOTION to see recorded lanes as they play, with ON / OFF and CLEAR.</small></li>
     </ul>
   </div>
   <div class="chapter-end">
@@ -1126,7 +1126,7 @@ footer p + p{margin-top:8px}
       <h3>Screen and system</h3>
       <ul>
         <li><b>TWO TONE waveforms.</b> <small>WAVEFORM STYLE draws peaks in a muted tone and loudness in a strong one.</small></li>
-        <li><b>Draw motion with a finger.</b> <small>On MOTION, drag across a lane to draw its values. Push the rotary on a lane to zoom it. ADD PARAMETER opens a lane for a parameter that has no motion yet.</small></li>
+        <li><b>Draw motion with a finger.</b> <small>On AUTOMATION, turn the rotary to scroll through four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the rotary to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.</small></li>
         <li><b>CPU TEMP and DSP USAGE.</b> <small>Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.</small></li>
         <li><b>MUTE LED BRIGHTNESS.</b> <small>A muted track's pad can stay lit, at a level you choose.</small></li>
         <li><b>MOTION STEP LEDS.</b> <small>Turn this on in UTILITY › PADS &amp; STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.</small></li>

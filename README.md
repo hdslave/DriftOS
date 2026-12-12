@@ -114,18 +114,22 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   holds the recreations of the SP-16's own effects, the same eleven in every slot, REVERB and DUCKER included, in the
   SP-16's insert order with REVERB after DELAY. NEW holds every effect DriftOS adds, its EQs first and then A to Z,
   and PLUGIN opens the effect plug-in picker. BACK, or the BACK key at the foot of the grid, returns to the groups.
+- **TRACK MENU › AUTOMATION** shows four lanes at a time. Turn the rotary to scroll, tap a name to select a lane,
+  or draw step locks directly on its graph. Push the rotary to zoom a lockable lane and press BACK to return.
+  Open MOTION to switch individual recordings on or off without losing their curves.
 - **Recorded motion** from tristantinus's SP-16 APP, ported with the author's permission: turn on MOTION RECORD for a
-  track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes. So do a MIDI or
-  External Synth track's PITCH BEND, AFTER TOUCH and CC1–CC4 rows, while they are ACTIVE. The touch strip records too: PITCH
+  track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
+  record as lanes. WAVE FRAME SIZE is excluded. On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
+  CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
   writes PITCH (PITCH BEND on a MIDI track), USER1 and USER2 write their items' parameters, HOLD included, and on
   release the lane returns to the parameter's own value. Each 1/8 step keeps the first value of a move, and the lane
   rests while you move the control, so you hear what you play. On a MIDI or External Synth track a PITCH BEND, AFTER TOUCH or CC
   row goes out with the track's triggers: a turn is heard at the next trigger, and the strip's moves on those rows only
   when the lane plays back. An M badge in the theme's accent marks anything with a lane in the current pattern: knob
   columns, HOME tiles, and MIXER and OUTPUT SETTING strips. It is grey when the lane is OFF and red while recording. Tap
-  a badge to open RECORDED MOTION on that lane, or SHIFT + tap to clear after a question: a knob column's lane, every
+  a badge to open MOTION on that lane, or SHIFT + tap to clear after a question: a knob column's lane, every
   lane of a HOME tile's track in the pattern, a MIXER strip's VOLUME lane (else PAN, else SEND), an OUTPUT SETTING
-  strip's VOLUME lane (else PAN). RECORDED MOTION (also MOTION › RECORDED LANES) pictures each lane as it plays, with
+  strip's VOLUME lane (else PAN). MOTION (also AUTOMATION › MOTION) pictures each lane as it plays, with
   ON / OFF, CLEAR and CLEAR ALL, each one undo step; during a recording pass they join the pass, which SHIFT + REC
   undoes as one. Recording into a lane that is OFF turns it ON; with UTILITY › PLAYBACK › SEQUENCE › REC INTO OFF
   LANE at LEAVE OFF it stays OFF and keeps what you recorded for when you turn it ON. A new TRACK TYPE drops the
