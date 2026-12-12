@@ -929,6 +929,15 @@ TEST_CASE("tracks: a plug-in unit moves to the helper only for a block 0.1 ms sh
     const auto homes = [](std::initializer_list<Unit> units, unsigned serialUs = 0, unsigned poolUs = 0)
     { return TrackSlots::chooseHomes(units.begin(), static_cast<int>(units.size()), serialUs, poolUs); };
 
+    // Even with no hosted instrument, the shared pool starts after the handoff and rounds up.
+    CHECK(homes({}, 85, 201).spanUs == 151);
+    CHECK(homes({}, 85, 0).spanUs == 85);
+    CHECK(homes({{310, true, true}, {170, true}}, 20, 70).spanUs == 500);
+    // The swapped placement excludes both fixed groups and the serial work outside them.
+    const auto swap = homes({{900}, {230, true}, {210, true}, {190}}, 40, 0);
+    CHECK(swap.onHelper == 0b0001u);
+    CHECK(swap.spanUs == 950);
+    CHECK(homes({{900, false, true}, {230, true}, {210, true}, {190}}, 40, 0).onHelper == swap.onHelper);
     // Nothing to gain from a lone unit: the helper would only add its start.
     CHECK(homes({{300}}).onHelper == 0);
     CHECK(homes({{300}}).spanUs == 300);

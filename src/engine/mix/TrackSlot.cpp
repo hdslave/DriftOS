@@ -209,61 +209,65 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
                                           unsigned poolUs) noexcept
 {
     count = std::clamp(count, 0, kTracks);
+    // Price each placement from the two running costs. A shared track can fill either thread once it is free.
+    const auto blockUs = [poolUs](unsigned total, unsigned helper)
+    {
+        const unsigned start = helper != 0 ? kHelperStartUs : kHandoffUs;
+        unsigned span = std::max(total - helper, helper != 0 ? start + helper : 0u);
+        if (poolUs != 0)
+            span = std::max(span, (total + start + poolUs + 1) / 2);
+        return span;
+    };
+    if (count == 0)
+        return {0, blockUs(serialUs, 0)};
+
     std::array<int, kTracks> order {};
     for (int u = 0; u < count; ++u)
         order[static_cast<std::size_t>(u)] = u;
-    std::sort(order.begin(), order.begin() + count, [units](int a, int b)
-              { return units[a].us > units[b].us || (units[a].us == units[b].us && a < b); });
+    if (count > 1)
+        std::sort(order.begin(), order.begin() + count, [units](int a, int b)
+                  { return units[a].us > units[b].us || (units[a].us == units[b].us && a < b); });
 
-    // The block lasts at least each thread's own units, and the shared tracks fill both threads from where those end.
-    const auto blockUs = [&](std::uint32_t onHelper)
-    {
-        unsigned caller = serialUs, helper = 0;
-        for (int u = 0; u < count; ++u)
-            (((onHelper >> u) & 1u) != 0 ? helper : caller) += units[u].us;
-        const unsigned start = helper != 0 ? kHelperStartUs : kHandoffUs;
-        unsigned span = std::max(caller, helper != 0 ? start + helper : 0u);
-        if (poolUs != 0)
-            span = std::max(span, (caller + start + helper + poolUs + 1) / 2);
-        return span;
-    };
     std::uint32_t previous = 0, balanced = 0, fixed = 0;
-    unsigned caller = serialUs, helper = 0;
+    unsigned caller = serialUs, helper = 0, previousUs = 0, fixedUs = serialUs;
     for (int k = 0; k < count; ++k)
     {
         const int u = order[static_cast<std::size_t>(k)];
-        if (units[u].callerOnly)
+        const auto& unit = units[u];
+        if (unit.callerOnly)
         {
             fixed |= 1u << u;
-            caller += units[u].us;
+            fixedUs += unit.us;
+            caller += unit.us;
             continue;
         }
-        if (units[u].onHelper)
+        if (unit.onHelper)
+        {
             previous |= 1u << u;
-        // Heaviest first, each to the thread that would finish it first (the audio thread on a tie).
-        const unsigned helperAt = helper != 0 ? helper : kHelperStartUs;
-        if (helperAt < caller)
+            previousUs += unit.us;
+        }
+        // Heaviest first. The helper's start counts once, with ties staying on the audio thread.
+        if (helper + kHelperStartUs < caller)
         {
             balanced |= 1u << u;
-            helper = helperAt + units[u].us;
+            helper += unit.us;
         }
         else
-            caller += units[u].us;
-    }
-    // A smaller serial unit may turn up after the heaviest instrument was assigned to the audio thread.
-    // Also price the opposite assignment of movable units in that case. Keep serial units on the caller.
-    if (fixed != 0)
-    {
-        const auto opposite = ((1u << count) - 1u) & ~(fixed | balanced);
-        if (blockUs(opposite) < blockUs(balanced))
-            balanced = opposite;
+            caller += unit.us;
     }
 
-    // Keep the previous homes unless the estimated saving exceeds the cost of moving.
-    Homes homes {previous, blockUs(previous)};
-    for (const std::uint32_t option : {0u, balanced})
-        if (const auto s = blockUs(option); s + kPluginMoveUs < homes.spanUs)
-            homes = {option, s};
+    const unsigned total = caller + helper;
+    Homes best {balanced, blockUs(total, helper)};
+    // A lighter serial unit may have arrived after the heaviest instrument. Only movable costs can swap sides.
+    if (fixed != 0)
+        if (const unsigned swapped = blockUs(total, caller - fixedUs); swapped < best.spanUs)
+            best = {((1u << count) - 1u) & ~(fixed | balanced), swapped};
+
+    // Putting everything on the caller could save at most the helper's start, less than the migration threshold.
+    static_assert(kHelperStartUs <= kPluginMoveUs && kHandoffUs <= kHelperStartUs);
+    const Homes homes {previous, blockUs(total, previousUs)};
+    if (best.spanUs + kPluginMoveUs < homes.spanUs)
+        return best;
     return homes;
 }
 
@@ -281,7 +285,8 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         const void* key;
         int track;
     };
-    std::array<Key, kTracks * kKeysPerTrack> keys {};
+    // Only the prefix written in this block is searched. Avoid clearing the full rack on each audio period.
+    std::array<Key, kTracks * kKeysPerTrack> keys;
     int numKeys = 0;
     const auto find = [&parent](int t)
     {
