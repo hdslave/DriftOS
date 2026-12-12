@@ -367,7 +367,7 @@ void XyOwnFx::process(XyOwn kind, float* l, float* r, const XyOwnBlock& b) noexc
     case XyOwn::NoiseSweep:
     {
         const float q = 0.7f + 7.3f * clamp01(b.knob[2]);
-        Sweep sweep(cutoff_, svfCoef(noiseSweepHz(b.knob[0]), q, b.sampleRate));
+        Sweep sweep(cutoff_, svfCoef(static_cast<double>(noiseSweepHz(b.knob[0])), q, b.sampleRate));
         const float level = 0.5f * clamp01(b.knob[1]) * clamp01(b.knob[1]);
         float gain = level_ < 0.0f ? level : level_;
         const float increment = (level - gain) / kBlockFrames;
