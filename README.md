@@ -37,7 +37,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **Themes**: DRIFTOS, the default, and SP-16 CLASSIC beside DARK and the contrast-refined LIGHT ([below](#themes)).
+- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK and LIGHT.
 - **Nine more insert effects** from tristantinus's SP-16 APP, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
@@ -380,10 +380,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 UTILITY › DISPLAY › THEME offers four looks. The picture at the top of this page cycles the Home screen through them, one frame each:
 
-- **DRIFTOS** (the default on a fresh start): hdslave's skin for the SP-16 display, on the stock display's layout
+- **SP-16 CLASSIC** is the default on a fresh start. It uses a grey-blue palette with muted accents.
+- **DRIFTOS** is hdslave's skin for the SP-16 display, on the stock display's layout
   (header keys, pad grid, square keys, the stock cursor), with violet inks, sixteen track colours and hdslave's flare
   as the backdrop.
-- **SP-16 CLASSIC**: a grey-blue theme with muted accents.
 - **DARK**: freesp16's dark theme with the shared wide Mixer layout and solo dimming.
 - **LIGHT**: the white theme, refined with a cooler grey backdrop, clear panel edges and higher-contrast labels.
   Its Mixer shares the DRIFTOS and SP-16 CLASSIC layout, with dimmed channels in solo view.

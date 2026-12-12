@@ -85,18 +85,19 @@ bool squareCorners(const gui::DrawList& dl)
 }
 } // namespace
 
-TEST_CASE("snapshot.theme: a fresh start is DRIFTOS; a saved THEME is kept", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept", "[snapshot][theme]")
 {
     {
         snapshot::ShellFixture fx(false); // nothing saved: the setting's default
-        CHECK(fx.values.get("ui.theme", 0) == 2);
-        CHECK(fx.shell->state().skin == Skin::DriftOS);
+        CHECK(fx.values.get("ui.theme", 0) == 3);
+        CHECK(fx.shell->state().skin == Skin::Classic);
         const auto& dl = fx.settle();
         REQUIRE_FALSE(dl.commands().empty());
-        CHECK(dl.commands()[0].argb == gui::tokens::driftos.bg);
-        CHECK(imageAt(dl, L::canvas) != nullptr);
+        CHECK(dl.commands()[0].argb == gui::tokens::classic.bg);
+        CHECK(imageAt(dl, L::canvas) == nullptr);
     }
-    for (const auto& [saved, skin] : {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}})
+    for (const auto& [saved, skin] :
+         {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS}})
     {
         snapshot::ShellFixture fx(false);
         fx.values.set("ui.theme", 0, saved);
@@ -114,7 +115,7 @@ TEST_CASE("snapshot.theme: a fresh start is DRIFTOS; a saved THEME is kept", "[s
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
-    CHECK(textCmd(fx.settle(), "DRIFTOS") != nullptr);
+    CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
 }
 
 TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once", "[snapshot][theme]")

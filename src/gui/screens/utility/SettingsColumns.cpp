@@ -276,7 +276,7 @@ constexpr Setting kSettings[] = {
     choice("scene.bpmPolicy", "SCENE BPM", lBpmPolicy, 1),
     choice("project.resume", "RESUME", lOffOn, 1, Kind::Bool),
     choice("settings.autosave", "AUTOSAVE", lAutosave, 1),
-    choice("ui.theme", "THEME", lTheme, 2), // DRIFTOS, this fork's own; a saved choice is kept
+    choice("ui.theme", "THEME", lTheme, 3), // SP-16 CLASSIC unless a theme is saved
     integer("ui.scale", "UI SCALE", 100, 200, 100, &formatPercent, 25, 5),
     choice("ui.envAutoZoom", "AMP ENV AUTO ZOOM", lOffOn, 0),
     choice("ui.showDsp", "DSP USAGE", lOffOn, 0),

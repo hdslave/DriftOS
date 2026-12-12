@@ -117,7 +117,7 @@ Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Sam
 
 | Stock | DriftOS |
 | --- | --- |
-| One look. | Four themes. DRIFTOS, with violet inks and sixteen track colours, is the one a fresh start opens in. |
+| One look. | Four themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
 
 **Try it.** <kbd>UTILITY</kbd> › <kbd>DISPLAY</kbd> › <kbd>THEME</kbd>
 
