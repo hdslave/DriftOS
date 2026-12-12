@@ -74,6 +74,11 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
     {
         resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
         master_ = Master::Unknown;
+        if (pendingStart_ != Pending::None)
+        {
+            pendingStart_ = Pending::None;
+            follower_.clearPosition();
+        }
     }
     if (output && which == Enable::NoteCc && ! on)
         mixerSent_ = {};
@@ -176,7 +181,10 @@ void MidiStage::updateFollowing() noexcept
     engine_->transport().transport().setCorrection(want ? &MidiStage::correction : nullptr, want ? this : nullptr);
     correctionInstalled_ = want;
     if (! want)
+    {
+        shownTempo_ = 0.0f;
         event(static_cast<int>(EngineEvent::Kind::SyncTempo), 0, 0, 0, 0.0f);
+    }
 }
 
 void MidiStage::correction(void* self, double ppq, double& bpm, double& phase) noexcept

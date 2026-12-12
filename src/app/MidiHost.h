@@ -116,7 +116,7 @@ public:
     std::uint64_t posts() const noexcept { return posts_; } // engine messages sent so far
 
 private:
-    void attachSlot(int slot);
+    void attachSlot(int slot, bool retry = false);
     void apply(const Config& c);
     void remember();
 

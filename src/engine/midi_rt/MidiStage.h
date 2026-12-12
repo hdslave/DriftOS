@@ -138,7 +138,7 @@ public:
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
     // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–4 (AS-1: NOTE
-    // alone; −1 = none), VELOCITY (its lock; OFF = the trigger's), LENGTH (its lock) in frames at `bpm`. trackOut sends
+    // alone; −1 = none), VELOCITY (track OFF uses the trigger, step OFF silences all keys), LENGTH in frames. trackOut sends
     // them; the MIDI FX stage takes them as its input (engine/EngineMidiFx.cpp).
     struct NotePlay
     {

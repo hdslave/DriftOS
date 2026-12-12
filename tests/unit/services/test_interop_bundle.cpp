@@ -74,6 +74,39 @@ TEST_CASE("prj bundle: the import writes the original, the report and the state;
     CHECK_FALSE(importPrjFile(interop_test::runDir() / "nowhere.prj", bundle));
 }
 
+TEST_CASE("prj bundle: Phrygian MIDI scale and velocity OFF survive reopening across patterns", "[services][interop]")
+{
+    INTEROP_FIXTURE(g, "midi-phrygian");
+    const auto bundle = interop_test::runDir() / "midi-phrygian.sixteen";
+    auto im = importPrjFile(g.prj, bundle, optionsFor(g));
+    REQUIRE(im);
+    INFO(im.value().report.toText());
+    CHECK(im.value().report.counts.droppedLocks == 0);
+    CHECK(im.value().report.count(Severity::Lost) == 0);
+    auto opened = store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(*opened.value().project == *im.value().project);
+    const auto& scene = opened.value().project->scenes[0];
+    const auto& t = scene.tracks[0];
+    CHECK(t.type == model::TrackType::Midi);
+    CHECK(t.padScale.type == 0);
+    CHECK(t.midiScale.type == 3);
+    CHECK(t.midiScale.rootNote == 53);
+    CHECK(t.midi.velocity == 100);
+    for (int i = 0; i < 3; ++i)
+        for (int step : {0, 16})
+        {
+            CAPTURE(i, step);
+            const auto& pattern = scene.patterns[static_cast<std::size_t>(i)];
+            const auto* note = pattern.lock(step, 0, model::LockSlot::MidiNote);
+            const auto* velocity = pattern.lock(step, 0, model::LockSlot::MidiVelocity);
+            REQUIRE(note);
+            REQUIRE(velocity);
+            CHECK(note->value == (i < 2 ? 53 + i : (step == 0 ? 89 : 101)));
+            CHECK(velocity->value == (i < 2 ? 100 : 0));
+        }
+}
+
 TEST_CASE("prj bundle: an unedited project of an older importer is imported again; its samples stay",
           "[services][interop]")
 {

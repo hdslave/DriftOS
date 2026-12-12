@@ -236,6 +236,13 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 return;
             const int pos16 = (e.bytes[1] & 127) | ((e.bytes[2] & 127) << 7);
             const double q = pos16 / 4.0;
+            if (following_ && pendingStart_ != Pending::None)
+            {
+                // The first tick starts the transport and anchors the follower at the same position.
+                startPpq_ = q;
+                follower_.setNextTickPosition(q);
+                return;
+            }
             if (tr.playing() || tr.preCount())
             {
                 // Honoured while playing (plan §9.3; v1 ignored it): the next tick is there, the correction jumps.

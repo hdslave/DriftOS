@@ -890,6 +890,13 @@ TEST_CASE("MIDI SCALE reports the selected track's sequenced pitches", "[scale-l
     REQUIRE(router.push(step));
     r.blocks(1);
     CHECK(hits.blocks[0] == r.e->blocks()); // note 64 moved from pad 5 to pad 1
+    const auto lastHit = hits.blocks[0];
+    auto silent = locks;
+    silent.set(static_cast<int>(LockSlot::MidiVelocity)); // explicit OFF, including the chord
+    step.locks = &silent;
+    REQUIRE(router.push(step));
+    r.blocks(1);
+    CHECK(hits.blocks[0] == lastHit);
     router.setSelected(1);
     r.press(1, 0, 100, NoteSource::Retrigger);
     r.blocks(1);

@@ -40,6 +40,13 @@ float lockOr(const notes::NoteEvent& e, LockSlot slot, float fallback) noexcept
 }
 bool isNoteOut(model::TrackType t) noexcept { return t == model::TrackType::Midi || t == model::TrackType::As1; }
 
+int midiVelocity(const notes::NoteEvent& e, const TxTrack& track) noexcept
+{
+    // Track OFF inherits the trigger's velocity. A step explicitly locked to OFF is silent.
+    const int unlocked = track.velocity > 0 ? track.velocity : (e.velocity > 0 ? e.velocity : 100);
+    return lockOr(e, LockSlot::MidiVelocity, unlocked);
+}
+
 std::array<int, base::kMidiNotesPerStep> pitchesOf(const notes::NoteEvent& e, const TxTrack& track, bool mono) noexcept
 {
     if (e.drumNote >= 0)
@@ -420,8 +427,9 @@ MidiStage::NotePlay MidiStage::notePlay(const notes::NoteEvent& e, int scene, do
                       engine_->router().settings(scene, e.track).type == model::TrackType::As1;
     const double framesPerStep = 0.25 * 60.0 / (bpm > 0.0 ? bpm : 120.0) * sampleRate_;
     NotePlay r;
-    const int vel = lockOr(e, LockSlot::MidiVelocity, static_cast<int>(s.velocity));
-    r.velocity = vel > 0 ? vel : (e.velocity > 0 ? e.velocity : 100); // OFF = the pad / step velocity
+    r.velocity = midiVelocity(e, s);
+    if (r.velocity == 0)
+        return r; // leave every key empty for both direct output and MIDI FX
     const float steps = lockOr(e, LockSlot::MidiLength, s.length);
     r.length = static_cast<std::int64_t>(std::llround(static_cast<double>(steps) * framesPerStep));
     r.keys = pitchesOf(e, s, mono);
@@ -687,6 +695,8 @@ void MidiStage::recordScalePadHits(const BlockContext& ctx, std::uint16_t sample
         if (e.track != track || (e.kind != notes::NoteKind::On && e.kind != notes::NoteKind::Half) ||
             (e.source != notes::NoteSource::Sequencer && e.source != notes::NoteSource::Retrigger))
             continue;
+        if (midiVelocity(e, tx) == 0)
+            continue;
         for (const int note : pitchesOf(e, tx, tx.as1Profile && settings.type == model::TrackType::As1))
             if (note >= 0)
                 keys[static_cast<std::size_t>(note / kKeysPerWord)] |= std::uint64_t {1} << (note % kKeysPerWord);
@@ -807,7 +817,11 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     const double at = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
     const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
     const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
-    clockOut_.process(ctx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
+    // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
+    auto clockCtx = ctx;
+    if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())
+        clockCtx.bpm = follower_.tempo();
+    clockOut_.process(clockCtx, s, ports, blockStart_, tr.ppqPerFrame(), edges, spp16, outSched_);
     markSent();
     outSched_.endBlock();
     if (const auto failed = outSched_.failedPorts(); failed && mixerActive_)
