@@ -148,6 +148,7 @@ enum class LampKind : std::uint8_t
     X(FxLevel, "fx.level", Absolute, None, 1023, 0, false) \
     X(LiveSampling, "livesampling", Button, Mono, 0, 0, false) \
     X(PhonesLevel, "phones.level", Absolute, None, 1023, 0, false) \
+    X(UsbConnect, "usb.connect", LampOnly, Mono, 0, 0, true) \
 // clang-format on
 
 enum class Control : std::uint16_t

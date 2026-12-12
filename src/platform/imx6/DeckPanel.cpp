@@ -16,6 +16,7 @@ constexpr auto toDeck = [] {
         controls[i] = deck::sp16::controlFromName(hal::kControls[i].name).value_or(deck::hal::kNoControl);
     return controls;
 }();
+static_assert(toDeck[static_cast<std::size_t>(hal::Control::UsbConnect)] == deck::sp16::Control::UsbConnect);
 constexpr auto fromDeck = [] {
     std::array<hal::Control, deck::sp16::kControlCount> controls {};
     controls.fill(hal::Control::Count);

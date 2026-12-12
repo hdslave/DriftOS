@@ -71,6 +71,8 @@ struct LampFeed
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
     std::optional<std::uint8_t> scratchStripLeds {};
+    bool usbMounted = false;
+    bool usbBusy = false;
 };
 
 class InputRouter

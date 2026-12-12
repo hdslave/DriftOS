@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -32,12 +33,21 @@ struct Volume
     bool readOnly = false;
 };
 
+// USB-A status at the last volumes() refresh. A launcher mount can be outside the browser's media roots.
+struct UsbMedia
+{
+    std::span<const std::string> roots; // includes the data bind on a boot stick, valid until the next refresh
+    bool bootStick = false;
+    bool verified = true; // an unreadable mount table cannot confirm a removal
+};
+
 class Storage
 {
 public:
     virtual ~Storage() = default;
     virtual StoragePaths paths() const = 0;
     virtual std::vector<Volume> volumes() = 0;
+    virtual UsbMedia usbMedia() const noexcept { return {}; }
     virtual int changeHandle() const noexcept { return -1; }
     virtual bool protectsVolume(const Volume&) const { return false; }
     // USB STOP: flush and unmount so the volume can be removed safely (capability safeEject).

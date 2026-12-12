@@ -4,6 +4,7 @@
 #include "platform/imx6/io/IrqPlan.h"
 #include "platform/imx6/io/UnitMidi.h"
 #include "platform/imx6/io/UsbGadget.h"
+#include "platform/imx6/system/Imx6Storage.h"
 #include "platform/shared/audio/PcmFormat.h"
 
 #include <catch_amalgamated.hpp>
@@ -28,6 +29,69 @@ fs::path tempDir(const char* name)
     return d;
 }
 } // namespace
+
+TEST_CASE("imx6 USB CONNECT follows real mounts including a protected boot stick and its data bind")
+{
+    using namespace platform::imx6;
+    UsbMounts usb;
+    std::vector<hal::Volume> disks {{"internal", "INTERNAL", "/mnt/emmc", "vfat", false, false}};
+    const std::string boot = "/media/usb1/sda1";
+    usb.refresh({}, disks, boot);
+    CHECK(usb.roots.empty());
+    CHECK_FALSE(usb.bootMounted);
+    disks.push_back({"extra", "EXTRA", boot + "0", "vfat", true, true});
+    usb.refresh({}, disks, boot);
+    CHECK(usb.roots == std::vector<std::string> {boot + "0"});
+    CHECK_FALSE(usb.bootMounted);
+    disks.push_back({"boot", "BOOT", boot, "vfat", true, false});
+    usb.refresh({}, disks, boot + "/apps");
+    CHECK(usb.bootMounted);
+    CHECK(usb.roots == std::vector<std::string> {boot + "0", boot, "/root/data"});
+    CHECK(holdsBootStick(boot, boot));
+    CHECK_FALSE(holdsBootStick(boot, boot + "0"));
+    disks.resize(1);
+    const std::vector<platform::shared::linux_sys::MountEntry> mounts {{8, 1, "/mnt/stick", "rw", "vfat", "/dev/sda1"}};
+    usb.refresh(mounts, disks, "/mnt/stick");
+    CHECK(usb.bootMounted);
+    CHECK(usb.roots == std::vector<std::string> {"/mnt/stick", "/root/data"});
+    usb.refresh(mounts, disks, "/mnt/stick/apps");
+    CHECK(usb.bootMounted);
+    CHECK(usb.roots == std::vector<std::string> {"/mnt/stick", "/root/data"});
+    usb.refresh({}, disks, "/mnt/stick");
+    CHECK(usb.roots.empty());
+    CHECK_FALSE(usb.bootMounted);
+}
+
+TEST_CASE("imx6 USB STOP protects aliases and checks mount identity again after sync")
+{
+    using namespace platform::imx6;
+    using Table = std::vector<platform::shared::linux_sys::MountEntry>;
+    const std::string path = "/media/usb1";
+    const Table before {{8, 1, path, "rw", "vfat", "/dev/sda1", 42}};
+    CHECK(sameEjectTarget(before, before, path));
+    CHECK_FALSE(holdsAppStorage(before, path, "/media/usb10", "/root/data/driftos"));
+    CHECK(holdsAppStorage(before, path, "", path + "/driftos-data"));
+    CHECK_FALSE(sameEjectTarget(before, {}, path));
+    auto after = before;
+    after.front().mountId++;
+    CHECK_FALSE(sameEjectTarget(before, after, path));
+    after = before;
+    after.front().minor++;
+    CHECK_FALSE(sameEjectTarget(before, after, path));
+    after = before;
+    after.push_back({8, 2, path, "rw", "vfat", "/dev/sda2", 43});
+    CHECK_FALSE(sameEjectTarget(before, after, path));
+    CHECK_FALSE(sameEjectTarget(after, before, path));
+    after.back() = {8, 1, "/root/data", "rw", "vfat", "/dev/sda1", 44};
+    CHECK(holdsAppStorage(after, path, "", ""));
+    CHECK_FALSE(sameEjectTarget(before, after, path));
+    after.back().mountPoint = "/mnt/stick";
+    CHECK(holdsAppStorage(after, path, "/mnt/stick/apps", ""));
+    CHECK_FALSE(sameEjectTarget(before, after, path));
+    after.back().minor = 2;
+    CHECK_FALSE(holdsAppStorage(after, path, "/mnt/stick", ""));
+    CHECK(sameEjectTarget(before, after, path));
+}
 
 TEST_CASE("imx6 codec: the TDM map carries both halves of the DAC words")
 {

@@ -70,6 +70,22 @@ TEST_CASE("imx6 lamps: colour x level is scaled to the panel's full scale, mono 
     CHECK(f.data()[kTxBrightnessOffset] == 4);
 }
 
+TEST_CASE("imx6 lamps: USB CONNECT is independent of WAKE UP, ACTIVE and OVER")
+{
+    using hal::Control;
+    TxFrame f;
+    CHECK_FALSE(f.setLamp(Control::UsbStop, {255, 255, 255}, 255));
+    REQUIRE(f.setLamp(Control::UsbConnect, {0, 255, 0}, 64));
+    CHECK(f.data()[0x65] == 0x01);
+    REQUIRE(f.setLamp(Control::AfsActive, {255, 0, 0}, 255));
+    REQUIRE(f.setLamp(Control::AfsOver, {255, 128, 0}, 255));
+    CHECK(f.data()[0x65] == 0x0b);
+    REQUIRE(f.setLamp(Control::UsbConnect, {}, 0));
+    CHECK(f.data()[0x65] == 0x0a);
+    f.finish();
+    CHECK(txOk(f));
+}
+
 TEST_CASE("imx6 lamps: numbered indicators and BAR buttons occupy separate bits")
 {
     using hal::Control;
@@ -124,6 +140,7 @@ TEST_CASE("imx6 lamps: HardMute marks every frame at once; standby sends dark fr
     std::int64_t wait = 0;
     REQUIRE(s.take(0, out, wait));
     lit.setLamp(hal::pad(2), {255, 255, 255}, 255);
+    lit.setLamp(hal::Control::UsbConnect, {0, 255, 0}, 255);
     lit.finish();
     s.publish(lit);
     REQUIRE(s.take(20 * kMs, out, wait));
@@ -133,15 +150,18 @@ TEST_CASE("imx6 lamps: HardMute marks every frame at once; standby sends dark fr
     CHECK(out.hardMuted());
     CHECK(txOk(out));
     CHECK(out.data()[rgbOffset(0x11)] == kRgbFullScale); // the lamps stay
+    CHECK(out.data()[0x65] == 1);
     s.enterStandby();
     REQUIRE(s.take(42 * kMs, out, wait));
     CHECK(out.standby());
     CHECK(out.hardMuted());
+    CHECK(out.data()[0x65] == 0);
     CHECK(out.data()[rgbOffset(0x11)] == 0);
     CHECK(txOk(out));
     s.publish(lit); // ignored from now on
     REQUIRE(s.take(300 * kMs, out, wait)); // resent on the heartbeat
     CHECK(out.standby());
+    CHECK(out.data()[0x65] == 0);
     CHECK(out.data()[rgbOffset(0x11)] == 0);
     s.setHardMute(false); // standby keeps it
     REQUIRE(s.take(310 * kMs, out, wait));

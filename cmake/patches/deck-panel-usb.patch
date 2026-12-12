@@ -1,0 +1,21 @@
+diff --git a/src/deck/boards/sp16/Controls.h b/src/deck/boards/sp16/Controls.h
+index 5c0968b..230ecdd 100644
+--- a/src/deck/boards/sp16/Controls.h
++++ b/src/deck/boards/sp16/Controls.h
+@@ -140,2 +140,3 @@ namespace deck::sp16
+     X(PhonesLevel, "phones.level", Absolute, None, 1023, 0, false) \
++    X(UsbConnect, "usb.connect", LampOnly, Mono, 0, 0, true) \
+ // clang-format on
+diff --git a/src/deck/platforms/sp16/io/PanelMap.h b/src/deck/platforms/sp16/io/PanelMap.h
+index dd13f9c..f354d8d 100644
+--- a/src/deck/platforms/sp16/io/PanelMap.h
++++ b/src/deck/platforms/sp16/io/PanelMap.h
+@@ -141,3 +141,3 @@ struct LampRole
+ constexpr std::size_t kLampCount =
+-    sp16::kPadCount + sp16::kPadCount + 16 + 8 + 4 + 4; // lint-ok: mono lamp count, not pads
++    sp16::kPadCount + sp16::kPadCount + 17 + 8 + 4 + 4;
+ inline constexpr auto kLamps = [] {
+@@ -158,2 +158,3 @@ inline constexpr auto kLamps = [] {
+         {sp16::Control::AfsActive, false, 23},       {sp16::Control::AfsOver, false, 34},
++        {sp16::Control::UsbConnect, false, 25},
+     };

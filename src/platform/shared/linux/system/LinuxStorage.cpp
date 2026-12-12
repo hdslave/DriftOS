@@ -123,6 +123,7 @@ std::vector<MountEntry> parseMountInfo(std::string_view text)
         if (f.size() < 6 || dash == f.end() || f.end() - dash < 3)
             continue;
         MountEntry e;
+        e.mountId = std::atoi(std::string(f[0]).c_str());
         const auto devno = f[2];
         const auto colon = devno.find(':');
         if (colon != std::string_view::npos)
@@ -196,7 +197,7 @@ LinuxStorage::~LinuxStorage()
         ::close(mountInfo_);
 }
 
-std::vector<hal::Volume> LinuxStorage::volumes()
+hal::Volume LinuxStorage::dataVolume()
 {
     if (handle_ >= 0)
     {
@@ -210,7 +211,12 @@ std::vector<hal::Volume> LinuxStorage::volumes()
     data.label = "DATA";
     data.mountPoint = paths_.data;
     data.fileSystem = base::os::fileSystemType(paths_.data);
-    std::vector<hal::Volume> out {data};
+    return data;
+}
+
+std::vector<hal::Volume> LinuxStorage::volumes()
+{
+    std::vector<hal::Volume> out {dataVolume()};
     for (auto& v : removableVolumes(parseMountInfo(readText("/proc/self/mountinfo"))))
         out.push_back(std::move(v));
     return out;
