@@ -135,7 +135,7 @@ private:
     bool hostsPlugin(int track) noexcept;
     // hostsPlugin with the plug-in binaries' keys (library()) into keys; returns how many (≤ kKeysPerTrack).
     // plugins: an identity of the track's own plug-in instances (instrument and inserts), to see one replaced.
-    int pluginKeys(int track, bool& hosted, const void** keys, std::uintptr_t& plugins) noexcept;
+    inline int pluginKeys(int track, bool& hosted, const void** keys, std::uintptr_t& plugins) noexcept;
     std::uint32_t hostedTracks() noexcept;
     std::uint32_t busyTracks() const noexcept;
     struct Plan

@@ -1054,6 +1054,33 @@ struct Hosted
 };
 } // namespace
 
+TEST_CASE("forkjoin.tracks: peak sampling follows shared and independent plug-in binaries", "[engine][forkjoin]")
+{
+    Binary shared, other;
+    TimedInstrument a(shared, 0, 0.25f), b(shared, 0, 0.125f), c(other, 0, 0.125f);
+    Hosted h(&a, &b);
+    // One binary on tracks 13 and 14. Only the track whose turn it is gets timed.
+    h.run(13);
+    auto& slots = h.side.slots;
+    CHECK(slots.peakNs(13) == 0);
+    CHECK(slots.peakNs(14) == 0);
+    h.run(1);
+    CHECK(slots.peakNs(13) > 0);
+    CHECK(slots.peakNs(14) == 0);
+
+    // A second binary starts on track 14. Both tracks are sampled even as the rotation wraps.
+    h.side.rig->sources.setInstrument(14, &c, false);
+    h.run(2);
+    CHECK(slots.peakNs(14) > 0);
+    h.side.rig->sources.setInstrument(14, &b, false);
+    h.run(1);
+    CHECK(slots.peakNs(14) == 0); // new instance, one binary again, rotation now on track zero
+    h.side.rig->sources.setInstrument(14, &c, false);
+    h.run(1);
+    CHECK(slots.peakNs(14) > 0);
+    CHECK_FALSE(shared.overlapped.load());
+}
+
 TEST_CASE("forkjoin.tracks: a serial track's plug-in stays on the audio thread", "[engine][forkjoin]")
 {
     // B (200 µs, track 14) would move to the helper beside A (600 µs), but its track runs through the analog filter

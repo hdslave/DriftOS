@@ -221,7 +221,7 @@ TrackSlots::Homes TrackSlots::chooseHomes(const UnitCost* units, int count, unsi
     if (count == 0)
         return {0, blockUs(serialUs, 0)};
 
-    std::array<int, kTracks> order {};
+    std::array<int, kTracks> order;
     for (int u = 0; u < count; ++u)
         order[static_cast<std::size_t>(u)] = u;
     if (count > 1)
@@ -278,8 +278,9 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     constexpr unsigned kRebalanceUs = 10;   // a fork must shorten the block by more than this
 
     // 1. Busy tracks: plug-in hosts joined per binary (union-find, the lowest track the root), the others weighed.
-    std::array<std::uint8_t, kTracks> parent {};
-    std::array<unsigned, kTracks> weight {};
+    // Scan in track order. Only visited tracks can be parents, and only pool tracks need weights.
+    std::array<std::uint8_t, kTracks> parent;
+    std::array<unsigned, kTracks> weight;
     struct Key
     {
         const void* key;
@@ -309,8 +310,10 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
         const void* own[kKeysPerTrack];
         std::uintptr_t plugins = 0;
         const int n = pluginKeys(track, host, own, plugins);
+        // pluginKeys already counted the current instrument and every fading one.
         const bool isBusy = host || (keepAlive_ & bit) != 0 ||
-                            (sources_ != nullptr && (sources_->sounding(track) ||
+                            (sources_ != nullptr && (sources_->sample(track).sounding() ||
+                                                     sources_->thru(track).sounding() ||
                                                      sources_->sample(track).voice().hasPendingEvents() ||
                                                      sources_->sample(track).hasPendingStarts())) ||
                             (fx_ != nullptr && fx_->insertRings(track));
@@ -351,7 +354,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     // 2. The units: their tracks and cost (the sum of their tracks' peaks), and where they rendered in the last block.
     std::array<UnitCost, kTracks> units {};
     std::array<std::uint32_t, kTracks> unitTracks {};
-    std::array<int, kTracks> unitOf {};
+    std::array<int, kTracks> unitOf; // Only roots are read, after their own iteration sets the unit.
     int numUnits = 0;
     for (std::uint32_t m = hosted; m != 0; m &= m - 1)
     {
@@ -376,9 +379,7 @@ TrackSlots::Plan TrackSlots::planAdaptive() noexcept
     // Timed this block: one busy track in turn, and with two units or more every plug-in host, whose peaks place the
     // units. With one unit its tracks are timed only in the turn (one block in 16), so its peak is refreshed and decays
     // about 16 times more slowly; the choice for one unit (it or the serial tracks on the helper) is coarser anyway.
-    measured_ = numUnits >= 2 ? hosted : 0;
-    if ((((busy & ~measured_) >> nextMeasurement_) & 1u) != 0)
-        measured_ |= 1u << nextMeasurement_;
+    measured_ = (numUnits >= 2 ? hosted : 0) | (busy & (1u << nextMeasurement_));
     nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
 
     // 3. The homes (bit u: unit u on the helper).
