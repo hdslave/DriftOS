@@ -286,13 +286,15 @@ void Mixer::updateGates(int frame) noexcept
     std::uint16_t mute = patternMute_, solo = patternSolo_, baseMute = patternMute_, lockMute = 0, steps = 0;
     for (int t = 0; t < kTracks; ++t)
     {
-        const StripParams p = effective(t);
+        // Only a mute lock can override a gate. Leave gain, pan and send modulation to retarget().
         const auto& own = params_[static_cast<std::size_t>(scene_)][static_cast<std::size_t>(t)];
-        mute = static_cast<std::uint16_t>(mute | (p.mute ? 1u << t : 0u));
-        solo = static_cast<std::uint16_t>(solo | (p.solo ? 1u << t : 0u));
+        const auto& lock = locks_[static_cast<std::size_t>(t)];
+        const bool gateMute = (lock.mask & 8u) != 0 ? lock.mute : own.mute;
+        mute = static_cast<std::uint16_t>(mute | (gateMute ? 1u << t : 0u));
+        solo = static_cast<std::uint16_t>(solo | (own.solo ? 1u << t : 0u));
         baseMute = static_cast<std::uint16_t>(baseMute | (own.mute ? 1u << t : 0u));
         steps = static_cast<std::uint16_t>(steps | (own.stopSteps ? 1u << t : 0u));
-        if (p.mute && ! own.mute)
+        if (gateMute && ! own.mute)
             lockMute = static_cast<std::uint16_t>(lockMute | 1u << t); // a step's MUTE lock (it silences its step)
     }
     const std::uint16_t soloMask = solo != 0 ? solo : 0xFFFFu;
@@ -312,11 +314,20 @@ void Mixer::setStrip(int scene, int track, const StripParams& p, int frame) noex
 {
     if (scene < 0 || scene >= kScenes || track < 0 || track >= kTracks)
         return;
-    params_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)] = sanitise(p);
+    auto& stored = params_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
+    const auto next = sanitise(p);
     if (scene != scene_)
+    {
+        stored = next;
         return;
-    retarget(track, frame);
-    updateGates(frame);
+    }
+    const auto previous = stored;
+    stored = next;
+    // A fader move only changes this strip's ramps. Mute, solo and mute mode affect the whole mix.
+    if (previous.volume != stored.volume || previous.pan != stored.pan || previous.send != stored.send)
+        retarget(track, frame);
+    if (previous.mute != stored.mute || previous.solo != stored.solo || previous.stopSteps != stored.stopSteps)
+        updateGates(frame);
 }
 
 void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept

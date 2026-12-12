@@ -2,6 +2,7 @@
 
 #include "base/Limits.h"
 #include "base/simd/F32x4.h"
+#include "base/simd/Interpolation.h"
 
 #include <algorithm>
 #include <bit>
@@ -136,7 +137,7 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
             acc = acc + step;
             F32x4 f3 = acc;
             acc = acc + step;
-            transpose4(f0, f1, f2, f3); // → lane k over frames i … i + 3
+            base::simd::transposeFrames(f0, f1, f2, f3); // → lane k over frames i … i + 3
             f0.store(out + PanL * n + i);
             f1.store(out + PanR * n + i);
             f2.store(out + Send * n + i);
@@ -147,13 +148,19 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
     }
     for (int k = 0; k < kLanes; ++k)
     {
+        // Only the moving part needs sequential adds. Hold the initial value before it and use the
+        // exact target afterwards, keeping the running value separate for finishBlock().
+        const int end = std::clamp(s.end[k], 0, n);
+        const int start = std::clamp(s.start[k], 0, end);
+        float* lane = out + k * n;
         float acc = s.cur[k];
-        for (int i = 0; i < n; ++i)
+        std::fill_n(lane, start, acc);
+        for (int i = start; i < end; ++i)
         {
-            out[k * n + i] = i >= s.end[k] ? s.target[k] : acc;
-            if (i >= s.start[k] && i < s.end[k])
-                acc = acc + s.step[k];
+            lane[i] = acc;
+            acc = acc + s.step[k];
         }
+        std::fill(lane + end, lane + n, s.target[k]);
         accOut[k] = acc;
     }
 }

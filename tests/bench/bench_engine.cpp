@@ -28,6 +28,8 @@
 //   engine_16_wave_busy        the same at WAVE's dearest: DETUNE 127 (two oscillators), MORPH 127 between two frames,
 //                              SCAN 40 (the position moving), TONE 64 (the low-pass running)
 //   bridge_drain_512           512 parameter messages through the bridge in one block (a burst, e.g. a scene load)
+//   mixer_strip_edits          one fader edit per track while the pan and send are modulated
+//   mixer_partial_ramps        the second block of a 100-frame fader ramp on all 16 tracks
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
@@ -47,6 +49,8 @@
 #include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
+#include "engine/mix/Ramps.h"
+#include "engine/mix/StripKernels.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/LfoStage.h"
 #include "engine/mod/PressureFollow.h"
@@ -816,6 +820,51 @@ BENCH(engine_16_wave, 400000)
 BENCH(engine_16_wave_busy, 600000)
 {
     waveVoices(state, true);
+}
+
+BENCH(mixer_strip_edits, 15000)
+{
+    using engine::mix::Mixer;
+    auto mixer = std::make_unique<Mixer>();
+    mixer->prepare(base::kEngineRate, N);
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        mixer->setModulation(t, Mixer::StripMod::Pan, 12.0f, true, -8.0f);
+        mixer->setModulation(t, Mixer::StripMod::Send, 3.0f);
+    }
+    int v = 0;
+    state.run([&] {
+        v = (v + 1) & 127;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            auto p = mixer->strip(0, t);
+            p.volume = static_cast<std::uint8_t>((v + t) & 127);
+            mixer->setStrip(0, t, p, 0);
+        }
+        bench::doNotOptimize(mixer->audibleMask());
+    });
+}
+
+BENCH(mixer_partial_ramps, 15000)
+{
+    namespace k = engine::mix::kernels;
+    k::Ramp4 r {};
+    r.cur[k::PanL] = r.target[k::PanL] = 1.0f;
+    r.cur[k::PanR] = r.target[k::PanR] = 1.0f;
+    r.cur[k::Fader] = 1.0f;
+    r.step[k::Fader] = -engine::mix::GainRamp::kInv;
+    r.end[k::Fader] = engine::mix::GainRamp::kLength - N;
+    for (int i = 0; i < N; ++i)
+        r.cur[k::Fader] += r.step[k::Fader];
+    alignas(16) float gains[k::kLanes * N], acc[k::kLanes];
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            k::rampFill(r, gains, acc, N);
+            bench::doNotOptimize(gains);
+            bench::doNotOptimize(acc);
+        }
+    });
 }
 
 BENCH(bridge_drain_512, 60000)

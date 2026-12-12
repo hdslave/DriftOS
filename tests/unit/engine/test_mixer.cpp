@@ -355,6 +355,81 @@ TEST_CASE("mixer.solo: truth table of the MIX-003 / SCN-012 rule (OQ-11: either 
     }
 }
 
+TEST_CASE("mixer.gates: mute locks survive strip edits and release at the pattern boundary", "[mixer]")
+{
+    using namespace engine::mix;
+    constexpr int t = engine::kTracks - 1;
+    constexpr std::uint16_t bit = 1u << t;
+    for (int bits = 0; bits < 128; ++bits)
+    {
+        const bool stored = bits & 1, patternMute = bits & 2, solo = bits & 4, patternSolo = bits & 8;
+        const bool otherSolo = bits & 16, steps = bits & 32, locked = bits & 64;
+        CAPTURE(bits);
+        mixertest::Rig rig;
+        auto& m = rig.m();
+        auto p = strip(100, 0, 0, stored, solo);
+        p.stopSteps = steps;
+        m.setStrip(0, t, p, 0);
+        m.setPatternMuteSolo(patternMute ? bit : 0, (patternSolo ? bit : 0) | (otherSolo ? 1u : 0u));
+        m.prepare(44100.0, kN);
+        float values[kLockMute + 1] {};
+        std::uint8_t change[kLockMute + 1] {};
+        values[kLockMute] = locked ? 1.0f : 0.0f;
+        change[kLockMute] = 1;
+        const mixertest::FakeLockSet latch {1u << kLockMute, values, change};
+        m.applyLocks(t, &latch, 0);
+        m.setModulation(t, Mixer::StripMod::Pan, 12.0f, true, -8.0f);
+        m.releaseHoldsAt(37);
+        p.volume = 53;
+        p.send = 77;
+        m.setStrip(0, t, p, 23);
+        const bool excluded = otherSolo && ! solo && ! patternSolo;
+        const bool skipSteps = steps && (stored || patternMute || excluded);
+        CHECK(m.stepsMuted(t) == skipSteps);
+        CHECK(((m.audibleMask() & bit) != 0) ==
+              (steps ? ! (locked && ! stored) : ! (locked || patternMute || excluded)));
+        m.flushRelease();
+        CHECK(m.stepsMuted(t) == skipSteps);
+        CHECK(((m.audibleMask() & bit) != 0) == (steps || ! (stored || patternMute || excluded)));
+    }
+}
+
+TEST_CASE("mixer.strip: mixed edits keep the original ramp offsets and update both gate masks", "[mixer]")
+{
+    mixertest::Rig rig;
+    auto& m = rig.m();
+    auto p = strip(0, 64, 100, false, true);
+    m.setStrip(0, 0, p, 9);
+    CHECK(m.audibleMask() == 1u);
+    m.setStrip(0, 0, p, 27); // repeating the edit must not move the start of any ramp
+    p.sendPostFader = true;
+    m.setStrip(0, 0, p, 43);
+    rig.dc(1u);
+    CHECK(rig.b->mainBus.l[9] == 1.0f);
+    CHECK(rig.b->mainBus.l[10] < rig.b->mainBus.r[10]);
+    CHECK(rig.b->mainBus.r[10] < 1.0f);
+    CHECK(rig.b->sendBus.r[9] == 0.0f);
+    CHECK(rig.b->sendBus.r[10] > 0.0f);
+    rig.dc(1u);
+    CHECK(rig.b->sendBus.r[63] == 0.0f); // the send follows the settled zero fader
+
+    auto other = strip();
+    other.stopSteps = true;
+    m.setStrip(0, 1, other, 0);
+    CHECK(m.stepsMuted(1));
+    CHECK(m.audibleMask() == 3u);
+    p.solo = false;
+    m.setStrip(0, 0, p, 0);
+    CHECK_FALSE(m.stepsMuted(1));
+    CHECK(m.audibleMask() == 0xffffu);
+    other.mute = true;
+    m.setStrip(1, 1, other, 0);
+    CHECK_FALSE(m.stepsMuted(1));
+    m.setScene(1, 0);
+    CHECK(m.stepsMuted(1));
+    CHECK(m.audibleMask() == 0xffffu);
+}
+
 TEST_CASE("mixer.send: pre-fader, post-mute tap; Send FX Off returns silence; the return is added after the master FX",
           "[mixer]")
 {
