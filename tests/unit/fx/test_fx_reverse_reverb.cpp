@@ -339,7 +339,7 @@ TEST_CASE("Reverse Reverb gives the same bits with denormals flushed as without"
                 std::copy_n(l, kBlock, flushedL);
                 std::copy_n(r, kBlock, flushedR);
                 {
-                    const base::os::KeepDenormalMode keep;
+                    const base::os::KeepFpuMode keep;
                     base::os::setDenormalsFlushToZero(false);
                     plain->process(l, r, ctx);
                 }

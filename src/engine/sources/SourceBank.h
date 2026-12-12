@@ -56,6 +56,11 @@ public:
     void exchangeTracks(int a, int b) noexcept;
     InstrumentSource* instrument(int track) const noexcept { return instruments_[idx(track)]; }
     int fadingInstruments(int track) const noexcept;
+    // The i-th instrument still fading on the track (0 ≤ i < kFading; null = none in that place).
+    InstrumentSource* fading(int track, int i) const noexcept
+    {
+        return fading_[idx(track)][static_cast<std::size_t>(i)].source;
+    }
     // One block of track t into l/r (overwritten); in[0 … numIn) the engine's input channels. false = silent.
     bool render(int track, const float* const* in, int numIn, float* l, float* r) noexcept;
 
