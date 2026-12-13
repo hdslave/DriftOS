@@ -898,8 +898,16 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
             auto& start = np->loops.start[at(t)];
             auto& len = np->loops.length[at(t)];
             namespace tl = model::trackloop;
-            if (tl::effectiveLoop(length, start, len) == tl::effectiveLoop(length, 0, 0) &&
-                tl::effectiveLoop(steps, start, len) != tl::effectiveLoop(steps, 0, 0))
+            const bool whole = tl::effectiveLoop(length, start, len) == tl::effectiveLoop(length, 0, 0);
+            // GENERATE places its cell over the track's loop (the pattern, for a track without one): a live generator
+            // keeps the source's span as a loop of its own, so its rhythm still restarts every source pass.
+            const bool generates = sc.tracks[at(t)].seq.gen.enabled && ! src.generatorFrozen(at(t));
+            if (whole && generates)
+            {
+                start = 0;
+                len = static_cast<std::uint8_t>(length);
+            }
+            else if (whole && tl::effectiveLoop(steps, start, len) != tl::effectiveLoop(steps, 0, 0))
                 start = len = 0;
             for (int s = length; s < steps; ++s)
                 np->cells[at(t)][at(s)] = src.cells[at(t)][at(s % length)];

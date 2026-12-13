@@ -8,7 +8,9 @@
 #include "engine/Engine.h"
 #include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
+#include "engine/seq/Generative.h"
 #include "engine/seq/PatternData.h"
+#include "model/Generative.h"
 #include "model/LfoLaw.h"
 #include "model/Project.h"
 #include "params/MidiFx.h"
@@ -791,6 +793,61 @@ TEST_CASE("FREEZE TO PATTERN: expanding to two passes keeps another track's cond
     REQUIRE_FALSE(original.empty());
     if (! own && condition == 4)
         CHECK(original == std::vector<std::int64_t>{seqtest::frameOf(4.5), seqtest::frameOf(12.5)});
+    CHECK(positions(f.report.target) == original);
+}
+
+TEST_CASE("FREEZE TO PATTERN: expanding the pattern keeps another track's GENERATE rhythm",
+          "[domain][midi-fx][freeze][generative]")
+{
+    auto p = midiProject(16);
+    auto& pat = p->scenes[0].patterns[0];
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 2}});
+    step(*p, 0);
+    pat.setLock({0, 0, model::LockSlot::Condition, 4.0}); // 2:2: the take needs two passes
+    auto& gen = p->scenes[0].tracks[1].seq.gen;
+    gen.enabled = true;
+    gen.route = model::GenRoute::Play;
+    gen.woggle = 0;
+    gen.disturb = 0;
+    const int variant = GENERATE(0, 1, 2);
+    CAPTURE(variant);
+    if (variant == 0)
+    {
+        gen.hits = 4; // EUCLID over the pattern (LENGTH 0)
+        gen.length = 0;
+    }
+    else if (variant == 1)
+    {
+        gen.hits = 5; // a cell that does not divide the pattern
+        gen.length = 12;
+    }
+    else
+    {
+        const auto bembe = std::find_if(model::kGenRhythms.begin(), model::kGenRhythms.end(),
+                                        [](const model::GenRhythm& r) { return r.name == "BEMBE"; });
+        REQUIRE(bembe != model::kGenRhythms.end());
+        gen.cell = static_cast<int>(bembe - model::kGenRhythms.begin()) + 1; // a 12-step rhythm
+    }
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    REQUIRE(f.report.passes == 2);
+    edit::CommandBus bus(std::move(p));
+    bus.execute(std::move(f.command));
+    const auto positions = [&](int pattern) {
+        seqtest::Rig r;
+        const auto& scene = bus.project().scenes[0];
+        r.seq.setGenerative(0, 1, engine::seq::specFrom(scene.tracks[1].seq.gen));
+        r.setPattern(0, 0, scene.patterns[static_cast<std::size_t>(pattern)]);
+        r.clock.play();
+        r.runUntilPpq(15.95); // four source passes
+        std::vector<std::int64_t> frames;
+        for (const auto& hit : r.of(seqtest::NoteKind::On, 1))
+            frames.push_back(hit.frame);
+        return frames;
+    };
+    const auto original = positions(0);
+    REQUIRE(original.size() >= 8);
     CHECK(positions(f.report.target) == original);
 }
 
