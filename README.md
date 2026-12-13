@@ -517,10 +517,11 @@ The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSI
 
 **DriftOS Setup** (macOS, Windows and Linux) is a guided installer for fresh or
 existing FAT32 USB sticks. It checks the release, previews file replacements,
-backs up files before writing, and preserves user libraries. Use the desktop
-installer included with every new versioned release: one universal ZIP for Intel and Apple
-Silicon Macs, one Windows executable, or one Linux archive. Open it, choose your
-USB stick and review changes. No Python installation needed. [Setup guide and
+backs up files before writing, and preserves user libraries. For releases with Setup
+assets, choose the universal ZIP for Intel and Apple Silicon Macs, the Windows
+executable, or the Linux archive. For [0.0.5-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.5-alpha)
+or a stick ZIP from GitHub Actions, use the manual steps below or open the ZIP and its checksum in an existing Setup app.
+In Setup, choose your USB stick and review changes. No Python installation needed. [Setup guide and
 source build instructions](tools/driftos-setup/README.md).
 Never format a stick containing your library; keep an independent backup.
 

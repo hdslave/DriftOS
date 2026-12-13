@@ -369,8 +369,9 @@ def install_text(ident: dict, pins: list[dict[str, str]]) -> str:
         source_url = f"{build_repo}/tree/{revision}"
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-Use DriftOS Setup from the GitHub release for guided installation and file-level updates.
-Download the Mac universal ZIP (Intel or Apple Silicon), Windows x64 EXE, or Linux x64 archive.
+When the GitHub release includes DriftOS Setup, use it for guided installation and file-level updates.
+Choose the Mac universal ZIP (Intel or Apple Silicon), Windows x64 EXE, or Linux x64 archive. For a
+stick ZIP from GitHub Actions, choose the manual steps below or use an existing Setup app.
 Connect a FAT32 USB stick, open Setup, choose the stick and release, then Review changes and Install now or
 Update now. Setup verifies the package and backs up overwritten files on the computer and stick. Never format
 a stick containing your library; keep an independent backup. If a copy is interrupted, reconnect the stick and
