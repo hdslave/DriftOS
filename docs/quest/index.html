@@ -614,7 +614,7 @@ footer p + p{margin-top:8px}
     <ul>
       <li><b>VHS launch.</b> <small>The bundled boot menu plays rolling VHS tracking and static, then fades into HOME.</small></li>
       <li><b>POWER saves your session.</b> <small>The rear POWER button saves the open project for the next start, then shuts down. It needs boot menu 1.3.0 or later.</small></li>
-      <li><b>A way back to the menu.</b> <small>UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds.</small></li>
+      <li><b>A way back to the menu.</b> <small>Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds.</small></li>
       <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one.</small></li>
       <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick and use Setup. The bundled boot menu can reuse your old library and settings; Setup keeps unrecognized boot menus by default. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
       <li><b>Updates.</b> <small>Reopen DriftOS Setup with the stick connected, review and confirm the newer release. Setup skips files that already match and keeps custom files by default.</small></li>
@@ -718,9 +718,11 @@ footer p + p{margin-top:8px}
       <li><b>STEP PROBABILITY.</b> <small>From 0 to 100 % for each step, plus a default for the track. A step that loses plays nothing.</small></li>
       <li><b>PATTERN CHAIN.</b> <small>In PATTERN mode, hold one pattern key and press another. Those two and the patterns between them play in turn and loop.</small></li>
       <li><b>FOLLOW ACTIONS.</b> <small>After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.</small></li>
-      <li><b>Lock end modes.</b> <small>Hold a step and tap a locked knob column. The lock ends at the next step (STEP) or holds (LATCH). On an FX1 to FX3 knob, a third tap gives RING: the effect's tail keeps ringing.</small></li>
+      <li><b>Lock end modes.</b> <small>Hold a step and tap a locked knob column. The lock ends at the next step (STEP) or holds (LATCH). On an effect knob of any rack device, a third tap gives RING: the effect's tail keeps ringing.</small></li>
       <li><b>Longer on demand.</b> <small>Raising LENGTH fills the new space by repeating the pattern's steps and their locks.</small></li>
       <li><b>Four bars, if you prefer.</b> <small>UTILITY › PLAYBACK › SEQUENCE › BAR MODE at 4 BARS works like the stock unit: up to four bars, and BAR 1–4 select the edit bar without following playback. Bars 5 to 8 stay saved and come back at 8 BARS, the default.</small></li>
+      <li><b>GENERATE: a rhythm generator on SEQUENCE.</b> <small>Tap GENERATE on the STEP / GENERATE switch, or press <kbd>SHIFT</kbd> + strip <kbd>HOLD</kbd> from any screen; STEP or BACK returns. It plays a Euclidean rhythm, four hits in 16 steps to start: turn knobs 1, 2 and 3 for HITS, LENGTH and ROTATE. + ZULARIC adds a library of traditional timelines and dance figures, or RANDOM. + WOGGLE CLOCK MOD moves the hits on a clock you set. WRITE STEPS prints the current cycle into the pattern.</small></li>
+      <li><b>SEED.</b> <small>With Woggle open, <kbd>SHIFT</kbd> + knob 5 sets SEED. At LINK (0) the tracks share one random stream, drawn again on every PLAY. SEED 1 to 16 gives the track its own stream, which plays the same from every PLAY, after a reload and in RENDER AUDIO.</small></li>
     </ul>
   </div>
   <div class="chapter-end">
@@ -1024,7 +1026,7 @@ footer p + p{margin-top:8px}
   </figure>
   <div class="compare">
     <div class="side stock"><span class="lab">Stock</span><p>Syncs over MIDI clock and PRO DJ LINK. Runs on the instrument only. Closed source.</p></div>
-    <div class="side drift"><span class="lab">DriftOS</span><p>Adds Ableton Link for tempo and phase over the network. The same app also runs on a Linux desktop. Open source.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>Adds Ableton Link for tempo and phase over the network, Ethernet included. The same app also runs on a Linux desktop. Open source.</p></div>
   </div>
   <div class="try">
     <span class="lab">Try it</span>
@@ -1040,8 +1042,11 @@ footer p + p{margin-top:8px}
       <li><b>USB OUT.</b> <small>Send a track to a channel or pair on a USB audio interface, in MIXER › OUTPUT SETTING.</small></li>
       <li><b>SAVE TO USB.</b> <small>PROJECT › SAVE AS writes the project to a stick in the background.</small></li>
       <li><b>RENDER AUDIO.</b> <small>PROJECT › RENDER AUDIO exports each of the four stereo output pairs, with plug-ins as they play.</small></li>
-      <li><b>A desktop build.</b> <small>On Linux x86-64 the app opens in an 800 × 480 window. Your keyboard is the panel and your mouse is the touch screen.</small></li>
+      <li><b>A desktop build.</b> <small>On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Your keyboard is the panel and your mouse is the touch screen.</small></li>
       <li><b>Yours to read and change.</b> <small>The app is AGPL-3.0-only. The plug-in SDK is MIT.</small></li>
+      <li><b>Web Display.</b> <small>UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it, after you enter the eight-digit code from the sampler. Click to tap, drag to touch and use the wheel for the selector. It starts off every launch.</small></li>
+      <li><b>DriftNet.</b> <small>Send 16 post-fader mono tracks over Ethernet to a Mac running DriftNet for Mac, as separate DAW inputs. See the <a href="https://github.com/hdslave/DriftOS#driftnet-network-audio-to-a-mac">README</a>.</small></li>
+      <li><b>Link over a cable.</b> <small>Ableton Link works over the SP-16's Ethernet port, through a switch or straight to the computer. With <code>log_file=1</code> the log lists Link's peers and interfaces.</small></li>
     </ul>
   </div>
   <div class="chapter-end">
@@ -1066,7 +1071,7 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it</span>
-    <p><kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects too, and projects saved by freesp16 and LiveSP16, badged with that app's name. Opening one of those saves a converted copy in DriftOS's Projects folder and leaves the original as it was. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold.</p>
+    <p><kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects too, and projects saved by freesp16 and LiveSP16, badged with that app's name. Opening one of those saves a converted copy in DriftOS's Projects folder and leaves the original as it was. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold. If a sample a track plays has gone from its folder, OPEN names it under MISSING SAMPLES. Samples the project no longer plays are left out of that list.</p>
   </div>
   <div class="also">
     <h3>Know before you export to stock</h3>
@@ -1178,7 +1183,7 @@ footer p + p{margin-top:8px}
         <tr><th scope="row">Amp envelope stages</th><td>Attack, hold, release</td><td>Those plus <b>DECAY</b> and <b>SUSTAIN</b></td></tr>
         <tr><th scope="row">Touch-strip REPEAT rates</th><td>4</td><td>4, <b>6</b> or <b>8</b></td></tr>
         <tr><th scope="row">MIDI CC pages</th><td>CC1, CC2</td><td>Those plus <b>CC3</b> and <b>CC4</b> (7-bit CC, 14-bit CC or NRPN)</td></tr>
-        <tr><th scope="row">Step conditions, probability, polymeter, follow actions, MIDI FX</th><td>Not available</td><td><b>Included</b></td></tr>
+        <tr><th scope="row">Step conditions, probability, polymeter, follow actions, MIDI FX, GENERATE</th><td>Not available</td><td><b>Included</b></td></tr>
         <tr><th scope="row">Recorded motion lanes</th><td>Not available</td><td><b>Included</b></td></tr>
         <tr><th scope="row">Sync</th><td>MIDI clock, PRO DJ LINK</td><td>Adds <b>Ableton Link</b></td></tr>
         <tr><th scope="row">Screen themes</th><td>1</td><td><b>4</b></td></tr>
@@ -1211,7 +1216,7 @@ footer p + p{margin-top:8px}
   <div class="sources">
     <h3>Where these facts come from</h3>
     <ul>
-      <li>DriftOS side: the project's <a href="https://github.com/hdslave/DriftOS#readme">README</a> and source code, as of 9 December 2026.</li>
+      <li>DriftOS side: the project's <a href="https://github.com/hdslave/DriftOS#readme">README</a> and source code, as of 13 December 2026.</li>
       <li>Stock side: DriftOS's stock import and export code, the pages of Pioneer's manual that its source cites, and Pioneer DJ's <a href="https://www.pioneerdj.com/en/news/2019/toraiz-sp-16-firmware-update-ver-160">firmware 1.60 notes</a>.</li>
       <li>Smaller changes: the same README and source code, and freesp16's list of what is <a href="https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx">new compared to the stock software</a>.</li>
       <li>Chapter 02 uses images from the DriftOS repository. The TRACK MENU screenshot in chapter 04 comes from the DriftOS software renderer at <code>5d607b45</code> with a test project. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.</li>

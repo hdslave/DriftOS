@@ -27,14 +27,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - A step sequencer with parameter locks, retriggers, micro-offsets, swing and real-time recording.
 - 16 scenes of 16 patterns, pattern chains and an arranger.
 - A mixer with sends, separate outputs, headphone cue and the analog-filter loop.
-- Three insert effects per track plus send and master effects (chorus, flanger, phaser, EQ, filter, delay, reverb,
-  lo-fi, compressor, distortion, ducker), an LFO per track, sampling and time-stretch.
+- Six insert effects per track in a Device Rack, plus send and master effects (chorus, flanger, phaser, EQ, filter,
+  delay, reverb, lo-fi, compressor, distortion, ducker), an LFO per track, sampling and time-stretch.
 - Opens the projects and samples made with the instrument's own software.
 
 ## Plug-in tracks, effects, and workflow
 
 - **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on tracks
-  and CLAP effects in FX1, FX2, FX3, SEND and MASTER, their parameters on the encoders, PRESETS with user presets, and
+  and CLAP effects in any rack device, SEND and MASTER, their parameters on the encoders, PRESETS with user presets, and
   RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
@@ -43,19 +43,19 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK and LIGHT.
 - **Nine more insert effects** from tristantinus's EMBER16, ported with the author's permission: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
-  in FX1, FX2, FX3, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
+  in any rack device, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
   for bands 3 and 4. Both pages are saved in native projects.
 - **PLATE REVERB** from tristantinus's EMBER16, ported with the author's permission: a plate reverb beside REVERB
-  in FX1, FX2, FX3, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
+  in any rack device, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
   glides, and the plate goes quiet on its own once its input and tail fall silent. An EMBER16 project's track insert
   REVERB opens as PLATE REVERB.
-- **ANALOG FILTER CTRL** in FX1, FX2 or FX3 controls the SP-16’s existing analog filter route. Its knobs are
+- **ANALOG FILTER CTRL** in any rack device controls the SP-16’s existing analog filter route. Its knobs are
   **HP CUTOFF**, **DRIVE** and **ACTIVE**. Select any of the three on that track’s LFO destination page, or hold
   steps to lock a knob. ACTIVE switches on at the midpoint. The lowest-numbered track and then insert takes
   priority when several controllers are enabled. The mixer’s DRIVE and HP CUTOFF encoders edit the manual
   settings. Bypassing or removing all controllers returns the filter to those settings. The FX page shows which
   insert controls the board and flags a missing send/return loop.
-- **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in FX1, FX2, FX3, SEND and MASTER with
+- **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in any rack device, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
 - **XY FX → TRACKS** lets you tap pads to process a group together. The first tap from **FULL MIX** picks just
   that track. Tap more to add or remove them, then press **DONE** to play the pad. **XFADER A** and **XFADER B**
@@ -64,9 +64,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   effects and restarts. On MASTER, selected tracks pass through XY after their faders and before
   Master FX, leaving sends and the input monitor separate. On an output pair or jack, only the selected tracks
   already feeding that output are affected. **FULL MIX** restores the original whole-output effect.
-- **PING PONG DELAY** is available in FX1, FX2, FX3, SEND and MASTER. Its repeats alternate stereo sides in
+  **LIMIT**, beside HOLD and STRIP on XY FX, is ON by default. It keeps the effect's wet signal under −0.3 dBFS and
+  lets go over 50 ms, and below that level it changes nothing. Turn it OFF to hear the effect unlimited.
+- **PING PONG DELAY** is available in any rack device, SEND and MASTER. Its repeats alternate stereo sides in
   PING PONG or CROSS mode. It includes tempo sync, feedback, hi and lo cuts, width, mix and four factory presets.
-- **REVERSE REVERB** is available in FX1, FX2, FX3, SEND and MASTER. Its reflections grow louder up to the set TIME,
+- **REVERSE REVERB** is available in any rack device, SEND and MASTER. Its reflections grow louder up to the set TIME,
   80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
   WIDTH and MIX RATIO.
 - **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
@@ -190,13 +192,29 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, External Synth
   and PLUGIN tracks, and on a POLYMETER track's own steps. Every start rolls again. RENDER AUDIO rolls the same way on
   every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
+- **GENERATE**, a rhythm generator for each track on SEQUENCE. Tap GENERATE on the STEP / GENERATE switch or the
+  knob strip tab. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a
+  Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a
+  LENGTH of 0 follows the track's loop, and tapping the ring sets the rotation. Tap GEN OFF or the ring's centre to
+  hear it. PLAY uses the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between
+  them: change the route on screen or with SHIFT + knob 4. **+ ZULARIC** opens a library of traditional timelines
+  (SON, RUMBA, BOSSA, BEMBE and more) and dance figures (TRESILLO, FOUR FLOOR, BACKBEAT and more), or RANDOM, which
+  gives each step a chance of HITS in LENGTH. Change CELL with the arrows or SHIFT + knob 6, and turn knob 4 for
+  BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **+ WOGGLE CLOCK MOD** moves the hit count, rotation
+  and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Hold SHIFT for
+  SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 5 sets SEED.
+  At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own
+  stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO.
+  **WRITE STEPS** prints the current cycle into the pattern as one undo step, within the loop and BAR MODE.
+  GENERATE stays on after writing, so turn it off to hear the steps alone. Native projects and exported packages
+  keep the generator for DriftOS.
 - **Lock end modes** from tristantinus's EMBER16, ported with the author's permission: hold a step and tap a locked
   column in the knob strip to change how the lock ends. STEP ends at the next step without a lock of that parameter.
-  LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On an
-  FX1–FX3 knob a third tap gives RING: at the next step the effect's input goes back to the knob value while its tail
-  keeps ringing with the locked values, so a delay throw keeps echoing. The mode is shown under the value. VOLUME, PAN,
-  SEND AMOUNT and MUTE take STEP and LATCH; the FX1–FX3 knobs take all three (PLUGIN FX and ANALOG FILTER CTRL end as
-  STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
+  LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On a rack
+  device's effect knob a third tap gives RING: at the next step the effect's input goes back to the knob value while
+  its tail keeps ringing with the locked values, so a delay throw keeps echoing. The mode is shown under the value.
+  VOLUME, PAN, SEND AMOUNT and MUTE take STEP and LATCH; the effect knobs of all six devices take all three (PLUGIN FX
+  and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
   glides back over about 11 ms instead of jumping.
 - **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16, ported with the author's permission: PATTERN, the
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
@@ -298,21 +316,21 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   LAST TAKE › SAVE ALL LIVE TAKES keeps outstanding live takes across scenes.
 - **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
-  UTILITY › PADS › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
+  UTILITY › PADS & STRIP › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
   chooses held pads, the selected track or all tracks. XFADER and XY FX take priority when assigned to the strip.
-- **Touch-strip REPEAT layouts** from LiveSP16. In UTILITY › PADS › TOUCH STRIP, REPEAT ZONES offers the original
-  four rates, six rates with 1/8 and 1/16 triplets, or eight rates from 1/2 to 1/64. REPEAT PRIORITY defaults to
+- **Touch-strip REPEAT layouts** from LiveSP16. In UTILITY › PADS & STRIP › TOUCH STRIP, REPEAT ZONES offers the
+  original four rates, six rates with 1/8 and 1/16 triplets, or eight rates from 1/2 to 1/64. REPEAT PRIORITY defaults to
   HELD PADS. Choose STRIP ACTS ON to give the configured target precedence. HOLD keeps the rate for held pads.
   In SCALE mode on a PLUGIN track, each held pad repeats its own note. For a drum roll, hold a hi-hat, slide
   up the strip for faster hits, then tap a snare. Releasing the snare leaves the hat rolling. This works with
   chromatic scales and drum maps. The running transport supplies the grid. With playback stopped, the first
   hit sounds immediately and the repeats follow the current tempo.
 - **Touch-strip PITCH on plug-in tracks, and PITCH MODE**. The strip's PITCH now bends PLUGIN tracks too, on a fixed
-  ±2 semitones. UTILITY › PADS › TOUCH STRIP › PITCH MODE switches between BIPOLAR (the middle is 0, ±PITCH RANGE) and
-  UP (the bottom is 0, up to +PITCH RANGE). Plug-in tracks always bend ±2 (UP: 0…+2) whatever PITCH RANGE the samples
+  ±2 semitones. UTILITY › PADS & STRIP › TOUCH STRIP › PITCH MODE switches between BIPOLAR (the middle is 0,
+  ±PITCH RANGE) and UP (the bottom is 0, up to +PITCH RANGE). Plug-in tracks always bend ±2 (UP: 0…+2) whatever PITCH RANGE the samples
   use; a MIDI-dialect plug-in bends within its own range. MOTION RECORD of PITCH follows the mode.
-- **Aftertouch feel** from tristantinus's EMBER16, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
-  FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
+- **Aftertouch feel** from tristantinus's EMBER16, ported with the author's permission: UTILITY › PADS & STRIP ›
+  AFTERTOUCH FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
   UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a
   pressed sound settles back after a lift. MIDI channel and poly pressure out follow the same times. The defaults
   play as before.
@@ -336,8 +354,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
   track's sample or plug-in name, scrolls after a short hold. The PLUGIN card keeps its caption in place.
   Long encoder values, including plug-in filter names, scroll within their own column. OFF shortens long names
-  in the middle instead. REDUCE MOTION holds them at
-  their start.
+  in the middle instead.
 - **TOUCH BUTTON RESPONSE** (UTILITY › DISPLAY, from tristantinus's EMBER16): ON TOUCH, the default, makes the
   header keys, the side buttons and a message's buttons act as soon as you touch them. ON RELEASE lights them on the
   touch and acts when you lift your finger on the same button, as the stock firmware does; sliding off before lifting
@@ -378,8 +395,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   following tracks' scale roots together as one undoable edit.
 - **Amp decay and sustain** stay on AMP ENVELOPE with SHIFT held, knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold,
   and release. The Playback REVERSE control changes direction while a sample plays in OFF or RESAMPLE stretch mode.
-- **Aftertouch mappings** in UTILITY → PADS let you assign up to eight destinations with independent bottom
-  and top values. Enable AT MAPPINGS in the sample track's LFO settings to use the mappings during play.
+- **Aftertouch mappings** in UTILITY › PADS & STRIP › AFTERTOUCH SETTING let you assign up to eight destinations
+  with independent bottom and top values. Enable AT MAPPINGS in the sample track's LFO settings to use the mappings during play.
   Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's
   mappings and leaves conflicting imported mappings off.
 - **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
@@ -433,6 +450,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   together. Rename and move show the affected native projects before relinking samples. Trash entries can
   be put back at their original paths. FIND UNUSED SAMPLES checks the open project, saved projects, and
   stock projects on mounted storage. IMPORT TO TRACK inserts a MIDI file into the selected track.
+- **MISSING SAMPLES** after OPEN lists a sample only when a SAMPLE track in one of the project's scenes plays it and
+  its file is gone. Samples the project loaded once and has since replaced, and samples a THRU, MIDI, External Synth
+  or PLUGIN track only names, are left out.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
   modulation, key and MIDI extensions are restored from matching units after a stock edit.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new
@@ -479,7 +499,8 @@ and tempo controls stay in the same places. The slideshow above shows Home in ea
 
 - **SP-16 CLASSIC** is the default on a fresh start. It keeps the coloured track strips and horizontal pad meters.
 - **DRIFTOS** pairs rounded aubergine keys and recessed readouts with lilac highlights over hdslave's flare backdrop.
-- **DARK** uses charcoal keys on a black panel with blue highlights.
+- **DARK** uses flat charcoal keys with a fine edge on a black panel, blue highlights, and one small-caps size for
+  key legends and card titles.
 - **LIGHT** uses white keys with defined edges and high-contrast labels.
 
 On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and outlines mark empty pads.
@@ -667,6 +688,14 @@ repeated attempts up to five seconds apart. If the analog filter loses send or r
 two engine blocks, the insert fades to its driven dry signal over 128 samples and keeps sending
 audio to the board. A continuous run of good I/O fills the loop before the return fades back in.
 Quiet audio on a working return stays filtered.
+
+On the SP-16 and DJS-1000, an insert or send effect sleeps when its input has stayed below −140 dBFS and its output
+below −120 dBFS for half a second. It then stops processing until sound returns. A delay, reverb or plug-in first
+waits out its repeats or tail: up to 4 s for SEND DELAY, the reported tail for a plug-in, and 4 s for a plug-in
+that reports none. A plug-in with an endless tail never sleeps. A bypassed insert sleeps too, once the output its
+bypass hides is quiet, so un-bypassing it sounds the same. PLAY leaves sleeping effects asleep. CHORUS, FLANGER,
+PHASER, TREMOLO, AUTO PAN and RING MOD wake at the point in their cycle they would have reached had they kept
+running. MASTER effects never sleep, and the Linux desktop build has no FX sleep.
 
 Each track silences individual non-finite channel samples from its source or inserts before they
 reach the mix or the analog filter send. The exit log identifies affected tracks and sample counts.
@@ -883,8 +912,9 @@ they were.
 
 ## Run on the Linux desktop
 
-The same app runs natively on Linux x86-64 in an 800 × 480 window, with ALSA audio (PipeWire and PulseAudio work
-through `default`), the computer keyboard laid out like the panel and the mouse as the touch screen. See the
+The same app runs natively on Linux x86-64 in an 800 × 480 or 1280 × 768 window (the larger one when it fits), with
+ALSA audio (PipeWire and PulseAudio work through `default`), the computer keyboard laid out like the panel and the
+mouse as the touch screen. See the
 [Linux guide](https://freesp16.github.io/install/linux/) for the key map and settings.
 
 ### Analog filter switching
