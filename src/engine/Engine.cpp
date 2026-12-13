@@ -70,6 +70,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     sequencer_.setEventSink(&events_);
     matrix_.prepare();
     lfos_.prepare(fs);
+    sequencer_.setStepLfos(&lfos_);
     modSink_.attach(&sources_, &mixer_);
     ribbon_.prepare(fs);
     pressure_.prepare(fs);

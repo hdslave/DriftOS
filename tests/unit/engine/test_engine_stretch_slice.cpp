@@ -6,6 +6,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "model/Pattern.h"
 #include "unit/engine/VoiceHarness.h"
 
 #include <catch_amalgamated.hpp>
@@ -252,4 +253,41 @@ TEST_CASE("engine.slice: each scene × track has its own table, applied with its
     render(*e, 64, 64);
     CHECK(e->sliceMap(5, 0) == other);
     CHECK(e->sliceMap(0, 0) == nullptr);
+}
+
+TEST_CASE("step LFO: a live pad rings through a suppressed step and its mixer locks", "[engine][step-lfo]")
+{
+    voicetest::TestBuffer buf(voicetest::sine(22050, 330.0, voicetest::kRate, 0.4f));
+    auto play = [&](bool withStep) {
+        auto e = std::make_unique<Engine>();
+        e->prepare(engine::EngineConfig {});
+        EngineBridge b(*e);
+        REQUIRE(b.installSample(0, 0, buf.get()));
+        model::Pattern pattern;
+        if (withStep)
+        {
+            pattern.cells[0][1].trig = model::Trig::Full;
+            pattern.setLock({1, 0, model::LockSlot::Mute, 1.0});
+            pattern.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+            pattern.cells[0][1].retrig = 4;
+        }
+        REQUIRE(b.installRaw(InstallKind::Pattern, 0, 0, engine::seq::buildPattern(pattern),
+                             &engine::seq::destroyPattern));
+        engine::mod::LfoParams p;
+        p.shape = model::LfoShape::Square;
+        p.mode = model::LfoTriggerMode::Free;
+        p.sync = true; // the default division stays positive across the first two hits
+        p.destination = ParamId::TrackMute;
+        e->lfos().setParams(0, 0, p);
+        e->transport().setTempo(120.0);
+        b.transport(engine::TransportCmd::Play);
+        REQUIRE(b.postNote(pad(0, 0)));
+        return render(*e, 12000, 256);
+    };
+    const auto reference = play(false);
+    REQUIRE(lastAbove(reference.l, 0.05f) > 11000);
+    const auto muted = play(true);
+    CHECK(muted.l == reference.l);
+    CHECK(muted.r == reference.r);
+    CHECK(buf.refs() == 0);
 }

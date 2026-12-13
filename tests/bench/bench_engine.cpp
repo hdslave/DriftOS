@@ -148,7 +148,7 @@ constexpr int N = engine::kBlockFrames;
 enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
-                    Conditions conditions = Conditions::Off, int shiftedTracks = 0)
+                    Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -191,6 +191,24 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
     sequencer->prepare(base::kEngineRate);
     sequencer->install(0, 0, data);
     sequencer->setSwing(25);
+    std::unique_ptr<engine::mod::LfoStage> lfos;
+    engine::mod::ModMatrix matrix;
+    if (stepLfo)
+    {
+        lfos = std::make_unique<engine::mod::LfoStage>();
+        lfos->prepare(base::kEngineRate);
+        engine::mod::LfoParams p;
+        p.destination = ParamId::SeqProbability;
+        p.destination2 = ParamId::TrackMute;
+        p.depth2 = 63;
+        p.sync = true;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            p.phase = static_cast<std::uint8_t>(t * 8);
+            lfos->setParams(0, t, p);
+        }
+        sequencer->setStepLfos(lfos.get());
+    }
     if (generate)
     {
         engine::seq::GenSpec g;
@@ -226,11 +244,40 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         sequencer->collect(ctx, timing, *router);
         router->process();
         bench::doNotOptimize(router->blockEvents().size());
+        if (lfos)
+            lfos->process(ctx, 0, router->blockEvents(), matrix);
         bench::doNotOptimize(sequencer->zeroLockFades().size());
         nextPpq = ctx.ppqEnd;
         ctx.startedThisBlock = false;
     });
     engine::seq::destroyPattern(data);
+}
+
+// An entire row in one block. Isolate the decision cost from event routing and audio rendering.
+void stepDecisionBench(bench::State& state, bool enabled)
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(base::kEngineRate);
+    engine::mod::ModMatrix matrix;
+    engine::mod::LfoParams p;
+    p.sync = true;
+    p.destination = enabled ? ParamId::SeqProbability : ParamId::TrackVolume;
+    p.destination2 = enabled ? ParamId::TrackMute : ParamId::TrackPan;
+    p.depth2 = 32;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        p.phase = static_cast<std::uint8_t>(t * 8);
+        stage->setParams(0, t, p);
+    }
+    engine::BlockContext ctx {};
+    ctx.startedThisBlock = ctx.playing = true;
+    stage->process(ctx, 0, {}, matrix);
+    state.run([&] {
+        int total = 0;
+        for (int t = 0; t < base::kTracks; ++t)
+            total += stage->stepChance(0, t, 50, 0.24, 0.25, 2.0 / base::kEngineRate, false);
+        bench::doNotOptimize(total);
+    });
 }
 
 struct Io
@@ -411,6 +458,21 @@ BENCH(sequencer_frozen_passes, 18000)
 BENCH(sequencer_printed_generator, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Frozen);
+}
+
+BENCH(sequencer_step_lfo, 12000)
+{
+    sequencerBench(state, true, false, -1, Conditions::Off, 0, true);
+}
+
+BENCH(step_lfo_idle, 2500)
+{
+    stepDecisionBench(state, false);
+}
+
+BENCH(step_lfo_active, 10000)
+{
+    stepDecisionBench(state, true);
 }
 
 BENCH(engine_mod_envelopes, 18000)

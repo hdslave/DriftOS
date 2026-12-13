@@ -410,6 +410,7 @@ Once slices are on the steps, one button deals them again.
 
 **Also new**
 
+- **LFO rhythm.** Both LFO destinations offer STEP PROB and STEP MUTE under SEQUENCE. Try a full pattern with STEP MUTE, FREE mode, SQUARE, SYNC, SPEED 2 steps and DEPTH 127. With phase at zero, even steps play and odd steps rest. A negative DEPTH 2 flips the rhythm. STEP PROB moves the chance around the step lock or track default. On GENERATE, PRE LFO shows the rhythm before live step modulation.
 - **Recorded motion.** VOLUME, PAN, SEND, PITCH and the insert FX knobs record as lanes, and so do touch-strip moves. An M badge marks anything that has one.
 - **Modulation envelope.** On a sample track, add a filter, open AMP ENVELOPE and select its CUT OFF with ENV DEST or knob 6. Hold <kbd>SHIFT</kbd> to see the second envelope. Use knobs 1, 2 and 5 or drag A, H and D to shape its attack, hold and decay. Turn knob 6 right for positive depth or left for negative depth. At zero the filter stays put. Set ENV DECAY to AMP to follow the volume envelope.
 - **Envelope and aftertouch routes.** On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.

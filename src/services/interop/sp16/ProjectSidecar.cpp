@@ -275,6 +275,7 @@ void copySceneExtras(const model::Scene& from, model::Scene& to, const Parts& pa
         {
             pattern.midiFxOff = source.midiFxOff;
             pattern.printedGenerator = source.printedGenerator;
+            pattern.printedStepLfo = source.printedStepLfo;
         }
         for (const auto& lock : source.locks)
             if (lock.step >= kStepCount || nativeLock(lock.slot) ||

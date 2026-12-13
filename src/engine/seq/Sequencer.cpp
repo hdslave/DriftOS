@@ -4,6 +4,7 @@
 #include "base/NearMath.h"
 #include "engine/ExchangeBits.h"
 #include "engine/mod/AmpEnvelopeParams.h"
+#include "engine/mod/LfoStage.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "model/StepCondition.h"
 
@@ -94,12 +95,16 @@ bool Sequencer::conditionMet(const Where& w, int track, const notes::LockSet* lo
     return model::condition::plays(value, pass);
 }
 
-bool Sequencer::stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept
+bool Sequencer::stepWins(int scene, int track, const PatternData& pattern, const notes::LockSet* locks,
+                         double gridPpq, double gridUnit) const noexcept
 {
     float locked = 0.0f;
     int chance = prob_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
     if (locks != nullptr && locks->values != nullptr && locks->get(static_cast<int>(model::LockSlot::Probability), locked))
         chance = locked == locked ? base::lroundExact(std::clamp(locked, 0.0f, static_cast<float>(kAlways))) : kAlways;
+    if (stepLfos_ != nullptr && (pattern.frozenStepLfos & (1u << track)) == 0)
+        chance = stepLfos_->stepChance(scene, track, chance, starting_ ? cur_.runStart : p0_,
+                                        gridPpq, ppf_, starting_);
     return chance >= kAlways ||
            (chance > 0 && chanceWins(seed_, starts_, std::llround(gridPpq / gridUnit), track, chance));
 }
@@ -382,6 +387,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;
     playing_ = ctx.playing && p1 > p0;
     preCount_ = timing.preCount;
+    starting_ = ctx.startedThisBlock;
     p0_ = p0;
     p1_ = p1;
     firstFrame_ = ctx.startedThisBlock ? ctx.startFrame : 0;
@@ -691,7 +697,7 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const auto* locks = pd->lockOf(c);
             if (! conditionMet(w, t, locks, gridAt))
                 continue;
-            if (! stepWins(w.scene, t, locks, gridAt, kStepPpq))
+            if (! stepWins(w.scene, t, *pd, locks, gridAt, kStepPpq))
             {
                 if (! future)
                     ++chanceSkipped_;

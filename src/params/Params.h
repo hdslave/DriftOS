@@ -24,6 +24,13 @@ enum class ParamId : std::uint16_t
 };
 inline constexpr int kParamCount = static_cast<int>(ParamId::Count_);
 
+// These LFO routes are sampled by the sequencer. TrackMute as an LFO destination vetoes
+// a step only. The parameter itself and its locks still belong to the mixer.
+constexpr bool isStepLfoTarget(ParamId id) noexcept
+{
+    return id == ParamId::SeqProbability || id == ParamId::TrackMute;
+}
+
 constexpr ParamId fxParamId(int unit, int knob) noexcept
 {
     constexpr ParamId first[] = {ParamId::Fx1P1, ParamId::Fx2P1, ParamId::Fx3P1,

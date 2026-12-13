@@ -6,6 +6,7 @@
 #include "app/EngineHost.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
+#include "domain/StepLfo.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -276,6 +277,7 @@ struct SequencePart
         const auto ti = static_cast<std::size_t>(t);
         genView = {};
         const auto spec = fillControls(genView, scene, pat, ti);
+        genView.preStepLfo = genView.enabled && domain::stepLfoRoutes(pat, track, ti, genView.patternLength).active();
         namespace tl = model::trackloop;
         const tl::Loop loop{genView.loopStart, genView.loopLength};
         const int span = std::max(1, loop.length);
@@ -371,7 +373,8 @@ struct SequencePart
                 genView.basePartMask |= std::uint32_t {1} << i;
         }
 
-        // STORED and the write marks describe the edit. OUT describes notes after routing, conditions and probability.
+        // STORED and the write marks describe the edit. The lower row applies conditions and base
+        // probability. Pad restarts and future locks make the live LFO state unpredictable here.
         const auto run = engine::seq::GenClock::at(pos.runStart);
         engine::seq::RandomHalf outputHalf;
         for (int phase = 0; phase < genView.loopLength; ++phase)

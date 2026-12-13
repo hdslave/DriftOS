@@ -348,6 +348,15 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   read-only ones, and never runs while the clock is unset.
 - **Second LFO destination** shares the same waveform and has its own bipolar depth. Hold SHIFT on LFO for
   DESTINATION 2 and DEPTH 2.
+- **STEP PROB and STEP MUTE** are under SEQUENCE in either LFO destination list on every track type.
+  STEP PROB adds up to ±100 percentage points to the step’s locked chance or the track default, limited to 0–100%.
+  STEP MUTE skips the step, its locks and repeats. Live pads, ringing notes and saved mutes stay as they were.
+  Turn up DEPTH to skip more of the positive half of the wave. Negative DEPTH 2 selects the opposite half.
+  Try FREE mode with SQUARE, SYNC, SPEED 2 steps, PHASE 0 and DEPTH 127. STEP MUTE lets steps 2, 4, 6… through.
+  The sequencer samples the LFO before swing and offsets, after checking CONDITION and before the hit can restart
+  the LFO. POLYMETER and GENERATE use the same rule. PLAY and scene changes clear earlier LFO step locks.
+  FREEZE TO PATTERN keeps the decisions in the take. If a synced cycle exceeds BAR MODE, the take can
+  cover only part of the cycle. On GENERATE, PRE LFO shows the pattern before live step modulation.
 - **Modulation envelope** on sample tracks. On AMP ENVELOPE, tap ENV DEST or turn knob 6 to choose a target
   such as a filter's CUT OFF. Hold SHIFT to see the second envelope. Drag A, H and D or turn knobs 1, 2 and 5
   for attack, hold and decay. Knob 6 sets signed depth (−64 to +63). Zero depth or NONE switches it off.

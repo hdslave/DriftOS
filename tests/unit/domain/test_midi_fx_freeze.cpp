@@ -9,6 +9,7 @@
 #include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
 #include "engine/seq/PatternData.h"
+#include "model/LfoLaw.h"
 #include "model/Project.h"
 #include "params/MidiFx.h"
 #include "unit/engine/SeqRig.h"
@@ -1065,4 +1066,126 @@ TEST_CASE("FREEZE TO PATTERN: offsets can separate first and later notes unless 
     sameNotes(*p, bus.project(), 0, 0, 96);
     REQUIRE(bus.undo());
     CHECK(bus.project() == *p);
+}
+
+TEST_CASE("FREEZE TO PATTERN: echoes keep sounding on steps the source LFO would skip", "[freeze][step-lfo]")
+{
+    auto p = midiProject();
+    auto& tr = p->scenes[0].tracks[0];
+    tr.lfo.shape = model::LfoShape::Square;
+    tr.lfo.triggerMode = model::LfoTriggerMode::Free;
+    tr.lfo.sync = true;
+    tr.lfo.speed = model::lfo::syncDivisionKnob(11); // two sixteenths
+    tr.lfo.destination = "seq.probability";
+    tr.lfo.depth = 127;
+    tr.lfo.destination2 = "track.mute";
+    tr.lfo.depth2 = -64;
+    tr.seq.probability = 0;
+    step(*p, 0);
+    step(*p, 1);
+    slot(*p, 0, fxp::Type::Echo, {{fxp::echo::Repeats, 1}, {fxp::echo::Time, 3}});
+    edit::CommandBus bus(std::make_unique<model::Project>(*p));
+    auto f = mfx::freezeToPattern(bus.project(), 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    REQUIRE(f.report.notes == 2);
+    bus.execute(std::move(f.command));
+    const auto& out = bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)];
+    CHECK(out.printedStepLfo[0]);
+    CHECK(out.midiFxOff[0]);
+    CHECK_FALSE(out.cells[0][1].empty());
+    sameNotes(*p, bus.project(), f.report.target, 0, 16);
+    REQUIRE(bus.undo());
+    CHECK(bus.project() == *p);
+}
+
+TEST_CASE("FREEZE TO PATTERN: a disabled step route cannot revive a silent condition", "[freeze][step-lfo]")
+{
+    auto p = midiProject(32);
+    auto& t = p->scenes[0].tracks[0];
+    t.lfo.destination = "seq.probability";
+    t.lfo.depth = 0;
+    step(*p, 0);
+    step(*p, 4);
+    auto& pat = p->scenes[0].patterns[0];
+    pat.setLock({4, 0, model::LockSlot::Condition, 37.0}); // 8:8 would exceed the pattern limit
+    pat.setLock({4, 0, model::LockSlot::Probability, 0.0});
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    edit::CommandBus bus(std::move(p));
+    bus.execute(std::move(f.command));
+    CHECK_FALSE(bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)].printedStepLfo[0]);
+}
+
+TEST_CASE("FREEZE TO PATTERN: keep the sync phase and the fill after two silent passes", "[freeze][step-lfo]")
+{
+    auto p = midiProject();
+    auto& l = p->scenes[0].tracks[0].lfo;
+    l.destination = "track.mute";
+    l.depth = 127;
+    l.shape = model::LfoShape::Square;
+    l.triggerMode = model::LfoTriggerMode::Free;
+    l.sync = true;
+    l.speed = model::lfo::syncDivisionKnob(10); // a three-step cycle against a sixteen-step pattern
+    step(*p, 0);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+    INFO(f.why);
+    REQUIRE(f.command);
+    REQUIRE(f.report.passes == 3);
+    edit::CommandBus bus(std::move(p));
+    bus.execute(std::move(f.command));
+    const auto& out = bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)];
+    CHECK(out.cells[0][0].empty());
+    CHECK(out.cells[0][16].empty());
+    CHECK_FALSE(out.cells[0][32].empty());
+    sameNotes(bus.project(), bus.project(), f.report.target, 0, 96);
+}
+
+TEST_CASE("FREEZE TO PATTERN: a DEPTH lock can enable step probability from zero", "[freeze][step-lfo]")
+{
+    auto p = midiProject();
+    auto& l = p->scenes[0].tracks[0].lfo;
+    l.destination = "seq.probability";
+    l.depth = 0;
+    l.shape = model::LfoShape::Square;
+    l.sync = true;
+    l.speed = model::lfo::syncDivisionKnob(9); // four steps
+    step(*p, 0);
+    step(*p, 1);
+    auto& pat = p->scenes[0].patterns[0];
+    pat.setLock({0, 0, model::LockSlot::LfoDepth, 127.0});
+    pat.setLock({1, 0, model::LockSlot::Probability, 0.0});
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0);
+    REQUIRE(f.command);
+    CHECK(f.report.notes == 2);
+    edit::CommandBus bus(std::move(p));
+    bus.execute(std::move(f.command));
+    CHECK(bus.project().scenes[0].patterns[static_cast<std::size_t>(f.report.target)].printedStepLfo[0]);
+    sameNotes(bus.project(), bus.project(), f.report.target, 0, 32);
+}
+
+TEST_CASE("FREEZE TO PATTERN: an LFO longer than BAR MODE prints a finite take", "[freeze][step-lfo]")
+{
+    auto p = midiProject();
+    auto& l = p->scenes[0].tracks[0].lfo;
+    l.destination2 = "track.mute";
+    l.depth2 = -64;
+    l.shape = model::LfoShape::Square;
+    l.sync = true;
+    l.speed = model::lfo::syncDivisionKnob(GENERATE(0, 2)); // 512 or 128 steps
+    step(*p, 0);
+    slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
+    auto f = mfx::freezeToPattern(*p, 0, 0, 0, false, 64);
+    REQUIRE(f.command);
+    CHECK_FALSE(f.report.repeats);
+    CHECK(f.report.passes == 4);
+    CHECK(f.report.notes == 4);
+    l.depth2 = 63; // step 65 must never substitute for step 1
+    auto silent = mfx::freezeToPattern(*p, 0, 0, 0, false, 64);
+    CHECK_FALSE(silent.command);
+    CHECK(silent.why == "THE MIDI FX PLAY NO NOTES");
 }

@@ -72,6 +72,9 @@ public:
     // ---- audio thread ----
     void setParams(int scene, int track, const LfoParams& p) noexcept; // takes effect at this block's process()
     void setSyncTable(model::lfo::SyncTable t) noexcept;              // STEPS (default) or MUSICAL divisions
+    // Sequencer decisions precede router triggers and matrix publication. Read only.
+    int stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
+                   double ppqPerFrame, bool start) const noexcept;
     // Restarts, locks, one value per LFO → the matrix (see the file comment).
     void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
                  sources::SourceBank* sources = nullptr, std::span<const std::uint8_t> pressure = {}) noexcept;
@@ -99,6 +102,7 @@ private:
         std::uint8_t mask = 0, hold = 0; // bit 0 speed, 1 depth, 2 phase
         float value[3] {};
     };
+    void configureWave(Lfo& l, float& lastSpeed, const Locks& locks, const LfoParams& p) const noexcept;
     void configure(int track, const LfoParams& p) noexcept; // shape, speed, sync, depth, phase, seed, one-shot
     void applyLocks(int track, const notes::LockSet* locks) noexcept;
 
@@ -121,6 +125,7 @@ private:
     std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (the law only on change)
     std::uint16_t dirty_ = 0xFFFF;                     // bit t = reconfigure LFO t at the next process()
     std::uint16_t routed_ = 0;                         // tracks with any configured modulation destination
+    double secondsPerFrame_ = 1.0 / base::kEngineRate;
     int scene_ = -1;
     model::lfo::SyncTable table_ = model::lfo::SyncTable::Steps;
 };

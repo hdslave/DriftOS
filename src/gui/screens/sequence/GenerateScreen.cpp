@@ -983,7 +983,7 @@ private:
         dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid {kBarTag.y + 34}, Align::Centre, TextStyleId::Caption, p.text3,
                 "STORED");
         dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 52}, Align::Centre, TextStyleId::Caption, liveInk,
-                v.enabled ? "OUT" : "PREVIEW");
+                v.outputLabel());
 
         // 16 step columns
         for (int i = 0; i < base::kStepsPerBar; ++i)

@@ -206,6 +206,8 @@ std::string_view targetGroup(int id) noexcept
         return {};
     if (const int unit = params::fxParamUnit(static_cast<params::ParamId>(id)); unit >= 0)
         return base::effectSlotTab(base::insertFxSlot(unit));
+    if (params::isStepLfoTarget(static_cast<params::ParamId>(id)))
+        return "SEQUENCE";
     return params::spec(static_cast<params::ParamId>(id)).group;
 }
 

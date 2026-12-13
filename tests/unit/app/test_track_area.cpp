@@ -1282,10 +1282,41 @@ TEST_CASE("track area: the second LFO only offers playable destinations", "[app]
     track.type = model::TrackType::Midi;
     const auto* second = a.view<gui::screens::LfoTargetsView>("lfo.targets2");
     REQUIRE(second != nullptr);
-    REQUIRE(second->targets.size() == 1);
+    REQUIRE(second->targets.size() == 3);
+    CHECK(second->targets[1].name == "STEP PROB");
+    CHECK(second->targets[2].name == "STEP MUTE");
     CHECK(second->targets.front().id == -1);
     CHECK_FALSE(a.cmd("lfo.setDestination", 0, static_cast<int>(params::ParamId::MidiVelocity), 1));
     CHECK(track.lfo.destination2.empty());
+}
+
+TEST_CASE("track area: step modulation goes to either LFO slot only", "[app][step-lfo]")
+{
+    Area a;
+    auto& track = a.edit().scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Sample, model::TrackType::Thru, model::TrackType::Plugin,
+                          model::TrackType::Midi, model::TrackType::As1);
+    const int prob = static_cast<int>(params::ParamId::SeqProbability);
+    const int mute = static_cast<int>(params::ParamId::TrackMute);
+    for (auto view : {"lfo.targets", "lfo.targets2", "lfo.envelopeTargets", "lfo.aftertouchTargets"})
+    {
+        const auto* v = a.view<gui::screens::LfoTargetsView>(view);
+        REQUIRE(v != nullptr);
+        const bool expected = std::string_view(view) == "lfo.targets" || std::string_view(view) == "lfo.targets2";
+        for (const auto id : {prob, mute})
+            CHECK(std::count_if(v->targets.begin(), v->targets.end(),
+                                [id](const auto& target) { return target.id == id; }) == (expected ? 1 : 0));
+    }
+    REQUIRE(a.cmd("lfo.setDestination", 0, prob, 0));
+    REQUIRE(a.cmd("lfo.setDestination", 0, mute, 1));
+    CHECK(track.lfo.destination == "seq.probability");
+    CHECK(track.lfo.destination2 == "track.mute");
+    CHECK_FALSE(track.mute);
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, prob, 2));
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, mute, 3));
+    REQUIRE(a.bus.undo());
+    CHECK(track.lfo.destination2.empty());
+    CHECK(track.lfo.destination == "seq.probability");
 }
 
 TEST_CASE("track area: envelope and aftertouch route to the track's own audio controls", "[mod-routes]")

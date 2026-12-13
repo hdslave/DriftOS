@@ -807,3 +807,33 @@ TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the s
         CHECK(grids == 0);
     }
 }
+
+TEST_CASE_METHOD(GenerateArea, "GENERATE labels live step routing without changing the edit", "[app][generative][step-lfo]")
+{
+    auto& lfo = scene.tracks[0].lfo;
+    const auto before = preview();
+    REQUIRE(before.outputLabel() == "OUT");
+    lfo.destination = "track.mute";
+    const auto& v = preview();
+    CHECK(v.outputLabel() == "PRE LFO");
+    CHECK(v.wheelOut == before.wheelOut);
+    CHECK(v.added == before.added);
+    lfo.bypass = true;
+    CHECK(preview().outputLabel() == "OUT");
+    lfo.bypass = false;
+    lfo.depth = 0;
+    CHECK(preview().outputLabel() == "OUT");
+    pat.setLock({0, 0, model::LockSlot::LfoDepth, 127.0});
+    CHECK(preview().outputLabel() == "PRE LFO");
+    lfo.destination = "track.volume";
+    CHECK(preview().outputLabel() == "OUT");
+    lfo.destination2 = "seq.probability";
+    lfo.depth2 = -32;
+    CHECK(preview().outputLabel() == "PRE LFO");
+    pat.midiFxOff[0] = true;
+    CHECK(preview().outputLabel() == "PRE LFO");
+    pat.printedStepLfo[0] = true;
+    CHECK(preview().outputLabel() == "OUT");
+    gen.enabled = false;
+    CHECK(preview().outputLabel() == "PREVIEW");
+}
