@@ -398,6 +398,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FLAC and MP3** can be browsed, previewed, and loaded alongside WAV and AIFF. Stock package export converts
   these compressed samples to WAV.
 - **Ableton Link** is in UTILITY → SYNC. Select it for network tempo and phase, then enable start/stop sync if wanted.
+  See [Ableton Link over Ethernet and USB](#ableton-link-over-ethernet-and-usb) for cabling and the status line.
 - **External Synth presets**. Set TRACK TYPE to EXTERNAL SYNTH, then choose SYNTH PRESET in TRACK MENU. The offline
   catalog includes 473 device profiles sourced from MIDI Guide and Access Virus controller tables. New External
   Synth tracks start with the dedicated TORAIZ AS-1 profile. Search for `Access Virus` to find the A, B, Classic,
@@ -792,6 +793,27 @@ of network recovery.
 Only set `spante_tai_offset` when an external PTPv2 service already
 disciplines system UTC. Enter the TAI minus UTC offset
 in seconds. DriftOS does not configure PTP or verify clock lock.
+
+### Ableton Link over Ethernet and USB
+
+Ableton Link scans running network interfaces with an IPv4 address. Choose
+**SYNC SOURCE: ABLETON LINK** in **UTILITY › SYNC**.
+
+- **Ethernet.** Connect the SP-16's LAN port to the same switch or router as the computer, or straight to the
+  computer. On a direct cable both ends can use link-local addresses (169.254.x.x). Allow Live or the Link app
+  through the computer's firewall.
+- **USB.** Link can only use USB if the unit's kernel turns the cable into a network interface. That needs a USB
+  Ethernet adapter driver for the USB-A port, or a network gadget for the USB-B port. The stock firmware is only
+  known to ship the USB-B MIDI and mass storage gadgets. DriftOS loads no kernel modules and changes no interface for
+  Link. When Link starts, the log lists known USB network drivers it finds, for example
+  `ABLETON LINK: USB network drivers (3.0.35): host none; gadget none`. An empty list means no matching driver was
+  found in the module indexes or sysfs. A running USB interface with an address shows as `(USB)`.
+  Plans for Link over the USB-B cable are in [docs/link-usb-b.md](docs/link-usb-b.md).
+
+With `log_file=1` in `driftos.conf`, the log (`driftos-data/driftos/logs/driftos.log` on a fresh stick) adds a
+status line whenever the peers or the interfaces change: `ABLETON LINK: 1 peer, 120.0 BPM; eth0 169.254.3.7
+(Ethernet)`. Two interfaces on the same subnet, such as two link-local cables, add a warning. The OS may route replies over
+the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 

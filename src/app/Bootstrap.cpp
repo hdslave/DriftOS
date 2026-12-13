@@ -441,7 +441,7 @@ int run(hal::PlatformSettings settings)
     // MIDI ports and PRO DJ LINK (midi=0: none).
     std::unique_ptr<MidiHost> midi;
     if (get(settings, "midi", "1") != "0")
-        midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus);
+        midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus, platform.network());
     // The MIDI controllers (ports whose ROLE is CONTROLLER drive the logical controls).
     ControllerHost controllers(midi.get(), utility);
     // KEYBOARD MAP: the user's key bindings live in the preferences.
