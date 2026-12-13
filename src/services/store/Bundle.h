@@ -101,6 +101,8 @@ struct OpenedProject
 {
     std::unique_ptr<model::Project> project;
     DecodeReport report;
+    // Project settings, then scenes 1–16. Damaged chunks require a new destination for a user save.
+    std::bitset<1 + base::kScenes> damagedChunks {};
     bool readOnly = false;      // a chunk is newer than this build: saving would lose what it does not understand
     std::string readOnlyReason; // for the user
     // The values this build does not name (a newer build's), per chunk: project.cbor, then scene-01 … scene-16. They
@@ -137,6 +139,8 @@ struct OpenOptions
     // false: the bundle is read as it is, with no recovery of an interrupted save first (another app's bundle, which
     // this app never writes: services/universal's import).
     bool recover = true;
+    // Universal Import can salvage decodable data into a separate bundle and reports the uncertainty.
+    bool salvageChecksumMismatch = false;
 };
 base::Result<OpenedProject> openBundle(const std::filesystem::path& bundle, const OpenOptions& options = {});
 

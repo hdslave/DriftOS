@@ -277,13 +277,16 @@ int run(hal::PlatformSettings settings)
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
                                           channelMap, loopLatencyFrames, audio && audio->analogLoop() != nullptr);
     auto& stretchBank = engine->engine().stretchBank();
-    auto stretchRevision = utility.revision();
-    const auto syncStretch = [&] {
+    auto machineRevision = utility.revision();
+    const auto syncMachineSettings = [&] {
+        if (auto* panel = platform.panel(); panel && panel->caps().padPressure)
+            panel->setPadCurve(static_cast<int>(std::lround(utility.get("pads.threshold", 0))),
+                               static_cast<int>(std::lround(utility.get("pads.sensitivity", 0))));
         const auto name = stretchBackend(&utility);
         if (name != stretchBank.selected())
             stretchBank.select(name);
     };
-    syncStretch();
+    syncMachineSettings();
     const auto sceneProgram = get(settings, "as1_scene_program", "changed");
     using engine::midi_rt::As1SceneProgram;
     if (sceneProgram == "hold")
@@ -305,8 +308,16 @@ int run(hal::PlatformSettings settings)
     double volumesAtMs = 0;
 
     if (auto* panel = platform.panel())
+    {
         if (auto r = engine->attachPanel(*panel); ! r) // the pads' fast path to the engine (plan §7.3)
             APP_LOG_WARN("input", "panel: %s", r.error().message.c_str());
+        else if (const auto usb = platform.storage().usbMedia(); ! usb.verified || ! usb.roots.empty())
+        {
+            // The first normal lamp frame comes after project resume and plug-in discovery.
+            panel->setLamp(hal::Control::UsbConnect, {0, 255, 0}, 255);
+            panel->commitLamps();
+        }
+    }
 
     // The document: the last project (resume), autosave, the save at shutdown. Every applied change reaches the engine
     // (EngineSync), the opened project first. Without a document (document=0): a new project in a bare command bus.
@@ -550,6 +561,15 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
+        {
+            gui::MessageRequest notice;
+            notice.icon = gui::glyph::Kind::Caution;
+            notice.title = "PROJECT RECOVERY";
+            notice.lines = {warning};
+            notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
+            gui->shell().showMessage(std::move(notice));
+        }
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
@@ -703,7 +723,8 @@ int run(hal::PlatformSettings settings)
                 if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
                     gui->shell().showToast(*notice);
             const bool standbyRequested = standby.takeRequest();
-            const bool menuRequested = std::exchange(exitToBootmenu, false);
+            // A later input in the same batch can arm a take after the exit was accepted.
+            const bool menuRequested = std::exchange(exitToBootmenu, false) && gui && gui->allowBootmenuExit();
             if (standbyRequested || menuRequested)
             {
                 const bool byKey = std::exchange(standbyByKey, false);
@@ -780,10 +801,10 @@ int run(hal::PlatformSettings settings)
                 midi->frame(nowMs);
             if (extAudio)
                 extAudio->frame(nowMs);
-            if (stretchRevision != utility.revision())
+            if (machineRevision != utility.revision())
             {
-                syncStretch();
-                stretchRevision = utility.revision();
+                syncMachineSettings();
+                machineRevision = utility.revision();
             }
             stretchBank.collect();
             utilitySync.frame();

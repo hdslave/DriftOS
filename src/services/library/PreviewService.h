@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace services::library
@@ -49,6 +50,7 @@ public:
     const std::filesystem::path& focused() const noexcept { return focused_; }
     const std::filesystem::path& playing() const noexcept { return playing_; } // last file handed to onPlay
     std::size_t ownedBuffers() const noexcept { return owned_.size(); }
+    bool loadingFrom(std::string_view root) const noexcept;
 
     std::function<bool(const dsp::SampleBuffer*)> onPlay; // nullptr = stop the preview
     std::function<void(const base::Error&)> onError;      // a file that cannot be previewed
@@ -67,7 +69,8 @@ private:
     std::filesystem::path focused_, playing_;
     double focusAt_ = 0;
     bool pending_ = false;
-    std::shared_ptr<std::atomic<bool>> inFlight_; // the decode in flight's cancel flag
+    struct Read;
+    std::vector<std::shared_ptr<Read>> reads_; // cancelled reads stay busy until the worker returns
     std::vector<const dsp::SampleBuffer*> owned_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

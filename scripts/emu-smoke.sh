@@ -12,6 +12,7 @@
 #   EMU_UNIT=sp16|djs1000 selects the unit under test (default: sp16).
 #   EMU_DISPLAY=x11|fb selects the display (default: x11).
 #   EMU_TONE=1 runs the diagnostic tone and checks that it stays on MAIN.
+#   EMU_PAD_CHECK=1 checks the saved high pad threshold and sensitivity in the disposable container.
 #   EMU_STANDBY=panel checks the SP-16 running-panel handoff with an active-low POWER input.
 #   EMU_STANDBY=refuse simulates a launcher with an unverified boot-stick mount.
 #   EMU_APP_BINARY / EMU_OUTPUT_DIR override the executable or evidence directory.
@@ -44,7 +45,7 @@ esac
 out=${EMU_OUTPUT_DIR:-"$root/build/$smoke"}
 mkdir -p "$out"
 docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":/probe.py:ro -v "$emu":/emu:ro -v "$out":/out -e SECS="$secs" -e TEST_DISPLAY="$display" -e UNIT="$unit" -e PROFILE="$profile" -e STANDBY="$standby" -e TONE="${EMU_TONE:-0}" -e APP_ARGS="${EMU_APP_ARGS:-}" -e HOST_UID="$(id -u)" \
-  -e HOST_GID="$(id -g)" "$image" bash -ec '
+  -e PAD_CHECK="${EMU_PAD_CHECK:-0}" -e HOST_GID="$(id -g)" "$image" bash -ec '
   trap "chown -R \$HOST_UID:\$HOST_GID /out" EXIT
   SYS=/opt/sp16/sysroot; L=$SYS/lib/arm-linux-gnueabi
   arm-linux-gnueabi-gcc -O2 -fPIC -shared -nostdlib -DDJSDEV_SP16="$PROFILE" -mfloat-abi=softfp -marm -o /out/libdjsdev.so \
@@ -59,9 +60,15 @@ docker run --rm -v "$app":/application:ro -v "$root/scripts/emu-smoke-probe.py":
   fi
   tone_arg=
   [ "$TONE" != 1 ] || tone_arg=--test_tone=440
+  pad_arg=
+  if [ "$PAD_CHECK" = 1 ]; then
+    mkdir -p /root/data/driftos/System
+    printf "pads.threshold 0 16\npads.sensitivity 0 16\n" >/root/data/driftos/System/settings.txt
+    pad_arg=--high-pads
+  fi
   mkfifo /tmp/smoke-console
   exec 4<>/tmp/smoke-console
-  python3 /probe.py /out --display "$TEST_DISPLAY" --unit "$UNIT" --standby "$STANDBY" ${tone_arg:+--tone} >/out/probe.log 2>&1 &
+  python3 /probe.py /out --display "$TEST_DISPLAY" --unit "$UNIT" --standby "$STANDBY" ${tone_arg:+--tone} $pad_arg >/out/probe.log 2>&1 &
   probe=$!
   cd /tmp
   export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=$SYS QEMU_CPU=cortex-a9

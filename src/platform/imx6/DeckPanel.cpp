@@ -1,7 +1,9 @@
 #include "platform/imx6/DeckPanel.h"
+#include "platform/imx6/io/PanelLampCache.h"
 
 #include "deck/boards/sp16/Controls.h"
 #include "deck/platforms/sp16/io/PanelLink.h"
+#include "deck/platforms/sp16/io/PanelMap.h"
 
 #include <array>
 #include <utility>
@@ -16,6 +18,8 @@ constexpr auto toDeck = [] {
         controls[i] = deck::sp16::controlFromName(hal::kControls[i].name).value_or(deck::hal::kNoControl);
     return controls;
 }();
+static_assert(toDeck[static_cast<std::size_t>(hal::Control::UsbStop)] == deck::sp16::Control::UsbStop);
+static_assert(toDeck[static_cast<std::size_t>(hal::Control::UsbConnect)] == deck::sp16::Control::UsbConnect);
 constexpr auto fromDeck = [] {
     std::array<hal::Control, deck::sp16::kControlCount> controls {};
     controls.fill(hal::Control::Count);
@@ -24,6 +28,29 @@ constexpr auto fromDeck = [] {
             controls[static_cast<std::size_t>(toDeck[i])] = static_cast<hal::Control>(i);
     return controls;
 }();
+
+// Check both physical maps at build time. Software-only controls can differ between the two HALs.
+constexpr bool mapped(deck::hal::Control c)
+{
+    const auto i = static_cast<std::size_t>(c);
+    return i < fromDeck.size() && fromDeck[i] != hal::Control::Count &&
+           toDeck[static_cast<std::size_t>(fromDeck[i])] == c;
+}
+constexpr bool mappedRoles(const auto& roles)
+{
+    for (const auto& role : roles)
+        if (! mapped(role.control))
+            return false;
+    return true;
+}
+namespace panel = deck::platform::imx6::io;
+namespace djs = panel::djs1000;
+constexpr int kDefaultPadSetting = 5;
+static_assert(mapped(deck::sp16::Control::Power));
+static_assert(mappedRoles(panel::kButtons) && mappedRoles(panel::kCounters) && mappedRoles(panel::kAnalog) &&
+              mappedRoles(panel::kLamps));
+static_assert(mappedRoles(djs::kButtons) && mappedRoles(djs::kCounters) && mappedRoles(djs::kAnalog) &&
+              mappedRoles(djs::kLamps));
 } // namespace
 
 class DeckPanel::Backend final : public deck::hal::TriggerSink
@@ -33,12 +60,19 @@ public:
 
     deck::base::threads::ThreadMap map;
     hal::TriggerSink* triggers = nullptr;
+    io::PanelLampCache lamps;
+    int threshold = kDefaultPadSetting, sensitivity = kDefaultPadSetting;
     deck::platform::imx6::io::PanelLink link;
 
 private:
     static deck::platform::imx6::io::PanelLinkOptions linkOptions(Options options)
     {
         deck::platform::imx6::io::PanelLinkOptions out;
+        // UTILITY's two defaults must reproduce the original Deck pressure and velocity tables exactly.
+        auto& pads = out.decoder.pads;
+        pads.threshold -= (kDefaultPadSetting - 1) * 8;
+        pads.thresholdStep = kDefaultPadSetting;
+        pads.sensitivity = pads.neutralSensitivity = kDefaultPadSetting;
         out.decoder.powerActiveLow = options.powerActiveLow;
         if (options.djsAudio != nullptr)
         {
@@ -79,6 +113,7 @@ base::Result<void> DeckPanel::start(hal::TriggerSink* triggers)
     const auto result = backend_->link.start(triggers != nullptr ? backend_.get() : nullptr);
     if (! result)
         return base::Result<void>::failure(result.error().message, result.error().detail);
+    backend_->lamps.republish();
     return {};
 }
 
@@ -99,8 +134,20 @@ std::vector<std::uint8_t> DeckPanel::releaseForStandby()
     return {frame.bytes().begin(), frame.bytes().end()};
 }
 
-void DeckPanel::commitLamps() noexcept { backend_->link.commitLamps(); }
+void DeckPanel::commitLamps() noexcept
+{
+    if (backend_->lamps.takeChanges())
+        backend_->link.commitLamps();
+}
 void DeckPanel::hardMute(bool on) noexcept { backend_->link.hardMute(on); }
+void DeckPanel::setPadCurve(int threshold, int sensitivity) noexcept
+{
+    if (threshold == backend_->threshold && sensitivity == backend_->sensitivity)
+        return;
+    backend_->threshold = threshold;
+    backend_->sensitivity = sensitivity;
+    backend_->link.setPadCurve(threshold, sensitivity);
+}
 std::string DeckPanel::describe() const { return "Deck " + backend_->link.describe(); }
 
 bool DeckPanel::pop(hal::ControlEvent& out) noexcept
@@ -121,7 +168,7 @@ bool DeckPanel::pop(hal::ControlEvent& out) noexcept
 void DeckPanel::setLamp(hal::Control control, hal::Rgb rgb, std::uint8_t level) noexcept
 {
     const auto id = static_cast<std::size_t>(control);
-    if (id < toDeck.size() && toDeck[id] != deck::hal::kNoControl)
+    if (id < toDeck.size() && toDeck[id] != deck::hal::kNoControl && backend_->lamps.update(control, rgb, level))
         backend_->link.setLamp(toDeck[id], {rgb.r, rgb.g, rgb.b}, level);
 }
 

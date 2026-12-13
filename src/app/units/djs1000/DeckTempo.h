@@ -35,6 +35,12 @@ public:
     }
     bool reset() const noexcept { return reset_; }
     int rangePercent() const noexcept { return kRanges[range_]; }
+    // SYNC may be pressed in the same input batch as a fader move, before the next engine feed.
+    void holdForSync() noexcept
+    {
+        awaitingInternal_ = true;
+        handBackAt_ = feedBlock_;
+    }
     // Once per UI frame: the engine's tempo and block count (0 = not running yet), whether an external clock sets the
     // tempo, whether NUDGE is held.
     void frame(double bpm, std::uint64_t blocks, bool following, bool nudging);
@@ -51,7 +57,7 @@ private:
     void apply(bool force);
 
     int raw_ = kFaderCentre, range_ = 0;
-    bool reset_ = false, followed_ = false, following_ = false, started_ = false;
+    bool reset_ = false, awaitingInternal_ = false, started_ = false;
     bool retry_ = false; // the engine did not take the last requested tempo
     double base_ = 120, posted_ = 0;
     std::uint64_t feedBlock_ = 0, postedAt_ = 0, handBackAt_ = 0;

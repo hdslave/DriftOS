@@ -65,6 +65,13 @@ jobs:
       - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
         run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin|sync)$'
+      - name: Project recovery, interchange, audio file and queue regressions
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
+        run: |
+          cmake --build --preset headless --target tests_services tests_universal tests_base
+          build/headless/tests/tests_services '[project-io]'
+          build/headless/tests/tests_universal '[universal][import]'
+          build/headless/tests/tests_base 'MpscQueue:*'
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}

@@ -72,7 +72,16 @@ if(APP_PLATFORM STREQUAL "imx6")
             "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-input-wake.patch"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
         COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-pad-neutral.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-djs-recovery.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
             "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-standby.patch"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DGIT=${GIT_EXECUTABLE}"
+            "-DPATCH_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/patches/deck-panel-usb.patch"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyDeckPatch.cmake"
     )
     FetchContent_MakeAvailable(deck)
@@ -80,6 +89,17 @@ if(APP_PLATFORM STREQUAL "imx6")
 endif()
 add_subdirectory(src)
 add_subdirectory(tools)
+
+if(APP_PLATFORM STREQUAL "imx6")
+    # Exercise the same Deck adapter and codec objects as the unit executable, with synthetic ALSA faults.
+    add_executable(test_deck_audio EXCLUDE_FROM_ALL tests/armel/test_deck_audio.cpp)
+    target_link_libraries(test_deck_audio PRIVATE app::platform)
+    target_link_options(test_deck_audio PRIVATE
+        -Wl,--wrap=snd_pcm_open,--wrap=snd_pcm_writei,--wrap=snd_pcm_readi,--wrap=snd_pcm_avail_update)
+    app_target_defaults(test_deck_audio)
+    # Keep the wrapper symbols visible to ld even when the linked device library uses LTO.
+    set_property(TARGET test_deck_audio PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF)
+endif()
 
 if(APP_BUILD_TESTS)
     enable_testing()

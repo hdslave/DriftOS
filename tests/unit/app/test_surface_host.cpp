@@ -34,7 +34,8 @@ namespace
 struct Rig
 {
     edit::CommandBus bus;
-    app::GuiHost gui {bus, nullptr, ""};
+    app::GuiHost gui;
+    explicit Rig(const app::AppContext& ctx = {}) : gui(bus, nullptr, "", {}, ctx) {}
     double now = 1000.0;
     void ev(Kind k, Control c, int v = 100)
     {
@@ -97,6 +98,96 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns to their pa
     CHECK(r.screen() == "track.generate");
     r.shiftTap(Control::StripHold);
     CHECK(r.screen() == "track.playback");
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK leaves a clean project and confirms unsaved edits")
+{
+    int exits = 0;
+    app::AppContext ctx;
+    ctx.exitToBootmenu = [&] { ++exits; };
+    Rig r(ctx);
+    r.frame();
+    const auto hold = [&](Control key) {
+        r.ev(Kind::Press, Control::Shift);
+        r.ev(Kind::Press, key);
+        r.now += 2000;
+        r.frame();
+        r.ev(Kind::Release, key, 0);
+        r.ev(Kind::Release, Control::Shift, 0);
+    };
+    r.gui.shell().setCaution("test", "Caution");
+    r.shiftTap(Control::Back);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::Back);
+    REQUIRE_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 0);
+    r.bus.checkpoint();
+    hold(Control::Back);
+    CHECK(exits == 1);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+
+    r.tap(Control::Step1);
+    REQUIRE(r.bus.dirty());
+    hold(Control::Back);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::SelectorPush); // CANCEL has focus
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 1);
+    hold(Control::UsbStop);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::Back);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 1);
+    hold(Control::Back);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.ev(Kind::Turn, Control::Selector, 1);
+    r.tap(Control::SelectorPush);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 2);
+    CHECK(r.bus.dirty()); // the handoff owns autosave, no implicit SAVE
+
+    REQUIRE(r.gui.shell().command({"system.exitBootmenu"}));
+    REQUIRE(r.gui.shell().popupOpen());
+    REQUIRE(r.gui.shell().command({"live.arm", 0, 3}));
+    r.ev(Kind::Turn, Control::Selector, 1);
+    r.tap(Control::SelectorPush);
+    CHECK(exits == 2); // the live take started after the question opened
+    r.bus.checkpoint();
+    hold(Control::Back);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 2); // a clean project can still have an armed take
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK rechecks recording after the last input in the batch")
+{
+    bool requested = false;
+    app::AppContext ctx;
+    ctx.exitToBootmenu = [&] { requested = true; };
+    Rig r(ctx);
+    r.frame();
+    r.bus.checkpoint();
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Press, Control::Back);
+    r.now += 2000;
+    r.frame();
+    REQUIRE(requested);
+    REQUIRE(r.gui.allowBootmenuExit());
+    REQUIRE(r.gui.shell().command({"live.arm", 0, 3}));
+    CHECK_FALSE(r.gui.allowBootmenuExit());
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK without a launcher keeps normal navigation")
+{
+    Rig r;
+    r.frame();
+    CHECK_FALSE(r.gui.allowBootmenuExit());
+    r.shiftTap(Control::Scene);
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Press, Control::Back);
+    CHECK(r.screen() == "home");
+    r.now += 2500;
+    r.frame();
+    CHECK_FALSE(r.gui.shell().popupOpen());
 }
 
 TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach the status row")

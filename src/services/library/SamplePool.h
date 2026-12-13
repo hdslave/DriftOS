@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -159,6 +160,8 @@ public:
     std::size_t purge();
     std::size_t bufferCount() const noexcept { return buffers_.size(); }
     std::size_t pendingCount() const noexcept { return inFlight_.size(); }
+    // A worker is reading a file under this mount. A cached result awaiting delivery does not count.
+    bool loadingFrom(std::string_view root) const noexcept;
 
 private:
     struct Job;

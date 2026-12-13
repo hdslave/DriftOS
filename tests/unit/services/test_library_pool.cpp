@@ -108,6 +108,27 @@ std::unique_ptr<model::Project> projectWith(const std::vector<std::pair<int, mod
 }
 } // namespace
 
+TEST_CASE("lib.pool: USB activity follows worker reads under the exact mount and skips cache hits", "[library][pool]")
+{
+    Fixture f;
+    const auto mount = f.tmp.dir() / "sda10";
+    const auto file = writeSample(mount / "Samples" / "kick.wav");
+    const auto load = [&] {
+        f.pool.request({file, 44100}, [](base::Result<SampleHandle> result, const LoadInfo&) { REQUIRE(result.ok()); });
+    };
+    load();
+    CHECK(f.pool.loadingFrom(mount.string()));
+    CHECK(f.pool.loadingFrom(mount.string() + "/"));
+    CHECK_FALSE(f.pool.loadingFrom((f.tmp.dir() / "sda1").string()));
+    CHECK_FALSE(f.pool.loadingFrom(""));
+    f.workers.drain();
+    CHECK_FALSE(f.pool.loadingFrom(mount.string()));
+    load();
+    CHECK(f.pool.pendingCount() == 1);
+    CHECK_FALSE(f.pool.loadingFrom(mount.string()));
+    f.workers.drain();
+}
+
 TEST_CASE("lib.pool: the same file on every track is resident once and installed on every slot", "[library][pool]")
 {
     Fixture f;

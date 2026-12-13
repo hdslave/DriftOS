@@ -530,13 +530,25 @@ and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note
 name, version, and icon. The boot menu documentation covers multi-app setup and per-app options.
 [Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
 
-Press the rear **POWER** button to save the current session and shut down. The boot menu unmounts the stick
-before asking the panel to cut power.
+Use rear **POWER** to save the current session and shut down. Leave the stick connected while DriftOS saves
+and the boot menu unmounts it. The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
+keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can
+cancel shutdown. Update both `driftos` and `autoexec.bin` together to get this behavior.
 If a save or the unmount fails, the unit stays on and reports the reason. The boot stick counts as a connected
-USB device, so **AUTO STANDBY** is inhibited while the stick is inserted. To save and return to the boot menu,
-choose **UTILITY › SYSTEM › EXIT TO BOOTMENU**
-or hold **SHIFT + USB STOP** for 1.5 seconds. **USB STOP** still ejects other removable media and protects the
-stick the app is running from.
+USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
+
+To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
+**UTILITY › SYSTEM › EXIT TO BOOTMENU** or hold **SHIFT + USB STOP** for 1.5 seconds.
+If the project has unsaved changes, choose **OK** to return with a recovery copy or **CANCEL** to stay.
+Use **SAVE** first to update the project file. Save or unload any pending live take before leaving.
+
+The **USB CONNECT** light stays on while a stick is mounted. It blinks during sample and preview reads, project
+saves and the **USB STOP** hold. A blinking light can also mean DriftOS cannot verify the USB mounts.
+The separate red **WAKE UP** light on the **USB STOP** key stays off while DriftOS runs.
+
+Hold **USB STOP** for 2 seconds to eject other removable media. If a save or read is busy, wait for it to finish
+and try again. Wait for on-screen confirmation before removing media. **Keep the boot stick inserted until the
+SP-16 has powered off**, even after returning to the boot menu.
 
 ### Upgrade an hdslaveOS-SP16 stick
 
@@ -678,8 +690,8 @@ comparison.
 
 ### Ableton Link over Ethernet and USB
 
-Ableton Link joins every IPv4 network interface that has an address, so it needs no setting beyond
-**SYNC SOURCE: ABLETON LINK**.
+Ableton Link scans running network interfaces with an IPv4 address. Choose
+**SYNC SOURCE: ABLETON LINK** in **UTILITY › SYNC**.
 
 - **Ethernet.** Connect the SP-16's LAN port to the same switch or router as the computer, or straight to the
   computer. On a direct cable both ends can use link-local addresses (169.254.x.x). Allow Live or the Link app
@@ -687,35 +699,40 @@ Ableton Link joins every IPv4 network interface that has an address, so it needs
 - **USB.** Link can only use USB if the unit's kernel turns the cable into a network interface. That needs a USB
   Ethernet adapter driver for the USB-A port, or a network gadget for the USB-B port. The stock firmware is only
   known to ship the USB-B MIDI and mass storage gadgets. DriftOS loads no kernel modules and changes no interface for
-  Link. When Link starts, the log records the USB network drivers the running kernel offers, for example
-  `ABLETON LINK: USB network drivers (3.0.35): host none; gadget none`. A USB interface that has an address shows in
-  the status line with `(USB)`.
+  Link. When Link starts, the log lists known USB network drivers it finds, for example
+  `ABLETON LINK: USB network drivers (3.0.35): host none; gadget none`. An empty list means no matching driver was
+  found in the module indexes or sysfs. A running USB interface with an address shows as `(USB)`.
   Plans for Link over the USB-B cable are in [docs/link-usb-b.md](docs/link-usb-b.md).
 
 With `log_file=1` in `driftos.conf`, the log (`driftos-data/driftos/logs/driftos.log` on a fresh stick) adds a
 status line whenever the peers or the interfaces change: `ABLETON LINK: 1 peer, 120.0 BPM; eth0 169.254.3.7
-(Ethernet)`. Two interfaces on the same subnet, such as two link-local cables, add a warning. Link then measures peers
-over one of them only, so use one cable at a time.
+(Ethernet)`. Two interfaces on the same subnet, such as two link-local cables, add a warning. The OS may route replies over
+the wrong cable. Try one cable at a time or use separate subnets.
 
-### Spante network audio to a Mac
+### SPante network audio to a Mac
 
-Spante sends 16 post-fader mono tracks over Ethernet. Use a trusted
+[SPante](https://github.com/hdslave/SPante) is the network audio protocol
+DriftOS uses to send 16 post-fader mono tracks over Ethernet.
+DriftNet is the Mac receiver. Use a trusted
 network. Any local Mac can request a connection and audio is unencrypted.
 
-1. Install [Spante for Mac](https://github.com/hdslave/Spante/releases) and restart
-   once for the bundled **Spante 16** CoreAudio device.
-2. Connect both endpoints to the same wired IPv4 subnet. Open Spante, allow
+1. Install [DriftNet for Mac](https://github.com/hdslave/DriftNet) and restart
+   once for the bundled **SPante 16** CoreAudio device.
+2. Connect both endpoints to the same wired IPv4 subnet. Open DriftNet, allow
    local network access and choose the SP-16 under **Auto**.
-3. Choose **Spante 16** as the DAW input at 48 kHz. Assign mono inputs 1–16
+3. Choose **SPante 16** as the DAW input at 48 kHz. Assign mono inputs 1–16
    to separate tracks. Keep the DAW output on the monitoring interface.
 
-**UTILITY › AUDIO › NETWORK AUDIO** defaults to **AUTO**. While available,
+Mac versions through 0.3.3 use the names **Spante** and **Spante 16**.
+The same DriftOS settings work with either version.
+
+**UTILITY › AUDIO › NETWORK AUDIO › SPante 16 TRACKS** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also
 release it. Select **OFF** to disable both discovery and audio. The menu
 saves changes in the machine preferences. **DESTINATION** shows the route
-status. Only the Mac can confirm reception. See the [recording guide](https://github.com/hdslave/Spante/blob/main/mac/README.md) for channel mapping and latency checks.
+status. Only the Mac can confirm reception. See the [recording guide](https://github.com/hdslave/DriftNet/blob/main/mac/README.md) for channel mapping and latency checks.
 
 Auto uses the system address on `eth0`. With no usable address after five
 seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address

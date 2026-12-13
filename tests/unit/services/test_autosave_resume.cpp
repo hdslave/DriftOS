@@ -221,3 +221,29 @@ TEST_CASE("resume: a newer autosave of the resumed project is offered", "[servic
     REQUIRE(d.newerAutosave);
     CHECK(load(*d.newerAutosave)->scenes[1].tracks[1].volume == 11);
 }
+
+TEST_CASE("autosave: recovery flags belong only to their target", "[services][autosave][project-io]")
+{
+    const auto dir = scratch("protection");
+    edit::CommandBus bus;
+    Autosave autosave(bus, {.folder = dir / "autosave"});
+    autosave.setTarget("Damaged", dir / "Damaged.sixteen");
+    Autosave::Protection protection;
+    protection.damagedChunks.set(0).set(base::kScenes);
+    protection.readOnly = true;
+    autosave.setProtection(protection);
+    volume(bus, 0, 0, 3);
+    REQUIRE(autosave.writeBlocking());
+    const auto protectedCopy = Autosave::readHeader(autosave.file());
+    REQUIRE(protectedCopy);
+    CHECK(protectedCopy->protection.damagedChunks == protection.damagedChunks);
+    CHECK(protectedCopy->protection.readOnly);
+
+    autosave.setTarget("New", dir / "New.sixteen");
+    volume(bus, 0, 0, 5);
+    REQUIRE(autosave.writeBlocking());
+    const auto ordinary = Autosave::readHeader(autosave.file());
+    REQUIRE(ordinary);
+    CHECK(ordinary->protection.damagedChunks.none());
+    CHECK_FALSE(ordinary->protection.readOnly);
+}

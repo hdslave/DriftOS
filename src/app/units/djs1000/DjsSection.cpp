@@ -35,6 +35,19 @@ DjsSection::DjsSection(gui::Shell& shell, surface::ShellPort& port, EngineHost* 
 
 bool DjsSection::control(const hal::ControlEvent& e)
 {
+    // Deck reports all pot positions on the first frame. Only a subsequent turn edits a resumed project.
+    const bool firstLevel = ! levelSeen_ && e.control == Control::FxLevel && e.kind == Kind::Value &&
+                            e.source == hal::kSourcePanel;
+    levelSeen_ |= firstLevel;
+    // Leave blocked controls to the progress overlay, including CANCEL.
+    if (port_.blocksNavigation())
+        return false;
+    if (firstLevel)
+        return true;
+    // UTILITY can select an external clock earlier in this input batch, just like the SYNC key.
+    if ((e.control == Control::TempoFader || e.control == Control::TempoRange || e.control == Control::TempoReset) &&
+        following())
+        tempo_.holdForSync();
     const bool press = e.kind == Kind::Press;
     switch (e.control)
     {
@@ -84,14 +97,18 @@ void DjsSection::toggleSync()
     const int source = static_cast<int>(settings_->get(kSyncSource, 0) + 0.5f);
     if (source != 0)
         lastSyncSource_ = source;
+    else
+        tempo_.holdForSync();
     settings_->setSession(kSyncSource, static_cast<float>(source == 0 ? lastSyncSource_ : 0));
 }
 
 void DjsSection::fxControl(const hal::ControlEvent& e)
 {
     using namespace gui::screens;
-    const auto& master = fxSlotOf(shell_.viewAs<FxSlotsView>("fx.slots"), FxSlot::Master);
-    const bool none = fxIsNone(master.effect);
+    if (e.kind != Kind::Press && e.kind != Kind::Value)
+        return;
+    const auto* master = shell_.viewAs<MasterFxView>("fx.master");
+    const bool none = master == nullptr || ! master->assigned;
     if (e.kind == Kind::Press && (e.control == Control::FxSelect || (e.control == Control::FxOn && none)))
     {
         shell_.command({"mixer.busPage", 1}); // the MASTER FX tab
@@ -99,11 +116,9 @@ void DjsSection::fxControl(const hal::ControlEvent& e)
     }
     else if (e.kind == Kind::Press && e.control == Control::FxOn)
         shell_.command({"fx.toggleBypass", static_cast<int>(FxSlot::Master), shell_.state().scene - 1, 0});
-    else if (e.kind == Kind::Value && e.control == Control::FxLevel && ! none)
+    else if (e.kind == Kind::Value && e.control == Control::FxLevel && ! none && ! master->mixKey.empty())
     {
-        const auto key = master.pluginMixKey.empty() ? master.columns.back() : master.pluginMixKey;
-        if (master.pluginMixKey.empty() && ! key.ends_with(".mix"))
-            return;
+        const auto key = master->mixKey;
         if (const auto* spec = shell_.values().spec(key))
         {
             const float t = std::clamp(static_cast<float>(e.value) / 1023.0f, 0.0f, 1.0f);
@@ -114,17 +129,16 @@ void DjsSection::fxControl(const hal::ControlEvent& e)
 
 void DjsSection::frame(const engine::UiFeed& feed, bool nudging)
 {
-    tempo_.frame(static_cast<double>(feed.bpm), feed.blocks, following(), nudging);
+    // A full bridge can delay the clock change. Wait for the audio thread to confirm INTERNAL.
+    tempo_.frame(static_cast<double>(feed.bpm), feed.blocks, following() || feed.syncSource != 0, nudging);
 }
 
 void DjsSection::lamps(surface::LampFrame& f) const
 {
     using namespace gui::screens;
     const auto lit = [](bool on) { return on ? surface::LampMode::On : surface::LampMode::Off; };
-    const auto* fx = shell_.viewAs<FxSlotsView>("fx.slots");
-    const auto& master = fxSlotOf(fx, FxSlot::Master);
-    f[Control::FxOn].mode =
-        lit(fx != nullptr && fxActive(FxSlot::Master, fx->mode) && ! fxIsNone(master.effect) && ! master.bypass);
+    const auto* master = shell_.viewAs<MasterFxView>("fx.master");
+    f[Control::FxOn].mode = lit(master != nullptr && master->active);
     f[Control::TempoReset].mode = lit(tempo_.reset());
     f[Control::LiveSampling].mode = lit(port_.showing(surface::Destination::LiveSampling));
     f[Control::Sync].mode = lit(following());

@@ -313,7 +313,8 @@ def bootmenu_text(pin: dict[str, str], ident: dict) -> str:
 {BOOT_IMAGE} at the root of the stick is the boot menu. It starts when the stick is inserted after the stock
 application has reached its home screen. Selecting {display} plays the VHS transition: rolling tracking
 while the sampler starts, then static and a fade into HOME once its first frame is ready. It needs no setting.
-Rear POWER saves the session, and the boot menu unmounts the stick before it asks for power-off.
+Leave the stick connected while {display} saves and the menu unmounts it. On the SP-16, the bundled
+menu checks rear POWER again before requesting standby. Releasing POWER early can cancel shutdown.
 
 This is the freesp16 boot menu (https://github.com/freesp16/bootmenu) with the {display} VHS launch transition.
 Use this {BOOT_IMAGE} for the {display} transition. To keep another compatible boot menu, leave its
@@ -389,7 +390,8 @@ configuration when {name}.conf is absent.
 
 Unzipping over a stick that already has a boot menu replaces its {BOOT_IMAGE}. If you keep an earlier boot
 menu, see the project README for keeping your existing data and settings. The {display} VHS transition needs
-the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later.
+the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update both {name} and
+{BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
 
 To update a stick that already holds your library, add the new files to the stick's folders. Do not swap the
 folders. On a Mac, Finder's Replace on a folder deletes that folder on the stick and everything in it. Never

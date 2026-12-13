@@ -120,6 +120,14 @@ inline std::span<const FxSlot> deviceChain(const FxSlotsView* view, base::FxScop
     return view ? view->trackOrder : base::kInsertFxSlots;
 }
 
+// View "fx.master": the first master slot's hardware controls, independent of the editor's current page.
+struct MasterFxView
+{
+    bool assigned = false;
+    bool active = false;
+    std::string_view mixKey;
+};
+
 // View "fx.live": the live telemetry of the slot the panel metered with command `fx.meter` (UID-834; the engine
 // measures one slot at a time). Null or !valid = none (no engine, or another slot is metered): the visual draws idle.
 struct FxLiveView
