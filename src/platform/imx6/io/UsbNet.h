@@ -5,8 +5,8 @@
 //   USB-B (device) the port's controller (s1r72v27_udc) runs Pioneer's gadget2 tree; the firmware is known to ship
 //                  its MIDI and mass storage gadgets (g_midi2, g_mass_storage2). A network gadget (g_ether2, g_cdc2,
 //                  g_multi2 or a plain g_ether) has not been seen on a unit.
-// Nothing here loads a module or changes an interface: these read what the running kernel already offers, so one run
-// on the unit says whether a USB route can work.
+// Nothing here loads a module or changes an interface: these read known module names in indexes and sysfs. A missing
+// entry does not rule out an unlisted or built-in driver.
 #pragma once
 
 #include <string>

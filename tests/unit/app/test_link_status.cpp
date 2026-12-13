@@ -20,6 +20,7 @@ NetInterface nic(const char* name, Ipv4 address, Ipv4 mask, bool up = true, bool
     n.address = address;
     n.netmask = mask;
     n.up = up;
+    n.running = up;
     n.loopback = loopback;
     return n;
 }
@@ -30,7 +31,10 @@ constexpr Ipv4 kSlash24{{255, 255, 255, 0}};
 
 TEST_CASE("Link routes: addressed, running, not loopback; USB marked", "[link]")
 {
+    auto unplugged = nic("eth2", {{10, 0, 0, 9}}, kSlash24);
+    unplugged.running = false; // The configured address can survive cable removal.
     const std::vector<NetInterface> list{
+        unplugged,
         nic("lo", Ipv4::loopback(), {{255, 0, 0, 0}}, true, true),
         nic("eth0", {{169, 254, 3, 7}}, kSlash16),
         nic("usb0", {{169, 254, 9, 1}}, kSlash16),

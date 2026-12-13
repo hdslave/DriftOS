@@ -38,7 +38,7 @@ std::string moduleName(std::string_view line)
     const auto slash = line.rfind('/');
     if (slash != std::string_view::npos)
         line.remove_prefix(slash + 1);
-    for (std::string_view ext : {".ko.gz", ".ko.xz", ".ko"})
+    for (std::string_view ext : {".ko.gz", ".ko.xz", ".ko.zst", ".ko"})
         if (line.size() > ext.size() && line.substr(line.size() - ext.size()) == ext)
         {
             line.remove_suffix(ext.size());

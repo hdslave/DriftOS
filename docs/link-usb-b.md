@@ -10,8 +10,8 @@ PR 14 (Link peer and route status, USB network driver check), which is the start
 - `src/app/LinkSync` (since Nov 29, commit 6d573d47) is SYNC SOURCE 4 "ABLETON LINK", with LINK SETTING for start/stop.
   It runs on the message thread and publishes an `engine::midi_rt::BeatGrid` through `MidiHub::publishLinkGrid` (a
   SeqLock). The audio thread only reads that grid. Keep it that way: nothing below may touch the audio callback.
-- Link's `ScanIpIfAddrs` joins every running IPv4 interface (plus IPv6 link-local on those). So **any network interface
-  that comes up with an address is used automatically**, with no DriftOS code. Ethernet (eth0) works today.
+- Link's `ScanIpIfAddrs` joins every running IPv4 interface (plus IPv6 link-local on those). So **running interfaces with an
+  IPv4 address are discovered automatically**, with no DriftOS code. Ethernet (eth0) works today.
 - PR 14 adds: a "ABLETON LINK: n peers, BPM; eth0 ... (Ethernet), usb0 ... (USB)" line in the MIDI status and log, a
   warning when two cables share a subnet, and a one-time log line listing the USB network drivers the kernel has
   (`src/platform/imx6/io/UsbNet.*`, `Imx6Network`).
@@ -26,19 +26,21 @@ see it.** Or avoid networking entirely (Route B).
   `/root/pdj/usb_gadget.sh midi probe` / `mass_storage probe`, or `modprobe g_midi2` when the script is missing
   (`src/platform/imx6/io/UsbGadget.*`, `hal::UsbDeviceMode`).
 - **No network gadget is known on the unit.** Nobody has checked yet whether `g_ether2`, `g_cdc2`, `g_multi2` or similar
-  exist in `/lib/modules`. PR 14's log line answers that on first boot.
+  exist in `/lib/modules`. The log lists matching drivers when Link starts.
 - The USB-A host port (fsl-ehci) might carry a USB Ethernet adapter if the kernel has `asix`, `ax88179_178a`,
-  `cdc_ether`, `r8152` etc. Also unknown; the same log line answers it. That is a different cable from USB-B.
+  `cdc_ether`, `r8152` etc. The same log line lists any matches. That is a different cable from USB-B.
 
 ## Step 1: collect facts from the unit (do this first)
 
-Run PR 14's build, set `log_file=1` in `driftos.conf`, boot, and read `driftos-data/driftos/logs/driftos.log` for the
-line starting `USB network drivers (`. Then, over a shell on the unit if you have one:
+Run PR 14's build, set `log_file=1` in `driftos.conf`, and select **UTILITY › SYNC › SYNC SOURCE ›
+ABLETON LINK**. Look for `ABLETON LINK: USB network drivers (` in `driftos-data/driftos/logs/driftos.log`.
+An empty list only means the known names were absent from the available module indexes and sysfs. A listed
+module still needs a compatible controller and driver. To check further from a shell on the unit, run
 
 ```sh
 uname -a
 cat /proc/version
-zcat /proc/config.gz 2>/dev/null | grep -E 'USB_GADGET|USB_ETH|USB_G_|RNDIS|CDC|USB_NET|USB_USBNET' 
+zcat /proc/config.gz 2>/dev/null | grep -E 'USB_GADGET|USB_ETH|USB_G_|RNDIS|CDC|USB_NET|USB_USBNET'
 ls /lib/modules/$(uname -r)/ ; find /lib/modules -name '*.ko' | grep -iE 'gadget|g_|ether|cdc|rndis|usbnet'
 modinfo /lib/modules/$(uname -r)/*/g_midi2.ko 2>/dev/null || find / -name 'g_midi2.ko' 2>/dev/null
 cat /root/pdj/usb_gadget.sh
@@ -50,8 +52,8 @@ What decides the route:
 
 | Finding | Meaning |
 | --- | --- |
-| a `g_ether*`, `g_cdc*`, `g_multi*` or `g_ncm*` module exists | Route A without building a kernel module |
-| `/proc/config.gz` exists and gadget Ethernet is `=m` or `=y` | same |
+| a `g_ether*`, `g_cdc*`, `g_multi*` or `g_ncm*` module exists | Check controller and module compatibility for Route A |
+| `/proc/config.gz` exists and gadget Ethernet is `=m` or `=y` | For `=m`, check that the module is actually installed. For `=y`, check the controller binding. |
 | none, but `g_midi2.ko` has a vermagic you can match | Route A with a module built from Pioneer's source |
 | vermagic can't be matched, or modules are signed/locked | Route B |
 
@@ -99,12 +101,12 @@ works.
 4. **Accuracy:** USB MIDI on full-speed gadgets jitters about 1 ms; smoothing the offset (median of recent pings) keeps
    phase within a few ms, which is usable but not as tight as native Link.
 
-Spante for Mac (already a DriftOS companion) is a natural home for the computer app.
+DriftNet for Mac (already a DriftOS companion) is a natural home for the computer app.
 
 ## Recommendation
 
 Do Step 1 first; it costs one boot. If a network gadget exists or can be built with matching vermagic, Route A gives
-real Link with no app on the computer. Otherwise Route B works with any SP-16 today.
+real Link with no app on the computer. Otherwise prototype Route B over USB MIDI and measure its timing.
 
 ## Open questions
 

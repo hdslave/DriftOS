@@ -29,7 +29,7 @@ TEST_CASE("imx6 usb net: drivers from modules.dep, modules.builtin and /sys/modu
     fs::create_directories(mods);
     fs::create_directories(sys);
 
-    // Nothing at all: the stock unit as far as anyone has seen.
+    // No known drivers detected in the supplied lists.
     CHECK(usbNetDrivers(mods.string(), sys.string()).empty());
     CHECK(usbNetReport("3.0.35", {}) == "USB network drivers (3.0.35): host none; gadget none");
     CHECK(usbNetReport("", {}) == "USB network drivers (unknown kernel): host none; gadget none");
@@ -38,7 +38,7 @@ TEST_CASE("imx6 usb net: drivers from modules.dep, modules.builtin and /sys/modu
                                            "kernel/drivers/net/usb/cdc-ether.ko: kernel/drivers/net/usb/usbnet.ko\n"
                                            "kernel/drivers/net/usb/usbnet.ko:\n"
                                            "kernel/drivers/net/usb/asix.ko.gz: kernel/drivers/net/usb/usbnet.ko\n"
-                                           "kernel/drivers/usb/gadget2/g_ether2.ko:\n"
+                                           "kernel/drivers/usb/gadget2/g_ether2.ko.zst:\n"
                                            "kernel/sound/usb/snd-usb-audio.ko:\n"
                                            "not a module line\n";
     std::ofstream(mods / "modules.builtin") << "kernel/drivers/net/usb/rndis_host.ko\n";

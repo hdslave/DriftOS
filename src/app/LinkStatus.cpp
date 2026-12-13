@@ -24,7 +24,7 @@ std::vector<LinkRoute> linkRoutes(const std::vector<base::os::NetInterface>& int
 {
     std::vector<LinkRoute> out;
     for (const auto& nic : interfaces)
-        if (nic.up && ! nic.loopback && nic.address != base::os::Ipv4::any())
+        if (nic.up && nic.running && ! nic.loopback && nic.address != base::os::Ipv4::any())
             out.push_back({nic.name, nic.address, nic.netmask, usb && usb(nic.name)});
     return out;
 }
@@ -43,7 +43,7 @@ std::string linkRouteWarning(const std::vector<LinkRoute>& routes)
             if (mask == 0 || (value(a.address) & mask) != (value(b.address) & mask))
                 continue;
             return device(a.name) + " and " + device(b.name) +
-                   " share a subnet: peers are measured over one of them only. Use one cable at a time, or give one "
+                   " share a subnet: replies may use the wrong cable. Use one cable at a time, or give one "
                    "of them another subnet";
         }
     return {};

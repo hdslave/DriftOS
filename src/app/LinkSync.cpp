@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <utility>
 
 namespace app
 {
@@ -109,16 +110,19 @@ void LinkSync::refreshStatus(std::int64_t monoNow, double bpm)
         return;
     nextStatusNs_ = monoNow + kStatusPeriodNs;
     const auto interfaces = network_ != nullptr ? network_->interfaces() : base::os::networkInterfaces();
-    const auto routes = linkRoutes(interfaces, [this](const std::string& name) {
+    auto routes = linkRoutes(interfaces, [this](const std::string& name) {
         return network_ != nullptr && network_->usbInterface(name);
     });
     const auto peers = session_->link.numPeers();
+    const bool changed = peers != peers_ || routes != routes_;
+    if (! changed && bpm == statusBpm_)
+        return;
+    statusBpm_ = bpm;
     status_ = describeLink(peers, bpm, routes);
-    // The tempo moves too often to log; a cable or a computer joining changes the peers or routes.
-    if (peers != peers_ || routes != routes_)
+    if (changed) // Tempo changes update the console without filling the log.
     {
         peers_ = peers;
-        routes_ = routes;
+        routes_ = std::move(routes);
         APP_LOG_INFO("sync", "%s", status_.c_str());
     }
 }

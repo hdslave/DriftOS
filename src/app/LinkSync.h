@@ -1,4 +1,4 @@
-// Ableton Link network session and application transport bridge. Message thread only. Link runs on every addressed
+// Ableton Link network session and application transport bridge. Message thread only. Link runs on every running, addressed
 // IPv4 interface (Ethernet, and USB where the kernel has a network driver); status() reports its peers and routes
 // (app/LinkStatus), logged when they change.
 #pragma once
@@ -44,6 +44,7 @@ private:
     hal::Network* network_;
     std::string status_;
     std::size_t peers_ = ~std::size_t {0};
+    double statusBpm_ = 0;
     std::vector<LinkRoute> routes_;
     std::int64_t nextStatusNs_ = 0;
 };

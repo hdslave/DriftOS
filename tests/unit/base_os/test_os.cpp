@@ -472,7 +472,7 @@ TEST_CASE("Socket: UDP over loopback, interfaces listed")
 
     bool loopbackSeen = false;
     for (const auto& ni : networkInterfaces())
-        loopbackSeen |= ni.loopback && ni.address == Ipv4::loopback();
+        loopbackSeen |= ni.loopback && ni.running && ni.address == Ipv4::loopback();
     REQUIRE(loopbackSeen);
 }
 

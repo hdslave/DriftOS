@@ -18,7 +18,7 @@
 //              input tap takes, for the AUDIO IN sync and AUDIO INPUT BPM alike, whatever the SYNC SOURCE.
 //
 // Open: OUTPUT LATENCY (midi.outLatency) is not applied — the writers use the device's measured lead (plan §9.1);
-// ABLETON LINK (midi.syncSource 4, app/LinkSync) joins every addressed IPv4 interface; LINK SETTING is its start/stop.
+// ABLETON LINK (midi.syncSource 4, app/LinkSync) scans running IPv4 interfaces; LINK SETTING is its start/stop.
 // Controller ports (setTapped) bypass the engine's MIDI IN. Message thread only; the port and listener threads are the
 // modules'.
 #pragma once

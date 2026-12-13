@@ -22,13 +22,12 @@ struct LinkRoute
     bool operator==(const LinkRoute&) const = default;
 };
 
-// The interfaces Link can use: up, not loopback, with an IPv4 address. `usb` says which a USB device made.
+// The interfaces Link can use: up and running, not loopback, with an IPv4 address. `usb` says which a USB device made.
 std::vector<LinkRoute> linkRoutes(const std::vector<base::os::NetInterface>& interfaces,
                                   const std::function<bool(const std::string&)>& usb);
 
 // Two different interfaces whose subnets overlap (typically both link-local, 169.254.0.0/16): Link's unicast replies to
-// a peer then leave by whichever route the kernel lists first, so peers on the other cable see the session but do not
-// measure. "" = none.
+// a peer can take a different path from discovery. "" = none.
 std::string linkRouteWarning(const std::vector<LinkRoute>& routes);
 
 // "ABLETON LINK: 1 peer, 120.0 BPM; eth0 169.254.3.7 (Ethernet), usb0 169.254.9.1 (USB)" with "; no network
