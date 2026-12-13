@@ -18,7 +18,12 @@ public:
     // Empty interface = loopback. An unavailable interface never falls back to a wildcard bind.
     WebDisplay(const base::threads::ThreadMap& map, std::string interface, std::uint16_t port = 8080);
     ~WebDisplay();
-    void toggle() { enabled_ = ! enabled_; }
+    void toggle()
+    {
+        enabled_ = ! enabled_;
+        if (! enabled_)
+            stopPending_ = true; // Even if re-enabled before pump(), close the old listener and discard its input.
+    }
     std::string code() const;
     std::string address() const;
 
@@ -33,8 +38,8 @@ private:
     std::string interface_;
     std::uint16_t port_;
     std::unique_ptr<Session> session_;
-    bool enabled_ = false, local_ = false, touching_ = false;
+    bool enabled_ = false, stopPending_ = false, local_ = false, touching_ = false;
     hal::ControlEvent last_{};
-    std::int64_t liftAt_ = 0;
+    std::int64_t liftAt_ = 0, localRelease_ = 0;
 };
 } // namespace app

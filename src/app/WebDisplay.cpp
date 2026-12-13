@@ -139,6 +139,7 @@ struct WebDisplay::Session
     // Worker only. Clients acknowledge the last received frame so an idle UI costs no pixel traffic.
     std::vector<unsigned char> rgba;
     std::string compressed, revision, owner;
+    uLongf compressedBytes = 0;
     std::int64_t ownerUntil = 0, retryAt = 0;
 
     bool encode()
@@ -149,26 +150,41 @@ struct WebDisplay::Session
         const int ch = std::min(h, w * kHeight / kWidth);
         if (cw < 1 || ch < 1)
             return false;
-        rgba.resize(kWidth * kHeight * 4);
-        auto* dest = rgba.data();
-        for (int y = 0; y < kHeight; ++y)
+        // At panel size we own the pixel buffer until Idle. Convert each pixel in place
+        // so the unit needs neither a second full canvas nor a horizontal resample.
+        constexpr std::size_t bytes = kWidth * kHeight * 4;
+        const bool native = w == kWidth && h == kHeight;
+        if (! native)
+            rgba.resize(bytes);
+        auto* const input = native ? reinterpret_cast<unsigned char*>(pixels.data()) : rgba.data();
+        auto* dest = input;
+        const auto write = [&dest](std::uint32_t pixel) {
+            *dest++ = static_cast<unsigned char>(pixel >> 16);
+            *dest++ = static_cast<unsigned char>(pixel >> 8);
+            *dest++ = static_cast<unsigned char>(pixel);
+            *dest++ = 255;
+        };
+        if (native)
         {
-            const auto* row = pixels.data() + ((h - ch) / 2 + y * ch / kHeight) * w + (w - cw) / 2;
-            for (int x = 0; x < kWidth; ++x)
+            for (int i = 0; i < kWidth * kHeight; ++i)
+                write(pixels[i]);
+        }
+        else
+        {
+            for (int y = 0; y < kHeight; ++y)
             {
-                const auto pixel = row[x * cw / kWidth];
-                *dest++ = static_cast<unsigned char>(pixel >> 16);
-                *dest++ = static_cast<unsigned char>(pixel >> 8);
-                *dest++ = static_cast<unsigned char>(pixel);
-                *dest++ = 255;
+                const auto* row = pixels.data() + ((h - ch) / 2 + y * ch / kHeight) * w + (w - cw) / 2;
+                for (int x = 0; x < kWidth; ++x)
+                    write(row[x * cw / kWidth]);
             }
         }
-        uLongf length = compressBound(rgba.size());
-        compressed.resize(length);
-        if (compress2(reinterpret_cast<Bytef*>(compressed.data()), &length, rgba.data(), rgba.size(), Z_BEST_SPEED) !=
-            Z_OK)
+        // Keep the workspace at its upper bound. Shrinking and growing the string
+        // would zero-fill most of a frame on every capture.
+        if (compressed.empty())
+            compressed.resize(compressBound(bytes));
+        compressedBytes = compressed.size();
+        if (compress2(reinterpret_cast<Bytef*>(compressed.data()), &compressedBytes, input, bytes, Z_BEST_SPEED) != Z_OK)
             return false;
-        compressed.resize(length);
         revision = std::to_string(captured);
         return true;
     }
@@ -188,7 +204,7 @@ struct WebDisplay::Session
         // Custom headers, no cookies or CORS. One active tab, with a short lease on disconnect.
         if (client.empty() || client.size() > 48 || request.header("X-Drift-Code").empty())
             return reply("403 Forbidden");
-        if (now < retryAt && client != owner)
+        if (now < retryAt && (client != owner || now >= ownerUntil))
             return reply("429 Too Many Requests");
         if (request.header("X-Drift-Code") != pin)
         {
@@ -222,7 +238,7 @@ struct WebDisplay::Session
         ownerUntil = now + 2 * kSecond;
         if (revision.empty() || request.header("X-Drift-Frame") == revision)
             return reply("204 No Content");
-        return reply("200 OK", compressed,
+        return reply("200 OK", std::string_view(compressed.data(), compressedBytes),
                      "Content-Type: application/octet-stream\r\nContent-Encoding: deflate\r\n"
                      "X-Drift-Frame: " +
                          revision + "\r\n");
@@ -262,12 +278,13 @@ struct WebDisplay::Session
             }
             if (state.load() == State::Ready)
             {
-                if (! encode())
+                if (encode())
+                    state.store(State::Idle);
+                else
                 {
-                    compressed.clear();
                     revision.clear();
+                    state.store(State::Refresh);
                 }
-                state.store(State::Idle);
             }
             if (now >= ownerUntil)
             {
@@ -291,14 +308,14 @@ std::string WebDisplay::code() const
 {
     if (! enabled_)
         return "OFF";
-    if (! session_)
+    if (stopPending_ || ! session_)
         return "STARTING";
     return session_->worker.joinable() ? "ON     CODE " + session_->pin : "START FAILED";
 }
 
 std::string WebDisplay::address() const
 {
-    if (! enabled_ || ! session_ || ! session_->worker.joinable())
+    if (! enabled_ || stopPending_ || ! session_ || ! session_->worker.joinable())
         return {};
     const std::lock_guard lock(session_->mutex);
     return session_->url;
@@ -319,19 +336,20 @@ void WebDisplay::localTouch(GuiHost& gui, const hal::TouchEvent& event)
     local_ = event.kind != hal::TouchEvent::Kind::Up;
     if (local_)
         lift(gui);
+    else if (session_)
+        localRelease_ = monotonicNs(); // A whole panel gesture can arrive between two pumps.
 }
 
 void WebDisplay::pump(GuiHost& gui)
 {
-    if (! enabled_)
+    if (stopPending_)
     {
-        if (session_)
-        {
-            lift(gui);
-            session_.reset();
-        }
-        return;
+        lift(gui);
+        session_.reset();
+        stopPending_ = false;
     }
+    if (! enabled_)
+        return;
     if (! session_)
     {
         session_ = std::make_unique<Session>();
@@ -349,9 +367,9 @@ void WebDisplay::pump(GuiHost& gui)
     if (touching_ && now >= liftAt_)
         lift(gui);
     Event e;
-    for (unsigned i = 0; enabled_ && i < 32 && session_->incoming.pop(e); ++i)
+    for (unsigned i = 0; enabled_ && ! stopPending_ && i < 32 && session_->incoming.pop(e); ++i)
     {
-        if (now - e.timeNs > kSecond || local_)
+        if (local_ || e.timeNs <= localRelease_ || now - e.timeNs > kSecond)
             continue;
         const double ms = static_cast<double>(e.timeNs) / 1e6;
         if (e.kind == Kind::Touch)
@@ -378,7 +396,7 @@ void WebDisplay::pump(GuiHost& gui)
 
 void WebDisplay::capture(const GuiHost& gui)
 {
-    if (! enabled_ || ! session_)
+    if (! enabled_ || stopPending_ || ! session_)
         return;
     auto& s = *session_;
     const auto state = s.state.load();

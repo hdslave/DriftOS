@@ -107,32 +107,44 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
 
     SECTION("an idle rendered canvas arrives losslessly and an acknowledged frame is skipped")
     {
-        web.capture(host);
-        const auto deadline = monotonicNs() + 3'000'000'000;
-        std::string frame;
-        do
+        std::string ack;
+        const auto checkFrame = [&](const platform::shared::MemorySurface& canvas)
         {
-            sleepForNs(5'000'000);
-            frame = browser.request("POST /frame", auth);
-        } while (frame.starts_with("HTTP/1.1 204") && monotonicNs() < deadline);
-        REQUIRE(frame.starts_with("HTTP/1.1 200"));
-        const auto body = frame.find("\r\n\r\n") + 4;
-        std::vector<unsigned char> rgba(800 * 480 * 4);
-        uLongf size = rgba.size();
-        REQUIRE(uncompress(rgba.data(), &size, reinterpret_cast<const Bytef*>(frame.data() + body),
-                           frame.size() - body) == Z_OK);
-        REQUIRE(size == rgba.size());
-        bool equal = true;
-        for (int y = 0; y < 480; ++y)
-            for (int x = 0; x < 800; ++x)
+            const auto deadline = monotonicNs() + 3'000'000'000;
+            std::string frame;
+            do
             {
-                const auto* p = rgba.data() + (800 * y + x) * 4;
-                const auto rgb = static_cast<unsigned>(p[0] << 16 | p[1] << 8 | p[2]);
-                equal = equal && rgb == (surface.pixel(x, y) & 0xffffffu) && p[3] == 255;
-            }
-        CHECK(equal);
-        const auto ack = "X-Drift-Frame: " + std::to_string(host.framesDrawn()) + "\r\n";
-        CHECK(browser.request("POST /frame", auth + ack).starts_with("HTTP/1.1 204"));
+                web.capture(host);
+                sleepForNs(5'000'000);
+                frame = browser.request("POST /frame", auth + ack);
+            } while (frame.starts_with("HTTP/1.1 204") && monotonicNs() < deadline);
+            REQUIRE(frame.starts_with("HTTP/1.1 200"));
+            const auto body = frame.find("\r\n\r\n") + 4;
+            std::vector<unsigned char> rgba(800 * 480 * 4);
+            uLongf size = rgba.size();
+            REQUIRE(uncompress(rgba.data(), &size, reinterpret_cast<const Bytef*>(frame.data() + body),
+                               frame.size() - body) == Z_OK);
+            REQUIRE(size == rgba.size());
+            bool equal = true;
+            for (int y = 0; y < 480; ++y)
+                for (int x = 0; x < 800; ++x)
+                {
+                    const auto* p = rgba.data() + (800 * y + x) * 4;
+                    const auto rgb = static_cast<unsigned>(p[0] << 16 | p[1] << 8 | p[2]);
+                    const auto expected = canvas.pixel(x * canvas.size().width / 800, y * canvas.size().height / 480);
+                    equal = equal && rgb == (expected & 0xffffffu) && p[3] == 255;
+                }
+            CHECK(equal);
+            ack = "X-Drift-Frame: " + std::to_string(host.framesDrawn()) + "\r\n";
+            CHECK(browser.request("POST /frame", auth + ack).starts_with("HTTP/1.1 204"));
+        };
+        checkFrame(surface);
+        // A second, changed frame reuses the compression buffer and scales the desktop canvas.
+        platform::shared::MemorySurface desktop({1280, 768});
+        REQUIRE(host.shell().open("xyfx"));
+        for (int i = 0; i < 4; ++i)
+            host.frame(desktop, ms += 300);
+        checkFrame(desktop);
     }
 
     SECTION("click, turn, press, drag, release and physical touch takeover reach XY FX")
@@ -172,12 +184,38 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
         CHECK(get("xy.touch") == 0);
         input("down 200 300");
         CHECK(get("xy.touch") == 0);
+        // The network worker can enqueue commands during a panel touch whose
+        // release is also drained before the next GUI pump.
+        REQUIRE(browser.request("POST /input", auth + "X-Drift-Input: down 200 300\r\n").starts_with("HTTP/1.1 204"));
+        REQUIRE(browser.request("POST /input", auth + "X-Drift-Input: click\r\n").starts_with("HTTP/1.1 204"));
         web.localTouch(host, {hal::TouchEvent::Kind::Up});
+        web.pump(host);
+        CHECK(get("xy.touch") == 0);
+        CHECK(get("xy.hold") == 0);
         input("down 200 300");
         REQUIRE(get("xy.touch") == 1);
         sleepForNs(1'020'000'000); // browser vanished mid-gesture
         web.pump(host);
         CHECK(get("xy.touch") == 0);
+    }
+    SECTION("a quick off and on closes the old session before accepting more input")
+    {
+        open("xyfx");
+        REQUIRE(browser.request("POST /input", auth + "X-Drift-Input: down 200 300\r\n").starts_with("HTTP/1.1 204"));
+        web.pump(host);
+        CHECK(host.router().values().get("xy.touch", 0) == 1);
+        REQUIRE(browser.request("POST /input", auth + "X-Drift-Input: click\r\n").starts_with("HTTP/1.1 204"));
+        web.toggle();
+        web.toggle();
+        CHECK(web.code() == "STARTING");
+        CHECK(web.address().empty());
+        web.pump(host);
+        CHECK(web.code().starts_with("ON"));
+        CHECK(host.router().values().get("xy.touch", 0) == 0);
+        CHECK(host.router().values().get("xy.hold", 0) == 0);
+        char byte;
+        CHECK(::recv(browser.fd, &byte, 1, 0) == 0);
+        return;
     }
     const std::string wrong = "X-Drift-Client: other\r\nX-Drift-Code: 00000000\r\n";
     CHECK(browser.request("POST /frame", wrong).starts_with("HTTP/1.1 403"));
