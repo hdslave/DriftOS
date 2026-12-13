@@ -11,9 +11,9 @@
 //   routing.headphones  HeadphoneRouter: inputs out12…out78 (the router's pairs), aux.L/R, input.L/R; outputs
 //                       phones.L/R. Params {"mode", "cue", "level", "profile", "events": [{"block", "cue"|"mode"|
 //                       "level"}]}.
-//   routing.device      OutputRouterStage steps 12-13 (M + 6CH, no track, Main + Phones present): inputs master.L/R,
-//                       aux.L/R; outputs main.L/R, phones.L/R. Params {"trim", "phones_level", "cue", "events":
-//                       [{"block", "trim"|"mute_all"|"phones_level"|"cue"}]}.
+//   routing.device      OutputRouterStage steps 12-13 (M + 6CH, no track, Main, OUT 3-4 and Phones present): inputs
+//                       master.L/R, aux.L/R; outputs main.L/R, phones.L/R. Params {"trim", "phones_level", "cue",
+//                       "events": [{"block", "trim"|"mute_all"|"phones_level"|"cue"}]}.
 #include "Subject.h"
 
 #include "engine/BlockBuffers.h"
@@ -220,7 +220,11 @@ public:
         stage_ = std::make_unique<engine::mix::OutputRouterStage>();
         b_ = std::make_unique<engine::BlockBuffers>();
         engine::AudioTopology topo;
-        topo.outputs = static_cast<std::uint8_t>(engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Phones));
+        // OUT 3-4 is present (and silent: no track feeds it) so a cue of OUT 3-4 monitors that pair. Without it the
+        // stage falls back to MAIN for an unavailable cue (routing.chain covers that fallback).
+        topo.outputs =
+            static_cast<std::uint8_t>(engine::bit(engine::OutPort::Main) | engine::bit(engine::OutPort::Out34) |
+                                      engine::bit(engine::OutPort::Phones));
         stage_->setTopology(topo);
         stage_->setOutputTrim(static_cast<float>(intParam(c.params, "trim", 1023)));
         stage_->setHeadphoneVolume(static_cast<float>(intParam(c.params, "phones_level", 127)));
