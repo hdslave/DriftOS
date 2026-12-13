@@ -14,6 +14,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <sstream>
 
 #include <unistd.h>
 
@@ -575,7 +576,9 @@ TEST_CASE("DriftNet keeps Utility settings saved under the old SPante keys", "[d
         CHECK(prefs.save());
     }
     std::ifstream in(file);
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::ostringstream saved; // (not istreambuf_iterator: GCC 13 -O3 sees a null streambuf in its inlined sbumpc)
+    saved << in.rdbuf();
+    const std::string text = saved.str();
     CHECK(text.find("spante.") == std::string::npos);
     CHECK(text.find("driftnet.mode 0 1") != std::string::npos);
     std::filesystem::remove(file);
