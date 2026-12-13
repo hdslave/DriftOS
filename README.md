@@ -836,10 +836,16 @@ Stick packages built from this revision install the six SP-16 CLAP plug-ins belo
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under `PluginDocs/`.
 [Kerf](https://github.com/hdslave/kerf/blob/v0.6.6/release-docs/LICENSES.txt) uses the MIT license for its code.
 The other five use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
-The pickers discover plug-ins under `Plugins/`.
 `driftos-data/driftos-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.
+
+On the SP-16 and DJS-1000, DriftOS scans for CLAP and LV2 plug-ins before audio starts. Both pickers use
+the list in memory. Restart DriftOS to pick up changes to `Plugins/`. The first start after installing or
+updating plug-ins can take longer. Loading a selected plug-in or preset can still read the stick.
+
+To scan in the background on first use, set `plugin_scan=lazy` in `driftos.conf`. This is the desktop
+default. Set `plugin_scan=boot` to scan at startup or `plugins=0` to disable plug-ins entirely.
 
 Choose **PLUGIN** as the track type for an instrument, then use **SELECT PLUGIN** and **OPEN UI** in TRACK
 MENU. For an effect, choose **PLUGIN** in an insert, send, or master slot and select the effect.

@@ -325,11 +325,6 @@ int run(hal::PlatformSettings settings)
     // BAR MODE (a machine preference): the first install already plays 4 BARS' 64 steps when it is chosen.
     engine->sync().startMaxPatternSteps(maxPatternSteps(&utility));
     std::unique_ptr<edit::CommandBus> scratchBus;
-    const auto engineHook = [&](edit::CommandBus& bus)
-    {
-        bus.setApplyHook([sync = &engine->sync()](const edit::ChangeSet& c, const model::Project& p)
-                         { sync->apply(c, p); });
-    };
     if (get(settings, "document", "1") != "0" && ! paths.data.empty())
     {
         Document::Config dc;
@@ -339,23 +334,71 @@ int run(hal::PlatformSettings settings)
         dc.autosaveIdleMs = getNumber(settings, "autosave_interval", 60.0) * 1000.0;
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
-        engineHook(document->bus());
-        const auto nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
-        for (const auto& line : document->start(nowMs))
-            APP_LOG_INFO("doc", "%s", line.c_str());
     }
     else
         scratchBus = std::make_unique<edit::CommandBus>();
     auto& bus = document ? document->bus() : *scratchBus;
-    if (! document)
-        engineHook(bus);
+    bus.setApplyHook([sync = &engine->sync()](const edit::ChangeSet& c, const model::Project& p)
+                     { sync->apply(c, p); });
+
+    // Finish USB discovery on the unit before audio starts. Even a worker's directory walks, probe processes
+    // and cache sync can disrupt playback. The pickers and project recall share this scan for the session.
+    std::unique_ptr<PluginHost> plugins;
+    if (get(settings, "plugins", "1") != "0")
+    {
+        PluginHost::Options o;
+        o.lv2Paths = plugin::lv2::defaultSearchPaths();
+        const double ceiling = getNumber(settings, "plugin_dsp_ceiling", unit ? 80.0 : 0.0);
+        const double maxActive = getNumber(settings, "plugin_max_active", unit ? 8.0 : 0.0);
+        if (ceiling > 0.0 && ceiling <= 100.0)
+            o.dspCeiling = static_cast<float>(ceiling / 100.0);
+        if (maxActive > 0.0 && maxActive <= 1024.0)
+            o.maxActive = static_cast<int>(maxActive);
+        o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
+        o.scan.workDir = paths.temp;
+        o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
+        o.scan.abi.unit = unit;
+        // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
+        // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
+        // same standard, created when the first one is saved).
+        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
+        {
+            const auto folder = std::filesystem::path(root) / "Plugins";
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            o.installFolder = folder.string();
+            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
+            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
+            o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
+            o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
+        }
+        if (! settingsFile.empty())
+            o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
+        if (document) // the states the session writes, beside the document's autosave and resume state
+            o.sessionFolder = (document->systemDir() / "plugin-session").string();
+        plugins = std::make_unique<PluginHost>(
+            clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
+            [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
+        if (get(settings, "plugin_scan", unit ? "boot" : "lazy") == "boot")
+            plugins->scanAtBoot();
+    }
+
+    // Start the project's early-exit watch after discovery. Slow probes must not consume its recovery window.
+    if (document)
+    {
+        const auto nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
+        for (const auto& line : document->start(nowMs))
+            APP_LOG_INFO("doc", "%s", line.c_str());
+        if (plugins) // a user SAVE writes the live plug-in states first, then the bundle gets the ones it names
+            plugins->attach(*document);
+    }
     if (engine->sync().stats().scenes == 0) // start() opened nothing through the bus: install the project as it is
         engine->sync().installProject(bus.project());
 
     if (audio)
     {
         const bool timing = internalCodecs && get(settings, "audio_diagnostics", "0") == "1";
-        plugin::clap::Instance::setProcessTiming(timing); // before any plug-in is mounted (the host comes later)
+        plugin::clap::Instance::setProcessTiming(timing); // before the first frame mounts any plug-ins
         const char* renderMode = "test tone";
         if (toneHz <= 0)
         {
@@ -450,46 +493,6 @@ int run(hal::PlatformSettings settings)
         keys->restore(utility.text("keyboard.map"));
     std::uint64_t keysSaved = keys != nullptr ? keys->revision() : 0;
 
-    // PLUGIN tracks' CLAP plug-ins (plugins=0: none). The scan runs when the first PLUGIN track needs it.
-    std::unique_ptr<PluginHost> plugins;
-    if (get(settings, "plugins", "1") != "0")
-    {
-        PluginHost::Options o;
-        o.lv2Paths = plugin::lv2::defaultSearchPaths();
-        const double ceiling = getNumber(settings, "plugin_dsp_ceiling", unit ? 80.0 : 0.0);
-        const double maxActive = getNumber(settings, "plugin_max_active", unit ? 8.0 : 0.0);
-        if (ceiling > 0.0 && ceiling <= 100.0)
-            o.dspCeiling = static_cast<float>(ceiling / 100.0);
-        if (maxActive > 0.0 && maxActive <= 1024.0)
-            o.maxActive = static_cast<int>(maxActive);
-        o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
-        o.scan.workDir = paths.temp;
-        o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
-        o.scan.abi.unit = unit;
-        // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
-        // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
-        // same standard, created when the first one is saved).
-        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
-        {
-            const auto folder = std::filesystem::path(root) / "Plugins";
-            std::error_code ec;
-            std::filesystem::create_directories(folder, ec);
-            o.installFolder = folder.string();
-            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
-            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
-            o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
-            o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
-        }
-        if (! settingsFile.empty())
-            o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
-        if (document) // the states the session writes, beside the document's autosave and resume state
-            o.sessionFolder = (document->systemDir() / "plugin-session").string();
-        plugins = std::make_unique<PluginHost>(
-            clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
-            [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
-        if (document) // a user SAVE writes the live plug-in states first, then the bundle gets the ones it names
-            plugins->attach(*document);
-    }
     // A track exchange moves the two tracks' plug-ins with them (the engine moves their instruments in the same block).
     int pluginExchange = 0;
     if (plugins)

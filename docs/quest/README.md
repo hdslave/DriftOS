@@ -99,7 +99,7 @@ Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Sam
 - **Apps side by side.** Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one.
 - **Coming from hdslaveOS-SP16.** Back up the stick and use Setup. The bundled boot menu can reuse your old library and settings; Setup keeps an unrecognized boot menu unless you explicitly choose to replace it. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 - **Updates.** Reopen DriftOS Setup with the stick connected, review and confirm the newer release. Setup will skip files that already match and keep custom files by default.
-- **Plug-ins on the stick.** Put a plug-in's ARM build in `Plugins/`, a `.clap` file or a whole `.lv2` bundle. Six hdslave plug-ins come with the ZIP.
+- **Plug-ins on the stick.** Six hdslave plug-ins come with the ZIP. Put additional ARM builds in `Plugins/` as `.clap` files or whole `.lv2` bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No sleep with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
