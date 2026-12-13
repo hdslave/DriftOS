@@ -15,7 +15,7 @@ namespace app
 {
 struct LinkRoute
 {
-    std::string name; // "eth0", "eth0:spante", "usb0"
+    std::string name; // "eth0", "eth0:driftnet", "usb0"
     base::os::Ipv4 address;
     base::os::Ipv4 netmask;
     bool usb = false;

@@ -78,7 +78,7 @@ TEST_CASE("imx6 usb net: interfaces under a USB bus or the gadget controller are
     CHECK(usbNetInterface("eth1", net.string()));
     CHECK(usbNetInterface("usb0", net.string()));
     CHECK(usbNetInterface("usb0:link", net.string()));
-    CHECK_FALSE(usbNetInterface("eth0:spante", net.string()));
+    CHECK_FALSE(usbNetInterface("eth0:driftnet", net.string()));
     CHECK_FALSE(usbNetInterface("lo", net.string()));
     CHECK_FALSE(usbNetInterface("missing", net.string()));
     CHECK_FALSE(usbNetInterface("", net.string()));

@@ -13,7 +13,7 @@
 #include <optional>
 #include <string_view>
 
-namespace app::spante
+namespace app::driftnet
 {
 constexpr int kFrames = 48;
 constexpr int kChannels = 8;
@@ -153,4 +153,4 @@ private:
     base::os::Applied applied_;
     std::uint64_t pairs_ = 0, errors_ = 0, trimmed_ = 0, rebases_ = 0, preparedEarly_ = 0;
 };
-} // namespace app::spante
+} // namespace app::driftnet

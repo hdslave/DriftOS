@@ -162,8 +162,14 @@ void SettingsValues::load()
         std::string key;
         unsigned scope = 0;
         float value = 0;
-        if (! (fields >> key >> scope >> value) || ! std::isfinite(value) || utility::findSetting(key) == nullptr ||
-            scope > 0xffffu)
+        if (fields >> key && key.starts_with("spante."))
+        {
+            // Saved before the rename to DriftNet: keep the setting under its new key and rewrite the file.
+            key = "driftnet." + key.substr(7);
+            unsaved_ = true;
+        }
+        if (key.empty() || ! (fields >> scope >> value) || ! std::isfinite(value) ||
+            utility::findSetting(key) == nullptr || scope > 0xffffu)
         {
             skipped += line.empty() ? 0 : 1;
             continue;

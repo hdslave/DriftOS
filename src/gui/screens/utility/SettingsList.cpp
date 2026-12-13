@@ -275,15 +275,15 @@ constexpr RowSpec kInternalAudio[] = {
     {kValue, "AUDIO DIAGNOSTICS", "audio_diagnostics"},
 };
 constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
-constexpr RowSpec kSpante[] = {
-    {kValue, "SPante 16 TRACKS", "spante.mode"},
-    {kInfo, "DESTINATION", {}, {}, "spante.status"},
-    {kValue, "MAC IP 1", "spante.ip1"},
-    {kValue, "MAC IP 2", "spante.ip2"},
-    {kValue, "MAC IP 3", "spante.ip3"},
-    {kValue, "MAC IP 4", "spante.ip4"},
+constexpr RowSpec kDriftNet[] = {
+    {kValue, "DriftNet 16 TRACKS", "driftnet.mode"},
+    {kInfo, "DESTINATION", {}, {}, "driftnet.status"},
+    {kValue, "MAC IP 1", "driftnet.ip1"},
+    {kValue, "MAC IP 2", "driftnet.ip2"},
+    {kValue, "MAC IP 3", "driftnet.ip3"},
+    {kValue, "MAC IP 4", "driftnet.ip4"},
 };
-constexpr SectionSpec kNetworkSection {"NETWORK AUDIO", kSpante, true};
+constexpr SectionSpec kNetworkSection {"NETWORK AUDIO", kDriftNet, true};
 constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}, kNetworkSection, kInternalSection};
 
 constexpr RowSpec kPorts[] = {
@@ -484,8 +484,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
         std::vector<SettingsRow> rows;
         for (const auto& spec : s.rows)
         {
-            if (startsWith(spec.binds, "spante.ip") && view != nullptr &&
-                (view->audioOverrides.contains("spante.mode") || values.get("spante.mode", 0) >= 0.5f))
+            if (startsWith(spec.binds, "driftnet.ip") && view != nullptr &&
+                (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 0.5f))
                 continue; // edit a complete destination only while the route is off
             if (startsWith(spec.info, "web.") && (view == nullptr || view->webCode.empty()))
                 continue;
@@ -1183,8 +1183,8 @@ private:
             return put(v->webCode);
         if (source == "web.address" && v != nullptr)
             return put(v->webAddress);
-        if (source == "spante.status")
-            return put(v != nullptr ? std::string_view(v->spanteStatus) : std::string_view());
+        if (source == "driftnet.status")
+            return put(v != nullptr ? std::string_view(v->driftnetStatus) : std::string_view());
         if (source == "audio.device")
             return put(v != nullptr ? std::string_view(v->audioDevice) : std::string_view());
         if (source == "audio.format")

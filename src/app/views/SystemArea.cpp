@@ -173,8 +173,8 @@ public:
         auto& v = utility_;
         v.version = APP_VERSION;
         fillAudio(v);
-        if (ctx_.spanteStatus)
-            v.spanteStatus = ctx_.spanteStatus();
+        if (ctx_.driftnetStatus)
+            v.driftnetStatus = ctx_.driftnetStatus();
         if (ctx_.webDisplay)
         {
             v.webCode = ctx_.webDisplay->code();
