@@ -18,6 +18,11 @@ void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill
     constexpr float px = 1.6f; // one panel pixel
     const float corner = std::min({std::max(radius, static_cast<float>(tk::radiusS)), r.w / 2, r.h / 2});
     dl.fill(r, fill, corner);
+    if (flatFaces(p)) // a flat face with only its hairline edge (HOME's pads keep visible edges); focus rings itself
+    {
+        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, p.border, px, std::max(0.0f, corner - px / 2));
+        return;
+    }
     if (p.driftos && selected)
         theme::drawSelectionInk(dl, r, p.bg);
     // Light falls off quickly at the top of a moulded key. Short strips keep it in the same draw batch.
@@ -41,6 +46,8 @@ void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill
 
 void readoutWell(DrawList& dl, const tk::Palette& p, RectF r)
 {
+    if (flatFaces(p))
+        return;
     dl.fill({r.x + tk::radiusXs, r.bottom(), r.w - 2 * tk::radiusXs, 1.6f}, p.border, 0.8f);
     dl.fill(r, p.driftos ? p.surface1 : p.bg, tk::radiusXs);
 }

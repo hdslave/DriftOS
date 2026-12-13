@@ -23,10 +23,18 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
             compactPair ? -2.4f : 0.0f);
 }
 
+// DARK (neither the Classic geometry nor LIGHT's outlines): flat charcoal faces with a hairline edge and no bevel or
+// lip, readouts printed straight on their key, the track colour and the accent ring the only strong outlines
+// (requested: "refine the dark theme to look more like this", a flat TRACK MENU reference).
+inline bool flatFaces(const tk::Palette& p) noexcept
+{
+    return ! p.classic && ! p.outlined;
+}
+
 // Key geometry is shared with hit testing. A rounded edge stays inside those same bounds.
 void controlFace(DrawList&, const tk::Palette&, RectF, std::uint32_t fill, float radius, bool selected = false);
 
-// A readout set into a key, with a fine lower lip.
+// A readout set into a key, with a fine lower lip (DARK: none, the readout sits on the key).
 void readoutWell(DrawList&, const tk::Palette&, RectF);
 
 // A toggle's lamp in its slot. DRIFTOS tells on from off by length as well as colour (a short low bar when off).
