@@ -43,5 +43,6 @@ private:
     SettingsValues* settings_;
     DeckTempo tempo_;
     int lastSyncSource_ = 1; // MIDI CLOCK
+    bool levelSeen_ = false;
 };
 } // namespace app
