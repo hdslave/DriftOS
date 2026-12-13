@@ -38,9 +38,10 @@ private:
         std::int64_t expires = 0;
         void reset();
         bool receive(const Handler& handle);
-        bool send();
+        bool send(std::int64_t& nextBulk);
     };
     int listener_ = -1;
+    std::int64_t nextBulk_ = 0;
     static constexpr std::size_t kClients = 8;
     std::array<Client, kClients> clients_;
 };

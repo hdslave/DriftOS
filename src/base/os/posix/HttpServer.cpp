@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstring>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -25,6 +26,10 @@ bool retry()
     return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR;
 }
 constexpr std::int64_t kTimeout = 3'000'000'000;
+// Leave gaps for the two 1 ms RTP streams on the same Ethernet link. One 4 KiB write
+// takes about 0.35 ms on a 100 Mb/s link. All clients share the budget, with no catch-up.
+constexpr std::size_t kChunk = 4096;
+constexpr std::int64_t kInterval = 1'000'000;
 } // namespace
 
 std::string_view HttpServer::Request::header(std::string_view name) const
@@ -67,6 +72,7 @@ void HttpServer::close()
     if (listener_ >= 0)
         ::close(listener_);
     listener_ = -1;
+    nextBulk_ = 0;
 }
 
 bool HttpServer::listen(Ipv4 address, std::uint16_t portNumber)
@@ -145,11 +151,13 @@ bool HttpServer::Client::receive(const Handler& handle)
     return ! response.empty();
 }
 
-bool HttpServer::Client::send()
+bool HttpServer::Client::send(std::int64_t& nextBulk)
 {
-    const auto n = ::send(fd, response.data() + sent, response.size() - sent, MSG_NOSIGNAL);
+    const auto n = ::send(fd, response.data() + sent, std::min(kChunk, response.size() - sent), MSG_NOSIGNAL);
     if (n <= 0)
         return n < 0 && retry();
+    if (response.size() > kChunk)
+        nextBulk = monotonicNs() + kInterval;
     sent += static_cast<std::size_t>(n);
     if (sent == response.size())
     {
@@ -163,10 +171,18 @@ void HttpServer::poll(const Handler& handle, int timeoutMs)
 {
     std::array<pollfd, kClients + 1> fds{};
     fds[0] = {listener_, POLLIN, 0};
+    const bool pacing = nextBulk_ > monotonicNs();
     for (std::size_t i = 0; i < clients_.size(); ++i)
     {
         const auto& c = clients_[i];
         fds[i + 1] = {c.fd, static_cast<short>(c.response.empty() ? POLLIN : POLLOUT), 0};
+        if (pacing && c.response.size() > kChunk)
+        {
+            // Do not spin on writable sockets. Keep accepting input and sending short replies.
+            fds[i + 1].events = 0;
+            if (timeoutMs != 0)
+                timeoutMs = 1;
+        }
     }
     if (::poll(fds.data(), fds.size(), timeoutMs) < 0)
         return;
@@ -175,8 +191,9 @@ void HttpServer::poll(const Handler& handle, int timeoutMs)
     {
         auto& c = clients_[i];
         const auto events = fds[i + 1].revents;
+        const bool writable = (events & POLLOUT) && (c.response.size() <= kChunk || now >= nextBulk_);
         if (c.fd >= 0 && (now >= c.expires || (events & (POLLERR | POLLHUP | POLLNVAL)) ||
-                          ((events & POLLIN) && ! c.receive(handle)) || ((events & POLLOUT) && ! c.send())))
+                          ((events & POLLIN) && ! c.receive(handle)) || (writable && ! c.send(nextBulk_))))
             c.reset();
     }
     if (fds[0].revents & POLLIN)
@@ -187,6 +204,11 @@ void HttpServer::poll(const Handler& handle, int timeoutMs)
         for (auto& c : clients_)
             if (c.fd < 0)
             {
+                // Bound the kernel backlog if the peer stalls. Deliver the final short
+                // chunk and panel input replies without waiting for a delayed ACK.
+                const int buffer = 2 * static_cast<int>(kChunk), one = 1;
+                ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer, sizeof(buffer));
+                ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
                 c.fd = fd;
                 c.expires = now + kTimeout;
                 return;

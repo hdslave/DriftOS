@@ -584,7 +584,8 @@ int run(hal::PlatformSettings settings)
         loop.setDrawHook([&gui, &web, now](hal::RenderSurface& s) {
             web.pump(*gui);
             const bool drew = gui->frame(s, now());
-            web.capture(*gui); // a browser can join while the local screen is idle
+            if (! drew)
+                web.capture(*gui); // a browser can join while the local screen is idle
             return drew;
         });
         loop.setIdlePredicate([&gui] { return gui->canIdle(); });

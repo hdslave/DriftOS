@@ -112,6 +112,8 @@ struct WebDisplay::Session
         quit.store(true);
         if (worker.joinable())
             worker.join();
+        if (encoder.state)
+            deflateEnd(&encoder);
     }
 
     base::os::Thread worker;
@@ -139,7 +141,7 @@ struct WebDisplay::Session
     // Worker only. Clients acknowledge the last received frame so an idle UI costs no pixel traffic.
     std::vector<unsigned char> rgba;
     std::string compressed, revision, owner;
-    uLongf compressedBytes = 0;
+    z_stream encoder{};
     std::int64_t ownerUntil = 0, retryAt = 0;
 
     bool encode()
@@ -178,12 +180,21 @@ struct WebDisplay::Session
                     write(row[x * cw / kWidth]);
             }
         }
-        // Keep the workspace at its upper bound. Shrinking and growing the string
-        // would zero-fill most of a frame on every capture.
-        if (compressed.empty())
-            compressed.resize(compressBound(bytes));
-        compressedBytes = compressed.size();
-        if (compress2(reinterpret_cast<Bytef*>(compressed.data()), &compressedBytes, input, bytes, Z_BEST_SPEED) != Z_OK)
+        // Allocate the compressor only for a paired viewer. Reset its dictionary
+        // between HTTP replies so every frame decodes independently.
+        if (! encoder.state)
+        {
+            if (deflateInit(&encoder, Z_BEST_SPEED) != Z_OK)
+                return false;
+            compressed.resize(deflateBound(&encoder, bytes));
+        }
+        else if (deflateReset(&encoder) != Z_OK)
+            return false;
+        encoder.next_in = input;
+        encoder.avail_in = static_cast<uInt>(bytes);
+        encoder.next_out = reinterpret_cast<Bytef*>(compressed.data());
+        encoder.avail_out = static_cast<uInt>(compressed.size());
+        if (deflate(&encoder, Z_FINISH) != Z_STREAM_END)
             return false;
         revision = std::to_string(captured);
         return true;
@@ -238,7 +249,7 @@ struct WebDisplay::Session
         ownerUntil = now + 2 * kSecond;
         if (revision.empty() || request.header("X-Drift-Frame") == revision)
             return reply("204 No Content");
-        return reply("200 OK", std::string_view(compressed.data(), compressedBytes),
+        return reply("200 OK", std::string_view(compressed.data(), encoder.total_out),
                      "Content-Type: application/octet-stream\r\nContent-Encoding: deflate\r\n"
                      "X-Drift-Frame: " +
                          revision + "\r\n");
@@ -300,6 +311,12 @@ struct WebDisplay::Session
 WebDisplay::WebDisplay(const base::threads::ThreadMap& map, std::string interface, std::uint16_t port)
     : map_(map), interface_(std::move(interface)), port_(port)
 {
+    // Keep compression and TCP off the codec, DSP and RTP cores when the worker
+    // mask allows it. Only this session's worker changes (on the unit, 0+2 -> 0).
+    using base::threads::Role;
+    const auto audio = map[Role::Audio].cores | map[Role::Dsp].cores | map[Role::Spante].cores;
+    if (const auto available = map[Role::Worker].cores & ~audio)
+        map_[Role::Worker].cores = available;
 }
 
 WebDisplay::~WebDisplay() = default;
@@ -394,22 +411,32 @@ void WebDisplay::pump(GuiHost& gui)
     }
 }
 
-void WebDisplay::capture(const GuiHost& gui)
+std::vector<std::uint32_t>* WebDisplay::beginCapture(std::uint64_t frame)
 {
     if (! enabled_ || stopPending_ || ! session_)
-        return;
+        return nullptr;
     auto& s = *session_;
     const auto state = s.state.load();
-    if (state != Session::State::Refresh && (state != Session::State::Requested || gui.framesDrawn() == s.captured))
-        return;
+    if (state != Session::State::Refresh && (state != Session::State::Requested || frame == s.captured))
+        return nullptr;
     const auto now = monotonicNs();
     if (now < s.nextRead)
-        return;
+        return nullptr;
     s.nextRead = now + kSecond / 15;
-    if (gui.readFrame(s.pixels, s.size))
-    {
-        s.captured = gui.framesDrawn();
-        s.state.store(Session::State::Ready);
-    }
+    return &s.pixels;
+}
+
+void WebDisplay::finishCapture(std::uint64_t frame, hal::Size size)
+{
+    session_->size = size;
+    session_->captured = frame;
+    session_->state.store(Session::State::Ready);
+}
+
+void WebDisplay::capture(const GuiHost& gui)
+{
+    hal::Size size;
+    if (auto* pixels = beginCapture(gui.framesDrawn()); pixels && gui.readFrame(*pixels, size))
+        finishCapture(gui.framesDrawn(), size);
 }
 } // namespace app

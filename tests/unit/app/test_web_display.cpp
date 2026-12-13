@@ -1,6 +1,7 @@
 // The real listener on an ephemeral loopback port, a software surface and the same GUI as the instrument.
 #include "app/GuiHost.h"
 #include "app/WebDisplay.h"
+#include "base/os/HttpServer.h"
 #include "base/os/Time.h"
 #include "edit/CommandBus.h"
 #include "gui/screens/utility/SettingsList.h"
@@ -57,6 +58,37 @@ struct Client
     }
 };
 } // namespace
+
+TEST_CASE("Web display shares one Ethernet burst across frame requests and still handles input", "[web-display]")
+{
+    using namespace base::os;
+    HttpServer server;
+    REQUIRE(server.listen(Ipv4::loopback(), 0));
+    const auto url = "http://127.0.0.1:" + std::to_string(server.port());
+    const HttpServer::Handler handler = [](const HttpServer::Request& req)
+    { return req.path == "/input" ? std::string("ok") : std::string(64 * 1024, 'x'); };
+    Client first, second, input;
+    for (auto* client : {&first, &second, &input})
+    {
+        client->connect(url);
+        server.poll(handler, 100);
+    }
+    for (auto* client : {&first, &second, &input})
+    {
+        const std::string request = client == &input ? "POST /input HTTP/1.1\r\n\r\n" : "POST /frame HTTP/1.1\r\n\r\n";
+        REQUIRE(::send(client->fd, request.data(), request.size(), MSG_NOSIGNAL) ==
+                static_cast<ssize_t>(request.size()));
+    }
+    server.poll(handler, 100); // read the three requests
+    server.poll(handler, 100); // one write opportunity, even if all sockets are writable
+    char bytes[8192];
+    REQUIRE(::recv(input.fd, bytes, 2, MSG_WAITALL) == 2);
+    CHECK(std::string_view(bytes, 2) == "ok");
+    const auto n = ::recv(first.fd, bytes, sizeof(bytes), MSG_DONTWAIT);
+    REQUIRE(n > 0);
+    CHECK(n <= 4096);
+    CHECK(::recv(second.fd, bytes, sizeof(bytes), MSG_DONTWAIT) < 0);
+}
 
 TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-display]")
 {
@@ -135,16 +167,21 @@ TEST_CASE("Web display pairs before sending pixels or operating the GUI", "[web-
                     equal = equal && rgb == (expected & 0xffffffu) && p[3] == 255;
                 }
             CHECK(equal);
-            ack = "X-Drift-Frame: " + std::to_string(host.framesDrawn()) + "\r\n";
+            // A newer GUI frame may already exist when the response arrives.
+            const auto header = frame.find("X-Drift-Frame: ");
+            REQUIRE(header < body);
+            ack = frame.substr(header, frame.find("\r\n", header) + 2 - header);
             CHECK(browser.request("POST /frame", auth + ack).starts_with("HTTP/1.1 204"));
         };
         checkFrame(surface);
         // A second, changed frame reuses the compression buffer and scales the desktop canvas.
         platform::shared::MemorySurface desktop({1280, 768});
         REQUIRE(host.shell().open("xyfx"));
-        for (int i = 0; i < 4; ++i)
-            host.frame(desktop, ms += 300);
+        REQUIRE(host.frame(desktop, ms += 300));
         checkFrame(desktop);
+        REQUIRE(host.shell().open("utility.display"));
+        REQUIRE(host.frame(surface, ms += 300));
+        checkFrame(surface);
     }
 
     SECTION("click, turn, press, drag, release and physical touch takeover reach XY FX")

@@ -3,10 +3,12 @@
 #pragma once
 
 #include "base/threads/ThreadMap.h"
+#include "hal/Display.h"
 #include "hal/Input.h"
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace app
 {
@@ -29,6 +31,10 @@ public:
 
     void localTouch(GuiHost& gui, const hal::TouchEvent& event);
     void pump(GuiHost& gui);
+    // UI thread only. Borrow the session buffer for a due frame, then return it
+    // to the worker after the renderer has finished filling it.
+    std::vector<std::uint32_t>* beginCapture(std::uint64_t frame);
+    void finishCapture(std::uint64_t frame, hal::Size size);
     void capture(const GuiHost& gui);
 
 private:

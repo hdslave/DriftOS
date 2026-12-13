@@ -726,7 +726,12 @@ off the internet.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
 action on a sleeping display wakes it. Capture is capped at 15 frames per second.
-Audio stays on its existing outputs. If the display says **WAITING FOR ETHERNET**,
+You can use Web Display while DriftNet receives all 16 SPante tracks. Use wired
+Ethernet at 100 Mb/s or faster on both ends. DriftOS sends large display frames
+in small, paced writes to leave room for audio. A slow viewer can skip screen
+updates without making the audio engine wait. Local audio routing stays unchanged.
+
+If the display says **WAITING FOR ETHERNET**,
 check the cable and IPv4 configuration. DriftOS uses the address of `eth0` or an existing
 temporary SPante lease. Reopen the shown address if it changes. On Linux desktop,
 the page is local to the computer unless you select an interface with `network_interface`.

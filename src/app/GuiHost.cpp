@@ -5,6 +5,7 @@
 #include "app/PowerHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
+#include "app/WebDisplay.h"
 #include "gui/popups/InputSourcesView.h"
 #include "app/views/Areas.h"
 #include "base/Log.h"
@@ -377,7 +378,14 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     }
     const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
-    renderer_->render(dl_, timing);
+    auto* web = context_.webDisplay;
+    if (auto* pixels = web ? web->beginCapture(drawn_ + 1) : nullptr)
+    {
+        if (renderer_->renderAndRead(dl_, timing, *pixels))
+            web->finishCapture(drawn_ + 1, {renderer_->width(), renderer_->height()});
+    }
+    else
+        renderer_->render(dl_, timing);
     if (! blank)
         drawnPluginScan_ = pluginScan;
     ++drawn_;
