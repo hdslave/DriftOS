@@ -27,6 +27,9 @@ docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)
     qemu-arm -L "$sysroot" "$unit" --help >/tmp/driftos-unit-help.txt
     grep "^usage: driftos " /tmp/driftos-unit-help.txt
 
+    cmake --build --preset unit-armel --parallel 2 --target test_deck_audio
+    timeout 15 qemu-arm -L "$sysroot" build/unit-armel/test_deck_audio
+
     cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6 sp16_example_synth
     scan_dir=$(mktemp -d)
     mkdir "$scan_dir/Plugins"

@@ -2,6 +2,7 @@
 #include "PanelTestFrames.h"
 
 #include "platform/imx6/io/LampSchedule.h"
+#include "platform/imx6/io/PanelLampCache.h"
 #include "platform/imx6/io/PanelMap.h"
 #include "platform/imx6/io/StripCodec.h"
 #include "platform/imx6/io/TouchDecoder.h"
@@ -22,6 +23,30 @@ bool txOk(const TxFrame& f)
            crcX25(b, kCrcOffset) == static_cast<std::uint16_t>(b[kCrcOffset] | b[kCrcOffset + 1] << 8);
 }
 } // namespace
+
+TEST_CASE("imx6 lamps: repeated Deck frames skip staging and waking the link", "[deck]")
+{
+    PanelLampCache lamps;
+    using hal::Control;
+    CHECK(lamps.takeChanges()); // first frame, even when dark
+    CHECK(lamps.update(Control::Pad1, {255, 0, 0}, 200));
+    CHECK(lamps.update(Control::Sync, {255, 255, 255}, 255));
+    CHECK(lamps.takeChanges());
+    for (int i = 0; i < 60; ++i)
+    {
+        CHECK_FALSE(lamps.update(Control::Pad1, {255, 0, 0}, 200));
+        CHECK_FALSE(lamps.update(Control::Sync, {255, 255, 255}, 255));
+        CHECK_FALSE(lamps.takeChanges());
+    }
+    CHECK(lamps.update(Control::Pad1, {255, 0, 0}, 100));
+    CHECK(lamps.takeChanges());
+    CHECK(lamps.update(Control::Pad1, {0, 255, 0}, 100));
+    CHECK(lamps.update(Control::Sync, {}, 0));
+    CHECK(lamps.takeChanges());
+    lamps.republish(); // link restarted
+    CHECK(lamps.takeChanges());
+    CHECK_FALSE(lamps.takeChanges());
+}
 
 TEST_CASE("imx6 lamps: every lamp control of the vocabulary that the panel has maps to one channel")
 {

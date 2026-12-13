@@ -58,6 +58,7 @@ struct EffectsPart
     FxKeys keys;
     PluginFx plugins;
     gui::screens::FxSlotsView slots;
+    gui::screens::MasterFxView master;
     gui::FixedText<48> analogOwnerText;
     gui::popups::FxSelectView select;
     // SELECT FX lists per slot kind (insert, send, master): NONE, built-in effects in catalog order, PLUGIN; each
@@ -129,12 +130,34 @@ struct EffectsPart
     };
     std::array<SlotParts, kSlots> parts;
 
-    void fillSlot(FxSlotView& v, int slot, int scene, int track)
+    const SlotParts& partsFor(int slot, const model::EffectSlot& s)
     {
-        const auto& s = domain::fxSlotOf(sh.project(), slot, scene, track);
         auto& c = parts[static_cast<std::size_t>(slot)];
         if (! c.built || c.type != s.type || c.sync != s.sync)
             buildParts(c, slot, s.type, s.sync);
+        return c;
+    }
+
+    // The DJS lamp refresh and LEVEL knob need only MASTER 1. Avoid building the rack, plug-in pages and meters.
+    const gui::screens::MasterFxView* fillMaster()
+    {
+        using namespace gui::screens;
+        const auto& scene = sh.project().scenes[static_cast<std::size_t>(sh.scene())];
+        const auto& slot = scene.masterFx;
+        const auto& v = partsFor(static_cast<int>(FxSlot::Master), slot).view;
+        master.assigned = ! fxIsNone(v.effect);
+        master.active = master.assigned && ! slot.bypass &&
+                        fxActive(FxSlot::Master, static_cast<FxMode>(scene.routing.fxMode));
+        master.mixKey = v.pluginMixKey.empty() ? v.columns.back() : v.pluginMixKey;
+        if (! master.mixKey.ends_with(".mix"))
+            master.mixKey = {};
+        return &master;
+    }
+
+    void fillSlot(FxSlotView& v, int slot, int scene, int track)
+    {
+        const auto& s = domain::fxSlotOf(sh.project(), slot, scene, track);
+        const auto& c = partsFor(slot, s);
         v = c.view;
         v.bypass = s.bypass;
         v.sync = s.sync;
@@ -371,6 +394,7 @@ void registerEffects(UiRouter& r, Shared& sh)
     part->plugins.registerWith(r);
     sh.fx = &part->keys;
     r.addView("fx.slots", [part] { return static_cast<const void*>(part->fillSlots()); });
+    r.addView("fx.master", [part] { return static_cast<const void*>(part->fillMaster()); });
     r.addView("fx.select", [part] { return static_cast<const void*>(part->fillSelect()); });
     r.addView("fx.presets", [part] { return static_cast<const void*>(part->fillPresets()); });
     r.addView("fx.live", [part] { return static_cast<const void*>(part->fillLive()); });

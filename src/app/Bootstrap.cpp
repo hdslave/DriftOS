@@ -278,13 +278,16 @@ int run(hal::PlatformSettings settings)
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
                                           channelMap, loopLatencyFrames, audio && audio->analogLoop() != nullptr);
     auto& stretchBank = engine->engine().stretchBank();
-    auto stretchRevision = utility.revision();
-    const auto syncStretch = [&] {
+    auto machineRevision = utility.revision();
+    const auto syncMachineSettings = [&] {
+        if (auto* panel = platform.panel(); panel && panel->caps().padPressure)
+            panel->setPadCurve(static_cast<int>(std::lround(utility.get("pads.threshold", 0))),
+                               static_cast<int>(std::lround(utility.get("pads.sensitivity", 0))));
         const auto name = stretchBackend(&utility);
         if (name != stretchBank.selected())
             stretchBank.select(name);
     };
-    syncStretch();
+    syncMachineSettings();
     const auto sceneProgram = get(settings, "as1_scene_program", "changed");
     using engine::midi_rt::As1SceneProgram;
     if (sceneProgram == "hold")
@@ -809,10 +812,10 @@ int run(hal::PlatformSettings settings)
                 midi->frame(nowMs);
             if (extAudio)
                 extAudio->frame(nowMs);
-            if (stretchRevision != utility.revision())
+            if (machineRevision != utility.revision())
             {
-                syncStretch();
-                stretchRevision = utility.revision();
+                syncMachineSettings();
+                machineRevision = utility.revision();
             }
             stretchBank.collect();
             utilitySync.frame();
