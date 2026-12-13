@@ -5,6 +5,7 @@
 #include "app/ControllerHost.h"
 #include "app/DevConsole.h"
 #include "app/Document.h"
+#include "app/DriftNetRoute.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/FirstFrameReceipt.h"
@@ -14,7 +15,6 @@
 #include "app/MidiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
-#include "app/SpanteRoute.h"
 #include "app/SampleVolumes.h"
 #include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
@@ -53,6 +53,20 @@ std::string get(const hal::PlatformSettings& s, const std::string& key, std::str
 {
     const auto it = s.find(key);
     return it == s.end() ? std::move(fallback) : it->second;
+}
+
+// Launch settings written before the rename to DriftNet keep working. A new key wins over its old spelling.
+void renameLegacySettings(hal::PlatformSettings& s)
+{
+    constexpr std::pair<const char*, const char*> kRenamed[] {
+        {"spante", "driftnet"}, {"spante_interface", "driftnet_interface"}, {"spante_tai_offset", "driftnet_tai_offset"}};
+    for (const auto& [old, current] : kRenamed)
+        if (auto it = s.find(old); it != s.end())
+        {
+            if (! s.contains(current))
+                s.emplace(current, it->second);
+            s.erase(it);
+        }
 }
 
 double getNumber(const hal::PlatformSettings& s, const std::string& key, double fallback)
@@ -138,6 +152,7 @@ int run(hal::PlatformSettings settings)
             std::fprintf(stderr, "driftos: %s: %s\n", r.error().message.c_str(), config.c_str());
             return 2;
         }
+    renameLegacySettings(settings);
 
     // Before any thread exists: termination signals become a pollable handle for the UI loop.
     base::os::TerminationRequests termination;
@@ -238,12 +253,12 @@ int run(hal::PlatformSettings settings)
     // The device callback: the engine, or a sine for a quick output check (test_tone=<Hz>).
     const double toneHz = getNumber(settings, "test_tone", 0.0);
     TestTone tone(toneHz);
-    std::unique_ptr<spante::Route> ethernet;
+    std::unique_ptr<driftnet::Route> ethernet;
     std::optional<std::string> networkOverride;
-    if (settings.contains("spante"))
+    if (settings.contains("driftnet"))
     {
-        networkOverride = get(settings, "spante");
-        audioOverrides.emplace("spante.mode", networkOverride->empty() ? "off" : *networkOverride);
+        networkOverride = get(settings, "driftnet");
+        audioOverrides.emplace("driftnet.mode", networkOverride->empty() ? "off" : *networkOverride);
     }
     std::unique_ptr<hal::AudioDevice> audio;
     // The samples (declared before the engine: the pool outlives the engine's references). $Bundle follows the
@@ -424,8 +439,8 @@ int run(hal::PlatformSettings settings)
         }
         if (toneHz <= 0 && (unit || networkOverride))
         {
-            ethernet = std::make_unique<spante::Route>(format.periodFrames, map, get(settings, "spante_interface"),
-                                                       get(settings, "spante_tai_offset"), unit);
+            ethernet = std::make_unique<driftnet::Route>(format.periodFrames, map, get(settings, "driftnet_interface"),
+                                                       get(settings, "driftnet_tai_offset"), unit);
             ethernet->frame(utility, networkOverride);
             engine->engine().setTrackTap(&ethernet->tap);
         }
@@ -550,7 +565,7 @@ int run(hal::PlatformSettings settings)
         context.platform = &platform;
         context.settings = &utility;
         context.audioOverrides = std::move(audioOverrides);
-        context.spanteStatus = [&ethernet] { return ethernet ? ethernet->status() : std::string("NO ENGINE"); };
+        context.driftnetStatus = [&ethernet] { return ethernet ? ethernet->status() : std::string("NO ENGINE"); };
         context.midi = midi.get();
         context.extAudio = extAudio.get();
         context.controllers = &controllers;

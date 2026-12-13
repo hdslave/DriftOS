@@ -42,7 +42,7 @@ Ipv4 addressOf(const std::string& name)
         {
             if (nic.name == name)
                 primary = nic.address;
-            if (name == "eth0" && nic.name == "eth0:spante")
+            if (name == "eth0" && nic.name == "eth0:driftnet")
                 alias = nic.address;
         }
     // Follow an existing temporary lease without starting or changing network audio.
@@ -314,7 +314,7 @@ WebDisplay::WebDisplay(const base::threads::ThreadMap& map, std::string interfac
     // Keep compression and TCP off the codec, DSP and RTP cores when the worker
     // mask allows it. Only this session's worker changes (on the unit, 0+2 -> 0).
     using base::threads::Role;
-    const auto audio = map[Role::Audio].cores | map[Role::Dsp].cores | map[Role::Spante].cores;
+    const auto audio = map[Role::Audio].cores | map[Role::Dsp].cores | map[Role::DriftNet].cores;
     if (const auto available = map[Role::Worker].cores & ~audio)
         map_[Role::Worker].cores = available;
 }

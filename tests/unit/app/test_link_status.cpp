@@ -53,7 +53,7 @@ TEST_CASE("Link routes: overlapping subnets on two devices are flagged, aliases 
     using app::linkRouteWarning;
     const LinkRoute eth{"eth0", {{169, 254, 3, 7}}, kSlash16, false};
     const LinkRoute usb{"usb0", {{169, 254, 9, 1}}, kSlash16, true};
-    const LinkRoute lease{"eth0:spante", {{169, 254, 200, 2}}, kSlash16, false};
+    const LinkRoute lease{"eth0:driftnet", {{169, 254, 200, 2}}, kSlash16, false};
     const LinkRoute lan{"eth0", {{192, 168, 1, 20}}, kSlash24, false};
     const LinkRoute usbLan{"eth1", {{192, 168, 1, 30}}, {{255, 255, 0, 0}}, true}; // wider mask contains the /24
 

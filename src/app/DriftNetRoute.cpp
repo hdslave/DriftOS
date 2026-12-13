@@ -1,6 +1,6 @@
-#include "app/SpanteRoute.h"
+#include "app/DriftNetRoute.h"
 
-#include "app/SpanteDiscovery.h"
+#include "app/DriftNetDiscovery.h"
 #include "base/Log.h"
 #include "base/os/Poller.h"
 #include "base/os/Time.h"
@@ -8,7 +8,7 @@
 
 #include <memory>
 
-namespace app::spante
+namespace app::driftnet
 {
 namespace
 {
@@ -34,7 +34,7 @@ NetInterface wired(const std::string& name, bool unit, base::os::WiredLease& lea
             if (nic.up && ! nic.loopback)
                 found = nic;
         }
-        if (nic.name == "eth0:spante" && nic.up)
+        if (nic.name == "eth0:driftnet" && nic.up)
             alias = nic;
     }
     if (unit && name == "eth0" && present)
@@ -73,7 +73,7 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
     if (revision_ == prefs.revision() && launch == launch_)
         return;
     revision_ = prefs.revision();
-    const int mode = launch ? -1 : static_cast<int>(prefs.get("spante.mode", 0));
+    const int mode = launch ? -1 : static_cast<int>(prefs.get("driftnet.mode", 0));
     if (mode_ == mode && launch == launch_)
         return;
     const bool settle = mode_ != -2 && (mode == 1 || mode == 2);
@@ -88,7 +88,7 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
         target = "239.16.0.16";
     else if (mode == 1)
     {
-        for (const auto key : {"spante.ip1", "spante.ip2", "spante.ip3", "spante.ip4"})
+        for (const auto key : {"driftnet.ip1", "driftnet.ip2", "driftnet.ip3", "driftnet.ip4"})
         {
             if (! target.empty())
                 target += '.';
@@ -115,7 +115,7 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
         auto& role = control[base::threads::Role::Worker];
         if (unit_)
             role.cores = control[base::threads::Role::Hotplug].cores;
-        auto created = base::threads::spawn(control, base::threads::Role::Worker, [this] { run(); }, "spante-ctrl");
+        auto created = base::threads::spawn(control, base::threads::Role::Worker, [this] { run(); }, "driftnet-ctrl");
         if (! created)
         {
             report("CONTROL ERROR");
@@ -274,7 +274,7 @@ void Route::run()
                 else
                 {
                     report("CHECK NETWORK");
-                    APP_LOG_WARN("spante", "disabled: %s", result.error().message.c_str());
+                    APP_LOG_WARN("driftnet", "disabled: %s", result.error().message.c_str());
                 }
             }
             retry = now + kSecond;
@@ -297,4 +297,4 @@ void Route::run()
     }
     stop();
 }
-} // namespace app::spante
+} // namespace app::driftnet

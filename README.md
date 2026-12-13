@@ -731,34 +731,34 @@ off the internet.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
 action on a sleeping display wakes it. Capture is capped at 15 frames per second.
-You can use Web Display while DriftNet receives all 16 SPante tracks. Use wired
+You can use Web Display while DriftNet receives all 16 tracks. Use wired
 Ethernet at 100 Mb/s or faster on both ends. DriftOS sends large display frames
 in small, paced writes to leave room for audio. A slow viewer can skip screen
 updates without making the audio engine wait. Local audio routing stays unchanged.
 
 If the display says **WAITING FOR ETHERNET**,
 check the cable and IPv4 configuration. DriftOS uses the address of `eth0` or an existing
-temporary SPante lease. Reopen the shown address if it changes. On Linux desktop,
+temporary DriftNet lease. Reopen the shown address if it changes. On Linux desktop,
 the page is local to the computer unless you select an interface with `network_interface`.
 
-### SPante network audio to a Mac
+### DriftNet network audio to a Mac
 
-[SPante](https://github.com/hdslave/SPante) is the network audio protocol
-DriftOS uses to send 16 post-fader mono tracks over Ethernet.
-DriftNet is the Mac receiver. Use a trusted
+DriftNet sends 16 post-fader mono tracks over Ethernet to a Mac, using the
+[SPante](https://github.com/hdslave/SPante) network audio protocol.
+DriftNet for Mac is the receiver. Use a trusted
 network. Any local Mac can request a connection and audio is unencrypted.
 
 1. Install [DriftNet for Mac](https://github.com/hdslave/DriftNet) and restart
-   once for the bundled **SPante 16** CoreAudio device.
+   once for the bundled **DriftNet SP-16** CoreAudio device.
 2. Connect both endpoints to the same wired IPv4 subnet. Open DriftNet, allow
    local network access and choose the SP-16 under **Auto**.
-3. Choose **SPante 16** as the DAW input at 48 kHz. Assign mono inputs 1–16
+3. Choose **DriftNet SP-16** as the DAW input at 48 kHz. Assign mono inputs 1–16
    to separate tracks. Keep the DAW output on the monitoring interface.
 
-Mac versions through 0.3.3 use the names **Spante** and **Spante 16**.
-The same DriftOS settings work with either version.
+Earlier Mac versions call the device **SPante 16** (through 0.3.3, **Spante 16**).
+The same DriftOS settings work with every version.
 
-**UTILITY › AUDIO › NETWORK AUDIO › SPante 16 TRACKS** defaults to **AUTO**. While available,
+**UTILITY › AUDIO › NETWORK AUDIO › DriftNet 16 TRACKS** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also
@@ -768,7 +768,7 @@ status. Only the Mac can confirm reception. See the [recording guide](https://gi
 
 Auto uses the system address on `eth0`. With no usable address after five
 seconds, a unit with BusyBox `udhcpc` can request a temporary DHCP address
-on `eth0:spante`. This leaves the link-local address, default route and DNS
+on `eth0:driftnet`. This leaves the link-local address, default route and DNS
 alone. Exiting Auto removes that lease address. Without a DHCP client or
 server the two devices need addresses on the same subnet.
 
@@ -776,9 +776,11 @@ If your network blocks broadcast discovery, choose **OFF** and enter the
 Mac's Ethernet address in **MAC IP 1–4**. Select **MAC IP** for a
 single receiver or **MULTICAST** on both ends for 239.16.0.16. Manual routes
 start after the selector settles. **OFF** stops immediately. An explicit
-`spante=auto`, `spante=off` or `spante=<receiver IPv4>` in `driftos.conf` or
+`driftnet=auto`, `driftnet=off` or `driftnet=<receiver IPv4>` in `driftos.conf` or
 the launch options locks the menu. Remove it to return control to UTILITY.
-Set `spante_interface=<name>` to select a preconfigured interface.
+Set `driftnet_interface=<name>` to select a preconfigured interface. The older
+`spante`, `spante_interface` and `spante_tai_offset` keys still work. Earlier
+builds label the menu row **SPante 16 TRACKS**, and saved menu settings carry over.
 
 Tracks 1–8 use UDP 5004 and tracks 9–16 use UDP 5006. Both flows use RTP payload
 type 96 and L24 at 48 kHz with 48 frames per packet. The tap averages left and
@@ -800,7 +802,7 @@ If the engine stops supplying blocks for 20 ms past the original send
 deadline, the sender discards its stale converter history and primes a
 fresh stream when audio returns. This leaves local playback independent
 of network recovery.
-Only set `spante_tai_offset` when an external PTPv2 service already
+Only set `driftnet_tai_offset` when an external PTPv2 service already
 disciplines system UTC. Enter the TAI minus UTC offset
 in seconds. DriftOS does not configure PTP or verify clock lock.
 

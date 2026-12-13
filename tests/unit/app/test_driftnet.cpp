@@ -1,24 +1,30 @@
-#include "app/Spante.h"
-#include "app/SpanteDiscovery.h"
+#include "app/DriftNet.h"
+#include "app/DriftNetDiscovery.h"
+#include "app/DriftNetRoute.h"
+#include "app/SettingsValues.h"
 #include "base/os/Time.h"
-#include "app/SpanteRoute.h"
 #include "engine/Engine.h"
 
 #include <catch_amalgamated.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 
-using namespace app::spante;
+#include <unistd.h>
+
+using namespace app::driftnet;
 
 static bool pop(engine::TrackTap& tap, engine::TrackTap::Block& block)
 {
     return tap.consume([&](const auto& src) { block = src; });
 }
 
-TEST_CASE("Spante filters destinations and encodes both L24 streams", "[spante]")
+TEST_CASE("DriftNet filters destinations and encodes both L24 streams", "[driftnet]")
 {
     CHECK(destination("239.16.0.16")->octets[3] == 16);
     CHECK(destination("127.0.0.1") == base::os::Ipv4::loopback());
@@ -43,7 +49,7 @@ TEST_CASE("Spante filters destinations and encodes both L24 streams", "[spante]"
     CHECK(hi[1161] == std::byte{224});
 }
 
-TEST_CASE("Spante track tap respects the strip mask and mute ramp without blocking", "[spante]")
+TEST_CASE("DriftNet track tap respects the strip mask and mute ramp without blocking", "[driftnet]")
 {
     engine::TrackTap tap;
     std::array<engine::StereoBlock, base::kTracks> tracks{};
@@ -73,7 +79,7 @@ TEST_CASE("Spante track tap respects the strip mask and mute ramp without blocki
         CHECK(channel == std::array<float, base::kBlockFrames>{});
 }
 
-TEST_CASE("Spante converts 44.1 kHz blocks to paired millisecond packets and re-primes on gaps", "[spante]")
+TEST_CASE("DriftNet converts 44.1 kHz blocks to paired millisecond packets and re-primes on gaps", "[driftnet]")
 {
     auto converter = std::make_unique<Converter>(64);
     Audio out;
@@ -118,7 +124,7 @@ static void enableAllInputs(engine::Engine& e)
     }
 }
 
-TEST_CASE("Spante carries all sixteen live strips and follows the global mute", "[spante]")
+TEST_CASE("DriftNet carries all sixteen live strips and follows the global mute", "[driftnet]")
 {
     engine::TrackTap tap;
     auto e = std::make_unique<engine::Engine>();
@@ -150,7 +156,7 @@ TEST_CASE("Spante carries all sixteen live strips and follows the global mute", 
         CHECK(channel == std::array<float, base::kBlockFrames>{});
 }
 
-TEST_CASE("Spante leaves local output bit identical even when the network stops draining", "[spante]")
+TEST_CASE("DriftNet leaves local output bit identical even when the network stops draining", "[driftnet]")
 {
     using Block = std::array<float, base::kBlockFrames>;
     using Outputs = std::array<Block, engine::Engine::kOutputs>;
@@ -202,7 +208,7 @@ TEST_CASE("Spante leaves local output bit identical even when the network stops 
     CHECK(tap->dropped() == 64 - engine::TrackTap::kCapacity);
 }
 
-TEST_CASE("Spante trims stale slots and keeps every channel aligned across ring wraps", "[spante]")
+TEST_CASE("DriftNet trims stale slots and keeps every channel aligned across ring wraps", "[driftnet]")
 {
     engine::TrackTap tap;
     std::array<engine::StereoBlock, base::kTracks> tracks{};
@@ -243,7 +249,7 @@ TEST_CASE("Spante trims stale slots and keeps every channel aligned across ring 
     REQUIRE_FALSE(tap.consume([](const auto&) {}));
 }
 
-TEST_CASE("Spante bounds startup latency without trimming ongoing bursts", "[spante]")
+TEST_CASE("DriftNet bounds startup latency without trimming ongoing bursts", "[driftnet]")
 {
     auto converter = std::make_unique<Converter>(64);
     engine::TrackTap::Block block{};
@@ -269,7 +275,7 @@ TEST_CASE("Spante bounds startup latency without trimming ongoing bursts", "[spa
     REQUIRE(converter->resets() == 0);
 }
 
-TEST_CASE("Spante pairs Mac sends and preserves sample time across late production", "[spante]")
+TEST_CASE("DriftNet pairs Mac sends and preserves sample time across late production", "[driftnet]")
 {
     constexpr auto ms = PacketClock::kPeriod;
     PacketClock direct(false);
@@ -302,7 +308,7 @@ TEST_CASE("Spante pairs Mac sends and preserves sample time across late producti
     CHECK(external.timestamp(false) == 123 * 48);
 }
 
-TEST_CASE("Spante rebases cannot keep a stalled source alive indefinitely", "[spante]")
+TEST_CASE("DriftNet rebases cannot keep a stalled source alive indefinitely", "[driftnet]")
 {
     constexpr auto ms = PacketClock::kPeriod;
     for (bool multicast : {false, true})
@@ -326,7 +332,7 @@ TEST_CASE("Spante rebases cannot keep a stalled source alive indefinitely", "[sp
     }
 }
 
-TEST_CASE("Spante packs every L24 lane exactly including halfway and invalid inputs", "[spante]")
+TEST_CASE("DriftNet packs every L24 lane exactly including halfway and invalid inputs", "[driftnet]")
 {
     constexpr float scale = 8388608.0f;
     const float edges[] = {0, -0.0f, 1, -1, 1.25f, -1.25f, 0.5f / scale, -0.5f / scale,
@@ -373,7 +379,7 @@ TEST_CASE("Spante packs every L24 lane exactly including halfway and invalid inp
     }
 }
 
-TEST_CASE("Spante can prepare a staggered pair early without changing the source rate", "[spante]")
+TEST_CASE("DriftNet can prepare a staggered pair early without changing the source rate", "[driftnet]")
 {
     // An independent 44.1 kHz producer commits 64-frame blocks. Try to
     // convert just after the previous deadline, then retry at the usual
@@ -425,7 +431,7 @@ TEST_CASE("Spante can prepare a staggered pair early without changing the source
         CHECK(std::abs(out[c].back() - b.samples[c][0]) < 0.0001f);
 }
 
-TEST_CASE("Spante prepares all 16 direct channels through jitter without an extra wake per flow", "[spante]")
+TEST_CASE("DriftNet prepares all 16 direct channels through jitter without an extra wake per flow", "[driftnet]")
 {
     // A 64-frame producer and a 1 ms network clock start out of phase.
     // Delay each published block by up to 600 us, with independent clocks.
@@ -488,7 +494,7 @@ TEST_CASE("Spante prepares all 16 direct channels through jitter without an extr
     }
 }
 
-TEST_CASE("Spante switches the network tap without replaying buffered tracks", "[spante]")
+TEST_CASE("DriftNet switches the network tap without replaying buffered tracks", "[driftnet]")
 {
     auto tap = std::make_unique<engine::TrackTap>();
     std::array<engine::StereoBlock, base::kTracks> tracks {};
@@ -507,7 +513,7 @@ TEST_CASE("Spante switches the network tap without replaying buffered tracks", "
     CHECK_FALSE(pop(*tap, block));
 }
 
-TEST_CASE("Spante route follows Utility only without an explicit launch setting", "[spante]")
+TEST_CASE("DriftNet route follows Utility only without an explicit launch setting", "[driftnet]")
 {
     app::SettingsValues prefs;
     const base::threads::ThreadMap map;
@@ -517,21 +523,21 @@ TEST_CASE("Spante route follows Utility only without an explicit launch setting"
             base::os::sleepForNs(2'000'000);
         return r->status();
     };
-    CHECK(prefs.get("spante.mode", 0) == 3);
-    prefs.set("spante.mode", 0, 0);
+    CHECK(prefs.get("driftnet.mode", 0) == 3);
+    prefs.set("driftnet.mode", 0, 0);
     route->frame(prefs, std::nullopt);
     CHECK(reaches(route, "OFF") == "OFF");
-    prefs.set("spante.mode", 0, 1);
+    prefs.set("driftnet.mode", 0, 1);
     route->frame(prefs, std::nullopt);
     CHECK(reaches(route, "CHECK IP") == "CHECK IP");
-    prefs.set("spante.mode", 0, 0);
+    prefs.set("driftnet.mode", 0, 0);
     route->frame(prefs, std::nullopt);
-    prefs.set("spante.ip1", 0, 127);
-    prefs.set("spante.ip4", 0, 1);
-    prefs.set("spante.mode", 0, 1);
+    prefs.set("driftnet.ip1", 0, 127);
+    prefs.set("driftnet.ip4", 0, 1);
+    prefs.set("driftnet.mode", 0, 1);
     route->frame(prefs, std::nullopt);
     CHECK(reaches(route, "127.0.0.1") == "127.0.0.1");
-    prefs.set("spante.ip4", 0, 2);
+    prefs.set("driftnet.ip4", 0, 2);
     route->frame(prefs, std::nullopt);
     CHECK(reaches(route, "127.0.0.1") == "127.0.0.1");
     route->frame(prefs, "off");
@@ -543,10 +549,10 @@ TEST_CASE("Spante route follows Utility only without an explicit launch setting"
     route->frame(prefs, "off");
     CHECK(reaches(route, "OFF") == "OFF");
     auto bad = std::make_unique<Route>(64, map, "missing-interface", "", true);
-    prefs.set("spante.mode", 0, 2);
+    prefs.set("driftnet.mode", 0, 2);
     bad->frame(prefs, std::nullopt);
     CHECK(reaches(bad, "CHECK NETWORK") == "CHECK NETWORK");
-    prefs.set("spante.mode", 0, 3);
+    prefs.set("driftnet.mode", 0, 3);
     bad->frame(prefs, std::nullopt);
     CHECK(reaches(bad, "WAITING FOR IP") == "WAITING FOR IP");
     std::array<engine::StereoBlock, base::kTracks> tracks {};
@@ -554,7 +560,28 @@ TEST_CASE("Spante route follows Utility only without an explicit launch setting"
     CHECK_FALSE(bad->tap.consume([](const auto&) {}));
 }
 
-TEST_CASE("Spante limits a discovery lease to one responsive peer on the local subnet", "[spante]")
+TEST_CASE("DriftNet keeps Utility settings saved under the old SPante keys", "[driftnet]")
+{
+    const auto file = std::filesystem::temp_directory_path() / ("driftnet-legacy-" + std::to_string(::getpid()) + ".txt");
+    {
+        std::ofstream out(file);
+        out << "spante.mode 0 1\nspante.ip1 0 192\nspante.ip4 0 7\n";
+    }
+    {
+        app::SettingsValues prefs(file);
+        CHECK(prefs.get("driftnet.mode", 0) == 1);
+        CHECK(prefs.get("driftnet.ip1", 0) == 192);
+        CHECK(prefs.get("driftnet.ip4", 0) == 7);
+        CHECK(prefs.save());
+    }
+    std::ifstream in(file);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(text.find("spante.") == std::string::npos);
+    CHECK(text.find("driftnet.mode 0 1") != std::string::npos);
+    std::filesystem::remove(file);
+}
+
+TEST_CASE("DriftNet limits a discovery lease to one responsive peer on the local subnet", "[driftnet]")
 {
     base::os::NetInterface nic;
     nic.address = {{192, 168, 5, 3}};
@@ -601,7 +628,7 @@ TEST_CASE("Spante limits a discovery lease to one responsive peer on the local s
     CHECK_FALSE(base::os::isLeaseEvent("driftos", "bound"));
 }
 
-TEST_CASE("A stalled Spante consumer cannot hold up or overwrite the audio producer", "[spante]")
+TEST_CASE("A stalled DriftNet consumer cannot hold up or overwrite the audio producer", "[driftnet]")
 {
     auto tap = std::make_unique<engine::TrackTap>();
     std::array<engine::StereoBlock, base::kTracks> tracks {};
@@ -619,7 +646,7 @@ TEST_CASE("A stalled Spante consumer cannot hold up or overwrite the audio produ
     CHECK_FALSE(pop(*tap, block));
 }
 
-TEST_CASE("Spante retries only sustained local send failures", "[spante]")
+TEST_CASE("DriftNet retries only sustained local send failures", "[driftnet]")
 {
     SendHealth link;
     for (int burst = 0; burst < 100; ++burst)
@@ -636,7 +663,7 @@ TEST_CASE("Spante retries only sustained local send failures", "[spante]")
     CHECK_FALSE(link.failed());
 }
 
-TEST_CASE("Local output stays bit identical through Spante stalls and reconnects", "[spante]")
+TEST_CASE("Local output stays bit identical through DriftNet stalls and reconnects", "[driftnet]")
 {
     using Engine = engine::Engine;
     using Block = std::array<float, base::kBlockFrames>;
