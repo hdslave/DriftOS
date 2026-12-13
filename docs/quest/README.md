@@ -14,7 +14,7 @@ The **TORAIZ SP-16** ships with Pioneer DJ's stock software. **DriftOS** is an o
 
 > On this page, *stock* means Pioneer DJ firmware 1.60 (October 2019). Pictures marked *illustration* are drawings of an idea. Pictures marked *screenshot* show DriftOS itself, most of them in its SP-16 CLASSIC theme.
 
-Quest covers **DriftOS 0.0.6**. Chapter 01 covers the Setup installers, manual installation and builds from [main](https://github.com/hdslave/DriftOS/tree/main).
+Quest covers **DriftOS 0.0.6-alpha**. Chapter 01 covers the Setup installers, manual installation and builds from [main](https://github.com/hdslave/DriftOS/tree/main).
 
 For the animated web manual, extract the [repository ZIP](https://github.com/hdslave/DriftOS/archive/refs/heads/main.zip) and open [`docs/quest/index.html`](index.html) from the extracted folder. Use its switch to compare the stock and DriftOS numbers.
 
@@ -54,7 +54,7 @@ Each chapter compares stock and DriftOS on one topic, then shows you the buttons
 
 For [0.0.5-alpha](https://github.com/hdslave/DriftOS/releases/tag/v0.0.5-alpha) or a stick ZIP from GitHub Actions, extract the **stick ZIP** to the root of an empty FAT32 USB stick. If the stick already holds a library, back it up and follow the [manual update steps](../../README.md#run-on-the-sp-16). Eject it safely, then skip to step 5.
 
-1. For 0.0.6, download **DriftOS Setup** from the [DriftOS release page](https://github.com/hdslave/DriftOS/releases). Choose the download for your computer.
+1. For 0.0.6-alpha, download **DriftOS Setup** from the [DriftOS release page](https://github.com/hdslave/DriftOS/releases). Choose the download for your computer.
 
    | Computer | Download |
    | --- | --- |
@@ -103,7 +103,7 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `driftos-data/
 - **Apps side by side.** Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one.
 - **Coming from hdslaveOS-SP16.** Back up the stick before updating. The bundled boot menu can reuse your old library and settings; Setup keeps an unrecognized boot menu unless you explicitly choose to replace it. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
 - **Updates.** If your release includes Setup, open it with the stick connected and review the changes. Setup skips files that already match and keeps conflicting custom files by default.
-- **Plug-ins on the stick.** The 0.0.6 stick ZIP bundles six plug-ins, listed in chapter 05. Put additional ARM builds in `Plugins/` as `.clap` files or whole `.lv2` bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
+- **Plug-ins on the stick.** The 0.0.6-alpha stick ZIP bundles six plug-ins, listed in chapter 05. Put additional ARM builds in `Plugins/` as `.clap` files or whole `.lv2` bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.
 - **Stock work comes along.** FILES opens the SP-16's internal sampler folder, so projects and samples made with the stock software open in DriftOS.
 - **No auto standby with the stick in.** The boot stick counts as a connected USB device, so AUTO STANDBY waits while it is inserted.
 - **Keep a spare.** Your projects, samples and settings live on the stick. Copy the whole stick to a computer from time to time.
@@ -264,7 +264,7 @@ Six places need something to fill them. DriftOS adds seventeen effects to the st
 
 *Screenshot.* The TRACK TYPE list, with PLUGIN and EXTERNAL SYNTH after the three types DriftOS shares with stock.
 
-**Six plug-ins bundled with 0.0.6**
+**Six plug-ins bundled with 0.0.6-alpha**
 
 Kerf and Machine join Anvil, Cortex Filter, Reverie and Slink from the 0.0.5-alpha stick.
 
@@ -568,7 +568,7 @@ The ten chapters and selected smaller changes in one table.
 
 ## Get DriftOS
 
-Get the 0.0.6 Setup installer or stick ZIP from Releases. Chapter 01 shows how to prepare the stick. The README goes deeper on setup, features and settings.
+Get the 0.0.6-alpha Setup installer or stick ZIP from Releases. Chapter 01 shows how to prepare the stick. The README goes deeper on setup, features and settings.
 
 [Get DriftOS](https://github.com/hdslave/DriftOS/releases) ·
 [Stick setup](../../README.md#run-on-the-sp-16) ·
