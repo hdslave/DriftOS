@@ -110,6 +110,7 @@ constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSI
 constexpr std::string_view kSwitchMode[] = {"RESTART", "CONTINUE"};                             // SCN-025
 constexpr std::string_view kSongEnd[] = {"STOP", "LOOP"};                                       // ARR-005
 constexpr std::string_view kApplyTo[] = {"HELD PADS", "SELECTED TRACK", "ALL TRACKS"};          // RIB-002
+constexpr std::string_view kPitchMode[] = {"BIPOLAR", "UP"};                                     // model::ribbon::PitchMode
 constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE", "TWO BAND"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
@@ -145,6 +146,7 @@ APP_LABELS(lTheme, kTheme)
 APP_LABELS(lSwitchMode, kSwitchMode)
 APP_LABELS(lSongEnd, kSongEnd)
 APP_LABELS(lApplyTo, kApplyTo)
+APP_LABELS(lPitchMode, kPitchMode)
 constexpr std::string_view kRepeatZones[] = {"4 (1/4-1/32)", "6 (+TRIPLETS)", "8 (1/2-1/64)"};
 APP_LABELS(lRepeatZones, kRepeatZones)
 constexpr std::string_view kRepeatPriority[] = {"HELD PADS", "STRIP ACTS ON"};
@@ -305,6 +307,7 @@ constexpr Setting kSettings[] = {
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
+    choice("ribbon.pitchMode", "PITCH MODE", lPitchMode, params::display::ribbon::kDefaultPitchMode),
     choice("ribbon.repeatZones", "REPEAT ZONES", lRepeatZones, 0),
     choice("ribbon.repeatPriority", "REPEAT PRIORITY", lRepeatPriority, 0),
     choice("ribbon.scratchLaw", "SCRATCH LAW", lScratchLaw, 0),

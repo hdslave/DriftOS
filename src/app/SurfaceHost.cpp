@@ -406,8 +406,10 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     {
         const auto clock = feed != nullptr ? motionClock(*feed) : std::nullopt;
+        const int pitchMode =
+            settings_ != nullptr ? static_cast<int>(std::lround(settings_->get("ribbon.pitchMode", 0))) : 0;
         const domain::StripTake strip {perf_.stripMode(), perf_.stripPosition(),
-                                       feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}};
+                                       feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}, pitchMode};
         recorder_.stripFrame(clock ? &*clock : nullptr, strip, nowMs_);
         recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
         const auto playing = feed != nullptr ? playClock(*feed) : std::nullopt;

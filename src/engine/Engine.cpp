@@ -12,6 +12,7 @@
 #include "model/MuteLayers.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace engine
@@ -73,6 +74,9 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     sequencer_.setStepLfos(&lfos_);
     modSink_.attach(&sources_, &mixer_);
     ribbon_.prepare(fs);
+    pluginBendInst_.fill(nullptr); // no lane bent yet
+    pluginBend_.fill(0.0f);
+    pluginBendMask_ = 0;
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.setSleepWhenSilent(config.fxSleep);
@@ -812,6 +816,64 @@ std::uint16_t Engine::stepProducers() noexcept
     return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
 }
 
+// The strip's PITCH on PLUGIN tracks: the matrix's playback.pitch offset bends sample voices only, so each PLUGIN
+// target track's instrument gets a Bend event in semitones instead, on the fixed ±2 range — BIPOLAR: −2 at the
+// bottom, 0 in the middle, +2 at the top; UP: 0 at the bottom, +2 at the top — whatever PITCH RANGE the samples use
+// (a MIDI-dialect plug-in bends within its own range, as with MIDI pitch bend in). Sent on change only; a lane
+// leaving the bend (released, another mode, no longer a target) is bent back to 0, still on its own instrument when
+// its type changed meanwhile; a lane with a new instrument (a scene switch, a replaced plug-in) is bent again even
+// at an unchanged value. Straight to the instrument, past the router: the source is inert.
+void Engine::stepStripBends() noexcept
+{
+    const int p = ribbon_.mode() == mod::Ribbon::Mode::Pitch ? ribbon_.effectivePosition() : -1;
+    const std::uint16_t targets = p >= 0 ? ribbon_.targetTracks() : 0;
+    const float semis = p >= 0 ? model::ribbon::pitchCents(p, -200, 200, ribbon_.pitchMode()) / 100.0f : 0.0f;
+    std::uint16_t want = 0;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto* inst = (targets & (1u << t)) != 0 && sources_.type(t) == notes::TrackType::Plugin
+                         ? sources_.instrument(t)
+                         : nullptr;
+        if (inst == nullptr)
+            continue;
+        want = static_cast<std::uint16_t>(want | (1u << t));
+        if (inst != pluginBendInst_[static_cast<std::size_t>(t)])
+            pluginBendMask_ = static_cast<std::uint16_t>(pluginBendMask_ & ~(1u << t)); // bend the new one
+    }
+    for (auto left = static_cast<unsigned>(pluginBendMask_ & ~want); left != 0; left &= left - 1)
+    {
+        const int t = std::countr_zero(left);
+        pluginBendMask_ = static_cast<std::uint16_t>(pluginBendMask_ & ~(1u << t));
+        pluginBendInst_[static_cast<std::size_t>(t)] = nullptr;
+        if (pluginBend_[static_cast<std::size_t>(t)] == 0.0f)
+            continue; // already straight
+        pluginBend_[static_cast<std::size_t>(t)] = 0.0f;
+        if (auto* inst = sources_.instrument(t); inst != nullptr)
+        {
+            notes::NoteEvent bend {};
+            bend.kind = notes::NoteKind::Bend;
+            bend.track = static_cast<std::uint8_t>(t);
+            inst->push(bend);
+        }
+    }
+    for (auto mask = static_cast<unsigned>(want); mask != 0; mask &= mask - 1)
+    {
+        const int t = std::countr_zero(mask);
+        const auto bit = static_cast<std::uint16_t>(1u << t);
+        if ((pluginBendMask_ & bit) != 0 && pluginBend_[static_cast<std::size_t>(t)] == semis)
+            continue; // unchanged
+        auto* inst = sources_.instrument(t); // non-null: want() checked it is there
+        pluginBendInst_[static_cast<std::size_t>(t)] = inst;
+        pluginBend_[static_cast<std::size_t>(t)] = semis;
+        pluginBendMask_ = static_cast<std::uint16_t>(pluginBendMask_ | bit);
+        notes::NoteEvent bend {};
+        bend.kind = notes::NoteKind::Bend;
+        bend.track = static_cast<std::uint8_t>(t);
+        bend.value = semis;
+        inst->push(bend);
+    }
+}
+
 void Engine::stepModulation() noexcept
 {
     auto& b = *b_;
@@ -819,6 +881,7 @@ void Engine::stepModulation() noexcept
     lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure_.dest());
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
+    stepStripBends();
     std::uint16_t aftertouchTracks = 0;
     for (int t = 0; t < kTracks; ++t)
         if (sources_.type(t) == notes::TrackType::Sample &&

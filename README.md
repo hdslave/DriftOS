@@ -307,6 +307,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   up the strip for faster hits, then tap a snare. Releasing the snare leaves the hat rolling. This works with
   chromatic scales and drum maps. The running transport supplies the grid. With playback stopped, the first
   hit sounds immediately and the repeats follow the current tempo.
+- **Touch-strip PITCH on plug-in tracks, and PITCH MODE**. The strip's PITCH now bends PLUGIN tracks too, on a fixed
+  ±2 semitones. UTILITY › PADS › TOUCH STRIP › PITCH MODE switches between BIPOLAR (the middle is 0, ±PITCH RANGE) and
+  UP (the bottom is 0, up to +PITCH RANGE). Plug-in tracks always bend ±2 (UP: 0…+2) whatever PITCH RANGE the samples
+  use; a MIDI-dialect plug-in bends within its own range. MOTION RECORD of PITCH follows the mode.
 - **Aftertouch feel** from tristantinus's EMBER16, ported with the author's permission: UTILITY › PADS › AFTERTOUCH
   FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
   UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a

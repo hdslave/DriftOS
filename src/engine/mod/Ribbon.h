@@ -1,7 +1,8 @@
 // The touch strip in the engine (RIB-001…007/010, FX-095; ported from v1 engine/ribbon/RibbonEngine): the four
 // modes PITCH → REPEAT → USER1 → USER2, HOLD, the pad rule and the LED mask, on the audio thread, inside the block:
 //
-//   step 1   setMode / setHold / setItem / setPitchRange / setApplyTo   typed setters (panel, project settings)
+//   step 1   setMode / setHold / setItem / setPitchRange / setApplyTo / setPitchMode   typed setters
+//            (panel, project settings, preferences)
 //            onStrip(position, contact), onPadPressure(pad, pressure, pads), onPitchBend(track, value14)
 //                                        the strip stream (the platform's strip reader through the bridge)
 //   step 6   collect(ctx, router)        REPEAT hits for the held pads → the router, before it sorts the block
@@ -10,8 +11,9 @@
 //                                        playback.pitch, USER items = Override on their targets, of the target tracks;
 //                                        incoming pitch bend (PITCH mode only, RIB-007) = ModSource::PitchBend Offset
 //
-// Laws (model/RibbonLaw.h): PITCH centre 64 = 0, linear to bottomCent / topCent (−200 / +200, RIB-002);
-// REPEAT has four, six or eight rate zones; USER value = bottom + (top − bottom) · position / 127 (RIB-004).
+// Laws (model/RibbonLaw.h): PITCH BIPOLAR centre 64 = 0, linear to bottomCent / topCent (−200 / +200, RIB-002);
+// UP bottom 0, linear to topCent; REPEAT has four, six or eight rate zones; USER value = bottom +
+// (top − bottom) · position / 127 (RIB-004).
 //
 // Targets (our choices where the spec is silent):
 //   - The strip acts while a pad is held (RIB-010); touching first and pressing a pad later applies too. A held pad =
@@ -59,6 +61,7 @@ namespace engine::mod
 {
 using RibbonMode = model::ribbon::Mode;
 using RibbonApplyTo = model::ribbon::ApplyTo;
+using RibbonPitchMode = model::ribbon::PitchMode;
 
 struct RibbonItem
 {
@@ -71,6 +74,7 @@ class Ribbon
 public:
     using Mode = RibbonMode;
     using ApplyTo = RibbonApplyTo;
+    using PitchMode = RibbonPitchMode;
     using RepeatZones = model::ribbon::RepeatZones;
     using RepeatPriority = model::ribbon::RepeatPriority;
     using UserItem = RibbonItem;
@@ -92,6 +96,14 @@ public:
     void setMode(Mode) noexcept;                        // a change cancels HOLD (RIB-005)
     void setHold(bool) noexcept;
     void setApplyTo(ApplyTo) noexcept;
+    void setPitchMode(PitchMode m) noexcept
+    {
+        if (m == pitchMode_)
+            return;
+        pitchMode_ = m;
+        changed();
+    }
+    PitchMode pitchMode() const noexcept { return pitchMode_; }
     void setSelectedTrack(int track) noexcept { selected_ = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setRepeatZones(RepeatZones zones) noexcept { repeatZones_ = zones; }
     void setRepeatPriority(RepeatPriority priority) noexcept { repeatPriority_ = priority; }
@@ -227,6 +239,7 @@ private:
 
     Mode mode_ = Mode::Pitch;
     ApplyTo applyTo_ = ApplyTo::HeldPads;
+    PitchMode pitchMode_ = PitchMode::Bipolar;
     RepeatZones repeatZones_ = RepeatZones::Four;
     RepeatPriority repeatPriority_ = RepeatPriority::HeldFirst;
     bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false;

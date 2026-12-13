@@ -186,6 +186,7 @@ constexpr RowSpec kStripRows[] = {
     {kAction, "USER1 SETTING", {}, "utility.touchStrip.user1"},
     {kAction, "USER2 SETTING", {}, "utility.touchStrip.user2"},
     {kValue, "PITCH RANGE", "settings.pitchRange"},
+    {kValue, "PITCH MODE", "ribbon.pitchMode"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},
     {kValue, "REPEAT ZONES", "ribbon.repeatZones"},
     {kValue, "REPEAT PRIORITY", "ribbon.repeatPriority"},

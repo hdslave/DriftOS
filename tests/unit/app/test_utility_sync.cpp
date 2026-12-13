@@ -50,6 +50,9 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     settings.set("ribbon.scratchLaw", 0, 1);
     step();
     CHECK(ribbon.scratchDirect());
+    settings.set("ribbon.pitchMode", 0, 1);
+    step();
+    CHECK(ribbon.pitchMode() == engine::mod::RibbonPitchMode::Up);
     const auto idle = sync.posts();
     step();
     CHECK(sync.posts() == idle);

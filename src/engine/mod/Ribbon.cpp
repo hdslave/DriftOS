@@ -219,8 +219,8 @@ void Ribbon::onPitchBend(int track, int value14) noexcept
     if (track < 0 || track >= kTracks || mode_ != Mode::Pitch) // RIB-007: PITCH mode only
         return;
     const auto bit = static_cast<std::uint16_t>(1u << track);
-    const float cents = model::ribbon::bendCents(value14, bottomCents_, topCents_);
-    bend_[static_cast<std::size_t>(track)] = pitchOffset01(cents);
+    const float cents = model::ribbon::bendCents(value14, bottomCents_, topCents_); // MIDI stays bipolar (PITCH MODE
+    bend_[static_cast<std::size_t>(track)] = pitchOffset01(cents);                 // is the strip's position law)
     bendMask_ = static_cast<std::uint16_t>(cents != 0.0f ? (bendMask_ | bit) : (bendMask_ & ~bit));
     bendDirty_ = true;
 }
@@ -424,7 +424,7 @@ double Ribbon::repeatIntervalFrames(double bpm) const noexcept
 float Ribbon::pitchCents() const noexcept
 {
     const int p = effectivePosition();
-    return p < 0 ? 0.0f : model::ribbon::pitchCents(p, bottomCents_, topCents_);
+    return p < 0 ? 0.0f : model::ribbon::pitchCents(p, bottomCents_, topCents_, pitchMode_);
 }
 
 std::uint16_t Ribbon::repeatTargets(std::uint16_t held) const noexcept
@@ -677,7 +677,7 @@ int Ribbon::wanted(std::array<Out, kMaxOut>& out) const noexcept
         return 0;
     if (mode_ == Mode::Pitch)
     {
-        out[0] = {pitchId_, pitchOffset01(model::ribbon::pitchCents(p, bottomCents_, topCents_)), false};
+        out[0] = {pitchId_, pitchOffset01(model::ribbon::pitchCents(p, bottomCents_, topCents_, pitchMode_)), false};
         return 1;
     }
     if (mode_ != Mode::User1 && mode_ != Mode::User2)

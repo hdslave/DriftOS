@@ -414,6 +414,7 @@ private:
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
     void midiFxForgetChord(int track) noexcept;
     void stepModulation() noexcept;
+    void stepStripBends() noexcept; // the strip's PITCH as Bend events on the PLUGIN target tracks
     void stepTracks() noexcept;
     void stepSend() noexcept;
     void stepMaster() noexcept;
@@ -507,6 +508,12 @@ private:
     std::array<fxbank::FxSlotState, kScenes>& fxScenes_;
     std::uint16_t installedScenes_ = 0;
     int ribbonBottom_ = -200, ribbonTop_ = 200; // model::RibbonSettings defaults
+    // The strip's PITCH on PLUGIN tracks (stepStripBends): the lane's instrument, the last bend in semitones sent
+    // to it, and the lanes under strip-bend control (a zero counts: the finger is down at no bend). The instrument
+    // is remembered so a new one (a scene switch, a replaced plug-in) is bent even at an unchanged value.
+    std::array<sources::InstrumentSource*, kTracks> pluginBendInst_ {};
+    std::array<float, kTracks> pluginBend_ {};
+    std::uint16_t pluginBendMask_ = 0;
 
     std::unique_ptr<BlockBuffers> b_;
     BlockContext ctx_ {};

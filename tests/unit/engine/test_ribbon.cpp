@@ -156,6 +156,11 @@ TEST_CASE("ribbon.laws: PITCH, REPEAT zones, USER interpolation and the LED mask
     CHECK(rb::pitchCents(0, -200, 200) == -200.0f);
     CHECK(rb::pitchCents(64, -200, 200) == 0.0f);
     CHECK(rb::pitchCents(96, -200, 200) == Catch::Approx(200.0 * 32 / 63));
+    CHECK(rb::pitchCents(127, -200, 200, rb::PitchMode::Up) == 200.0f); // UP: 0 at the bottom, +RANGE at the top
+    CHECK(rb::pitchCents(0, -200, 200, rb::PitchMode::Up) == 0.0f);
+    CHECK(rb::pitchCents(64, -200, 200, rb::PitchMode::Up) == Catch::Approx(200.0 * 64 / 127));
+    CHECK(rb::pitchModeOf(0) == rb::PitchMode::Bipolar);
+    CHECK(rb::pitchModeOf(1) == rb::PitchMode::Up);
     CHECK(rb::bendCents(16383, -200, 200) == 200.0f);
     CHECK(rb::bendCents(0, -200, 200) == -200.0f);
     CHECK(rb::bendCents(8192, -200, 200) == 0.0f);
@@ -218,6 +223,31 @@ TEST_CASE("ribbon.pitch: the range follows ribbon.pitchTop / pitchBottom; nothin
     press(r, 0, false); // the pad released while the strip is touched: its track returns to base
     r.publish(m);
     CHECK(m.count() == 0);
+}
+
+TEST_CASE("ribbon.pitch: PITCH MODE UP bends from 0 at the bottom to the top range", "[ribbon]")
+{
+    auto r = makeRibbon();
+    FakeMatrix m;
+    CHECK(r.pitchMode() == Ribbon::PitchMode::Bipolar); // the default
+    r.setPitchMode(Ribbon::PitchMode::Up);
+    CHECK(r.pitchMode() == Ribbon::PitchMode::Up);
+    press(r, 1, true);
+    r.onStrip(0, true);
+    idle(r);
+    r.publish(m);
+    CHECK(cents(m, 1) == 0.0f);
+    r.onStrip(127, true);
+    idle(r);
+    r.publish(m);
+    CHECK(cents(m, 1) == Catch::Approx(200.0).margin(1e-3));
+    r.setPitchMode(Ribbon::PitchMode::Bipolar); // a mode change re-sends the value
+    r.publish(m);
+    CHECK(cents(m, 1) == Catch::Approx(200.0).margin(1e-3)); // the top is +RANGE in both modes
+    r.onStrip(0, true);
+    idle(r);
+    r.publish(m);
+    CHECK(cents(m, 1) == Catch::Approx(-200.0).margin(1e-3));
 }
 
 TEST_CASE("ribbon.hold: HOLD keeps the last value and LED, a second press releases, MODE cancels it", "[ribbon]")
