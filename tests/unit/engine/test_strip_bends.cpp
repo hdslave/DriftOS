@@ -66,13 +66,24 @@ struct Rig
         }
         bridge->collect();
     }
-    BendInstrument* plugin(int track)
+    BendInstrument* plugin(int track, int scene = 0)
     {
-        e->router().setTrackParam(0, track, engine::notes::TrackField::Type,
+        e->router().setTrackParam(scene, track, engine::notes::TrackField::Type,
                                   static_cast<float>(model::TrackType::Plugin));
         auto* inst = new BendInstrument(); // the bridge owns it from installRaw on
-        REQUIRE(bridge->installRaw(InstallKind::Instrument, 0, track, inst, &destroyBend));
+        REQUIRE(bridge->installRaw(InstallKind::Instrument, scene, track, inst, &destroyBend));
         return inst;
+    }
+    void scene(int s)
+    {
+        {
+            base::rt::ScopedRealtimeThread rt;
+            e->switcher().request(s, 0);
+        }
+        for (int i = 0; i < 64 && e->switcher().state().scene != s; ++i)
+            block();
+        REQUIRE(e->switcher().state().scene == s);
+        block();
     }
     void strip(int position, bool contact)
     {
@@ -191,4 +202,44 @@ TEST_CASE("strip bends: a replaced instrument is bent again at an unchanged stri
     CHECK(second->last == 2.0f);
     rig.block();
     CHECK(second->bends == 1);
+}
+
+TEST_CASE("strip bends: a scene switch while bent straightens the left instrument when its scene returns",
+          "[engine][ribbon]")
+{
+    Rig rig;
+    BendInstrument* a = rig.plugin(2, 0);
+    BendInstrument* b = rig.plugin(2, 1);
+    rig.applyToAll();
+    rig.strip(127, true);
+    rig.block();
+    REQUIRE(a->bends == 1);
+    REQUIRE(a->last == 2.0f);
+    const bool heldBack = GENERATE(false, true);
+    CAPTURE(heldBack);
+    rig.scene(1); // still held: scene 1's instrument is bent, scene 0's keeps its +2 while it waits
+    CHECK(b->last == 2.0f);
+    CHECK(a->bends == 1);
+    if (! heldBack)
+    {
+        rig.strip(127, false); // released in scene 1: only b hears it
+        rig.block();
+        CHECK(b->last == 0.0f);
+        rig.scene(0); // back: a is bent back to 0 although nothing touches the strip
+        CHECK(a->bends == 2);
+        CHECK(a->last == 0.0f);
+        rig.block();
+        CHECK(a->bends == 2); // and then left alone
+    }
+    else
+    {
+        rig.scene(0); // back while still held: a ends at the strip's +2 again
+        CHECK(a->last == 2.0f);
+        CHECK(b->last == 2.0f); // b waits bent; its own return straightens it
+        rig.strip(127, false);
+        rig.block();
+        CHECK(a->last == 0.0f);
+        rig.scene(1);
+        CHECK(b->last == 0.0f);
+    }
 }

@@ -77,6 +77,8 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     pluginBendInst_.fill(nullptr); // no lane bent yet
     pluginBend_.fill(0.0f);
     pluginBendMask_ = 0;
+    pluginBentLeft_.fill(nullptr);
+    pluginBentLeftNext_ = 0;
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.setSleepWhenSilent(config.fxSleep);
@@ -195,9 +197,15 @@ void Engine::activateScene(int s) noexcept
     for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
     {
         auto* next = instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
-        if (auto* old = sources_.instrument(t); old != nullptr && old != next)
+        auto* old = sources_.instrument(t);
+        if (old != nullptr && old != next)
+        {
             midi_.leaveInstrument(t, *old); // a keyboard's sustain pedal is lifted on the one being left
+            leaveStripBend(t, old);
+        }
         sources_.setInstrument(t, next, true);
+        if (next != nullptr && next != old)
+            returnStripBend(t, next);
     }
     for (int sl = 0; sl < fxbank::kFxSlots; ++sl) // PLUGIN slots: this scene's hosted effects (the others let go)
         fx_.setPlugin(sl, fxPlugins_[static_cast<std::size_t>(s)][static_cast<std::size_t>(sl)]);
@@ -872,6 +880,41 @@ void Engine::stepStripBends() noexcept
         bend.value = semis;
         inst->push(bend);
     }
+}
+
+// A scene switch while the strip bends a PLUGIN lane: the outgoing instrument keeps its bend (it fades as it was,
+// and pitch bend is channel state it holds while its scene waits), so it is remembered here and bent back to 0 when
+// its scene returns (stepStripBends bends it again at once if the strip still holds that lane).
+void Engine::leaveStripBend(int t, sources::InstrumentSource* old) noexcept
+{
+    const auto i = static_cast<std::size_t>(t);
+    if (old != pluginBendInst_[i] || pluginBend_[i] == 0.0f || (pluginBendMask_ & (1u << t)) == 0)
+        return;
+    for (auto* left : pluginBentLeft_)
+        if (left == old)
+            return;
+    for (auto& left : pluginBentLeft_) // a free entry, else the oldest is overwritten (a stale address at worst)
+        if (left == nullptr)
+        {
+            left = old;
+            return;
+        }
+    pluginBentLeft_[static_cast<std::size_t>(pluginBentLeftNext_)] = old;
+    pluginBentLeftNext_ = (pluginBentLeftNext_ + 1) % static_cast<int>(pluginBentLeft_.size());
+}
+
+void Engine::returnStripBend(int t, sources::InstrumentSource* next) noexcept
+{
+    for (auto& left : pluginBentLeft_)
+        if (left == next)
+        {
+            left = nullptr;
+            notes::NoteEvent bend {};
+            bend.kind = notes::NoteKind::Bend;
+            bend.track = static_cast<std::uint8_t>(t);
+            next->push(bend);
+            return;
+        }
 }
 
 void Engine::stepModulation() noexcept

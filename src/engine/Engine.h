@@ -281,6 +281,8 @@ public:
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
+    void leaveStripBend(int t, sources::InstrumentSource* old) noexcept;
+    void returnStripBend(int t, sources::InstrumentSource* next) noexcept;
     void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
     // One pattern's track mute (solo = false) or solo mask, as installScene sets it, without installing the scene again:
     // a mute or solo of MUTE / SOLO MEMORY's PATTERN layer leaves the playing FX locks and voices as they are. The
@@ -514,6 +516,11 @@ private:
     std::array<sources::InstrumentSource*, kTracks> pluginBendInst_ {};
     std::array<float, kTracks> pluginBend_ {};
     std::uint16_t pluginBendMask_ = 0;
+    // Instruments a scene switch left behind still bent (another scene's plug-ins keep their state while they wait):
+    // each is bent back to 0 when its scene comes back. Compared by address only, and pushed to only once it is
+    // current again; a retired instance's address reused by a new one costs a harmless zero bend.
+    std::array<sources::InstrumentSource*, kTracks * kScenes> pluginBentLeft_ {};
+    int pluginBentLeftNext_ = 0;
 
     std::unique_ptr<BlockBuffers> b_;
     BlockContext ctx_ {};
