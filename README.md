@@ -41,11 +41,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
 - **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK and LIGHT.
-- **Nine more insert effects** from tristantinus's EMBER16, ported with the author's permission: CHANNEL EQ,
+- **Nine more insert effects** from tristantinus's EMBER16: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in any rack device, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
   for bands 3 and 4. Both pages are saved in native projects.
-- **PLATE REVERB** from tristantinus's EMBER16, ported with the author's permission: a plate reverb beside REVERB
+- **PLATE REVERB** from tristantinus's EMBER16: a plate reverb beside REVERB
   in any rack device, SEND and MASTER. Its knobs are PRE DELAY, ROOM SIZE, DECAY, DAMPING, TONE and MIX. ROOM SIZE
   glides, and the plate goes quiet on its own once its input and tail fall silent. An EMBER16 project's track insert
   REVERB opens as PLATE REVERB.
@@ -134,7 +134,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **TRACK MENU › AUTOMATION** shows four lanes at a time. Turn the rotary to scroll, tap a name to select a lane,
   or draw step locks directly on its graph. Push the rotary to zoom a lockable lane and press BACK to return.
   Open MOTION to switch individual recordings on or off without losing their curves.
-- **Recorded motion** from tristantinus's EMBER16, ported with the author's permission: turn on MOTION RECORD for a
+- **Recorded motion** from tristantinus's EMBER16: turn on MOTION RECORD for a
   track, arm REC and play. Moves of VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs
   record as lanes. WAVE FRAME SIZE is excluded. On a MIDI or External Synth track, PITCH BEND, AFTER TOUCH and
   CC1–CC4 rows record while ACTIVE. The touch strip records too: PITCH
@@ -163,7 +163,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   **ON** follows playback in either mode. Select a bar to pin it, then select it again to resume following.
   **OFF** keeps the edit bar where you select it. When following, holding a step key or touching a step keeps the
   edit page in place until release. Playback and the playhead keep moving.
-- **POLYMETER** from tristantinus's EMBER16, ported with the author's permission: each track can loop its own steps
+- **POLYMETER** from tristantinus's EMBER16: each track can loop its own steps
   at its own rate. In TRACK MENU › SEQUENCE, hold SHIFT for RESET (knob 4: FREE, PATTERN, 1/2/4/8/16 BARS), RATE
   (knob 5: 1/32 to 1/4, with triplets) and LENGTH (knob 6). Hold a step and press another to set the loop. SHIFT +
   PATTERN works the same on every page: the first press shows LENGTH, the second TRACK LENGTH, and BACK leaves. A
@@ -175,7 +175,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   then. One of the chain goes on from there; one outside it plays once, then the chain resumes with the entry after
   the one that was playing. A single pattern key, a switch from SCENE MANAGER or MIDI, another scene or opening a
   project ends the chain, stopped or playing. Song mode does not take a chain, as it takes no pattern switch.
-- **FOLLOW ACTIONS** from tristantinus's EMBER16, ported with the author's permission: after COUNT plays, with
+- **FOLLOW ACTIONS** from tristantinus's EMBER16: after COUNT plays, with
   CHANCE, a scene, a pattern or a single track moves on by NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO; scenes and
   patterns can also STOP. In SCENE MANAGER, hold SHIFT on the PATTERN tab to edit the focused scene's or pattern's rule
   on knobs 3–6. A scene counts plays or bars. On the TRACK tab, knobs 3–6 edit the chosen track's rule. Switches land
@@ -186,7 +186,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Pick 1ST for the first pass after PLAY or a pattern change, !1ST for every later pass, or A:B for pass A of
   each B passes (2–8). A fill on 4:4 at 50% has a one-in-two chance on every fourth pass. SHIFT shows the
   conditions and chances under the triggers. These settings travel with the project and the stock sidecar.
-- **STEP PROBABILITY** from tristantinus's EMBER16, ported with the author's permission: each step can have a chance
+- **STEP PROBABILITY** from tristantinus's EMBER16: each step can have a chance
   to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
   With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
   track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, External Synth
@@ -208,7 +208,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   **WRITE STEPS** prints the current cycle into the pattern as one undo step, within the loop and BAR MODE.
   GENERATE stays on after writing, so turn it off to hear the steps alone. Native projects and exported packages
   keep the generator for DriftOS.
-- **Lock end modes** from tristantinus's EMBER16, ported with the author's permission: hold a step and tap a locked
+- **Lock end modes** from tristantinus's EMBER16: hold a step and tap a locked
   column in the knob strip to change how the lock ends. STEP ends at the next step without a lock of that parameter.
   LATCH holds the value until the next lock of it, a transport start or stop, or another pattern or scene. On a rack
   device's effect knob a third tap gives RING: at the next step the effect's input goes back to the knob value while
@@ -216,11 +216,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   VOLUME, PAN, SEND AMOUNT and MUTE take STEP and LATCH; the effect knobs of all six devices take all three (PLUGIN FX
   and ANALOG FILTER CTRL end as STEP). A value edit keeps the mode, and each tap is one undo step. When an insert knob's lock ends, a continuous knob
   glides back over about 11 ms instead of jumping.
-- **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16, ported with the author's permission: PATTERN, the
+- **MUTE / SOLO MEMORY** in UTILITY, from tristantinus's EMBER16: PATTERN, the
   default, keeps mutes and solos with the playing pattern. SCENE keeps them for the whole scene. Saved projects play
   the same in both modes; the setting only decides where the next mute or solo is stored. In SCENE, unmuting a track
   also clears its pattern mutes in that scene. Mute and solo show what actually plays.
-- **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16, ported with the author's permission. A keyboard on
+- **MIDI IN to MIDI and External Synth tracks** from tristantinus's EMBER16. A keyboard on
   a MIDI or External Synth track's MIDI IN channel plays the synth through that track: the track's NOTE plus the key's distance
   from note 60, at the key's velocity, held until you let go. Turn it off in UTILITY › MIDI › MACHINE SETTING › MIDI IN
   TO MIDI TRACKS. With REC on, the keys you play on a step are recorded as its chord, with the loudest velocity and the
@@ -253,7 +253,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   that choice alone. Old machine-wide PAD VELOCITY settings are ignored. PAD CURVE still shapes the pads.
 - **MIDI and External Synth velocity** defaults to 100 for pads and steps. Set the track's NOTE velocity to OFF
   to follow the pad or step velocity. Set a step's own VELOCITY lock to OFF to silence its notes.
-- **MIDI FX** from tristantinus's EMBER16, ported with the author's permission: three slots in series on MIDI, External Synth
+- **MIDI FX** from tristantinus's EMBER16: three slots in series on MIDI, External Synth
   and PLUGIN tracks, kept per scene: GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH. On the TRACK
   MENU, the first tap on a MIDI FX tile puts its values on the knobs. The second opens the MIDI FX page with SLOT,
   SELECT FX, BYPASS, PATTERN OFF and FREEZE TO PATTERN. Hold SHIFT for values past the sixth. PATTERN OFF plays the
@@ -275,7 +275,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Playback and RENDER AUDIO use the sample’s saved BPM, then its bar count, and estimate the tempo from length if neither is available.
   The track mode saves with the project. The engine preference stays on the machine and also applies to RENDER AUDIO.
   A stock SP-16 reads TWO BAND as MASTER TEMPO. DriftOS restores TWO BAND from its saved settings in the package.
-- **TIME STRETCH GRAIN and WAVE** from tristantinus's EMBER16, ported with the author's permission. Set TIME STRETCH
+- **TIME STRETCH GRAIN and WAVE** from tristantinus's EMBER16. Set TIME STRETCH
   on a sample track to GRAIN to play its sample as a cloud of short grains, or to WAVE to play its region as a
   wavetable oscillator at the pad's pitch. Hold SHIFT on PLAYBACK for each mode's knobs: GRAIN has JITTER, SPEED,
   SIZE, DENSITY, SPRAY and SPREAD; WAVE has POSITION, SCAN, FRAME SIZE, MORPH, DETUNE and TONE. Every knob except
@@ -329,7 +329,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   ±2 semitones. UTILITY › PADS & STRIP › TOUCH STRIP › PITCH MODE switches between BIPOLAR (the middle is 0,
   ±PITCH RANGE) and UP (the bottom is 0, up to +PITCH RANGE). Plug-in tracks always bend ±2 (UP: 0…+2) whatever PITCH RANGE the samples
   use; a MIDI-dialect plug-in bends within its own range. MOTION RECORD of PITCH follows the mode.
-- **Aftertouch feel** from tristantinus's EMBER16, ported with the author's permission: UTILITY › PADS & STRIP ›
+- **Aftertouch feel** from tristantinus's EMBER16: UTILITY › PADS & STRIP ›
   AFTERTOUCH FEEL sets AT SENSITIVITY, AT CURVE, AT THRESHOLD and AT ATTACK for the machine. AT RELEASE, set per project (a
   UTILITY row, or AFTERTOUCH SETTING encoder 4) and per AFTERTOUCH SETTING place (RELEASE, encoder 3), sets how a
   pressed sound settles back after a lift. MIDI channel and poly pressure out follow the same times. The defaults
@@ -1027,8 +1027,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 ## Contributors
 
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
-- [Labestia (labestiaroot)](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
-- [Tristan (Tristantinus)](https://github.com/Tristantinus) designed EMBER16 and gave permission for its features to be ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
+- [labestiaroot](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
+- [Tristantinus](https://github.com/Tristantinus) designed EMBER16, whose features were ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
 - [hdslave](https://github.com/hdslave) created the DRIFTOS theme and original app artwork.
 
 ## License
