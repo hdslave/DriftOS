@@ -420,6 +420,7 @@ private:
         pressedStepKeys_ = 0;
         if (heldByTouch_)
             st.setTouchStepHeld(0);
+        st.sequenceStepTouched = false;
         heldByTouch_ = false;
         touchStep_ = 0;
     }
@@ -723,13 +724,14 @@ private:
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kUp)
         {
-            if (touchStep_ > 0)
+            if (host_->state().sequenceStepTouched && touchStep_ > 0)
             {
                 if (heldByTouch_)
                     host_->state().setTouchStepHeld(0);
                 else if (! holdDue(ctx.nowMs))
                     toggleTarget(touchStep_);
             }
+            host_->state().sequenceStepTouched = false;
             touchStep_ = 0;
             heldByTouch_ = false;
             pressed_ = -1;
@@ -746,6 +748,7 @@ private:
         if (const int n = StepGrid::stepAt(x, y); n > 0)
         {
             touchStep_ = firstStep() + n;
+            host_->state().sequenceStepTouched = true;
             touchAtMs_ = ctx.nowMs;
             heldByTouch_ = false;
             return true;
@@ -794,11 +797,12 @@ private:
     static bool flashOn(double nowMs) noexcept { return std::fmod(nowMs, 500.0) < 250.0; } // 2 Hz (UID-755)
     bool holdDue(double nowMs) const noexcept
     {
-        return touchStep_ > 0 && ! heldByTouch_ && nowMs - touchAtMs_ >= kLongPressMs;
+        return host_ != nullptr && host_->state().sequenceStepTouched && touchStep_ > 0 && ! heldByTouch_ &&
+               nowMs - touchAtMs_ >= kLongPressMs;
     }
     void syncHold(double nowMs) const
     {
-        if (host_ != nullptr && holdDue(nowMs))
+        if (holdDue(nowMs))
         {
             heldByTouch_ = true;
             host_->state().setTouchStepHeld(touchStep_); // a long-press holds the step
