@@ -335,13 +335,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   pressed sound settles back after a lift. MIDI channel and poly pressure out follow the same times. The defaults
   play as before.
 - **Live modulation on the knobs**: when an LFO, envelope, aftertouch, touch strip row, step lock or motion lane moves
-  an FX1–FX3 knob, the knob shows a dot at the value the effect hears now, a lock's return glide included. FX page and
-  TRACK MENU columns show a tick, and the effect pictures follow it. VOLUME, PAN, SEND and PITCH show their heard
+  an effect knob of any of the six rack devices, the knob shows a dot at the value the effect hears now, a lock's
+  return glide included. FX page and TRACK MENU columns show a tick, and the effect pictures follow it. VOLUME, PAN, SEND and PITCH show their heard
   values as a tick on the HOME dock, TRACK MENU's MIXER card, PLAYBACK and the MIXER dock, and the MIXER and OUTPUT
   SETTING strips mark the heard volume on the meter and the heard send and pan on the S and P rings. The readout
   stays the set value.
-- **Send hint**: when LFO DEST, DEST 2, ENV DEST, AT DEST, an aftertouch place or a touch strip USER row targets SEND
-  AMOUNT but the send cannot be heard, a caution toast names the reason for 3 s. The reasons are FX MODE MASTER, no SEND
+- **Send hint**: when DESTINATION, DESTINATION 2, ENV DEST, AT DEST, an aftertouch place or a touch strip USER row
+  targets SEND AMOUNT but the send cannot be heard, a caution toast names the reason for 3 s. The reasons are FX MODE MASTER, no SEND
   FX, SEND return 0, or POST with VOLUME 0. It shows once per change and after a project opens; tracks that fall silent
   together share one toast. The log keeps it.
 - **WAVEFORM STYLE** (UTILITY › DISPLAY): STANDARD, the default, or TWO TONE from tristantinus's EMBER16. TWO TONE
@@ -394,7 +394,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Master Key** is on BPM/QUANTIZE. Each track can use AUTO, FOLLOW or OFF in SET SCALE. A key change updates
   following tracks' scale roots together as one undoable edit.
 - **Amp decay and sustain** stay on AMP ENVELOPE with SHIFT held, knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold,
-  and release. The Playback REVERSE control changes direction while a sample plays in OFF or RESAMPLE stretch mode.
+  and release. The Playback REVERSE control changes direction while a sample plays in OFF, RESAMPLE or GRAIN
+  stretch mode; in MASTER TEMPO and TWO BAND it applies from the next trigger, and WAVE ignores REVERSE.
 - **Aftertouch mappings** in UTILITY › PADS & STRIP › AFTERTOUCH SETTING let you assign up to eight destinations
   with independent bottom and top values. Enable AT MAPPINGS in the sample track's LFO settings to use the mappings during play.
   Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's
@@ -568,11 +569,14 @@ and passes those settings as `DRIFTOS_<KEY>` environment variables. The ELF note
 name, version, and icon. The boot menu documentation covers multi-app setup and per-app options.
 [Boot menu app documentation](https://github.com/freesp16/bootmenu/blob/main/docs/apps.md)
 
-Use rear **POWER** to save the current session and shut down. Leave the stick connected while DriftOS saves
-and the boot menu unmounts it. The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
+Use rear **POWER** to shut down. DriftOS first writes unsaved changes to its recovery copy and notes the open project,
+so with RESUME on (the default) the next start reopens it as you left it. SAVE still updates the project file.
+Leave the stick connected while DriftOS writes and the boot menu unmounts it.
+The [bundled VHS menu](tools/launch-transition/README.md#the-sp-16-standby-handoff)
 keeps the panel link running and checks POWER again before requesting standby. Releasing POWER early can
 cancel shutdown. Update both `driftos` and `autoexec.bin` together to get this behavior.
-If a save or the unmount fails, the unit stays on and reports the reason. The boot stick counts as a connected
+If that write fails, DriftOS names the reason and offers CANCEL, which keeps the unit on, or SWITCH OFF, which
+shuts down without the unsaved changes. If the unmount fails, the unit stays on. The boot stick counts as a connected
 USB device, so **AUTO STANDBY** is inhibited while the stick is inserted.
 
 To return to the boot menu, hold **SHIFT + BACK** together for **2 seconds**. You can also choose
@@ -837,8 +841,8 @@ in seconds. DriftOS does not configure PTP or verify clock lock.
 
 ### Ableton Link over Ethernet and USB
 
-Ableton Link scans running network interfaces with an IPv4 address. Choose
-**SYNC SOURCE: ABLETON LINK** in **UTILITY › SYNC**.
+Ableton Link scans running network interfaces with an IPv4 address. In
+**UTILITY › SYNC**, set **SYNC SOURCE SELECT** to **ABLETON LINK**.
 
 - **Ethernet.** Connect the SP-16's LAN port to the same switch or router as the computer, or straight to the
   computer. On a direct cable both ends can use link-local addresses (169.254.x.x). Allow Live or the Link app
@@ -888,7 +892,7 @@ MENU. For an effect, choose **PLUGIN** in an insert, send, or master slot and se
 
 ### Install LV2 plug-ins
 
-Place an entire `.lv2` bundle, including its `manifest.ttl`, in `Plugins/`. On Linux, the scanner also looks
+Place an entire `.lv2` bundle, including its `manifest.ttl`, in `Plugins/`. The scanner also looks
 in `LV2_PATH`, `~/.lv2`, `/usr/local/lib/lv2`, and `/usr/lib/lv2`. Choose a bundle's instrument or effect from the
 same selectors as CLAP. LV2 uses the encoders for control ports and the project's existing plug-in save, user
 preset, and RENDER AUDIO paths. This host accepts mono and stereo audio, Atom MIDI input, tempo and transport
@@ -959,7 +963,7 @@ Every build copies its programs (the app and `sixteen-dump`) to `deliverables/<b
 `deliverables/unit-armel`, …); Release builds copy them stripped, and `build/<build>/` keeps the originals with their
 debug info.
 
-The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 11, Debian wheezy armel sysroot) and
+The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
 checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
 build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
@@ -1002,8 +1006,9 @@ MODE and **F12** its HOLD.
 | `src/midi`, `src/sync`, `src/audio` | MIDI ports, PRO DJ LINK, USB audio interfaces |
 | `src/domain`, `src/services` | the instrument's operations; sample library, projects, stock import / export, rendering |
 | `src/surface`, `src/gui` | the panel's controls; screens, popups, widgets and the renderers |
-| `src/plugin` | the CLAP host |
-| `src/hal`, `src/platform` | the hardware interfaces and their implementations: `imx6` (the instrument), `linux` (the desktop), `headless` |
+| `src/plugin` | the CLAP and LV2 hosts and the plug-in scanner |
+| `src/presets` | the user preset files |
+| `src/hal`, `src/platform` | the hardware interfaces and their implementations: `imx6` (the instrument), `linux` (the desktop), `headless`, `shared` |
 | `src/app` | the composition root |
 | `tests/` | unit, snapshot, golden audio and benchmark tests |
 | `sdk/sp16-clap` | the plug-in SDK (MIT) |

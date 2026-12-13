@@ -89,12 +89,12 @@ USB stick/
 └── Presets/Plugins/        your plug-in presets
 ```
 
-Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Samples/` and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it shows the whole stick. <kbd>SAVE TO USB</kbd> writes projects to `driftos-projects/` on the stick you choose.
+Add samples on a computer: copy WAV or AIFF files into `driftos-data/driftos/Samples/` and find them in <kbd>BROWSE</kbd>. A second stick works too. If it has a `PIONEER DJ SAMPLER/Samples` folder, DriftOS shows that folder. If not, it looks for `TORAIZ/Samples`, and if neither is there it shows the whole stick. <kbd>SAVE TO USB</kbd> writes projects to `driftos-projects/` on the stick you choose.
 
 **Also new**
 
 - **VHS launch.** The bundled boot menu plays rolling VHS tracking and static, then fades into HOME.
-- **POWER saves your session.** The rear POWER button saves the open project for the next start, then shuts down. It needs boot menu 1.3.0 or later.
+- **POWER keeps your session.** The rear POWER button keeps the open project, unsaved changes included, then shuts down. With RESUME on, the default, the next start reopens it. Use SAVE to update the project file. It needs boot menu 1.3.0 or later.
 - **A way back to the menu.** Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds.
 - **Apps side by side.** Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one.
 - **Coming from hdslaveOS-SP16.** Back up the stick and use Setup. The bundled boot menu can reuse your old library and settings; Setup keeps an unrecognized boot menu unless you explicitly choose to replace it. See the [upgrade guide](../../README.md#upgrade-an-hdslaveos-sp16-stick).
@@ -182,7 +182,7 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 - **Longer on demand.** Raising LENGTH fills the new space by repeating the pattern's steps and their locks.
 - **Four bars, if you prefer.** UTILITY › PLAYBACK › SEQUENCE › BAR MODE at 4 BARS works like the stock unit: up to four bars, and BAR 1–4 select the edit bar without following playback. Bars 5 to 8 stay saved and come back at 8 BARS, the default.
 - **GENERATE: a rhythm generator on SEQUENCE.** Tap GENERATE on the STEP / GENERATE switch, or press SHIFT + strip HOLD from any screen; STEP or BACK returns. It plays a Euclidean rhythm, four hits in 16 steps to start: turn knobs 1, 2 and 3 for HITS, LENGTH and ROTATE. **+ ZULARIC** adds a library of traditional timelines and dance figures, or RANDOM. **+ WOGGLE CLOCK MOD** moves the hits on a clock you set. WRITE STEPS prints the current cycle into the pattern.
-- **SEED.** With Woggle open, SHIFT + knob 5 sets SEED. At LINK (0) the tracks share one random stream, drawn again on every PLAY. SEED 1 to 16 gives the track its own stream, which plays the same from every PLAY, after a reload and in RENDER AUDIO.
+- **SEED.** With Woggle open, or with RANDOM chosen in + ZULARIC, SHIFT + knob 5 sets SEED. At LINK (0) the tracks share one random stream, drawn again on every PLAY. SEED 1 to 16 gives the track its own stream, which plays the same from every PLAY, after a reload and in RENDER AUDIO.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -444,7 +444,7 @@ Once slices are on the steps, one button deals them again.
 
 - **USB OUT.** Send a track to a channel or pair on a USB audio interface, in MIXER › OUTPUT SETTING.
 - **SAVE TO USB.** PROJECT › SAVE AS writes the project to a stick in the background.
-- **RENDER AUDIO.** PROJECT › RENDER AUDIO exports each of the four stereo output pairs, with plug-ins as they play.
+- **RENDER AUDIO.** PROJECT › RENDER AUDIO exports any of the four stereo output pairs, OUT1-2 to OUT7-8, and any single track, with plug-ins as they play.
 - **A desktop build.** On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Your keyboard is the panel and your mouse is the touch screen.
 - **Yours to read and change.** The app is AGPL-3.0-only. The plug-in SDK is MIT.
 - **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it, after you enter the eight-digit code from the sampler. Click to tap, drag to touch and use the wheel for the selector. It starts off every launch.
@@ -483,11 +483,11 @@ Once slices are on the steps, one button deals them again.
 
 ## Smaller changes
 
-> Twenty-five small things DriftOS adds, in four groups.
+> Twenty-six small things DriftOS adds, in four groups.
 
 <img src="img/small-changes.svg" alt="Twelve small animated tiles: several held steps taking one knob's lock, a soloed pad, a motion lane being drawn, a slow LFO wave beside 256 and 512, a start marker moving past silence, tape reels with fading echoes, an EQ curve dragged by a handle, a touch strip with four, six and eight zones, headphones beside a crossed-out speaker, a file going to a bin and coming back, a two-tone waveform, and a temperature meter." width="100%">
 
-*Illustration.* Twelve of the twenty-five, drawn small.
+*Illustration.* Twelve of the twenty-six, drawn small.
 
 **Sequence and play**
 
@@ -503,7 +503,7 @@ Once slices are on the steps, one button deals them again.
 
 - **Slice 1 can start later.** In SET SLICE, move slice 1's START past silence or a count-in.
 - **AUTO TRIM and REVERSE SELECTION.** In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.
-- **Preview in the headphones only.** With PREVIEW MONITOR at HEADPHONES, a preview never reaches MAIN or a resample.
+- **Preview in the headphones only.** With PREVIEW MONITOR at HEADPHONES, a preview on the SP-16 never reaches MAIN or a resample.
 - **Trash with a way back.** Trash entries can be put back where they were. TRASH AUTO-EMPTY can delete entries older than 7 or 30 days.
 - **FIND UNUSED SAMPLES.** Checks the open project, your saved projects and stock projects on mounted storage.
 - **A MIDI file onto a track.** IMPORT TO TRACK in FILES puts a MIDI file on the selected track.
@@ -511,7 +511,7 @@ Once slices are on the steps, one button deals them again.
 **Sound and effects**
 
 - **DECAY and SUSTAIN.** Hold SHIFT on AMP ENVELOPE and turn knobs 3 and 4. AMP DECAY OFF keeps the original attack, hold and release.
-- **REVERSE while it plays.** PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF or RESAMPLE.
+- **REVERSE while it plays.** PLAYBACK's REVERSE changes direction mid-sample, with TIME STRETCH at OFF, RESAMPLE or GRAIN. WAVE ignores REVERSE.
 - **TAPE delay.** Set a delay's MODE to TAPE. Changing TIME bends the echo's pitch, and each repeat gets darker.
 - **Drag the EQ curve.** Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.
 - **Pre or post sends.** Press the selector on an audio track in MIXER to choose a pre- or post-fader send. FX MODE sets where the send return enters.
