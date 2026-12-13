@@ -30,17 +30,15 @@ def rack() -> str:
 @keyframes d1{{0%,24%{{transform:translate(0,0)}}28%{{transform:translate(0,-16px)}}40%{{transform:translate({pitch}px,-16px)}}44%,80%{{transform:translate({pitch}px,0)}}84%{{transform:translate({pitch}px,-16px)}}94%{{transform:translate(0,-16px)}}98%,100%{{transform:translate(0,0)}}}}
 @keyframes d2{{0%,30%{{transform:translateX(0)}}40%,84%{{transform:translateX(-{pitch}px)}}94%,100%{{transform:translateX(0)}}}}
 .byp{{animation:byp {D}s linear infinite}}{kf('byp', [(0, 1), (50, 1), (52, .3), (70, .3), (72, 1), (100, 1)])}
-.lamp{{animation:lamp {D}s linear infinite}}{kf('lamp', [(0, LIME), (50, LIME), (52, '#52727a'), (70, '#52727a'), (72, LIME), (100, LIME)], 'fill')}
 .add{{animation:add 1.8s ease-in-out infinite}}@keyframes add{{50%{{stroke-opacity:.25}}}}
 """
     cards = ""
     for i, (ic, name, col) in enumerate(devices):
         x = 44 + i * pitch
         cls = {1: "d1", 2: "d2", 3: "byp"}.get(i, "")
-        lamp = f'<circle class="lamp" cx="{x + cw - 16}" cy="{y + 16}" r="5" fill="{LIME}"/>' if i == 3 else f'<circle cx="{x + cw - 16}" cy="{y + 16}" r="5" fill="{LIME}"/>'
         cards += (f'<g class="{cls}">{glass(x, y, cw, ch, 14, col)}'
                   f'<path d="M{x + 12} {y + 12}h14M{x + 12} {y + 17}h14M{x + 12} {y + 22}h14" stroke="#ffffff" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round"/>'
-                  f'{lamp}{icon(ic, x + cw / 2 - 24, y + 30, 48, col)}'
+                  f'{icon(ic, x + cw / 2 - 24, y + 30, 48, col)}'
                   f'{text(LABEL, name, 10, x + cw / 2, y + ch - 14, "#ffffff", "middle", 1)}</g>')
     ax = 44 + 5 * pitch
     cards += (f'<rect class="add" x="{ax}" y="{y}" width="{cw}" height="{ch}" rx="14" fill="none" stroke="url(#liquidH)" stroke-width="1.5" stroke-dasharray="6 7"/>'
@@ -57,7 +55,7 @@ def rack() -> str:
 <path d="M44 236H916" stroke="{LINE}" stroke-dasharray="2 6"/>
 {text(LABEL, "DRIFTOS", 14, 44, 274, LIME, spacing=2)}{text(BODY_R, "a rack of six devices on a track", 17, 146, 274, TEXT)}
 {cards}{nums}
-{text(BODY_R, "Drag a grip to reorder. Tap an indicator to bypass. Tap + ADD for an effect or a plug-in.", 16, 44, 468, MUTED)}
+{text(BODY_R, "Drag a grip to reorder. Tap a device to edit it. To bypass it, tap BYPASS first, then the device.", 16, 44, 468, MUTED)}
 """
     return frame(960, 540, "04", "Device Rack", "Stock FX1 and FX2 open as the first two devices of the rack.", body, css,
                  desc="Stock shows two effect slots, FX1 and FX2. DriftOS shows a rack of six device places: two devices swap places, one is bypassed, and the sixth place offers ADD.")

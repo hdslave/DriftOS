@@ -196,11 +196,11 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 | --- | --- |
 | Two insert effects on a track: FX1 and FX2. | A Device Rack of six devices on a track. Reorder them by dragging. Each device keeps its step locks, motion and modulation when it moves. |
 
-**Try it.** On TRACK MENU: drag a device by its grip to move it, tap its indicator to bypass it, tap its name to edit it, tap <kbd>+ ADD</kbd> to choose an effect.
+**Try it.** On TRACK MENU, tap a device to edit it or drag its grip to move it. Tap <kbd>+ ADD</kbd> to choose an effect. To bypass a device, tap <kbd>BYPASS</kbd> at the top of the screen, then tap the device. Tap <kbd>BYPASS</kbd> again to return to editing.
 
-<img src="img/shot-track-menu.webp" alt="The DriftOS TRACK MENU for a sample track. Between AMP ENVELOPE and MIXER sits a panel titled DEVICE CHAIN and marked 4 / 6. It holds four device cards: 1 TAPE ECHO, 2 LO-FI, 3 PLATE REVERB and 4 LIMITER. Each card has a grip and a lit dot. Below are the SEQUENCE strip and a MOTION strip that reads 1 PARAM, 64 STEPS." width="100%">
+<img src="img/shot-track-menu.webp" alt="TRACK MENU for the Drums track. DEVICE CHAIN shows four of six slots in use. TAPE ECHO, LO-FI, PLATE REVERB and LIMITER each have a grip at the top left. LO-FI is dimmed with an amber outline." width="100%">
 
-*Screenshot.* TRACK MENU with four of the six places in use. The screen labels the rack DEVICE CHAIN. Each card has its grip at the top left and its indicator at the top right.
+*Screenshot.* The DEVICE CHAIN on TRACK MENU. The dimmed name and amber outline show that LO-FI is bypassed.
 
 ### Seventeen more effects
 
@@ -578,7 +578,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 - DriftOS side: the project's [README](../../README.md) and source code, as of 9 December 2026.
 - Stock side: DriftOS's stock import and export code, the pages of Pioneer's manual that its source cites, and Pioneer DJ's [firmware 1.60 notes](https://www.pioneerdj.com/en/news/2019/toraiz-sp-16-firmware-update-ver-160).
 - Smaller changes: the same README and source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).
-- Screenshots: chapter 02's come from the DriftOS repository. The others were taken for this guide from DriftOS's Linux desktop build at commit `9604b5a`, which runs the same app, in its SP-16 CLASSIC theme, with test sounds generated for the purpose.
+- Chapter 02 uses images from the DriftOS repository. The TRACK MENU screenshot in chapter 04 comes from the DriftOS software renderer at `5d607b45` with a test project. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.
 - DriftOS changes often. Where this page and the app disagree, the app is right.
 
 ## About these pictures
@@ -597,11 +597,11 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 
 ### The screenshots
 
-`img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files are frames from
-DriftOS's Linux desktop build, which draws the same 800 × 480 screen as the instrument. TRACK MENU, both SELECT FX
-screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come from commit `8935218`; the others from commit `9604b5a`. Four
-of those, taken again at `8935218`, showed the same screen. They are 1280 × 768 because the window ran at 1.6 times that
-size, and they show the SP-16 CLASSIC theme, chosen under UTILITY › DISPLAY › THEME. To take them again:
+`img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
+at 1280 × 768. TRACK MENU was captured with `GuiHost::writeScreenshot` on a Linux headless build at `5d607b45` with
+four effects on track 1 and LO-FI bypassed. Both SELECT FX screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come
+from the Linux desktop build at `8935218`. The other frames come from `9604b5a`. To take them again on the desktop,
+choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 
 ```bash
 python3 docs/quest/tools/make_test_sounds.py <library>/Samples/Quest   # six computed test sounds, no recordings
