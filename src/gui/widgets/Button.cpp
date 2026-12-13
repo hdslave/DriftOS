@@ -11,14 +11,17 @@ namespace tk = ::gui::tokens;
 
 TextStyleId controlLabelStyle(const UiContext& ctx, std::string_view legend, float keyWidth)
 {
-    // A legend is set as large as its key allows and steps down a size at a time before it is shortened: from body-strong
-    // in every theme (SP-16 CLASSIC's key type), from value-s in DRIFTOS, which sets its keys larger.
+    // A legend is set as large as its key allows and steps down a size at a time before it is shortened: from
+    // body-strong in SP-16 CLASSIC and LIGHT (CLASSIC's key type), from value-s in DRIFTOS, which sets its keys larger,
+    // from label in DARK, whose flat keys keep one quiet legend size.
     const float room = keyWidth - 2 * tk::space[3];
     if (! ctx.measure)
         return TextStyleId::Label;
     if (ctx.palette.driftos)
         return fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
                         legend, room);
+    if (draw::flatFaces(ctx.palette)) // DARK: every legend and card title in one small-caps size, from label down
+        return fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, legend, room);
     return fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, legend, room);
 }
 
