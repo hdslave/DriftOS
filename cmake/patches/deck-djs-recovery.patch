@@ -1,0 +1,169 @@
+diff --git a/src/deck/platforms/sp16/audio/CodecGroup.cpp b/src/deck/platforms/sp16/audio/CodecGroup.cpp
+--- a/src/deck/platforms/sp16/audio/CodecGroup.cpp
++++ b/src/deck/platforms/sp16/audio/CodecGroup.cpp
+@@ -215,8 +215,6 @@ base::Result<void> CodecGroup::start(hal::AudioCallback& callback)
+     if (! t)
+         return base::Result<void>::failure("The audio thread cannot start", t.error().detail);
+     thread_ = std::move(t.value());
+-    if (options_.audioLive != nullptr)
+-        options_.audioLive->store(true, std::memory_order_release);
+     return {};
+ }
+
+@@ -227,6 +225,8 @@ void CodecGroup::stop()
+     quit_.store(true, std::memory_order_release);
+     if (thread_.joinable())
+         thread_.join();
++    if (options_.audioLive != nullptr) // a start may have completed while stop was joining
++        options_.audioLive->store(false, std::memory_order_release);
+     // Slaves first, MAIN (the clock master's stream) last; PHONES leaves MAIN's link before either stops.
+     if (linked_ && phones_)
+         snd_pcm_unlink(phones_->pcm);
+@@ -254,8 +254,9 @@ bool CodecGroup::reopen() noexcept
+     const auto period = static_cast<snd_pcm_uframes_t>(format_.periodFrames);
+     const auto periods = static_cast<unsigned>(format_.periods);
+     const bool djs = options_.djs1000;
+-    const bool phones = phones_ != nullptr, lineIn = lineIn_ != nullptr, send = send_ != nullptr,
+-               ret = return_ != nullptr;
++    // An unsuccessful MAIN reopen leaves every handle empty. Retry the original layout on each attempt.
++    const bool phones = format_.outputChannels > options_.phonesFirst(), lineIn = format_.inputChannels > 0;
++    const bool send = format_.outputChannels > io::kSendFirst, ret = format_.inputChannels > 2;
+     return_.reset();
+     send_.reset();
+     lineIn_.reset();
+@@ -325,6 +326,8 @@ bool CodecGroup::startStreams() noexcept
+     for (auto* p : {send_.get(), lineIn_.get(), return_.get()})
+         if (p != nullptr)
+             snd_pcm_start(p->pcm);
++    if (options_.audioLive != nullptr && ! quit_.load(std::memory_order_acquire))
++        options_.audioLive->store(true, std::memory_order_release);
+     return true;
+ }
+
+@@ -335,30 +338,26 @@ bool CodecGroup::writeMain() noexcept
+     int stalls = 0;
+     while (done < period)
+     {
+-        const auto n = snd_pcm_writei(main_->pcm, mainFrames(done), period - done);
+-        if (n >= 0)
++        if (quit_.load(std::memory_order_acquire))
++            return true;
++        auto n = snd_pcm_writei(main_->pcm, mainFrames(done), period - done);
++        if (n > 0)
+         {
+             done += static_cast<snd_pcm_uframes_t>(n);
++            stalls = 0;
+             continue;
+         }
+         if (n == -EINTR)
+             continue;
+-        if (n == -EAGAIN)
++        if (n == 0 || n == -EAGAIN)
+         {
+-            if (quit_.load(std::memory_order_acquire))
+-                return true; // stopping: the period is not needed any more
+-            // A full MAIN buffer: wait for room (poll, woken by the period interrupt) instead of retrying, which spun
+-            // the audio core at 100 % with the stream lock taking interrupts off. A wait that times out three times in a row is a stalled DMA.
+-            if (snd_pcm_wait(main_->pcm, 50) == 0 && ++stalls >= 3)
+-            {
+-                stalls = 0;
+-                lastError_.store(-EIO, std::memory_order_relaxed);
+-                errors_.fetch_add(1, std::memory_order_relaxed);
+-                if (! restartMain())
+-                    return false;
+-            }
+-            continue;
++            // A zero write made no progress either. Bound repeated timeouts and spurious ready notifications.
++            const int ready = snd_pcm_wait(main_->pcm, 50);
++            if (ready == -EINTR || (ready >= 0 && ++stalls < 3))
++                continue;
++            n = ready < 0 ? ready : -EIO;
+         }
++        stalls = 0;
+         lastError_.store(static_cast<int>(n), std::memory_order_relaxed);
+         if (n == -EPIPE || n == -ESTRPIPE)
+             xruns_.fetch_add(1, std::memory_order_relaxed);
+@@ -366,12 +365,15 @@ bool CodecGroup::writeMain() noexcept
+             errors_.fetch_add(1, std::memory_order_relaxed);
+         if (! restartMain())
+             return false; // the codec is gone
++        done = 0; // The old queue was discarded. Refill MAIN with the same full period as PHONES.
+     }
+     return true;
+ }
+
+ bool CodecGroup::restartMain() noexcept
+ {
++    if (options_.audioLive != nullptr)
++        options_.audioLive->store(false, std::memory_order_release);
+     // Any MAIN error (an xrun, a DMA timeout, -EIO, a stream left in a bad state) opens every stream again (reopen())
+     // and starts them together (startAll), a few times, before the device counts as lost. Restarts that follow each
+     // other within 100 ms leave the streams stopped (silent) a little longer each time instead of spinning. (The
+@@ -384,6 +386,7 @@ bool CodecGroup::restartMain() noexcept
+     {
+         if (reopen() && startAll())
+         {
++            pendingStart_ = false; // startAll also started a stream that failed on its first write
+             lastRestartNs_ = base::os::monotonicNs();
+             return true;
+         }
+@@ -461,12 +464,9 @@ void CodecGroup::run() noexcept
+     std::int64_t wake = base::os::monotonicNs();
+     while (! quit_.load(std::memory_order_acquire))
+     {
+-        if (pendingStart_) // the captures have not started: silence in
+-            for (int c = 0; c < format_.inputChannels; ++c)
+-            {
+-                float* in = buffers_.input(c);
+-                std::fill(in, in + frames, 0.0f);
+-            }
++        // Keep the callback layout fixed. A missing capture must never replay the previous input period.
++        if (pendingStart_ || (! lineIn_ && format_.inputChannels > 0) || (! return_ && format_.inputChannels > 2))
++            buffers_.clearInputs();
+         if (lineIn_ && ! pendingStart_)
+             readCapture(*lineIn_, lineBytes_.data(), 0, 1.0f);
+         if (return_ && ! pendingStart_)
+@@ -488,6 +488,15 @@ void CodecGroup::run() noexcept
+             io::packTdm(logical, frames, options_.map, options_.mainGain, tdm_.data(),
+                         options_.dither ? &dither_ : nullptr);
+         }
++        // MAIN waits for the shared period boundary. Writing PHONES before that wait can hit a full buffer.
++        if (! writeMain())
++        {
++            if (options_.audioLive != nullptr)
++                options_.audioLive->store(false, std::memory_order_release);
++            lost_.store(true, std::memory_order_release);
++            callback_->stopped();
++            return;
++        }
+         if (phones_)
+         {
+             const float knob =
+@@ -502,17 +511,9 @@ void CodecGroup::run() noexcept
+                         sendBytes_.data());
+             writeAux(*send_, sendBytes_.data());
+         }
+-        if (! writeMain())
+-        {
+-            if (options_.audioLive != nullptr)
+-                options_.audioLive->store(false, std::memory_order_release);
+-            lost_.store(true, std::memory_order_release);
+-            callback_->stopped();
+-            return;
+-        }
+         if (pendingStart_)
+         {
+-            // The first period is in behind the prefill (MAIN full, the others a period short of it): start now.
++            // All playback streams now have their first period behind the prefill.
+             pendingStart_ = false;
+             if (! startStreams() && ! restartMain())
+             {
+@@ -538,7 +539,7 @@ hal::AudioStats CodecGroup::stats() const noexcept
+     s.periods = periods_.load(std::memory_order_relaxed);
+     s.xruns = xruns_.load(std::memory_order_relaxed);
+     s.outputLatencyFrames = static_cast<std::int64_t>(format_.periodFrames) * format_.periods;
+-    s.inputLatencyFrames = lineIn_ ? format_.periodFrames : 0;
++    s.inputLatencyFrames = format_.inputChannels > 0 ? format_.periodFrames : 0;
+     s.load = load_.last();
+     s.auxDrops = auxDrops_.load(std::memory_order_relaxed);
+     s.captureGaps = captureGaps_.load(std::memory_order_relaxed);
