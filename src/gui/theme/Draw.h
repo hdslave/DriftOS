@@ -23,9 +23,7 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
             compactPair ? -2.4f : 0.0f);
 }
 
-// DARK (neither the Classic geometry nor LIGHT's outlines): flat charcoal faces with a hairline edge and no bevel or
-// lip, readouts printed straight on their key, the track colour and the accent ring the only strong outlines
-// (requested: "refine the dark theme to look more like this", a flat TRACK MENU reference).
+// DARK uses a single hairline edge. Classic and DRIFTOS share geometry, and LIGHT has outlined keys.
 inline bool flatFaces(const tk::Palette& p) noexcept
 {
     return ! p.classic && ! p.outlined;

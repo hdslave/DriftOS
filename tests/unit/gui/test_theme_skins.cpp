@@ -7,6 +7,8 @@
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
 #include "gui/theme/ThemeArt.h"
+#include "gui/widgets/Button.h"
+#include "gui/widgets/Toggle.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -135,6 +137,40 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
             CHECK(hueGap(okHue(trackColour(*s.palette, t)), hue) <= s.tolerance);
             CHECK(hueGap(okHue(gui::theme::trackIndicator(*s.palette, t)), hue) <= s.tolerance);
         }
+}
+
+TEST_CASE("theme.skins: only DARK has flat keys, small legends and no readout well", "[ui][theme]")
+{
+    using Style = gui::TextStyleId;
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Classic, Skin::DriftOS);
+    const auto& p = gui::theme::palette(skin);
+    gui::FocusState focus;
+    const gui::TextMeasure measure = [](Style, std::string_view) { return 60.0f; };
+    const gui::UiContext ctx {p, measure, 0, focus};
+    const auto expected = skin == Skin::Dark ? Style::Label : skin == Skin::DriftOS ? Style::ValueS : Style::BodyStrong;
+    CHECK(gui::controlLabelStyle(ctx, "BROWSE", 120) == expected);
+    CHECK(gui::controlLabelStyle(ctx, "BROWSE", 72) == Style::Caption);
+
+    gui::DrawList dl;
+    constexpr gui::RectF key {20, 20, 120, 48};
+    gui::draw::readoutWell(dl, p, key);
+    CHECK(dl.commands().empty() == (skin == Skin::Dark));
+    dl.clear();
+    gui::draw::controlFace(dl, p, key, p.surface2, tk::radiusM);
+    if (skin == Skin::Dark)
+    {
+        REQUIRE(dl.commands().size() == 2);
+        CHECK(dl.commands()[0].op == gui::DrawCmd::Op::Fill);
+        CHECK(dl.commands()[1].op == gui::DrawCmd::Op::Stroke);
+        CHECK(dl.commands()[1].argb == p.border);
+    }
+    else if (skin != Skin::Classic)
+        CHECK(dl.commands().size() > 2);
+
+    dl.clear();
+    gui::Toggle::draw(dl, ctx, key, {}, gui::Toggle::Lamp::FullWidth);
+    for (const auto& cmd : dl.commands())
+        CHECK(cmd.op != gui::DrawCmd::Op::Text);
 }
 
 TEST_CASE("theme.skins: rounded key edges follow the face and fade with it", "[ui][theme][render]")
