@@ -936,7 +936,7 @@ the boot menu's own ZIP and source archive, the exact tagged source archive, and
 CI requires all three platform builds and their smoke tests, including the same Mac app on Intel,
 before creating the draft. Keep both versions of the [Quest manual](docs/quest/README.md) current.
 Tags ending in `-alpha` or `-experimental` create draft prereleases. The app and package filenames carry
-the tag's version. For example, to reproduce `v0.0.5-alpha` locally, export `SP16_RELEASE_SUFFIX=-alpha`
+the tag's version. For example, to reproduce `v0.0.6-alpha` locally, export `SP16_RELEASE_SUFFIX=-alpha`
 before running the unit build and stick packager. The stick uses the `driftos` executable and paths.
 
 ### Desktop settings
