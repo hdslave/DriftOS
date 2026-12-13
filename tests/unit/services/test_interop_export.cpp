@@ -1918,3 +1918,58 @@ TEST_CASE("export: editing a trigger keeps another word's exact raw value", "[se
     CHECK(hit.slots[22] == record.slots[22]);
     CHECK(hit.slots[5] == record.slots[5]);
 }
+
+TEST_CASE("export: editing a locally numbered pattern in a mixed scene updates its original node",
+          "[services][interop][project-io]")
+{
+    const Node original {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+                         {{"SceneData1", {}, {{"PatternData", {{"Length", Var::ofInt(8)}}, {}},
+                                              {"PatternData17", {{"Length", Var::ofInt(16)}}, {}},
+                                              {"PatternData3", {{"Length", Var::ofInt(12)}}, {}}}}}};
+    const auto bytes = writeContainer(original);
+    auto opened = importPrj(bytes);
+    REQUIRE(opened);
+    auto& patterns = opened->project->scenes[1].patterns;
+    REQUIRE(patterns[0].length == 8);
+    REQUIRE(patterns[1].length == 16);
+    REQUIRE(patterns[3].length == 12);
+    patterns[0].length = 7;
+    patterns[1].length = 24;
+    patterns[2].length = 13; // absent from the sparse original
+    patterns[3].length = 32;
+    const auto saved = exportPrj(*opened->project, bytes);
+    REQUIRE(saved);
+    const auto tree = readContainer(saved.value());
+    REQUIRE(tree);
+    const auto* scene = child(tree.value(), "SceneData1");
+    REQUIRE(scene);
+    CHECK(child(*scene, "PatternData"));
+    CHECK_FALSE(child(*scene, "PatternData16"));
+    CHECK(child(*scene, "PatternData17"));
+    CHECK(child(*scene, "PatternData18")); // newly created
+    CHECK(child(*scene, "PatternData3"));
+    CHECK_FALSE(child(*scene, "PatternData19"));
+    const auto again = importPrj(saved.value());
+    REQUIRE(again);
+    CHECK(again->project->scenes[1].patterns[0].length == 7);
+    CHECK(again->project->scenes[1].patterns[1].length == 24);
+    CHECK(again->project->scenes[1].patterns[2].length == 13);
+    CHECK(again->project->scenes[1].patterns[3].length == 32);
+}
+
+TEST_CASE("export: a step lock outside the scene is omitted and reported", "[services][interop][project-io]")
+{
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {}}}};
+    auto project = importOf(stock);
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.setLock({0, 15, LockSlot::Volume, 77.0});
+    pattern.setLock({0, 16, LockSlot::Volume, 42.0});
+    auto saved = exportOf(*project, &stock);
+    CHECK(saved.report.toText().find("invalid track") != std::string::npos);
+    CHECK(saved.report.counts.locks == 1);
+    CHECK(saved.report.counts.droppedLocks == 1);
+    auto again = importOf(saved.tree);
+    const auto& locks = again->scenes[0].patterns[0].locks;
+    REQUIRE(locks.size() == 1);
+    CHECK(locks.front().track == 15);
+}

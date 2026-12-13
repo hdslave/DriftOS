@@ -131,7 +131,15 @@ struct Randomizer
                 fill(e);
         }
         else
+        {
             model::forEachField<T>([&](const auto& f) { if (pick()) fill(v.*(f.member)); });
+            if constexpr (std::is_same_v<T, model::StepLock>)
+            {
+                // The round-trip fixture uses valid coordinates. Damaged locks are tested separately.
+                v.track %= base::kTracks;
+                v.step %= base::kStepsPerPattern;
+            }
+        }
     }
 };
 
@@ -512,6 +520,12 @@ TEST_CASE("model codec: damaged control and lock identifiers cannot activate CC 
     CHECK(pattern->locks.empty());
     CHECK(report.damaged == 3);
     CHECK(report.unknownValues == 0);
+
+    // Values that do not fit in the model's byte must not turn into step or track zero.
+    fromCbor(cbor::Map {{5, cbor::Array {cbor::Map {{1, -1}}, cbor::Map {{2, 256}}, cbor::Map {{2, "broken"}}}}},
+             *pattern, report);
+    CHECK(pattern->locks.empty());
+    CHECK(report.damaged == 6);
 }
 
 TEST_CASE("model codec: a MIDI control of an unknown mode goes back to its default (off) as a whole",

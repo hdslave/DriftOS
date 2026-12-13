@@ -66,6 +66,7 @@ struct SequencePart
     explicit SequencePart(Shared& s) : sh(s) {}
     Shared& sh;
     gui::screens::SequenceView view;
+    gui::screens::SequenceControls stepControls;
     gui::screens::GenerateControls genControls;
     gui::screens::GenerateView genView;
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
@@ -78,6 +79,35 @@ struct SequencePart
                    : 0;
     }
 
+    void fillStepControls(gui::screens::SequenceControls& v, const model::Pattern& pat, const model::Track& track,
+                          std::size_t ti) const
+    {
+        v.projectGeneration = sh.bus().generation();
+        v.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
+        v.maxBars = sh.maxSteps() / base::kStepsPerBar;
+        const auto loop = model::trackloop::effectiveLoop(v.length, pat.loops.start[ti], pat.loops.length[ti]);
+        v.loopStart = loop.start;
+        v.loopLength = loop.length;
+        v.rate = static_cast<int>(pat.loops.rate[ti]);
+        v.reset = static_cast<int>(pat.loops.reset);
+        v.hasBursts = track.seq.gen.enabled && track.seq.gen.burst > 0 && ! pat.generatorFrozen(ti);
+        const auto& cells = pat.cells[ti];
+        for (std::size_t i = 0; i < cells.size(); ++i)
+        {
+            v.offsets[i] = cells[i].offset;
+            v.counts[i] = cells[i].retrig;
+        }
+    }
+
+    const gui::screens::SequenceControls* sequenceControls()
+    {
+        const auto& scene = sh.project().scenes[static_cast<std::size_t>(sh.scene())];
+        const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
+        const auto ti = static_cast<std::size_t>(sh.track());
+        fillStepControls(stepControls, pat, scene.tracks[ti], ti);
+        return &stepControls;
+    }
+
     const gui::screens::SequenceView* fill()
     {
         const auto& p = sh.project();
@@ -87,8 +117,7 @@ struct SequencePart
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         const auto& seq = track.seq;
         int slices = -1;
-        view.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
-        view.maxBars = sh.maxSteps() / base::kStepsPerBar;
+        fillStepControls(view, pat, track, static_cast<std::size_t>(t));
         view.programmed.reset();
         stepCounts.reset();
         view.stepOffsets.reset();
@@ -137,7 +166,7 @@ struct SequencePart
         }
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
-        fillLoop(pat, t);
+        fillPlayhead(pat, t);
         if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
             paintGenerative(seq);
         return &view;
@@ -168,8 +197,8 @@ struct SequencePart
         view.genCell = cellName(spec);
         view.genLength = engine::seq::cellSteps(spec, span);
         const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
-        const auto live = engine::seq::woggleAt(spec, view.genLength, now, pos.seed, pos.starts);
-        view.genHits = cellHits(spec, view.genLength, live.hitDelta);
+        const int delta = spec.woggle == 0 ? 0 : engine::seq::woggleAt(spec, view.genLength, now, pos.seed, pos.starts).hitDelta;
+        view.genHits = cellHits(spec, view.genLength, delta);
         view.genPart = spec.part;
         view.genRoute = spec.route;
         view.genWoggle = spec.woggle;
@@ -418,15 +447,11 @@ struct SequencePart
     }
 
     // POLYMETER: the track's loop, RATE and RESET; an own-grid track's playhead walks its own loop.
-    void fillLoop(const model::Pattern& pat, int t)
+    void fillPlayhead(const model::Pattern& pat, int t)
     {
         namespace tl = model::trackloop;
         const auto i = static_cast<std::size_t>(t);
-        const auto loop = tl::effectiveLoop(view.length, pat.loops.start[i], pat.loops.length[i]);
-        view.loopStart = loop.start;
-        view.loopLength = loop.length;
-        view.rate = static_cast<int>(pat.loops.rate[i]);
-        view.reset = static_cast<int>(pat.loops.reset);
+        const tl::Loop loop{view.loopStart, view.loopLength};
         if (view.playStep <= 0 || sh.ctx.engine == nullptr || ! tl::ownGrid(view.length, loop, pat.loops.rate[i]))
             return;
         const auto feed = sh.ctx.engine->feed();
@@ -497,6 +522,7 @@ struct SequencePart
 void registerSequence(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SequencePart>(sh);
+    r.addView("sequence.controls", [part] { return static_cast<const void*>(part->sequenceControls()); });
     r.addView("sequence", [part] { return static_cast<const void*>(part->fill()); });
     r.addView("generate.controls", [part] { return static_cast<const void*>(part->controls()); });
     r.addView("generate", [part] { return static_cast<const void*>(part->fillGenerate()); });

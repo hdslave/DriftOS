@@ -306,8 +306,16 @@ int run(hal::PlatformSettings settings)
     double volumesAtMs = 0;
 
     if (auto* panel = platform.panel())
+    {
         if (auto r = engine->attachPanel(*panel); ! r) // the pads' fast path to the engine (plan §7.3)
             APP_LOG_WARN("input", "panel: %s", r.error().message.c_str());
+        else if (const auto usb = platform.storage().usbMedia(); ! usb.verified || ! usb.roots.empty())
+        {
+            // The first normal lamp frame comes after project resume and plug-in discovery.
+            panel->setLamp(hal::Control::UsbConnect, {0, 255, 0}, 255);
+            panel->commitLamps();
+        }
+    }
 
     // The document: the last project (resume), autosave, the save at shutdown. Every applied change reaches the engine
     // (EngineSync), the opened project first. Without a document (document=0): a new project in a bare command bus.
@@ -553,6 +561,15 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
+        {
+            gui::MessageRequest notice;
+            notice.icon = gui::glyph::Kind::Caution;
+            notice.title = "PROJECT RECOVERY";
+            notice.lines = {warning};
+            notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
+            gui->shell().showMessage(std::move(notice));
+        }
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
@@ -714,7 +731,8 @@ int run(hal::PlatformSettings settings)
                 if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
                     gui->shell().showToast(*notice);
             const bool standbyRequested = standby.takeRequest();
-            const bool menuRequested = std::exchange(exitToBootmenu, false);
+            // A later input in the same batch can arm a take after the exit was accepted.
+            const bool menuRequested = std::exchange(exitToBootmenu, false) && gui && gui->allowBootmenuExit();
             if (standbyRequested || menuRequested)
             {
                 const bool byKey = std::exchange(standbyByKey, false);

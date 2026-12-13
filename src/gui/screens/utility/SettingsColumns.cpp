@@ -317,7 +317,7 @@ constexpr Setting kSettings[] = {
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
-    choice("spante.mode", "SPANTE 16 TRACKS", lSpante, 3),
+    choice("spante.mode", "SPante 16 TRACKS", lSpante, 3),
     integer("spante.ip1", "MAC IP 1", 0, 223, 0, &formatInteger),
     integer("spante.ip2", "MAC IP 2", 0, 255, 0, &formatInteger),
     integer("spante.ip3", "MAC IP 3", 0, 255, 0, &formatInteger),

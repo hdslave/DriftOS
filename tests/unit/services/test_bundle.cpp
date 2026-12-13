@@ -11,6 +11,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <thread>
 
@@ -275,11 +276,15 @@ TEST_CASE("bundle: values this build does not name are counted by chunk, and the
     CHECK(again.value().report.unknownValues == 1);
 }
 
-TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as the shown 0–50", "[services][bundle]")
+TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as the shown 0–50",
+          "[services][bundle][project-io]")
 {
     const auto dir = scratch("swing1");
     const auto bundle = dir / "Song.sixteen";
-    for (const auto& [stored, opens] : {std::pair {60, 20}, std::pair {75, 50}, std::pair {0, 0}})
+    for (const auto& [stored, opens] : {std::pair {60, 20}, std::pair {75, 50}, std::pair {0, 0}, std::pair {50, 0},
+                                        std::pair {-1, 0}, std::pair {49, 0}, std::pair {76, 50},
+                                        std::pair {std::numeric_limits<int>::min(), 0},
+                                        std::pair {std::numeric_limits<int>::max(), 50}})
     {
         auto p = sampleProject();
         p->settings.swing = stored; // as 0.2.1 wrote it (0 = never written: 0.2.1's default 50)
@@ -296,6 +301,7 @@ TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read 
         auto opened = openBundle(bundle);
         REQUIRE(opened.ok());
         CHECK(opened.value().project->settings.swing == opens);
+        CHECK(opened->report.damaged == (stored != 0 && (stored < 50 || stored > 75) ? 1 : 0));
         CHECK_FALSE(opened.value().readOnly);
     }
 }
@@ -587,4 +593,51 @@ TEST_CASE("bundle: a value set back to the member default reopens as set, not as
     CHECK(opened.value().project->scenes[2].colour == -1);
     CHECK(opened.value().project->scenes[1].tracks[7].colour == 7);
     CHECK(*opened.value().project == *p);
+}
+
+TEST_CASE("bundle: valid CBOR with a bad size or checksum keeps the affected chunk at defaults",
+          "[services][bundle][project-io]")
+{
+    const bool size = GENERATE(false, true);
+    const auto bundle = scratch(size ? "size" : "checksum") / "Song.sixteen";
+    const auto p = sampleProject();
+    REQUIRE(saveBundle(*p, bundle));
+    const auto file = (bundle / "scene-03.cbor").string();
+    const auto original = base::os::readFile(file);
+    REQUIRE(original);
+    auto scene = cbor::decode(original.value());
+    REQUIRE(scene);
+    scene->set(1, size ? "Shorter verse" : "Nerse");
+    const auto changed = cbor::encode(scene.value());
+    REQUIRE(cbor::decode(changed));
+    REQUIRE((changed.size() != fs::file_size(file)) == size);
+    REQUIRE(base::os::writeFileSynced(file, changed));
+    const auto opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened->report.damaged == 1);
+    CHECK(opened->project->scenes[2].name.empty());
+    CHECK(opened->project->scenes[2].tracks[4].type == model::TrackType::Sample);
+    CHECK(opened->project->settings.tempo == p->settings.tempo);
+    CHECK(opened->project->scenes[15] == p->scenes[15]);
+}
+
+TEST_CASE("bundle: invalid track and step numbers cannot redirect a lock to another track",
+          "[services][bundle][project-io]")
+{
+    const auto bundle = scratch("bad-lock") / "Song.sixteen";
+    auto p = model::newProject();
+    auto& pattern = p->scenes[0].patterns[0];
+    pattern.setLock({0, 15, model::LockSlot::Volume, 63.0});
+    pattern.setLock({0, 16, model::LockSlot::Volume, 62.0});
+    pattern.setLock({1, 255, model::LockSlot::Volume, 61.0});
+    pattern.setLock({128, 0, model::LockSlot::Volume, 60.0});
+    pattern.setLock({127, 0, model::LockSlot::Volume, 59.0});
+    REQUIRE(saveBundle(*p, bundle));
+    const auto opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened->report.damaged == 3);
+    const auto& locks = opened->project->scenes[0].patterns[0].locks;
+    REQUIRE(locks.size() == 2);
+    CHECK(locks.front() == pattern.locks.front());
+    CHECK(locks.back() == pattern.locks[3]);
 }

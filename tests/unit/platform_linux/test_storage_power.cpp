@@ -63,6 +63,7 @@ TEST_CASE("mountinfo lines are parsed, escapes decoded", "[platform_linux][stora
     CHECK(m[0].fileSystem == "ext4");
     CHECK(m[0].source == "/dev/nvme0n1p2");
     CHECK(m[3].mountPoint == "/media/anna/MY STICK");
+    CHECK(m[3].mountId == 41);
     CHECK(m[3].major == 8);
     CHECK(m[3].minor == 17);
     CHECK(m[4].fileSystem == "exfat"); // after two optional fields

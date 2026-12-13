@@ -180,6 +180,25 @@ TEST_CASE("GENERATE starts with three controls and reveals the selected modules"
     CHECK(shows("EUCLIDEAN"));
 }
 
+TEST_CASE("GENERATE shows the full Euclidean loop count even when the ring shows only 32 steps",
+          "[snapshot][generative]")
+{
+    gui::screens::GenerateView v;
+    v.length = 0;
+    v.patternLength = v.loopLength = v.effectiveLength = 64;
+    v.wheelSteps = 32;
+    v.partMasks[0] = 0x10001u;
+    snapshot::ShellFixture fx(false);
+    fx.views["generate"] = &v;
+    REQUIRE(fx.shell->open("track.generate"));
+    const auto& dl = fx.settle();
+    bool fullCount = false;
+    for (const auto& cmd : dl.commands())
+        if (cmd.op == gui::DrawCmd::Op::Text)
+            fullCount |= dl.textOf(cmd) == "4/64";
+    CHECK(fullCount);
+}
+
 TEST_CASE("GENERATE wheel follows a drag started on its rim and stays on the original track", "[snapshot][generative]")
 {
     snapshot::ShellFixture fx(false);

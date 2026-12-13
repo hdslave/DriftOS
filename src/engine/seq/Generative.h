@@ -1,6 +1,7 @@
 // GENERATE (model/Generative.h): the Euclidean cell and the clocked chaos that moves it. Pure, so the audio thread,
 // the sequence grid and TO STEPS all hear the same rhythm. No allocation, no hidden state: a step's result is a
-// function of the settings, the session seed, how many times the transport has started, and the step's clock.
+// function of the settings and the step's clock and, under SEED LINK only, the session seed and how many times the
+// transport has started.
 //
 //   cell     CELL EUCLID: hits placed by (i * hits) % length < hits, so a hit lands on step 0 and the rest are as
 //            even as the pair allows. LENGTH 0 uses the span the track is looping (the pattern, or its own loop).
@@ -15,6 +16,9 @@
 //            the generator sounds itself (on an empty or PARAM step), when the stepped sample is hot.
 //   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
+//   seed     SEED LINK (0) is one stream for every linked track, drawn anew on every PLAY and in every session.
+//            SEED 1–16 is a fixed stream of its own: the same chaos and RANDOM hits from every PLAY at the same
+//            place, after a reload, and in RENDER AUDIO.
 #pragma once
 
 #include "base/IntMath.h"
@@ -178,6 +182,15 @@ inline int bipolar(std::uint64_t h) noexcept
 {
     return static_cast<int>(h % 2001ull) - 1000; // −1000…1000
 }
+
+// The draw for `key`. Only SEED LINK hears the session seed and the transport starts; SEED 1–16 ignores both, so it
+// repeats on every PLAY, after a reload and offline.
+inline std::uint64_t draw(std::uint8_t streamSeed, std::uint64_t seed, std::uint64_t starts, std::uint64_t key) noexcept
+{
+    if (streamSeed != 0)
+        seed = starts = 0;
+    return mix64(seed ^ mix64(starts ^ mix64(key)));
+}
 } // namespace detail
 
 // True when step `index` of a cell of `steps` is a hit of `part` (0 body, 1 echo, 2 ghost, 3 half).
@@ -208,7 +221,7 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
     const int pos = static_cast<int>(clock - bucket * period);
     const auto sample = [&](long long index, std::uint64_t salt) noexcept {
         const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
-        return detail::bipolar(detail::mix64(seed ^ detail::mix64(starts ^ detail::mix64(key))));
+        return detail::bipolar(detail::draw(spec.seed, seed, starts, key));
     };
     const int next = sample(bucket + 1, 0);
     int w = next;
@@ -269,7 +282,7 @@ inline bool chance(const GenSpec& spec, int hits, int steps, GenClock clock, std
     const auto whole = base::floorDivNear(clock.tick, static_cast<std::int64_t>(GenClock::kTicks));
     const auto fraction = static_cast<std::uint64_t>(clock.tick - whole * GenClock::kTicks);
     const auto key = static_cast<std::uint64_t>(whole) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ (fraction << 56);
-    const auto h = mix64(seed ^ mix64(starts ^ mix64(key ^ 0x52A9D0Full)));
+    const auto h = draw(spec.seed, seed, starts, key ^ 0x52A9D0Full);
     return static_cast<int>(h % static_cast<std::uint64_t>(steps)) < hits;
 }
 } // namespace detail

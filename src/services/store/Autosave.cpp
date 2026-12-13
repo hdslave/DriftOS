@@ -88,6 +88,10 @@ std::optional<Autosave::Header> Autosave::readHeader(const fs::path& copy)
         h.project = fs::path(p->asText());
     if (const auto* b = m.find(4); b != nullptr && b->isInt())
         h.base = static_cast<std::uint32_t>(b->asInt());
+    if (const auto* bits = m.find(5); bits != nullptr && bits->isInt() && bits->asInt() > 0)
+        h.protection.damagedChunks = static_cast<unsigned long long>(bits->asInt());
+    if (const auto* ro = m.find(6))
+        h.protection.readOnly = ro->asBool();
     return h;
 }
 
@@ -110,6 +114,7 @@ void Autosave::setTarget(std::string name, fs::path bundle)
     name_ = name.empty() ? std::string("untitled") : std::move(name);
     bundle_ = std::move(bundle);
     base_ = stampOf(bundle_);
+    protection_ = {};
     pending_ = {};
     pendingSinceMs_.reset();
     full_ = true;
@@ -157,6 +162,10 @@ std::shared_ptr<Autosave::Job> Autosave::prepare()
     header.set(2, cbor::Value(name_));
     header.set(3, cbor::Value(bundle_.string()));
     header.set(4, cbor::Value(static_cast<std::int64_t>(base_)));
+    if (protection_.damagedChunks.any())
+        header.set(5, protection_.damagedChunks.to_ullong());
+    if (protection_.readOnly)
+        header.set(6, true);
     job->options.extraFiles.push_back({kHeaderFile, cbor::encode(header)});
     pending_ = {};
     full_ = false;

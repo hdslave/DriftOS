@@ -57,6 +57,29 @@ struct Fixture
 };
 } // namespace
 
+TEST_CASE("lib.preview: USB reads stay busy through cancellation until worker completion", "[library][preview]")
+{
+    Fixture f;
+    const auto a = writeSample(f.tmp / "usb1/a.wav", 1000, 100);
+    const auto b = writeSample(f.tmp / "usb10/b.wav", 2000, 200);
+    f.preview.focus(a);
+    CHECK_FALSE(f.preview.loadingFrom(a.parent_path().string())); // debounce
+    f.now += PreviewService::kDebounceMs;
+    f.preview.tick();
+    CHECK(f.preview.loadingFrom(a.parent_path().string()));
+    CHECK_FALSE(f.preview.loadingFrom(b.parent_path().string()));
+    f.preview.focus(b);
+    f.now += PreviewService::kDebounceMs;
+    f.preview.tick();
+    CHECK(f.preview.loadingFrom(a.parent_path().string()));
+    CHECK(f.preview.loadingFrom(b.parent_path().string()));
+    f.preview.stop();
+    CHECK(f.preview.loadingFrom(b.parent_path().string()));
+    f.workers.drain();
+    CHECK_FALSE(f.preview.loadingFrom(f.tmp.dir().string()));
+    CHECK(f.engine.installed == nullptr);
+}
+
 TEST_CASE("lib.preview: debounced focus, cancel on refocus, stop", "[library][preview]")
 {
     Fixture f;
@@ -127,6 +150,7 @@ TEST_CASE("lib.preview: PREVIEW off is silent, switching it on plays at once; po
     f.now = 2200;
     f.preview.tick();
     CHECK(f.engine.installed == pooled.get());
+    CHECK_FALSE(f.preview.loadingFrom(f.tmp.dir().string()));
     f.preview.tick();
     CHECK(f.preview.ownedBuffers() == 0);
 

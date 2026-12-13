@@ -75,7 +75,9 @@ int main(void) {
     assert(file >= 0);
     assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, link_fds) == 0);
     for (int mute = 0; mute <= 1; ++mute) {
-        uint8_t f[FRAME] = {2, 74, 12, 3, [99] = 32, [102] = (uint8_t)mute, [110] = 4, [119] = 0xaa};
+        /* USB CONNECT may be lit when DriftOS hands the frame to the launcher. */
+        uint8_t f[FRAME] = {2, 74, 12, 3, [99] = 32, [101] = (uint8_t)!mute, [102] = (uint8_t)mute,
+                            [110] = 4, [119] = 0xaa};
         seal(f);
         assert(pwrite(file, f, FRAME, 0) == FRAME);
         sent = timer_writes = 0;

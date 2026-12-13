@@ -30,6 +30,13 @@ inline constexpr std::string_view kBundlePrefix = "$Bundle";
 inline constexpr std::string_view kExtPrefix = "$Ext:";
 inline constexpr std::string_view kBundleSamplesFolder = "samples";
 
+// Normalised paths on the message thread. No filesystem work while polling sample activity.
+inline bool sampleUnderRoot(std::string_view file, std::string_view root) noexcept
+{
+    return ! root.empty() && file.size() > root.size() && file.starts_with(root) &&
+           (root.back() == '/' || file[root.size()] == '/');
+}
+
 enum class LocationKind : std::uint8_t
 {
     Library,

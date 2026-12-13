@@ -271,6 +271,8 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(len(fields), 10)
         self.assertEqual(fields[8:], [DISPLAY, APP_ID])
         self.assertNotEqual(fields[3], fields[6])
+        menu_docs = (ROOT / "tools/launch-transition/README.md").read_text()
+        self.assertIn(f"(https://github.com/{fields[1]}/releases/tag/{fields[2]})", menu_docs)
 
     def test_accepts_plugin_with_its_files_in_its_own_folder(self):
         self.set_release(extra=[("Plugins/", b""), ("Plugins/Test-docs/", b"")],

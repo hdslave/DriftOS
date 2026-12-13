@@ -9,21 +9,32 @@
 #include "base/StepMask.h"
 
 #include <array>
+#include <cstdint>
 #include <string_view>
 
 namespace gui::screens
 {
-struct SequenceView
+// "sequence.controls" supplies the strip between draws without rebuilding the generated grid.
+// The stored offsets and counts are fallbacks when the step has no explicit lock.
+struct SequenceControls
 {
-    int length = kStepsPerBar;                                 // pattern length in steps (4–128)
-    std::array<StepCellView, base::kStepsPerPattern> cells {}; // the selected track's steps (0-based)
-    int playStep = 0;                                          // 1–128 while the transport plays this pattern, 0 = none
-    float playFraction = 0;                                    // position inside the playing step 0–1
-    int sliceCount = 0;                                        // playable slices in the selected sample
+    std::uint64_t projectGeneration = 0;
+    int length = kStepsPerBar;          // pattern length in steps (4–128)
     int maxBars = base::kBarsPerPattern; // BAR MODE: 4 in 4 BARS (SHIFT shows no BAR5–BAR8, LENGTH stops at 64)
     // POLYMETER: the selected track's loop (first step 0-based, steps), RATE (0 1/32 … 5 1/4, 2 = 1/16) and the
     // pattern's RESET (0 FREE, 1 PATTERN, 2–6 = 1, 2, 4, 8, 16 BARS). playStep follows the track's own loop.
     int loopStart = 0, loopLength = kStepsPerBar, rate = 2, reset = 0;
+    std::array<std::int8_t, base::kStepsPerPattern> offsets {};
+    std::array<std::uint8_t, base::kStepsPerPattern> counts {};
+    bool hasBursts = false;
+};
+
+struct SequenceView : SequenceControls
+{
+    std::array<StepCellView, base::kStepsPerPattern> cells {}; // the selected track's steps (0-based)
+    int playStep = 0;                                          // 1–128 while the transport plays this pattern, 0 = none
+    float playFraction = 0;                                    // position inside the playing step 0–1
+    int sliceCount = 0;                                        // playable slices in the selected sample
     // GENERATE: the grid shows the rhythm the track will play. `programmed` is the stored triggers underneath it
     // (bit s = step s holds one), so CLEAR still counts those.
     bool generative = false;
