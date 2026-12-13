@@ -111,7 +111,7 @@ TEST_CASE("render: a muted track's stem repeats the same step LFO decisions", "[
     t.seq.probability = 0;
     t.lfo.triggerMode = model::LfoTriggerMode::Free;
     t.lfo.sync = true;
-    t.lfo.speed = model::lfo::syncDivisionKnob(8); // eight steps
+    t.lfo.speed = static_cast<double>(model::lfo::syncDivisionKnob(8)); // eight steps
     t.lfo.shape = model::LfoShape::Square;
     t.lfo.destination = "track.mute";
     t.lfo.depth = 127;

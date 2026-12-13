@@ -1132,7 +1132,7 @@ TEST_CASE("FREEZE TO PATTERN: echoes keep sounding on steps the source LFO would
     tr.lfo.shape = model::LfoShape::Square;
     tr.lfo.triggerMode = model::LfoTriggerMode::Free;
     tr.lfo.sync = true;
-    tr.lfo.speed = model::lfo::syncDivisionKnob(11); // two sixteenths
+    tr.lfo.speed = static_cast<double>(model::lfo::syncDivisionKnob(11)); // two sixteenths
     tr.lfo.destination = "seq.probability";
     tr.lfo.depth = 127;
     tr.lfo.destination2 = "track.mute";
@@ -1185,7 +1185,7 @@ TEST_CASE("FREEZE TO PATTERN: keep the sync phase and the fill after two silent 
     l.shape = model::LfoShape::Square;
     l.triggerMode = model::LfoTriggerMode::Free;
     l.sync = true;
-    l.speed = model::lfo::syncDivisionKnob(10); // a three-step cycle against a sixteen-step pattern
+    l.speed = static_cast<double>(model::lfo::syncDivisionKnob(10)); // a three-step cycle against a sixteen-step pattern
     step(*p, 0);
     slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
     auto f = mfx::freezeToPattern(*p, 0, 0, 0);
@@ -1209,7 +1209,7 @@ TEST_CASE("FREEZE TO PATTERN: a DEPTH lock can enable step probability from zero
     l.depth = 0;
     l.shape = model::LfoShape::Square;
     l.sync = true;
-    l.speed = model::lfo::syncDivisionKnob(9); // four steps
+    l.speed = static_cast<double>(model::lfo::syncDivisionKnob(9)); // four steps
     step(*p, 0);
     step(*p, 1);
     auto& pat = p->scenes[0].patterns[0];
@@ -1233,7 +1233,7 @@ TEST_CASE("FREEZE TO PATTERN: an LFO longer than BAR MODE prints a finite take",
     l.depth2 = -64;
     l.shape = model::LfoShape::Square;
     l.sync = true;
-    l.speed = model::lfo::syncDivisionKnob(GENERATE(0, 2)); // 512 or 128 steps
+    l.speed = static_cast<double>(model::lfo::syncDivisionKnob(GENERATE(0, 2))); // 512 or 128 steps
     step(*p, 0);
     slot(*p, 0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 7}});
     auto f = mfx::freezeToPattern(*p, 0, 0, 0, false, 64);

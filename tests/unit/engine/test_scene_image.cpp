@@ -233,7 +233,7 @@ TEST_CASE("step LFO: only winning steps reach the router on both grids, includin
         lfo.shape = model::LfoShape::Square;
         lfo.triggerMode = model::LfoTriggerMode::Free;
         lfo.sync = true;
-        lfo.speed = model::lfo::syncDivisionKnob(11); // + on steps 1, 3, ... / - on 2, 4, ...
+        lfo.speed = static_cast<double>(model::lfo::syncDivisionKnob(11)); // + on steps 1, 3, ... / - on 2, 4, ...
         lfo.depth = 127;
         if (own)
             pat.loops.length[t] = 8;
@@ -311,7 +311,7 @@ TEST_CASE("step LFO: mid-block MIDI Start keeps zero crossings open", "[engine][
         lfo.shape = model::LfoShape::Triangle;
         lfo.sync = t == 0;
         // At 120 BPM these land on zero every sixteenth (two steps per cycle, or 16 Hz).
-        lfo.speed = lfo.sync ? model::lfo::syncDivisionKnob(11) : 0.0f;
+        lfo.speed = lfo.sync ? static_cast<double>(model::lfo::syncDivisionKnob(11)) : 0.0;
         lfo.depth = 127;
         for (int s = 0; s < 4; ++s)
             pat.cells[t][s].trig = model::Trig::Full;
