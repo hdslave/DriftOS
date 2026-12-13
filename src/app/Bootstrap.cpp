@@ -25,6 +25,7 @@
 #include "app/TestTone.h"
 #include "app/UtilitySync.h"
 #include "app/WaveTables.h"
+#include "app/WebDisplay.h"
 #include "base/Log.h"
 #include "base/os/Cpu.h"
 #include "base/os/Os.h"
@@ -525,6 +526,7 @@ int run(hal::PlatformSettings settings)
     AnalogFilterCv filterCv;
     auto* filterBoard = audio ? audio->analogLoop() : nullptr;
     const bool hasCvWriter = filterBoard && filterCv.start(map, engine->engine(), *filterBoard);
+    WebDisplay web(map, unit ? "eth0" : get(settings, "network_interface"));
     std::unique_ptr<GuiHost> gui;
     if (get(settings, "gui", "1") != "0")
     {
@@ -552,6 +554,7 @@ int run(hal::PlatformSettings settings)
         context.keys = keys;
         context.strip = &strip;
         context.power = &power;
+        context.webDisplay = &web;
         context.plugins = plugins.get();
         // Built-in effect presets live beside the shared plug-in presets.
         if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
@@ -574,8 +577,16 @@ int run(hal::PlatformSettings settings)
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
-        loop.setTouchHook([&gui, now](const hal::TouchEvent& t) { gui->touch(t, now()); });
-        loop.setDrawHook([&gui, now](hal::RenderSurface& s) { return gui->frame(s, now()); });
+        loop.setTouchHook([&gui, &web, now](const hal::TouchEvent& t) {
+            web.localTouch(*gui, t);
+            gui->touch(t, now());
+        });
+        loop.setDrawHook([&gui, &web, now](hal::RenderSurface& s) {
+            web.pump(*gui);
+            const bool drew = gui->frame(s, now());
+            web.capture(*gui); // a browser can join while the local screen is idle
+            return drew;
+        });
         loop.setIdlePredicate([&gui] { return gui->canIdle(); });
         gui->shell().setDspLoadSource(
             [&audio]

@@ -55,6 +55,7 @@ class PluginHost;
 class PowerHost;
 class SampleHost;
 class SettingsValues;
+class WebDisplay;
 struct StripLive;
 
 // What an area's providers may reach. Pointers may be null (no engine without a device is still an engine; no document
@@ -84,6 +85,7 @@ struct AppContext
     std::function<std::string()> projectChangeBlocked;
     std::map<std::string, std::string, std::less<>> audioOverrides;
     std::function<std::string()> spanteStatus;
+    WebDisplay* webDisplay = nullptr;
     std::function<void()> exitToBootmenu;
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
     std::function<bool(const std::filesystem::path&)> openChop;

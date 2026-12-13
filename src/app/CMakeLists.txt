@@ -4,7 +4,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       MidiHost.cpp LinkSync.cpp AudioBeatSync.cpp ExtAudioHost.cpp UtilitySync.cpp PluginHost.cpp PluginPresets.cpp FxPresetSource.cpp
                       ControllerHost.cpp ControllerProfiles.cpp
                       PowerHost.cpp TemperatureReadout.cpp TouchCalibrate.cpp SampleVolumes.cpp FirstFrameReceipt.cpp
-                      StandbyHandoff.cpp WaveTables.cpp
+                      StandbyHandoff.cpp WaveTables.cpp WebDisplay.cpp
                       units/djs1000/DeckTempo.cpp units/djs1000/DjsSection.cpp
                       views/FrameArea.cpp views/SystemArea.cpp views/TrackArea.cpp views/system/Controllers.cpp
                       views/system/Files.cpp views/system/Chop.cpp views/system/ChopStretch.cpp views/system/ChopWaveform.cpp views/FolderCounts.cpp
@@ -15,7 +15,7 @@ app_module(app SOURCES AnalogFilterCv.cpp Settings.cpp Bootstrap.cpp Document.cp
                       views/track/PluginPage.cpp views/track/PluginFx.cpp views/track/PluginXy.cpp views/track/MidiFx.cpp views/track/SendHint.cpp views/track/TrackLive.cpp
            DEPS app::platform app::services app::edit app::params app::domain app::surface app::gui app::engine
                 app::midi app::sync app::audio app::plugin)
-target_link_libraries(app_app PRIVATE Ableton::Link)
+target_link_libraries(app_app PRIVATE Ableton::Link app::zlib)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # GCC 13 diagnoses the inlined comparison of Asio's erased executors as a possible null dereference.
     set_source_files_properties(LinkSync.cpp PROPERTIES COMPILE_OPTIONS "-Wno-error=null-dereference")
