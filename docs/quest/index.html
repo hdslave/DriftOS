@@ -368,6 +368,8 @@ figure.shot.screen figcaption .lab{color:var(--lime)}
 .roster b a{color:inherit;text-decoration:none}
 .roster b a:hover,.roster b a:focus-visible{text-decoration:underline;text-decoration-color:var(--lime)}
 .roster .role{display:block;margin-top:9px;font-size:10.5px;color:var(--muted)}
+.roster .lead{grid-column:1/-1}
+.roster .did{margin:10px 0 0;max-width:62ch;color:var(--text);font-size:15px;line-height:1.55}
 .sources{margin-top:32px}
 .sources h3{margin-bottom:10px}
 .sources ul{margin:0;padding-left:18px;columns:2 340px;column-gap:48px;font-size:16px;color:var(--muted);line-height:1.55}
@@ -420,6 +422,8 @@ footer p + p{margin-top:8px}
   .legend li{border-radius:14px;flex-wrap:wrap;gap:2px 10px}
   .roster{grid-template-columns:1fr;gap:8px}
   .roster li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:13px 16px 12px}
+  .roster .lead{flex-wrap:wrap}
+  .roster .lead .did{flex-basis:100%;margin-top:4px}
   .roster .role{margin-top:0;flex:none}
   .shore{height:150px}
 }
@@ -427,6 +431,13 @@ footer p + p{margin-top:8px}
   .roster li{display:block}
   .roster .role{margin-top:7px}
 }
+
+/* live water: a WebGL pool floor (refraction caustics with a rainbow edge, light shafts, drifting motes)
+   drawn behind everything at reduced resolution; the drifting tiles above stay as the fallback */
+.water canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 2.4s ease}
+.water.gl canvas{opacity:1}
+.water.gl i,.water.gl b{display:none}
+.water.gl{--pools:radial-gradient(92vw 90vh at 96% 76%,#000,transparent 76%),radial-gradient(70vw 64vh at -4% 102%,rgba(0,0,0,.9),transparent 72%),radial-gradient(62vw 50vh at 102% -2%,rgba(0,0,0,.75),transparent 72%),linear-gradient(rgba(0,0,0,.3),rgba(0,0,0,.3))}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   *,*::before,*::after{animation:none!important;transition:none!important}
@@ -1214,7 +1225,7 @@ footer p + p{margin-top:8px}
   <div class="people" id="credits">
     <h3>Contributors</h3>
     <ul class="roster">
-      <li><b><a href="https://github.com/hdslave">hdslave</a></b><span class="lab role">Maintainer</span></li>
+      <li class="lead"><b><a href="https://github.com/hdslave">hdslave</a></b><span class="lab role">Maintainer</span><p class="did">Built DriftOS, porting and combining freesp16, LiveSP16 and EMBER16. Created DriftNet and SPante. Started freesp16's plug-in tracks branch.</p></li>
       <li><b><a href="https://github.com/tristantinus">tristantinus</a></b><span class="lab role">Contributor</span></li>
       <li><b><a href="https://github.com/labestiaroot">Labestia</a></b><span class="lab role">Contributor</span></li>
       <li><b><a href="https://github.com/technopop47">technopop47</a></b><span class="lab role">Contributor</span></li>
@@ -1301,6 +1312,79 @@ footer p + p{margin-top:8px}
   }
   bStock.addEventListener("click", function () { setMode("stock"); });
   bDrift.addEventListener("click", function () { setMode("driftos"); });
+
+  // ── the water: a pool floor drawn live (skipped with reduced motion or without WebGL) ──────────────────────────
+  (function water() {
+    var host = document.querySelector(".water");
+    if (!host || reduce) return;
+    var cv = document.createElement("canvas"), gl;
+    var opt = { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, powerPreference: "low-power" };
+    try { gl = cv.getContext("webgl", opt) || cv.getContext("experimental-webgl", opt); } catch (e) {}
+    if (!gl) return;
+    var VS = "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
+    var FS = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+      "uniform vec2 R;uniform float T,S;" +
+      "float h1(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}" +
+      "float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}" +
+      // the water surface: crossing swells plus a little noise
+      "float H(vec2 p,float t){p+=.35*vec2(sin(p.y*.7+t*.21),sin(p.x*.6-t*.17));float s=0.;" + /* seven swells from spread-out directions */
+      "for(int i=0;i<7;i++){float fi=float(i),a=.4+fi*2.39996;s+=sin(dot(p,vec2(cos(a),sin(a)))*(1.+.13*fi)+t*(.6+.11*fi)*(mod(fi,2.)*2.-1.))/(1.+.25*fi);}return s;}" +
+      "void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;float t=T;vec2 p=uv*22.+vec2(0.,S*7.);" +
+      "float e=.03,c=H(p,t),hx1=H(p+vec2(e,0.),t),hx0=H(p-vec2(e,0.),t),hy1=H(p+vec2(0.,e),t),hy0=H(p-vec2(0.,e),t);" +
+      "float hxy=(H(p+vec2(e,e),t)-H(p+vec2(e,-e),t)-H(p+vec2(-e,e),t)+H(p-vec2(e,e),t))/(4.*e*e);" +
+      "float hxx=(hx1+hx0-2.*c)/(e*e),hyy=(hy1+hy0-2.*c)/(e*e);" +
+      // light refracted to the floor gathers where the surface focuses it; each colour bends a little differently
+      "vec3 k=vec3(.56,.6,.64);vec3 J=1.+k*(hxx+hyy)+k*k*(hxx*hyy-hxy*hxy);vec3 I=1./max(abs(J),vec3(.035));" +
+      "I=pow(I,vec3(1.3))*.018+.011;" +
+      "vec3 pool=vec3(I.r*.5,I.g*.9,I.b);pool+=vec3(.77,.93,.13)*smoothstep(.5,1.2,I.g)*.18;" +
+      // light shafts from the surface, fading with depth
+      "float y=gl_FragCoord.y/R.y;float sx=(uv.x+uv.y*.42)*4.2;float sh=n(vec2(sx,t*.06))*n(vec2(sx*2.3+3.,t*.09));" +
+      "vec3 shafts=vec3(.45,.86,.95)*pow(sh,2.2)*.5*smoothstep(.05,1.,y);" +
+      // motes drifting up through the water, two depths
+      "vec3 motes=vec3(0.);for(int L=0;L<2;L++){float sc=7.+float(L)*6.;vec2 g=uv*sc+vec2(0.,t*(.05+.04*float(L))+S*sc*.12);vec2 id=floor(g),f=fract(g)-.5;" +
+      "float r=h1(id+float(L)*17.);vec2 o=vec2(h1(id+3.1),h1(id+7.7))-.5;float d=length(f-o*.7);" +
+      "motes+=vec3(.7,1.,.95)*step(.82,r)*(1.-smoothstep(.0,.06-.02*float(L),d))*(.35+.65*sin(t*1.3+r*40.));}" +
+      "vec3 col=pool*(.55+.45*y)+shafts+max(motes,0.)*.5;" +
+      "col*=vec3(.62,.92,1.);" +
+      "col+=(h1(gl_FragCoord.xy+fract(t))-.5)/255.;" +
+      "float a=clamp(max(col.r,max(col.g,col.b)),0.,1.);gl_FragColor=vec4(min(col,vec3(a)),a);}";
+    function sh(type, src) { var o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw 0; return o; }
+    var pr;
+    try {
+      pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
+      gl.bindAttribLocation(pr, 0, "a"); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw 0;
+    } catch (e) { return; }
+    var uR = gl.getUniformLocation(pr, "R"), uT = gl.getUniformLocation(pr, "T"), uS = gl.getUniformLocation(pr, "S");
+    var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.useProgram(pr); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    var narrow = window.matchMedia("(max-width: 640px)").matches || (navigator.hardwareConcurrency || 8) <= 4;
+    var scale = narrow ? 0.38 : 0.5, fps = narrow ? 24 : 30, w = 0, h = 0, t0 = performance.now(), last = 0, raf = 0, slow = 0;
+    function size(force) {
+      var W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
+      if (!force && W === w && Math.abs(H - h) < h * 0.2) return false; // the address bar sliding on phones only stretches it
+      w = cv.width = W; h = cv.height = H; gl.viewport(0, 0, w, h); return true;
+    }
+    function draw(now) {
+      gl.uniform2f(uR, w, h); gl.uniform1f(uT, ((now - t0) / 1000) * 0.55 % 2000); gl.uniform1f(uS, (window.scrollY || 0) * 0.0006);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    function loop(now) {
+      raf = requestAnimationFrame(loop);
+      if (now - last < 1000 / fps - 2) return;
+      last = now;
+      var a = performance.now(); draw(now);
+      if (performance.now() - a > 12 && ++slow > 20 && scale > 0.25) { scale -= 0.08; slow = 0; size(true); } // a slow device draws fewer pixels
+    }
+    host.insertBefore(cv, host.firstChild);
+    size(true); draw(performance.now()); host.classList.add("gl");
+    var rt;
+    addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (size(false)) draw(performance.now()); }, 150); }, { passive: true });
+    function run() { cancelAnimationFrame(raf); raf = 0; if (!document.hidden) raf = requestAnimationFrame(loop); }
+    document.addEventListener("visibilitychange", run);
+    cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); cancelAnimationFrame(raf); host.classList.remove("gl"); });
+    run();
+  })();
 })();
 </script>
 </body>

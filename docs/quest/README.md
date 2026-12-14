@@ -583,7 +583,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 
 ## Contributors
 
-- [hdslave](https://github.com/hdslave) (maintainer)
+- [hdslave](https://github.com/hdslave) (maintainer) built DriftOS, porting and combining features from freesp16, LiveSP16 and EMBER16, created DriftNet and SPante, and started freesp16's plug-in tracks branch.
 - [tristantinus](https://github.com/tristantinus)
 - [Labestia](https://github.com/labestiaroot)
 - [technopop47](https://github.com/technopop47)
