@@ -193,14 +193,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   and PLUGIN tracks, and on a POLYMETER track's own steps. Every start rolls again. RENDER AUDIO rolls the same way on
   every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
 - **GENERATE**, a rhythm generator for each track on SEQUENCE. Tap GENERATE on the STEP / GENERATE switch or the
-  knob strip tab. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a
-  Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a
+  knob strip tab. SHIFT + strip HOLD opens and closes it from any screen. STEP returns to SEQUENCE, and BACK to the
+  screen GENERATE was opened from. It starts off, showing a Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a
   LENGTH of 0 follows the track's loop, and tapping the ring sets the rotation. Tap GEN OFF or the ring's centre to
   hear it. PLAY uses the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between
   them: change the route on screen or with SHIFT + knob 4. **+ ZULARIC** opens a library of traditional timelines
   (SON, RUMBA, BOSSA, BEMBE and more) and dance figures (TRESILLO, FOUR FLOOR, BACKBEAT and more), or RANDOM, which
   gives each step a chance of HITS in LENGTH. Change CELL with the arrows or SHIFT + knob 6, and turn knob 4 for
-  BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **+ WOGGLE CLOCK MOD** moves the hit count, rotation
+  BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **WOGGLE CLOCK MOD** (**+ WOGGLE** while ZULARIC is open) moves the hit count, rotation
   and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Hold SHIFT for
   SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 5 sets SEED.
   At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own
@@ -486,8 +486,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LiveSP16 v2 core**: labestiaroot's audio and display fixes, touch-strip REPEAT targeting, MIDI queue
   handoff, and return to the boot menu, adapted for DriftOS.
   [LiveSP16](https://github.com/labestiaroot/livesp16) · [Core tracking](UPSTREAM.md)
-- **Shutdown through the boot menu**: rear POWER saves the open project for the next start, checks the writes, and
-  lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
+- **Shutdown through the boot menu**: rear POWER writes unsaved changes to the recovery copy and notes the open
+  project for the next start, checks the writes, and lets the boot menu unmount the stick before cutting power ([below](#run-on-the-sp-16)).
 - **VHS launch transition**: the VHS boot menu plays rolling VHS tracking, static, and a fade into HOME
   when the sampler's first frame is ready. The stick package installs it. [Set up a stick](#run-on-the-sp-16).
 - **For developers**: `tools/quick-tests.py` builds and runs only the tests a change touches, and CI also makes the
@@ -696,7 +696,7 @@ Quiet audio on a working return stays filtered.
 
 On the SP-16 and DJS-1000, an insert or send effect sleeps when its input has stayed below −140 dBFS and its output
 below −120 dBFS for half a second. It then stops processing until sound returns. A delay, reverb or plug-in first
-waits out its repeats or tail: up to 4 s for SEND DELAY, the reported tail for a plug-in, and 4 s for a plug-in
+waits out its repeats or tail: up to 4 s for DELAY on a SEND slot, the reported tail for a plug-in, and 4 s for a plug-in
 that reports none. A plug-in with an endless tail never sleeps. A bypassed insert sleeps too, once the output its
 bypass hides is quiet, so un-bypassing it sounds the same. PLAY leaves sleeping effects asleep. CHORUS, FLANGER,
 PHASER, TREMOLO, AUTO PAN and RING MOD wake at the point in their cycle they would have reached had they kept
