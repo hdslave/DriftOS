@@ -6,6 +6,8 @@ DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for th
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
 the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code from
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
+[hdslave](https://github.com/hdslave) built and maintains DriftOS, porting and combining features from freesp16,
+LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 
 [Releases](https://github.com/hdslave/DriftOS/releases) ·
 [USB flash drive setup](#run-on-the-sp-16) ·
@@ -33,9 +35,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## Plug-in tracks, effects, and workflow
 
-- **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on tracks
-  and CLAP effects in any rack device, SEND and MASTER, their parameters on the encoders, PRESETS with user presets, and
-  RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
+- **PLUGIN tracks and PLUGIN FX** (built by hdslave, who started freesp16's `feat/plugin-tracks`): CLAP instruments
+  on tracks and CLAP effects in any rack device, SEND and MASTER, their parameters on the encoders, PRESETS with user
+  presets, and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
@@ -1026,10 +1028,19 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Contributors
 
+- [hdslave](https://github.com/hdslave) is the maintainer. hdslave built DriftOS, porting and combining the features
+  from freesp16, LiveSP16 and EMBER16 into one app, and created [DriftNet](https://github.com/hdslave/DriftNet) and
+  the [SPante](https://github.com/hdslave/SPante) network audio protocol, the bundled hdslave CLAP plug-ins, the DRIFTOS
+  theme and the original app artwork. hdslave also started freesp16's
+  [`feat/plugin-tracks`](https://github.com/freesp16/freesp16/tree/feat/plugin-tracks) branch, which the
+  [sp16plugins](https://github.com/hdslave/sp16plugins) plug-in standard was based on. It brought CLAP instrument
+  tracks, CLAP effects in FX slots, plug-in presets, the shared plug-in folder and the first `org.sixteen.screen`
+  plug-in screen extension to freesp16, which merged it into main on November 30, 2026. hdslave's other freesp16
+  work on main includes the delays' TAPE mode, live-take protection during track swaps, checked storage before
+  standby, lit pads with MUTE LED BRIGHTNESS and the Ducker source fix.
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
 - [labestiaroot](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
 - [Tristantinus](https://github.com/Tristantinus) designed EMBER16, whose features were ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
-- [hdslave](https://github.com/hdslave) created the DRIFTOS theme and original app artwork.
 
 ## License
 
