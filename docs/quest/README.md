@@ -581,7 +581,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 
 - [hdslave](https://github.com/hdslave) (maintainer)
 - [tristantinus](https://github.com/tristantinus)
-- [Labestia](https://github.com/labestiaroot)
+- [labestiaroot](https://github.com/labestiaroot)
 - [technopop47](https://github.com/technopop47)
 
 ## Where these facts come from
