@@ -1,16 +1,19 @@
 #include "domain/StepEdits.h"
 
 #include "domain/ModelSlots.h"
+#include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "engine/seq/Generative.h"
 #include "model/BarMode.h"
 #include "model/Project.h"
+#include "model/Track.h"
 #include "model/TrackLoop.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <random>
 #include <vector>
 
@@ -35,6 +38,9 @@ void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::st
 {
     bus.execute(edit::makeSetValue(label, patternValue(at.scene, at.pattern), std::move(next), c));
 }
+
+constexpr std::array<model::LockSlot, 3> kChordLocks {model::LockSlot::Note2, model::LockSlot::Note3,
+                                                      model::LockSlot::Note4};
 } // namespace
 
 StepRange shiftRange(int length, int bar) noexcept
@@ -323,6 +329,114 @@ bool toggleStep(edit::CommandBus& bus, TrackPattern at, int step, model::Trig en
         clearSteps(next, at.track, base::stepBit(step));
     commit(bus, at, std::move(next), "STEP", edit::Coalesce::No);
     return set;
+}
+
+// ---- ROLL
+bool moveStep(edit::CommandBus& bus, TrackPattern at, int from, int to)
+{
+    if (from < 0 || from >= base::kStepsPerPattern || to < 0 || to >= base::kStepsPerPattern || from == to)
+        return false;
+    const auto& now = patternOf(bus.project(), at);
+    const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    if (now.cells[t][static_cast<std::size_t>(from)].empty() || ! now.cells[t][static_cast<std::size_t>(to)].empty())
+        return false;
+    model::Pattern next = now;
+    next.cells[t][static_cast<std::size_t>(to)] = next.cells[t][static_cast<std::size_t>(from)];
+    next.cells[t][static_cast<std::size_t>(from)] = model::StepCell {};
+    for (auto& l : next.locks)
+        if (l.track == t && l.step == from)
+            l.step = static_cast<std::uint8_t>(to);
+    std::sort(next.locks.begin(), next.locks.end(), model::StepLock::before);
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::Yes);
+    return true;
+}
+
+bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, model::Trig entry)
+{
+    if (step < 0 || step >= base::kStepsPerPattern || pitch < 0 || pitch > 127)
+        return false;
+    const auto& prj = bus.project();
+    const auto& trk = prj.scenes[static_cast<std::size_t>(at.scene & (base::kScenes - 1))]
+                          .tracks[static_cast<std::size_t>(at.track & (base::kTracks - 1))];
+    const auto& now = patternOf(prj, at);
+    const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    const auto& c = now.cells[t][static_cast<std::size_t>(step)];
+    const bool sounding = c.trig == model::Trig::Full || c.trig == model::Trig::Half;
+    std::array<StepNote, base::kMidiNotesPerStep> notes {};
+    const int n = sounding ? stepNotes(now, trk.midi, trk.type, at.track, step, notes) : 0;
+    for (int k = 0; k < n; ++k)
+        if (notes[static_cast<std::size_t>(k)].pitch == pitch)
+            return false; // already sounds there
+    model::Pattern next = now;
+    if (! sounding) // empty or PARAM: voice the step (its locks voice with it)
+    {
+        auto& nc = next.cells[t][static_cast<std::size_t>(step)];
+        nc = model::StepCell {};
+        nc.trig = entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
+        nc.velocity = 100;
+        next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
+                                      model::LockSlot::MidiNote, static_cast<double>(pitch),
+                                      model::LockChange::Revert});
+    }
+    else
+    {
+        const int max = trk.type == model::TrackType::As1 ? 1 : static_cast<int>(base::kMidiNotesPerStep);
+        if (n >= max)
+            return false;
+        bool used[base::kMidiNotesPerStep] = {};
+        for (int k = 0; k < n; ++k)
+            used[static_cast<std::size_t>(notes[static_cast<std::size_t>(k)].slot)] = true;
+        int slot = -1;
+        for (int i = 1; i < static_cast<int>(base::kMidiNotesPerStep); ++i)
+            if (! used[static_cast<std::size_t>(i)])
+            {
+                slot = i;
+                break;
+            }
+        if (slot < 0)
+            return false;
+        const auto* mn = now.lock(step, static_cast<int>(t), model::LockSlot::MidiNote);
+        const int root = mn != nullptr ? static_cast<int>(std::lround(mn->value)) : trk.midi.notes[0];
+        const int offset = pitch - root;
+        if (offset == 0) // a second root would read as OFF
+            return false;
+        next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
+                                      kChordLocks[static_cast<std::size_t>(slot - 1)], static_cast<double>(offset),
+                                      model::LockChange::Revert});
+    }
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::No);
+    return true;
+}
+
+bool removeStepNote(edit::CommandBus& bus, TrackPattern at, int step, int slot)
+{
+    if (step < 0 || step >= base::kStepsPerPattern || slot < 0 || slot >= static_cast<int>(base::kMidiNotesPerStep))
+        return false;
+    const auto& prj = bus.project();
+    const auto& trk = prj.scenes[static_cast<std::size_t>(at.scene & (base::kScenes - 1))]
+                          .tracks[static_cast<std::size_t>(at.track & (base::kTracks - 1))];
+    const auto& now = patternOf(prj, at);
+    std::array<StepNote, base::kMidiNotesPerStep> notes {};
+    const int n = stepNotes(now, trk.midi, trk.type, at.track, step, notes);
+    bool sounds = false;
+    for (int k = 0; k < n; ++k)
+        sounds |= notes[static_cast<std::size_t>(k)].slot == slot;
+    if (! sounds)
+        return false;
+    if (slot == 0 && n > 1)
+        return false; // the root of a sounding chord: clear the step instead
+    const auto t = static_cast<std::size_t>(at.track & (base::kTracks - 1));
+    model::Pattern next = now;
+    if (slot == 0)
+        clearSteps(next, at.track, base::stepBit(step));
+    else
+        next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
+                                      kChordLocks[static_cast<std::size_t>(slot - 1)], 0.0,
+                                      model::LockChange::Revert});
+    if (next == now)
+        return false;
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::No);
+    return true;
 }
 
 // ---- POLYMETER

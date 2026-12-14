@@ -1,15 +1,18 @@
 // SEQUENCE (sequence/Commands.md): view "sequence" (the selected track's cells of the current pattern, the playing
-// step) and the commands seq.triggerType, seq.shift, seq.confirmClear, seq.quantize, seq.randomizeSlices, and POLYMETER's
-// seq.loop, seq.rate, seq.reset over domain/StepEdits.
+// step, and on note tracks the piano roll's notes) and the commands seq.triggerType, seq.shift, seq.confirmClear,
+// seq.quantize, seq.randomizeSlices, the roll's seq.rollAdd, seq.rollMove, seq.rollDelete, and POLYMETER's seq.loop,
+// seq.rate, seq.reset over domain/StepEdits.
 #include "app/views/track/TrackShared.h"
 
 #include "app/EngineHost.h"
+#include "domain/NoteSteps.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
 #include "domain/StepLfo.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "engine/notes/TrackSettings.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/Sequencer.h"
 #include "gui/core/Popup.h"
@@ -23,8 +26,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <vector>
 
 namespace app::track
 {
@@ -71,6 +76,7 @@ struct SequencePart
     gui::screens::GenerateControls genControls;
     gui::screens::GenerateView genView;
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
+    std::vector<gui::RollNote> noteBuf; // the roll's notes of the selected track (view.notes spans it)
 
     int sliceCount(int t, const model::Track& track) const noexcept
     {
@@ -170,7 +176,40 @@ struct SequencePart
         fillPlayhead(pat, t);
         if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
             paintGenerative(seq);
+        fillRollNotes(pat, track, t);
         return &view;
+    }
+
+    // ROLL: the note track's sounding notes (domain/NoteSteps.h), one RollNote per key. Steps past LENGTH play
+    // nothing, so the roll spans the pattern's length; GENERATE paints the grid only, the roll shows the stored
+    // triggers underneath it.
+    void fillRollNotes(const model::Pattern& pat, const model::Track& track, int t)
+    {
+        noteBuf.clear();
+        view.noteTrack = engine::notes::isNoteTrack(track.type);
+        if (! view.noteTrack)
+        {
+            view.notes = {};
+            return;
+        }
+        std::array<domain::StepNote, base::kMidiNotesPerStep> sounding {};
+        for (int s = 0; s < view.length; ++s)
+        {
+            const int n = domain::stepNotes(pat, track.midi, track.type, t, s, sounding);
+            if (n == 0)
+                continue;
+            const int off = view.cells[static_cast<std::size_t>(s)].offset48;
+            const int start = s * 120 + (off * 120 + (off >= 0 ? 24 : -24)) / 48;
+            const int vel = domain::stepNoteVelocity(pat, track.midi, t, s);
+            const int len = domain::stepNoteLengthTicks(pat, track.midi, t, s);
+            for (int k = 0; k < n; ++k)
+            {
+                const auto& sn = sounding[static_cast<std::size_t>(k)];
+                noteBuf.push_back(gui::RollNote {static_cast<std::uint8_t>(sn.pitch), static_cast<std::uint8_t>(vel),
+                                                 start, len, s, sn.slot});
+            }
+        }
+        view.notes = noteBuf;
     }
 
     engine::seq::GenPosition position() const
@@ -573,6 +612,17 @@ void registerSequence(UiRouter& r, Shared& sh)
         const std::uint32_t mask = c.c != 0 ? static_cast<std::uint32_t>(c.c) : 0xFFFFu;
         domain::quantizeOffsets(part->sh.bus(), part->at(c.a), domain::barSteps(std::clamp(c.b, 0, base::kBarsPerPattern - 1), mask));
         return true;
+    });
+    r.addCommand("seq.rollAdd", [part](const gui::UiCommand& c) {
+        const int entry = part->sh.ctx.host != nullptr ? std::clamp(part->sh.ctx.host->state().stepEntry, 0, 2) : 0;
+        const auto trig = entry == 1 ? model::Trig::Half : model::Trig::Full; // PARAM would voice nothing
+        return domain::addStepNote(part->sh.bus(), part->at(c.a), c.b, c.c, trig);
+    });
+    r.addCommand("seq.rollMove", [part](const gui::UiCommand& c) {
+        return domain::moveStep(part->sh.bus(), part->at(c.a), c.b, c.c);
+    });
+    r.addCommand("seq.rollDelete", [part](const gui::UiCommand& c) {
+        return domain::removeStepNote(part->sh.bus(), part->at(c.a), c.b, c.c);
     });
     // A module can affect two controls. Restore the plain rhythm as one undoable edit, keeping
     // the shared seed, clock settings, underlying Euclidean values and all programmed steps.

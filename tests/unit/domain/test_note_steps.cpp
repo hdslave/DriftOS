@@ -1,0 +1,180 @@
+// domain/NoteSteps + the ROLL edits of domain/StepEdits (sequence/Commands.md): a note track's steps read as the
+// engine sends them (MidiOutGen pitchesOf: the NOTE lock or the track's NOTE, NOTE2–4 as offsets, 0 = OFF, AS-1 the
+// root only, a MidiVelocity lock of 0 silent); addStepNote voices a step or a chord member, moveStep carries the
+// trigger and its locks, removeStepNote switches a chord member OFF or clears a lone root. Every edit undoes to the
+// exact pattern.
+#include "domain/NoteSteps.h"
+
+#include "domain/StepEdits.h"
+#include "edit/CommandBus.h"
+#include "model/Project.h"
+
+#include <catch_amalgamated.hpp>
+
+namespace
+{
+model::Pattern& pat(edit::CommandBus& bus)
+{
+    return const_cast<model::Project&>(bus.project()).scenes[1].patterns[2];
+}
+model::Track& trk(edit::CommandBus& bus)
+{
+    return const_cast<model::Project&>(bus.project()).scenes[1].tracks[5];
+}
+model::StepCell full(int velocity = 127)
+{
+    model::StepCell c;
+    c.trig = model::Trig::Full;
+    c.velocity = static_cast<std::uint8_t>(velocity);
+    return c;
+}
+constexpr domain::TrackPattern kAt {1, 2, 5};
+
+std::array<domain::StepNote, base::kMidiNotesPerStep> sounding(edit::CommandBus& bus, int step, int& n)
+{
+    std::array<domain::StepNote, base::kMidiNotesPerStep> out {};
+    const auto& t = bus.project().scenes[1].tracks[5];
+    n = domain::stepNotes(pat(bus), t.midi, t.type, 5, step, out);
+    return out;
+}
+} // namespace
+
+TEST_CASE("domain: a step reads as its trigger and NOTE locks, the AS-1 mono, silence silent", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][0] = full();
+    pat(bus).cells[5][1] = full();
+    pat(bus).setLock({1, 5, model::LockSlot::Note2, 7.0, {}});
+    pat(bus).setLock({1, 5, model::LockSlot::Note3, 0.0, {}});
+    pat(bus).cells[5][2] = full();
+    pat(bus).setLock({2, 5, model::LockSlot::MidiVelocity, 0.0, {}});
+    pat(bus).cells[5][3].trig = model::Trig::Param;
+    pat(bus).cells[5][4].trig = model::Trig::Half;
+
+    int n = 0;
+    const auto root = sounding(bus, 0, n);
+    REQUIRE(n == 1);
+    CHECK(root[0].pitch == 60);
+    CHECK(root[0].slot == 0);
+    const auto chord = sounding(bus, 1, n);
+    REQUIRE(n == 2); // NOTE2 +7 sounds, NOTE3 0 is OFF
+    CHECK(chord[1].pitch == 67);
+    CHECK(chord[1].slot == 1);
+    sounding(bus, 2, n);
+    CHECK(n == 0); // locked silent
+    sounding(bus, 3, n);
+    CHECK(n == 0); // PARAM voices nothing
+    sounding(bus, 4, n);
+    CHECK(n == 1); // HALF sounds as FULL does
+
+    trk(bus).type = model::TrackType::As1;
+    sounding(bus, 1, n);
+    CHECK(n == 1); // mono: NOTE2–4 never sent
+}
+
+TEST_CASE("domain: chord members out of range or doubled do not sound", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][0] = full();
+    pat(bus).setLock({0, 5, model::LockSlot::MidiNote, 120.0, {}});
+    pat(bus).setLock({0, 5, model::LockSlot::Note2, 10.0, {}}); // 130: past G8
+    pat(bus).setLock({0, 5, model::LockSlot::Note3, -114.0, {}}); // 6: sounds
+    int n = 0;
+    const auto notes = sounding(bus, 0, n);
+    REQUIRE(n == 2);
+    CHECK(notes[0].pitch == 120);
+    CHECK(notes[1].pitch == 6);
+
+    pat(bus).setLock({0, 5, model::LockSlot::Note2, -114.0, {}}); // the same pitch twice
+    sounding(bus, 0, n);
+    CHECK(n == 2);
+}
+
+TEST_CASE("domain: a step's velocity and gate follow the locks, then the track, then the cell", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][0] = full(90);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 100); // the track's
+    CHECK(domain::stepNoteLengthTicks(pat(bus), trk(bus).midi, 5, 0) == 120);
+    pat(bus).setLock({0, 5, model::LockSlot::MidiVelocity, 80.0, {}});
+    pat(bus).setLock({0, 5, model::LockSlot::MidiLength, 2.5, {}});
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 80);
+    CHECK(domain::stepNoteLengthTicks(pat(bus), trk(bus).midi, 5, 0) == 300);
+    trk(bus).midi.velocity = 0; // OFF: the step's own strength
+    pat(bus).clearLock(0, 5, model::LockSlot::MidiVelocity);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 90);
+    pat(bus).setLock({0, 5, model::LockSlot::MidiVelocity, 0.0, {}});
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 0);
+}
+
+TEST_CASE("domain: ROLL adds a note, moves it with its locks, removes it; undo is exact", "[domain]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    trk(bus).type = model::TrackType::Midi;
+    const auto before = pat(bus);
+
+    REQUIRE(domain::addStepNote(bus, kAt, 3, 64, model::Trig::Full));
+    int n = 0;
+    const auto added = sounding(bus, 3, n);
+    REQUIRE(n == 1);
+    CHECK(added[0].pitch == 64);
+    REQUIRE(domain::addStepNote(bus, kAt, 3, 71, model::Trig::Full)); // the chord's second note
+    sounding(bus, 3, n);
+    REQUIRE(n == 2);
+    const auto* member = pat(bus).lock(3, 5, model::LockSlot::Note2);
+    REQUIRE(member != nullptr);
+    CHECK(member->value == 7); // the offset from the root
+    CHECK_FALSE(domain::addStepNote(bus, kAt, 3, 64, model::Trig::Full)); // already sounds there
+
+    REQUIRE(domain::moveStep(bus, kAt, 3, 7));
+    now = 50;
+    REQUIRE(domain::moveStep(bus, kAt, 7, 8));
+    sounding(bus, 3, n);
+    CHECK(n == 0);
+    sounding(bus, 8, n);
+    CHECK(n == 2);
+    REQUIRE(pat(bus).lock(8, 5, model::LockSlot::MidiNote) != nullptr); // the locks travelled
+    REQUIRE(pat(bus).lock(3, 5, model::LockSlot::MidiNote) == nullptr);
+    CHECK(bus.history().undoDepth() == 3); // the adds, then the two moves as one
+    CHECK_FALSE(domain::moveStep(bus, kAt, 8, 8));
+    REQUIRE(domain::addStepNote(bus, kAt, 9, 60, model::Trig::Full));
+    CHECK_FALSE(domain::moveStep(bus, kAt, 8, 9)); // the target holds a trigger
+    REQUIRE(domain::removeStepNote(bus, kAt, 9, 0));
+
+    CHECK_FALSE(domain::removeStepNote(bus, kAt, 8, 0)); // the root of a sounding chord stays
+    REQUIRE(domain::removeStepNote(bus, kAt, 8, 1));
+    sounding(bus, 8, n);
+    REQUIRE(n == 1);
+    REQUIRE(domain::removeStepNote(bus, kAt, 8, 0)); // the lone root clears the step
+    CHECK(pat(bus).cells[5][8].empty());
+    CHECK(pat(bus).lock(8, 5, model::LockSlot::MidiNote) == nullptr);
+    while (bus.history().undoDepth() > 0)
+        REQUIRE(bus.undo());
+    CHECK(pat(bus) == before);
+}
+
+TEST_CASE("domain: ROLL voices a PARAM step and refuses a full one", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][0].trig = model::Trig::Param;
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 60, model::Trig::Param)); // PARAM entry voices FULL
+    CHECK(pat(bus).cells[5][0].trig == model::Trig::Full);
+    int n = 0;
+    sounding(bus, 0, n);
+    CHECK(n == 1);
+
+    trk(bus).type = model::TrackType::As1;
+    CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 64, model::Trig::Full)); // mono: one note already
+    trk(bus).type = model::TrackType::Midi;
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 64, model::Trig::Full));
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 67, model::Trig::Full));
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 72, model::Trig::Full));
+    CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 76, model::Trig::Full)); // four notes already
+    CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 60, model::Trig::Full)); // the root again
+}
