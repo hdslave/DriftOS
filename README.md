@@ -469,6 +469,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.
+- **Pads keep the selected track** outside TRACK mode, as on the stock unit: in PLAY, MUTE, SLICE and SCALE a pad
+  never changes which track is selected. Select a track with TRACK mode's pads, the rotary selector or a tap on
+  HOME, or TRACK + pad with TRACK MODE at SILENT. SAMPLING/EDIT still records into the track of the pad you hit,
+  and SCENE MANAGER's SEQ. and TRACK tabs still pick their track with a pad.
 - **TRACK MODE** (UTILITY › PADS & STRIP): STANDARD, the default, keeps TRACK as it always was. At **SILENT**:
   - in TRACK mode a pad selects its track without a sound, and the screen stays. SHIFT + pad still pauses a track,
     and SAMPLING/EDIT still records from the pads;
