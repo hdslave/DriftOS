@@ -194,10 +194,18 @@ TEST_CASE("surface in the app: SHIFT + BACK without a launcher keeps normal navi
     CHECK_FALSE(r.gui.shell().popupOpen());
 }
 
-TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach the status row")
+TEST_CASE("surface in the app: a PLAY pad keeps the selected track, TRACK mode's selects; pads mute, REC and the "
+          "MUTE key reach the status row",
+          "[play-keeps-track]")
 {
     Rig r;
     r.tap(Control::Pad4);
+    CHECK(r.gui.shell().state().selectedTrack == 1); // PLAY: the pad plays, the selection stays (as on the unit)
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad4);
+    CHECK(r.gui.shell().state().selectedTrack == 4);
+    r.tap(Control::PadModeTrack); // off: PLAY
+    r.tap(Control::Pad6);
     CHECK(r.gui.shell().state().selectedTrack == 4);
     r.tap(Control::PadModeMute);
     r.tap(Control::Pad2);
@@ -208,6 +216,28 @@ TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach 
     r.tap(Control::Rec);
     r.frame();
     CHECK(r.gui.shell().state().recArmed);
+}
+
+TEST_CASE("surface in the app: SCENE MANAGER gets the pads but only TRACK mode's move the selection",
+          "[play-keeps-track]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("sceneManager"));
+    r.frame();
+    REQUIRE(r.screen() == "sceneManager");
+    auto& st = r.gui.shell().state();
+    const double before = st.tracks[5].lastHitMs;
+    r.now += 10;
+    r.tap(Control::Pad6);
+    r.frame();
+    CHECK(st.tracks[5].lastHitMs > before); // the screen had the pad (its SEQ. and TRACK tabs pick their track)
+    CHECK(st.selectedTrack == 1);           // PLAY: the selection stays
+    CHECK(r.screen() == "sceneManager");
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad6);
+    r.frame();
+    CHECK(st.selectedTrack == 6);
+    CHECK(r.screen() == "sceneManager");
 }
 
 // No engine here: the silence and the missing hit flash are test_input_router's ([track-select]), over a real engine.
@@ -406,9 +436,9 @@ TEST_CASE("surface in the app: MOTION STEP LEDS only switches the dim white step
     r.tap(Control::Bar2);
     CHECK(lamps()[Control::Step1].mode == LampMode::Off);
     CHECK(lamps()[Control::Step16].mode == LampMode::Dim);
-    r.tap(Control::Pad2); // the same bar on a track with no motion
+    r.gui.shell().selectTrack(2); // the same bar on a track with no motion (a PLAY pad keeps the selection)
     CHECK(lamps()[Control::Step16].mode == LampMode::Off);
-    r.tap(Control::Pad1);
+    r.gui.shell().selectTrack(1);
     REQUIRE(host.performer().setPatternLength(0, 0, 31));
     CHECK(lamps()[Control::Step16].mode == LampMode::Off);
     REQUIRE(r.bus.undo());

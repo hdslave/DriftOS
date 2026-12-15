@@ -314,7 +314,8 @@ void PadModes::pad(int pad, int velocity, bool pressed, double nowMs)
     {
     case PadMode::Play:
     case PadMode::Track:
-        select(pad); // pad n plays and selects track n
+        if (mode_ == PadMode::Track)
+            select(pad); // TRACK mode: pad n selects track n; in PLAY the selection stays, as on the stock unit
         if (mode_ == PadMode::Track && silent_)
             break; // TRACK MODE SILENT: it only selects (no note, no pad flash; the fast path's pads are silent)
         if (perf_.padPress(pad, velocity) > 0)

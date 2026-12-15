@@ -5,7 +5,10 @@
 //              SLICE is refused while the selected track is a MIDI / AS-1 / PLUGIN track (manual p.49), and ends when
 //              such a track becomes selected. PAD MODE SELECT RESPONSE OVER 1sec (`pads.modeSelectResponse`): a key
 //              must be held that long before its mode changes; a shorter press does nothing (own choice, PAD-007).
-//   PLAY       pad n plays track n and selects it          TRACK  the same (the engine routes both alike)
+//   PLAY       pad n plays track n; the selected track stays (stock: only TRACK mode's pads select; the selection
+//              also moves by the rotary, a tap on HOME, TRACK + pad at SILENT, and screens with pads of their own, such
+//              as SAMPLING/EDIT recording into the pad's track)
+//   TRACK      pad n plays track n and selects it (the engine routes TRACK's notes as PLAY's)
 //   TRACK MODE (UTILITY › PADS, `pads.trackMode`, own; setSilentTrack) STANDARD: as above, TRACK is a mode key like
 //              the others and there is no TRACK + pad. SILENT, the three below:
 //   TRACK      (SILENT) pad n selects track n with no sound and no pad flash; the screen and the mode stay. A screen
