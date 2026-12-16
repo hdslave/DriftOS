@@ -368,9 +368,12 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             perf_.erase(shell_.selectedTrack(), press);
         return;
     case Control::StripMode:
-        if (press && ! stripModeSource_)
+        if (press)
         {
+            // A press while another is still down means that one's release was lost (a MIDI port gone, a dropped
+            // event): the new press takes over and the old one neither cycles nor opens the editor.
             stripModeSource_ = e.source;
+            stripModeDueMs_ = -1;
             if (shift_)
                 perf_.toggleScratchMode();
             else

@@ -180,6 +180,19 @@ TEST_CASE("surface: strip MODE tap and hold work between frames and leave SHIFT 
     CHECK_FALSE(r.perf.stripHold());
 }
 
+TEST_CASE("surface: strip MODE recovers when a press loses its release", "[ribbon]")
+{
+    Rig r;
+    r.ev(Kind::Press, Control::StripMode, 100, hal::kSourceMidi); // its release never comes
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
+    r.press(Control::StripMode);
+    r.router.frame(r.now += 600);
+    CHECK(r.shell.showing(Destination::TouchStrip)); // a hold whose release is lost
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 2);
+}
+
 TEST_CASE("surface: SHIFT + strip MODE selects SCRATCH and plain MODE returns to PITCH", "[scratch]")
 {
     Rig r;
