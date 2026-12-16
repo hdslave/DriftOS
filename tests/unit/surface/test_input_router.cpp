@@ -714,6 +714,49 @@ TEST_CASE("TRACK MODE SHIFT+PAD: SHIFT + pad in TRACK mode selects the track sil
     r.release(Control::Shift);
 }
 
+TEST_CASE("TRACK MODE SHIFT+PAD with the pads' fast path: SHIFT + pad picks the track and makes no sound",
+          "[track-select]")
+{
+    Rig r;
+    r.shiftPick();
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(true);
+    // A panel pad: the reader thread's hit first, then the event through the UI loop.
+    const auto pad = [&](int n, bool down) {
+        if (down)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        else
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(down ? Kind::Press : Kind::Release, hal::pad(n), down ? 100 : 0, hal::kSourcePanel);
+    };
+    r.tap(Control::PadModeTrack);
+    REQUIRE(r.router.pads().mode() == PadMode::Track);
+    r.router.frame(r.now);
+    runBlocks(*r.engine, 1);
+    r.shell.hits.clear();
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1); // SHIFT reaches the engine before the pad
+    pad(7, true);
+    CHECK(r.shell.selected == 6); // the pick
+    CHECK(r.router.pads().mode() == PadMode::Track);
+    CHECK(padEvents(r) == 0); // the fast path's press is silent: no note and no SHIFT + pad Choke
+    CHECK(r.shell.hits.empty());
+    pad(7, false);
+    r.release(Control::Shift);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().selected == 6);
+    CHECK(padEvents(r) == 0);
+    // Outside TRACK mode the fast path's SHIFT + pad still pauses its track (A p.89).
+    r.tap(Control::PadModeTrack); // TRACK off: PLAY
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1);
+    pad(3, true);
+    CHECK(choked(r, 2));
+    pad(3, false);
+    r.release(Control::Shift);
+}
+
 TEST_CASE("TRACK MODE SILENT: TRACK mode's pads only select; SHIFT + pad still pauses; MUTE held still solos",
           "[track-select]")
 {

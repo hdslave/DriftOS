@@ -176,8 +176,11 @@ void InputRouter::setDirectPads(bool on) noexcept
 void InputRouter::updateSilence()
 {
     // SILENT TRACK mode: the pads only select, but SHIFT + pad still pauses its track in the engine (A p.89).
+    // SHIFT+PAD mode: in TRACK mode SHIFT + pad only picks its track, so the fast path's press must not reach the
+    // engine either — there it would be a SHIFT + pad Choke and stop the track that was just picked.
+    const bool shiftPickPad = options_.shiftPick && shift_ && pads_.mode() == domain::PadMode::Track;
     perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
-                                    (shell_.captures() & kCapturePads) != 0));
+                                    shiftPickPad || (shell_.captures() & kCapturePads) != 0));
 }
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
