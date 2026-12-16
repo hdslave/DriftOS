@@ -36,7 +36,9 @@
 //     itself, its first note is the next grid line after where the press was heard — or the line just before it when
 //     the press was heard at most kLateMs (≤ 1/4 interval) late, or a line the render had already passed: that note
 //     plays at once and is recorded on its line. A press lifted before its line still plays that one note.
-//     Velocity = the pad's last pressure (pressure 0 → 1), the hit's velocity until a pressure arrives (RIB-003).
+//     The first note keeps the strike's velocity. Each later repeat takes the current pressure of the pad whose press
+//     it replays (pressure 0 → 1), or the strike's velocity until a pressure arrives (RIB-003). TRACK SETTING
+//     VELOCITY OFF still plays them at the track's fixed level (the amp envelope / MidiStage::pluginPlay).
 //     Plug-in SCALE pads repeat independently. Other tracks replay their last pad hit, including its pitch or
 //     slice. With REC armed the sequencer records the repeats (RIB-008, ours).
 //
