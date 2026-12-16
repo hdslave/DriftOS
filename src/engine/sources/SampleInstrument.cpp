@@ -198,11 +198,15 @@ void SampleInstrument::setSample(const voice::SampleBuffer* sample, bool keepVoi
     voice_.setSample(sample, keepVoice);
 }
 
-void SampleInstrument::stopPlayback(bool loopsOnly) noexcept
+bool SampleInstrument::stopPlayback(bool loopsOnly) noexcept
 {
+    bool stopped = false;
     if (pending_.frame >= 0 && (! loopsOnly || pending_.start.params.region.loop))
+    {
         pending_.frame = -1;
-    voice_.stopPlayback(loopsOnly);
+        stopped = true;
+    }
+    return voice_.stopPlayback(loopsOnly) || stopped;
 }
 
 void SampleInstrument::exchange(SampleInstrument& o) noexcept

@@ -278,8 +278,8 @@ void Performer::play()
         transportCmd(TransportCmd::Continue, 0.0);
         state_ = TransportState::Playing;
         break;
-    case TransportState::PreCount: // PLAY during the count-in cancels it
-        transportCmd(TransportCmd::Stop, 1.0);
+    case TransportState::PreCount: // PLAY during the count-in cancels it (Stop(0): back to step 1, not a first STOP)
+        transportCmd(TransportCmd::Stop, 0.0);
         state_ = TransportState::Stopped;
         break;
     }
@@ -287,8 +287,9 @@ void Performer::play()
 
 void Performer::stop()
 {
-    // STOP returns to step 1 and cuts loops; pressed again while stopped it cuts the remaining voices and FX tails.
-    if (state_ == TransportState::Stopped)
+    // STOP returns to step 1 and cuts loops (the engine's FIRST PRESS CUTS LOOPS); pressed again while stopped it cuts
+    // the remaining voices and FX tails. FIRST PRESS CUTS ALL makes every press that hard stop.
+    if (state_ == TransportState::Stopped || stopCutsAll_)
         transportCmd(TransportCmd::HardStop, 0.0);
     else
         transportCmd(TransportCmd::Stop, 1.0);

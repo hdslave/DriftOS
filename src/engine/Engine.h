@@ -280,6 +280,19 @@ public:
     // (ControlId::PreviewPhones), from the next block.
     void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
     bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
+    // FIRST PRESS CUTS LOOPS (UTILITY › PLAYBACK › STOP BUTTON; ControlId::StopCutsLoops): true (the default) = a
+    // Stop(1) that leaves the transport stopped (StopAction::Loops: the STOP key, a FOLLOW ACTION's STOP, the song's
+    // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
+    // restarts with the next PLAY; false = they loop on until the second STOP. A pause (MIDI Stop, Stop(0)), PLAY
+    // during the count-in and a restart (a Stop(1) and a PLAY in one block, a MIDI Start while playing) leave them
+    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop).
+    void setStopCutsLoops(bool on) noexcept { stopCutsLoops_ = on; }
+    bool stopCutsLoops() const noexcept { return stopCutsLoops_; }
+    // FIRST PRESS CUTS REPEAT (STOP BUTTON; ControlId::StopCutsRepeat): true (the default) = the first STOP (the same
+    // Stop(1) as above) stops the touch strip's REPEAT as the second does (Ribbon::stopRepeats: until a new hit); the
+    // notes it already started ring on until the second STOP. false = REPEAT goes on until the second STOP.
+    void setStopCutsRepeat(bool on) noexcept { stopCutsRepeat_ = on; }
+    bool stopCutsRepeat() const noexcept { return stopCutsRepeat_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
     const midi_rt::MidiStage& midi() const noexcept { return midi_; }
     notes::mfx::MidiFxStage& midiFx() noexcept { return mfx_; } // MIDI FX (EngineMidiFx.cpp)
@@ -485,6 +498,7 @@ private:
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     bool previewPhonesOnly_ = false;
+    bool stopCutsLoops_ = true, stopCutsRepeat_ = true;
     EventQueue events_;
     midi_rt::MidiStage midi_;
     // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off

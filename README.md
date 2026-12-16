@@ -503,6 +503,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped;
   TRACKS goes back to HOME from any other screen.
+- **STOP BUTTON** (UTILITY › PLAYBACK): the first STOP press stops the sequence, fades looping samples and stops a
+  held touch strip REPEAT, and a LOOP AFTER REC take starts again with the next PLAY. One-shots, release tails and
+  effect tails go on until the second press, which cuts every voice and tail. Turn **FIRST PRESS CUTS LOOPS** off to
+  keep loops playing until the second press, or **FIRST PRESS CUTS REPEAT** off to keep REPEAT going until then; a
+  REPEAT the first press stopped starts again with a new pad hit. Turn **FIRST PRESS CUTS ALL** on to cut all audio
+  with one press. These settings are kept on the machine, not in the project. FIRST PRESS CUTS LOOPS and REPEAT also
+  apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
+  transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.

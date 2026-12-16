@@ -814,10 +814,26 @@ void Engine::stepTransport() noexcept
             sources_.sample(t).stopPlayback(false);
             router_.trackSilent(t);
         }
+        sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next PLAY's boundary
         ribbon_.stopRepeats();
         preview_.stop();
         fx_.silenceAndClear();
         xyFx_.stop();
+    }
+    else if (! ctx_.playing && ! midi_.startPending() &&
+             transport_.transport().stopAction() == transport::StopAction::Loops)
+    {
+        // The first STOP, before this block's notes are routed. A restart leaves loops and REPEAT going: a Stop(1)
+        // and a PLAY in one drain, or a MIDI Start while playing (following a clock, it waits stopped for a tick).
+        if (stopCutsLoops_) // FIRST PRESS CUTS LOOPS: only the looping voices fade
+        {
+            for (int t = 0; t < kTracks; ++t)
+                if (sources_.sample(t).stopPlayback(true))
+                    router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
+            sampling_.live().stopPlayback();
+        }
+        if (stopCutsRepeat_) // FIRST PRESS CUTS REPEAT: the strip's REPEAT stops until a new hit
+            ribbon_.stopRepeats();
     }
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});

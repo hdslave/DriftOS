@@ -13,8 +13,9 @@
 //               no-op
 //   Continue    Stopped/Paused → Playing from the current position (a pause or a Locate); otherwise no-op
 //   Stop(0)     pause: Playing → Paused, the position is kept; PreCount → Stopped at 0; otherwise no-op   (= Pause)
-//   Stop(1)     Playing/Paused/PreCount → Stopped, back to step 1, looping voices fade; when already Stopped it is the
-//               spec's second STOP and acts as Stop(2) (SYN-001; the FX-036 rule)
+//   Stop(1)     Playing/Paused/PreCount → Stopped, back to step 1, looping voices fade (StopAction::Loops; the engine
+//               skips the fade while FIRST PRESS CUTS LOOPS is off); when already Stopped it is the spec's second STOP
+//               and acts as Stop(2) (SYN-001; the FX-036 rule)
 //   Stop(2)     hard stop: Stopped at 0 and hardStop for one block (voices fade, FX tails are cut)       (= HardStop)
 //   SetTempo    40.0–300.0 BPM on the 0.1 grid (project.tempo); takes effect at the block start, the position is kept
 //   Locate(ppq) jumps to ppq ≥ 0 in any state but PreCount (ignored there)

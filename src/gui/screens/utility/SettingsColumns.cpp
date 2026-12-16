@@ -275,6 +275,14 @@ constexpr Setting kSettings[] = {
     choice("transport.metronomeMonitor", "METRONOME MONITOR", lMonitor, 0),
     integer("transport.metronomeVolume", "METRONOME VOLUME", 0, 127, 100),
     choice("transport.preCount", "PRE-COUNT", lPreCount, 0),
+    // STOP BUTTON (own, machine settings): what the first STOP press cuts. The sequence stops; one-shots and FX tails
+    // go on until the second press. FIRST PRESS CUTS LOOPS ON (the default, engine::Engine::setStopCutsLoops):
+    // looping samples fade; OFF, they play on until the second press. FIRST PRESS CUTS REPEAT ON (the default,
+    // Engine::setStopCutsRepeat): the strip's REPEAT stops; OFF, it goes on until the second press. FIRST PRESS CUTS
+    // ALL ON (domain::Performer::setStopCutsAll): the first press is the hard stop, every voice, FX tail and REPEAT.
+    choice("transport.stopCutsLoops", "FIRST PRESS CUTS LOOPS", lOffOn, 1, Kind::Bool),
+    choice("transport.stopCutsRepeat", "FIRST PRESS CUTS REPEAT", lOffOn, 1, Kind::Bool),
+    choice("transport.stopCutsAll", "FIRST PRESS CUTS ALL", lOffOn, 0, Kind::Bool),
     choice("lamps.brightness", "PAD/BUTTON BRIGHTNESS", lBrightness, 0),
     // Own, beside it: a muted pad OFF (the default) or a steady light in its track colour, under PAD/BUTTON BRIGHTNESS
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).

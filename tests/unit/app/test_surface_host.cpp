@@ -1400,6 +1400,23 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
     CHECK(gui.shell().current().id == "home");
 }
 
+TEST_CASE("surface in the app: STOP BUTTON's FIRST PRESS CUTS ALL is OFF by default and reaches the STOP key",
+          "[stop-tails]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    CHECK(values.get("transport.stopCutsLoops", 0) == 1); // FIRST PRESS CUTS LOOPS: ON
+    CHECK(values.get("transport.stopCutsAll", 0) == 0);   // FIRST PRESS CUTS ALL: OFF
+    r.frame();
+    CHECK_FALSE(r.gui.surface().router().options().stopCutsAll);
+    CHECK_FALSE(r.gui.surface().router().performer().stopCutsAll());
+    values.set("transport.stopCutsAll", 0, 1);
+    r.now += 1000; // the settings are read every 250 ms
+    r.frame();
+    CHECK(r.gui.surface().router().options().stopCutsAll);
+    CHECK(r.gui.surface().router().performer().stopCutsAll());
+}
+
 TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCENE from UTILITY", "[mutes]")
 {
     Rig r;

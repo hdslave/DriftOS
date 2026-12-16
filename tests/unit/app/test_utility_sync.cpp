@@ -1,5 +1,6 @@
-// app/UtilitySync: the touch strip's USER sets (targets, BOTTOM / TOP VALUE), STRIP ACTS ON, METRONOME VOLUME and
-// RESTART FX LFOS ON PLAY reach the engine; only the differences are posted, undo included (RIB-004, SET-*).
+// app/UtilitySync: the touch strip's USER sets (targets, BOTTOM / TOP VALUE), STRIP ACTS ON, METRONOME VOLUME,
+// RESTART FX LFOS ON PLAY and FIRST PRESS CUTS LOOPS reach the engine; only the differences are posted, undo included
+// (RIB-004, SET-*).
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "app/UtilitySync.h"
@@ -58,6 +59,28 @@ TEST_CASE("UtilitySync: ribbon user sets and the engine-side preferences")
     CHECK(sync.posts() == idle);
     CHECK(sync.wanted().applyTo == 2);
     CHECK(sync.wanted().metronomeVolume == 64);
+
+    CHECK(sync.wanted().stopCutsLoops); // FIRST PRESS CUTS LOOPS: ON by default
+    CHECK(engine.engine().stopCutsLoops());
+    settings.set("transport.stopCutsLoops", 0, 0);
+    const auto loops = sync.posts();
+    step();
+    CHECK(sync.posts() - loops == 1);
+    CHECK_FALSE(engine.engine().stopCutsLoops());
+    settings.set("transport.stopCutsLoops", 0, 1);
+    step();
+    CHECK(engine.engine().stopCutsLoops());
+
+    CHECK(sync.wanted().stopCutsRepeat); // FIRST PRESS CUTS REPEAT: ON by default
+    CHECK(engine.engine().stopCutsRepeat());
+    settings.set("transport.stopCutsRepeat", 0, 0);
+    const auto repeat = sync.posts();
+    step();
+    CHECK(sync.posts() - repeat == 1);
+    CHECK_FALSE(engine.engine().stopCutsRepeat());
+    settings.set("transport.stopCutsRepeat", 0, 1);
+    step();
+    CHECK(engine.engine().stopCutsRepeat());
 }
 
 TEST_CASE("UtilitySync: REPEAT settings reach the engine", "[ribbon]")

@@ -326,6 +326,7 @@ void SurfaceHost::readSettings()
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
     o.silentTrack = get("pads.trackMode") != 0;                         // TRACK MODE SILENT
     o.preCountBars = get("transport.preCount");
+    o.stopCutsAll = get("transport.stopCutsAll") != 0; // FIRST PRESS CUTS ALL
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
     o.stripRepeatZones = get("ribbon.repeatZones");
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));

@@ -54,6 +54,8 @@ UtilitySync::Config UtilitySync::wanted() const
     c.scratchDirect = settings_.get("ribbon.scratchLaw", 0) >= 0.5f;
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
+    c.stopCutsLoops = settings_.get("transport.stopCutsLoops", 0) >= 0.5f;
+    c.stopCutsRepeat = settings_.get("transport.stopCutsRepeat", 0) >= 0.5f;
     return c;
 }
 
@@ -120,6 +122,10 @@ void UtilitySync::frame()
         post(ControlId::MetronomeVolume, static_cast<float>(c.metronomeVolume));
     if (all || c.restartLfos != old.restartLfos)
         post(ControlId::FxRestartLfos, 0, c.restartLfos);
+    if (all || c.stopCutsLoops != old.stopCutsLoops)
+        post(ControlId::StopCutsLoops, 0, c.stopCutsLoops);
+    if (all || c.stopCutsRepeat != old.stopCutsRepeat)
+        post(ControlId::StopCutsRepeat, 0, c.stopCutsRepeat);
     if (all || c.atAttackMs != old.atAttackMs)
         post(ControlId::AftertouchAttack, static_cast<float>(c.atAttackMs));
     if (all || c.atReleaseMs != old.atReleaseMs)

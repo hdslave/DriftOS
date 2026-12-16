@@ -185,6 +185,9 @@ public:
     // Only the clock's Start / Continue start the transport (following, IN START/STOP enabled): the unit's PLAY arms
     // and waits (plan §9.3); the bridge drops a UI Play / Continue then.
     bool clockStarts() const noexcept { return following_ && in_[static_cast<std::size_t>(Enable::StartStop)]; }
+    // A clock's Start waits for its first tick (following): a Start while playing stopped the transport for it, a
+    // restart rather than a STOP (Engine::stepTransport keeps loops and REPEAT going).
+    bool startPending() const noexcept { return pendingStart_ == Pending::Start; }
     bool clockLost() const noexcept { return following_ && follower_.lost(blockStart_); }
     double nudgeOffset() const noexcept { return nudgeOffset_; } // quarters
     const ClockFollower& follower() const noexcept { return follower_; }

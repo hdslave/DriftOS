@@ -119,12 +119,20 @@ void TrackVoice::stop(int frame, float fadeMs) noexcept
     queue({Event::Stop, clampFrame(frame), msToFrames(fadeMs, engineRate_), 0.0f, 0.0f, {}, 0});
 }
 
-void TrackVoice::stopPlayback(bool loopsOnly) noexcept
+bool TrackVoice::stopPlayback(bool loopsOnly) noexcept
 {
-    if (! loopsOnly || main_.loop)
+    bool stopped = false;
+    if (main_.active && (! loopsOnly || main_.loop))
+    {
         fadeHead(main_, fadeFrames_);
+        stopped = true;
+    }
     if (deferred_ && (! loopsOnly || deferredEvent_.params.region.loop))
+    {
         deferred_ = false;
+        stopped = true;
+    }
+    return stopped;
 }
 
 void TrackVoice::queue(const Event& e) noexcept

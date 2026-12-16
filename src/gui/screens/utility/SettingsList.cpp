@@ -122,7 +122,14 @@ constexpr RowSpec kMetronome[] = {
     {kValue, "VOLUME", "transport.metronomeVolume"},
     {kValue, "COUNT IN", "transport.preCount"},
 };
-constexpr SectionSpec kPlayback[] = {{"SEQUENCE", kSequence}, {"METRONOME", kMetronome}};
+// What the STOP key's first press cuts (the second press, stopped, always cuts every voice and FX tail).
+constexpr RowSpec kStopButton[] = {
+    {kValue, "FIRST PRESS CUTS LOOPS", "transport.stopCutsLoops"},
+    {kValue, "FIRST PRESS CUTS REPEAT", "transport.stopCutsRepeat"},
+    {kValue, "FIRST PRESS CUTS ALL", "transport.stopCutsAll"},
+};
+constexpr SectionSpec kPlayback[] = {
+    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}};
 
 constexpr RowSpec kSyncRows[] = {
     {kValue, "SYNC SOURCE SELECT", "settings.syncSource"},

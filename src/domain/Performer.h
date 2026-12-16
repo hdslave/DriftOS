@@ -7,7 +7,10 @@
 //               direct pads the panel's fast path (domain/PadTriggers) posted the note and these only report it
 //   pad state   setPadMode / setSelected / setShift → the engine's ControlIds (the router needs them for its routing)
 //   transport   PLAY: Stopped → Play (with the PRE-COUNT bars while REC is armed, SEQ-044), Playing → Pause, Paused →
-//               Continue, pre-count → Stop; STOP: running → Stop (step 1), Stopped → HardStop (tails cut too).
+//               Continue, pre-count → Stop(0) (step 1); STOP: running → Stop(1) (step 1; the engine also fades looping
+//               voices unless FIRST PRESS CUTS LOOPS is off, and stops REPEAT unless FIRST PRESS CUTS REPEAT is off),
+//               Stopped → HardStop (every voice, FX tail and REPEAT cut); with FIRST PRESS CUTS ALL (setStopCutsAll)
+//               every press is the HardStop.
 //               REC toggles the record arm (ControlId::RecordArm). TAP → the project tempo through the bus (SYN-003);
 //               NUDGE −1 / +1 while held (ControlId::Nudge); ERASE held for a track (SEQ-046)
 //   strip       MODE cycles PITCH → REPEAT → USER1 → USER2 and cancels HOLD (RIB-001/005), HOLD toggles, the strip's
@@ -129,6 +132,8 @@ public:
     void stop();
     void toggleRecArm();
     void setPreCountBars(int bars) noexcept { preCount_ = bars < 0 ? 0 : (bars > 2 ? 2 : bars); }
+    void setStopCutsAll(bool on) noexcept { stopCutsAll_ = on; } // FIRST PRESS CUTS ALL (UTILITY › PLAYBACK)
+    bool stopCutsAll() const noexcept { return stopCutsAll_; }
     TransportState transport() const noexcept { return state_; }
     bool playing() const noexcept { return state_ == TransportState::Playing; }
     bool recArmed() const noexcept { return recArmed_; }
@@ -252,7 +257,7 @@ private:
     int selected_ = 0;
     bool shift_ = false;
     TransportState state_ = TransportState::Stopped;
-    bool recArmed_ = false;
+    bool recArmed_ = false, stopCutsAll_ = false;
     int preCount_ = 0, nudge_ = 0, stepTrig_ = 1;
     std::uint64_t feedBlocks_ = 0, postedAt_ = 0;
     int feedScene_ = -1, feedPattern_ = -1;

@@ -1,7 +1,8 @@
 // The UTILITY settings the engine follows besides MIDI (app/MidiHost has those): the touch strip's USER sets (the
 // project's RibbonSettings: each place's target and BOTTOM / TOP VALUE, TOUCH STRIP SETTING), STRIP ACTS ON
-// (ribbon.applyTo), the two REPEAT settings, PITCH MODE (ribbon.pitchMode), METRONOME VOLUME, RESTART FX LFOS ON PLAY
-// and the aftertouch's time stages (AT ATTACK pads.atAttack; the project's AT RELEASE and each place's).
+// (ribbon.applyTo), the two REPEAT settings, PITCH MODE (ribbon.pitchMode), METRONOME VOLUME, RESTART FX LFOS ON PLAY,
+// FIRST PRESS CUTS LOOPS and REPEAT (transport.stopCutsLoops / stopCutsRepeat) and the aftertouch's time stages
+// (AT ATTACK pads.atAttack; the project's AT RELEASE and each place's).
 // Like MidiHost: every frame the wanted state is derived from the settings and the project and only the differences
 // are posted to the engine bridge (so undo and a project open take the same path). Message thread.
 #pragma once
@@ -51,6 +52,7 @@ public:
         int applyTo = 1, metronomeVolume = 100;
         int repeatZones = 0, repeatPriority = 0, pitchMode = 0; // PITCH MODE: BIPOLAR / UP
         bool restartLfos = true, scratchDirect = false;
+        bool stopCutsLoops = true, stopCutsRepeat = true; // FIRST PRESS CUTS LOOPS / REPEAT
         // AT ATTACK (machine) and AT RELEASE (the project's, each AFTERTOUCH SETTING place's) in ms: −1 = AUTO / the
         // project's (model/AftertouchLaw.h).
         int atAttackMs = 0, atReleaseMs = -1;

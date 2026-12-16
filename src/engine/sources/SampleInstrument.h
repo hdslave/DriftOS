@@ -66,7 +66,9 @@ public:
     void beginScalePadHits(std::span<const std::int8_t> pads) noexcept;
     std::uint16_t endScalePadHits() noexcept;
     void fadeBeforeZeroLock(int frame, const notes::LockSet*) noexcept;
-    void stopPlayback(bool loopsOnly) noexcept;
+    // A STOP (Engine::stepTransport): the sounding note and a start not yet played fade or drop; loopsOnly (the first
+    // STOP): only looping ones. True when one did.
+    bool stopPlayback(bool loopsOnly) noexcept;
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
     void stop() noexcept;           // TRK-002 (type change), a frozen track's STOP: its sounding note fades out (2 ms)
     // UNFREEZE while the transport plays (SourceBank::handOver): the print plays on as it is, its notes gone to the

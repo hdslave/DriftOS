@@ -404,6 +404,50 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     CHECK(live.state() == LiveState::Done);
 }
 
+TEST_CASE("taps.live: a STOP that cut the loop (stopPlayback) starts it again on the next PLAY's boundary",
+          "[engine][taps][stop-tails]")
+{
+    Rig rig;
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(2); // 1 beat
+    live.setLoopAfterRec(true);
+    live.arm(0, 6);
+    rig.playing = true;
+    while (live.state() != LiveState::Done)
+        rig.step();
+    live.takeReady(6, live.seq());
+    while (live.state() == LiveState::LoopPending)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    REQUIRE(live.state() == LiveState::Looping);
+    rig.notes->router.process();
+
+    rig.playing = false; // the engine calls this on a STOP that cuts loops (and on the second STOP)
+    live.stopPlayback();
+    CHECK(live.state() == LiveState::LoopPending);
+    for (int k = 0; k < 8; ++k) // stopped: no boundary, no trigger
+    {
+        rig.step();
+        CHECK(rig.notes->router.pendingEvents().empty());
+    }
+    CHECK(live.state() == LiveState::LoopPending);
+
+    rig.playing = true;
+    while (live.state() == LiveState::LoopPending)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    CHECK(live.state() == LiveState::Looping);
+    const auto pending = rig.notes->router.pendingEvents();
+    REQUIRE(pending.size() == 1);
+    CHECK(pending[0].track == 6);
+    CHECK(pending[0].kind == engine::notes::NoteKind::On);
+}
+
 TEST_CASE("taps.live: RETRO takes the window that ends at the boundary; MANUAL runs until disarm", "[engine][taps]")
 {
     Rig rig;
