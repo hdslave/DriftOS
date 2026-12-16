@@ -429,6 +429,7 @@ TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation 
     auto& fx = plugintest::introspect(*h.inst);
     fx.reset();
     plugintest::Block out;
+    const auto edits = h.inst->stateEdits();
     // A sleeping plug-in wakes for them; frames are kept (sample-accurate automation).
     h.audio.run([&] {
         REQUIRE(h.inst->automate(1, 1.5, 12));
@@ -442,6 +443,7 @@ TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation 
     CHECK(fx.gestures == 0); // automation is not a user gesture
     h.inst->idle(0);
     CHECK(h.inst->value(1) == 1.5); // the value cache follows automation; modulation is not stored
+    CHECK(h.inst->stateEdits() == edits); // and it is no edit: the sequence plays it again
     while (! h.inst->detach())
         h.block();
     h.audio.run([&] { CHECK_FALSE(h.inst->automate(1, 0.5)); }); // detached: refused
@@ -466,4 +468,94 @@ TEST_CASE("clap: library() is one key per loaded binary, null without one", "[pl
     INFO((lv2 ? std::string() : lv2.error().message + ": " + lv2.error().detail));
     REQUIRE(lv2);
     CHECK(lv2.value()->library() == nullptr);
+}
+
+TEST_CASE("clap: a value the plug-in reports as derived (DONT_RECORD) changes its state, but is no edit",
+          "[plugin][clap][params][state]")
+{
+    // The sequencer of the behaviour fixture takes a new Seed at every bar line it plays past, as a generative
+    // sequencer chooses one, and reports it. Reported without the flag (as from its own screen), the same is an edit.
+    plugintest::Hosted h(plugintest::behaviourFixture(), "test.synth.sequencer");
+    auto& fx = plugintest::introspect(*h.inst);
+    fx.reset();
+    struct Restore
+    {
+        FixtureIntrospect& fx;
+        ~Restore() { fx.reset(); }
+    } restore{fx};
+    constexpr clap_id kSeed = 6;
+    REQUIRE(h.inst->params().size() == 4);
+    REQUIRE_FALSE(h.inst->param(kSeed)->readOnly());
+    fx.seedEveryBar = true;
+    h.ctx.bpm = 120.0;
+    h.ctx.playing = true;
+    const auto toBar = [&] // the blocks up to its next bar line (88200 frames at 120 BPM)
+    {
+        const int seeds = fx.liveSeeds;
+        for (int i = 0; i < 2000 && fx.liveSeeds == seeds; ++i)
+            h.block();
+        REQUIRE(fx.liveSeeds == seeds + 1);
+    };
+    h.block();
+    h.inst->idle(0);
+    h.inst->clearDirty();
+    const auto changes = h.inst->stateChanges(), edits = h.inst->stateEdits();
+    toBar();
+    h.inst->idle(0);
+    CHECK(h.inst->value(kSeed) == 1.0);
+    CHECK(h.inst->stateChanges() == changes + 1); // what a save holds changed
+    CHECK(h.inst->stateEdits() == edits);         // but nobody edited it
+    CHECK_FALSE(h.inst->stateDirty());            // (a plug-in with its own state: nothing is marked dirty for it)
+    // The same report as an edit (as from its own screen) is one.
+    fx.seedDerived = false;
+    toBar();
+    h.inst->idle(0);
+    CHECK(h.inst->value(kSeed) == 2.0);
+    CHECK(h.inst->stateEdits() == edits + 1);
+    // An edit and a derived value taken in by the same UI frame: an edit.
+    fx.seedDerived = true;
+    fx.selfGain = 0.5; // the next block reports Gain as an edit
+    toBar();
+    h.inst->idle(0);
+    CHECK(h.inst->value(1) == 0.5);
+    CHECK(h.inst->value(kSeed) == 3.0);
+    CHECK(h.inst->stateEdits() == edits + 2);
+    CHECK(h.inst->stateChanges() == changes + 3);
+    // A derived value with reports that change nothing taken in by the same UI frame (Gain as it is, and the read-only
+    // Velocity of a note): no edit.
+    fx.seedEveryBar = false;
+    fx.derivedSeed = 9.0;
+    fx.selfGain = 0.5;
+    plugintest::Block out;
+    REQUIRE(h.block({plugintest::note(NK::On, 0, 60, 127, 1)}, out));
+    h.inst->idle(0);
+    CHECK(h.inst->value(kSeed) == 9.0);
+    CHECK(h.inst->value(5) == 1.0); // the note's Velocity, reported
+    CHECK(h.inst->stateEdits() == edits + 2);
+    CHECK(h.inst->stateChanges() == changes + 4);
+}
+
+TEST_CASE("clap: the controller messages from MIDI IN a plug-in gets are counted (liveControls), no other",
+          "[plugin][clap][notes]")
+{
+    plugintest::Hosted h(plugintest::behaviourFixture(), "test.synth.both"); // CLAP and MIDI notes
+    plugintest::Hosted clapOnly(plugintest::behaviourFixture(), "test.synth.clap");
+    using engine::notes::NoteSource;
+    const auto message = [](NK kind, NoteSource source)
+    {
+        auto e = plugintest::note(kind, 0, 74, 100, 1);
+        e.source = source;
+        e.value = 0.5f;
+        return e;
+    };
+    plugintest::Block out;
+    h.block({message(NK::On, NoteSource::Midi), message(NK::Cc, NoteSource::Sequencer)}, out);
+    CHECK(h.inst->liveControls() == 0); // a MIDI IN key, the sequencer's CC
+    h.block({message(NK::Cc, NoteSource::Midi), message(NK::Program, NoteSource::Midi),
+             message(NK::Bend, NoteSource::Midi), message(NK::Pressure, NoteSource::Midi),
+             message(NK::PolyPressure, NoteSource::Midi)},
+            out);
+    CHECK(h.inst->liveControls() == 5);
+    clapOnly.block({message(NK::Cc, NoteSource::Midi)}, out);
+    CHECK(clapOnly.inst->liveControls() == 0); // a CC has no CLAP counterpart: not delivered
 }

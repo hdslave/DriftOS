@@ -98,16 +98,21 @@ public:
     // The slot's state: the live instance's (saved now, with the edits still queued; new bytes become the slot's
     // unsaved state, which saveDirty() still writes) or the stored bytes.
     base::Result<std::vector<std::byte>> state(int scene, int track);
-    // The live instance and its count of state changes (clap::Instance::stateChanges), taken when its state is saved
-    // for a comparison later (a freeze take's start); none for a slot not live.
+    // The live instance, its counts of state edits and changes (clap::Instance::stateEdits, stateChanges) and of the
+    // live controller messages it got (liveControls), taken when its state is saved for a comparison later (a freeze
+    // take's start); none for a slot not live.
     struct StateMark
     {
-        std::uint64_t instance = 0, changes = 0;
+        std::uint64_t instance = 0, edits = 0, changes = 0;
+        std::uint32_t controls = 0;
     };
     std::optional<StateMark> stateMark(int scene, int track) const noexcept;
     // The live instance is the one `mark` names and nothing changed its state since: no edit (saved since or not), no
-    // change the plug-in reported or marked itself, no state loaded, and nothing left to deliver. False for a slot not
-    // live, and for a plug-in whose state is taken on demand.
+    // change the plug-in reported or marked itself, no state loaded, and nothing left to deliver. A value a plug-in
+    // with its own state reported as derived (as a sequencer of its own reports the seed it chose while it plays) is
+    // not such a change, unless a live controller message reached it since (a MIDI CC it maps to a parameter is
+    // reported so too); one without its own state is marked dirty by any. False for a slot not live, and for a
+    // plug-in whose state is taken on demand.
     bool stateCurrent(int scene, int track, const StateMark& mark) const noexcept;
     // What a save would record for the slot now, without writing it (a render's copy): a live plug-in that changed is
     // saved now (those bytes become the slot's unsaved state, which saveDirty() still writes), any other slot gives the

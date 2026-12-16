@@ -469,13 +469,17 @@ std::optional<PluginTracks::StateMark> PluginTracks::stateMark(int scene, int tr
     if (! live(scene, track) || at(scene, track).node == nullptr)
         return std::nullopt;
     const Slot& s = at(scene, track);
-    return StateMark {s.instance, s.node->instance().stateChanges()};
+    const auto& inst = s.node->instance();
+    return StateMark {s.instance, inst.stateEdits(), inst.stateChanges(), inst.liveControls()};
 }
 
 bool PluginTracks::stateCurrent(int scene, int track, const StateMark& mark) const noexcept
 {
     const auto now = stateMark(scene, track);
-    if (! now || now->instance != mark.instance || now->changes != mark.changes)
+    if (! now || now->instance != mark.instance || now->edits != mark.edits)
+        return false;
+    // Values it derived itself, with a live controller message since: a turn of a knob it maps may be one of them.
+    if (now->changes != mark.changes && now->controls != mark.controls)
         return false;
     const auto& inst = at(scene, track).node->instance();
     return ! inst.stateDirty() && ! inst.snapshotStateOnDemand();

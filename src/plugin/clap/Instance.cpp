@@ -541,21 +541,25 @@ void Instance::drainFromAudio()
     // the queue was emptied leaves the flag raised for the next drain.
     const bool edited = pluginEdited_.exchange(false, std::memory_order_acq_rel);
     OutputEvents::Param p {};
-    bool any = false, own = false;
+    bool any = false, own = false, ownEdit = false;
     while (fromAudio_.pop(p))
         if (p.kind == OutputEvents::Param::Value)
             if (auto it = paramIndex_.find(p.id); it != paramIndex_.end())
             {
-                own = own || (! params_[it->second].readOnly() && values_[it->second] != p.value);
+                const bool changed = ! params_[it->second].readOnly() && values_[it->second] != p.value;
+                own = own || changed;
+                ownEdit = ownEdit || (changed && ! p.derived);
                 values_[it->second] = p.value;
                 any = true;
             }
     if (any)
         ++paramsSerial_;
     // CLAP: a parameter the plug-in changed changes its state, with clap.state or without (counted; the flag below
-    // stays as it was for a plug-in that saves its own state).
+    // stays as it was for a plug-in that saves its own state). Values it derived alone are not edits (stateEdits).
     if (own)
         edits_.fetch_add(1, std::memory_order_acq_rel);
+    if (own && ! ownEdit)
+        derived_.fetch_add(1, std::memory_order_acq_rel);
     // A plug-in without clap.state that changed its own values (not the engine's automation): the host's params-v1
     // state is out of date.
     if (edited && stateExt_ == nullptr)
@@ -685,7 +689,7 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         if (p.stepped())
             v = std::round(v);
     }
-    if (activated_ && ! toAudio_.push({kind, id, v}))
+    if (activated_ && ! toAudio_.push({kind, false, id, v}))
         return false;
     if (kind == OutputEvents::Param::Value)
     {

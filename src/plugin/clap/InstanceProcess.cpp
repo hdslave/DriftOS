@@ -113,6 +113,8 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
     if (! pushNote_(e, d))
         ++droppedNotes_;
+    else if (channelMsg && e.source == engine::notes::NoteSource::Midi)
+        liveControls_.fetch_add(1, std::memory_order_relaxed); // before process() reports what it moved
 }
 
 bool Instance::automate(clap_id id, double value, int frame) noexcept
@@ -122,7 +124,7 @@ bool Instance::automate(clap_id id, double value, int frame) noexcept
     const auto t = static_cast<std::uint32_t>(std::clamp(frame, 0, static_cast<int>(maxFrames_) - 1));
     if (! events_.paramValue(t, id, value, nullptr))
         return false;
-    fromAudio_.push({OutputEvents::Param::Value, id, value}); // full: the cache catches up on the next rescan
+    fromAudio_.push({OutputEvents::Param::Value, true, id, value}); // full: the cache catches up on the next rescan
     return true;
 }
 
