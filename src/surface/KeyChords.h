@@ -43,7 +43,7 @@ enum class ChordAction : std::uint8_t
     Generate,          // open GENERATE (shown: close it)
     UndoRecordingPass, // undo the last dynamic-recording pass
     PatternLength,     // pattern-length mode on the step keys
-    ClearTriggers,     // clear that pad's track's triggers in the current pattern
+    ClearTriggers,     // clear that pad's track's triggers in the current pattern (SLICE / SCALE: the selected track)
     Solo,              // toggle that pad's track's solo
     MuteOthers,        // mute every other track; the same again unmutes all
     PauseTrack,        // that pad's track pauses (the engine: SHIFT + pad)

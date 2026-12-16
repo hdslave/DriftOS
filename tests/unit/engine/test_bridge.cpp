@@ -149,6 +149,38 @@ TEST_CASE("bridge.msgs: applied at the next block, in post order, within the bud
     CHECK(e->transport().playing());
 }
 
+TEST_CASE("bridge.stats: the block of the longest drain", "[engine][bridge]")
+{
+    auto e = makeEngine();
+    // A drain that spins in one chosen block: 2 ms in block 3 (not timed), 2 ms in block 7, then 0.2 ms in block 12.
+    static std::uint64_t slowAt = 3;
+    static std::int64_t spinNs = 2'000'000;
+    e->setDrainHook(
+        [](void*, Engine& engine) noexcept
+        {
+            if (engine.blocks() != slowAt)
+                return;
+            const auto start = base::os::monotonicNs();
+            while (base::os::monotonicNs() - start < spinNs)
+            {
+            }
+        },
+        nullptr);
+    CHECK(e->dspTiming().slowestDrainNs == -1);
+    runBlocks(*e, 5);
+    CHECK(e->dspTiming().slowestDrainNs == -1); // not timed: not recorded
+    CHECK(e->dspTiming().slowestDrainAtBlock == 0);
+    slowAt = 7;
+    e->setDspTiming(true);
+    runBlocks(*e, 5); // blocks 5 to 9
+    CHECK(e->dspTiming().slowestDrainAtBlock == 7);
+    CHECK(e->dspTiming().slowestDrainNs >= 2'000'000);
+    slowAt = 12;
+    spinNs = 200'000;
+    runBlocks(*e, 5); // blocks 10 to 14: a shorter one later leaves block 7
+    CHECK(e->dspTiming().slowestDrainAtBlock == 7);
+}
+
 TEST_CASE("bridge.stats: the most messages in one block, the blocks at the limit, the drain's time",
           "[engine][bridge]")
 {

@@ -238,6 +238,8 @@ public:
     struct DspTiming
     {
         base::rt::TimingHistogram drain, tracks, send, master; // drain: step 1, the bridge's messages
+        std::int64_t slowestDrainNs = -1;                      // the longest drain and its block (blocks() then)
+        std::uint64_t slowestDrainAtBlock = 0;
     };
     void setDspTiming(bool on) noexcept { measureDsp_ = on; }
     const DspTiming& dspTiming() const noexcept { return dspTiming_; } // read after audio stops
