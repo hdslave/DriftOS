@@ -42,6 +42,14 @@
 // stored or locked value where the field is read — VELOCITY, ATTACK, HOLD at a restart, RELEASE when the release
 // starts — so an LFO or a touch strip USER item also acts on a step that locks the field (FX-084: "base is the
 // stored or locked value"); setParams keeps the stored values unmodulated.
+//
+// 2000 MODE (setMode2000, the project switch; docs/2000-mode.md): a SAMPLE note that brings a Mode2000Note (trigger's
+// third argument, SampleInstrument) plays VMPC2000XL's MPC2000XL envelope instead (Mode2000AmpEnvelope.h, GPL-3.0):
+// ATTACK and RELEASE give its attack and decay times, HOLD INFINITY its END decay mode and a finite HOLD its START
+// mode, VELOCITY the level it is scaled by, and the note's velocity its level by the 2000's linear law when VELOCITY
+// SENSITIVE is on. Its stages show as Attack, Hold (at its level), Release (decay and shutdown) and Idle. DECAY /
+// SUSTAIN, kill, bypass and Thru stay DriftOS's. A new note starts from 0 (the voice fades the old note's tail); a
+// HALF restart from its level. Other sources' notes, and every note with 2000 MODE OFF, play the AHR envelope above.
 #pragma once
 
 #include "base/Compiler.h"
@@ -49,6 +57,7 @@
 #include "engine/mod/AmpEnvelopeKernels.h"
 #include "engine/mod/AmpEnvelopeParams.h"
 #include "engine/mod/AmpEnvelopeTables.h"
+#include "engine/mod/Mode2000AmpEnvelope.h"
 #include "engine/mod/ModValue.h"
 #include "engine/notes/NoteEvent.h"
 
@@ -93,8 +102,10 @@ public:
     void setThru(int lane, bool thru) noexcept;
     void useScalarKernels(bool scalar) noexcept; // tests: the scalar references instead of the vector kernels
 
-    // Queue an event of this block (lane = event.track).
-    void trigger(const notes::NoteEvent&, bool gate) noexcept;
+    // Queue an event of this block (lane = event.track). `m2k`: a SAMPLE note's length and pitch for 2000 MODE.
+    void trigger(const notes::NoteEvent&, bool gate, const Mode2000Note* m2k = nullptr) noexcept;
+    void setMode2000(bool on) noexcept { mode2000_ = on; } // from the next note on
+    bool mode2000() const noexcept { return mode2000_; }
     void release(int lane, int frame) noexcept;
     void kill(int lane, int frame) noexcept;
     void reset(int lane) noexcept; // immediately idle, pending events dropped (no ramp: the voice is already gone)
@@ -129,7 +140,8 @@ private:
         Const,
         Linear,
         LinearRelease,
-        Geo
+        Geo,
+        M2k // 2000 MODE: Lane::m2k renders every frame, scaled by Lane::a
     };
     enum EventType : std::uint8_t
     {
@@ -146,6 +158,8 @@ private:
         std::int32_t noteId = notes::kNoNote; // EvTrigger: the note started; EvRelease: the note released (kNoNote = any)
         std::int16_t lockVelocity = -1, lockAttack = -1, lockHold = -1, lockRelease = -1; // −1 = not locked
         std::int16_t lockDecay = -1, lockSustain = -1;
+        bool m2k = false; // a SAMPLE note with its Mode2000Note
+        Mode2000Note note {};
     };
 
     void enqueue(int lane, const Event&) noexcept;
@@ -165,6 +179,11 @@ private:
     void startAttack(int lane, float peak, AmpEnvTables::Segment attack, std::int32_t holdEnd) noexcept;
     void startRelease(int lane) noexcept;
     void bypassChanged(int lane) noexcept;
+    float configureMode2000(int lane, const Event&, int velIndex) noexcept; // the note's 2000 envelope; its knob gain
+    void startMode2000(int lane, const Event&, int velIndex) noexcept;
+    void enterMode2000(int lane, float from, std::int32_t fadeFrames) noexcept; // shape M2k, faded in from `from`
+    void syncMode2000(int lane) noexcept; // Lane::stage from the 2000 envelope's stage; Idle once it is complete
+    void keepMode2000Time(int lane, int n) noexcept; // under BYPASS: the 2000 envelope advances n frames, unheard
 
     static constexpr std::size_t kModFields = static_cast<std::size_t>(AmpEnvField::Sustain) + 1;
 
@@ -174,6 +193,11 @@ private:
         bool snap = false, gated = false;
         std::uint8_t events = 0, modMask = 0; // bit f = field f is modulated
         bool gateNote = false;
+        // 2000 MODE: the note plays the 2000 envelope (Lane::m2k, which keeps time while BYPASS is on), and the frames
+        // left of the fade from m2kFrom into it (a restart that would step down, BYPASS off).
+        bool m2kNote = false;
+        std::int32_t m2kFade = 0, m2kFadeLen = 0;
+        float m2kFrom = 0.0f;
         float a = 0.0f, d = 0.0f, target = 0.0f, level = 0.0f, peak = 0.0f;
         float decayGain = 0.0f, decayFactor = 0.0f, sustainGain = 0.0f;
         std::int32_t pos = 0, len = 0, holdAfter = 0;
@@ -189,12 +213,16 @@ private:
         AmpEnvParams base {};
         std::array<ModValue, kModFields> mod {}; // Velocity, Attack, Hold, Release, Decay, Sustain
         std::array<Event, kMaxEvents> queue {};
+        Mode2000AmpEnvelope m2k {}; // shape M2k
     };
 
     AmpEnvTables tables_ {};
     const envk::KernelSet* k_ = &envk::vectorKernels();
     std::array<float, 128> peakGain_ {}; // dsp::GainLaw::gain(i), copied in prepare()
     std::array<float, 128> decayFactors_ {};
+    std::array<float, Mode2000AmpEnvelope::kShutdownCurveFrames> m2kShutdown_ {}; // prepare(): its shutdown curve
+    int m2kShutdownFrames_ = 0;
+    bool mode2000_ = false;
     std::array<Lane, N> lanes_ {};
 };
 

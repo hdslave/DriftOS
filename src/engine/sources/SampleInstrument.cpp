@@ -194,11 +194,30 @@ void SampleInstrument::recordScaleHit(const notes::NoteEvent& e, float relativeC
     }
 }
 
+mod::Mode2000Note SampleInstrument::mode2000Note(const Start& start) const noexcept
+{
+    namespace m2k = model::ampenv2000; // the law the AMP ENVELOPE screen draws with: the same note, the same numbers
+    mod::Mode2000Note note; // no end known: played as a loop (LOOP on, a stretch mode, no sample)
+    note.pitchStep = m2k::pitchStep(start.params.pitchCents + start.cents);
+    const auto* sample = voice_.sample();
+    if (sample == nullptr || start.params.stretch != voice::StretchMode::Off || start.params.region.loop)
+        return note;
+    // The region's length in 44.1 kHz frames (the 2000's own rate) at unity pitch; the note's pitch is pitchStep.
+    note.frames44 = m2k::frames44(start.params.region.clamp(sample->frames).length, sample->sampleRate);
+    return note;
+}
+
 void SampleInstrument::queueStart(notes::NoteEvent e, Start start) noexcept
 {
     e.track = static_cast<std::uint8_t>(lane_);
     e.frame = start.frame;
-    bank_->trigger(e, e.gate);
+    if (bank_->mode2000())
+    {
+        const auto note = mode2000Note(start);
+        bank_->trigger(e, e.gate, &note);
+    }
+    else
+        bank_->trigger(e, e.gate);
     if (numStarts_ == kMaxStarts)
         --numStarts_; // TrackVoice also keeps eight events per block
     starts_[static_cast<std::size_t>(numStarts_++)] = start;
@@ -269,7 +288,13 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
         case NoteKind::Half: // SEQ-011: the envelope restarts on the sounding voice, the sample continues
             if (! voice_.mainActive() && numStarts_ == 0)
                 return;
-            bank_->trigger(e, e.gate);
+            if (bank_->mode2000()) // the sample goes on from where it is: its end is not known here, played as a loop
+            {
+                const mod::Mode2000Note note;
+                bank_->trigger(e, e.gate, &note);
+            }
+            else
+                bank_->trigger(e, e.gate);
             if ((mask | maskHi) != 0)
             {
                 const auto resolved = locks_.resolve(base_, mask, values, change, maskHi);

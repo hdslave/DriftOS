@@ -46,7 +46,8 @@ public:
     void setType(int track, notes::TrackType) noexcept override;
     void setInput(int track, int inputCode) noexcept override;
     // 2000 MODE (project.mode2000): every SAMPLE track's voice reads a repitched sample by linear interpolation
-    // instead of Hermite, from its next note (a sounding note keeps the reader it started with).
+    // instead of Hermite, from its next note (a sounding note keeps the reader it started with), and its notes play
+    // the 2000 amp envelope (AmpEnvelopeBank.h) from the next one on.
     void setMode2000(bool on) noexcept;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped

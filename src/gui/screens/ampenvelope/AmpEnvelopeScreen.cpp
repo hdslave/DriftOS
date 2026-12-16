@@ -11,6 +11,11 @@
 // UID-726…731: with SYNC the time axis is labelled in note values (UID-728), and a playhead dot rides the envelope of
 // the track's last trigger (amp-envelope-lfo.md "Playing"). The graph widget is the complete EnvelopeEditor (no
 // separate `EnvelopeGraph` widget).
+// 2000 MODE on a SAMPLE track (docs/2000-mode.md; ampenvelope/Mode2000View.h): the graph is the 2000's envelope as a
+// hit on the pad plays it (linear attack and decay at the 2000's times, at the track's PITCH, the decay timed from the
+// sample's end at HOLD INFINITY = END, the shutdown, the cut where the sample ends); ATTACK CURVE and RELEASE CURVE do
+// not apply. A, H and R set the values whose 2000 envelope puts them nearest the finger; at END with the sample's end
+// known R sits at the decay's start (RELEASE moves it), and H at the right reads END (drag it left for START).
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -18,6 +23,8 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/ampenvelope/AmpStrip.h"
+#include "gui/screens/ampenvelope/Mode2000View.h"
+#include "gui/screens/playback/SampleView.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/EnvelopeEditor.h"
 
@@ -76,7 +83,10 @@ public:
         const double hit = std::max(sh.feeds().lastHitMs(t),
                                     sh.state().tracks[static_cast<std::size_t>((t - 1) & (base::kTracks - 1))].lastHitMs);
         const float since = static_cast<float>((nowMs - hit) / 1000.0);
-        const float end = m.holdInf || m.releaseInf ? 1e9f : std::max(m.attackS, m.holdS) + m.releaseS;
+        const auto& trace = m.trace;
+        const float end = trace.n > 0 ? (trace.waits ? 1e9f : trace.s[static_cast<std::size_t>(trace.n - 1)])
+                          : m.holdInf || m.releaseInf ? 1e9f
+                                                      : std::max(m.attackS, m.holdS) + m.releaseS;
         m.playheadS = hit > 0 && since >= 0 && since <= end && since <= window_ ? since : -1;
         playing_ = m.playheadS >= 0;
         // Step hold: the locked shape (UID-166).
@@ -100,9 +110,10 @@ public:
                 m.lockGhost = &ghost_;
         }
         // Window: fitted; re-fitted kRefitMs after the last change, animated over motion.base.
-        const float values[4] = {m.attackS, m.holdS, m.releaseS, m.holdInf ? 1.0f : (m.releaseInf ? 2.0f : 0.0f)};
+        const float values[5] = {m.attackS, m.holdS, m.releaseS, m.holdInf ? 1.0f : (m.releaseInf ? 2.0f : 0.0f),
+                                 m.trace.n > 0 ? m.trace.s[static_cast<std::size_t>(m.trace.n - 1)] : -1.0f};
         bool changed = false;
-        for (int k = 0; k < 4; ++k)
+        for (int k = 0; k < 5; ++k)
             if (values[k] != last_[k])
             {
                 changed = true;
@@ -252,9 +263,13 @@ private:
     template <typename Get> EnvelopeModel shapeOf(Get get) const
     {
         const auto& state = host_->state();
-        return shape(get, state, host_->values().stockEnvelopeTiming(state.trackScope()));
+        const bool m2k = amp2000::on(*host_, state.selectedTrack);
+        const auto sample = m2k ? sampleOf(*host_, state.selectedTrack) : SampleView {};
+        return shape(get, state, host_->values().stockEnvelopeTiming(state.trackScope()), m2k ? &sample : nullptr);
     }
-    template <typename Get> static EnvelopeModel shape(Get get, const UiState& st, bool stockTiming)
+    // `m2kSample`: 2000 MODE, the track's sample (an empty view when none is loaded); null: DriftOS's envelope.
+    template <typename Get>
+    static EnvelopeModel shape(Get get, const UiState& st, bool stockTiming, const SampleView* m2kSample)
     {
         EnvelopeModel m;
         const bool sync = get("env.sync", 0) >= 0.5f;
@@ -274,7 +289,80 @@ private:
         m.velocity = static_cast<int>(std::lround(get("env.velocity", 127)));
         m.a = get("env.attackCurve", 0) >= 0.5f ? EnvCurve::Curve : EnvCurve::Linear;
         m.r = get("env.releaseCurve", 0) >= 0.5f ? EnvCurve::Curve : EnvCurve::Linear;
+        if (m2kSample != nullptr)
+            shape2000(m, plan2000(get, sync, bpm, stockTiming, *m2kSample));
         return m;
+    }
+
+    // 2000 MODE: the envelope a hit on the pad plays (Mode2000View.h).
+    template <typename Get>
+    static amp2000::m2k::Plan plan2000(Get get, bool sync, double bpm, bool stockTiming, const SampleView& sample)
+    {
+        auto setup = amp2000::setupOf(get, sync, bpm, stockTiming);
+        setup.note = amp2000::noteOf(get, sample);
+        return amp2000::m2k::plan(setup);
+    }
+    static void shape2000(EnvelopeModel& m, const amp2000::m2k::Plan& plan)
+    {
+        amp2000::traceOf(plan, m.trace);
+        const auto times = amp2000::timesOf(plan);
+        m.a = m.r = EnvCurve::Linear;
+        m.end2000 = m.holdInf; // HOLD INFINITY is END
+        m.releaseInf = false;  // RELEASE INFINITY is the 2000's 5000 ms
+        m.attackS = times.attackS;
+        if (times.decayStartS >= 0)
+        {
+            m.holdS = times.decayStartS;
+            m.releaseS = times.decayEndS - times.decayStartS;
+        }
+        else // a loop's END (the decay waits for the release) or a silent note
+        {
+            m.holdS = times.attackS;
+            m.releaseS = static_cast<float>(plan.decayMs) / 1000.0f;
+        }
+        m.releaseHandleS = m.holdInf && times.decayStartS >= 0 ? times.decayStartS : -1.0f;
+    }
+
+    // 2000 MODE: the value of the dragged handle's stage whose envelope puts that handle nearest `s` (every value's
+    // plan, as the graph draws it). Past the plot's right end: INFINITY (HOLD: END).
+    float index2000(int h, float s, bool pastEnd, const EnvelopeModel& m) const
+    {
+        const int t = host_->state().selectedTrack;
+        const auto stage = h == 0 ? env::EnvStage::Attack : h == 1 ? env::EnvStage::Hold : env::EnvStage::Release;
+        if (pastEnd && env::hasInfinity(stage))
+            return env::kInfinityIndex;
+        auto& sh = *host_;
+        const auto get = [&](std::string_view id, float fallback) { return trackParam(sh, id, t, fallback); };
+        const bool sync = get("env.sync", 0) >= 0.5f;
+        const double bpm = std::max(20.0, std::strtod(sh.state().bpm.text, nullptr));
+        const bool stock = sh.values().stockEnvelopeTiming(sh.state().trackScope(t));
+        auto setup = amp2000::setupOf(get, sync, bpm, stock);
+        setup.note = amp2000::noteOf(get, sampleOf(sh, t));
+        int best = 0;
+        float bestD = 1e9f;
+        for (int i = 0; i <= env::kMaxFiniteIndex; ++i)
+        {
+            const int ms = amp2000::m2k::stageMs(stage, static_cast<std::uint8_t>(i), sync, bpm, stock);
+            float at = 0;
+            if (h == 1) // START: the decay from this HOLD (the graph puts H no earlier than the attack's end)
+                at = std::max(m.attackS, static_cast<float>(amp2000::m2k::holdTickMs(ms)) / 1000.0f);
+            else
+            {
+                auto trial = setup;
+                (h == 0 ? trial.attackMs : trial.decayMs) = ms;
+                const auto plan = amp2000::m2k::plan(trial);
+                const auto times = amp2000::timesOf(plan);
+                if (h == 0)
+                    at = times.attackS;
+                else if (times.decayStartS < 0) // a loop's END: R at the right, the decay counted from the attack's end
+                    at = times.attackS + static_cast<float>(plan.decayMs) / 1000.0f;
+                else
+                    at = m.releaseHandleS >= 0 ? times.decayStartS : times.decayEndS;
+            }
+            if (const float d = std::fabs(at - s); d < bestD)
+                bestD = d, best = i;
+        }
+        return static_cast<float>(best);
     }
 
     // Seconds → the nearest display index of a stage (a drag past the plot's right end = INFINITY).
@@ -334,6 +422,15 @@ private:
         }
         const bool pastEnd = x > plot.right();
         const bool stockTiming = host_->values().stockEnvelopeTiming(host_->state().trackScope(t));
+        if (m.trace.n > 0) // 2000 MODE
+        {
+            setTrackParam(*host_, h == 0 ? "env.attack" : kStageIds[static_cast<std::size_t>(h)], t,
+                          index2000(h, s, h != 0 && pastEnd, m));
+            if (h == 0 && y < plot.y + plot.h * 0.9f)
+                setTrackParam(*host_, "env.velocity", t,
+                              std::round(std::clamp((plot.bottom() - y) / plot.h, 0.0f, 1.0f) * 127));
+            return;
+        }
         if (h == 0)
         {
             setTrackParam(*host_, "env.attack", t, indexFor(env::EnvStage::Attack, s, m.sync, bpm, false, stockTiming));
@@ -359,7 +456,7 @@ private:
     bool dragModulation_ = false;
     mutable bool fitModulation_ = false;
     mutable EnvelopeModel ghost_{};
-    mutable float last_[4] = {-1, -1, -1, -1};
+    mutable float last_[5] = {-1, -1, -1, -1, -1};
     mutable double changedAtMs_ = -1e9, animFromMs_ = -1e9;
     mutable float window_ = 0, from_ = 0, to_ = 0;
     mutable int fitScope_ = -1; // scene and track the window was fitted for

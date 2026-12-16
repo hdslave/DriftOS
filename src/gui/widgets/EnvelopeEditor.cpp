@@ -14,7 +14,7 @@ namespace gui
 namespace
 {
 namespace tk = ::gui::tokens;
-constexpr int kMaxPoints = 96;
+constexpr int kMaxPoints = 128;
 
 struct Pt
 {
@@ -36,6 +36,55 @@ float holdEnd(const EnvelopeModel& m) noexcept
     return std::max(m.attackS, m.holdS);
 }
 
+// 2000 MODE: straight lines between the trace's points (the engine's level is piecewise linear but for the shutdown's
+// tail, which the trace draws through eight points), cut at the window's right edge, with DECAY / SUSTAIN's fall
+// (`withDecay`) from the attack's end on, as the engine applies it. A note with no end known holds its last level.
+template <typename WithDecay> Poly traced(const EnvelopeModel& m, RectF plot, float xa, WithDecay withDecay)
+{
+    Poly poly;
+    const auto& t = m.trace;
+    const float w = std::max(1e-4f, m.windowS), bottom = plot.bottom(), right = plot.right();
+    const bool falls = m.decayS > 0 && m.sustainGain < 1.0f;
+    const auto Y = [&](float level) { return bottom - plot.h * std::clamp(level, 0.0f, 1.0f); };
+    const auto line = [&](float x0, float y0, float x1, float y1)
+    {
+        // Under DECAY / SUSTAIN's exponential fall a straight run needs points: one every 16 lpx, at most 12.
+        const int steps = falls && x1 > xa ? std::clamp(static_cast<int>((x1 - x0) / 16), 1, 12) : 1;
+        for (int k = 1; k <= steps; ++k)
+        {
+            const float f = static_cast<float>(k) / static_cast<float>(steps);
+            const float x = std::lerp(x0, x1, f);
+            poly.add(x, withDecay(x, std::lerp(y0, y1, f)));
+        }
+    };
+    poly.add(plot.x, Y(t.level[0]));
+    float px = plot.x, py = Y(t.level[0]);
+    bool cut = false;
+    for (int i = 1; i < t.n && ! cut; ++i)
+    {
+        const auto at = static_cast<std::size_t>(i);
+        float s = t.s[at], level = t.level[at];
+        if (s > w) // past the window: end the line on the right edge, at its level there
+        {
+            const float s0 = t.s[at - 1];
+            level = std::lerp(t.level[at - 1], level, s > s0 ? (w - s0) / (s - s0) : 1.0f);
+            s = w;
+            cut = true;
+        }
+        const float x = plot.x + plot.w * s / w, y = Y(level);
+        line(px, py, x, y);
+        px = x;
+        py = y;
+    }
+    if (cut)
+        return poly;
+    if (t.waits)
+        line(px, py, right, py);
+    else if (px < right)
+        poly.add(right, bottom);
+    return poly;
+}
+
 // The shape as a polyline in plot coordinates (x monotonic) inside `plot`, for the model's window.
 Poly shape(const EnvelopeModel& m, RectF plot)
 {
@@ -45,6 +94,16 @@ Poly shape(const EnvelopeModel& m, RectF plot)
     const float top = plot.y, bottom = plot.bottom(), right = plot.right();
     const float xa = X(m.attackS);
     poly.add(plot.x, bottom);
+    const auto withDecay = [&](float x, float y)
+    {
+        if (m.decayS <= 0 || m.sustainGain >= 1.0f)
+            return y;
+        const float seconds = std::max(0.0f, (x - xa) * w / plot.w);
+        const float gain = m.sustainGain + (1.0f - m.sustainGain) * std::pow(0.001f, seconds / m.decayS);
+        return bottom - (bottom - y) * gain;
+    };
+    if (m.trace.n > 0)
+        return traced(m, plot, xa, withDecay);
     if (m.a == EnvCurve::Curve && xa - plot.x > 4) // bowed attack: fast rise (quadratic, control near the top-left)
         for (int i = 1; i <= 16; ++i) // lint-ok: curve segments
         {
@@ -55,14 +114,6 @@ Poly shape(const EnvelopeModel& m, RectF plot)
         }
     else
         poly.add(xa, top);
-    const auto withDecay = [&](float x, float y)
-    {
-        if (m.decayS <= 0 || m.sustainGain >= 1.0f)
-            return y;
-        const float seconds = std::max(0.0f, (x - xa) * w / plot.w);
-        const float gain = m.sustainGain + (1.0f - m.sustainGain) * std::pow(0.001f, seconds / m.decayS);
-        return bottom - (bottom - y) * gain;
-    };
     const auto addHold = [&](float from, float to)
     {
         if (m.decayS > 0 && m.sustainGain < 1.0f && to > from)
@@ -201,16 +252,17 @@ ThumbShape thumbShape(RectF r, const EnvelopeModel& m) noexcept
     return t;
 }
 
-void handle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view letter, bool inf, bool focused)
+// `sub`: the sub-caption under the letter ("∞" at INFINITY, "END" for 2000 MODE's END), empty for none.
+void handle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view letter, std::string_view sub, bool focused)
 {
     const auto& p = ctx.palette;
     dl.fill(r, p.surface3, tk::radiusXs);
-    if (inf)
+    if (! sub.empty())
         dl.text(r.x + 14, r.y + 11, Align::Centre, TextStyleId::Label, p.text1, letter);
     else
         dl.text(r.x + 14, CapMid{r.y + 14}, Align::Centre, TextStyleId::Label, p.text1, letter);
-    if (inf)
-        dl.text(r.x + 14, r.y + 22, Align::Centre, TextStyleId::Caption, p.text2, "\xE2\x88\x9E");
+    if (! sub.empty())
+        dl.text(r.x + 14, r.y + 22, Align::Centre, TextStyleId::Caption, p.text2, sub);
     if (focused)
         dl.stroke({r.x - 4, r.y - 4, 36, 36}, p.accent, tk::borderFocus, tk::radiusS);
 }
@@ -224,14 +276,16 @@ float EnvelopeEditor::xOf(const EnvelopeModel& m, float s) noexcept
 float EnvelopeEditor::fitWindow(const EnvelopeModel& m) noexcept
 {
     float target;
-    if (m.holdInf)
+    if (m.trace.n > 0 && ! m.trace.waits) // 2000 MODE: the note's whole sound, to its last point
+        target = m.trace.s[static_cast<std::size_t>(m.trace.n - 1)] / 0.85f;
+    else if (m.holdInf)
         target = std::max(m.attackS / 0.3f, 0.1f) * 1.0f;
     else if (m.releaseInf)
         target = holdEnd(m) / 0.55f;
     else
         target = (holdEnd(m) + m.releaseS) / 0.85f;
     target = std::max(target, 0.1f);
-    if (m.holdInf && m.attackS < 0.03f)
+    if (m.holdInf && m.attackS < 0.03f && (m.trace.n == 0 || m.trace.waits))
         target = 1.0f; // the default rectangle: a 1 s window
     if (target < 1.0f)
         return std::ceil(target / 0.1f - 1e-3f) * 0.1f;
@@ -257,6 +311,8 @@ RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h) noexcept
         return {left, kPlot.y + 4 + (stacked ? touchWidth : 0), 28, 28};
     }
     default:
+        if (m.releaseHandleS >= 0) // 2000 MODE's END: at the decay's start
+            return {xOf(m, m.releaseHandleS) - 14, kPlot.bottom() - 32, 28, 28};
         return {(m.releaseInf || m.holdInf ? right : xOf(m, holdEnd(m) + m.releaseS)) - 14, kPlot.bottom() - 32, 28,
                 28};
     }
@@ -337,9 +393,12 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         const float y = yAt(poly, x);
         dl.fill({x - 7, y - 7, 14, 14}, p.playhead, 7);
     }
-    handle(dl, ctx, handleRect(m, 0), "A", false, m.activeHandle == 0);
-    handle(dl, ctx, handleRect(m, 1), "H", m.holdInf, m.activeHandle == 1);
-    handle(dl, ctx, handleRect(m, 2), m.modulation ? "D" : "R", m.releaseInf, m.activeHandle == 2);
+    constexpr std::string_view infinity = "\xE2\x88\x9E";
+    handle(dl, ctx, handleRect(m, 0), "A", {}, m.activeHandle == 0);
+    handle(dl, ctx, handleRect(m, 1), "H", m.holdInf ? (m.end2000 ? "END" : infinity) : std::string_view {},
+           m.activeHandle == 1);
+    handle(dl, ctx, handleRect(m, 2), m.modulation ? "D" : "R", m.releaseInf ? infinity : std::string_view {},
+           m.activeHandle == 2);
 }
 
 void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext&, RectF r, const EnvelopeModel& m)

@@ -32,6 +32,7 @@
 // v2: the FX slots, the sample overview and the recorded motion come through views (fx.slots, samples, motion), FX
 // bypass through the fx.toggleBypass command; the popups (track.type, the MIDI pickers) are opened by id.
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/midifx/MidiFxKnobs.h"
 #include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/motion/MotionView.h"
@@ -1044,6 +1045,18 @@ private:
             e.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
             e.holdS = e.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm, stockTiming);
             e.releaseS = e.releaseInf ? 0 : env::envSeconds(env::EnvStage::Release, ir, sync, bpm, stockTiming);
+            if (amp2000::on(*host_, t)) // 2000 MODE: the 2000's times, as the strip's captions show them
+            {
+                namespace m2k = amp2000::m2k;
+                const auto get = [&](std::string_view id, float fallback)
+                { return trackParam(*host_, id, t, fallback); };
+                const auto plan = m2k::plan(amp2000::setupOf(get, sync, bpm, stockTiming));
+                e.attackS = static_cast<float>(plan.attackMs) / 1000.0f;
+                e.releaseS = static_cast<float>(plan.decayMs) / 1000.0f;
+                e.releaseInf = false;
+                if (! e.holdInf)
+                    e.holdS = static_cast<float>(m2k::holdTickMs(plan.in.holdMs)) / 1000.0f;
+            }
         }
         m.bypassed = bypassedCard(kCard0 + s);
         m.bypassable = st.bypassMode && bypassable(kCard0 + s);

@@ -4,6 +4,7 @@
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/ThemeArt.h"
@@ -498,23 +499,41 @@ void Shell::updateStripModel(double nowMs)
             c.live = now;
         }
         // The column formatter shows free-running times. With SYNC on, the length in musical units (a stock-timing
-        // project in 1/16 steps, as stock does); a stock-timing project's times come from its own table.
+        // project in 1/16 steps, as stock does); a stock-timing project's times come from its own table. 2000 MODE on a
+        // SAMPLE track: the 2000's times of the value (full velocity, unity pitch; HOLD INFINITY is END, a finite
+        // HOLD on the 2000's 10 ms timers).
         if (key == "env.attack" || key == "env.hold" || key == "env.release")
         {
             namespace env = params::display::ampenv;
+            namespace m2k = params::display::ampenv2000;
             const bool stock = values_->stockEnvelopeTiming(scope);
             const bool sync = values_->get("env.sync", scope) >= 0.5f;
-            if (stock || sync)
+            const bool mode2000 = screens::amp2000::on(*this, state_.selectedTrack);
+            if (stock || sync || mode2000)
             {
                 const auto stage = key == "env.attack" ? env::EnvStage::Attack
                                    : key == "env.hold" ? env::EnvStage::Hold
                                                        : env::EnvStage::Release;
                 const double bpm = std::strtod(state_.bpm.text, nullptr);
                 auto& text = envelopeTimeText_[n];
-                const int len = env::formatEnvTime(stage, env::clampIndex(stage, c.value), sync, text.data(),
-                                                   static_cast<int>(text.size()), stock, bpm);
-                c.valueText = {text.data(),
-                               static_cast<std::size_t>(std::clamp(len, 0, static_cast<int>(text.size()) - 1))};
+                const int size = static_cast<int>(text.size());
+                int len = 0;
+                if (! mode2000)
+                    len = env::formatEnvTime(stage, env::clampIndex(stage, c.value), sync, text.data(), size, stock,
+                                             bpm);
+                else if (const int ms = screens::amp2000::stageMs(stage, c.value, sync, bpm, stock);
+                         stage == env::EnvStage::Hold)
+                    len = ms < 0 ? std::snprintf(text.data(), text.size(), "END")
+                                 : m2k::formatMs(m2k::holdTickMs(ms), text.data(), size);
+                else
+                {
+                    m2k::Setup setup;
+                    (stage == env::EnvStage::Attack ? setup.attackMs : setup.decayMs) = ms;
+                    const auto plan = m2k::plan(setup);
+                    len = m2k::formatMs(stage == env::EnvStage::Attack ? plan.attackMs : plan.decayMs, text.data(),
+                                        size);
+                }
+                c.valueText = {text.data(), static_cast<std::size_t>(std::clamp(len, 0, size - 1))};
             }
         }
         else if (key == "lfo.speed" && values_->get("lfo.sync", scope) >= 0.5f)

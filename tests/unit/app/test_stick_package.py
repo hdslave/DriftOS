@@ -122,6 +122,7 @@ class PackageTest(unittest.TestCase):
             "MIDI-GUIDE.txt": "resources/midi-guide/NOTICE.txt",
             "licenses/FDLIBM-LICENSE.txt": "licenses/FDLIBM-LICENSE.txt",
             "licenses/BOOTMENU-LICENSE.txt": "licenses/BOOTMENU-LICENSE.txt",
+            "licenses/VMPC2000XL-LICENSE.txt": "licenses/VMPC2000XL-LICENSE.txt",
             "licenses/DEJAVU-LICENSE.txt": "resources/fonts/DEJAVU-LICENSE.txt",
             "licenses/INTER-LICENSE.txt": "resources/fonts/INTER-LICENSE.txt",
             "licenses/JETBRAINSMONO-LICENSE.txt": "resources/fonts/JETBRAINSMONO-LICENSE.txt",

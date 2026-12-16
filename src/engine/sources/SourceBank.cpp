@@ -200,6 +200,7 @@ void SourceBank::setMode2000(bool on) noexcept
     const auto kind = on ? voice::InterpolatorKind::Linear : voice::InterpolatorKind::Hermite4;
     for (auto& s : sample_)
         s.voice().setQuality(kind);
+    envelopes_.setMode2000(on); // the SAMPLE tracks' notes from the next one on (AmpEnvelopeBank.h)
 }
 
 void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept

@@ -523,3 +523,32 @@ TEST_CASE("track menu: a PLUGIN track's PLUGIN card shows an instrument and NOTE
             CHECK(coloured == 0);
     }
 }
+
+TEST_CASE("track popups: AMP ENVELOPE's SETTING in 2000 MODE disables ATTACK CURVE and RELEASE CURVE",
+          "[popups][mode2000]")
+{
+    PopupFixture fx;
+    using Kind = hal::ControlEvent::Kind;
+    const auto scope = fx.shell->state().trackScope();
+    REQUIRE(fx.shell->open("env.setting"));
+    fx.settle();
+    fx.selector(Kind::Press); // 2000 MODE OFF: the first row, ATTACK CURVE, edits
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("env.attackCurve", scope) == 1.0f);
+    fx.shell->back();
+    fx.settle();
+
+    fx.values.set("env.attackCurve", scope, 0);
+    fx.values.set("project.mode2000", scope, 1);
+    REQUIRE(fx.shell->open("env.setting"));
+    fx.settle();
+    const float retrigger = fx.values.get("env.retrigger", scope);
+    fx.selector(Kind::Turn, -2); // the curve rows are skipped: RETRIGGER stays focused
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("env.retrigger", scope) != retrigger);
+    CHECK(fx.values.get("env.attackCurve", scope) == 0.0f);
+    CHECK(fx.values.get("env.releaseCurve", scope) == 0.0f);
+}
