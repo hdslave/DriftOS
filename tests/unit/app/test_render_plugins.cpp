@@ -2319,7 +2319,7 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
         double sum = 0;
         for (std::size_t i = from; i < from + n; ++i)
         {
-            const double v = x.at(i);
+            const double v = static_cast<double>(x.at(i));
             sum += v * v;
         }
         return std::sqrt(sum / static_cast<double>(n));
