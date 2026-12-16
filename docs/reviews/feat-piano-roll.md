@@ -1,7 +1,24 @@
-# Review request: feat/piano-roll (DO NOT MERGE before review)
+# Review request: feat/piano-roll (reviewed; findings fixed)
 
-Status: **awaiting an independent agent review.** Another agent must review this branch
-before it merges to `main`. Delete this file when the review passes (before merge).
+Status: **reviewed; every finding of the review is fixed** (below). Delete this file when the
+branch merges to `main`.
+
+## Review findings and their fixes
+
+1. `moveStep` left two locks of one slot when the target step had locks but no trigger:
+   the target's own locks now give way to the moved ones (b79f5bf0).
+2. `addStepNote` kept a voiced step's leftover NOTE2–4 locks and a MidiVelocity lock of 0:
+   the voiced step now loses them (be5deb5c).
+3. The roll showed a PLUGIN step's velocity the MIDI way (MidiVelocity lock, MIDI VELOCITY)
+   and hid it on a MidiVelocity lock of 0; it now reads as `MidiStage::pluginPlay` plays it
+   (af7b5b1c).
+4. Every AS-1 track was read and edited as mono; now only with the AS-1 synth preset, as the
+   engine's `as1Profile` decides (95f76914).
+5. The roll's tap-vs-drag slop was 6 lpx and a tap acted at the up point; the unit's resistive
+   panel drifts 5–30 lpx, so the slop is 40 lpx and a tap acts at its down point (c14dee59).
+
+Each fix has a regression test that fails without it (`test_note_steps.cpp`,
+`test_track_sequence_roll.cpp`).
 
 Branch: `feat/piano-roll` — the SEQUENCE piano roll for note tracks (MIDI / AS-1 / PLUGIN),
 ported from opensp's v0.5 roll as a STEP | ROLL toggle. Notes derive from the steps'
