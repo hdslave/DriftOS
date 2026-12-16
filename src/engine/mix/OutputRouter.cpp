@@ -254,7 +254,7 @@ void OutputRouter::processXyOutput(BusInsert& xy, int index, bool split) noexcep
 }
 
 void OutputRouter::process(const TrackOutputs& tracks, const float* const* master, OutputBuffers& out, BusInsert* xy,
-                           int xyOutput) noexcept
+                           int xyOutput, BusInsert* main12) noexcept
 {
     tapL_ = master != nullptr ? master[0] : nullptr;
     tapR_ = master != nullptr ? master[1] : nullptr;
@@ -330,6 +330,9 @@ void OutputRouter::process(const TrackOutputs& tracks, const float* const* maste
             out.ch[1] = tapR_;
         }
     }
+    // 8CH: the analog filter's MASTER point on OUT 1-2, even with no track on it (the loop's tail still sounds).
+    if (main12 != nullptr && mode_ == AssignMode::EightChannel)
+        main12->process(pairFor(0), pairBuf_[0][1]);
     for (int p = 0; p < kRouterPairs; ++p)
     {
         if (((used_ >> p) & 1u) == 0 || (p == 0 && mainIsMaster))
