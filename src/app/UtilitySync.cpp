@@ -50,6 +50,7 @@ UtilitySync::Config UtilitySync::wanted() const
     c.applyTo = static_cast<int>(std::lround(settings_.get("ribbon.applyTo", model::ribbon::kDefaultApplyTo)));
     c.repeatZones = static_cast<int>(std::lround(settings_.get("ribbon.repeatZones", 0)));
     c.repeatPriority = static_cast<int>(std::lround(settings_.get("ribbon.repeatPriority", 0)));
+    c.repeatFixedVelocity = settings_.get("ribbon.repeatVelocity", 0) >= 0.5f;
     c.pitchMode = static_cast<int>(std::lround(settings_.get("ribbon.pitchMode", model::ribbon::kDefaultPitchMode)));
     c.scratchDirect = settings_.get("ribbon.scratchLaw", 0) >= 0.5f;
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
@@ -114,6 +115,8 @@ void UtilitySync::frame()
         post(ControlId::RibbonRepeatZones, static_cast<float>(c.repeatZones));
     if (all || c.repeatPriority != old.repeatPriority)
         post(ControlId::RibbonRepeatPriority, static_cast<float>(c.repeatPriority));
+    if (all || c.repeatFixedVelocity != old.repeatFixedVelocity)
+        post(ControlId::RibbonRepeatVelocity, 0, c.repeatFixedVelocity);
     if (all || c.pitchMode != old.pitchMode)
         post(ControlId::RibbonPitchMode, static_cast<float>(c.pitchMode));
     if (all || c.scratchDirect != old.scratchDirect)

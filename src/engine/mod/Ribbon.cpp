@@ -567,8 +567,10 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
             e.pad = static_cast<std::int8_t>(index - kTracks);
         if (isHeld || first)
         {
-            // A quantised press's first note is its strike; later repeats take the pad's current pressure.
-            const int velocity = ! first && note.pressure >= 0 ? note.pressure : note.velocity;
+            // A quantised press's first note is its strike; later repeats take the pad's current pressure, unless
+            // REPEAT VELOCITY is FIXED (every repeat at the strike's velocity).
+            const int velocity =
+                ! first && ! repeatFixedVelocity_ && note.pressure >= 0 ? note.pressure : note.velocity;
             e.velocity = static_cast<std::uint8_t>(std::max(1, velocity));
             e.semitones = note.semitones;
             e.drumNote = note.drumNote;

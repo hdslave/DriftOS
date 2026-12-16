@@ -151,6 +151,8 @@ constexpr std::string_view kRepeatZones[] = {"4 (1/4-1/32)", "6 (+TRIPLETS)", "8
 APP_LABELS(lRepeatZones, kRepeatZones)
 constexpr std::string_view kRepeatPriority[] = {"HELD PADS", "STRIP ACTS ON"};
 APP_LABELS(lRepeatPriority, kRepeatPriority)
+constexpr std::string_view kRepeatVelocity[] = {"PRESSURE", "FIXED"};
+APP_LABELS(lRepeatVelocity, kRepeatVelocity)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
 constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
@@ -318,6 +320,9 @@ constexpr Setting kSettings[] = {
     choice("ribbon.pitchMode", "PITCH MODE", lPitchMode, params::display::ribbon::kDefaultPitchMode),
     choice("ribbon.repeatZones", "REPEAT ZONES", lRepeatZones, 0),
     choice("ribbon.repeatPriority", "REPEAT PRIORITY", lRepeatPriority, 0),
+    // REPEAT VELOCITY (own, machine setting; engine::mod::Ribbon::setRepeatFixedVelocity): PRESSURE, the default, gives
+    // each later repeat the held pad's current pressure; FIXED plays every repeat at the press's strike velocity.
+    choice("ribbon.repeatVelocity", "REPEAT VELOCITY", lRepeatVelocity, 0),
     choice("ribbon.scratchLaw", "SCRATCH LAW", lScratchLaw, 0),
     choice("fx.restartLfoOnPlay", "RESTART FX LFOS ON PLAY", lOffOn, 1, Kind::Bool),
     // MUTE / SOLO MEMORY (after tristantinus's SP-16 APP; model/MuteLayers.h): mutes and solos kept per pattern or per

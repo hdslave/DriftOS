@@ -234,8 +234,16 @@ TEST_CASE("snapshot.touchstrip: Classic performance page, picker, assignments an
     v.user[1] = {};
     shell.state().stripMode = v.mode = 1;
     fx.values.set("ribbon.repeatZones", 0, 1);
-    check("repeat", {"1/4", "1/16T", "1/32"});
+    check("repeat", {"1/4", "1/16T", "1/32", "VELOCITY   PRESSURE"});
     CHECK(shell.strip().model().columns[0].value == 1.f);
+    fx.values.set("ribbon.repeatVelocity", 0, 1);
+    check("repeat-fixed", {"VELOCITY   FIXED"});
+    CHECK(shell.strip().model().columns[2].value == 1.f);
+    tap(640, 175); // the VELOCITY button switches FIXED → PRESSURE → FIXED
+    CHECK(fx.values.get("ribbon.repeatVelocity", 0) == 0.f);
+    tap(640, 175);
+    CHECK(fx.values.get("ribbon.repeatVelocity", 0) == 1.f);
+    fx.values.set("ribbon.repeatVelocity", 0, 0);
     shell.state().stripMode = v.mode = 0;
     check("pitch", {"PITCH RANGE", "POSITION"});
     shell.state().stripMode = v.mode = 4;

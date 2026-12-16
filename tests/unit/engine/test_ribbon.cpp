@@ -1633,6 +1633,39 @@ TEST_CASE("ribbon.repeat: each repeat of a held pad takes the pad's current pres
     CHECK(phases == 0xf); // every phase had repeats
 }
 
+TEST_CASE("ribbon.repeat: REPEAT VELOCITY FIXED keeps every repeat at the strike velocity; PRESSURE follows again",
+          "[ribbon][repeat-pressure][repeat-velocity]")
+{
+    using engine::notes::TrackType;
+    const auto type = GENERATE(TrackType::Sample, TrackType::Midi, TrackType::Plugin);
+    CAPTURE(static_cast<int>(type));
+    TrackRoll kit(type);
+    CHECK_FALSE(kit.ribbon.repeatFixedVelocity()); // PRESSURE is the default
+    kit.ribbon.setRepeatFixedVelocity(true);
+    kit.pad(0, 100);
+    kit.ribbon.onStrip(127, true); // 1/32, stopped transport
+    CHECK(kit.step(0, false).empty());
+    int fixed = 0, followed = 0;
+    for (long n = 1; n < 800; ++n)
+    {
+        if (n == 200)
+            kit.pad(0, 30, true); // pressing softer: FIXED ignores it
+        if (n == 400)
+        {
+            kit.pad(0, 120, true);
+            kit.ribbon.setRepeatFixedVelocity(false); // back to PRESSURE while the pad is held
+        }
+        for (const auto& e : kit.step(n, false))
+        {
+            CAPTURE(n);
+            CHECK(e.velocity == (n <= 400 ? 100 : 120));
+            ++(n <= 400 ? fixed : followed);
+        }
+    }
+    CHECK(fixed >= 8);
+    CHECK(followed >= 8);
+}
+
 TEST_CASE("ribbon.repeat: only the replayed press's pressure counts; a quantised first note keeps its strike",
           "[ribbon][repeat-pressure]")
 {

@@ -812,6 +812,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::PatternMasks: e.setPatternMask(m.a, m.b, m.flag, static_cast<std::uint16_t>(v)); break;
         case ControlId::StopCutsLoops: e.setStopCutsLoops(m.flag); break;
         case ControlId::StopCutsRepeat: e.setStopCutsRepeat(m.flag); break;
+        case ControlId::RibbonRepeatVelocity: e.ribbon().setRepeatFixedVelocity(m.flag); break;
         case ControlId::Count: break;
     }
     // Its next release may go to another owner. A scratch should restart only on a new touch.

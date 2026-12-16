@@ -151,6 +151,7 @@ enum class ControlId : std::uint8_t
     PatternMasks,         // a = scene, b = pattern, flag = the solo mask (else the mute mask), value = the mask
     StopCutsLoops,        // flag = FIRST PRESS CUTS LOOPS (machine setting): the first STOP fades looping voices
     StopCutsRepeat,       // flag = FIRST PRESS CUTS REPEAT (machine setting): the first STOP stops the strip's REPEAT
+    RibbonRepeatVelocity, // flag = REPEAT VELOCITY FIXED (machine setting): repeats keep the strike's velocity
     Count
 };
 

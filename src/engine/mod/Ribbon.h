@@ -37,7 +37,8 @@
 //     the press was heard at most kLateMs (≤ 1/4 interval) late, or a line the render had already passed: that note
 //     plays at once and is recorded on its line. A press lifted before its line still plays that one note.
 //     The first note keeps the strike's velocity. Each later repeat takes the current pressure of the pad whose press
-//     it replays (pressure 0 → 1), or the strike's velocity until a pressure arrives (RIB-003). TRACK SETTING
+//     it replays (pressure 0 → 1), or the strike's velocity until a pressure arrives (RIB-003); with REPEAT VELOCITY
+//     FIXED every repeat keeps the strike's velocity (through PAD CURVE, so FIXED there plays one level). TRACK SETTING
 //     VELOCITY OFF still plays them at the track's fixed level (the amp envelope / MidiStage::pluginPlay).
 //     Plug-in SCALE pads repeat independently. Other tracks replay their last pad hit, including its pitch or
 //     slice. With REC armed the sequencer records the repeats (RIB-008, ours).
@@ -120,6 +121,10 @@ public:
     void setSelectedTrack(int track) noexcept { selected_ = static_cast<std::uint8_t>(track & (kTracks - 1)); }
     void setRepeatZones(RepeatZones zones) noexcept { repeatZones_ = zones; }
     void setRepeatPriority(RepeatPriority priority) noexcept { repeatPriority_ = priority; }
+    // REPEAT VELOCITY (UTILITY; ControlId::RibbonRepeatVelocity): false = PRESSURE (the default), each later repeat
+    // takes the replayed press's current pressure; true = FIXED, every repeat plays at the press's strike velocity.
+    void setRepeatFixedVelocity(bool fixed) noexcept { repeatFixedVelocity_ = fixed; }
+    bool repeatFixedVelocity() const noexcept { return repeatFixedVelocity_; }
     void setPitchRange(int bottomCents, int topCents) noexcept;
     void setItem(int set, int item, const UserItem&) noexcept;
     void setBank(int set, const RibbonBank& bank) noexcept;
@@ -271,6 +276,7 @@ private:
     PitchMode pitchMode_ = PitchMode::Bipolar;
     RepeatZones repeatZones_ = RepeatZones::Four;
     RepeatPriority repeatPriority_ = RepeatPriority::HeldFirst;
+    bool repeatFixedVelocity_ = false; // REPEAT VELOCITY FIXED
     bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false;
     int position_ = model::ribbon::kCentre, latchedPosition_ = model::ribbon::kCentre;
     int bottomCents_ = -200, topCents_ = 200;

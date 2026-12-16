@@ -97,15 +97,23 @@ TEST_CASE("UtilitySync: REPEAT settings reach the engine", "[ribbon]")
     const auto& ribbon = engine.engine().ribbon();
     CHECK(ribbon.ledMask() == 0x30);
     CHECK(ribbon.repeatPriority() == Priority::HeldFirst);
+    CHECK_FALSE(ribbon.repeatFixedVelocity()); // REPEAT VELOCITY: PRESSURE
 
     settings.set("ribbon.repeatZones", 0, 2);
     settings.set("ribbon.repeatPriority", 0, 1);
+    settings.set("ribbon.repeatVelocity", 0, 1); // FIXED
     const auto before = sync.posts();
     sync.frame();
     engine.engine().processBlock();
-    CHECK(sync.posts() - before == 2);
+    CHECK(sync.posts() - before == 3);
     CHECK(ribbon.ledMask() == 0x20);
     CHECK(ribbon.repeatPriority() == Priority::ModeOnly);
+    CHECK(ribbon.repeatFixedVelocity());
+
+    settings.set("ribbon.repeatVelocity", 0, 0);
+    sync.frame();
+    engine.engine().processBlock();
+    CHECK_FALSE(ribbon.repeatFixedVelocity());
 }
 
 TEST_CASE("REPEAT targets a track selected in the same audio block as a pad press", "[ribbon]")
