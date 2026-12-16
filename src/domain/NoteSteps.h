@@ -12,6 +12,7 @@ namespace model
 {
 struct MidiTrack;
 struct Pattern;
+struct Track;
 } // namespace model
 
 namespace domain
@@ -22,11 +23,12 @@ struct StepNote
     int pitch = 60, slot = 0;
 };
 // The step's sounding keys in slot order (AS-1: the root only), empty when the step plays nothing (no FULL / HALF
-// trigger, a MidiVelocity lock of 0). `out` takes up to kMidiNotesPerStep; returns the count.
+// trigger, a MidiVelocity lock of 0 on a MIDI / AS-1 track). `out` takes up to kMidiNotesPerStep; returns the count.
 int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;
-// The step's sounding velocity (the MidiVelocity lock, the track's, the cell's), 0 when it plays nothing.
-int stepNoteVelocity(const model::Pattern&, const model::MidiTrack&, int track, int step) noexcept;
+// The step's sounding velocity, 0 when it plays nothing. MIDI / AS-1: the MidiVelocity lock, the track's MIDI
+// VELOCITY, the cell's. PLUGIN: the cell's, or 127 with TRACK SETTING VELOCITY OFF (no MidiVelocity lock applies).
+int stepNoteVelocity(const model::Pattern&, const model::Track&, int track, int step) noexcept;
 // The step's gate in ticks (120 = one step) from the MidiLength lock or the track's LENGTH, ≥ 1.
 int stepNoteLengthTicks(const model::Pattern&, const model::MidiTrack&, int track, int step) noexcept;
 } // namespace domain

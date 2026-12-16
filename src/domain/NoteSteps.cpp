@@ -32,8 +32,10 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     const auto& c = pat.cells[t][static_cast<std::size_t>(step)];
     if (c.trig != model::Trig::Full && c.trig != model::Trig::Half)
         return 0;
+    // Locked OFF plays no keys on a MIDI / AS-1 track (MidiStage::notePlay); a PLUGIN track's notes ignore the lock
+    // (MidiStage::pluginPlay).
     const auto* vel = pat.lock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
-    if (vel != nullptr && std::lround(vel->value) == 0) // locked OFF plays no keys
+    if (type != model::TrackType::Plugin && vel != nullptr && std::lround(vel->value) == 0)
         return 0;
     const int root = lockPitch(pat, step, static_cast<int>(t), model::LockSlot::MidiNote, midi.notes[0]);
     const int count = type == model::TrackType::As1 ? 1 : static_cast<int>(base::kMidiNotesPerStep);
@@ -58,7 +60,7 @@ int stepNotes(const model::Pattern& pat, const model::MidiTrack& midi, model::Tr
     return n;
 }
 
-int stepNoteVelocity(const model::Pattern& pat, const model::MidiTrack& midi, int track, int step) noexcept
+int stepNoteVelocity(const model::Pattern& pat, const model::Track& trk, int track, int step) noexcept
 {
     const auto t = static_cast<std::size_t>(track & (base::kTracks - 1));
     if (step < 0 || step >= base::kStepsPerPattern)
@@ -66,11 +68,14 @@ int stepNoteVelocity(const model::Pattern& pat, const model::MidiTrack& midi, in
     const auto& c = pat.cells[t][static_cast<std::size_t>(step)];
     if (c.trig != model::Trig::Full && c.trig != model::Trig::Half)
         return 0;
+    const int played = std::clamp(static_cast<int>(c.velocity), 1, 127); // the sequencer's step velocity
+    if (trk.type == model::TrackType::Plugin) // MidiStage::pluginPlay: TRACK SETTING VELOCITY OFF plays full
+        return trk.ampEnv.velocitySensitive ? played : 127;
     const auto* vel = pat.lock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
     const int locked = vel != nullptr ? static_cast<int>(std::lround(vel->value)) : -1;
     if (locked == 0)
         return 0;
-    const int v = locked > 0 ? locked : midi.velocity > 0 ? midi.velocity : c.velocity > 0 ? c.velocity : 100;
+    const int v = locked > 0 ? locked : trk.midi.velocity > 0 ? trk.midi.velocity : played; // MidiStage::notePlay
     return std::clamp(v, 1, 127);
 }
 

@@ -99,17 +99,17 @@ TEST_CASE("domain: a step's velocity and gate follow the locks, then the track, 
     edit::CommandBus bus;
     trk(bus).type = model::TrackType::Midi;
     pat(bus).cells[5][0] = full(90);
-    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 100); // the track's
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 100); // the track's
     CHECK(domain::stepNoteLengthTicks(pat(bus), trk(bus).midi, 5, 0) == 120);
     pat(bus).setLock({0, 5, model::LockSlot::MidiVelocity, 80.0, {}});
     pat(bus).setLock({0, 5, model::LockSlot::MidiLength, 2.5, {}});
-    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 80);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 80);
     CHECK(domain::stepNoteLengthTicks(pat(bus), trk(bus).midi, 5, 0) == 300);
     trk(bus).midi.velocity = 0; // OFF: the step's own strength
     pat(bus).clearLock(0, 5, model::LockSlot::MidiVelocity);
-    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 90);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 90);
     pat(bus).setLock({0, 5, model::LockSlot::MidiVelocity, 0.0, {}});
-    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 0) == 0);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 0);
 }
 
 TEST_CASE("domain: ROLL adds a note, moves it with its locks, removes it; undo is exact", "[domain]")
@@ -223,14 +223,14 @@ TEST_CASE("domain: ROLL re-adds a note without leftover chord notes or a zero ve
     auto notes = sounding(bus, 4, n);
     REQUIRE(n == 1);
     CHECK(notes[0].pitch == 62);
-    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 4) == 100);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 4) == 100);
     CHECK(pat(bus).lock(4, 5, model::LockSlot::MidiLength) != nullptr);
 
     REQUIRE(domain::addStepNote(bus, kAt, 9, 65, model::Trig::Full));
     notes = sounding(bus, 9, n);
     REQUIRE(n == 1);
     CHECK(notes[0].pitch == 65);
-    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 9) == 90);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 9) == 90);
 
     pat(bus).cells[5][12] = full(); // a trigger silenced by its velocity lock takes the note and sounds
     pat(bus).setLock({12, 5, model::LockSlot::MidiVelocity, 0.0, {}});
@@ -243,4 +243,24 @@ TEST_CASE("domain: ROLL re-adds a note without leftover chord notes or a zero ve
     while (bus.history().undoDepth() > 0)
         REQUIRE(bus.undo());
     CHECK(pat(bus) == before);
+}
+
+TEST_CASE("domain: a PLUGIN step's velocity reads as the engine plays it", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Plugin;
+    trk(bus).midi.velocity = 100; // MIDI VELOCITY and its lock are a MIDI track's: a plug-in never reads them
+    pat(bus).cells[5][0] = full(70);
+    pat(bus).setLock({0, 5, model::LockSlot::MidiVelocity, 40.0, {}});
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 70); // the step's own
+    pat(bus).setLock({0, 5, model::LockSlot::MidiVelocity, 0.0, {}});
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 70);
+    int n = 0;
+    sounding(bus, 0, n);
+    CHECK(n == 1); // a MidiVelocity lock of 0 does not silence a plug-in
+    trk(bus).ampEnv.velocitySensitive = false; // TRACK SETTING VELOCITY OFF: every note at full velocity
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 0) == 127);
+    trk(bus).ampEnv.velocitySensitive = true;
+    pat(bus).cells[5][1] = full(0); // the sequencer plays a stored 0 as 1
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 1) == 1);
 }

@@ -200,7 +200,7 @@ struct SequencePart
                 continue;
             const int off = view.cells[static_cast<std::size_t>(s)].offset48;
             const int start = s * 120 + (off * 120 + (off >= 0 ? 24 : -24)) / 48;
-            const int vel = domain::stepNoteVelocity(pat, track.midi, t, s);
+            const int vel = domain::stepNoteVelocity(pat, track, t, s);
             const int len = domain::stepNoteLengthTicks(pat, track.midi, t, s);
             for (int k = 0; k < n; ++k)
             {
