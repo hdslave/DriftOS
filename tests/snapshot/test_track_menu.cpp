@@ -518,3 +518,27 @@ TEST_CASE("snapshot.track_menu: a long FX name keeps FX1 in place and stays insi
         }
     }
 }
+
+TEST_CASE("snapshot.track_menu: the LFO card's SPEED shows the SYNC division, as the LFO page does", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto r = gui::ModuleCard::rect(6, true); // a sample track's LFO card
+    tapAt(fx, r.x + r.w / 2, r.y + r.h / 2);
+    fx.settle();
+    REQUIRE(fx.shell->current().id == "track.menu");
+    REQUIRE(fx.shell->strip().model().tab == "LFO");
+    const auto scope = fx.shell->state().trackScope();
+    const auto speed = [&] {
+        fx.settle();
+        return std::string(fx.shell->strip().model().columns[0].valueText);
+    };
+    namespace lfo = params::display::lfo;
+    fx.values.set("lfo.speed", scope, lfo::syncDivisionKnob(9)); // "4": four steps a cycle
+    CHECK(speed().empty()); // SYNC off: the column's own formatter (the free rate)
+    fx.values.set("lfo.sync", scope, 1);
+    CHECK(speed() == "4");
+    fx.values.set("lfo.speed", scope, lfo::syncDivisionKnob(13));
+    CHECK(speed() == "1/2");
+}

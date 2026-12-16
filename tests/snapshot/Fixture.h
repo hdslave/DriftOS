@@ -110,6 +110,9 @@ public:
         mark = 1;
         return it->second;
     }
+    // A stock-format project's envelope timing (ParamSource::stockEnvelopeTiming); off by default.
+    bool stockEnvelopeTiming(std::uint16_t) const noexcept override { return stockTiming; }
+    bool stockTiming = false;
     std::map<std::string, int, std::less<>> motionLanes;
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;

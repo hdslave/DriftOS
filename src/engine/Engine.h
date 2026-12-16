@@ -455,6 +455,7 @@ private:
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     std::uint8_t directPresent_ = 0;
     bool filterTransportHealthy_ = true;
+    bool afsOnMain12_ = false; // this block: the analog filter's MASTER point is OUT 1-2 (8CH, step 12), not step 11
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
     DspTiming dspTiming_;

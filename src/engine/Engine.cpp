@@ -1036,7 +1036,11 @@ void Engine::stepMaster() noexcept
     }
     transport_.renderClick(ctx_, b);
     mixer_.processMaster(b, hooks_);
-    afs_.processMaster(b); // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off)
+    // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
+    // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
+    afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
+    if (! afsOnMain12_)
+        afs_.processMaster(b);
 }
 
 void Engine::stepOutputs() noexcept
@@ -1044,7 +1048,7 @@ void Engine::stepOutputs() noexcept
     const int xy = xyFx_.routedOutput();
     const int tracks = xyFx_.routedTracks();
     outputs_.process(*b_, mixer_, tracks != 0 ? &xyFx_ : nullptr, xy,
-                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0);
+                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0, afsOnMain12_ ? afs_.masterInsert() : nullptr);
     if (tracks == 0 || xy < 0 || (xy > 0 && (outputs_.xyOutputs(outputs_.router().mode()) & (1u << xy)) == 0))
         xyFx_.skipOutputBlock();
 }

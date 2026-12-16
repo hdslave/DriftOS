@@ -135,7 +135,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if (steps_.patternHeld())
             steps_.padWhilePatternHeld();
         if ((shell_.captures() & kSharePads) != 0)
-            shell_.forward(e, nowMs); // SCENE MANAGER's tabs follow the pad, as in PLAY (the shell notes the hit)
+            shell_.forward(e, nowMs); // SCENE MANAGER's track tabs follow the pad (the shell notes the hit)
         return true;
     case ChordAction::BootmenuBack:
         if (! shell_.canHoldBackToExit() || usbStopDownMs_ >= 0 || bootmenuExitDownMs_ >= 0)

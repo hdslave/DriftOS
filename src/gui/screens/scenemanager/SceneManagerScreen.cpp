@@ -453,9 +453,9 @@ public:
             else if (mem.tab == 2 && ! trackAll_)
             {
                 trackFocus_ = true;
-                chosenTrack_ = hal::indexOf(e.control); // the shell still selects the pad
+                chosenTrack_ = hal::indexOf(e.control);
             }
-            return false;
+            return true; // the tabs' own track only: the selection is the pad mode's (surface/PadModes, TRACK mode)
         }
         if (touch::isTouch(e))
         {

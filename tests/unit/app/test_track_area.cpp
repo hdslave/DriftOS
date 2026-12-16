@@ -1999,6 +1999,17 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     REQUIRE(a.bus.undo());
     CHECK(a.view<gui::screens::SliceView>("slices")->colourOverrides == 0);
     CHECK_FALSE(a.cmd("slice.selectPad", 8)); // unassigned pad
+
+    // Zoomed (issue #26), a coarse detent is 1/128 of the window shown, not of the sample, and is not snapped to a
+    // zero crossing ±5 ms away: past the four rail buttons, eight zoom detents are × 16, 16000 / (128 × 16) ≈ 8 frames.
+    for (int i = 0; i < 4 + 8; ++i)
+        shell.dispatch({Turn, Selector, 1}, 1020 + i);
+    draw.clear();
+    shell.frame(draw, 1040);
+    const auto slice2 = [&] { return a.view<gui::screens::SliceView>("slices")->starts[2]; };
+    const std::int64_t from = slice2();
+    shell.dispatch({Turn, Knob2, 3}, 1041); // POSITION, three coarse detents
+    CHECK(slice2() == from + 3 * 8);
 }
 
 TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")
