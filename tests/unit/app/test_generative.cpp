@@ -659,3 +659,181 @@ TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed 
     REQUIRE(bus.undo());
     CHECK(pat == before);
 }
+
+TEST_CASE_METHOD(GenerateArea, "STEP targets follow the edited pattern and the sounding step values",
+                 "[app][generative][step]")
+{
+    using hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    using model::LockSlot;
+    int pattern = 0;
+    app::ModelParamSource values(bus, &pattern);
+    values.setFallback(&router.values());
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::screens::registerAll(screens, bodies);
+    int grids = 0;
+    gui::Shell shell({.screens = &screens,
+                      .bodies = &bodies,
+                      .values = &values,
+                      .commands = [&](const gui::UiCommand& c) { return router.command(c); },
+                      .views = [&](std::string_view key) {
+                          grids += key == "sequence";
+                          return router.view(key);
+                      }});
+    ctx.host = &shell;
+    gen.enabled = false;
+    pat.length = 32;
+    pat.cells[0][0] = {.trig = model::Trig::Full, .offset = -8, .retrig = 5};
+    pat.cells[0][16] = {.trig = model::Trig::Full, .offset = 6, .retrig = 3};
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList dl;
+    auto frame = [&](double ms) {
+        dl.clear();
+        shell.frame(dl, ms);
+    };
+    frame(1000);
+    frame(2000);
+    hal::ControlEvent touch{Kind::Touch, Control::Screen, gui::touch::kDown};
+    touch.x = 62;
+    touch.y = 145;
+    shell.dispatch(touch, 2010);
+    touch.value = gui::touch::kUp;
+
+    SECTION("a stationary touch wakes for the hold, even with no animation running")
+    {
+        frame(2020);
+        CHECK_FALSE(shell.dirty(2509));
+        CHECK(shell.dirty(2510));
+        frame(2510);
+        REQUIRE(shell.state().heldPatternStep() == 1);
+        CHECK(shell.strip().model().columns[0].value == -8);
+        CHECK(shell.strip().model().columns[1].value == 5);
+        shell.dispatch({Kind::Turn, Control::Knob1, 1}, 2520);
+        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2530);
+        REQUIRE(pat.lock(0, 0, LockSlot::Offset));
+        CHECK(pat.lock(0, 0, LockSlot::Offset)->value == -7);
+        REQUIRE(pat.lock(0, 0, LockSlot::RetriggerCount));
+        CHECK(pat.lock(0, 0, LockSlot::RetriggerCount)->value == 6);
+        shell.dispatch(touch, 2540);
+        CHECK(shell.state().stepHeld == 0);
+    }
+    SECTION("a late release cannot become a tap while the hold frame is pending")
+    {
+        shell.dispatch(touch, 2520);
+        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2530);
+        CHECK_FALSE(pat.lock(0, 0, LockSlot::RetriggerCount));
+        CHECK(scene.tracks[0].seq.retriggerCount == 2);
+    }
+    SECTION("a touch spanning a track change does not select a step on the new track")
+    {
+        shell.state().selectedTrack = 2;
+        shell.dispatch(touch, 2030);
+        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2040);
+        CHECK_FALSE(pat.lock(0, 1, LockSlot::RetriggerCount));
+        CHECK(scene.tracks[1].seq.retriggerCount == 2);
+    }
+    auto releaseTarget = [&] {
+        shell.dispatch(touch, 2030);
+        frame(2050);
+    };
+
+    SECTION("visible targets wake on flash boundaries, bar changes and stop")
+    {
+        releaseTarget();
+        CHECK_FALSE(shell.dirty(2249));
+        CHECK(shell.dirty(2250));
+        frame(2250);
+        CHECK_FALSE(shell.dirty(2251));
+        shell.state().bars.setCount(2);
+        shell.state().bars.select(1);
+        CHECK(shell.dirty(2260));
+        frame(2260);
+        CHECK_FALSE(shell.dirty(2500));
+        shell.state().playing = true;
+        frame(2510);
+        shell.state().playing = false;
+        CHECK(shell.dirty(2520));
+        frame(2520);
+        CHECK_FALSE(shell.dirty(2530));
+    }
+    SECTION("selection spans bars and one undo restores every affected offset")
+    {
+        releaseTarget();
+        CHECK(shell.strip().model().columns[0].value == -8);
+        CHECK(shell.strip().model().columns[1].value == 5);
+        shell.state().bars.setCount(2);
+        shell.state().bars.select(1);
+        shell.dispatch({Kind::Press, Control::Step1}, 2100);
+        shell.dispatch({Kind::Release, Control::Step1}, 2110);
+        shell.dispatch({Kind::Turn, Control::Knob1, 1}, 2120);
+        REQUIRE(pat.lock(0, 0, LockSlot::Offset));
+        REQUIRE(pat.lock(16, 0, LockSlot::Offset));
+        CHECK(pat.lock(0, 0, LockSlot::Offset)->value == -7);
+        CHECK(pat.lock(16, 0, LockSlot::Offset)->value == 7);
+        REQUIRE(bus.undo());
+        CHECK_FALSE(pat.lock(0, 0, LockSlot::Offset));
+        CHECK_FALSE(pat.lock(16, 0, LockSlot::Offset));
+    }
+    SECTION("changing tracks, scenes, patterns or projects drops targets before the next knob event")
+    {
+        releaseTarget();
+        const auto change = GENERATE(0, 1, 2, 3);
+        if (change == 0)
+            shell.state().selectedTrack = 2;
+        else if (change == 1)
+        {
+            pattern = 1;
+            shell.state().pattern = 2;
+        }
+        else if (change == 2)
+            shell.state().scene = 2;
+        else
+            bus.replaceProject(model::newProject());
+        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2100);
+        const auto& current = bus.project().scenes[static_cast<std::size_t>(shell.state().scene - 1)];
+        CHECK(current.patterns[static_cast<std::size_t>(pattern)].locks.empty());
+        CHECK(current.tracks[static_cast<std::size_t>(shell.state().selectedTrack - 1)].seq.retriggerCount == 2);
+    }
+    SECTION("SHIFT reads one grid per frame and none for an encoder turn")
+    {
+        releaseTarget();
+        shell.dispatch({Kind::Press, Control::Shift}, 2100);
+        grids = 0;
+        frame(2110);
+        CHECK(grids == 1);
+        grids = 0;
+        shell.dispatch({Kind::Turn, Control::Knob2, 1}, 2120);
+        CHECK(grids == 0);
+    }
+}
+
+TEST_CASE_METHOD(GenerateArea, "GENERATE labels live step routing without changing the edit", "[app][generative][step-lfo]")
+{
+    auto& lfo = scene.tracks[0].lfo;
+    const auto before = preview();
+    REQUIRE(before.outputLabel() == "OUT");
+    lfo.destination = "track.mute";
+    const auto& v = preview();
+    CHECK(v.outputLabel() == "PRE LFO");
+    CHECK(v.wheelOut == before.wheelOut);
+    CHECK(v.added == before.added);
+    lfo.bypass = true;
+    CHECK(preview().outputLabel() == "OUT");
+    lfo.bypass = false;
+    lfo.depth = 0;
+    CHECK(preview().outputLabel() == "OUT");
+    pat.setLock({0, 0, model::LockSlot::LfoDepth, 127.0});
+    CHECK(preview().outputLabel() == "PRE LFO");
+    lfo.destination = "track.volume";
+    CHECK(preview().outputLabel() == "OUT");
+    lfo.destination2 = "seq.probability";
+    lfo.depth2 = -32;
+    CHECK(preview().outputLabel() == "PRE LFO");
+    pat.midiFxOff[0] = true;
+    CHECK(preview().outputLabel() == "PRE LFO");
+    pat.printedStepLfo[0] = true;
+    CHECK(preview().outputLabel() == "OUT");
+    gen.enabled = false;
+    CHECK(preview().outputLabel() == "PREVIEW");
+}

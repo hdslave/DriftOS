@@ -45,9 +45,13 @@ public:
     void setSeed(std::uint32_t) noexcept;     // Random's xorshift32 seed (non-zero; 0 is replaced)
     void setOneShot(bool) noexcept;
     void restart() noexcept;                  // at the next block start (trigger, transport start, LFO-007)
-    void restartAt(double ppq) noexcept;      // SYNC: anchored at that PPQ (a trigger's frame); free: as restart()
+    void restartAt(double ppq) noexcept;      // Anchor at the requested PPQ, including a partial first block.
     // The block's value ∈ [−1, 1] at its start (smoothed for continuous shapes), then advances to the next block.
     float advanceBlock(double bpm, double ppqAtBlockStart, bool running) noexcept;
+
+    // Sample the unsmoothed wave at the step's grid position, before this block's triggers.
+    // A displaced step can be either side of the block. Never advance the live phase or Random.
+    float gridValue(double blockPpq, double gridPpq, double secondsFromBlock, bool start) const noexcept;
 
     float value() const noexcept { return value_; }           // last advanceBlock() result
     float rawValue() const noexcept { return raw_; }          // the same, unsmoothed

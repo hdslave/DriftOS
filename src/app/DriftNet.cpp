@@ -1,4 +1,4 @@
-#include "app/Spante.h"
+#include "app/DriftNet.h"
 
 #include "base/Log.h"
 #include "base/os/Time.h"
@@ -9,7 +9,7 @@
 #include <charconv>
 #include <cstring>
 
-namespace app::spante
+namespace app::driftnet
 {
 namespace
 {
@@ -201,7 +201,7 @@ base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::strin
     // consumer starts. Failed address/port checks cost no audio copies.
     tap.activate();
     auto thread = base::threads::spawn(
-        map, base::threads::Role::Spante, [this] { run(); }, "spante",
+        map, base::threads::Role::DriftNet, [this] { run(); }, "driftnet",
         [this](const base::os::Applied& applied) { applied_ = applied; });
     if (! thread)
     {
@@ -209,7 +209,7 @@ base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::strin
         return thread.error();
     }
     thread_ = std::move(thread.value());
-    APP_LOG_INFO("spante", "%s:5004/5006, L24/48000/8 x 2, %s", dest_.text().c_str(),
+    APP_LOG_INFO("driftnet", "%s:5004/5006, L24/48000/8 x 2, %s", dest_.text().c_str(),
                  taiOffset_ ? "requires externally PTP-disciplined UTC" : "local clock");
     return {};
 }
@@ -220,15 +220,15 @@ Sender::~Sender()
     if (! thread_.joinable())
         return;
     thread_.join();
-    APP_LOG_INFO("spante", "clock=%s prepared_early=%llu",
+    APP_LOG_INFO("driftnet", "clock=%s prepared_early=%llu",
                  taiOffset_ ? "external UTC" : rawClock_ ? "raw" : "monotonic fallback",
                  static_cast<unsigned long long>(preparedEarly_));
-    APP_LOG_INFO("spante", "realtime=%d priority=%d pinned=%d send_late_us p99=%llu p999=%llu max=%llu",
+    APP_LOG_INFO("driftnet", "realtime=%d priority=%d pinned=%d send_late_us p99=%llu p999=%llu max=%llu",
                  applied_.realtime, applied_.priority, applied_.pinned,
                  static_cast<unsigned long long>(lateness_.percentileUs(990)),
                  static_cast<unsigned long long>(lateness_.percentileUs(999)),
                  static_cast<unsigned long long>(lateness_.maxUs()));
-    APP_LOG_INFO("spante", "packet pairs=%llu send errors=%llu dropped blocks=%u resets=%u trimmed=%llu rebases=%llu",
+    APP_LOG_INFO("driftnet", "packet pairs=%llu send errors=%llu dropped blocks=%u resets=%u trimmed=%llu rebases=%llu",
                  static_cast<unsigned long long>(pairs_), static_cast<unsigned long long>(errors_),
                  tap.dropped() - droppedAtStart_,
                  converter_.resets(), static_cast<unsigned long long>(trimmed_ + converter_.trimmed()),
@@ -377,4 +377,4 @@ void Sender::run() noexcept
         schedule.sent(ts);
     }
 }
-} // namespace app::spante
+} // namespace app::driftnet

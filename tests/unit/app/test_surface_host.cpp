@@ -34,7 +34,8 @@ namespace
 struct Rig
 {
     edit::CommandBus bus;
-    app::GuiHost gui {bus, nullptr, ""};
+    app::GuiHost gui;
+    explicit Rig(const app::AppContext& ctx = {}) : gui(bus, nullptr, "", {}, ctx) {}
     double now = 1000.0;
     void ev(Kind k, Control c, int v = 100)
     {
@@ -57,17 +58,21 @@ struct Rig
         tap(c);
         ev(Kind::Release, Control::Shift, 0);
     }
-    void touch(float x, float y)
+    void screenTouch(float x, float y, int phase)
     {
         hal::ControlEvent e;
         e.kind = Kind::Touch;
         e.control = Control::Screen;
         e.x = static_cast<std::int16_t>(x / gui::touch::kToCanvas);
         e.y = static_cast<std::int16_t>(y / gui::touch::kToCanvas);
-        e.value = gui::touch::kDown;
+        e.value = static_cast<std::int16_t>(phase);
         gui.control(e, now);
-        e.value = gui::touch::kUp;
-        gui.control(e, now += 10);
+    }
+    void touch(float x, float y)
+    {
+        screenTouch(x, y, gui::touch::kDown);
+        now += 10;
+        screenTouch(x, y, gui::touch::kUp);
     }
     std::string_view screen() { return gui.shell().current().id; }
     bool frame() { return gui.surface().frame(now, nullptr); }
@@ -99,10 +104,108 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns to their pa
     CHECK(r.screen() == "track.playback");
 }
 
-TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach the status row")
+TEST_CASE("surface in the app: SHIFT + BACK leaves a clean project and confirms unsaved edits")
+{
+    int exits = 0;
+    app::AppContext ctx;
+    ctx.exitToBootmenu = [&] { ++exits; };
+    Rig r(ctx);
+    r.frame();
+    const auto hold = [&](Control key) {
+        r.ev(Kind::Press, Control::Shift);
+        r.ev(Kind::Press, key);
+        r.now += 2000;
+        r.frame();
+        r.ev(Kind::Release, key, 0);
+        r.ev(Kind::Release, Control::Shift, 0);
+    };
+    r.gui.shell().setCaution("test", "Caution");
+    r.shiftTap(Control::Back);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::Back);
+    REQUIRE_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 0);
+    r.bus.checkpoint();
+    hold(Control::Back);
+    CHECK(exits == 1);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+
+    r.tap(Control::Step1);
+    REQUIRE(r.bus.dirty());
+    hold(Control::Back);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::SelectorPush); // CANCEL has focus
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 1);
+    hold(Control::UsbStop);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.tap(Control::Back);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 1);
+    hold(Control::Back);
+    REQUIRE(r.gui.shell().popupOpen());
+    r.ev(Kind::Turn, Control::Selector, 1);
+    r.tap(Control::SelectorPush);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 2);
+    CHECK(r.bus.dirty()); // the handoff owns autosave, no implicit SAVE
+
+    REQUIRE(r.gui.shell().command({"system.exitBootmenu"}));
+    REQUIRE(r.gui.shell().popupOpen());
+    REQUIRE(r.gui.shell().command({"live.arm", 0, 3}));
+    r.ev(Kind::Turn, Control::Selector, 1);
+    r.tap(Control::SelectorPush);
+    CHECK(exits == 2); // the live take started after the question opened
+    r.bus.checkpoint();
+    hold(Control::Back);
+    CHECK_FALSE(r.gui.shell().popupOpen());
+    CHECK(exits == 2); // a clean project can still have an armed take
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK rechecks recording after the last input in the batch")
+{
+    bool requested = false;
+    app::AppContext ctx;
+    ctx.exitToBootmenu = [&] { requested = true; };
+    Rig r(ctx);
+    r.frame();
+    r.bus.checkpoint();
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Press, Control::Back);
+    r.now += 2000;
+    r.frame();
+    REQUIRE(requested);
+    REQUIRE(r.gui.allowBootmenuExit());
+    REQUIRE(r.gui.shell().command({"live.arm", 0, 3}));
+    CHECK_FALSE(r.gui.allowBootmenuExit());
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK without a launcher keeps normal navigation")
+{
+    Rig r;
+    r.frame();
+    CHECK_FALSE(r.gui.allowBootmenuExit());
+    r.shiftTap(Control::Scene);
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Press, Control::Back);
+    CHECK(r.screen() == "home");
+    r.now += 2500;
+    r.frame();
+    CHECK_FALSE(r.gui.shell().popupOpen());
+}
+
+TEST_CASE("surface in the app: a PLAY pad keeps the selected track, TRACK mode's selects; pads mute, REC and the "
+          "MUTE key reach the status row",
+          "[play-keeps-track]")
 {
     Rig r;
     r.tap(Control::Pad4);
+    CHECK(r.gui.shell().state().selectedTrack == 1); // PLAY: the pad plays, the selection stays (as on the unit)
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad4);
+    CHECK(r.gui.shell().state().selectedTrack == 4);
+    r.tap(Control::PadModeTrack); // off: PLAY
+    r.tap(Control::Pad6);
     CHECK(r.gui.shell().state().selectedTrack == 4);
     r.tap(Control::PadModeMute);
     r.tap(Control::Pad2);
@@ -113,6 +216,28 @@ TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach 
     r.tap(Control::Rec);
     r.frame();
     CHECK(r.gui.shell().state().recArmed);
+}
+
+TEST_CASE("surface in the app: SCENE MANAGER gets the pads but only TRACK mode's move the selection",
+          "[play-keeps-track]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("sceneManager"));
+    r.frame();
+    REQUIRE(r.screen() == "sceneManager");
+    auto& st = r.gui.shell().state();
+    const double before = st.tracks[5].lastHitMs;
+    r.now += 10;
+    r.tap(Control::Pad6);
+    r.frame();
+    CHECK(st.tracks[5].lastHitMs > before); // the screen had the pad (its SEQ. and TRACK tabs pick their track)
+    CHECK(st.selectedTrack == 1);           // PLAY: the selection stays
+    CHECK(r.screen() == "sceneManager");
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad6);
+    r.frame();
+    CHECK(st.selectedTrack == 6);
+    CHECK(r.screen() == "sceneManager");
 }
 
 // No engine here: the silence and the missing hit flash are test_input_router's ([track-select]), over a real engine.
@@ -311,9 +436,9 @@ TEST_CASE("surface in the app: MOTION STEP LEDS only switches the dim white step
     r.tap(Control::Bar2);
     CHECK(lamps()[Control::Step1].mode == LampMode::Off);
     CHECK(lamps()[Control::Step16].mode == LampMode::Dim);
-    r.tap(Control::Pad2); // the same bar on a track with no motion
+    r.gui.shell().selectTrack(2); // the same bar on a track with no motion (a PLAY pad keeps the selection)
     CHECK(lamps()[Control::Step16].mode == LampMode::Off);
-    r.tap(Control::Pad1);
+    r.gui.shell().selectTrack(1);
     REQUIRE(host.performer().setPatternLength(0, 0, 31));
     CHECK(lamps()[Control::Step16].mode == LampMode::Off);
     REQUIRE(r.bus.undo());
@@ -487,6 +612,185 @@ TEST_CASE("surface in the app: Follow stays on the audible bar through wrap and 
     feed.heardPpq = 50.0;
     r.gui.surface().frame(r.now, &feed);
     CHECK(state.bars.shown() == 1);
+}
+
+TEST_CASE("surface in the app: Sequence Follow overrides either bar mode", "[sequence-follow][bar-mode]")
+{
+    const auto mode = GENERATE(model::BarMode::Four, model::BarMode::Eight);
+    Rig r;
+    auto& surface = r.gui.surface();
+    auto& shell = r.gui.shell();
+    auto& values = shell.values();
+    auto& bars = shell.state().bars;
+    REQUIRE(surface.performer().setPatternLength(0, 0, 128));
+    values.set("seq.barMode", 0, static_cast<float>(mode));
+    values.set(base::BarSelection::kFollowSetting, 0, static_cast<float>(base::SequenceFollow::Off));
+
+    engine::UiFeed feed;
+    feed.playing = true;
+    const auto playBar = [&](int bar) {
+        feed.ppq = feed.heardPpq = 4.0 * (bar - 1);
+        return surface.frame(r.now, &feed);
+    };
+    const int lastBar = model::maxBars(mode);
+    CAPTURE(lastBar);
+    playBar(lastBar);
+    CHECK(bars.shown() == 0);
+    r.tap(Control::Bar2);
+    r.tap(Control::Bar2);
+    CHECK(bars.shown() == 1);
+    CHECK_FALSE(bars.following());
+
+    values.set(base::BarSelection::kFollowSetting, 0, static_cast<float>(base::SequenceFollow::On));
+    CHECK(playBar(lastBar));
+    CHECK(bars.shown() == lastBar - 1);
+    CHECK(bars.following());
+    r.tap(Control::Bar1);
+    playBar(3);
+    CHECK(bars.shown() == 0);
+    CHECK_FALSE(bars.following());
+    r.tap(Control::Bar1);
+    CHECK(bars.shown() == 2);
+    CHECK(bars.following());
+    values.set(base::BarSelection::kFollowSetting, 0, static_cast<float>(base::SequenceFollow::Off));
+    playBar(1);
+    CHECK(bars.shown() == 2);
+    CHECK(surface.performer().patternLength(0, 0) == lastBar * base::kStepsPerBar);
+    CHECK(r.bus.project().scenes[0].patterns[0].length == 128);
+
+    const auto other = mode == model::BarMode::Four ? model::BarMode::Eight : model::BarMode::Four;
+    values.set("seq.barMode", 0, static_cast<float>(other));
+    playBar(model::maxBars(other));
+    CHECK_FALSE(bars.following());
+    CHECK(bars.shown() == 2);
+    values.set(base::BarSelection::kFollowSetting, 0, static_cast<float>(base::SequenceFollow::On));
+    playBar(model::maxBars(other));
+    CHECK(bars.following());
+    CHECK(bars.shown() == model::maxBars(other) - 1);
+}
+
+TEST_CASE("surface in the app: Sequence Follow waits for physical and touch steps to release", "[sequence-follow]")
+{
+    const auto mode = GENERATE(model::BarMode::Four, model::BarMode::Eight);
+    Rig r;
+    auto& surface = r.gui.surface();
+    auto& shell = r.gui.shell();
+    auto& state = shell.state();
+    REQUIRE(surface.performer().setPatternLength(0, 0, 128));
+    shell.values().set("seq.barMode", 0, static_cast<float>(mode));
+    shell.values().set(base::BarSelection::kFollowSetting, 0, static_cast<float>(base::SequenceFollow::On));
+    REQUIRE(shell.open("track.sequence"));
+
+    engine::UiFeed feed;
+    feed.playing = true;
+    const auto playBar = [&](int bar) {
+        feed.ppq = feed.heardPpq = 4.0 * (bar - 1);
+        surface.frame(r.now, &feed);
+    };
+    playBar(2);
+    REQUIRE(state.bars.shown() == 1);
+    r.ev(Kind::Press, Control::Step1);
+    playBar(3);
+    CHECK(state.bars.shown() == 1);
+    CHECK(state.heldPatternStep() == 17);
+    surface::LampFrame lamps;
+    surface.router().lamps(lamps, {.playing = true, .playStep = 32}, r.now);
+    CHECK(lamps[Control::BarPosition3].mode == surface::LampMode::On);
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    const auto& pattern = r.bus.project().scenes[0].patterns[0];
+    CHECK(pattern.lock(16, 0, model::LockSlot::Offset) != nullptr);
+    CHECK(pattern.lock(32, 0, model::LockSlot::Offset) == nullptr);
+
+    r.screenTouch(100, 240, gui::touch::kDown); // step 17, before the long-press threshold
+    REQUIRE(state.sequenceStepTouched);
+    r.ev(Kind::Release, Control::Step1, 0);
+    CHECK(state.heldPatternStep() == 0);
+    playBar(4);
+    CHECK(state.bars.shown() == 1);
+    gui::DrawList draw;
+    r.now += 550;
+    shell.frame(draw, r.now);
+    CHECK(state.heldPatternStep() == 17);
+    r.screenTouch(100, 240, gui::touch::kUp);
+    CHECK(state.heldPatternStep() == 0);
+    playBar(4);
+    CHECK(state.bars.shown() == 3);
+
+    r.screenTouch(100, 240, gui::touch::kDown);
+    playBar(1);
+    CHECK(state.bars.shown() == 3);
+    r.tap(Control::Home); // navigation cancels the pending touch
+    playBar(1);
+    CHECK(state.bars.shown() == 0);
+}
+
+TEST_CASE("surface in the app: switching tracks cancels a SEQUENCE touch and resumes following", "[sequence-follow]")
+{
+    const bool longPress = GENERATE(false, true);
+    Rig r;
+    auto& shell = r.gui.shell();
+    auto& state = shell.state();
+    auto& surface = r.gui.surface();
+    REQUIRE(surface.performer().setPatternLength(0, 0, 64));
+    REQUIRE(shell.open("track.sequence"));
+    engine::UiFeed feed;
+    feed.playing = true;
+    surface.frame(r.now, &feed);
+    r.screenTouch(100, 240, gui::touch::kDown);
+    gui::DrawList draw;
+    r.now += longPress ? 550 : 50;
+    shell.frame(draw, r.now);
+    REQUIRE(state.sequenceStepTouched);
+    REQUIRE(state.heldPatternStep() == (longPress ? 1 : 0));
+
+    shell.selectTrack(2);
+    shell.frame(draw, r.now += 10);
+    CHECK_FALSE(state.sequenceStepTouched);
+    CHECK(state.heldPatternStep() == 0);
+    feed.ppq = feed.heardPpq = 4.0;
+    surface.frame(r.now, &feed);
+    CHECK(state.bars.shown() == 1);
+    r.screenTouch(100, 240, gui::touch::kUp);
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    CHECK(r.bus.project().scenes[0].patterns[0].lock(0, 1, model::LockSlot::Offset) == nullptr);
+}
+
+TEST_CASE("surface in the app: an idle SEQUENCE touch reaches long-press and a popup cancels it", "[sequence-follow]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    auto& state = shell.state();
+    REQUIRE(shell.open("track.sequence"));
+    gui::DrawList draw;
+    r.now += 1000;
+    shell.frame(draw, r.now);
+
+    r.screenTouch(100, 240, gui::touch::kDown);
+    shell.frame(draw, r.now);
+    REQUIRE(state.sequenceStepTouched);
+    CHECK(state.heldPatternStep() == 0);
+    CHECK_FALSE(shell.dirty(r.now + 450.0));
+    r.now += 550;
+    REQUIRE(shell.dirty(r.now));
+    shell.frame(draw, r.now);
+    CHECK(state.heldPatternStep() == 1);
+
+    gui::MessageRequest message;
+    message.title = "Confirm";
+    shell.showMessage(std::move(message));
+    REQUIRE(shell.topPopup() != nullptr);
+    CHECK_FALSE(state.sequenceStepTouched);
+    CHECK(state.heldPatternStep() == 0);
+    r.screenTouch(100, 240, gui::touch::kUp);
+    CHECK(state.heldPatternStep() == 0);
+
+    r.tap(Control::Back);
+    REQUIRE(shell.topPopup() == nullptr);
+    r.screenTouch(100, 240, gui::touch::kDown);
+    r.now += 550;
+    r.screenTouch(100, 240, gui::touch::kUp); // lift after the deadline, before another paint
+    r.ev(Kind::Turn, Control::Knob1, 2);
+    CHECK(r.bus.project().scenes[0].patterns[0].lock(0, 0, model::LockSlot::Offset) == nullptr);
 }
 
 TEST_CASE("surface in the app: BAR still selects an edit page while PATTERN takes the step keys")

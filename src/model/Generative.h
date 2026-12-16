@@ -89,7 +89,7 @@ struct GenerativeSettings
     int disturb = 30; // 0–100, mix toward a second random kick
     int burst = 0;    // 0–100, retriggers on hits the generator itself adds
     GenRoute route = GenRoute::Play;
-    int seed = 0; // 0 = one chaos stream shared by every track; 1–16 = a private stream
+    int seed = 0; // 0 = one chaos stream shared by every track, new each PLAY; 1–16 = a private stream that repeats
     int cell = kGenCellEuclid; // 0 EUCLID, 1… a rhythm of kGenRhythms, kGenCellRandom = RANDOM
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;

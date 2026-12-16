@@ -1,7 +1,7 @@
 // LFO (lfo/Commands.md, gui/screens/lfo/LfoView.h; v1 ui/screens/lfo/Targets): view "lfo.targets" — the DESTINATION
-// list of the selected track generated from the catalogue's LFO targets, never a hand list: NONE, then PLAYBACK,
+// list of the selected track generated from the catalogue's LFO targets: NONE, then PLAYBACK,
 // AMP ENV, FX1 / FX2 (only the knobs of the effect now in that insert, named by it: "FX1 TIME", FX-083), MIXER, then
-// any other group in catalogue order; a MIDI / AS-1 track lists its MIDI targets only. A destination whose FX knob is
+// any other group in catalogue order; step targets are shared by all track types. A destination whose FX knob is
 // not in its slot any more is stale (LFO-013). The command lfo.setDestination writes the model's destination key
 // (model::Lfo::destination; the scene image resolves it to the ParamId the engine modulates), one undo step —
 // consecutive turns of column 4 coalesce.
@@ -28,6 +28,12 @@ namespace
 {
 using Route = base::TrackModRoute;
 constexpr int kFxUnits = base::kInsertsPerTrack;
+// MIDI and AS-1 share the sequencer routes with audio tracks. Their second slot has only these choices.
+constexpr std::array<gui::screens::LfoTarget, 3> kStepTargets {{
+    {"NONE", -1},
+    {"STEP PROB", static_cast<int>(params::ParamId::SeqProbability)},
+    {"STEP MUTE", static_cast<int>(params::ParamId::TrackMute)},
+}};
 constexpr std::array<std::string_view, 3> kFirstGroups {"PLAYBACK", "AMP ENV", "AMP ENVELOPE"};
 constexpr std::string_view kRouteNames[] = {"LFO DESTINATION", "LFO DESTINATION 2", "ENV DEST", "AT DEST"};
 static_assert(model::kTrackModDestinations.size() == static_cast<std::size_t>(Route::Count));
@@ -65,6 +71,7 @@ struct LfoPart
     Shared& sh;
     std::vector<gui::screens::LfoTarget> targets;
     std::vector<gui::screens::LfoTarget> mixerFxTargets;
+    std::size_t nonStepCount = 0;
     std::vector<std::string> names; // the FX rows' names (stable until the next rebuild)
     std::array<gui::screens::LfoTargetsView, model::kTrackModDestinations.size()> views;
     std::array<std::string, model::kTrackModDestinations.size()> shown;
@@ -101,7 +108,8 @@ struct LfoPart
             for (int i = 0; i < params::kParamCount; ++i)
             {
                 const auto& p = params::spec(static_cast<params::ParamId>(i));
-                if (! p.has(params::kLfoTarget) || (p.key.substr(0, 5) == "midi.") != midi || ! pick(p))
+                if (! p.has(params::kLfoTarget) || params::isStepLfoTarget(p.id) ||
+                    p.key.starts_with("midi.") != midi || ! pick(p))
                     continue;
                 if (p.group == "GRAIN" && t.playback.stretch != model::StretchMode::Grain)
                     continue; // the GRAIN knobs: on GRAIN tracks
@@ -139,6 +147,8 @@ struct LfoPart
             for (const auto& target : targets)
                 if (target.id < 0 || mixerOrFx(params::spec(static_cast<params::ParamId>(target.id))))
                     mixerFxTargets.push_back(target);
+        nonStepCount = targets.size();
+        targets.insert(targets.end(), kStepTargets.begin() + 1, kStepTargets.end());
     }
 
     const gui::screens::LfoTargetsView* fill(Route route)
@@ -154,10 +164,14 @@ struct LfoPart
         view = {};
         view.targets = targets;
         view.midi = midiType(t.type);
-        if (route != Route::Lfo && view.midi)
-            view.targets = view.targets.first(1); // these routes feed the audio modulation matrix
-        else if ((route == Route::Envelope || route == Route::Aftertouch) && t.type != model::TrackType::Sample)
-            view.targets = mixerFxTargets;
+        if (route == Route::LfoSecond && view.midi)
+            view.targets = kStepTargets;
+        else if (route == Route::Envelope || route == Route::Aftertouch)
+        {
+            view.targets = view.targets.first(view.midi ? 1 : nonStepCount);
+            if (! view.midi && t.type != model::TrackType::Sample)
+                view.targets = mixerFxTargets;
+        }
         const auto& dest = t.lfo.*model::kTrackModDestinations[slot];
         if (dest.empty())
             return &view;
@@ -200,9 +214,18 @@ void registerLfo(UiRouter& r, Shared& sh)
         const auto& current = part->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
         const auto& dest = current.lfo.*model::kTrackModDestinations[slot];
         const auto* spec = c.b < 0 ? nullptr : &params::spec(static_cast<params::ParamId>(c.b));
-        if (spec != nullptr && (! spec->has(params::kLfoTarget) ||
-                                (route != Route::Lfo && (midiType(current.type) || spec->key.starts_with("midi.")))))
-            return false;
+        if (spec != nullptr)
+        {
+            if (! spec->has(params::kLfoTarget))
+                return false;
+            if (params::isStepLfoTarget(spec->id))
+            {
+                if (route != Route::Lfo && route != Route::LfoSecond)
+                    return false;
+            }
+            else if (route != Route::Lfo && (midiType(current.type) || spec->key.starts_with("midi.")))
+                return false;
+        }
         if (spec != nullptr && (route == Route::Envelope || route == Route::Aftertouch) &&
             current.type != model::TrackType::Sample && ! mixerOrFx(*spec))
             return false;

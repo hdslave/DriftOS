@@ -34,8 +34,8 @@ public:
     // `receipt`: the variable's value; empty or relative = the launcher offers no handoff.
     explicit StandbyHandoff(std::string receipt, std::string_view protocol = {});
 
-    bool offered() const noexcept { return offered_; }
-    bool keepTimer() const noexcept { return mode_ != Mode::Legacy; }
+    bool offered() const noexcept { return offered_ && mode_ != Mode::Unsupported; }
+    bool keepTimer() const noexcept { return mode_ == Mode::Timer || mode_ == Mode::Panel; }
     bool preservePanel() const noexcept { return mode_ == Mode::Panel; }
     // Called after the reader stops. A failed or missing handoff must prevent exit status 76.
     bool savePanel(std::span<const std::uint8_t> frame) const;
@@ -49,7 +49,7 @@ public:
 private:
     std::string receipt_;
     bool offered_ = false;
-    enum class Mode { Legacy, Timer, Panel };
+    enum class Mode { Legacy, Timer, Panel, Unsupported };
     Mode mode_ = Mode::Legacy;
     bool requested_ = false, ready_ = false;
 };

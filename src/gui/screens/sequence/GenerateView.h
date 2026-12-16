@@ -1,6 +1,6 @@
 // The GENERATE screen's live model (view "generate"): the selected track's Euclidean cell, all four Zularic parts,
 // the clocked Wogglebug chaos trace, and the interaction with the underlying step sequencer. Populated by app::track
-// using engine::seq::woggleAt / decide so the visuals match the audio thread step-for-step. Plain data only (UID-201).
+// using engine::seq::woggleAt / decide, before live LFO modulation. Plain data only (UID-201).
 #pragma once
 
 #include "base/Limits.h"
@@ -89,6 +89,11 @@ struct GenerateView : GenerateControls
     base::StepMask added {}; // WRITE STEPS adds a note or promotes a PARAM step
     base::StepMask param {}; // stored lock-only triggers
     base::StepMask output {};
+    bool preStepLfo = false;
+    std::string_view outputLabel() const noexcept
+    {
+        return ! enabled ? "PREVIEW" : preStepLfo ? "PRE LFO" : "OUT";
+    }
     base::StepMask gated {};
     std::array<std::uint8_t, base::kStepsPerPattern> stepVel {};
     std::array<std::uint8_t, base::kStepsPerPattern> stepBurst {};

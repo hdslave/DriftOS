@@ -47,12 +47,16 @@ public:
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
     bool canIdle() const noexcept;
+    // Check again after draining input, before saving and leaving for the launcher.
+    bool allowBootmenuExit();
 
     gui::Shell& shell() noexcept { return *shell_; }
     UiRouter& router() noexcept { return router_; }
     SurfaceHost& surface() noexcept { return *surface_; }
     AppContext& context() noexcept { return context_; }
     std::uint64_t framesDrawn() const noexcept { return drawn_; }
+    // The last rendered image in XRGB format. Only the UI thread may read back GLES.
+    bool readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const;
     // The last drawn canvas as a binary PPM (screenshot=<file> at quit; the console's "shot").
     bool writeScreenshot(const std::string& path) const;
     // Frame diagnostics (app/FrameStats.h; audio_diagnostics=1): on, each drawn frame is measured; off (the default),

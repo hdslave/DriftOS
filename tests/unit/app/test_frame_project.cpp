@@ -976,6 +976,7 @@ TEST_CASE("Frame area: OPEN lists freesp16's projects beside the data folder and
     INFO(why);
     REQUIRE(ok);
     CHECK(doc.bundle() == doc.projectsDir() / "Copied.sixteen");
+    CHECK(why.empty()); // the unmarked scene has a valid checksum and a different field layout
     CHECK(doc.bus().project().scenes[0].patterns[0].loops.length[0] != 12);
     CHECK_FALSE(doc.bus().project().scenes[0].stockEnvelopeTiming.has_value());
     const auto firstScene = readBytes(doc.bundle() / std::string(store::sceneChunkName(0)));
@@ -987,6 +988,13 @@ TEST_CASE("Frame area: OPEN lists freesp16's projects beside the data folder and
     for (const auto& e : written->asArray())
         if (raw::at(e, 1)->asText() == store::sceneChunkName(0))
             CHECK_FALSE(store::writtenByThisApp(e));
+
+    // Only the format difference is exempt. A checksum failure still protects this unmarked scene.
+    writeBytes(doc.bundle() / store::sceneChunkName(0), store::cbor::encode(store::cbor::Map {}));
+    open(*copied);
+    REQUIRE(ok);
+    CHECK(why.find("scene 1") != std::string::npos);
+    CHECK_FALSE(doc.save());
 }
 
 TEST_CASE("Frame area: this app's own folders are never another app's, whatever the data folder is named",
@@ -1018,4 +1026,36 @@ TEST_CASE("Frame area: this app's own folders are never another app's, whatever 
     REQUIRE(doc.open(mine));
     CHECK(doc.bus().project().scenes[0].tracks[0].lfo.speed == 64.0);
     CHECK_FALSE(doc.bus().project().scenes[0].stockEnvelopeTiming.has_value());
+}
+
+TEST_CASE("Frame area: PROJECT reports damaged scenes separately from missing samples", "[app][project-io]")
+{
+    const auto dir = scratch("damaged");
+    app::Document doc({.dataDir = dir});
+    doc.start(0);
+    const auto bundle = doc.projectsDir() / "Broken.sixteen";
+    auto project = model::newProject();
+    project->samples.push_back({"sha256:missing", "$Lib/Missing.wav", "Missing.wav", {}});
+    project->samples.push_back({"sha256:unused", "$Lib/Unused.wav", "Unused.wav", {}});
+    project->scenes[0].tracks[0].playback.sample = "sha256:missing";
+    REQUIRE(services::store::saveBundle(*project, bundle));
+    REQUIRE(fs::remove(bundle / "scene-03.cbor"));
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    const auto* view = static_cast<const gui::screens::ProjectView*>(router.view("project"));
+    REQUIRE(view);
+    REQUIRE(view->source);
+    auto& src = *view->source;
+    const auto entries = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(entries.size() == 1);
+    bool opened = false;
+    src.open(entries.front(), {}, [&](bool ok, std::string warning, std::vector<std::string> missing) {
+        opened = ok;
+        CHECK(warning.find("scene 3") != std::string::npos);
+        CHECK(missing == std::vector<std::string> {"Missing.wav"});
+    });
+    REQUIRE(opened);
 }

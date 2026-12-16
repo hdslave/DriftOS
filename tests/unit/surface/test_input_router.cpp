@@ -32,6 +32,7 @@ struct FakeShell final : surface::ShellPort
     std::vector<hal::ControlEvent> forwarded;
     std::vector<Destination> opened;
     int backs = 0, ejects = 0, bootmenuExits = 0, selected = 0;
+    bool allowBackExit = false;
     std::uint32_t capture = 0;
     long long steps = 0;
     Destination showingNow = Destination::SetSlice;
@@ -58,6 +59,7 @@ struct FakeShell final : surface::ShellPort
     std::uint32_t captures() const override { return capture; }
     long long knobSteps(int) const override { return steps; }
     void safeEject() override { ++ejects; }
+    bool canHoldBackToExit() const override { return allowBackExit; }
     void exitToBootmenu() override { ++bootmenuExits; }
     bool forwardedControl(Control c) const
     {
@@ -217,24 +219,68 @@ TEST_CASE("key chords: the first matching row in its context")
     CHECK(find(Control::Pad3, surface::kHeldNone) == -1);
     CHECK(find(Control::Pattern, surface::kHeldShift) == int(ChordAction::PatternLength));
     CHECK(find(Control::Home, surface::kHeldShift) == int(ChordAction::Shell));
+    CHECK(find(Control::Back, surface::kHeldShift) == int(ChordAction::BootmenuBack));
     CHECK(find(Control::UsbStop, surface::kHeldShift) == int(ChordAction::ExitToBootmenu));
     CHECK(find(Control::UsbStop, surface::kHeldNone) == int(ChordAction::SafeEject));
     for (const auto& ch : surface::kChords)
         CHECK_FALSE(ch.source.empty()); // every row names its source
 }
 
-TEST_CASE("PLAY mode: a pad plays and selects its track; releases always reach the engine")
+TEST_CASE("PLAY mode: a pad plays its track and the selection stays, as on the stock unit; releases always reach "
+          "the engine",
+          "[play-keeps-track]")
 {
     Rig r;
+    r.shell.selected = 2; // track 3, selected on the screen
+    r.router.frame(r.now);
     r.press(Control::Pad5, 90);
-    CHECK(r.shell.selected == 4);
+    CHECK(r.shell.selected == 2);
     CHECK(r.playedTracks() == std::vector<int> {4});
-    CHECK(r.shell.hits == std::vector<int> {4});
+    CHECK(r.shell.hits == std::vector<int> {4}); // the HOME flash still marks the pad's track
     r.release(Control::Pad5);
     CHECK(r.bridge.dropped() == 0);
     CHECK(r.shell.forwarded.empty()); // the pads are the surface's
+    r.ev(Kind::Press, Control::Pad9, 100, hal::kSourceMidi); // a MIDI controller's pad: the same
+    CHECK(r.playedTracks() == std::vector<int> {8});
+    r.ev(Kind::Release, Control::Pad9, 0, hal::kSourceMidi);
+    CHECK(r.shell.selected == 2);
     runBlocks(*r.engine, 1);
-    CHECK(r.engine->router().padState().selected == 4);
+    CHECK(r.engine->router().padState().selected == 2);
+}
+
+TEST_CASE("Only TRACK mode's pads select: PLAY, SCALE and MUTE keep the selected track, at either TRACK MODE",
+          "[play-keeps-track]")
+{
+    for (const bool silent : {false, true})
+    {
+        CAPTURE(silent);
+        Rig r;
+        r.silent(silent);
+        r.shell.selected = 5;
+        r.router.frame(r.now);
+        r.tap(Control::Pad2); // PLAY
+        CHECK(r.shell.selected == 5);
+        r.tap(Control::PadModeScale);
+        REQUIRE(r.router.pads().mode() == PadMode::Scale);
+        r.tap(Control::Pad11);
+        CHECK(r.shell.selected == 5);
+        r.tap(Control::PadModeScale); // off
+        r.tap(Control::PadModeMute);
+        REQUIRE(r.router.pads().mode() == PadMode::Mute);
+        r.tap(Control::Pad12);
+        CHECK(r.track(11).mute);
+        CHECK(r.shell.selected == 5);
+        r.tap(Control::PadModeMute); // off
+        r.tap(Control::PadModeTrack);
+        REQUIRE(r.router.pads().mode() == PadMode::Track);
+        r.tap(Control::Pad3);
+        CHECK(r.shell.selected == 2); // TRACK mode selects (and at SILENT makes no sound)
+        r.tap(Control::PadModeTrack); // off: PLAY
+        REQUIRE(r.router.pads().mode() == PadMode::Play);
+        r.tap(Control::Pad8);
+        CHECK(r.shell.selected == 2);
+        CHECK(r.shell.forwarded.empty());
+    }
 }
 
 TEST_CASE("TRACK mode plays and selects; MUTE toggles mutes; the lit key turns its mode off (UI-104)")
@@ -372,10 +418,9 @@ TEST_CASE("TRACK + pad selects that track silently and keeps the pad mode, in ev
     CHECK(r.engine->router().padState().selected == 10);
     CHECK(static_cast<int>(r.engine->router().padState().mode) == static_cast<int>(start));
 
-    // Let go: the pads are the mode's again.
+    // Let go: the pads are the mode's again (only TRACK mode's select; PLAY keeps the selection, as on the unit).
     r.press(Control::Pad3);
-    if (start == PadMode::Play || start == PadMode::Track)
-        CHECK(r.shell.selected == 2);
+    CHECK(r.shell.selected == (start == PadMode::Track ? 2 : 10));
     r.release(Control::Pad3);
 }
 
@@ -1248,6 +1293,46 @@ TEST_CASE("encoders: the panel's fast turns accelerate, capped by the column; ot
         CHECK(e.value == 1);
 }
 
+TEST_CASE("USB CONNECT follows the mount, activity and plain USB STOP hold")
+{
+    Rig r;
+    surface::LampFrame frame;
+    surface::LampFeed feed;
+    const auto lamp = [&] {
+        frame[Control::UsbStop].mode = surface::LampMode::On;
+        r.router.lamps(frame, feed, r.now);
+        CHECK(frame[Control::UsbStop].mode == surface::LampMode::Off);
+        return frame[Control::UsbConnect];
+    };
+    using surface::LampMode;
+    CHECK(lamp().mode == LampMode::Off);
+    feed.usbMounted = true;
+    CHECK(lamp().mode == LampMode::On);
+    feed.usbBusy = true;
+    CHECK(lamp().mode == LampMode::BlinkFast);
+    feed.usbBusy = false;
+    r.press(Control::Shift);
+    r.press(Control::UsbStop);
+    CHECK(lamp().mode == LampMode::On);
+    r.release(Control::UsbStop);
+    r.release(Control::Shift);
+    r.press(Control::UsbStop);
+    CHECK(lamp().mode == LampMode::BlinkFast);
+    CHECK(lamp().sinceMs == r.now);
+    r.release(Control::UsbStop);
+    CHECK(lamp().mode == LampMode::On);
+    r.press(Control::UsbStop);
+    r.now += surface::InputRouter::kSafeEjectHoldMs;
+    r.router.frame(r.now);
+    CHECK(r.shell.ejects == 1);
+    CHECK(lamp().mode == LampMode::On); // busy or protected media remains mounted
+    feed.usbMounted = false;
+    CHECK(lamp().mode == LampMode::Off);
+    r.release(Control::UsbStop);
+    feed.usbMounted = true;
+    CHECK(lamp().mode == LampMode::On); // reinserted
+}
+
 TEST_CASE("USB STOP held 2 s asks for the safe eject once; the other keys go to the shell")
 {
     Rig r;
@@ -1438,6 +1523,65 @@ TEST_CASE("analog filter: ACTIVE and the pots go to the app's handler, not the s
     r.router.lamps(f, feed, r.now);
     CHECK(f[Control::AfsActive].mode == surface::LampMode::On);
     CHECK(f[Control::AfsOver].mode == surface::LampMode::On);
+}
+
+TEST_CASE("SHIFT + BACK returns once after two seconds together in either panel order")
+{
+    for (bool shiftFirst : {false, true})
+    {
+        Rig r;
+        r.shell.allowBackExit = true;
+        const auto first = shiftFirst ? Control::Shift : Control::Back;
+        const auto second = shiftFirst ? Control::Back : Control::Shift;
+        r.press(first);
+        r.now += 2100;
+        r.router.frame(r.now);
+        r.press(second);
+        r.now += 1999;
+        r.router.frame(r.now);
+        CHECK(r.shell.bootmenuExits == 0);
+        CHECK_FALSE(r.shell.forwardedControl(Control::Back));
+        r.router.frame(++r.now);
+        CHECK(r.shell.bootmenuExits == 1);
+        r.now += 3000;
+        r.router.frame(r.now);
+        r.release(first);
+        r.release(second);
+        CHECK(r.shell.bootmenuExits == 1);
+        CHECK(r.shell.ejects == 0);
+        for (const auto& e : r.shell.forwarded)
+            CHECK_FALSE((e.control == Control::Back && e.kind == Kind::Press));
+    }
+}
+
+TEST_CASE("SHIFT + BACK cancels on either release, a dialog or a competing USB shortcut")
+{
+    for (auto up : {Control::Shift, Control::Back})
+    {
+        Rig r;
+        r.shell.allowBackExit = true;
+        r.press(Control::Shift);
+        r.press(Control::Back);
+        r.now += 1999;
+        r.release(up);
+        r.router.frame(r.now + 3000);
+        CHECK(r.shell.bootmenuExits == 0);
+        CHECK(r.shell.forwardedControl(Control::Back));
+    }
+    Rig r;
+    r.shell.allowBackExit = true;
+    r.press(Control::Shift);
+    r.press(Control::Back);
+    r.shell.allowBackExit = false;
+    r.router.frame(r.now += 2100);
+    r.release(Control::Back);
+    CHECK(r.shell.bootmenuExits == 0);
+    r.shell.allowBackExit = true;
+    r.press(Control::Back);
+    r.tap(Control::UsbStop);
+    r.router.frame(r.now += 2100);
+    CHECK(r.shell.bootmenuExits == 0);
+    CHECK(r.shell.ejects == 0);
 }
 
 TEST_CASE("SHIFT + USB STOP held 1.5 s calls exitToBootmenu once without safeEject; early release cancels")

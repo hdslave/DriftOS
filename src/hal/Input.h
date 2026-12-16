@@ -87,6 +87,8 @@ public:
     virtual void commitLamps() noexcept {}
     // Mutes the analog outputs in hardware (the unit) at once. [any]
     virtual void hardMute(bool /*on*/) noexcept {}
+    // Machine settings, 1..16 with 5 neutral. Only a pressure-sensitive hardware panel consumes these.
+    virtual void setPadCurve(int /*threshold*/, int /*sensitivity*/) noexcept {}
 };
 
 struct StripEvent

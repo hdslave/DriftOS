@@ -530,3 +530,115 @@ TEST_CASE("modulation envelope rises, holds and decays on its own clock, then re
     CHECK(tick() == 0);
     CHECK_FALSE(matrix.modulated(0, cutoff));
 }
+
+TEST_CASE("step LFO: offsets clamp, signed routes sum and bypass clears without touching mixer mute", "[lfo][step-lfo]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    LfoParams p;
+    p.sync = true;
+    p.speed = model::lfo::syncDivisionKnob(11); // two sixteenths
+    p.shape = LfoShape::Square;
+    p.destination = ParamId::SeqProbability;
+    p.depth = 32;
+    auto chance = [&](int base, double grid) {
+        stage->setParams(0, 0, p);
+        return stage->stepChance(0, 0, base, 0.0, grid, 1.0 / 22050, true);
+    };
+    CHECK(chance(30, 0) == 55);
+    CHECK(chance(30, 0.25) == 5);
+    CHECK(chance(90, 0) == 100);
+    CHECK(chance(10, 0.25) == 0);
+    p.destination2 = ParamId::SeqProbability;
+    p.depth2 = -16;
+    CHECK(chance(30, 0) == 30);
+    p.destination2 = ParamId::TrackMute;
+    p.depth2 = -32;
+    CHECK(chance(100, 0.25) == 0);
+    CHECK(chance(100, 0) == 100);
+    p.shape = LfoShape::Triangle;
+    p.depth = 0;
+    CHECK(chance(100, 0.3125) == 100); // exactly at the half-depth threshold
+    p.depth2 = -33;
+    CHECK(chance(100, 0.3125) == 0);
+    p.shape = LfoShape::Square;
+    p.depth = 32;
+    p.bypass = true;
+    CHECK(chance(30, 0) == 30);
+    CHECK(chance(30, 0.25) == 30);
+    p.bypass = false;
+    p.depth = 0;
+    p.depth2 = 0;
+    CHECK(chance(30, 0.25) == 30);
+
+    p.depth = 127;
+    p.depth2 = 63;
+    p.destination = ParamId::TrackVolume;
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackVolume, ModSource::Lfo) == 1.0f);
+    CHECK(matrix.contribution(0, ParamId::TrackMute, ModSource::LfoSecond) == 0.0f);
+    p.destination = ParamId::SeqProbability;
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackVolume, ModSource::Lfo) == 0.0f);
+    CHECK(matrix.contribution(0, ParamId::SeqProbability, ModSource::Lfo) == 0.0f);
+}
+
+TEST_CASE("step LFO: sampling past and future grid points leaves phase and Random intact", "[lfo][step-lfo]")
+{
+    engine::mod::Lfo wave;
+    wave.prepare(44100.0);
+    wave.setSyncQuarters(0.25);
+    wave.setShape(LfoShape::Random);
+    wave.setSeed(345);
+    const float a = wave.advanceBlock(120, 0.0, true);
+    const float future = wave.gridValue(0.0, 0.75, 0, false);
+    CHECK(wave.rawValue() == a);
+    CHECK(wave.phase() == 0.0);
+    for (int i = 1; i < 4; ++i)
+        wave.advanceBlock(120, i * 0.25, true);
+    CHECK(wave.rawValue() == future);
+    CHECK(wave.gridValue(0.75, 0.0, 0, false) == a);
+    CHECK(wave.gridValue(0.75, 0.75, 0, true) == a);
+    CHECK(wave.rawValue() == future);
+    wave.setShape(LfoShape::Square);
+    wave.setOneShot(true);
+    CHECK(wave.gridValue(0.0, 0.5, 0, true) == -1.0f);
+    wave.setOneShot(false);
+    wave.setSyncQuarters(0.0);
+    wave.setSpeedHz(2.0f);
+    CHECK(wave.gridValue(0, 0, 0.25, true) == -1.0f);
+    CHECK(wave.gridValue(0, 0, 0.5, true) == 1.0f);
+}
+
+TEST_CASE("step LFO: a new transport run or scene starts with its own depth", "[lfo][step-lfo]")
+{
+    engine::mod::LfoStage stage;
+    stage.prepare(44100);
+    ModMatrix matrix;
+    LfoParams p;
+    p.destination = ParamId::TrackMute;
+    p.shape = LfoShape::Square;
+    p.depth = 0;
+    p.sync = true;
+    stage.setParams(0, 0, p);
+    stage.setParams(1, 0, p);
+    auto ctx = stopped();
+    ctx.playing = ctx.startedThisBlock = true;
+    ctx.ppqEnd = 0.001;
+    constexpr int slot = static_cast<int>(model::LockSlot::LfoDepth);
+    std::array<float, model::kLockSlotCount> values {};
+    values[slot] = 127.0f;
+    const engine::notes::LockSet locks {1ull << slot, values.data(), nullptr};
+    const auto hit = event(NoteKind::On, NoteSource::Sequencer, 0, &locks);
+    stage.process(ctx, 0, {&hit, 1}, matrix);
+    CHECK(stage.stepChance(0, 0, 100, 0, 0, 1.0 / 22050, false) == 0);
+    const int scene = GENERATE(0, 1);
+    ctx.startedThisBlock = scene == 0;
+    CHECK(stage.stepChance(scene, 0, 100, 0, 0, 1.0 / 22050, ctx.startedThisBlock) == 100);
+    stage.process(ctx, scene, {}, matrix);
+    CHECK(stage.lfo(0).depth() == 0.0f);
+    CHECK(stage.stepChance(scene, 0, 100, 0, 0, 1.0 / 22050, false) == 100);
+}

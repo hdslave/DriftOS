@@ -92,6 +92,37 @@ TEST_CASE("snapshot.mixer: DARK keeps its palette and draws all sixteen wide cha
     }));
 }
 
+TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every theme", "[snapshot][wide-mixer]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS,
+                          gui::theme::Skin::Light, gui::theme::Skin::Dark);
+    REQUIRE(fx.shell->open("mixer"));
+    fx.values.set("track.mute", state.trackScope(6), 1);
+    for (int t = 1; t <= base::kTracks; ++t)
+    {
+        CAPTURE(state.skin, t);
+        if (t == 10) // Solo the MIDI strip, then move selection to the dimmed tracks.
+            fx.values.set("track.solo", state.trackScope(t), 1);
+        fx.shell->selectTrack(t);
+        const auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
+        int outlines = 0;
+        for (const auto& c : fx.settle().commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Stroke || std::abs(c.rect.h + c.strokeWidth - strip.h) > 0.01f)
+                continue;
+            ++outlines;
+            CHECK(c.strokeWidth == gui::touch::kToCanvas);
+            CHECK((c.argb >> 24) <= 128u); // Keep the selection at most half opaque.
+            CHECK(c.rect.x - c.strokeWidth / 2 == Catch::Approx(strip.x));
+            CHECK(c.rect.y - c.strokeWidth / 2 == Catch::Approx(strip.y));
+            CHECK(c.rect.w + c.strokeWidth == Catch::Approx(strip.w));
+        }
+        CHECK(outlines == 1);
+    }
+}
+
 TEST_CASE("snapshot.mixer: horizontal pan spans left to right above each meter", "[snapshot][wide-mixer]")
 {
     snapshot::ShellFixture fx;

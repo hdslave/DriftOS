@@ -33,6 +33,7 @@ public:
     void setLamp(hal::Control control, hal::Rgb rgb, std::uint8_t level) noexcept override;
     void commitLamps() noexcept override;
     void hardMute(bool on) noexcept override;
+    void setPadCurve(int threshold, int sensitivity) noexcept override;
     bool popTouch(hal::TouchEvent& out) noexcept;
     void setCalibration(const hal::TouchCalibration& calibration);
     std::string describe() const;

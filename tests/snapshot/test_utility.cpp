@@ -264,7 +264,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     using List = std::vector<std::string>;
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
-         {"PATTERN QUANTIZE", "BAR MODE", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
+         {"PATTERN QUANTIZE", "BAR MODE", "SEQUENCE FOLLOW", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
           "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "REC INTO OFF LANE", "MONITOR", "VOLUME", "COUNT IN"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
@@ -276,12 +276,12 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.pads",
          {"CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
           "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "AFTERTOUCH SETTING", "USER1 SETTING",
-          "USER2 SETTING", "PITCH RANGE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY", "SCRATCH LAW",
+          "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY", "SCRATCH LAW",
           "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN", "SPANTE 16 TRACKS", "DESTINATION", "FILTER RETURN HEADROOM",
+          "HEADPHONES", "AFS SEND", "AFS RETURN", "DriftNet 16 TRACKS", "DESTINATION", "FILTER RETURN HEADROOM",
           "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",

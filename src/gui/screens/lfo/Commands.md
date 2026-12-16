@@ -6,5 +6,13 @@ Popup ids opened: `lfo.destination` (grouped target list, current ✓, SHIFT + t
 
 Hold SHIFT on the LFO screen to turn encoder 4 for DESTINATION 2 and encoder 5 for DEPTH 2. The destination rail opens `lfo.destination2` while SHIFT is held.
 
+Both destination lists end with SEQUENCE on all track types, including MIDI and AS-1.
+STEP PROB (`seq.probability`) adds the waveform times the signed depth to the effective chance.
+STEP MUTE (`track.mute` as an LFO route) skips a trigger when the wave exceeds 1 minus the normalized
+depth. Negative depth flips the wave. Zero depth disables the route. The mixer mute setting and step locks
+keep their usual behavior. These destinations are exclusive to the LFO.
+On PLAY or a scene change, earlier LFO locks cannot mute the first step of the new run.
+Synced and free-rate step routes follow the exact MIDI Start or count-in edge.
+
 SETTING also opens ENV DEST and AT DEST on audio tracks. Their pickers send c = 2 and c = 3, respectively.
 MIDI and AS-1 tracks use the AT MODE setting for live pad pressure.

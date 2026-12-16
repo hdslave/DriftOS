@@ -192,7 +192,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             // fall on whole ones), so each point of the track's own grid has its own roll.
             if (! conditionMet(w, t, locks, gridAt))
                 continue;
-            if (! stepWins(w.scene, t, locks, gridAt, kChancePpq))
+            if (! stepWins(w.scene, t, pd, locks, gridAt, kChancePpq))
             {
                 if (! future)
                     ++chanceSkipped_;

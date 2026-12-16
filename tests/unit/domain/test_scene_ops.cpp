@@ -444,6 +444,7 @@ TEST_CASE("scenes: POLYMETER's track loop and RATE travel with the track's colum
     pat.loops.length[2] = 12;
     pat.loops.conditionLength[2] = 8;
     pat.printedGenerator[2] = true;
+    pat.printedStepLfo[2] = true;
     pat.midiFxOff[2] = true;
     pat.loops.start[2] = 2;
     pat.loops.rate[2] = model::TrackRate::Eighth;
@@ -457,6 +458,7 @@ TEST_CASE("scenes: POLYMETER's track loop and RATE travel with the track's colum
     CHECK(pasted.length[9] == 12);
     CHECK(pasted.conditionLength[9] == 8);
     CHECK(pattern(bus, 1, 0).generatorFrozen(9));
+    CHECK(pattern(bus, 1, 0).printedStepLfo[9]);
     CHECK(pasted.start[9] == 2);
     CHECK(pasted.rate[9] == model::TrackRate::Eighth);
     CHECK(pasted.reset == model::PhaseReset::Free); // RESET belongs to the pattern, not the track
@@ -468,6 +470,8 @@ TEST_CASE("scenes: POLYMETER's track loop and RATE travel with the track's colum
     CHECK(pattern(bus, 0, 0).loops.conditionLength[5] == 8);
     CHECK(pattern(bus, 0, 0).generatorFrozen(5));
     CHECK_FALSE(pattern(bus, 0, 0).printedGenerator[2]);
+    CHECK_FALSE(pattern(bus, 0, 0).printedStepLfo[2]);
+    CHECK(pattern(bus, 0, 0).printedStepLfo[5]);
     CHECK(pattern(bus, 0, 0).loops.conditionLength[2] == 0);
     CHECK(pattern(bus, 0, 0).loops.length[2] == 0);
     CHECK(pattern(bus, 0, 0).loops.rate[5] == model::TrackRate::Eighth);

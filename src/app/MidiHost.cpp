@@ -53,8 +53,8 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
 }
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
-                   SettingsValues& settings, const edit::CommandBus* bus)
-    : system_(system), engine_(engine), settings_(settings), bus_(bus)
+                   SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network)
+    : system_(system), engine_(engine), settings_(settings), bus_(bus), network_(network)
 {
     auto& hub = engine_.engine().midi().hub();
     ports_ = std::make_unique<midi::PortManager>(hub, map);
@@ -371,7 +371,8 @@ void MidiHost::apply(const Config& c)
     {
         try
         {
-            link_ = std::make_unique<LinkSync>(engine_, bus_ != nullptr ? bus_->project().settings.tempo : 120.0);
+            link_ = std::make_unique<LinkSync>(engine_, bus_ != nullptr ? bus_->project().settings.tempo : 120.0,
+                                               network_);
         }
         catch (const std::exception& e)
         {
@@ -411,6 +412,8 @@ std::string MidiHost::describe() const
                       static_cast<unsigned long long>(pdjl_->packets()), pdjl_->followedMaster());
         out += line;
     }
+    if (link_ && ! link_->status().empty())
+        out += link_->status() + "\n";
     if (audio_->running())
     {
         static constexpr const char* kStates[] = {"searching", "locked", "holding"};

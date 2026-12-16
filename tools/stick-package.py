@@ -313,7 +313,8 @@ def bootmenu_text(pin: dict[str, str], ident: dict) -> str:
 {BOOT_IMAGE} at the root of the stick is the boot menu. It starts when the stick is inserted after the stock
 application has reached its home screen. Selecting {display} plays the VHS transition: rolling tracking
 while the sampler starts, then static and a fade into HOME once its first frame is ready. It needs no setting.
-Rear POWER saves the session, and the boot menu unmounts the stick before it asks for power-off.
+Leave the stick connected while {display} saves and the menu unmounts it. On the SP-16, the bundled
+menu checks rear POWER again before requesting standby. Releasing POWER early can cancel shutdown.
 
 This is the freesp16 boot menu (https://github.com/freesp16/bootmenu) with the {display} VHS launch transition.
 Use this {BOOT_IMAGE} for the {display} transition. To keep another compatible boot menu, leave its
@@ -368,8 +369,9 @@ def install_text(ident: dict, pins: list[dict[str, str]]) -> str:
         source_url = f"{build_repo}/tree/{revision}"
     return f"""{display} {version} for the SP-16 (armel, glibc 2.13).
 
-Use DriftOS Setup from the GitHub release for guided installation and file-level updates.
-Download the Mac universal ZIP (Intel or Apple Silicon), Windows x64 EXE, or Linux x64 archive.
+When the GitHub release includes DriftOS Setup, use it for guided installation and file-level updates.
+Choose the Mac universal ZIP (Intel or Apple Silicon), Windows x64 EXE, or Linux x64 archive. For a
+stick ZIP from GitHub Actions, choose the manual steps below or use an existing Setup app.
 Connect a FAT32 USB stick, open Setup, choose the stick and release, then Review changes and Install now or
 Update now. Setup verifies the package and backs up overwritten files on the computer and stick. Never format
 a stick containing your library; keep an independent backup. If a copy is interrupted, reconnect the stick and
@@ -389,7 +391,8 @@ configuration when {name}.conf is absent.
 
 Unzipping over a stick that already has a boot menu replaces its {BOOT_IMAGE}. If you keep an earlier boot
 menu, see the project README for keeping your existing data and settings. The {display} VHS transition needs
-the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later.
+the bundled menu. Rear POWER shutdown needs Boot menu v1.3.0 or later. Update both {name} and
+{BOOT_IMAGE} together to keep the SP-16 panel link running through USB unmount.
 
 To update a stick that already holds your library, add the new files to the stick's folders. Do not swap the
 folders. On a Mac, Finder's Replace on a folder deletes that folder on the stick and everything in it. Never

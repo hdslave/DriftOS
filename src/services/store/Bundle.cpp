@@ -465,6 +465,7 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         std::string newer; // the chunk's schema is newer than this build
         cbor::Bytes held;  // a foreign chunk's bytes, for the second pass
         bool foreign = false;
+        bool validUnmarked = false;
     };
     const auto read = [&](std::string_view file, int knownSchema, const std::string& path,
                           Part& part) -> std::optional<cbor::Value>
@@ -484,14 +485,25 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
             return std::nullopt;
         }
         if (bytes.value().size() != e->size || crc32c(bytes.value()) != e->crc)
+        {
+            if (! options.salvageChecksumMismatch)
+            {
+                part.report.warn(path, std::string(file) + " does not match its checksum (defaults kept)");
+                return std::nullopt;
+            }
             part.report.warn(path, std::string(file) + " does not match its checksum (damaged)");
+        }
         auto v = cbor::decode(bytes.value());
         if (! v)
         {
             part.report.warn(path, std::string(file) + " is damaged (defaults kept): " + v.error().detail);
             return std::nullopt;
         }
-        if (options.adapter != nullptr && ! writtenByThisApp(e->raw))
+        const bool unmarked = ! writtenByThisApp(e->raw);
+        // An intact chunk copied from another app can use a different type for a known field
+        // (for example, track lengths). Keep reporting those fields without blocking a no-edit save.
+        part.validUnmarked = unmarked && v.value().isMap() && part.report.damaged == 0;
+        if (options.adapter != nullptr && unmarked)
         {
             part.foreign = true;
             part.held = std::move(bytes.value());
@@ -556,8 +568,13 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         sceneLoop([&](int s, const std::string& path, model::Scene& scene, Part& part) { convert(s, path, scene, part); });
     }
     // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): now the shown 0–75.
-    if (const auto* e = m.find(kProjectChunk); e != nullptr && e->schema < 2 && out.project->settings.swing > 0)
-        out.project->settings.swing = std::max(0, 2 * (out.project->settings.swing - 50));
+    if (const auto* e = m.find(kProjectChunk); e != nullptr && e->schema < 2)
+    {
+        auto& swing = out.project->settings.swing;
+        if (swing != 0 && (swing < 50 || swing > 75))
+            parts[0].report.warn("settings.swing", "invalid legacy swing (limited to 50–75)");
+        swing = 2 * (std::clamp(swing, 50, 75) - 50);
+    }
     if (anyForeign)
         options.adapter->finish(*out.project);
 
@@ -587,6 +604,7 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     {
         if (! parts[i].newer.empty())
             newer(parts[i].newer);
+        out.damagedChunks.set(i, parts[i].report.damaged > 0 && ! parts[i].validUnmarked);
         out.unknownValues[i] = parts[i].report.unknownValues;
         out.report.merge(std::move(parts[i].report));
     }

@@ -132,8 +132,10 @@ public:
     void setReferenceQuirk(bool on) noexcept { quirk_ = on; } // FX-052 reference profile: the F209 mode re-select quirk
 
     // Step 12. master = the mixer's master (BlockBuffers::master: post master fader, pre trim), two channels.
+    // main12 (8CH only, null = none): run in place on OUT 1-2 before the mode fade. The analog filter's MASTER point is
+    // wired to the OUT 1-2 jacks, which carry the master only in M + 6CH; in 8CH it filters what OUT 1-2 carries.
     void process(const TrackOutputs& tracks, const float* const* master, OutputBuffers& out, BusInsert* xy = nullptr,
-                 int xyOutput = 0) noexcept;
+                 int xyOutput = 0, BusInsert* main12 = nullptr) noexcept;
 
     const float* resampleTap(int ch) const noexcept { return ch == 1 ? tapR_ : tapL_; } // REN-007 / SMP-001
 

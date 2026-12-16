@@ -3,6 +3,7 @@
 
 #include "base/os/Time.h"
 #include "services/library/Decoder.h"
+#include "services/library/Locations.h"
 
 #include <algorithm>
 #include <optional>
@@ -41,11 +42,25 @@ double PreviewService::now() const
     return clock_ ? clock_() : static_cast<double>(base::os::monotonicNs()) / 1.0e6;
 }
 
+struct PreviewService::Read
+{
+    std::string path;
+    std::atomic<bool> cancel {false};
+    std::optional<base::Result<DecodedAudio>> decoded;
+};
+
+bool PreviewService::loadingFrom(std::string_view root) const noexcept
+{
+    for (const auto& read : reads_)
+        if (sampleUnderRoot(read->path, root))
+            return true;
+    return false;
+}
+
 void PreviewService::supersede() noexcept
 {
-    if (inFlight_)
-        inFlight_->store(true);
-    inFlight_.reset();
+    if (! reads_.empty()) // only the newest request can still play
+        reads_.back()->cancel.store(true);
 }
 
 void PreviewService::focus(const fs::path& file)
@@ -126,32 +141,28 @@ void PreviewService::start(const fs::path& file)
         publish(file, resident);
         return;
     }
-    auto cancel = std::make_shared<std::atomic<bool>>(false);
-    inFlight_ = cancel;
-    struct Out
-    {
-        std::optional<base::Result<DecodedAudio>> decoded;
-    };
-    auto out = std::make_shared<Out>();
+    auto read = std::make_shared<Read>();
+    read->path = file.lexically_normal().string();
+    reads_.push_back(read);
     std::weak_ptr<bool> alive = alive_;
     workers_.run(
-        [file, rate = rate_, cancel, out] {
-            if (cancel->load())
+        [file, rate = rate_, read] {
+            if (read->cancel.load())
                 return;
             DecodeReport report;
             DecodeOptions options;
             options.maxSeconds = kMaxSeconds;
-            options.cancel = cancel.get();
+            options.cancel = &read->cancel;
             options.limitBytes = kLimitBytes;
-            out->decoded.emplace(Decoder::decode(file, rate, report, options));
+            read->decoded.emplace(Decoder::decode(file, rate, report, options));
         },
-        [this, alive, file, cancel, out] {
-            if (alive.expired() || ! out->decoded)
+        [this, alive, file, read] {
+            if (alive.expired())
                 return;
-            auto& r = *out->decoded;
-            if (cancel->load() || inFlight_ != cancel)
-                return; // superseded: the buffer (refs 0, never published) is freed with `out`
-            inFlight_.reset();
+            std::erase(reads_, read);
+            if (read->cancel.load() || ! read->decoded)
+                return; // a superseded buffer was never published
+            auto& r = *read->decoded;
             if (! r)
             {
                 if (onError)

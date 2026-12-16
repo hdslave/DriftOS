@@ -2,6 +2,7 @@
 
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/UiSync.h"
 #include "app/units/djs1000/DjsSection.h"
@@ -50,15 +51,27 @@ class SurfaceHost::Port final : public surface::ShellPort
 {
 public:
     Port(gui::Shell& shell, const domain::Performer& perf, hal::Platform* platform, const Document* document,
-         const std::function<void()>& exitToBootmenu)
-        : shell_(shell), perf_(perf), platform_(platform), document_(document), exitToBootmenu_(exitToBootmenu)
+         SampleHost* samples, const std::function<void()>& exitToBootmenu)
+        : shell_(shell), perf_(perf), platform_(platform), document_(document), samples_(samples),
+          exitToBootmenu_(exitToBootmenu)
     {
     }
 
-    void forward(const hal::ControlEvent& e, double nowMs) override { shell_.dispatch(e, nowMs); }
+    // Route DJ keys through the shared modifier and hold logic first. A DJ press must cancel
+    // deferred BACK before it opens a screen, just like a press on the common panel.
+    std::unique_ptr<DjsSection> djs;
+    void forward(const hal::ControlEvent& e, double nowMs) override
+    {
+        if (! djs || ! djs->control(e))
+            shell_.dispatch(e, nowMs);
+    }
     int selectedTrack() const override { return (shell_.state().selectedTrack - 1) & (base::kTracks - 1); }
     void selectTrack(int track0) override { shell_.selectTrack((track0 & (base::kTracks - 1)) + 1); }
     base::BarSelection& barSelection() override { return shell_.state().bars; }
+    bool sequenceStepHeld() const override
+    {
+        return shell_.state().heldPatternStep() > 0 || shell_.state().sequenceStepTouched;
+    }
     int stepEntry() const override { return shell_.state().stepEntry; }
     bool stepKeyEdited(int key) const override
     {
@@ -116,21 +129,37 @@ public:
             return;
         if (document_ != nullptr && document_->saving())
         {
-            ejectPending_ = true;
+            // A failed save must not be followed by an automatic eject or a success message.
+            shell_.showToast("USB STOP: saving. Try again when finished");
             return;
         }
-        ejectPending_ = false;
         auto& storage = platform_->storage();
-        storage.syncAll();
         int ejected = 0;
-        bool bootStick = false;
+        const auto volumes = storage.volumes();
+        if (! storage.usbMedia().verified)
+        {
+            shell_.showToast("USB STOP: cannot verify mounts. Keep media inserted");
+            return;
+        }
+        // The last blink before the hold ends may be dark. Keep the lamp lit through a slow sync.
+        if (auto* panel = platform_->panel(); panel && panel->caps().lamps && ! storage.usbMedia().roots.empty())
+        {
+            panel->setLamp(hal::Control::UsbConnect, {0, 255, 0}, 255);
+            panel->commitLamps();
+        }
+        bool bootStick = storage.usbMedia().bootStick;
         std::string lastError;
-        for (const auto& v : storage.volumes())
+        for (const auto& v : volumes)
             if (v.removable)
             {
                 if (storage.protectsVolume(v))
                 {
                     bootStick = true;
+                    continue;
+                }
+                if (loadingFrom(v.mountPoint))
+                {
+                    lastError = "Sample loading. Try again when it finishes";
                     continue;
                 }
                 if (auto r = storage.eject(v.id); r)
@@ -141,20 +170,42 @@ public:
                     APP_LOG_WARN("surface", "eject %s: %s", v.id.c_str(), lastError.c_str());
                 }
             }
+        // The platform flushes before unmounting. Refresh the lamp immediately, even on partial success.
+        if (ejected > 0 || ! lastError.empty())
+        {
+            const auto remaining = storage.volumes();
+            if (! storage.usbMedia().verified)
+                lastError = "Cannot verify removal. Keep media inserted";
+            bootStick = bootStick || storage.usbMedia().bootStick;
+            for (const auto& v : remaining)
+                if (v.removable && ! storage.protectsVolume(v) && lastError.empty())
+                    lastError = "Media still mounted. Keep it inserted";
+        }
         if (! lastError.empty())
             shell_.showToast("USB STOP: " + lastError);
+        else if (ejected > 0 && bootStick)
+            shell_.showToast("USB STOP: other media ejected. Keep the boot stick inserted");
         else if (ejected > 0)
             shell_.showToast("USB STOP: the media can be removed");
         else if (bootStick)
-            shell_.showToast("USB STOP: exit to the boot menu to remove the boot stick");
+            shell_.showToast("USB STOP: keep boot stick inserted until power off");
         else
             shell_.showToast("USB STOP: nothing to remove");
     }
-    void finishPendingEject()
+    bool loadingFrom(std::string_view root) const noexcept
     {
-        if (ejectPending_ && ! document_->saving())
-            safeEject();
+        return samples_ && (samples_->pool().loadingFrom(root) || samples_->preview().loadingFrom(root));
     }
+    bool usbBusy(hal::UsbMedia usb) const noexcept
+    {
+        if (! usb.verified || (document_ && document_->saving()))
+            return true;
+        for (const auto& root : usb.roots)
+            if (loadingFrom(root))
+                return true;
+        return false;
+    }
+    bool canHoldBackToExit() const override { return exitToBootmenu_ && ! shell_.popupOpen(); }
     void exitToBootmenu() override
     {
         if (exitToBootmenu_)
@@ -182,19 +233,19 @@ private:
     const domain::Performer& perf_;
     hal::Platform* platform_;
     const Document* document_;
+    SampleHost* samples_;
     const std::function<void()>& exitToBootmenu_;
-    bool ejectPending_ = false;
 };
 
 SurfaceHost::SurfaceHost(gui::Shell& shell, edit::CommandBus& bus, EngineHost* engine, SettingsValues* settings,
-                         hal::Platform* platform, const Document* document)
+                         hal::Platform* platform, const Document* document, SampleHost* samples)
     : shell_(shell), engine_(engine), settings_(settings), platform_(platform),
       perf_(bus, engine != nullptr ? &engine->bridge() : nullptr), recorder_(bus),
-      port_(std::make_unique<Port>(shell, perf_, platform, document, exitToBootmenu)),
+      port_(std::make_unique<Port>(shell, perf_, platform, document, samples, exitToBootmenu)),
       router_(perf_, *port_)
 {
     if (platform_ != nullptr && platform_->board().id == "djs1000")
-        djs_ = std::make_unique<DjsSection>(shell_, *port_, engine_, settings_);
+        port_->djs = std::make_unique<DjsSection>(shell_, *port_, engine_, settings_);
     router_.log = [](const std::string& line) { APP_LOG_DEBUG("surface", "%s", line.c_str()); };
     // A lane being recorded rests in the engine while its move goes on (the knob / strip is heard).
     recorder_.onLive = [this](int scene, int track, std::string_view key, bool live)
@@ -257,8 +308,7 @@ SurfaceHost::~SurfaceHost()
 void SurfaceHost::control(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = std::max(nowMs_, nowMs);
-    if (djs_ == nullptr || ! djs_->control(e))
-        router_.handle(e, nowMs);
+    router_.handle(e, nowMs);
     changed_ = true;
 }
 
@@ -278,6 +328,7 @@ void SurfaceHost::readSettings()
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     o.motionStepLeds = get("lamps.motionSteps") != 0;
+    o.sequenceFollow = static_cast<base::SequenceFollow>(get(base::BarSelection::kFollowSetting));
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
     o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
     o.pressureFeel.curve = static_cast<domain::VelocityCurve>(
@@ -336,8 +387,8 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         perf_.observe(feed->playing, feed->scene, feed->pattern, feed->blocks);
         perf_.observeQueued(feed->pendingScene, feed->pendingPattern);
         perf_.observeChain(feed->chainActive, feed->chainNext);
-        if (djs_)
-            djs_->frame(*feed, perf_.nudging() != 0);
+        if (port_->djs)
+            port_->djs->frame(*feed, perf_.nudging() != 0);
     }
     if (engine_ != nullptr)
     {
@@ -355,8 +406,10 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     {
         const auto clock = feed != nullptr ? motionClock(*feed) : std::nullopt;
+        const int pitchMode =
+            settings_ != nullptr ? static_cast<int>(std::lround(settings_->get("ribbon.pitchMode", 0))) : 0;
         const domain::StripTake strip {perf_.stripMode(), perf_.stripPosition(),
-                                       feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}};
+                                       feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}, pitchMode};
         recorder_.stripFrame(clock ? &*clock : nullptr, strip, nowMs_);
         recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
         const auto playing = feed != nullptr ? playClock(*feed) : std::nullopt;
@@ -364,7 +417,6 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
     }
     recorder_.update(perf_.recArmed(), perf_.transport() != domain::TransportState::Stopped);
     router_.frame(nowMs);
-    port_->finishPendingEject();
     // The status row: REC armed, the pads' MUTE / SOLO badge.
     auto& st = shell_.state();
     st.recArmed = perf_.recArmed();
@@ -433,6 +485,9 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
     lampsMs_ = nowMs;
     surface::LampFeed lf;
     lf.playStep = playStep;
+    const auto usb = platform_->storage().usbMedia();
+    lf.usbMounted = ! usb.verified || ! usb.roots.empty();
+    lf.usbBusy = lf.usbMounted && port_->usbBusy(usb);
     if (feed != nullptr)
     {
         lf.playing = feed->playing && playStep >= 0;
@@ -470,8 +525,8 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
     lf.afsActive = shell_.values().spec("afs.active") != nullptr && shell_.values().get("afs.active", 0) >= 0.5f;
     surface::LampFrame f;
     router_.lamps(f, lf, nowMs);
-    if (djs_)
-        djs_->lamps(f);
+    if (port_->djs)
+        port_->djs->lamps(f);
     lampsAnimating_ = surface::apply(f, nowMs, router_.options().brightness, *panel);
 }
 } // namespace app

@@ -58,6 +58,12 @@ public:
     virtual bool render(const DrawList& list, FrameTiming& timing) = 0;
     // The last frame as 0x00RRGGBB pixels, row-major, width() x height() (snapshot tests, screenshots).
     virtual bool readPixels(std::vector<std::uint32_t>& out) = 0;
+    // Capture the presented image as part of a draw. A swap-based renderer can
+    // read the completed back buffer while it is still valid.
+    virtual bool renderAndRead(const DrawList& list, FrameTiming& timing, std::vector<std::uint32_t>& out)
+    {
+        return render(list, timing) && readPixels(out);
+    }
     // One line for the log: driver, surface, pixel format.
     virtual std::string describe() const = 0;
     // Damage tracking on (default) or off (every frame redrawn in full: comparisons, benchmarks).

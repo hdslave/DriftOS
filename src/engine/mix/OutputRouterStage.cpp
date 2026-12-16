@@ -216,11 +216,11 @@ void OutputRouterStage::monitor(BlockBuffers& b, Mixer& m) noexcept
 }
 
 void OutputRouterStage::process(BlockBuffers& b, const Mixer& m, BusInsert* xy, int xyOutput,
-                                std::uint16_t xyTracks) noexcept
+                                std::uint16_t xyTracks, BusInsert* main12) noexcept
 {
     const TrackOutputs tracks {b.track.data(), m.stripOutputMask(), xyTracks};
     const float* master[2] = {b.master.l, b.master.r};
-    router_.process(tracks, master, outputs_, xy, xyOutput);
+    router_.process(tracks, master, outputs_, xy, xyOutput, main12);
     if (((present_ >> kPhonesBit) & 1u) == 0)
         return; // no headphone port: nothing to compute
     buses_.auxL = b.auxActive ? b.aux.l : nullptr;

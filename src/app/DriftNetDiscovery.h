@@ -10,7 +10,7 @@
 #include <string>
 #include <string_view>
 
-namespace app::spante
+namespace app::driftnet
 {
 using base::os::Ipv4;
 constexpr std::uint16_t kDiscoveryPort = 52167;
@@ -106,4 +106,4 @@ private:
     std::int64_t until_ = 0;
     bool live_ = false;
 };
-} // namespace app::spante
+} // namespace app::driftnet

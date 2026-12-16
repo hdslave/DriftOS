@@ -195,6 +195,16 @@ public:
 
     bool render(const DrawList& list, FrameTiming& t) override
     {
+        return renderFrame(list, t, nullptr);
+    }
+
+    bool renderAndRead(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>& out) override
+    {
+        return renderFrame(list, t, &out);
+    }
+
+    bool renderFrame(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>* capture)
+    {
         const double a = nowMs();
         uploads_ = {};
         t.textureBytes = 0;
@@ -209,7 +219,7 @@ public:
             t.damagedPixels = 0;
             t.rasterMs = nowMs() - a;
             t.presentMs = 0;
-            return true;
+            return ! capture || readPixels(*capture);
         }
         if (! surface_.makeCurrent())
         {
@@ -263,6 +273,8 @@ public:
             draw();
             t.damagedPixels = screenPixels;
         }
+        if (capture)
+            readBackBuffer(*capture);
         const double b = nowMs();
         surface_.present({}); // waits for vsync where the platform does
         t.rasterMs = b - a;
@@ -286,23 +298,37 @@ public:
             if (backing_ == Backing::Backdrop)
                 draw(false);
         }
-        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_) * 4);
-        api_->pixelStorei(gl::kPackAlignment, 1);
-        api_->readPixels(0, 0, w_, h_, gl::kRgba, gl::kUnsignedByte, rgba.data());
-        out.resize(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_));
-        for (int y = 0; y < h_; ++y)
-            for (int x = 0; x < w_; ++x)
-            {
-                const auto* p = &rgba[(static_cast<std::size_t>(h_ - 1 - y) * static_cast<std::size_t>(w_) +
-                                       static_cast<std::size_t>(x)) *
-                                      4];
-                out[static_cast<std::size_t>(y) * static_cast<std::size_t>(w_) + static_cast<std::size_t>(x)] =
-                    static_cast<std::uint32_t>(p[0]) << 16 | static_cast<std::uint32_t>(p[1]) << 8 | p[2];
-            }
+        readBackBuffer(out);
         return true;
     }
 
 private:
+    void readBackBuffer(std::vector<std::uint32_t>& out)
+    {
+        // Read straight into the caller's reusable frame. A live viewer otherwise
+        // allocates and clears a second 1.5 MB canvas on every 800x480 capture.
+        out.resize(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_));
+        api_->pixelStorei(gl::kPackAlignment, 1);
+        api_->readPixels(0, 0, w_, h_, gl::kRgba, gl::kUnsignedByte, out.data());
+        const auto xrgb = [](const std::uint32_t& rgba)
+        {
+            const auto* p = reinterpret_cast<const unsigned char*>(&rgba);
+            return static_cast<std::uint32_t>(p[0]) << 16 | static_cast<std::uint32_t>(p[1]) << 8 | p[2];
+        };
+        // Flip and repack together. On odd heights both pointers meet at the middle row.
+        for (int y = 0; y < (h_ + 1) / 2; ++y)
+        {
+            auto* top = out.data() + y * w_;
+            auto* bottom = out.data() + (h_ - 1 - y) * w_;
+            for (int x = 0; x < w_; ++x)
+            {
+                const auto pixel = xrgb(top[x]);
+                top[x] = xrgb(bottom[x]);
+                bottom[x] = pixel;
+            }
+        }
+    }
+
     enum class Backing : std::uint8_t
     {
         None,

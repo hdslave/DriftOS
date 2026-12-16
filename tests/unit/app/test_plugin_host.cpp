@@ -447,6 +447,107 @@ TEST_CASE("PluginHost: a track exchange moves the mounted plug-in with its track
     rig.engine.sync().removeExchangeHook(hook);
 }
 
+TEST_CASE("PluginHost: both pickers reuse the completed boot scan with the search folder offline", "[plugin][scan]")
+{
+    Rig rig;
+    fs::copy(LV2_FIXTURE_DIR, rig.clapDir / "test.lv2", fs::copy_options::recursive);
+    auto options = rig.options(true); // ordinary requests would use a worker
+    options.lv2Paths = options.searchPaths;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.scanAtBoot();
+    REQUIRE(host.scanned());
+    REQUIRE_FALSE(host.scanning());
+    REQUIRE(host.scanGeneration() == 1);
+    fs::rename(rig.clapDir, rig.dir / "offline");
+
+    app::AppContext context;
+    context.bus = &rig.bus;
+    context.plugins = &host;
+    app::UiRouter router;
+    app::track::Shared shared(context);
+    app::track::registerPlugins(router, shared);
+    app::track::registerEffects(router, shared);
+    for (int i = 0; i < 2; ++i)
+    {
+        REQUIRE(router.command({"plugin.scan"}));
+        const auto* instruments = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
+        REQUIRE(instruments != nullptr);
+        CHECK_FALSE(instruments->scanning);
+        CHECK(std::ranges::any_of(instruments->plugins, [](auto p) { return p.id == "test.synth.clap"; }));
+        const auto* effects = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
+        REQUIRE(effects != nullptr);
+        CHECK_FALSE(effects->scanning);
+        CHECK(std::ranges::any_of(effects->plugins, [](auto p) { return p.id == "lv2:urn:hdslave:test:gain"; }));
+        host.frame(16, 0, -1);
+        CHECK_FALSE(host.scanning());
+        CHECK(host.scanGeneration() == 1);
+    }
+}
+
+TEST_CASE("PluginHost: project resume mounts the saved instrument from the boot scan", "[plugin][scan]")
+{
+    Rig rig;
+    const app::Document::Config config{.dataDir = rig.dir, .autosave = false};
+    {
+        app::Document original(config);
+        original.start(0);
+        original.bus().replaceProject(withPlugin(original.bus().project(), 0, kTrack, "test.synth.clap"));
+        REQUIRE(original.saveAs(original.projectsDir() / "Song.sixteen"));
+        original.shutdown();
+    }
+    app::Document resumed(config);
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, resumed.bus(),
+                         [&] { return resumed.bundle(); }, rig.options(true));
+    host.scanAtBoot();
+    REQUIRE(host.scanned());
+    resumed.start(0);
+    host.attach(resumed);
+    host.frame(16, 0, -1);
+    CHECK(host.tracks().live(0, kTrack));
+    CHECK_FALSE(host.scanning());
+    CHECK(host.scanGeneration() == 1);
+    host.detach(resumed);
+}
+
+TEST_CASE("PluginHost: boot reuses an unchanged cache and drops removed plug-ins", "[plugin][scan]")
+{
+    Rig rig;
+    const auto cache = rig.dir / "plugin-scan.cache";
+    auto options = rig.options(true);
+    options.scan.cacheFile = cache.string();
+    const auto boot = [&] {
+        auto host = std::make_unique<app::PluginHost>(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                                                      [&] { return rig.bundle; }, options);
+        host->scanAtBoot();
+        REQUIRE(host->scanned());
+        return host;
+    };
+    REQUIRE(boot()->scanner()->probesRun() == 1);
+    REQUIRE(fs::exists(cache));
+    fs::last_write_time(cache, fs::last_write_time(cache) - std::chrono::hours(1));
+    const auto stamp = fs::last_write_time(cache);
+    {
+        const auto host = boot();
+        CHECK(host->scanner()->probesRun() == 0);
+        CHECK(host->scanner()->plugin("test.synth.clap") != nullptr);
+        CHECK(fs::last_write_time(cache) == stamp);
+    }
+    const auto binary = rig.clapDir / "synth.clap";
+    fs::last_write_time(binary, fs::last_write_time(binary) + std::chrono::seconds(5));
+    CHECK(boot()->scanner()->probesRun() == 1);
+    CHECK(boot()->scanner()->probesRun() == 0);
+    fs::remove(binary);
+    const auto empty = boot();
+    CHECK(empty->scanner()->files().empty());
+    empty->requestScan();
+    CHECK_FALSE(empty->scanning());
+    CHECK(empty->scanGeneration() == 1);
+    plugin::scan::Scanner saved(options.scan);
+    REQUIRE(saved.loadCache());
+    CHECK(saved.files().empty());
+}
+
 TEST_CASE("PluginHost: the scan runs in the background; slots wait for it")
 {
     Rig rig;

@@ -85,6 +85,11 @@
 #include <array>
 #include <cstdint>
 
+namespace engine::mod
+{
+class LfoStage;
+}
+
 namespace engine::seq
 {
 struct RecordPitch // a pitched hit's semitones (EngineEvent::pitched / semitones), a SLICE pad's slice (slice)
@@ -108,6 +113,7 @@ public:
 
     // ---- message thread (set-up) ----
     void prepare(double sampleRate) noexcept;
+    void setStepLfos(const mod::LfoStage* lfos) noexcept { stepLfos_ = lfos; }
     void setEventSink(EventSink* sink) noexcept { events_ = sink; } // EngineEvents out (null = none)
 
     // ---- audio thread ----
@@ -325,7 +331,8 @@ private:
                       int track) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
-    bool stepWins(int scene, int track, const notes::LockSet* locks, double gridPpq, double gridUnit) const noexcept;
+    bool stepWins(int scene, int track, const PatternData& pattern, const notes::LockSet* locks,
+                  double gridPpq, double gridUnit) const noexcept;
     // Pending Offs (min-heap on `at`).
     void flushOffs(notes::NoteRouter& router, std::int64_t until, bool all) noexcept;
     bool pushOff(int track, std::int32_t noteId, int frame, notes::NoteRouter& router, bool dry) noexcept;
@@ -333,6 +340,8 @@ private:
     PendingOff heapPop() noexcept;
 
     EventSink* events_ = nullptr;
+    const mod::LfoStage* stepLfos_ = nullptr;
+    bool starting_ = false;
     std::array<std::array<const PatternData*, base::kPatterns>, kScenes> patterns_ {};
     std::array<std::array<std::int8_t, kTracks>, kScenes> trackOffset_ {};
     std::array<std::array<float, kTracks>, kScenes> gate_ {};

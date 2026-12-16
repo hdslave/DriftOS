@@ -18,9 +18,12 @@ void Toggle::draw(DrawList& dl, const UiContext& ctx, RectF r, const ToggleModel
         dl.fill(slot, m.on ? onColour : (m.disabled ? p.border : p.borderStrong), 2);
     else
         draw::toggleLamp(dl, p, slot, m.on, onColour, m.disabled);
-    const auto style = controlLabelStyle(ctx, m.label, r.w);
-    dl.text(r.x + r.w / 2, CapMid{(slot.bottom() + r.bottom()) / 2}, Align::Centre, style,
-            m.disabled ? p.text3 : p.text1, m.label);
+    if (! m.label.empty()) // MOTION RECORD supplies its own two lines.
+    {
+        const auto style = controlLabelStyle(ctx, m.label, r.w);
+        dl.text(r.x + r.w / 2, CapMid{(slot.bottom() + r.bottom()) / 2}, Align::Centre, style,
+                m.disabled ? p.text3 : p.text1, m.label);
+    }
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusS);
 }

@@ -222,7 +222,7 @@ base::Result<Report> importBundle(const fs::path& source, const fs::path& dest, 
     const auto match = folderOf(source);
     const auto hint = options.hint ? options.hint : appOfFolder(source);
     OpenAdapter adapter(hint);
-    auto opened = store::openBundle(source, {.adapter = &adapter, .recover = false});
+    auto opened = store::openBundle(source, {.adapter = &adapter, .recover = false, .salvageChecksumMismatch = true});
     if (! opened)
         return R::failure(opened.error().message, opened.error().detail);
     if (opened.value().readOnly)

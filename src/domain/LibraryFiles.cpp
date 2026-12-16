@@ -2,6 +2,7 @@
 
 #include "base/os/File.h"
 #include "domain/Projects.h"
+#include "model/Project.h"
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockDisk.h"
@@ -114,7 +115,7 @@ Result<std::vector<fs::path>> stockProjects(const Catalog& c)
     Paths unique;
     for (const auto& root : c.stockRoots)
     {
-        const auto files = sp::findStockProjects(root);
+        const auto files = sp::findStockProjects(root, sp::StockScan::References); // backups and subfolders too
         if (! files)
             return files.error();
         if (files.value().truncated)
@@ -598,6 +599,30 @@ Result<EmptiedTrash> emptyTrashOlderThan(const fs::path& root, int days, std::ch
             out.removed.push_back(item.original);
     }
     return out;
+}
+
+std::vector<std::string> missingSamples(const model::Project& project, const lib::SampleRoots& roots)
+{
+    std::set<std::string> played; // pool ids a SAMPLE track plays, in any scene
+    for (const auto& scene : project.scenes)
+        for (const auto& track : scene.tracks)
+            if (track.type == model::TrackType::Sample && ! track.playback.sample.empty())
+                played.insert(track.playback.sample);
+    std::vector<std::string> missing;
+    std::set<std::string> listed;
+    for (const auto& ref : project.samples)
+    {
+        if (! played.contains(ref.id))
+            continue;
+        const auto file = lib::resolveSamplePath(ref.path, roots);
+        std::error_code ec;
+        if (file && fs::is_regular_file(*file, ec))
+            continue;
+        auto name = ref.name.empty() ? ref.path : ref.name;
+        if (listed.insert(name).second)
+            missing.push_back(std::move(name));
+    }
+    return missing;
 }
 
 Result<std::vector<fs::path>> unused(const Catalog& catalog, const fs::path& folder,

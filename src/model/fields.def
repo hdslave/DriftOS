@@ -338,6 +338,7 @@ APP_FIELD(Pattern, trackFollow, 9, "") // FOLLOW ACTIONS: each track's rule
 APP_FIELD(Pattern, midiFxOff, 10, "") // MIDI FX OFF per track (FREEZE TO PATTERN)
 APP_FIELD(Pattern, midiPrograms, 11, "")
 APP_FIELD(Pattern, printedGenerator, 12, "")
+APP_FIELD(Pattern, printedStepLfo, 13, "")
 APP_MODEL_END(Pattern)
 
 APP_MODEL_STRUCT(SceneRouting)

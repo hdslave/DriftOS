@@ -15,6 +15,7 @@
 #include "platform/imx6/io/CdcStrip.h"
 #include "platform/imx6/DeckPanel.h"
 #include "platform/imx6/midi/Imx6MidiSystem.h"
+#include "platform/imx6/system/Imx6Network.h"
 #include "platform/imx6/system/Imx6Power.h"
 #include "platform/imx6/system/Imx6Storage.h"
 #include "platform/imx6/system/Imx6Tuning.h"
@@ -85,7 +86,7 @@ private:
     Imx6MidiSystem midi_;
     Imx6Storage storage_;
     shared::linux_sys::SysfsSensors sensors_;
-    hal::Network network_;
+    Imx6Network network_;
     Imx6Display display_;
     base::os::Event inputReady_;
     base::os::Event* inputWakeSource_;

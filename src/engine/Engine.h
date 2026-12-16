@@ -287,6 +287,8 @@ public:
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
     void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
+    void leaveStripBend(int t, sources::InstrumentSource* old) noexcept;
+    void returnStripBend(int t, sources::InstrumentSource* next) noexcept;
     void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
     // One pattern's track mute (solo = false) or solo mask, as installScene sets it, without installing the scene again:
     // a mute or solo of MUTE / SOLO MEMORY's PATTERN layer leaves the playing FX locks and voices as they are. The
@@ -422,6 +424,7 @@ private:
     void midiFxEndPluginNotes(int track, int frame, bool heldOnly = false) noexcept; // −1 = every track
     void midiFxForgetChord(int track) noexcept;
     void stepModulation() noexcept;
+    void stepStripBends() noexcept; // the strip's PITCH as Bend events on the PLUGIN target tracks
     void stepTracks() noexcept;
     void stepSend() noexcept;
     void stepMaster() noexcept;
@@ -460,6 +463,7 @@ private:
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     std::uint8_t directPresent_ = 0;
     bool filterTransportHealthy_ = true;
+    bool afsOnMain12_ = false; // this block: the analog filter's MASTER point is OUT 1-2 (8CH, step 12), not step 11
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
     DspTiming dspTiming_;
@@ -516,6 +520,17 @@ private:
     std::uint16_t installedScenes_ = 0;
     std::uint16_t appliedFrozen_ = 0;
     int ribbonBottom_ = -200, ribbonTop_ = 200; // model::RibbonSettings defaults
+    // The strip's PITCH on PLUGIN tracks (stepStripBends): the lane's instrument, the last bend in semitones sent
+    // to it, and the lanes under strip-bend control (a zero counts: the finger is down at no bend). The instrument
+    // is remembered so a new one (a scene switch, a replaced plug-in) is bent even at an unchanged value.
+    std::array<sources::InstrumentSource*, kTracks> pluginBendInst_ {};
+    std::array<float, kTracks> pluginBend_ {};
+    std::uint16_t pluginBendMask_ = 0;
+    // Instruments a scene switch left behind still bent (another scene's plug-ins keep their state while they wait):
+    // each is bent back to 0 when its scene comes back. Compared by address only, and pushed to only once it is
+    // current again; a retired instance's address reused by a new one costs a harmless zero bend.
+    std::array<sources::InstrumentSource*, kTracks * kScenes> pluginBentLeft_ {};
+    int pluginBentLeftNext_ = 0;
 
     std::unique_ptr<BlockBuffers> b_;
     BlockContext ctx_ {};

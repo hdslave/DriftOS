@@ -284,6 +284,7 @@ TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on ex
     using engine::midi_rt::SyncSource;
     CHECK(r.midi().syncSource() == SyncSource::Link);
     CHECK(r.midi().followingGrid());
+    CHECK(r.host->describe().find("ABLETON LINK: ") != std::string::npos);
     CHECK(r.midi().hub().linkGrid().valid);
     CHECK(r.midi().hub().linkGrid().bpm == r.bus.project().settings.tempo);
     CHECK_FALSE(r.midi().syncLost());
@@ -292,6 +293,7 @@ TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on ex
     r.step();
     CHECK(r.midi().syncSource() == SyncSource::Internal);
     CHECK_FALSE(r.midi().hub().linkGrid().valid);
+    CHECK(r.host->describe().find("ABLETON LINK: ") == std::string::npos);
 }
 
 TEST_CASE("MidiHost: MIDI OUT MODE of the further ports and the IN switch")

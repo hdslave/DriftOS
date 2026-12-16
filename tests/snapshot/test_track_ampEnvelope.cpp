@@ -3,6 +3,8 @@
 
 #include "gui/core/Touch.h"
 
+#include <string>
+
 TEST_CASE("snapshot.track_ampEnvelope: the default envelope and its destination", "[snapshot][envmod]")
 {
     snapshot::ShellFixture fx;
@@ -77,4 +79,36 @@ TEST_CASE("AMP SHIFT drags the modulation attack and cancels a drag on page or s
     touch(gui::touch::kUp, 480);
     CHECK(fx.values.get("env.attack", scope) == 0);
     CHECK(fx.values.get("lfo.envelopeAttack", scope) == attack);
+}
+
+TEST_CASE("AMP ENVELOPE: with SYNC on, the time columns show note lengths, and a stock project's 1/16 steps",
+          "[snapshot][ampenv]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.ampEnvelope"));
+    const auto scope = fx.shell->state().trackScope();
+    const auto text = [&](int column) {
+        fx.settle();
+        return std::string(fx.shell->strip().model().columns[static_cast<std::size_t>(column)].valueText);
+    };
+    fx.values.set("env.attack", scope, 72);
+    fx.values.set("env.hold", scope, 112);
+    fx.values.set("env.release", scope, 127);
+    CHECK(text(1).empty()); // SYNC off: the column's own formatter (the free time)
+    fx.values.set("env.sync", scope, 1);
+    CHECK(text(1) == "1/4");
+    CHECK(text(2) == "2 BAR");
+    CHECK(text(3) == "4 BAR");
+    // A stock-format project counts 1/16 steps from its own table, as stock shows them: ATTACK 101 = 22 and HOLD 101
+    // = 23 (attack has its own table above 96), RELEASE 60 = 8 (one second at 120 BPM).
+    fx.values.stockTiming = true;
+    fx.values.set("env.attack", scope, 101);
+    fx.values.set("env.hold", scope, 101);
+    fx.values.set("env.release", scope, 60);
+    CHECK(text(1) == "22");
+    CHECK(text(2) == "23");
+    CHECK(text(3) == "8");
+    fx.values.set("env.sync", scope, 0); // free: the stock table's times
+    CHECK(text(1) == "2.75 s");
+    CHECK(text(3) == "1.00 s");
 }

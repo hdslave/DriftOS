@@ -432,7 +432,21 @@ void decodeValue(const cbor::Value& in, T& out, Path& path, DecodeReport& report
             out.emplace_back();
             const auto scope = path.index(i); // the file's index (an entry left out before does not shift it)
             const int open = report.entryKinds - report.absorbed;
+            const int damage = report.damaged;
             decodeValue(in.asArray()[i], out.back(), path, report);
+            if constexpr (std::is_same_v<typename T::value_type, model::StepLock>)
+            {
+                // A malformed index may already have fallen back to zero. Never move that lock to
+                // another step or track. Unknown enum identifiers still follow the policy below.
+                const auto& lock = out.back();
+                if (lock.track >= base::kTracks || lock.step >= base::kStepsPerPattern)
+                    report.warn(path.text, "invalid track or step (lock omitted)");
+                if (report.damaged != damage && report.entryKinds - report.absorbed == open)
+                {
+                    out.pop_back();
+                    continue;
+                }
+            }
             if (report.entryKinds - report.absorbed != open) // one not already in an inner entry left out
             {
                 report.absorbed = report.entryKinds - open;

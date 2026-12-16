@@ -463,8 +463,13 @@ TEST_CASE("CHOP reverse reads both compressed channels backwards across block bo
     const auto path = recording.directory / (flac ? "slice.flac" : "slice.mp3");
     const auto bytes = flac ? std::span(compressed_test::flac, sizeof compressed_test::flac)
                             : std::span(compressed_test::mp3, sizeof compressed_test::mp3);
-    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
-                                               static_cast<std::streamsize>(bytes.size()));
+    const bool tagged = GENERATE(false, true);
+    {
+        std::ofstream out(path, std::ios::binary);
+        if (tagged)
+            out.write("ID3\x04\0\0\0\0\0\0ID3\x04\0\0\0\0\0\0", 20);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
     app::chop::Options opts;
     opts.parts = 1;
     app::chop::Progress progress;

@@ -43,8 +43,8 @@
 //     tells the engine, so the knob, controller or strip is heard instead of the lane being replaced
 //   - a report made while the output still plays what came before the pattern's run (MotionClock::beforeRun: just
 //     after a switch) waits: its move begins once the run is heard, unless its hold has ended by then
-// The strip's PITCH on a MIDI / AS-1 track records its PITCH BEND row: centre 64 = 0, linear to 8191 at the top and to
-// −8192 at the bottom (the line of the strip's PITCH law; our choice).
+// The strip's PITCH on a MIDI / AS-1 track records its PITCH BEND row: BIPOLAR centre 64 = 0, linear to 8191 at the
+// top and to −8192 at the bottom; UP 0 at the bottom, linear to 8191 at the top (the strip's PITCH law; our choice).
 //
 // Take-over (ported from tristantinus's SP-16 APP, its own design): a parameter moved while the pattern plays and the
 // move is not recorded (REC off, or MOTION RECORD off on the track) while its lane plays takes the lane over until the
@@ -101,6 +101,7 @@ struct StripTake
     int mode = 0;              // model::ribbon::Mode
     int position = -1;         // touched, or latched under HOLD; −1 = none
     std::uint16_t targets = 0; // bit t = the strip's PITCH / USER act on track t now (the engine's)
+    int pitchMode = 0;         // model::ribbon::PitchMode (PITCH MODE: BIPOLAR / UP)
 };
 
 // What MOTION RECORD records on a track (its knobs, controllers and the strip): VOLUME, PAN, SEND, PITCH, AMP

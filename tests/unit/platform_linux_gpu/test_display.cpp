@@ -136,10 +136,12 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     gui::DrawList dl;
     rendertest::referenceList(dl);
     gui::FrameTiming t;
-    REQUIRE(gles->render(dl, t));
+    std::vector<std::uint32_t> captured;
+    REQUIRE(gles->renderAndRead(dl, t, captured));
     REQUIRE(t.damagedPixels == static_cast<long>(w) * h);
     std::vector<std::uint32_t> a, b;
     REQUIRE(gles->readPixels(a));
+    CHECK(captured == a);
 
     auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
     REQUIRE(soft->render(dl, t));
@@ -148,9 +150,11 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     INFO("match " << c.match << " maxDiff " << c.maxDiff << " exact diffs " << c.exactDiffs);
     CHECK(c.match >= 0.995);
 
-    // Nothing changed: neither drawn nor presented.
-    REQUIRE(gles->render(dl, t));
+    // Nothing changed. A viewer can still request the last presented image.
+    captured.clear();
+    REQUIRE(gles->renderAndRead(dl, t, captured));
     REQUIRE(t.damagedPixels == 0);
+    CHECK(captured == a);
 }
 
 TEST_CASE("gles2 indexed quads keep their order across index ranges and buffer rotations")

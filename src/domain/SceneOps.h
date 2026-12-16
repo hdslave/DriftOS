@@ -39,6 +39,7 @@ struct Column
     model::FollowRule follow {}; // FOLLOW ACTIONS: the track's rule in the pattern
     bool midiFxOff = false; // the pattern's MIDI FX OFF for the track (FREEZE TO PATTERN)
     bool printedGenerator = false;
+    bool printedStepLfo = false;
     model::PatternMidiProgram midiProgram {};
 };
 // Identifies the sequenced inputs recorded into a phrase, including choke-group peers and the project's SWING (the

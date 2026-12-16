@@ -3,13 +3,13 @@
 #pragma once
 
 #include "app/SettingsValues.h"
-#include "app/Spante.h"
+#include "app/DriftNet.h"
 #include "base/os/Event.h"
 
 #include <mutex>
 #include <string>
 
-namespace app::spante
+namespace app::driftnet
 {
 class Route
 {
@@ -38,4 +38,4 @@ private:
     base::os::Event event_;
     base::os::Thread worker_;
 };
-} // namespace app::spante
+} // namespace app::driftnet

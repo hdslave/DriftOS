@@ -7,6 +7,7 @@
 #include "base/Sha256.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
+#include "base/os/Time.h"
 #include "domain/FxEdits.h"
 #include "domain/PluginState.h"
 #include "edit/CommandBus.h"
@@ -16,6 +17,7 @@
 #include "plugin/clap/StateFiles.h"
 #include "plugin/host/PluginRef.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <optional>
@@ -28,14 +30,25 @@ namespace
 std::unique_ptr<plugin::scan::Scanner> runScan(const plugin::scan::ScanOptions& options,
                                                const std::vector<std::string>& dirs, const std::vector<std::string>& lv2Paths)
 {
+    const auto start = base::os::monotonicNs();
     auto s = std::make_unique<plugin::scan::Scanner>(options);
-    if (! options.cacheFile.empty())
-        (void)s->loadCache(); // a missing or stale cache only costs probes
+    const bool loaded = ! options.cacheFile.empty() && s->loadCache();
+    const auto cachedFiles = s->files().size();
     s->scanAll(dirs);
-    if (! options.cacheFile.empty())
+    // scanAll rebuilds search order. Only additions, changes and removals need a new cache and a USB sync.
+    const bool unchanged = loaded && cachedFiles == s->files().size() &&
+                           std::ranges::all_of(s->files(), &plugin::scan::ScannedFile::fromCache);
+    if (! options.cacheFile.empty() && ! unchanged)
         if (auto saved = s->saveCache(); ! saved)
             APP_LOG_WARN("plugin", "scan cache: %s", saved.error().message.c_str());
     s->scanLv2(lv2Paths); // re-read manifests; keep the CLAP binary cache as it was
+    std::size_t usable = 0;
+    for (const auto& f : s->files())
+        if (f.blocked.empty())
+            for (const auto& p : f.plugins)
+                usable += p.usable() ? 1 : 0;
+    APP_LOG_INFO("plugin", "scan: %zu binaries, %zu plug-ins usable, %zu CLAP probes in %.1f ms",
+                 s->files().size(), usable, s->probesRun(), static_cast<double>(base::os::monotonicNs() - start) / 1e6);
     return s;
 }
 } // namespace
@@ -233,12 +246,12 @@ void PluginHost::detach(Document& document)
     document.setCompanions({});
 }
 
-void PluginHost::startScan()
+void PluginHost::startScan(bool background)
 {
     if (scanner_ != nullptr || worker_.joinable())
         return;
     APP_LOG_INFO("plugin", "scanning %zu CLAP and %zu LV2 folder(s)", opt_.searchPaths.size(), opt_.lv2Paths.size());
-    if (! opt_.background)
+    if (! background)
     {
         scanner_ = runScan(opt_.scan, opt_.searchPaths, opt_.lv2Paths);
         ++scanGeneration_;
@@ -261,10 +274,6 @@ void PluginHost::adoptScan()
     const std::lock_guard lock(scanMutex_);
     scanner_ = std::move(scanned_);
     ++scanGeneration_;
-    std::size_t usable = 0;
-    for (const auto& f : scanner_->files())
-        usable += f.blocked.empty() ? f.plugins.size() : 0;
-    APP_LOG_INFO("plugin", "scan: %zu binaries, %zu plug-ins usable", scanner_->files().size(), usable);
 }
 
 void PluginHost::rescan()
@@ -272,7 +281,7 @@ void PluginHost::rescan()
     if (worker_.joinable())
         return; // one is running
     scanner_.reset();
-    startScan();
+    requestScan();
 }
 
 void PluginHost::reconcile()
@@ -320,7 +329,7 @@ void PluginHost::reconcile()
                 continue;
             }
             if (scanner_ == nullptr)
-                startScan(); // in the background: the slot waits for it
+                requestScan(); // in the background: the slot waits for it
             if (scanner_ == nullptr)
                 continue;
             plugin::host::PluginRef ref;
@@ -391,7 +400,7 @@ void PluginHost::reconcileFx(const plugin::clap::StateStore& store)
             if (same && (m.failed || m.preset == fx.plugin.preset)) // (else: no state, so its preset is the sound)
                 continue;
             if (scanner_ == nullptr)
-                startScan(); // in the background: the slot waits for it
+                requestScan(); // in the background: the slot waits for it
             if (scanner_ == nullptr)
                 continue;
             plugin::host::PluginRef ref;

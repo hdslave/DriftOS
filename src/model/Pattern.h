@@ -79,6 +79,8 @@ struct Pattern
     std::array<PatternMidiProgram, base::kTracks> midiPrograms {};
     // A take made with GENERATE on already contains its rhythm. Manual PATTERN OFF alone keeps GENERATE live.
     std::array<bool, base::kTracks> printedGenerator {};
+    // A frozen MIDI FX take already includes the LFO's step decisions.
+    std::array<bool, base::kTracks> printedStepLfo {};
     bool generatorFrozen(std::size_t t) const noexcept { return midiFxOff[t] && printedGenerator[t]; }
     Unknown unknown {};
     friend bool operator== (const Pattern&, const Pattern&) = default;

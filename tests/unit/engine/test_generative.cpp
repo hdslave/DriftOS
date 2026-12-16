@@ -447,3 +447,111 @@ TEST_CASE("GENERATE and a frozen track with an empty downbeat share the transpor
     for (std::size_t i = 0; i < hits.size(); ++i)
         CHECK(hits[i].frame == frameOf(static_cast<double>(i)));
 }
+
+TEST_CASE("GENERATE SEED 1–16 ignores the session seed and the transport starts; LINK does not", "[seq][generative]")
+{
+    using engine::seq::woggleAt;
+    GenSpec g = still(5, 16);
+    g.woggle = 70;
+    g.smooth = 40;
+    g.disturb = 50;
+    g.burst = 60;
+    g.rate = 0; // a new sample every sixteenth
+    const auto same = [](const engine::seq::GenChaos& a, const engine::seq::GenChaos& b) {
+        return a.stepped == b.stepped && a.woggled == b.woggled && a.hitDelta == b.hitDelta &&
+               a.rotDelta == b.rotDelta && a.velocity == b.velocity && a.burstRatchet == b.burstRatchet;
+    };
+    GenSpec r = still(6, 16);
+    r.cell = model::kGenCellRandom;
+    for (int seed = 0; seed <= 16; ++seed) // lint-ok: LINK and SEED 1–16
+    {
+        CAPTURE(seed);
+        g.seed = r.seed = static_cast<std::uint8_t>(seed);
+        int moved = 0, drawn = 0;
+        for (long long clock = -8; clock < 256; ++clock) // lint-ok: a sample of sixteenths
+        {
+            const auto a = woggleAt(g, 16, clock, 1, 1);
+            const auto b = woggleAt(g, 16, clock, 0xC0FFEE, 7);
+            moved += same(a, b) ? 0 : 1;
+            const auto at = engine::seq::GenClock::at(static_cast<double>(clock) * 0.25); // sixteenths to quarters
+            const bool x = engine::seq::cellHit(r, 6, 16, 0, 0, static_cast<int>(clock & 15), at, 1, 1);
+            const bool y = engine::seq::cellHit(r, 6, 16, 0, 0, static_cast<int>(clock & 15), at, 0xC0FFEE, 7);
+            drawn += x == y ? 0 : 1;
+        }
+        if (seed == 0)
+        {
+            CHECK(moved > 200); // LINK: another session or another PLAY, another stream
+            CHECK(drawn > 40);
+        }
+        else
+        {
+            CHECK(moved == 0);
+            CHECK(drawn == 0);
+        }
+    }
+    // Each SEED is still its own stream.
+    GenSpec three = g, four = g;
+    three.seed = 3;
+    four.seed = 4;
+    int differ = 0;
+    for (long long clock = 0; clock < 64; ++clock) // lint-ok: a sample of sixteenths
+        differ += woggleAt(three, 16, clock, 0, 0).stepped != woggleAt(four, 16, clock, 0, 0).stepped ? 1 : 0;
+    CHECK(differ > 50);
+}
+
+TEST_CASE("GENERATE SEED 1–16 plays the same on every PLAY and in another session; LINK draws anew",
+          "[seq][generative]")
+{
+    struct Note
+    {
+        long long step;
+        int velocity, ratchet;
+        bool operator== (const Note&) const = default;
+    };
+    const auto notes = [](const Rig& rig, std::int64_t origin) {
+        std::vector<Note> out;
+        for (const auto& h : rig.of(NoteKind::On, 0))
+            out.push_back({std::llround(static_cast<double>(h.frame - origin) / 5512.5), h.e.velocity, h.e.ratchet});
+        return out;
+    };
+    const auto play = [&](Rig& rig) {
+        rig.hits.clear();
+        const std::int64_t origin = rig.clock.block * engine::kBlockFrames;
+        rig.clock.play();
+        rig.runUntilPpq(32.0 - 0.01); // 8 passes of 16 steps
+        rig.clock.stop();
+        rig.run(4);
+        return notes(rig, origin);
+    };
+    for (const int seed : {0, 3, 16})
+    {
+        CAPTURE(seed);
+        GenSpec g = still(6, 16);
+        g.cell = model::kGenCellRandom;
+        g.woggle = 60;
+        g.burst = 50;
+        g.rate = 1;
+        g.seed = static_cast<std::uint8_t>(seed);
+        Rig a, b;
+        b.seq.setChanceSeed(0x5EEDu); // another session
+        for (Rig* rig : {&a, &b})
+        {
+            rig->setPattern(0, 0, pattern(16, 0, {}));
+            rig->seq.setGenerative(0, 0, g);
+        }
+        const auto first = play(a);
+        const auto again = play(a);
+        const auto other = play(b);
+        REQUIRE(first.size() > 16);
+        if (seed == 0)
+        {
+            CHECK(again != first);
+            CHECK(other != first);
+        }
+        else
+        {
+            CHECK(again == first);
+            CHECK(other == first);
+        }
+    }
+}

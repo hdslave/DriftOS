@@ -74,7 +74,7 @@ public:
     {
         if (info_.container == lib::AudioContainer::Flac || info_.container == lib::AudioContainer::Mp3)
         {
-            auto decoder = lib::CompressedAudio::open(source_, info_.container, false);
+            auto decoder = lib::CompressedAudio::open(source_, info_.container, false, info_.dataOffset);
             if (! decoder)
                 return decoder.error();
             decoder_ = std::move(decoder.value());

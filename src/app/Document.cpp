@@ -155,6 +155,7 @@ void Document::target(fs::path bundle, std::optional<UsbVolume> volume, std::str
     usbManifest_ = std::move(manifest);
     name_ = bundle_.empty() ? std::string("Untitled") : bundle_.stem().string();
     autosave_.setTarget(name_, bundle_);
+    autosave_.setProtection(protection_);
 }
 
 std::optional<Document::UsbVolume> Document::externalVolume(const fs::path& bundle, bool available) const
@@ -191,6 +192,28 @@ bool Document::isCurrentBundle(const fs::path& bundle) const
     return fs::equivalent(bundle, bundle_, ec) && (! usbVolume_ || openUsbProject());
 }
 
+std::string Document::recoveryWarning() const
+{
+    const auto& damaged = protection_.damagedChunks;
+    if (damaged.none())
+        return {};
+    std::string parts = damaged[0] ? "project settings" : "";
+    const auto scenes = damaged.count() - damaged[0];
+    bool firstScene = true;
+    for (std::size_t i = 1; i < damaged.size(); ++i)
+        if (damaged[i])
+        {
+            if (! parts.empty())
+                parts += ", ";
+            if (firstScene)
+                parts += scenes > 1 ? "scenes " : "scene ";
+            firstScene = false;
+            parts += std::to_string(i);
+        }
+    return "Damaged " + parts + ". Some data may be missing. " +
+           (readOnly() ? "A newer version is required to save." : "Use SAVE AS with a new name.");
+}
+
 std::vector<std::string> Document::start(double nowMs)
 {
     std::vector<std::string> log;
@@ -220,7 +243,7 @@ std::vector<std::string> Document::start(double nowMs)
         log.push_back("the last project did not open (" + opened.error().message + "): new project");
         return log;
     }
-    readOnly_ = opened.value().readOnly;
+    protection_ = {opened->damagedChunks, opened->readOnly};
     unread_ = opened.value().unreadScenes;
     unknownValues_ = opened.value().unknownValues; // the file's (an autosave copy below marks every chunk changed)
     auto volume = externalVolume(d.identity, d.source == d.identity);
@@ -233,14 +256,29 @@ std::vector<std::string> Document::start(double nowMs)
         bus_.markModified(edit::DirtyChunks::all());
     for (const auto& w : opened.value().report.warnings)
         log.push_back(w);
+    // An untitled project resumes directly from its autosave.
+    fs::path restoredCopy = d.identity.empty() ? d.source : fs::path {};
     if (d.newerAutosave)
         if (auto copy = store::openBundle(*d.newerAutosave); copy.ok())
         {
+            // A good autosave does not remove the protection on a damaged original.
+            restoredCopy = *d.newerAutosave;
+            protection_.damagedChunks |= copy->damagedChunks;
+            protection_.readOnly |= copy->readOnly;
             bus_.replaceProject(std::move(copy.value().project));
             bus_.markModified(edit::DirtyChunks::all());
             restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
+    if (! restoredCopy.empty())
+    {
+        if (const auto header = store::Autosave::readHeader(restoredCopy))
+        {
+            protection_.damagedChunks |= header->protection.damagedChunks;
+            protection_.readOnly |= header->protection.readOnly;
+        }
+        autosave_.setProtection(protection_);
+    }
     return log;
 }
 
@@ -263,7 +301,7 @@ void Document::frame(double nowMs, bool playing)
 void Document::newProject()
 {
     waitForSave();
-    readOnly_ = false;
+    protection_ = {};
     unread_ = {};
     restored({});
     unknownValues_ = {};
@@ -279,7 +317,7 @@ base::Result<void> Document::open(const fs::path& bundle)
     auto opened = store::openBundle(bundle);
     if (! opened)
         return base::Result<void>::failure(opened.error().message, opened.error().detail);
-    readOnly_ = opened.value().readOnly;
+    protection_ = {opened->damagedChunks, opened->readOnly};
     unread_ = opened.value().unreadScenes;
     restored({});
     unknownValues_ = opened.value().unknownValues;
@@ -297,7 +335,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     replacedByLastSave_ = 0;
     if (fileEditInProgress_)
         return base::Result<void>::failure("A file operation is still in progress");
-    if (readOnly_)
+    if (readOnly())
         return base::Result<void>::failure("This project is read-only because it was saved by a newer version");
     auto job = std::make_unique<SaveJob>();
     job->as = as;
@@ -335,6 +373,8 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
         job->directory = std::move(directory).value();
     }
     job->fresh = fresh(job->writeBundle);
+    if (protection_.damagedChunks.any() && (! as || ! job->fresh))
+        return base::Result<void>::failure("Use SAVE AS with a new name to keep the original project.");
     if (beforeSave_)
         if (auto r = beforeSave_(job->writeBundle); ! r) // while bundle() is still the open file
         {
@@ -372,6 +412,7 @@ base::Result<void> Document::finishSave(bool notify)
         job->thread.join();
     if (job->result)
     {
+        protection_ = {};
         if (job->as || bundle_.empty())
             target(job->bundle, std::move(job->volume), std::move(job->manifest));
         else if (job->volume)
@@ -458,7 +499,7 @@ base::Result<void> Document::create(const fs::path& bundle)
     auto project = model::newProject();
     if (auto saved = store::saveBundle(*project, bundle); ! saved)
         return saved;
-    readOnly_ = false;
+    protection_ = {};
     unread_ = {};
     restored({});
     unknownValues_ = {};
@@ -536,7 +577,7 @@ base::Result<void> Document::prepareStandby()
 std::string Document::describe() const
 {
     return name_ + (bundle_.empty() ? std::string(" (never saved)") : " at " + bundle_.string()) +
-           (bus_.dirty() ? ", unsaved changes" : ", saved") + (readOnly_ ? ", read-only" : "") + ", undo " +
+           (bus_.dirty() ? ", unsaved changes" : ", saved") + (readOnly() ? ", read-only" : "") + ", undo " +
            std::to_string(bus_.history().undoDepth()) + "\n";
 }
 } // namespace app

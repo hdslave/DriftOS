@@ -721,11 +721,13 @@ private:
         char hub[24];
         if (v.cellName == "RANDOM")
             std::snprintf(hub, sizeof hub, "%d%%", 100 * v.liveHits / std::max(1, v.effectiveLength));
+        else if (v.effectiveLength > n && v.part == 0)
+            std::snprintf(hub, sizeof hub, "%d/%d", v.liveHits, v.effectiveLength);
         else
             std::snprintf(hub, sizeof hub, "%d/%d", std::popcount(v.partMasks[static_cast<std::size_t>(v.part & 3)]),
                           n);
-        dl.text(kWheelCx, CapMid {kWheelCy - 7}, Align::Centre, TextStyleId::ValueS, v.enabled ? p.text1 : p.text3,
-                hub);
+        const auto hubStyle = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Label}, hub, 2 * kWheelHubR - 8);
+        dl.text(kWheelCx, CapMid{kWheelCy - 7}, Align::Centre, hubStyle, v.enabled ? p.text1 : p.text3, hub);
         dl.text(kWheelCx, CapMid{kWheelCy + 14}, Align::Centre, TextStyleId::Caption, v.enabled ? trackInk : p.warn,
                 v.enabled ? (! open.zularic           ? "HITS"
                              : v.cellName == "RANDOM" ? "ODDS"
@@ -746,9 +748,7 @@ private:
             if (sel)
                 dl.fill({r.x, r.y + 4, 4, r.h - 8}, liveInk, 1);
             const std::uint32_t mask = v.partMasks[static_cast<std::size_t>(pt)];
-            int count = 0;
-            for (int i = 0; i < n; ++i)
-                count += ((mask >> i) & 1u) != 0 ? 1 : 0;
+            const int count = std::popcount(mask);
             dl.text(r.x + 14, CapMid {r.y + 16}, Align::Left, TextStyleId::Label, sel ? p.text1 : p.text2,
                     kPartLabels[pt]);
             char cnt[24];
@@ -983,7 +983,7 @@ private:
         dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid {kBarTag.y + 34}, Align::Centre, TextStyleId::Caption, p.text3,
                 "STORED");
         dl.text(kBarTag.x + kBarTag.w * 0.5f, CapMid{kBarTag.y + 52}, Align::Centre, TextStyleId::Caption, liveInk,
-                v.enabled ? "OUT" : "PREVIEW");
+                v.outputLabel());
 
         // 16 step columns
         for (int i = 0; i < base::kStepsPerBar; ++i)
@@ -1035,7 +1035,11 @@ private:
             }
             if (v.added[su] || gated)
             {
-                const float x = r.x + (burst >= 2 ? 23.0f : r.w * 0.5f), y = r.y + 11;
+                // Keep both digits of the step number and the full repeat count clear.
+                const float x = r.x + (v.param[su] ? 16.0f : r.w * 0.5f);
+                const float y = stBox.y + stBox.h * 0.5f;
+                if (gated && ! v.param[su])
+                    dl.fill({x - 8, y - 5, 16, 10}, p.bg, 2);
                 dl.fill({x - 5, y - 1, 10, 2}, gated ? p.warn : p.accent);
                 if (! gated)
                     dl.fill({x - 1, y - 5, 2, 10}, p.accent);

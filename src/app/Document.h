@@ -109,7 +109,9 @@ public:
     // document's copy is written (it may not exist).
     std::filesystem::path autosaveCopy() const { return restoredFrom_.empty() ? autosave_.file() : restoredFrom_; }
     const std::string& name() const noexcept { return name_; }
-    bool readOnly() const noexcept { return readOnly_; }
+    bool readOnly() const noexcept { return protection_.readOnly; }
+    // Empty on a clean open. Damaged projects remain editable, with SAVE AS to a new file only.
+    std::string recoveryWarning() const;
     // How many values the last save replaced by their defaults (0 when it failed): values this build does not name (a
     // newer version's) that the file held in the chunks the save rewrote. SAVE says so.
     int replacedByLastSave() const noexcept { return replacedByLastSave_; }
@@ -138,7 +140,7 @@ private:
     std::string usbManifest_;
     std::string name_ = "Untitled";
     services::store::Selection selection_ {};
-    bool readOnly_ = false;
+    services::store::Autosave::Protection protection_ {};
     std::bitset<base::kScenes> unread_ {}; // scene chunks the bundle holds that the project was not read from whole
     std::filesystem::path restoredFrom_;   // the autosave copy the unsaved changes were restored from
     // The file's values this build does not name, per chunk (store::OpenedProject::unknownValues): a save that rewrites

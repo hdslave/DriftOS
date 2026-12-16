@@ -38,6 +38,20 @@ constexpr int kPositions = 128;              // 0 bottom … 127 top
 constexpr int kCentre = 64;                  // PITCH: no bend
 constexpr int kLeds = 8;
 
+// PITCH MODE (our preference ribbon.pitchMode): how the strip's PITCH position maps onto the range — BIPOLAR (the
+// reference: the middle is 0, linear to the ends) or UP (the bottom is 0, linear to the top).
+enum class PitchMode : std::uint8_t
+{
+    Bipolar,
+    Up
+};
+inline constexpr int kDefaultPitchMode = static_cast<int>(PitchMode::Bipolar);
+
+constexpr PitchMode pitchModeOf(int value) noexcept
+{
+    return value > 0 ? PitchMode::Up : PitchMode::Bipolar;
+}
+
 constexpr Mode nextMode(Mode m) noexcept
 {
     if (m == Mode::Scratch)
@@ -58,10 +72,13 @@ constexpr const char* modeName(Mode m) noexcept
 }
 constexpr int clampPosition(int p) noexcept { return p < 0 ? 0 : (p > kPositions - 1 ? kPositions - 1 : p); }
 
-// RIB-002: centre 64 = 0 cents, linear to topCents at 127 and to bottomCents at 0 (default +200 / −200).
-constexpr float pitchCents(int position, int bottomCents, int topCents) noexcept
+// RIB-002: BIPOLAR: centre 64 = 0 cents, linear to topCents at 127 and to bottomCents at 0 (default +200 / −200).
+// UP: 0 at the bottom, linear to topCents at 127 (bottomCents is ignored).
+constexpr float pitchCents(int position, int bottomCents, int topCents, PitchMode mode = PitchMode::Bipolar) noexcept
 {
     const int p = clampPosition(position);
+    if (mode == PitchMode::Up)
+        return static_cast<float>(topCents) * static_cast<float>(p) / 127.0f;
     return p >= kCentre ? static_cast<float>(topCents) * static_cast<float>(p - kCentre) / 63.0f
                         : static_cast<float>(bottomCents) * static_cast<float>(kCentre - p) / 64.0f;
 }

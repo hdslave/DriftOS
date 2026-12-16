@@ -15,4 +15,5 @@ app_module(platform_imx6_io
         TouchDecoder.cpp
         UnitMidi.cpp
         UsbGadget.cpp
+        UsbNet.cpp
     DEPS app::hal app::platform_shared)

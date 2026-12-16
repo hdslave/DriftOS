@@ -1,5 +1,6 @@
 #include "gui/screens/utility/SettingsColumns.h"
 
+#include "base/BarSelection.h"
 #include "base/Compiler.h"
 #include "params/Display.h"
 
@@ -109,6 +110,7 @@ constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSI
 constexpr std::string_view kSwitchMode[] = {"RESTART", "CONTINUE"};                             // SCN-025
 constexpr std::string_view kSongEnd[] = {"STOP", "LOOP"};                                       // ARR-005
 constexpr std::string_view kApplyTo[] = {"HELD PADS", "SELECTED TRACK", "ALL TRACKS"};          // RIB-002
+constexpr std::string_view kPitchMode[] = {"BIPOLAR", "UP"};                                     // model::ribbon::PitchMode
 constexpr std::string_view kStretch[] = {"WSOLA", "PVOC", "NONE", "TWO BAND"};
 constexpr std::string_view kBuffer[] = {"64", "128", "256", "512"};
 constexpr std::string_view kPairs[] = {"OFF", "1/2", "3/4", "5/6", "7/8", "9/10", "11/12", "13/14", "15/16"}; // MIX-032
@@ -117,6 +119,7 @@ constexpr std::string_view kProgramScopes[] = {"SCENE", "PATTERN"};
 constexpr std::string_view kTrashAutoEmpty[] = {"OFF", "7 DAYS", "30 DAYS"}; // the SP-16 APP's own choices
 constexpr std::string_view kWaveStyle[] = {"STANDARD", "TWO TONE"}; // gui::WaveStyle
 constexpr std::string_view kRecOffLane[] = {"TURN ON", "LEAVE OFF"}; // domain::Recorder::setOffLaneTurnsOn
+constexpr std::string_view kSequenceFollow[] = {"AUTO", "OFF", "ON"}; // base::SequenceFollow
 constexpr std::string_view kBarMode[] = {"4 BARS", "8 BARS"}; // model::BarMode
 constexpr std::string_view kTouchResponse[] = {"ON TOUCH", "ON RELEASE"}; // gui::UiContext::touchOnRelease
 constexpr std::string_view kPreviewMonitor[] = {"MASTER + HEADPHONES", "HEADPHONES"}; // Engine::setPreviewPhonesOnly
@@ -143,14 +146,15 @@ APP_LABELS(lTheme, kTheme)
 APP_LABELS(lSwitchMode, kSwitchMode)
 APP_LABELS(lSongEnd, kSongEnd)
 APP_LABELS(lApplyTo, kApplyTo)
+APP_LABELS(lPitchMode, kPitchMode)
 constexpr std::string_view kRepeatZones[] = {"4 (1/4-1/32)", "6 (+TRIPLETS)", "8 (1/2-1/64)"};
 APP_LABELS(lRepeatZones, kRepeatZones)
 constexpr std::string_view kRepeatPriority[] = {"HELD PADS", "STRIP ACTS ON"};
 APP_LABELS(lRepeatPriority, kRepeatPriority)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
-constexpr std::string_view kSpante[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
-APP_LABELS(lSpante, kSpante)
+constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
+APP_LABELS(lDriftNet, kDriftNet)
 APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
@@ -160,6 +164,7 @@ APP_LABELS(lTrashAutoEmpty, kTrashAutoEmpty)
 APP_LABELS(lWaveStyle, kWaveStyle)
 APP_LABELS(lRecOffLane, kRecOffLane)
 APP_LABELS(lBarMode, kBarMode)
+APP_LABELS(lSequenceFollow, kSequenceFollow)
 APP_LABELS(lTouchResponse, kTouchResponse)
 APP_LABELS(lPreviewMonitor, kPreviewMonitor)
 #undef APP_LABELS
@@ -263,9 +268,9 @@ constexpr Setting kSettings[] = {
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),
     choice("pads.modeSelectResponse", "PAD MODE SELECT RESPONSE", lResponse, 0),
-    // TRACK MODE (own, surface::PadModes::setSilentTrack): STANDARD, the pads play in TRACK mode as in PLAY; SILENT,
-    // they only select their track, TRACK + pad selects from any mode, and a temporary mode turned off returns to the
-    // TRACK or PLAY it was entered from.
+    // TRACK MODE (own, surface::PadModes::setSilentTrack): STANDARD, TRACK mode's pads play and select their track;
+    // SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off returns to the
+    // TRACK or PLAY it was entered from. In PLAY the pads never select (as on the stock unit).
     choice("pads.trackMode", "TRACK MODE", lTrackMode, 0),
     choice("transport.metronomeMonitor", "METRONOME MONITOR", lMonitor, 0),
     integer("transport.metronomeVolume", "METRONOME VOLUME", 0, 127, 100),
@@ -302,6 +307,7 @@ constexpr Setting kSettings[] = {
     choice("scene.switchMode", "SWITCH MODE", lSwitchMode, 0),
     choice("arrangement.loop", "ARRANGEMENT END", lSongEnd, 0),
     choice("ribbon.applyTo", "STRIP ACTS ON", lApplyTo, params::display::ribbon::kDefaultApplyTo),
+    choice("ribbon.pitchMode", "PITCH MODE", lPitchMode, params::display::ribbon::kDefaultPitchMode),
     choice("ribbon.repeatZones", "REPEAT ZONES", lRepeatZones, 0),
     choice("ribbon.repeatPriority", "REPEAT PRIORITY", lRepeatPriority, 0),
     choice("ribbon.scratchLaw", "SCRATCH LAW", lScratchLaw, 0),
@@ -315,13 +321,14 @@ constexpr Setting kSettings[] = {
     // BAR MODE (model/BarMode.h): 8 BARS, patterns of up to 128 steps with SHIFT + BAR for bars 5-8; 4 BARS works as
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
+    choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
-    choice("spante.mode", "SPANTE 16 TRACKS", lSpante, 3),
-    integer("spante.ip1", "MAC IP 1", 0, 223, 0, &formatInteger),
-    integer("spante.ip2", "MAC IP 2", 0, 255, 0, &formatInteger),
-    integer("spante.ip3", "MAC IP 3", 0, 255, 0, &formatInteger),
-    integer("spante.ip4", "MAC IP 4", 0, 255, 0, &formatInteger),
+    choice("driftnet.mode", "DriftNet 16 TRACKS", lDriftNet, 3),
+    integer("driftnet.ip1", "MAC IP 1", 0, 223, 0, &formatInteger),
+    integer("driftnet.ip2", "MAC IP 2", 0, 255, 0, &formatInteger),
+    integer("driftnet.ip3", "MAC IP 3", 0, 255, 0, &formatInteger),
+    integer("driftnet.ip4", "MAC IP 4", 0, 255, 0, &formatInteger),
     choice("audio.hybrid", "HYBRID", lOffOn, 0),
     choice("audio.bufferSize", "BUFFER SIZE", lBuffer, 2),
     choice("audio.parityMode", "PARITY MODE", lOffOn, 0),

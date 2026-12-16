@@ -5,6 +5,7 @@
 #include "app/PowerHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
+#include "app/WebDisplay.h"
 #include "gui/popups/InputSourcesView.h"
 #include "app/views/Areas.h"
 #include "base/Log.h"
@@ -149,7 +150,30 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
                 shell_->showToast(allowed.error().message);
             return static_cast<bool>(allowed);
         });
-    surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform, context_.document);
+    // Both panel shortcuts and UTILITY go through the same checked return to the launcher.
+    if (context_.exitToBootmenu)
+        context_.exitToBootmenu = [this, leave = context_.exitToBootmenu] {
+            if (! allowBootmenuExit())
+                return;
+            if (! bus_.dirty())
+            {
+                leave();
+                return;
+            }
+            gui::MessageRequest message;
+            message.title = "QUIT TO BOOT MENU";
+            message.lines = {"The project has unsaved changes.", "Return to the boot menu?",
+                             "DriftOS will keep a recovery copy."};
+            message.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"OK", gui::ButtonStyle::Primary}};
+            message.defaultButton = 0;
+            message.onResult = [this, leave](int button) {
+                if (button == 1 && allowBootmenuExit())
+                    leave();
+            };
+            shell_->showMessage(std::move(message));
+        };
+    surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
+                                             context_.document, context_.samples);
     surface_->exitToBootmenu = context_.exitToBootmenu;
     context_.motionGesture = [this](std::string_view key, base::Scope scope, double value) {
         surface_->motionGesture(key, scope, value);
@@ -169,6 +193,19 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
 }
 
 GuiHost::~GuiHost() = default;
+
+bool GuiHost::allowBootmenuExit()
+{
+    if (! context_.exitToBootmenu || shell_->popupOpen())
+        return false;
+    if (context_.projectChangeBlocked)
+        if (const auto reason = context_.projectChangeBlocked(); ! reason.empty())
+        {
+            shell_->showToast(reason);
+            return false;
+        }
+    return true;
+}
 
 bool GuiHost::admit(const hal::ControlEvent& e, double nowMs)
 {
@@ -341,7 +378,14 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     }
     const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
-    renderer_->render(dl_, timing);
+    auto* web = context_.webDisplay;
+    if (auto* pixels = web ? web->beginCapture(drawn_ + 1) : nullptr)
+    {
+        if (renderer_->renderAndRead(dl_, timing, *pixels))
+            web->finishCapture(drawn_ + 1, {renderer_->width(), renderer_->height()});
+    }
+    else
+        renderer_->render(dl_, timing);
     if (! blank)
         drawnPluginScan_ = pluginScan;
     ++drawn_;
@@ -379,6 +423,14 @@ void GuiHost::reportFrameStats() const
 bool GuiHost::canIdle() const noexcept
 {
     return ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
+}
+
+bool GuiHost::readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const
+{
+    if (! renderer_ || drawn_ == 0)
+        return false;
+    size = {renderer_->width(), renderer_->height()};
+    return renderer_->readPixels(pixels);
 }
 
 bool GuiHost::writeScreenshot(const std::string& path) const // rt-ok: message thread, on request

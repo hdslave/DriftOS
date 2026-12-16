@@ -31,7 +31,7 @@ APP_PARAM(TrackPan, APP_ON(Track, Track, pan, pan),
     .scope = ParamScope::Track, .lockSlot = model::LockSlot::Pan)
 APP_PARAM(TrackMute, APP_ON(Track, Track, mute, mute),
     .key = "track.mute", .label = "MUTE", .shortLabel = "MUTE", .group = "MIXER", .type = ParamType::Bool,
-    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .flags = kLockable, .midiCc = 18, .scope = ParamScope::Track,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .flags = kLockable | kLfoTarget, .midiCc = 18, .scope = ParamScope::Track,
     .lockSlot = model::LockSlot::Mute)
 APP_PARAM(TrackSolo, APP_ON(Track, Track, solo, solo),
     .key = "track.solo", .label = "SOLO", .shortLabel = "SOLO", .group = "MIXER", .type = ParamType::Bool,
@@ -548,7 +548,7 @@ APP_PARAM(PlaybackWaveTone, APP_ON(Track, Playback, wave, playback.wave[5]),
 APP_PARAM(SeqProbability, APP_ON(Track, SequencerSettings, probability, seq.probability),
     .key = "seq.probability", .label = "PROBABILITY", .shortLabel = "PROB", .group = "SEQUENCE",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%",
-    .flags = kLockable, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Probability)
+    .flags = kLockable | kLfoTarget, .scope = ParamScope::Track, .lockSlot = model::LockSlot::Probability)
 
 // Rack devices keep their parameter IDs when their processing order changes.
 APP_FX_PARAM(Fx4P1, "fx4.p1", 3, 0) APP_FX_PARAM(Fx4P2, "fx4.p2", 3, 1) APP_FX_PARAM(Fx4P3, "fx4.p3", 3, 2)

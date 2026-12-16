@@ -12,6 +12,7 @@
 #include "model/MuteLayers.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace engine
@@ -86,8 +87,14 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     sequencer_.setEventSink(&events_);
     matrix_.prepare();
     lfos_.prepare(fs);
+    sequencer_.setStepLfos(&lfos_);
     modSink_.attach(&sources_, &mixer_);
     ribbon_.prepare(fs);
+    pluginBendInst_.fill(nullptr); // no lane bent yet
+    pluginBend_.fill(0.0f);
+    pluginBendMask_ = 0;
+    pluginBentLeft_.fill(nullptr);
+    pluginBentLeftNext_ = 0;
     pressure_.prepare(fs);
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.setSleepWhenSilent(config.fxSleep);
@@ -209,9 +216,15 @@ void Engine::activateScene(int s) noexcept
     for (int t = 0; t < kTracks; ++t) // the outgoing scene's instruments fade (InstrumentSource.h)
     {
         auto* next = instruments_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)];
-        if (auto* old = sources_.instrument(t); old != nullptr && old != next)
+        auto* old = sources_.instrument(t);
+        if (old != nullptr && old != next)
+        {
             midi_.leaveInstrument(t, *old); // a keyboard's sustain pedal is lifted on the one being left
+            leaveStripBend(t, old);
+        }
         sources_.setInstrument(t, next, true);
+        if (next != nullptr && next != old)
+            returnStripBend(t, next);
     }
     for (int sl = 0; sl < fxbank::kFxSlots; ++sl) // PLUGIN slots: this scene's hosted effects (the others let go)
         fx_.setPlugin(sl, fxPlugins_[static_cast<std::size_t>(s)][static_cast<std::size_t>(sl)]);
@@ -902,6 +915,99 @@ std::uint16_t Engine::stepProducers() noexcept
     return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
 }
 
+// The strip's PITCH on PLUGIN tracks: the matrix's playback.pitch offset bends sample voices only, so each PLUGIN
+// target track's instrument gets a Bend event in semitones instead, on the fixed ±2 range — BIPOLAR: −2 at the
+// bottom, 0 in the middle, +2 at the top; UP: 0 at the bottom, +2 at the top — whatever PITCH RANGE the samples use
+// (a MIDI-dialect plug-in bends within its own range, as with MIDI pitch bend in). Sent on change only; a lane
+// leaving the bend (released, another mode, no longer a target) is bent back to 0, still on its own instrument when
+// its type changed meanwhile; a lane with a new instrument (a scene switch, a replaced plug-in) is bent again even
+// at an unchanged value. Straight to the instrument, past the router: the source is inert.
+void Engine::stepStripBends() noexcept
+{
+    const int p = ribbon_.mode() == mod::Ribbon::Mode::Pitch ? ribbon_.effectivePosition() : -1;
+    const std::uint16_t targets = p >= 0 ? ribbon_.targetTracks() : 0;
+    const float semis = p >= 0 ? model::ribbon::pitchCents(p, -200, 200, ribbon_.pitchMode()) / 100.0f : 0.0f;
+    std::uint16_t want = 0;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto* inst = (targets & (1u << t)) != 0 && sources_.type(t) == notes::TrackType::Plugin
+                         ? sources_.instrument(t)
+                         : nullptr;
+        if (inst == nullptr)
+            continue;
+        want = static_cast<std::uint16_t>(want | (1u << t));
+        if (inst != pluginBendInst_[static_cast<std::size_t>(t)])
+            pluginBendMask_ = static_cast<std::uint16_t>(pluginBendMask_ & ~(1u << t)); // bend the new one
+    }
+    for (auto left = static_cast<unsigned>(pluginBendMask_ & ~want); left != 0; left &= left - 1)
+    {
+        const int t = std::countr_zero(left);
+        pluginBendMask_ = static_cast<std::uint16_t>(pluginBendMask_ & ~(1u << t));
+        pluginBendInst_[static_cast<std::size_t>(t)] = nullptr;
+        if (pluginBend_[static_cast<std::size_t>(t)] == 0.0f)
+            continue; // already straight
+        pluginBend_[static_cast<std::size_t>(t)] = 0.0f;
+        if (auto* inst = sources_.instrument(t); inst != nullptr)
+        {
+            notes::NoteEvent bend {};
+            bend.kind = notes::NoteKind::Bend;
+            bend.track = static_cast<std::uint8_t>(t);
+            inst->push(bend);
+        }
+    }
+    for (auto mask = static_cast<unsigned>(want); mask != 0; mask &= mask - 1)
+    {
+        const int t = std::countr_zero(mask);
+        const auto bit = static_cast<std::uint16_t>(1u << t);
+        if ((pluginBendMask_ & bit) != 0 && pluginBend_[static_cast<std::size_t>(t)] == semis)
+            continue; // unchanged
+        auto* inst = sources_.instrument(t); // non-null: want() checked it is there
+        pluginBendInst_[static_cast<std::size_t>(t)] = inst;
+        pluginBend_[static_cast<std::size_t>(t)] = semis;
+        pluginBendMask_ = static_cast<std::uint16_t>(pluginBendMask_ | bit);
+        notes::NoteEvent bend {};
+        bend.kind = notes::NoteKind::Bend;
+        bend.track = static_cast<std::uint8_t>(t);
+        bend.value = semis;
+        inst->push(bend);
+    }
+}
+
+// A scene switch while the strip bends a PLUGIN lane: the outgoing instrument keeps its bend (it fades as it was,
+// and pitch bend is channel state it holds while its scene waits), so it is remembered here and bent back to 0 when
+// its scene returns (stepStripBends bends it again at once if the strip still holds that lane).
+void Engine::leaveStripBend(int t, sources::InstrumentSource* old) noexcept
+{
+    const auto i = static_cast<std::size_t>(t);
+    if (old != pluginBendInst_[i] || pluginBend_[i] == 0.0f || (pluginBendMask_ & (1u << t)) == 0)
+        return;
+    for (auto* left : pluginBentLeft_)
+        if (left == old)
+            return;
+    for (auto& left : pluginBentLeft_) // a free entry, else the oldest is overwritten (a stale address at worst)
+        if (left == nullptr)
+        {
+            left = old;
+            return;
+        }
+    pluginBentLeft_[static_cast<std::size_t>(pluginBentLeftNext_)] = old;
+    pluginBentLeftNext_ = (pluginBentLeftNext_ + 1) % static_cast<int>(pluginBentLeft_.size());
+}
+
+void Engine::returnStripBend(int t, sources::InstrumentSource* next) noexcept
+{
+    for (auto& left : pluginBentLeft_)
+        if (left == next)
+        {
+            left = nullptr;
+            notes::NoteEvent bend {};
+            bend.kind = notes::NoteKind::Bend;
+            bend.track = static_cast<std::uint8_t>(t);
+            next->push(bend);
+            return;
+        }
+}
+
 void Engine::stepModulation() noexcept
 {
     auto& b = *b_;
@@ -909,6 +1015,7 @@ void Engine::stepModulation() noexcept
     lfos_.process(ctx_, b.timing.scene, router_.blockEvents(), matrix_, &sources_, pressure_.dest());
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
+    stepStripBends();
     std::uint16_t aftertouchTracks = 0;
     for (int t = 0; t < kTracks; ++t)
         if (sources_.type(t) == notes::TrackType::Sample &&
@@ -1020,7 +1127,11 @@ void Engine::stepMaster() noexcept
     }
     transport_.renderClick(ctx_, b);
     mixer_.processMaster(b, hooks_);
-    afs_.processMaster(b); // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off)
+    // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
+    // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
+    afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
+    if (! afsOnMain12_)
+        afs_.processMaster(b);
 }
 
 void Engine::stepOutputs() noexcept
@@ -1028,7 +1139,7 @@ void Engine::stepOutputs() noexcept
     const int xy = xyFx_.routedOutput();
     const int tracks = xyFx_.routedTracks();
     outputs_.process(*b_, mixer_, tracks != 0 ? &xyFx_ : nullptr, xy,
-                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0);
+                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0, afsOnMain12_ ? afs_.masterInsert() : nullptr);
     if (tracks == 0 || xy < 0 || (xy > 0 && (outputs_.xyOutputs(outputs_.router().mode()) & (1u << xy)) == 0))
         xyFx_.skipOutputBlock();
 }

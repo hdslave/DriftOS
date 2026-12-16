@@ -216,3 +216,122 @@ TEST_CASE("scene.image: the current scene follows at once, another at the switch
     REQUIRE(e->currentScene() == 1);
     CHECK(e->sources().envelopes().params(4).velocity == 12);
 }
+
+TEST_CASE("step LFO: only winning steps reach the router on both grids, including GENERATE", "[engine][step-lfo]")
+{
+    const bool own = GENERATE(false, true);
+    auto e = makeEngine();
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    auto& pat = scene.patterns[0];
+    pat.length = 16;
+    for (int t = 0; t < 4; ++t)
+    {
+        auto& track = scene.tracks[t];
+        auto& lfo = track.lfo;
+        lfo.destination = "track.mute";
+        lfo.shape = model::LfoShape::Square;
+        lfo.triggerMode = model::LfoTriggerMode::Free;
+        lfo.sync = true;
+        lfo.speed = static_cast<double>(model::lfo::syncDivisionKnob(11)); // + on steps 1, 3, ... / - on 2, 4, ...
+        lfo.depth = 127;
+        if (own)
+            pat.loops.length[t] = 8;
+        if (t != 2)
+            for (int s = 0; s < 4; ++s)
+                pat.cells[t][s].trig = model::Trig::Full;
+    }
+    // The early second hit belongs to the negative half. A muted third step cannot arm ratchets.
+    pat.cells[0][1].offset = -12;
+    pat.cells[0][2].retrig = 4;
+    pat.setLock({2, 0, model::LockSlot::Volume, 0.0});
+    pat.setLock({2, 0, model::LockSlot::Velocity, 0.0});
+    // Positive half adds 100 points even to an explicit 0%. A failed condition still vetoes the step.
+    scene.tracks[1].lfo.destination = "seq.probability";
+    pat.setLock({0, 1, model::LockSlot::Probability, 0.0});
+    pat.setLock({2, 1, model::LockSlot::Condition, 2.0}); // skip first
+    scene.tracks[2].seq.gen.enabled = true;
+    scene.tracks[2].seq.gen.hits = 8;
+    scene.tracks[2].seq.gen.length = 8;
+    // A long MIDI note still releases during a skipped step. Invert the second destination.
+    auto& midi = scene.tracks[3];
+    midi.type = model::TrackType::Midi;
+    midi.midi.length = 1.25;
+    midi.lfo.destination.clear();
+    midi.lfo.destination2 = "track.mute";
+    midi.lfo.depth2 = -64;
+    const auto image = engine::scene::buildSceneImage(*p, 0, e->fx());
+    REQUIRE(image->tracks[3].lfo.destination2 == params::ParamId::TrackMute);
+    e->installScene(*image);
+    const auto* data = engine::seq::buildPattern(pat);
+    e->sequencer().install(0, 0, data);
+    e->transport().setTempo(120.0);
+    e->transport().command({engine::TransportCmd::Play, 0.0});
+    std::array<std::vector<int>, 4> hits;
+    std::vector<int> offs;
+    int fades = 0;
+    for (int frame = 0; frame < 21000; frame += engine::kBlockFrames)
+    {
+        {
+            base::rt::ScopedRealtimeThread audio;
+            e->processBlock();
+        }
+        fades += static_cast<int>(e->sequencer().zeroLockFades().size());
+        for (const auto& ev : e->router().blockEvents())
+        {
+            if (ev.kind == engine::notes::NoteKind::On && ev.track < hits.size())
+                hits[ev.track].push_back(frame + ev.frame);
+            if (ev.kind == engine::notes::NoteKind::Off && ev.track == 3)
+                offs.push_back(frame + ev.frame);
+        }
+    }
+    e->sequencer().install(0, 0, nullptr);
+    engine::seq::destroyPattern(data);
+    CHECK(hits[0] == std::vector<int>{4134, 16537});
+    CHECK(hits[1] == std::vector<int>{0});
+    CHECK(hits[2] == std::vector<int>{5512, 16537});
+    CHECK(hits[3] == std::vector<int>{0, 11025});
+    CHECK(offs.size() == 2);
+    CHECK(e->sequencer().pendingOffs() == 0);
+    CHECK(fades == 0);
+    CHECK_FALSE(e->mixer().strip(0, 0).mute);
+}
+
+TEST_CASE("step LFO: mid-block MIDI Start keeps zero crossings open", "[engine][step-lfo]")
+{
+    auto e = makeEngine();
+    auto p = model::newProject();
+    auto& scene = p->scenes[0];
+    auto& pat = scene.patterns[0];
+    for (int t = 0; t < 2; ++t)
+    {
+        auto& lfo = scene.tracks[t].lfo;
+        lfo.destination = "track.mute";
+        lfo.triggerMode = model::LfoTriggerMode::Free;
+        lfo.shape = model::LfoShape::Triangle;
+        lfo.sync = t == 0;
+        // At 120 BPM these land on zero every sixteenth (two steps per cycle, or 16 Hz).
+        lfo.speed = lfo.sync ? static_cast<double>(model::lfo::syncDivisionKnob(11)) : 0.0;
+        lfo.depth = 127;
+        for (int s = 0; s < 4; ++s)
+            pat.cells[t][s].trig = model::Trig::Full;
+    }
+    const auto image = engine::scene::buildSceneImage(*p, 0, e->fx());
+    e->installScene(*image);
+    const auto* data = engine::seq::buildPattern(pat);
+    e->sequencer().install(0, 0, data);
+    e->transport().transport().startAt(0.0, 31.5, 120.0);
+    std::array<int, 2> hits {};
+    for (int frame = 0; frame < 18000; frame += engine::kBlockFrames)
+    {
+        base::rt::ScopedRealtimeThread audio;
+        e->processBlock();
+        for (const auto& ev : e->router().blockEvents())
+            if (ev.kind == engine::notes::NoteKind::On && ev.track < hits.size())
+                ++hits[ev.track];
+    }
+    e->sequencer().install(0, 0, nullptr);
+    engine::seq::destroyPattern(data);
+    CHECK(hits[0] == 4);
+    CHECK(hits[1] == 4);
+}

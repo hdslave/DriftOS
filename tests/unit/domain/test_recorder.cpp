@@ -684,6 +684,27 @@ TEST_CASE("MOTION RECORD: the touch strip records PITCH and USER items, HOLD inc
     CHECK(sorted(points(bus, 5, "track.volume")) == Points {{8.0, 0.0}, {8.5, 0.0}, {9.0, 100.0}, {9.5, 100.0}});
 }
 
+TEST_CASE("MOTION RECORD: the touch strip records PITCH in UP mode from 0 to +RANGE", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    armMotion(bus, 3);
+    constexpr int kPitch = 0;
+    const auto strip = [&rec](double step, double ms, int position, std::uint16_t targets) {
+        const auto c = heard(step);
+        rec.stripFrame(&c, {kPitch, position, targets, 1}, ms); // PITCH MODE UP
+        rec.motionFrame(&c, ms);
+    };
+
+    // UP at the bottom: the track's own PITCH; at the top: +200 cents; let go: back to the track's.
+    strip(2.0, 0, 0, 1u << 3);
+    CHECK(points(bus, 3, "playback.pitch") == Points {{2.0, 0.0}});
+    strip(2.5, 30, 127, 1u << 3);
+    CHECK(sorted(points(bus, 3, "playback.pitch")) == Points {{2.0, 0.0}, {2.5, 2.0}});
+    strip(3.0, 60, 127, 0);
+    CHECK(sorted(points(bus, 3, "playback.pitch")) == Points {{2.0, 0.0}, {2.5, 2.0}, {3.0, 0.0}});
+}
+
 namespace
 {
 void setKey(edit::CommandBus& bus, std::string_view key, int track, double value)
@@ -694,6 +715,27 @@ void setKey(edit::CommandBus& bus, std::string_view key, int track, double value
         spec->id, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {track}), value)));
 }
 } // namespace
+
+TEST_CASE("MOTION RECORD: the touch strip records a MIDI track's PITCH BEND row in UP mode", "[motion]")
+{
+    edit::CommandBus bus;
+    domain::Recorder rec(bus);
+    setKey(bus, "track.type", 2, static_cast<double>(model::TrackType::Midi));
+    setKey(bus, "midi.pitchBendActive", 2, 1);
+    armMotion(bus, 2);
+    constexpr int kPitch = 0;
+    const auto strip = [&rec](double step, double ms, int position, int pitchMode) {
+        const auto c = heard(step);
+        rec.stripFrame(&c, {kPitch, position, 1u << 2, pitchMode}, ms);
+        rec.motionFrame(&c, ms);
+    };
+
+    strip(1.0, 0, 0, 0); // BIPOLAR at the bottom: −8192
+    CHECK(points(bus, 2, "midi.pitchBend") == Points {{1.0, -8192}});
+    strip(1.5, 30, 0, 1); // UP at the bottom: 0
+    strip(2.0, 60, 127, 1); // UP at the top: +8191
+    CHECK(sorted(points(bus, 2, "midi.pitchBend")) == Points {{1.0, -8192}, {1.5, 0.0}, {2.0, 8191}});
+}
 
 TEST_CASE("MOTION RECORD: a MIDI track's rows record while ACTIVE and not bypassed", "[motion]")
 {

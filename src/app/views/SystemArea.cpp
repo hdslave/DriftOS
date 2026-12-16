@@ -23,6 +23,7 @@
 #include "app/TouchCalibrate.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
+#include "app/WebDisplay.h"
 #include "app/views/system/SystemViews.h"
 #include "app/views/track/FxKeys.h"
 #include "app/views/track/TrackShared.h"
@@ -172,8 +173,13 @@ public:
         auto& v = utility_;
         v.version = APP_VERSION;
         fillAudio(v);
-        if (ctx_.spanteStatus)
-            v.spanteStatus = ctx_.spanteStatus();
+        if (ctx_.driftnetStatus)
+            v.driftnetStatus = ctx_.driftnetStatus();
+        if (ctx_.webDisplay)
+        {
+            v.webCode = ctx_.webDisplay->code();
+            v.webAddress = ctx_.webDisplay->address();
+        }
         v.midiPorts = ctx_.midi != nullptr ? ctx_.midi->portNames() : std::vector<std::string> {};
         v.controllers = controllerCount(ctx_);
         v.keyboard = ctx_.platform == nullptr || ctx_.platform->caps().keyboard;
@@ -323,6 +329,12 @@ public:
         }
         if (c.id == "touch.calibrate")
             return calibrate();
+        if (c.id == "system.webDisplay" && ctx_.webDisplay)
+        {
+            ctx_.webDisplay->toggle();
+            utilityAt_ = 0;
+            return true;
+        }
         if (c.id == "system.exitBootmenu")
         {
             if (! ctx_.exitToBootmenu)
@@ -492,7 +504,7 @@ void registerSystemArea(UiRouter& router, AppContext& context)
     router.addFrame([area](double nowMs) { area->frame(nowMs); });
     const auto cmd = [area](const gui::UiCommand& c) { return area->command(c); };
     for (const char* id : {"audio.selectInterface", "library.selectLocation", "library.removeLocation",
-                           "midi.resetChannels", "system.exitBootmenu"})
+                           "midi.resetChannels", "system.exitBootmenu", "system.webDisplay"})
         router.addCommand(id, cmd);
     router.addCommand("ribbon.", cmd);
     registerControllerPages(router, context);

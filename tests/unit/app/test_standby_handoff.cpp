@@ -86,6 +86,26 @@ TEST_CASE("standby handoff: refused without a launcher that offers it, or when t
     CHECK_FALSE(fs::exists(dir / "gone"));
 }
 
+TEST_CASE("standby handoff: an unknown protocol cannot request legacy standby", "[app][launcher]")
+{
+    const auto receipt = scratch("unsupported") / "ready";
+    for (const char* protocol : {"3", "2x", " 2"})
+    {
+        app::StandbyHandoff standby(receipt.string(), protocol);
+        CHECK_FALSE(standby.offered());
+        CHECK_FALSE(standby.keepTimer());
+        bool wrote = false;
+        const auto result = standby.prepare([&] {
+            wrote = true;
+            return base::Result<void> {};
+        }, true);
+        REQUIRE_FALSE(result);
+        CHECK_FALSE(wrote);
+        CHECK_FALSE(standby.ready());
+        CHECK_FALSE(fs::exists(receipt));
+    }
+}
+
 TEST_CASE("standby handoff: a compatible launcher receives the timer receipt", "[app][launcher]")
 {
     const auto receipt = scratch("keep-timer") / "ready";
