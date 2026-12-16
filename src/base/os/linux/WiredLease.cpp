@@ -28,7 +28,7 @@ bool randomCookie(std::uint64_t& value) noexcept
 
 namespace
 {
-constexpr char alias[] = "eth0:spante";
+constexpr char alias[] = "eth0:driftnet";
 
 struct Config
 {

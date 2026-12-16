@@ -14,7 +14,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <string_view>
 
 namespace platform::imx6
@@ -60,9 +59,14 @@ std::string bootMountPoint()
 std::vector<sys::MountEntry> mounts()
 {
     std::ifstream in("/proc/self/mountinfo");
-    std::stringstream s;
-    s << in.rdbuf();
-    return sys::parseMountInfo(s.str());
+    std::string text;
+    if (! std::getline(in, text, '\0') || ! in.eof() || text.back() != '\n')
+        return {};
+    auto table = sys::parseMountInfo(text);
+    if (table.size() != static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n')) ||
+        std::none_of(table.begin(), table.end(), [](const auto& m) { return m.mountPoint == "/"; }))
+        return {};
+    return table;
 }
 } // namespace
 
@@ -87,32 +91,44 @@ std::vector<hal::Volume> unitVolumes(const std::vector<sys::MountEntry>& mounts,
 }
 
 Imx6Storage::Imx6Storage(const hal::PlatformSettings& settings)
-    : inner_(unitPaths(settings)), internal_(shared::setting(settings, "internal_disk", "/mnt/emmc"))
+    : inner_(unitPaths(settings)), internal_(shared::setting(settings, "internal_disk", "/mnt/emmc")),
+      boot_(bootMountPoint()), data_(std::filesystem::path(inner_.paths().data).lexically_normal().string())
 {
 }
 
 std::vector<hal::Volume> Imx6Storage::volumes()
 {
-    auto all = inner_.volumes(); // acknowledges the change handle; its first entry is the data volume
     std::vector<hal::Volume> out;
-    if (! all.empty())
-        out.push_back(std::move(all.front()));
-    for (auto& v : unitVolumes(mounts(), internal_))
+    out.push_back(inner_.dataVolume());
+    auto current = mounts();
+    verified_ = ! current.empty();
+    if (verified_)
+        observed_ = std::move(current);
+    // Keep the last known state on a read error. Never turn a failed scan into a removal.
+    for (auto& v : unitVolumes(observed_, internal_))
         out.push_back(std::move(v));
+    if (verified_)
+        usb_.refresh(observed_, out, boot_, data_);
     return out;
 }
 
 base::Result<void> Imx6Storage::eject(const std::string& volumeId)
 {
     using R = base::Result<void>;
-    const auto vols = unitVolumes(mounts(), internal_);
+    if (! verified_)
+        return R::failure("Cannot verify USB mounts");
+    const auto vols = unitVolumes(observed_, internal_);
     const auto it = std::find_if(vols.begin(), vols.end(), [&](const hal::Volume& v) { return v.id == volumeId; });
     if (it == vols.end() || ! it->removable)
         return R::failure("Volume not found", volumeId);
-    syncAll();
     if (protectsVolume(*it))
-        return R::failure("Boot stick is in use. Exit to the boot menu to remove it.", it->mountPoint);
-    if (::umount2(it->mountPoint.c_str(), 0) != 0)
+        return R::failure("Boot stick in use. Keep it inserted", it->mountPoint);
+    syncAll();
+    const auto current = mounts();
+    if (! sameEjectTarget(observed_, current, it->mountPoint) ||
+        holdsAppStorage(current, it->mountPoint, boot_, data_))
+        return R::failure("USB mount changed or in use. Keep it inserted", it->mountPoint);
+    if (::umount2(it->mountPoint.c_str(), UMOUNT_NOFOLLOW) != 0)
     {
         const int e = errno;
         return R::failure(e == EBUSY ? "The volume is busy" : "The volume cannot be unmounted",
@@ -124,8 +140,7 @@ base::Result<void> Imx6Storage::eject(const std::string& volumeId)
 
 bool Imx6Storage::protectsVolume(const hal::Volume& volume) const
 {
-    const auto mount = bootMountPoint();
-    return ! mount.empty() && mount == volume.mountPoint;
+    return holdsAppStorage(observed_, volume.mountPoint, boot_, data_);
 }
 
 base::Result<void> Imx6Storage::checkStandby()

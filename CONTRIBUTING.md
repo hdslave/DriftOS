@@ -5,9 +5,10 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
   For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
 - **Pull requests:** small, focused changes with tests are easiest to review. Branch and PR CI runs lint, the CLAP SDK
-  check, focused app, plug-in and sync tests, boot smoke tests, and the unit build and stick packager. The stick job
-  also checks the executable and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version
-  tags and manual CI runs also run the full host test suites. For local unit checks, run `scripts/unit-build.sh`
+  check, focused app, plug-in and sync tests, boot smoke tests, and the unit build and stick packager. Headless CI
+  also checks project recovery, interchange, audio files and queue counters. The stick job checks the executable
+  and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version tags and manual CI runs
+  also run the full host and ARM test suites. For local unit checks, run `scripts/unit-build.sh`
   followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.
@@ -18,6 +19,15 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 - **Commit messages:** an imperative subject of at most 72 characters; the body says why.
 - **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
   derived from disassembly. Test data is generated.
+
+## Before tagging a release
+
+1. Record the candidate commit SHA. In GitHub Actions, run the **ci** workflow manually on its branch.
+2. Check `gh run view RUN_ID --json headSha,event,conclusion` for that run. Confirm the exact SHA,
+   a `workflow_dispatch` event and a successful result, including the full host and ARM suites and Setup.
+   A branch push runs a smaller set of tests.
+3. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
+   Wait for the tag workflow to finish release packaging and create the draft.
 
 ## Release requirement: DriftOS Setup
 

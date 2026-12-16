@@ -1,6 +1,7 @@
 // GENERATE: the Euclidean cell, the clocked chaos, and the sequencer playing it on the transport grid.
 #include "SeqRig.h"
 
+#include "base/StepMask.h"
 #include "engine/seq/Generative.h"
 #include "model/TrackLoop.h"
 
@@ -159,6 +160,63 @@ TEST_CASE("generative: an empty track plays four on the floor, on the clock", "[
         CHECK(ons[4].frame == frameOf(4.0));
 }
 
+TEST_CASE("generative: track offsets follow a live exchange on an empty pattern", "[seq][generative][track-exchange]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    r.seq.setGenerative(0, 0, still(4, 16));
+    r.seq.setTrackOffset(0, 0, 24);
+    r.clock.play();
+    r.runUntilPpq(0.5);
+    r.seq.exchangeTracks(0, 0, 1, true);
+    r.runUntilPpq(1.5);
+    r.seq.setTrackOffset(0, 1, -24);
+    r.runUntilPpq(2.5);
+    r.seq.setTrackOffset(0, 1, 0);
+    r.runUntilPpq(3.5);
+
+    const auto first = r.of(NoteKind::On, 0);
+    const auto second = r.of(NoteKind::On, 1);
+    REQUIRE(first.size() == 1);
+    CHECK(first[0].frame == frameOf(0.125));
+    REQUIRE(second.size() == 3);
+    CHECK(second[0].frame == frameOf(1.125));
+    CHECK(second[1].frame == frameOf(1.875));
+    CHECK(second[2].frame == frameOf(3.0));
+}
+
+TEST_CASE("generative: moving and releasing MIDI FX SHIFT takes each hit once", "[seq][generative][midifx]")
+{
+    for (bool own : {false, true})
+        for (bool bypass : {false, true})
+        {
+            CAPTURE(own, bypass);
+            Rig r;
+            auto pat = pattern(16, 0, {});
+            if (own)
+                pat.loops.length[0] = 8;
+            r.setPattern(0, 0, pat);
+            r.seq.setGenerative(0, 0, own ? still(2, 8) : still(4, 16));
+            r.clock.play();
+            r.runUntilPpq(0.95);
+            const auto now = r.clock.block * engine::kBlockFrames;
+            r.seq.setEarlyShift(0, -0.5); // quarter 1 moved behind the playhead
+            r.runUntilPpq(1.93);
+            if (bypass)
+                r.seq.setMidiFxOff(0, 0, 1);
+            else
+                r.seq.setEarlyShift(0, 0.0);
+            r.runUntilPpq(3.1);
+
+            const auto ons = r.of(NoteKind::On, 0);
+            REQUIRE(ons.size() == 4);
+            CHECK(ons[0].frame == 0);
+            CHECK(ons[1].frame == now);
+            CHECK(ons[2].frame == frameOf(1.875)); // already heard when SHIFT was removed
+            CHECK(ons[3].frame == frameOf(3.0));
+        }
+}
+
 TEST_CASE("generative: GATE keeps stored steps, ADD fills gaps, PLAY dresses a hit", "[seq][generative]")
 {
     std::initializer_list<int> all {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
@@ -195,6 +253,39 @@ TEST_CASE("generative: GATE keeps stored steps, ADD fills gaps, PLAY dresses a h
     CHECK(play[0].e.velocity == 40);
     CHECK(play[1].e.velocity == 100);
     CHECK(play[1].frame == frameOf(1.0));
+}
+
+TEST_CASE("generative: a frozen track keeps its printed hits on both grids until MIDI FX is re-enabled",
+          "[seq][generative][freeze]")
+{
+    const bool own = GENERATE(false, true);
+    const int route = GENERATE(0, 1, 2); // PLAY, GATE, ADD
+    CAPTURE(own, route);
+    Rig r;
+    auto p = pattern(16, 0, {1}, 87);
+    if (own)
+        p.loops.length[0] = 8;
+    p.midiFxOff[0] = true;
+    p.printedGenerator[0] = true;
+    r.setPattern(0, 0, p);
+    r.seq.setGenerative(0, 0, still(1, 8, route));
+    r.clock.play();
+    r.runUntilPpq(3.95);
+    const auto printed = r.of(NoteKind::On, 0);
+    REQUIRE(printed.size() == (own ? 2u : 1u));
+    CHECK(printed[0].frame == frameOf(0.25));
+    CHECK(printed[0].e.velocity == 87);
+    if (own)
+        CHECK(printed[1].frame == frameOf(2.25));
+
+    p.midiFxOff[0] = false;
+    r.setPattern(0, 0, p);
+    r.hits.clear();
+    r.runUntilPpq(5.95);
+    const auto live = r.of(NoteKind::On, 0);
+    REQUIRE(live.size() == (route == 1 ? 0u : route == 2 ? 2u : 1u));
+    if (route != 1)
+        CHECK(live[0].frame == frameOf(4.0));
 }
 
 TEST_CASE("generative: a bare hit does not inherit another step's lock", "[seq][generative]")
@@ -259,6 +350,54 @@ TEST_CASE("GENERATE RANDOM draws on the track grid and HALF alternates actual BO
     }
 }
 
+TEST_CASE("GENERATE RANDOM HALF follows BODY after seeks, grid changes and edits", "[seq][generative]")
+{
+    using engine::seq::GenClock;
+    auto g = still(32, 0, 0, 3);
+    g.cell = model::kGenCellRandom;
+    g.woggle = 83;
+    g.rate = 0;
+    g.burst = 90;
+    engine::seq::RandomHalf half;
+    const auto check = [&](GenClock origin, int span, std::uint64_t seed, std::uint64_t starts)
+    {
+        auto body = g;
+        body.part = 0;
+        base::StepMask expected;
+        bool keep = true;
+        for (int i = 0; i < span; ++i)
+        {
+            if (decide(body, false, i, span, origin.advance(i), seed, starts).hit)
+            {
+                expected[static_cast<std::size_t>(i)] = keep;
+                keep = ! keep;
+            }
+        }
+        const auto visit = [&](int i)
+        {
+            CAPTURE(i, span, origin.tick, origin.stride, seed, starts);
+            const auto d = decide(g, false, i, span, origin.advance(i), seed, starts, &half);
+            CHECK(d.hit == expected[static_cast<std::size_t>(i)]);
+        };
+        // Start late, repeat a point, then move back across a swing or offset boundary.
+        for (int i : {span - 1, span - 1, span - 3, span - 2, 1, 10, 0})
+            visit(i);
+        for (int i = 0; i < span; ++i)
+            visit(i);
+    };
+    check({-48, 12}, 128, 7, 1);
+    check({-48, 16}, 128, 7, 1);
+    check({-48, 16}, 128, 7, 2);
+    check({-48, 16}, 128, 0, 2);
+    check({-48, 16}, 31, 0, 2);
+    g.rotate = 13;
+    check({-48, 16}, 31, 0, 2);
+    check({448, 16}, 31, 0, 2);
+    g.woggle = 0;
+    g.hits = 12;
+    check({448, 16}, 31, 0, 2);
+}
+
 TEST_CASE("GENERATE fades a zero-velocity PARAM only when it becomes a note", "[seq][generative]")
 {
     Rig r;
@@ -275,4 +414,112 @@ TEST_CASE("GENERATE fades a zero-velocity PARAM only when it becomes a note", "[
     // Step 7 and its fade both fall in the same block at 120 BPM.
     r.run(33075 / engine::kBlockFrames + 1);
     CHECK(r.seq.zeroLockFades().size() == (voiced ? 1u : 0u));
+}
+
+TEST_CASE("GENERATE SEED 1–16 ignores the session seed and the transport starts; LINK does not", "[seq][generative]")
+{
+    using engine::seq::woggleAt;
+    GenSpec g = still(5, 16);
+    g.woggle = 70;
+    g.smooth = 40;
+    g.disturb = 50;
+    g.burst = 60;
+    g.rate = 0; // a new sample every sixteenth
+    const auto same = [](const engine::seq::GenChaos& a, const engine::seq::GenChaos& b) {
+        return a.stepped == b.stepped && a.woggled == b.woggled && a.hitDelta == b.hitDelta &&
+               a.rotDelta == b.rotDelta && a.velocity == b.velocity && a.burstRatchet == b.burstRatchet;
+    };
+    GenSpec r = still(6, 16);
+    r.cell = model::kGenCellRandom;
+    for (int seed = 0; seed <= 16; ++seed) // lint-ok: LINK and SEED 1–16
+    {
+        CAPTURE(seed);
+        g.seed = r.seed = static_cast<std::uint8_t>(seed);
+        int moved = 0, drawn = 0;
+        for (long long clock = -8; clock < 256; ++clock) // lint-ok: a sample of sixteenths
+        {
+            const auto a = woggleAt(g, 16, clock, 1, 1);
+            const auto b = woggleAt(g, 16, clock, 0xC0FFEE, 7);
+            moved += same(a, b) ? 0 : 1;
+            const auto at = engine::seq::GenClock::at(static_cast<double>(clock) * 0.25); // sixteenths to quarters
+            const bool x = engine::seq::cellHit(r, 6, 16, 0, 0, static_cast<int>(clock & 15), at, 1, 1);
+            const bool y = engine::seq::cellHit(r, 6, 16, 0, 0, static_cast<int>(clock & 15), at, 0xC0FFEE, 7);
+            drawn += x == y ? 0 : 1;
+        }
+        if (seed == 0)
+        {
+            CHECK(moved > 200); // LINK: another session or another PLAY, another stream
+            CHECK(drawn > 40);
+        }
+        else
+        {
+            CHECK(moved == 0);
+            CHECK(drawn == 0);
+        }
+    }
+    // Each SEED is still its own stream.
+    GenSpec three = g, four = g;
+    three.seed = 3;
+    four.seed = 4;
+    int differ = 0;
+    for (long long clock = 0; clock < 64; ++clock) // lint-ok: a sample of sixteenths
+        differ += woggleAt(three, 16, clock, 0, 0).stepped != woggleAt(four, 16, clock, 0, 0).stepped ? 1 : 0;
+    CHECK(differ > 50);
+}
+
+TEST_CASE("GENERATE SEED 1–16 plays the same on every PLAY and in another session; LINK draws anew",
+          "[seq][generative]")
+{
+    struct Note
+    {
+        long long step;
+        int velocity, ratchet;
+        bool operator== (const Note&) const = default;
+    };
+    const auto notes = [](const Rig& rig, std::int64_t origin) {
+        std::vector<Note> out;
+        for (const auto& h : rig.of(NoteKind::On, 0))
+            out.push_back({std::llround(static_cast<double>(h.frame - origin) / 5512.5), h.e.velocity, h.e.ratchet});
+        return out;
+    };
+    const auto play = [&](Rig& rig) {
+        rig.hits.clear();
+        const std::int64_t origin = rig.clock.block * engine::kBlockFrames;
+        rig.clock.play();
+        rig.runUntilPpq(32.0 - 0.01); // 8 passes of 16 steps
+        rig.clock.stop();
+        rig.run(4);
+        return notes(rig, origin);
+    };
+    for (const int seed : {0, 3, 16})
+    {
+        CAPTURE(seed);
+        GenSpec g = still(6, 16);
+        g.cell = model::kGenCellRandom;
+        g.woggle = 60;
+        g.burst = 50;
+        g.rate = 1;
+        g.seed = static_cast<std::uint8_t>(seed);
+        Rig a, b;
+        b.seq.setChanceSeed(0x5EEDu); // another session
+        for (Rig* rig : {&a, &b})
+        {
+            rig->setPattern(0, 0, pattern(16, 0, {}));
+            rig->seq.setGenerative(0, 0, g);
+        }
+        const auto first = play(a);
+        const auto again = play(a);
+        const auto other = play(b);
+        REQUIRE(first.size() > 16);
+        if (seed == 0)
+        {
+            CHECK(again != first);
+            CHECK(other != first);
+        }
+        else
+        {
+            CHECK(again == first);
+            CHECK(other == first);
+        }
+    }
 }

@@ -267,6 +267,15 @@ double WaveformEditor::windowStart(const WaveformModel& m) noexcept
     const double len = windowLength(m), frames = static_cast<double>(m.frames);
     return std::clamp(m.zoomCentre * frames - len / 2, 0.0, std::max(0.0, frames - len));
 }
+double WaveformEditor::keepInView(const WaveformModel& m, std::int64_t f) noexcept
+{
+    if (m.frames <= 0)
+        return m.zoomCentre;
+    const double ws = windowStart(m), x = static_cast<double>(f);
+    if (x >= ws && x <= ws + windowLength(m))
+        return m.zoomCentre;
+    return std::clamp(x / static_cast<double>(m.frames), 0.0, 1.0);
+}
 float WaveformEditor::xOf(const WaveformModel& m, RectF plot, std::int64_t f) noexcept
 {
     const double len = windowLength(m);

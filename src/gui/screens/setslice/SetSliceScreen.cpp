@@ -233,7 +233,7 @@ public:
         if ((column != 1 && column != 2) || fine)
             return 0; // SLICE No. and AREA walk entry by entry
         const auto v = view();
-        return v.frames > 0 ? v.frames / coarseStep(v.frames) : 0; // POSITION: frames / 128 a detent
+        return v.frames > 0 ? v.frames / coarseStep(v.frames) : 0; // POSITION: frames / 128 a detent (zoomed: the window's)
     }
     bool stripTurn(int column, const ColumnSpec&, int detents, bool fine) override
     {
@@ -251,10 +251,12 @@ public:
         {
             if (v.frames <= 0 || count == 0)
                 return true;
-            const std::int64_t target =
-                v.starts[static_cast<std::size_t>(v.selected)] + (fine ? 1 : coarseStep(v.frames)) * detents;
-            // the domain snaps a coarse move to a zero crossing within ±5 ms (SLC-006)
-            host_->command({fine ? "slice.moveFine" : "slice.move", v.track, v.selected,
+            const std::int64_t step = fine ? 1 : coarseStep(v.frames);
+            const std::int64_t target = v.starts[static_cast<std::size_t>(v.selected)] + step * detents;
+            // The domain snaps a coarse move to a zero crossing within ±5 ms (SLC-006); not a zoomed detent finer than
+            // that window, which the snap would turn into jumps.
+            const bool snap = ! fine && (zoomX_ <= 1.0 || static_cast<double>(step) >= v.rate * 0.01);
+            host_->command({snap ? "slice.move" : "slice.moveFine", v.track, v.selected,
                             static_cast<int>(std::clamp<std::int64_t>(target, 0, v.frames))});
             return true;
         }
@@ -310,6 +312,18 @@ public:
         m.zoomX = zoomX_;
         m.zoomY = zoomY_;
         m.zoomCentre = centre_;
+        // Zoomed, the window follows the current slice: when another is selected (SLICE No., a tap, a pad, ADD SLICE)
+        // or its start moves, it comes into view if it is not (a tap on the overview still moves the window).
+        if (count > 0)
+        {
+            const std::int64_t start = v.starts[static_cast<std::size_t>(v.selected)];
+            if (v.selected != followSlice_ || start != followStart_)
+            {
+                followSlice_ = v.selected;
+                followStart_ = start;
+                centre_ = m.zoomCentre = WaveformEditor::keepInView(m, start);
+            }
+        }
         return m;
     }
 
@@ -327,9 +341,12 @@ private:
         int colour = -1;
     };
 
-    static std::int64_t coarseStep(std::int64_t frames) noexcept
+    // A coarse POSITION / START detent: 1/128 of the sample, zoomed 1/128 of the window shown (as SAMPLING EDIT).
+    std::int64_t coarseStep(std::int64_t frames) const noexcept
     {
-        return frames / kCoarseDetents > 1 ? frames / kCoarseDetents : 1;
+        const std::int64_t s = zoomX_ <= 1.0 ? frames / kCoarseDetents
+                                             : std::llround(static_cast<double>(frames) / (kCoarseDetents * zoomX_));
+        return s > 1 ? s : 1;
     }
     static bool deletable(const View& v, int k) noexcept
     {
@@ -429,8 +446,10 @@ private:
     }
 
     ScreenHost* host_;
-    double zoomX_ = 1, zoomY_ = 1, centre_ = 0.5;
-    mutable int selected_ = 0, lastCount_ = 0;
+    double zoomX_ = 1, zoomY_ = 1;
+    mutable double centre_ = 0.5;
+    mutable int selected_ = 0, lastCount_ = 0, followSlice_ = -1;
+    mutable std::int64_t followStart_ = -1;
     mutable bool selectNext_ = false;
     mutable std::uint64_t seenHit_ = 0;
     mutable bool focusSet_ = false;

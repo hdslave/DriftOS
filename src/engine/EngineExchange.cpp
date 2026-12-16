@@ -59,6 +59,9 @@ void Engine::exchangeStageTracks(int s, int a, int b) noexcept
     fx_.exchangeInserts(a, b);
     matrix_.exchangeTracks(a, b);
     ribbon_.exchangeTracks(a, b);
+    std::swap(pluginBend_[ia], pluginBend_[ib]); // the strip's bend stays with its lane's instrument
+    std::swap(pluginBendInst_[ia], pluginBendInst_[ib]);
+    pluginBendMask_ = exchangeBits(pluginBendMask_, a, b);
     pressure_.exchangeTracks(a, b);
     afs_.exchangeTracks(a, b);
     slots_.exchangeTracks(a, b);

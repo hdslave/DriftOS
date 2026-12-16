@@ -15,6 +15,7 @@
 #include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/frame/FrameParts.h"
+#include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
 #include "domain/Projects.h"
 #include "gui/core/UiState.h"
@@ -202,7 +203,7 @@ public:
         ++revision_;
         if (! r)
             return done(false, r.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
@@ -584,7 +585,7 @@ private:
         ++revision_;
         if (! r)
             return done(false, r.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     // A free bundle name for an import: "<name>", "<name> 2", …
@@ -613,7 +614,7 @@ private:
         ++revision_;
         if (! im)
             return done(false, im.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     // OPEN of a freesp16 v1 bundle: v2 cannot read v1's format, so the stock project it was imported from (by name and
@@ -668,7 +669,7 @@ private:
         ++revision_;
         if (! r)
             return done(false, r.error().message, {});
-        done(true, {}, missingSamples());
+        done(true, doc_.recoveryWarning(), missingSamples());
     }
 
     fs::path pathOf(const ProjectEntry& e) const
@@ -680,22 +681,14 @@ private:
         error = std::move(why);
         return false;
     }
-    // PRJ-040/041: the pool entries whose file is not where the project says (their tracks stay silent).
+    // PRJ-040/041: the samples the tracks play whose file is gone (domain::libraryFiles::missingSamples).
     std::vector<std::string> missingSamples() const
     {
         services::library::SampleRoots roots;
         if (samples_ != nullptr)
             roots = samples_->tracks().roots();
         roots.bundle = doc_.bundle();
-        std::vector<std::string> missing;
-        for (const auto& ref : doc_.bus().project().samples)
-        {
-            const auto file = services::library::resolveSamplePath(ref.path, roots);
-            std::error_code ec;
-            if (! file || ! fs::is_regular_file(*file, ec))
-                missing.push_back(ref.name.empty() ? ref.path : ref.name);
-        }
-        return missing;
+        return domain::libraryFiles::missingSamples(doc_.bus().project(), roots);
     }
 
     // Why the open project may not be replaced now ("" = it may; AppContext::projectChangeBlocked).

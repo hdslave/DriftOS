@@ -573,3 +573,40 @@ TEST_CASE("lib.decoder: a 16-bit FLAC stays int16, an MP3 float; both read as th
         CHECK(packed.value().buffer->format == dsp::SampleFormat::Float32);
     CHECK(sameBits(allFloats(*packed.value().buffer), allFloats(*wide.value().buffer)));
 }
+
+TEST_CASE("lib.decoder: ID3 metadata before FLAC or MP3 preserves the audio", "[library][compressed][project-io]")
+{
+    const auto kind = GENERATE(AudioContainer::Flac, AudioContainer::Mp3);
+    const auto source = kind == AudioContainer::Flac ? std::span(compressed_test::flac, sizeof compressed_test::flac)
+                                                     : std::span(compressed_test::mp3, sizeof compressed_test::mp3);
+    const bool footer = GENERATE(false, true);
+    const bool twice = GENERATE(false, true);
+    std::vector<unsigned char> bytes;
+    const auto flags = static_cast<unsigned char>(footer ? 16 : 0);
+    for (int i = 0; i < (twice ? 2 : 1); ++i)
+    {
+        bytes.insert(bytes.end(), {'I', 'D', '3', 4, 0, flags, 0, 0, 0, 12});
+        bytes.insert(bytes.end(), {'T', 'I', 'T', '2', 0, 0, 0, 2, 0, 0, 3, 'X'});
+        if (footer)
+            bytes.insert(bytes.end(), {'3', 'D', 'I', 4, 0, flags, 0, 0, 0, 12});
+    }
+    const auto offset = static_cast<std::int64_t>(bytes.size());
+    bytes.insert(bytes.end(), source.begin(), source.end());
+    MemorySource tagged(bytes.data(), bytes.size());
+    const auto probed = probeAudio(tagged);
+    REQUIRE(probed);
+    CHECK(probed->container == kind);
+    CHECK(probed->dataOffset == offset);
+    CHECK(probed->dataBytes == static_cast<std::int64_t>(source.size()));
+    DecodeReport report;
+    auto decoded = Decoder::decode(tagged, 44100, report);
+    REQUIRE(decoded);
+    MemorySource plain(source.data(), source.size());
+    const auto reference = Decoder::decode(plain, 44100, report);
+    REQUIRE(reference);
+    CHECK(decoded->buffer->contentId == reference->buffer->contentId);
+    MemorySource truncated(bytes.data(), 15);
+    CHECK_FALSE(probeAudio(truncated));
+    bytes[6] = 0x80; // the tag length uses seven bits per byte
+    CHECK_FALSE(probeAudio(tagged));
+}

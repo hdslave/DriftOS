@@ -232,6 +232,42 @@ void fadeHead(Head& h, int frames) noexcept
     h.delta = h.gain / static_cast<float>(frames);
 }
 
+bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, float* const converted[2]) noexcept
+{
+    // Match readFrames' whole-frame copy path. Keep interpolation, reverse playback,
+    // loop seams and zero padding in renderHead.
+    if (h.dir != 1 || n <= 0 || ! h.active || h.finished || ! h.buf || h.step != kOne || cursor < 0 ||
+        static_cast<std::uint32_t>(cursor) != 0 || h.interp != InterpolatorKind::Hermite4)
+        return false;
+    // A one-frame loop wraps without a crossfade. Leave its wrap to renderHead too.
+    if (h.loop && h.xfade == 0)
+        return false;
+    const Fixed limit = h.loop ? h.loopEndD - h.xfade : h.stopD;
+    if (limit - cursor < n * kOne)
+        return false;
+
+    const auto start = kernels::indexOf(cursor);
+    if (h.buf->format == dsp::SampleFormat::Float32)
+    {
+        out[0] = h.buf->floats(0) + start;
+        out[1] = channelsOf(h) == 2 ? h.buf->floats(1) + start : out[0];
+    }
+    else
+    {
+        // Convert the entire pull once, including pulls spanning multiple output blocks.
+        dsp::readFrames(*h.buf, 0, start, n, converted[0]);
+        out[0] = converted[0];
+        out[1] = out[0];
+        if (channelsOf(h) == 2)
+        {
+            dsp::readFrames(*h.buf, 1, start, n, converted[1]);
+            out[1] = converted[1];
+        }
+    }
+    cursor += n * kOne;
+    return true;
+}
+
 void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) noexcept
 {
     int k = 0;
@@ -341,12 +377,15 @@ void addWithGain(Head& h, float* const dst[2], const float* const src[2], int n)
     }
     const int m = h.fadeLeft < n ? h.fadeLeft : n;
     const float top = static_cast<float>(h.fadeLeft - 1), dg = h.delta; // frame j: (fadeLeft − 1 − j)·delta
-    for (int c = 0; c < 2; ++c)
+    float* const dl = dst[0];
+    float* const dr = dst[1];
+    const float* const sl = src[0];
+    const float* const sr = src[1];
+    for (int j = 0; j < m; ++j)
     {
-        float* d = dst[c];
-        const float* s = src[c];
-        for (int j = 0; j < m; ++j)
-            d[j] += s[j] * ((top - static_cast<float>(j)) * dg);
+        const float gain = (top - static_cast<float>(j)) * dg;
+        dl[j] += sl[j] * gain;
+        dr[j] += sr[j] * gain;
     }
     h.fadeLeft -= m;
     h.gain = static_cast<float>(h.fadeLeft) * dg;

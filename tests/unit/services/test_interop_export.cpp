@@ -1182,6 +1182,11 @@ TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY an
     auto source = model::newProject();
     source->scenes[0].tracks[3].seq.condition = 2;
     source->scenes[0].patterns[1].loops.conditionLength[3] = 8;
+    source->scenes[0].patterns[1].printedGenerator[3] = true;
+    source->scenes[0].patterns[1].printedStepLfo[3] = true;
+    source->scenes[0].tracks[3].lfo.destination = "track.mute";
+    source->scenes[0].tracks[3].lfo.destination2 = "seq.probability";
+    source->scenes[0].patterns[1].midiFxOff[3] = true;
     source->scenes[0].tracks[3].lfo.envelopeAttack = 43;
     source->scenes[0].tracks[3].lfo.envelopeHold = 28;
     source->scenes[0].patterns[1].setLock({5, 3, model::LockSlot::Condition, 11});
@@ -1198,6 +1203,10 @@ TEST_CASE("stock project sidecar keeps the step chance: the track PROBABILITY an
     REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
     CHECK(project->scenes[0].tracks[3].seq.condition == 2);
     CHECK(project->scenes[0].patterns[1].loops.conditionLength[3] == 8);
+    CHECK(project->scenes[0].patterns[1].generatorFrozen(3));
+    CHECK(project->scenes[0].patterns[1].printedStepLfo[3]);
+    CHECK(project->scenes[0].tracks[3].lfo.destination == "track.mute");
+    CHECK(project->scenes[0].tracks[3].lfo.destination2 == "seq.probability");
     CHECK(project->scenes[0].tracks[3].lfo.envelopeAttack == 43);
     CHECK(project->scenes[0].tracks[3].lfo.envelopeHold == 28);
     const auto* condition = project->scenes[0].patterns[1].lock(5, 3, model::LockSlot::Condition);
@@ -1940,4 +1949,59 @@ TEST_CASE("Touch strip: project sidecar restores native banks without leaking FX
     CHECK(imported->ribbon.user == source->ribbon.user);
     CHECK(imported->ribbon.arp == source->ribbon.arp);
     CHECK(imported->ribbon.arpRoot == source->ribbon.arpRoot);
+}
+
+TEST_CASE("export: editing a locally numbered pattern in a mixed scene updates its original node",
+          "[services][interop][project-io]")
+{
+    const Node original {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+                         {{"SceneData1", {}, {{"PatternData", {{"Length", Var::ofInt(8)}}, {}},
+                                              {"PatternData17", {{"Length", Var::ofInt(16)}}, {}},
+                                              {"PatternData3", {{"Length", Var::ofInt(12)}}, {}}}}}};
+    const auto bytes = writeContainer(original);
+    auto opened = importPrj(bytes);
+    REQUIRE(opened);
+    auto& patterns = opened->project->scenes[1].patterns;
+    REQUIRE(patterns[0].length == 8);
+    REQUIRE(patterns[1].length == 16);
+    REQUIRE(patterns[3].length == 12);
+    patterns[0].length = 7;
+    patterns[1].length = 24;
+    patterns[2].length = 13; // absent from the sparse original
+    patterns[3].length = 32;
+    const auto saved = exportPrj(*opened->project, bytes);
+    REQUIRE(saved);
+    const auto tree = readContainer(saved.value());
+    REQUIRE(tree);
+    const auto* scene = child(tree.value(), "SceneData1");
+    REQUIRE(scene);
+    CHECK(child(*scene, "PatternData"));
+    CHECK_FALSE(child(*scene, "PatternData16"));
+    CHECK(child(*scene, "PatternData17"));
+    CHECK(child(*scene, "PatternData18")); // newly created
+    CHECK(child(*scene, "PatternData3"));
+    CHECK_FALSE(child(*scene, "PatternData19"));
+    const auto again = importPrj(saved.value());
+    REQUIRE(again);
+    CHECK(again->project->scenes[1].patterns[0].length == 7);
+    CHECK(again->project->scenes[1].patterns[1].length == 24);
+    CHECK(again->project->scenes[1].patterns[2].length == 13);
+    CHECK(again->project->scenes[1].patterns[3].length == 32);
+}
+
+TEST_CASE("export: a step lock outside the scene is omitted and reported", "[services][interop][project-io]")
+{
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {}}}};
+    auto project = importOf(stock);
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.setLock({0, 15, LockSlot::Volume, 77.0});
+    pattern.setLock({0, 16, LockSlot::Volume, 42.0});
+    auto saved = exportOf(*project, &stock);
+    CHECK(saved.report.toText().find("invalid track") != std::string::npos);
+    CHECK(saved.report.counts.locks == 1);
+    CHECK(saved.report.counts.droppedLocks == 1);
+    auto again = importOf(saved.tree);
+    const auto& locks = again->scenes[0].patterns[0].locks;
+    REQUIRE(locks.size() == 1);
+    CHECK(locks.front().track == 15);
 }

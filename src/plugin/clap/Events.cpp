@@ -155,6 +155,8 @@ OutputEvents::OutputEvents() noexcept
 bool OutputEvents::tryPush(const clap_output_events_t* list, const clap_event_header_t* e) noexcept
 {
     auto& self = *static_cast<OutputEvents*>(list->ctx);
+    if (e != nullptr && e->size < sizeof(clap_event_header_t))
+        return false;
     if (e == nullptr || e->space_id != CLAP_CORE_EVENT_SPACE_ID)
         return true; // accepted, not ours
     switch (e->type)
@@ -178,14 +180,17 @@ bool OutputEvents::tryPush(const clap_output_events_t* list, const clap_event_he
             }
             else
             {
-                const auto* g = reinterpret_cast<const clap_event_param_gesture_t*>(e);
-                p = {e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? Param::Begin : Param::End, g->param_id, 0.0};
+                clap_event_param_gesture_t gesture {};
+                if (e->size < sizeof gesture)
+                    return false;
+                std::memcpy(&gesture, e, sizeof gesture);
+                p = {e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? Param::Begin : Param::End, gesture.param_id, 0.0};
             }
             self.param_[self.params_++] = p;
             return true;
         }
         case CLAP_EVENT_NOTE_END:
-            if (self.noteEnds_ >= kCapacity)
+            if (e->size < sizeof(clap_event_note_t) || self.noteEnds_ >= kCapacity)
                 return false;
             std::memcpy(&self.noteEnd_[self.noteEnds_++], e, sizeof(clap_event_note_t));
             return true;

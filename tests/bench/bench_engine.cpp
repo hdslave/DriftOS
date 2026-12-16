@@ -3,6 +3,8 @@
 // block; the unit measures them (HIL), host / qemu runs rank and guard regressions only.
 //
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
+//   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
+//   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
@@ -13,8 +15,11 @@
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
 //   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
+//   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
+//   sequencer_shift_all        EUCLID with MIDI FX SHIFT on every track
 //   sequencer_conditions       the same grids with different pass conditions on all tracks
 //   sequencer_frozen_passes    conditions counting the original one-bar passes after FREEZE TO PATTERN
+//   sequencer_printed_generator  eight tracks with printed notes alongside eight live generators
 //   engine_mod_envelopes       16 retriggering attack, hold and decay envelopes routed to cutoff
 //   sequencer_gate_offs        one block of MIDI gate releases with no transposed plug-in notes held
 //   engine_16_scratch          16 playing stereo samples scrubbed bidirectionally by the touch strip
@@ -23,6 +28,9 @@
 //   engine_16_voices_forkjoin  the same with the dsp helper rendering tracks 9–16 (the parallel gain, or the overhead)
 //   engine_16_master_tempo     16 MASTER TEMPO voices (the stretcher's worst case; the governor holds new notes)
 //   engine_16_two_band         the same 16 tracks using TWO BAND
+//   engine_16_retrigger_*      repeated bass pad launches, one callback per timing sample
+//   engine_16_packed_*         16-bit stereo loops at double tempo, one callback per timing sample
+//   engine_16_chord_*          sustained chord from 120 to 96 BPM, one callback per timing sample
 //   engine_16_grain            16 TIME STRETCH GRAIN voices at the default knobs (a voice = (this − empty) / 16)
 //   engine_16_grain_dense      the same with every grain busy: SIZE and DENSITY at 127, SPREAD 127 (no grain reads
 //                              at the sample's own rate, so none takes the copy path), SPRAY 64
@@ -140,14 +148,20 @@ constexpr int N = engine::kBlockFrames;
 enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
-                    Conditions conditions = Conditions::Off)
+                    Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false)
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
     pattern.length = base::kStepsPerPattern;
     for (int t = 0; t < base::kTracks; ++t)
     {
-        if (polymeter)
+        if (generate && conditions == Conditions::Frozen && t % 2 == 0)
+        {
+            pattern.printedGenerator[t] = pattern.midiFxOff[t] = true;
+            for (int s = 0; s < pattern.length; s += 2)
+                pattern.cells[t][s].trig = model::Trig::Full;
+        }
+        else if (polymeter)
         {
             pattern.loops.length[t] = generate ? 0 : static_cast<std::uint8_t>(5 + t % 8);
             pattern.loops.rate[t] = t % 2 == 0 ? model::TrackRate::ThirtySecond : model::TrackRate::SixteenthTriplet;
@@ -177,6 +191,24 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
     sequencer->prepare(base::kEngineRate);
     sequencer->install(0, 0, data);
     sequencer->setSwing(25);
+    std::unique_ptr<engine::mod::LfoStage> lfos;
+    engine::mod::ModMatrix matrix;
+    if (stepLfo)
+    {
+        lfos = std::make_unique<engine::mod::LfoStage>();
+        lfos->prepare(base::kEngineRate);
+        engine::mod::LfoParams p;
+        p.destination = ParamId::SeqProbability;
+        p.destination2 = ParamId::TrackMute;
+        p.depth2 = 63;
+        p.sync = true;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            p.phase = static_cast<std::uint8_t>(t * 8);
+            lfos->setParams(0, t, p);
+        }
+        sequencer->setStepLfos(lfos.get());
+    }
     if (generate)
     {
         engine::seq::GenSpec g;
@@ -193,6 +225,8 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
             sequencer->setGenerative(0, t, g);
         }
     }
+    for (int t = 0; t < shiftedTracks; ++t)
+        sequencer->setEarlyShift(t, -0.5);
     router->prepare();
     engine::BlockContext ctx {};
     ctx.playing = ctx.startedThisBlock = true;
@@ -210,11 +244,40 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         sequencer->collect(ctx, timing, *router);
         router->process();
         bench::doNotOptimize(router->blockEvents().size());
+        if (lfos)
+            lfos->process(ctx, 0, router->blockEvents(), matrix);
         bench::doNotOptimize(sequencer->zeroLockFades().size());
         nextPpq = ctx.ppqEnd;
         ctx.startedThisBlock = false;
     });
     engine::seq::destroyPattern(data);
+}
+
+// An entire row in one block. Isolate the decision cost from event routing and audio rendering.
+void stepDecisionBench(bench::State& state, bool enabled)
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(base::kEngineRate);
+    engine::mod::ModMatrix matrix;
+    engine::mod::LfoParams p;
+    p.sync = true;
+    p.destination = enabled ? ParamId::SeqProbability : ParamId::TrackVolume;
+    p.destination2 = enabled ? ParamId::TrackMute : ParamId::TrackPan;
+    p.depth2 = 32;
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        p.phase = static_cast<std::uint8_t>(t * 8);
+        stage->setParams(0, t, p);
+    }
+    engine::BlockContext ctx {};
+    ctx.startedThisBlock = ctx.playing = true;
+    stage->process(ctx, 0, {}, matrix);
+    state.run([&] {
+        int total = 0;
+        for (int t = 0; t < base::kTracks; ++t)
+            total += stage->stepChance(0, t, 50, 0.24, 0.25, 2.0 / base::kEngineRate, false);
+        bench::doNotOptimize(total);
+    });
 }
 
 struct Io
@@ -239,14 +302,14 @@ struct Io
 
 base::Scope trackScope(int t) { return base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t}); }
 
-dsp::SampleBuffer* stereoSine()
+dsp::SampleBuffer* stereoSine(float radiansPerFrame = 0.031f)
 {
     auto* b = dsp::allocateSampleBuffer(44100, 2, 44100.0);
     for (int c = 0; c < 2; ++c)
     {
         float* x = dsp::writableChannel(b, c);
         for (int i = 0; i < 44100; ++i)
-            x[i] = 0.3f * std::sin(0.031f * static_cast<float>(i) + static_cast<float>(c));
+            x[i] = 0.3f * std::sin(radiansPerFrame * static_cast<float>(i) + static_cast<float>(c));
     }
     return b;
 }
@@ -265,20 +328,8 @@ dsp::SampleBuffer* stereoSine16()
     return b;
 }
 
-// 16 looping voices, started from the pads, the transport running.
-void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer* buf, int stretch, Io& io,
-            bool unity = false)
+void postPads(engine::bridge::EngineBridge& b)
 {
-    for (int t = 0; t < base::kTracks; ++t)
-    {
-        b.installSample(0, t, buf, false, 120.0f);
-        b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
-        b.setParam(ParamId::PlaybackPitch, trackScope(t), unity ? 0.0f : 3.0f);
-        b.setParam(ParamId::PlaybackStretch, trackScope(t), static_cast<float>(stretch));
-    }
-    b.setParam(ParamId::ProjectTempo, base::Scope::project(), unity ? 120.0f : 100.0f);
-    b.transport(engine::TransportCmd::Play);
-    e.process(io.io);
     for (int t = 0; t < base::kTracks; ++t)
     {
         engine::notes::LiveNote n;
@@ -287,6 +338,23 @@ void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer*
         n.velocity = 100;
         b.postNote(n);
     }
+}
+
+// 16 looping voices, started from the pads, the transport running.
+void voices(Engine& e, engine::bridge::EngineBridge& b, const dsp::SampleBuffer* buf, int stretch, Io& io,
+            float pitch = 3.0f, float tempo = 100.0f)
+{
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        b.installSample(0, t, buf, false, 120.0f);
+        b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
+        b.setParam(ParamId::PlaybackPitch, trackScope(t), pitch);
+        b.setParam(ParamId::PlaybackStretch, trackScope(t), static_cast<float>(stretch));
+    }
+    b.setParam(ParamId::ProjectTempo, base::Scope::project(), tempo);
+    b.transport(engine::TransportCmd::Play);
+    e.process(io.io);
+    postPads(b);
     for (int i = 0; i < 64; ++i) // every voice started (the priming budget is 2 per block)
         e.process(io.io);
 }
@@ -367,6 +435,16 @@ BENCH(sequencer_generate_euclid, 18000)
     sequencerBench(state, false, false, model::kGenCellEuclid);
 }
 
+BENCH(sequencer_shift_one, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 1);
+}
+
+BENCH(sequencer_shift_all, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, base::kTracks);
+}
+
 BENCH(sequencer_conditions, 18000)
 {
     sequencerBench(state, true, false, -1, Conditions::Pattern);
@@ -375,6 +453,26 @@ BENCH(sequencer_conditions, 18000)
 BENCH(sequencer_frozen_passes, 18000)
 {
     sequencerBench(state, true, false, -1, Conditions::Frozen);
+}
+
+BENCH(sequencer_printed_generator, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Frozen);
+}
+
+BENCH(sequencer_step_lfo, 12000)
+{
+    sequencerBench(state, true, false, -1, Conditions::Off, 0, true);
+}
+
+BENCH(step_lfo_idle, 2500)
+{
+    stepDecisionBench(state, false);
+}
+
+BENCH(step_lfo_active, 10000)
+{
+    stepDecisionBench(state, true);
 }
 
 BENCH(engine_mod_envelopes, 18000)
@@ -440,6 +538,36 @@ BENCH(engine_lfo_sparse_routes, 12000)
     });
 }
 
+BENCH(plugin_scale_roll, 18000)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setTrackParam(0, 0, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    router->setPadMode(PadMode::Scale);
+    engine::mod::Ribbon ribbon;
+    ribbon.prepare(base::kEngineRate);
+    ribbon.setMode(engine::mod::RibbonMode::Repeat);
+    ribbon.setRepeatZones(engine::mod::Ribbon::RepeatZones::Eight);
+    ribbon.onStrip(model::ribbon::kPositions - 1, true);
+    for (int pad = 0; pad < base::kPads; ++pad)
+        router->pushLive(LiveNote {.pad = static_cast<std::int8_t>(pad), .velocity = 100});
+    engine::BlockContext ctx;
+    ctx.playing = true;
+    ctx.bpm = 300.0;
+    const double span = ctx.bpm * ctx.frames / (60.0 * ctx.sampleRate);
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        ctx.ppqStart = ctx.ppqEnd;
+        ctx.ppqEnd += span;
+        ribbon.quantizePadHits(ctx, *router);
+        ribbon.collect(ctx, *router, router->pendingEvents());
+        router->process();
+        ribbon.observe(router->blockEvents(), router->padState());
+        bench::doNotOptimize(router->hits(0));
+    });
+}
+
 BENCH(engine_midi_scale_lamps, 18000)
 {
     auto e = std::make_unique<Engine>();
@@ -478,6 +606,29 @@ BENCH(engine_sample_scale_lamps, 24000)
         e->router().push(step);
         e->process(io.io);
         bench::doNotOptimize(e->midi().scalePadHits().blocks[4]);
+    });
+}
+
+// Four blocks at the per-voice budget. A late retrigger leaves three frames of
+// the 2 ms tail here, two blocks with the remaining fade and one without a tail.
+BENCH(sample_retrigger_tail, 24000)
+{
+    const std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(stereoSine16());
+    auto sources = std::make_unique<engine::sources::SourceBank>();
+    sources->prepare(base::kEngineRate, N);
+    auto& track = sources->sample(0);
+    track.setSample(sample.get());
+    std::array<float, N> l {}, r {};
+    base::rt::ScopedRealtimeThread rt;
+    track.push({.velocity = 127});
+    track.render(l.data(), r.data());
+    state.run([&] {
+        track.push({.velocity = 127, .frame = N - 3});
+        for (int block = 0; block < 4; ++block)
+        {
+            track.render(l.data(), r.data());
+            bench::doNotOptimize(l[0] + r[N - 1]);
+        }
     });
 }
 
@@ -726,16 +877,52 @@ BENCH(engine_16_voices_forkjoin, 111000)
 
 namespace
 {
-void stretchVoices(bench::State& state, int mode)
+enum class StretchLoad { Sine, Retrigger, Chord, Packed };
+
+dsp::SampleBuffer* sustainedChord()
+{
+    // A one-second loop with whole cycles, so the seam needs no attack.
+    auto* b = dsp::allocateSampleBuffer(44100, 2, 44100.0);
+    for (int c = 0; c < 2; ++c)
+    {
+        float* x = dsp::writableChannel(b, c);
+        for (int i = 0; i < 44100; ++i)
+        {
+            const float t = 6.283185307f * static_cast<float>(i) / 44100.0f;
+            x[i] = 0.1f * (std::sin(110 * t) + std::sin(139 * t + static_cast<float>(c)) + std::sin(165 * t));
+        }
+    }
+    return b;
+}
+
+void stretchVoices(bench::State& state, int mode, StretchLoad load = StretchLoad::Sine)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
-    auto* buf = stereoSine();
+    const bool retrigger = load == StretchLoad::Retrigger;
+    const bool packed = load == StretchLoad::Packed;
+    dsp::SampleBuffer* buf;
+    if (packed)
+        buf = stereoSine16();
+    else if (load == StretchLoad::Chord)
+        buf = sustainedChord();
+    else
+        buf = stereoSine(retrigger ? 0.00784f : 0.031f);
     Io io;
     {
         engine::bridge::EngineBridge b(*e);
-        voices(*e, b, buf, mode, io);
+        if (packed)
+            voices(*e, b, buf, mode, io, 0.0f, 240.0f);
+        else if (load == StretchLoad::Chord)
+            voices(*e, b, buf, mode, io, 0.0f, 96.0f);
+        else
+            voices(*e, b, buf, mode, io);
+        if (load != StretchLoad::Sine)
+            state.disableBatching();
+        unsigned block = 0;
         state.run([&] {
+            if (retrigger && block++ % 32 == 0)
+                postPads(b);
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);
         });
@@ -747,6 +934,12 @@ void stretchVoices(bench::State& state, int mode)
 
 BENCH(engine_16_master_tempo, 400000) { stretchVoices(state, 2); }
 BENCH(engine_16_two_band, 400000) { stretchVoices(state, 5); }
+BENCH(engine_16_retrigger_master_tempo, 400000) { stretchVoices(state, 2, StretchLoad::Retrigger); }
+BENCH(engine_16_retrigger_two_band, 400000) { stretchVoices(state, 5, StretchLoad::Retrigger); }
+BENCH(engine_16_packed_master_tempo, 400000) { stretchVoices(state, 2, StretchLoad::Packed); }
+BENCH(engine_16_packed_two_band, 400000) { stretchVoices(state, 5, StretchLoad::Packed); }
+BENCH(engine_16_chord_master_tempo, 400000) { stretchVoices(state, 2, StretchLoad::Chord); }
+BENCH(engine_16_chord_two_band, 400000) { stretchVoices(state, 5, StretchLoad::Chord); }
 
 // The same at time ratio 1, pitch 0 (project tempo = sample tempo): WSOLA skips its search.
 BENCH(engine_16_master_tempo_unity, 400000)
@@ -757,7 +950,7 @@ BENCH(engine_16_master_tempo_unity, 400000)
     Io io;
     {
         engine::bridge::EngineBridge b(*e);
-        voices(*e, b, buf, 2, io, true);
+        voices(*e, b, buf, 2, io, 0.0f, 120.0f);
         state.run([&] {
             e->process(io.io);
             bench::doNotOptimize(io.bufs[0][3]);

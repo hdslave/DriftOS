@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace model { struct SampleRef; }
+namespace model { struct SampleRef; struct Project; }
 
 namespace domain::libraryFiles
 {
@@ -67,6 +67,12 @@ struct TrashSource
 base::Result<References> references(const Catalog&, std::span<const Change>);
 bool rebind(std::vector<model::SampleRef>&, const services::library::SampleRoots&, std::span<const Change>);
 bool uses(std::span<const model::SampleRef>, const services::library::SampleRoots&, std::span<const Change>);
+
+// PRJ-040/041: the samples a SAMPLE track plays (any scene) whose file is gone: the names OPEN shows under MISSING
+// SAMPLES, each once, in pool order. A pool entry no track plays is never listed (the pool keeps every sample the
+// project ever loaded), nor is one a THRU, MIDI, AS-1 or PLUGIN track still names: they load no sample. A file is
+// missing only when it cannot be found where the track loads it from (the same roots, the same resolution).
+std::vector<std::string> missingSamples(const model::Project&, const services::library::SampleRoots&);
 
 // Report the open bundle's actual project.cbor rewrite even when a later bundle or cleanup fails.
 struct RelinkedProject

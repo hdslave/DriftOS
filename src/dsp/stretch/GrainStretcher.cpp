@@ -1,6 +1,7 @@
 #include "dsp/stretch/GrainStretcher.h"
 
 #include "base/IntMath.h"
+#include "base/simd/F32x4.h"
 #include "dsp/stretch/StretchKernels.h"
 
 #include <algorithm>
@@ -109,7 +110,7 @@ int GrainStretcher::framesNeeded(int outFrames) const noexcept
         return 0;
     const std::int64_t grains = warm_ + (need + geo_.hop - 1) / geo_.hop;
     const std::int64_t lastStart = floorOf(anaPos_ + (grains - 1) * anaHop_);
-    const std::int64_t coreNeed = lastStart + geo_.window + geo_.search - coreWritten_;
+    const std::int64_t coreNeed = lastStart + geo_.window + inputPadding() - coreWritten_;
     if (coreNeed <= 0)
         return 0;
     const std::int64_t last = floorOf(rpos_ + (coreNeed - 1) * step_);
@@ -136,7 +137,7 @@ int GrainStretcher::process(const float* const* in, int inFrames, float* const* 
     const int target = outFrames > 0 ? outFrames + ahead() : 0;
     while (fifoLevel() < target)
     {
-        if (floorOf(anaPos_) + geo_.window + geo_.search > coreWritten_)
+        if (floorOf(anaPos_) + geo_.window + inputPadding() > coreWritten_)
             break;
         emitGrain();
     }
@@ -244,14 +245,53 @@ void GrainStretcher::resample() noexcept
     }
 }
 
+void GrainStretcher::addHalfOverlap(int c, const float* frame, const float* window) noexcept
+{
+    const int h = geo_.hop;
+    float* tail = acc(c);
+    const auto start = fifoWrite_ & fifoMask_;
+    if (reference_ || h % 4 != 0 || start + h > fifoMask_ + 1)
+    {
+        kernels::addWindowed(tail, frame, window, 2 * h);
+        return;
+    }
+    // The second half of a 50% overlap is the only contribution to carry
+    // forward. Avoid copying and clearing a full window on every hop.
+    using base::simd::F32x4;
+    float* dst = fifo_[c].data() + start;
+    for (int i = 0; i < h; i += 4)
+    {
+        if (warm_ == 0)
+        {
+            const auto first = F32x4::load(frame + i) * F32x4::load(window + i);
+            (F32x4::load(tail + i) + first).store(dst + i);
+        }
+        // Retain the original accumulator's +0 even for negative zero input.
+        const auto second = F32x4::load(frame + h + i) * F32x4::load(window + h + i);
+        (F32x4::zero() + second).store(tail + i);
+    }
+    wroteHop_ = true;
+}
+
 void GrainStretcher::emitGrain() noexcept
 {
     const std::int64_t a = floorOf(anaPos_);
     const int hop = firstGrain() ? 0 : static_cast<int>(a - prevAna_);
+    wroteHop_ = false;
     synthesise(a, hop);
     prevAna_ = a;
     anaPos_ += anaHop_;
     ++grains_;
+    if (! wroteHop_)
+        shiftOverlap();
+    if (warm_ > 0)
+        --warm_;
+    else
+        fifoWrite_ += geo_.hop;
+}
+
+void GrainStretcher::shiftOverlap() noexcept
+{
     const int hs = geo_.hop, w = geo_.window;
     for (int c = 0; c < channels_; ++c)
     {
@@ -266,10 +306,6 @@ void GrainStretcher::emitGrain() noexcept
         std::memmove(x, x + hs, static_cast<std::size_t>(w - hs) * sizeof(float));
         std::fill(x + (w - hs), x + w, 0.0f);
     }
-    if (warm_ > 0)
-        --warm_;
-    else
-        fifoWrite_ += hs;
 }
 
 void GrainStretcher::readCore(int c, std::int64_t start, int n, float* dst) const noexcept

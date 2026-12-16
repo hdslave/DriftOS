@@ -112,25 +112,37 @@ bool VoiceStretch::render(Head& h, float* const out[2], int n, float* const scra
     }
     int need = s->framesNeeded(n);
     need = std::clamp(need, 0, bank_->scratchFrames());
-    float* in[2] = {bank_->scratch(lane_, 0), bank_->scratch(lane_, 1)};
-    // Borrow the head's buffer and geometry. Reading ahead must not move the visible playhead or skip
-    // the buffered part of a note on a STRETCH ENGINE change, including a change to NONE.
-    Head input = h;
-    if (feeding_)
-        input.d = feedD_;
-    for (int done = 0; done < need;)
+    // Keep the lookahead cursor separate from the audible position, including across an engine change.
+    if (! feeding_)
     {
-        const int k = std::min(kBlockFrames, need - done);
-        float* dst[2] = {in[0] + done, in[1] + done};
-        if (input.active && ! input.finished)
-            renderHead(input, dst, k, scratch);
-        else
-            zero(dst, k);
-        done += k;
+        feedD_ = h.d;
+        feeding_ = true;
     }
-    feedD_ = input.d;
-    feeding_ = true;
-    const float* src[2] = {in[0], in[1]};
+    const float* src[2] {};
+    if (need > 0)
+    {
+        float* in[2] = {bank_->scratch(lane_, 0), bank_->scratch(lane_, 1)};
+        if (! readHeadSpan(h, feedD_, src, need, in))
+        {
+            Head input = h;
+            input.d = feedD_;
+            for (int done = 0; done < need;)
+            {
+                float* dst[2] = {in[0] + done, in[1] + done};
+                if (! input.active || input.finished)
+                {
+                    zero(dst, need - done);
+                    break;
+                }
+                const int k = std::min(kBlockFrames, need - done);
+                renderHead(input, dst, k, scratch);
+                done += k;
+            }
+            src[0] = in[0];
+            src[1] = in[1];
+            feedD_ = input.d;
+        }
+    }
     s->process(src, need, out, n);
     for (int j = 0; fadeIn_ < kFadeIn && j < n; ++j, ++fadeIn_)
     {

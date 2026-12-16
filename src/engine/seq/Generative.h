@@ -1,6 +1,7 @@
 // GENERATE (model/Generative.h): the Euclidean cell and the clocked chaos that moves it. Pure, so the audio thread,
 // the sequence grid and TO STEPS all hear the same rhythm. No allocation, no hidden state: a step's result is a
-// function of the settings, the session seed, how many times the transport has started, and the step's clock.
+// function of the settings and the step's clock and, under SEED LINK only, the session seed and how many times the
+// transport has started.
 //
 //   cell     CELL EUCLID: hits placed by (i * hits) % length < hits, so a hit lands on step 0 and the rest are as
 //            even as the pair allows. LENGTH 0 uses the span the track is looping (the pattern, or its own loop).
@@ -15,6 +16,9 @@
 //            the generator sounds itself (on an empty or PARAM step), when the stepped sample is hot.
 //   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
+//   seed     SEED LINK (0) is one stream for every linked track, drawn anew on every PLAY and in every session.
+//            SEED 1–16 is a fixed stream of its own: the same chaos and RANDOM hits from every PLAY at the same
+//            place, after a reload, and in RENDER AUDIO.
 #pragma once
 
 #include "base/IntMath.h"
@@ -178,6 +182,15 @@ inline int bipolar(std::uint64_t h) noexcept
 {
     return static_cast<int>(h % 2001ull) - 1000; // −1000…1000
 }
+
+// The draw for `key`. Only SEED LINK hears the session seed and the transport starts; SEED 1–16 ignores both, so it
+// repeats on every PLAY, after a reload and offline.
+inline std::uint64_t draw(std::uint8_t streamSeed, std::uint64_t seed, std::uint64_t starts, std::uint64_t key) noexcept
+{
+    if (streamSeed != 0)
+        seed = starts = 0;
+    return mix64(seed ^ mix64(starts ^ mix64(key)));
+}
 } // namespace detail
 
 // True when step `index` of a cell of `steps` is a hit of `part` (0 body, 1 echo, 2 ghost, 3 half).
@@ -208,7 +221,7 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
     const int pos = static_cast<int>(clock - bucket * period);
     const auto sample = [&](long long index, std::uint64_t salt) noexcept {
         const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
-        return detail::bipolar(detail::mix64(seed ^ detail::mix64(starts ^ detail::mix64(key))));
+        return detail::bipolar(detail::draw(spec.seed, seed, starts, key));
     };
     const int next = sample(bucket + 1, 0);
     int w = next;
@@ -269,16 +282,28 @@ inline bool chance(const GenSpec& spec, int hits, int steps, GenClock clock, std
     const auto whole = base::floorDivNear(clock.tick, static_cast<std::int64_t>(GenClock::kTicks));
     const auto fraction = static_cast<std::uint64_t>(clock.tick - whole * GenClock::kTicks);
     const auto key = static_cast<std::uint64_t>(whole) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ (fraction << 56);
-    const auto h = mix64(seed ^ mix64(starts ^ mix64(key ^ 0x52A9D0Full)));
+    const auto h = draw(spec.seed, seed, starts, key ^ 0x52A9D0Full);
     return static_cast<int>(h % static_cast<std::uint64_t>(steps)) < hits;
 }
 } // namespace detail
+
+// One optional checkpoint per track or preview pass. HALF needs the parity of the preceding RANDOM hits.
+// Key it by the complete draw inputs, including the cell origin and track grid, so it is safe across edits,
+// loops, seeks and changes of source. A cold lookup still gives the same answer from the clock alone.
+struct RandomHalf
+{
+    GenSpec spec{};
+    GenClock origin{};
+    std::uint64_t seed = 0, starts = 0;
+    int steps = 0, next = 0;
+    bool keep = true;
+};
 
 // True when step `index` of the cell is a hit of `part`, with `hits` (EUCLID, RANDOM) and `rotate` already moved by
 // the chaos. `clock` identifies the track grid point. Only RANDOM draws on it. Under
 // SEED LINK every RANDOM track draws from one stream: give tracks their own SEED for independent chances.
 inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int part, int index, GenClock clock,
-                    std::uint64_t seed, std::uint64_t starts) noexcept
+                    std::uint64_t seed, std::uint64_t starts, RandomHalf* half = nullptr) noexcept
 {
     if (steps < 1)
         return false;
@@ -292,23 +317,50 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
         const bool body = detail::chance(spec, k, steps, draw, seed, starts);
         if (part == 2)
             return k > 0 && k < steps && ! body;
-        if (part != 3 || ! body)
+        if (part != 3 || (! body && half == nullptr))
             return body;
 
-        // HALF keeps the first, third, ... BODY hit in this cell. Derive parity from earlier draws
-        // so seeking or rendering a block twice never advances a hidden counter.
+        // HALF keeps the first, third, ... BODY hit in this cell. In order, no history needs re-drawing.
         const int phase = detail::wrap(index, steps);
         if (spec.woggle == 0 && k == steps)
             return (phase & 1) == 0;
+        const auto origin = clock.advance(-phase);
+        int first = 0;
         bool keep = true;
-        for (int back = 1; back <= phase; ++back)
+        if (half != nullptr)
         {
-            const auto prev = clock.advance(-back);
+            if (half->steps == steps && half->origin.tick == origin.tick && half->origin.stride == origin.stride &&
+                half->seed == seed && half->starts == starts && half->spec == spec)
+            {
+                first = half->next;
+                keep = half->keep;
+            }
+            else
+                *half = {spec, origin, seed, starts, steps};
+        }
+        // A sparse GATE can skip straight to a rest. Defer filling that gap until a hit needs it.
+        if (! body && first != phase)
+            return false;
+        // Offsets, swing and fade lookahead can visit a point twice or out of order. Toggling a hit
+        // undoes it too. Use the shorter path from the checkpoint or the start of the cell.
+        if (first - phase > phase)
+        {
+            first = 0;
+            keep = true;
+        }
+        for (int i = std::min(first, phase); i < std::max(first, phase); ++i)
+        {
+            const auto prev = origin.advance(i);
             const auto c = spec.woggle == 0 ? GenChaos {} : woggleAt(spec, steps, prev.sixteenth(), seed, starts);
             if (detail::chance(spec, spec.hits + c.hitDelta, steps, prev.advance(-spec.rotate - c.rotDelta), seed, starts))
                 keep = ! keep;
         }
-        return keep;
+        if (half != nullptr)
+        {
+            half->next = phase + 1;
+            half->keep = keep != body;
+        }
+        return body && keep;
     }
     const auto* rhythm = model::genRhythm(spec.cell);
     if (rhythm == nullptr)
@@ -331,7 +383,7 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
 }
 
 inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, std::uint64_t seed,
-                          std::uint64_t starts) noexcept
+                          std::uint64_t starts, RandomHalf* half = nullptr) noexcept
 {
     GenDecision d;
     if (! spec.enabled)
@@ -344,7 +396,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         spec.woggle == 0 && spec.burst == 0 ? GenChaos{} : woggleAt(spec, n, clock.sixteenth(), seed, starts);
     const int hits = std::clamp(static_cast<int>(spec.hits) + c.hitDelta, 0, n);
     const int rotate = static_cast<int>(spec.rotate) + c.rotDelta;
-    const bool hit = cellHit(spec, hits, n, rotate, spec.part, phase, clock, seed, starts);
+    const bool hit = cellHit(spec, hits, n, rotate, spec.part, phase, clock, seed, starts, half);
     d.hit = hit;
     d.velocity = c.velocity;
     if (hit && c.burstRatchet >= 2)

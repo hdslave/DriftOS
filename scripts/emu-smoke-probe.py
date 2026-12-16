@@ -116,13 +116,34 @@ def tempo(link, out):
     raise AssertionError("The engine did not report its running tempo")
 
 
+def button(link, log, byte, bit, control, down):
+    offset = log.stat().st_size
+    edge = "press" if down else "release"
+    expected = f"input: {edge} {control} ".encode()
+    link.send(f"bit {byte} {bit} {int(down)}")
+    wait_for(link, lambda: expected in log.read_bytes()[offset:], f"{control} {edge} did not reach DriftOS")
+
+
 def tap(link, log, byte, bit, control):
     # Wait for both edges. With QEMU load, two short pulses can otherwise read as one held key.
-    for value, edge in ((1, "press"), (0, "release")):
-        offset = log.stat().st_size
-        expected = f"input: {edge} {control} ".encode()
-        link.send(f"bit {byte} {bit} {value}")
-        wait_for(link, lambda: expected in log.read_bytes()[offset:], f"{control} {edge} did not reach DriftOS")
+    for down in (True, False):
+        button(link, log, byte, bit, control, down)
+
+
+def dj_interrupts_back(link, log):
+    # This launcher session defers BACK while it waits for the two-second shortcut.
+    offset = log.stat().st_size
+    button(link, log, 1, 2, "back", True)
+    button(link, log, 2, 0, "shift", True)
+    tap(link, log, 5, 6, "livesampling")
+    wait_for(link, lambda: link.lamps[0x6B] & 0x03, "LIVE SAMPLING did not open")
+    link.read(2.2)
+    assert b"shift+back held" not in log.read_bytes()[offset:], "DJ key failed to cancel boot menu hold"
+    button(link, log, 1, 2, "back", False)
+    button(link, log, 2, 0, "shift", False)
+    link.read(0.2)
+    assert link.lamps[0x6B] & 0x03, "Deferred BACK closed LIVE SAMPLING"
+    print("LIVE SAMPLING cancelled the pending SHIFT + BACK shortcut", flush=True)
 
 
 def dj_section(link, out):
@@ -140,8 +161,14 @@ def dj_section(link, out):
     wait_for(link, lambda: link.lamps[0x68] & 0xC0, "TEMPO RESET lamp is dark")
     tap(link, log, 6, 5, "sync")
     wait_for(link, lambda: link.lamps[0x6A] & 0x03, "SYNC lamp is dark")
+    link.send("word 0x58 0")
+    tap(link, log, 6, 3, "tempo.reset")
+    assert abs(tempo(link, out) - base) <= 0.1, "Fader changed the stored tempo during SYNC"
     tap(link, log, 6, 5, "sync")
     wait_for(link, lambda: not link.lamps[0x6A] & 0x03, "SYNC lamp did not turn off")
+    wait_for(link, lambda: abs(tempo(link, out) - base * 0.90) <= 0.1, "Fader missed SYNC handback")
+    link.send("word 0x58 512")
+    wait_for(link, lambda: abs(tempo(link, out) - base) <= 0.1, "Returning to centre changed the base")
     master = bool(link.lamps[0x6A] & 0x0C)
     tap(link, log, 6, 6, "master")
     wait_for(link, lambda: bool(link.lamps[0x6A] & 0x0C) != master, "MASTER did not toggle MIDI clock out")
@@ -153,12 +180,32 @@ def dj_section(link, out):
     print("TEMPO, RANGE/RESET, SYNC, MASTER and LIVE SAMPLING responded", flush=True)
 
 
+def pad_response(link, log, high):
+    # The same two raw pressures on both panel maps. One falls below the raised threshold.
+    offset = log.stat().st_size
+    link.send("pad 3 205 400")
+    link.read(0.2)
+    link.send("pad 3 0 0")
+    link.read(0.2)
+    link.send("pad 3 416 400")
+    link.read(0.2)
+    link.send("pad 3 0 0")
+    releases = 1 if high else 2
+    wait_for(link, lambda: log.read_bytes()[offset:].count(b"input: release pad.4 ") >= releases,
+             "Missing pad release")
+    velocities = re.findall(rb"input: press pad.4 (\d+)", log.read_bytes()[offset:])
+    expected = [b"89"] if high else [b"7", b"45"]
+    assert velocities == expected, f"Pad response {velocities}, expected {expected}"
+    print(f"Pad threshold and sensitivity produced {velocities}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--unit", choices=("sp16", "djs1000"), default="sp16")
     parser.add_argument("--standby", choices=("allow", "panel", "refuse"), default="allow")
     parser.add_argument("--tone", action="store_true")
+    parser.add_argument("--high-pads", action="store_true")
     parser.add_argument("--display", choices=("x11", "fb"), default="x11")
     args = parser.parse_args()
     with connect(args.out / "run.log", 15) as sock:
@@ -168,6 +215,7 @@ def main():
         if not sp16:
             wait_for(link, lambda: link.lamp_packets and not link.lamps[0x6C] & 0x05,
                      "DJS startup or mute flag stayed set")
+        pad_response(link, args.out / "run.log", args.high_pads)
         usb_stop = "tap 5 6" if sp16 else "tap 1 0"
         for command in (
             "enc 0 3", usb_stop, "pad 3 900 400", "pad 3 0 0",
@@ -202,6 +250,8 @@ def main():
             print("MAIN tone stayed on MAIN", flush=True)
         elif not sp16:
             dj_section(link, args.out)
+        if not sp16 and args.standby == "refuse":
+            dj_interrupts_back(link, args.out / "run.log")
         if args.display == "x11":
             (args.out / "screen.xwd").write_bytes((args.out / "Xvfb_screen0").read_bytes())
         link.muted = False

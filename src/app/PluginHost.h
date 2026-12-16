@@ -3,8 +3,8 @@
 // content id, Track::plugin) and only the differences are mounted / unmounted, so a project open, undo and the
 // TRACK screens take the same path. The engine's current and queued scene (UiFeed) move PluginTracks' live window.
 //
-// The binaries come from the scanner (plugin/scan): the first PLUGIN track starts a scan of the CLAP search path
-// (in the background in the app; its cache makes later starts quick); slots wait for it. A plug-in that is not
+// The scanner (plugin/scan) lists CLAP and LV2 plug-ins once, at boot on the unit or in the background on first
+// use on the desktop. Pickers and slots share the list, even when it is empty. A plug-in that is not
 // installed stays unmounted until the next scan (rescan()). A track's BYPASS (Track::plugin.bypass) reaches its plug-in
 // without mounting it again.
 //
@@ -150,7 +150,8 @@ public:
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
     base::Result<void> checkSelection(int scene, bool replacing) const;
     bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
-    void requestScan() { startScan(); } // SELECT PLUGIN: the first scan, if none ran yet (cheap otherwise)
+    void scanAtBoot() { startScan(false); } // synchronous, before audio starts
+    void requestScan() { startScan(opt_.background); } // first use if boot skipped the scan
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
     const std::string& installFolder() const noexcept { return opt_.installFolder; }
@@ -180,7 +181,7 @@ private:
     };
     class TrackSlot;
     class FxSlot;
-    void startScan();
+    void startScan(bool background);
     void adoptScan();
     // False when the project was replaced (OPEN, CREATE NEW) since the last frame: the slots still hold the one before;
     // its held states are dropped.

@@ -145,9 +145,8 @@ void drawCell(DrawList& dl, const GridCell& c, bool extBadge, std::string_view n
 }
 
 // A group's caption: how many effects it holds; PLUGIN's, the effect plug-ins found, read as it is drawn (the scan may
-// finish while the groups are shown). It reads "fx.pluginSelect.peek", which starts no scan: opening SELECT FX to
-// choose an effect does not scan for plug-ins; opening PLUGIN does, as before. No caption before any scan or without a
-// plug-in host.
+// finish while the groups are shown). "fx.pluginSelect.peek" never starts a scan. Opening PLUGIN requests one
+// only if discovery hasn't run yet. No caption before any scan or without a plug-in host.
 void groupCaption(FixedText<24>& out, ScreenHost& h, int group, int count)
 {
     if (group != kPlugin)

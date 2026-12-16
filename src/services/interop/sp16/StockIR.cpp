@@ -288,6 +288,12 @@ struct Reader
     }
 };
 
+// Only a suffixed pattern belonging to this scene can use project-wide numbering.
+bool globalPattern(int index, int scene)
+{
+    return index >= base::kPatterns && index / base::kPatterns == scene && index < base::kPatterns * base::kScenes;
+}
+
 // The index of a numbered child: its suffix, else its position among the siblings of the same base type.
 struct Placement
 {
@@ -457,7 +463,7 @@ void readScene(const Node& n, int s, Scene& sc, Reader& r)
             if (! bySuffix)
                 r.report.add(Severity::Info, named(where, c.type), "", "pattern " + std::to_string(pq + 1),
                              "placed by position (no number)", Evidence::Assumed);
-            else if (pq >= base::kPatterns && pq / base::kPatterns == s && pq < base::kPatterns * base::kScenes)
+            else if (globalPattern(pq, s))
             {
                 // Numbered across the project (scene × 16 + pattern), as some writers did.
                 pq %= base::kPatterns;
@@ -819,28 +825,28 @@ APP_NOINLINE void writeProps(Node& n, const Ir& ir, const PropDesc<Ir> (&table)[
     }
 }
 
-// The child of `parent` the reader places at `k` (its suffix, else its position among siblings of the base type);
-// created as "<base><k>" (or `created`) at the end when there is none.
-Node& numbered(Node& parent, std::string_view base, int k, const std::string& created)
+// Update the first child the reader placed at k. A scene may mix global, local and positional
+// pattern names. Its numbering convention only determines the name of a newly created pattern.
+Node& numbered(Node& parent, std::string_view base, int k, std::optional<int> patternScene = {})
 {
-    int pos = 0;
+    int pos = 0, offset = 0;
     for (auto& c : parent.children)
     {
         const auto [b, suffix] = splitSuffix(c.type);
         if (b != base)
             continue;
-        const int at = suffix ? *suffix : pos;
+        int at = suffix ? *suffix : pos;
         ++pos;
+        if (patternScene && suffix && globalPattern(at, *patternScene))
+        {
+            offset = *patternScene * base::kPatterns;
+            at -= offset;
+        }
         if (at == k)
             return c;
     }
-    parent.children.push_back(Node {created, {}, {}});
+    parent.children.push_back(Node {std::string(base) + std::to_string(offset + k), {}, {}});
     return parent.children.back();
-}
-
-Node& numbered(Node& parent, std::string_view base, int k)
-{
-    return numbered(parent, base, k, std::string(base) + std::to_string(k));
 }
 
 Node& single(Node& parent, std::string_view type)
@@ -896,20 +902,9 @@ void writeScene(Node& n, int s, const Scene& sc)
     for (std::size_t t = 0; t < sc.tracks.size(); ++t)
         if (sc.tracks[t])
             writeTrack(numbered(n, "TrackData", static_cast<int>(t)), *sc.tracks[t]);
-    // Patterns numbered across the project in this file (scene × 16 + k) are created that way too.
-    bool global = false;
-    for (const auto& c : n.children)
-        if (const auto [b, suffix] = splitSuffix(c.type); b == "PatternData" && suffix && *suffix >= base::kPatterns)
-            global = true;
     for (std::size_t q = 0; q < sc.patterns.size(); ++q)
         if (sc.patterns[q])
-        {
-            const int k = static_cast<int>(q);
-            const int name = global ? s * base::kPatterns + k : k;
-            const int at = global ? name : k;
-            writeProps(numbered(n, "PatternData", at, "PatternData" + std::to_string(name)), *sc.patterns[q],
-                       kPattern);
-        }
+            writeProps(numbered(n, "PatternData", static_cast<int>(q), s), *sc.patterns[q], kPattern);
     if (sc.sendFx)
         writeProps(single(n, "SendFx"), *sc.sendFx, kEffect);
     if (sc.masterFx)

@@ -35,7 +35,7 @@ double DeckTempo::target() const noexcept
 
 void DeckTempo::apply(bool force)
 {
-    if (! started_ || following_)
+    if (! started_ || awaitingInternal_)
         return;
     const double t = target();
     if (! force && std::abs(t - posted_) < kSameBpm)
@@ -52,32 +52,26 @@ void DeckTempo::apply(bool force)
 
 void DeckTempo::frame(double bpm, std::uint64_t blocks, bool following, bool nudging)
 {
-    following_ = following;
     feedBlock_ = blocks;
+    if (following)
+        holdForSync();
     if (blocks == 0 || bpm <= 0.0)
         return; // the engine is not running yet
     if (! started_)
     {
         started_ = true;
         base_ = posted_ = bpm;
-        if (offset() != 0.0 && ! following_)
+        if (offset() != 0.0)
             apply(true); // a fader read before the engine ran (the panel sends it again only when it moves)
         return;
     }
-    if (following_)
-    {
-        // The clock sets the tempo. posted_ keeps the tempo the fader last set, for when the clock lets go.
-        followed_ = true;
-        handBackAt_ = blocks;
-        return;
-    }
-    if (followed_)
+    if (awaitingInternal_)
     {
         // The clock let go (SYNC, or SYNC SOURCE in UTILITY): once the feed shows the internal tempo again, that is
         // the fader's own last tempo (the base stays) or another one (the new base, the fader applies on top).
-        if (blocks < handBackAt_ + kSettleBlocks)
+        if (following || blocks < handBackAt_ + kSettleBlocks)
             return;
-        followed_ = false;
+        awaitingInternal_ = false;
         if (std::abs(bpm - posted_) < kSameBpm)
         {
             apply(false);

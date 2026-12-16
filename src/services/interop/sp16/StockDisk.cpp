@@ -138,11 +138,54 @@ fs::path inferDiskRoot(const fs::path& file)
     return parent;
 }
 
-Result<StockProjects> findStockProjects(const fs::path& root)
+namespace
+{
+// StockScan::References: every *.prj (and System/data.rsm) below root, as the scan was before the project list was
+// bounded to Projects/ and System/. Hidden folders and links are not entered.
+StockProjects findAllStockProjects(const fs::path& root)
+{
+    StockProjects out;
+    std::size_t listed = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
+         ! ec && it != end; it.increment(ec))
+    {
+        const auto name = it->path().filename().string();
+        std::error_code e2;
+        if (it->is_symlink(e2))
+        {
+            it.disable_recursion_pending(); // a link: not followed, not listed
+            continue;
+        }
+        if (it->is_directory(e2))
+        {
+            if (name.starts_with('.') || it.depth() + 1 > kMaxProjectDepth) // its files would be deeper
+                it.disable_recursion_pending();
+            continue;
+        }
+        const bool rsm = iequals(name, "data.rsm") && iequals(it->path().parent_path().filename().string(), "System");
+        if (! (isProjectFile(name) || rsm) || ! it->is_regular_file(e2))
+            continue;
+        if (listed++ >= kMaxListedProjects)
+        {
+            out.truncated = true;
+            break;
+        }
+        (name.starts_with('.') ? out.hidden : out.projects).push_back(it->path());
+    }
+    std::sort(out.projects.begin(), out.projects.end());
+    std::sort(out.hidden.begin(), out.hidden.end());
+    return out;
+}
+} // namespace
+
+Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
 {
     std::error_code ec;
     if (! fs::is_directory(root, ec))
         return Result<StockProjects>::failure("No folder at " + root.string());
+    if (scan == StockScan::References)
+        return findAllStockProjects(root);
     // The disk roots: `root` itself (a volume, a backup folder, or the disk's PIONEER DJ SAMPLER folder) and a
     // PIONEER DJ SAMPLER / TORAIZ folder directly below it. Only their Projects/ and System/ folders are entered:
     // the firmware saves its projects there, and walking a whole volume (its samples included) stalls the project

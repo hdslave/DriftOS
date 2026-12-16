@@ -97,17 +97,22 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
         return spec != nullptr && spec->has(params::kLfoTarget) ? spec->id : mod::kNoDest;
     };
     const bool midiOut = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
-    const auto audioDestination = [&](std::string_view key) {
-        return midiOut || key.starts_with("midi.") ? mod::kNoDest : lfoDestination(key);
+    const auto secondDestination = [&](std::string_view key) {
+        const auto id = lfoDestination(key);
+        if (params::isStepLfoTarget(id))
+            return id;
+        return midiOut || key.starts_with("midi.") ? mod::kNoDest : id;
     };
     const auto envelopeOrPressureDestination = [&](std::string_view key) {
-        const auto id = audioDestination(key);
+        const auto id = secondDestination(key);
+        if (params::isStepLfoTarget(id))
+            return mod::kNoDest;
         if (id == mod::kNoDest || t.type == model::TrackType::Sample)
             return id;
         const auto group = params::spec(id).group;
         return group == "MIXER" || group == "FX" ? id : mod::kNoDest;
     };
-    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), audioDestination(t.lfo.destination2),
+    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), secondDestination(t.lfo.destination2),
                                      envelopeOrPressureDestination(t.lfo.envelopeDestination),
                                      envelopeOrPressureDestination(t.lfo.aftertouchDestination));
 

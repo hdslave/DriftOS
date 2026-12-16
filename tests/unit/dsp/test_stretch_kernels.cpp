@@ -329,7 +329,9 @@ TEST_CASE("stretch kernels: hermiteRun in four lanes is the frame-by-frame resam
                     INFO("n = " << n << ", step = " << step << ", channels = " << channels << ", offset = " << offset);
                     const auto st = static_cast<std::int64_t>(step * 4294967296.0);
                     std::int64_t pos = (static_cast<std::int64_t>(1 + rng() % 3) << 32) | static_cast<std::int64_t>(rng() & 0xffffffffu);
-                    if (rng() % 5 == 0)
+                    // Exercise both octave shortcuts at every run length, including
+                    // scalar tails, and keep fractional starts for the general path.
+                    if ((offset == 0 && (step == 0.5 || step == 2.0)) || rng() % 5 == 0)
                         pos &= ~std::int64_t {0xffffffff}; // on a frame: the fraction is 0
                     else if (rng() % 7 == 0)
                         pos |= 0xffffffff; // the largest fraction
@@ -385,7 +387,8 @@ TEST_CASE("stretch: the grouped resampler and search give the reference paths' o
         const bool burst = (i / 9000) % 4 == 1, quiet = (i / 9000) % 4 == 3;
         const float tone = 0.4f * std::sin(0.031f * t) + 0.2f * std::sin(0.0731f * t + 1.0f);
         inL[static_cast<std::size_t>(i)] = quiet ? 0.0f : (burst ? 0.5f * uni(rng) : tone);
-        inR[static_cast<std::size_t>(i)] = quiet ? 0.0f : (burst ? 0.5f * uni(rng) : 0.3f * std::sin(0.047f * t));
+        // A silent inverted channel exercises the sign of zero in the fused overlap.
+        inR[static_cast<std::size_t>(i)] = quiet ? -0.0f : (burst ? 0.5f * uni(rng) : 0.3f * std::sin(0.047f * t));
     }
     for (const Config& c : configs)
     {

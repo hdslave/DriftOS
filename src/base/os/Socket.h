@@ -30,6 +30,7 @@ struct NetInterface
     std::array<std::uint8_t, 6> mac {};
     bool up = false;
     bool loopback = false;
+    bool running = false; // IFF_RUNNING can clear on carrier loss while IFF_UP and the address remain.
 };
 
 std::vector<NetInterface> networkInterfaces();

@@ -1,8 +1,21 @@
 diff --git a/image/launcher.sh b/image/launcher.sh
-index acc56e0..edc41fc 100644
+index acc56e0..68a96ee 100644
 --- a/image/launcher.sh
 +++ b/image/launcher.sh
-@@ -153,15 +153,29 @@ flush_log() {
+@@ -79,11 +79,7 @@ LOG="${USB:-/tmp}/bootmenu.log"
+   fi
+   rm -f "$STAGE/end.log" "$STAGE/standby-in-progress"
+   rmdir "$STAGE/restore.lock" 2>/dev/null
+-  # Bind mounts a runner that died could not undo (each listed once, so never unmounted twice).
+-  if [ -f "$STAGE/mounts" ]; then
+-    while read -r m; do umount -l "$m" 2>/dev/null && echo "autoexec.sh: left-over mount $m undone"; done < "$STAGE/mounts"
+-    rm -f "$STAGE/mounts"
+-  fi
++  # The runner releases any leftover app binds with the same checks as a normal exit.
+   rm -rf "$STAGE/apps" 2>/dev/null
+   mkdir -p "$STAGE/bin" "$STAGE/apps" "$STAGE/run" 2>/dev/null
+   rm -f "$STAGE/gone" "$STAGE/request" "$STAGE/child.pid" "$STAGE/runner.done" "$STAGE/choice.sh" "$STAGE/flush.stop" \
+@@ -153,15 +149,29 @@ flush_log() {
  # Copy the log to the stick every few seconds, so it survives pulling the stick or power-cycling. flush.stop ends it
  # (the runner's last copy is its own, below; a standby stops it before the stick is unmounted).
  start_flush() {
@@ -35,8 +48,52 @@ index acc56e0..edc41fc 100644
  start_flush
 
  # --- The unit and its official app ---------------------------------------------------------------------------------------
-@@ -470,34 +484,70 @@ after_app() {
+@@ -450,54 +460,130 @@ global_bind() {
+   echo "$2" >> "$STAGE/mounts"
+ }
 
+-# Undoes the global bind mounts, each exactly once: whoever renames the list first does it (the runner and the stick
+-# watcher may both try). Unmounting /root/data twice would take the unit's own data partition off. Lazily once the
+-# stick is gone, so nothing waits on a device that is not there. after_app standby: never lazily (a lazy unmount would
+-# leave the stick busy); a mount that stays is put back on the list and the call fails.
++# Claim each list once, even when the watcher is also cleaning up. A lazy detach can hide
++# active writers from a later standby check. Only use it after the stick has gone.
+ after_app() {
+-  mode=${1:-normal}; claim="$STAGE/mounts.$$"; failed=0
+-  mv "$STAGE/mounts" "$claim" 2>/dev/null || return 0
++  local claim m failed
++  claim="$STAGE/mounts.$$"; failed=0
++  if ! mv "$STAGE/mounts" "$claim" 2>/dev/null; then
++    [ ! -e "$STAGE/mounts" ]
++    return $?
++  fi
+   while read -r m; do
+-    if [ "$mode" = standby ]; then
+-      if ! umount "$m"; then echo "$m" >> "$STAGE/mounts"; failed=1; continue; fi
+-    elif [ -f "$STAGE/gone" ]; then umount -l "$m" 2>/dev/null
+-    else umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null; fi
++    if [ "${1:-}" != standby ] && [ -f "$STAGE/gone" ]; then
++      umount -l "$m" 2>/dev/null
++    elif ! umount "$m"; then
++      echo "$m" >> "$STAGE/mounts"
++      failed=1
++      continue
++    fi
+     echo "runner: $m restored"
+   done < "$claim"
+   rm -f "$claim"
+   return "$failed"
+ }
+
++# Never stack a new bind or run the official app over storage still owned by the previous app.
++release_storage() {
++  [ -f "$STAGE/mounts" ] || return 0
++  after_app && return 0
++  MSG="App storage is still busy. Close any open files and try again."
++  echo "runner: $MSG"
++  return 1
++}
++
  mounted_source() { awk -v m="$USB_RUN" '$2 == m { print $1; exit }' /proc/mounts 2>/dev/null; }
 
 +# Device names can differ across mounts of the same filesystem. Match its major:minor instead.
@@ -44,10 +101,31 @@ index acc56e0..edc41fc 100644
 +  awk -v m="$USB_RUN" '$5 == m { id=$3; count++ } END { if (count != 1) exit 1; print id }' /proc/self/mountinfo
 +}
 +standby_mounts_match() {
-+  awk -v d="$1" -v expected="$2" -v m="$USB_RUN" '
-+    $3 == d || $5 == m { count++; if ($3 != d || $5 != m) other=1 }
-+    END { exit (other || count+0 != expected) }
-+  ' /proc/self/mountinfo
++  local id unreadable file
++  id=$(awk -v d="$1" -v expected="$2" -v m="$USB_RUN" '
++    $5 == "/" { rootSeen=1 }
++    $3 == d || $5 == m { count++; id=$1; if ($3 != d || $5 != m) other=1 }
++    END { if (!rootSeen || other || count+0 != expected) exit 1; print id+0 }
++  ' /proc/self/mountinfo) || return 1
++
++  # An app helper can outlive its parent in a private mount namespace. It sees separate mount IDs
++  # even at the same path. Accept the runner's exact mount before unmount, and none afterwards.
++  [ "${MOUNT_MODE:-global}" = ns ] || return 0
++  unreadable=$(awk -v d="$1" -v id="$id" 'BEGIN {
++    for (i=1; i<ARGC; i++) {
++      f=ARGV[i]
++      while ((rc=(getline < f)) > 0) {
++        seen=1
++        if ($3 == d && $1 != id) exit 1
++      }
++      close(f)
++      if (rc < 0) print f
++    }
++    exit !seen
++  }' /proc/[0-9]*/mountinfo) || return 1
++  # A process that exited between glob and open no longer holds a mount.
++  for file in $unreadable; do [ ! -e "$file" ] || return 1; done
++  return 0
 +}
 +
  # The standby handoff (docs/apps.md): the app saved, wrote its receipt and exited with status 76. Its storage is
@@ -79,13 +157,18 @@ index acc56e0..edc41fc 100644
      flush_log
 -    if sync && umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1 && [ -z "$(mounted_source)" ]; then
 -      touch "$STAGE/runner.done"
-+    if sync && umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1; then
++    # A sync may block while another mount appears or the stick is pulled.
++    rm -f "$STAGE/unmount-error"
++    if sync && [ -b "$DEV" ] && [ ! -f "$STAGE/gone" ] && [ ! -f "$STAGE/request" ] &&
++       [ "$(mounted_source)" = "$DEV" ] && standby_mounts_match "$volume" 1 &&
++       umount "$USB_RUN" > "$STAGE/unmount-error" 2>&1; then
 +      # Keep the watcher paused through the last sync and POWER check, including a possible wake.
        echo standby > "$STAGE/state"
 -      echo "runner: standby: the stick is unmounted; asking the panel for standby"
 -      "$STAGE/bin/bootmenu" --standby </dev/null
 +      panel_rc=1
-+      if sync && standby_mounts_match "$volume" 0 && [ ! -f "$STAGE/request" ]; then
++      if sync && [ -b "$DEV" ] && [ ! -f "$STAGE/gone" ] &&
++         standby_mounts_match "$volume" 0 && [ ! -f "$STAGE/request" ]; then
 +        echo "runner: standby: the stick is unmounted; asking the panel for standby"
 +        panel_rc=0
 +        "$STAGE/bin/bootmenu" --standby "$@" </dev/null || panel_rc=$?
@@ -112,7 +195,7 @@ index acc56e0..edc41fc 100644
      start_flush
      err="Could not unmount the boot stick"
    fi
-@@ -507,6 +557,26 @@ standby() {
+@@ -507,6 +593,28 @@ standby() {
    return 1
  }
 
@@ -126,7 +209,9 @@ index acc56e0..edc41fc 100644
 +  fi
 +  if [ ! -s "$ready" ] && [ ! -e "$ready.panel" ]; then standby; return $?; fi
 +  [ "$UNIT_KEY" = sp16 ] || return 1
-+  marker=$(cat "$ready") || return 1
++  # Require the entire marker line. Command substitution alone discards trailing newlines.
++  IFS= read -r marker < "$ready" || return 1
++  [ "$(wc -c < "$ready")" -eq "$((${#marker} + 1))" ] || return 1
 +  case "$marker" in
 +    keep-timer) [ ! -e "$ready.panel" ] && standby --keep-timer ;;
 +    panel-power|panel-software)
@@ -139,7 +224,7 @@ index acc56e0..edc41fc 100644
  # After the stick is pulled, the official software is started once, by whichever of the runner and the stick watcher
  # gets there first.
  restore_once() {
-@@ -601,6 +671,36 @@ seed_official_data() {
+@@ -601,6 +709,36 @@ seed_official_data() {
    touch "$1/.bootmenu-seeded"
  }
 
@@ -176,7 +261,7 @@ index acc56e0..edc41fc 100644
  # Starts the chosen app (choice.sh is sourced) in the background; APP_PID = its pid.
  launch_app() {
    LAUNCH_ERR=""
-@@ -630,11 +730,12 @@ launch_app() {
+@@ -630,11 +768,12 @@ launch_app() {
    stop_official
    [ "$BM_AS_OFFICIAL" = 1 ] && announce_stick
    log_holders "before launching $BM_ID"
@@ -190,7 +275,7 @@ index acc56e0..edc41fc 100644
      if ! mkdir -p "$DATA$sub" 2>/dev/null; then
        DATA="$STAGE/data/$BM_ID"; mkdir -p "$DATA$sub"
        echo "runner: WARNING could not create $USB_RUN/$BM_DATA, using RAM ($DATA); data is lost on exit"
-@@ -664,7 +765,11 @@ launch_app() {
+@@ -664,7 +803,11 @@ launch_app() {
      cd "$RUN_DIR" 2>/dev/null || cd /tmp
      [ -n "$BM_CONF" ] && read_conf "$USB_RUN/$BM_CONF" "$BM_PREFIX" && echo "runner: $BM_CONF -> ${BM_PREFIX}*"
      export BOOTMENU_STICK="$USB_RUN" BOOTMENU_APP_DIR="$BM_DIR" BOOTMENU_APP_ID="$BM_ID" BOOTMENU_UNIT="$UNIT_KEY"
@@ -202,7 +287,7 @@ index acc56e0..edc41fc 100644
      # the official application keeps the home the unit gave it
      [ "$BM_AS_OFFICIAL" = 1 ] || export HOME="${DATA:-$STAGE}"
      # env=KEY=value lines of the entry, ${STICK} and ${APP_DIR} in their values replaced
-@@ -680,6 +785,10 @@ launch_app() {
+@@ -680,6 +823,10 @@ launch_app() {
        echo "runner: env $key=$val"
        i=$((i+1))
      done
@@ -213,7 +298,7 @@ index acc56e0..edc41fc 100644
      if [ "$BM_AS_OFFICIAL" = 1 ]; then
        official_state
        export BOOTMENU_EXEC_KEEP="$keep" BOOTMENU_EXEC_PRELOAD="$PRELOAD"
-@@ -706,12 +815,23 @@ launch_app() {
+@@ -706,12 +853,23 @@ launch_app() {
    return 0
  }
 
@@ -238,7 +323,7 @@ index acc56e0..edc41fc 100644
      ${MSG:+--message "$MSG"} </dev/null &
    echo $! > "$STAGE/child.pid"; wait $!; rc=$?
    rm -f "$STAGE/child.pid"
-@@ -722,6 +842,7 @@ menu_failed() { # the renderer could not draw (2) or crashed, and nothing else h
+@@ -722,6 +880,7 @@ menu_failed() { # the renderer could not draw (2) or crashed, and nothing else h
    [ ! -f "$STAGE/choice.sh" ] && [ ! -f "$STAGE/request" ] && [ ! -f "$STAGE/gone" ] && { [ $rc -eq 2 ] || [ $rc -ge 128 ]; }
  }
  run_menu() {
@@ -246,23 +331,28 @@ index acc56e0..edc41fc 100644
    rm -f "$STAGE/choice.sh"
    echo "runner: menu${MSG:+ (message: $MSG)}"
    FALLBACK=""
-@@ -818,6 +939,7 @@ WATCHER_PID=$!
+@@ -818,7 +977,9 @@ WATCHER_PID=$!
  # ctl writes $STAGE/request ("menu", "run SPEC", "official", "stop") and stops the current child.
  wait_for_official
  capture_official
 +TAPE_DIR=""; TAPE_PID=""
  NEXT=menu; MSG=""; RUN_SPEC=""; FALLBACK=""
++release_storage || :
  while :; do
    [ -f "$STAGE/gone" ] && break
-@@ -829,6 +951,7 @@ while :; do
+   if [ -f "$STAGE/request" ]; then
+@@ -829,6 +990,10 @@ while :; do
        run) NEXT=run; RUN_SPEC="$arg";;
      esac
    fi
++  case "$NEXT" in
++    app|official) release_storage || NEXT=menu ;;
++  esac
 +  [ "$NEXT" = app ] || finish_tape
    echo "$NEXT" > "$STAGE/state"
    case "$NEXT" in
      menu)
-@@ -855,20 +978,33 @@ while :; do
+@@ -855,22 +1020,35 @@ while :; do
      app)
        echo "app $BM_ID" > "$STAGE/state"
        t0=$(cut -d. -f1 /proc/uptime)
@@ -300,9 +390,12 @@ index acc56e0..edc41fc 100644
 +        rm -rf "$RECEIPT_DIR"; RECEIPT_DIR=""
 +        if [ "$wake" = 2 ]; then NEXT=app; continue; fi
        fi
-       after_app
+-      after_app
++      release_storage || :
        t1=$(cut -d. -f1 /proc/uptime)
-@@ -891,6 +1027,7 @@ while :; do
+       echo "runner: $BM_ID exited rc=$rc after $((t1 - t0)) s"
+       [ -f "$STAGE/gone" ] && break
+@@ -891,6 +1069,7 @@ while :; do
    esac
  done
 

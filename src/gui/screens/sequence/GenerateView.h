@@ -1,6 +1,6 @@
 // The GENERATE screen's live model (view "generate"): the selected track's Euclidean cell, all four Zularic parts,
 // the clocked Wogglebug chaos trace, and the interaction with the underlying step sequencer. Populated by app::track
-// using engine::seq::woggleAt / decide so the visuals match the audio thread step-for-step. Plain data only (UID-201).
+// using engine::seq::woggleAt / decide, before live LFO modulation. Plain data only (UID-201).
 #pragma once
 
 #include "base/Limits.h"
@@ -12,15 +12,15 @@
 
 namespace gui::screens
 {
-struct GenerateView
+// "generate.controls" is also available during input dispatch, between draws. Reading it never
+// evaluates the rhythm, scans step locks or advances the Woggle scope.
+struct GenerateControls
 {
-    static constexpr int kMaxWheelSteps = 32;
-    static constexpr int kTraceSamples = 64;
-
     std::uint64_t projectGeneration = 0;
 
     // Settings
     bool enabled = false;
+    bool frozen = false; // this pattern plays the take printed by MIDI FX
     int hits = 4;
     int length = 16;          // 0 = LOOP
     int effectiveLength = 16; // resolved 1..128
@@ -40,8 +40,22 @@ struct GenerateView
     bool hasWoggle() const noexcept { return woggle != 0 || burst != 0; }
     bool fixedRhythm() const noexcept { return cell != 0 && cellName != "RANDOM"; }
 
+    int liveHits = 4; // the fixed hit count for presets, modulated in the full preview
+    int patternLength = base::kStepsPerBar;
+    int loopStart = 0;
+    int loopLength = base::kStepsPerBar;
+    bool editable(int step) const noexcept
+    {
+        return step >= loopStart && step < loopStart + loopLength && step < patternLength;
+    }
+};
+
+struct GenerateView : GenerateControls
+{
+    static constexpr int kMaxWheelSteps = 32;
+    static constexpr int kTraceSamples = 64;
+
     // Live Wogglebug state at current transport clock
-    int liveHits = 4;
     int liveRotate = 0;
     int hitDelta = 0;
     int rotDelta = 0;
@@ -70,18 +84,16 @@ struct GenerateView
     std::array<std::uint8_t, kMaxWheelSteps> wheelBurst {};
 
     // Pattern-wide step-sequencer interaction (for the bottom 16-step bar strip)
-    int patternLength = base::kStepsPerBar;
-    int loopStart = 0;
-    int loopLength = base::kStepsPerBar;
     int playStep = 0; // 1..128 while playing, 0 stopped
-    bool editable(int step) const noexcept
-    {
-        return step >= loopStart && step < loopStart + loopLength && step < patternLength;
-    }
     base::StepMask stored {};
     base::StepMask added {}; // WRITE STEPS adds a note or promotes a PARAM step
     base::StepMask param {}; // stored lock-only triggers
     base::StepMask output {};
+    bool preStepLfo = false;
+    std::string_view outputLabel() const noexcept
+    {
+        return ! enabled ? "PREVIEW" : preStepLfo ? "PRE LFO" : "OUT";
+    }
     base::StepMask gated {};
     std::array<std::uint8_t, base::kStepsPerPattern> stepVel {};
     std::array<std::uint8_t, base::kStepsPerPattern> stepBurst {};

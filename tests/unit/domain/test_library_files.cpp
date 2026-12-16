@@ -2,6 +2,7 @@
 #include "base/os/Process.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Projects.h"
+#include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/ValueTreeCodec.h"
 #include "services/store/Autosave.h"
 #include "services/store/Bundle.h"
@@ -364,4 +365,87 @@ TEST_CASE("TRASH AUTO-EMPTY removes only entries trashed more than the setting's
     CHECK(files::emptyTrashOlderThan(root.root_path(), 7, now).value().removed.empty());
     fs::remove_all(root);
     fs::remove_all(outside);
+}
+
+TEST_CASE("OPEN lists a sample as missing only when a SAMPLE track plays it and its file is gone", "[library-files]")
+{
+    const auto root = fs::temp_directory_path() / ("hdslave-missing-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    fs::create_directories(root / "Samples");
+    constexpr std::string_view data = "generated";
+    for (const auto* name : {"kick.wav", "snare.wav"})
+        REQUIRE(base::os::writeFileSynced((root / "Samples" / name).string(), std::as_bytes(std::span(data))));
+    services::library::SampleRoots roots;
+    roots.library = root;
+
+    auto p = model::newProject();
+    p->samples.push_back({"sha256:kick", "$Lib/Samples/kick.wav", "kick.wav", {}});      // played, on disk
+    p->samples.push_back({"sha256:snare", "$Lib/Samples/snare.wav", "snare.wav", {}});   // played in scene 3
+    p->samples.push_back({"sha256:old", "$Lib/Samples/deleted.wav", "deleted.wav", {}}); // loaded once, replaced
+    p->samples.push_back({"sha256:synth", "$Lib/Samples/synth.wav", "synth.wav", {}});   // a PLUGIN track's
+    p->scenes[0].tracks[0].playback.sample = "sha256:kick";
+    p->scenes[0].tracks[1].playback.sample = "sha256:kick";
+    p->scenes[2].tracks[5].playback.sample = "sha256:snare";
+    p->scenes[0].tracks[2].type = model::TrackType::Plugin;
+    p->scenes[0].tracks[2].playback.sample = "sha256:synth";
+
+    // Every sample a track plays is there: nothing is missing, though the pool names two files that are gone.
+    CHECK(files::missingSamples(*p, roots).empty());
+
+    // The user deletes a played sample: it is missing, once, though two tracks play it.
+    fs::remove(root / "Samples" / "kick.wav");
+    CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav"});
+
+    // A track loads the deleted pool entry again: now that one is missing too.
+    p->scenes[1].tracks[0].playback.sample = "sha256:old";
+    CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav", "deleted.wav"});
+
+    // A stock sample the importer could not find ("$Int0/…") resolves to nothing: missing when played.
+    p->samples.push_back({"sp16:$Int0/%Smp/1/gone.wav", "$Int0/%Smp/1/gone.wav", "", {}});
+    p->scenes[3].tracks[0].playback.sample = "sp16:$Int0/%Smp/1/gone.wav";
+    CHECK(files::missingSamples(*p, roots).back() == "$Int0/%Smp/1/gone.wav");
+    fs::remove_all(root);
+}
+
+TEST_CASE("Files protects samples used by stock projects kept outside a Projects folder", "[library-files]")
+{
+    namespace sp = services::interop::sp16;
+    const auto root = fs::temp_directory_path() / ("hdslave-files-backup-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    const auto disk = root / "Backup 2025" / "PIONEER DJ SAMPLER";
+    fs::create_directories(disk / "Projects");
+    fs::create_directories(disk / "Samples");
+    fs::create_directories(root / "Mine");
+    const auto used = disk / "Samples" / "held.wav";
+    const auto free = disk / "Samples" / "free.wav";
+    constexpr std::string_view data = "generated";
+    REQUIRE(base::os::writeFileSynced(used.string(), std::as_bytes(std::span(data))));
+    REQUIRE(base::os::writeFileSynced(free.string(), std::as_bytes(std::span(data))));
+    const sp::Node pb {"PlaybackData", {{"audioSourceUrl", sp::Var::ofString("$Int0/%Smp/held.wav")}}, {}};
+    const sp::Node project {"ProjectData", {}, {pb}};
+    for (const auto& prj : {disk / "Projects" / "backup.prj", root / "Mine" / "loose.prj"})
+        REQUIRE(base::os::writeFileSynced(prj.string(), sp::writeContainer(project)));
+
+    // The project list only reads the disk's own Projects/ folders: neither copy is listed there.
+    const auto listed = sp::findStockProjects(root);
+    REQUIRE(listed);
+    CHECK(listed.value().projects.empty());
+    // A reference check reads them all.
+    const auto all = sp::findStockProjects(root, sp::StockScan::References);
+    REQUIRE(all);
+    CHECK(all.value().projects ==
+          std::vector<fs::path>{disk / "Projects" / "backup.prj", root / "Mine" / "loose.prj"});
+
+    files::Catalog catalog;
+    catalog.projects = root / "NoNativeProjects";
+    catalog.roots.library = root;
+    catalog.stockRoots.push_back(root);
+    const auto unused = files::unused(catalog, disk / "Samples", {});
+    REQUIRE(unused);
+    CHECK(unused.value() == std::vector<fs::path>{free});
+    const files::Change move {used, disk / "Samples" / "moved.wav"};
+    const auto usedBy = files::references(catalog, {&move, 1});
+    REQUIRE(usedBy);
+    CHECK(usedBy.value().stock == std::vector<fs::path>{disk / "Projects" / "backup.prj"});
+    fs::remove_all(root);
 }

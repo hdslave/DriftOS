@@ -171,7 +171,7 @@ Result<DecodedAudio> Decoder::decode(ByteSource& stream, double engineRate, Deco
     std::unique_ptr<CompressedAudio> compressed;
     if (info.container == AudioContainer::Flac || info.container == AudioContainer::Mp3)
     {
-        auto reader = CompressedAudio::open(stream, info.container, false);
+        auto reader = CompressedAudio::open(stream, info.container, false, info.dataOffset);
         if (! reader)
             return reader.error();
         compressed = std::move(reader.value());

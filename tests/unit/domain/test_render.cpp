@@ -5,6 +5,7 @@
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "model/LfoLaw.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -99,6 +100,34 @@ TEST_CASE("render: a stem hears only its track")
     CHECK(peak(run(*p, job, b).left, 0, 3000) > 0.05f);
     job.track = 1;
     CHECK(peak(run(*p, job, b).left, 0, 88200) < 1e-6f);
+}
+
+TEST_CASE("render: a muted track's stem repeats the same step LFO decisions", "[step-lfo]")
+{
+    Burst b(2000);
+    auto p = project();
+    auto& t = p->scenes[0].tracks[0];
+    t.mute = true; // stem isolation overrides mixer mute, but keeps the sequencer's decisions
+    t.seq.probability = 0;
+    t.lfo.triggerMode = model::LfoTriggerMode::Free;
+    t.lfo.sync = true;
+    t.lfo.speed = static_cast<double>(model::lfo::syncDivisionKnob(8)); // eight steps
+    t.lfo.shape = model::LfoShape::Square;
+    t.lfo.destination = "track.mute";
+    t.lfo.depth = 127;
+    t.lfo.destination2 = "seq.probability";
+    t.lfo.depth2 = -64;
+    Job job;
+    job.source = Source::Track;
+    job.track = 0;
+    const auto a = run(*p, job, b);
+    CHECK(peak(a.left, 0, 3000) < 1e-4f);
+    CHECK(peak(a.left, 22050, 25000) > 0.05f);
+    CHECK(peak(a.left, 44100, 47000) < 1e-4f);
+    CHECK(peak(a.left, 66150, 69000) > 0.05f);
+    const auto again = run(*p, job, b);
+    CHECK(a.left == again.left);
+    CHECK(a.right == again.right);
 }
 
 TEST_CASE("render: a physical output stem follows the scene's routing")

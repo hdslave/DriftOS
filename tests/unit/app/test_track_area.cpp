@@ -1282,10 +1282,41 @@ TEST_CASE("track area: the second LFO only offers playable destinations", "[app]
     track.type = model::TrackType::Midi;
     const auto* second = a.view<gui::screens::LfoTargetsView>("lfo.targets2");
     REQUIRE(second != nullptr);
-    REQUIRE(second->targets.size() == 1);
+    REQUIRE(second->targets.size() == 3);
+    CHECK(second->targets[1].name == "STEP PROB");
+    CHECK(second->targets[2].name == "STEP MUTE");
     CHECK(second->targets.front().id == -1);
     CHECK_FALSE(a.cmd("lfo.setDestination", 0, static_cast<int>(params::ParamId::MidiVelocity), 1));
     CHECK(track.lfo.destination2.empty());
+}
+
+TEST_CASE("track area: step modulation goes to either LFO slot only", "[app][step-lfo]")
+{
+    Area a;
+    auto& track = a.edit().scenes[0].tracks[0];
+    track.type = GENERATE(model::TrackType::Sample, model::TrackType::Thru, model::TrackType::Plugin,
+                          model::TrackType::Midi, model::TrackType::As1);
+    const int prob = static_cast<int>(params::ParamId::SeqProbability);
+    const int mute = static_cast<int>(params::ParamId::TrackMute);
+    for (auto view : {"lfo.targets", "lfo.targets2", "lfo.envelopeTargets", "lfo.aftertouchTargets"})
+    {
+        const auto* v = a.view<gui::screens::LfoTargetsView>(view);
+        REQUIRE(v != nullptr);
+        const bool expected = std::string_view(view) == "lfo.targets" || std::string_view(view) == "lfo.targets2";
+        for (const auto id : {prob, mute})
+            CHECK(std::count_if(v->targets.begin(), v->targets.end(),
+                                [id](const auto& target) { return target.id == id; }) == (expected ? 1 : 0));
+    }
+    REQUIRE(a.cmd("lfo.setDestination", 0, prob, 0));
+    REQUIRE(a.cmd("lfo.setDestination", 0, mute, 1));
+    CHECK(track.lfo.destination == "seq.probability");
+    CHECK(track.lfo.destination2 == "track.mute");
+    CHECK_FALSE(track.mute);
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, prob, 2));
+    CHECK_FALSE(a.cmd("lfo.setDestination", 0, mute, 3));
+    REQUIRE(a.bus.undo());
+    CHECK(track.lfo.destination2.empty());
+    CHECK(track.lfo.destination == "seq.probability");
 }
 
 TEST_CASE("track area: envelope and aftertouch route to the track's own audio controls", "[mod-routes]")
@@ -1968,6 +1999,17 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     REQUIRE(a.bus.undo());
     CHECK(a.view<gui::screens::SliceView>("slices")->colourOverrides == 0);
     CHECK_FALSE(a.cmd("slice.selectPad", 8)); // unassigned pad
+
+    // Zoomed (issue #26), a coarse detent is 1/128 of the window shown, not of the sample, and is not snapped to a
+    // zero crossing ±5 ms away: past the four rail buttons, eight zoom detents are × 16, 16000 / (128 × 16) ≈ 8 frames.
+    for (int i = 0; i < 4 + 8; ++i)
+        shell.dispatch({Turn, Selector, 1}, 1020 + i);
+    draw.clear();
+    shell.frame(draw, 1040);
+    const auto slice2 = [&] { return a.view<gui::screens::SliceView>("slices")->starts[2]; };
+    const std::int64_t from = slice2();
+    shell.dispatch({Turn, Knob2, 3}, 1041); // POSITION, three coarse detents
+    CHECK(slice2() == from + 3 * 8);
 }
 
 TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")

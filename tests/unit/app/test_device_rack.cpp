@@ -2,6 +2,7 @@
 #include "app/GuiHost.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/theme/Draw.h"
@@ -610,8 +611,7 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
     CHECK(chorus.params != params);
 }
 
-TEST_CASE("TRACK MENU's devices are 118 x 116: a drag from their top 44 lpx moves one, that band's right 44 lpx bypass it",
-          "[app][device-rack]")
+TEST_CASE("TRACK MENU's devices move by the grip and only toggle bypass in BYPASS mode", "[app][device-rack]")
 {
     using base::FxSlot;
     using model::EffectType;
@@ -663,6 +663,7 @@ TEST_CASE("TRACK MENU's devices are 118 x 116: a drag from their top 44 lpx move
     // The device chain card spans cards 3-5 (x 384, 3 x 160 + 2 x 16): devices 8 lpx inside it, 126 apart, 116 tall.
     const gui::RectF first{392, 310, 118, 116}, add{644, 310, 118, 116};
     CHECK(filled(first, palette().surface1));
+    CHECK_FALSE(filled({first.right() - 20, first.y + 8, 12, 12}, palette().accent));
     CHECK(outlinedEmpty(add)); // the place to add a device: an outline, no well, no dashes
     const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;
     // 41 lpx under the device's top: inside the 44 lpx band, so the drag moves the device past its neighbour.
@@ -675,18 +676,25 @@ TEST_CASE("TRACK MENU's devices are 118 x 116: a drag from their top 44 lpx move
     REQUIRE(bus.undo());
     REQUIRE(view()->trackOrder == before);
     draw();
-    // 42 lpx from the device's right end, in the band: BYPASS, and TRACK MENU stays.
+    // A tap anywhere on the device in BYPASS mode toggles it and stays on TRACK MENU.
     REQUIRE_FALSE(inserts[0].bypass);
-    gesture(468, 351, 468, 351);
+    const auto button = gui::layout::bypassBox;
+    const float x = button.x + button.w / 2, y = button.y + button.h / 2;
+    gesture(x, y, x, y);
+    REQUIRE(shell.state().bypassMode);
+    gesture(451, 380, 451, 380);
     CHECK(inserts[0].bypass);
     CHECK(shell.current().id == "track.menu");
-    // Under the band, a tap opens the device in the rack.
-    gesture(451, 380, 451, 380);
+    // Outside BYPASS mode even a tap on the former button opens the device and leaves it bypassed.
+    gesture(x, y, x, y);
+    REQUIRE_FALSE(shell.state().bypassMode);
+    gesture(496, 324, 496, 324);
+    CHECK(inserts[0].bypass);
     CHECK(shell.current().id == "track.rack");
     CHECK(shell.state().rackSlot == FxSlot::Fx1);
 }
 
-TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the unit's panel still opens, adds and bypasses",
+TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the unit's panel still opens and adds",
           "[app][device-rack]")
 {
     using base::FxSlot;
@@ -742,12 +750,13 @@ TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the un
         CHECK(shell.state().rackSlot == FxSlot::Fx3);
         CHECK(shell.popupDepth() == 1);
     }
-    SECTION("a wandering tap on a device's bypass corner bypasses it")
+    SECTION("a wandering tap at the top right opens the device without bypassing it")
     {
         REQUIRE_FALSE(inserts[0].bypass);
         path({{488, 330}, {498, 340}, {500, 342}}); // 12 lpx each way, inside the 44 lpx band
-        CHECK(inserts[0].bypass);
-        CHECK(shell.current().id == "track.menu");
+        CHECK_FALSE(inserts[0].bypass);
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx1);
     }
     SECTION("a tap at a device's foot opens it though the lift wanders past the card")
     {
@@ -823,8 +832,10 @@ TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dr
         draw();
     SECTION("a swipe of 240 lpx scrolls the chain 200: the first 40 only made it a swipe")
     {
-        path({{799, 380}, {759, 380}, {559, 380}});
+        const auto before = view()->trackOrder;
+        path({{866, 330}, {826, 330}, {626, 330}}); // swipe from the top right of device four, outside the grip
         REQUIRE(shell.current().id == "track.menu");
+        CHECK(view()->trackOrder == before);
         // Scrolled 200, the third device spans x 444...562 here; scrolled 240 (a jump by the slop) it would be the fourth.
         path({{546, 380}});
         CHECK(shell.current().id == "track.rack");

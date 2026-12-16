@@ -957,11 +957,18 @@ TEST_CASE("universal: OPEN of a bundle in freesp16's folder", "[universal][impor
     // A part whose checksum does not match but which still reads may be off: APPROX, not LOST.
     const auto changed = data / "Projects" / "Changed.sixteen";
     writeBundle(changed, Value(cbor::Map {}), {});
-    writeBytes(changed / store::sceneChunkName(3), cbor::encode(track(1, map({}))));
+    const auto altered = cbor::encode(map({{tag<&model::Scene::name>(), Value("Recovered")}}));
+    writeBytes(changed / store::sceneChunkName(3), altered);
+    const auto changedBytes = readText(changed / store::sceneChunkName(3));
     const auto c = u::importBundle(changed, own / "Changed.sixteen");
     REQUIRE(c);
     CHECK(noted(c.value(), u::Severity::Approx, "does not match its checksum"));
     CHECK_FALSE(noted(c.value(), u::Severity::Lost, "in the original"));
+    const auto recovered = store::openBundle(own / "Changed.sixteen");
+    REQUIRE(recovered);
+    CHECK(recovered->project->scenes[3].name == "Recovered");
+    CHECK(recovered->report.damaged == 0);
+    CHECK(readText(changed / store::sceneChunkName(3)) == changedBytes);
 
     // A failed import leaves no project and no staging folder.
     fs::create_directories(data / "Projects" / "Broken.sixteen");

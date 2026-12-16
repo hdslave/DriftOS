@@ -55,12 +55,15 @@ bool midiRowOn(const model::Project& p, base::Scope scope, std::string_view key)
     return params::find(key) != nullptr && flagOn(p, scope, std::string(key) + ".active") && ! flagOn(p, scope, page);
 }
 
-// The strip's PITCH as a MIDI / AS-1 track's pitch bend: centre 64 = 0, linear to +8191 at 127 and −8192 at 0.
-double bendOf(int position) noexcept
+// The strip's PITCH as a MIDI / AS-1 track's pitch bend: BIPOLAR centre 64 = 0, linear to +8191 at 127 and −8192
+// at 0; UP 0 at the bottom, linear to +8191 at the top.
+double bendOf(int position, model::ribbon::PitchMode mode) noexcept
 {
     constexpr int kTop = 8191, kBottom = 8192;
     const int p = model::ribbon::clampPosition(position);
     const int above = model::ribbon::kPositions - 1 - model::ribbon::kCentre;
+    if (mode == model::ribbon::PitchMode::Up)
+        return static_cast<double>(kTop * p) / (model::ribbon::kPositions - 1);
     return p >= model::ribbon::kCentre ? static_cast<double>(kTop * (p - model::ribbon::kCentre)) / above
                                        : -static_cast<double>(kBottom * (model::ribbon::kCentre - p)) / model::ribbon::kCentre;
 }
@@ -82,17 +85,18 @@ void stripValues(const model::Project& p, int scene, int track, const StripTake&
     const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track});
     if (mode == Mode::Pitch)
     {
+        const auto pitchMode = model::ribbon::pitchModeOf(s.pitchMode);
         if (noteOut(tr.type))
         {
             if (midiRowOn(p, scope, "midi.pitchBend"))
-                fn("midi.pitchBend", params::spec(params::ParamId::MidiPitchBend).clamp(std::round(bendOf(s.position))));
+                fn("midi.pitchBend", params::spec(params::ParamId::MidiPitchBend).clamp(std::round(bendOf(s.position, pitchMode))));
             return;
         }
         if (tr.type != model::TrackType::Sample)
             return;
         const auto& spec = params::spec(params::ParamId::PlaybackPitch);
         const auto cents = static_cast<double>(
-            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents));
+            model::ribbon::pitchCents(s.position, p.ribbon.pitchBottomCents, p.ribbon.pitchTopCents, pitchMode));
         fn(spec.key, spec.clamp(ownValue(p, scene, track, spec) + cents / kCentsPerSemitone));
         return;
     }

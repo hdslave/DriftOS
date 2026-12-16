@@ -41,7 +41,9 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const auto& c = m.cells[static_cast<std::size_t>(n - 1)];
         if (c.kind == StepKind::Empty)
             continue;
-        const float x = markX(n, c.offset48);
+        // A near-step pickup can precede the panel. Keep its marker visible and its repeats on the time grid.
+        const float start = markX(n, c.offset48);
+        const float x = std::max(start, StepGrid::kPanel.x + 12);
         const RectF mark{x - 1.5f, kBase - 64, 3, 60};
         if (c.kind == StepKind::Param)
             dl.stroke(mark, m.colour, 1);
@@ -51,16 +53,19 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
                               kRetrigSteps[std::clamp(c.retrigSpeed, 0, static_cast<int>(std::size(kRetrigSteps)) - 1)];
         const int repeats =
             c.kind == StepKind::Param ? 1 : std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
+        float last = x;
         for (int r = 1; r < repeats; ++r)
         {
-            const float rx = x + spacing * static_cast<float>(r);
-            if (rx > kX0 + kW + StepGrid::kPitch)
+            const float rx = start + spacing * static_cast<float>(r);
+            if (rx >= kX0 + kW)
                 break;
+            if (rx <= x)
+                continue;
             dl.fill({rx - 1, kBase - 40, 2, 36}, m.colour);
+            last = rx;
         }
         if ((m.flashing >> (n - 1) & 1u) != 0)
-            dl.stroke({x - 6, kBase - 70, 12 + spacing * static_cast<float>(repeats - 1), 72}, p.accent, 1.5f,
-                      tk::radiusXs);
+            dl.stroke({x - 6, kBase - 70, 12 + last - x, 72}, p.accent, 1.5f, tk::radiusXs);
     }
     if (m.playStep > 0) // playing: a 2 lpx playhead line at the current step (sequence.md "States")
         dl.fill(

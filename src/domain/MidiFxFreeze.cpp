@@ -7,11 +7,14 @@
 #include "domain/EngineSync.h"
 #include "domain/MidiFxEdits.h"
 #include "domain/SceneOps.h"
+#include "domain/StepLfo.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/FollowCore.h"
+#include "engine/seq/Generative.h"
 #include "model/BarMode.h"
+#include "model/LfoLaw.h"
 #include "model/MusicTime.h"
 #include "model/StepCondition.h"
 #include "model/TrackLoop.h"
@@ -59,6 +62,7 @@ struct Note
     double at = 0; // steps
     int key = 0, vel = 0;
     double len = 0; // steps
+    int condition = model::condition::kAlways;
 };
 
 struct Chord
@@ -69,6 +73,7 @@ struct Chord
     std::array<int, kChordMax> keys {};
     int n = 0;
     int step = -1, offset = 0;
+    int condition = model::condition::kAlways;
     bool has(int key) const noexcept { return std::find(keys.begin(), keys.begin() + n, key) != keys.begin() + n; }
 };
 
@@ -107,9 +112,14 @@ struct Conditions
 {
     int length = 0; // steps per condition pass, zero for an unconditional track
     int cycle = 1;  // complete pattern passes before all recurring conditions return to their initial phase
+    bool first = false; // capture the opening separately for 1ST and !1ST
+    bool recurring = false; // a track made entirely of 1ST hits needs no later grid alignment
+    bool stepLfo = false;   // a sequencer destination with an effective depth
 };
 
-Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int track, int length)
+enum class ConditionScope { MidiNotes, AllSteps };
+
+Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int track, int length, ConditionScope scope)
 {
     namespace cond = model::condition;
     namespace tl = model::trackloop;
@@ -117,24 +127,53 @@ Conditions conditionsOf(const model::Pattern& pat, const model::Track& tr, int t
     const auto grid = tl::gridOf(length, pat.loops.start[i], pat.loops.length[i], pat.loops.rate[i], pat.loops.reset);
     const int reachable = grid.points > 0 && grid.points < grid.length ? static_cast<int>(grid.points) : grid.length;
     const int passes = tl::conditionPasses(length, pat.loops.conditionLength[i]);
-    const bool generated = tr.seq.gen.enabled && tr.seq.gen.route != model::GenRoute::Gate;
+    const bool generated = tr.seq.gen.enabled && ! pat.generatorFrozen(i) && tr.seq.gen.route != model::GenRoute::Gate;
+    const auto routes = stepLfoRoutes(pat, tr, i, length);
     Conditions result;
+    result.stepLfo = routes.active();
     for (int s = grid.start; s < grid.start + reachable; ++s)
     {
-        if (pat.cells[i][at(s)].empty() && ! generated)
+        // Only PLAY and ADD can voice a PARAM step. Other tracks still need their lock-only
+        // events on the original passes when the frozen pattern grows.
+        const auto& cell = pat.cells[i][at(s)];
+        if (! generated && (cell.empty() || (scope == ConditionScope::MidiNotes && cell.trig == model::Trig::Param)))
             continue;
         const auto* lock = pat.lock(s, track, model::LockSlot::Condition);
         const int value = lock ? cond::fromLock(lock->value) : cond::checked(tr.seq.condition);
+        const auto* chance = pat.lock(s, track, model::LockSlot::Probability);
+        if (! routes.probability && (chance ? chance->value < 0.5 : tr.seq.probability <= 0))
+            continue;
+        if (value != cond::kFirst)
+            result.recurring = true;
         if (value == cond::kAlways)
             continue;
         result.length = length / passes;
         const int period = cond::kPhases[at(value)].period;
-        const auto* chance = pat.lock(s, track, model::LockSlot::Probability);
         // One pattern pass advances 'passes' positions. Divide out shared factors before combining cycles.
-        if (period > 0 && (chance ? chance->value >= 0.5 : tr.seq.probability > 0))
+        if (period > 0)
             result.cycle = std::lcm(result.cycle, period / std::gcd(period, passes));
+        else
+            result.first = true;
     }
     return result;
+}
+
+// A conditional event on an independent loop needs both its pass and its grid position to line up.
+// Integer ticks represent triplets exactly. A reset can interrupt the loop before it wraps.
+int captureCycle(const Conditions& conditions, const model::TrackLoops& loops, int track, int length, int swing)
+{
+    namespace tl = model::trackloop;
+    using engine::seq::GenClock;
+    const auto i = at(track);
+    const auto g = tl::gridOf(length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
+    if (conditions.length == 0 || ! conditions.recurring || ! tl::ownGrid(length, {g.start, g.length}, loops.rate[i]))
+        return conditions.cycle;
+    const int points = swing > 0 && g.swings ? std::lcm(g.length, 2) : g.length;
+    const int loop = points * GenClock::at(0, g.step).stride;
+    const int reset = static_cast<int>(GenClock::at(g.period).tick);
+    const int ticks = reset == 0 || reset % loop == 0 ? loop : reset;
+    const int gridPasses = ticks / std::gcd(ticks, length * GenClock::kTicks);
+    return std::lcm(conditions.cycle, gridPasses);
 }
 
 // Whether an own-grid track plays otherwise when its loop starts again with every pass of `length` steps (RESET
@@ -270,6 +309,7 @@ void keepPasses(model::Pattern& np, const model::Pattern& src, const model::Scen
 struct Heard
 {
     std::vector<Note> notes; // from one step before the warm-up's end
+    std::vector<Note> opening; // from PLAY, only when a condition distinguishes the first pass
     double sps = 1;          // samples per step
     double swing = 0;        // the sequencer's swing, steps
     int transpose = 0;       // the track's TRANSPOSE (the router adds it to every step)
@@ -310,7 +350,7 @@ std::unique_ptr<model::Project> prepared(const model::Project& source, int scene
     return p;
 }
 
-Heard render(const model::Project& source, int scene, int pattern, int track, double warm, double span)
+Heard render(const model::Project& source, int scene, int pattern, int track, double warm, double span, int openingSteps)
 {
     Heard h;
     const auto project = prepared(source, scene, pattern, track);
@@ -366,8 +406,11 @@ Heard render(const model::Project& source, int scene, int pattern, int track, do
                 if (ev.track != track || ev.kind != engine::notes::mfx::On)
                     continue;
                 const double x = static_cast<double>(frame + ev.off - t0) / h.sps;
+                const Note note {x, ev.key, ev.vel, ev.len > 0 ? ev.len / h.sps : kMinLength};
                 if (x >= warm - 1.0)
-                    h.notes.push_back({x, ev.key, ev.vel, ev.len > 0 ? ev.len / h.sps : kMinLength});
+                    h.notes.push_back(note);
+                if (x < openingSteps)
+                    h.opening.push_back(note);
             }
         frame += engine::kBlockFrames;
         if (t0 >= 0 && static_cast<double>(frame - t0) / h.sps >= end + 1.0)
@@ -415,10 +458,9 @@ std::vector<Note> window(const std::vector<Note>& notes, double lo, double hi)
     return w;
 }
 
-// Every note of [lo, lo + period) has its twin one period later, and nothing else is there.
-bool repeatsAfter(const std::vector<Note>& notes, double lo, double period, double tol)
+// Every note in one window has a twin in the other, and nothing else is there.
+bool sameNotes(const std::vector<Note>& a, const std::vector<Note>& b, double distance, double tol)
 {
-    const auto a = window(notes, lo, lo + period), b = window(notes, lo + period, lo + 2 * period);
     if (a.size() != b.size())
         return false;
     std::vector<bool> used(b.size(), false);
@@ -426,13 +468,35 @@ bool repeatsAfter(const std::vector<Note>& notes, double lo, double period, doub
     {
         bool found = false;
         for (std::size_t j = 0; j < b.size() && ! found; ++j)
-            if (! used[j] && b[j].key == n.key && b[j].vel == n.vel && std::abs(b[j].at - n.at - period) <= tol &&
+            if (! used[j] && b[j].key == n.key && b[j].vel == n.vel && std::abs(b[j].at - n.at - distance) <= tol &&
                 std::abs(b[j].len - n.len) <= tol)
                 used[j] = found = true;
         if (! found)
             return false;
     }
     return true;
+}
+
+bool repeatsAfter(const std::vector<Note>& notes, double lo, double period, double tol)
+{
+    return sameNotes(window(notes, lo, lo + period), window(notes, lo + period, lo + 2 * period), period, tol);
+}
+
+// Include delayed 1ST hits (or missing !1ST echoes) that cross a loop boundary. Extend by whole
+// repeats so the recurring take still starts at the right phase after the opening.
+int openingPasses(const Heard& heard, double warm, int length, int period, int capacity)
+{
+    int passes = period;
+    // Examine one more repeat than fits. If the opening still differs there, the target would lose notes.
+    for (int k = period; k <= capacity; k += period)
+    {
+        const double start = k * length - kWrapSteps;
+        const double end = start + period * length;
+        if (! sameNotes(window(heard.opening, start, end), window(heard.notes, warm + start, warm + end),
+                         warm, kTwinSamples / heard.sps))
+            passes = k + period;
+    }
+    return passes;
 }
 
 double gridOf(int step, double swing) noexcept
@@ -452,6 +516,37 @@ bool offsetAt(double x, int s, double swing, int& offset, double& error) noexcep
     return true;
 }
 
+// Pair the opening with the warmed loop before fitting either one. Nearby notes that need different
+// conditions can then use neighbouring steps and their offsets. Every shared note plays unconditionally.
+void combineOpening(std::vector<Note>& notes, const Heard& heard, int openingSteps, int steps, bool repeats)
+{
+    namespace cond = model::condition;
+    const double tolerance = kTwinSamples / heard.sps;
+    for (auto& n : notes)
+    {
+        if (n.at > steps - kWrapSteps)
+            n.at -= steps;
+        if (n.at < openingSteps - kWrapSteps)
+            n.condition = cond::kExceptFirst;
+    }
+    for (auto first : heard.opening)
+    {
+        if (first.at >= openingSteps - kWrapSteps)
+            continue;
+        auto twin = std::find_if(notes.begin(), notes.end(), [&](const Note& n) {
+            return n.condition == cond::kExceptFirst && n.key == first.key && std::abs(n.at - first.at) <= tolerance &&
+                   (! repeats || (n.vel == first.vel && std::abs(n.len - first.len) <= tolerance));
+        });
+        if (twin != notes.end())
+            twin->condition = cond::kAlways;
+        else
+        {
+            first.condition = cond::kFirst;
+            notes.push_back(first);
+        }
+    }
+}
+
 // Groups the notes into chords and fits them to the steps (see the header). Counts into r.
 std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int chordMax, FreezeReport& r)
 {
@@ -468,6 +563,7 @@ std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int cho
         if (taken[i])
             continue;
         Chord c;
+        c.condition = notes[i].condition;
         c.x = notes[i].at;
         c.vel = notes[i].vel;
         c.len = notes[i].len;
@@ -476,7 +572,7 @@ std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int cho
         taken[i] = true;
         for (std::size_t j = i + 1; j < notes.size() && notes[j].at - c.x <= kChordSteps; ++j)
         {
-            if (taken[j])
+            if (taken[j] || notes[j].condition != c.condition)
                 continue;
             if (c.has(notes[j].key)) // the same key twice at once: one note, the louder (and longer) one
             {
@@ -545,6 +641,11 @@ std::vector<Chord> fit(std::vector<Note> notes, int steps, double swing, int cho
             offsetAt(c.x, c.step, swing, c.offset, e);
         }
     }
+    // One chord has one condition. Moving a note across conditions would change when it sounds.
+    if (! unfit.empty() && std::any_of(chords.begin(), chords.end(), [&](const Chord& c) {
+            return c.condition != chords.front().condition;
+        }))
+        return {};
     // What does not fit joins the nearest placed chord (on the loop's circle); its key already there: dropped.
     for (const auto ci : unfit)
     {
@@ -670,7 +771,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
         f.why = "THIS PATTERN'S MIDI FX ARE OFF";
         return f;
     }
-    if (! hasSteps(src, track))
+    if (! hasSteps(src, track) && (! tr.seq.gen.enabled || tr.seq.gen.route == model::GenRoute::Gate))
     {
         f.why = "NO STEPS ON THIS TRACK";
         return f;
@@ -689,13 +790,29 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     const int length = std::clamp(src.length, 1, kMaxSteps);
     // Identical early passes (even two silent ones) cannot establish a period before a later fill.
     // Keep the usual four bars for a take, extending only to fit a whole condition cycle when needed.
-    const int cycle = conditionsOf(src, tr, track, length).cycle;
+    const auto conditions = conditionsOf(src, tr, track, length, ConditionScope::MidiNotes);
+    const int conditionCycle = captureCycle(conditions, src.loops, track, length, p.settings.swing);
     const int capacity = std::clamp(maxSteps, 1, kMaxSteps) / length;
-    if (cycle > capacity)
+    if (conditionCycle > capacity)
     {
         f.why = "CONDITION CYCLE EXCEEDS PATTERN LENGTH LIMIT";
         return f;
     }
+    // A synced wave can leave several passes silent before the first hit. The render has
+    // no pad triggers, so PAD-only retrigger also runs freely. Align the warm-up and take.
+    int phaseCycle = conditionCycle;
+    const auto& lfo = tr.lfo;
+    const bool runsFree = lfo.triggerMode == model::LfoTriggerMode::Free ||
+                          (lfo.triggerMode == model::LfoTriggerMode::Retrigger && lfo.triggerOn == model::LfoTriggerOn::Pad);
+    if (conditions.stepLfo && lfo.sync && runsFree && lfo.shape != model::LfoShape::Random)
+    {
+        const double quarters = model::lfo::syncQuarters(static_cast<float>(lfo.speed));
+        const int halfSteps = static_cast<int>(quarters * 8.0);
+        phaseCycle = std::lcm(conditionCycle, halfSteps / std::gcd(halfSteps, 2 * length));
+    }
+    // A longer wave can still be printed as a finite take within BAR MODE.
+    const bool partialWave = phaseCycle > capacity;
+    const int cycle = partialWave ? conditionCycle : phaseCycle;
     constexpr int kCaptureSteps = 4 * base::kStepsPerBar;
     // A non-repeating take must end on a cycle boundary too, even with probability or random FX.
     const int take = std::min(capacity, kCaptureSteps / length);
@@ -704,18 +821,35 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     const double warmLimit = std::min(kWarmSteps, kWarmSeconds * bpm / 15.0);
     // Start the take at the same phase as PLAY. Keep at least one cycle for the chain's tails.
     const int warmPasses = static_cast<int>(std::ceil(warmLimit / length));
-    const double warm = static_cast<double>(std::max(1, warmPasses / cycle) * cycle) * length;
-    const auto heard = render(p, scene, pattern, track, warm, 2.0 * maxPasses * length + 1.0);
+    // A 1ST echo can outlast the usual four-bar take. Compare the opening through the BAR MODE
+    // limit plus one possible repeat with a later, phase-aligned section of the same render.
+    const int openingPassesNeeded = conditions.first ? capacity + maxPasses : 0;
+    // Start partial cycles at PLAY. Moving the cut past step 1 could replace its hit
+    // with a different one beyond BAR MODE.
+    const int warmCycles = std::max({1, warmPasses / cycle, (openingPassesNeeded + cycle - 1) / cycle});
+    const double warm = partialWave ? 0.0 : static_cast<double>(warmCycles * cycle) * length;
+    const int openingSteps = openingPassesNeeded * length;
+    const int span = partialWave ? maxPasses * length : std::max(2 * maxPasses * length, openingSteps);
+    const auto heard = render(p, scene, pattern, track, warm, span + 1.0, openingSteps);
 
     // The period, and the window cut where no note is near.
-    const double cut = quietCut(heard.notes, length, kQuietSamples / heard.sps);
+    const double cut = partialWave ? -kTwinSamples / heard.sps : quietCut(heard.notes, length, kQuietSamples / heard.sps);
     int passes = 0;
-    for (int k = cycle; k <= maxPasses && passes == 0; k += cycle)
+    for (int k = phaseCycle; k <= maxPasses && passes == 0; k += phaseCycle)
         if (repeatsAfter(heard.notes, warm + cut, static_cast<double>(k) * length, kTwinSamples / heard.sps))
             passes = k;
     f.report.repeats = passes > 0;
     if (passes == 0)
         passes = maxPasses;
+    else if (conditions.first)
+    {
+        passes = openingPasses(heard, warm, length, passes, capacity);
+        if (passes > capacity)
+        {
+            f.why = "FIRST PASS TAIL EXCEEDS PATTERN LENGTH LIMIT";
+            return f;
+        }
+    }
     const int steps = passes * length;
     auto notes = window(heard.notes, warm + cut, warm + cut + steps);
     for (auto& n : notes)
@@ -726,13 +860,24 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
         else if (n.at >= steps)
             n.at -= steps;
     }
+    const bool as1 = tr.usesAs1();
+    if (conditions.first)
+    {
+        // With random output, only the first source pass has special rules. Keep the existing
+        // take everywhere else so two independent rolls cannot create spurious 1ST locks.
+        combineOpening(notes, heard, f.report.repeats ? steps : conditions.length, steps, f.report.repeats);
+    }
     if (notes.empty())
     {
         f.why = "THE MIDI FX PLAY NO NOTES";
         return f;
     }
-    const bool as1 = tr.usesAs1();
     auto chords = fit(std::move(notes), steps, heard.swing, as1 ? 1 : kChordMax, f.report);
+    if (chords.empty())
+    {
+        f.why = "FIRST AND LATER NOTES DO NOT FIT THE GRID";
+        return f;
+    }
 
     // The target: the source with the track's column replaced (the other tracks' repeated over the passes).
     auto np = std::make_unique<model::Pattern>(src);
@@ -748,13 +893,21 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
                 return l.track == t && l.step >= length && l.step < steps;
             });
             // Keep the source's pass boundaries, including on tracks whose own grid crosses them.
-            const auto other = conditionsOf(src, sc.tracks[at(t)], t, length);
+            const auto other = conditionsOf(src, sc.tracks[at(t)], t, length, ConditionScope::AllSteps);
             np->loops.conditionLength[at(t)] = static_cast<std::uint8_t>(other.length);
             auto& start = np->loops.start[at(t)];
             auto& len = np->loops.length[at(t)];
             namespace tl = model::trackloop;
-            if (tl::effectiveLoop(length, start, len) == tl::effectiveLoop(length, 0, 0) &&
-                tl::effectiveLoop(steps, start, len) != tl::effectiveLoop(steps, 0, 0))
+            const bool whole = tl::effectiveLoop(length, start, len) == tl::effectiveLoop(length, 0, 0);
+            // GENERATE places its cell over the track's loop (the pattern, for a track without one): a live generator
+            // keeps the source's span as a loop of its own, so its rhythm still restarts every source pass.
+            const bool generates = sc.tracks[at(t)].seq.gen.enabled && ! src.generatorFrozen(at(t));
+            if (whole && generates)
+            {
+                start = 0;
+                len = static_cast<std::uint8_t>(length);
+            }
+            else if (whole && tl::effectiveLoop(steps, start, len) != tl::effectiveLoop(steps, 0, 0))
                 start = len = 0;
             for (int s = length; s < steps; ++s)
                 np->cells[at(t)][at(s)] = src.cells[at(t)][at(s % length)];
@@ -770,6 +923,8 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     np->cells[at(track)] = {};
     std::erase_if(np->locks, [track](const model::StepLock& l) { return l.track == track; });
     np->midiFxOff[at(track)] = true;
+    np->printedGenerator[at(track)] = tr.seq.gen.enabled;
+    np->printedStepLfo[at(track)] = conditions.stepLfo;
     // POLYMETER: the render played the track's own loop and RATE; the frozen steps sit on the pattern's 1/16 grid, so
     // the track plays them there.
     np->loops.conditionLength[at(track)] = 0;
@@ -808,8 +963,8 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
             lock(*np, c.step, track, model::LockSlot::RetriggerCount, 1);
         if (c.offset == 0 && tr.seq.offset != 0)
             lock(*np, c.step, track, model::LockSlot::Offset, 0); // the track's OFF SET would move the step
-        if (tr.seq.condition != 0)
-            lock(*np, c.step, track, model::LockSlot::Condition, 0); // the rendered notes already passed the condition
+        if (c.condition != model::condition::kAlways || tr.seq.condition != model::condition::kAlways)
+            lock(*np, c.step, track, model::LockSlot::Condition, c.condition);
         if (tr.seq.probability < 100)
             lock(*np, c.step, track, model::LockSlot::Probability, 100); // the render rolled the track's chance already
         f.report.notes += c.n;

@@ -52,6 +52,7 @@ struct SurfaceOptions
     LampBrightness brightness = LampBrightness::Normal;
     // MUTE LED BRIGHTNESS: a muted pad's lamp level (surface::mutedPadLevel), 0 = off.
     std::uint8_t mutedPadLevel = 0;
+    base::SequenceFollow sequenceFollow = base::SequenceFollow::Auto;
     bool motionStepLeds = false; // MOTION STEP LEDS: dim white for motion on steps without a note
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
@@ -71,6 +72,8 @@ struct LampFeed
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
     std::optional<std::uint8_t> scratchStripLeds {};
+    bool usbMounted = false;
+    bool usbBusy = false;
 };
 
 class InputRouter
@@ -79,6 +82,7 @@ public:
     static constexpr double kStripEditorHoldMs = 500.0; // hold strip MODE without cycling the bank
     static constexpr double kSafeEjectHoldMs = 2000.0;    // USB STOP held (BM)
     static constexpr double kBootmenuExitHoldMs = 1500.0; // SHIFT + USB STOP held (livesp16)
+    static constexpr double kBackExitHoldMs = 2000.0;     // SHIFT + BACK
 
     InputRouter(domain::Performer& perf, ShellPort& shell);
 
@@ -105,6 +109,7 @@ private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
     void checkStripMode(double nowMs);
+    void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
     APP_PRINTF_FORMAT(2, 3) void trace(const char* fmt, ...) const;
@@ -125,5 +130,7 @@ private:
     bool ejected_ = false;
     double bootmenuExitDownMs_ = -1; // SHIFT + USB STOP held since, −1 = up
     bool bootmenuExited_ = false;
+    std::optional<hal::ControlEvent> pendingBack_;
+    double backExitDownMs_ = -1; // both SHIFT and BACK down
 };
 } // namespace surface

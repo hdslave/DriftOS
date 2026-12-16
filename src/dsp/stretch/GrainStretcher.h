@@ -66,19 +66,41 @@ public:
 
 protected:
     virtual Geometry geometryFor(int tier, double sampleRate) const noexcept = 0;
+    // Active right-hand padding, bounded by the geometry reserved in prepare().
+    virtual int inputPadding() const noexcept { return geo_.search; }
     virtual void allocateCore(int channels) = 0; // after prepare() sized the common buffers (message thread)
     virtual void resetCore() noexcept = 0;       // geometry() is the new tier's
     // One grain: the nominal analysis start `anaStart` (core frames, may be negative), `anaHop` core frames after the
     // previous grain's nominal start (0 for the first). The backend reads core frames with readCore and adds `window`
-    // windowed samples per channel into acc(c) (already normalised for the overlap-add).
+    // windowed samples per channel into acc(c), or uses addHalfOverlap for a two-hop window.
     virtual void synthesise(std::int64_t anaStart, int anaHop) noexcept = 0;
+
+    // A two-hop grain can finish the outgoing hop in place and save only
+    // the next overlap. Use this for every channel or use acc() for all.
+    void addHalfOverlap(int c, const float* frame, const float* window) noexcept;
 
     // Core frames [start, start + n) of channel c into dst (zeros before the first frame); start ≥ the oldest kept.
     void readCore(int c, std::int64_t start, int n, float* dst) const noexcept;
+    // Borrow contiguous core samples directly. Silence padding and ring
+    // boundaries still need the caller's preallocated scratch.
+    const float* coreSpan(int c, std::int64_t start, int n, float* scratch) const noexcept
+    {
+        const auto at = start & coreMask_;
+        if (! reference_ && start >= 0 && start + n <= coreWritten_ && at + n <= coreMask_ + 1)
+            return core_[static_cast<std::size_t>(c)].data() + at;
+        readCore(c, start, n, scratch);
+        return scratch;
+    }
+    // Sparse probes inside the same retained, written interval as readCore().
+    float coreSample(int c, std::int64_t pos) const noexcept
+    {
+        return core_[static_cast<std::size_t>(c)][static_cast<std::size_t>(pos & coreMask_)];
+    }
     float* acc(int c) noexcept { return acc_[static_cast<std::size_t>(c)].data(); }
     int channels() const noexcept { return channels_; }
     double sampleRate() const noexcept { return sampleRate_; }
     double coreRatio() const noexcept { return ratio_; }
+    double analysisFraction() const noexcept { return static_cast<std::uint32_t>(anaPos_) / 4294967296.0; }
     bool firstGrain() const noexcept { return grains_ == firstGrainIndex_; }
     bool referencePaths() const noexcept { return reference_; }
     std::uint64_t grainIndex() const noexcept { return grains_ - firstGrainIndex_; } // since reset()
@@ -91,6 +113,7 @@ private:
     static Fixed toFixed(double v) noexcept { return static_cast<Fixed>(v * 4294967296.0); }
 
     void emitGrain() noexcept;
+    void shiftOverlap() noexcept;
     void resample() noexcept;
     int fifoLevel() const noexcept { return static_cast<int>(fifoWrite_ - fifoRead_); }
     int ahead() const noexcept { return base::modNear(ahead_, geo_.hop); } // ahead_ % hop
@@ -98,7 +121,7 @@ private:
     double sampleRate_ = 44100.0;
     int channels_ = 2, maxBlock_ = 64, maxIn_ = 0;
     int tier_ = 0, pendingTier_ = 0, ahead_ = 0;
-    bool reference_ = false;
+    bool reference_ = false, wroteHop_ = false;
     Geometry geo_ {};
     double timeRatio_ = 1.0, pitch_ = 1.0, ratio_ = 1.0;
     Fixed anaHop_ = 0, step_ = kOne; // Ha (core frames), resampler step (input frames per core frame)

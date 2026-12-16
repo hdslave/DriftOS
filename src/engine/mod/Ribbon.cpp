@@ -74,19 +74,52 @@ bool Ribbon::quantizing(const BlockContext& ctx) const noexcept
            && ! gridPreCount_;
 }
 
-// A pad press taken out of the router: held like observe() counts it, its first note one grid line away.
+std::size_t Ribbon::rememberPress(const notes::NoteEvent& e) noexcept
+{
+    const auto t = e.track;
+    const bool independent = e.pluginScalePad && e.pad >= 0 && e.pad < base::kPads;
+    const auto index = static_cast<std::size_t>(independent ? kTracks + e.pad : t);
+    const auto bit = 1u << index;
+    stoppedRepeats_ &= ~bit;
+    if (heldCount_[t] < 255)
+        ++heldCount_[t];
+    held_ = static_cast<std::uint16_t>(held_ | (1u << t));
+    if (independent)
+        heldPads_ |= bit;
+    // Keep the velocity for unheld SELECTED / ALL fallback triggers.
+    notes_[t].velocity = e.velocity;
+    auto& note = notes_[index];
+    note.track = t;
+    note.pressId = e.noteId;
+    note.velocity = e.velocity;
+    note.semitones = e.semitones;
+    note.drumNote = e.drumNote;
+    note.pressure = -1;
+    note.pressFrame = blockStart_ + e.frame;
+    return index;
+}
+
+// Expand a targeted plug-in track to its held keys, without also firing the track's base note.
+std::uint32_t Ribbon::repeatVoices(std::uint16_t tracks) const noexcept
+{
+    std::uint32_t voices = tracks;
+    for (auto mask = heldPads_; mask; mask &= mask - 1)
+    {
+        const auto index = static_cast<std::size_t>(std::countr_zero(mask));
+        const auto track = 1u << notes_[index].track;
+        if (tracks & track)
+            voices = (voices & ~track) | (1u << index);
+    }
+    return voices;
+}
+
+// A quantised press keeps its first hit even if the finger lifts before the line.
 void Ribbon::deferPress(const BlockContext& ctx, const notes::NoteEvent& e) noexcept
 {
     const auto t = static_cast<std::size_t>(e.track);
     const auto bit = static_cast<std::uint16_t>(1u << e.track);
-    stoppedRepeats_ = static_cast<std::uint16_t>(stoppedRepeats_ & ~bit);
-    if (heldCount_[t] < 255)
-        ++heldCount_[t];
-    held_ = static_cast<std::uint16_t>(held_ | bit);
-    velocity_[t] = e.velocity;
-    semitones_[t] = e.semitones;
-    drumNotes_[t] = e.drumNote;
-    pressure_[t] = -1;
+    const auto index = rememberPress(e);
+    const auto voice = 1u << index;
     float slice = 0.0f;
     if (e.locks != nullptr && e.locks->values != nullptr && e.locks->get(kSliceSlot, slice))
     {
@@ -105,14 +138,14 @@ void Ribbon::deferPress(const BlockContext& ctx, const notes::NoteEvent& e) noex
     const double late = std::fmin(0.25 * q, kLateMs / 1000.0 * bpm / 60.0);
     const double last = gridBefore(heard, q);
     const double line = heard - last <= late ? last : gridAfter(heard, q);
-    deferred_ = static_cast<std::uint16_t>(deferred_ | bit);
+    deferred_ |= voice;
     if (line < p0 - kEpsPpq) // already rendered: the note plays now and is recorded on its line
     {
-        catchUp_ = static_cast<std::uint16_t>(catchUp_ | bit);
-        catchUpPpq_[t] = line;
+        catchUp_ |= voice;
+        notes_[index].catchUpPpq = line;
     }
     else
-        catchUp_ = static_cast<std::uint16_t>(catchUp_ & ~bit);
+        catchUp_ &= ~voice;
 }
 
 void Ribbon::prepare(double sampleRate) noexcept
@@ -122,9 +155,10 @@ void Ribbon::prepare(double sampleRate) noexcept
     phase_ = 0.0;
     // The router forgets its held pads in prepare (their releases never come): so does the ribbon.
     heldCount_.fill(0);
-    drumNotes_.fill(-1);
-    sincePress_.fill(1e9);
-    held_ = sticky_ = targets_ = stoppedRepeats_ = deferred_ = catchUp_ = sliceMask_ = 0;
+    blockStart_ = 0.0;
+    notes_ = {};
+    soundingPads_ = held_ = sticky_ = targets_ = sliceMask_ = 0;
+    heldPads_ = stoppedRepeats_ = deferred_ = catchUp_ = 0;
     padMappingsPublished_ = 0;
     padMappingLevel_.fill(0.0f);
     padMappingWeight_ = {};
@@ -134,6 +168,12 @@ void Ribbon::prepare(double sampleRate) noexcept
 
 void Ribbon::onPadPressure(int pad, int pressure, const notes::PadState& pads) noexcept
 {
+    if (pad >= 0 && pad < base::kPads && (heldPads_ & (1u << (kTracks + pad))))
+    {
+        notes_[static_cast<std::size_t>(kTracks + pad)].pressure =
+            static_cast<std::int16_t>(std::clamp(pressure, 0, kMaxLevel));
+        return;
+    }
     switch (pads.mode)
     {
         case notes::PadMode::Play:
@@ -178,7 +218,7 @@ void Ribbon::onPressure(int track, int pressure) noexcept
 {
     if (track < 0 || track >= kTracks)
         return;
-    pressure_[static_cast<std::size_t>(track)] =
+    notes_[static_cast<std::size_t>(track)].pressure =
         static_cast<std::int16_t>(pressure < 0 ? 0 : (pressure > kMaxLevel ? kMaxLevel : pressure));
 }
 
@@ -187,8 +227,8 @@ void Ribbon::onPitchBend(int track, int value14) noexcept
     if (track < 0 || track >= kTracks || mode_ != Mode::Pitch) // RIB-007: PITCH mode only
         return;
     const auto bit = static_cast<std::uint16_t>(1u << track);
-    const float cents = model::ribbon::bendCents(value14, bottomCents_, topCents_);
-    bend_[static_cast<std::size_t>(track)] = pitchOffset01(cents);
+    const float cents = model::ribbon::bendCents(value14, bottomCents_, topCents_); // MIDI stays bipolar (PITCH MODE
+    bend_[static_cast<std::size_t>(track)] = pitchOffset01(cents);                 // is the strip's position law)
     bendMask_ = static_cast<std::uint16_t>(cents != 0.0f ? (bendMask_ | bit) : (bendMask_ & ~bit));
     bendDirty_ = true;
 }
@@ -395,7 +435,7 @@ double Ribbon::repeatIntervalFrames(double bpm) const noexcept
 float Ribbon::pitchCents() const noexcept
 {
     const int p = effectivePosition();
-    return p < 0 ? 0.0f : model::ribbon::pitchCents(p, bottomCents_, topCents_);
+    return p < 0 ? 0.0f : model::ribbon::pitchCents(p, bottomCents_, topCents_, pitchMode_);
 }
 
 std::uint16_t Ribbon::repeatTargets(std::uint16_t held) const noexcept
@@ -416,7 +456,7 @@ void Ribbon::stopRepeats() noexcept
 {
     if (mode_ == Mode::Repeat && effectivePosition() >= 0)
     {
-        stoppedRepeats_ = 0xffffu; // lifting a pad can redirect REPEAT to a different track
+        stoppedRepeats_ = ~0u; // lifting a pad can redirect REPEAT to a different track
         repeatActive_ = false;
     }
     deferred_ = catchUp_ = 0;
@@ -427,12 +467,22 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
 {
     const int p = effectivePosition();
     const bool engaged = mode_ == Mode::Repeat && p >= 0;
-    for (auto& s : sincePress_)
-        s += kBlockFrames;
+    blockStart_ += kBlockFrames;
     if (! ctx.playing) // a quantised press waits for the running transport's grid only
         deferred_ = catchUp_ = 0;
-    const auto repeatTracks = static_cast<std::uint16_t>(engaged ? repeatTargets(held_) & ~stoppedRepeats_ : 0);
-    const auto fire = static_cast<std::uint16_t>(repeatTracks | deferred_);
+    // A fresh direct strike on the same pad supersedes a queued tap, even on the block of its grid line.
+    // Quantised presses have already left the router. Other pads still get their promised first hit.
+    if ((deferred_ >> kTracks) != 0)
+        for (const auto& e : pending)
+            if (e.pluginScalePad && e.kind == notes::NoteKind::On && e.pad >= 0 && e.pad < base::kPads)
+            {
+                const auto bit = 1u << (kTracks + e.pad);
+                deferred_ &= ~bit;
+                catchUp_ &= ~bit;
+            }
+    const auto targets = engaged ? repeatVoices(repeatTargets(held_)) & ~stoppedRepeats_ : 0u;
+    activePads_ = static_cast<std::uint16_t>(targets >> kTracks);
+    const auto fire = targets | deferred_;
     if (fire == 0)
     {
         repeatActive_ = false;
@@ -472,12 +522,13 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
     }
     phase_ = hitFrame >= 0 ? static_cast<double>(kBlockFrames) - hitAt : phase_ + kBlockFrames;
     // A grid line in this block plays the late presses too (a catch-up a few frames before it would flam).
-    const auto now = static_cast<std::uint16_t>(hitFrame >= 0 ? fire : catchUp_);
+    const auto now = hitFrame >= 0 ? fire : catchUp_;
     if (now == 0)
         return 0;
 
     auto heldAtHit = held_;
-    if (hold_ && hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
+    auto padsAtHit = heldPads_;
+    if ((hold_ || heldPads_) && hitFrame >= 0 && heldAtHit != 0 && ! pending.empty())
     {
         auto remaining = heldCount_;
         // The router applies lifts later in this block. At the repeat frame, count only pads still held.
@@ -486,6 +537,9 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
             if (e.source != notes::NoteSource::Pad || e.frame > hitFrame || e.track >= kTracks ||
                 (e.kind != notes::NoteKind::Off && ! e.padReleased))
                 continue;
+            if (e.pad >= 0 && e.pad < base::kPads &&
+                notes_[static_cast<std::size_t>(kTracks + e.pad)].pressId == e.noteId)
+                padsAtHit &= ~(1u << (kTracks + e.pad));
             auto& count = remaining[e.track];
             if (count > 0 && --count == 0)
                 heldAtHit = static_cast<std::uint16_t>(heldAtHit & ~(1u << e.track));
@@ -493,75 +547,113 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
     }
 
     int n = 0;
-    for (int t = 0; t < kTracks; ++t)
+    for (auto mask = now; mask; mask &= mask - 1)
     {
-        if (! (now >> t & 1u))
-            continue;
-        const auto ti = static_cast<std::size_t>(t);
-        const auto bit = static_cast<std::uint16_t>(1u << t);
+        const int index = std::countr_zero(mask);
+        const auto bit = 1u << index;
+        auto& note = notes_[static_cast<std::size_t>(index)];
+        const bool pad = index >= kTracks;
         const bool first = (deferred_ & bit) != 0, late = hitFrame < 0;
-        const bool isHeld = (heldAtHit & bit) != 0;
-        if (hold_ && ! first && ! isHeld)
+        const bool isHeld = ((pad ? padsAtHit : heldAtHit) & bit) != 0;
+        if ((pad || hold_) && ! first && ! isHeld)
             continue;
-        // the pad's own hit is that note (no flam); a quantised press has none, and unheld targets have no pad hit
-        if (! first && isHeld && sincePress_[ti] - kBlockFrames + hitFrame < 0.5 * interval)
+        // The original pad strike counts as the first hit. Guard it independently on each key.
+        if (! first && isHeld && blockStart_ + hitFrame - note.pressFrame < 0.5 * interval)
             continue;
         notes::NoteEvent& e = out[static_cast<std::size_t>(n++)];
         e = notes::NoteEvent {};
-        e.track = static_cast<std::uint8_t>(t);
-        const int pr = pressure_[ti];
+        e.track = pad ? note.track : static_cast<std::uint8_t>(index);
+        if (pad)
+            e.pad = static_cast<std::int8_t>(index - kTracks);
         if (isHeld || first)
         {
-            e.velocity = static_cast<std::uint8_t>(pr >= 0 ? (pr > 0 ? pr : 1) : (velocity_[ti] > 0 ? velocity_[ti] : 1));
-            e.semitones = semitones_[ti]; // the held pad's scale note (0 in PLAY / SLICE)
-            e.drumNote = drumNotes_[ti];
-            e.locks = (sliceMask_ & bit) != 0 ? &sliceLock_[ti] : nullptr;
+            const int velocity = note.pressure >= 0 ? note.pressure : note.velocity;
+            e.velocity = static_cast<std::uint8_t>(std::max(1, velocity));
+            e.semitones = note.semitones;
+            e.drumNote = note.drumNote;
+            if (! pad && (sliceMask_ & bit))
+                e.locks = &sliceLock_[e.track];
         }
         else
-        {
-            e.velocity = static_cast<std::uint8_t>(velocity_[ti] > 0 ? velocity_[ti] : 100);
-            e.semitones = 0;
-            e.locks = nullptr;
-        }
+            e.velocity = note.velocity > 0 ? note.velocity : 100;
         e.kind = notes::NoteKind::On;
         e.source = notes::NoteSource::Repeat;
         e.frame = static_cast<std::uint8_t>(late ? 0 : hitFrame);
-        e.ducks = false; // the router sets it
         if (first)
         {
-            const double line = late ? catchUpPpq_[ti] : ctx.ppqStart + hitAt * ppf;
-            if (late) // recorded on its line (the sequencer places a hit at frame + recordFrames)
-                e.recordFrames = static_cast<std::int32_t>(std::lround((line - ctx.ppqStart) / ppf));
-            // the next repeat is one interval after the line, never skipped as a flam
-            sincePress_[ti] = static_cast<double>(kBlockFrames) - (late ? (line - ctx.ppqStart) / ppf : hitAt);
-            deferred_ = static_cast<std::uint16_t>(deferred_ & ~bit);
-            catchUp_ = static_cast<std::uint16_t>(catchUp_ & ~bit);
+            const double offset = late ? (note.catchUpPpq - ctx.ppqStart) / ppf : hitAt;
+            if (late)
+                e.recordFrames = static_cast<std::int32_t>(std::lround(offset));
+            note.pressFrame = blockStart_ + offset;
+            deferred_ &= ~bit;
+            catchUp_ &= ~bit;
         }
     }
     return n;
+}
+
+// The physical Off names the original press, not the generated strike. Pair the latter
+// on the same frame as a lift or re-trigger, or at block start when the strip disengages.
+unsigned Ribbon::padReleases(std::span<const notes::NoteEvent> pending, std::span<const notes::NoteEvent> hits) noexcept
+{
+    const auto inactive = static_cast<unsigned>(soundingPads_ & ~activePads_);
+    for (auto mask = inactive; mask; mask &= mask - 1)
+        gates_[static_cast<std::size_t>(std::countr_zero(mask))].end = 0;
+    auto endAt = [&](const notes::NoteEvent& e) {
+        if (e.pad < 0 || e.pad >= base::kPads || !(soundingPads_ & (1u << e.pad)))
+            return;
+        auto& gate = gates_[static_cast<std::size_t>(e.pad)];
+        gate.end = std::min(gate.end, e.frame);
+    };
+    for (const auto& e : pending)
+        if (e.source == notes::NoteSource::Pad && (e.kind == notes::NoteKind::Off || e.padReleased))
+            endAt(e);
+    for (const auto& e : hits)
+        endAt(e);
+    unsigned ends = 0;
+    for (auto mask = static_cast<unsigned>(soundingPads_); mask; mask &= mask - 1)
+    {
+        const auto pad = static_cast<std::size_t>(std::countr_zero(mask));
+        if (gates_[pad].end < kBlockFrames)
+            ends |= 1u << pad; // retry a release the router previously refused
+    }
+    return ends;
 }
 
 void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadState& pads) noexcept
 {
     for (const auto& e : events)
     {
+        const bool pad = e.pad >= 0 && e.pad < base::kPads;
+        if (e.source == notes::NoteSource::Repeat && pad && e.kind == notes::NoteKind::On)
+        {
+            gates_[static_cast<std::size_t>(e.pad)] = {e.noteId, e.track, e.semitones};
+            soundingPads_ = static_cast<std::uint16_t>(soundingPads_ | (1u << e.pad));
+        }
         if (e.source != notes::NoteSource::Pad || e.track >= kTracks)
             continue;
-        const auto t = static_cast<std::size_t>(e.track);
         if (e.kind == notes::NoteKind::On)
         {
-            stoppedRepeats_ = static_cast<std::uint16_t>(stoppedRepeats_ & ~(1u << t));
-            sliceMask_ = static_cast<std::uint16_t>(sliceMask_ & ~(1u << t)); // the instrument keeps this hit's slice
-            if (heldCount_[t] < 255)
-                ++heldCount_[t];
-            velocity_[t] = e.velocity;
-            semitones_[t] = e.semitones;
-            drumNotes_[t] = e.drumNote;
-            pressure_[t] = -1;
-            sincePress_[t] = static_cast<double>(kBlockFrames - e.frame); // at the end of this block
+            rememberPress(e);
+            sliceMask_ = static_cast<std::uint16_t>(sliceMask_ & ~(1u << e.track));
+            continue;
         }
-        else if ((e.kind == notes::NoteKind::Off || e.padReleased) && heldCount_[t] > 0)
-            --heldCount_[t];
+        const bool released = e.kind == notes::NoteKind::Off || e.padReleased;
+        if (released && heldCount_[e.track] > 0)
+            --heldCount_[e.track];
+        if (pad)
+        {
+            const auto index = static_cast<std::size_t>(kTracks + e.pad);
+            auto& note = notes_[index];
+            // A re-press may already have been quantised before this block's old lift.
+            if ((heldPads_ & (1u << index)) && note.pressId == e.noteId)
+            {
+                if (released)
+                    heldPads_ &= ~(1u << index);
+                else if (e.kind == notes::NoteKind::Pressure)
+                    note.pressure = e.velocity;
+            }
+        }
     }
     std::uint16_t held = 0;
     for (int t = 0; t < kTracks; ++t)
@@ -596,7 +688,7 @@ int Ribbon::wanted(std::array<Out, kMaxOut>& out) const noexcept
         return 0;
     if (mode_ == Mode::Pitch)
     {
-        out[0] = {pitchId_, pitchOffset01(model::ribbon::pitchCents(p, bottomCents_, topCents_)), false};
+        out[0] = {pitchId_, pitchOffset01(model::ribbon::pitchCents(p, bottomCents_, topCents_, pitchMode_)), false};
         return 1;
     }
     if (mode_ != Mode::User1 && mode_ != Mode::User2)
@@ -706,11 +798,17 @@ void Ribbon::exchangeTracks(int a, int b) noexcept
         return;
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
     auto x = [i, j](auto& arr) noexcept { std::swap(arr[i], arr[j]); };
-    x(heldCount_), x(velocity_), x(semitones_), x(drumNotes_), x(pressure_), x(sincePress_), x(catchUpPpq_), x(sliceValues_);
+    x(heldCount_), x(notes_), x(sliceValues_);
+    for (auto& n : notes_)
+        n.track = static_cast<std::uint8_t>(exchangedTrack(n.track, a, b));
+    for (auto& g : gates_)
+        g.track = static_cast<std::uint8_t>(exchangedTrack(g.track, a, b));
+    for (auto* m : {&stoppedRepeats_, &deferred_, &catchUp_})
+        *m = exchangeBits(*m, a, b);
     x(sliceLock_), x(pub_), x(pubCount_), x(bend_), x(bendPub_), x(padMappingLevel_), x(padMappingWeight_);
     for (auto k : {i, j}) // each slice lock points into its own values
         sliceLock_[k].values = sliceValues_[k].data();
-    for (auto* m : {&held_, &sticky_, &targets_, &stoppedRepeats_, &deferred_, &catchUp_, &sliceMask_, &pubMask_,
+    for (auto* m : {&held_, &sticky_, &targets_, &sliceMask_, &pubMask_,
                     &retry_, &bendMask_, &bendPubMask_, &padMappingsPublished_})
         *m = exchangeBits(*m, a, b);
     changed();

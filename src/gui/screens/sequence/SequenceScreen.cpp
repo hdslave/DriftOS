@@ -9,7 +9,7 @@
 //     turning a lockable column still locks (UID-759, the shell's hold + turn); a release after such a turn does not
 //     toggle the target. A tap on a cell toggles its target; a long-press (≥ 500 ms) holds the step.
 //   - Columns 1–3 act on the targets (UID-755, SEQ-038): while targets exist the columns show the targets' value
-//     (`—` when they differ, UID-760) and a turn writes each target's lock (ParamSource::setLock, pattern step 1–128;
+//     (`—` when they differ, UID-760) and a turn writes the locks together (ParamSource::setLocks, pattern step 1–128;
 //     offsets relative to each target, counts and speeds stepped from the first); with no target the shell edits the
 //     track values, which apply to every unlocked step.
 //   - SHIFT (column 4, relative) rotates the track's triggers inside SHIFT AREA (BAR = the shown bar, ALL = the
@@ -21,7 +21,7 @@
 //     the steps outside the track's loop are dimmed and the playhead walks the track's own loop.
 //   - GENERATE (model/Generative.h): the STEP | GENERATE mode switcher inside the panel, or a tap on the strip tab,
 //     opens the dedicated GENERATE screen (track.generate). When GENERATE is active on the track, the grid shows the
-//     rhythm that will play and a status pill shows the active Euclidean / Wogglebug patch.
+//     rhythm that will play and the status line shows the active Euclidean / Wogglebug patch.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
 #include "gui/screens/sequence/SequenceView.h"
@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -158,8 +159,10 @@ public:
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
-        const_cast<SequenceBody*>(this)->sync(ctx.nowMs);
         const auto& v = view();
+        syncSelection(v);
+        syncHold(ctx.nowMs);
+        drawnPlaying_ = host_ != nullptr && host_->state().playing;
         const auto& m = model(ctx.nowMs, v);
         StepGrid::draw(dl, ctx, m);
         const bool showConditions = host_ != nullptr && host_->state().shift;
@@ -173,28 +176,16 @@ public:
         const auto& row = slices != 0 ? kSliceRow : kBottomRow;
         const bool canRandomize = v.sliceCount > 1 && (slices & barSteps()) != 0;
         const int genFocus = canRandomize ? 5 : 4;
-        if (! showConditions && v.generative)
-        {
-            char badge[64];
-            char mod[28]{};
-            if (v.genWoggle > 0)
-                std::snprintf(mod, sizeof mod, " \xC2\xB7 WOGGLE %d%%", v.genWoggle);
-            else if (v.genBurst > 0)
-                std::snprintf(mod, sizeof mod, " \xC2\xB7 BURST %d%%", v.genBurst);
-            const auto* part = v.genPart == 0 ? "" : kGenPartNames[std::clamp(v.genPart, 0, 3)];
-            std::snprintf(badge, sizeof badge, "%.*s %d/%d%s%s \xC2\xB7 %s%s", static_cast<int>(v.genCell.size()),
-                          v.genCell.data(), v.genHits, v.genLength, v.genPart == 0 ? "" : " ", part,
-                          kGenRouteNames[std::clamp(v.genRoute, 0, 2)], mod);
-            dl.text(kModeSwitch.x - 16, CapMid {kModeSwitch.y + kModeSwitch.h * 0.5f}, Align::Right,
-                    TextStyleId::Caption, m.colour, badge);
-        }
         if (! showConditions)
+        {
+            drawStatus(dl, ctx, v, m);
             drawModeSwitch(dl, ctx, kModeSwitch, v.generative, m.colour, focus_ == genFocus);
+        }
 
         SegmentedModel type {kTypes, triggerType(), 0, "TRIGGER TYPE", 0, focus_ == 0};
         Segmented::draw(dl, ctx, row.triggerType, type);
         const int count = base::barCount(m.length);
-        const int bank = barBankStart();
+        const int bank = barBankStart(v);
         const auto items = barLabels(count, bank);
         const auto available = std::max(0, count - bank);
         drawnBars_ = {bank, static_cast<int>(items.size()), available};
@@ -209,15 +200,21 @@ public:
                                               focus_ == 4 && canRandomize, "SLICES"});
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
-        return targets_.any() || (host_ != nullptr && host_->state().playing) || sliceGridSize() != drawnSliceCount_;
+        if (host_ == nullptr)
+            return false;
+        const auto& st = host_->state();
+        return st.playing || drawnPlaying_ || bar() + 1 != model_.bar || st.patternTrackScope() != scope_ ||
+               holdDue(nowMs) || (flashTargets_ != 0 && flashOn(nowMs) != (model_.flashing != 0)) ||
+               sliceGridSize() != drawnSliceCount_;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
+        syncSelection(controls());
         if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
         {
             stepKey(hal::indexOf(e.control), e.kind == Kind::Press);
@@ -254,12 +251,22 @@ public:
         host_->open("track.generate");
         return true;
     }
+    // The shell resolves the strip before every draw and encoder event, including turns between frames.
+    const StripSpec* contextualStrip() const override
+    {
+        if (host_ != nullptr && (host_->state().shift || host_->state().stepHeld > 0 || targets_.any()))
+        {
+            strip_ = controls();
+            syncSelection(strip_);
+        }
+        return nullptr;
+    }
     const ColumnSpec* stripSpec(std::string_view key) const override
     {
         return key == "seq.shift"        ? &kShiftColumn
                : key == "seq.reset"      ? &kResetColumn
                : key == "seq.rate"       ? &kRateColumn
-               : key == "seq.loopLength" ? (view().maxBars > kBarsPerBank ? &kLoopColumn : &kStockLoopColumn)
+               : key == "seq.loopLength" ? (strip_.maxBars > kBarsPerBank ? &kLoopColumn : &kStockLoopColumn)
                                          : nullptr;
     }
     void stripColumn(int column, ParamColumnModel& c) const override
@@ -271,24 +278,26 @@ public:
         const int held = host_->state().heldPatternStep();
         if (held > 0)
         {
-            if (countColumn(column) && ! c.locked)
-                c.value = targetValue(column, held - 1, &view());
+            if ((column == 0 || countColumn(column)) && ! c.locked)
+                c.value = targetValue(column, held - 1);
             return;
         }
         if (targets_.none())
             return;
-        const auto* counts = countColumn(column) ? &view() : nullptr;
         float first = 0;
         bool mixed = false;
         int n = 0;
         for (int i = 0; i < base::kStepsPerPattern; ++i)
             if (targets_[i])
             {
-                const float v = targetValue(column, i, counts);
+                const float v = targetValue(column, i);
                 if (n++ == 0)
                     first = v;
                 else if (v != first)
+                {
                     mixed = true;
+                    break;
+                }
             }
         c.value = first;
         if (mixed)
@@ -311,8 +320,8 @@ public:
         if (host_ == nullptr)
             return false;
         const bool held = host_->state().stepHeld > 0;
-        if (held && ! countColumn(column))
-            return false; // the shell handles the other held step locks
+        if (held && (column >= kTargetColumns || ! spec.lockable))
+            return false;
         const int track = host_->state().selectedTrack - 1;
         if (column == kColShift) // SHIFT (SEQ-036)
         {
@@ -323,20 +332,20 @@ public:
         const auto steps = held ? host_->state().heldPatternSteps() : targets_;
         if (column >= kTargetColumns || steps.none())
             return false; // no target: the shell edits the track value
-        // Held steps move from their own sounding counts. Touch targets share the first count or speed.
-        const auto* counts = countColumn(column) ? &view() : nullptr;
+        // Held steps and offsets move independently. Touch targets share the first value otherwise.
         const std::string_view key = columnKey(column);
         const auto scope = host_->state().trackScope();
-        float first = 0;
-        bool seen = false;
+        std::array<ParamSource::LockEdit, base::kStepsPerPattern> edits;
+        std::size_t count = 0;
+        float next = 0;
         for (int i = 0; i < base::kStepsPerPattern; ++i)
             if (steps[i])
             {
-                const float own = targetValue(column, i, counts);
-                if (! seen)
-                    first = own, seen = true;
-                host_->values().setLock(key, scope, i + 1, spec.step(held || column == 0 ? own : first, detents, fine));
+                if (count == 0 || held || column == 0)
+                    next = spec.step(targetValue(column, i), detents, fine);
+                edits[count++] = {key, i + 1, next};
             }
+        host_->values().setLocks(scope, {edits.data(), count});
         return true;
     }
 
@@ -353,7 +362,7 @@ private:
     {
         if (c.spec != &kResetColumn && c.spec != &kRateColumn && ! isLoopColumn(c.spec))
             return false;
-        const auto& v = view();
+        const auto& v = strip_;
         if (c.spec == &kResetColumn)
             c.value = static_cast<float>(v.reset);
         else if (c.spec == &kRateColumn)
@@ -372,7 +381,7 @@ private:
     {
         if (host_ == nullptr || (&spec != &kResetColumn && &spec != &kRateColumn && ! isLoopColumn(&spec)))
             return false;
-        const auto& v = view();
+        const auto& v = strip_;
         const int track = host_->state().selectedTrack - 1;
         if (&spec == &kResetColumn)
             host_->command({"seq.reset", track, std::clamp(v.reset + detents, 0, kResets - 1), 0});
@@ -390,11 +399,37 @@ private:
         const auto* v = host_ != nullptr ? host_->viewAs<SequenceView>("sequence") : nullptr;
         return v != nullptr ? *v : kEmpty;
     }
-    int barCount() const noexcept { return base::barCount(view().length); }
-    // SHIFT shows BAR5–BAR8; not in BAR MODE 4 BARS, whose patterns have four bars at most.
-    int barBankStart() const noexcept
+    const SequenceControls& controls() const noexcept
     {
-        return host_ != nullptr && host_->state().shift && view().maxBars > kBarsPerBank ? kBarsPerBank : 0;
+        const auto* v = host_ != nullptr ? host_->viewAs<SequenceControls>("sequence.controls") : nullptr;
+        if (v != nullptr)
+            return *v;
+        return view();
+    }
+
+    void syncSelection(const SequenceControls& v) const
+    {
+        if (host_ == nullptr)
+            return;
+        auto& st = host_->state();
+        if (scope_ == st.patternTrackScope() && project_ == v.projectGeneration)
+            return;
+        scope_ = st.patternTrackScope();
+        project_ = v.projectGeneration;
+        targets_.reset();
+        pressedStepKeys_ = 0;
+        if (heldByTouch_)
+            st.setTouchStepHeld(0);
+        st.sequenceStepTouched = false;
+        heldByTouch_ = false;
+        touchStep_ = 0;
+    }
+
+    int barCount() const noexcept { return base::barCount(controls().length); }
+    // SHIFT shows BAR5–BAR8; not in BAR MODE 4 BARS, whose patterns have four bars at most.
+    int barBankStart(const SequenceControls& v) const noexcept
+    {
+        return host_ != nullptr && host_->state().shift && v.maxBars > kBarsPerBank ? kBarsPerBank : 0;
     }
     static std::span<const std::string_view> barLabels(int count, int bank) noexcept
     {
@@ -439,11 +474,17 @@ private:
         m.bar = bar() + 1;
         m.colour = padInk(h, t);
         m.muted = st.tracks[static_cast<std::size_t>((t - 1) & (base::kTracks - 1))].muted;
-        for (int n = 0; n < kStepsPerBar; ++n)
-            m.cells[static_cast<std::size_t>(n)] = v.cells[static_cast<std::size_t>(firstStep() + n)];
         m.targets = base::stepKeyBits(targets_, firstStep());
-        const bool phase = std::fmod(nowMs, 500.0) < 250.0; // target marks flash at 2 Hz (UID-755)
-        m.flashing = phase ? m.targets : 0;
+        // Only visible trigger marks flash. A selected rest still has its steady grid halo.
+        flashTargets_ = m.targets;
+        for (int n = 0; n < kStepsPerBar; ++n)
+        {
+            auto& cell = m.cells[static_cast<std::size_t>(n)];
+            cell = v.cells[static_cast<std::size_t>(firstStep() + n)];
+            if (cell.kind == StepKind::Empty)
+                flashTargets_ &= static_cast<std::uint16_t>(~(1u << n));
+        }
+        m.flashing = flashOn(nowMs) ? flashTargets_ : 0;
         m.heldSteps = base::stepKeyBits(st.heldPatternSteps(), firstStep());
         m.outside = 0; // POLYMETER: the steps outside a loop of the track's own are dimmed
         if (v.loopStart > 0 || v.loopLength < v.length)
@@ -471,17 +512,62 @@ private:
         const auto& ids = host_ != nullptr && host_->state().shift ? kShiftColumnIds : kColumnIds;
         return ids[static_cast<std::size_t>(k)];
     }
-    // An unlocked generated step starts its first CNT edit from the burst shown in the grid.
-    float targetValue(int k, int step, const SequenceView* counts = nullptr) const
+    // Match playback precedence. Only unlocked burst counts need the generated grid.
+    float targetValue(int k, int step) const
     {
         const std::string_view key = columnKey(k);
         const auto scope = host_->state().trackScope();
         float v = 0;
         if (host_->values().lockOf(key, scope, step + 1, v))
             return v;
-        if (counts != nullptr && counts->generative)
-            return static_cast<float>(counts->cells[static_cast<std::size_t>(step)].retrigCount);
+        const auto i = static_cast<std::size_t>(step);
+        if (k == 0 && strip_.offsets[i] != 0)
+            return strip_.offsets[i];
+        if (countColumn(k))
+        {
+            if (strip_.counts[i] != 0)
+                return strip_.counts[i];
+            if (strip_.hasBursts)
+            {
+                // Snapshot sounding counts once per strip update, including a turn on several held steps.
+                const auto& grid = view();
+                for (std::size_t s = 0; s < grid.cells.size(); ++s)
+                    strip_.counts[s] = static_cast<std::uint8_t>(grid.cells[s].retrigCount);
+                strip_.hasBursts = false;
+                return strip_.counts[i];
+            }
+        }
         return host_->values().get(key, scope);
+    }
+
+    void drawStatus(DrawList& dl, const UiContext& ctx, const SequenceView& v, const StepGridModel& m) const
+    {
+        constexpr CapMid mid{kModeSwitch.y + kModeSwitch.h * 0.5f};
+        if (v.generative)
+        {
+            char woggle[24]{}, burst[24]{}, badge[96];
+            if (v.genWoggle > 0)
+                std::snprintf(woggle, sizeof woggle, " \xC2\xB7 WOGGLE %d%%", v.genWoggle);
+            if (v.genBurst > 0)
+                std::snprintf(burst, sizeof burst, " \xC2\xB7 BURST %d%%", v.genBurst);
+            const auto* part = v.genPart == 0 ? "" : kGenPartNames[std::clamp(v.genPart, 0, 3)];
+            std::snprintf(badge, sizeof badge, "%.*s %d/%d%s%s \xC2\xB7 %s%s%s", static_cast<int>(v.genCell.size()),
+                          v.genCell.data(), v.genHits, v.genLength, v.genPart == 0 ? "" : " ", part,
+                          kGenRouteNames[std::clamp(v.genRoute, 0, 2)], woggle, burst);
+            dl.fill({StepGrid::kCellX0, kModeSwitch.y + 16, 5, 24}, m.colour, 2);
+            dl.text(StepGrid::kCellX0 + 16, mid, Align::Left, TextStyleId::Label, ctx.palette.text1, badge);
+        }
+        if (targets_.any())
+        {
+            const int total = static_cast<int>(targets_.count());
+            const int visible = std::popcount(m.targets);
+            char text[40];
+            if (visible == total)
+                std::snprintf(text, sizeof text, "%d SELECTED", total);
+            else
+                std::snprintf(text, sizeof text, "%d SELECTED \xC2\xB7 %d HERE", total, visible);
+            dl.text(kModeSwitch.x - 20, mid, Align::Right, TextStyleId::Label, ctx.palette.accent, text);
+        }
     }
 
     // The gap above the timing ruler keeps both values legible without hiding slice and repeat labels.
@@ -549,7 +635,7 @@ private:
             break;
         case 1:
         {
-            const int bank = barBankStart();
+            const int bank = barBankStart(controls());
             const int available = barCount() - bank;
             if (available > 0)
             {
@@ -638,13 +724,14 @@ private:
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kUp)
         {
-            if (touchStep_ > 0)
+            if (host_->state().sequenceStepTouched && touchStep_ > 0)
             {
                 if (heldByTouch_)
                     host_->state().setTouchStepHeld(0);
-                else
+                else if (! holdDue(ctx.nowMs))
                     toggleTarget(touchStep_);
             }
+            host_->state().sequenceStepTouched = false;
             touchStep_ = 0;
             heldByTouch_ = false;
             pressed_ = -1;
@@ -661,6 +748,7 @@ private:
         if (const int n = StepGrid::stepAt(x, y); n > 0)
         {
             touchStep_ = firstStep() + n;
+            host_->state().sequenceStepTouched = true;
             touchAtMs_ = ctx.nowMs;
             heldByTouch_ = false;
             return true;
@@ -706,12 +794,15 @@ private:
         return true;
     }
 
-    // --- per frame: long-press hold ---
-    void sync(double nowMs)
+    static bool flashOn(double nowMs) noexcept { return std::fmod(nowMs, 500.0) < 250.0; } // 2 Hz (UID-755)
+    bool holdDue(double nowMs) const noexcept
     {
-        if (host_ == nullptr)
-            return;
-        if (touchStep_ > 0 && ! heldByTouch_ && nowMs - touchAtMs_ >= kLongPressMs)
+        return host_ != nullptr && host_->state().sequenceStepTouched && touchStep_ > 0 && ! heldByTouch_ &&
+               nowMs - touchAtMs_ >= kLongPressMs;
+    }
+    void syncHold(double nowMs) const
+    {
+        if (holdDue(nowMs))
         {
             heldByTouch_ = true;
             host_->state().setTouchStepHeld(touchStep_); // a long-press holds the step
@@ -720,13 +811,17 @@ private:
 
     ScreenHost* host_;
     mutable StepGridModel model_ {};
-    base::StepMask targets_; // bit s = pattern step s (0-based) is a target
+    mutable SequenceControls strip_;
+    mutable std::uint16_t scope_ = 0, flashTargets_ = 0;
+    mutable std::uint64_t project_ = 0;
+    mutable bool drawnPlaying_ = false;
+    mutable base::StepMask targets_; // bit s = pattern step s (0-based) is a target
     int focus_ = 0;             // TRIGGER TYPE has the focus on entry (mockup)
     int pressed_ = -1;
-    std::uint32_t pressedStepKeys_ = 0;
-    int touchStep_ = 0;
+    mutable std::uint32_t pressedStepKeys_ = 0;
+    mutable int touchStep_ = 0;
     double touchAtMs_ = 0;
-    bool heldByTouch_ = false;
+    mutable bool heldByTouch_ = false;
     mutable std::size_t drawnSliceCount_ = 0;
     mutable bool drewSliceRow_ = false;
     mutable BarButtons drawnBars_ {};

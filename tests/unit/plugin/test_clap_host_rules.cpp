@@ -8,6 +8,7 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "plugin/adapters/PluginInstrument.h"
+#include "plugin/clap/Events.h"
 #include "plugin/host/PluginTracks.h"
 #include "plugin/scan/Probe.h"
 
@@ -604,4 +605,28 @@ TEST_CASE("clap rules: a plug-in that cannot be activated again after a restart 
     CHECK(fx->processCalls == calls);
     CHECK(fx.delta(&P::starts) == 1);
     fx.checkInTurn();
+}
+
+TEST_CASE("CLAP output: refuse short gestures and note ends without queueing them", "[plugin][project-io]")
+{
+    plugin::clap::OutputEvents events;
+    const auto* list = events.list();
+    const auto check = [&](auto event, std::uint16_t type) {
+        events.clear();
+        event.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        event.header.type = type;
+        event.header.size = sizeof(clap_event_header_t);
+        CHECK_FALSE(list->try_push(list, &event.header));
+        event.header.size = sizeof(event) - 1;
+        CHECK_FALSE(list->try_push(list, &event.header));
+        CHECK(events.paramCount() == 0);
+        CHECK(events.noteEnds() == 0);
+        event.header.size = sizeof(event);
+        REQUIRE(list->try_push(list, &event.header));
+        CHECK(events.paramCount() + events.noteEnds() == 1);
+    };
+    check(clap_event_param_value_t {}, CLAP_EVENT_PARAM_VALUE);
+    check(clap_event_param_gesture_t {}, CLAP_EVENT_PARAM_GESTURE_BEGIN);
+    check(clap_event_param_gesture_t {}, CLAP_EVENT_PARAM_GESTURE_END);
+    check(clap_event_note_t {}, CLAP_EVENT_NOTE_END);
 }

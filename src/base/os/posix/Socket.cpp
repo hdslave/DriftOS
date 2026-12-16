@@ -65,6 +65,7 @@ std::vector<NetInterface> networkInterfaces()
             continue;
         NetInterface& ni = find(a->ifa_name);
         ni.up = (a->ifa_flags & IFF_UP) != 0;
+        ni.running = (a->ifa_flags & IFF_RUNNING) != 0;
         ni.loopback = (a->ifa_flags & IFF_LOOPBACK) != 0;
         if (a->ifa_addr->sa_family == AF_INET)
         {

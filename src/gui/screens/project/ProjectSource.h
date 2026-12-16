@@ -69,7 +69,7 @@ public:
     virtual std::string validateName(std::string_view utf8) const = 0;
     virtual void create(const std::string& name, std::function<void(bool ok, std::string error)> done) = 0;
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
-                      std::function<void(bool ok, std::string error, std::vector<std::string> missing)> done) = 0;
+                      std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;
     // `done`: why it failed, or, when it saved, what the user should know (empty: nothing; the screen shows "Saved").
     virtual void save(SaveTarget, const std::string& name, std::function<void(float)> progress,
                       std::function<void(bool ok, std::string message)> done) = 0;

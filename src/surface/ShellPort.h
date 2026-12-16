@@ -43,6 +43,7 @@ public:
     virtual int selectedTrack() const = 0;
     virtual void selectTrack(int track0) = 0;
     virtual base::BarSelection& barSelection() { return bars_; }
+    virtual bool sequenceStepHeld() const { return false; }
     virtual int stepEntry() const { return 0; }
     // True while the held physical step key `key` (1–16) was used for a touch-screen edit (lock, lock-end).
     virtual bool stepKeyEdited(int /*key*/) const { return false; }
@@ -60,7 +61,9 @@ public:
     virtual long long knobSteps(int /*knob0*/) const { return 0; }
     // USB STOP held: safely eject the removable media (BM; needs the platform's safeEject capability).
     virtual void safeEject() {}
-    // SHIFT + USB STOP held 1.5 s: save and return to the boot menu.
+    // A dialog owns BACK. Only a session launched by the boot menu can defer it for a hold.
+    virtual bool canHoldBackToExit() const { return false; }
+    // SHIFT + BACK held 2 s or SHIFT + USB STOP held 1.5 s.
     virtual void exitToBootmenu() {}
 
 private:

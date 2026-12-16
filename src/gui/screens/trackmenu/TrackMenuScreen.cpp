@@ -6,9 +6,8 @@
 // recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the AUTOMATION bar.
 // The cards, SEQUENCE and AUTOMATION span x 32…1248, the width of the header's actions. The cards
 // are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
-// thumbnail line: a drag from a device's top 44 lpx moves it, a tap on that band's right 44 lpx toggles its bypass,
-// any other tap opens it; the place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill,
-// no dashes.
+// thumbnail line. Drag the grip to move a device. Tap anywhere on it to open it or, in BYPASS mode, toggle bypass.
+// The place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
@@ -95,10 +94,9 @@ constexpr RectF midiFxTile(int slot) noexcept
     return {608 + 216 * static_cast<float>(slot), 448, 208, 88};
 }
 constexpr RectF kSynthPreset {156, 168, 284, 32};
-// The device chain's devices: four fit the card (8 lpx inside its edges); the top band (kChipGrip, the touch minimum)
-// drags a device and its right end (kChipLamp wide) toggles BYPASS.
+// Four devices fit the card (8 lpx inside its edges). Only the top-left grip starts a reorder.
 constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
-constexpr float kChipGrip = 44, kChipLamp = 44;
+constexpr float kChipGripWidth = 74, kChipGripHeight = 44;
 // A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
 // 2 px or more: on a unit, most taps moved up to 15 px and a few more than 20. A touch stays a tap on the device it went
 // down on until it has moved kDragSlop; only then does it drag a device or scroll the chain.
@@ -671,7 +669,7 @@ private:
 
     struct RackTouch
     {
-        bool active = false, dragged = false, grip = false, bypass = false;
+        bool active = false, dragged = false, grip = false;
         int scene = 0, track = 0, position = -1, target = -1;
         float x = 0, y = 0, scroll = 0;
         std::uint32_t revision = 0;
@@ -714,9 +712,9 @@ private:
         if (phase == touch::kDown)
         {
             const bool hit = x >= layout.left() && x < layout.right() && contains(r, x, y);
-            const bool top = hit && y < r.y + kChipGrip && ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
-            const bool lamp = top && x >= r.right() - kChipLamp;
-            rackTouch_ = {true, false, top && ! lamp, lamp, state().scene, state().selectedTrack,
+            const bool grip = hit && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight &&
+                              ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            rackTouch_ = {true, false, grip, state().scene, state().selectedTrack,
                           hit ? pos : -1, -1, x, y, layout.scroll, revision};
             return true;
         }
@@ -777,7 +775,7 @@ private:
         }
         const auto slot = slots[static_cast<std::size_t>(gesture.position)];
         const bool empty = fxIsNone(fxSlotOf(v, slot).effect);
-        if (! empty && (gesture.bypass || state().bypassMode))
+        if (! empty && state().bypassMode)
             return host_->command({"fx.toggleBypass", static_cast<int>(slot), state().scene - 1, state().selectedTrack - 1});
         openRack(slot, empty);
         return true;
@@ -836,8 +834,6 @@ private:
                 if (state().stepHeld > 0 && hasLock(sv.columns))
                     dl.fill({r.x + 8, r.y + 28, 8, 8}, p.mod, 2);
             }
-            if (r.right() <= right && r.right() - 20 >= left)
-                dl.fill({r.right() - 20, r.y + 8, 12, 12}, sv.bypass ? p.warn : p.accent, 6);
             if (centre - 18 >= left && centre + 18 <= right)
             {
                 const auto icon = sv.icon.empty() ? iconIdFor(sv.effect) : sv.icon;

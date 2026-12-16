@@ -99,6 +99,13 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     if (m.mute || m.solo)
         dl.fill(r, face);
+    // Keep selection outside the meter and mute/solo pad. LIGHT already outlines its meters in grey.
+    if (m.selected)
+    {
+        constexpr float px = 1.6f; // one panel pixel
+        const auto ink = p.outlined ? theme::withOpacity(p.accent, 0.5f) : theme::withOpacity(p.text1, 0.3f);
+        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, ink, px, tk::radiusS);
+    }
     if (! m.midi || m.showMidiSend)
     {
         constexpr float radius = kClassicSendRadius, cy = kClassicSendY;

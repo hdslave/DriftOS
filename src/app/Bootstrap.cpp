@@ -5,6 +5,7 @@
 #include "app/ControllerHost.h"
 #include "app/DevConsole.h"
 #include "app/Document.h"
+#include "app/DriftNetRoute.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/FirstFrameReceipt.h"
@@ -14,7 +15,6 @@
 #include "app/MidiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
-#include "app/SpanteRoute.h"
 #include "app/SampleVolumes.h"
 #include "app/SettingsValues.h"
 #include "app/StandbyHandoff.h"
@@ -25,6 +25,7 @@
 #include "app/TestTone.h"
 #include "app/UtilitySync.h"
 #include "app/WaveTables.h"
+#include "app/WebDisplay.h"
 #include "base/Log.h"
 #include "base/os/Cpu.h"
 #include "base/os/Os.h"
@@ -52,6 +53,20 @@ std::string get(const hal::PlatformSettings& s, const std::string& key, std::str
 {
     const auto it = s.find(key);
     return it == s.end() ? std::move(fallback) : it->second;
+}
+
+// Launch settings written before the rename to DriftNet keep working. A new key wins over its old spelling.
+void renameLegacySettings(hal::PlatformSettings& s)
+{
+    constexpr std::pair<const char*, const char*> kRenamed[] {
+        {"spante", "driftnet"}, {"spante_interface", "driftnet_interface"}, {"spante_tai_offset", "driftnet_tai_offset"}};
+    for (const auto& [old, current] : kRenamed)
+        if (auto it = s.find(old); it != s.end())
+        {
+            if (! s.contains(current))
+                s.emplace(current, it->second);
+            s.erase(it);
+        }
 }
 
 double getNumber(const hal::PlatformSettings& s, const std::string& key, double fallback)
@@ -137,6 +152,7 @@ int run(hal::PlatformSettings settings)
             std::fprintf(stderr, "driftos: %s: %s\n", r.error().message.c_str(), config.c_str());
             return 2;
         }
+    renameLegacySettings(settings);
 
     // Before any thread exists: termination signals become a pollable handle for the UI loop.
     base::os::TerminationRequests termination;
@@ -237,12 +253,12 @@ int run(hal::PlatformSettings settings)
     // The device callback: the engine, or a sine for a quick output check (test_tone=<Hz>).
     const double toneHz = getNumber(settings, "test_tone", 0.0);
     TestTone tone(toneHz);
-    std::unique_ptr<spante::Route> ethernet;
+    std::unique_ptr<driftnet::Route> ethernet;
     std::optional<std::string> networkOverride;
-    if (settings.contains("spante"))
+    if (settings.contains("driftnet"))
     {
-        networkOverride = get(settings, "spante");
-        audioOverrides.emplace("spante.mode", networkOverride->empty() ? "off" : *networkOverride);
+        networkOverride = get(settings, "driftnet");
+        audioOverrides.emplace("driftnet.mode", networkOverride->empty() ? "off" : *networkOverride);
     }
     std::unique_ptr<hal::AudioDevice> audio;
     // The samples (declared before the engine: the pool outlives the engine's references). $Bundle follows the
@@ -277,13 +293,16 @@ int run(hal::PlatformSettings settings)
                                           convert ? base::kEngineRate : (audio ? format.rate : request.rate),
                                           channelMap, loopLatencyFrames, audio && audio->analogLoop() != nullptr);
     auto& stretchBank = engine->engine().stretchBank();
-    auto stretchRevision = utility.revision();
-    const auto syncStretch = [&] {
+    auto machineRevision = utility.revision();
+    const auto syncMachineSettings = [&] {
+        if (auto* panel = platform.panel(); panel && panel->caps().padPressure)
+            panel->setPadCurve(static_cast<int>(std::lround(utility.get("pads.threshold", 0))),
+                               static_cast<int>(std::lround(utility.get("pads.sensitivity", 0))));
         const auto name = stretchBackend(&utility);
         if (name != stretchBank.selected())
             stretchBank.select(name);
     };
-    syncStretch();
+    syncMachineSettings();
     const auto sceneProgram = get(settings, "as1_scene_program", "changed");
     using engine::midi_rt::As1SceneProgram;
     if (sceneProgram == "hold")
@@ -305,19 +324,22 @@ int run(hal::PlatformSettings settings)
     double volumesAtMs = 0;
 
     if (auto* panel = platform.panel())
+    {
         if (auto r = engine->attachPanel(*panel); ! r) // the pads' fast path to the engine (plan §7.3)
             APP_LOG_WARN("input", "panel: %s", r.error().message.c_str());
+        else if (const auto usb = platform.storage().usbMedia(); ! usb.verified || ! usb.roots.empty())
+        {
+            // The first normal lamp frame comes after project resume and plug-in discovery.
+            panel->setLamp(hal::Control::UsbConnect, {0, 255, 0}, 255);
+            panel->commitLamps();
+        }
+    }
 
     // The document: the last project (resume), autosave, the save at shutdown. Every applied change reaches the engine
     // (EngineSync), the opened project first. Without a document (document=0): a new project in a bare command bus.
     // BAR MODE (a machine preference): the first install already plays 4 BARS' 64 steps when it is chosen.
     engine->sync().startMaxPatternSteps(maxPatternSteps(&utility));
     std::unique_ptr<edit::CommandBus> scratchBus;
-    const auto engineHook = [&](edit::CommandBus& bus)
-    {
-        bus.setApplyHook([sync = &engine->sync()](const edit::ChangeSet& c, const model::Project& p)
-                         { sync->apply(c, p); });
-    };
     if (get(settings, "document", "1") != "0" && ! paths.data.empty())
     {
         Document::Config dc;
@@ -327,23 +349,71 @@ int run(hal::PlatformSettings settings)
         dc.autosaveIdleMs = getNumber(settings, "autosave_interval", 60.0) * 1000.0;
         dc.threads = &map;
         document = std::make_unique<Document>(std::move(dc));
-        engineHook(document->bus());
-        const auto nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
-        for (const auto& line : document->start(nowMs))
-            APP_LOG_INFO("doc", "%s", line.c_str());
     }
     else
         scratchBus = std::make_unique<edit::CommandBus>();
     auto& bus = document ? document->bus() : *scratchBus;
-    if (! document)
-        engineHook(bus);
+    bus.setApplyHook([sync = &engine->sync()](const edit::ChangeSet& c, const model::Project& p)
+                     { sync->apply(c, p); });
+
+    // Finish USB discovery on the unit before audio starts. Even a worker's directory walks, probe processes
+    // and cache sync can disrupt playback. The pickers and project recall share this scan for the session.
+    std::unique_ptr<PluginHost> plugins;
+    if (get(settings, "plugins", "1") != "0")
+    {
+        PluginHost::Options o;
+        o.lv2Paths = plugin::lv2::defaultSearchPaths();
+        const double ceiling = getNumber(settings, "plugin_dsp_ceiling", unit ? 80.0 : 0.0);
+        const double maxActive = getNumber(settings, "plugin_max_active", unit ? 8.0 : 0.0);
+        if (ceiling > 0.0 && ceiling <= 100.0)
+            o.dspCeiling = static_cast<float>(ceiling / 100.0);
+        if (maxActive > 0.0 && maxActive <= 1024.0)
+            o.maxActive = static_cast<int>(maxActive);
+        o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
+        o.scan.workDir = paths.temp;
+        o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
+        o.scan.abi.unit = unit;
+        // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
+        // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
+        // same standard, created when the first one is saved).
+        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
+        {
+            const auto folder = std::filesystem::path(root) / "Plugins";
+            std::error_code ec;
+            std::filesystem::create_directories(folder, ec);
+            o.installFolder = folder.string();
+            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
+            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
+            o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
+            o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
+        }
+        if (! settingsFile.empty())
+            o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
+        if (document) // the states the session writes, beside the document's autosave and resume state
+            o.sessionFolder = (document->systemDir() / "plugin-session").string();
+        plugins = std::make_unique<PluginHost>(
+            clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
+            [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
+        if (get(settings, "plugin_scan", unit ? "boot" : "lazy") == "boot")
+            plugins->scanAtBoot();
+    }
+
+    // Start the project's early-exit watch after discovery. Slow probes must not consume its recovery window.
+    if (document)
+    {
+        const auto nowMs = static_cast<double>(base::os::monotonicNs()) / 1e6;
+        for (const auto& line : document->start(nowMs))
+            APP_LOG_INFO("doc", "%s", line.c_str());
+        if (plugins) // a user SAVE writes the live plug-in states first, then the bundle gets the ones it names
+            plugins->attach(*document);
+    }
     if (engine->sync().stats().scenes == 0) // start() opened nothing through the bus: install the project as it is
         engine->sync().installProject(bus.project());
 
     if (audio)
     {
         const bool timing = internalCodecs && get(settings, "audio_diagnostics", "0") == "1";
-        plugin::clap::Instance::setProcessTiming(timing); // before any plug-in is mounted (the host comes later)
+        plugin::clap::Instance::setProcessTiming(timing); // before the first frame mounts any plug-ins
         const char* renderMode = "test tone";
         if (toneHz <= 0)
         {
@@ -369,8 +439,8 @@ int run(hal::PlatformSettings settings)
         }
         if (toneHz <= 0 && (unit || networkOverride))
         {
-            ethernet = std::make_unique<spante::Route>(format.periodFrames, map, get(settings, "spante_interface"),
-                                                       get(settings, "spante_tai_offset"), unit);
+            ethernet = std::make_unique<driftnet::Route>(format.periodFrames, map, get(settings, "driftnet_interface"),
+                                                       get(settings, "driftnet_tai_offset"), unit);
             ethernet->frame(utility, networkOverride);
             engine->engine().setTrackTap(&ethernet->tap);
         }
@@ -429,7 +499,7 @@ int run(hal::PlatformSettings settings)
     // MIDI ports and PRO DJ LINK (midi=0: none).
     std::unique_ptr<MidiHost> midi;
     if (get(settings, "midi", "1") != "0")
-        midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus);
+        midi = std::make_unique<MidiHost>(platform.midi(), *engine, map, utility, &bus, platform.network());
     // The MIDI controllers (ports whose ROLE is CONTROLLER drive the logical controls).
     ControllerHost controllers(midi.get(), utility);
     // KEYBOARD MAP: the user's key bindings live in the preferences.
@@ -438,46 +508,6 @@ int run(hal::PlatformSettings settings)
         keys->restore(utility.text("keyboard.map"));
     std::uint64_t keysSaved = keys != nullptr ? keys->revision() : 0;
 
-    // PLUGIN tracks' CLAP plug-ins (plugins=0: none). The scan runs when the first PLUGIN track needs it.
-    std::unique_ptr<PluginHost> plugins;
-    if (get(settings, "plugins", "1") != "0")
-    {
-        PluginHost::Options o;
-        o.lv2Paths = plugin::lv2::defaultSearchPaths();
-        const double ceiling = getNumber(settings, "plugin_dsp_ceiling", unit ? 80.0 : 0.0);
-        const double maxActive = getNumber(settings, "plugin_max_active", unit ? 8.0 : 0.0);
-        if (ceiling > 0.0 && ceiling <= 100.0)
-            o.dspCeiling = static_cast<float>(ceiling / 100.0);
-        if (maxActive > 0.0 && maxActive <= 1024.0)
-            o.maxActive = static_cast<int>(maxActive);
-        o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
-        o.scan.workDir = paths.temp;
-        o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
-        o.scan.abi.unit = unit;
-        // <shared>/Plugins first (named after no app: on the unit the stick's root under the boot menu, else
-        // /root/data; the desktop's data folder), then the CLAP paths. User presets: <shared>/Presets/Plugins (the
-        // same standard, created when the first one is saved).
-        if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
-        {
-            const auto folder = std::filesystem::path(root) / "Plugins";
-            std::error_code ec;
-            std::filesystem::create_directories(folder, ec);
-            o.installFolder = folder.string();
-            o.searchPaths.insert(o.searchPaths.begin(), o.installFolder);
-            o.lv2Paths.insert(o.lv2Paths.begin(), o.installFolder);
-            o.scan.documentationFolder = std::filesystem::path(root) / "PluginDocs";
-            o.presetsFolder = (std::filesystem::path(root) / "Presets" / "Plugins").string();
-        }
-        if (! settingsFile.empty())
-            o.scan.cacheFile = (settingsFile.parent_path() / "plugin-scan.cache").string();
-        if (document) // the states the session writes, beside the document's autosave and resume state
-            o.sessionFolder = (document->systemDir() / "plugin-session").string();
-        plugins = std::make_unique<PluginHost>(
-            clapLibraries, engine->bridge(), engine->engine().sampleRate(), bus,
-            [&document] { return document ? document->bundle() : std::filesystem::path {}; }, std::move(o));
-        if (document) // a user SAVE writes the live plug-in states first, then the bundle gets the ones it names
-            plugins->attach(*document);
-    }
     // A track exchange moves the two tracks' plug-ins with them (the engine moves their instruments in the same block).
     int pluginExchange = 0;
     if (plugins)
@@ -514,6 +544,7 @@ int run(hal::PlatformSettings settings)
     AnalogFilterCv filterCv;
     auto* filterBoard = audio ? audio->analogLoop() : nullptr;
     const bool hasCvWriter = filterBoard && filterCv.start(map, engine->engine(), *filterBoard);
+    WebDisplay web(map, unit ? "eth0" : get(settings, "network_interface"));
     std::unique_ptr<GuiHost> gui;
     if (get(settings, "gui", "1") != "0")
     {
@@ -534,13 +565,14 @@ int run(hal::PlatformSettings settings)
         context.platform = &platform;
         context.settings = &utility;
         context.audioOverrides = std::move(audioOverrides);
-        context.spanteStatus = [&ethernet] { return ethernet ? ethernet->status() : std::string("NO ENGINE"); };
+        context.driftnetStatus = [&ethernet] { return ethernet ? ethernet->status() : std::string("NO ENGINE"); };
         context.midi = midi.get();
         context.extAudio = extAudio.get();
         context.controllers = &controllers;
         context.keys = keys;
         context.strip = &strip;
         context.power = &power;
+        context.webDisplay = &web;
         context.plugins = plugins.get();
         // Built-in effect presets live beside the shared plug-in presets.
         if (const auto& root = paths.shared.empty() ? paths.data : paths.shared; ! root.empty())
@@ -550,12 +582,30 @@ int run(hal::PlatformSettings settings)
         if (unit && ! bootStick.empty())
             context.exitToBootmenu = [&exitToBootmenu] { exitToBootmenu = true; };
         gui = std::make_unique<GuiHost>(bus, engine.get(), atlas, settingsFile, context);
+        if (const auto warning = document ? document->recoveryWarning() : std::string {}; ! warning.empty())
+        {
+            gui::MessageRequest notice;
+            notice.icon = gui::glyph::Kind::Caution;
+            notice.title = "PROJECT RECOVERY";
+            notice.lines = {warning};
+            notice.buttons = {{"OK", gui::ButtonStyle::Primary}};
+            gui->shell().showMessage(std::move(notice));
+        }
         gui->setFrameDiagnostics(get(settings, "audio_diagnostics", "0") == "1"); // the "gui" lines at quit
         const auto now = [] { return static_cast<double>(base::os::monotonicNs()) / 1e6; };
         if (extAudio)
             extAudio->setNotice([&gui](const std::string& text) { gui->shell().showToast(text); });
-        loop.setTouchHook([&gui, now](const hal::TouchEvent& t) { gui->touch(t, now()); });
-        loop.setDrawHook([&gui, now](hal::RenderSurface& s) { return gui->frame(s, now()); });
+        loop.setTouchHook([&gui, &web, now](const hal::TouchEvent& t) {
+            web.localTouch(*gui, t);
+            gui->touch(t, now());
+        });
+        loop.setDrawHook([&gui, &web, now](hal::RenderSurface& s) {
+            web.pump(*gui);
+            const bool drew = gui->frame(s, now());
+            if (! drew)
+                web.capture(*gui); // a browser can join while the local screen is idle
+            return drew;
+        });
         loop.setIdlePredicate([&gui] { return gui->canIdle(); });
         gui->shell().setDspLoadSource(
             [&audio]
@@ -703,7 +753,8 @@ int run(hal::PlatformSettings settings)
                 if (const auto notice = thermal.poll(nowMs, [&] { return platform.sensors().socTemperatureC(); }))
                     gui->shell().showToast(*notice);
             const bool standbyRequested = standby.takeRequest();
-            const bool menuRequested = std::exchange(exitToBootmenu, false);
+            // A later input in the same batch can arm a take after the exit was accepted.
+            const bool menuRequested = std::exchange(exitToBootmenu, false) && gui && gui->allowBootmenuExit();
             if (standbyRequested || menuRequested)
             {
                 const bool byKey = std::exchange(standbyByKey, false);
@@ -722,9 +773,12 @@ int run(hal::PlatformSettings settings)
                     auto result = saveForHandoff();
                     persistFailed = ! result;
                     // The UI thread cannot consume a release event while it is saving. The reader still can.
-                    if (result && byKey && standby.preservePanel() &&
-                        (! platform.panel() || ! platform.panel()->powerHeld()))
-                        return base::Result<void>::failure("POWER released during save");
+                    if (result && byKey && standby.preservePanel())
+                    {
+                        const auto* panel = platform.panel();
+                        if (! panel || ! panel->powerHeld())
+                            return base::Result<void>::failure("POWER released during save");
+                    }
                     return result;
                 };
                 const auto r = standbyRequested ? standby.prepare(persist, byKey) : saveForHandoff();
@@ -777,10 +831,10 @@ int run(hal::PlatformSettings settings)
                 midi->frame(nowMs);
             if (extAudio)
                 extAudio->frame(nowMs);
-            if (stretchRevision != utility.revision())
+            if (machineRevision != utility.revision())
             {
-                syncStretch();
-                stretchRevision = utility.revision();
+                syncMachineSettings();
+                machineRevision = utility.revision();
             }
             stretchBank.collect();
             utilitySync.frame();

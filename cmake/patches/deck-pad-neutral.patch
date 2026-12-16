@@ -1,0 +1,28 @@
+diff --git a/src/deck/platforms/sp16/io/PanelCodec.h b/src/deck/platforms/sp16/io/PanelCodec.h
+--- a/src/deck/platforms/sp16/io/PanelCodec.h
++++ b/src/deck/platforms/sp16/io/PanelCodec.h
+@@ -35,7 +35,8 @@
+     std::uint16_t ceiling = 874;   // word of velocity 127 (saturation)
+     std::uint16_t contactMin = 60; // contact word of a pad that is touched
+     int thresholdStep = 1;         // PAD THRESHOLD 1…16: raises the hit threshold by (n − 1)·8 words
+-    int sensitivity = 8;           // PAD SENSITIVITY 1…16: scales the word above the floor by n/8 (8 = neutral)
++    int sensitivity = 8;           // PAD SENSITIVITY 1…16
++    int neutralSensitivity = 8;    // unity at the machine's default, double at 16
+ };
+
+ // Pressure word → linear velocity / aftertouch, as two 1024-entry tables (built on configure, one load per lookup).
+diff --git a/src/deck/platforms/sp16/io/PanelCodec.cpp b/src/deck/platforms/sp16/io/PanelCodec.cpp
+--- a/src/deck/platforms/sp16/io/PanelCodec.cpp
++++ b/src/deck/platforms/sp16/io/PanelCodec.cpp
+@@ -63,7 +63,10 @@
+     const int threshold = std::clamp<int>(c.threshold + (std::clamp(c.thresholdStep, 1, 16) - 1) * 8, 1, kWordMax);
+     release_ = std::max(1, threshold / 2);
+     const double span = std::max(1, static_cast<int>(c.ceiling) - static_cast<int>(c.floor));
+-    const double gain = std::clamp(c.sensitivity, 1, 16) / 8.0;
++    const double neutral = std::clamp(c.neutralSensitivity, 1, 15);
++    const double sensitivity = std::clamp(c.sensitivity, 1, 16);
++    const double gain = sensitivity <= neutral ? sensitivity / neutral
++                                               : 1.0 + (sensitivity - neutral) / (16.0 - neutral);
+     for (int w = 0; w <= kWordMax; ++w)
+     {
+         const auto i = static_cast<std::size_t>(w);

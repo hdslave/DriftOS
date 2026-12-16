@@ -592,3 +592,98 @@ TEST_CASE("document: a background save finishes in frame(); edits made meanwhile
         ro.setBeforeSave({});
     }
 }
+
+TEST_CASE("document: damaged projects need a new destination after open and resume", "[app][document][project-io]")
+{
+    namespace store = services::store;
+    const auto dir = scratch("recovery");
+    const auto original = dir / "Projects" / "Set.sixteen";
+    const auto copy = dir / "Projects" / "Saved.sixteen";
+    auto p = model::newProject();
+    p->settings.tempo = 139;
+    p->scenes[1].name = "Bridge";
+    p->scenes[2].name = "Verse";
+    REQUIRE(store::saveBundle(*p, original));
+    const auto source = (original / "scene-03.cbor").string();
+    const auto damaged = store::cbor::encode(store::toCbor(p->scenes[1]));
+    REQUIRE(base::os::writeFileSynced(source, damaged));
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.open(original));
+        CHECK(d.recoveryWarning().find("scene 3") != std::string::npos);
+        CHECK(d.bus().project().scenes[1].name == "Bridge");
+        CHECK(d.bus().project().scenes[2].name.empty());
+        CHECK(tempo(d) == 139);
+        int hooks = 0;
+        d.setBeforeSave([&](const fs::path&) { ++hooks; return base::Result<void> {}; });
+        CHECK_FALSE(d.save());
+        CHECK_FALSE(d.saveAs(original));
+        bool blocked = false;
+        d.saveInBackground({}, [&](base::Result<void> r) { blocked = ! r; });
+        CHECK(blocked);
+        CHECK(hooks == 0);
+        setTempo(d, 123);
+        d.shutdown();
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    REQUIRE(d.bundle() == original);
+    CHECK(tempo(d) == 123);
+    CHECK_FALSE(d.recoveryWarning().empty());
+    REQUIRE_FALSE(d.save());
+    REQUIRE(d.saveAs(copy));
+    CHECK(d.recoveryWarning().empty());
+    setTempo(d, 120);
+    REQUIRE(d.save());
+    const auto saved = store::openBundle(copy);
+    REQUIRE(saved);
+    CHECK(saved->project->settings.tempo == 120);
+    CHECK(saved->report.damaged == 0);
+    const auto untouched = base::os::readFile(source);
+    REQUIRE(untouched);
+    CHECK(untouched.value() == damaged);
+    REQUIRE(d.open(original));
+    d.newProject();
+    CHECK(d.recoveryWarning().empty());
+}
+
+TEST_CASE("document: a damaged autosave stays protected after a second restart", "[app][document][project-io]")
+{
+    namespace store = services::store;
+    const auto dir = scratch("autosave-recovery");
+    const auto original = dir / "Projects" / "Set.sixteen";
+    auto p = model::newProject();
+    p->scenes[1].name = "Keep this scene";
+    REQUIRE(store::saveBundle(*p, original));
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.open(original));
+        setTempo(d, 123);
+        d.shutdown();
+    }
+    const auto copy = store::Autosave::newerThan(dir / "System/autosave", "Set", original);
+    REQUIRE(copy);
+    REQUIRE(fs::remove(*copy / "scene-02.cbor"));
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.bundle() == original);
+        REQUIRE(tempo(d) == 123);
+        REQUIRE(d.recoveryWarning().find("scene 2") != std::string::npos);
+        REQUIRE_FALSE(d.save());
+        setTempo(d, 135);
+        d.shutdown(); // rewrites the autosave with valid checksums and a defaulted scene
+    }
+    app::Document resumed(config(dir));
+    resumed.start(0);
+    REQUIRE(tempo(resumed) == 135);
+    CHECK(resumed.recoveryWarning().find("scene 2") != std::string::npos);
+    CHECK_FALSE(resumed.save());
+    const auto intact = store::openBundle(original);
+    REQUIRE(intact);
+    CHECK(intact->project->scenes[1].name == "Keep this scene");
+    REQUIRE(resumed.saveAs(dir / "Projects" / "Recovered.sixteen"));
+    CHECK(resumed.recoveryWarning().empty());
+}

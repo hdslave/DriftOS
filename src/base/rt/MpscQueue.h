@@ -13,6 +13,15 @@
 
 namespace base::rt
 {
+namespace detail
+{
+// Subtract in the unsigned counter type first. Adjacent counters can straddle the signed boundary.
+constexpr std::ptrdiff_t sequenceDistance(std::size_t sequence, std::size_t expected) noexcept
+{
+    return static_cast<std::ptrdiff_t>(sequence - expected);
+}
+} // namespace detail
+
 template <typename T, std::size_t Capacity>
 class MpscQueue
 {
@@ -34,7 +43,7 @@ public:
         {
             auto& cell = cells_[pos & (Capacity - 1)];
             const auto seq = cell.sequence.load(std::memory_order_acquire);
-            const auto diff = static_cast<std::ptrdiff_t>(seq) - static_cast<std::ptrdiff_t>(pos);
+            const auto diff = detail::sequenceDistance(seq, pos);
             if (diff == 0)
             {
                 if (head_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed))
@@ -56,7 +65,7 @@ public:
     {
         auto& cell = cells_[tail_ & (Capacity - 1)];
         const auto seq = cell.sequence.load(std::memory_order_acquire);
-        if (static_cast<std::ptrdiff_t>(seq) - static_cast<std::ptrdiff_t>(tail_ + 1) < 0)
+        if (detail::sequenceDistance(seq, tail_ + 1) < 0)
             return false; // empty
         out = cell.value;
         cell.sequence.store(tail_ + Capacity, std::memory_order_release);

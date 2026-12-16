@@ -267,6 +267,14 @@ void SamplePool::cancel(RequestId id)
         done(Result<SampleHandle>::failure(Decoder::kCancelled), info);
 }
 
+bool SamplePool::loadingFrom(std::string_view root) const noexcept
+{
+    for (const auto& [key, flight] : inFlight_)
+        if (flight.job && ! flight.job->file.empty() && sampleUnderRoot(key.first, root))
+            return true;
+    return false;
+}
+
 float SamplePool::progress(RequestId id) const
 {
     const auto r = requests_.find(id);

@@ -6,6 +6,7 @@
 #include "app/EngineHost.h"
 #include "domain/SliceEdits.h"
 #include "domain/StepEdits.h"
+#include "domain/StepLfo.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
@@ -66,6 +67,8 @@ struct SequencePart
     explicit SequencePart(Shared& s) : sh(s) {}
     Shared& sh;
     gui::screens::SequenceView view;
+    gui::screens::SequenceControls stepControls;
+    gui::screens::GenerateControls genControls;
     gui::screens::GenerateView genView;
     base::StepMask stepCounts; // explicit counts from stored cells or RETRIGGER CNT locks
 
@@ -77,6 +80,35 @@ struct SequencePart
                    : 0;
     }
 
+    void fillStepControls(gui::screens::SequenceControls& v, const model::Pattern& pat, const model::Track& track,
+                          std::size_t ti) const
+    {
+        v.projectGeneration = sh.bus().generation();
+        v.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
+        v.maxBars = sh.maxSteps() / base::kStepsPerBar;
+        const auto loop = model::trackloop::effectiveLoop(v.length, pat.loops.start[ti], pat.loops.length[ti]);
+        v.loopStart = loop.start;
+        v.loopLength = loop.length;
+        v.rate = static_cast<int>(pat.loops.rate[ti]);
+        v.reset = static_cast<int>(pat.loops.reset);
+        v.hasBursts = track.seq.gen.enabled && track.seq.gen.burst > 0 && ! pat.generatorFrozen(ti);
+        const auto& cells = pat.cells[ti];
+        for (std::size_t i = 0; i < cells.size(); ++i)
+        {
+            v.offsets[i] = cells[i].offset;
+            v.counts[i] = cells[i].retrig;
+        }
+    }
+
+    const gui::screens::SequenceControls* sequenceControls()
+    {
+        const auto& scene = sh.project().scenes[static_cast<std::size_t>(sh.scene())];
+        const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
+        const auto ti = static_cast<std::size_t>(sh.track());
+        fillStepControls(stepControls, pat, scene.tracks[ti], ti);
+        return &stepControls;
+    }
+
     const gui::screens::SequenceView* fill()
     {
         const auto& p = sh.project();
@@ -86,8 +118,7 @@ struct SequencePart
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
         const auto& seq = track.seq;
         int slices = -1;
-        view.length = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
-        view.maxBars = sh.maxSteps() / base::kStepsPerBar;
+        fillStepControls(view, pat, track, static_cast<std::size_t>(t));
         view.programmed.reset();
         stepCounts.reset();
         view.stepOffsets.reset();
@@ -136,8 +167,9 @@ struct SequencePart
         }
         view.sliceCount = std::max(0, slices);
         view.playStep = sh.playStep(view.length, &view.playFraction);
-        fillLoop(pat, t);
-        paintGenerative(seq);
+        fillPlayhead(pat, t);
+        if (! pat.generatorFrozen(static_cast<std::size_t>(t)))
+            paintGenerative(seq);
         return &view;
     }
 
@@ -166,12 +198,13 @@ struct SequencePart
         view.genCell = cellName(spec);
         view.genLength = engine::seq::cellSteps(spec, span);
         const auto now = engine::seq::masterStep(pos.heard, pos.runStart);
-        const auto live = engine::seq::woggleAt(spec, view.genLength, now, pos.seed, pos.starts);
-        view.genHits = cellHits(spec, view.genLength, live.hitDelta);
+        const int delta = spec.woggle == 0 ? 0 : engine::seq::woggleAt(spec, view.genLength, now, pos.seed, pos.starts).hitDelta;
+        view.genHits = cellHits(spec, view.genLength, delta);
         view.genPart = spec.part;
         view.genRoute = spec.route;
         view.genWoggle = spec.woggle;
         view.genBurst = spec.burst;
+        engine::seq::RandomHalf half;
         for (int phase = 0; phase < view.loopLength; ++phase)
         {
             const int s = view.loopStart + phase;
@@ -179,7 +212,8 @@ struct SequencePart
                 continue;
             auto& cell = view.cells[static_cast<std::size_t>(s)];
             const bool stored = view.programmed[static_cast<std::size_t>(s)];
-            const auto d = engine::seq::decide(spec, stored, phase, span, cycle.advance(phase), pos.seed, pos.starts);
+            const auto d =
+                engine::seq::decide(spec, stored, phase, span, cycle.advance(phase), pos.seed, pos.starts, &half);
             if (! d.play)
                 cell.kind = StepKind::Empty;
             else if (d.bare || (d.hit && spec.route != 1 && cell.kind == StepKind::Param))
@@ -191,6 +225,48 @@ struct SequencePart
         }
     }
 
+    engine::seq::GenSpec fillControls(gui::screens::GenerateControls& v, const model::Scene& scene,
+                                      const model::Pattern& pat, std::size_t ti) const
+    {
+        v.projectGeneration = sh.bus().generation();
+        v.patternLength = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
+        namespace tl = model::trackloop;
+        const auto loop = tl::effectiveLoop(v.patternLength, pat.loops.start[ti], pat.loops.length[ti]);
+        v.loopStart = loop.start;
+        v.loopLength = loop.length;
+
+        const auto spec = engine::seq::specFrom(scene.tracks[ti].seq.gen);
+        const int span = std::max(1, v.loopLength);
+        const int effLen = engine::seq::cellSteps(spec, span);
+        v.enabled = spec.enabled;
+        v.frozen = pat.generatorFrozen(ti);
+        v.hits = spec.hits;
+        v.length = spec.length;
+        v.effectiveLength = effLen;
+        v.rotate = spec.rotate;
+        v.part = spec.part;
+        v.woggle = spec.woggle;
+        v.rate = spec.rate;
+        v.smooth = spec.smooth;
+        v.disturb = spec.disturb;
+        v.burst = spec.burst;
+        v.route = spec.route;
+        v.seed = spec.seed;
+        v.cell = spec.cell;
+        v.cellName = cellName(spec);
+
+        v.liveHits = cellHits(spec, effLen, 0);
+        return spec;
+    }
+
+    const gui::screens::GenerateControls* controls()
+    {
+        const auto& scene = sh.project().scenes[static_cast<std::size_t>(sh.scene())];
+        const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
+        fillControls(genControls, scene, pat, static_cast<std::size_t>(sh.track()));
+        return &genControls;
+    }
+
     const gui::screens::GenerateView* fillGenerate()
     {
         const auto& p = sh.project();
@@ -198,17 +274,14 @@ struct SequencePart
         const auto& pat = scene.patterns[static_cast<std::size_t>(sh.pattern())];
         const int t = sh.track();
         const auto& track = scene.tracks[static_cast<std::size_t>(t)];
-        const auto& gen = track.seq.gen;
-
-        genView = {};
-        genView.projectGeneration = sh.bus().generation();
-        genView.patternLength = std::clamp(sh.playedSteps(pat.length), base::kMinPatternSteps, base::kStepsPerPattern);
-        namespace tl = model::trackloop;
         const auto ti = static_cast<std::size_t>(t);
-        const auto loop = tl::effectiveLoop(genView.patternLength, pat.loops.start[ti], pat.loops.length[ti]);
-        genView.loopStart = loop.start;
-        genView.loopLength = loop.length;
-
+        genView = {};
+        const auto spec = fillControls(genView, scene, pat, ti);
+        genView.preStepLfo = genView.enabled && domain::stepLfoRoutes(pat, track, ti, genView.patternLength).active();
+        namespace tl = model::trackloop;
+        const tl::Loop loop{genView.loopStart, genView.loopLength};
+        const int span = std::max(1, loop.length);
+        const int effLen = genView.effectiveLength;
         genView.playStep = sh.playStep(genView.patternLength);
         const bool playing = genView.playStep > 0;
         const auto pos = position();
@@ -223,25 +296,6 @@ struct SequencePart
             const auto grid = tl::gridOf(genView.patternLength, loop.start, loop.length, rate, reset);
             genView.playStep = tl::stepAt(grid, reset, pos.heard, pos.phaseOrigin, pos.patternStart) + 1;
         }
-
-        const auto spec = engine::seq::specFrom(gen);
-        const int span = std::max(1, genView.loopLength);
-        const int effLen = engine::seq::cellSteps(spec, span);
-        genView.enabled = spec.enabled;
-        genView.hits = spec.hits;
-        genView.length = spec.length;
-        genView.effectiveLength = effLen;
-        genView.rotate = spec.rotate;
-        genView.part = spec.part;
-        genView.woggle = spec.woggle;
-        genView.rate = spec.rate;
-        genView.smooth = spec.smooth;
-        genView.disturb = spec.disturb;
-        genView.burst = spec.burst;
-        genView.route = spec.route;
-        genView.seed = spec.seed;
-        genView.cell = spec.cell;
-        genView.cellName = cellName(spec);
 
         // Live chaos at current transport clock
         const auto live = engine::seq::woggleAt(spec, effLen, now, seed, starts);
@@ -264,19 +318,17 @@ struct SequencePart
         genView.tracePlayX =
             playing ? static_cast<float>(std::clamp((elapsed - static_cast<double>(winOrigin)) / winSteps, 0.0, 1.0))
                     : -1.0f;
-        for (int i = 0; i < gui::screens::GenerateView::kTraceSamples; ++i)
+        // Clock windows of 16, 32 or 64 steps divide the trace exactly. Draw the sample once,
+        // repeating its values across the trace but marking the burst and clock edge only once.
+        const int width = gui::screens::GenerateView::kTraceSamples / winSteps;
+        for (int step = 0; step < winSteps; ++step)
         {
-            const long long stepAt =
-                winOrigin + (static_cast<long long>(i) * winSteps) / gui::screens::GenerateView::kTraceSamples;
-            const auto ch = engine::seq::woggleAt(spec, effLen, stepAt, seed, starts);
-            genView.traceStepped[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(ch.stepped);
-            genView.traceWoggled[static_cast<std::size_t>(i)] = static_cast<std::int16_t>(ch.woggled);
-            // A short window repeats each sample across several pixels. Mark its edge only once.
-            if (i % (gui::screens::GenerateView::kTraceSamples / winSteps) == 0)
-            {
-                genView.traceBurst[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(ch.burstRatchet);
-                genView.traceTick[static_cast<std::size_t>(i)] = ch.clockEdge ? 1 : 0;
-            }
+            const auto ch = engine::seq::woggleAt(spec, effLen, winOrigin + step, seed, starts);
+            const auto at = static_cast<std::size_t>(step * width);
+            std::fill_n(genView.traceStepped.begin() + at, width, static_cast<std::int16_t>(ch.stepped));
+            std::fill_n(genView.traceWoggled.begin() + at, width, static_cast<std::int16_t>(ch.woggled));
+            genView.traceBurst[at] = static_cast<std::uint8_t>(ch.burstRatchet);
+            genView.traceTick[at] = ch.clockEdge ? 1 : 0;
         }
 
         // Pattern stored triggers
@@ -305,21 +357,26 @@ struct SequencePart
         genView.wheelSteps = std::min(wheelN, effLen - (wheelStart - cellStart));
         auto baseSpec = spec;
         baseSpec.woggle = 0;
+        engine::seq::RandomHalf wheelHalf, baseHalf;
         for (int i = 0; i < genView.wheelSteps; ++i)
         {
             const int phase = wheelStart + i;
             const auto clock = cycle.advance(phase);
-            const auto c = engine::seq::woggleAt(spec, effLen, clock.sixteenth(), seed, starts);
+            const auto c = spec.woggle == 0 ? engine::seq::GenChaos{}
+                                            : engine::seq::woggleAt(spec, effLen, clock.sixteenth(), seed, starts);
             for (int part = 0; part < 4; ++part)
                 if (engine::seq::cellHit(spec, cellHits(spec, effLen, c.hitDelta), effLen, spec.rotate + c.rotDelta,
-                                         part, phase, clock, seed, starts))
+                                         part, phase, clock, seed, starts, &wheelHalf))
                     genView.partMasks[static_cast<std::size_t>(part)] |= std::uint32_t{1} << i;
-            if (engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase, clock, seed, starts))
+            if (engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase, clock, seed, starts,
+                                     &baseHalf))
                 genView.basePartMask |= std::uint32_t {1} << i;
         }
 
-        // STORED and the write marks describe the edit. OUT describes notes after routing, conditions and probability.
+        // STORED and the write marks describe the edit. The lower row applies conditions and base
+        // probability. Pad restarts and future locks make the live LFO state unpredictable here.
         const auto run = engine::seq::GenClock::at(pos.runStart);
+        engine::seq::RandomHalf outputHalf;
         for (int phase = 0; phase < genView.loopLength; ++phase)
         {
             const int s = genView.loopStart + phase;
@@ -328,60 +385,76 @@ struct SequencePart
             const auto su = static_cast<std::size_t>(s);
             const bool st = genView.stored[su];
             const auto clock = cycle.advance(phase);
-            const auto d = engine::seq::decide(previewSpec, st, phase, span, clock, seed, starts);
+            const auto d = engine::seq::decide(previewSpec, st, phase, span, clock, seed, starts, &outputHalf);
             const bool param = cells[su].trig == model::Trig::Param;
             const bool voiced = d.bare || (d.hit && spec.route != 1 && param);
             genView.param.set(su, param);
             genView.gated.set(su, st && ! d.play);
             genView.added.set(su, voiced);
-            const auto* lock = pat.lock(s, t, model::LockSlot::Condition);
-            const int condition = lock ? model::condition::fromLock(lock->value) : track.seq.condition;
-            const auto* probability = pat.lock(s, t, model::LockSlot::Probability);
-            const int chance = probability ? static_cast<int>(std::lround(probability->value)) : track.seq.probability;
-            const auto grid = own ? run.tick + clock.tick : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
-            const auto pass = pos.passAt(clock, genView.patternLength, pat.loops.conditionLength[ti]);
-            const bool note = d.play && (! param || voiced) && model::condition::plays(condition, pass) &&
-                              engine::seq::Sequencer::chanceWins(seed, starts, grid, t, chance);
-            if (note)
+            // Keep the edit marks even when the note is gated, conditional or loses its probability roll.
+            const int index = phase - wheelStart;
+            const bool onWheel = index >= 0 && index < genView.wheelSteps;
+            const auto bit = onWheel ? std::uint32_t{1} << index : 0u;
+            if (st)
+                genView.wheelStored |= bit;
+            if (! genView.frozen && st && ! d.play)
+                genView.wheelGated |= bit;
+            // WRITE STEPS still previews the edit. OUT follows the printed notes until MIDI FX is re-enabled.
+            const bool generated = voiced && ! genView.frozen;
+            const bool audible = genView.frozen ? st && ! param : d.play && (! param || voiced);
+            if (! audible)
+                continue;
+
+            int condition = track.seq.condition;
+            int chance = track.seq.probability;
+            int repeats = cells[su].retrig != 0       ? cells[su].retrig
+                          : generated && d.burst >= 2 ? d.burst
+                                                      : track.seq.retriggerCount;
+            // Locks for one step and track are contiguous. Find them once, only for a possible note.
+            if (! pat.locks.empty())
             {
-                genView.output.set(su);
-                genView.stepVel[su] =
-                    static_cast<std::uint8_t>(voiced ? d.velocity : std::clamp<int>(cells[su].velocity, 1, 127));
-                const auto* count = pat.lock(s, t, model::LockSlot::RetriggerCount);
-                const int repeats = count                    ? static_cast<int>(std::lround(count->value))
-                                    : cells[su].retrig != 0  ? cells[su].retrig
-                                    : voiced && d.burst >= 2 ? d.burst
-                                                             : track.seq.retriggerCount;
-                if (repeats > 1)
-                    genView.stepBurst[su] = static_cast<std::uint8_t>(std::min(repeats, 16));
+                const model::StepLock key {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(t)};
+                auto it = std::lower_bound(pat.locks.begin(), pat.locks.end(), key, model::StepLock::before);
+                for (; it != pat.locks.end() && it->step == s && it->track == t; ++it)
+                {
+                    if (it->slot == model::LockSlot::Condition)
+                        condition = model::condition::fromLock(it->value);
+                    else if (it->slot == model::LockSlot::Probability)
+                        chance = static_cast<int>(std::lround(it->value));
+                    else if (it->slot == model::LockSlot::RetriggerCount)
+                        repeats = static_cast<int>(std::lround(it->value));
+                }
             }
-            if (phase >= wheelStart && phase < wheelStart + genView.wheelSteps)
+            if (condition != model::condition::kAlways)
             {
-                const auto index = static_cast<std::size_t>(phase - wheelStart);
-                const auto bit = std::uint32_t{1} << index;
-                if (st)
-                    genView.wheelStored |= bit;
-                if (note)
-                    genView.wheelOut |= bit;
-                else if (genView.gated[su])
-                    genView.wheelGated |= bit;
-                genView.wheelVel[index] = genView.stepVel[su];
-                genView.wheelBurst[index] = genView.stepBurst[su];
+                const auto pass = pos.passAt(clock, genView.patternLength, pat.loops.conditionLength[ti]);
+                if (! model::condition::plays(condition, pass))
+                    continue;
+            }
+            const auto grid = own ? run.tick + clock.tick : engine::seq::GenClock{run.tick + clock.tick}.sixteenth();
+            if (! engine::seq::Sequencer::chanceWins(seed, starts, grid, t, chance))
+                continue;
+            genView.output.set(su);
+            genView.stepVel[su] =
+                static_cast<std::uint8_t>(generated ? d.velocity : std::clamp<int>(cells[su].velocity, 1, 127));
+            if (repeats > 1)
+                genView.stepBurst[su] = static_cast<std::uint8_t>(std::min(repeats, 16));
+            if (onWheel)
+            {
+                genView.wheelOut |= bit;
+                genView.wheelVel[static_cast<std::size_t>(index)] = genView.stepVel[su];
+                genView.wheelBurst[static_cast<std::size_t>(index)] = genView.stepBurst[su];
             }
         }
         return &genView;
     }
 
     // POLYMETER: the track's loop, RATE and RESET; an own-grid track's playhead walks its own loop.
-    void fillLoop(const model::Pattern& pat, int t)
+    void fillPlayhead(const model::Pattern& pat, int t)
     {
         namespace tl = model::trackloop;
         const auto i = static_cast<std::size_t>(t);
-        const auto loop = tl::effectiveLoop(view.length, pat.loops.start[i], pat.loops.length[i]);
-        view.loopStart = loop.start;
-        view.loopLength = loop.length;
-        view.rate = static_cast<int>(pat.loops.rate[i]);
-        view.reset = static_cast<int>(pat.loops.reset);
+        const tl::Loop loop{view.loopStart, view.loopLength};
         if (view.playStep <= 0 || sh.ctx.engine == nullptr || ! tl::ownGrid(view.length, loop, pat.loops.rate[i]))
             return;
         const auto feed = sh.ctx.engine->feed();
@@ -452,7 +525,9 @@ struct SequencePart
 void registerSequence(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SequencePart>(sh);
+    r.addView("sequence.controls", [part] { return static_cast<const void*>(part->sequenceControls()); });
     r.addView("sequence", [part] { return static_cast<const void*>(part->fill()); });
+    r.addView("generate.controls", [part] { return static_cast<const void*>(part->controls()); });
     r.addView("generate", [part] { return static_cast<const void*>(part->fillGenerate()); });
     r.addCommand("seq.toggleStep", [part](const gui::UiCommand& c) {
         const auto where = part->at(c.a);

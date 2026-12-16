@@ -55,6 +55,7 @@ class PluginHost;
 class PowerHost;
 class SampleHost;
 class SettingsValues;
+class WebDisplay;
 struct StripLive;
 
 // What an area's providers may reach. Pointers may be null (no engine without a device is still an engine; no document
@@ -83,7 +84,8 @@ struct AppContext
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
     std::map<std::string, std::string, std::less<>> audioOverrides;
-    std::function<std::string()> spanteStatus;
+    std::function<std::string()> driftnetStatus;
+    WebDisplay* webDisplay = nullptr;
     std::function<void()> exitToBootmenu;
     std::function<void(int)> stripMode;
     std::vector<std::string> stripRecent;

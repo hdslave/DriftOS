@@ -660,15 +660,24 @@ private:
                                 return;
                             }
                             shell.home(); // the saved screen is restored by the project session's Resume (PRJ-023)
-                            if (! missing.empty())
+                            if (! why.empty() || ! missing.empty())
                             {
                                 std::vector<std::string> names;
-                                for (std::size_t k = 0; k < missing.size() && k < kMissingShown; ++k)
+                                const bool damaged = ! why.empty();
+                                if (damaged)
+                                {
+                                    names.push_back(std::move(why));
+                                    if (! missing.empty())
+                                        names.emplace_back("Missing samples");
+                                }
+                                // Leave room for the recovery message to wrap.
+                                const auto limit = damaged ? kMissingShown - 3 : kMissingShown;
+                                for (std::size_t k = 0; k < missing.size() && k < limit; ++k)
                                     names.push_back(missing[k]);
-                                if (missing.size() > kMissingShown)
-                                    names.push_back("and " + std::to_string(missing.size() - kMissingShown) + " more");
-                                message(shell, glyph::Kind::Caution, "MISSING SAMPLES", std::move(names),
-                                        {{"OK", ButtonStyle::Primary}}, -1, {});
+                                if (missing.size() > limit)
+                                    names.push_back("and " + std::to_string(missing.size() - limit) + " more");
+                                message(shell, glyph::Kind::Caution, damaged ? "PROJECT RECOVERY" : "MISSING SAMPLES",
+                                        std::move(names), {{"OK", ButtonStyle::Primary}}, -1, {});
                             }
                         });
                 });

@@ -2,13 +2,33 @@
 
 The unit build pins Deck at `8d3297f4` for the SPI panel and touchscreen. DriftOS maps the panel events and pad
 triggers to its own HAL and uses its SP-16 audio, strip, display, storage and standby paths. The local Deck input
-notification patch preserves the native idle UI wake on control and touch events. Release source archives include
+notification patch preserves the native idle UI wake on control and touch events. The USB panel patch maps
+the SP-16 USB STOP / WAKE UP key lamp to mono channel 24 and USB CONNECT to mono channel 25, as documented
+by the emulator's panel map. Release source archives include
 the Deck source used in the unit build. [Pinned Deck source](https://github.com/freesp16/deck/commit/8d3297f44b15708f442ed833814bceec390c03fd)
+
+The unit build checks both panel maps against DriftOS controls. DriftOS stages only changed lamps. Deck still
+sends its 4 Hz heartbeat and handles hardware mute changes. On the SP-16, a compatible boot menu can take
+over the running panel link at standby. The DJS-1000 uses the muted handoff.
 
 The DJS-1000 uses Deck's panel map and stereo S24 codec group. DriftOS maps the second output pair to PHONES and
 keeps LINE IN available for sampling. The fader, RANGE, RESET, SYNC, MASTER, FX and LIVE SAMPLING handlers are
 adapted from Jérémi Panneton's FreeSP-16 work. FX ON and LEVEL address the first Master FX slot. HOT SLICE is
 recognized by the panel map and has no application behavior yet. [Initial DJS-1000 port](https://github.com/freesp16/freesp16/pull/32) · [DJ controls and audio routing](https://github.com/freesp16/freesp16/commit/55ca9ab8)
+
+The DJS codec patch waits for MAIN before writing PHONES, keeps the original channel layout across retries
+and supplies silence for missing capture streams. The ARM smoke test exercises the adapter with ALSA null
+streams and injected failures. DriftOS continues to use its own codec group on the SP-16.
+
+Both panels follow UTILITY's pad threshold and sensitivity. The pad calibration patch keeps 5/5 identical to
+Deck's factory response. Threshold shifts by eight pressure units per step. Sensitivity scales velocity up
+to unity at 5 and twice the factory gain at 16.
+
+On the DJS-1000, SYNC suspends the tempo fader. When internal timing resumes, DriftOS applies the latest
+fader position, RANGE and RESET together. The fader changes the running tempo without editing the project BPM.
+The initial LEVEL reading leaves the saved Master FX mix intact until the knob moves. While a save blocks
+editing, the DJ controls follow the same restrictions as the rest of the panel. A DJ button press cancels
+a pending BACK tap or SHIFT + BACK exit before it opens another screen.
 
 # LiveSP16 v2 core tracking
 
@@ -34,7 +54,7 @@ The common freesp16 v2 baseline is `af377017`.
 
 ### Optimization roadmap, PR-01 to PR-05
 
-The performance commits behind labestia's hardware optimization roadmap were reviewed up to
+The performance commits behind labestiaroot's hardware optimization roadmap were reviewed up to
 [LiveSP16 main at `a4189766`](https://github.com/labestiaroot/livesp16/commit/a4189766). The roadmap's feature items
 (PR-06 to PR-09) are not part of this review, and the general sync above stays at `9e6190e5`. Each port gives the same
 output bits as the code it replaces unless its row says otherwise. None has been measured on the unit yet.
@@ -62,7 +82,7 @@ output bits as the code it replaces unless its row says otherwise. None has been
 
 ### Comparison document: hardware, real-time and storage changes
 
-labestia's comparison of freesp16 and LiveSP16 was checked against this tree with LiveSP16 main at
+labestiaroot's comparison of freesp16 and LiveSP16 was checked against this tree with LiveSP16 main at
 [`21460690`](https://github.com/labestiaroot/livesp16/commit/21460690), which adds no performance code after
 `a4189766`. It names no further speed or memory change to port. What it lists beyond the table above is hardening:
 
@@ -101,6 +121,9 @@ The 128-frame, three-period default follows [LiveSP16's buffer profile](https://
 
 The stock LFO word and destination mappings follow [freesp16's importer correction](https://github.com/freesp16/freesp16/commit/64c7ba48).
 The SP-16 sidecar carries native LFO destinations and sync divisions that the stock file cannot represent.
+
+The [Sequence Follow port](https://github.com/freesp16/freesp16/pull/60) pauses bar following during physical and touch
+step edits. DriftOS adds AUTO to preserve the existing defaults for 4 BARS and 8 BARS.
 
 The standalone [PING PONG DELAY](https://github.com/freesp16/freesp16/commit/992473ad) is available in all native effect slots.
 The stock sequencer codec follows the [OFFSET and RETRIGGER SPEED corrections](https://github.com/freesp16/freesp16/commit/4ba6fdc4)

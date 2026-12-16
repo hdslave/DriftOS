@@ -40,8 +40,8 @@ private:
 };
 
 // A key's legend style: the largest of Body Strong, Label and Caption whose measured ink fits the key with a 12 lpx inset
-// on either side (on the DRIFTOS panel of Value S, Body, Label and Caption); Caption when none does (the caller then
-// shortens the legend), Label without a measure.
+// on either side (on the DRIFTOS panel of Value S, Body, Label and Caption; in DARK of Label and Caption); Caption when
+// none does (the caller then shortens the legend), Label without a measure.
 TextStyleId controlLabelStyle(const UiContext&, std::string_view legend, float keyWidth);
 
 // A hit rectangle grown to the 44 × 44 minimum around a smaller visual (UID-340).

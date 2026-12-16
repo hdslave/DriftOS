@@ -25,8 +25,9 @@ constexpr TimingPoint kStockTiming[] = {
     {0, 0}, {20, 125}, {30, 250}, {60, 1000}, {92, 2000}, {96, 2250}, {110, 4000}, {126, 8000},
 };
 
-// The observed attack and hold/release lengths diverge above 96.
-constexpr TimingPoint kStockAttackTail[] = {{96, 2250}, {105, 3250}, {119, 6000}, {127, 8000}};
+// Attack diverges from hold/release above 96. Stock's synced ATTACK readout (1/16 steps at 120 BPM, 2026-12-15):
+// 18.5 at 97, 19 at 98, one step more per index to 32 at 111, two more per index to 64 at 127.
+constexpr TimingPoint kStockAttackTail[] = {{96, 2250}, {98, 2375}, {111, 4000}, {127, 8000}};
 
 template <std::size_t N> double secondsAt(const TimingPoint (&points)[N], int index) noexcept
 {
@@ -148,6 +149,18 @@ int formatEnvTime(EnvStage s, std::uint8_t index, bool sync, char* buf, int bufS
         return std::snprintf(buf, n, "INF");
     if (sync && ! stockTiming)
         return std::snprintf(buf, n, "%s", syncLabel(syncStep(index)));
+    if (sync) // stock-timing SYNC: its length in 1/16 steps, as stock shows it ("0.05" … "16" = a bar … "64")
+    {
+        const double steps = envSecondsExact(s, index, false, 120.0, true) * 8.0; // a step is 0.125 s at 120 BPM
+        int len = std::snprintf(buf, n, "%.2f", steps);
+        if (len <= 0 || static_cast<std::size_t>(len) >= n)
+            return len;
+        while (len > 0 && buf[len - 1] == '0')
+            buf[--len] = '\0';
+        if (len > 0 && buf[len - 1] == '.')
+            buf[--len] = '\0';
+        return len;
+    }
     const double t = envSecondsExact(s, index, sync, bpm, stockTiming);
     if (t < 0.01)
         return t == 0.0 ? std::snprintf(buf, n, "0 ms") : std::snprintf(buf, n, "%.1f ms", t * 1000.0);
