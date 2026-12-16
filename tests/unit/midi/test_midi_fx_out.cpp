@@ -1497,6 +1497,33 @@ TEST_CASE("Touch Arp: a plug-in gets one matched release when stopped", "[midifx
     CHECK(f.ons().empty());
     f.r.e->setInstrument(0, 0, nullptr);
 }
+TEST_CASE("Touch Arp: an armed bank keeps its ASSIGN mappings on a track the arp does not play", "[midifx][ribbon]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Sample;
+    f.install();
+    engine::mod::RibbonBank bank;
+    bank.arp = model::touch::preset(0);
+    bank.items[0].target = params::ParamId::PlaybackPitch;
+    auto& ribbon = f.r.e->ribbon();
+    ribbon.setBank(0, bank);
+    ribbon.setMode(model::ribbon::Mode::User1);
+    REQUIRE(ribbon.arpArmed());
+    f.play();
+    ribbon.onStrip(127, true);
+    f.r.blocks(4);
+    CHECK_FALSE(f.r.e->touchArp().enabled());
+    CHECK(ribbon.effectivePosition() == 127);
+    CHECK((ribbon.targetTracks() & 1u) != 0);
+    CHECK(ribbon.mapped(0) == Catch::Approx(1.0));
+    f.r.e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 1.0});
+    f.r.blocks(2);
+    CHECK(ribbon.effectivePosition() == 127);
+    ribbon.onStrip(0, true);
+    f.r.blocks(1);
+    CHECK(ribbon.mapped(0) == Catch::Approx(0.0));
+    CHECK(f.ons().empty());
+}
 TEST_CASE("Touch strip: MIDI FX only modulates the named slot and type and restores on lift", "[midifx][ribbon]")
 {
     Fx f;

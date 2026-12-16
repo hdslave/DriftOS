@@ -371,8 +371,8 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
                     ignored_.fetch_add(1, std::memory_order_relaxed);
                     return true;
                 }
-                if (e.ribbon().arpArmed() && (c.kind == TransportCmd::Stop || c.kind == TransportCmd::Pause ||
-                                              c.kind == TransportCmd::HardStop || c.kind == TransportCmd::Locate))
+                if (e.touchArp().enabled() && (c.kind == TransportCmd::Stop || c.kind == TransportCmd::Pause ||
+                                               c.kind == TransportCmd::HardStop || c.kind == TransportCmd::Locate))
                     e.ribbon().cancelPerformance();
                 e.transport().command(c);
                 return true;

@@ -47,9 +47,11 @@ void Engine::beginTouchArp() noexcept
     const bool enabled = armed && takesNotes(type) && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() &&
                          (mixer_.audibleMask() & (1u << t)) != 0 && ! midi_.syncLost();
     const bool changed = touchArp_.enabled() && (! enabled || ! touchArp_.matches(scene, t, plugin));
-    if (changed || (armed && ((! enabled && ribbon_.effectivePosition() >= 0) || ctx_.stoppedThisBlock ||
-                              ctx_.hardStopThisBlock || transport_.transport().restartedThisBlock() ||
-                              (transport_.locatedThisBlock() && ! ctx_.startedThisBlock))))
+    // Only a phrase the arp plays is cut. On a track it does not play (SAMPLE, muted, the strip taken by XFADER or
+    // XY FX) the armed bank's ASSIGN mappings keep the gesture, and a STOP or locate leaves them alone.
+    if (changed || (enabled && (ctx_.stoppedThisBlock || ctx_.hardStopThisBlock ||
+                                transport_.transport().restartedThisBlock() ||
+                                (transport_.locatedThisBlock() && ! ctx_.startedThisBlock))))
     {
         if (armed)
             ribbon_.cancelPerformance();
