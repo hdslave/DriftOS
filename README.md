@@ -1042,8 +1042,8 @@ Every build copies its programs (the app and `sixteen-dump`) to `deliverables/<b
 debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
-checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
-build, and the unit package. A version tag creates a draft release with the stick package, the executable,
+checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
+build, an SDK build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 **Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
 `DriftOS-Setup-Windows-x64.exe`, `DriftOS-Setup-Linux-x64.tar.gz`, and `driftos-setup.sha256`.

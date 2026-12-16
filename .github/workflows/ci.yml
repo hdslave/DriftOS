@@ -22,11 +22,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Each job's timeout is at least twice its longest run in the 200 completed runs from 2026-12-08 to 2026-12-14, and
+  # 10 minutes at least, so a hung test stops there instead of at GitHub's 6-hour default. The longest were the full
+  # suites of manual and tag runs: linux-gcc 80, headless 78, the unit build and ARM suite 59 minutes. linux-release
+  # had no runs yet: its 45 minutes is an estimate.
   lint:
     name: layers and lint
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Layer rules (tools/lint/check-deps.py)
         run: python3 tools/lint/check-deps.py
       - name: OS headers, OS macros, literal counts (tools/lint/lint-specifics.py)
@@ -47,8 +52,9 @@ jobs:
       matrix:
         preset: [linux-gcc, linux-clang, headless]
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dependencies
         run: |
           sudo apt-get update
@@ -79,11 +85,31 @@ jobs:
         # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
         run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/driftos --display=none --dbus_library=off
 
+  # The desktop preview's own build (Linux ARM64, GCC 13, Release, -Werror, no tests). The Debug builds above do not
+  # optimize, so they miss the warnings optimization finds; the unit build compiles the SP-16 platform, not Linux's.
+  release-build:
+    name: linux-release (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev
+      - name: Configure
+        run: cmake --preset linux-release -DAPP_BUILD_TESTS=OFF
+      - name: Build
+        run: cmake --build --preset linux-release --target driftos
+      - name: Boot smoke (2 s, tone into a WAV file)
+        run: scripts/smoke-boot.sh build/linux-release/src/app/driftos --display=none --dbus_library=off
+
   sdk:
     name: CLAP SDK example
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dependencies
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Build the example synth on its own (sdk/sp16-clap)
@@ -99,11 +125,13 @@ jobs:
     # The release waits for every job.
     needs: lint
     runs-on: ubuntu-24.04
+    # Longest run: 59 minutes (the full ARM suite); building the toolchain image cold adds about 13.
+    timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Toolchain image (toolchain/Dockerfile; cached, GCC is built from source when cold)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: toolchain
           tags: sp16-toolchain:v2-gcc13
@@ -142,7 +170,7 @@ jobs:
           sha256sum --check --strict "$name-$version.sha256"
           test "$(wc -l < "$name-$version.sha256")" -eq "$(find . -type f ! -name "$name-$version.sha256" | wc -l)"
           python3 -c 'import sys, zipfile; sys.exit("autoexec.bin" not in zipfile.ZipFile(sys.argv[1]).namelist())' "$name-$version-stick.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: stick-package
           path: deliverables/package/*
@@ -156,9 +184,10 @@ jobs:
       matrix:
         runner: [macos-15, windows-2022, ubuntu-22.04]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Linux display dependencies
@@ -178,7 +207,7 @@ jobs:
       - name: Native Windows/Linux application
         if: runner.os != 'macOS'
         run: python tools/driftos-setup/build.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: setup-${{ matrix.runner }}
           path: deliverables/setup/*
@@ -189,8 +218,9 @@ jobs:
     if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: setup
     runs-on: macos-15-intel
+    timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: setup-macos-15
           path: setup-test
@@ -203,15 +233,16 @@ jobs:
   release:
     name: draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, build, sdk, stick, setup, setup-intel]
+    needs: [lint, build, release-build, sdk, stick, setup, setup-intel]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: stick-package
           path: release-assets
@@ -220,7 +251,7 @@ jobs:
         run: |
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
           sha256sum --check --strict "$name-$version.sha256"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: setup-*
           merge-multiple: true
