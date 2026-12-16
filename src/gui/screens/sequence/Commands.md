@@ -36,7 +36,8 @@ a trigger of the entry type — PARAM entry voices FULL — and a NOTE lock; a s
 when a slot is free). One undo step. False when the pitch already sounds there, the step is full (an AS-1 track's
 second note), or the step is silenced by a MidiVelocity lock of 0.
 - `seq.rollMove` — a = track, b = from step, c = to step: the trigger and its locks move to an empty step. One undo
-step; consecutive moves coalesce. False when the target holds a trigger.
+step; consecutive moves coalesce. False when the target holds a trigger; the target's own locks give way to the moved
+ones.
 - `seq.rollDelete` — a = track, b = step, c = chord slot 0–3: the slot's note stops sounding (a chord member takes a
 NOTE lock of 0 = OFF; the root of an otherwise silent step clears the step's trigger and locks). One undo step. False
 for the root of a sounding chord: clear the step instead.

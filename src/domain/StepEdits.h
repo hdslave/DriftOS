@@ -73,7 +73,8 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 
 // ROLL (sequence/Commands.md; the piano roll's edits of a note track's steps, NoteSteps.h): each edit is one undo
 // step on the CommandBus. Steps are 0-based pattern steps; slots are chord slots (0 = the root).
-// moveStep: the trigger and its locks move from one step to another (false: the target holds a trigger already).
+// moveStep: the trigger and its locks move from one step to another (false: the target holds a trigger already; the
+// target's own locks give way to the moved ones).
 // Consecutive moves of one pattern coalesce into one step, as SHIFT detents do.
 // addStepNote: pitch 0–127 sounds on the step (an empty or PARAM step gets a trigger of the entry type and a NOTE
 // lock; a sounding step takes the pitch as a chord member when a slot is free — false when the step is full, the

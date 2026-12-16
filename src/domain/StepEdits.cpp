@@ -343,6 +343,9 @@ bool moveStep(edit::CommandBus& bus, TrackPattern at, int from, int to)
     model::Pattern next = now;
     next.cells[t][static_cast<std::size_t>(to)] = next.cells[t][static_cast<std::size_t>(from)];
     next.cells[t][static_cast<std::size_t>(from)] = model::StepCell {};
+    // The target holds no trigger, but it can hold locks: they give way to the moved step's, so the note sounds as
+    // it did and no (step, track, slot) is locked twice.
+    std::erase_if(next.locks, [&](const model::StepLock& l) { return l.track == t && l.step == to; });
     for (auto& l : next.locks)
         if (l.track == t && l.step == from)
             l.step = static_cast<std::uint8_t>(to);

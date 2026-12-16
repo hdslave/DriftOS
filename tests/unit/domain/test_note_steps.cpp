@@ -11,6 +11,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+
 namespace
 {
 model::Pattern& pat(edit::CommandBus& bus)
@@ -177,4 +179,28 @@ TEST_CASE("domain: ROLL voices a PARAM step and refuses a full one", "[domain]")
     REQUIRE(domain::addStepNote(bus, kAt, 0, 72, model::Trig::Full));
     CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 76, model::Trig::Full)); // four notes already
     CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 60, model::Trig::Full)); // the root again
+}
+
+TEST_CASE("domain: ROLL moves a note onto a step with leftover locks; the moved locks win, none doubled", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][2] = full();
+    pat(bus).setLock({2, 5, model::LockSlot::MidiNote, 64.0, {}});
+    pat(bus).setLock({6, 5, model::LockSlot::MidiNote, 50.0, {}}); // the target: no trigger, a NOTE and a chord lock
+    pat(bus).setLock({6, 5, model::LockSlot::Note2, 7.0, {}});
+    const auto before = pat(bus);
+
+    REQUIRE(domain::moveStep(bus, kAt, 2, 6));
+    int locks = 0;
+    for (const auto& l : pat(bus).locks)
+        locks += l.track == 5 && l.step == 6 && l.slot == model::LockSlot::MidiNote ? 1 : 0;
+    CHECK(locks == 1);
+    CHECK(std::is_sorted(pat(bus).locks.begin(), pat(bus).locks.end(), model::StepLock::before));
+    int n = 0;
+    const auto notes = sounding(bus, 6, n);
+    REQUIRE(n == 1); // the moved note alone: the target's chord lock gave way
+    CHECK(notes[0].pitch == 64);
+    REQUIRE(bus.undo());
+    CHECK(pat(bus) == before);
 }
