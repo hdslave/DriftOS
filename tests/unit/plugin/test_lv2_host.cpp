@@ -1,3 +1,5 @@
+#include "LockedMappings.h"
+#include "base/os/Memory.h"
 #include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
 #include "engine/BlockContext.h"
@@ -9,6 +11,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <span>
 
@@ -281,4 +284,23 @@ TEST_CASE("LV2 transport reports song frames only when the seconds timeline is a
     transport.song_pos_seconds = CLAP_SECTIME_FACTOR / 4;
     REQUIRE(run() == CLAP_PROCESS_CONTINUE);
     CHECK(block.outL[0] == Catch::Approx(0.25));
+}
+
+// As for a CLAP library: an LV2 binary opened after the app locked its memory gets its segments locked.
+TEST_CASE("LV2 locks its library's pages when the app has locked its memory")
+{
+    if (const char* why = plugintest::lockedMappingsUnavailable())
+        SKIP(why);
+    const std::string folder = std::filesystem::canonical(LV2_FIXTURE_DIR).string() + "/";
+    struct Reset
+    {
+        ~Reset() { base::os::assumeCurrentMemoryLocked(false); }
+    } reset;
+    base::os::assumeCurrentMemoryLocked(true);
+    plugin::clap::DsoRegistry registry;
+    auto inst = make(registry, kGain, Role::Effect);
+    const auto loaded = plugintest::lockedMappings(folder);
+    REQUIRE(loaded.mappings > 0);
+    CHECK(loaded.rssKiB > 0);
+    CHECK(loaded.lockedKiB == loaded.rssKiB);
 }

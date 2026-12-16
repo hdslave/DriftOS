@@ -3,13 +3,16 @@
 // latency change restarting an active plug-in, request_restart (the detach handshake with a fade out / fade in), the
 // registry's one load and init per binary, and two hosts (live + offline render) running instances of one binary at
 // the same time.
+#include "LockedMappings.h"
 #include "PluginTestUtil.h"
+#include "base/os/Memory.h"
 #include "plugin/clap/DsoRegistry.h"
 
 #include <clap/ext/latency.h>
 
 #include <catch_amalgamated.hpp>
 
+#include <filesystem>
 #include <thread>
 #include <vector>
 
@@ -415,4 +418,34 @@ TEST_CASE("clap: a restart resumes a gesture before pending edits or its end", "
         REQUIRE(rig.block());
     }
     CHECK(rig.fx->gestures == 3);
+}
+
+// After start-up the app has locked its memory (mlockall(MCL_CURRENT)); a library opened later is not covered, so the
+// registry locks its segments (W1.1). The test process need not lock its own memory: it only reports it as locked.
+// The fixture holds a GNU unique symbol, so glibc keeps it loaded after its registry closes: the case without the
+// lock runs first, before anything has locked its pages.
+TEST_CASE("clap: a library loaded after the app locked its memory is locked while loaded", "[plugin][clap][registry]")
+{
+    if (const char* why = plugintest::lockedMappingsUnavailable())
+        SKIP(why);
+    const std::string path = std::filesystem::canonical(plugintest::behaviourFixture()).string();
+    struct Reset
+    {
+        ~Reset() { base::os::assumeCurrentMemoryLocked(false); }
+    } reset;
+    {
+        // Not locked when the app has not locked its memory (the probe process, a desktop run without the privilege).
+        DsoRegistry reg;
+        REQUIRE(reg.acquire(path));
+        const auto unlocked = plugintest::lockedMappings(path);
+        REQUIRE(unlocked.mappings > 0);
+        REQUIRE(unlocked.lockedKiB == 0);
+    }
+    base::os::assumeCurrentMemoryLocked(true);
+    DsoRegistry reg;
+    REQUIRE(reg.acquire(path));
+    const auto loaded = plugintest::lockedMappings(path);
+    REQUIRE(loaded.mappings > 0);
+    CHECK(loaded.rssKiB > 0);
+    CHECK(loaded.lockedKiB == loaded.rssKiB);
 }

@@ -1,9 +1,11 @@
 #include "plugin/clap/DsoRegistry.h"
 
+#include "base/Log.h"
 #include "base/os/Memory.h"
 
 #include <clap/version.h>
 
+#include <cstring>
 #include <filesystem>
 
 namespace plugin::clap
@@ -116,7 +118,15 @@ base::Result<Dso*> DsoRegistry::acquire(const std::string& path)
         return fail("The plug-in has no plug-in factory", path);
     }
     if (base::os::currentMemoryLocked())
-        (void) base::os::lockModuleMemory(dso->entry_);
+    {
+        // The app locked its memory at start (mlockall(MCL_CURRENT)), which a library opened since does not inherit.
+        const auto locked = base::os::lockModuleMemory(dso->entry_);
+        if (locked)
+            APP_LOG_INFO("clap", "%s: locked %zu KiB", path.c_str(), locked.lockedBytes / 1024);
+        else
+            APP_LOG_WARN("clap", "%s: locked %zu KiB, %zu KiB refused (%s)", path.c_str(), locked.lockedBytes / 1024,
+                         locked.refusedBytes / 1024, locked.found ? std::strerror(locked.error) : "library not found");
+    }
     Dso* out = dso.get();
     dsos_.emplace(path, std::move(dso));
     return out;

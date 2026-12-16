@@ -12,9 +12,21 @@ bool lockAllMemory() noexcept;
 bool lockCurrentMemory() noexcept;
 // True once lockCurrentMemory() has succeeded (so dynamically opened plug-ins need explicit segment locking).
 bool currentMemoryLocked() noexcept;
+// For tests: makes currentMemoryLocked() report `locked` without locking anything, so the plug-in loaders' segment
+// locking can be checked in a process that may not lock all its memory (sanitizers, no CAP_IPC_LOCK).
+void assumeCurrentMemoryLocked(bool locked) noexcept;
 bool lockMemory(const void* address, std::size_t bytes) noexcept;
+// What lockModuleMemory() did: the bytes of the object's segments it locked and those the kernel refused (each segment
+// counted in whole pages), and the first refusal's errno. True when the object was found and nothing was refused.
+struct ModuleLock
+{
+    std::size_t lockedBytes = 0, refusedBytes = 0;
+    int error = 0;
+    bool found = false;
+    explicit operator bool() const noexcept { return found && refusedBytes == 0; }
+};
 // Locks every PT_LOAD segment of the loaded shared object that owns `symbol` (without enabling MCL_FUTURE).
-bool lockModuleMemory(const void* symbol) noexcept;
+ModuleLock lockModuleMemory(const void* symbol) noexcept;
 // Touches every page of [address, address + bytes) so it is mapped now.
 void prefault(void* address, std::size_t bytes) noexcept;
 // Touches `bytes` of the calling thread's stack (call at thread start).

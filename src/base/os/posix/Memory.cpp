@@ -2,6 +2,7 @@
 
 #include <alloca.h>
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <sys/mman.h>
@@ -40,30 +41,32 @@ bool lockCurrentMemory() noexcept
 
 bool currentMemoryLocked() noexcept { return gCurrentLocked.load(std::memory_order_acquire); }
 
+void assumeCurrentMemoryLocked(bool locked) noexcept { gCurrentLocked.store(locked, std::memory_order_release); }
+
 bool lockMemory(const void* address, std::size_t bytes) noexcept { return ::mlock(address, bytes) == 0; }
 
-bool lockModuleMemory(const void* symbol) noexcept
+ModuleLock lockModuleMemory(const void* symbol) noexcept
 {
+    ModuleLock result;
 #if defined(__linux__)
     if (symbol == nullptr)
-        return false;
+        return result;
     Dl_info info {};
     if (::dladdr(symbol, &info) == 0 || info.dli_fbase == nullptr)
-        return false;
+        return result;
     struct Match
     {
         ElfW(Addr) base;
         std::size_t page;
-        bool found;
-        bool ok;
+        ModuleLock* result;
     };
-    Match m {reinterpret_cast<ElfW(Addr)>(info.dli_fbase), pageSize(), false, true};
+    Match m {reinterpret_cast<ElfW(Addr)>(info.dli_fbase), pageSize(), &result};
     ::dl_iterate_phdr(
         [](struct dl_phdr_info* ph, std::size_t, void* data) -> int {
             auto* state = static_cast<Match*>(data);
             if (ph->dlpi_addr != state->base)
                 return 0;
-            state->found = true;
+            state->result->found = true;
             for (ElfW(Half) i = 0; i < ph->dlpi_phnum; ++i)
             {
                 const ElfW(Phdr)& seg = ph->dlpi_phdr[i];
@@ -72,17 +75,23 @@ bool lockModuleMemory(const void* symbol) noexcept
                 const std::uintptr_t start = static_cast<std::uintptr_t>(ph->dlpi_addr + seg.p_vaddr);
                 const std::uintptr_t aligned = start & ~(state->page - 1);
                 const std::size_t len = static_cast<std::size_t>(start - aligned) + static_cast<std::size_t>(seg.p_memsz);
-                if (::mlock(reinterpret_cast<const void*>(aligned), len) != 0)
-                    state->ok = false;
+                const std::size_t pages = (len + state->page - 1) / state->page * state->page;
+                if (::mlock(reinterpret_cast<const void*>(aligned), len) == 0)
+                    state->result->lockedBytes += pages;
+                else
+                {
+                    if (state->result->error == 0)
+                        state->result->error = errno;
+                    state->result->refusedBytes += pages;
+                }
             }
             return 1;
         },
         &m);
-    return m.found && m.ok;
 #else
     (void) symbol;
-    return false;
 #endif
+    return result;
 }
 
 void prefault(void* address, std::size_t bytes) noexcept
