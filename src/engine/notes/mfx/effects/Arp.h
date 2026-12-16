@@ -2,7 +2,8 @@
 // chords and overlapping step notes: a step note counts as held for its length) play one at a time on a RATE grid
 // (1/32 … 1/2, triplets and dotted; locked to the transport, free-running while stopped), MODE UP / DOWN / UP-DN /
 // RANDOM / PLAYED, over OCTAVES 1–4, each note GATE % of the rate long. The held notes themselves do not sound.
-// LATCH ON: released notes keep playing until a new note arrives after all were released (it starts a new set).
+// LATCH ON: released notes keep playing until a new note arrives after all were released (it starts a new set);
+// turning LATCH OFF drops them at once.
 //
 // Grid edges: one tolerance (kEdge, in grid units) for both ends of a block, so a tick on a block boundary belongs to
 // the later block only. A tick a hair before the boundary could otherwise pass this block's end test and the next
@@ -87,6 +88,14 @@ inline void process(void* sv, const int* p, const Ctx& c, Rng& rng, const Ev* in
     const int octaves = std::clamp(p[Octaves], 1, kMaxOctaves);
     const bool latch = p[Latch] != 0;
     const auto len = static_cast<std::int32_t>(std::max(32.0, rate * c.sps * std::clamp(p[Gate], 10, 200) / 100.0));
+    if (! latch) // LATCH OFF: notes it kept after their release stop now, and do not join the next held set
+    {
+        int w = 0;
+        for (int i = 0; i < s.n; ++i)
+            if (! s.h[i].released)
+                s.h[w++] = s.h[i];
+        s.n = w;
+    }
     auto release = [&](int i) {
         if (latch)
             s.h[i].released = true;
