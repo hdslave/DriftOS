@@ -18,6 +18,7 @@
 #include "engine/Engine.h"
 #include "gui/screens/project/ProjectSource.h"
 #include "gui/screens/sampling/SamplingView.h"
+#include "services/interop/sp16/StockDisk.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -25,9 +26,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -142,19 +148,19 @@ struct Rig
         st.ringChannels = stereo ? 2 : 1;
         st.liveSeq = st.liveSeq + 1;
         st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
-        st.writeFinished(
-            {st.liveSeq.load(), 2000, 4000, 500, st.liveTrack.load(), st.liveScene.load(), stereo ? 2 : 1});
+        st.writeFinished({st.liveSeq.load(), 2000, 4000, 500, st.liveTrack.load(), st.liveScene.load(),
+                          stereo ? 2 : 1, 0, 0, 120.0f});
         settle();
     }
     // The engine's record of a finished take (as LiveSampler::afterWrite writes it), the live state Done.
-    void finished(std::int64_t start, std::int64_t length, int t, int channels = 2)
+    void finished(std::int64_t start, std::int64_t length, int t, int channels = 2, float bpm = 120.0f)
     {
         auto& st = status();
         st.liveSeq = st.liveSeq + 1;
         st.liveTrack = t;
         st.liveScene = 0;
         st.liveState = static_cast<std::int32_t>(cap::LiveState::Done);
-        st.writeFinished({st.liveSeq.load(), start, length, 500, t, 0, channels});
+        st.writeFinished({st.liveSeq.load(), start, length, 500, t, 0, channels, 0, 0, bpm});
     }
     // Another sample onto a track (as BROWSE loads one).
     bool load(int scene, int t, const std::string& id)
@@ -283,6 +289,113 @@ TEST_CASE("live take: takes that finish between two frames are all built, oldest
     CHECK(second->channels == 2);
 }
 
+TEST_CASE("live take: with the sample host on an engine, takes built in one frame all land on their tracks, though "
+          "each assignment re-syncs every track from the model; a take whose load a new choice of its track "
+          "superseded no longer holds the project")
+{
+    const auto lib = scratch("resync");
+    Rig r(lib);
+    app::EngineHost host {2, 0, 44100.0};
+    r.samples.attach(host);
+    r.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    struct Detach // before the engine goes, also when a check stops the test
+    {
+        Rig& rig;
+        ~Detach()
+        {
+            rig.bus().setApplyHook({});
+            rig.samples.detach();
+        }
+    } detach {r};
+    host.sync().installProject(r.bus().project());
+    r.arm(0, 3); // the ring: 16,384 frames
+    r.finished(2000, 4000, 3, 1);
+    r.finished(8000, 4000, 4, 2);
+    r.settle();
+    for (const int t : {3, 4})
+    {
+        CAPTURE(t);
+        const auto& id = r.track(0, t).playback.sample;
+        REQUIRE_FALSE(id.empty());
+        const auto* ref = r.bus().project().sample(id);
+        REQUIRE(ref != nullptr);
+        CHECK(fs::path(ref->path).filename().string() == "REC S01 T0" + std::to_string(t + 1) + " 001.wav");
+        const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {t});
+        REQUIRE(buffer != nullptr);
+        CHECK(buffer->frames == 4000 + 2 * 500);
+    }
+    // Track 6's take is built and decoding when a BROWSE load lands there: its load never arrives.
+    r.finished(12000, 2000, 5, 2);
+    r.router.frame(0);
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5}));
+    CHECK((r.view().unsaved >> 5 & 1u) == 1u); // on its way
+    REQUIRE(r.load(0, 5, "other"));
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5})); // other.wav now
+    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    r.settle();
+    CHECK(r.track(0, 5).playback.sample == "other");
+    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    REQUIRE(r.cmd("live.saveAll")); // the two takes that landed
+    CHECK(r.ctx.projectChangeBlocked().empty());
+}
+
+TEST_CASE("live take: a take lands on its track looped, with TIME STRETCH on (the track's own, else MASTER TEMPO) and "
+          "its tempo beside its file, which the track's slot reads; DISCARD puts the track's LOOP and TIME STRETCH "
+          "back")
+{
+    const auto lib = scratch("lands-looped");
+    Rig r(lib);
+    r.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::PlaybackStretch,
+                                                     base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {4}),
+                                                     static_cast<int>(model::StretchMode::Resample)));
+    r.arm(0, 3); // the ring: 16,384 frames
+    r.finished(2000, 4000, 3, 2, 120.0f);
+    r.finished(8000, 4000, 4, 2, 93.5f);
+    r.settle();
+    CHECK(r.track(0, 3).playback.loop);
+    CHECK(r.track(0, 3).playback.stretch == model::StretchMode::MasterTempo); // OFF before: MASTER TEMPO
+    CHECK(r.track(0, 4).playback.loop);
+    CHECK(r.track(0, 4).playback.stretch == model::StretchMode::Resample); // its own
+    for (const auto& [t, bpm] : {std::pair {3, 120.0}, std::pair {4, 93.5}})
+    {
+        CAPTURE(t);
+        const auto dat = lib / "Recordings" / ("REC S01 T0" + std::to_string(t + 1) + " 001.wav.dat");
+        std::ifstream in(dat, std::ios::binary);
+        REQUIRE(in);
+        std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<std::byte> bytes(raw.size());
+        std::memcpy(bytes.data(), raw.data(), raw.size());
+        const auto parsed = services::interop::sp16::parseWavDat(bytes);
+        REQUIRE(parsed);
+        CHECK(parsed.value().bpm == bpm);
+        CHECK(parsed.value().sampleNum == 5000); // the take with its margins
+        CHECK(parsed.value().bar == Catch::Approx(5000.0 / 44100.0 * bpm / 240.0));
+        CHECK(r.samples.tracks().tempo(base::SceneIndex {0}, base::TrackIndex {t}).bpm == bpm); // TIME STRETCH's
+    }
+    REQUIRE(r.cmd("sampling.discard", 3, 0));
+    CHECK_FALSE(r.track(0, 3).playback.loop);
+    CHECK(r.track(0, 3).playback.stretch == model::StretchMode::Off);
+    CHECK_FALSE(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav"));
+    CHECK_FALSE(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav.dat")); // no tempo left for a later file
+    CHECK(fs::exists(lib / "Recordings" / "REC S01 T05 001.wav.dat"));
+}
+
+TEST_CASE("live take: a take whose tempo could not be written beside it lands looped with TIME STRETCH OFF, as "
+          "recorded, not at a tempo guessed from its length")
+{
+    const auto lib = scratch("no-sidecar");
+    fs::create_directories(lib / "Recordings" / "REC S01 T04 001.wav.dat"); // in the sidecar's way
+    Rig r(lib);
+    r.arm(0, 3);
+    r.finished(2000, 4000, 3, 2, 120.0f);
+    r.settle();
+    REQUIRE(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav"));
+    CHECK_FALSE(fs::is_regular_file(lib / "Recordings" / "REC S01 T04 001.wav.dat"));
+    CHECK(r.track(0, 3).playback.loop);
+    CHECK(r.track(0, 3).playback.stretch == model::StretchMode::Off);
+    CHECK_FALSE(r.samples.tracks().tempo(base::SceneIndex {0}, base::TrackIndex {3}).bpm > 0.0);
+}
+
 TEST_CASE("live take: four takes that finish between two frames, the record slots wrapped, are built oldest first")
 {
     const auto lib = scratch("four-finished");
@@ -299,10 +412,13 @@ TEST_CASE("live take: four takes that finish between two frames, the record slot
     r.settle();
     std::vector<std::string> files; // each built once: one recording each, none twice
     for (const auto& e : fs::directory_iterator(lib / "Recordings"))
-        files.push_back(e.path().filename().string());
+        if (e.path().extension() != ".dat") // the tempo beside each
+            files.push_back(e.path().filename().string());
     std::sort(files.begin(), files.end());
     CHECK(files == std::vector<std::string> {"REC S01 T02 001.wav", "REC S01 T03 001.wav", "REC S01 T04 001.wav",
                                              "REC S01 T05 001.wav", "REC S01 T06 001.wav", "REC S01 T07 001.wav"});
+    for (const auto& name : files)
+        CHECK(fs::exists(lib / "Recordings" / (name + ".dat")));
     for (const int t : {1, 2, 3, 4, 5, 6})
     {
         CAPTURE(t);
@@ -494,6 +610,8 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
     CHECK(r.view().liveUnsaved);
     CHECK(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav"));
     CHECK(fs::exists(lib / "Recordings" / "REC S01 T04 001 NORM.wav"));
+    CHECK(fs::exists(lib / "Recordings" / "REC S01 T04 001 NORM.wav.dat")); // the take's tempo, as the original's
+    CHECK(r.samples.tracks().tempo(base::SceneIndex {0}, base::TrackIndex {3}).bpm == 120.0);
     const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
     REQUIRE(buffer != nullptr);
     REQUIRE(buffer->channels == 2);
@@ -1130,6 +1248,50 @@ TEST_CASE("live take: following AUDIO IN, a take lasts its bar at the followed t
     REQUIRE(rig.cmd("live.screen", 0));
 }
 
+TEST_CASE("live take: a take that starts at a scene switch with a SCENE BPM lasts its bar at that BPM, as the ring "
+          "view's window showed while it was armed")
+{
+    Rig rig(scratch("scene-bpm"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    rig.bus().execute( // PATTERN QUANTIZE BEAT: the switch and the take both land on the next beat
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize, base::Scope::project(), 2));
+    rig.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::SceneBpm,
+                                                       base::Scope::ofScene(base::SceneIndex {1}), 90));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < kBarFrames + kBeatFrames / 2)
+        runMarked(host, frame);
+    namespace br = engine::bridge;
+    REQUIRE(host.bridge().post(br::SwitchMsg {br::SwitchOp::Request, 1, 0, true, 0.0f})); // scene 2, its BPM applied
+    REQUIRE(rig.cmd("live.arm", 0, 3));                                                    // 1 BAR on track 4
+    const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
+    std::vector<std::int64_t> predictedLength;
+    while (frame < 3 * kBarFrames && state() != cap::LiveState::Recording)
+    {
+        if (state() == cap::LiveState::Armed)
+            predictedLength.push_back(rig.status().liveNextLength.load());
+        runMarked(host, frame);
+        rig.settle();
+    }
+    REQUIRE(state() == cap::LiveState::Recording);
+    CHECK(host.engine().switcher().state().scene == 1);
+    CHECK(host.engine().transport().bpm() == 90.0);
+    constexpr std::int64_t kBar90 = 117600; // 4 × 60 / 90 × 44,100 frames
+    const auto& st = rig.status();
+    CHECK(st.liveLength.load() == kBar90);
+    CHECK(st.liveBpm.load() == 90.0f);
+    CHECK(st.liveMargin.load() == 29400);
+    REQUIRE_FALSE(predictedLength.empty());
+    CHECK(std::ranges::all_of(predictedLength, [](std::int64_t n) { return n == kBar90; }));
+    REQUIRE(rig.cmd("live.disarm"));
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
 TEST_CASE("live take: REC LENGTH 1/4 BAR … 8 BARS reach the live sampler as 1 … 32 beats")
 {
     Rig rig(scratch("length"));
@@ -1235,8 +1397,15 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
     Rig r(dir, &doc.bus(), &doc);
     app::EngineHost host {2, 0, 44100.0};
     r.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    // RESAMPLE, which the take keeps (the track's own TIME STRETCH): at the take's tempo the head moves a frame a
+    // frame, with no stretcher between it and the region.
+    r.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::PlaybackStretch,
+                                                     base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {3}),
+                                                     static_cast<int>(model::StretchMode::Resample)));
     r.arm(0, 3);
     r.finishLive();
+    CHECK(r.track(0, 3).playback.loop); // landed looped
+    CHECK(r.track(0, 3).playback.stretch == model::StretchMode::Resample);
     const auto check = [&](std::int64_t start) {
         r.router.frame(0);
         runBlock(host);
@@ -1253,7 +1422,9 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
     const auto* sample = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {3});
     REQUIRE(sample != nullptr);
     REQUIRE(sample->frames == 5000);
-    REQUIRE(host.bridge().installSample(0, 3, sample));
+    const float bpm = r.samples.sourceBpm(base::SceneIndex {0}, base::TrackIndex {3}); // the take's, from its sidecar
+    CHECK(bpm == 120.0f);
+    REQUIRE(host.bridge().installSample(0, 3, sample, false, bpm)); // as SampleHost::attach installs it
     runBlock(host);
     const auto playPad = [&](std::int64_t start) {
         REQUIRE(host.bridge().postNote({.pad = 3, .track = 3, .velocity = 127}));
@@ -1261,11 +1432,12 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
         const auto& voice = host.engine().sources().sample(3).voice();
         REQUIRE(voice.mainActive());
         CHECK(voice.position() == start + engine::kBlockFrames);
-        for (int k = 1; k < 62; ++k)
+        for (int k = 1; k < 63; ++k)
             runBlock(host);
+        // 4032 frames, past the region and still inside the padded file: the take landed looped, so the voice is back
+        // at the window's start, not in the file's trailing margin.
         REQUIRE(voice.mainActive());
-        runBlock(host); // 4032 frames, past the region and still inside the padded file
-        CHECK_FALSE(voice.mainActive());
+        CHECK(voice.position() == start + 4032 - 4000);
     };
     playPad(500);
     REQUIRE(r.cmd("live.nudge", -700));

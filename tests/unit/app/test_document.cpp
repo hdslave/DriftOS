@@ -6,18 +6,22 @@
 #include "base/os/File.h"
 #include "domain/LibraryFiles.h"
 #include "domain/ModelSlots.h"
+#include "domain/PluginState.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "services/library/Locations.h"
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <chrono>
+#include <array>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -215,7 +219,7 @@ TEST_CASE("document: resume=0 starts a new project, frame() settles the resume w
     app::Document d(config(dir, false));
     d.start(0);
     CHECK(d.bundle().empty());
-    CHECK(tempo(d) == model::Project {}.settings.tempo);
+    CHECK(tempo(d) == model::ProjectSettings {}.tempo); // not a whole Project (4 MB) on the stack
 }
 
 TEST_CASE("document: SAVE AS preserves bundled samples and stock import files", "[app][document]")
@@ -337,6 +341,305 @@ TEST_CASE("document: a save that fails leaves no new bundle behind, whatever the
     d.setBeforeSave({});
 }
 
+TEST_CASE("document: a recording frozen since the last SAVE and restored without a working copy is saved",
+          "[app][document]")
+{
+    const auto dir = scratch("frozen-restore");
+    struct Root
+    {
+        ~Root() { services::store::freeze::setWorkingRoot({}); }
+    } root;
+    std::string id;
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.save().ok()); // before the Freeze
+        const std::vector<std::byte> wav(4096, std::byte {7});
+        auto audio = services::store::freeze::create(wav);
+        REQUIRE(audio);
+        id = audio.value().id;
+        auto track = std::make_unique<model::Track>(d.bus().project().scenes[0].tracks[0]);
+        track->type = model::TrackType::Plugin;
+        track->plugin.id = "test.synth.clap";
+        track->plugin.frozen = model::FrozenLoop {};
+        track->plugin.frozen->audio = audio.value();
+        REQUIRE(d.bus().execute(edit::makeExchange("TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}),
+                                                   std::move(track))));
+        d.shutdown(); // the autosave copy holds the recording, the bundle does not
+    }
+    // No room for working copies at the next start: the restored track names a recording only the copy holds.
+    const auto blocked = dir / "blocked";
+    std::ofstream(blocked) << "x";
+    services::store::freeze::setWorkingRoot(blocked);
+    app::Document d(config(dir));
+    d.start(0);
+    const auto& frozen = d.bus().project().scenes[0].tracks[0];
+    REQUIRE(frozen.isFrozen());
+    REQUIRE_FALSE(frozen.plugin.frozen->audio.file);
+    services::store::freeze::setWorkingRoot({});
+    SECTION("a new project stops looking in the previous project's recovery copy")
+    {
+        const auto copy = d.autosaveCopy();
+        REQUIRE(fs::is_regular_file(copy / "frozen" / (id + ".wav")));
+        REQUIRE_FALSE(d.create(d.bundle()));
+        CHECK(d.autosaveCopy() == copy); // failed creation leaves the restored document intact
+        REQUIRE(d.create(dir / "Projects" / "Fresh.sixteen"));
+        CHECK(d.autosaveCopy() != copy);
+        CHECK_FALSE(d.bus().project().scenes[0].tracks[0].isFrozen());
+    }
+    SECTION("SAVE")
+    {
+        REQUIRE(d.save().ok());
+        CHECK(fs::is_regular_file(d.bundle() / "frozen" / (id + ".wav")));
+    }
+    SECTION("SAVE AS")
+    {
+        const auto other = dir / "Projects" / "Other.sixteen";
+        REQUIRE(d.saveAs(other).ok());
+        CHECK(fs::is_regular_file(other / "frozen" / (id + ".wav")));
+    }
+    SECTION("a background save takes the restored recording and keeps later edits dirty")
+    {
+        bool saved = false;
+        d.saveInBackground({}, [&](base::Result<void> r) { saved = r.ok(); });
+        REQUIRE(d.saving());
+        setTempo(d, 142);
+        d.waitForSave();
+        REQUIRE(saved);
+        CHECK(d.bus().dirty());
+        CHECK(fs::is_regular_file(d.bundle() / "frozen" / (id + ".wav")));
+    }
+    SECTION("a rename, then SAVE: the copy the restore came from, not the renamed project's")
+    {
+        const auto copy = d.autosaveCopy();
+        REQUIRE(fs::is_regular_file(copy / "frozen" / (id + ".wav")));
+        const auto renamed = d.bundle().parent_path() / "Renamed.sixteen";
+        fs::rename(d.bundle(), renamed);
+        d.moved(renamed);
+        CHECK(d.autosaveCopy() == copy); // where a MISSING WAV track's recording is looked for
+        REQUIRE(d.save().ok());
+        CHECK(fs::is_regular_file(renamed / "frozen" / (id + ".wav")));
+    }
+}
+
+TEST_CASE("document: a SAVE refused for a damaged scene chunk keeps the recordings that scene names",
+          "[app][document]")
+{
+    const auto dir = scratch("frozen-unread");
+    struct Root
+    {
+        ~Root() { services::store::freeze::setWorkingRoot({}); }
+    } root;
+    services::store::freeze::setWorkingRoot(dir / "work");
+    const auto bundle = dir / "Projects" / "Song.sixteen";
+    std::array<std::string, 2> ids;
+    {
+        auto p = model::newProject();
+        for (std::size_t s = 0; s < ids.size(); ++s)
+        {
+            auto audio = services::store::freeze::create(std::vector<std::byte>(4096, static_cast<std::byte>(s + 1)));
+            REQUIRE(audio);
+            ids[s] = audio.value().id;
+            auto& t = p->scenes[s].tracks[0];
+            t.type = model::TrackType::Plugin;
+            t.plugin.id = "test.synth.clap";
+            t.plugin.frozen = model::FrozenLoop {};
+            t.plugin.frozen->audio = audio.value();
+        }
+        REQUIRE(services::store::saveBundle(*p, bundle));
+    }
+    const auto wav = [&](std::size_t s) { return bundle / "frozen" / (ids[s] + ".wav"); };
+    REQUIRE(fs::is_regular_file(wav(1)));
+    // Scene 2's chunk becomes unreadable at its manifest size (a bad sector): the project holds its defaults.
+    const auto chunk = bundle / "scene-02.cbor";
+    const auto size = fs::file_size(chunk);
+    std::ofstream(chunk, std::ios::binary | std::ios::trunc) << std::string(size, '\xff');
+    app::Document d(config(dir, false));
+    d.start(0);
+    REQUIRE(d.open(bundle).ok());
+    REQUIRE_FALSE(d.bus().project().scenes[1].tracks[0].isFrozen());
+    const auto volume = [&](int scene)
+    {
+        d.bus().execute(std::make_unique<edit::SetParam>(
+            ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {3}), 50.0));
+    };
+    // A damaged chunk protects the bundle (SAVE AS with a new name keeps the original): the SAVE writes nothing, so
+    // the chunk and both recordings stay as they are.
+    volume(0);
+    const auto saved = d.save();
+    REQUIRE_FALSE(saved.ok());
+    CHECK(saved.error().message == "Use SAVE AS with a new name to keep the original project.");
+    CHECK(fs::file_size(chunk) == size);
+    CHECK(fs::is_regular_file(wav(0)));
+    CHECK(fs::is_regular_file(wav(1)));
+}
+
+TEST_CASE("document: a SAVE refused for a damaged scene chunk keeps the plug-in states that scene names",
+          "[app][document]")
+{
+    const auto dir = scratch("plugins-unread");
+    const auto session = dir / "session";
+    fs::create_directories(session);
+    const std::array<std::string, 2> states {"one.clapstate", "two.clapstate"};
+    for (const auto& f : states)
+        std::ofstream(session / f) << f;
+    // As app/PluginHost's hook: every state the project names, from the bundle when it holds it, else the session.
+    const auto companions = [&](const model::Project& p, const fs::path& openBundle)
+    {
+        services::store::Folder folder {"plugins", {}};
+        for (const auto& scene : p.scenes)
+            for (const auto& track : scene.tracks)
+                if (const auto& id = track.plugin.state; ! id.empty())
+                {
+                    const auto saved = openBundle / "plugins" / id;
+                    folder.files.emplace_back(id, ! openBundle.empty() && fs::exists(saved) ? saved : session / id);
+                }
+        return folder;
+    };
+    const auto bundle = dir / "Projects" / "Song.sixteen";
+    {
+        auto p = model::newProject();
+        for (std::size_t s = 0; s < states.size(); ++s)
+        {
+            auto& t = p->scenes[s].tracks[0];
+            t.type = model::TrackType::Plugin;
+            t.plugin.id = "test.synth.clap";
+            t.plugin.state = states[s];
+        }
+        services::store::SaveOptions options;
+        options.folders.push_back(companions(*p, {}));
+        REQUIRE(services::store::saveBundle(*p, bundle, options));
+    }
+    const auto state = [&](std::size_t s) { return bundle / "plugins" / states[s]; };
+    REQUIRE(fs::is_regular_file(state(1)));
+    // Scene 2's chunk becomes unreadable at its manifest size (a bad sector): the project holds its defaults.
+    const auto chunk = bundle / "scene-02.cbor";
+    const auto size = fs::file_size(chunk);
+    std::ofstream(chunk, std::ios::binary | std::ios::trunc) << std::string(size, '\xff');
+    app::Document d(config(dir, false));
+    d.start(0);
+    d.setCompanions(companions);
+    REQUIRE(d.open(bundle).ok());
+    REQUIRE(d.bus().project().scenes[1].tracks[0].plugin.state.empty());
+    const auto volume = [&](int scene)
+    {
+        d.bus().execute(std::make_unique<edit::SetParam>(
+            ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {3}), 50.0));
+    };
+    // A damaged chunk protects the bundle: the SAVE writes nothing, so the chunk and both states stay.
+    volume(0);
+    REQUIRE_FALSE(d.save().ok());
+    CHECK(fs::file_size(chunk) == size);
+    CHECK(fs::is_regular_file(state(0)));
+    CHECK(fs::is_regular_file(state(1)));
+    d.setCompanions({});
+}
+
+TEST_CASE("document: a damaged scene, in the bundle or its autosave copy, keeps the plug-in states the bundle holds",
+          "[app][document]")
+{
+    enum class Case
+    {
+        Since,
+        Written,
+        Restored,
+        Copy
+    };
+    std::optional<Case> c;
+    // A damaged chunk in the bundle protects it (SAVE AS with a new name keeps the original): no SAVE writes it.
+    SECTION("a damaged chunk at its manifest size: the SAVE is refused, nothing goes") { c = Case::Since; }
+    SECTION("a damaged chunk cut short: the same") { c = Case::Written; }
+    SECTION("unsaved changes restored from the autosave copy: the same") { c = Case::Restored; }
+    // The copy's damage protects the bundle too, though the scene it could not give whole is the bundle's.
+    SECTION("a scene the autosave copy cannot give whole: the same") { c = Case::Copy; }
+    REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    const auto dir = scratch("plugins-unread-kept");
+    const auto session = dir / "session";
+    fs::create_directories(session);
+    for (const auto* f : {"one.clapstate", "two.clapstate", "three.clapstate", "four.clapstate"})
+        std::ofstream(session / f) << f;
+    // As app/PluginHost's hook: every state the project names, from the bundle when it holds it, else the session.
+    const auto companions = [&](const model::Project& p, const fs::path& openBundle)
+    {
+        services::store::Folder folder {"plugins", {}};
+        for (const auto& scene : p.scenes)
+            for (const auto& track : scene.tracks)
+                if (const auto& id = track.plugin.state; ! id.empty())
+                {
+                    const auto saved = openBundle / "plugins" / id;
+                    folder.files.emplace_back(id, ! openBundle.empty() && fs::exists(saved) ? saved : session / id);
+                }
+        return folder;
+    };
+    const auto bundle = dir / "Projects" / "Song.sixteen";
+    {
+        auto p = model::newProject();
+        for (std::size_t s = 0; s < 2; ++s)
+        {
+            auto& t = p->scenes[s].tracks[0];
+            t.type = model::TrackType::Plugin;
+            t.plugin.id = "test.synth.clap";
+            t.plugin.state = s == 0 ? "one.clapstate" : "two.clapstate";
+        }
+        services::store::SaveOptions options;
+        options.folders.push_back(companions(*p, {}));
+        REQUIRE(services::store::saveBundle(*p, bundle, options));
+    }
+    const auto kept = [&](const char* id) { return fs::is_regular_file(bundle / "plugins" / id); };
+    // Scene 2's chunk becomes unreadable: at its manifest size, so a save carries it, or cut short, so one writes it.
+    const auto chunk = bundle / "scene-02.cbor";
+    const auto size = fs::file_size(chunk);
+    const auto damaged = *c == Case::Written ? size / 2 : size;
+    const auto damage = [&](const fs::path& file, std::uintmax_t bytes)
+    { std::ofstream(file, std::ios::binary | std::ios::trunc) << std::string(bytes, '\xff'); };
+    if (*c != Case::Copy)
+        damage(chunk, damaged);
+    const auto volume = [](app::Document& d)
+    {
+        d.bus().execute(std::make_unique<edit::SetParam>(
+            ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {3}), 50.0));
+    };
+    const auto state = [](app::Document& d, const char* id)
+    { REQUIRE(domain::plugins::recordPluginState(d.bus(), 0, 0, id)); };
+    if (*c == Case::Restored || *c == Case::Copy)
+    {
+        {
+            app::Document d(config(dir));
+            d.start(0);
+            REQUIRE(d.open(bundle).ok());
+            volume(d); // scene 1, not saved
+            d.shutdown();
+            if (*c == Case::Copy) // the copy's scene 2 chunk is unreadable, the bundle's whole
+                damage(d.autosaveCopy() / "scene-02.cbor", fs::file_size(d.autosaveCopy() / "scene-02.cbor"));
+        }
+        app::Document d(config(dir));
+        d.start(0);
+        d.setCompanions(companions);
+        REQUIRE(d.bus().project().scenes[0].tracks[3].volume != model::Track {}.volume); // restored
+        CHECK(d.bus().project().scenes[1].tracks[0].plugin.state == (*c == Case::Copy ? "two.clapstate" : ""));
+        REQUIRE_FALSE(d.save().ok());
+        CHECK(fs::file_size(chunk) == size);
+        CHECK(kept("one.clapstate"));
+        CHECK(kept("two.clapstate"));
+        d.setCompanions({});
+        return;
+    }
+    app::Document d(config(dir, false));
+    d.start(0);
+    d.setCompanions(companions);
+    REQUIRE(d.open(bundle).ok());
+    REQUIRE(d.bus().project().scenes[1].tracks[0].plugin.state.empty());
+    if (*c == Case::Since)
+        state(d, "three.clapstate");
+    else
+        volume(d);
+    REQUIRE_FALSE(d.save().ok());
+    CHECK(fs::file_size(chunk) == damaged);
+    CHECK(kept("one.clapstate"));
+    CHECK(kept("two.clapstate"));
+    d.setCompanions({});
+}
+
 TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[app][document]")
 {
     const auto dir = scratch("failed-save-recovery");
@@ -393,6 +696,67 @@ TEST_CASE("document: a failed save or create keeps the open project's contents a
     CHECK(d.bundle() == dest);
     CHECK_FALSE(d.bus().dirty());
     CHECK_FALSE(d.bus().canUndo());
+}
+
+TEST_CASE("document: CREATE NEW forgets the restored copy and the unread scenes of the project open before",
+          "[app][document]")
+{
+    const auto dir = scratch("create-forgets");
+    struct Root
+    {
+        ~Root() { services::store::freeze::setWorkingRoot({}); }
+    } root;
+    services::store::freeze::setWorkingRoot(dir / "work");
+    SECTION("the autosave copy a restore came from")
+    {
+        {
+            app::Document d(config(dir));
+            d.start(0);
+            REQUIRE(d.save().ok());
+            setTempo(d, 140);
+            d.shutdown(); // unsaved: the next start restores them from the autosave copy
+        }
+        app::Document d(config(dir));
+        d.start(0);
+        const auto copy = d.autosaveCopy();
+        REQUIRE(tempo(d) == 140);
+        REQUIRE(d.create(d.projectsDir() / "Fresh.sixteen"));
+        CHECK(d.autosaveCopy() != copy);
+    }
+    SECTION("a scene chunk the open project was not read from: the new project's recordings go when unfrozen")
+    {
+        const auto damaged = dir / "Projects" / "Damaged.sixteen";
+        REQUIRE(services::store::saveBundle(*model::newProject(), damaged));
+        const auto chunk = damaged / "scene-02.cbor";
+        std::ofstream(chunk, std::ios::binary | std::ios::trunc) << std::string(fs::file_size(chunk), '\xff');
+        app::Document d(config(dir, false));
+        d.start(0);
+        REQUIRE(d.open(damaged).ok());
+        REQUIRE(d.create(d.projectsDir() / "Fresh.sixteen"));
+        auto audio = services::store::freeze::create(std::vector<std::byte>(4096, std::byte {5}));
+        REQUIRE(audio);
+        const auto wav = d.bundle() / "frozen" / (audio.value().id + ".wav");
+        const auto exchange = [&](bool frozen)
+        {
+            auto track = std::make_unique<model::Track>(d.bus().project().scenes[0].tracks[0]);
+            track->type = model::TrackType::Plugin;
+            track->plugin.id = "test.synth.clap";
+            track->plugin.frozen.reset();
+            if (frozen)
+            {
+                track->plugin.frozen = model::FrozenLoop {};
+                track->plugin.frozen->audio = audio.value();
+            }
+            REQUIRE(d.bus().execute(edit::makeExchange(
+                "TRACK", edit::trackSlot(base::SceneIndex {0}, base::TrackIndex {0}), std::move(track))));
+        };
+        exchange(true);
+        REQUIRE(d.save().ok());
+        REQUIRE(fs::is_regular_file(wav));
+        exchange(false); // scene 1 alone: the new bundle's scene 2 chunk is carried, and it is the project's own
+        REQUIRE(d.save().ok());
+        CHECK_FALSE(fs::exists(wav));
+    }
 }
 
 TEST_CASE("document: a standby writes the unsaved changes and checks it; a failed write keeps them for the next try",

@@ -2,7 +2,7 @@
   "name": "Observed",
   "schema": "observed",
   "version": [3, 1],
-  "project": {"projectBpm": 126.0, "swingRate": 20, "patternQuantizeUnit": 262145, "padQuantizeUnit": 65552},
+  "project": {"projectBpm": 126.0, "swingRate": 20, "patternQuantizeUnit": 262145, "padQuantizeUnit": 65544},
   "scenes": {
     "1": {
       "props": {"name": "OBS"},

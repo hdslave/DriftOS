@@ -372,6 +372,7 @@ void PluginTracks::bringUp(int scene, int track)
     }
     s.busyTries = 0;
     s.node = node;
+    s.instance = ++instances_;
     s.phase = Phase::Live;
 }
 
@@ -463,6 +464,27 @@ base::Result<std::vector<std::byte>> PluginTracks::stateNow(int scene, int track
     return s.state;
 }
 
+std::optional<PluginTracks::StateMark> PluginTracks::stateMark(int scene, int track) const noexcept
+{
+    if (! live(scene, track) || at(scene, track).node == nullptr)
+        return std::nullopt;
+    const Slot& s = at(scene, track);
+    const auto& inst = s.node->instance();
+    return StateMark {s.instance, inst.stateEdits(), inst.stateChanges(), inst.liveControls()};
+}
+
+bool PluginTracks::stateCurrent(int scene, int track, const StateMark& mark) const noexcept
+{
+    const auto now = stateMark(scene, track);
+    if (! now || now->instance != mark.instance || now->edits != mark.edits)
+        return false;
+    // Values it derived itself, with a live controller message since: a turn of a knob it maps may be one of them.
+    if (now->changes != mark.changes && now->controls != mark.controls)
+        return false;
+    const auto& inst = at(scene, track).node->instance();
+    return ! inst.stateDirty() && ! inst.snapshotStateOnDemand();
+}
+
 base::Result<std::vector<std::byte>> PluginTracks::state(int scene, int track)
 {
     if (! mounted(scene, track))
@@ -471,8 +493,11 @@ base::Result<std::vector<std::byte>> PluginTracks::state(int scene, int track)
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto st = s.node->instance().saveSettledState();
-        if (st)
+        if (st && st.value() != s.state)
+        {
             s.state = st.value();
+            s.stateUnsaved = true; // the save cleared the edit's dirty flag: saveDirty() still writes these bytes
+        }
         return st;
     }
     return s.state;

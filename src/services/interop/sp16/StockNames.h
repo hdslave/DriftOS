@@ -141,6 +141,23 @@ inline constexpr Name<model::QuantizeUnit> kQuantize[] = {
     {"Beat", model::QuantizeUnit::Beat}, {"1/4", model::QuantizeUnit::Beat},  {"Bar", model::QuantizeUnit::Bar},
     {"1bar", model::QuantizeUnit::Bar},  {"Pattern", model::QuantizeUnit::Pattern},
 };
+// QUANTIZE (BPM/QUANTIZE, padQuantizeUnit) and PATTERN QUANTIZE (patternQuantizeUnit) as the unit stores them (stock
+// 1.60, observed): a packed hi/lo ratio of a beat, (hi << 16) | lo. A ratio the unit does not list is read as what it
+// showed for one (1/16 of a beat as OFF, 1/1 as PATTERN).
+struct BeatRatio
+{
+    int hi, lo;
+    model::QuantizeUnit unit;
+    const char* label;
+};
+inline constexpr BeatRatio kPadQuantizeRatios[] = {
+    {1, 192, model::QuantizeUnit::Off, "OFF"},       {1, 8, model::QuantizeUnit::ThirtySecond, "1/32"},
+    {1, 6, model::QuantizeUnit::SixteenthTriplet, "1/16T"}, {1, 4, model::QuantizeUnit::Step, "1/16"},
+    {1, 3, model::QuantizeUnit::EighthTriplet, "1/8T"},     {1, 2, model::QuantizeUnit::Eighth, "1/8"},
+};
+inline constexpr BeatRatio kPatternQuantizeRatios[] = {{1, 4, model::QuantizeUnit::Step, "STEP"},
+                                                       {4, 1, model::QuantizeUnit::Bar, "BAR"},
+                                                       {16, 1, model::QuantizeUnit::Pattern, "PATTERN"}};
 inline constexpr Name<model::AssignMode> kAssignModes[] = {{"Master", model::AssignMode::MasterPlus6},
                                                     {"M+6CH", model::AssignMode::MasterPlus6},
                                                     {"4Assign", model::AssignMode::EightChannel},

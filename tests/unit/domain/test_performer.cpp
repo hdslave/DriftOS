@@ -186,52 +186,204 @@ TEST_CASE("PLAY / STOP: play, pause, continue, stop, hard stop (SEQ-006)")
     CHECK(r.perf.transport() == TransportState::Stopped);
 }
 
-TEST_CASE("STOP twice cuts ringing one-shots and loops, and a toggle pad can play again", "[stop-tails]")
+namespace
 {
-    constexpr int frames = 44100;
-    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
-    REQUIRE(sample);
-    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+// The sample and the pattern outlive the engine that plays them (a base constructed before Rig).
+struct StopSources
+{
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample {dsp::allocateSampleBuffer(44100, 1, 44100.0)};
     engine::seq::PatternData pattern;
-    pattern.cells[0][0].velocity = 100;
-    pattern.stepTracks[0] = 1;
-    pattern.tracksWithSteps = 1;
-    Rig r;
-    r.engine->sequencer().install(0, 0, &pattern);
-    r.perf.setPadMode(PadMode::Play);
-    for (int t : {0, 1, 2})
-        REQUIRE(r.bridge.installSample(0, t, sample.get()));
-    auto playback = r.engine->playback(0, 1);
-    playback.region.length = 256; // wraps before the next STOP
-    playback.region.loop = true;
-    r.engine->setPlayback(0, 1, playback);
-    r.engine->router().setTrackParam(0, 1, engine::notes::TrackField::TriggerMode,
-                                     static_cast<float>(model::TriggerMode::Toggle));
-    r.perf.play();
+};
+// Three tracks sounding a one-second sample: track 1 a sequenced one-shot on step 1, track 2 a TOGGLE pad's loop
+// (256 frames: it wraps before the next STOP), track 3 a live one-shot that plays on after its pad's release.
+struct StopRig : StopSources, Rig
+{
+    StopRig()
+    {
+        REQUIRE(sample);
+        std::fill_n(dsp::writableChannel(sample.get(), 0), 44100, 0.5f);
+        pattern.cells[0][0].velocity = 100;
+        pattern.stepTracks[0] = 1;
+        pattern.tracksWithSteps = 1;
+        engine->sequencer().install(0, 0, &pattern);
+        perf.setPadMode(PadMode::Play);
+        for (int t : {0, 1, 2})
+            REQUIRE(bridge.installSample(0, t, sample.get()));
+        auto playback = engine->playback(0, 1);
+        playback.region.length = 256;
+        playback.region.loop = true;
+        engine->setPlayback(0, 1, playback);
+        engine->router().setTrackParam(0, 1, engine::notes::TrackField::TriggerMode,
+                                       static_cast<float>(model::TriggerMode::Toggle));
+    }
+    void playAll()
+    {
+        perf.play();
+        settle();
+        REQUIRE(perf.padPress(1, 100) > 0);
+        perf.padRelease(1);
+        REQUIRE(perf.padPress(2, 100) > 0); // a live one-shot keeps playing after pad release
+        perf.padRelease(2);
+        settle();
+        for (int t : {0, 1, 2})
+            REQUIRE(peak(t) > 0.01f);
+    }
+    float peak(int t) const { return engine->uiFeed().peak[static_cast<std::size_t>(t)][0]; }
+};
+} // namespace
+
+TEST_CASE("STOP: the first press stops the sequence and cuts loops, the second cuts ringing one-shots; a toggle pad "
+          "can play again",
+          "[stop-tails]")
+{
+    StopRig r;
+    CHECK(r.engine->stopCutsLoops()); // FIRST PRESS CUTS LOOPS: ON by default
+    CHECK_FALSE(r.perf.stopCutsAll()); // FIRST PRESS CUTS ALL: OFF by default
+    r.playAll();
+
+    r.perf.stop();
     r.settle();
-    REQUIRE(r.perf.padPress(1, 100) > 0);
+    REQUIRE_FALSE(r.engine->uiFeed().playing);
+    CHECK(r.peak(0) > 0.01f); // the one-shots ring on
+    CHECK(r.peak(2) > 0.01f);
+    CHECK(r.peak(1) == 0.0f); // the loop faded
+
+    REQUIRE(r.perf.padPress(1, 100) > 0); // its TOGGLE pad starts the loop again (no toggle off of a silent note)
     r.perf.padRelease(1);
-    REQUIRE(r.perf.padPress(2, 100) > 0); // a live one-shot keeps playing after pad release
-    r.perf.padRelease(2);
     r.settle();
+    CHECK(r.peak(1) > 0.01f);
+
+    r.perf.stop();
+    r.settle();
+    for (int t : {0, 1, 2})
+        CHECK(r.peak(t) == 0.0f);
+
+    REQUIRE(r.perf.padPress(1, 100) > 0);
+    r.settle();
+    CHECK(r.peak(1) > 0.01f);
+}
+
+TEST_CASE("STOP: with FIRST PRESS CUTS LOOPS off, loops play on until the second press", "[stop-tails]")
+{
+    StopRig r;
+    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopCutsLoops, 0.0f, false));
+    r.settle();
+    REQUIRE_FALSE(r.engine->stopCutsLoops());
+    r.playAll();
 
     r.perf.stop();
     r.settle();
     REQUIRE_FALSE(r.engine->uiFeed().playing);
     for (int t : {0, 1, 2})
-        REQUIRE(r.engine->uiFeed().peak[t][0] > 0.01f);
+        CHECK(r.peak(t) > 0.01f);
 
     r.perf.stop();
     r.settle();
     for (int t : {0, 1, 2})
-        CHECK(r.engine->uiFeed().peak[t][0] == 0.0f);
+        CHECK(r.peak(t) == 0.0f);
 
-    REQUIRE(r.perf.padPress(1, 100) > 0);
+    REQUIRE(r.perf.padPress(1, 100) > 0); // the second press forgot the toggle too
     r.settle();
-    CHECK(r.engine->uiFeed().peak[1][0] > 0.01f);
+    CHECK(r.peak(1) > 0.01f);
 }
 
-TEST_CASE("STOP twice silences held REPEAT pads until a new hit", "[stop-tails]")
+TEST_CASE("STOP: with FIRST PRESS CUTS ALL, one press stops the sequence and cuts every voice", "[stop-tails]")
+{
+    StopRig r;
+    r.perf.setStopCutsAll(true);
+    r.playAll();
+
+    r.perf.stop();
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.settle();
+    REQUIRE_FALSE(r.engine->uiFeed().playing);
+    CHECK(r.engine->transport().state() == engine::transport::State::Stopped);
+    for (int t : {0, 1, 2})
+        CHECK(r.peak(t) == 0.0f);
+
+    REQUIRE(r.perf.padPress(1, 100) > 0); // the toggle pad plays again
+    r.settle();
+    CHECK(r.peak(1) > 0.01f);
+}
+
+TEST_CASE("STOP: a restart (Stop(1) and PLAY in one drain) keeps loops playing", "[stop-tails]")
+{
+    StopRig r;
+    REQUIRE(r.engine->stopCutsLoops());
+    r.playAll();
+
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Stop, 1.0));
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play, 0.0));
+    r.settle();
+    REQUIRE(r.engine->uiFeed().playing);
+    CHECK(r.peak(1) > 0.01f); // the loop plays on
+}
+
+TEST_CASE("STOP: PLAY during the count-in cancels it without cutting loops", "[stop-tails]")
+{
+    StopRig r;
+    REQUIRE(r.perf.padPress(1, 100) > 0); // the TOGGLE loop, started while stopped
+    r.perf.padRelease(1);
+    r.settle();
+    REQUIRE(r.peak(1) > 0.01f);
+    r.perf.setPreCountBars(1);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.settle();
+    REQUIRE(r.engine->transport().state() == engine::transport::State::PreCount);
+    r.perf.play(); // cancels the count-in: back to step 1, not a STOP press
+    r.settle();
+    REQUIRE(r.engine->transport().state() == engine::transport::State::Stopped);
+    CHECK(r.peak(1) > 0.01f);
+}
+
+TEST_CASE("STOP: with FIRST PRESS CUTS REPEAT off, REPEAT goes on after the first press; the second silences held "
+          "REPEAT pads until a new hit",
+          "[stop-tails]")
+{
+    constexpr int frames = 44100;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    Rig r;
+    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopCutsRepeat, 0.0f, false));
+    r.perf.setPadMode(PadMode::Play);
+    r.perf.setSelected(1);
+    REQUIRE(r.bridge.installSample(0, 0, sample.get()));
+    REQUIRE(r.bridge.installSample(0, 1, sample.get()));
+    auto& ribbon = r.engine->ribbon();
+    ribbon.setMode(engine::mod::RibbonMode::Repeat);
+    ribbon.setApplyTo(engine::mod::RibbonApplyTo::SelectedTrack);
+    ribbon.setRepeatPriority(engine::mod::Ribbon::RepeatPriority::HeldFirst);
+    r.perf.play();
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    ribbon.onStrip(127, true);
+    r.settle();
+    REQUIRE(ribbon.repeating());
+
+    REQUIRE_FALSE(r.engine->stopCutsRepeat());
+    r.perf.stop();
+    r.settle();
+    REQUIRE(r.engine->uiFeed().peak[0][0] > 0.01f);
+    CHECK(ribbon.repeating()); // REPEAT goes on after the first press
+    r.perf.stop();
+    r.settle(200);
+    CHECK_FALSE(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[0][0] == 0.0f);
+    r.perf.padRelease(0);
+    r.settle(200); // releasing the held pad must not restart REPEAT on the selected track
+    CHECK_FALSE(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[1][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    CHECK(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[0][0] > 0.01f);
+}
+
+TEST_CASE("STOP: the first press stops held REPEAT until a new hit (FIRST PRESS CUTS REPEAT, the default)",
+          "[stop-tails]")
 {
     constexpr int frames = 44100;
     std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
@@ -249,26 +401,23 @@ TEST_CASE("STOP twice silences held REPEAT pads until a new hit", "[stop-tails]"
     r.perf.play();
     REQUIRE(r.perf.padPress(0, 100) > 0);
     r.settle();
+    REQUIRE(r.engine->stopCutsRepeat()); // ON by default
     ribbon.onStrip(127, true);
     r.settle();
     REQUIRE(ribbon.repeating());
 
     r.perf.stop();
-    r.settle();
-    REQUIRE(r.engine->uiFeed().peak[0][0] > 0.01f);
-    r.perf.stop();
     r.settle(200);
+    REQUIRE_FALSE(r.engine->uiFeed().playing);
     CHECK_FALSE(ribbon.repeating());
-    CHECK(r.engine->uiFeed().peak[0][0] == 0.0f);
     r.perf.padRelease(0);
     r.settle(200); // releasing the held pad must not restart REPEAT on the selected track
     CHECK_FALSE(ribbon.repeating());
     CHECK(r.engine->uiFeed().peak[1][0] == 0.0f);
 
-    REQUIRE(r.perf.padPress(0, 100) > 0);
+    REQUIRE(r.perf.padPress(0, 100) > 0); // a new hit repeats again, stopped
     r.settle();
     CHECK(ribbon.repeating());
-    CHECK(r.engine->uiFeed().peak[0][0] > 0.01f);
 }
 
 TEST_CASE("STOP twice clears a reverb tail after its sample finishes", "[stop-tails]")

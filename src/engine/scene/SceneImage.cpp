@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
 
 namespace engine::scene
 {
@@ -28,10 +29,32 @@ constexpr int kEnvAttackMax = 127, kEnvTimeMax = 128; // hold / release 128 = IN
 constexpr int kKnobMax = 127;
 } // namespace
 
+namespace
+{
+// FNV-1a over the strings PluginHost mounts a PLUGIN track's plug-in from (reconcile: the preset is the sound only
+// without a state), each ended by a zero byte.
+std::uint64_t pluginKeyOf(const model::PluginInstrument& p) noexcept
+{
+    std::uint64_t h = 14695981039346656037ull;
+    const auto add = [&](std::string_view s)
+    {
+        for (const char c : s)
+            h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+        h *= 1099511628211ull; // the zero byte
+    };
+    add(p.id);
+    add(p.state);
+    add(p.state.empty() ? std::string_view {p.preset} : std::string_view {});
+    return h;
+}
+} // namespace
+
 TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcept
 {
     TrackImage im;
     im.type = t.type;
+    if (t.type == model::TrackType::Plugin)
+        im.pluginKey = pluginKeyOf(t.plugin);
     im.triggerMode = t.triggerMode;
     im.chokeGroup = clampTo<std::uint8_t>(t.chokeGroup, 0, notes::kChokeGroups);
     im.input = clampTo<std::uint8_t>(t.inputSource, 0, model::input::kCodeMax);
@@ -137,7 +160,32 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.condition = static_cast<std::uint8_t>(model::condition::checked(t.seq.condition));
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
     im.generative = seq::specFrom(t.seq.gen);
+    if (t.isFrozen())
+    {
+        const auto& loop = *t.plugin.frozen;
+        const auto pad = static_cast<std::size_t>(std::clamp(loop.padPattern, 0, base::kPatterns - 1));
+        // Every recorded hit must reopen the print after a choke, even with an ALWAYS override on the step.
+        im.condition = model::condition::kAlways;
+        im.generative.enabled = false;
+        im.type = model::TrackType::Sample;
+        im.triggerMode = model::TriggerMode::OneShot;
+        im.playback = {};
+        im.playback.region.start = loop.start[pad];
+        im.playback.region.length = loop.length[pad];
+        im.env.bypass = true;
+        im.playback.printed = true;
+    }
     return im;
+}
+
+bool frozenImageSets(params::ParamId id) noexcept
+{
+    // The frozen branch above: TRIG, the whole playback (the print's region), the envelope bypassed. TRACK TYPE too,
+    // but a change of it makes the track no longer frozen, and EngineSync installs the scene's image again for it.
+    return id == params::ParamId::TrackTriggerMode || id == params::ParamId::SeqGenOn ||
+           id == params::ParamId::SeqCondition ||
+           voice::playbackFieldOf(id) != voice::PlaybackField::Count ||
+           mod::ampEnvFieldOf(id) == mod::AmpEnvField::Bypass;
 }
 
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,

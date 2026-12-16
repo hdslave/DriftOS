@@ -567,7 +567,10 @@ int Ribbon::collectHits(const BlockContext& ctx, std::span<notes::NoteEvent, kMa
             e.pad = static_cast<std::int8_t>(index - kTracks);
         if (isHeld || first)
         {
-            const int velocity = note.pressure >= 0 ? note.pressure : note.velocity;
+            // A quantised press's first note is its strike; later repeats take the pad's current pressure, unless
+            // REPEAT VELOCITY is FIXED (every repeat at the strike's velocity).
+            const int velocity =
+                ! first && ! repeatFixedVelocity_ && note.pressure >= 0 ? note.pressure : note.velocity;
             e.velocity = static_cast<std::uint8_t>(std::max(1, velocity));
             e.semitones = note.semitones;
             e.drumNote = note.drumNote;
@@ -652,7 +655,15 @@ void Ribbon::observe(std::span<const notes::NoteEvent> events, const notes::PadS
                     heldPads_ &= ~(1u << index);
                 else if (e.kind == notes::NoteKind::Pressure)
                     note.pressure = e.velocity;
+                continue;
             }
+        }
+        // A track's repeats follow the pressure of the pad whose press they replay (RIB-003), from the next hit.
+        if (e.kind == notes::NoteKind::Pressure && ! released && e.noteId != notes::kNoNote)
+        {
+            auto& note = notes_[static_cast<std::size_t>(e.track)];
+            if (note.pressId == e.noteId)
+                note.pressure = e.velocity;
         }
     }
     std::uint16_t held = 0;

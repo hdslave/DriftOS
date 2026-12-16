@@ -265,7 +265,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     const std::pair<std::string_view, List> pages[] = {
         {"utility.playback",
          {"PATTERN QUANTIZE", "BAR MODE", "SEQUENCE FOLLOW", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
-          "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "REC INTO OFF LANE", "MONITOR", "VOLUME", "COUNT IN"}},
+          "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "REC INTO OFF LANE", "MONITOR", "VOLUME", "COUNT IN",
+          "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT", "FIRST PRESS CUTS ALL"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
         {"utility.midi",
@@ -276,8 +277,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.pads",
          {"CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
           "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "AFTERTOUCH SETTING", "USER1 SETTING",
-          "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY", "SCRATCH LAW",
-          "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
+          "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
+          "REPEAT VELOCITY", "SCRATCH LAW", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",

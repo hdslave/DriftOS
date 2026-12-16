@@ -1,7 +1,9 @@
 // What a GLES2 frame hands the driver (gui::FrameTiming's textureBytes, textureAllocs, vertexBytes), on a stub GLES2
 // table (unit/gui/FakeGles.h): an image goes up whole the first time and when its size changes (a reallocation), only
-// its dirty rectangles on the next serial, nothing while its serial holds; every draw pass hands over the frame's
-// vertices; a frame with nothing to redraw hands over nothing. The counts match what the stubs received.
+// its dirty rectangles on the next serial, nothing while its serial holds; persistent images (static theme art) keep
+// textures of their own, so later frames upload none of them and a plug-in's screen keeps the shared texture; every
+// draw pass hands over the frame's vertices; a frame with nothing to redraw hands over nothing. The counts match what
+// the stubs received.
 #include "gui/render/GlesRenderer.h"
 #include "gui/render/Renderer.h"
 #include "unit/gui/FakeGles.h"
@@ -9,6 +11,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <initializer_list>
 #include <vector>
 
 namespace
@@ -33,6 +36,33 @@ struct Canvas
         ++image.serial;
     }
 };
+
+// Static theme art: pixels that never change, at an address that lasts.
+struct Art
+{
+    std::vector<std::uint32_t> px;
+    gui::Image image {};
+    Art(int w, int h, std::uint32_t colour) : px(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), colour)
+    {
+        image = {px.data(), static_cast<std::uint16_t>(w), static_cast<std::uint16_t>(h), static_cast<std::uint16_t>(w),
+                 1, {}, true};
+    }
+    std::size_t bytes() const { return px.size() * 4; }
+};
+
+// A full frame showing `images` side by side, after the background and one box (drawn before any image).
+void artFrame(gui::DrawList& dl, std::initializer_list<const gui::Image*> images)
+{
+    dl.clear();
+    dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+    dl.fill({600, 300, 200, 40}, 0xFF262B33u, 6);
+    float x = 16;
+    for (const auto* img : images)
+    {
+        dl.image({x, 100, 96, 64}, *img);
+        x += 100;
+    }
+}
 
 void frame(gui::DrawList& dl, const gui::Image* img, std::uint32_t box = 0xFF262B33u)
 {
@@ -196,4 +226,132 @@ TEST_CASE("GlesRenderer: a frame that first scrolls a name allocates the scroll 
         CHECK(t.textureAllocs == 0);
         CHECK(t.vertexBytes == fakegles::record().bufferBytes);
     }
+}
+
+TEST_CASE("GlesRenderer: persistent images keep textures of their own, uploaded once", "[render][gles-uploads]")
+{
+    Rig rig;
+    const Art flare(400, 240, 0xFF203040u), wash(48, 48, 0x80FFFFFFu);
+    gui::DrawList dl;
+    artFrame(dl, {&flare.image, &wash.image, &flare.image});
+    const auto first = rig.render(dl);
+    CHECK(first.textureBytes == flare.bytes() + wash.bytes());
+    CHECK(first.textureAllocs == 2);
+    CHECK(fakegles::record().texturesMade == 2);
+    const auto drawn = fakegles::record().imageAtDraw; // the fills (one draw), then the three images
+    REQUIRE(drawn.size() == 4);
+    const unsigned shared = drawn[0]; // the fills: unit 1 still holds the shared texture
+    CHECK(drawn[1] != shared);
+    CHECK(drawn[2] != shared);
+    CHECK(drawn[1] != drawn[2]);
+    CHECK(drawn[3] == drawn[1]); // the flare again: its own texture
+
+    rig.renderer->invalidate(); // a full redraw: every image already in its texture
+    const auto again = rig.render(dl);
+    CHECK(again.textureBytes == 0);
+    CHECK(again.textureAllocs == 0);
+    CHECK(fakegles::record().texturesMade == 0);
+    const auto redrawn = fakegles::record().imageAtDraw; // the fills sample nothing: whatever unit 1 still holds
+    REQUIRE(redrawn.size() == drawn.size());
+    CHECK(std::vector<unsigned>(redrawn.begin() + 1, redrawn.end()) ==
+          std::vector<unsigned>(drawn.begin() + 1, drawn.end()));
+}
+
+TEST_CASE("GlesRenderer: a plug-in screen keeps its dirty-rectangle uploads beside persistent art",
+          "[render][gles-uploads]")
+{
+    Rig rig;
+    const Art flare(400, 240, 0xFF203040u), wash(48, 48, 0x80FFFFFFu);
+    Canvas c;
+    gui::DrawList dl;
+    artFrame(dl, {&flare.image, &c.image, &wash.image});
+    const auto first = rig.render(dl);
+    CHECK(first.textureBytes == flare.bytes() + wash.bytes() + std::size_t {kW} * kH * 4);
+    c.touch({100, 40, 10, 20});
+    artFrame(dl, {&flare.image, &c.image, &wash.image});
+    const auto t = rig.render(dl);
+    CHECK(t.textureBytes == 10 * 20 * 4);
+    CHECK(t.textureAllocs == 0);
+}
+
+TEST_CASE("GlesRenderer: past eight persistent images, the least recently drawn texture is replaced",
+          "[render][gles-uploads]")
+{
+    Rig rig;
+    std::vector<Art> art;
+    art.reserve(9);
+    for (std::uint32_t i = 0; i < 9; ++i)
+        art.emplace_back(32, 32, 0xFF000000u | (i * 0x1F1F1Fu));
+    const std::size_t one = art[0].bytes();
+    gui::DrawList dl;
+    artFrame(dl, {&art[0].image, &art[1].image, &art[2].image, &art[3].image, &art[4].image, &art[5].image,
+                  &art[6].image, &art[7].image});
+    const auto first = rig.render(dl);
+    CHECK(first.textureBytes == 8 * one);
+    CHECK(fakegles::record().texturesMade == 8);
+
+    // art[0] drawn again first: the ninth image takes the texture drawn longest ago, art[1]'s, not art[0]'s.
+    artFrame(dl, {&art[0].image, &art[8].image});
+    const auto second = rig.render(dl);
+    CHECK(second.textureBytes == one);
+    CHECK(second.textureAllocs == 0); // same size: the texture's storage is reused
+    CHECK(fakegles::record().texturesMade == 0);
+
+    artFrame(dl, {&art[0].image, &art[2].image, &art[3].image, &art[4].image, &art[5].image, &art[6].image,
+                  &art[7].image, &art[8].image});
+    const auto third = rig.render(dl);
+    CHECK(third.textureBytes == 0);
+    CHECK(fakegles::record().texturesDeleted == 0);
+
+    artFrame(dl, {&art[1].image}); // replaced above: whole again
+    CHECK(rig.render(dl).textureBytes == one);
+}
+
+TEST_CASE("GlesRenderer: deleting the renderer deletes every texture it made", "[render][gles-uploads]")
+{
+    fakegles::Surface surface({800, 480});
+    fakegles::record().reset();
+    {
+        std::string error;
+        auto renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+        REQUIRE(renderer);
+        const Art flare(400, 240, 0xFF203040u), wash(48, 48, 0x80FFFFFFu);
+        Canvas c;
+        gui::DrawList dl;
+        artFrame(dl, {&flare.image, &c.image, &wash.image});
+        gui::FrameTiming t;
+        REQUIRE(renderer->render(dl, t));
+        CHECK(fakegles::record().texturesMade == 4); // the atlas, the shared image texture, two persistent ones
+    }
+    CHECK(fakegles::record().texturesDeleted == fakegles::record().texturesMade);
+}
+
+TEST_CASE("GlesRenderer: more persistent images in one frame than textures: the eight drawn first stay",
+          "[render][gles-uploads]")
+{
+    Rig rig;
+    std::vector<Art> art;
+    art.reserve(10);
+    for (std::uint32_t i = 0; i < 10; ++i)
+        art.emplace_back(32, 32, 0xFF000000u | (i * 0x1F1F1Fu));
+    const std::size_t one = art[0].bytes();
+    gui::DrawList dl;
+    artFrame(dl, {&art[0].image, &art[1].image, &art[2].image, &art[3].image, &art[4].image, &art[5].image,
+                  &art[6].image, &art[7].image, &art[8].image, &art[9].image});
+    const auto first = rig.render(dl);
+    CHECK(first.textureBytes == 10 * one);
+    CHECK(fakegles::record().texturesMade == 8);
+    const auto drawn = fakegles::record().imageAtDraw; // the fills (one draw), then the ten images
+    REQUIRE(drawn.size() == 11);
+    const unsigned shared = drawn[0];
+    CHECK(drawn[9] == shared); // the ninth and tenth: the shared texture, not one an earlier image of the frame holds
+    CHECK(drawn[10] == shared);
+
+    // The same frame again: the first eight from their textures, only the two past them uploaded.
+    rig.renderer->invalidate();
+    const auto again = rig.render(dl);
+    CHECK(again.textureBytes == 2 * one);
+    CHECK(again.textureAllocs == 0);
+    CHECK(fakegles::record().texturesMade == 0);
+    CHECK(fakegles::record().imageAtDraw == drawn);
 }

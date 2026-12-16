@@ -6,7 +6,8 @@
 //                                    5: writer "DriftOS", 6: its revision (below)}]}
 //     project.cbor             the Project without its scenes
 //     scene-01.cbor … scene-16.cbor
-//     plugins/ samples/ source/ and any file a newer build added: carried over by every save, never read here
+//     samples/ source/ and any file a newer build added: carried over by every save, never read here
+//     frozen/ plugins/         frozen tracks' recordings, plug-in states: each save keeps those the project names
 //
 // Saves go through AtomicWriter (one complete bundle at every instant). A save names the dirty chunks: the others are
 // hard-linked from the bundle as it is (autosave rewrites only what changed). A chunk whose schema is newer than this
@@ -30,6 +31,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,7 +39,7 @@ namespace services::store
 {
 inline constexpr std::string_view kBundleFormat = "freesp16-bundle";
 inline constexpr int kBundleSchema = 1;  // the manifest's layout
-inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING in % of a step, 0–75)
+inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING 0–75 % of a step; stockSwing marks the unit's %)
 inline constexpr int kSceneSchema = 2;   // scene-NN.cbor with steps beyond bar 4
 // interop::sp16::kStockMixerLockImporterVersion: earlier importers read a SAMPLE track's slots 13 and 15 swapped.
 inline constexpr int kStockMixerLockImporter = 12;
@@ -90,11 +92,23 @@ struct SaveOptions
     // SAVE AS replaces samples and import files. An empty source means the project has never been saved.
     std::optional<std::filesystem::path> copyAssetsFrom {};
     // Folders of the bundle a save rebuilds (plugins/: the states the project names, app/PluginHost): each one holds
-    // exactly its files afterwards, linked or copied from where they are; nothing else of it is carried over.
+    // exactly its files afterwards, linked or copied from where they are; nothing else of it is carried over, unless
+    // the save carries an unread scene chunk (unreadScenes).
     std::vector<Folder> folders {};
     // A new bundle made from another app's (services/universal's import): every file of that bundle but its manifest
     // and the chunks this save writes is staged as an independent copy, never a link (a link in it is not followed).
     std::optional<std::filesystem::path> copyFrom {};
+    // Bundles that may hold a frozen track's recording the save finds nowhere else (no working copy, not in the bundle
+    // or copyAssetsFrom): the autosave copy a restore of unsaved changes came from.
+    std::vector<std::filesystem::path> recordingsFrom {};
+    // Scenes whose chunk in the bundle the project was not read from whole (OpenedProject::unreadScenes). While a save
+    // carries such a chunk as it is, it may name recordings and plug-in states the project does not: the save keeps
+    // the bundle's recordings and the files of the folders it rebuilds that unreadFiles lists (all of them when it is
+    // not set).
+    std::bitset<base::kScenes> unreadScenes {};
+    std::optional<std::set<std::filesystem::path>> unreadFiles {}; // OpenedProject::unreadFiles
+    // When set: the scenes the save wrote from the project (dirty, or not in the bundle as its manifest lists them).
+    std::bitset<base::kScenes>* written = nullptr;
 };
 
 struct OpenedProject
@@ -109,6 +123,12 @@ struct OpenedProject
     // hold their defaults in `project`, so a save that rewrites the chunk replaces them (app::Document says how many).
     std::array<int, 1 + base::kScenes> unknownValues {};
     std::vector<std::string> recovery; // what start-of-open recovery did (an interrupted save finished)
+    // Scene chunks that could not be read, or did not decode without a warning: the project holds defaults for what
+    // they hold, which may include frozen tracks' recordings and plug-in states. A save that carries one passes it on
+    // (SaveOptions), with the bundle's files as it was opened: all such a chunk can name (unset if they could not be
+    // listed).
+    std::bitset<base::kScenes> unreadScenes {};
+    std::optional<std::set<std::filesystem::path>> unreadFiles {};
 };
 
 std::string sceneChunkName(int scene); // "scene-01.cbor" … "scene-16.cbor"
@@ -129,6 +149,15 @@ bool swapStockMixerLocks(model::Scene& scene, const model::Scene& kinds);
 bool holdsOffsets(const model::Scene& scene) noexcept;
 bool convertOffsetsFrom24ths(model::Scene& scene) noexcept;
 
+// SWING counts the unit's % (model::musictime::kSwingPerStep); earlier builds counted % of a step. A project whose SWING
+// is not 0 is saved with ProjectSettings::stockSwing, and openBundle converts a project saved without it to what this
+// returns: three times its SWING, within 225 % (model::musictime::swingFromStepPercent), except in a project an
+// importer before kStockSwingImporter read from a stock file: that importer kept the stock file's number as it was, and
+// the number stays (one changed by hand in an earlier build stays too: nothing here can tell the two apart). Older
+// builds, freesp16 and LiveSP16 keep the field through their own saves, a SWING they change there included.
+inline constexpr int kStockSwingImporter = 14; // interop::sp16::kStockTransportImporterVersion
+int swingFromEarlierBuild(const model::Project& project) noexcept;
+
 // When requested, installed records whether the destination was published even if its final sync failed.
 base::Result<void> saveBundle(const model::Project& project, const std::filesystem::path& bundle,
                               const SaveOptions& options = {}, bool* installed = nullptr);
@@ -139,6 +168,9 @@ struct OpenOptions
     // false: the bundle is read as it is, with no recovery of an interrupted save first (another app's bundle, which
     // this app never writes: services/universal's import).
     bool recover = true;
+    // False: frozen tracks keep their recordings' references with no working copy made (an inspection, or a rewrite
+    // whose save keeps the bundle's recordings), and a recording missing or damaged is no warning.
+    bool recordings = true;
     // Universal Import can salvage decodable data into a separate bundle and reports the uncertainty.
     bool salvageChecksumMismatch = false;
 };

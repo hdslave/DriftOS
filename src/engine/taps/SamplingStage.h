@@ -30,7 +30,9 @@
 //   rec(false)   Standby → Cancelled; Recording → Done (end = now)
 //   drop(s, t)   (ours) Standby or Recording of that take → Cancelled: the take is thrown away
 // Latency (SMP-027): an input lags the transport by the engine's input block (kBlockFrames) + the device's input
-// latency (setInputLatency); synced starts (PLAY, QUANTIZE, live boundaries) add it, RESAMPLE has none.
+// latency (setInputLatency); synced starts (PLAY, QUANTIZE, live boundaries) add it. RESAMPLE lags only by the master
+// path's own delay (setResampleLatency, every block: the MASTER FX's look-ahead, the analog filter's loop on MASTER),
+// so a take synced to a bar begins with that bar's first frame as the master plays it; 0 when nothing delays it.
 //
 // Threads: audio thread only. No allocation, no lock, no I/O. Budget ≤ 2.5 k A9 cycles per block.
 #pragma once
@@ -82,6 +84,7 @@ public:
     void setPreRollMs(int ms) noexcept { preRollMs_ = clampi(ms, 0, kMaxPreRollMs); }
     void setQuantize(int index) noexcept { quantize_ = clampi(index, 0, static_cast<int>(kQuantizeBeats.size()) - 1); }
     void setInputLatency(int frames) noexcept { inputLatency_ = clampi(frames, 0, kMaxInputLatency); }
+    void setResampleLatency(int frames) noexcept { resampleLatency_ = clampi(frames, 0, kMaxInputLatency); } // block start
     void setScreenOpen(bool open) noexcept { screenOpen_ = open; } // SMP-008 (the MIDI stage reads it)
     void setLimiter(bool on) noexcept { input_.setLimiter(on); }
     void rec(bool on, int scene, int track) noexcept;
@@ -114,7 +117,7 @@ public:
 
 private:
     static constexpr int clampi(int v, int lo, int hi) noexcept { return v < lo ? lo : (v > hi ? hi : v); }
-    int latencyFor(Source s) const noexcept { return isResample(s) ? 0 : kBlockFrames + inputLatency_; }
+    int latencyFor(Source s) const noexcept { return isResample(s) ? resampleLatency_ : kBlockFrames + inputLatency_; }
     bool busy() const noexcept { return state_ == RecState::Standby || state_ == RecState::Recording; }
     void publishTake() noexcept;
     void takeSentSource() noexcept;
@@ -132,6 +135,7 @@ private:
     int preRollMs_ = 0;
     int quantize_ = 0;
     int inputLatency_ = 0;
+    int resampleLatency_ = 0; // the master path's delay (setResampleLatency)
     std::int64_t inputValidFrom_ = 0; // old project input can still be in the device pipeline
     int monitorL_ = model::input::kInLineL, monitorR_ = model::input::kInLineR;
     bool screenOpen_ = false;

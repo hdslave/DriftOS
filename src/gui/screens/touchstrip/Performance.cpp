@@ -65,13 +65,13 @@ constexpr SV presets[] = {"GATE ARP", "RATE ARP", "SCALE ARP", "UP & DOWN"};
 constexpr SV descriptions[] = {"Short plucks to sustained notes", "Six divisions from 1/4 to 1/32",
                                "Move seven scale degrees either way", "Two octaves with gate control"};
 constexpr SV acts = "ribbon.applyTo", scratch = "ribbon.scratchLaw", zones = "ribbon.repeatZones",
-             priority = "ribbon.repeatPriority";
+             priority = "ribbon.repeatPriority", repeatVelocity = "ribbon.repeatVelocity";
 constexpr StripSpec playSpec{"TOUCH ARP", {"arp.0", "arp.1", "arp.2", "arp.3", "arp.4", "arp.5"}};
 constexpr StripSpec scaleSpec{"TOUCH ARP", {"arp.0", "arp.1", "arp.2", "arp.3", "arp.root", "arp.5"}};
 constexpr ColumnSpec rootColumn{"ROOT", ColumnSpec::Kind::Enum, 0, 11};
 constexpr StripSpec assignSpec{"ASSIGN", {"map.0", "map.1", "map.2", "map.3", "map.4", "map.5"}};
 constexpr StripSpec scratchSpec{"SCRATCH", {scratch, acts, "", "", "", ""}};
-constexpr StripSpec repeatSpec{"REPEAT", {zones, priority, "", "", "", ""}};
+constexpr StripSpec repeatSpec{"REPEAT", {zones, priority, repeatVelocity, "", "", ""}};
 constexpr StripSpec pitchSpec{"PITCH", {"ribbon.pitchBottom", "ribbon.pitchTop", acts, "", "", ""}};
 constexpr StripSpec pickerSpec{"ASSIGN PARAMETER", {}};
 constexpr ColumnSpec playCols[] = {{"PITCH", ColumnSpec::Kind::Integer, -7, 7, false, true},
@@ -410,8 +410,8 @@ class Performance final : public Widget, public StripOwner, public LeaveGuard
     // These preferences are global. A normal shell column is scoped to the selected track.
     SV preference(int col) const
     {
-        if (mode_ == 1 && col < 2)
-            return col == 0 ? zones : priority;
+        if (mode_ == 1 && col < 3)
+            return col == 0 ? zones : col == 1 ? priority : repeatVelocity;
         if (mode_ == 4 && col < 2)
             return col == 0 ? scratch : acts;
         return mode_ == 0 && col == 2 ? acts : SV{};
@@ -860,12 +860,12 @@ public:
             break;
         case Pref:
         {
-            if (arg >= 4)
+            if (arg == 4 || arg == 5) // SCRATCH LAW: VELOCITY / DIRECT
             {
                 host_->values().set(scratch, 0, px(arg - 4));
                 break;
             }
-            const SV keys[] = {acts, scratch, zones, priority};
+            const SV keys[] = {acts, scratch, zones, priority, {}, {}, repeatVelocity};
             const auto key = keys[arg];
             if (const auto* spec = host_->values().spec(key))
             {
@@ -1289,6 +1289,7 @@ public:
         {
             b.button({772, 152, 492, 76}, "PRIORITY   " + setting(priority), Pref, 3);
             b.button({224, 242, 496, 76}, "REPEAT ZONES    " + setting(zones), Pref, 2);
+            b.button({772, 242, 492, 76}, "VELOCITY   " + setting(repeatVelocity), Pref, 6);
             const auto z = law::repeatZonesOf(static_cast<int>(host_->values().get(zones, 0)));
             const int n = law::repeatZone(127, z) + 1;
             const float width = 1048 / px(n);

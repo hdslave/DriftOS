@@ -68,6 +68,8 @@ void Transport::updateRate() noexcept
 
 void Transport::setTempo(double bpm) noexcept { applyTempo(mt::clampBpm(bpm)); }
 
+double Transport::barBpmAt(double bpm) const noexcept { return syncBpm_ > 0.0 ? barBpm() : mt::clampBpm(bpm); }
+
 void Transport::setArrangementTempo(double bpm) noexcept
 {
     applyTempo(mt::clampBpm(bpm, mt::kMinArrangementBpm));
@@ -213,6 +215,7 @@ void Transport::advance(BlockContext& ctx) noexcept
         }
     }
 
+    ctx.locatedThisBlock = locatedEdge_;
     const double p0 = position(0);
     double p1 = p0;
     bool armedStart = false; // a pre-count / startAt reached its start in this block

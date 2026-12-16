@@ -151,7 +151,7 @@ Result<std::vector<Recovery>> recoverableProjects(const Catalog& catalog)
 // project is checked, and References::replaced counts those a move would replace.
 Result<store::OpenedProject> openNative(const fs::path& p)
 {
-    auto r = store::openBundle(p, {.threads = 1});
+    auto r = store::openBundle(p, {.threads = 1, .recordings = false}); // a rewrite's save keeps the bundle's
     if (! r || r.value().report.damaged > 0)
         return Result<store::OpenedProject>::failure("Could not check sample references in " + p.filename().string());
     return r;

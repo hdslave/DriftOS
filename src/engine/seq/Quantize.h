@@ -3,8 +3,8 @@
 //
 // Units: a step is a 1/16 note (SEQ-002); offsets are in 1/48 step (SEQ-005, −47…+47, model::musictime). The grid is
 // in 1/48 steps, from the project's PAD QUANTIZE (model::QuantizeUnit): OFF = 1 (the exact timing), STEP = 48,
-// BEAT = 192, BAR = 768, PATTERN = length × 48 (every hit on step 1). v1's sub-step grids (1/32, 1/16T, 1/8T, 1/8) are
-// grids of 24, 32, 64 and 96: the arithmetic takes any grid, the model has no value for them.
+// BEAT = 192, BAR = 768, PATTERN = length × 48 (every hit on step 1), and the sub-step grids 1/32 = 24, 1/16T = 32,
+// 1/8T = 64, 1/8 = 96.
 #pragma once
 
 #include "model/Enums.h"
@@ -27,6 +27,10 @@ constexpr int gridIn48ths(model::QuantizeUnit q, int length) noexcept
         case model::QuantizeUnit::Beat: return model::musictime::kStepsPerBeat * kOffsetsPerStep;
         case model::QuantizeUnit::Bar: return model::musictime::kStepsPerBar * kOffsetsPerStep;
         case model::QuantizeUnit::Pattern: break;
+        case model::QuantizeUnit::ThirtySecond: return kOffsetsPerStep / 2;
+        case model::QuantizeUnit::SixteenthTriplet: return kOffsetsPerStep * 2 / 3;
+        case model::QuantizeUnit::EighthTriplet: return kOffsetsPerStep * 4 / 3;
+        case model::QuantizeUnit::Eighth: return kOffsetsPerStep * 2;
     }
     return (length < 1 ? 1 : length) * kOffsetsPerStep;
 }

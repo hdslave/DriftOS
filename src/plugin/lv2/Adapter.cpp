@@ -4,6 +4,7 @@
 #include "base/Log.h"
 #include "base/os/DynLib.h"
 #include "base/os/Event.h"
+#include "base/os/Memory.h"
 #include "base/os/Poller.h"
 #include "base/rt/RealtimeContract.h"
 #include "base/rt/SpscQueue.h"
@@ -865,6 +866,18 @@ base::Result<AdaptedPlugin> create(const std::string& bundle, const std::string&
     if (! lib)
         return lib.error();
     const auto enumerate = lib.value().function<LV2_Descriptor_Function>("lv2_descriptor");
+    if (enumerate != nullptr && base::os::currentMemoryLocked())
+    {
+        // As for a CLAP library (DsoRegistry::acquire): a library opened after start-up is not locked by mlockall.
+        // Each instance opens the library again; locking pages already locked changes nothing.
+        const auto locked = base::os::lockModuleMemory(lib.value().symbol("lv2_descriptor"));
+        if (locked)
+            APP_LOG_INFO("lv2", "%s: locked %zu KiB", it->binary.c_str(), locked.lockedBytes / 1024);
+        else
+            APP_LOG_WARN("lv2", "%s: locked %zu KiB, %zu KiB refused (%s)", it->binary.c_str(),
+                         locked.lockedBytes / 1024, locked.refusedBytes / 1024,
+                         locked.found ? std::strerror(locked.error) : "library not found");
+    }
     if (enumerate != nullptr)
         for (std::uint32_t i = 0; i < 1024; ++i)
         {

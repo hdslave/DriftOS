@@ -1,5 +1,5 @@
 // What BPM/QUANTIZE shows that is not a catalogue parameter (view "bpmQuantize"): the record quantise grid of the
-// QUANTIZE row (OFF, 1/32, 1/16T, 1/16, 1/8T, 1/8: the model's QuantizeUnit cannot hold it yet, a known model gap) and
+// QUANTIZE row (OFF, 1/32, 1/16T, 1/16, 1/8T, 1/8: project.padQuantize, domain/FrameOps recordQuantizeIndex) and
 // the metronome, and the AUDIO INPUT BPM reading (domain/InputBpm, polled while the view is read). Null view: 1/16
 // (SEQ-042 default), metronome off, no reading. Edits are commands (Commands.md); SET writes project.tempo itself.
 #pragma once

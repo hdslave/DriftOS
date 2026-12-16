@@ -17,9 +17,11 @@
 // (SAVE AS, a rename, SAVE TO USB); reads fall back to the bundle's store for a state not adopted yet.
 // A user SAVE (attach(): the Document's hooks) writes the changed states first (saveFor), with the knob turns still
 // queued for the audio thread in them (Instance::saveSettledState), and the save then rebuilds the bundle's plugins/
-// from exactly the states the saved project names (companions()): a bundle never holds a state nothing names, and
-// the states a session goes through while a plug-in is edited stay out of it. A project replaced (OPEN, CREATE NEW)
-// before the next frame: a save writes none of its states, and the next frame mounts every slot of the new one afresh.
+// from exactly the states the saved project names (companions()), and the states a session goes through while a
+// plug-in is edited stay out of it. The one exception: while the save carries a scene chunk the project was not read
+// from whole, the bundle also keeps the states it held when it was opened, which that chunk may name (services/store
+// SaveOptions::unreadScenes). A project replaced (OPEN, CREATE NEW) before the next frame:
+// a save writes none of its states, and the next frame mounts every slot of the new one afresh.
 //
 // PRESETS (app/PluginPresets over presetSlot()): a preset loaded on a track replaces its instance with the fresh one
 // it was tried on and makes the project name the new state and preset (Track::plugin.preset) as one undo step, the
@@ -98,6 +100,9 @@ public:
         std::string installFolder;                                           // shown where to put .clap files
         std::string presetsFolder; // the user presets' root (<shared>/Presets/Plugins; "" = none can be saved)
         std::string sessionFolder; // the session store ("" = one in the temp directory: tools, tests)
+        // The open project's autosave copy (null or empty: none). It holds the recordings of frozen tracks that the
+        // project's own bundle may lack (frozen since its last SAVE, then restored from the copy).
+        std::function<std::filesystem::path()> autosaveCopy;
     };
     using BundleDir = std::function<std::filesystem::path()>; // the open project's bundle (empty = none yet)
 
@@ -141,6 +146,27 @@ public:
     void keepTrackState(int scene, int track);
     // True while the live effect still matches the current document and its requested sound.
     bool currentFx(int scene, int slot, int track) const;
+    // Whether (scene, track)'s instrument (or `incoming`) can be brought back. A new edit also checks the DSP and
+    // active plug-in limits (checkSelection, with `alsoActive` instruments the same edit brings live in other scenes);
+    // undo and redo (`history`) only that the instrument loads, as recall does.
+    base::Result<void> canThaw(int scene, int track, int requested, const model::PluginInstrument* incoming,
+                               bool history = false, int alsoActive = 0);
+    // What the last check of instruments to bring back (Unfreeze, its undo or redo) could not restore ("" = none).
+    const std::string& thawWarning() const noexcept { return thawWarning_; }
+    // +1 each time the bus checks instruments to bring back: whether lastError() / thawWarning() are about the last
+    // edit.
+    std::uint32_t instrumentChecks() const noexcept { return instrumentChecks_; }
+    // Told what that check says, whichever way the edit came (a view, UNDO / REDO, a controller's keys, a paste): why
+    // it refused the edit, or what the edit it let through did not restore. UI thread, as the bus.
+    using Notice = std::function<void(const std::string&)>;
+    void setNotice(Notice n) { notice_ = std::move(n); }
+    base::Result<std::string> freezeState(int scene, int track, domain::render::Plugins* print = nullptr);
+    // The open project's bundle (empty: never saved), and its autosave copy (empty: none; it may not exist).
+    std::filesystem::path bundle() const { return bundle_ ? bundle_() : std::filesystem::path{}; }
+    std::filesystem::path autosaveCopy() const
+    {
+        return opt_.autosaveCopy ? opt_.autosaveCopy() : std::filesystem::path{};
+    }
     void keepFxState(int scene, int slot, int track); // FxSlot order: FX1, FX2, SEND, MASTER
     // Tracks `a` and `b` of `scene` exchanged lanes (EngineSync's exchange hook): their mounted plug-ins, instrument and
     // FX1 / FX2 effects, move with them (PluginTracks::exchange, PluginFxSlots::exchange), so the next reconcile finds
@@ -148,7 +174,8 @@ public:
     void exchange(int scene, int a, int b);
 
     // For new user selections. Project recall, undo, render and preset replacement keep their normal paths.
-    base::Result<void> checkSelection(int scene, bool replacing) const;
+    // `alsoActive`: instruments the same edit brings live in other scenes (the playing and the queued one).
+    base::Result<void> checkSelection(int scene, bool replacing, int requested = 1, int alsoActive = 0) const;
     bool audioLoadHigh() const; // UI redraws use the latest audio period's DSP load.
     void scanAtBoot() { startScan(false); } // synchronous, before audio starts
     void requestScan() { startScan(opt_.background); } // first use if boot skipped the scan
@@ -224,7 +251,11 @@ private:
     std::atomic<bool> scanDone_{false};
     std::uint32_t savedMs_ = 0;
     bool adopted_ = false; // the session store has adopted the project
+    int currentScene_ = -1, queuedScene_ = -1; // the engine's, as of the last frame()
     std::string lastError_;
+    std::string thawWarning_;
+    std::uint32_t instrumentChecks_ = 0;
+    Notice notice_;
     std::uint64_t project_; // the bus's generation the slots were reconciled with
 };
 } // namespace app

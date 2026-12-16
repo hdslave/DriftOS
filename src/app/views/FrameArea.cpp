@@ -201,7 +201,6 @@ struct FrameState
     gui::screens::BpmQuantizeView bpm;
     std::unique_ptr<domain::InputBpm> inputBpm; // AUDIO INPUT BPM: made on the panel's first read
     double nowMs = 0;                           // the last UI frame's time
-    int rememberedQuantize = domain::frame::kRecordQuantizeDefault;
     AfsValues afs;
 
     const model::Project& project() const { return ctx.bus->project(); }
@@ -459,7 +458,7 @@ struct FrameState
 
     const gui::screens::BpmQuantizeView* bpmView()
     {
-        bpm.recordQuantize = domain::frame::recordQuantizeIndex(project().settings.padQuantize, rememberedQuantize);
+        bpm.recordQuantize = domain::frame::recordQuantizeIndex(project().settings.padQuantize);
         if (! inputBpm)
             inputBpm = std::make_unique<domain::InputBpm>(ctx.engine != nullptr ? &ctx.engine->engine() : nullptr);
         inputBpm->poll(nowMs);
@@ -619,7 +618,6 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
     r.addCommand("seq.recordQuantize", [s](const UiCommand& c) {
         if (c.a < 0 || c.a >= domain::frame::kRecordQuantizeCount)
             return false;
-        s->rememberedQuantize = c.a;
         const auto unit = domain::frame::recordQuantizeUnit(c.a);
         if (s->project().settings.padQuantize != unit)
             s->ctx.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPadQuantize,

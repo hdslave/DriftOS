@@ -1,4 +1,5 @@
 #include "services/store/Bundle.h"
+#include "services/store/FreezeFiles.h"
 
 #include "base/Sha256.h"
 #include "base/os/Cpu.h"
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <map>
 #include <optional>
+#include <set>
 #include <system_error>
 
 namespace services::store
@@ -24,7 +26,9 @@ namespace
 {
 constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
-constexpr int kScenesTag = 3; // Project::scenes in fields.def
+constexpr int kSettingsTag = 1; // Project::settings in fields.def
+constexpr int kScenesTag = 3;   // Project::scenes in fields.def
+constexpr int kStockSwingTag = 18; // ProjectSettings::stockSwing in fields.def
 constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
 constexpr int kStockOffsetsTag = 17;    // Scene::stockOffsets in fields.def
 constexpr std::array kAssetFolders {"samples", "source"};
@@ -165,6 +169,14 @@ namespace
 constexpr std::string_view kOffsetKey = "seq.offset"; // OFF SET's key (params/catalogue.def), for its motion lanes
 } // namespace
 
+int swingFromEarlierBuild(const model::Project& project) noexcept
+{
+    const int swing = project.settings.swing;
+    if (project.origin.format == "sp16-prj" && project.origin.importer < kStockSwingImporter)
+        return std::clamp(swing, 0, model::musictime::kMaxSwing); // the stock file's number, as its importer read it
+    return model::musictime::swingFromStepPercent(swing);
+}
+
 bool holdsOffsets(const model::Scene& scene) noexcept
 {
     const auto offset = [](const model::StepCell& cell) { return cell.offset != 0; };
@@ -276,11 +288,26 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
 
     std::vector<Chunk> chunks;
     if (options.dirty.project || ! carried(kProjectChunk))
-        chunks.push_back({std::string(kProjectChunk), kProjectSchema,
-                          cbor::encode(toCbor<model::Project, kScenesTag>(project))});
+    {
+        // A project with a SWING says it counts the unit's %, so the next open does not convert it again. One without
+        // keeps its size and has nothing to convert.
+        auto value = toCbor<model::Project, kScenesTag>(project);
+        for (auto& [key, settings] : value.map())
+            if (key.isInt() && key.asInt() == kSettingsTag && settings.isMap())
+            {
+                std::erase_if(settings.map(), [](const auto& field) {
+                    return field.first.isInt() && field.first.asInt() == kStockSwingTag;
+                });
+                if (project.settings.swing != 0)
+                    settings.set(kStockSwingTag, cbor::Value(true));
+            }
+        chunks.push_back({std::string(kProjectChunk), kProjectSchema, cbor::encode(value)});
+    }
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
         {
+            if (options.written != nullptr)
+                options.written->set(static_cast<std::size_t>(s));
             const auto& scene = project.scenes[static_cast<std::size_t>(s)];
             // A four-bar scene keeps its original schema. Older builds open scenes with eight-bar data read-only.
             const bool extended = std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const auto& pattern) {
@@ -322,7 +349,39 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                 return Result<void>::failure("Could not create " + parent.string(), synced.error().detail);
     }
 
+    // A scene chunk carried as it is that the project was not read from whole may name recordings and plug-in states
+    // the project does not: the save keeps those the bundle held as it was opened, until one writes that scene from
+    // the project.
+    bool keepUnnamed = false;
+    for (int s = 0; s < base::kScenes; ++s)
+        if (options.unreadScenes.test(static_cast<std::size_t>(s)) &&
+            std::none_of(chunks.begin(), chunks.end(), [&](const Chunk& c) { return c.file == sceneChunkName(s); }))
+            keepUnnamed = true;
+
     AtomicWriter writer(bundle);
+    std::set<std::filesystem::path> unresolved;
+    for (const auto& scene : project.scenes)
+        for (const auto& track : scene.tracks)
+            if (const auto& clip = track.plugin.frozen)
+            {
+                std::error_code ec;
+                if (clip->audio.file && fs::exists(*clip->audio.file, ec))
+                {
+                    if (auto r = freeze::stage(clip->audio, writer.stagingFolder()); ! r)
+                        return r;
+                    continue;
+                }
+                // No recording at hand: a missing one, or a working copy that went with a cleaned temp folder.
+                // Preserve the reference and any recoverable file. Other project edits can still be saved.
+                const auto relative = fs::path("frozen") / (clip->audio.id + ".wav");
+                if (freeze::owned(relative))
+                    unresolved.insert(relative);
+            }
+    if (options.copyAssetsFrom && ! unresolved.empty() && *options.copyAssetsFrom != bundle)
+        if (auto r = writer.carryOver(*options.copyAssetsFrom,
+                                      [&](const fs::path& rel) { return ! unresolved.contains(rel); });
+            ! r)
+            return r;
     if (options.copyAssetsFrom && ! options.copyAssetsFrom->empty())
         for (const auto* folder : kAssetFolders)
             if (auto r = writer.copyFolder(*options.copyAssetsFrom, folder); ! r)
@@ -357,14 +416,16 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     const auto written = [&](const fs::path& rel)
     {
         const auto name = rel.generic_string();
-        if (name == kManifest)
+        const bool unread = keepUnnamed && (! options.unreadFiles || options.unreadFiles->contains(rel));
+        if (name == kManifest || (freeze::owned(rel) && ! unresolved.contains(rel) && ! unread))
             return true;
         if (options.copyAssetsFrom && std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
                                                   [&](const char* folder) { return *rel.begin() == folder; }))
             return true;
         for (const auto& folder : options.folders) // rebuilt above
             if (! rel.empty() && *rel.begin() == folder.name)
-                return true;
+                return ! unread || std::any_of(folder.files.begin(), folder.files.end(), [&](const auto& f)
+                                               { return fs::path(folder.name) / f.first == rel; });
         for (const auto& extra : options.extraFiles)
             if (extra.first == name)
                 return true;
@@ -375,6 +436,13 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     if (options.copyFrom)
         if (auto r = writer.copyOver(*options.copyFrom, written); ! r)
             return r;
+    // A recording still not at hand, from the other bundles that may hold it (a copy staged above is kept).
+    const auto notNeeded = [&](const fs::path& rel) { return ! unresolved.contains(rel); }; // carryOver's skip
+    if (! unresolved.empty())
+        for (const auto& from : options.recordingsFrom)
+            if (! from.empty() && from != bundle)
+                if (auto r = writer.carryOver(from, notNeeded); ! r)
+                    return r;
 
     cbor::Value manifest(cbor::Map {});
     manifest.set(1, kBundleFormat);
@@ -528,7 +596,8 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         convert(-1, "", *out.project, parts[0]);
         sceneLoop([&](int s, const std::string& path, model::Scene& scene, Part& part) { convert(s, path, scene, part); });
     }
-    // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): now the shown 0–75.
+    // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): 0–50 % of a step, which the rule
+    // below then shows as the unit's %.
     if (const auto* e = m.find(kProjectChunk); e != nullptr && e->schema < 2)
     {
         auto& swing = out.project->settings.swing;
@@ -539,6 +608,43 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     if (anyForeign)
         options.adapter->finish(*out.project);
 
+    std::map<std::string, model::FreezeAudio> audio;
+    for (auto& scene : out.project->scenes)
+        for (auto& track : scene.tracks)
+            if (auto& clip = track.plugin.frozen; clip && options.recordings)
+            {
+                auto it = audio.find(clip->audio.id);
+                if (it == audio.end())
+                {
+                    auto file = freeze::open(bundle, clip->audio.id);
+                    if (! file)
+                    {
+                        out.report.warn("frozen", file.error().message);
+                        continue;
+                    }
+                    it = audio.emplace(clip->audio.id, std::move(file.value())).first;
+                }
+                clip->audio = it->second;
+            }
+
+    for (int s = 0; s < base::kScenes; ++s)
+        if (! parts[static_cast<std::size_t>(s) + 1].report.warnings.empty())
+            out.unreadScenes.set(static_cast<std::size_t>(s));
+    if (out.unreadScenes.any())
+    {
+        std::set<fs::path> files; // samples/ and source/ aside: every save keeps them
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(bundle, ec), end; ! ec && it != end; it.increment(ec))
+        {
+            const auto name = it->path().filename().string();
+            if (it.depth() == 0 && std::find(kAssetFolders.begin(), kAssetFolders.end(), name) != kAssetFolders.end())
+                it.disable_recursion_pending();
+            else if (std::error_code typeEc; it->is_regular_file(typeEc))
+                files.insert(it->path().lexically_relative(bundle));
+        }
+        if (! ec)
+            out.unreadFiles = std::move(files);
+    }
     for (std::size_t i = 0; i < parts.size(); ++i)
     {
         if (! parts[i].newer.empty())
@@ -561,6 +667,12 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
             convertOffsetsFrom24ths(scene);
         scene.stockOffsets = false;
     }
+    // An earlier build's SWING, in % of a step: a project saved without the mark converts at every open until this
+    // build saves it.
+    auto& settings = out.project->settings;
+    if (! settings.stockSwing)
+        settings.swing = swingFromEarlierBuild(*out.project);
+    settings.stockSwing = false;
     return out;
 }
 } // namespace services::store

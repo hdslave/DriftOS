@@ -99,7 +99,7 @@ TEST_CASE("bridge.param: dispatch to the stages", "[engine][bridge]")
     CHECK(applyParam(*e, ParamId::SceneBpm, base::Scope::ofScene(base::SceneIndex {7}), 140.0f));
     CHECK(e->switcher().sceneBpm(7) == 140.0f);
     CHECK(applyParam(*e, ParamId::ProjectSwing, base::Scope::project(), 60.0f));
-    CHECK(e->sequencer().swing() > 0.0f);
+    CHECK(e->sequencer().swing() == Catch::Approx(0.2)); // the unit's 60 %: 60 / 300 of a step
     CHECK(applyParam(*e, ParamId::TrackThruBypass, trackScope(0, 4), 1.0f));
     CHECK(e->outputs().thruBypassMask() == (1u << 4));
     CHECK(engine::bridge::applyLfoDestination(*e, trackScope(1, 6), static_cast<int>(ParamId::TrackPan)));
@@ -109,6 +109,18 @@ TEST_CASE("bridge.param: dispatch to the stages", "[engine][bridge]")
     CHECK_FALSE(applyParam(*e, ParamId::TrackVolume, base::Scope::project(), 1.0f));
     CHECK_FALSE(applyParam(*e, ParamId::TrackColour, trackScope(0, 0), 3.0f));
     CHECK_FALSE(applyParam(*e, ParamId::SceneBpm, base::Scope::project(), 100.0f));
+}
+
+TEST_CASE("bridge.param: PAD QUANTIZE reaches the recorder with every grid", "[engine][bridge]")
+{
+    auto e = makeEngine();
+    using engine::bridge::applyParam;
+    using Q = model::QuantizeUnit;
+    for (const auto unit : {Q::Off, Q::Step, Q::ThirtySecond, Q::SixteenthTriplet, Q::EighthTriplet, Q::Eighth})
+    {
+        CHECK(applyParam(*e, ParamId::ProjectPadQuantize, base::Scope::project(), static_cast<float>(unit)));
+        CHECK(e->sequencer().recordQuantize() == unit);
+    }
 }
 
 TEST_CASE("bridge.msgs: applied at the next block, in post order, within the budget", "[engine][bridge]")

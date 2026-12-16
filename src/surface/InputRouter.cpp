@@ -20,6 +20,19 @@ constexpr std::string_view destinationName(Destination d) noexcept
 
 bool isBar(Control c) noexcept { return c >= Control::Bar1 && c <= Control::Bar4; }
 int barOf(Control c) noexcept { return static_cast<int>(c) - static_cast<int>(Control::Bar1) + 1; }
+
+// The pad mode a key set and the silence worked out after it reach the engine as one message (Performer).
+class PadStateHold
+{
+public:
+    explicit PadStateHold(domain::Performer& perf) noexcept : perf_(perf) { perf_.holdPadState(); }
+    ~PadStateHold() { perf_.releasePadState(); }
+    PadStateHold(const PadStateHold&) = delete;
+    PadStateHold& operator= (const PadStateHold&) = delete;
+
+private:
+    domain::Performer& perf_;
+};
 } // namespace
 
 InputRouter::InputRouter(domain::Performer& perf, ShellPort& shell)
@@ -46,6 +59,7 @@ void InputRouter::setOptions(const SurfaceOptions& o)
     perf_.setFeel(o.feel);
     perf_.setPressureFeel(o.pressureFeel);
     perf_.setPreCountBars(o.preCountBars);
+    perf_.setStopCutsAll(o.stopCutsAll);
     perf_.setStripApplyTo(o.stripApplyTo);
     perf_.setStripRepeatZones(o.stripRepeatZones);
     pads_.setModeHoldMs(o.modeHoldMs);
@@ -179,6 +193,7 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
     steps_.syncBars();
     if (hal::isPad(e.control))
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
+    const PadStateHold hold(perf_);
     route(e, nowMs);
     updateSilence(); // PATTERN went down / up, a screen opened that takes the pads
 }
@@ -438,8 +453,11 @@ void InputRouter::checkStripMode(double nowMs)
 void InputRouter::frame(double nowMs)
 {
     checkStripMode(nowMs);
-    pads_.tick(nowMs);
-    updateSilence(); // the screen changed without a key (touch)
+    {
+        const PadStateHold hold(perf_); // a mode the hold time switched, with its silence
+        pads_.tick(nowMs);
+        updateSilence(); // the screen changed without a key (touch)
+    }
     if (pendingBack_ && ! shell_.canHoldBackToExit())
         pendingBack_.reset();
     if (pendingBack_ && shift_ && nowMs - backExitDownMs_ >= kBackExitHoldMs)

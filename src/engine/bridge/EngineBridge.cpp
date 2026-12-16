@@ -452,7 +452,11 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
             if (! swapHeld(slot, m))
                 return false;
             if (pattern)
+            {
                 e.sequencer().install(s, i, static_cast<const seq::PatternData*>(m.object));
+                if (s == e.currentScene() && i == e.switcher().state().pattern)
+                    e.selectFrozenRegions();
+            }
             else
                 e.motion().install(s, i, static_cast<const mod::MotionSet*>(m.object));
             return true;
@@ -806,6 +810,9 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
                 e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
             break;
         case ControlId::PatternMasks: e.setPatternMask(m.a, m.b, m.flag, static_cast<std::uint16_t>(v)); break;
+        case ControlId::StopCutsLoops: e.setStopCutsLoops(m.flag); break;
+        case ControlId::StopCutsRepeat: e.setStopCutsRepeat(m.flag); break;
+        case ControlId::RibbonRepeatVelocity: e.ribbon().setRepeatFixedVelocity(m.flag); break;
         case ControlId::MasterMeter:
             if (m.a < static_cast<int>(mix::MasterMeterField::Count))
                 e.masterMeter().setField(static_cast<mix::MasterMeterField>(m.a), m.value);

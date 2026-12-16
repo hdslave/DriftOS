@@ -55,6 +55,76 @@ TEST_CASE("seq.timing: steps 64, 65 and 128 play on time and an eight-bar patter
     CHECK(r.seq.playStep() == 0);
 }
 
+TEST_CASE("seq.frozen: a frozen track's print starts on every downbeat of a pattern with no steps", "[seq][frozen]")
+{
+    Rig r;
+    engine::seq::PrintRegions prints {};
+    prints[2] = {.start = 0, .length = 88200, .tempo = 120.0f}; // one pass: 4 beats at 120 BPM
+    const auto* d = engine::seq::buildPattern(pattern(16, 0, {}), base::kStepsPerPattern, 1u << 2, prints); // lint-ok: 16 steps
+    r.owned.push_back(d);
+    r.seq.install(0, 0, d);
+    r.sw.setPatternLength(0, 0, 16); // lint-ok: 16 steps
+    r.clock.play();
+    std::vector<std::int64_t> starts;
+    while (r.clock.ppqAt(r.clock.block) < 8.0 + 0.01)
+    {
+        r.step();
+        for (const auto& ps : r.seq.printStarts())
+        {
+            CHECK(ps.track == 2);
+            CHECK(ps.start == 0);
+            CHECK(ps.length == 88200);
+            CHECK(ps.offset == 0);
+            starts.push_back(r.lastBlockStart + ps.frame);
+        }
+    }
+    CHECK(r.hits.empty()); // no steps: no notes
+    REQUIRE(starts.size() == 3);
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        CHECK(starts[i] == frameOf(4.0 * static_cast<double>(i)));
+}
+
+TEST_CASE("seq.top: a pattern's top is reported on its every downbeat, steps or none, and where a switch lands; a "
+          "pass of the same run wraps, a CONTINUE landing is mid-pass",
+          "[seq][frozen]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));  // lint-ok: 16 steps, none set
+    r.setPattern(0, 1, pattern(16, 1, {0})); // lint-ok: steps
+    r.clock.play();
+    std::vector<std::int64_t> tops;
+    std::vector<bool> wraps, midPasses;
+    const auto until = [&](double ppq)
+    {
+        while (r.clock.ppqAt(r.clock.block) < ppq)
+        {
+            r.step();
+            if (const auto top = r.seq.top(); top.frame >= 0)
+            {
+                const auto at = r.lastBlockStart + top.frame;
+                CHECK(at == frameOf(top.ppq));
+                tops.push_back(at);
+                wraps.push_back(top.wrap);
+                midPasses.push_back(top.midPass);
+            }
+        }
+    };
+    until(8.01);
+    r.sw.request(0, 1); // at the pass end: pattern 2 from its top
+    until(16.5);
+    r.sw.setUnit(model::QuantizeUnit::Beat);
+    r.sw.setContinue(true);
+    r.sw.request(0, 0); // on the next beat, CONTINUE: pattern 1 in the middle of its pass
+    until(20.01);
+    const std::vector<std::int64_t> expected {frameOf(0.0),  frameOf(4.0),  frameOf(8.0), frameOf(12.0),
+                                              frameOf(16.0), frameOf(17.0), frameOf(20.0)};
+    CHECK(tops == expected);
+    const std::vector<bool> wrapped {false, true, true, false, true, false, true}; // PLAY, the switches: no
+    CHECK(wraps == wrapped);
+    const std::vector<bool> midPass {false, false, false, false, false, true, false}; // RESTART's starts a pass
+    CHECK(midPasses == midPass);
+}
+
 TEST_CASE("seq.stock zero lock: preview the fade across a block without playing the step early", "[seq]")
 {
     Rig r;
@@ -109,12 +179,12 @@ TEST_CASE("seq.stock zero lock: the upcoming pattern switch excludes the old pat
     CHECK(hits.back().e.locks == nullptr);
 }
 
-TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by three quarters; 0 is straight",
+TEST_CASE("seq.timing: swing 150 % delays the even steps by half a step, 225 % by three quarters; 0 is straight",
           "[seq]")
 {
     Rig r;
     r.setPattern(0, 0, pattern(16, 0, {0, 1, 2, 3})); // lint-ok: steps
-    r.seq.setSwing(50);
+    r.seq.setSwing(150); // the unit's %: swing / 300 of a step
     CHECK(r.seq.swing() == 0.5f);
     r.clock.play();
     r.runUntilPpq(1.1);
@@ -124,7 +194,9 @@ TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by 
     CHECK(ons[1].frame == frameOf(0.25 + 0.125));
     CHECK(ons[2].frame == frameOf(0.5));
     CHECK(ons[3].frame == frameOf(0.75 + 0.125));
-    r.seq.setSwing(90); // clamped to 75 %
+    r.seq.setSwing(100); // the unit's most: a third of a step
+    CHECK(r.seq.swing() == Catch::Approx(1.0 / 3.0));
+    r.seq.setSwing(300); // clamped to 225 %
     CHECK(r.seq.swing() == 0.75f);
     r.seq.setSwing(-5);
     CHECK(r.seq.swing() == 0.0f);
@@ -346,13 +418,17 @@ TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
     CHECK(gridIn48ths(QuantizeUnit::Beat, 16) == 192); // lint-ok: length
     CHECK(gridIn48ths(QuantizeUnit::Bar, 16) == 768);  // lint-ok: length
     CHECK(gridIn48ths(QuantizeUnit::Pattern, 12) == 576);
+    CHECK(gridIn48ths(QuantizeUnit::ThirtySecond, 16) == 24);     // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::SixteenthTriplet, 16) == 32); // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::EighthTriplet, 16) == 64);    // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Eighth, 16) == 96);           // lint-ok: length
     auto q = quantizeHit(5.4, 16, 48, 0.0); // lint-ok: length
     CHECK((q.step == 5 && q.offset48 == 0 && ! q.wrapped));
     q = quantizeHit(5.4, 16, 192, 0.0); // BEAT: step 5 → step 4 (beat 2) // lint-ok: length
     CHECK((q.step == 4 && q.offset48 == 0));
     q = quantizeHit(15.7, 16, 48, 0.0); // the next pass's step 1 // lint-ok: length
     CHECK((q.step == 0 && q.wrapped));
-    q = quantizeHit(5.4, 16, 32, 0.0); // v1's 1/16T grid still works: 5.4 steps → 5 + 16/48 // lint-ok: length
+    q = quantizeHit(5.4, 16, 32, 0.0); // 1/16T: 5.4 steps → 5 + 16/48 // lint-ok: length
     CHECK((q.step == 5 && q.offset48 == 16));
     q = quantizeHit(3.3, 8, 1, 0.5); // OFF on a swung step: compensated
     CHECK((q.step == 3 && q.offset48 == static_cast<int>(std::lround((3.3 - 3 - 0.5) * 48))));
@@ -935,7 +1011,7 @@ TEST_CASE("CONDITION 1ST excludes the count-in and keeps a late last step on its
     if (own)
         p.loops.length[0] = 4;
     r.seq.setTrackCondition(0, 0, 1);
-    r.seq.setSwing(50);
+    r.seq.setSwing(150);
     p.setLock({last, 0, model::LockSlot::Offset, 36}); // swing + offset delays the last hit by 1.25 steps
     r.setPattern(0, 0, p);
     r.clock.play(-4.0);

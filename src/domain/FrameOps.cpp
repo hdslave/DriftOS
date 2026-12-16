@@ -8,6 +8,7 @@
 #include "params/MasterKey.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace domain::frame
@@ -155,24 +156,23 @@ std::unique_ptr<edit::Command> setMasterKeyFollow(const model::Project& p, base:
     return edits;
 }
 
+namespace
+{
+using Q = model::QuantizeUnit;
+constexpr std::array<Q, kRecordQuantizeCount> kRecordQuantizeUnits {Q::Off,  Q::ThirtySecond,  Q::SixteenthTriplet,
+                                                                    Q::Step, Q::EighthTriplet, Q::Eighth};
+} // namespace
+
 model::QuantizeUnit recordQuantizeUnit(int index) noexcept
 {
-    return index <= 0 ? model::QuantizeUnit::Off : model::QuantizeUnit::Step;
+    return kRecordQuantizeUnits[static_cast<std::size_t>(std::clamp(index, 0, kRecordQuantizeCount - 1))];
 }
 
-int recordQuantizeIndex(model::QuantizeUnit u, int remembered) noexcept
+int recordQuantizeIndex(model::QuantizeUnit u) noexcept
 {
-    switch (u)
-    {
-    case model::QuantizeUnit::Off:
-        return 0;
-    case model::QuantizeUnit::Step:
-        return remembered >= 1 && remembered < kRecordQuantizeCount ? remembered : kRecordQuantizeDefault;
-    case model::QuantizeUnit::Beat:
-    case model::QuantizeUnit::Bar:
-    case model::QuantizeUnit::Pattern:
-        break;
-    }
-    return kRecordQuantizeCount - 1; // a coarser grid than the list has: its coarsest entry
+    for (int i = 0; i < kRecordQuantizeCount; ++i)
+        if (kRecordQuantizeUnits[static_cast<std::size_t>(i)] == u)
+            return i;
+    return kRecordQuantizeCount - 1; // BEAT, BAR, PATTERN: a coarser grid than the list has, its coarsest entry
 }
 } // namespace domain::frame

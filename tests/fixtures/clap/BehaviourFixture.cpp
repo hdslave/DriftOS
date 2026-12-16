@@ -2,11 +2,17 @@
 // dialect, tail, latency, restart, timer, parameter and state tests.
 //
 // Descriptors: test.synth.clap (note port: CLAP dialect), test.synth.midi (MIDI dialect only), test.synth.both
-// (CLAP + MIDI, CLAP preferred), test.synth.nonotes (no note port). One mono voice: while a note is held the output
-// is velocity × 0.5 (L) and × 0.25 (R) from the note's frame on (sample-accurate), after the note off half of that
-// for releaseFrames, then silence and (sendNoteEnd) a NOTE_END. Gain (id 1, 0–2) multiplies it. A note on also
-// outputs the value of "Velocity" (id 5, read-only) as a parameter event. Setting "Restart" (id 2) to 1 calls
-// host->request_restart from process().
+// (CLAP + MIDI, CLAP preferred), test.synth.nonotes (no note port), test.synth.sequencer (CLAP notes, and a sequencer
+// of its own). One mono voice: while a note is held the output is velocity × 0.5 (L) and × 0.25 (R) from the note's
+// frame on (sample-accurate), after the note off half of that for releaseFrames, then silence and (sendNoteEnd) a
+// NOTE_END. Gain (id 1, 0–2) multiplies it. A note on also outputs the value of "Velocity" (id 5, read-only) as a
+// parameter event. Setting "Restart" (id 2) to 1 calls host->request_restart from process().
+//
+// test.synth.sequencer plays 16 sixteenths of its own while the host plays, no note needed: step k (0–15) at level
+// (k + 1) / 32 (× 0.5 L, × 0.25 R, × Gain; a held note plays over it). It counts them from PLAY, as a sequencer that
+// restarts at PLAY does, or from the song position (FixtureIntrospect::sequenceCount). Its "Seed" (id 6) is in its
+// state; with seedEveryBar it takes a new one at every bar line it plays past and reports it, as a generative
+// sequencer reports the seed it chose: derived (CLAP_EVENT_DONT_RECORD) or as an edit (seedDerived).
 //
 // Presets (preset-discovery + preset-load): a FILE location, $FIXTURE_PRESET_DIR, of "*.tsyp" text files with the
 // lines name=<name>, plugin=<id> (optional) and gain=<value>; loading one sets Gain.
@@ -18,6 +24,8 @@
 #include <clap/clap.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,7 +38,7 @@ namespace
 FixtureIntrospect gInfo;
 
 const char* const kFeatures[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, nullptr};
-enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Kinds };
+enum Kind { ClapNotes, MidiNotes, BothNotes, NoNotes, Sequencer, Kinds };
 const clap_plugin_descriptor_t kDesc[Kinds] = {
     {.clap_version = CLAP_VERSION, .id = "test.synth.clap", .name = "Synth (CLAP notes)", .vendor = "test",
      .features = kFeatures},
@@ -40,9 +48,11 @@ const clap_plugin_descriptor_t kDesc[Kinds] = {
      .features = kFeatures},
     {.clap_version = CLAP_VERSION, .id = "test.synth.nonotes", .name = "Synth (no notes)", .vendor = "test",
      .features = kFeatures},
+    {.clap_version = CLAP_VERSION, .id = "test.synth.sequencer", .name = "Synth (own sequencer)", .vendor = "test",
+     .features = kFeatures},
 };
 
-constexpr clap_id kGain = 1, kRestart = 2, kVelocity = 5;
+constexpr clap_id kGain = 1, kRestart = 2, kVelocity = 5, kSeed = 6;
 
 struct Synth
 {
@@ -61,6 +71,11 @@ struct Synth
     clap_id timer = CLAP_INVALID_ID;
     std::uint32_t outputChannels = 2;
     unsigned playingBlocks = 0;
+    // test.synth.sequencer
+    double rate = 44100.0, seed = 0.0;
+    std::uint64_t played = 0; // frames since PLAY
+    bool wasPlaying = false;
+    std::int64_t bar = 0; // the bar its last frame played in
 };
 std::atomic<float*> gScratch{nullptr}; // allocateInProcess's block (kept where the compiler cannot elide it)
 
@@ -78,9 +93,11 @@ void expectAudio(const Synth& s)
 }
 
 // ---- params ----
-std::uint32_t paramCount(const clap_plugin_t*) { return 3; }
-bool paramInfo(const clap_plugin_t*, std::uint32_t i, clap_param_info_t* info)
+std::uint32_t paramCount(const clap_plugin_t* p) { return self(p).kind == Sequencer ? 4 : 3; }
+bool paramInfo(const clap_plugin_t* p, std::uint32_t i, clap_param_info_t* info)
 {
+    if (i >= paramCount(p))
+        return false;
     *info = {};
     switch (i)
     {
@@ -103,6 +120,12 @@ bool paramInfo(const clap_plugin_t*, std::uint32_t i, clap_param_info_t* info)
             info->max_value = 1.0;
             info->flags = CLAP_PARAM_IS_READONLY;
             return true;
+        case 3:
+            info->id = kSeed;
+            std::strcpy(info->name, "Seed");
+            info->max_value = 1.0e6;
+            info->flags = CLAP_PARAM_IS_STEPPED;
+            return true;
         default: return false;
     }
 }
@@ -114,6 +137,9 @@ bool paramValue(const clap_plugin_t* p, clap_id id, double* v)
         case kGain: *v = s.gain; return true;
         case kRestart: *v = s.restart; return true;
         case kVelocity: *v = s.velocityOut; return true;
+        case kSeed:
+            *v = s.seed;
+            return s.kind == Sequencer;
         default: return false;
     }
 }
@@ -214,6 +240,8 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
             gInfo.lastParamTime = e->time;
             if (v->param_id == kGain)
                 s.gain = v->value;
+            if (v->param_id == kSeed)
+                s.seed = v->value;
             if (v->param_id == kRestart)
             {
                 s.restart = v->value;
@@ -245,9 +273,17 @@ const clap_plugin_params_t kParams {paramCount, paramInfo, paramValue, valueToTe
 bool stateSave(const clap_plugin_t* p, const clap_ostream_t* os)
 {
     expectMain(self(p));
-    const double g = self(p).gain;
+    const double g = self(p).gain, seed = self(p).seed;
     const char magic[4] = {'T', 'S', 'Y', '1'};
-    return os->write(os, magic, 4) == 4 && os->write(os, &g, sizeof g) == sizeof g;
+    if (os->write(os, magic, 4) != 4 || os->write(os, &g, sizeof g) != sizeof g)
+        return false;
+    if (self(p).kind == Sequencer && os->write(os, &seed, sizeof seed) != sizeof seed)
+        return false;
+    if (! gInfo.stampState)
+        return true;
+    static std::uint32_t saves = 0; // (main thread) the load reads the gain alone
+    ++saves;
+    return os->write(os, &saves, sizeof saves) == sizeof saves;
 }
 bool stateLoad(const clap_plugin_t* p, const clap_istream_t* is)
 {
@@ -256,7 +292,11 @@ bool stateLoad(const clap_plugin_t* p, const clap_istream_t* is)
     double g = 0.0;
     if (is->read(is, magic, 4) != 4 || std::memcmp(magic, "TSY1", 4) != 0 || is->read(is, &g, sizeof g) != sizeof g)
         return false;
+    double seed = 0.0;
+    if (self(p).kind == Sequencer && is->read(is, &seed, sizeof seed) != sizeof seed)
+        return false;
     self(p).gain = g;
+    self(p).seed = seed;
     return true;
 }
 const clap_plugin_state_t kState {stateSave, stateLoad};
@@ -287,7 +327,8 @@ bool noteGet(const clap_plugin_t* p, std::uint32_t i, bool input, clap_note_port
     std::strcpy(info->name, "notes");
     switch (self(p).kind)
     {
-        case ClapNotes: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP; break;
+        case ClapNotes:
+        case Sequencer: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_CLAP; break;
         case MidiNotes: info->supported_dialects = info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI; break;
         default:
             info->supported_dialects = CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI;
@@ -355,8 +396,38 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     auto& s = self(p);
     expectAudio(s);
     ++gInfo.processes;
+    if (s.offline && gInfo.failOfflineProcess)
+    {
+        ++gInfo.offlineFailures;
+        return CLAP_PROCESS_ERROR;
+    }
     gInfo.lastFrames = pr->frames_count;
     gInfo.lastSteadyTime = pr->steady_time;
+    // An edit of its own (as from its own screen), in a live instance (an offline render's leaves it).
+    if (const double g = s.offline ? -1.0 : gInfo.selfGain.exchange(-1.0); g >= 0.0)
+    {
+        s.gain = g;
+        clap_event_param_value_t v {};
+        v.header = {sizeof(v), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+        v.param_id = kGain;
+        v.note_id = -1;
+        v.port_index = v.channel = v.key = -1;
+        v.value = g;
+        pr->out_events->try_push(pr->out_events, &v.header);
+    }
+    // A Seed it chose (test.synth.sequencer), reported as derived.
+    if (const double sd = s.offline || s.kind != Sequencer ? -1.0 : gInfo.derivedSeed.exchange(-1.0); sd >= 0.0)
+    {
+        s.seed = sd;
+        clap_event_param_value_t v {};
+        v.header = {sizeof(v), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE,
+                    static_cast<std::uint32_t>(CLAP_EVENT_DONT_RECORD)};
+        v.param_id = kSeed;
+        v.note_id = -1;
+        v.port_index = v.channel = v.key = -1;
+        v.value = sd;
+        pr->out_events->try_push(pr->out_events, &v.header);
+    }
     const bool playing = pr->transport != nullptr && (pr->transport->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
     if (pr->transport != nullptr)
     {
@@ -380,6 +451,34 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
         s.host->request_process(s.host);
     s.playingBlocks = (playing || local) ? s.playingBlocks + 1 : 0;
     const bool pulse = rest > 0 && s.playingBlocks == static_cast<unsigned>(rest) + 1;
+    // Its own sequencer: the sixteenth each frame is in, counted from PLAY or from the song position.
+    const bool sequence = s.kind == Sequencer && playing;
+    const auto* tr = pr->transport;
+    const double tempo =
+        tr != nullptr && (tr->flags & CLAP_TRANSPORT_HAS_TEMPO) != 0 && tr->tempo > 0 ? tr->tempo : 120.0;
+    const double perStep = s.rate * 15.0 / tempo;
+    const double songSteps = tr != nullptr && (tr->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) != 0
+                                 ? 4.0 * static_cast<double>(tr->song_pos_beats) / CLAP_BEATTIME_FACTOR
+                                 : 0.0;
+    const bool fromSong = gInfo.sequenceCount.load() == 1;
+    if (sequence && ! s.wasPlaying)
+    {
+        s.played = 0;
+        if (! s.offline)
+        {
+            gInfo.sequenceStart = songSteps / 4.0;
+            gInfo.sequenceStartFrames = pr->frames_count;
+        }
+    }
+    const auto stepAt = [&](std::uint32_t i)
+    {
+        const double steps = fromSong ? songSteps + i / perStep : static_cast<double>(s.played + i) / perStep;
+        return static_cast<std::int64_t>(std::floor(steps + 1e-9));
+    };
+    const auto barOf = [](std::int64_t step) { return step >= 0 ? step / 16 : (step - 15) / 16; };
+    if (sequence && ! s.wasPlaying)
+        s.bar = barOf(stepAt(0));
+    s.wasPlaying = sequence;
     const std::uint32_t n = pr->in_events->size(pr->in_events);
     std::uint32_t next = 0;
     for (std::uint32_t i = 0; i < pr->frames_count; ++i)
@@ -393,6 +492,29 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
             ++next;
         }
         float v = pulse ? 1.0f : 0.0f;
+        if (sequence)
+        {
+            const auto step = stepAt(i);
+            v = static_cast<float>((step % 16 + 16) % 16 + 1) / 32.0f;
+            if (const auto bar = barOf(step); bar != s.bar)
+            {
+                s.bar = bar;
+                if (gInfo.seedEveryBar)
+                {
+                    s.seed += 1.0;
+                    clap_event_param_value_t sv {};
+                    sv.header = {sizeof(sv), i, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE,
+                                 gInfo.seedDerived ? static_cast<std::uint32_t>(CLAP_EVENT_DONT_RECORD) : 0u};
+                    sv.param_id = kSeed;
+                    sv.note_id = -1;
+                    sv.port_index = sv.channel = sv.key = -1;
+                    sv.value = s.seed;
+                    pr->out_events->try_push(pr->out_events, &sv.header);
+                    if (! s.offline)
+                        ++gInfo.liveSeeds;
+                }
+            }
+        }
         if (s.held)
             v = s.level;
         else if (s.release > 0)
@@ -417,6 +539,8 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
     }
     for (; next < n; ++next)
         applyEvent(p, pr->in_events->get(pr->in_events, next), pr->out_events);
+    if (sequence)
+        s.played += pr->frames_count;
     switch (gInfo.statusMode.load())
     {
         case 1: return CLAP_PROCESS_CONTINUE_IF_NOT_QUIET;
@@ -456,9 +580,10 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 delete static_cast<Synth*>(pl->plugin_data);
                 delete pl;
             };
-            p->activate = [](const clap_plugin_t* pl, double, std::uint32_t, std::uint32_t) {
+            p->activate = [](const clap_plugin_t* pl, double rate, std::uint32_t, std::uint32_t) {
                 expectMain(self(pl));
                 self(pl).outputChannels = gInfo.outputChannels.load();
+                self(pl).rate = rate;
                 ++gInfo.activates;
                 if (gInfo.refuseActivate)
                     return false;
@@ -472,6 +597,11 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
             p->start_processing = [](const clap_plugin_t* pl) {
                 expectAudio(self(pl));
                 ++gInfo.starts;
+                if (self(pl).offline && gInfo.refuseOfflineStart)
+                {
+                    ++gInfo.offlineFailures;
+                    return false;
+                }
                 return true;
             };
             p->stop_processing = [](const clap_plugin_t* pl) {

@@ -73,6 +73,10 @@ struct TrackImage
     std::uint8_t condition = 0; // seq.condition
     std::uint8_t probability = 100; // seq.probability: the chance of a step without its own lock (%)
     seq::GenSpec generative {};     // GENERATE (seq.gen): the Euclidean cell and its clocked chaos
+    // A PLUGIN track's plug-in as PluginHost mounts it (its id and state, or its preset when it has no state), frozen
+    // or not; 0 for other types. UNFREEZE plays the notes held for it on only onto the plug-in the frozen track holds
+    // (SourceBank::freezeState).
+    std::uint64_t pluginKey = 0;
 };
 
 struct SceneImage
@@ -101,4 +105,7 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;
 // One track's part (tests, the track copy / swap operations).
 TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false) noexcept;
+// A frozen track's image sets these itself (TRIG, every playback value, ENV BYPASS), whatever the model's track holds:
+// a message with one would make the engine's track differ from it.
+bool frozenImageSets(params::ParamId id) noexcept;
 } // namespace engine::scene

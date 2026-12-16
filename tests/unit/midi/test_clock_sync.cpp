@@ -9,6 +9,8 @@
 // Targets: drift (the last bar's mean error minus the first bar's) < 1 ms over two minutes; locked within 6 ticks of
 // the first; the error stays inside the master's own jitter.
 #include "MidiRig.h"
+#include "dsp/SampleBuffer.h"
+#include "engine/bridge/EngineBridge.h"
 #include "midi/Parser.h"
 
 #include <catch_amalgamated.hpp>
@@ -460,6 +462,61 @@ TEST_CASE("midi.clockout: a MIDI Start while following and playing restarts: Sto
     // The transport restarted from 0 on the tick after the second Start.
     CHECK(r.e->transport().ppq() > 3.5);
     CHECK(r.e->transport().ppq() < 4.1);
+}
+
+TEST_CASE("midi.sync: a MIDI Start while following and playing is a restart, not a first STOP: a loop plays on "
+          "(FIRST PRESS CUTS LOOPS); a STOP then cuts it",
+          "[stop-tails]")
+{
+    // The sample outlives the engine that plays it.
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(44100, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), 44100, 0.5f);
+    miditest::Rig r;
+    r.midi().setSyncSource(SyncSource::DinMidi);
+    REQUIRE(r.e->stopCutsLoops());
+    engine::bridge::EngineBridge bridge(*r.e);
+    REQUIRE(bridge.installSample(0, 1, sample.get()));
+    auto playback = r.e->playback(0, 1);
+    playback.region.length = 256; // a loop: it plays on until something cuts it
+    playback.region.loop = true;
+    r.e->setPlayback(0, 1, playback);
+    const auto& voice = r.e->sources().sample(1);
+
+    const double P = 60.0 * kRate / (base::kPpqn * 120.0);
+    const double t0 = static_cast<double>(r.frame()) + 1000.0;
+    Feed f;
+    f.q.push_back({t0 - P / 2, 0xFA, 0, 0, 1, 0});
+    for (int n = 0; n < 3 * kTicksPerBar; ++n)
+        f.q.push_back({t0 + n * P, 0xF8, 0, 0, 1, 0});
+    const double restart = t0 + (2 * kTicksPerBar) * P - P / 2; // a second Start two bars in, half a tick early
+    f.q.push_back({restart, 0xFA, 0, 0, 1, 0});
+    f.sort();
+    bool posted = false, cut = false, waited = false;
+    while (! f.done())
+    {
+        f.pump(r);
+        r.blocks(1);
+        if (! posted && r.e->transport().playing() && static_cast<double>(r.frame()) > t0 + kTicksPerBar * P)
+        {
+            REQUIRE(bridge.postNote({.pad = 1, .track = 1, .velocity = 100}));
+            r.blocks(2);
+            REQUIRE(voice.sounding());
+            posted = true;
+        }
+        if (posted && ! r.e->transport().playing())
+            waited = true; // the transport stopped for the second Start, waiting for its tick
+        if (posted && ! voice.sounding())
+            cut = true;
+    }
+    REQUIRE(posted);
+    CHECK(waited); // the restart spanned a stopped block: the case FIRST PRESS CUTS LOOPS must not take for a STOP
+    CHECK(r.e->transport().playing());
+    CHECK_FALSE(cut);
+
+    REQUIRE(bridge.transport(engine::TransportCmd::Stop, 1.0)); // the first STOP cuts it
+    r.blocks(4);
+    CHECK_FALSE(voice.sounding());
 }
 
 namespace

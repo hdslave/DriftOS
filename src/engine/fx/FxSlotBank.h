@@ -159,6 +159,9 @@ public:
     }
     bool sendIdle() const noexcept { return busIdle(base::kSendFxSlots); }
     bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
+    // The MASTER FX's own delay in frames (a look-ahead: COMPRESSOR's LOOK AHEAD, a plug-in's reported latency): every
+    // running, unbypassed master slot's, summed. Audio thread (SamplingStage's RESAMPLE latency).
+    int masterLatency() const noexcept { return busLatency(base::kMasterFxSlots); }
     void skipSilentInserts(int track) noexcept
     {
         for (int unit = 0; unit < kInsertUnits; ++unit)
@@ -262,6 +265,14 @@ private:
             if (! slot(busSlot(address)).idle())
                 return false;
         return true;
+    }
+    int busLatency(std::span<const base::FxSlot> addresses) const noexcept
+    {
+        int frames = 0;
+        for (const auto address : addresses)
+            if (const auto& p = slot(busSlot(address)); ! p.idle() && ! p.bypassed())
+                frames += p.latencySamples();
+        return frames;
     }
     bool processBus(std::span<const base::FxSlot> addresses, float* l, float* r) noexcept
     {

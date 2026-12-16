@@ -3,7 +3,7 @@
 // live hits.
 //
 //   timing     step s of a pattern sits at patternStartPpq + s × 0.25 (SEQ-002/003); odd steps (2nd, 4th, …) are
-//              delayed by swing × 0.25 (SEQ-004: project.swing 0–75 % of a step); the step's offset — its own
+//              delayed by swing / 300 step (SEQ-004: project.swing 0–225 %, the unit's %); the step's offset — its own
 //              (PatternData: OFF SET lock or cell micro timing), else the track's OFF SET — moves it by offset48 / 48
 //              step (SEQ-005). collect() scans only the grid steps that can land in [p0, p1) (≤ 1 step early,
 //              ≤ swing + 1 step late) and emits those whose final time is in [p0, p1): half-open, so every step fires
@@ -105,7 +105,7 @@ public:
     static constexpr double kStepPpq = model::musictime::kQuartersPerStep;
     static constexpr int kMaxPendingOffs = kTracks * 16; // lint-ok: 16 overlapping notes per track
     static constexpr float kMaxGateSteps = 64.0f;        // MIDI LENGTH 0.25–64 steps
-    static constexpr int kMaxSwing = 75; // project.swing %
+    static constexpr int kMaxSwing = model::musictime::kMaxSwing; // project.swing %
 
     Sequencer() noexcept;
     Sequencer(const Sequencer&) = delete;
@@ -124,13 +124,45 @@ public:
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void install(int scene, int pattern, const PatternData* p) noexcept
     {
-        patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)] = p;
+        auto& slot =
+            patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)];
+        if (p && hasPrev_ && cur_.scene == scene && cur_.pattern == pattern)
+            for (unsigned lanes = p->frozenTracks; lanes; lanes &= lanes - 1)
+            {
+                const int t = __builtin_ctz(lanes);
+                if (! slot || ! (slot->frozenTracks & (1u << t)) || slot->prints[t] != p->prints[t])
+                    sampleArrived(scene, t);
+            }
+        slot = p;
     }
     const PatternData* installed(int scene, int pattern) const noexcept
     {
         return patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)];
     }
-    void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
+    void sampleArrived(int scene, int track) noexcept
+    {
+        arrivedScene_ = scene;
+        arrivedTracks_ |= static_cast<std::uint16_t>(1u << track);
+    }
+    struct PrintStart
+    {
+        int track, frame, start, length, offset;
+        float tempo;
+        bool wrap;
+    };
+    std::span<const PrintStart> printStarts() const noexcept { return {printStarts_.data(), numPrintStarts_}; }
+    // The block's first pattern top (frame −1: none): a pass of a pattern starting, where a frozen print starts
+    // again, with or without steps, or a switch landing. UNFREEZE hands a track over to its plug-in there
+    // (SourceBank::handOver). wrap: a pass of the same run (a print goes on from its loop's end), else a start or a
+    // switch (it crossfades). midPass: a CONTINUE landing, the new pattern coming in mid-pass (no pass starts there).
+    struct Top
+    {
+        int frame = -1;
+        double ppq = 0.0;
+        bool wrap = false, midPass = false;
+    };
+    Top top() const noexcept { return top_; }
+    void setSwing(int percent) noexcept; // project.swing 0–225 %, the unit's: swing / 300 of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset48) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
     // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),
@@ -260,6 +292,13 @@ private:
     void push(EngineEvent::Kind kind, int track, int step, int value, int offset48,
               std::uint8_t origin = EngineEvent::kOriginLive, RecordPitch pitch = {}, int scene = -1,
               int pattern = -1) noexcept;
+    void joinFrozen(const BlockContext&, const BlockBuffers::Timing&, unsigned rejoin) noexcept;
+    void startPrints(const PatternData&, unsigned tracks, int frame, double fraction, bool wrap = false) noexcept;
+    std::array<PrintStart, 2 * kTracks> printStarts_{}; // at most one join and one downbeat per lane per block
+    std::size_t numPrintStarts_ = 0;
+    bool ctxReset_ = false;
+    int arrivedScene_ = -1;
+    std::uint16_t arrivedTracks_ = 0;
     void clearSuppress() noexcept;
     void advancePass(long long pass) noexcept;
     // POLYMETER (SequencerOwnGrid.cpp): the own-grid tracks of a segment, and a hit recorded on one.
@@ -373,6 +412,12 @@ private:
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;
     int boundaryFrame_ = 0, firstFrame_ = 0; // start block: no step before the transport edge
+    Top top_ {};
+    void markTop(int frame, double ppq, bool wrap, bool midPass = false) noexcept
+    {
+        if (top_.frame < 0 || frame < top_.frame)
+            top_ = {frame, ppq, wrap, midPass};
+    }
     double p0_ = 0.0, ppf_ = 0.0, p1_ = 0.0, zeroLockUntil_ = 0.0;
     int zeroFadeFrames_ = 44;
     std::array<ZeroLockFade, notes::NoteRouter::kMaxEvents> zeroFades_ {};

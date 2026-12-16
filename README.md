@@ -38,7 +38,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **PLUGIN tracks and PLUGIN FX** (built by hdslave, who started freesp16's `feat/plugin-tracks`): CLAP instruments
   on tracks and CLAP effects in any rack device, SEND and MASTER, their parameters on the encoders, PRESETS with user
   presets, and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
-  ([below](#plug-in-presets)).
+  ([below](#plug-in-presets)). **FREEZE** records a PLUGIN track to audio and unloads its plug-in until UNFREEZE
+  ([below](#freeze-a-plug-in-track)).
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
@@ -117,6 +118,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **BROWSE starts at the track's sample**. From a SAMPLE track, by TRACK MENU › BROWSE, SHIFT + pushing the
+  selector on HOME or a BROWSE key, BROWSE opens the folder that holds the track's sample, on the library or a
+  stick, with the file focused. On an empty track, or when the sample's file was moved or deleted, it opens where
+  you last left it; the first time after power-on, at the locations. A TEXT search stays on its results until
+  FILTER TYPE goes back to FOLDER.
 - **MIDI mixer**. On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send over MIDI.
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
@@ -309,8 +315,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   input from when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC; the
   part of a take from before that is silent. The ring view draws every pending take where PATTERN QUANTIZE will put
   it, with a RETRO tag while RETRO is on. Quantized RETRO follows both ends of the phrase across internal tempo
-  changes. A loop keeps the recorded duration. With quantization OFF, a steering clock, or missing timing history,
-  the length uses the tempo at the end of the take. A length over 64 seconds is halved until it fits.
+  changes. A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER
+  TEMPO, as the stock unit gives a LOOP sample), its BPM in a `.wav.dat` beside the WAV. LOOP AFTER REC plays it as
+  recorded at its own tempo. When the tempo moves away (or back), the loop plays on until its next pass in the bars,
+  then starts again there, stretched (or as recorded), so its phrase stays where it was. A stretched loop follows
+  later tempo changes through TIME STRETCH, and OVERDUB waits until the tempo is the take's again. A followed clock's
+  tempo moves all the time, so there the loop plays stretched. With quantization OFF, a steering clock, or missing
+  timing history, the length uses the tempo at the end of the take. A length over 64 seconds is halved until it fits.
   Changing SOURCE, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
@@ -344,6 +355,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Touch-strip REPEAT layouts** from LiveSP16. In UTILITY › PADS & STRIP › TOUCH STRIP, REPEAT ZONES offers the
   original four rates, six rates with 1/8 and 1/16 triplets, or eight rates from 1/2 to 1/64. REPEAT PRIORITY defaults to
   HELD PADS. Choose STRIP ACTS ON to give the configured target precedence. HOLD keeps the rate for held pads.
+  REPEAT VELOCITY sets how loud the repeats play. PRESSURE, the default, follows how hard you hold the pad. FIXED
+  plays every repeat as loud as the first hit (with PAD CURVE FIXED, at the fixed velocity).
   In SCALE mode on a PLUGIN track, each held pad repeats its own note. For a drum roll, hold a hi-hat, slide
   up the strip for faster hits, then tap a snare. Releasing the snare leaves the hat rolling. This works with
   chromatic scales and drum maps. The running transport supplies the grid. With playback stopped, the first
@@ -424,6 +437,16 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's
   mappings and leaves conflicting imported mappings off.
 - **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
+- **SWING reads as on the unit**: every second step is late by SWING / 300 of a step, so 100 %, the unit's most, is a
+  third of a step, and a stock project's 52 % is 52 % here. DriftOS goes on to 225 % (three quarters of a step); the
+  unit cannot play more than 100 %, so an export writes 100 % and a package's sidecar keeps the rest. A project saved
+  by an earlier DriftOS build counted SWING in % of a step: it shows three times the number when it opens and plays
+  as before. A stock project imported by an earlier build keeps its number, which is the stock file's, so it now
+  plays as the unit does; a SWING you changed after such an import keeps its number too and plays a third as late as
+  it did. Opening the stock `.prj` again imports it afresh.
+- **Stock QUANTIZE** comes across as the unit has it: OFF, 1/32, 1/16T, 1/16, 1/8T and 1/8, and live recording on a
+  track without its own POLYMETER loop follows that grid. PATTERN QUANTIZE keeps STEP, BAR and PATTERN. A stock
+  project imported by an earlier build keeps the QUANTIZE that build gave it; open the stock `.prj` again for these.
 - **Project exchange** has partial support for SP-16 Shared Standard draft 0.1. SAVE AS PACKAGE carries forward the
   imported project tree, including unfamiliar properties and nodes. DriftOS stores bars 5–8, track names, extra
   effects, modulation, Master Key, Drum Maps and CC3/CC4 in the project's `driftosExtrasV1` property and, when
@@ -487,6 +510,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **Pads and keys**: every track's pad lights, empty or not, and a muted one is off (MUTE LED BRIGHTNESS in
   UTILITY › PADS & STRIP keeps it lit at a level you choose); the STOP key is lit while the transport is stopped;
   TRACKS goes back to HOME from any other screen.
+- **STOP BUTTON** (UTILITY › PLAYBACK): the first STOP press stops the sequence, fades looping samples and stops a
+  held touch strip REPEAT, and a LOOP AFTER REC take starts again with the next PLAY. One-shots, release tails and
+  effect tails go on until the second press, which cuts every voice and tail. Turn **FIRST PRESS CUTS LOOPS** off to
+  keep loops playing until the second press, or **FIRST PRESS CUTS REPEAT** off to keep REPEAT going until then; a
+  REPEAT the first press stopped starts again with a new pad hit. Turn **FIRST PRESS CUTS ALL** on to cut all audio
+  with one press. These settings are kept on the machine, not in the project. FIRST PRESS CUTS LOOPS and REPEAT also
+  apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
+  transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.
@@ -498,9 +529,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   - in TRACK mode a pad selects its track without a sound, and the screen stays. SHIFT + pad still pauses a track,
     and SAMPLING/EDIT still records from the pads;
   - hold TRACK and press a pad to select that track without a sound from any mode. The screen and the pad mode stay
-    as they are: on SAMPLING/EDIT nothing records, and a running take or a plug-in page keeps its track. TRACK on its
-    own still switches TRACK mode, when you let go of it or after the hold time with PAD MODE SELECT RESPONSE at
-    OVER 1sec;
+    as they are: on SAMPLING/EDIT nothing records, a running take and a track device's XY PAD keep their track, and a
+    plug-in page moves only to another PLUGIN track. TRACK on its own still switches TRACK mode, when you let go of it
+    or after the hold time with PAD MODE SELECT RESPONSE at OVER 1sec;
   - turning MUTE, SLICE or SCALE off takes you back to TRACK or PLAY, whichever you came from, instead of always to
     PLAY. Moving from one of them to another keeps that.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
@@ -942,6 +973,55 @@ presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins, t
 keeps its own copy of its plug-ins' settings when it is saved, so changing a preset later leaves saved projects as
 they were.
 
+## Freeze a plug-in track
+
+**FREEZE**, beside MUTE MODE at the top of TRACK MENU, records a PLUGIN track to audio. Each pattern is played a few
+times offline and its last pass is kept as one loop, so notes that ring past the pattern's end are in it; patterns that
+play the same share a loop. The loops play in time with the transport, and the plug-in is unloaded, so it no longer
+counts against the plug-in DSP and active limits. **UNFREEZE** brings the plug-in back with the sound and preset it had,
+playing the track's notes live again. While the transport plays, the loop plays on until the pattern starts again (or a
+switch starts the next pattern), and the plug-in takes over on that beat, so a plug-in with its own sequencer starts in
+step with the pattern. A switch that lands mid-pass (CONTINUE) ends the loop there, and the plug-in comes in where the
+next pass starts. A tempo change meanwhile stretches the loop as it does a frozen track's. STOP ends the loop at once.
+If the instrument fails to start or reports a processing error during recording, Freeze cancels the take and leaves the
+live instrument in place.
+
+Turn off GENERATE on the instrument and its choke group before freezing. To keep a generated rhythm,
+write it to the pattern first. Generated notes can change on each pass. Set CONDITION to ALWAYS on the
+instrument’s active steps and on notes that choke it. An ALWAYS step lock overrides the track default.
+
+Freeze follows the current BAR MODE. In 4 BARS it records up to 64 steps and keeps the remaining steps in the
+project. To include those steps in the recording, unfreeze the track, select 8 BARS and freeze it again.
+
+A frozen track stays as it is until UNFREEZE. Edits to its notes or to SWING do not change what it plays, and the
+controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and
+the MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. MIDI IN and the
+touch strip's SCRATCH leave it alone until UNFREEZE. The strip's PITCH does not bend the recording either: it plays at
+the pitch it was recorded at, and FROZEN TRACK: PITCH NOT APPLIED shows when the strip acts on it. Copying or swapping patterns in a scene, or copying the track,
+moves their loops with them, and deleting a pattern silences its loop. A copied track, or a pattern copied from
+another frozen track, plays for each pattern the loop this recording made from the notes it lands on, where there is
+one, so the copy of a track whose notes were edited after FREEZE can play a different loop from its source.
+
+Compared with the live plug-in, a frozen track that starts from the top, or switches pattern mid-pass, carries the tails
+of the last pass. STOP fades it out over 2 ms without release tails. A STOP STEPS mute or a choke silences the loop
+until the track's next note. A tempo change time-stretches the loop and keeps its pitch, as MASTER TEMPO does. While the
+CPU governor holds new MASTER TEMPO notes, or with STRETCH ENGINE set to NONE, it follows the tempo resampled instead,
+so its pitch moves, until a downbeat where a stretcher is free.
+
+The recordings are kept in the project's `frozen/` folder. If one is missing, the PLUGIN card reads **MISSING WAV**.
+**DETACH** looks for it again and, if it is still missing, unfreezes the track to its live plug-in; FREEZE records it
+again.
+
+Builds without FREEZE load a frozen track unfrozen, its plug-in playing live. In DriftOS 0.0.4-alpha, and in
+hdslaveOS-SP16 0.0.3 while no pattern has steps past bar 4, a SAVE keeps the recording and a SAVE AS leaves it behind,
+so the copy opens here as MISSING WAV. Of the edits made there to a frozen track, its notes and its plug-in's sound
+are not heard here until UNFREEZE, while its MIXER, DEVICE CHAIN, LFO and MUTE MODE apply to the recording. SELECT
+PLUGIN there drops the freeze, and the track opens here live with the plug-in chosen there, if any; DELETE TRACK drops
+it with the rest of the track. 0.0.3 opens a project saved here read-only once a pattern has steps past bar 4, and
+so do older builds (hdslaveOS-SP16 0.0.1 and 0.0.2, freesp16 0.2.0 and 0.2.1). These also open it read-only once 0.0.3
+or later has rewritten its project-wide part, which every save does except a SAVE of scene edits alone to a project
+made in one of them; until then they treat it as 0.0.4-alpha does.
+
 ## Run on the Linux desktop
 
 The same app runs natively on Linux x86-64 in an 800 × 480 or 1280 × 768 window (the larger one when it fits), with
@@ -992,8 +1072,8 @@ Every build copies its programs (the app and `sixteen-dump`) to `deliverables/<b
 debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
-checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
-build, and the unit package. A version tag creates a draft release with the stick package, the executable,
+checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
+build, an SDK build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 **Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
 `DriftOS-Setup-Windows-x64.exe`, `DriftOS-Setup-Linux-x64.tar.gz`, and `driftos-setup.sha256`.

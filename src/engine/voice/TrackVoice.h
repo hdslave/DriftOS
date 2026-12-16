@@ -76,7 +76,9 @@ public:
     // 2 ms; the main voice restarts at region.start (or the region end when reversed).
     void start(const PlaybackParams&, float modCents, int frame, float tailGain) noexcept;
     void stop(int frame, float fadeMs = kFadeMs) noexcept; // choke, hard stop, mode change
-    void stopPlayback(bool loopsOnly) noexcept;            // block start, before new triggers
+    // Block start, before new triggers: fades the main voice (loopsOnly: only a looping one) and drops a deferred
+    // start (loopsOnly: only a looping one). True when it faded or dropped a note.
+    bool stopPlayback(bool loopsOnly) noexcept;
     void setModCents(int source, float cents) noexcept;   // ModSource index
     void setPitchModulation(const mod::ModValue& modulation) noexcept { pitchModulation_ = modulation; }
     // The mod matrix's value for GRAIN knob `knob` (0–5: JITTER … SPREAD), applied where the note reads it.
@@ -138,6 +140,7 @@ private:
         int fadeFrames;
         float tailGain, modCents;
         PlaybackParams params;
+        int late; // output frames a deferred start waited past its frame (a printed phrase catches up by them)
     };
 
     void queue(const Event& e) noexcept;

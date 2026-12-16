@@ -149,6 +149,9 @@ enum class ControlId : std::uint8_t
     MotionLive,           // a = track, b = scene, value = the ParamId being recorded (its lane rests), flag = on
     MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
     PatternMasks,         // a = scene, b = pattern, flag = the solo mask (else the mute mask), value = the mask
+    StopCutsLoops,        // flag = FIRST PRESS CUTS LOOPS (machine setting): the first STOP fades looping voices
+    StopCutsRepeat,       // flag = FIRST PRESS CUTS REPEAT (machine setting): the first STOP stops the strip's REPEAT
+    RibbonRepeatVelocity, // flag = REPEAT VELOCITY FIXED (machine setting): repeats keep the strike's velocity
     MasterMeter,          // MASTER METER: a = mix::MasterMeterField, value
     Count
 };

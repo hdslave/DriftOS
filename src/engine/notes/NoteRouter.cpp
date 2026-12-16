@@ -575,6 +575,7 @@ void NoteRouter::process(TouchArp* arp) noexcept
         // without locks, so no stage (voice, choke, LFO, MIDI out, ducker) sees a hit; live notes still play.
         if (e.source == NoteSource::Sequencer && isHit(e.kind) && mixer_ != nullptr && mixer_->stepsMuted(t))
         {
+            e.stepSuppressed = true;
             e.kind = NoteKind::LockOnly;
             e.locks = nullptr;
         }

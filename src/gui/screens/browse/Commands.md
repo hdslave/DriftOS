@@ -1,6 +1,7 @@
 # BROWSE commands (UiCommand ids; the domain's library adapter keeps the "browse" view current)
 
-- `browse.open` — a = track 0–15: (re)builds the tree from the locations (LIB-001/002), collapsed, then opens it down to the track's assigned file and asks the screen to focus it (`BrowseView::focusRow` + `focusSerial`; LIB-018). Sent on entry and by ASSIGNED SAMPLE.
+- `browse.resume` — a = track 0–15, sent on every entry (TRACK MENU › BROWSE, SHIFT + selector push on HOME, the `ext.browse` key): FILTER TYPE = TEXT keeps its hits and focus; otherwise as `browse.open`.
+- `browse.open` — a = track 0–15: when the track's sample is a file that exists inside a location (its "$Lib/…" / "$Ext:<name>/…" path, or a "$Bundle/…" or absolute path that lies in one), (re)builds the tree from the locations (LIB-001/002), collapsed, then opens it down to that file and asks the screen to focus it (`BrowseView::focusRow` + `focusSerial`; LIB-018). An empty track, or a file that was moved, deleted or is outside every location, gets the tree as it was last left (its open folders and focused row, kept for the app's run, not across a power-off), or the collapsed roots on the first entry. Sent by ASSIGNED SAMPLE.
 - `browse.focus` — a = row: the focused row changed (the view's free space follows its location, LIB-004; INFO its length).
 - `browse.preview` — a = row, or −1 = stop: plays the row's file (LIB-011, UI-313). The screen sends −1 when it leaves, when PREVIEW goes off and when the focus moves to a folder.
 - `browse.toggle` — a = row, b = SORT (0 A→Z, 1 Z→A): expands a closed folder (its entries listed in that order; an empty folder holds one "Empty" row) or collapses an open one. The listing may arrive later; the view changes when it does.

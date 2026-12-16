@@ -21,6 +21,7 @@
 #include "gui/widgets/ScaleMap.h"
 #include "model/BarMode.h"
 #include "model/Project.h"
+#include "model/RibbonLaw.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -466,6 +467,48 @@ TEST_CASE("surface in the app: REPEAT ZONES changes the lamps for the current st
     r.gui.shell().values().set("ribbon.repeatZones", 0, 2);
     r.frame();
     CHECK(performer.stripLeds() == 0x80);
+}
+
+TEST_CASE("surface in the app: the strip's PITCH on a frozen PLUGIN track says the print keeps its pitch",
+          "[ribbon][pluginfreeze]")
+{
+    // A frozen track's print plays at its recorded pitch (the engine bends plug-ins only, and the print is a sample
+    // track there), so the gesture would do nothing; the toast says so once per touch, not on a live plug-in.
+    auto project = model::newProject();
+    for (const int t : {0, 1})
+        project->scenes[0].tracks[static_cast<std::size_t>(t)].type = model::TrackType::Plugin;
+    project->scenes[0].tracks[0].plugin.id = "test.synth";
+    project->scenes[0].tracks[0].plugin.frozen = model::FrozenLoop {};
+    project->scenes[0].tracks[1].plugin.id = "test.synth";
+    edit::CommandBus bus(std::move(project));
+    app::GuiHost gui(bus, nullptr, "", {}, {});
+    double now = 1000.0;
+    const auto strip = [&](int position) {
+        hal::ControlEvent e;
+        e.kind = position >= 0 ? Kind::Touch : Kind::Release;
+        e.control = Control::Strip;
+        e.value = static_cast<std::int16_t>(position >= 0 ? position : 0);
+        e.source = hal::kSourceKeyboard;
+        gui.control(e, now += 10.0);
+    };
+    const auto toastShown = [&] {
+        gui::DrawList dl;
+        gui.shell().frame(dl, now);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c).find("PITCH NOT APPLIED") != std::string_view::npos)
+                return true;
+        return false;
+    };
+    REQUIRE(gui.surface().performer().stripMode() == static_cast<int>(model::ribbon::Mode::Pitch));
+    engine::UiFeed feed;
+    feed.ribbonTargets = 1u << 1; // the live plug-in
+    strip(100);
+    gui.surface().frame(now, &feed);
+    CHECK_FALSE(toastShown());
+
+    feed.ribbonTargets = (1u << 1) | (1u << 0); // and the frozen one
+    gui.surface().frame(now += 10.0, &feed);
+    CHECK(toastShown());
 }
 
 TEST_CASE("surface in the app: SEQUENCE takes the step keys; HOME's step keys enter triggers")
@@ -1355,6 +1398,23 @@ TEST_CASE("surface in the app: TRACK pads sound and repeat independently while t
     CHECK(run(100).repeats == 0u);
     event(Control::Pad2, Kind::Release, 0);
     CHECK(gui.shell().current().id == "home");
+}
+
+TEST_CASE("surface in the app: STOP BUTTON's FIRST PRESS CUTS ALL is OFF by default and reaches the STOP key",
+          "[stop-tails]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    CHECK(values.get("transport.stopCutsLoops", 0) == 1); // FIRST PRESS CUTS LOOPS: ON
+    CHECK(values.get("transport.stopCutsAll", 0) == 0);   // FIRST PRESS CUTS ALL: OFF
+    r.frame();
+    CHECK_FALSE(r.gui.surface().router().options().stopCutsAll);
+    CHECK_FALSE(r.gui.surface().router().performer().stopCutsAll());
+    values.set("transport.stopCutsAll", 0, 1);
+    r.now += 1000; // the settings are read every 250 ms
+    r.frame();
+    CHECK(r.gui.surface().router().options().stopCutsAll);
+    CHECK(r.gui.surface().router().performer().stopCutsAll());
 }
 
 TEST_CASE("surface in the app: MUTE / SOLO MEMORY is PATTERN by default and SCENE from UTILITY", "[mutes]")

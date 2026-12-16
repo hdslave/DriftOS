@@ -176,7 +176,7 @@ bool OutputEvents::tryPush(const clap_output_events_t* list, const clap_event_he
                 if (e->size < sizeof v)
                     return false;
                 std::memcpy(&v, e, sizeof v);
-                p = {Param::Value, v.param_id, v.value};
+                p = {Param::Value, (v.header.flags & CLAP_EVENT_DONT_RECORD) != 0, v.param_id, v.value};
             }
             else
             {
@@ -184,7 +184,8 @@ bool OutputEvents::tryPush(const clap_output_events_t* list, const clap_event_he
                 if (e->size < sizeof gesture)
                     return false;
                 std::memcpy(&gesture, e, sizeof gesture);
-                p = {e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? Param::Begin : Param::End, gesture.param_id, 0.0};
+                p = {e->type == CLAP_EVENT_PARAM_GESTURE_BEGIN ? Param::Begin : Param::End, false, gesture.param_id,
+                     0.0};
             }
             self.param_[self.params_++] = p;
             return true;

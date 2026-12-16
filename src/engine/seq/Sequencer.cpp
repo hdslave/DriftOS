@@ -193,8 +193,9 @@ void Sequencer::prepare(double sampleRate) noexcept
 
 void Sequencer::setSwing(int percent) noexcept
 {
-    // 0 = straight; 50 = the odd step waits half a step (a dotted feel), 75 = three quarters of one.
-    swing_ = std::clamp(percent, 0, kMaxSwing) / 100.0 * kStepPpq;
+    // 0 = straight; 100 (the unit's most) = the odd step waits a third of a step (a triplet shuffle), 150 half a
+    // step (a dotted feel), 225 three quarters of one.
+    swing_ = std::clamp(percent, 0, kMaxSwing) / static_cast<double>(model::musictime::kSwingPerStep) * kStepPpq;
 }
 
 void Sequencer::setTrackOffset(int scene, int track, int offset48) noexcept
@@ -353,15 +354,63 @@ void Sequencer::flushOffs(notes::NoteRouter& router, std::int64_t until, bool al
 
 // ---- playback ----
 
+// The transport moves a WAV read head independently of musical notes. An empty
+// downbeat can start a recording without choking another track or changing its mixer locks.
+void Sequencer::startPrints(const PatternData& pd, unsigned lanes, int frame, double fraction, bool wrap) noexcept
+{
+    for (; lanes; lanes &= lanes - 1)
+    {
+        const int track = __builtin_ctz(lanes);
+        const auto region = pd.prints[track];
+        const int offset = fraction == 0.0 ? 0 : static_cast<int>(std::llround(fraction * region.length));
+        if ((region.length == 0 || offset < region.length) && numPrintStarts_ < printStarts_.size())
+        {
+            float bpm = region.tempo;
+            if (bpm <= 0 && region.length > 0)
+                bpm = static_cast<float>(15.0 * base::kEngineRate * pd.length / region.length);
+            printStarts_[numPrintStarts_++] = {track, frame, region.start, region.length, offset, bpm, wrap};
+        }
+    }
+}
+
+void Sequencer::joinFrozen(const BlockContext& ctx, const BlockBuffers::Timing& timing, unsigned rejoin) noexcept
+{
+    const auto arrived = arrivedTracks_;
+    arrivedTracks_ = 0;
+    const auto* pd = installed(timing.scene, timing.pattern);
+    if (! pd || ! ctx.playing || timing.preCount)
+        return;
+    const auto& boundary = timing.boundary;
+    const int frame = boundary.has ? boundary.frame : 0;
+    const double at = boundary.has ? boundary.ppq : ctx.ppqStart;
+    unsigned lanes = pd->frozenTracks;
+    if (! boundary.has && ! ctx.startedThisBlock)
+        lanes &= (timing.scene == arrivedScene_ ? arrived : 0u) | rejoin;
+    if (lanes == 0)
+        return;
+    const double bars = (at - timing.patternStartPpq) / (kStepPpq * pd->length);
+    const double fraction = bars - std::floor(bars);
+    if (fraction <= kEpsPpq)
+        return;
+    startPrints(*pd, lanes, frame, fraction);
+}
+
 void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& timing, notes::NoteRouter& router) noexcept
 {
     pushed_ = 0;
     numZeroFades_ = 0;
+    numPrintStarts_ = 0;
+    top_ = {};
     if (ctx.startedThisBlock)
         ++starts_; // a new start rolls its steps anew
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
     blockStart_ = clock_;
     clock_ += frames;
+    // A running locate (including MIDI song position) can move within the same pattern.
+    unsigned rejoin = ctx.locatedThisBlock ? 0xffffu : 0u;
+    if (arrivedTracks_ || timing.boundary.has || ctx.startedThisBlock || rejoin)
+        joinFrozen(ctx, timing, rejoin);
+    ctxReset_ = rejoin || ctx.startedThisBlock || timing.scene != cur_.scene || timing.pattern != cur_.pattern;
     const Where now = follow(ctx, timing);
     if (ctx.startedThisBlock)
         decidedValid_ = false; // a start: SHIFT's steps are taken afresh (a locate breaks the chain at decidedEnd_)
@@ -436,6 +485,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         zeroLockUntil_ = std::min(zeroLockUntil_, cutAt_);
     fenced_ = false;
     const auto& b = timing.boundary;
+    if (b.has && b.ppq < end) // a switch landing (on the block's first frame too); CONTINUE's keeps the pass's phase
+        markTop(b.frame, b.ppq, false, b.ppq - timing.patternStartPpq > kEpsPpq);
     if (b.has && hadPrev && b.ppq > from && b.ppq < end)
     {
         // Old pattern: [p0, B) and frames [0, boundary.frame); new pattern: [B, p1), from boundary.frame on.
@@ -570,6 +621,18 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     }
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
+    // The segment's pattern top (top()): the grid step a frozen print starts on below, steps or none.
+    const auto first = static_cast<long long>(std::ceil((lo - w.start) / (len * kStepPpq))) - 1;
+    for (auto k = first; k <= first + 1; ++k)
+    {
+        const auto n = static_cast<int>(k * len);
+        if (const double grid = w.start + n * kStepPpq; grid >= lo && grid < hi)
+        {
+            if (const int frame = frameAt(grid, p0_, ppf_); frame < frameEnd)
+                markTop(frame, grid, ! ctxReset_);
+            break;
+        }
+    }
     const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
     const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)] & ~static_cast<unsigned>(pd->frozenGenerators);
     const unsigned voiced = pd->tracksWithSteps | gen;
@@ -624,14 +687,21 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
 
     const unsigned displaced = pd->stepOffsetTracks | offsetTracks_[static_cast<std::size_t>(w.scene)] | movedTracks;
-    for (int n = nLo; mainTracks != 0 && n < nHi; ++n)
+    for (int n = nLo; (mainTracks != 0 || pd->frozenTracks != 0) && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
         unsigned tracks = (pd->stepTracks[static_cast<std::size_t>(s)] | gen) & mainTracks;
-        if (tracks == 0)
+        const bool downbeat = s == 0 && pd->frozenTracks != 0;
+        if (tracks == 0 && ! downbeat)
             continue;
         const double gridAt = w.start + n * kStepPpq;
         const double grid = gridAt + ((s & 1) != 0 ? swing_ : 0.0);
+        if (downbeat && grid >= lo && grid < hi)
+        {
+            const int frame = frameAt(grid, p0, ppf);
+            if (frame < frameEnd)
+                startPrints(*pd, pd->frozenTracks, frame, 0.0, ! ctxReset_);
+        }
         // GENERATE can voice every track on every row. Only offsets and moving shifts can
         // bring an older point into this block. A steady negative SHIFT can pull a future point in.
         if (grid < lo)

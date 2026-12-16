@@ -12,10 +12,14 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <map>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace services::library;
 using base::SceneIndex;
@@ -404,6 +408,70 @@ TEST_CASE("lib.tracks: loads install, supersede and clear slots; missing files a
     f.workers.drain();
     CHECK(f.tracks.current(sc(2), tr(0)) == bb);
     CHECK_FALSE(f.tracks.loading(sc(2), tr(0)));
+}
+
+TEST_CASE("lib.tracks: a loadFile in flight lands through syncs to what the model named when it started (a finished "
+          "take or a BROWSE load decodes before the model names its file); a new choice of the model supersedes it",
+          "[library][tracks]")
+{
+    Fixture f;
+    writeSample(f.samples() / "a.wav", 1000, 100);
+    writeSample(f.samples() / "b.wav", 1100, 300);
+    model::SampleRef a {"sha256:a", "$Lib/Samples/a.wav", "a", {}};
+    model::SampleRef b {"sha256:b", "$Lib/Samples/b.wav", "b", {}};
+    auto project = projectWith({{3, a}, {6, a}, {7, a}, {8, a}});
+    project->samples.push_back(b);
+    for (const int t : {3, 6, 7, 8})
+        f.tracks.sync(*project, sc(0), tr(t), 44100);
+    f.workers.drain();
+    const auto take = [&](int n) {
+        return writeSample(f.tmp.dir() / "Lib" / "Recordings" / ("REC S01 T0" + std::to_string(n) + " 001.wav"),
+                           2000 + n, 200);
+    };
+    std::vector<int> done;
+    const auto record = [&](int t) {
+        return [&done, t](SceneIndex, TrackIndex, base::Result<SampleHandle> r, const LoadInfo&) {
+            if (r)
+                done.push_back(t);
+        };
+    };
+    // Track 4 holds a.wav and track 5 nothing: the model still names that while their takes decode (another
+    // assignment re-syncs every track, as EngineSync does when the pool grows).
+    f.tracks.loadFile(sc(0), tr(3), take(4), 44100, record(3));
+    f.tracks.loadFile(sc(0), tr(4), take(5), 44100, record(4));
+    for (const int t : {3, 4})
+        f.tracks.sync(*project, sc(0), tr(t), 44100);
+    // Track 7 was loading b.wav for the model when its take started: the model names b.wav.
+    project->scenes[0].tracks[6].playback.sample = b.id;
+    f.tracks.sync(*project, sc(0), tr(6), 44100);
+    f.tracks.loadFile(sc(0), tr(6), take(7), 44100, record(6));
+    f.tracks.sync(*project, sc(0), tr(6), 44100);
+    // Track 8: a BROWSE load over a BROWSE load still in flight; the model still names a.wav.
+    f.tracks.loadFile(sc(0), tr(7), take(8), 44100, record(70));
+    f.tracks.loadFile(sc(0), tr(7), take(9), 44100, record(7));
+    f.tracks.sync(*project, sc(0), tr(7), 44100);
+    // Track 9: the model's choice changes while its take decodes (b.wav assigned there): that supersedes the take.
+    f.tracks.loadFile(sc(0), tr(8), take(6), 44100, record(8));
+    project->scenes[0].tracks[8].playback.sample = b.id;
+    f.tracks.sync(*project, sc(0), tr(8), 44100);
+    f.workers.drain();
+    std::sort(done.begin(), done.end());
+    CHECK(done == std::vector<int> {3, 4, 6, 7});
+    const auto frames = [&](int t) -> std::int64_t {
+        const auto* held = f.tracks.current(sc(0), tr(t));
+        return held != nullptr ? held->frames : -1;
+    };
+    CHECK(frames(3) == 2004);
+    CHECK(frames(4) == 2005);
+    CHECK(frames(6) == 2007);
+    CHECK(frames(7) == 2009);
+    CHECK(frames(8) == 1100);
+    CHECK(f.tracks.path(sc(0), tr(3)) == "$Lib/Recordings/REC S01 T04 001.wav");
+    // Landed, the slot holds the take: a sync to the model's old choice now loads that again (the caller's model
+    // edit is what keeps the take).
+    f.tracks.sync(*project, sc(0), tr(3), 44100);
+    f.workers.drain();
+    CHECK(frames(3) == 1000);
 }
 
 TEST_CASE("lib.tracks: an exchange moves two slots, and a load in flight lands on its track's new lane",

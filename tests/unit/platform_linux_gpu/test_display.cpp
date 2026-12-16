@@ -3,6 +3,7 @@
 #include "gui/render/Damage.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/render/Renderer.h"
+#include "gui/theme/ThemeArt.h"
 #include "platform/shared/linux/display/EglSurface.h"
 #include "platform/shared/linux/display/X11Window.h"
 
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <vector>
 
 using namespace platform::shared;
@@ -155,6 +157,169 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     REQUIRE(gles->renderAndRead(dl, t, captured));
     REQUIRE(t.damagedPixels == 0);
     CHECK(captured == a);
+}
+
+TEST_CASE("gles2 persistent images match the soft rasteriser across frames and texture reuse")
+{
+    auto window = openTestWindow(800, 480);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != hal::Size {800, 480})
+        SKIP("display did not provide the requested canvas size");
+    const int w = 800, h = 480;
+    const auto& atlas = rendertest::atlas(0.625f);
+    std::string error;
+    auto gles = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(gles);
+    auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+
+    // Ten persistent images, two more than the renderer keeps textures for, and a plug-in-style canvas between them.
+    // Each image pixel lands on one surface pixel (40 x 30 px drawn into 64 x 48 lpx at 0.625), so a texture holding
+    // the wrong image, or the wrong serial, changes pixels the comparison counts.
+    constexpr int iw = 40, ih = 30;
+    std::vector<std::vector<std::uint32_t>> art(10);
+    std::vector<gui::Image> images(10);
+    for (std::size_t i = 0; i < art.size(); ++i)
+    {
+        art[i].resize(static_cast<std::size_t>(iw) * ih);
+        for (int y = 0; y < ih; ++y)
+            for (int x = 0; x < iw; ++x)
+                art[i][static_cast<std::size_t>(y) * iw + static_cast<std::size_t>(x)] =
+                    0xFF000000u | static_cast<std::uint32_t>((x * 6 + static_cast<int>(i) * 23) & 0xFF) << 16 |
+                    static_cast<std::uint32_t>((y * 8) & 0xFF) << 8 | static_cast<std::uint32_t>(i * 25);
+        images[i] = {art[i].data(), iw, ih, iw, 1, {}, true};
+    }
+    std::vector<std::uint32_t> canvasPx(static_cast<std::size_t>(iw) * ih, 0xFF336699u);
+    gui::Image canvas {canvasPx.data(), iw, ih, iw, 1, {}};
+    gui::DrawList dl;
+    std::array<std::size_t, 10> order {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}; // which image each place of the first row shows
+    const auto build = [&]
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+        for (std::size_t i = 0; i < images.size(); ++i)
+            dl.image({16.0f + 80.0f * static_cast<float>(i), 96, 64, 48}, images[order[i]]);
+        dl.image({16, 240, 64, 48}, canvas);
+        dl.image({96, 240, 64, 48}, images[0]); // replaced in this frame by the ninth and tenth image: whole again
+        dl.image({176, 240, 64, 48}, images[9]);
+    };
+    // Pixels inside the drawn images (one pixel in from each edge) that differ by more than 8 in a channel: a wrong
+    // texture changes nearly all of an image's, which the whole-screen share above would not notice (0.3 % each).
+    const auto imageDiffs = [&](const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b)
+    {
+        long diffs = 0;
+        const auto inside = [&](int x0, int y0)
+        {
+            for (int y = y0 + 1; y < y0 + ih - 1; ++y)
+                for (int x = x0 + 1; x < x0 + iw - 1; ++x)
+                {
+                    const auto pa = a[static_cast<std::size_t>(y * w + x)], pb = b[static_cast<std::size_t>(y * w + x)];
+                    for (const int shift : {16, 8, 0})
+                        if (std::abs(static_cast<int>((pa >> shift) & 255u) - static_cast<int>((pb >> shift) & 255u)) > 8)
+                        {
+                            ++diffs;
+                            break;
+                        }
+                }
+        };
+        for (int i = 0; i < 10; ++i)
+            inside(10 + 50 * i, 60); // the first row: 16 + 80 i lpx, 96 lpx
+        for (const int x0 : {10, 60, 110})
+            inside(x0, 150); // the second row: the canvas, image 0, image 9
+        return diffs;
+    };
+    const auto matches = [&](const char* what)
+    {
+        INFO(what);
+        gui::FrameTiming t;
+        std::vector<std::uint32_t> a, b;
+        REQUIRE(gles->render(dl, t));
+        REQUIRE(gles->readPixels(a));
+        REQUIRE(soft->render(dl, t));
+        REQUIRE(soft->readPixels(b));
+        const auto c = rendertest::compare(rendertest::rgbOnly(a), rendertest::rgbOnly(b), w, h);
+        INFO("match " << c.match << " maxDiff " << c.maxDiff << " exact diffs " << c.exactDiffs);
+        CHECK(c.match >= 0.995);
+        CHECK(imageDiffs(a, b) == 0);
+    };
+    build();
+    matches("first frame: every image uploaded");
+    gles->invalidate();
+    soft->invalidate();
+    matches("full redraw: the textures as the last frame left them");
+    canvasPx.assign(canvasPx.size(), 0xFFCC8844u);
+    ++canvas.serial;
+    std::swap(order[1], order[2]); // two kept images change places (the damage follows each Image by address)
+    build();
+    matches("the canvas changed, two images moved");
+}
+
+TEST_CASE("gles2 DRIFTOS's art draws the same from its own textures as when first uploaded")
+{
+    auto window = openTestWindow(800, 480);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != hal::Size {800, 480})
+        SKIP("display did not provide the requested canvas size");
+    const int w = 800, h = 480;
+    const auto& atlas = rendertest::atlas(0.625f);
+    std::string error;
+    auto gles = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(gles);
+    auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+
+    // The backdrop, the knob wash and selection prints of three sizes (as HOME's pads and a menu row show them), with
+    // a plug-in-style canvas between them on the shared texture.
+    std::vector<std::uint32_t> canvasPx(static_cast<std::size_t>(120) * 80);
+    for (std::size_t i = 0; i < canvasPx.size(); ++i)
+        canvasPx[i] = 0xFF000000u | static_cast<std::uint32_t>(i * 2654435761u >> 8 & 0xFFFFFFu);
+    gui::Image canvas {canvasPx.data(), 120, 80, 120, 1, {}};
+    gui::DrawList dl;
+    dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+    gui::theme::drawFlare(dl, {0, 0, 1280, 768});
+    gui::theme::drawSelectionInk(dl, {16, 152, 148, 108}, 0xFF0B0D10u);
+    dl.image({200, 160, 192, 128}, canvas);
+    gui::theme::drawSelectionInk(dl, {420, 152, 300, 52}, 0xFF0B0D10u);
+    gui::theme::drawSelectionInk(dl, {16, 280, 148, 108}, 0xFF0B0D10u); // the first size again: the same crop
+    gui::theme::drawSelectionInk(dl, {760, 300, 220, 140}, 0x800B0D10u);
+    gui::theme::drawKnobWash(dl, {0, 648, 1280, 120});
+    std::size_t art = 0;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Image && c.image != nullptr && c.image->persistent)
+            ++art;
+    REQUIRE(art == 6);
+
+    std::vector<std::uint32_t> first;
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        INFO("frame " << pass);
+        gui::FrameTiming t;
+        std::vector<std::uint32_t> a, b;
+        gles->invalidate();
+        soft->invalidate();
+        REQUIRE(gles->render(dl, t));
+        CHECK((pass == 0 ? t.textureBytes > 0 : t.textureBytes == 0));
+        REQUIRE(gles->readPixels(a));
+        REQUIRE(soft->render(dl, t));
+        REQUIRE(soft->readPixels(b));
+        const auto c = rendertest::compare(rendertest::rgbOnly(a), rendertest::rgbOnly(b), w, h);
+        INFO("match " << c.match << " maxDiff " << c.maxDiff << " exact diffs " << c.exactDiffs);
+        CHECK(c.match >= 0.995);
+        if (pass == 0)
+            first = a;
+        else
+            CHECK(a == first); // drawn from the kept textures: the same pixels as from the fresh upload
+    }
 }
 
 TEST_CASE("gles2 indexed quads keep their order across index ranges and buffer rotations")

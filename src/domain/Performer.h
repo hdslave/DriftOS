@@ -7,7 +7,10 @@
 //               direct pads the panel's fast path (domain/PadTriggers) posted the note and these only report it
 //   pad state   setPadMode / setSelected / setShift → the engine's ControlIds (the router needs them for its routing)
 //   transport   PLAY: Stopped → Play (with the PRE-COUNT bars while REC is armed, SEQ-044), Playing → Pause, Paused →
-//               Continue, pre-count → Stop; STOP: running → Stop (step 1), Stopped → HardStop (tails cut too).
+//               Continue, pre-count → Stop(0) (step 1); STOP: running → Stop(1) (step 1; the engine also fades looping
+//               voices unless FIRST PRESS CUTS LOOPS is off, and stops REPEAT unless FIRST PRESS CUTS REPEAT is off),
+//               Stopped → HardStop (every voice, FX tail and REPEAT cut); with FIRST PRESS CUTS ALL (setStopCutsAll)
+//               every press is the HardStop.
 //               REC toggles the record arm (ControlId::RecordArm). TAP → the project tempo through the bus (SYN-003);
 //               NUDGE −1 / +1 while held (ControlId::Nudge); ERASE held for a track (SEQ-046)
 //   strip       MODE cycles PITCH → REPEAT → USER1 → USER2 and cancels HOLD (RIB-001/005), HOLD toggles, the strip's
@@ -116,6 +119,12 @@ public:
     // Suppress new pad notes when the surface uses the pads for PATTERN or a screen captures them.
     void setPadsSilent(bool silent) noexcept;
     bool padsSilent() const noexcept { return silent_; }
+    // The engine takes the pad mode and the silence in one message. While a hold is open, setPadMode and setPadsSilent
+    // only note the change and the last release posts the pair once: the surface holds it while it works out both
+    // for one event, so the engine never applies a new mode with the old silence (a TRACK mode that sounds on its way
+    // to TRACK MODE SILENT, if the audio thread drained the queue between two messages or the second did not fit).
+    void holdPadState() noexcept { ++padStateHolds_; }
+    void releasePadState() noexcept;
     int selected() const noexcept { return selected_; }
 
     // ---- transport ----
@@ -123,6 +132,8 @@ public:
     void stop();
     void toggleRecArm();
     void setPreCountBars(int bars) noexcept { preCount_ = bars < 0 ? 0 : (bars > 2 ? 2 : bars); }
+    void setStopCutsAll(bool on) noexcept { stopCutsAll_ = on; } // FIRST PRESS CUTS ALL (UTILITY › PLAYBACK)
+    bool stopCutsAll() const noexcept { return stopCutsAll_; }
     TransportState transport() const noexcept { return state_; }
     bool playing() const noexcept { return state_ == TransportState::Playing; }
     bool recArmed() const noexcept { return recArmed_; }
@@ -240,10 +251,13 @@ private:
     static std::array<std::uint8_t, 128> identityPressure() noexcept;
     PadMode mode_ = PadMode::Play;
     bool direct_ = false, silent_ = false;
+    int padStateHolds_ = 0;
+    bool padStatePending_ = false; // a change made while held, posted by the last release
+    void postPadState() noexcept;
     int selected_ = 0;
     bool shift_ = false;
     TransportState state_ = TransportState::Stopped;
-    bool recArmed_ = false;
+    bool recArmed_ = false, stopCutsAll_ = false;
     int preCount_ = 0, nudge_ = 0, stepTrig_ = 1;
     std::uint64_t feedBlocks_ = 0, postedAt_ = 0;
     int feedScene_ = -1, feedPattern_ = -1;

@@ -91,6 +91,7 @@ struct Document::SaveJob
     store::SaveOptions options;
     edit::DirtyChunks chunks {}; // taken from the bus: marked again when the save fails
     int replaced = 0;            // the open file's values this build does not name, in the chunks the save writes
+    std::bitset<base::kScenes> written {}; // the scenes written from the snapshot (SaveOptions::written)
     std::uint64_t state = 0;     // the bus's state in the snapshot: the clean one once written
     store::Selection selection {};
     bool fresh = false, as = false, installed = false, replacedOpenUsb = false;
@@ -140,6 +141,12 @@ Document::~Document()
 {
     if (job_)
         (void) finishSave(false); // the UI that asked is gone
+}
+
+void Document::restored(fs::path copy)
+{
+    restoredFrom_ = std::move(copy);
+    autosave_.keepRecordingsFrom(restoredFrom_); // its own copies too, should the session end before a SAVE
 }
 
 void Document::target(fs::path bundle, std::optional<UsbVolume> volume, std::string manifest)
@@ -238,7 +245,9 @@ std::vector<std::string> Document::start(double nowMs)
         return log;
     }
     protection_ = {opened->damagedChunks, opened->readOnly};
-    unknownValues_ = opened.value().unknownValues; // the file's (an autosave copy below marks every chunk changed)
+    unread_ = opened.value().unreadScenes;
+    unknownValues_ = opened.value().unknownValues; // the file's (an autosave copy below marks the chunks it changes)
+    unreadFiles_ = std::move(opened.value().unreadFiles);
     auto volume = externalVolume(d.identity, d.source == d.identity);
     auto manifest = volume ? store::bundleManifestId(d.source) : std::string {};
     target(d.identity, std::move(volume), std::move(manifest)); // before loading $Bundle samples
@@ -258,8 +267,34 @@ std::vector<std::string> Document::start(double nowMs)
             restoredCopy = *d.newerAutosave;
             protection_.damagedChunks |= copy->damagedChunks;
             protection_.readOnly |= copy->readOnly;
+            // To save: the chunks the copy changes. A scene it holds as the bundle does is carried as it is, so one the
+            // bundle's chunk could not give whole keeps what that chunk names (unread_), and so is the project chunk
+            // (older builds open the project read-write while it is theirs). A scene the copy could not give whole is
+            // the bundle's.
+            auto changed = edit::DirtyChunks::all();
+            auto& scenes = copy.value().project->scenes;
+            for (std::size_t s = 0; s < changed.scenes.size(); ++s)
+                if (copy.value().unreadScenes.test(s))
+                {
+                    scenes[s] = bus_.project().scenes[s];
+                    log.push_back("the autosave copy's scene " + std::to_string(s + 1) +
+                                  " could not be read: the saved one is kept");
+                }
+            if (! d.identity.empty())
+            {
+                const auto& saved = bus_.project();
+                for (std::size_t s = 0; s < changed.scenes.size(); ++s)
+                    changed.scenes.set(s, scenes[s] != saved.scenes[s]);
+                // The rest, as the project chunk holds it. The copy's scenes wait on the heap: all 16 are 4 MB, too
+                // much for this frame, which every start reserves.
+                auto own = std::make_unique<decltype(model::Project::scenes)>(std::move(scenes));
+                scenes = saved.scenes;
+                changed.project = *copy.value().project != saved;
+                scenes = std::move(*own);
+            }
             bus_.replaceProject(std::move(copy.value().project));
-            bus_.markModified(edit::DirtyChunks::all());
+            bus_.markModified(changed);
+            restored(*d.newerAutosave);
             log.push_back("restored the unsaved changes of the last session (autosave)");
         }
     if (! restoredCopy.empty())
@@ -294,6 +329,9 @@ void Document::newProject()
 {
     waitForSave();
     protection_ = {};
+    unread_ = {};
+    unreadFiles_.reset();
+    restored({});
     unknownValues_ = {};
     selection_ = {};
     target({});
@@ -308,6 +346,9 @@ base::Result<void> Document::open(const fs::path& bundle)
     if (! opened)
         return base::Result<void>::failure(opened.error().message, opened.error().detail);
     protection_ = {opened->damagedChunks, opened->readOnly};
+    unread_ = opened.value().unreadScenes;
+    unreadFiles_ = std::move(opened.value().unreadFiles);
+    restored({});
     unknownValues_ = opened.value().unknownValues;
     auto manifest = volume ? store::bundleManifestId(bundle) : std::string {};
     target(bundle, std::move(volume), std::move(manifest));
@@ -379,8 +420,18 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     for (std::size_t i = 0; i < unknownValues_.size(); ++i)
         if (rewrites(job->options.dirty, i))
             job->replaced += unknownValues_[i];
+    // A chunk carried as it is may name files the project does not: the save keeps those the bundle held at OPEN.
+    if (! as && unread_.any())
+    {
+        job->options.unreadScenes = unread_;
+        job->options.unreadFiles = unreadFiles_;
+    }
+    job->options.written = &job->written;
     // The states the project names, each from where it is now (the session store, else the open bundle).
     job->companions = companions_;
+    // A restored recording may exist only in the autosave. Finish its write before handing the paths to the worker.
+    autosave_.waitForWrite();
+    job->options.recordingsFrom = {autosave_.file(), restoredFrom_};
     job->state = bus_.beginCheckpoint();
     job->snapshot = std::make_unique<model::Project>(bus_.project());
     job->selection = selection_;
@@ -403,6 +454,10 @@ base::Result<void> Document::finishSave(bool notify)
             usbVolume_ = std::move(job->volume);
             usbManifest_ = std::move(job->manifest);
         }
+        unread_ &= ~job->written; // written from the project now (SAVE AS: every scene)
+        if (unread_.none())
+            unreadFiles_.reset();
+        restored({});
         bus_.checkpointAt(job->state);
         autosave_.onSaved(bus_.dirty() ? bus_.dirtyChunks() : edit::DirtyChunks {}); // edits made meanwhile
         replacedByLastSave_ = job->replaced;
@@ -478,6 +533,9 @@ base::Result<void> Document::create(const fs::path& bundle)
     if (auto saved = store::saveBundle(*project, bundle); ! saved)
         return saved;
     protection_ = {};
+    unread_ = {};
+    unreadFiles_.reset();
+    restored({});
     unknownValues_ = {};
     selection_ = {};
     target(bundle);

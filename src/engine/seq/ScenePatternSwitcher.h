@@ -76,13 +76,19 @@ static_assert(kScenes * kPatterns <= kQueueApplyBpm);
 constexpr int kMuteArmNone = 0, kMuteArmMute = 1, kMuteArmUnmute = 2, kMuteArmCancelAll = -1;
 
 // The grid of a PATTERN QUANTIZE unit in quarters (`lenQ` = the pass length). OFF switches at the next block start; its
-// grid here is a step (the pass-start tolerance of the boundary arithmetic only).
+// grid here is a step (the pass-start tolerance of the boundary arithmetic only). The record grids finer than a step
+// are PAD QUANTIZE's: engine/bridge/ParamApply.cpp clamps PATTERN QUANTIZE to its first five values (one of them in a
+// damaged file switches as PATTERN); the cases here only keep the switch complete.
 constexpr double unitQuarters(SwitchUnit u, double lenQ) noexcept
 {
     switch (u)
     {
         case SwitchUnit::Off:
-        case SwitchUnit::Step: return kQuartersPerStep;
+        case SwitchUnit::Step:
+        case SwitchUnit::ThirtySecond:
+        case SwitchUnit::SixteenthTriplet:
+        case SwitchUnit::EighthTriplet:
+        case SwitchUnit::Eighth: return kQuartersPerStep;
         case SwitchUnit::Beat: return kQuartersPerBeat;
         case SwitchUnit::Bar: return kQuartersPerBar;
         case SwitchUnit::Pattern: break;
@@ -197,6 +203,14 @@ public:
     std::uint16_t patternMute(int scene, int pattern) const noexcept { return mute_[scene & kSceneMask][pattern & kPatternMask]; }
     std::uint16_t patternSolo(int scene, int pattern) const noexcept { return solo_[scene & kSceneMask][pattern & kPatternMask]; }
     float sceneBpm(int scene) const noexcept { return sceneBpm_[static_cast<std::size_t>(scene & kSceneMask)]; }
+    // The SCENE BPM the queued switch sends as SetTempo when it lands (0 = none, or no switch queued).
+    float queuedSceneBpm() const noexcept
+    {
+        if (state_.pendingScene < 0)
+            return 0.0f;
+        const float bpm = sceneBpm(state_.pendingScene);
+        return bpm > 0.0f && (followBpm_ || applyBpm_) ? bpm : 0.0f;
+    }
     bool continues() const noexcept { return continue_; }
     bool followsSceneBpm() const noexcept { return followBpm_; }
     SwitchUnit unit() const noexcept { return unit_; }

@@ -146,7 +146,7 @@ struct HostCallbacks
     static void markDirty(const clap_host_t* h) noexcept
     {
         if (auto* i = main(h, "state.mark_dirty"))
-            i->dirty_.store(true, std::memory_order_release);
+            i->noteStateChange();
     }
 
     // ---- latency ----

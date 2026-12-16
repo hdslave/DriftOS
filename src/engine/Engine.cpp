@@ -41,7 +41,19 @@ Engine::~Engine()
         }
 }
 
-void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (allocates)
+void Engine::prepare(const EngineConfig& config)
+{
+    prepareStages(config, false);
+}
+
+void Engine::prepareInstrumentPrint()
+{
+    EngineConfig config;
+    config.fxInstances = ::fx::Instances::OnDemand;
+    prepareStages(config, true);
+}
+
+void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: message thread (allocates)
 {
     config_ = config;
     const double fs = config.sampleRate > 0.0 ? config.sampleRate : base::kEngineRate;
@@ -55,9 +67,13 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     sources_.prepare(fs, kBlockFrames);
     sources_.setContext(&ctx_);
     sources_.setPluginPlay(&midi_); // what a PLUGIN track's trigger plays: NOTE … NOTE4, as the MIDI stage holds them
-    stretch_.prepare(fs, kBlockFrames); // the selected backend's 16 stretchers (allocates)
-    for (int t = 0; t < kTracks; ++t)
-        sources_.sample(t).voice().attachStretch(&stretch_, t);
+    // Even the NONE backend prepares the independent TWO BAND lanes. A print has no samples to stretch.
+    if (! dryPrint)
+    {
+        stretch_.prepare(fs, kBlockFrames);
+        for (int t = 0; t < kTracks; ++t)
+            sources_.sample(t).voice().attachStretch(&stretch_, t);
+    }
     mixer_.prepare(fs, kBlockFrames);
     peakHold_.setSampleRate(fs); // MIXER's peak readouts: the 2 s hold and the 20 dB/s fall
     feedFrames_ = 0;
@@ -85,10 +101,13 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     fx_.build(::fx::EffectRegistry::builtin(), {}, config.fxInstances);
     fx_.setSleepWhenSilent(config.fxSleep);
     fx_.prepare(fs, kBlockFrames);
-    xyFx_.build(::fx::EffectRegistry::builtin()); // XY FX (freesp16): its own Master processors
-    xyFx_.prepare(fs, kBlockFrames);
-    xyFx_.setContext(&fx_.context());
-    xyFx_.setBlock(&ctx_); // LOOPER: the transport's grid
+    if (! dryPrint) // XY FX runs downstream of the dry tap
+    {
+        xyFx_.build(::fx::EffectRegistry::builtin());
+        xyFx_.prepare(fs, kBlockFrames);
+        xyFx_.setContext(&fx_.context());
+        xyFx_.setBlock(&ctx_); // LOOPER: the transport's grid
+    }
     xfader_.prepare(fs);   // XFADER (freesp16)
     slots_.attach(&sources_, &fx_, &mixer_);
     outputs_.prepare(fs);
@@ -152,6 +171,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         midi_.setTrack(s, t, tr.midi);
         mfx_.setTrack(s, t, tr.midiFx);
         env_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.env;
+        pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)] = tr.pluginKey;
     }
     for (int p = 0; p < seq::kPatterns; ++p)
     {
@@ -219,6 +239,35 @@ void Engine::activateScene(int s) noexcept
     }
     outputs_.setScene(s);
     router_.setScene(s); // the new scene's track types, triggers, scales (and the MIDI stage's per-scene values)
+    for (int t = 0; t < kTracks; ++t)
+        sources_.freezeState(s, t, playback_.at(s, t).printed, sources_.type(t) == notes::TrackType::Plugin,
+                             pluginKeys_[static_cast<std::size_t>(s)][static_cast<std::size_t>(t)]);
+    selectFrozenRegions();
+}
+
+void Engine::selectFrozenRegions() noexcept
+{
+    const auto& timing = b_->timing;
+    const auto* pattern = sequencer_.installed(timing.scene, timing.pattern);
+    const std::uint16_t frozen = pattern ? pattern->frozenTracks : 0;
+    const auto changed = static_cast<std::uint16_t>(appliedFrozen_ | frozen);
+    appliedFrozen_ = frozen;
+    if (! changed)
+        return;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        if (! (changed & (1u << t)))
+            continue;
+        auto playback = playback_.at(timing.scene, t);
+        if (frozen & (1u << t))
+        {
+            const auto region = pattern->prints[t];
+            playback.region.start = region.start;
+            playback.region.length = region.length;
+            playback.bypass = region.length <= 0;
+        }
+        sources_.sample(t).setPlayback(playback);
+    }
 }
 
 void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool keepVoice) noexcept
@@ -229,9 +278,13 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool kee
     const voice::SampleBuffer* old = slot;
     slot = buffer;
     if (s == currentScene())
+    {
         sources_.sample(t).setSample(buffer, keepVoice && buffer != nullptr && sampling_.live().scene() == s &&
                                                 sampling_.live().take().track == t &&
                                                 sampling_.live().state() == taps::LiveState::Looping);
+        if (old != buffer && buffer && transport_.playing())
+            sequencer_.sampleArrived(s, t);
+    }
     if (old != nullptr)
         dsp::release(old);
 }
@@ -665,12 +718,7 @@ void Engine::processBlock() noexcept
     }
     else
         stepDrain();                               // 1
-    stepInputs();                                  // 2
-    stepMidiIn();                                  // 3
-    stepTransport();                               // 4–5 (the sync correction runs inside the transport's advance)
-    const auto sampleScaleHits = stepProducers();  // 6
-    stepModulation();                              // 7
-    midi_.processOut(ctx_, sampleScaleHits);       // 8
+    stepEvents();
     if (measureDsp_)
     {
         const auto tracks = base::os::monotonicNs();
@@ -694,6 +742,33 @@ void Engine::processBlock() noexcept
     stepTaps();                                    // 13 (14: the events are pushed by the stages as they happen)
     accumulateFeed();
     ++ctx_.blockIndex;
+}
+
+void Engine::processInstrumentBlock() noexcept
+{
+    midi_.beginPeriod(framesOut_, 0, kBlockFrames, 0);
+    framesOut_ += kBlockFrames;
+    stepDrain();
+    stepEvents();
+    // The tap is in the instrument itself. Drain every source's queued events, including peers
+    // that can choke the instrument, and stop before the channel strips and output buses.
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& block = b_->track[static_cast<std::size_t>(t)];
+        sources_.render(t, b_->inputs.data(), static_cast<int>(b_->inputs.size()), block.l, block.r);
+    }
+    ++ctx_.blockIndex;
+}
+
+void Engine::stepEvents() noexcept
+{
+    stepInputs();                                  // 2
+    stepMidiIn();                                  // 3
+    stepTransport();                               // 4–5 (the sync correction runs inside the transport's advance)
+    const auto sampleScaleHits = stepProducers();  // 6
+    stepModulation();                              // 7
+    midi_.processOut(ctx_, sampleScaleHits);       // 8
+    sources_.finishHandovers();                    // (UNFREEZE at a top: before the tracks render on their threads)
 }
 
 void Engine::stepDrain() noexcept
@@ -746,10 +821,26 @@ void Engine::stepTransport() noexcept
             sources_.sample(t).stopPlayback(false);
             router_.trackSilent(t);
         }
+        sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next PLAY's boundary
         ribbon_.stopRepeats();
         preview_.stop();
         fx_.silenceAndClear();
         xyFx_.stop();
+    }
+    else if (! ctx_.playing && ! midi_.startPending() &&
+             transport_.transport().stopAction() == transport::StopAction::Loops)
+    {
+        // The first STOP, before this block's notes are routed. A restart leaves loops and REPEAT going: a Stop(1)
+        // and a PLAY in one drain, or a MIDI Start while playing (following a clock, it waits stopped for a tick).
+        if (stopCutsLoops_) // FIRST PRESS CUTS LOOPS: only the looping voices fade
+        {
+            for (int t = 0; t < kTracks; ++t)
+                if (sources_.sample(t).stopPlayback(true))
+                    router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
+            sampling_.live().stopPlayback();
+        }
+        if (stopCutsRepeat_) // FIRST PRESS CUTS REPEAT: the strip's REPEAT stops until a new hit
+            ribbon_.stopRepeats();
     }
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
@@ -759,6 +850,11 @@ void Engine::stepTransport() noexcept
     const double tempoBefore = transport_.bpm();
     const auto r = switcher_.process(ctx_, b.timing, transport_, mixer_, events_);
     arranger_.afterSwitch(ctx_, b.timing, transport_, tempoBefore);
+    // A take of bars that starts at this switch, or at the queued one, lasts them at the tempo set there (SCENE BPM, an
+    // arrangement row's: the transport runs at it from the next block start; ctx_ keeps this block's).
+    b.timing.boundary.barBpm = b.timing.boundary.has ? transport_.transport().barBpm() : 0.0;
+    const auto queuedBpm = static_cast<double>(switcher_.queuedSceneBpm());
+    b.timing.nextSwitchBarBpm = queuedBpm > 0.0 ? transport_.transport().barBpmAt(queuedBpm) : 0.0;
     if (r.sceneChanged)
     {
         activateScene(b.timing.scene);
@@ -766,6 +862,12 @@ void Engine::stepTransport() noexcept
             for (int t = 0; t < kTracks; ++t)
                 sources_.thru(t).scheduleInput(r.frame);
     }
+    else if (r.switched)
+        selectFrozenRegions();
+    // A STOP (or PAUSE) fades a frozen track's print out: the release tails its notes would ring with are not in it.
+    if ((ctx_.stoppedThisBlock || ctx_.hardStopThisBlock) && appliedFrozen_)
+        for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
+            sources_.sample(__builtin_ctz(lanes)).stop();
     // LATCH locks end when the transport starts or stops and when another pattern or scene plays (lock end modes). At a
     // switch the old pattern's steps before its frame are routed after this (stepProducers): the mixer and the FX
     // locks (stepModulation) end their latches at the switch frame, after those steps, also in the block a start
@@ -826,9 +928,30 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setSelectedTrack(pads.selected);
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
+    // RESAMPLE records the master as it leaves the master path: a bar synced take starts that path's delay later (the
+    // MASTER FX's look-ahead; the analog filter's loop on MASTER, not in 8CH, where it is on OUT 1-2 only).
+    sampling_.setResampleLatency(fx_.masterLatency() + (afsOnMain12_ ? 0 : afs_.masterLatencyFrames()));
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
+    if (ctx_.playing)
+        for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
+        {
+            const int t = __builtin_ctz(lanes);
+            if (sources_.sample(t).needsPrintStretch(ctx_.bpm))
+                sequencer_.sampleArrived(tm.scene, t);
+        }
+    if (ctx_.playing)
+        for (int t = 0; t < kTracks; ++t)
+            sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
     stepMidiFxBegin();
+    sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sequencer_.collect(ctx_, b.timing, router_);
+    const auto top = sequencer_.top();
+    sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in
+    for (const auto& print : sequencer_.printStarts())
+        if (sources_.type(print.track) == notes::TrackType::Sample)
+            sources_.sample(print.track)
+                .startPrint(print.start, print.length, print.offset, print.frame, mixer_.stepsMuted(print.track),
+                            print.tempo, ctx_.bpm, print.wrap);
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
@@ -1005,10 +1128,12 @@ void Engine::stepTracks() noexcept
     for (int t = 0; t < kTracks; ++t)
     {
         auto& src = sources_.sample(t);
-        const bool scratch = (scratchTargets & (1u << t)) != 0;
+        // SCRATCH leaves a frozen track's print, which follows the transport, as it leaves the PLUGIN track it stands
+        // for.
+        const bool scratch = (scratchTargets & (1u << t)) != 0 && ! playback_.at(scene, t).printed;
         if (scratch || src.voice().scratchEngaged())
             src.voice().setScratch(scratch, scratchPos, scratchContact, scratchHold, scratchDirect);
-        src.voice().setTempo(ctx_.bpm, stretch_.sampleTempo(scene, t));
+        src.voice().setTempo(ctx_.bpm, src.playbackTempo(stretch_.sampleTempo(scene, t)));
         src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
     }
     // Tracks on a direct output leave the main bus (faded) for it (step 12).

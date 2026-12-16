@@ -2,24 +2,35 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/SampleEdits.h"
 #include "domain/FxEdits.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "domain/MuteMemory.h"
+#include "domain/SceneOps.h"
 #include "domain/StepEdits.h"
+#include "domain/PluginState.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/scene/SceneImage.h"
 #include "engine/seq/ChainPlan.h"
 #include "base/Limits.h"
+#include "engine/sources/InstrumentSource.h"
 #include "model/Project.h"
+#include "params/MidiFx.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 using engine::Engine;
@@ -49,6 +60,98 @@ void runBlocks(Engine& e, int blocks)
 }
 
 base::Scope trackScope(int s, int t) { return base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t}); }
+
+// A PLUGIN track's instrument that records the notes reaching it, each at its frame of the engine's run (as the call
+// that takes them starts at BlockContext::offset: UNFREEZE's handover splits a block in two).
+class Played final : public engine::sources::InstrumentSource
+{
+public:
+    struct Note
+    {
+        std::uint64_t at;
+        engine::notes::NoteEvent e;
+    };
+    explicit Played(const Engine& e) : e_(e) // push() runs on the audio thread: no allocation
+    {
+        notes.reserve(2048);
+        pending_.reserve(256);
+    }
+    void push(const engine::notes::NoteEvent& e) noexcept override { pending_.push_back(e); }
+    void allNotesOff(int) noexcept override {}
+    bool render(const engine::BlockContext& ctx, float*, float*) noexcept override
+    {
+        for (const auto& e : pending_)
+            notes.push_back({e_.blocks() * engine::kBlockFrames + static_cast<std::uint64_t>(ctx.offset) + e.frame, e});
+        pending_.clear();
+        return false;
+    }
+    bool sounding() const noexcept override { return false; }
+    std::vector<int> keys() const
+    {
+        std::vector<int> k;
+        for (const auto& n : notes)
+            if (n.e.kind == engine::notes::NoteKind::On)
+                k.push_back(n.e.semitones);
+        std::sort(k.begin(), k.end());
+        return k;
+    }
+    // A key: its MIDI key, velocity and the frame of its Off (none: the largest).
+    struct Key
+    {
+        int key, velocity;
+        std::uint64_t off;
+        auto operator<=>(const Key&) const = default;
+    };
+    // The keys started on frame `at`, or those started before it and sounding past it, sorted.
+    std::vector<Key> startedAt(std::uint64_t at) const
+    {
+        return keysWhere([&](const Note& on, std::uint64_t) { return on.at == at; });
+    }
+    std::vector<Key> soundingAt(std::uint64_t at) const
+    {
+        return keysWhere([&](const Note& on, std::uint64_t off) { return on.at < at && off > at; });
+    }
+    // Every note started has its Off, later than its start.
+    bool allEnded() const
+    {
+        return std::all_of(notes.begin(), notes.end(),
+                           [&](const Note& on)
+                           {
+                               return on.e.kind != engine::notes::NoteKind::On ||
+                                      std::any_of(notes.begin(), notes.end(),
+                                                  [&](const Note& off)
+                                                  {
+                                                      return off.e.kind == engine::notes::NoteKind::Off &&
+                                                             off.e.noteId == on.e.noteId && off.at > on.at;
+                                                  });
+                           });
+    }
+    std::vector<Note> notes;
+
+private:
+    template <class Pick> std::vector<Key> keysWhere(Pick pick) const
+    {
+        std::vector<Key> keys;
+        for (const auto& on : notes)
+        {
+            if (on.e.kind != engine::notes::NoteKind::On)
+                continue;
+            auto off = std::numeric_limits<std::uint64_t>::max();
+            for (const auto& o : notes)
+                if (o.e.kind == engine::notes::NoteKind::Off && o.e.noteId == on.e.noteId && o.at >= on.at)
+                {
+                    off = o.at;
+                    break;
+                }
+            if (pick(on, off))
+                keys.push_back({60 + on.e.semitones, on.e.velocity, off});
+        }
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    }
+    const Engine& e_;
+    std::vector<engine::notes::NoteEvent> pending_;
+};
 
 struct Rig
 {
@@ -97,6 +200,55 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.engine->mixer().strip(3, 5).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(133.0));
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
+}
+
+TEST_CASE("domain.sync: a dry print installs only the selected scene", "[domain][pluginfreeze]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[3].tracks[5].volume = 42;
+    auto& scene = p->scenes[3];
+    auto& pat = scene.patterns[2];
+    scene.tracks[5].mute = true;
+    scene.tracks[1].solo = true;
+    scene.follow.action = model::FollowAction::Next;
+    pat.follow.action = model::FollowAction::Next;
+    pat.length = 128;
+    pat.trackMutes[5] = true;
+    pat.trackSolos[1] = true;
+    pat.cells[1][0].trig = model::Trig::Full;
+    p->settings.playArrangement = true;
+    p->arrangement.sections.push_back({6, 0, 1, {}, {}});
+    r.sync.startMaxPatternSteps(64);
+    r.sync.installPrintScene(*p, 3, 2, 5, 137.5);
+    const auto& stats = r.sync.stats();
+    CHECK(stats.failed == 0);
+    CHECK(stats.scenes == 1);
+    CHECK(stats.patterns == 1);
+    CHECK(stats.motions == 1);
+    CHECK(stats.arrangements == 0);
+    CHECK(r.sampleCalls.empty());
+    r.settle();
+    CHECK(r.engine->mixer().strip(3, 5).volume == 42);
+    CHECK(r.engine->transport().bpm() == Catch::Approx(137.5));
+    CHECK_FALSE(r.engine->mixer().strip(3, 5).mute);
+    CHECK(r.engine->mixer().strip(3, 5).solo);
+    const auto* data = r.engine->sequencer().installed(3, 2);
+    REQUIRE(data);
+    CHECK(data->length == 64);
+    CHECK_FALSE(data->follow.on());
+    CHECK(data->trackMutes == 0);
+    CHECK(data->trackSolos == ((1u << 1) | (1u << 5)));
+    CHECK(data->trackSolos == r.engine->switcher().patternSolo(3, 2));
+    CHECK(data->stepTracks[0] == (1u << 1));
+    CHECK(r.engine->sequencer().installed(3, 1) == nullptr);
+    CHECK(r.engine->sequencer().installed(6, 2) == nullptr);
+    CHECK(pat.length == 128);
+    CHECK(pat.trackMutes[5]);
+    CHECK_FALSE(pat.trackSolos[5]);
+    CHECK(pat.follow.on());
+    CHECK(scene.tracks[5].mute);
+    CHECK(p->settings.playArrangement);
 }
 
 TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
@@ -173,6 +325,29 @@ TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messa
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(r.engine->mixer().strip(0, 7).volume == 100);
+}
+
+TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and TIME STRETCH (a live take lands looped "
+          "and stretched), and so does putting the old sample back", "[domain]")
+{
+    Rig r;
+    r.bus.replaceProject(model::newProject());
+    r.settle(16);
+    domain::SampleLoad l;
+    l.ref = {"sha256:take", "$Lib/Recordings/take.wav", "take", {}};
+    l.frames = 44100;
+    l.loop = true;
+    l.stretch = model::StretchMode::MasterTempo;
+    const auto before = r.sync.stats().params;
+    REQUIRE(domain::assignSample(r.bus, 0, 3, l));
+    CHECK(r.sync.stats().params == before + 5); // START, LOOP START, LENGTH, LOOP, TIME STRETCH
+    const auto& p = r.bus.project().scenes[0].tracks[3].playback;
+    CHECK(p.loop);
+    CHECK(p.stretch == model::StretchMode::MasterTempo);
+    REQUIRE(r.bus.undo());
+    CHECK(r.sync.stats().params == before + 10);
+    CHECK_FALSE(r.bus.project().scenes[0].tracks[3].playback.loop);
+    CHECK(r.bus.project().scenes[0].tracks[3].playback.stretch == model::StretchMode::Off);
 }
 
 TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")
@@ -359,4 +534,246 @@ TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the 
     CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
     CHECK(r.engine->mixer().audibleMask() == 0xFFFF);
     CHECK(r.sync.stats().scenes == before.scenes);
+}
+
+TEST_CASE("domain.sync: a frozen track's PITCH, TRIG and ENV BYPASS stay as its scene image plays the print",
+          "[domain][pluginfreeze]")
+{
+    // The image plays a frozen track as a one-shot of its print, without the sample's playback values or envelope.
+    // The model keeps the track's own for when it thaws; an edit of them reaches the engine only for a live track.
+    constexpr int kFrozen = 4, kLive = 5;
+    Rig r;
+    auto p = model::newProject();
+    auto& track = p->scenes[0].tracks[kFrozen];
+    track.type = model::TrackType::Plugin;
+    track.plugin.id = "test.synth";
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    track.plugin.frozen = loop;
+    track.seq.gen.enabled = true;
+    track.seq.condition = 1;
+    CHECK(engine::scene::trackImageOf(track).condition == 0);
+    CHECK(engine::scene::frozenImageSets(ParamId::SeqCondition));
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    REQUIRE(r.engine->playback(0, kFrozen).printed);
+    CHECK_FALSE(r.engine->sequencer().generative(0, kFrozen).enabled);
+    REQUIRE(r.engine->envelope(0, kFrozen).bypass);
+    for (const int t : {kFrozen, kLive})
+    {
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, t), 0.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::PlaybackPitch, trackScope(0, t), 7.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::TrackTriggerMode, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::EnvBypass, trackScope(0, t), 1.0));
+        r.bus.execute(std::make_unique<edit::SetParam>(ParamId::EnvBypass, trackScope(0, t), 0.0));
+    }
+    r.settle();
+    CHECK(r.bus.project().scenes[0].tracks[kFrozen].playback.pitchCents == 700); // the model has them
+    CHECK_FALSE(r.engine->sequencer().generative(0, kFrozen).enabled);
+    CHECK(r.engine->sequencer().generative(0, kLive).enabled);
+    CHECK(r.engine->playback(0, kFrozen).pitchCents == 0.0f);
+    CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::OneShot);
+    CHECK(r.engine->envelope(0, kFrozen).bypass);
+    CHECK(r.engine->playback(0, kLive).pitchCents == Catch::Approx(700.0f));
+    CHECK(r.engine->router().settings(0, kLive).triggerMode == engine::notes::TriggerMode::Gate);
+    CHECK_FALSE(r.engine->envelope(0, kLive).bypass);
+    // Thawed, the track plays with the model's own values again (the host could bring its instrument back).
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, kFrozen, std::nullopt)));
+    r.settle();
+    CHECK(r.engine->sequencer().generative(0, kFrozen).enabled);
+    CHECK(engine::scene::trackImageOf(r.bus.project().scenes[0].tracks[kFrozen]).condition == 1);
+    CHECK(r.engine->playback(0, kFrozen).pitchCents == Catch::Approx(700.0f));
+    CHECK(r.engine->router().settings(0, kFrozen).triggerMode == engine::notes::TriggerMode::Gate);
+    CHECK_FALSE(r.engine->envelope(0, kFrozen).bypass);
+}
+
+TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with their steps' keys and velocity, as a "
+          "live track's, until their Offs",
+          "[domain][pluginfreeze]")
+{
+    constexpr int kFrozen = 4, kLive = 5, kOther = 6;
+    enum class Case
+    {
+        Locks,
+        Half,
+        Exchanged,
+        MidiFx,
+        Newest,
+        NoTopStep
+    };
+    std::optional<Case> c;
+    SECTION("its NOTE, NOTE2 and PITCH locks") { c = Case::Locks; }
+    SECTION("a HALF trig") { c = Case::Half; }
+    SECTION("a track exchanged while frozen") { c = Case::Exchanged; }
+    SECTION("through MIDI FX, a pattern's dry steps (MIDI FX OFF, which FREEZE needs)") { c = Case::MidiFx; }
+    SECTION("more chords than the track sounds: the newest, as its plug-in keeps") { c = Case::Newest; }
+    SECTION("no step on the pattern's top, where they go on (the print played up to it)") { c = Case::NoTopStep; }
+    REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    // The print's audio (the rig loads none: without it UNFREEZE goes live at once, as the other cases do). Declared
+    // before the rig: the engine releases its reference as it goes.
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> print(
+        dsp::allocateSampleBuffer(4096, 1, base::kEngineRate));
+    REQUIRE(print);
+    Rig r;
+    auto p = model::newProject();
+    auto& sc = p->scenes[0];
+    sc.patterns[0].length = 16;
+    const int chords = *c == Case::Newest ? 12 : 1;
+    const int first = *c == Case::NoTopStep ? 1 : 0; // the chords' first step
+    for (const int t : {kFrozen, kLive})
+    {
+        auto& track = sc.tracks[static_cast<std::size_t>(t)];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = "test.synth";
+        track.midi.length = *c == Case::Newest || *c == Case::NoTopStep ? 16 : 8; // steps: two seconds, or one
+        for (int step = first; step < first + chords; ++step)
+        {
+            auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)];
+            cell.trig = *c == Case::Half ? model::Trig::Half : model::Trig::Full;
+            cell.velocity = 77;
+            const auto lock = [&](model::LockSlot slot, double v)
+            {
+                sc.patterns[0].setLock({.step = static_cast<std::uint8_t>(step),
+                                        .track = static_cast<std::uint8_t>(t),
+                                        .slot = slot,
+                                        .value = v});
+            };
+            lock(model::LockSlot::MidiNote, *c == Case::Newest ? 40 + step : 67);
+            lock(model::LockSlot::Note2, 4);
+            if (*c == Case::Newest)
+            {
+                lock(model::LockSlot::Note3, 7);
+                lock(model::LockSlot::Note4, 11);
+            }
+            else
+                lock(model::LockSlot::Pitch, 2);
+        }
+        if (*c == Case::MidiFx)
+        {
+            auto& slot = track.midiFx[0];
+            slot.type = static_cast<int>(params::midifx::Type::Pitch);
+            const auto d = params::midifx::defaults(params::midifx::Type::Pitch);
+            std::copy(d.begin(), d.end(), slot.values.begin());
+            sc.patterns[0].midiFxOff[static_cast<std::size_t>(t)] = true;
+        }
+    }
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    sc.tracks[kFrozen].plugin.frozen = loop;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    if (*c == Case::NoTopStep)
+    {
+        dsp::retain(print.get()); // (the reference setSample adopts)
+        r.engine->setSample(0, kFrozen, print.get());
+    }
+    Played frozen(*r.engine), live(*r.engine);
+    r.engine->setInstrument(0, kFrozen, &frozen);
+    r.engine->setInstrument(0, kLive, &live);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    const auto seconds = [&](double s)
+    { r.settle(static_cast<int>(std::ceil(s * base::kEngineRate / engine::kBlockFrames))); };
+    seconds(*c == Case::Newest ? 1.6 : 0.25); // into the notes, between steps
+    int at = kFrozen;
+    if (*c == Case::Exchanged)
+    {
+        REQUIRE(r.bus.execute(domain::scenes::exchangeTracks(r.bus.project(), 0, kFrozen, kOther)));
+        r.settle(2);
+        at = kOther;
+    }
+    REQUIRE(r.engine->playback(0, at).printed);
+    REQUIRE(frozen.notes.empty()); // frozen: the plug-in hears nothing
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(domain::plugins::setFrozenLoop(0, at, std::nullopt)));
+    seconds(2.5); // past the notes' Offs
+    REQUIRE_FALSE(r.engine->playback(0, at).printed);
+    REQUIRE_FALSE(frozen.notes.empty());
+    const auto thaw = frozen.notes.front().at;
+    const auto chased = frozen.startedAt(thaw);
+    const auto held = live.soundingAt(thaw);
+    REQUIRE(held.size() == (*c == Case::Newest ? 32u : 2u)); // eight four-key chords: a PLUGIN track's room
+    CHECK(chased == held); // the same keys and velocities, each ended on the same frame
+    CHECK(std::all_of(held.begin(), held.end(), [](const auto& k) { return k.velocity == 77; }));
+    CHECK(std::none_of(held.begin(), held.end(),
+                       [](const auto& k) { return k.off == std::numeric_limits<std::uint64_t>::max(); }));
+    if (*c == Case::Locks)
+        CHECK(held.front().key != 60); // the locks give the step its keys
+    if (*c == Case::NoTopStep)
+    {
+        // On the top's frame (PLAY at a block's start: step n on ⌊n × 5512.5⌋ from there), as the engine hands over
+        // with no step of the track's own to do it.
+        const auto frameOf = [](int step) { return static_cast<std::uint64_t>(std::floor(step * 5512.5)); };
+        CHECK(thaw == live.notes.front().at - frameOf(first) + frameOf(16));
+    }
+    for (const auto& on : frozen.notes) // none starts and ends at once
+        for (const auto& off : frozen.notes)
+            CHECK_FALSE((on.e.kind == engine::notes::NoteKind::On && off.e.kind == engine::notes::NoteKind::Off &&
+                         on.e.noteId == off.e.noteId && on.at == off.at));
+}
+
+TEST_CASE("domain.sync: a live track pasted over a frozen one while playing plays on the frozen track's notes only "
+          "with the same plug-in, as a live track pasted with it keeps its notes",
+          "[domain][pluginfreeze]")
+{
+    constexpr int kFrozen = 4, kLive = 5, kSource = 7;
+    bool same = false;
+    SECTION("another plug-in starts on none") { same = false; }
+    SECTION("the same plug-in and state play on") { same = true; }
+    Rig r;
+    auto p = model::newProject();
+    auto& sc = p->scenes[0];
+    sc.patterns[0].length = 16;
+    for (const int t : {kFrozen, kLive, kSource})
+    {
+        auto& track = sc.tracks[static_cast<std::size_t>(t)];
+        track.type = model::TrackType::Plugin;
+        track.plugin.id = t == kSource && ! same ? "test.other" : "test.synth";
+        track.midi.length = 8; // steps: one second at 120 BPM
+        if (t == kSource)
+            continue; // no steps: whatever plays on the frozen track after the paste is its held notes
+        auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][0];
+        cell.trig = model::Trig::Full;
+        cell.velocity = 77;
+        sc.patterns[0].setLock({.step = 0, .track = static_cast<std::uint8_t>(t), .slot = model::LockSlot::Note2,
+                                .value = 4});
+    }
+    model::FrozenLoop loop;
+    loop.length[0] = 1000;
+    loop.tempo = 120.0;
+    sc.tracks[kFrozen].plugin.frozen = loop;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    domain::scenes::Clipboard clip;
+    REQUIRE(clip.copyTrack(r.bus.project(), 0, kSource, true));
+    Played frozen(*r.engine), live(*r.engine);
+    r.engine->setInstrument(0, kFrozen, &frozen);
+    r.engine->setInstrument(0, kLive, &live);
+    r.engine->transport().setTempo(120.0);
+    r.engine->transport().command(engine::TransportCmd {engine::TransportCmd::Play, 0.0});
+    const auto seconds = [&](double s)
+    { r.settle(static_cast<int>(std::ceil(s * base::kEngineRate / engine::kBlockFrames))); };
+    seconds(0.25); // into the step's notes
+    REQUIRE(r.engine->playback(0, kFrozen).printed);
+    REQUIRE(frozen.notes.empty());
+    const auto pastedAt = r.engine->blocks() * engine::kBlockFrames;
+    r.bus.setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
+    REQUIRE(r.bus.execute(clip.pasteTrack(r.bus.project(), 0, kFrozen, true)));
+    seconds(1.5); // past the notes' Offs, before the pattern comes round
+    REQUIRE_FALSE(r.bus.project().scenes[0].tracks[kFrozen].isFrozen());
+    REQUIRE_FALSE(r.engine->playback(0, kFrozen).printed);
+    const auto held = live.soundingAt(pastedAt);
+    REQUIRE(held.size() == 2u); // there were notes to play on
+    if (! same)
+    {
+        CHECK(std::none_of(frozen.notes.begin(), frozen.notes.end(),
+                           [](const auto& n) { return n.e.kind == engine::notes::NoteKind::On; }));
+        return;
+    }
+    REQUIRE_FALSE(frozen.notes.empty());
+    CHECK(frozen.startedAt(frozen.notes.front().at) == held); // each ended where the live track's is
 }

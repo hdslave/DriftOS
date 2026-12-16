@@ -355,6 +355,100 @@ TEST_CASE("plugin tracks: a project's reference resolves through the scanner; au
     fs::remove_all(dir, ec);
 }
 
+TEST_CASE("plugin tracks: a state mark names its instance; a plug-in mounted again in its place is not current",
+          "[plugin][engine][freeze]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+        REQUIRE(tracks.live(0, kTrack));
+        const auto mark = tracks.stateMark(0, kTrack);
+        REQUIRE(mark);
+        rig.block();
+        tracks.idle(0);
+        CHECK(tracks.stateCurrent(0, kTrack, *mark)); // the same instance, nothing changed
+
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap")); // the same plug-in and state, a new instance
+        for (std::uint32_t k = 1; k < 40 && ! tracks.live(0, kTrack); ++k)
+        {
+            rig.block();
+            tracks.idle(k * 10);
+        }
+        REQUIRE(tracks.live(0, kTrack));
+        REQUIRE(tracks.stateMark(0, kTrack));
+        CHECK(tracks.stateMark(0, kTrack)->instance != mark->instance);
+        CHECK_FALSE(tracks.stateCurrent(0, kTrack, *mark));
+    }
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
+TEST_CASE("plugin tracks: a value the plug-in derived keeps a state mark current, unless a live controller message "
+          "reached it since",
+          "[plugin][engine][freeze]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        REQUIRE(tracks.mount(0, kTrack, plugintest::behaviourFixture(), "test.synth.sequencer"));
+        REQUIRE(tracks.live(0, kTrack));
+        auto& inst = tracks.node(0, kTrack)->instance();
+        auto& fx = plugintest::introspect(inst);
+        fx.reset();
+        struct Restore
+        {
+            FixtureIntrospect& fx;
+            ~Restore() { fx.reset(); }
+        } restore{fx};
+        constexpr clap_id kSeed = 6;
+        const auto settled = [&]
+        {
+            for (int k = 0; k < 2; ++k)
+                rig.block();
+            tracks.idle(0);
+        };
+        // A pitch bend from MIDI IN (the fixture's notes are CLAP's: a bend reaches it, a CC would not).
+        const auto bend = [&]
+        {
+            auto e = plugintest::note(engine::notes::NoteKind::Bend, 0, 60, 0, -1);
+            e.source = engine::notes::NoteSource::Midi;
+            e.value = 0.25f;
+            rig.audio.run([&] { inst.pushNote(e); });
+        };
+        REQUIRE(rig.bridge->transport(engine::TransportCmd::Play)); // playing: the host keeps it awake
+        settled();
+        auto mark = tracks.stateMark(0, kTrack);
+        REQUIRE(mark);
+        fx.derivedSeed = 3.0; // a value it chose
+        settled();
+        REQUIRE(inst.value(kSeed) == 3.0);
+        CHECK(tracks.stateCurrent(0, kTrack, *mark));
+        bend(); // and a live controller message since: that value may be one it moved by it
+        settled();
+        REQUIRE(inst.liveControls() == 1);
+        CHECK_FALSE(tracks.stateCurrent(0, kTrack, *mark));
+
+        mark = tracks.stateMark(0, kTrack);
+        REQUIRE(mark);
+        bend(); // a live controller message alone: nothing it reported
+        settled();
+        CHECK(tracks.stateCurrent(0, kTrack, *mark));
+        fx.derivedSeed = 4.0; // then a value it derived
+        settled();
+        REQUIRE(inst.value(kSeed) == 4.0);
+        CHECK_FALSE(tracks.stateCurrent(0, kTrack, *mark));
+        REQUIRE(rig.bridge->transport(engine::TransportCmd::HardStop));
+    }
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
 TEST_CASE("plugin tracks: a plug-in mounted bypassed is never rendered un-bypassed", "[plugin][engine][bypass]")
 {
     DsoRegistry reg;

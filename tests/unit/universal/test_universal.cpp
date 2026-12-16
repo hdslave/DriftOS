@@ -12,6 +12,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -710,8 +711,8 @@ TEST_CASE("universal: LFO speed, envelope times and their locks", "[universal][l
     CHECK(s.tracks[0].motion[0].points[0].value == Catch::Approx(38.5));
     CHECK(s.tracks[1].lfo.speed == 64.0); // SYNC: the same divisions
     // ATTACK 111 played 4.0 s there (32 units of 125 ms); here, on the stock timing every converted scene gets, index
-    // 109 plays the nearest time (4.04 s; 108 plays 3.84 s). With SYNC both scale by 120 / BPM: their 98 (19 units,
-    // 2.375 s) is index 97 (2.36 s).
+    // 111 plays the same 4.0 s (stock's ATTACK tail: one 125 ms unit an index from 98 to 111). With SYNC both scale by
+    // 120 / BPM: their 98 (19 units, 2.375 s) is index 98 (2.375 s).
     const auto stockSeconds = [](int i)
     { return env::envSecondsExact(env::EnvStage::Attack, static_cast<std::uint8_t>(i), false, 120.0, true); };
     const auto nearest = [&](int i, double seconds)
@@ -719,11 +720,12 @@ TEST_CASE("universal: LFO speed, envelope times and their locks", "[universal][l
         const auto d = [&](int j) { return std::abs(std::log(stockSeconds(j) / seconds)); };
         return d(i) <= d(i - 1) && d(i) <= d(i + 1);
     };
-    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[0].ampEnv.attack) == 109);
-    CHECK(stockSeconds(109) == Catch::Approx(4.0).epsilon(0.02));
-    CHECK(nearest(109, 4.0));
-    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[1].ampEnv.attack) == 97);
-    CHECK(nearest(97, 2.375));
+    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[0].ampEnv.attack) == 111);
+    CHECK(stockSeconds(111) == Catch::Approx(4.0));
+    CHECK(nearest(111, 4.0));
+    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[1].ampEnv.attack) == 98);
+    CHECK(stockSeconds(98) == Catch::Approx(2.375));
+    CHECK(nearest(98, 2.375));
     CHECK(s.tracks[1].ampEnv.sync);
     CHECK(s.stockEnvelopeTiming == true);
     // Index 60 is 1.0 s in both.
@@ -734,7 +736,7 @@ TEST_CASE("universal: LFO speed, envelope times and their locks", "[universal][l
     for (const auto& l : locks)
     {
         if (l.slot == model::LockSlot::Attack)
-            CHECK(l.value == 109.0);
+            CHECK(l.value == 111.0);
         if (l.slot == model::LockSlot::LfoSpeed)
             CHECK(l.value == (l.track == 0 ? 38.5 : 64.0));
         seen += l.slot == model::LockSlot::Attack || l.slot == model::LockSlot::LfoSpeed;
@@ -1206,6 +1208,51 @@ TEST_CASE("universal: another app's OFFSET counts 1/48 step here", "[universal][
     ours.set(tag<&model::Scene::stockOffsets>(), Value(true));
     writeBundle(folder / "Q.sixteen", Value(cbor::Map {}), {{0, ours}});
     CHECK(noted(open(folder / "Q.sixteen", u::App::Freesp16).report, u::Severity::Info,
+                "kept settings this app had saved before freesp16"));
+}
+
+TEST_CASE("universal: another app's SWING shows as the unit's %", "[universal][swing]")
+{
+    // freesp16 and LiveSP16 count SWING in % of a step (their pins: every second step late by swing / 100 of a step);
+    // this app counts the unit's % (swing / 300): the store shows three times the number, the same timing. Their stock
+    // imports hold the stock file's own number (their importers read it as it is) and keep it.
+    const auto root = scratch("swing");
+    const auto folder = root / "freesp16-data" / "freesp16" / "Projects";
+    const auto own = root / "own";
+    fs::create_directories(own);
+    const auto project = [](int swing, std::optional<int> importer)
+    {
+        auto v = map({{tag<&model::Project::settings>(), map({{tag<&model::ProjectSettings::swing>(), Value(swing)}})}});
+        if (importer)
+            v.set(tag<&model::Project::origin>(), map({{tag<&model::ProjectOrigin::format>(), Value("sp16-prj")},
+                                                       {tag<&model::ProjectOrigin::importer>(), Value(*importer)}}));
+        return v;
+    };
+    writeBundle(folder / "S.sixteen", project(20, std::nullopt), {{0, Value(cbor::Map {})}});
+    auto r = u::importBundle(folder / "S.sixteen", own / "S.sixteen");
+    REQUIRE(r);
+    CHECK(noted(r.value(), u::Severity::Info, "SWING 20 % of a step shows as 60 %"));
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        auto again = store::openBundle(own / "S.sixteen");
+        REQUIRE(again);
+        CHECK(again.value().project->settings.swing == 60);
+        if (pass == 0)
+            REQUIRE(store::saveBundle(*again.value().project, own / "S.sixteen"));
+    }
+
+    writeBundle(folder / "T.sixteen", project(52, 3), {{0, Value(cbor::Map {})}});
+    auto stock = u::importBundle(folder / "T.sixteen", own / "T.sixteen");
+    REQUIRE(stock);
+    CHECK_FALSE(noted(stock.value(), u::Severity::Info, "SWING"));
+    CHECK(store::openBundle(own / "T.sixteen").value().project->settings.swing == 52);
+
+    // The project member only this app writes (ProjectSettings::stockSwing) says this app saved it at some point.
+    auto ours = project(60, std::nullopt);
+    for (auto& [key, settings] : ours.map())
+        settings.set(tag<&model::ProjectSettings::stockSwing>(), Value(true));
+    writeBundle(folder / "U.sixteen", ours, {{0, Value(cbor::Map {})}});
+    CHECK(noted(open(folder / "U.sixteen", u::App::Freesp16).report, u::Severity::Info,
                 "kept settings this app had saved before freesp16"));
 }
 

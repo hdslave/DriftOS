@@ -72,6 +72,11 @@ public:
     struct Param
     {
         enum Kind : std::uint8_t { Value, Begin, End } kind;
+        // Not to be recorded: a value the plug-in reported with CLAP_EVENT_DONT_RECORD (one it chose as it plays, as a
+        // generative sequencer reports its new seed, or one a MIDI controller moved through its own mapping), or the
+        // engine's automation. Not an edit of the plug-in by itself (Instance::stateEdits); a live controller message
+        // may be behind one (Instance::liveControls).
+        bool derived = false;
         clap_id id;
         double value;
     };

@@ -214,3 +214,68 @@ TEST_CASE("engine: the live sampling controls reach the LiveSampler through the 
     run(*e, 1);
     CHECK_FALSE(e->sampling().live().mode());
 }
+
+TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLAY (FIRST PRESS CUTS LOOPS); off, it "
+          "loops on until the second STOP; a restart in one block keeps it",
+          "[engine][live][stop-tails]")
+{
+    using base::capture::LiveState;
+    using engine::TransportCmd;
+    using engine::bridge::ControlId;
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto* hub = new base::capture::CaptureHub();
+    REQUIRE(hub->ring.allocate(10 * 48000));
+    e->sampling().install(hub);
+    auto& live = e->sampling().live();
+    // Runs blocks until the take is in `s` (at most ~10 s of blocks).
+    auto runUntil = [&](LiveState s) {
+        for (int k = 0; k < 8000 && live.state() != s; ++k)
+            run(*e, 1);
+        return live.state() == s;
+    };
+
+    REQUIRE(bridge->control(ControlId::LiveMode, 0, true));
+    REQUIRE(bridge->control(ControlId::LiveLength, 2)); // 1 beat
+    REQUIRE(bridge->control(ControlId::LiveLoopAfterRec, 0, true));
+    REQUIRE(bridge->control(ControlId::LiveArm, 1, false, 0, 6));
+    REQUIRE(bridge->transport(TransportCmd::Play));
+    REQUIRE(runUntil(LiveState::Done));
+    REQUIRE(bridge->control(ControlId::LiveTakeReady, static_cast<float>(live.seq()), false, 6));
+    REQUIRE(runUntil(LiveState::Looping));
+
+    SECTION("a restart (Stop(1) and PLAY in one drain) keeps the take looping")
+    {
+        REQUIRE(bridge->transport(TransportCmd::Stop, 1.0));
+        REQUIRE(bridge->transport(TransportCmd::Play));
+        run(*e, 1);
+        CHECK(e->transport().playing());
+        CHECK(live.state() == LiveState::Looping);
+    }
+    SECTION("FIRST PRESS CUTS LOOPS (default): the first STOP sets the take to start again on the next PLAY")
+    {
+        REQUIRE(e->stopCutsLoops());
+        REQUIRE(bridge->transport(TransportCmd::Stop, 1.0));
+        run(*e, 1);
+        CHECK(live.state() == LiveState::LoopPending);
+        run(*e, 64); // stopped: no boundary
+        CHECK(live.state() == LiveState::LoopPending);
+        REQUIRE(bridge->transport(TransportCmd::Play));
+        CHECK(runUntil(LiveState::Looping));
+    }
+    SECTION("FIRST PRESS CUTS LOOPS off: the take loops on after the first STOP; the second STOP cuts it")
+    {
+        REQUIRE(bridge->control(ControlId::StopCutsLoops, 0, false));
+        REQUIRE(bridge->transport(TransportCmd::Stop, 1.0));
+        run(*e, 1);
+        CHECK_FALSE(e->stopCutsLoops());
+        CHECK_FALSE(e->transport().playing());
+        CHECK(live.state() == LiveState::Looping);
+        REQUIRE(bridge->transport(TransportCmd::Stop, 1.0)); // stopped: the hard stop
+        run(*e, 1);
+        CHECK(live.state() == LiveState::LoopPending);
+    }
+    e->sampling().install(nullptr);
+    hub->release();
+}

@@ -10,6 +10,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -176,6 +177,46 @@ TEST_CASE("render: REMAINDER CUT / LEAVE / WRAP")
     const auto wrap = run(*p, job, b);
     CHECK(wrap.left.size() == cut.left.size());
     CHECK(peak(wrap.left, 3000, 5000) > peak(cut.left, 3000, 5000) + 0.05f); // the tail lands on the start
+}
+
+TEST_CASE("render: a print joins each stereo loop to its own lead-in and keeps its WAV identity", "[pluginfreeze]")
+{
+    std::vector<Rendered> passes;
+    Rendered expected;
+    for (const int frames : {71, 241, 3})
+    {
+        auto& pass = passes.emplace_back();
+        for (std::size_t i = 0; i < kPrintSeamFrames + static_cast<std::size_t>(frames); ++i)
+        {
+            pass.left.push_back(static_cast<float>(i) / static_cast<float>(frames));
+            pass.right.push_back(-static_cast<float>(frames) / static_cast<float>(1 + i));
+        }
+        const auto append = [&](std::vector<float>& channel, const std::vector<float>& take) {
+            const auto fade = std::min(kPrintSeamFrames, static_cast<std::size_t>(frames));
+            channel.insert(channel.end(), take.end() - frames, take.end());
+            for (std::size_t i = 0; i < fade; ++i)
+            {
+                const auto u = static_cast<float>(i + 1) / static_cast<float>(fade);
+                auto& end = channel[channel.size() - fade + i];
+                end = std::lerp(end, take[kPrintSeamFrames - fade + i], u);
+            }
+        };
+        append(expected.left, pass.left);
+        append(expected.right, pass.right);
+    }
+    double peak = 0;
+    const auto reference = encodeWav(expected, 32, false, peak);
+    const auto wav = encodePrintWav(std::move(passes));
+    REQUIRE(wav);
+    CHECK(wav.value() == reference);
+
+    CHECK_FALSE(encodePrintWav({}));
+    Rendered shortPass;
+    shortPass.left.resize(kPrintSeamFrames);
+    shortPass.right = shortPass.left;
+    CHECK_FALSE(encodePrintWav({shortPass}));
+    shortPass.left.push_back(1.0f);
+    CHECK_FALSE(encodePrintWav({shortPass}));
 }
 
 TEST_CASE("render: WAV encoding and file names")

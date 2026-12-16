@@ -36,6 +36,10 @@
 
 namespace services::store
 {
+// Install an immutable file at a fresh path in a private working or staging directory.
+// Across volumes and on FAT use buffered I/O, as for an independent bundle copy.
+base::Result<void> linkOrCopyFile(const std::filesystem::path& source, const std::filesystem::path& dest);
+
 class AtomicWriter
 {
 public:

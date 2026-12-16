@@ -221,6 +221,8 @@ public:
 
     // ---- message thread ----
     void prepare(const EngineConfig& config); // builds and prepares every stage (allocates)
+    // Fresh offline engine only, driven exclusively by processInstrumentBlock(). No sample buffers or XY bus.
+    void prepareInstrumentPrint();
     void setDrainHook(DrainHook hook, void* user) noexcept
     {
         drain_ = hook;
@@ -243,6 +245,9 @@ public:
     // ---- audio thread ----
     void process(const AudioIO& io) noexcept;
     void processBlock() noexcept; // one engine block (process() calls it; tests may drive it directly)
+    // Dedicated offline engine only. Advance one block through the dry instrument tap, with no device,
+    // samples, effects or UI feed. Use this for every block of the print, including settling and release.
+    void processInstrumentBlock() noexcept;
 
     // ---- the stages (set-up and the bridge's typed setters run against these; tests inspect them) ----
     transport::TransportStage& transport() noexcept { return transport_; }
@@ -278,6 +283,19 @@ public:
     // (ControlId::PreviewPhones), from the next block.
     void setPreviewPhonesOnly(bool on) noexcept { previewPhonesOnly_ = on; }
     bool previewPhonesOnly() const noexcept { return previewPhonesOnly_; }
+    // FIRST PRESS CUTS LOOPS (UTILITY › PLAYBACK › STOP BUTTON; ControlId::StopCutsLoops): true (the default) = a
+    // Stop(1) that leaves the transport stopped (StopAction::Loops: the STOP key, a FOLLOW ACTION's STOP, the song's
+    // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
+    // restarts with the next PLAY; false = they loop on until the second STOP. A pause (MIDI Stop, Stop(0)), PLAY
+    // during the count-in and a restart (a Stop(1) and a PLAY in one block, a MIDI Start while playing) leave them
+    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop).
+    void setStopCutsLoops(bool on) noexcept { stopCutsLoops_ = on; }
+    bool stopCutsLoops() const noexcept { return stopCutsLoops_; }
+    // FIRST PRESS CUTS REPEAT (STOP BUTTON; ControlId::StopCutsRepeat): true (the default) = the first STOP (the same
+    // Stop(1) as above) stops the touch strip's REPEAT as the second does (Ribbon::stopRepeats: until a new hit); the
+    // notes it already started ring on until the second STOP. false = REPEAT goes on until the second STOP.
+    void setStopCutsRepeat(bool on) noexcept { stopCutsRepeat_ = on; }
+    bool stopCutsRepeat() const noexcept { return stopCutsRepeat_; }
     midi_rt::MidiStage& midi() noexcept { return midi_; }
     const midi_rt::MidiStage& midi() const noexcept { return midi_; }
     notes::mfx::MidiFxStage& midiFx() noexcept { return mfx_; } // MIDI FX (EngineMidiFx.cpp)
@@ -293,6 +311,7 @@ public:
     // Applies scene `s`'s tables to the single-scene stages (sample, playback, envelope, FX, routing scene). The
     // engine calls it at a scene switch; installScene calls it for the current scene.
     void activateScene(int s) noexcept;
+    void selectFrozenRegions() noexcept; // active pattern regions for pads and subsequent channel locks
     void leaveStripBend(int t, sources::InstrumentSource* old) noexcept;
     void returnStripBend(int t, sources::InstrumentSource* next) noexcept;
     void landMutes(const seq::SwitchResult& r, int scene) noexcept; // the mute latch, at r.frame
@@ -403,6 +422,7 @@ public:
     std::int64_t inputTapOrigin() const noexcept { return inputTapOrigin_.load(std::memory_order_acquire); }
 
 private:
+    void prepareStages(const EngineConfig& config, bool dryPrint);
     // The stages' part of exchangeTracks (EngineExchange.cpp): what each stage keeps per track of scene `s` that the
     // scene image does not carry, and the live state of the current scene's lanes.
     void exchangeStageTracks(int s, int a, int b) noexcept;
@@ -418,6 +438,7 @@ private:
     std::atomic<std::int64_t> inputTapOrigin_ {0};
     std::array<float, kBlockFrames> silence_ {};
     void stepDrain() noexcept;
+    void stepEvents() noexcept; // steps 2–8, shared with dry instrument prints
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
@@ -481,6 +502,7 @@ private:
     taps::SamplingStage sampling_;
     voice::PreviewVoice preview_; // the BROWSE preview (LIB-011), added into aux before the click
     bool previewPhonesOnly_ = false;
+    bool stopCutsLoops_ = true, stopCutsRepeat_ = true;
     EventQueue events_;
     midi_rt::MidiStage midi_;
     // MIDI FX (EngineMidiFx.cpp): the stage, and for PLUGIN tracks the chain's notes the engine ends itself (their Off
@@ -517,6 +539,7 @@ private:
     // The per-scene tables of the single-scene stages (the rest keep their own per-scene tables).
     voice::PlaybackParamBlock playback_;
     std::array<std::array<mod::AmpEnvParams, kTracks>, kScenes> env_ {};
+    std::array<std::array<std::uint64_t, kTracks>, kScenes> pluginKeys_ {}; // TrackImage::pluginKey
     std::array<std::array<const voice::SampleBuffer*, kTracks>, kScenes> samples_ {};
     std::array<std::array<const voice::SliceMap*, kTracks>, kScenes> sliceMaps_ {};
     std::array<std::array<const voice::wave::WaveTable*, kTracks>, kScenes> waveTables_ {};
@@ -527,6 +550,7 @@ private:
     std::unique_ptr<std::array<fxbank::FxSlotState, kScenes>> fxScenesStore_;
     std::array<fxbank::FxSlotState, kScenes>& fxScenes_;
     std::uint16_t installedScenes_ = 0;
+    std::uint16_t appliedFrozen_ = 0;
     int ribbonBottom_ = -200, ribbonTop_ = 200; // model::RibbonSettings defaults
     // The strip's PITCH on PLUGIN tracks (stepStripBends): the lane's instrument, the last bend in semitones sent
     // to it, and the lanes under strip-bend control (a zero counts: the finger is down at no bend). The instrument

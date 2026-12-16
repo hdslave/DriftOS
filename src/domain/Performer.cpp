@@ -204,8 +204,7 @@ void Performer::padRelease(int pad) noexcept
 void Performer::setPadMode(PadMode m) noexcept
 {
     mode_ = m;
-    if (bridge_ != nullptr)
-        bridge_->control(ControlId::PadMode, static_cast<float>(m), silent_);
+    postPadState();
 }
 
 void Performer::setPadsSilent(bool silent) noexcept
@@ -213,7 +212,26 @@ void Performer::setPadsSilent(bool silent) noexcept
     if (silent == silent_)
         return;
     silent_ = silent;
-    setPadMode(mode_);
+    postPadState();
+}
+
+void Performer::postPadState() noexcept
+{
+    if (padStateHolds_ > 0)
+    {
+        padStatePending_ = true;
+        return;
+    }
+    if (bridge_ != nullptr)
+        bridge_->control(ControlId::PadMode, static_cast<float>(mode_), silent_);
+}
+
+void Performer::releasePadState() noexcept
+{
+    if (padStateHolds_ <= 0 || --padStateHolds_ > 0 || ! padStatePending_)
+        return;
+    padStatePending_ = false;
+    postPadState();
 }
 
 void Performer::setSelected(int track) noexcept
@@ -260,8 +278,8 @@ void Performer::play()
         transportCmd(TransportCmd::Continue, 0.0);
         state_ = TransportState::Playing;
         break;
-    case TransportState::PreCount: // PLAY during the count-in cancels it
-        transportCmd(TransportCmd::Stop, 1.0);
+    case TransportState::PreCount: // PLAY during the count-in cancels it (Stop(0): back to step 1, not a first STOP)
+        transportCmd(TransportCmd::Stop, 0.0);
         state_ = TransportState::Stopped;
         break;
     }
@@ -269,8 +287,9 @@ void Performer::play()
 
 void Performer::stop()
 {
-    // STOP returns to step 1 and cuts loops; pressed again while stopped it cuts the remaining voices and FX tails.
-    if (state_ == TransportState::Stopped)
+    // STOP returns to step 1 and cuts loops (the engine's FIRST PRESS CUTS LOOPS); pressed again while stopped it cuts
+    // the remaining voices and FX tails. FIRST PRESS CUTS ALL makes every press that hard stop.
+    if (state_ == TransportState::Stopped || stopCutsAll_)
         transportCmd(TransportCmd::HardStop, 0.0);
     else
         transportCmd(TransportCmd::Stop, 1.0);
@@ -654,7 +673,8 @@ TrackLook Performer::track(int scene, int track) const noexcept
     l.muted = mutes::on(bus_.project(), mutes::Flag::Mute, scene, currentPattern(), track);
     l.soloed = mutes::on(bus_.project(), mutes::Flag::Solo, scene, currentPattern(), track);
     l.hasContent = t.type != model::TrackType::Sample || ! t.playback.sample.empty();
-    l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
+    l.noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
+                  (t.type == model::TrackType::Plugin && ! t.isFrozen());
     return l;
 }
 
@@ -751,8 +771,8 @@ int Performer::sceneColour(int scene) const noexcept
 bool Performer::scaleRoot(int scene, int track, int pad) const noexcept
 {
     const auto& t = trackAt(bus_.project(), scene, track);
-    const bool noteTrack =
-        t.type == model::TrackType::Midi || t.type == model::TrackType::As1 || t.type == model::TrackType::Plugin;
+    const bool noteTrack = t.type == model::TrackType::Midi || t.type == model::TrackType::As1 ||
+                           (t.type == model::TrackType::Plugin && ! t.isFrozen());
     const auto mask = model::scales::scaleMask(noteTrack ? t.midiScale.type : t.padScale.type);
     const int window = noteTrack ? t.midiScale.position : t.padScale.windowOffset;
     const int degreeOffset = noteTrack ? t.midiScale.degreeOffset : 0;

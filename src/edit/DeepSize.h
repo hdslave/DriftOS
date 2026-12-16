@@ -6,6 +6,9 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <new>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -17,8 +20,20 @@ namespace edit
 template <typename T>
 std::size_t heapBytes(const T& v) noexcept;
 
+// A recording's working file a value holds (model::FreezeAudio): it stays on the data volume while any holder lives.
+struct HeldFile
+{
+    const void* key = nullptr; // the file's identity while it is held
+    std::weak_ptr<const std::string> file;
+    std::uint64_t bytes = 0;
+};
+
 namespace detail
 {
+// While set, heapBytes reports every working file it meets here instead of charging it (the UndoStack charges each
+// file once, for as long as nothing but the history holds it).
+inline thread_local std::vector<HeldFile>* heldFiles = nullptr;
+
 template <typename T>
 struct IsVector : std::false_type
 {
@@ -72,6 +87,18 @@ std::size_t heapBytes(const T& v) noexcept
         const auto* p = reinterpret_cast<const unsigned char*>(v.data());
         const auto* self = reinterpret_cast<const unsigned char*>(&v);
         return p >= self && p < self + sizeof v ? 0 : v.capacity() + 1;
+    }
+    else if constexpr (std::is_same_v<T, model::FreezeAudio>)
+    {
+        if (v.file != nullptr && detail::heldFiles != nullptr)
+            try
+            {
+                detail::heldFiles->push_back({v.file.get(), v.file, v.bytes});
+            }
+            catch (const std::bad_alloc&) // left uncounted rather than lose the edit
+            {
+            }
+        return heapBytes(v.id);
     }
     else if constexpr (detail::IsVector<T>::value)
     {

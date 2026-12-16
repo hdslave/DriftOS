@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <pthread.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -17,7 +19,6 @@ namespace base::os
 {
 Result<Child> Child::spawn(const std::string& exe, const std::vector<std::string>& args, const std::string& outputPath)
 {
-    // Everything the child needs is prepared before fork(): after it, only async-signal-safe calls.
     std::vector<std::string> owned;
     owned.reserve(args.size() + 1);
     owned.push_back(exe);
@@ -35,26 +36,52 @@ Result<Child> Child::spawn(const std::string& exe, const std::vector<std::string
             return Result<Child>::failure("Could not start a helper process", outputPath + ": " + std::strerror(errno));
     }
 
-    const pid_t pid = ::fork();
-    if (pid < 0)
+    // fork() would write-protect every private page of this large, locked process, and the audio thread would then
+    // fault on its next write to each one. A vfork-style start shares the pages until exec instead. glibc before 2.24
+    // (the SP-16 runs 2.13) forks when there are file actions unless asked for vfork, and does not block signals
+    // while the child runs on our pages: so every signal is blocked across the call, and the child restores our mask
+    // just before exec, as a forked child inherited it. The handlers it could still run there are the crash
+    // reporter's (Signals.cpp), which write only to their file. A failed exec is reported by posix_spawn on newer
+    // glibc and by exit status 127 on older.
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attr;
+    int e = ::posix_spawn_file_actions_init(&actions);
+    if (e == 0)
     {
-        const int e = errno;
+        e = ::posix_spawnattr_init(&attr);
+        if (e != 0)
+            ::posix_spawn_file_actions_destroy(&actions);
+    }
+    if (e != 0)
+    {
         if (out >= 0)
             ::close(out);
         return Result<Child>::failure("Could not start a helper process", exe + ": " + std::strerror(e));
     }
-    if (pid == 0)
+    sigset_t all, previous;
+    sigfillset(&all);
+    ::pthread_sigmask(SIG_SETMASK, &all, &previous);
+    if (out >= 0)
     {
-        if (out >= 0)
-        {
-            ::dup2(out, 1);
-            ::dup2(out, 2);
-        }
-        ::execv(exe.c_str(), argv.data());
-        ::_exit(127);
+        if (e == 0)
+            e = ::posix_spawn_file_actions_adddup2(&actions, out, 1);
+        if (e == 0)
+            e = ::posix_spawn_file_actions_adddup2(&actions, out, 2);
     }
+    if (e == 0)
+        e = ::posix_spawnattr_setsigmask(&attr, &previous);
+    if (e == 0)
+        e = ::posix_spawnattr_setflags(&attr, POSIX_SPAWN_USEVFORK | POSIX_SPAWN_SETSIGMASK);
+    pid_t pid = -1;
+    if (e == 0)
+        e = ::posix_spawn(&pid, exe.c_str(), &actions, &attr, argv.data(), environ);
+    ::pthread_sigmask(SIG_SETMASK, &previous, nullptr);
+    ::posix_spawnattr_destroy(&attr);
+    ::posix_spawn_file_actions_destroy(&actions);
     if (out >= 0)
         ::close(out);
+    if (e != 0)
+        return Result<Child>::failure("Could not start a helper process", exe + ": " + std::strerror(e));
     Child c;
     c.pid_ = pid;
     return c;

@@ -333,6 +333,87 @@ TEST_CASE("MIDI IN TO MIDI TRACKS follows CHANNEL MAPPING (MIDI IN); a sample tr
     CHECK(r.sent(0x90)[0].bytes[0] == 0x91);
 }
 
+TEST_CASE("MIDI IN leaves a frozen PLUGIN track alone: it takes no keys, and its channel stays a plug-in keyboard",
+          "[midi-in-tracks][pluginfreeze]")
+{
+    Rig r;
+    for (const int t : {2, 3})
+    {
+        r.setType(t, TrackType::Sample);
+        r.midi().setInChannel(t, 5);
+    }
+    auto frozen = r.e->playback(0, 2);
+    frozen.printed = true; // what the scene image gives a frozen PLUGIN track (SceneImage: the print's region)
+    r.e->setPlayback(0, 2, frozen);
+    r.blocks(1);
+    r.clear();
+    noteIn(r, 4, 64); // CH5, 24–72: each SAMPLE track of the channel, at 64 − 48
+    noteIn(r, 0, 2);  // notes 0–15, any channel: track n + 1
+    noteIn(r, 0, 3);
+    r.blocks(2);
+    CHECK(ons(r, 2).empty());
+    const auto live = ons(r, 3);
+    REQUIRE(live.size() == 2);
+    CHECK(std::any_of(live.begin(), live.end(), [](const auto& h) { return h.e.semitones == 16; }));
+    CHECK(std::any_of(live.begin(), live.end(), [](const auto& h) { return h.e.semitones == 0; }));
+    // On its channel the low keys trigger no pads, as on a live PLUGIN track's; on another channel they do.
+    r.setType(5, TrackType::Sample);
+    r.clear();
+    noteIn(r, 4, 5);
+    r.blocks(2);
+    CHECK(ons(r, 5).empty());
+    noteIn(r, 4, 5, 0);
+    noteIn(r, 0, 5);
+    r.blocks(2);
+    CHECK(ons(r, 5).size() == 1);
+    noteIn(r, 0, 5, 0);
+    r.blocks(1);
+    // Unfrozen (a SAMPLE track again): the same keys reach it.
+    frozen.printed = false;
+    r.e->setPlayback(0, 2, frozen);
+    r.clear();
+    noteIn(r, 4, 64, 0);
+    noteIn(r, 0, 2, 0);
+    noteIn(r, 0, 3, 0);
+    r.blocks(1);
+    r.clear();
+    noteIn(r, 4, 64);
+    noteIn(r, 0, 2);
+    r.blocks(2);
+    CHECK(ons(r, 2).size() == 2);
+}
+
+TEST_CASE("MIDI IN: a panic on a frozen PLUGIN track's channel ends the notes UNFREEZE would play on",
+          "[midi-in-tracks][pluginfreeze]")
+{
+    // A live PLUGIN track's ALL NOTES OFF ends its notes (the router's AllOff); a frozen one's is not routed, so the
+    // notes its thaw would play on (SourceBank::chaseThaws) are forgotten there.
+    Rig r;
+    r.setType(2, TrackType::Sample);
+    r.midi().setInChannel(2, 5);
+    auto frozen = r.e->playback(0, 2);
+    frozen.printed = true;
+    r.e->setPlayback(0, 2, frozen);
+    r.play();
+    r.blocks(1);
+    auto& bank = r.e->sources();
+    bank.freezeState(0, 2, true, false, 0); // (Engine::activateScene: the scene image's frozen track)
+    engine::notes::NoteEvent on {};
+    on.kind = NoteKind::On;
+    on.track = 2;
+    on.noteId = 7;
+    on.velocity = 100;
+    on.source = NoteSource::Sequencer;
+    bank.push(on); // a step the frozen track holds
+    REQUIRE(bank.heldNotes(2) == 1);
+    cc(r, 5, 123, 0); // another channel's
+    r.blocks(1);
+    REQUIRE(bank.heldNotes(2) == 1);
+    cc(r, 4, 123, 0);
+    r.blocks(1);
+    CHECK(bank.heldNotes(2) == 0);
+}
+
 TEST_CASE("MIDI IN TO MIDI TRACKS: STOP SOUND and solo exclusion silence a track's keys like its other notes",
           "[midi-in-tracks]")
 {

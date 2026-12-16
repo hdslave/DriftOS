@@ -35,8 +35,9 @@
 //            begin / value / end events (frame 0 of the next block); the plug-in's own output events update the
 //            cache (no mirror instance). An instance that is not active is flushed on the main thread directly.
 //            The engine's automation (automate()) is the plug-in's value while it plays and reaches the cache, but it
-//            is not an edit: the sequence plays it again, so it does not mark the state dirty. A save taken while it
-//            plays records the value it left, as a plug-in's own clap.state does (the host cannot tell those apart).
+//            is not an edit: the sequence plays it again, so it does not mark the state dirty (nor count in
+//            stateEdits). A save taken while it plays records the value it left, as a plug-in's own clap.state does
+//            (the host cannot tell those apart).
 //
 // State      saveState() asks the plug-in for its clap.state (or writes params-v1 from the cache). Host edits still
 //            queued for the audio thread are not in a plug-in's own state until the block (or flush) that takes them
@@ -219,6 +220,19 @@ public:
     bool snapshotStateOnDemand() const noexcept { return dso_ == nullptr; }
     bool stateDirty() const noexcept { return dirty_.load(std::memory_order_acquire); }
     void clearDirty() noexcept { dirty_.store(false, std::memory_order_release); }
+    // Changes to what a save would hold (an edit, a preset, a loaded state, the plug-in's mark_dirty or a parameter it
+    // changed itself), counted whether or not a save has cleared the dirty flag since.
+    std::uint64_t stateChanges() const noexcept { return edits_.load(std::memory_order_acquire); }
+    // The same, less the parameters it changed itself and reported as derived (OutputEvents::Param::derived): the
+    // edits. A plug-in with its own state only; one without has its values marked dirty either way (stateDirty).
+    std::uint64_t stateEdits() const noexcept
+    {
+        return edits_.load(std::memory_order_acquire) - derived_.load(std::memory_order_acquire);
+    }
+    // Controller messages (CC, program change, pitch bend, pressure) from MIDI IN delivered to the plug-in: one may
+    // be behind a value it reported as derived (CLAP asks for DONT_RECORD for a parameter a MIDI CC moved). Counted
+    // on the audio thread before the block that takes them, so seen here with the values that block reported.
+    std::uint32_t liveControls() const noexcept { return liveControls_.load(std::memory_order_acquire); }
 
     // The render extension (false: the plug-in has none). Set before activate(): an instance in offline mode may
     // allocate in its audio-thread calls (CLAP's offline render), which APP_RT_CHECKS then allows for those calls.
@@ -380,6 +394,14 @@ private:
     std::atomic<bool> rescanParams_ {false}, rescanNotePorts_ {false}, latencyChanged_ {false},
         tailChanged_ {true}, dirty_ {false}, remoteChanged_ {false}, redraw_ {false}, presetLoaded_ {false};
     std::atomic<bool> pluginEdited_ = false; // the plug-in's output events changed a value (audio → main)
+    std::atomic<std::uint64_t> edits_ {0};    // stateChanges()
+    std::atomic<std::uint64_t> derived_ {0};  // of them, the plug-in's derived values alone (stateEdits())
+    std::atomic<std::uint32_t> liveControls_ {0}; // liveControls() (audio → main)
+    void noteStateChange() noexcept
+    {
+        edits_.fetch_add(1, std::memory_order_acq_rel);
+        dirty_.store(true, std::memory_order_release);
+    }
     std::atomic<bool> startFailed_ = false;  // start_processing failed since the last activate (audio → main)
     bool startFailLogged_ = false;
     std::atomic<clap_id> suggestedPage_ {CLAP_INVALID_ID};

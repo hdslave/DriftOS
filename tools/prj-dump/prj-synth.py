@@ -276,8 +276,9 @@ def build(desc, name):
         ("daveSmithRouteMode", P.S("DaveSmithRouteMode_Master")), ("daveSmithSendMode", P.S("DaveSmithSendMode_PreFx")),
         ("daveSmithSendTrack", P.I(-1)), ("bSoftLimitter", P.B(False)), ("bPlayArrangement", P.B(False)),
         ("swingRate", P.I(0) if obs else P.D(0.0)), ("projectBpm", P.D(120.0)),
-        ("patternQuantizeUnit", P.I(packed(1, 1)) if obs else P.S("Pattern")),
-        ("padQuantizeUnit", P.I(packed(1, 16)) if obs else P.S("Off")), ("padSequenceStart", P.B(False)), ("sceneIndex", P.I(0)),
+        # the quantise units as the unit stores them, ratios of a beat: PATTERN and 1/16, its defaults
+        ("patternQuantizeUnit", P.I(packed(16, 1)) if obs else P.S("Pattern")),
+        ("padQuantizeUnit", P.I(packed(1, 4)) if obs else P.S("Off")), ("padSequenceStart", P.B(False)), ("sceneIndex", P.I(0)),
         ("patternIndex", P.I(0)), ("projectFilePath", P.S(f"/mnt/emmc/{ROOT_FOLDER}/Projects/{name}.prj")),
         ("versionNo", P.I(desc.get("version", [3, 1])[0])), ("minorVersionNo", P.I(desc.get("version", [3, 1])[1]))])
     apply_props(proj, desc.get("project"))

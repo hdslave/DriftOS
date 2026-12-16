@@ -42,6 +42,21 @@ struct FixtureIntrospect
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
     std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
+    std::atomic<bool> refuseOfflineStart {false}, failOfflineProcess {false};
+    std::atomic<int> offlineFailures {0};
+    std::atomic<bool> stampState {false};        // state save appends a count of saves: other bytes every time
+    std::atomic<double> selfGain {-1.0};         // >= 0: a live instance's next process() sets and reports Gain
+    // test.synth.sequencer: its count (0 from PLAY, 1 from the song position), a new Seed at every bar line it plays
+    // past (reported as derived, CLAP_EVENT_DONT_RECORD, or as an edit), the seeds live instances reported, and (>= 0)
+    // a Seed a live instance's next process() takes and reports as derived, playing or not
+    std::atomic<int> sequenceCount {0};
+    std::atomic<bool> seedEveryBar {false}, seedDerived {true};
+    std::atomic<int> liveSeeds {0};
+    std::atomic<double> derivedSeed {-1.0};
+    // where a live instance's own sequence last started (PLAY, as it sees it): the song position (beats) and the frames
+    // of that process call (−1 / 0: not yet)
+    std::atomic<double> sequenceStart {-1.0};
+    std::atomic<std::uint32_t> sequenceStartFrames {0};
 
     void reset() noexcept
     {
@@ -75,5 +90,17 @@ struct FixtureIntrospect
         localSequence = false;
         sequenceRestBlocks = 0;
         refuseActivate = false;
+        refuseOfflineStart = false;
+        failOfflineProcess = false;
+        offlineFailures = 0;
+        stampState = false;
+        selfGain = -1.0;
+        sequenceCount = 0;
+        seedEveryBar = false;
+        seedDerived = true;
+        liveSeeds = 0;
+        derivedSeed = -1.0;
+        sequenceStart = -1.0;
+        sequenceStartFrames = 0;
     }
 };

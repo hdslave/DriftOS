@@ -267,21 +267,17 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         focusRow(f);
     }
 
-    // browse.resume: the tree as it was left (the first entry opens down to the track's file, as browse.open).
+    // browse.resume, every entry to BROWSE: opens at the track's sample (its folder open, the file focused), else the
+    // tree as it was last left (the last folder browsed, this run), else the roots. TEXT keeps its hits and focus.
     void resume(int track)
     {
-        if (! visited)
-        {
-            open(track);
-            return;
-        }
-        if (! query.empty()) // TEXT: the hits stay, the focus too
+        if (! query.empty())
         {
             view.focusRow = std::max(0, focus);
             ++view.focusSerial;
             return;
         }
-        restore(treeState(), focus);
+        open(track);
     }
 
     int find(std::string_view alias) const noexcept
@@ -303,30 +299,57 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return ref != nullptr ? ref->path : std::string {};
     }
 
-    // browse.open: the roots, then down to the track's file (LIB-018).
-    void open(int track)
+    // The track's sample as a row of the tree ("" = none): its model path resolved to a file that exists, named by the
+    // location it lies in. A "$Bundle/..." or absolute path (an imported stock sample used where it is) counts when the
+    // file is inside a browsable location; a moved or deleted file, or one outside every location, gives "".
+    std::string assignedRow(int scene, int track) const
     {
-        visited = true;
+        const std::string model = assignedPath(scene, track);
+        if (model.empty())
+            return {};
+        auto sampleRoots = library().roots();
+        sampleRoots.bundle = host()->tracks().roots().bundle;
+        const auto file = lib::resolveSamplePath(model, sampleRoots);
+        std::error_code ec;
+        if (! file || ! fs::is_regular_file(*file, ec))
+            return {};
+        return library().aliasPathOf(*file).value_or(std::string {});
+    }
+
+    // The roots, then down to `path`'s row and focus it (LIB-018); false when a folder or the file is not in the tree.
+    bool openTo(const std::string& path)
+    {
         roots();
-        const std::string path = assignedPath(sh.scene(), track & (base::kTracks - 1));
-        int target = -1;
-        for (std::size_t at = path.find('/'); ! path.empty(); at = path.find('/', at + 1))
+        for (std::size_t at = path.find('/');; at = path.find('/', at + 1))
         {
             const int i = find(std::string_view(path).substr(0, at));
+            if (i < 0)
+                return false;
             if (at == std::string::npos)
             {
-                target = i;
-                break;
+                view.focusRow = i;
+                ++view.focusSerial;
+                focusRow(i);
+                return true;
             }
-            if (i >= 0)
-                expand(i);
+            expand(i);
         }
-        if (target >= 0)
-        {
-            view.focusRow = target;
-            ++view.focusSerial;
-            focusRow(target);
-        }
+    }
+
+    // browse.open (ASSIGNED SAMPLE, and every entry through resume): the track's file, else the tree as it was left
+    // (the last folder browsed), else the roots on the first entry.
+    void open(int track)
+    {
+        const bool first = ! visited;
+        visited = true;
+        const TreeState left = first ? TreeState {} : treeState();
+        const int leftFocus = focus;
+        if (const auto path = assignedRow(sh.scene(), track & (base::kTracks - 1)); ! path.empty() && openTo(path))
+            return;
+        if (first)
+            roots();
+        else
+            restore(left, leftFocus);
     }
 
     void focusRow(int i)

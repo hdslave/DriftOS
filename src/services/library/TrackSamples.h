@@ -5,7 +5,10 @@
 //                                              absolute; Locations.h) decoded for engine rate R on a worker
 //   loadFile(scene, track, file, R, done)     a BROWSE load: the file is also hashed (LoadInfo::contentId) so the
 //                                              caller can add refFor(file, info) to the project's pool
-//   sync(project, scene, track, R) / syncAll  the model's choice: tracks[t].playback.sample → project.sample(id)->path
+//   sync(project, scene, track, R) / syncAll  the model's choice: tracks[t].playback.sample → project.sample(id)->path;
+//                                              a loadFile in flight is left to land while the model still names
+//                                              what the slot held or loaded when it started (its done makes the
+//                                              model edit: a BROWSE load, a finished take)
 //   done(scene, track, Result<SampleHandle>, LoadInfo)   on the message thread (Workers::pump), once per load that is
 //                                              not superseded: a retained buffer, or an error text
 //   progress(scene, track)                     0…1 of the load in flight (1 when idle)
@@ -103,6 +106,8 @@ private:
         SampleHandle buffer; // the document's reference
         SidecarTempo tempo;  // belongs to the installed file, even while another load is pending
         std::string pending; // model path of the load in flight
+        std::string replaces; // a loadFile in flight: the model path the slot held or loaded when it started
+        bool fileLoad = false; // the load in flight is a loadFile's (decoded before the model names its file)
         std::filesystem::path pendingFile;
         double pendingRate = 0;
         SamplePool::RequestId request = 0;
@@ -121,6 +126,12 @@ private:
     const Slot& slot(base::SceneIndex s, base::TrackIndex t) const noexcept
     {
         return slots_[slotOf_[static_cast<std::size_t>(index(s, t))]];
+    }
+    // A loadFile in flight decodes before its caller names the file in the model (in its done). A sync to what the
+    // model named when it started leaves it to land; any other choice of the model supersedes it.
+    static bool keepsFileLoad(const Slot& sl, const std::string& wanted) noexcept
+    {
+        return sl.request != 0 && sl.fileLoad && wanted == sl.replaces;
     }
     void start(base::SceneIndex, base::TrackIndex, std::string modelPath, std::filesystem::path file,
                double engineRate, bool needContentId, Done done);

@@ -75,6 +75,8 @@ constexpr std::string_view kPadAftertouchModes[] = {"OFF", "CHANNEL", "POLY"};
 constexpr std::string_view kAssignModeLabels[] = {"M + 6CH", "8CH"};
 constexpr std::string_view kFxModeLabels[] = {"BOTH", "SEND", "MASTER"};
 constexpr std::string_view kQuantizeLabels[] = {"OFF", "STEP", "BEAT", "BAR", "PATTERN"};
+// PAD QUANTIZE also holds the record grids finer than a step (model::QuantizeUnit's appended values).
+constexpr std::string_view kPadQuantizeLabels[] = {"OFF", "STEP", "BEAT", "BAR", "PATTERN", "1/32", "1/16T", "1/8T", "1/8"};
 
 // ---- Model value ↔ double
 template <typename T>
