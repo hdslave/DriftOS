@@ -32,8 +32,16 @@ namespace snapshot
 class TableSource final : public gui::ParamSource
 {
 public:
+    // PLAYBACK's GRID SNAP: a session value of the app's track area (app/views/track/TrackMisc.cpp), not a catalogue
+    // row or a setting; kept here per scope like the app's.
+    static constexpr std::string_view kGridSnap = "playback.gridSnap";
     const gui::ColumnSpec* spec(std::string_view key) const override
     {
+        if (key == kGridSnap)
+        {
+            static const gui::ColumnSpec gridSnap {.label = "GRID SNAP", .kind = gui::ColumnSpec::Kind::Bool};
+            return &gridSnap;
+        }
         if (const auto* c = gui::columns::find(key))
             return c;
         const auto* s = gui::screens::utility::findSetting(key); // the UTILITY settings (not catalogue parameters)
@@ -41,6 +49,11 @@ public:
     }
     float get(std::string_view key, std::uint16_t scope) const override
     {
+        if (key == kGridSnap)
+        {
+            const auto it = values_.find({std::string(key), scope});
+            return it != values_.end() ? it->second : 0.0f;
+        }
         const auto* p = params::find(key);
         if (p == nullptr)
         {
@@ -59,7 +72,9 @@ public:
     }
     void set(std::string_view key, std::uint16_t scope, float v) override
     {
-        if (const auto* p = params::find(key))
+        if (key == kGridSnap)
+            values_[{std::string(key), scope}] = v >= 0.5f ? 1.0f : 0.0f;
+        else if (const auto* p = params::find(key))
             values_[{std::string(key), scopeOf(*p, scope)}] = static_cast<float>(p->clamp(static_cast<double>(v)));
         else if (const auto* s = gui::screens::utility::findSetting(key))
             values_[{std::string(key), scope}] = s->column.clamp(v);
