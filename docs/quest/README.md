@@ -175,6 +175,36 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 
 *Screenshot.* An earlier SEQUENCE screen with SHIFT held. Knob 2 now shows CONDITION beside PROBABILITY.
 
+### GENERATE, in depth
+
+Stock has no rhythm generator. GENERATE builds a rhythm for one track from three layers: a cell that says where the hits fall, a part that picks a version of it, and a clock that keeps moving it. A route then decides how that rhythm meets the steps you programmed. It all plays live, so your pattern only changes when you tap WRITE STEPS. The web page has a panel that runs DriftOS’s own GENERATE arithmetic so you can try it without the SP-16.
+
+- **The cell.** EUCLID spreads HITS over LENGTH as evenly as the pair allows, and the first hit always lands on step 1: five in 16 gives steps 1, 5, 8, 11 and 14. LENGTH 0 reads LOOP and follows the track’s own loop. ROTATE turns the cell; tap or drag the ring to turn it by hand. A cell shorter than the loop simply repeats.
+- **ZULARIC.** Fourteen rhythms: SON, RUMBA, BOSSA, GAHU, SHIKO, SOUKOUS, the 12-step bells BEMBE and FUME-FUME, then TRESILLO, CINQUILLO, FOUR FLOOR, BACKBEAT, OFFBEAT and 3-3-3-3-4. A rhythm keeps its own steps, so HITS and LENGTH leave it alone; ROTATE and Woggle only turn it. RANDOM gives every step a chance of HITS in LENGTH, drawn again on every pass.
+- **Four parts.** BODY is the cell. ECHO is the same cell half a cycle later. GHOST plays BODY’s rests, and stays silent when BODY is empty or full. HALF keeps the downbeat with half the hits: for EUCLID a cell of half the hits, for a rhythm or RANDOM every other BODY hit, starting with the first.
+- **Route.** PLAY makes the cell the rhythm, and a programmed step that lands on a hit lends that hit its sound and locks. GATE plays your steps only where the cell hits, so an empty pattern stays quiet. ADD keeps every step you programmed and lets the cell fill the gaps. SHIFT + knob 4 changes it.
+- **WOGGLE CLOCK MOD.** Every RATE, from 1/16 to 4 BARS, a new random value is drawn. SMOOTH glides from the last value to the new one, and DISTURB mixes in a second random kick. At WOGGLE 100 the hit count moves by up to a quarter of the cell and the rotation by up to half of it, and the hits GENERATE adds swing in velocity from 40 to 127. At 0 the cell stands still and its added hits play at 100.
+- **BURST.** When the stepped value runs high, BURST turns a hit GENERATE adds itself into 2 to 8 repeats; higher BURST means more often and more repeats. It works with WOGGLE at 0. Your programmed triggers keep their own repeats, and a step with a RETRIGGER CNT lock or a saved count keeps that count.
+- **SEED.** At LINK (0), every linked track shares one random stream, drawn again on every PLAY and in every session, so two RANDOM tracks at LINK with the same settings hit together. SEED 1 to 16 gives a track its own stream, which plays the same from every PLAY, after a reload and in RENDER AUDIO. Tap the SEED tile to step through, or turn SHIFT + knob 5.
+- **WRITE STEPS.** Writes the current cycle into the played loop as one undo step, and shows the range and how many notes it adds (+) and clears (−) before you tap. New notes become FULL triggers, steps the route silences lose their locks, and a BURST becomes a RETRIGGER CNT lock where the step has no count. With GENERATE off, the strip reads PREVIEW and WRITE STEPS stays unavailable until you turn it on.
+
+**Try it · A kick that wanders**
+
+1. Open TRACK MENU › SEQUENCE on a drum track and tap <kbd>GENERATE</kbd> on the STEP / GENERATE switch, or press <kbd>SHIFT</kbd> + strip <kbd>HOLD</kbd> from any screen.
+2. Turn knob 1 to 5 HITS and leave knob 2 at 16. Tap the centre of the wheel, or GEN OFF, so it reads GEN ON. Press <kbd>PLAY</kbd>.
+3. Tap **+ WOGGLE CLOCK MOD**. Turn knob 5 to about 40 and knob 6 to 1/4. The hits now drift every beat.
+4. Hold <kbd>SHIFT</kbd> and turn knob 3 to 50 for bursts, and knob 5 to SEED 07 so the drift repeats from every PLAY.
+5. Like a bar? Tap WRITE STEPS, then tap GEN ON to turn GENERATE off and hear what you wrote. REMOVE in a panel header takes Woggle or Zularic back out in one undo step.
+
+| Knob | Turn | With SHIFT |
+| --- | --- | --- |
+| 1 | HITS | SMOOTH (Woggle open) |
+| 2 | LENGTH | DISTURB (Woggle open) |
+| 3 | ROTATE | BURST (Woggle open) |
+| 4 | PART (Zularic open) | ROUTE |
+| 5 | WOGGLE (Woggle open) | SEED (Woggle open, or CELL at RANDOM) |
+| 6 | RATE (Woggle open) | CELL (Zularic open) |
+
 **Also new**
 
 - **POLYMETER rates.** A track's own rate runs from 1/32 to 1/4, with triplets.
@@ -185,7 +215,7 @@ POLYMETER gives each track its own loop and rate. CONDITION picks which passes c
 - **Lock end modes.** Hold a step and tap its locked mixer or insert knob column. STEP returns to the normal value at the next step without that lock. LATCH holds until another lock for the same control, a pattern or scene change, or a transport start or stop. Insert knobs cycle through STEP, LATCH and RING. RING returns the live input to its normal settings while the tail keeps the locked settings.
 - **Longer on demand.** Raising LENGTH fills the new space by repeating the pattern's steps and their locks.
 - **Four bars, if you prefer.** UTILITY › PLAYBACK › SEQUENCE › BAR MODE at 4 BARS plays and shows up to four bars. With SEQUENCE FOLLOW at AUTO, the edit bar stays where you select it in 4 BARS and follows playback in 8 BARS. Bars 5 to 8 stay saved.
-- **GENERATE: a rhythm generator on SEQUENCE.** Tap GENERATE on the STEP / GENERATE switch or the knob strip tab, or press SHIFT + strip HOLD. GENERATE starts off, with a preview of four hits in 16 steps. Tap GEN OFF or the centre of the wheel to hear it. Knobs 1, 2 and 3 set HITS, LENGTH and ROTATE. PLAY uses the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between them. STEP returns to SEQUENCE, and BACK to the screen you opened GENERATE from. The **ZULARIC** card adds a library of traditional timelines and dance figures, or RANDOM. The **WOGGLE CLOCK MOD** card moves the hits on a clock you set. With one of them open, **+ ZULARIC** or **+ WOGGLE** opens the other. WRITE STEPS prints the current cycle into the pattern. GENERATE stays on after writing, so turn it off to hear the steps alone.
+- **GENERATE: a rhythm generator on SEQUENCE.** Tap GENERATE on the STEP / GENERATE switch or the knob strip tab, or press SHIFT + strip HOLD. GENERATE starts off, with a preview of four hits in 16 steps. Tap GEN OFF or the centre of the wheel to hear it. STEP returns to SEQUENCE, and BACK to the screen you opened GENERATE from. *GENERATE, in depth* above covers the rest.
 - **SEED.** With Woggle open, or with RANDOM chosen in ZULARIC, SHIFT + knob 5 sets SEED. At LINK (0) the tracks share one random stream, drawn again on every PLAY. SEED 1 to 16 gives the track its own stream, which plays the same from every PLAY, after a reload and in RENDER AUDIO.
 
 <img src="img/divider.svg" alt="" width="100%">
@@ -591,6 +621,7 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 ## Where these facts come from
 
 - DriftOS side: the [source at `79163cc`](https://github.com/hdslave/DriftOS/tree/79163cce68d1a0815bbae32a6471b5b6b7c8c0aa) and the [0.0.5-alpha release assets](https://github.com/hdslave/DriftOS/releases/tag/v0.0.5-alpha), checked 14 December 2026.
+- GENERATE, in depth: the [source at `051174a`](https://github.com/hdslave/DriftOS/tree/051174a7) (Generative.h, model/Generative.h, GenerateScreen.cpp and `Sequencer::generateStep`), checked 16 December 2026. That code is unchanged since 0.0.6-alpha. The web panel’s arithmetic was compared step by step with the C++ on eleven settings, LINK included.
 - Stock side: DriftOS's stock import and export code, Pioneer DJ's operating instructions and [firmware 1.60 operating instructions addendum](https://www.pioneerdj.com/-/media/pioneerdj/downloads/firmwares/productions/toraiz-sp-16/tsp-16_addendum_ver160_en.pdf).
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).
 - Chapter 02 uses images from the DriftOS repository. The TRACK MENU screenshot in chapter 04 comes from the DriftOS software renderer at `5d607b45` with a test project. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.
