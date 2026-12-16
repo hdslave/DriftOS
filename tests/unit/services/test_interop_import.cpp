@@ -198,6 +198,147 @@ TEST_CASE("import: samples resolve once per URL; unknown properties are reported
     CHECK(lockValue(im.project->scenes[0].patterns[0], 8, 0, LockSlot::SendAmount) == 40.0); // stock slot 15
 }
 
+TEST_CASE("import: the unit's SWING and QUANTIZE units", "[services][interop][transport]")
+{
+    // Stock 1.60, observed: SWING is saved as shown, 0–100 %, and every second step is late by swing / 300 of a step,
+    // as this app counts it; QUANTIZE and PATTERN QUANTIZE are packed hi/lo ratios of a beat, the values its saves held
+    // for each choice.
+    using Q = model::QuantizeUnit;
+    const auto ratio = [](int hi, int lo) { return Var::ofInt((hi << 16) | lo); };
+    const auto read = [&](Var swing, Var pad, Var pattern, StockProjectLayout layout = {})
+    {
+        const Node stock {"ProjectData",
+                          {{"versionNo", Var::ofInt(3)},
+                           {"swingRate", std::move(swing)},
+                           {"padQuantizeUnit", std::move(pad)},
+                           {"patternQuantizeUnit", std::move(pattern)}},
+                          {}};
+        auto im = importTree(stock, {.layout = layout});
+        REQUIRE(im);
+        return std::move(im.value());
+    };
+    const auto settings = [](const Imported& im) { return im.project->settings; };
+    const auto number = [](const Node& n, std::string_view name)
+    {
+        const auto* v = n.prop(name);
+        REQUIRE(v != nullptr);
+        return v->t == Var::T::Double ? v->d : static_cast<double>(v->i);
+    };
+
+    SECTION("SWING: the unit's number")
+    {
+        const auto exact = read(Var::ofInt(52), ratio(1, 4), ratio(16, 1));
+        CHECK(settings(exact).swing == 52);
+        CHECK_FALSE(reported(exact.report, "swingRate"));
+        CHECK(settings(read(Var::ofInt(100), ratio(1, 4), ratio(16, 1))).swing == 100);
+        CHECK(settings(read(Var::ofDouble(0.0), ratio(1, 4), ratio(16, 1))).swing == 0);
+        const auto fraction = read(Var::ofDouble(51.6), ratio(1, 4), ratio(16, 1));
+        CHECK(settings(fraction).swing == 52);
+        CHECK(reported(fraction.report, "swingRate", "rounded"));
+        const auto over = read(Var::ofInt(101), ratio(1, 4), ratio(16, 1));
+        CHECK(settings(over).swing == 0);
+        CHECK(reported(over.report, "swingRate", "0–100"));
+    }
+    SECTION("QUANTIZE: OFF, 1/32, 1/16T, 1/16, 1/8T, 1/8")
+    {
+        const std::pair<std::pair<int, int>, Q> cases[] = {{{1, 192}, Q::Off},          {{1, 8}, Q::ThirtySecond},
+                                                           {{1, 6}, Q::SixteenthTriplet}, {{1, 4}, Q::Step},
+                                                           {{1, 3}, Q::EighthTriplet},    {{1, 2}, Q::Eighth}};
+        for (const auto& [r, unit] : cases)
+        {
+            INFO(r.first << "/" << r.second);
+            const auto im = read(Var::ofInt(0), ratio(r.first, r.second), ratio(16, 1));
+            CHECK(settings(im).padQuantize == unit);
+            CHECK_FALSE(reported(im.report, "padQuantizeUnit"));
+        }
+        const auto unknown = read(Var::ofInt(0), ratio(1, 16), ratio(16, 1)); // the unit shows OFF
+        CHECK(settings(unknown).padQuantize == Q::Off);
+        CHECK(reported(unknown.report, "padQuantizeUnit", "shows OFF"));
+    }
+    SECTION("PATTERN QUANTIZE: STEP, BAR, PATTERN")
+    {
+        CHECK(settings(read(Var::ofInt(0), ratio(1, 4), ratio(1, 4))).patternQuantize == Q::Step);
+        CHECK(settings(read(Var::ofInt(0), ratio(1, 4), ratio(4, 1))).patternQuantize == Q::Bar);
+        CHECK(settings(read(Var::ofInt(0), ratio(1, 4), ratio(16, 1))).patternQuantize == Q::Pattern);
+        const auto unknown = read(Var::ofInt(0), ratio(1, 4), ratio(1, 1)); // the unit shows PATTERN
+        CHECK(settings(unknown).patternQuantize == Q::Pattern);
+        CHECK(reported(unknown.report, "patternQuantizeUnit", "shows PATTERN"));
+    }
+    SECTION("importers before 14 (an earlier release's export): this app's SWING, whole-note ratios")
+    {
+        StockProjectLayout legacy;
+        legacy.transport = StockTransportLayout::Legacy;
+        const auto im = read(Var::ofInt(52), ratio(1, 16), ratio(1, 1), legacy);
+        CHECK(settings(im).swing == 52);
+        CHECK(settings(im).padQuantize == Q::Step);
+        CHECK(settings(im).patternQuantize == Q::Bar);
+        const auto over = read(Var::ofInt(80), ratio(1, 16), ratio(1, 1), legacy); // past that importer's 0–75
+        CHECK(settings(over).swing == 0);
+        CHECK(reported(over.report, "swingRate", "outside 0–75"));
+    }
+    SECTION("an export writes the unit's units, and reads back the same")
+    {
+        for (const auto unit : {Q::Off, Q::ThirtySecond, Q::SixteenthTriplet, Q::Step, Q::EighthTriplet, Q::Eighth})
+        {
+            auto p = model::newProject();
+            p->settings.swing = 52;
+            p->settings.padQuantize = unit;
+            p->settings.patternQuantize = Q::Bar;
+            auto e = exportTree(*p, nullptr);
+            REQUIRE(e);
+            CHECK(number(e.value().tree, "swingRate") == 52.0);
+            CHECK(number(e.value().tree, "patternQuantizeUnit") == ((4 << 16) | 1));
+            auto back = importTree(e.value().tree);
+            REQUIRE(back);
+            CHECK(back.value().project->settings.swing == 52);
+            CHECK(back.value().project->settings.padQuantize == unit);
+            CHECK(back.value().project->settings.patternQuantize == Q::Bar);
+        }
+        auto p = model::newProject();
+        p->settings.swing = 150; // beyond the unit's 100 %, a third of a step
+        p->settings.padQuantize = Q::Beat;
+        p->settings.patternQuantize = Q::Off;
+        auto e = exportTree(*p, nullptr);
+        REQUIRE(e);
+        CHECK(number(e.value().tree, "swingRate") == 100.0);
+        CHECK(number(e.value().tree, "padQuantizeUnit") == ((1 << 16) | 2));
+        CHECK(number(e.value().tree, "patternQuantizeUnit") == ((1 << 16) | 4));
+        CHECK(reported(e.value().report, "swingRate", "reaches 100 %"));
+        CHECK(reported(e.value().report, "padQuantizeUnit", "nearest"));
+        CHECK(reported(e.value().report, "patternQuantizeUnit", "nearest"));
+    }
+    SECTION("an older import's untouched SWING and QUANTIZE go back as the original's")
+    {
+        // Importer 13 read the unit's 52 % as 52, its 1/16 (1/4 of a beat) as BEAT and its BAR (4/1) as PATTERN.
+        const Node original {"ProjectData",
+                             {{"versionNo", Var::ofInt(3)},
+                              {"swingRate", Var::ofInt(52)},
+                              {"padQuantizeUnit", ratio(1, 4)},
+                              {"patternQuantizeUnit", ratio(4, 1)}},
+                             {}};
+        for (const int importer : {13, kImporterVersion})
+        {
+            INFO("importer " << importer);
+            StockProjectLayout layout;
+            if (importer < kStockTransportImporterVersion)
+                layout.transport = StockTransportLayout::Legacy;
+            auto im = importTree(original, {.layout = layout});
+            REQUIRE(im);
+            auto& p = *im.value().project;
+            p.origin.importer = importer;
+            auto e = exportTree(p, &original);
+            REQUIRE(e);
+            CHECK(number(e.value().tree, "swingRate") == 52.0);
+            CHECK(number(e.value().tree, "padQuantizeUnit") == ((1 << 16) | 4));
+            CHECK(number(e.value().tree, "patternQuantizeUnit") == ((4 << 16) | 1));
+            p.settings.swing = 20; // changed here
+            e = exportTree(p, &original);
+            REQUIRE(e);
+            CHECK(number(e.value().tree, "swingRate") == 20.0);
+        }
+    }
+}
+
 TEST_CASE("import: invalid arranger tempos keep the preceding tempo", "[services][interop][arranger-interop]")
 {
     const std::array sections {SectionRecord::row(1, 0, 1, 5.0f), SectionRecord::row(2, 0, 1, 500.0f),

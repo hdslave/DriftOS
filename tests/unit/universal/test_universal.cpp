@@ -12,6 +12,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -1207,6 +1208,51 @@ TEST_CASE("universal: another app's OFFSET counts 1/48 step here", "[universal][
     ours.set(tag<&model::Scene::stockOffsets>(), Value(true));
     writeBundle(folder / "Q.sixteen", Value(cbor::Map {}), {{0, ours}});
     CHECK(noted(open(folder / "Q.sixteen", u::App::Freesp16).report, u::Severity::Info,
+                "kept settings this app had saved before freesp16"));
+}
+
+TEST_CASE("universal: another app's SWING shows as the unit's %", "[universal][swing]")
+{
+    // freesp16 and LiveSP16 count SWING in % of a step (their pins: every second step late by swing / 100 of a step);
+    // this app counts the unit's % (swing / 300): the store shows three times the number, the same timing. Their stock
+    // imports hold the stock file's own number (their importers read it as it is) and keep it.
+    const auto root = scratch("swing");
+    const auto folder = root / "freesp16-data" / "freesp16" / "Projects";
+    const auto own = root / "own";
+    fs::create_directories(own);
+    const auto project = [](int swing, std::optional<int> importer)
+    {
+        auto v = map({{tag<&model::Project::settings>(), map({{tag<&model::ProjectSettings::swing>(), Value(swing)}})}});
+        if (importer)
+            v.set(tag<&model::Project::origin>(), map({{tag<&model::ProjectOrigin::format>(), Value("sp16-prj")},
+                                                       {tag<&model::ProjectOrigin::importer>(), Value(*importer)}}));
+        return v;
+    };
+    writeBundle(folder / "S.sixteen", project(20, std::nullopt), {{0, Value(cbor::Map {})}});
+    auto r = u::importBundle(folder / "S.sixteen", own / "S.sixteen");
+    REQUIRE(r);
+    CHECK(noted(r.value(), u::Severity::Info, "SWING 20 % of a step shows as 60 %"));
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        auto again = store::openBundle(own / "S.sixteen");
+        REQUIRE(again);
+        CHECK(again.value().project->settings.swing == 60);
+        if (pass == 0)
+            REQUIRE(store::saveBundle(*again.value().project, own / "S.sixteen"));
+    }
+
+    writeBundle(folder / "T.sixteen", project(52, 3), {{0, Value(cbor::Map {})}});
+    auto stock = u::importBundle(folder / "T.sixteen", own / "T.sixteen");
+    REQUIRE(stock);
+    CHECK_FALSE(noted(stock.value(), u::Severity::Info, "SWING"));
+    CHECK(store::openBundle(own / "T.sixteen").value().project->settings.swing == 52);
+
+    // The project member only this app writes (ProjectSettings::stockSwing) says this app saved it at some point.
+    auto ours = project(60, std::nullopt);
+    for (auto& [key, settings] : ours.map())
+        settings.set(tag<&model::ProjectSettings::stockSwing>(), Value(true));
+    writeBundle(folder / "U.sixteen", ours, {{0, Value(cbor::Map {})}});
+    CHECK(noted(open(folder / "U.sixteen", u::App::Freesp16).report, u::Severity::Info,
                 "kept settings this app had saved before freesp16"));
 }
 

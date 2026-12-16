@@ -2,6 +2,7 @@
 
 #include "base/Sha256.h"
 #include "domain/ModelSlots.h"
+#include "model/MusicTime.h"
 #include "edit/ChangeSet.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
@@ -844,8 +845,14 @@ std::string printSignature(const Scene& scene, const Pattern& p, int track, Lane
     for (auto& lane : lanes)
         lane.pattern = 0;
     const auto column = columnOf(p, track);
+    // SWING as % of a step, as earlier builds recorded it (their SWING counted it): a whole number as they wrote it,
+    // the exact third otherwise (the unit's % is three times as many: model::musictime::kSwingPerStep).
+    constexpr int kPerStepPercent = model::musictime::kSwingPerStep / 100;
+    const int sw = std::clamp(swing, 0, model::musictime::kMaxSwing);
+    auto swingValue = sw % kPerStepPercent == 0 ? cbor::Value(sw / kPerStepPercent)
+                                                : cbor::Value(static_cast<double>(sw) / kPerStepPercent);
     auto inputs = fields(p.length, encoded(column.cells), encoded(column.locks), encoded(lanes), timingOf(p, column),
-                         std::clamp(swing, 0, 75)); // lint-ok: SWING 0–75 % of a step, as the freeze plays it
+                         std::move(swingValue));
     const auto group = scene.tracks[at(track)].chokeGroup;
     if (group)
     {

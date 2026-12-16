@@ -619,7 +619,7 @@ TEST_CASE("Freeze uses the pattern transport clock in the selected scene", "[plu
 {
     plugin::clap::DsoRegistry registry;
     auto p = song("test.synth.clap", "test.stereo", "");
-    p->settings.swing = 50;
+    p->settings.swing = 150; // half a step
     rd::Job job;
     job.scene = base::kScenes - 1;
     job.pattern = base::kPatterns - 1;

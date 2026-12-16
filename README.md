@@ -430,6 +430,16 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Pressure fades back to the track's normal settings on release. Scene import keeps the destination project's
   mappings and leaves conflicting imported mappings off.
 - **Stock arranger rows** come across on import and export, including scene, pattern, repeats and fixed tempo.
+- **SWING reads as on the unit**: every second step is late by SWING / 300 of a step, so 100 %, the unit's most, is a
+  third of a step, and a stock project's 52 % is 52 % here. DriftOS goes on to 225 % (three quarters of a step); the
+  unit cannot play more than 100 %, so an export writes 100 % and a package's sidecar keeps the rest. A project saved
+  by an earlier DriftOS build counted SWING in % of a step: it shows three times the number when it opens and plays
+  as before. A stock project imported by an earlier build keeps its number, which is the stock file's, so it now
+  plays as the unit does; a SWING you changed after such an import keeps its number too and plays a third as late as
+  it did. Opening the stock `.prj` again imports it afresh.
+- **Stock QUANTIZE** comes across as the unit has it: OFF, 1/32, 1/16T, 1/16, 1/8T and 1/8, and live recording on a
+  track without its own POLYMETER loop follows that grid. PATTERN QUANTIZE keeps STEP, BAR and PATTERN. A stock
+  project imported by an earlier build keeps the QUANTIZE that build gave it; open the stock `.prj` again for these.
 - **Project exchange** has partial support for SP-16 Shared Standard draft 0.1. SAVE AS PACKAGE carries forward the
   imported project tree, including unfamiliar properties and nodes. DriftOS stores bars 5–8, track names, extra
   effects, modulation, Master Key, Drum Maps and CC3/CC4 in the project's `driftosExtrasV1` property and, when

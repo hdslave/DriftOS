@@ -4,14 +4,13 @@
     "afs": {
       "routeMode": 3
     },
-    "tempo": 98,
-    "patternQuantize": 3
+    "tempo": 98
   },
   "origin": {
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 13
+    "importer": 14
   },
   "scenes": {
     "0": {

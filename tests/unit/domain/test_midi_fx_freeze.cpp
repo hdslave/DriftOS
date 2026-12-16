@@ -240,7 +240,7 @@ TEST_CASE("FREEZE TO PATTERN: the frozen pattern played dry = the live chain (EC
           "[domain][midi-fx][freeze]")
 {
     auto p = midiProject(12);
-    p->settings.swing = 20;
+    p->settings.swing = 60;
     step(*p, 0, 110);
     step(*p, 5, 80);
     step(*p, 9, 100);
@@ -477,7 +477,7 @@ TEST_CASE("FREEZE TO PATTERN: a frozen pattern of several passes keeps the sourc
     }
     {
         auto p = source(13); // no BARS reset is 13 steps; SWING on an odd length
-        p->settings.swing = 30;
+        p->settings.swing = 90;
         // Track 3 at 1/32 over the whole pattern: 26 grid points a pass, two whole loops, the restart changes nothing.
         // Track 4 loops 1 step: 13 points a pass, an odd number, so its swing falls on others once it runs on.
         // Track 5 at 1/8: 6.5 grid points a pass, so the restart cuts its last one short.

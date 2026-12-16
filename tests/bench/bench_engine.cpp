@@ -200,7 +200,7 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
     auto router = std::make_unique<engine::notes::NoteRouter>();
     sequencer->prepare(base::kEngineRate);
     sequencer->install(0, 0, data);
-    sequencer->setSwing(25);
+    sequencer->setSwing(75);
     std::unique_ptr<engine::mod::LfoStage> lfos;
     engine::mod::ModMatrix matrix;
     if (stepLfo)

@@ -28,7 +28,12 @@ inline constexpr int kStockMixerLockImporterVersion = 12;
 // OFF SET (the track's and the OFFSET lock in word 10) as the unit counts it, 1/48 step. Earlier importers halved it
 // toward zero into 1/24 step (StockOffsetLayout::Halved); store::openBundle doubles what they wrote.
 inline constexpr int kStockOffsetImporterVersion = 13;
-inline constexpr int kImporterVersion = kStockOffsetImporterVersion;
+// SWING and the two QUANTIZE settings as the unit stores them: SWING 0–100 % as shown, every second step late by
+// swing / 300 of a step (this app's SWING counts % of a step: a third of the unit's), and QUANTIZE (BPM/QUANTIZE) and
+// PATTERN QUANTIZE as packed hi/lo ratios of a beat. Earlier importers read SWING as this app's unit and the ratios as
+// fractions of a whole note, as earlier releases' exports wrote them (StockTransportLayout::Legacy).
+inline constexpr int kStockTransportImporterVersion = 14;
+inline constexpr int kImporterVersion = kStockTransportImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -39,6 +44,7 @@ enum class StockLfoLayout { Stock, Legacy };
 enum class StockSequencerLayout { Stock, Legacy };
 enum class StockMixerLockLayout { Stock, Legacy }; // Legacy: SAMPLE track slot 13 SEND AMOUNT, 15 VOLUME
 enum class StockOffsetLayout { Stock, Halved };    // Halved: OFF SET in 1/24 step, as importers before 13 read it
+enum class StockTransportLayout { Stock, Legacy }; // Legacy: SWING and QUANTIZE as importers before 14 read them
 
 // Legacy readings are used to verify and restore sidecars written by earlier releases (the mixer and offset ones only
 // verify: a restored project keeps the unit's VOLUME and SEND AMOUNT, and OFF SET in 1/48 step).
@@ -48,6 +54,7 @@ struct StockProjectLayout
     StockSequencerLayout sequencer = StockSequencerLayout::Stock;
     StockMixerLockLayout mixer = StockMixerLockLayout::Stock;
     StockOffsetLayout offsets = StockOffsetLayout::Stock;
+    StockTransportLayout transport = StockTransportLayout::Stock;
 };
 
 struct ImportOptions

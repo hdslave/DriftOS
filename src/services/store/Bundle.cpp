@@ -26,7 +26,9 @@ namespace
 {
 constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
-constexpr int kScenesTag = 3; // Project::scenes in fields.def
+constexpr int kSettingsTag = 1; // Project::settings in fields.def
+constexpr int kScenesTag = 3;   // Project::scenes in fields.def
+constexpr int kStockSwingTag = 18; // ProjectSettings::stockSwing in fields.def
 constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
 constexpr int kStockOffsetsTag = 17;    // Scene::stockOffsets in fields.def
 constexpr std::array kAssetFolders {"samples", "source"};
@@ -167,6 +169,14 @@ namespace
 constexpr std::string_view kOffsetKey = "seq.offset"; // OFF SET's key (params/catalogue.def), for its motion lanes
 } // namespace
 
+int swingFromEarlierBuild(const model::Project& project) noexcept
+{
+    const int swing = project.settings.swing;
+    if (project.origin.format == "sp16-prj" && project.origin.importer < kStockSwingImporter)
+        return std::clamp(swing, 0, model::musictime::kMaxSwing); // the stock file's number, as its importer read it
+    return model::musictime::swingFromStepPercent(swing);
+}
+
 bool holdsOffsets(const model::Scene& scene) noexcept
 {
     const auto offset = [](const model::StepCell& cell) { return cell.offset != 0; };
@@ -278,8 +288,21 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
 
     std::vector<Chunk> chunks;
     if (options.dirty.project || ! carried(kProjectChunk))
-        chunks.push_back({std::string(kProjectChunk), kProjectSchema,
-                          cbor::encode(toCbor<model::Project, kScenesTag>(project))});
+    {
+        // A project with a SWING says it counts the unit's %, so the next open does not convert it again. One without
+        // keeps its size and has nothing to convert.
+        auto value = toCbor<model::Project, kScenesTag>(project);
+        for (auto& [key, settings] : value.map())
+            if (key.isInt() && key.asInt() == kSettingsTag && settings.isMap())
+            {
+                std::erase_if(settings.map(), [](const auto& field) {
+                    return field.first.isInt() && field.first.asInt() == kStockSwingTag;
+                });
+                if (project.settings.swing != 0)
+                    settings.set(kStockSwingTag, cbor::Value(true));
+            }
+        chunks.push_back({std::string(kProjectChunk), kProjectSchema, cbor::encode(value)});
+    }
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
         {
@@ -573,7 +596,8 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         convert(-1, "", *out.project, parts[0]);
         sceneLoop([&](int s, const std::string& path, model::Scene& scene, Part& part) { convert(s, path, scene, part); });
     }
-    // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): now the shown 0–75.
+    // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): 0–50 % of a step, which the rule
+    // below then shows as the unit's %.
     if (const auto* e = m.find(kProjectChunk); e != nullptr && e->schema < 2)
     {
         auto& swing = out.project->settings.swing;
@@ -643,6 +667,12 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
             convertOffsetsFrom24ths(scene);
         scene.stockOffsets = false;
     }
+    // An earlier build's SWING, in % of a step: a project saved without the mark converts at every open until this
+    // build saves it.
+    auto& settings = out.project->settings;
+    if (! settings.stockSwing)
+        settings.swing = swingFromEarlierBuild(*out.project);
+    settings.stockSwing = false;
     return out;
 }
 } // namespace services::store

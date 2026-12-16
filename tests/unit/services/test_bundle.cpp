@@ -74,6 +74,36 @@ void corrupt(const fs::path& file)
     f.seekp(0);
     f.put('\xff');
 }
+
+// project.cbor as a build before the unit's SWING wrote it: its settings without ProjectSettings::stockSwing (18).
+void withoutStockSwing(const fs::path& bundle)
+{
+    const auto chunk = bundle / "project.cbor";
+    auto project = cbor::decode(base::os::readFile(chunk.string()).value()).value();
+    for (auto& [key, settings] : project.map())
+        if (key.asInt() == 1 && settings.isMap())
+            std::erase_if(settings.map(), [](const auto& field) { return field.first.asInt() == 18; });
+    const auto out = cbor::encode(project);
+    REQUIRE(base::os::writeFileSynced(chunk.string(), out).ok());
+    auto manifest = cbor::decode(base::os::readFile((bundle / "manifest.cbor").string()).value()).value();
+    for (auto& [k, val] : manifest.map())
+        if (k.asInt() == 4)
+            for (auto& c : val.array())
+                if (c.find(1)->asText() == "project.cbor")
+                {
+                    c.set(3, static_cast<unsigned long long>(out.size()));
+                    c.set(4, static_cast<unsigned long long>(crc32c(out)));
+                }
+    REQUIRE(base::os::writeFileSynced((bundle / "manifest.cbor").string(), cbor::encode(manifest)).ok());
+}
+
+bool savedStockSwing(const fs::path& bundle)
+{
+    const auto project = cbor::decode(base::os::readFile((bundle / "project.cbor").string()).value()).value();
+    const auto* settings = project.find(1);
+    const auto* mark = settings != nullptr ? settings->find(18) : nullptr;
+    return mark != nullptr && mark->asBool();
+}
 } // namespace
 
 TEST_CASE("bundle: a project saves into 18 files and opens as saved", "[services][bundle]")
@@ -276,19 +306,21 @@ TEST_CASE("bundle: values this build does not name are counted by chunk, and the
     CHECK(again.value().report.unknownValues == 1);
 }
 
-TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as the shown 0–50",
+TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as 0–50 % of a step",
           "[services][bundle][project-io]")
 {
     const auto dir = scratch("swing1");
     const auto bundle = dir / "Song.sixteen";
-    for (const auto& [stored, opens] : {std::pair {60, 20}, std::pair {75, 50}, std::pair {0, 0}, std::pair {50, 0},
-                                        std::pair {-1, 0}, std::pair {49, 0}, std::pair {76, 50},
+    // ... then, saved without the unit's SWING mark, as the unit's % (three times the number).
+    for (const auto& [stored, opens] : {std::pair {60, 60}, std::pair {75, 150}, std::pair {0, 0}, std::pair {50, 0},
+                                        std::pair {-1, 0}, std::pair {49, 0}, std::pair {76, 150},
                                         std::pair {std::numeric_limits<int>::min(), 0},
-                                        std::pair {std::numeric_limits<int>::max(), 50}})
+                                        std::pair {std::numeric_limits<int>::max(), 150}})
     {
         auto p = sampleProject();
         p->settings.swing = stored; // as 0.2.1 wrote it (0 = never written: 0.2.1's default 50)
         REQUIRE(saveBundle(*p, bundle).ok());
+        withoutStockSwing(bundle);
         auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
         REQUIRE(bytes.ok());
         auto v = cbor::decode(bytes.value()).value();
@@ -519,6 +551,53 @@ TEST_CASE("bundle: an earlier build's OFF SET in 1/24 step opens in 1/48 step, o
     CHECK(savedScene(own, 0).stockOffsets);
     CHECK(*openBundle(own).value().project == *native);
     CHECK(readText(bundle / "scene-10.cbor") == readText(own / "scene-10.cbor"));
+}
+
+TEST_CASE("bundle: SWING counts the unit's %; an earlier build's converts once", "[services][bundle][swing]")
+{
+    const auto dir = scratch("stock-swing");
+    // An earlier build counted % of a step: 20 then is the unit's 60 %, 75 (its most) 225 %. A stock project an
+    // importer before 14 read holds the stock file's own number (52): it stays. A SWING of 0 is not marked.
+    struct Case
+    {
+        int stored, opens;
+        const char* format;
+        int importer;
+    };
+    for (const auto& c : {Case {20, 60, "", 0}, Case {75, 225, "", 0}, Case {0, 0, "", 0},
+                          Case {52, 52, "sp16-prj", 13}, Case {52, 156, "freesp16", 3}})
+    {
+        INFO(c.stored << " " << c.format << " " << c.importer);
+        const auto bundle = dir / "Song.sixteen";
+        auto p = sampleProject();
+        p->settings.swing = c.stored;
+        p->origin.format = c.format;
+        p->origin.importer = c.importer;
+        REQUIRE(saveBundle(*p, bundle).ok());
+        CHECK(savedStockSwing(bundle) == (c.stored != 0));
+        withoutStockSwing(bundle);
+        auto opened = openBundle(bundle);
+        REQUIRE(opened.ok());
+        CHECK(opened.value().project->settings.swing == c.opens);
+        CHECK_FALSE(opened.value().project->settings.stockSwing);
+        // Not saved since: it converts again, from the same number.
+        CHECK(openBundle(bundle).value().project->settings.swing == c.opens);
+        // Saved: marked, and it opens as it is.
+        Dirty dirty = Dirty::none();
+        dirty.project = true;
+        REQUIRE(saveBundle(*opened.value().project, bundle, {.dirty = dirty}).ok());
+        CHECK(savedStockSwing(bundle) == (c.opens != 0));
+        auto marked = openBundle(bundle);
+        REQUIRE(marked.ok());
+        CHECK(marked.value().project->settings.swing == c.opens);
+        CHECK_FALSE(marked.value().project->settings.stockSwing); // the mark is the file's, never the model's
+    }
+    // This build's own value is not converted, the furthest included.
+    const auto own = dir / "Own.sixteen";
+    auto p = sampleProject();
+    p->settings.swing = 225;
+    REQUIRE(saveBundle(*p, own).ok());
+    CHECK(openBundle(own).value().project->settings.swing == 225);
 }
 
 TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[services][bundle]")

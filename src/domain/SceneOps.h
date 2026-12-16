@@ -43,7 +43,8 @@ struct Column
     model::PatternMidiProgram midiProgram {};
 };
 // Identifies the sequenced inputs recorded into a phrase, including choke-group peers and the project's SWING (the
-// project's settings.swing, 0–75 % of a step).
+// project's settings.swing, the unit's %: recorded as % of a step, as earlier builds counted it, so a converted older
+// project keeps its phrases).
 std::string printSignature(const model::Scene&, const model::Pattern&, int track, std::vector<model::MotionLane> lanes,
                            int swing);
 std::string printSignature(const model::Scene&, int pattern, int track, int swing,

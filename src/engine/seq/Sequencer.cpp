@@ -193,8 +193,9 @@ void Sequencer::prepare(double sampleRate) noexcept
 
 void Sequencer::setSwing(int percent) noexcept
 {
-    // 0 = straight; 50 = the odd step waits half a step (a dotted feel), 75 = three quarters of one.
-    swing_ = std::clamp(percent, 0, kMaxSwing) / 100.0 * kStepPpq;
+    // 0 = straight; 100 (the unit's most) = the odd step waits a third of a step (a triplet shuffle), 150 half a
+    // step (a dotted feel), 225 three quarters of one.
+    swing_ = std::clamp(percent, 0, kMaxSwing) / static_cast<double>(model::musictime::kSwingPerStep) * kStepPpq;
 }
 
 void Sequencer::setTrackOffset(int scene, int track, int offset48) noexcept

@@ -56,7 +56,9 @@ int printPasses(const model::Project& p, int scene, int pattern, int track)
     const auto& pat = sc.patterns[static_cast<std::size_t>(pattern)];
     const auto& t = sc.tracks[static_cast<std::size_t>(track)];
     const int len = std::clamp(pat.length, 1, base::kStepsPerPattern);
-    const double swing = std::clamp(p.settings.swing, 0, 75) / 100.0; // lint-ok: SWING 0–75 % of a step
+    // SWING in steps: the unit's %, swing / 300 of a step (model::musictime).
+    const double swing = std::clamp(p.settings.swing, 0, model::musictime::kMaxSwing) /
+                         static_cast<double>(model::musictime::kSwingPerStep);
     double end = 0.0;
     for (int s = 0; s < len; ++s)
     {

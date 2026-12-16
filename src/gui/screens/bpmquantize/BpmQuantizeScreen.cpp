@@ -16,7 +16,7 @@
 //     ("– – –" while searching, in the warning colour while holding) and TAP becomes BEAT 1: pressed (on screen or
 //     the TAP key) on a downbeat it marks the beat heard as the bar's beat 1 (command sync.beatOne), and the box
 //     shows BAR once one is marked.
-// Values: project.tempo and project.swing (0–75 %, as the stock screen shows it); the record quantise grid and the metronome come from the view "bpmQuantize" and change by commands
+// Values: project.tempo and project.swing (0–225 %, the unit's %: 100 = a third of a step, its most); the record quantise grid and the metronome come from the view "bpmQuantize" and change by commands
 // (BpmQuantizeView.h, Commands.md). The panel writes the context bar's BPM / QUANTIZE texts (UiState) until the
 // transport feeds them.
 #include "gui/core/Layout.h"

@@ -11,6 +11,7 @@
 
 namespace services::interop::sp16
 {
+static_assert(store::kStockSwingImporter == kStockTransportImporterVersion, "the store's SWING rule follows importer 14");
 static_assert(store::kStockMixerLockImporter == kStockMixerLockImporterVersion,
               "store::openBundle converts the scenes of projects that importers before this one read");
 

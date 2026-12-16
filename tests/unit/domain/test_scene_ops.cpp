@@ -681,7 +681,10 @@ TEST_CASE("scenes: Freeze refuses a track whose passes differ, and a print's sig
     SECTION("SWING, and of a choke peer's place only its side")
     {
         CHECK(printSignature(s, 0, kSynth, 25) != before);
-        CHECK(printSignature(s, 0, kSynth, 90) == printSignature(s, 0, kSynth, 75)); // as the freeze plays it
+        CHECK(printSignature(s, 0, kSynth, 300) == printSignature(s, 0, kSynth, 225)); // as the freeze plays it
+        // The unit's %, recorded as % of a step: a third that is not whole stays apart from its neighbours.
+        CHECK(printSignature(s, 0, kSynth, 76) != printSignature(s, 0, kSynth, 75));
+        CHECK(printSignature(s, 0, kSynth, 76) != printSignature(s, 0, kSynth, 78));
         const auto move = [&](int from, int to)
         {
             s.tracks[static_cast<std::size_t>(to)] = s.tracks[static_cast<std::size_t>(from)];
