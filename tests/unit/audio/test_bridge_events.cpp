@@ -173,7 +173,7 @@ TEST_CASE("bridge events: an output-only device is steered by its playback ring"
         CHECK(r.end.locked);
         CHECK(r.end.playDrops == r.playDropsAtLock);
         CHECK(r.rmsRateErrorPpm < 100.0);
-        CHECK(std::fabs(r.end.ppm - ppm) < 60.0); // the raw-fill loop: coarser than the capture side's (open item)
+        CHECK(std::fabs(r.end.ppm - ppm) < 25.0); // the device's extrapolated position: as close as the capture side
         const double play = thdn(r.playback, r.lockDeviceSample, static_cast<long>(r.playback.size()) - 4096, 5000.0,
                                  kFs * (1.0 + ppm * 1e-6));
         INFO("playback THD+N " << play << " dB");

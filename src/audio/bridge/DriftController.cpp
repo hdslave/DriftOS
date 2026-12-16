@@ -29,6 +29,7 @@ void DriftController::reset(int masterPeriod, double masterRate, bool seeded, do
     stage_ = Stage::Acquire;
     periods_ = calmPeriods_ = pinnedPeriods_ = blendPeriods_ = observed_ = 0;
     calmRef_ = integral_;
+    alpha_ = t_.scaleAlpha ? 1.0 - std::pow(1.0 - t_.alpha, period_ / t_.referencePeriod) : t_.alpha;
     acquirePeriods_ = periodsIn(t_.acquireSeconds, period_, rate_);
     lockPeriods_ = periodsIn(t_.lockSeconds, period_, rate_);
     learnPeriods_ = periodsIn(t_.learnSeconds, period_, rate_);
@@ -56,7 +57,7 @@ void DriftController::relearn() noexcept
 double DriftController::update(double fill) noexcept
 {
     const double e = fill - target_;
-    m_ = primed_ ? m_ + t_.alpha * (e - m_) : e;
+    m_ = primed_ ? m_ + alpha_ * (e - m_) : e;
     primed_ = true;
     ++periods_;
 

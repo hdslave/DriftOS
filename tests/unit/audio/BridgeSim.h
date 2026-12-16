@@ -63,6 +63,7 @@ struct Run
     audio::bridge::BridgeStats end;
     double rmsRateErrorPpm = 0.0; // ratio vs the true clock ratio, after lock
     double meanRateErrorPpm = 0.0;
+    double maxCorrectionPpm = 0.0; // the largest |correction| of the whole run, acquisition included
     long unplugSample = -1;       // master sample at which the last delivered device frame would be due
     bool rtClean = true;
 };
@@ -214,6 +215,7 @@ inline Run simulate(const Scenario& s)
                 }
             const float* engineOut[12] = {mainL.data(), mainR.data()};
             bridge.endPeriod(engineOut, 12, s.period);
+            r.maxCorrectionPpm = std::max(r.maxCorrectionPpm, std::fabs(bridge.stats().correctionPpm));
             if (! lockSeen && p * s.period >= r.lockSample)
             {
                 r.dropsAtLock = bridge.stats().drops;

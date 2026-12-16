@@ -103,6 +103,13 @@ public:
     static constexpr int kMaxPeriod = 4096;
     static constexpr double kStallSeconds = 0.02; // longer than any USB burst
     static constexpr int kMaxRelearns = 4;        // then a stalling device learns its (capped) worst
+    // The playback step's low-pass. The device thread runs its periods in bursts (a USB URB of up to 8 ms) and reads
+    // the master's ratio once per burst: sampled that way, the ratio's period-to-period wobble folds down into the
+    // audio band: −98 to −100 dB THD+N at 10 kHz with 8 ms bursts and 2 ms of jitter in the model of
+    // tests/unit/audio/test_bridge_sim.cpp, against the converter's −106.5. 50 ms is far faster than the drift loop
+    // (τ ≥ 2.9 s) and the trim (τ ≈ 7 s at P 64), so neither sees it; a step across the whole ±1000 ppm range costs
+    // about 4 frames of fill.
+    static constexpr double kStepSeconds = 0.05;
 
     SecondaryBridge();
     ~SecondaryBridge() override;
@@ -139,7 +146,7 @@ public:
 
 private:
     void startPriming() noexcept;
-    void controlFromPlayback() noexcept;
+    void controlFromPlayback(int frames) noexcept;
     void finishRouteSwap(int frames) noexcept;
     void pullCapture(int frames) noexcept;
     void deviceCapture(const hal::AudioIO& io) noexcept;
@@ -185,11 +192,18 @@ private:
     ReaderClock playClock_;          // device thread
     std::uint64_t devFrames_ = 0;    // device thread: frames of every period since prepare (its clock)
     double playTarget_ = 0.0;
+    double playStep_ = 1.0;          // device thread: the playback step, low-passed over kStepSeconds of device time
+    double stepAlpha_ = 0.0;         // device thread: the low-pass coefficient for stepFrames_ frames
+    int stepFrames_ = 0;
     std::uint64_t playBase_ = 0;     // device thread
     bool playPrimed_ = false;        // device thread
     Envelope playEnv_;               // device thread
     std::vector<float> devGains_;    // device thread
     std::atomic<std::uint64_t> playBasePub_ {0};
+    // device thread → master, an output-only device: the play position (base + the converter's fraction) at the start
+    // of the device's last period minus the time playClock_ gives it, in master frames (a double's bits), so the
+    // master extrapolates the device's position to its own time with one load. Ordered by playBasePub_.
+    std::atomic<std::uint64_t> playOriginBits_ {0};
     std::atomic<std::uint64_t> playMask_ {0};
     std::uint64_t heldMask_ = 0;     // master: channels of the previous route, kept until the ring has played them
     std::int64_t holdFrames_ = 0;

@@ -82,14 +82,18 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
     relearns_ = 0;
     learnStalled_ = false;
     const double seed = config_.seeded ? config_.seedPpm : 0.0;
+    DriftTuning tuning;
+    tuning.scaleAlpha = true; // the prefilter's time constant the same at every BUFFER SIZE (DriftController.h)
     if (hasCapture_)
         control_.reset(static_cast<int>(std::lround(config_.masterPeriod * nominal_)), config_.deviceRate,
-                       config_.seeded, seed);
+                       config_.seeded, seed, tuning);
     else // an output-only device: the playback ring steers (its burst is the device period)
     {
-        control_.reset(config_.masterPeriod, config_.masterRate, config_.seeded, seed);
+        control_.reset(config_.masterPeriod, config_.masterRate, config_.seeded, seed, tuning);
         control_.observeBurst(config_.devicePeriod / nominal_);
     }
+    playStep_ = 1.0 / nominal_;
+    stepFrames_ = 0;
     playTarget_ = hasCapture_ ? config_.masterPeriod + std::max<double>(config_.devicePeriod, control_.burst()) / nominal_ +
                                     kJitterSeconds * config_.masterRate
                               : control_.target();
@@ -112,6 +116,7 @@ void SecondaryBridge::prepare(const BridgeConfig& config)
 
     capBase_ = playBase_ = 0;
     playBasePub_.store(0, std::memory_order_relaxed);
+    playOriginBits_.store(0, std::memory_order_relaxed);
     playArmed_.store(false, std::memory_order_relaxed);
     devBurstPub_.store(0, std::memory_order_relaxed);
     devLastWakeNs_ = 0;
@@ -253,7 +258,8 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
             return;
         playBase_ = w - static_cast<std::uint64_t>(start);
         avail = start;
-        asrcOut_.reset(1.0 / loadRatio(ratioBits_));
+        playStep_ = 1.0 / loadRatio(ratioBits_);
+        asrcOut_.reset(playStep_);
         trim_.reset(target, config_.masterPeriod);
         playEnv_.set(0.0f);
         playEnv_.rampTo(1.0f, kFadeIn);
@@ -261,7 +267,17 @@ void SecondaryBridge::devicePlayback(const hal::AudioIO& io) noexcept
     }
     const double trim =
         hasCapture_ ? trim_.update(avail - asrcOut_.frac() + estDev) : 0.0;
-    const double step = (1.0 + trim) / loadRatio(ratioBits_);
+    if (! hasCapture_) // the master steers by where this device plays (controlFromPlayback)
+        playOriginBits_.store(std::bit_cast<std::uint64_t>(static_cast<double>(playBase_) + asrcOut_.frac() -
+                                                           static_cast<double>(devNow) * 1e-9 * config_.masterRate),
+                              std::memory_order_relaxed);
+    if (n != stepFrames_)
+    {
+        stepFrames_ = n;
+        stepAlpha_ = 1.0 - std::exp(-n / (config_.deviceRate * kStepSeconds));
+    }
+    playStep_ += stepAlpha_ * ((1.0 + trim) / loadRatio(ratioBits_) - playStep_);
+    const double step = playStep_;
     const std::uint64_t mask = playMask_.load(std::memory_order_acquire);
     const float* in[kMaxDeviceChannels];
     float* out[kMaxDeviceChannels];
@@ -347,7 +363,7 @@ void SecondaryBridge::beginPeriod(int frames, std::uint64_t periodIndex, std::in
     if (hasCapture_)
         pullCapture(frames);
     else if (st == BridgeState::Running)
-        controlFromPlayback();
+        controlFromPlayback(frames);
     if (st == BridgeState::Stopping && ! capEnv_.ramping() && ! stopEnv_.ramping())
         state_.store(BridgeState::Quiet, std::memory_order_release);
 }
@@ -380,16 +396,23 @@ void SecondaryBridge::updatePlayTarget() noexcept
         playArmed_.store(true, std::memory_order_release);
 }
 
-void SecondaryBridge::controlFromPlayback() noexcept
+void SecondaryBridge::controlFromPlayback(int frames) noexcept
 {
     // More fill than target = the device consumes too slowly = the ratio is too high: mirror the error.
     control_.observeBurst(devBurstPub_.load(std::memory_order_relaxed) / nominal_);
     updatePlayTarget();
-    if (playBasePub_.load(std::memory_order_relaxed) == 0) // the device side has not started yet
+    // Acquire: a base the device has published comes with the origin it stored before it.
+    if (playBasePub_.load(std::memory_order_acquire) == 0) // the device side has not started yet
         return;
-    // The raw fill: the device takes whole periods (several at once in a burst), a sawtooth the loop's prefilter
-    // smooths. Open: extrapolating the device's base on its own clock, as the capture side does for the writer.
-    const auto fill = static_cast<double>(playRing_.written() - playBasePub_.load(std::memory_order_acquire));
+    // Not the raw base, which moves in whole device periods (several at once in a burst): a sawtooth that beats
+    // against the master period and reaches the ratio. The device's position is extrapolated to the master's time
+    // from where its own clock (playClock_) puts its last period, as the capture side extrapolates the writer.
+    const double consumed = std::bit_cast<double>(playOriginBits_.load(std::memory_order_relaxed)) +
+                            static_cast<double>(masterNowNs_) * 1e-9 * config_.masterRate;
+    // This period's frames count as written: endPeriod() commits them stamped with this same master time, and the
+    // device thread primed the ring on the target counting them from that stamp (playFillEst_). Left out, the loop
+    // started a whole master period short, past the ±1000 ppm clamp, and wound its integrator up to it.
+    const auto fill = static_cast<double>(playRing_.written() + static_cast<std::uint64_t>(frames)) - consumed;
     const double u = control_.update(2.0 * control_.target() - fill);
     ratio_ = nominal_ * (1.0 + u);
     trackDrift(u);

@@ -5,14 +5,18 @@
 //            second (USB delivers in URB bursts of 1–8 ms), J = 3 ms of scheduling jitter (132 frames at 44.1 kHz).
 //            The bridge reports the largest of the largest delivery and the most frames ever undelivered (see
 //            FillEstimator), and starts the loop only after the learning second.
-//   error    e = (fill − target) / P_master, sampled once per master period, low-passed by an EMA α = 1/32. The fill is
-//            FillEstimator's extrapolated one, not the raw count.
+//   error    e = (fill − target) / P_master, sampled once per master period, low-passed by an EMA α = 1/32 (τ ≈ 186 ms
+//            at P = 256; with scaleAlpha, scaled with the period like the gains). The fill is FillEstimator's
+//            extrapolated one, not the raw count.
 //   acquire  Kp 4e-3, Ki 4e-6 (critically damped, Ki = Kp² / 4; τ ≈ 2.9 s) for 9 s (≈ 3 τ); seeded with a stored
 //            offset, until the error is below P/4 and the integrator has moved < 10 ppm for 1 s (a re-plug: ~1 s).
 //   track    Kp 5e-4, Ki 6.25e-8 (τ ≈ 23 s); the integrator carries over; the gains glide from the acquisition ones
 //            over 1 s (a Kp step would step the ratio, an audible phase jump).
-//   gains    stated for P = 256 and scaled with the period (Kp · P/256, Ki · (P/256)²), so the time constants are the
-//            same at every BUFFER SIZE.
+//   gains    stated for P = 256 and scaled with the period (Kp · P/256, Ki · (P/256)²), so the loop's time constants
+//            are the same at every BUFFER SIZE. The prefilter's α is per period unless scaleAlpha (α = 1 − (1 −
+//            1/32)^(P/256)): SecondaryBridge sets it, because with α per period its prefilter at P = 64 (the unit's) was 4×
+//            faster, with 2–3× the fast ratio wobble from USB bursts and wake jitter of P = 256. DriftNet keeps α per
+//            period, as before.
 //   priming  the owner starts (and re-primes) with the estimated fill at exactly the target, discarding the excess: a
 //            start-up error of a whole burst would wind the integrator up by hundreds of ppm.
 //   clamp    ±1000 ppm on the correction; a loop held at the clamp for 2 s is "pinned" (a fault the GUI reports).
@@ -36,6 +40,7 @@ namespace audio::bridge
 struct DriftTuning
 {
     double alpha = 1.0 / 32.0;
+    bool scaleAlpha = false;      // alpha is per referencePeriod frames, not per period
     double acquireSeconds = 9.0;  // at most (≈ 3 τ of the acquire loop)
     double lockSeconds = 1.0;     // |m| < P/4 with the integrator settled for this long ends acquisition early
     double settledPpm = 10.0;     // "settled": the integrator moved less than this over the calm window
@@ -92,7 +97,7 @@ private:
     int period_ = 256;
     double rate_ = 44100.0;
     double target_ = 433.0, burst_ = 45.0;
-    double m_ = 0.0, integral_ = 0.0, u_ = 0.0, calmRef_ = 0.0;
+    double m_ = 0.0, integral_ = 0.0, u_ = 0.0, calmRef_ = 0.0, alpha_ = 1.0 / 32.0;
     bool primed_ = false, seeded_ = false;
     Stage stage_ = Stage::Acquire;
     std::int64_t periods_ = 0, calmPeriods_ = 0, pinnedPeriods_ = 0, blendPeriods_ = 0, observed_ = 0;
