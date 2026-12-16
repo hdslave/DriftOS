@@ -131,6 +131,8 @@ public:
     static std::int64_t frameAt(const WaveformModel&, RectF plot, float x) noexcept;
     static double windowStart(const WaveformModel&) noexcept;
     static double windowLength(const WaveformModel&) noexcept;
+    // The zoomCentre that keeps frame f on screen: the model's own while f is in its window, else centred on f.
+    static double keepInView(const WaveformModel&, std::int64_t f) noexcept;
     // A marker flag 24 × 28 with its pointer (right or left), top-left at (x, y).
     static void flag(DrawList&, const UiContext&, float x, float y, std::string_view letter, std::uint32_t fill,
                      std::uint32_t ink, bool pointRight, bool outlineOnly = false);
