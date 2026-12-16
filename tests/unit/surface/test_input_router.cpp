@@ -133,6 +133,15 @@ struct Rig
     {
         auto o = router.options();
         o.silentTrack = on;
+        o.shiftPick = false;
+        router.setOptions(o);
+    }
+    // UTILITY › PADS › TRACK MODE: SHIFT+PAD (SHIFT + pad in TRACK mode selects the track, silently).
+    void shiftPick(bool on = true)
+    {
+        auto o = router.options();
+        o.shiftPick = on;
+        o.silentTrack = false;
         router.setOptions(o);
     }
 };
@@ -719,6 +728,88 @@ TEST_CASE("TRACK MODE STANDARD (the default): TRACK switches on its press and TR
     r.tap(Control::PadModeScale);
     r.tap(Control::PadModeScale); // the lit key off: to PLAY, not back to TRACK
     CHECK(r.router.pads().mode() == PadMode::Play);
+}
+
+TEST_CASE("TRACK MODE SHIFT+PAD: SHIFT + pad in TRACK mode selects the track silently and keeps the screen",
+          "[track-select]")
+{
+    Rig r;
+    r.shiftPick();
+    r.tap(Control::PadModeTrack);
+    REQUIRE(r.router.pads().mode() == PadMode::Track);
+    r.router.frame(r.now);
+    runBlocks(*r.engine, 1);
+    r.press(Control::Pad4); // a plain pad still plays and selects
+    CHECK(r.shell.selected == 3);
+    CHECK(r.playedTracks() == std::vector<int> {3});
+    r.release(Control::Pad4);
+    runBlocks(*r.engine, 1);
+    r.shell.hits.clear();
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1); // SHIFT reaches the engine before the pad
+    r.press(Control::Pad7);
+    CHECK(r.shell.selected == 6); // SHIFT + pad: that track is selected
+    CHECK(r.router.pads().mode() == PadMode::Track);
+    CHECK(padEvents(r) == 0); // silently: no note, no choke, no pressure
+    CHECK(r.shell.hits.empty()); // and no HOME flash
+    CHECK(r.shell.opened.empty()); // the screen stays
+    r.release(Control::Pad7);
+    r.release(Control::Shift);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().selected == 6);
+    CHECK(padEvents(r) == 0);
+    // Outside TRACK mode SHIFT + pad still pauses its track (A p.89).
+    r.tap(Control::PadModeTrack); // TRACK off: PLAY
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1);
+    r.press(Control::Pad2);
+    CHECK(choked(r, 1));
+    r.release(Control::Pad2);
+    r.release(Control::Shift);
+}
+
+TEST_CASE("TRACK MODE SHIFT+PAD with the pads' fast path: SHIFT + pad picks the track and makes no sound",
+          "[track-select]")
+{
+    Rig r;
+    r.shiftPick();
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(true);
+    // A panel pad: the reader thread's hit first, then the event through the UI loop.
+    const auto pad = [&](int n, bool down) {
+        if (down)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        else
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(down ? Kind::Press : Kind::Release, hal::pad(n), down ? 100 : 0, hal::kSourcePanel);
+    };
+    r.tap(Control::PadModeTrack);
+    REQUIRE(r.router.pads().mode() == PadMode::Track);
+    r.router.frame(r.now);
+    runBlocks(*r.engine, 1);
+    r.shell.hits.clear();
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1); // SHIFT reaches the engine before the pad
+    pad(7, true);
+    CHECK(r.shell.selected == 6); // the pick
+    CHECK(r.router.pads().mode() == PadMode::Track);
+    CHECK(padEvents(r) == 0); // the fast path's press is silent: no note and no SHIFT + pad Choke
+    CHECK(r.shell.hits.empty());
+    pad(7, false);
+    r.release(Control::Shift);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().selected == 6);
+    CHECK(padEvents(r) == 0);
+    // Outside TRACK mode the fast path's SHIFT + pad still pauses its track (A p.89).
+    r.tap(Control::PadModeTrack); // TRACK off: PLAY
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1);
+    pad(3, true);
+    CHECK(choked(r, 2));
+    pad(3, false);
+    r.release(Control::Shift);
 }
 
 TEST_CASE("TRACK MODE SILENT: TRACK mode's pads only select; SHIFT + pad still pauses; MUTE held still solos",

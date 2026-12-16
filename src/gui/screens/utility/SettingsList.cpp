@@ -183,7 +183,7 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "THRESHOLD", "pads.threshold"},
     {kValue, "SENSITIVITY", "pads.sensitivity"},
     {kValue, "MODE SELECT RESPONSE", "pads.modeSelectResponse"},
-    {kValue, "TRACK MODE", "pads.trackMode"}, // own: STANDARD, or SILENT (the pads only select in TRACK mode)
+    {kValue, "TRACK MODE", "pads.trackMode"}, // own: STANDARD, SILENT or SHIFT+PAD (the pads select in TRACK mode)
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
