@@ -16,6 +16,33 @@
 - To adjust a generated burst in STEP, touch a target or hold a step and turn knob 2. The first turn starts at the count shown in the grid. When several step keys are held, each starts at its own count. Turn knob 3 for speed. Hold SHIFT and turn knob 2 for condition or knob 3 for probability. Editing these locks leaves the track defaults alone.
 - A RETRIGGER CNT lock has priority over a saved step count, then BURST, then the track count. Set CNT to 1 for a single hit. RETRIGGER SPD uses the step lock or the track speed. The count includes the initial note. A later note or choke can cut a train short. Unvoiced PARAM steps carry locks without repeats.
 
+### ROLL
+
+On a note track (MIDI / AS-1 / PLUGIN) the mode switcher reads STEP | ROLL | GENERATE and ROLL shows the piano roll
+(PianoRoll.h) instead of the grid: the whole pattern's sounding notes, derived from the steps' triggers and NOTE locks
+(domain/NoteSteps.h, as the engine sends them). The roll spans the pattern's LENGTH and shows the stored triggers;
+GENERATE paints the grid only. The selection is one note (its step and chord slot) and mirrors into the targets, so
+columns 1–3, CLEAR and QUANTIZE act on the selected note's step; it survives edits and clears on track, scene, pattern
+or project change. A tap selects a note (an empty tap adds the step's note at that pitch), a second tap on one note
+removes it, a drag pans the pitches, a drag on the keys' strip zooms them, a tap there refits them; the velocity lane
+opens MOTION. Touch holds the step only in STEP mode. The SELECTOR push removes the selected note (then its neighbour,
+so repeated pushes clear a run); the step keys select the notes of their steps (a chord's in turn, then nothing).
+SHIFT moves the selected note a step per detent (fine: its micro timing ±47; no selection: the whole pattern, as STEP
+mode's SHIFT + ALL), LENGTH its gate in steps (the MidiLength lock; the track's LENGTH without a selection), NOTE its
+pitch (an octave, fine a semitone, per detent; a chord member's NOTE lock holds its offset from the root).
+
+- `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127: the pitch sounds on the step (an empty or PARAM step gets
+a trigger of the entry type — PARAM entry voices FULL — and a NOTE lock, a trigger silenced by a MidiVelocity lock of 0
+the NOTE lock; the voiced step loses any NOTE2–4 lock and a MidiVelocity lock of 0. A sounding step takes the pitch as a
+chord member when a slot is free). One undo step. False when the pitch already sounds there or the step is full (the
+second note of an AS-1 track with the AS-1 synth preset). The screen refuses a silenced step ("Step silenced").
+- `seq.rollMove` — a = track, b = from step, c = to step: the trigger and its locks move to an empty step. One undo
+step; consecutive moves coalesce. False when the target holds a trigger; the target's own locks give way to the moved
+ones.
+- `seq.rollDelete` — a = track, b = step, c = chord slot 0–3: the slot's note stops sounding (a chord member takes a
+NOTE lock of 0 = OFF; the root of an otherwise silent step clears the step's trigger and locks). One undo step. False
+for the root of a sounding chord: clear the step instead.
+
 ### GENERATE
 
 Tap `GENERATE` on the SEQUENCE switch or tap the knob strip tab. `SHIFT + STRIP HOLD` opens and closes GENERATE from any screen. `STEP` or the strip tab returns to SEQUENCE. BACK returns to the caller.

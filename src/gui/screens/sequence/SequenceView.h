@@ -3,6 +3,7 @@
 // feed). Null: an empty 16-step pattern, nothing playing.
 #pragma once
 
+#include "gui/widgets/PianoRoll.h"
 #include "gui/widgets/StepGrid.h"
 
 #include "base/Limits.h"
@@ -10,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace gui::screens
@@ -42,5 +44,7 @@ struct SequenceView : SequenceControls
     int genHits = 4, genLength = 16, genPart = 0, genRoute = 0, genWoggle = 0, genBurst = 0;
     base::StepMask programmed {};
     base::StepMask stepOffsets{}; // QUANTIZE clears step offsets, never the track default
+    bool noteTrack = false;       // MIDI / AS-1 / PLUGIN: the SEQUENCE screen offers the piano roll
+    std::span<const gui::RollNote> notes {}; // the track's sounding notes when noteTrack (derived from its steps)
 };
 } // namespace gui::screens
