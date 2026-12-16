@@ -1,13 +1,16 @@
 // LIVE QUANTIZE (engine/seq/LiveQuant): live pad presses play on the transport's grid while it runs — a press
 // between lines waits for the next one, a press just after a line (≤ kLateMs) takes that line and plays at once, a
-// press lifted before its line sounds nothing, and stopped / OFF presses sound at once.
+// press lifted before its line still plays there with its lift after it, and stopped / OFF presses sound at once.
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
+#include "model/Enums.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <array>
 #include <memory>
+#include <utility>
+#include <vector>
 
 using engine::AudioIO;
 using engine::Engine;
@@ -130,7 +133,25 @@ TEST_CASE("live quant: a press within 25 ms after a line takes that line at once
     CHECK(e->liveQuant().waiting() == 0);
 }
 
-TEST_CASE("live quant: a press lifted before its line sounds nothing; a re-press replaces it", "[engine][live-quant]")
+namespace
+{
+// Track 0's pad 0 On / Off events of the next `blocks` blocks, in the order the router applied them, as
+// (+1 On / -1 Off, absolute frame).
+std::vector<std::pair<int, long>> padNotes(Engine& e, int blocks, long& frame)
+{
+    std::vector<std::pair<int, long>> out;
+    for (int i = 0; i < blocks; ++i, frame += kBlockFrames)
+    {
+        block(e);
+        for (const auto& ev : e.router().blockEvents())
+            if (ev.track == 0 && (ev.kind == engine::notes::NoteKind::On || ev.kind == engine::notes::NoteKind::Off))
+                out.emplace_back(ev.kind == engine::notes::NoteKind::On ? 1 : -1, frame + ev.frame);
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("live quant: a press lifted before its line still plays there, its lift after it", "[engine][live-quant]")
 {
     auto e = makeEngine();
     e->liveQuant().set(true, 3);
@@ -141,35 +162,111 @@ TEST_CASE("live quant: a press lifted before its line sounds nothing; a re-press
     press(*e, 0, 100);
     block(*e);
     CHECK(e->liveQuant().waiting() == 1);
-    press(*e, 0, 0); // lift
-    block(*e);
-    CHECK(e->liveQuant().waiting() == 0);
-    for (int i = 0; i < 60; ++i)
-        block(*e);
     CHECK(e->router().hits(0) == before);
+    press(*e, 0, 0); // lift: a short tap, before its line
+    long frame = 0;
+    const auto notes = padNotes(*e, 60, frame);
+    CHECK(e->liveQuant().waiting() == 0);
+    CHECK(e->router().hits(0) == before + 1);
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].first == 1); // the note first, then its lift: the router never sees the Off before the On
+    CHECK(notes[1].first == -1);
+    CHECK(notes[1].second >= notes[0].second);
+    CHECK(notes[1].second - notes[0].second <= 2 * kBlockFrames); // about as long as the tap
+}
 
-    // Re-press on the same pad: the newer press is the one that plays.
-    for (int i = 0; i < 10; ++i)
+TEST_CASE("live quant: a re-press on the same line replaces the lifted press",
+          "[engine][live-quant]")
+{
+    auto e = makeEngine();
+    e->liveQuant().set(true, 5); // 1/8: room for two presses before one line
+    play(*e);
+    for (int i = 0; i < 40; ++i)
         block(*e);
     press(*e, 0, 100);
     block(*e);
-    CHECK(e->liveQuant().waiting() == 1);
     press(*e, 0, 0);
     block(*e);
     press(*e, 0, 110);
     block(*e);
     CHECK(e->liveQuant().waiting() == 1);
-    int notes = 0;
-    for (int i = 0; i < 100; ++i)
+    int ons = 0, offs = 0;
+    for (int i = 0; i < 600; ++i)
     {
         block(*e);
         for (const auto& ev : e->router().blockEvents())
-            if (ev.kind == engine::notes::NoteKind::On && ev.pad == 0)
+            if (ev.pad == 0 && ev.kind == engine::notes::NoteKind::On)
             {
-                ++notes;
+                ++ons;
                 CHECK(ev.velocity == 110);
             }
+            else if (ev.track == 0 && ev.kind == engine::notes::NoteKind::Off)
+                ++offs;
+        if (i == 100)
+            press(*e, 0, 0); // the held press's own lift (before its line: its Off follows the note by the tap's length)
     }
-    CHECK(notes == 1);
+    CHECK(ons == 1);
+    CHECK(offs == 1); // the replaced press's lift is not played either
     CHECK(e->liveQuant().waiting() == 0);
+}
+
+TEST_CASE("live quant: a TOGGLE tap plays on its line and the next tap releases it", "[engine][live-quant]")
+{
+    auto e = makeEngine();
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::TriggerMode,
+                              static_cast<float>(model::TriggerMode::Toggle));
+    e->liveQuant().set(true, 3);
+    play(*e);
+    for (int i = 0; i < 34; ++i)
+        block(*e);
+    long frame = 0;
+    press(*e, 0, 100);
+    auto notes = padNotes(*e, 1, frame);
+    press(*e, 0, 0); // a TOGGLE lift: the note stays latched
+    const auto more = padNotes(*e, 60, frame);
+    notes.insert(notes.end(), more.begin(), more.end());
+    REQUIRE(notes.size() == 1);
+    CHECK(notes[0].first == 1);
+    press(*e, 0, 100); // the next tap releases it
+    const auto release = padNotes(*e, 60, frame);
+    press(*e, 0, 0);
+    padNotes(*e, 2, frame);
+    REQUIRE(release.size() == 1);
+    CHECK(release[0].first == -1);
+    CHECK(e->liveQuant().waiting() == 0);
+
+    // A second tap before the first one's line: the note plays on its line and is released right after it.
+    press(*e, 0, 100);
+    auto quick = padNotes(*e, 1, frame);
+    press(*e, 0, 0);
+    padNotes(*e, 1, frame);
+    press(*e, 0, 100);
+    const auto rest = padNotes(*e, 60, frame);
+    quick.insert(quick.end(), rest.begin(), rest.end());
+    REQUIRE(quick.size() == 2);
+    CHECK(quick[0].first == 1);
+    CHECK(quick[1].first == -1);
+}
+
+TEST_CASE("live quant: STOP plays the waiting presses at once, their lifts after them", "[engine][live-quant]")
+{
+    auto e = makeEngine();
+    e->liveQuant().set(true, 5);
+    play(*e);
+    for (int i = 0; i < 40; ++i)
+        block(*e);
+    const int before = e->router().hits(0);
+    press(*e, 0, 100);
+    block(*e);
+    press(*e, 0, 0);
+    block(*e);
+    REQUIRE(e->liveQuant().waiting() == 1);
+    REQUIRE(e->router().hits(0) == before);
+    e->transport().command(engine::TransportCmd {engine::TransportCmd::Stop, 0.0});
+    long frame = 0;
+    const auto notes = padNotes(*e, 3, frame);
+    CHECK(e->liveQuant().waiting() == 0);
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].first == 1);
+    CHECK(notes[1].first == -1);
 }

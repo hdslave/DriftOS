@@ -8,9 +8,13 @@
 // was heard at most kLateMs (≤ 1/4 grid) late. The line's block pushes the note at its frame with the press's own
 // noteId: the router already holds the pad (heldPads_), so the physical lift's Off pairs with it as it does for an
 // unquantised press. A press that lands on a line already rendered plays at once (recordFrames = its offset on the
-// line, so a recording places it there). A press lifted before its line is dropped (nothing sounds, as a GATE pad's
-// short tap); a fresh press on the same pad replaces the waiting one. With the transport stopped, or during a
-// pre-count, presses are left to the router and sound at once.
+// line, so a recording places it there).
+//
+// A press lifted before its line still plays: collect() takes the lift's Off (or a TOGGLE's release of the press's
+// latch) out of the block and plays it after the note, as long after the line as the tap lasted, so a short tap
+// sounds and every Off follows its On (the strip's held-pad count and the TOGGLE latch stay paired). A new press of
+// the same pad that waits for the same line replaces a lifted press there (neither of its events is played). When the
+// transport stops or a pre-count begins, the waiting presses play at once, with their lifts after them.
 //
 // Real-time: fixed arrays, no allocation, no locks.
 #pragma once
@@ -42,13 +46,14 @@ inline constexpr int liveQuantGrid48(int index) noexcept
 class LiveQuant
 {
 public:
-    static constexpr int kMaxPending = base::kPads;
+    static constexpr int kMaxPending = 2 * base::kPads; // a lifted press and its pad's next press can both wait
     static constexpr double kLateMs = 25.0; // a press heard this late after a line is that line's (≤ 1/4 grid)
 
     void prepare() noexcept
     {
         pending_ = {};
         count_ = 0;
+        numFired_ = 0;
     }
     // The BPM/QUANTIZE panel's LIVE QNT switch and the QUANTIZE row's grid index (0 OFF … 5 1/8).
     void set(bool on, int gridIndex) noexcept
@@ -71,118 +76,119 @@ public:
         const double q = quarters();
         const double bpm = ctx.bpm > 0.0 ? ctx.bpm : 120.0;
         const double late = std::fmin(0.25 * q, kLateMs / 1000.0 * bpm / 60.0);
-        std::array<Release, kMaxPending> releases {};
-        const int numReleases = collectReleases(router.pendingEvents(), releases);
-        // A press already past its line plays at once, recorded on the line; buffer it and push after takePending
-        // (pushing inside the callback would grow the router's pending list under its loop).
-        std::array<notes::NoteEvent, kMaxPending> catchUps {};
-        int numCatch = 0;
+        // A press already past its line plays at once, recorded on its line: it and a lift of it in this block are
+        // pushed after takePending, the press first (pushing inside the callback would grow the router's pending list
+        // under its loop, and the frame-0 press must not follow its own lift).
+        std::array<notes::NoteEvent, base::kPads> catchUps {}, catchLifts {};
+        int numCatch = 0, numCatchLifts = 0;
         router.takePending([&](const notes::NoteEvent& e) {
-            if (e.source != notes::NoteSource::Pad || e.kind != notes::NoteKind::On || e.pad < 0 || e.pad >= base::kPads)
+            if (e.source != notes::NoteSource::Pad)
                 return false;
-            if (lifted(e, releases, numReleases)) // a tap lifted in the block it was heard: before its line, no sound
-                return true;
+            if (e.kind == notes::NoteKind::Off) // by note ID: a TOGGLE latch's release names no pad
+            {
+                for (int i = 0; i < numCatch; ++i)
+                    if (catchUps[static_cast<std::size_t>(i)].noteId == e.noteId && numCatchLifts < base::kPads)
+                    {
+                        catchLifts[static_cast<std::size_t>(numCatchLifts++)] = e;
+                        return true;
+                    }
+                return false; // a waiting press's lift: collect() takes it
+            }
+            if (e.kind != notes::NoteKind::On || e.pad < 0 || e.pad >= base::kPads)
+                return false;
             const double heard = p0 + (static_cast<double>(e.frame) + static_cast<double>(e.recordFrames)) * ppf;
             const double last = grid_.before(heard, q);
             const double line = heard - last <= late ? last : grid_.after(heard, q);
             if (line < p0 - kGridEpsPpq) // already rendered: plays now, recorded on its line
             {
+                if (numCatch == base::kPads)
+                    return false; // left to the router: it plays now, unquantised
                 notes::NoteEvent hit = e;
                 hit.recordFrames = static_cast<std::int32_t>(std::lround((line - p0) / ppf));
                 hit.frame = 0;
-                if (numCatch < kMaxPending)
-                    catchUps[static_cast<std::size_t>(numCatch++)] = hit;
-                else
-                    router.push(hit);
+                catchUps[static_cast<std::size_t>(numCatch++)] = hit;
                 return true;
             }
-            remember(e, line);
-            return true;
+            return remember(e, line, heard); // false (no room): left to the router, it plays now
         });
         for (int i = 0; i < numCatch; ++i)
             router.push(catchUps[static_cast<std::size_t>(i)]);
+        for (int i = 0; i < numCatchLifts; ++i)
+            router.push(catchLifts[static_cast<std::size_t>(i)]);
     }
 
-    // Step 6, before the router sorts the block: the presses whose line is in this block play at its frame.
+    // Step 6, before the router sorts the block and before PerfStage reads its pad presses (a choke group's RETRIG
+    // cut): the presses whose line is in this block play at its frame, and their deferred lifts after them.
     template <class Router>
-    void collect(const BlockContext& ctx, Router& router, std::span<const notes::NoteEvent> pending = {}) noexcept
+    void collect(const BlockContext& ctx, Router& router) noexcept
     {
+        numFired_ = 0;
         if (count_ == 0)
             return;
-        if (! ctx.playing || ctx.ppqEnd <= ctx.ppqStart || grid_.preCount())
-        {
-            count_ = 0; // the transport stopped or a count-in began: the waiting presses are dropped
-            return;
-        }
+        const bool running = ctx.playing && ctx.ppqEnd > ctx.ppqStart && ! grid_.preCount();
         const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;
-        const double ppf = (p1 - p0) / static_cast<double>(ctx.frames > 0 ? ctx.frames : kBlockFrames);
-        std::array<Release, kMaxPending> releases {};
-        const int numReleases = collectReleases(pending, releases);
+        const double ppf = running ? (p1 - p0) / static_cast<double>(ctx.frames > 0 ? ctx.frames : kBlockFrames) : 0.0;
+        // The lift of a press still waiting (its pad's Off, or a TOGGLE's release of the press's latch) follows the
+        // note instead of coming first: the tap's length is kept from where the press was heard.
+        router.takePending([&](const notes::NoteEvent& e) {
+            if (e.source != notes::NoteSource::Pad || e.kind != notes::NoteKind::Off || e.noteId == notes::kNoNote)
+                return false;
+            for (int i = 0; i < count_; ++i) // by note ID: a TOGGLE latch's release names no pad
+            {
+                Pending& p = pending_[static_cast<std::size_t>(i)];
+                if (p.fired || p.released || p.event.noteId != e.noteId)
+                    continue;
+                p.released = true;
+                p.off = e;
+                const double lift = running ? p0 + static_cast<double>(e.frame) * ppf : p.heard;
+                p.gate = lift > p.heard ? lift - p.heard : 0.0;
+                return true;
+            }
+            return false;
+        });
         int kept = 0;
         for (int i = 0; i < count_; ++i)
         {
-            Pending& p = pending_[static_cast<std::size_t>(i)];
-            if (p.line >= p1 - kGridEpsPpq) // a later block: it keeps waiting
+            Pending p = pending_[static_cast<std::size_t>(i)];
+            if (! running) // the transport stopped or a count-in began: what waits plays now
             {
-                if (kept != i)
+                if (! p.fired)
+                    fire(router, p, 0, 0);
+                if (p.released)
+                    lift(router, p, 0);
+                continue;
+            }
+            int onFrame = 0;
+            if (! p.fired)
+            {
+                if (p.line >= p1 - kGridEpsPpq) // a later block: it keeps waiting
                 {
-                    pending_[static_cast<std::size_t>(kept)] = p;
-                    pending_[static_cast<std::size_t>(kept)].sliceLock.values =
-                        pending_[static_cast<std::size_t>(kept)].sliceValues.data();
+                    pending_[static_cast<std::size_t>(kept++)] = p;
+                    continue;
                 }
-                ++kept;
+                const double f = (p.line - p0) / ppf;
+                if (p.line < p0 - kGridEpsPpq) // already rendered: plays now, recorded on its line
+                    fire(router, p, 0, static_cast<std::int32_t>(std::lround(f)));
+                else
+                {
+                    onFrame = f < 0.0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : static_cast<int>(f + 1e-6));
+                    fire(router, p, onFrame, 0);
+                }
+                if (! p.released)
+                    continue; // held: the physical lift pairs with it later
+                p.fired = true;
+                p.offAt = std::fmax(p.line, p0) + p.gate;
+            }
+            if (p.offAt >= p1 - kGridEpsPpq) // the tap's length runs into a later block
+            {
+                pending_[static_cast<std::size_t>(kept++)] = p;
                 continue;
             }
-            // Its line is in this block (or was already rendered): the press lifted in this block sounds nothing.
-            if (lifted(p.event, releases, numReleases))
-                continue;
-            notes::NoteEvent e = p.event;
-            const double f = (p.line - p0) / ppf;
-            if (p.line < p0 - kGridEpsPpq) // already rendered: plays now, recorded on its line
-            {
-                e.recordFrames = static_cast<std::int32_t>(std::lround((p.line - p0) / ppf));
-                e.frame = 0;
-            }
-            else
-            {
-                e.frame = static_cast<std::uint8_t>(
-                    f < 0.0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : static_cast<int>(f + 1e-6)));
-                e.recordFrames = 0;
-            }
-            e.locks = p.hasSlice ? &p.sliceLock : nullptr;
-            router.push(e);
+            const double f = (p.offAt - p0) / ppf;
+            const int offFrame = f < 0.0 ? 0 : (f > kBlockFrames - 1 ? kBlockFrames - 1 : static_cast<int>(f + 1e-6));
+            lift(router, p, offFrame < onFrame ? onFrame : offFrame); // after the note (a stable sort keeps them)
         }
         count_ = kept;
-    }
-
-    // Step 6, after the router: a physical lift (Off, or a TOGGLE's pressure release) of a waiting press drops it:
-    // a press lifted before its line sounds nothing.
-    void observe(std::span<const notes::NoteEvent> events) noexcept
-    {
-        if (count_ == 0)
-            return;
-        for (const auto& e : events)
-        {
-            if (e.source != notes::NoteSource::Pad || e.pad < 0 || e.pad >= base::kPads)
-                continue;
-            if (! (e.kind == notes::NoteKind::Off || e.padReleased))
-                continue;
-            int kept = 0;
-            for (int i = 0; i < count_; ++i)
-            {
-                Pending& p = pending_[static_cast<std::size_t>(i)];
-                if (p.event.pad == e.pad && p.event.noteId == e.noteId)
-                    continue;
-                if (kept != i)
-                {
-                    pending_[static_cast<std::size_t>(kept)] = p;
-                    pending_[static_cast<std::size_t>(kept)].sliceLock.values =
-                        pending_[static_cast<std::size_t>(kept)].sliceValues.data();
-                }
-                ++kept;
-            }
-            count_ = kept;
-        }
     }
 
     void setGrid(double patternStartPpq, double lengthQuarters, bool boundary, double boundaryPpq, bool preCount) noexcept
@@ -193,62 +199,80 @@ public:
     int waiting() const noexcept { return count_; } // tests
 
 private:
-    struct Release
-    {
-        std::int8_t pad = -1;
-        std::int32_t noteId = notes::kNoNote;
-    };
-    static int collectReleases(std::span<const notes::NoteEvent> pending, std::array<Release, kMaxPending>& out) noexcept
-    {
-        int n = 0;
-        for (const auto& e : pending)
-            if (e.source == notes::NoteSource::Pad && e.pad >= 0 && e.pad < base::kPads &&
-                (e.kind == notes::NoteKind::Off || e.padReleased) && n < kMaxPending)
-                out[static_cast<std::size_t>(n++)] = Release {e.pad, e.noteId};
-        return n;
-    }
-    static bool lifted(const notes::NoteEvent& e, const std::array<Release, kMaxPending>& releases, int n) noexcept
-    {
-        for (int i = 0; i < n; ++i)
-            if (releases[static_cast<std::size_t>(i)].pad == e.pad &&
-                releases[static_cast<std::size_t>(i)].noteId == e.noteId)
-                return true;
-        return false;
-    }
     struct Pending
     {
         notes::NoteEvent event {};
-        double line = 0.0;
+        double line = 0.0;  // the grid line it plays on
+        double heard = 0.0; // where the press was heard
         bool hasSlice = false;
-        std::array<float, model::kLockSlotCount> sliceValues {};
-        notes::LockSet sliceLock {};
+        float slice = 0.0f;
+        bool released = false; // its lift came before the note played: `off` plays after it
+        bool fired = false;    // the note played; `off` waits for offAt
+        double gate = 0.0, offAt = 0.0;
+        notes::NoteEvent off {};
     };
+    // A fired press's SLICE lock, held until the router has applied this block (the events point at it).
+    struct FiredLock
+    {
+        std::array<float, model::kLockSlotCount> values {};
+        notes::LockSet lock {};
+    };
+    static constexpr int kSliceSlot = static_cast<int>(model::LockSlot::Slice);
+
+    template <class Router>
+    void fire(Router& router, const Pending& p, int frame, std::int32_t recordFrames) noexcept
+    {
+        notes::NoteEvent e = p.event;
+        e.frame = static_cast<std::uint8_t>(frame);
+        e.recordFrames = recordFrames;
+        e.locks = nullptr;
+        if (p.hasSlice && numFired_ < kMaxPending)
+        {
+            FiredLock& f = fired_[static_cast<std::size_t>(numFired_++)];
+            f.values[static_cast<std::size_t>(kSliceSlot)] = p.slice;
+            f.lock = notes::LockSet {std::uint64_t {1} << kSliceSlot, f.values.data(), nullptr, 0};
+            e.locks = &f.lock;
+        }
+        router.push(e);
+    }
+    template <class Router> static void lift(Router& router, const Pending& p, int frame) noexcept
+    {
+        notes::NoteEvent o = p.off;
+        o.frame = static_cast<std::uint8_t>(frame);
+        o.recordFrames = 0;
+        router.push(o);
+    }
+
     // 1/48 of a 1/16 step = 1/48 of a 0.25-quarter step: a step is 48 units, a quarter 192.
     double quarters() const noexcept { return static_cast<double>(grid48_) / 192.0; }
-    void remember(const notes::NoteEvent& e, double line) noexcept
+    // False: no room (the press is left to the router).
+    bool remember(const notes::NoteEvent& e, double line, double heard) noexcept
     {
         Pending* p = nullptr;
         for (int i = 0; i < count_; ++i)
-            if (pending_[static_cast<std::size_t>(i)].event.pad == e.pad)
-                p = &pending_[static_cast<std::size_t>(i)]; // a re-press replaces the waiting press on this pad
+        {
+            Pending& o = pending_[static_cast<std::size_t>(i)];
+            if (o.event.pad == e.pad && o.released && ! o.fired && std::fabs(o.line - line) <= kGridEpsPpq)
+                p = &o; // a lifted press of this pad on the same line: the new press replaces it
+        }
         if (p == nullptr)
         {
             if (count_ == kMaxPending)
-                return;
+                return false;
             p = &pending_[static_cast<std::size_t>(count_++)];
         }
+        *p = Pending {};
         p->event = e;
         p->event.locks = nullptr;
         p->line = line;
-        p->hasSlice = false;
-        constexpr int kSliceSlot = static_cast<int>(model::LockSlot::Slice);
+        p->heard = heard;
         float slice = 0.0f;
         if (e.locks != nullptr && e.locks->values != nullptr && e.locks->get(kSliceSlot, slice))
         {
-            p->sliceValues[static_cast<std::size_t>(kSliceSlot)] = slice;
-            p->sliceLock = notes::LockSet {std::uint64_t {1} << kSliceSlot, p->sliceValues.data(), nullptr, 0};
+            p->slice = slice;
             p->hasSlice = true;
         }
+        return true;
     }
 
     bool on_ = false;
@@ -256,5 +280,7 @@ private:
     PatternCursor grid_;
     std::array<Pending, kMaxPending> pending_ {};
     int count_ = 0;
+    std::array<FiredLock, kMaxPending> fired_ {};
+    int numFired_ = 0;
 };
 } // namespace engine::seq

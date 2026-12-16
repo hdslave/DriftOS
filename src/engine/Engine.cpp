@@ -955,9 +955,9 @@ std::uint16_t Engine::stepProducers() noexcept
             sources_.sample(print.track)
                 .startPrint(print.start, print.length, print.offset, print.frame, mixer_.stepsMuted(print.track),
                             print.tempo, ctx_.bpm, print.wrap);
+    liveQuant_.collect(ctx_, router_); // LIVE QNT: before PerfStage reads the presses (a choke group's RETRIG cut)
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
-    liveQuant_.collect(ctx_, router_, router_.pendingEvents());
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
                             ? &sources_.sample(pads.selected)
                             : nullptr;
@@ -967,7 +967,6 @@ std::uint16_t Engine::stepProducers() noexcept
     router_.process(touchArp_.enabled() ? &touchArp_ : nullptr);
     mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     ribbon_.observe(router_.blockEvents(), pads);
-    liveQuant_.observe(router_.blockEvents());
     ribbon_.advanceUser();
     stepMidiFx();
     perf_.afterRouter(router_);

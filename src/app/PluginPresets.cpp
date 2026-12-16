@@ -270,13 +270,14 @@ bool PresetSource::list(std::vector<gui::PresetItem>& out, std::uint64_t& token)
 {
     using Item = gui::PresetItem;
     out.clear();
-    ++token_;
-    entries_.clear();
-    pluginId_.clear();
-    bound_ = slot_ ? slot_() : nullptr;
-    auto* live = bound_ != nullptr ? bound_->instance() : nullptr;
+    // A slot with no instance this frame (being replaced, or gone) leaves the last list bound: its token still works
+    // for an action, which bound() checks against the slot as it is then.
+    auto next = slot_ ? slot_() : nullptr;
+    auto* live = next != nullptr ? next->instance() : nullptr;
     if (live == nullptr)
         return false;
+    ++token_;
+    bound_ = std::move(next);
     pluginId_ = live->info().id;
     entries_ = library_.entries(*bound_);
     for (const auto& e : entries_)
