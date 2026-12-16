@@ -278,6 +278,13 @@ TEST_CASE("Frame area: MIXER, ANALOG FILTER and BPM/QUANTIZE")
     REQUIRE(r.cmd("transport.metronome", 1));
     CHECK(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").metronome);
     CHECK_FALSE(r.cmd("transport.nudge", 1)); // no engine
+    CHECK_FALSE(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").liveQuantize);
+    REQUIRE(r.cmd("seq.liveQuantize", 1)); // LIVE QNT: project.liveQuantize, undoable
+    CHECK(r.p().settings.liveQuantize);
+    CHECK(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").liveQuantize);
+    REQUIRE(r.bus.undo());
+    CHECK_FALSE(r.p().settings.liveQuantize);
+    CHECK_FALSE(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").liveQuantize);
 }
 
 TEST_CASE("Frame area: ANALOG FILTER settings reach the engine's slot (scene images), DRIVE and MEASURE too")

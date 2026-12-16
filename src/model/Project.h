@@ -27,6 +27,7 @@ struct ProjectSettings // ProjectData
     QuantizeUnit padQuantize = QuantizeUnit::Step; // record QUANTIZE 1/16*
     QuantizeUnit recQuantize = QuantizeUnit::Off; // freesp16 REC QUANTIZE
     bool padStartsSequence = false;
+    bool liveQuantize = false; // LIVE QNT: live pad hits play on the QUANTIZE grid while the transport runs
     int currentScene = 0, currentPattern = 0;
     int masterKey = 0; // OFF or the index of a Camelot key
     bool sendIntoMaster = false; // in BOTH mode, process the send return through MASTER FX

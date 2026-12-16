@@ -358,6 +358,9 @@ APP_PARAM(ProjectRecQuantize, APP_ON(Project, ProjectSettings, recQuantize, sett
 APP_PARAM(ProjectPadStartsSequence, APP_ON(Project, ProjectSettings, padStartsSequence, settings.padStartsSequence),
     .key = "project.padStartsSequence", .label = "PAD STARTS SEQ", .shortLabel = "PADSTART", .group = "COMMON",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
+APP_PARAM(ProjectLiveQuantize, APP_ON(Project, ProjectSettings, liveQuantize, settings.liveQuantize),
+    .key = "project.liveQuantize", .label = "LIVE QUANTIZE", .shortLabel = "LIVEQNT", .group = "COMMON",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
 APP_PARAM(RibbonPitchTop, APP_ON(Project, RibbonSettings, pitchTopCents, ribbon.pitchTopCents),
     .key = "ribbon.pitchTop", .label = "PITCH TOP", .shortLabel = "PBTOP", .group = "TOUCH STRIP",
     .type = ParamType::Integer, .minValue = -2400, .maxValue = 2400, .defaultValue = 200, .coarseStep = 100,

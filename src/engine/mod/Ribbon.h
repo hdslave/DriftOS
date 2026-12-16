@@ -49,6 +49,7 @@
 #include "engine/mod/PressureFollow.h"
 #include "engine/notes/NoteEvent.h"
 #include "engine/notes/TrackSettings.h"
+#include "engine/seq/PatternGrid.h"
 #include "model/Enums.h"
 #include "model/RibbonLaw.h"
 
@@ -290,13 +291,7 @@ private:
     bool repeatActive_ = false;
     double phase_ = 0.0; // frames since the last repeat hit (or since REPEAT became active)
     std::uint64_t dropped_ = 0;
-    struct Grid
-    {
-        double start = 0.0, lengthQ = 0.0; // a pass start and length (0 = no wrap: the PPQ grid from `start`)
-    };
-    Grid grid_ {}, before_ {};          // this block's pattern, the previous block's (before a boundary)
-    bool gridBoundary_ = false, gridPreCount_ = false;
-    double boundaryPpq_ = 0.0;
+    seq::PatternCursor grid_;           // this block's pattern, the previous block's (before a boundary)
     double lastQuarters_ = 1.0;         // the rate of the last engaged block (a deferred press after the release)
     std::uint32_t deferred_ = 0;        // quantised presses whose first note is still to come
     std::uint32_t catchUp_ = 0;         // …on a line before this block: they play at once

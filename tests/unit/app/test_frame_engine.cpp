@@ -274,3 +274,38 @@ TEST_CASE("EngineHost: DJS-1000 sends the second pair to PHONES", "[app][engine]
     CHECK(sound[2].back() == sound[0].back());
     CHECK(sound[3].back() == sound[1].back());
 }
+
+TEST_CASE("Frame area + engine: LIVE QNT sends the switch and the QUANTIZE row's grid to the engine")
+{
+    Rig r;
+    REQUIRE(r.cmd("seq.recordQuantize", 4)); // 1/8T: grid index 4 = 64 / 48 steps
+    r.run(2);
+    CHECK(r.bus.project().settings.liveQuantize == false);
+    CHECK_FALSE(r.host.engine().liveQuant().enabled());
+    CHECK(r.host.engine().liveQuant().grid48() == 64);
+    REQUIRE(r.cmd("seq.liveQuantize", 1));
+    CHECK(r.bus.project().settings.liveQuantize);
+    r.run(2);
+    CHECK(r.host.engine().liveQuant().enabled());
+    CHECK(r.host.engine().liveQuant().grid48() == 64);
+    REQUIRE(r.cmd("seq.recordQuantize", 3)); // 1/16: 48 / 48 steps
+    r.run(2);
+    CHECK(r.host.engine().liveQuant().enabled());
+    CHECK(r.host.engine().liveQuant().grid48() == 48);
+    REQUIRE(r.cmd("seq.recordQuantize", 0)); // OFF: no grid, so no live quantise
+    r.run(2);
+    CHECK_FALSE(r.host.engine().liveQuant().enabled());
+    REQUIRE(r.cmd("seq.recordQuantize", 1)); // 1/32
+    r.run(2);
+    CHECK(r.host.engine().liveQuant().enabled());
+    CHECK(r.host.engine().liveQuant().grid48() == 24);
+    REQUIRE(r.cmd("seq.liveQuantize", 0));
+    r.run(2);
+    CHECK_FALSE(r.host.engine().liveQuant().enabled());
+    CHECK_FALSE(r.bus.project().settings.liveQuantize);
+    // The model's value alone reaches the engine (a project load / undo).
+    r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectLiveQuantize, base::Scope::project(), 1.0));
+    r.run(2);
+    CHECK(r.host.engine().liveQuant().enabled());
+    CHECK(r.host.engine().liveQuant().grid48() == 24);
+}

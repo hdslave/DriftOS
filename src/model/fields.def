@@ -376,6 +376,7 @@ APP_FIELD(ProjectSettings, currentScene,     14, "")
 APP_FIELD(ProjectSettings, currentPattern,   15, "")
 APP_FIELD(ProjectSettings, masterKey, 16, "project.masterKey")
 APP_FIELD(ProjectSettings, sendIntoMaster, 17, "project.sendIntoMaster")
+APP_FIELD(ProjectSettings, liveQuantize, 18, "project.liveQuantize")
 APP_MODEL_END(ProjectSettings)
 
 APP_MODEL_STRUCT(Section)

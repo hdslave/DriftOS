@@ -58,6 +58,7 @@
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
 #include "engine/seq/FollowPlayer.h"
+#include "engine/seq/LiveQuant.h"
 #include "engine/seq/PerfStage.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/seq/Sequencer.h"
@@ -242,6 +243,7 @@ public:
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
+    seq::LiveQuant& liveQuant() noexcept { return liveQuant_; }
     notes::NoteRouter& router() noexcept { return router_; }
     sources::SourceBank& sources() noexcept { return sources_; }
     mod::ModMatrix& matrix() noexcept { return matrix_; }
@@ -437,6 +439,7 @@ private:
     seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
+    seq::LiveQuant liveQuant_;
     sources::SourceBank sources_;
     mix::Mixer mixer_;
     notes::NoteRouter router_;

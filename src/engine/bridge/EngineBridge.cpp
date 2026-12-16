@@ -721,6 +721,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         }
         case ControlId::RibbonScratchLaw: e.ribbon().setScratchLaw(m.flag); break;
+        case ControlId::LiveQuant: e.liveQuant().set(m.flag, static_cast<int>(std::lround(v))); break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
         case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
         case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;

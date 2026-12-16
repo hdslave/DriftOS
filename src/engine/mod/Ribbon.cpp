@@ -11,7 +11,7 @@ namespace engine::mod
 {
 namespace
 {
-constexpr double kEpsPpq = 1e-9; // the sequencer's window epsilon (engine/seq/Sequencer.cpp)
+constexpr double kEpsPpq = seq::kGridEpsPpq; // the sequencer's window epsilon (engine/seq/PatternGrid.h)
 constexpr int kMaxLevel = 127;   // lint-ok: pressure / velocity 0–127
 constexpr double kLateMs = 25.0; // a press heard this late after a grid line is that line's (≤ 1/4 interval)
 
@@ -25,53 +25,28 @@ int frameAt(double t, double p0, double ppqPerFrame) noexcept
     return i > kBlockFrames - 1 ? kBlockFrames - 1 : i;
 }
 
-// The start of the pass of a pattern (start, length in quarters) that holds t; length 0 = one endless pass.
-double passStart(double t, double start, double lengthQ) noexcept
-{
-    return lengthQ > 0.0 ? start + std::floor((t - start + kEpsPpq) / lengthQ) * lengthQ : start;
-}
 } // namespace
 
 void Ribbon::setGrid(double patternStartPpq, double lengthQuarters, bool boundary, double boundaryPpq, bool preCount) noexcept
 {
-    before_ = grid_; // frames before a boundary still play the previous block's pattern
-    grid_ = {patternStartPpq, lengthQuarters > 0.0 ? lengthQuarters : 0.0};
-    gridBoundary_ = boundary;
-    boundaryPpq_ = boundaryPpq;
-    gridPreCount_ = preCount;
+    grid_.set(patternStartPpq, lengthQuarters, boundary, boundaryPpq, preCount);
 }
 
 // Grid lines of one pattern: k · q from each pass start, the pass end (the next start) always one of them.
 double Ribbon::gridAfter(double t, double q) const noexcept
 {
-    auto after = [q](double at, const Grid& g) {
-        const double s = passStart(at, g.start, g.lengthQ);
-        const double line = s + std::ceil((at - s - kEpsPpq) / q) * q;
-        return g.lengthQ > 0.0 && line > s + g.lengthQ - kEpsPpq ? s + g.lengthQ : line;
-    };
-    if (gridPreCount_) // the count-in plays no pattern: the PPQ grid, which reaches step 1 at PPQ 0
-        return after(t, Grid {});
-    if (gridBoundary_ && t < boundaryPpq_ - kEpsPpq)
-    {
-        const double line = after(t, before_);
-        if (line < boundaryPpq_ - kEpsPpq)
-            return line;
-        t = boundaryPpq_;
-    }
-    return after(t, grid_);
+    return grid_.after(t, q);
 }
 
 double Ribbon::gridBefore(double t, double q) const noexcept
 {
-    const Grid& g = gridPreCount_ ? Grid {} : (gridBoundary_ && t < boundaryPpq_ - kEpsPpq ? before_ : grid_);
-    const double s = passStart(t, g.start, g.lengthQ);
-    return s + std::floor((t - s + kEpsPpq) / q) * q;
+    return grid_.before(t, q);
 }
 
 bool Ribbon::quantizing(const BlockContext& ctx) const noexcept
 {
     return mode_ == Mode::Repeat && effectivePosition() >= 0 && ctx.playing && ctx.ppqEnd > ctx.ppqStart
-           && ! gridPreCount_;
+           && ! grid_.preCount();
 }
 
 std::size_t Ribbon::rememberPress(const notes::NoteEvent& e) noexcept

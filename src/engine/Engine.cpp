@@ -74,6 +74,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     sequencer_.setStepLfos(&lfos_);
     modSink_.attach(&sources_, &mixer_);
     ribbon_.prepare(fs);
+    liveQuant_.prepare();
     pluginBendInst_.fill(nullptr); // no lane bent yet
     pluginBend_.fill(0.0f);
     pluginBendMask_ = 0;
@@ -805,12 +806,15 @@ std::uint16_t Engine::stepProducers() noexcept
     const auto& pads = router_.padState();
     ribbon_.setSelectedTrack(pads.selected);
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
+    liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
+    liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     stepMidiFxBegin();
     sequencer_.collect(ctx_, b.timing, router_);
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
+    liveQuant_.collect(ctx_, router_, router_.pendingEvents());
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
                             ? &sources_.sample(pads.selected)
                             : nullptr;
@@ -821,6 +825,7 @@ std::uint16_t Engine::stepProducers() noexcept
     stepMidiFx();
     perf_.afterRouter(router_);
     ribbon_.observe(router_.blockEvents(), pads);
+    liveQuant_.observe(router_.blockEvents());
     return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
 }
 

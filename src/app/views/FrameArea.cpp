@@ -202,6 +202,9 @@ struct FrameState
     std::unique_ptr<domain::InputBpm> inputBpm; // AUDIO INPUT BPM: made on the panel's first read
     double nowMs = 0;                           // the last UI frame's time
     int rememberedQuantize = domain::frame::kRecordQuantizeDefault;
+    bool liveQuantPosted = false;               // ControlId::LiveQuant sent to this engine
+    std::uint64_t liveQuantBlocks = 0;          // its last block counter (a restart posts again)
+    int liveQuantGrid = -1;                     // the grid index last posted
     AfsValues afs;
 
     const model::Project& project() const { return ctx.bus->project(); }
@@ -276,6 +279,27 @@ struct FrameState
             clipGeneration = generation;
         }
         return clip;
+    }
+
+    // LIVE QNT: the engine's grid is the QUANTIZE row's index (0 OFF … 5 1/8), the same the panel shows; posted
+    // when it changes or the engine (re)starts (its block counter went back or stopped). The switch itself is the
+    // catalogue parameter project.liveQuantize (ParamApply).
+    void postLiveQuant()
+    {
+        if (ctx.engine == nullptr)
+            return;
+        const int grid = domain::frame::recordQuantizeIndex(project().settings.padQuantize, rememberedQuantize);
+        const std::uint64_t blocks = ctx.engine->feed().blocks;
+        if (liveQuantPosted && blocks >= liveQuantBlocks && grid == liveQuantGrid)
+        {
+            liveQuantBlocks = blocks;
+            return;
+        }
+        liveQuantPosted = true;
+        liveQuantBlocks = blocks;
+        liveQuantGrid = grid;
+        ctx.engine->bridge().control(engine::bridge::ControlId::LiveQuant, static_cast<float>(grid),
+                                     project().settings.liveQuantize);
     }
 
     void selectSaved()
@@ -460,6 +484,7 @@ struct FrameState
     const gui::screens::BpmQuantizeView* bpmView()
     {
         bpm.recordQuantize = domain::frame::recordQuantizeIndex(project().settings.padQuantize, rememberedQuantize);
+        bpm.liveQuantize = project().settings.liveQuantize;
         if (! inputBpm)
             inputBpm = std::make_unique<domain::InputBpm>(ctx.engine != nullptr ? &ctx.engine->engine() : nullptr);
         inputBpm->poll(nowMs);
@@ -624,8 +649,18 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
         if (s->project().settings.padQuantize != unit)
             s->ctx.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPadQuantize,
                                                                  base::Scope::project(), static_cast<double>(unit)));
+        s->postLiveQuant(); // the grid follows the QUANTIZE row (and a grid chosen anew is posted)
         return true;
     });
+    r.addCommand("seq.liveQuantize", [s](const UiCommand& c) {
+        const bool on = c.a != 0;
+        if (s->project().settings.liveQuantize != on)
+            s->ctx.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectLiveQuantize,
+                                                                 base::Scope::project(), on ? 1.0 : 0.0));
+        s->postLiveQuant();
+        return true;
+    });
+    r.addFrame([s](double) { s->postLiveQuant(); });
     r.addCommand("transport.metronome", [s](const UiCommand& c) {
         s->bpm.metronome = c.a != 0;
         if (s->ctx.engine != nullptr)

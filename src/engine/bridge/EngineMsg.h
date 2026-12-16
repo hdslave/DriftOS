@@ -102,6 +102,7 @@ enum class ControlId : std::uint8_t
     RibbonItemTarget, // a = USER set, b = place, value = the target's ParamId (−1 = none)
     RibbonItemRange,  // a = USER set, b = place, flag = TOP (else BOTTOM), value 0–1
     RibbonScratchLaw, // flag = Direct (else Velocity)
+    LiveQuant,        // flag = LIVE QNT on, value = the QUANTIZE row's grid index (0 OFF … 5 1/8)
     SamplingSource,   // value = input code
     SamplingThreshold,
     SamplingLength,   // bars
