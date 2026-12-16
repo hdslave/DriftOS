@@ -334,6 +334,208 @@ TEST_CASE("meter: a restart (Active off, on) clears the live windows and keeps t
     CHECK(rig.feed().momentary == Catch::Approx(-20.0).margin(0.1));
 }
 
+// ---- STEREO IMAGE ---------------------------------------------------------------------------------------------------
+
+namespace
+{
+struct ImageRig : Rig
+{
+    ImageRig() { m.setField(MasterMeterField::Image, 1.0f); }
+    // `seconds` of L = amp·sin(f), R = `right`·amp·sin(f + `shift` of a turn), added to what play() adds.
+    void tones(double seconds, std::initializer_list<std::array<double, 4>> parts) // {hz, amp, right, shift}
+    {
+        for (int b = blocksOf(seconds); b > 0; --b)
+        {
+            l.fill(0.0f);
+            r.fill(0.0f);
+            for (const auto& p : parts)
+                for (int i = 0; i < kBlockFrames; ++i)
+                {
+                    const double t = static_cast<double>(frame + i) / kFs;
+                    l[static_cast<std::size_t>(i)] +=
+                        static_cast<float>(p[1] * std::sin(2.0 * std::numbers::pi * p[0] * t));
+                    r[static_cast<std::size_t>(i)] +=
+                        static_cast<float>(p[1] * p[2] * std::sin(2.0 * std::numbers::pi * (p[0] * t + p[3])));
+                }
+            frame += kBlockFrames;
+            push(true);
+        }
+    }
+    engine::mix::StereoImageFeed image() const { return feed().image; }
+};
+bool shown(const engine::mix::StereoImageFeed& f, int s) { return (f.valid >> s & 1u) != 0; }
+} // namespace
+
+TEST_CASE("meter.image: measured only while its page is open", "[engine][meter][image]")
+{
+    ImageRig rig;
+    rig.tones(1.0, {{1000, 0.5, 1, 0}});
+    CHECK(rig.image().active);
+    CHECK(rig.image().level[0] > 0.3f);
+    rig.m.setField(MasterMeterField::Image, 0.0f);
+    rig.tones(0.1, {{1000, 0.5, 1, 0}});
+    CHECK_FALSE(rig.image().active);
+    CHECK(rig.image().level[0] == 0.0f);
+    rig.m.setField(MasterMeterField::Image, 1.0f);
+    CHECK(rig.image().level[0] == 0.0f); // from silence
+    rig.m.setField(MasterMeterField::Active, 0.0f); // the meter itself off: the image too
+    CHECK_FALSE(rig.image().active);
+    rig.m.setField(MasterMeterField::Image, 1.0f);
+    CHECK_FALSE(rig.image().active);
+}
+
+TEST_CASE("meter.image: correlation, width, MID and SIDE of known signals", "[engine][meter][image]")
+{
+    using engine::mix::monoChangeDb;
+    using engine::mix::stereoWidth;
+    const auto read = [](double right, double shift)
+    {
+        ImageRig rig;
+        rig.tones(3.0, {{1000, 0.5, right, shift}});
+        return rig.image();
+    };
+    const float rms = 0.5f / std::sqrt(2.0f);
+    const auto mono = read(1, 0);
+    CHECK(mono.correlation[0] == Catch::Approx(1.0).margin(1e-3));
+    CHECK(mono.left == Catch::Approx(rms).margin(1e-3));
+    CHECK(mono.mid == Catch::Approx(rms * std::sqrt(2.0f)).margin(1e-3));
+    CHECK(mono.side < 1e-3f);
+    CHECK(stereoWidth(mono.mid, mono.side) < 0.5f);
+    CHECK(monoChangeDb(mono.mid, mono.side) == Catch::Approx(0.0).margin(0.01));
+
+    const auto quarter = read(1, 0.25); // unrelated: a quarter of a turn
+    CHECK(quarter.correlation[0] == Catch::Approx(0.0).margin(0.01));
+    CHECK(stereoWidth(quarter.mid, quarter.side) == Catch::Approx(100.0).margin(1.0));
+    CHECK(monoChangeDb(quarter.mid, quarter.side) == Catch::Approx(-3.01).margin(0.1));
+
+    const auto sixth = read(1, 1.0 / 6); // cos 60°
+    CHECK(sixth.correlation[0] == Catch::Approx(0.5).margin(0.01));
+
+    const auto opposite = read(-1, 0);
+    CHECK(opposite.correlation[0] == Catch::Approx(-1.0).margin(1e-3));
+    CHECK(stereoWidth(opposite.mid, opposite.side) == Catch::Approx(200.0).margin(0.5));
+    CHECK(monoChangeDb(opposite.mid, opposite.side) < -50.0f);
+
+    const auto left = read(0, 0); // one channel: nothing to correlate, as wide as two unrelated ones
+    CHECK_FALSE(shown(left, 0));
+    CHECK(stereoWidth(left.mid, left.side) == Catch::Approx(100.0).margin(0.1));
+    CHECK(left.mid * left.mid + left.side * left.side ==
+          Catch::Approx(left.left * left.left + left.right * left.right).margin(1e-4));
+
+    CHECK(stereoWidth(0.0f, 0.0f) == 0.0f);
+    CHECK(monoChangeDb(0.0f, 0.0f) == 0.0f);
+}
+
+TEST_CASE("meter.image: every band has its own correlation", "[engine][meter][image]")
+{
+    ImageRig rig;
+    // Mono lows, low mids a third of a turn apart, high mids opposite, highs a quarter of a turn apart.
+    rig.tones(3.0, {{50, 0.3, 1, 0}, {400, 0.2, 1, 1.0 / 3}, {2200, 0.2, -1, 0}, {12000, 0.2, 1, 0.25}});
+    const auto f = rig.image();
+    const float expected[] = {1.0f, -0.5f, -1.0f, 0.0f};
+    for (int b = 0; b < 4; ++b)
+    {
+        CAPTURE(b);
+        REQUIRE(shown(f, 1 + b));
+        CHECK(f.correlation[1 + b] == Catch::Approx(expected[b]).margin(0.06));
+    }
+    CHECK(f.level[1] == Catch::Approx(0.3 / std::sqrt(2.0)).margin(0.02)); // a band's own level, unchanged inside it
+    CHECK(f.level[4] == Catch::Approx(0.2 / std::sqrt(2.0)).margin(0.02));
+
+    ImageRig lows;
+    lows.tones(3.0, {{50, 0.5, 1, 0}});
+    CHECK(shown(lows.image(), 1));
+    CHECK_FALSE(shown(lows.image(), 4)); // nothing up there
+}
+
+TEST_CASE("meter.image: SOURCE picks the point of the signal and starts over", "[engine][meter][image]")
+{
+    ImageRig rig;
+    const auto mixed = [&rig](double seconds) // PRE FILTER mono, OUTPUT opposite
+    {
+        std::array<float, kBlockFrames> a {}, b {};
+        for (int n = blocksOf(seconds); n > 0; --n)
+        {
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                a[static_cast<std::size_t>(i)] = 0.3f * std::sin(0.1f * static_cast<float>(rig.frame % 44100 + i));
+                b[static_cast<std::size_t>(i)] = -a[static_cast<std::size_t>(i)];
+            }
+            rig.frame += kBlockFrames;
+            rig.m.tap(MeterTap::PreFilter, a.data(), a.data(), kBlockFrames);
+            rig.m.tap(MeterTap::PostFilter, a.data(), a.data(), kBlockFrames);
+            rig.m.output(a.data(), b.data(), kBlockFrames, true);
+        }
+    };
+    mixed(2.0);
+    CHECK(rig.image().tap == kOut);
+    CHECK(rig.image().correlation[0] < -0.99f);
+    REQUIRE(rig.image().programValid);
+    CHECK(rig.image().correlationMin < -0.99f);
+    rig.m.setField(MasterMeterField::ImageSource, 0.0f);
+    CHECK_FALSE(rig.image().programValid);
+    mixed(2.0);
+    CHECK(rig.image().tap == 0);
+    CHECK(rig.image().correlation[0] > 0.99f);
+    CHECK(rig.image().correlationMin > 0.99f);
+    rig.m.setField(MasterMeterField::ImageSource, 9.0f); // past the end: OUTPUT
+    CHECK(rig.image().tap == kOut);
+}
+
+TEST_CASE("meter.image: the worst since RESET, only while accumulating", "[engine][meter][image]")
+{
+    ImageRig rig;
+    rig.tones(0.8, {{1000, 0.5, 1, 0}});
+    CHECK_FALSE(rig.image().programValid); // the first second settles
+    rig.tones(1.2, {{1000, 0.5, 1, 0}});
+    REQUIRE(rig.image().programValid);
+    CHECK(rig.image().correlationMin > 0.99f);
+    rig.m.setField(MasterMeterField::Pause, 1.0f);
+    rig.tones(2.0, {{1000, 0.5, -1, 0}}); // paused: not counted
+    CHECK(rig.image().correlationMin > 0.99f);
+    rig.tones(3.0, {{1000, 0.5, 1, 0}});
+    rig.m.setField(MasterMeterField::Pause, 0.0f);
+    rig.tones(2.0, {{1000, 0.5, 1, 0.25}});
+    CHECK(rig.image().correlationMin == Catch::Approx(0.0).margin(0.02));
+    CHECK(rig.image().widthMax == Catch::Approx(100.0).margin(2.0));
+    CHECK(rig.image().monoWorstDb == Catch::Approx(-3.0).margin(0.1));
+    rig.tones(2.0, {{1000, 0.5, 1, 0}});
+    CHECK(rig.image().correlationMin == Catch::Approx(0.0).margin(0.02)); // stays
+    rig.m.setField(MasterMeterField::Reset, 1.0f);
+    CHECK_FALSE(rig.image().programValid);
+    rig.tones(2.0, {{1000, 0.5, 1, 0}});
+    CHECK(rig.image().correlationMin > 0.99f);
+}
+
+TEST_CASE("meter.image: the points are every fourth frame", "[engine][meter][image]")
+{
+    using engine::mix::StereoImage;
+    Rig rig;
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        rig.l[static_cast<std::size_t>(i)] = 0.01f * static_cast<float>(i);
+        rig.r[static_cast<std::size_t>(i)] = i < 32 ? -0.5f : 3.0f; // past what a point can hold
+    }
+    rig.push(true);
+    StereoImage::Point p;
+    CHECK_FALSE(rig.m.image().points().pop(p)); // closed: none
+    rig.m.setField(MasterMeterField::Image, 1.0f);
+    rig.push(true);
+    for (int i = 0; i < kBlockFrames; i += 4)
+    {
+        REQUIRE(rig.m.image().points().pop(p));
+        CHECK(std::abs(static_cast<float>(p.l) / StereoImage::kPointFull - 0.01f * static_cast<float>(i)) < 1e-3f);
+        CHECK(static_cast<float>(p.r) / StereoImage::kPointFull == Catch::Approx(i < 32 ? -0.5f : 1.99f).margin(1e-3));
+    }
+    CHECK_FALSE(rig.m.image().points().pop(p));
+    for (int i = 0; i < 1000; ++i) // nobody reads: it fills and drops
+        rig.push(true);
+    int n = 0;
+    while (rig.m.image().points().pop(p))
+        ++n;
+    CHECK(n == 4096);
+}
+
 // ---- In the engine --------------------------------------------------------------------------------------------------
 
 namespace

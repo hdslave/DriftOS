@@ -4,8 +4,12 @@
 //   meter.target, meter.ceiling, meter.time, meter.range, meter.hold, meter.measure
 //                      the page's knobs (gui/screens/mixer/MasterMeterParams.h), kept in the settings file; PEAK HOLD
 //                      and MEASURE reach the engine (MasterMeterField::HoldSeconds, PlayingOnly)
+//   meter.source, meter.field, meter.zoom, meter.trail
+//                      STEREO IMAGE's own; SOURCE reaches the engine (ImageSource)
 //   meter.keepAlive    (command) the page is open (it sends one every 250 ms): the engine measures while they keep
 //                      coming and stops a second after the last (MasterMeterField::Active; the program values stay)
+//   meter.keepImage    (command) the same from STEREO IMAGE: the stereo image is measured too (MasterMeterField::Image)
+//                      and fills the view "meter.stereo"
 //   meter.reset        (command) RESET: the program values (INTEGRATED, LOUDNESS RANGE, the maxima, OVERS, held peaks)
 //                      and the history
 //   meter.pause        (command) PAUSE: the program values stop growing (the level meters keep moving)
@@ -20,6 +24,7 @@
 #include "engine/mix/MasterMeter.h"
 #include "gui/screens/mixer/MasterMeterParams.h"
 #include "gui/screens/mixer/MasterMeterView.h"
+#include "gui/screens/mixer/StereoImageView.h"
 
 #include <algorithm>
 #include <array>
@@ -37,11 +42,16 @@ namespace
 using engine::mix::MasterMeterFeed;
 using engine::mix::MasterMeterField;
 using View = gui::screens::MasterMeterView;
+using ImageView = gui::screens::StereoImageView;
+using engine::mix::StereoImage;
+using engine::mix::StereoImageFeed;
+static_assert(ImageView::kSignals == StereoImageFeed::kSignals);
 
 constexpr double kAliveMs = 1000;   // the engine stops this long after the page's last keepalive
 constexpr double kRepeatMs = 500;   // the engine's settings again this often while the page is open (a restart)
 constexpr int kHistorySteps = 3000 + 64; // 5 minutes of 100 ms steps, and what scrolls out at the graph's left edge
 constexpr double kStepSeconds = 0.1;
+constexpr std::size_t kPoints = 4096; // the stereo image's points kept (a third of a second)
 
 float db(float linear) noexcept
 {
@@ -55,7 +65,8 @@ public:
     explicit MeterValues(AppContext& ctx) : ctx_(ctx)
     {
         const auto params = gui::screens::meterParams();
-        for (std::size_t i = 0; i < params.size() && i < values_.size(); ++i)
+        values_.resize(params.size());
+        for (std::size_t i = 0; i < params.size(); ++i)
         {
             values_[i] = params[i].defaultValue;
             if (ctx_.settings == nullptr)
@@ -100,7 +111,7 @@ private:
         return -1;
     }
     AppContext& ctx_;
-    std::array<float, 8> values_ {};
+    std::vector<float> values_;
     std::uint64_t changes_ = 0;
 };
 
@@ -112,12 +123,17 @@ struct MeterPart
         view.historyMomentary = momentary.data();
         view.historyShortTerm = shortTerm.data();
         view.historyCapacity = kHistorySteps;
+        image.points = points.data();
+        image.pointCapacity = static_cast<int>(kPoints);
+        image.pointFull = StereoImage::kPointFull;
     }
 
     bool command(const gui::UiCommand& c)
     {
         if (c.id == "meter.keepAlive")
             aliveAt = now;
+        else if (c.id == "meter.keepImage")
+            aliveAt = imageAt = now;
         else if (c.id == "meter.reset")
             post(MasterMeterField::Reset, 1.0f);
         else if (c.id == "meter.pause")
@@ -132,24 +148,33 @@ struct MeterPart
         now = nowMs;
         if (ctx.engine == nullptr)
             return;
-        const bool open = nowMs - aliveAt < kAliveMs;
-        if (open && (! running || nowMs - postedAt >= kRepeatMs || values.changes() != postedChanges))
+        const bool open = nowMs - aliveAt < kAliveMs, picture = nowMs - imageAt < kAliveMs;
+        if (open && (! running || picture != pictured || nowMs - postedAt >= kRepeatMs ||
+                     values.changes() != postedChanges))
         {
             post(MasterMeterField::Active, 1.0f);
             post(MasterMeterField::HoldSeconds, gui::screens::meterHoldSeconds(values.get("meter.hold", 0)));
             post(MasterMeterField::PlayingOnly, values.get("meter.measure", 0) >= 0.5f ? 1.0f : 0.0f);
+            const float source = values.get("meter.source", 0);
+            post(MasterMeterField::ImageSource, static_cast<float>(gui::screens::meterSourceTap(source)));
+            post(MasterMeterField::Image, picture ? 1.0f : 0.0f);
             postedAt = nowMs;
             postedChanges = values.changes();
             running = true;
+            pictured = picture;
         }
         else if (! open && running)
         {
             post(MasterMeterField::Active, 0.0f);
             running = false;
         }
+        auto& engine = ctx.engine->engine();
+        image.pointsPerSecond =
+            static_cast<float>(engine.sampleRate() / static_cast<double>(StereoImage::kPointFrames));
+        follow(engine.masterMeter().image().points(), picture);
         if (! open)
         {
-            view.live = false;
+            view.live = image.live = false;
             return;
         }
         const auto f = ctx.engine->feed();
@@ -157,6 +182,15 @@ struct MeterPart
         last = m;
         follow(m);
         fill(m);
+        fill(m, m.image);
+    }
+
+    // The stereo image's points as they arrive; those left from before the page opened are dropped.
+    void follow(StereoImage::Points& queue, bool picture)
+    {
+        for (StereoImage::Point p; queue.pop(p);)
+            if (picture && image.live)
+                points[image.pointTotal++ % kPoints] = {p.l, p.r};
     }
 
     void post(MasterMeterField field, float v)
@@ -257,15 +291,45 @@ struct MeterPart
         ++view.serial; // the level meters move every frame
     }
 
+    void fill(const MasterMeterFeed& m, const StereoImageFeed& i)
+    {
+        image.live = m.active && i.active;
+        image.accumulating = m.accumulating;
+        image.paused = m.paused;
+        image.tap = i.active ? i.tap : gui::screens::meterSourceTap(values.get("meter.source", 0));
+        for (int s = 0; s < ImageView::kSignals; ++s)
+        {
+            image.correlation[s] = i.correlation[s];
+            image.valid[s] = image.live && (i.valid >> s & 1u) != 0;
+        }
+        image.leftDb = db(i.left);
+        image.rightDb = db(i.right);
+        image.midDb = db(i.mid);
+        image.sideDb = db(i.side);
+        constexpr float kAudible = 1e-3f; // −60 dBFS: quieter, the next three mean nothing
+        image.levelValid = image.live && std::max(i.left, i.right) > kAudible;
+        image.width = engine::mix::stereoWidth(i.mid, i.side);
+        image.balanceDb = std::clamp(image.rightDb - image.leftDb, -99.0f, 99.0f);
+        image.monoDb = engine::mix::monoChangeDb(i.mid, i.side);
+        image.programValid = i.programValid;
+        image.correlationMin = i.correlationMin;
+        image.widthMax = i.widthMax;
+        image.monoWorstDb = i.monoWorstDb;
+        image.programSeconds = view.programSeconds;
+        ++image.serial;
+    }
+
     AppContext& ctx;
     MeterValues values;
     View view;
+    ImageView image;
+    std::vector<ImageView::Point> points = std::vector<ImageView::Point>(kPoints);
     std::vector<float> momentary, shortTerm;
     MasterMeterFeed last {};
     std::uint32_t steps = 0, resets = 0;
-    double now = 0, aliveAt = -1e18, postedAt = -1e18;
+    double now = 0, aliveAt = -1e18, imageAt = -1e18, postedAt = -1e18;
     std::uint64_t postedChanges = 0;
-    bool running = false;
+    bool running = false, pictured = false;
 };
 } // namespace
 
@@ -275,6 +339,7 @@ void registerMasterMeterViews(UiRouter& r, AppContext& context)
     r.addValues("meter.", &part->values);
     r.addCommand("meter.", [part](const gui::UiCommand& c) { return part->command(c); });
     r.addView(gui::screens::kMasterMeterView, [part] { return static_cast<const void*>(&part->view); });
+    r.addView(gui::screens::kStereoImageView, [part] { return static_cast<const void*>(&part->image); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
 }
 } // namespace app::frame

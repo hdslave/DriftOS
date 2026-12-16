@@ -1,9 +1,10 @@
 #include "gui/screens/mixer/MasterMeterParams.h"
 
+#include <algorithm>
 #include <array>
-#include <iterator>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 namespace gui::screens
 {
@@ -18,6 +19,12 @@ constexpr float kRangeDb[] = {60, 48, 36, 24};
 constexpr std::string_view kHolds[] = {"1 S", "2 S", "5 S", "10 S", "HOLD"};
 constexpr float kHoldSeconds[] = {1, 2, 5, 10, 0};
 constexpr std::string_view kMeasure[] = {"ALWAYS", "PLAYING"};
+constexpr std::string_view kSources[] = {"OUTPUT", "POST FILTER", "PRE FILTER"};
+constexpr float kSourceTap[] = {2, 1, 0};
+constexpr std::string_view kZooms[] = {"AUTO", "0 dB", "+6 dB", "+12 dB", "+18 dB", "+24 dB"};
+constexpr float kZoomDb[] = {kZoomAuto, 0, 6, 12, 18, 24};
+constexpr std::string_view kTrails[] = {"0.2 S", "0.5 S", "1 S", "2 S"};
+constexpr float kTrailSeconds[] = {0.2f, 0.5f, 1.0f, 2.0f};
 
 std::size_t sz(int n) noexcept
 {
@@ -47,6 +54,18 @@ int formatHold(const void*, float v, char* buf, int n) noexcept
 int formatMeasure(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kMeasure, v, buf, n);
+}
+int formatSource(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kSources, v, buf, n);
+}
+int formatZoom(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kZooms, v, buf, n);
+}
+int formatTrail(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kTrails, v, buf, n);
 }
 // "−14 LUFS" (a true minus sign, as the page writes it).
 int formatTarget(const void*, float v, char* buf, int n) noexcept
@@ -94,6 +113,10 @@ const MeterParam kParams[] = {
     {"meter.range", enumColumn("RANGE", std::size(kRanges), &formatRange), 0},
     {"meter.hold", enumColumn("PEAK HOLD", std::size(kHolds), &formatHold), 1},
     {"meter.measure", enumColumn("MEASURE", std::size(kMeasure), &formatMeasure), 0},
+    {"meter.source", enumColumn("SOURCE", std::size(kSources), &formatSource), 0},
+    {"meter.field", enumColumn("RANGE", std::size(kRanges), &formatRange), 2},
+    {"meter.zoom", enumColumn("ZOOM", std::size(kZooms), &formatZoom), 0},
+    {"meter.trail", enumColumn("TRAIL", std::size(kTrails), &formatTrail), 1},
 };
 
 template <std::size_t N> float pick(const float (&table)[N], float index) noexcept
@@ -125,5 +148,21 @@ float meterRangeDb(float index) noexcept
 float meterHoldSeconds(float index) noexcept
 {
     return pick(kHoldSeconds, index);
+}
+float meterTrailSeconds(float index) noexcept
+{
+    return pick(kTrailSeconds, index);
+}
+float meterZoomDb(float index) noexcept
+{
+    return pick(kZoomDb, index);
+}
+int meterSourceTap(float index) noexcept
+{
+    return static_cast<int>(pick(kSourceTap, index));
+}
+std::string_view meterSourceName(int tap) noexcept
+{
+    return kSources[static_cast<std::size_t>(std::clamp(2 - tap, 0, 2))];
 }
 } // namespace gui::screens

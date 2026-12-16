@@ -40,6 +40,7 @@ void MasterMeter::prepare(double sampleRate) // rt-ok: message thread (allocates
         blocks_.allocate();
     if (! shortTerms_.allocated())
         shortTerms_.allocate();
+    image_.prepare(fs_);
     active_ = false;
     s_ = {};
     clearProgram();
@@ -55,14 +56,21 @@ void MasterMeter::setField(MasterMeterField f, float v) noexcept
         if (on && ! active_)
             start();
         active_ = on;
+        if (! on)
+            image_.setActive(false);
         break;
     case MasterMeterField::Reset:
         clearProgram();
+        image_.clearProgram();
         ++s_.resets;
         break;
     case MasterMeterField::Pause: s_.paused = on; break;
     case MasterMeterField::PlayingOnly: s_.playingOnly = on; break;
     case MasterMeterField::HoldSeconds: setHold(static_cast<double>(v)); break;
+    case MasterMeterField::Image: image_.setActive(on && active_); break;
+    case MasterMeterField::ImageSource:
+        image_.setTap(std::clamp(static_cast<int>(v + 0.5f), 0, kMeterTaps - 1));
+        break;
     case MasterMeterField::Count: break;
     }
 }
@@ -173,6 +181,8 @@ void MasterMeter::tap(MeterTap t, const float* l, const float* r, int frames) no
         const auto ps = dsp::peakSum(x[c], frames);
         ballistics(tap[static_cast<std::size_t>(c)], frames, ps.peak, static_cast<double>(ps.sumSquares));
     }
+    if (image_.tap() == static_cast<int>(t))
+        image_.process(x[0], x[1], frames, accNow_); // accumulating as of the block before
 }
 
 void MasterMeter::output(const float* l, const float* r, int frames, bool playing) noexcept
@@ -182,6 +192,8 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
     accNow_ = accumulating(playing);
     auto& tap = taps_[static_cast<std::size_t>(MeterTap::Output)];
     const float* x[2] = {l != nullptr ? l : kZeros.data(), r != nullptr ? r : kZeros.data()};
+    if (image_.tap() == static_cast<int>(MeterTap::Output))
+        image_.process(x[0], x[1], frames, accNow_);
     const float fall = fallOver(frames);
     for (int c = 0; c < 2; ++c)
     {
@@ -279,6 +291,8 @@ void MasterMeter::publish(MasterMeterFeed& f) const noexcept
     f = s_;
     f.active = active_;
     f.accumulating = active_ && accNow_;
+    if (image_.active())
+        image_.publish(f.image);
     f.clip = 0;
     for (int t = 0; t < kMeterTaps; ++t)
         for (int c = 0; c < 2; ++c)

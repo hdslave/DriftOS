@@ -24,6 +24,7 @@
 #pragma once
 
 #include "dsp/Loudness.h"
+#include "engine/mix/StereoImage.h"
 
 #include <array>
 #include <cstdint>
@@ -48,6 +49,8 @@ enum class MasterMeterField : std::uint8_t
     PlayingOnly, // value ≥ 0.5: program values accumulate only while the transport plays
     HoldSeconds, // the held peak's time (value seconds, default 2); ≤ 0: held until RESET. The clip lamp holds as long,
                  // at least 2 s
+    Image,       // value ≥ 0.5: STEREO IMAGE is open (measured only while Active too)
+    ImageSource, // value = the MeterTap it looks at
     Count
 };
 
@@ -86,6 +89,7 @@ struct MasterMeterFeed
     // Bit (s − 1) % kRecent: that SHORT TERM covers 3 s that all accumulated. Only those are in SHORT TERM's maximum and
     // LOUDNESS RANGE; in the first 3 s after RESET, PAUSE or a start the window is still filling.
     std::uint16_t recentWhole = 0;
+    StereoImageFeed image {}; // STEREO IMAGE (all zero while its page is closed)
 };
 static_assert(std::is_trivially_copyable_v<MasterMeterFeed>);
 
@@ -107,6 +111,7 @@ public:
 
     // ---- inspection (tests) ----
     const MasterMeterFeed& state() const noexcept { return s_; }
+    StereoImage& image() noexcept { return image_; }
 
 private:
     struct Ballistics
@@ -146,6 +151,7 @@ private:
     std::array<double, kShortTermSteps> ring_ {};
     int ringPos_ = 0, ringValid_ = 0, accRun_ = 0;
     dsp::loudness::LoudnessHistogram blocks_, shortTerms_;
+    StereoImage image_;
 
     MasterMeterFeed s_ {};
 };

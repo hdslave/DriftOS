@@ -10,6 +10,7 @@
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
 #include "gui/screens/mixer/MasterMeterView.h"
+#include "gui/screens/mixer/StereoImageView.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -43,7 +44,9 @@ struct Rig
     std::vector<float> silence = std::vector<float>(engine::kBlockFrames);
     std::array<const float*, engine::Engine::kInputs> in {};
     double now = 0;
-    float level = 0.0f; // a square wave straight into the meter after every engine block
+    bool picture = false; // the page open is STEREO IMAGE
+    float level = 0.0f; // a square wave straight into the meter after every engine block, the right channel
+    float right = 1.0f; // so many times it
 
     Rig()
     {
@@ -75,18 +78,27 @@ struct Rig
                 host.engine().process(io);
                 if (level > 0.0f)
                 {
-                    std::array<float, engine::kBlockFrames> x {};
+                    std::array<float, engine::kBlockFrames> x {}, y {};
                     for (std::size_t i = 0; i < x.size(); ++i)
+                    {
                         x[i] = i / 16 % 2 == 0 ? level : -level;
-                    host.engine().masterMeter().output(x.data(), x.data(), engine::kBlockFrames, true);
+                        y[i] = right * x[i];
+                    }
+                    host.engine().masterMeter().output(x.data(), y.data(), engine::kBlockFrames, true);
                 }
             }
             if (open)
-                router.command({"meter.keepAlive", 0, 0, 0});
+                router.command({picture ? "meter.keepImage" : "meter.keepAlive", 0, 0, 0});
             host.collect();
             bus.flush();
             router.frame(now += 16);
         }
+    }
+    const gui::screens::StereoImageView& image()
+    {
+        const auto* v = static_cast<const gui::screens::StereoImageView*>(router.view(gui::screens::kStereoImageView));
+        REQUIRE(v != nullptr);
+        return *v;
     }
     const gui::screens::MasterMeterView& view()
     {
@@ -186,4 +198,55 @@ TEST_CASE("MASTER METER views: the distribution counts SHORT TERM once it covers
     CHECK(r.view().historyTotal < 10);
     CHECK(counted() == 0);
     CHECK(r.view().distributionMax == 0);
+}
+
+TEST_CASE("MASTER METER views: the stereo image is measured while its page is open", "[meter]")
+{
+    Rig r;
+    r.level = 0.5f;
+    r.right = -0.5f;
+    r.run(20, true); // MASTER METER
+    CHECK(r.view().live);
+    CHECK_FALSE(r.image().live);
+    CHECK_FALSE(r.host.engine().masterMeter().image().active());
+    CHECK(r.image().pointTotal == 0);
+
+    r.picture = true;
+    r.run(60, true);
+    const auto& v = r.image();
+    CHECK(r.view().live); // the loudness goes on behind it
+    CHECK(v.live);
+    CHECK(v.tap == 2); // OUTPUT
+    REQUIRE(v.valid[0]);
+    CHECK(v.correlation[0] < -0.99f);
+    CHECK(v.balanceDb == Catch::Approx(-6.02).margin(0.05)); // RIGHT under LEFT
+    CHECK(v.width == Catch::Approx(150.0).margin(1.0));      // MID 1, SIDE 3
+    CHECK(v.monoDb == Catch::Approx(-10.0).margin(0.1));     // a tenth of the energy
+    CHECK(v.programSeconds == r.view().programSeconds);
+    // The points: those of every engine block (silence) and of the wave after it, a frame in four.
+    CHECK(v.pointsPerSecond == 11025.0f);
+    CHECK(v.pointTotal > 10000);
+    bool wave = false;
+    for (int i = 0; i < v.pointCapacity; ++i)
+    {
+        const auto p = v.points[i];
+        wave = wave || p.l != 0;
+        CHECK(std::abs(p.r + p.l / 2) <= 1);
+    }
+    CHECK(wave);
+
+    r.router.values().set("meter.source", 0, 2.0f); // PRE FILTER: the engine's own silence
+    r.run(60, true);
+    CHECK(r.image().tap == 0);
+    CHECK(r.host.engine().masterMeter().image().tap() == 0);
+    CHECK_FALSE(r.image().valid[0]);
+
+    r.picture = false;
+    r.run(80, true); // back on MASTER METER for 1.3 s
+    CHECK(r.view().live);
+    CHECK_FALSE(r.image().live);
+    CHECK_FALSE(r.host.engine().masterMeter().image().active());
+    const auto kept = r.image().pointTotal;
+    r.run(10, true);
+    CHECK(r.image().pointTotal == kept);
 }

@@ -28,13 +28,12 @@
 #include "gui/screens/mixer/MasterMeterGraph.h"
 #include "gui/screens/mixer/MasterMeterMotion.h"
 #include "gui/screens/mixer/MasterMeterParams.h"
+#include "gui/screens/mixer/MasterMeterParts.h"
 #include "gui/screens/mixer/MasterMeterRamp.h"
 #include "gui/screens/mixer/MasterMeterView.h"
-#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
-#include "gui/widgets/Meter.h"
 
 #include <algorithm>
 #include <array>
@@ -47,16 +46,13 @@ namespace gui::screens
 {
 namespace
 {
+using namespace metering;
 using View = MasterMeterView;
 constexpr float kNone = View::kNone;
 
-// HEADLINE
-constexpr float kTileY = 152, kTileH = 84, kTileGap = 10;
-constexpr float kHeroW = 300, kTileW = (1248 - kHeroW - 4 * kTileGap) / 4;
 // LEVELS
 constexpr RectF kLevels {16, 246, 660, 386};
 constexpr float kPeakKeyX = 284, kRmsKeyX = 356;
-constexpr float kHeadY = 264;                                      // the panels' first row
 constexpr float kScaleRight = 56;                                  // the dB labels' right edge
 // Everything that moves sits on multiples of 8 lpx: whole pixels on the panel (5) and on the canvas, so a moving edge
 // is soft only where it moves.
@@ -66,22 +62,15 @@ constexpr float kPeakW = 12.8f, kPeakGap = 3.2f;                    // the slim 
 constexpr float kNameY = 289, kCapY = 301, kCapH = 14;              // the pair's name; L / R (the clip lamps)
 constexpr float kBarTop = 320, kBarBottom = 568, kMaxY = 592, kRmsY = 614;
 constexpr float kTopDb = 3.0f;                                      // the scale's top (+3 dBFS: overs show)
-constexpr float kCorrX = 624, kCorrW = 24, kPhaseCaution = 0.2f;    // PHASE reads red below −0.2
+constexpr float kCorrX = 624, kCorrW = 24;                           // PHASE
 // HISTORY
 constexpr RectF kHistory {688, 246, 576, 334};
 constexpr float kDistX0 = 696, kDistW = 40, kPlotX0 = 744, kPlotX1 = 1184, kNowX = 1192, kNowW = 16;
 constexpr float kPlotTop = 280, kPlotBottom = 536;
 constexpr float kAboveTargetLu = 9, kBelowTargetLu = 27; // the graph's span around TARGET (the EBU +9 scale's)
-constexpr RectF kReset {1016, 588, 118, 44}, kPause {1146, 588, 118, 44};
+constexpr RectF kPhaseKey {616, 280, 60, 328};                      // a touch on PHASE opens STEREO IMAGE
 constexpr float kAverageLine = 3.2f;                                // SHORT TERM's line: two pixels on the panel
 constexpr std::uint32_t kBandAlpha = 0x12, kTargetAlpha = 0x58;     // TARGET ± 1 LU and TARGET, neutral
-constexpr double kKeepAliveMs = 250;
-
-// `c` at alpha `a`, scaled by c's own alpha: a faded palette (a screen fading in) fades every ink drawn from it.
-std::uint32_t withAlpha(std::uint32_t c, std::uint32_t a) noexcept
-{
-    return ((a * (c >> 24) + 127) / 255) << 24 | (c & 0x00FFFFFFu);
-}
 
 // The page's colours: three gradients (MasterMeterRamp.h), each one ink to the next without a step.
 //   LEVEL (dBFS): the skin's meter colours (the ones MIXER's meters use). Deep green at the scale's bottom, green at
@@ -92,82 +81,9 @@ std::uint32_t withAlpha(std::uint32_t c, std::uint32_t a) noexcept
 //   red above that.
 //   PHASE: green from +0.36 up, yellow at 0, red from −0.36 down.
 constexpr float kYellowUnder = 7.0f, kGreenUnder = 20.0f; // dB under TP CEILING
-float fadeOf(const tokens::Palette& p) noexcept
-{
-    return static_cast<float>(p.text1 >> 24) / 255.0f;
-}
-constexpr std::uint32_t kOpaque = 0xFFFFFFFFu; // an image as it is
-std::uint32_t opacityOf(const tokens::Palette& p) noexcept
-{
-    return theme::withOpacity(kOpaque, fadeOf(p));
-}
-// One surface pixel in canvas lpx.
-float pixelOf(const UiContext& ctx) noexcept
-{
-    return 1.0f / std::max(ctx.textScale, 0.25f);
-}
-float snapped(float v, float px) noexcept
-{
-    return std::round(v / px) * px;
-}
 std::uint32_t momentaryInk(const tokens::Palette& p) noexcept
 {
     return withAlpha(p.text1, 0x48u);
-}
-// An empty lane: a neutral well a little off the panel's face.
-std::uint32_t laneInk(const tokens::Palette& p) noexcept
-{
-    const auto face = draw::plotPanelInk(p);
-    return (face & 0xFF000000u) | (theme::mix(face, p.surface3, p.outlined ? 0.45f : 0.6f) & 0x00FFFFFFu);
-}
-// The lit part of a column from `y` down to the lane's bottom. An image covers whole pixels, so it starts at the next
-// one and the part pixel above it is a fill: the edge moves by fractions of a pixel.
-void litColumn(DrawList& dl, float px, RectF lane, float y, const MasterMeterRamp& ramp, float fade)
-{
-    y = std::max(y, lane.y);
-    if (lane.bottom() - y < 0.02f * px)
-        return;
-    const auto at = [&](float v) { return (v - lane.y) / lane.h; };
-    const float whole = std::min(std::ceil(y / px - 0.01f) * px, lane.bottom());
-    if (whole - y > 0.01f * px)
-        dl.fill({lane.x, y, lane.w, whole - y}, theme::withOpacity(ramp.litInk(at(y)), fade));
-    if (lane.bottom() > whole)
-        dl.image({lane.x, whole, lane.w, lane.bottom() - whole}, ramp.lit(at(whole)),
-                 theme::withOpacity(kOpaque, fade));
-}
-bool none(float v) noexcept
-{
-    return v <= kNone + 1;
-}
-// One decimal with a true minus sign ("−12.8"); `plus` writes "+0.8" for a positive value; −0.04 prints 0.0.
-void number(char* buf, std::size_t n, float v, bool plus = false)
-{
-    const float r = std::round(v * 10.0f) / 10.0f;
-    if (r < 0.0f)
-        std::snprintf(buf, n, "\xE2\x88\x92%.1f", static_cast<double>(-r));
-    else
-        std::snprintf(buf, n, plus && r > 0.0f ? "+%.1f" : "%.1f", static_cast<double>(r));
-}
-// A level in dB: "--" before anything was measured, "−∞" for silence while measuring.
-void level(char* buf, std::size_t n, float v, bool live)
-{
-    if (none(v))
-        std::snprintf(buf, n, "%s", live ? "\xE2\x88\x92\xE2\x88\x9E" : "--");
-    else
-        number(buf, n, v);
-}
-float capHeight(TextStyleId s) noexcept
-{
-    return 0.72f * theme::textStyle(s).size;
-}
-// A number and its unit on one baseline.
-void valueUnit(DrawList& dl, const UiContext& ctx, float x, float cy, TextStyleId style, std::uint32_t ink,
-               std::string_view text, std::string_view unit, std::uint32_t unitInk)
-{
-    dl.text(x, CapMid {cy}, Align::Left, style, ink, text);
-    const float w = ctx.measure(style, text);
-    const float unitCy = cy + (capHeight(style) - capHeight(TextStyleId::Label)) / 2;
-    dl.text(x + w + 8, CapMid {unitCy}, Align::Left, TextStyleId::Label, unitInk, unit);
 }
 
 // What the page reads besides the view: the knobs.
@@ -215,7 +131,7 @@ public:
         headline(dl, ctx, view, s);
         levels(dl, ctx, view, s);
         history(dl, ctx, view, s);
-        footer(dl, ctx, view);
+        footer(dl, ctx, {Page::Levels, view.live, view.accumulating, view.paused, view.programSeconds});
     }
 
     bool dirty(double nowMs) const override
@@ -231,10 +147,9 @@ public:
         if (host_ == nullptr || ! touch::isTouch(e) || e.value != touch::kDown)
             return false;
         const float x = touch::x(e), y = touch::y(e);
-        const char* id = contains(kReset, x, y) ? "meter.reset" : contains(kPause, x, y) ? "meter.pause" : nullptr;
-        if (id == nullptr)
-            return false;
-        host_->command({id});
+        if (! contains(kPhaseKey, x, y))
+            return footerTouch(*host_, Page::Levels, x, y);
+        host_->open("mixer.image");
         return true;
     }
 
@@ -248,34 +163,6 @@ private:
     }
 
     // ---- HEADLINE ----------------------------------------------------------------------------------------------
-    struct Tile
-    {
-        std::string_view caption, aside;
-        const char* value;
-        std::string_view unit;
-        std::uint32_t ink;
-        const char* status;
-        std::uint32_t statusInk;
-        std::uint32_t rail = 0; // the reading's zone, a bar down the tile's left edge (0: none)
-    };
-    static void tile(DrawList& dl, const UiContext& ctx, RectF r, const Tile& t, bool hero)
-    {
-        const auto& p = ctx.palette;
-        draw::plotPanel(dl, p, r, tokens::radiusM);
-        if (hero)
-            dl.fill(r, withAlpha(p.text1, 0x0Cu), tokens::radiusM);
-        if (t.rail != 0)
-            dl.fill({r.x + 5, r.y + 12, 4, r.h - 24}, t.rail, 2);
-        dl.text(r.x + 16, CapMid {r.y + 15}, Align::Left, TextStyleId::Label, hero ? p.text1 : p.text2, t.caption);
-        if (! t.aside.empty())
-            dl.text(r.right() - 16, CapMid {r.y + 15}, Align::Right, TextStyleId::Label, p.text3, t.aside);
-        valueUnit(dl, ctx, r.x + 16, r.y + (hero ? 42 : 43), hero ? TextStyleId::ValueL : TextStyleId::Value, t.ink,
-                  t.value, t.unit, p.text2);
-        if (t.status != nullptr && t.status[0] != '\0')
-            dl.text(r.x + 16, CapMid {r.y + 71}, Align::Left, hero ? TextStyleId::BodyStrong : TextStyleId::Label,
-                    t.statusInk, t.status);
-    }
-
     static void headline(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s)
     {
         const auto& p = ctx.palette;
@@ -359,29 +246,19 @@ private:
             }
         }
 
-        float x = 16;
-        const auto next = [&](float w) {
-            const RectF r {x, kTileY, w, kTileH};
-            x += w + kTileGap;
-            return r;
-        };
         const auto rail = [&](float lufs) { return none(lufs) ? 0u : zoneInk(p, lufs, s); };
-        tile(dl, ctx, next(kHeroW),
+        tile(dl, ctx, 0,
              {"INTEGRATED", aside[0], value[0], "LUFS", none(v.integrated) ? p.text3 : integratedInk, status[0],
-              integratedStatusInk, rail(v.integrated)},
-             true);
-        tile(dl, ctx, next(kTileW),
-             {"SHORT TERM", "3 S", value[1], "LUFS", loudInk(v.shortTerm), status[1], p.text2, rail(v.shortTerm)},
-             false);
-        tile(dl, ctx, next(kTileW),
-             {"MOMENTARY", "0.4 S", value[2], "LUFS", loudInk(v.momentary), status[2], p.text2, rail(v.momentary)},
-             false);
-        tile(dl, ctx, next(kTileW),
-             {"LOUDNESS RANGE", "", value[3], "LU", v.rangeValid ? p.text1 : p.text3, status[3], p.text2}, false);
-        tile(dl, ctx, next(kTileW),
+              integratedStatusInk, rail(v.integrated)});
+        tile(dl, ctx, 1,
+             {"SHORT TERM", "3 S", value[1], "LUFS", loudInk(v.shortTerm), status[1], p.text2, rail(v.shortTerm)});
+        tile(dl, ctx, 2,
+             {"MOMENTARY", "0.4 S", value[2], "LUFS", loudInk(v.momentary), status[2], p.text2, rail(v.momentary)});
+        tile(dl, ctx, 3,
+             {"LOUDNESS RANGE", "", value[3], "LU", v.rangeValid ? p.text1 : p.text3, status[3], p.text2});
+        tile(dl, ctx, 4,
              {"TRUE PEAK MAX", "", value[4], "dBTP", tpInk, status[4], tpStatusInk,
-              none(v.truePeakMaxDb) ? 0u : tpStatusInk},
-             false);
+              none(v.truePeakMaxDb) ? 0u : tpStatusInk});
     }
 
     // ---- LEVELS ------------------------------------------------------------------------------------------------
@@ -396,8 +273,7 @@ private:
     void setRamps(const tokens::Palette& p, const Settings& s) const
     {
         using Stop = MasterMeterRamp::Stop;
-        const auto& m = p.customTrackColours ? (p.driftos ? tokens::driftos : theme::classicMixer)
-                                             : (p.outlined ? tokens::lightContrast : tokens::dark);
+        const auto& m = meterInks(p);
         const float deep = p.outlined ? 0.8f : 0.6f; // the scale's far end
         const auto level = [&](float db) { return levelT(db, s.bottomDb); };
         const auto yellow = blendInk(m.meterMid, m.meterHigh, 0.1f);
@@ -409,8 +285,7 @@ private:
         loudness_.set(std::array {Stop {0.0f, blendInk(p.warn, p.rec, 0.7f)}, Stop {lu(3.5f), p.warn},
                                   Stop {lu(1.0f), p.play}, Stop {lu(-1.0f), p.play}, Stop {lu(-10.0f), p.accent},
                                   Stop {1.0f, shadeInk(p.accent, deep, 0.8f)}});
-        phase_.set(std::array {Stop {0.0f, m.meterLow}, Stop {0.32f, m.meterLow}, Stop {0.5f, yellow},
-                               Stop {0.68f, m.meterHigh}, Stop {1.0f, m.meterHigh}});
+        setPhaseRamp(phase_, p);
     }
 
     void levels(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s) const
@@ -614,34 +489,19 @@ private:
     void correlation(DrawList& dl, const UiContext& ctx, const View& v) const
     {
         const auto& p = ctx.palette;
-        const float px = pixelOf(ctx), fade = fadeOf(p);
         const RectF well {kCorrX, kBarTop, kCorrW, kBarBottom - kBarTop};
-        dl.text(well.x + well.w / 2 + 4, CapMid {kNameY}, Align::Centre, TextStyleId::Label, p.text1, "PHASE");
-        const float mid = well.y + well.h / 2, half = well.h / 2 - 2 * px;
-        dl.fill(well, laneInk(p));
-        const float lx = well.right() + 6;
+        const float cx = well.x + well.w / 2 + 4, lx = well.right() + 6;
+        dl.text(cx, CapMid {kNameY}, Align::Centre, TextStyleId::Label, p.text1, "PHASE");
         dl.text(lx, CapMid {well.y + 6}, Align::Left, TextStyleId::Label, p.text3, "+1");
-        dl.text(lx, CapMid {mid}, Align::Left, TextStyleId::Label, p.text3, "0");
+        dl.text(lx, CapMid {well.y + well.h / 2}, Align::Left, TextStyleId::Label, p.text3, "0");
         dl.text(lx, CapMid {well.bottom() - 6}, Align::Left, TextStyleId::Label, p.text3, "\xE2\x88\x92" "1");
+        phaseColumn(dl, p, pixelOf(ctx), well, motion_.correlation(), v.correlationValid, phase_);
         char t[40];
-        auto ink = p.text3;
+        std::snprintf(t, sizeof t, "--");
         if (v.correlationValid)
-        {
-            const float y = mid - motion_.correlation() * half, at = (y - well.y) / well.h;
-            dl.fill({well.x, std::min(mid, y), well.w, std::abs(y - mid)},
-                    theme::withOpacity(phase_.litInk(at), fade));
-            dl.fill({well.x, y - 1.5f * px, well.w, 3 * px}, theme::withOpacity(phase_.litInk(at), fade));
-            const float r = std::round(std::clamp(v.correlation, -1.0f, 1.0f) * 100.0f) / 100.0f;
-            if (r < 0)
-                std::snprintf(t, sizeof t, "\xE2\x88\x92%.2f", static_cast<double>(-r));
-            else
-                std::snprintf(t, sizeof t, r > 0 ? "+%.2f" : "%.2f", static_cast<double>(r));
-            ink = v.correlation < -kPhaseCaution ? p.rec : p.text1;
-        }
-        else
-            std::snprintf(t, sizeof t, "--");
-        dl.fill({well.x, snapped(mid - px / 2, px), well.w, px}, withAlpha(p.text1, 0x70u));
-        dl.text(well.x + well.w / 2 + 4, CapMid {kMaxY}, Align::Centre, TextStyleId::ValueS, ink, t);
+            correlationText(t, sizeof t, v.correlation);
+        const auto ink = ! v.correlationValid ? p.text3 : v.correlation < kPhaseCaution ? p.rec : p.text1;
+        dl.text(cx, CapMid {kMaxY}, Align::Centre, TextStyleId::ValueS, ink, t);
     }
 
     // ---- HISTORY -----------------------------------------------------------------------------------------------
@@ -830,30 +690,6 @@ private:
         const float ty = snapped(lufsY(s.target, s) - px / 2, px);
         dl.fill({well.x - 4, ty, 4, px}, withAlpha(p.text1, kTargetAlpha));
         dl.fill({well.right(), ty, 4, px}, withAlpha(p.text1, kTargetAlpha));
-    }
-
-    // ---- FOOTER: the state, RESET, PAUSE ----------------------------------------------------------------------
-    static void footer(DrawList& dl, const UiContext& ctx, const View& v)
-    {
-        const auto& p = ctx.palette;
-        const char* state = ! v.live              ? "STARTING"
-                            : v.paused            ? "PAUSED"
-                            : ! v.accumulating    ? "WAITING FOR PLAY"
-                                                  : "MEASURING";
-        const auto ink = ! v.live ? p.text3 : v.paused ? p.text2 : ! v.accumulating ? p.warn : p.play;
-        const long total = static_cast<long>(v.programSeconds);
-        char t[64];
-        if (total >= 3600)
-            std::snprintf(t, sizeof t, "%ld:%02ld:%02ld", total / 3600, (total / 60) % 60, total % 60);
-        else
-            std::snprintf(t, sizeof t, "%02ld:%02ld", total / 60, total % 60);
-        const float cy = kReset.y + kReset.h / 2;
-        dl.fill({kHistory.x + 14, cy - 5, 10, 10}, ink, 5);
-        dl.text(kHistory.x + 32, CapMid {cy}, Align::Left, TextStyleId::BodyStrong, ink, state);
-        const float x = kHistory.x + 32 + ctx.measure(TextStyleId::BodyStrong, state) + 14;
-        dl.text(x, CapMid {cy}, Align::Left, TextStyleId::ValueS, p.text1, t);
-        Button::draw(dl, ctx, kReset, {"RESET"});
-        Button::draw(dl, ctx, kPause, {"PAUSE", v.paused ? ButtonStyle::Primary : ButtonStyle::Plain});
     }
 
     ScreenHost* host_ = nullptr;
