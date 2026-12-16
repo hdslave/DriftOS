@@ -5,10 +5,11 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
   For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
 - **Pull requests:** small, focused changes with tests are easiest to review. Branch and PR CI runs lint, the CLAP SDK
-  check, focused app, plug-in and sync tests, boot smoke tests, and the unit build and stick packager. Headless CI
-  also checks project recovery, interchange, audio files and queue counters. The stick job checks the executable
-  and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version tags and manual CI runs
-  also run the full host and ARM test suites. For local unit checks, run `scripts/unit-build.sh`
+  check, focused app, plug-in and sync tests, boot smoke tests, a Linux Release build, and the unit build and stick
+  packager. Headless CI also checks project recovery, interchange, audio files and queue counters. The stick job
+  checks the executable and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version tags and
+  manual CI runs also run the full host and ARM test suites. In the sanitizer builds (`linux-gcc`, `headless`), a
+  sanitizer report fails the test that triggers it. For local unit checks, run `scripts/unit-build.sh`
   followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.

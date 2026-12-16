@@ -400,7 +400,8 @@ private:
             return -1;
         return s.takeTrack.load(std::memory_order_relaxed) & (base::kTracks - 1);
     }
-    // A pad hit (PLAY / TRACK pad mode; the pad controller already selected its track). SHIFT + pad only selects.
+    // A pad hit (the screen takes the pads, so the pad modes never see them: it selects the pad's track itself).
+    // SHIFT + pad only selects (the shell does, on false).
     bool padHit(int pad)
     {
         if (host_->state().shift)

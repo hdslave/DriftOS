@@ -15,13 +15,13 @@
 //              that takes the pads still gets them (SAMPLING/EDIT records: hold TRACK there to select). SHIFT + pad
 //              still pauses that track
 //   TRACK held (SILENT) pad n selects track n the same way from any mode, also on a screen that takes the pads; the
-//              screen stays (it follows the selection, as for any selection; one that keeps its track, such as a
-//              running take or a plug-in page, keeps it) and so does the pad mode. SCENE MANAGER, which follows the
-//              pads, gets the press too (the shell notes the hit time there). A TRACK press with no other press during
-//              it is the mode key, on its release (IMMEDIATELY) or after the hold time (OVER 1sec); a pad later in that
-//              hold puts back the mode the press found, unless another mode key has switched since. Any pad press
-//              counts, whichever chord takes it. SLICE still ends when the track selected is a MIDI / AS-1 / PLUGIN
-//              track (manual p.49)
+//              screen stays (it follows the selection, as for any selection; a running take and a track device's XY
+//              PAD keep their track, and a plug-in page moves only to another PLUGIN track) and so does the pad mode.
+//              SCENE MANAGER, which follows the pads, gets the press too (the shell notes the hit time there). A TRACK
+//              press with no other press during it is the mode key, on its release (IMMEDIATELY) or after the hold
+//              time (OVER 1sec); a pad later in that hold puts back the mode the press found, unless another mode key
+//              has switched since. Any pad press counts, whichever chord takes it. SLICE still ends when the track
+//              selected is a MIDI / AS-1 / PLUGIN track (manual p.49), not a frozen PLUGIN track (it plays its print)
 //   return     (SILENT) a temporary mode (MUTE, SLICE, SCALE) turned off, by its lit key or by SLICE ending on a note
 //              track, returns to the TRACK or PLAY it was entered from (the base), not always to PLAY; switching from
 //              one temporary mode to another keeps the base. The base lasts for the session only

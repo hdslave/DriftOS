@@ -8,14 +8,16 @@
 //   - TIME STRETCH WAVE: SHIFT shows the WAVE page (POSITION, SCAN, FRAME SIZE, MORPH, DETUNE, TONE; all but FRAME SIZE
 //     lockable while a step is held), and the waveform shades the frame the sounding note plays nearest its position.
 //   - START / LOOP START / LENGTH are always stored in sample frames (the engine's unit); END = START + LENGTH.
-//     GRID SNAP snaps a dragged START / LOOP START / END flag to the drawn slice grid (the equal grid of N =
-//     gridCount, or the moved / added points, SLC-011), PLY-004.
+//     GRID SNAP snaps START / LOOP START / END to the drawn slice grid (the equal grid of N = gridCount, or the
+//     moved / added points, SLC-011), PLY-004: a dragged flag to the nearest grid point, a turn of its knob (any
+//     speed, coarse or SHIFT fine) to the next grid point that way; END may reach the sample end.
 //   - The active cursor is the flag whose value changed last (encoder, lock or drag); the rotary zooms in time about
 //     it, SHIFT + rotary zooms vertically (UI-237); a tap on the overview moves the window (M p.36); a drag on a flag
 //     moves it with snapping (UI-209).
 //   - While a step is held, locked S / L / E positions show as mod ghost flags (UID-707).
 // v2: the sample comes from the "samples" view, the slice grid from "slices" (gui/screens/setslice/SliceView.h).
-// v1's playback.gridSnap has no catalogue row yet: GRID SNAP reads OFF until the domain provides the key.
+// GRID SNAP ("playback.gridSnap") is a per scene × track session value of the app's track area
+// (app/views/track/TrackMisc.cpp), OFF at start and not saved, as in v1.
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 
@@ -92,6 +94,32 @@ public:
     {
         const float s = stretch();
         return s == kStretchGrain ? &kGrainStrip : (s == kStretchWave ? &kWaveStrip : nullptr);
+    }
+
+    // GRID SNAP on: a turn of START / LOOP START / LENGTH moves its flag (START, LOOP START, END = START + LENGTH)
+    // from grid point to grid point, like a drag (PLY-004). The turn's usual step (coarse, SHIFT fine, any speed)
+    // gives the target, and the flag lands on the first grid point at or past it in the turn's direction, always
+    // beyond the point it left, so a small or fine turn still moves one point. A held step keeps the locks' own turn.
+    bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
+    {
+        if (column0 < 1 || column0 > 3 || host_ == nullptr || grainPage() || detents == 0 ||
+            host_->state().stepHeld > 0)
+            return false;
+        const auto m = model();
+        if (! m.gridSnap || m.frames <= 0)
+            return false;
+        const int k = column0 - 1; // 0 START, 1 LOOP START, 2 END
+        const std::int64_t from = k == 0 ? m.start : k == 1 ? m.loopStart : m.end;
+        const float value = k == 2 ? static_cast<float>(m.end - m.start) : static_cast<float>(from);
+        const std::int64_t target =
+            (k == 2 ? m.start : 0) + static_cast<std::int64_t>(spec.step(value, detents, fine));
+        // END stays after START: a turn down past it stops on the first grid point after START.
+        const std::int64_t to = gridStep(from, target, detents > 0, m, k == 2, k == 2 ? m.start : -1);
+        if (to < 0)
+            return true; // no grid point that way: the flag stays
+        active_ = k;
+        moveCursor(k, to, m);
+        return true;
     }
 
     // Turning past GRID SNAP gives the rotary back to waveform zoom only when there is a sample.
@@ -245,6 +273,39 @@ private:
         const auto g = std::clamp<std::int64_t>(std::llround(static_cast<double>(f) * n / static_cast<double>(m.frames)),
                                                 end ? 1 : 0, end ? n : n - 1);
         return g * m.frames / n;
+    }
+    // The grid points a flag may sit on (the ones snapFrame picks from): START / LOOP START from the first point up to
+    // the last before the sample end, END from the second point up to the sample end.
+    template <typename Fn> static void forGrid(const WaveformModel& m, bool end, Fn&& fn)
+    {
+        if (m.slicePoints.size() >= 2)
+        {
+            for (std::size_t k = end ? 1 : 0, last = m.slicePoints.size() - (end ? 1 : 2); k <= last; ++k)
+                fn(m.slicePoints[k]);
+            return;
+        }
+        const int n = std::max(1, m.gridCount);
+        for (int g = end ? 1 : 0; g <= (end ? n : n - 1); ++g)
+            fn(static_cast<std::int64_t>(g) * m.frames / n);
+    }
+    // The grid point a turn lands on: the first at or past `target` in the turn's direction and strictly beyond
+    // `from` and above `floor` (the last one that way when `target` is past it), −1 when there is none that way.
+    static std::int64_t gridStep(std::int64_t from, std::int64_t target, bool up, const WaveformModel& m, bool end,
+                                 std::int64_t floor) noexcept
+    {
+        std::int64_t reach = -1, beyond = -1; // the point nearest to target past it; the farthest point beyond from
+        forGrid(m, end, [&](std::int64_t g) {
+            if ((up ? g <= from : g >= from) || g <= floor)
+                return;
+            if (up ? g >= target : g <= target)
+            {
+                if (reach < 0 || (up ? g < reach : g > reach))
+                    reach = g;
+            }
+            else if (beyond < 0 || (up ? g > beyond : g < beyond))
+                beyond = g;
+        });
+        return reach >= 0 ? reach : beyond;
     }
     float zoomLevel() const noexcept
     {
