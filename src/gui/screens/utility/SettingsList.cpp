@@ -192,7 +192,6 @@ constexpr RowSpec kPadRows[] = {
 constexpr RowSpec kStripRows[] = {
     {kAction, "USER1 SETTING", {}, "utility.touchStrip.user1"},
     {kAction, "USER2 SETTING", {}, "utility.touchStrip.user2"},
-    {kValue, "USER2 XY FX", "ribbon.user2Xy"}, // own: USER2 plays the current XY FX
     {kValue, "PITCH RANGE", "settings.pitchRange"},
     {kValue, "PITCH MODE", "ribbon.pitchMode"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},
@@ -200,6 +199,7 @@ constexpr RowSpec kStripRows[] = {
     {kValue, "REPEAT PRIORITY", "ribbon.repeatPriority"},
     {kValue, "REPEAT VELOCITY", "ribbon.repeatVelocity"}, // own: PRESSURE / FIXED
     {kValue, "SCRATCH LAW", "ribbon.scratchLaw"},
+    {kValue, "USER2 XY FX", "ribbon.user2Xy"}, // own: USER2 plays the current XY FX
 };
 // Own design (model/AftertouchLaw.h): how pad pressure feels; RELEASE is the project's (saved with it).
 constexpr RowSpec kAftertouchFeelRows[] = {
