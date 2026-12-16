@@ -97,8 +97,10 @@ public:
     static std::uint32_t helperPart(std::uint32_t busy, std::uint32_t allowed) noexcept;
 
     // Adaptive split (public for the tests). When the helper starts on a plug-in unit, which the audio thread cannot
-    // take back: its wake-up, not measured on a unit yet (the helper's pinned_forks and helper wait show it), so
-    // counted generously. When it starts on shared tracks. A unit changes thread only for a block this much shorter.
+    // take back: its wake-up. Measured on an SP-16 (2026-12-15, 333,690 wakes in a dense pattern): bell to running
+    // p50 14 / p99 30 / p99.9 49 / max 68 us, work published to the helper's claim p99.9 49 / max 74 us; so about one
+    // wake in a thousand takes longer than counted. When it starts on shared tracks. A unit changes thread only for a
+    // block this much shorter.
     static constexpr unsigned kHelperStartUs = 50, kHandoffUs = 15, kPluginMoveUs = 100;
     struct UnitCost
     {
