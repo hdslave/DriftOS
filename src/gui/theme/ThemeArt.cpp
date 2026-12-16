@@ -228,7 +228,8 @@ struct PrintCrops
              static_cast<std::uint16_t>(h),
              static_cast<std::uint16_t>(kPrintW),
              ++serial,
-             {}};
+             {},
+             true};
         return c;
     }
 };
@@ -241,7 +242,7 @@ void drawFlare(DrawList& dl, RectF bounds)
         const auto words = static_cast<std::size_t>(freesp16_flare_end - freesp16_flare_begin);
         if (words != static_cast<std::size_t>(kPanelW) * kPanelH)
             return Image {};
-        return Image {freesp16_flare_begin, kPanelW, kPanelH, kPanelW, 1, {}};
+        return Image {freesp16_flare_begin, kPanelW, kPanelH, kPanelW, 1, {}, true};
     }();
     dl.image(bounds, flare);
 #else
@@ -264,7 +265,7 @@ void drawSelectionInk(DrawList& dl, RectF bounds, std::uint32_t ink)
 void drawKnobWash(DrawList& dl, RectF bounds)
 {
     static const std::vector<std::uint32_t> pixels = knobWash();
-    static const Image wash {pixels.data(), kWashW, kWashH, kWashW, 1, {}};
+    static const Image wash {pixels.data(), kWashW, kWashH, kWashW, 1, {}, true};
     dl.image(bounds, wash);
 }
 } // namespace gui::theme
