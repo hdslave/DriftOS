@@ -32,9 +32,10 @@ mode's SHIFT + ALL), LENGTH its gate in steps (the MidiLength lock; the track's 
 pitch (an octave, fine a semitone, per detent; a chord member's NOTE lock holds its offset from the root).
 
 - `seq.rollAdd` — a = track, b = step 0–127, c = pitch 0–127: the pitch sounds on the step (an empty or PARAM step gets
-a trigger of the entry type — PARAM entry voices FULL — and a NOTE lock; a sounding step takes it as a chord member
-when a slot is free). One undo step. False when the pitch already sounds there, the step is full (an AS-1 track's
-second note), or the step is silenced by a MidiVelocity lock of 0.
+a trigger of the entry type — PARAM entry voices FULL — and a NOTE lock, a trigger silenced by a MidiVelocity lock of 0
+the NOTE lock; the voiced step loses any NOTE2–4 lock and a MidiVelocity lock of 0. A sounding step takes the pitch as a
+chord member when a slot is free). One undo step. False when the pitch already sounds there or the step is full (an
+AS-1 track's second note). The screen refuses a silenced step ("Step silenced").
 - `seq.rollMove` — a = track, b = from step, c = to step: the trigger and its locks move to an empty step. One undo
 step; consecutive moves coalesce. False when the target holds a trigger; the target's own locks give way to the moved
 ones.

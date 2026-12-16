@@ -204,3 +204,43 @@ TEST_CASE("domain: ROLL moves a note onto a step with leftover locks; the moved 
     REQUIRE(bus.undo());
     CHECK(pat(bus) == before);
 }
+
+TEST_CASE("domain: ROLL re-adds a note without leftover chord notes or a zero velocity", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::Midi;
+    pat(bus).cells[5][4].trig = model::Trig::Param; // a PARAM step left with chord locks and velocity OFF
+    pat(bus).setLock({4, 5, model::LockSlot::Note2, 4.0, {}});
+    pat(bus).setLock({4, 5, model::LockSlot::Note3, 7.0, {}});
+    pat(bus).setLock({4, 5, model::LockSlot::MidiVelocity, 0.0, {}});
+    pat(bus).setLock({4, 5, model::LockSlot::MidiLength, 2.0, {}}); // a lock the note keeps
+    pat(bus).setLock({9, 5, model::LockSlot::Note4, 12.0, {}}); // an empty step's leftover chord lock
+    pat(bus).setLock({9, 5, model::LockSlot::MidiVelocity, 90.0, {}}); // a velocity the note keeps
+    const auto before = pat(bus);
+
+    REQUIRE(domain::addStepNote(bus, kAt, 4, 62, model::Trig::Full));
+    int n = 0;
+    auto notes = sounding(bus, 4, n);
+    REQUIRE(n == 1);
+    CHECK(notes[0].pitch == 62);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 4) == 100);
+    CHECK(pat(bus).lock(4, 5, model::LockSlot::MidiLength) != nullptr);
+
+    REQUIRE(domain::addStepNote(bus, kAt, 9, 65, model::Trig::Full));
+    notes = sounding(bus, 9, n);
+    REQUIRE(n == 1);
+    CHECK(notes[0].pitch == 65);
+    CHECK(domain::stepNoteVelocity(pat(bus), trk(bus).midi, 5, 9) == 90);
+
+    pat(bus).cells[5][12] = full(); // a trigger silenced by its velocity lock takes the note and sounds
+    pat(bus).setLock({12, 5, model::LockSlot::MidiVelocity, 0.0, {}});
+    pat(bus).setLock({12, 5, model::LockSlot::Note2, 3.0, {}});
+    REQUIRE(domain::addStepNote(bus, kAt, 12, 70, model::Trig::Full));
+    notes = sounding(bus, 12, n);
+    REQUIRE(n == 1);
+    CHECK(notes[0].pitch == 70);
+
+    while (bus.history().undoDepth() > 0)
+        REQUIRE(bus.undo());
+    CHECK(pat(bus) == before);
+}

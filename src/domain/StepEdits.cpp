@@ -371,15 +371,25 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
         if (notes[static_cast<std::size_t>(k)].pitch == pitch)
             return false; // already sounds there
     model::Pattern next = now;
-    if (! sounding) // empty or PARAM: voice the step (its locks voice with it)
+    if (n == 0) // empty, PARAM or silenced: voice the step (its other locks voice with it)
     {
         auto& nc = next.cells[t][static_cast<std::size_t>(step)];
-        nc = model::StepCell {};
-        nc.trig = entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
-        nc.velocity = 100;
+        if (! sounding)
+        {
+            nc = model::StepCell {};
+            nc.trig = entry == model::Trig::Half ? model::Trig::Half : model::Trig::Full;
+            nc.velocity = 100;
+        }
         next.setLock(model::StepLock {static_cast<std::uint8_t>(step), static_cast<std::uint8_t>(t),
                                       model::LockSlot::MidiNote, static_cast<double>(pitch),
                                       model::LockChange::Revert});
+        // The new note starts from the track's chord and velocity: a leftover NOTE2–4 lock would add keys the tap
+        // never placed, and a MidiVelocity lock of 0 would keep the step silent.
+        for (const auto slot : kChordLocks)
+            next.clearLock(step, static_cast<int>(t), slot);
+        if (const auto* vel = next.lock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
+            vel != nullptr && std::lround(vel->value) == 0)
+            next.clearLock(step, static_cast<int>(t), model::LockSlot::MidiVelocity);
     }
     else
     {
