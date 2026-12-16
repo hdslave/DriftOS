@@ -127,6 +127,7 @@ private:
         int frame = -1;
     };
     void queueStart(notes::NoteEvent, Start) noexcept;
+    mod::Mode2000Note mode2000Note(const Start&) const noexcept; // 2000 MODE: the note's length and pitch
     void startPendingThrough(int frame) noexcept;
     void releasePending(std::int32_t noteId) noexcept;
 

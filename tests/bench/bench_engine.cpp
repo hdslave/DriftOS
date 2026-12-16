@@ -7,6 +7,7 @@
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
@@ -650,6 +651,27 @@ BENCH(engine_16_voices, 111000)
     Io io;
     {
         engine::bridge::EngineBridge b(*e);
+        voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+// 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation (the scalar kernel) instead of
+// Hermite (base::simd). The budget is engine_16_voices', until the unit measures this one.
+BENCH(engine_16_voices_2000, 111000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        b.setParam(ParamId::ProjectMode2000, base::Scope::project(), 1.0f); // before the notes start
         voices(*e, b, buf, 1, io);
         state.run([&] {
             e->process(io.io);

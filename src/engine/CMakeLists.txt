@@ -35,6 +35,7 @@ app_module(engine
         mod/AmpEnvelopeKernels.cpp
         mod/AmpEnvelopeParams.cpp
         mod/AmpEnvelopeTables.cpp
+        mod/Mode2000AmpEnvelope.cpp
         mod/Lfo.cpp
         mod/LfoStage.cpp
         mod/ModMatrix.cpp

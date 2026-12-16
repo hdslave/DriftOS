@@ -186,6 +186,25 @@ TEST_CASE("voice.hermite: the copy fast path equals the interpolated path at rat
         CHECK(a[static_cast<std::size_t>(i)] == c[static_cast<std::size_t>(i)]);
 }
 
+TEST_CASE("voice.linear: the copy fast path equals the interpolated path at rate ±1", "[voice][interp][mode2000]")
+{
+    // 2000 MODE plays unpitched notes through the copy path (VoiceHead): it must be what linear reads there.
+    const auto l = noise(300, 5);
+    voicetest::TestBuffer b(l);
+    const float* src[1] = {b.channel(0)};
+    std::vector<float> a(64), c(64);
+    float* da[1] = {a.data()};
+    float* dc[1] = {c.data()};
+    k::copy(src, 1, 20, 1, dc, 64);
+    k::scalar::linear(src, 1, k::toFixed(20.0), k::kOne, da, 64);
+    for (int i = 0; i < 64; ++i)
+        CHECK(a[static_cast<std::size_t>(i)] == c[static_cast<std::size_t>(i)]);
+    k::copy(src, 1, 250, -1, dc, 61);
+    k::scalar::linear(src, 1, k::toFixed(250.0), -k::kOne, da, 61);
+    for (int i = 0; i < 61; ++i)
+        CHECK(a[static_cast<std::size_t>(i)] == c[static_cast<std::size_t>(i)]);
+}
+
 TEST_CASE("voice.interp: Interpolator::render returns the new position and reads zero outside the buffer",
           "[voice][interp]")
 {
