@@ -9,7 +9,7 @@ namespace plugin::clap
 PluginScreen::PluginScreen(Instance& instance) : inst_(instance)
 {
     ext_ = screenV2(inst_);
-    v1_ = ext_ == nullptr ? screenV1(inst_) : nullptr;
+    v1_ = screenV1(inst_);
     dirty_.resize(SIXTEEN_SCREEN_MAX_DIRTY);
 }
 
