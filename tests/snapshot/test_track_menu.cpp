@@ -542,3 +542,26 @@ TEST_CASE("snapshot.track_menu: the LFO card's SPEED shows the SYNC division, as
     fx.values.set("lfo.speed", scope, lfo::syncDivisionKnob(13));
     CHECK(speed() == "1/2");
 }
+
+TEST_CASE("snapshot.track_menu: in 2000 MODE the AMP ENVELOPE thumbnail shows the 2000's times", "[snapshot][mode2000]")
+{
+    namespace env = params::display::ampenv;
+    AmpCard f;
+    f.set("env.hold", 128);
+    f.set("env.release", 0);
+    f.set("env.attack", 110); // DriftOS 7.27 s; the 2000's 5000 ms, whose rate (1 a frame) lasts 2978 ms
+    const auto at = [](const EnvThumb& e, double seconds)
+    {
+        const auto range = env::stageRange(env::EnvStage::Attack);
+        return static_cast<double>(e.x0) + 0.5 * static_cast<double>(e.w) * std::log(seconds / range.minSeconds) /
+                                               std::log(range.maxSeconds / range.minSeconds);
+    };
+    auto e = f.frame();
+    CHECK(e.xa == Catch::Approx(at(e, env::envSecondsExact(env::EnvStage::Attack, 110, false, 120))).margin(0.05));
+    f.set("project.mode2000", 1);
+    e = f.frame();
+    CHECK(e.xa == Catch::Approx(at(e, 2.978)).margin(0.05));
+    f.set("project.mode2000", 0); // OFF again: DriftOS's time
+    e = f.frame();
+    CHECK(e.xa == Catch::Approx(at(e, env::envSecondsExact(env::EnvStage::Attack, 110, false, 120))).margin(0.05));
+}

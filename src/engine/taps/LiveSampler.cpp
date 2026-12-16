@@ -480,6 +480,7 @@ void LiveSampler::startLoop(const BlockContext& ctx, int frame, std::int64_t hea
     e.source = notes::NoteSource::Sequencer;
     e.frame = static_cast<std::uint8_t>(frame);
     e.locks = &locks_;
+    e.loopRestart = true; // the same take goes on: a 2000 envelope continues from its level, as DriftOS's does
     if (! router->push(e))
         return;
     replaceOnWrap_ = false;

@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A port of VMPC2000XL's Mpc2000XlAmpEnvelope (izzyreal/mpc e1cb01f1, src/main/engine/Mpc2000XlAmpEnvelope.cpp;
+// Copyright Izmar and the VMPC2000XL contributors; GPL-3.0). What it models and what DriftOS changed:
+// Mode2000AmpEnvelope.h. Integer divisions truncate toward zero, as VMPC's truncDiv does.
+// Modified for DriftOS, 2026-12-15 to 2026-12-16 (ported to C++ real-time code; the changes are listed in
+// engine/mod/Mode2000AmpEnvelope.h).
+#include "engine/mod/Mode2000AmpEnvelope.h"
+
+#include <algorithm>
+#include <climits>
+#include <cmath>
+
+namespace engine::mod
+{
+namespace
+{
+constexpr std::int64_t kQ32One = std::int64_t {1} << 32;
+
+std::int64_t hardwarePerOutputQ32(double outputRate) noexcept
+{
+    const double rate = outputRate > 0.0 ? outputRate : 44100.0;
+    return static_cast<std::int64_t>(44100.0 / rate * static_cast<double>(kQ32One) + 0.5); // VMPC: llround
+}
+} // namespace
+
+int Mode2000AmpEnvelope::shutdownCurve(double outputRate, std::array<float, kShutdownCurveFrames>& curve) noexcept
+{
+    const std::int64_t step = hardwarePerOutputQ32(outputRate);
+    for (int k = 0; k < kShutdownCurveFrames; ++k)
+    {
+        const double elapsed = static_cast<double>(static_cast<std::int64_t>(k) * step) / static_cast<double>(kQ32One);
+        const double m = model::ampenv2000::shutdownGain(elapsed);
+        curve[static_cast<std::size_t>(k)] = static_cast<float>(m);
+        if (m == 0.0)
+            return k + 1;
+    }
+    curve.back() = 0.0f; // an output rate above the table's reach: the tail ends at its last frame
+    return kShutdownCurveFrames;
+}
+
+void Mode2000AmpEnvelope::configure(const Parameters& in, double outputRate) noexcept
+{
+    model::ampenv2000::Setup setup;
+    setup.attackMs = in.attackMs;
+    setup.decayMs = in.decayMs;
+    setup.holdMs = in.holdMs;
+    setup.velocity = in.velocity;
+    setup.velocityToLevel = in.velocityToLevel;
+    setup.soundLevel = in.soundLevel;
+    setup.note = in.note;
+    const auto plan = model::ampenv2000::plan(setup);
+    p_ = in;
+    p_.attackMs = plan.in.attackMs;
+    p_.decayMs = plan.in.decayMs;
+    p_.holdMs = plan.in.holdMs;
+    p_.velocity = plan.in.velocity;
+    p_.velocityToLevel = plan.in.velocityToLevel;
+    p_.soundLevel = plan.in.soundLevel;
+    p_.note = plan.in.note;
+    hardwarePerOutputQ32_ = hardwarePerOutputQ32(outputRate);
+
+    stage_ = Stage::Complete;
+    target_ = plan.target;
+    attackRate_ = plan.attackRate;
+    decayRate_ = plan.decayRate;
+    attackDuration_ = plan.attackMs;
+    decayDuration_ = plan.decayMs;
+    playable_ = plan.playableMs;
+    transitionTicks_ = plan.transitionTicks;
+    forcedStopTicks_ = plan.forcedStopTicks;
+    currentRate_ = 0;
+    shutdownFrame_ = shutdownStartEighths_ = 0;
+    levelEighths_ = remainderQ32_ = elapsedQ32_ = 0;
+    if (plan.silent())
+        return; // no level, or nothing of the sample left to play: the note is silent
+
+    currentRate_ = attackRate_;
+    const std::int64_t full = static_cast<std::int64_t>(target_) * 8, from = p_.startEighths;
+    levelEighths_ = from < 0 ? 0 : (from > full ? full : from);
+    stage_ = Stage::Attack;
+}
+
+void Mode2000AmpEnvelope::beginDecay() noexcept
+{
+    stage_ = Stage::Decay;
+    currentRate_ = -decayRate_;
+}
+
+void Mode2000AmpEnvelope::beginShutdown() noexcept
+{
+    if (stage_ == Stage::Complete || stage_ == Stage::Shutdown)
+        return;
+    stage_ = Stage::Shutdown;
+    shutdownFrame_ = 0;
+    shutdownStartEighths_ = static_cast<int>(levelEighths_);
+}
+
+void Mode2000AmpEnvelope::advance() noexcept
+{
+    remainderQ32_ += static_cast<std::int64_t>(currentRate_) * hardwarePerOutputQ32_;
+    const auto delta = remainderQ32_ / kQ32One;
+    remainderQ32_ -= delta * kQ32One;
+    levelEighths_ += delta;
+    const auto targetEighths = static_cast<std::int64_t>(stage_ == Stage::Attack ? target_ : 0) * 8;
+    levelEighths_ = currentRate_ >= 0 ? std::min(levelEighths_, targetEighths) : std::max(levelEighths_, targetEighths);
+}
+
+float Mode2000AmpEnvelope::next(const float* curve, int curveFrames) noexcept
+{
+    if (stage_ == Stage::Complete)
+        return 0.0f;
+    // The instrument runs these timers on a global 10 ms scheduler; like VMPC, the ticks count from the note's start.
+    if (stage_ != Stage::Shutdown)
+    {
+        if (forcedStopTicks_ != kNoTick && elapsedQ32_ >= tickQ32(forcedStopTicks_))
+            beginShutdown();
+        else if (transitionTicks_ != kNoTick && stage_ == Stage::Attack && elapsedQ32_ >= tickQ32(transitionTicks_))
+            beginDecay();
+    }
+    float result = 0.0f;
+    if (stage_ == Stage::Shutdown)
+    {
+        const float m = shutdownFrame_ < curveFrames ? curve[shutdownFrame_] : 0.0f;
+        ++shutdownFrame_;
+        result = static_cast<float>(shutdownStartEighths_) / (kFullScaleTarget * 8) * m;
+        if (m == 0.0f)
+            stage_ = Stage::Complete;
+    }
+    else
+    {
+        advance();
+        result = static_cast<float>(levelEighths_) / (kFullScaleTarget * 8);
+    }
+    addElapsed(1);
+    return result;
+}
+
+void Mode2000AmpEnvelope::addElapsed(std::int64_t frames) noexcept
+{
+    // frames is one call's n (the bank's runs: ≤ 64 frames). At an output rate of 1 kHz or more the step is under
+    // 2^38, so any n under 2^24 fits.
+    const std::int64_t add = frames * hardwarePerOutputQ32_;
+    elapsedQ32_ = elapsedQ32_ >= kElapsedCap - add ? kElapsedCap : elapsedQ32_ + add;
+}
+
+int Mode2000AmpEnvelope::framesToNextCheck() const noexcept
+{
+    // Only at the hardware's rate: elapsedQ32_ is a whole number of frames and a tick is 441 of them.
+    const std::int64_t frames = elapsedQ32_ >> 32;
+    std::int64_t k = INT_MAX;
+    if (forcedStopTicks_ != kNoTick)
+        k = std::min(k, std::int64_t {forcedStopTicks_} * 441 - frames);
+    if (transitionTicks_ != kNoTick && stage_ == Stage::Attack)
+        k = std::min(k, std::int64_t {transitionTicks_} * 441 - frames);
+    return k <= 0 ? 0 : static_cast<int>(k);
+}
+
+bool Mode2000AmpEnvelope::holdsFor(int n) const noexcept
+{
+    if (hardwarePerOutputQ32_ != kQ32One || remainderQ32_ != 0)
+        return false; // render()'s frame-by-frame fallback
+    if (stage_ == Stage::Attack ? levelEighths_ != std::int64_t {target_} * 8
+                                : (stage_ != Stage::Decay || levelEighths_ != 0))
+        return false;
+    return framesToNextCheck() >= n;
+}
+
+template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const float* curve, int curveFrames) noexcept
+{
+    int i = 0;
+    while (i < n)
+    {
+        if (stage_ == Stage::Complete)
+        {
+            if constexpr (Write)
+                std::fill(out + i, out + n, 0.0f);
+            return;
+        }
+        if (stage_ == Stage::Shutdown)
+        {
+            // next()'s shutdown frames: the start level times the table, to its first 0 (then Complete).
+            const float from = static_cast<float>(shutdownStartEighths_) / kScale;
+            const int begin = i;
+            while (i < n)
+            {
+                const float m = shutdownFrame_ < curveFrames ? curve[shutdownFrame_] : 0.0f;
+                ++shutdownFrame_;
+                if constexpr (Write)
+                    out[i] = from * m;
+                ++i;
+                if (m == 0.0f)
+                {
+                    stage_ = Stage::Complete;
+                    break;
+                }
+            }
+            addElapsed(i - begin);
+            continue;
+        }
+        if (hardwarePerOutputQ32_ != kQ32One || remainderQ32_ != 0)
+        {
+            const float g = next(curve, curveFrames); // other rates are tests only
+            if constexpr (Write)
+                out[i] = g;
+            ++i;
+            continue;
+        }
+        const int k = framesToNextCheck();
+        if (k == 0)
+        {
+            const float g = next(curve, curveFrames); // the check fires on this frame
+            if constexpr (Write)
+                out[i] = g;
+            ++i;
+            continue;
+        }
+        // A run of k frames or the block's rest: no check, so the stage holds and advance() is level += rate
+        // (at this rate the remainder starts at 0 and stays there), clamped at the stage's end level.
+        const int m = std::min(k, n - i);
+        const int rate = currentRate_;
+        const int end = stage_ == Stage::Attack ? target_ * 8 : 0;
+        int level = static_cast<int>(levelEighths_); // 0 … 2 · 0x3fff · 8 (soundLevel ≤ 200): exact in a float too
+        if constexpr (Write)
+        {
+            float* dst = out + i;
+            int j = 0;
+            while (j < m && level != end)
+            {
+                level = rate >= 0 ? std::min(level + rate, end) : std::max(level + rate, end);
+                dst[j++] = static_cast<float>(level) / kScale;
+            }
+            if (j < m)
+                std::fill(dst + j, dst + m, static_cast<float>(level) / kScale);
+        }
+        else // the same clamped sum at once
+        {
+            const std::int64_t sum = level + std::int64_t {m} * rate;
+            level = static_cast<int>(rate >= 0 ? std::min<std::int64_t>(sum, end) : std::max<std::int64_t>(sum, end));
+        }
+        levelEighths_ = level;
+        addElapsed(m);
+        i += m;
+    }
+}
+
+template void Mode2000AmpEnvelope::run<true>(float*, int, const float*, int) noexcept;
+template void Mode2000AmpEnvelope::run<false>(float*, int, const float*, int) noexcept;
+
+void Mode2000AmpEnvelope::startRelease() noexcept
+{
+    if (stage_ == Stage::Complete)
+        return;
+    if (p_.note.frames44 < 0 && p_.holdMs < 0) // a looping END note: the decay starts 10 ms after the release
+    {
+        transitionTicks_ = 1;
+        forcedStopTicks_ = std::max(2, (decayDuration_ + 5) / 10);
+        elapsedQ32_ = 0;
+        remainderQ32_ = 0;
+        stage_ = Stage::Attack;
+        return;
+    }
+    beginShutdown();
+}
+} // namespace engine::mod

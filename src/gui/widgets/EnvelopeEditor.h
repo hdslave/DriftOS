@@ -3,11 +3,13 @@
 // top), time ticks every 1/5 of the window with labels at y 584, the level label at (248, 188), the 2 lpx
 // track-colour polyline with a 12 % fill (LINEAR segments straight, CURVE segments bowed), the A / H / R handles
 // (28 × 28, `∞` sub-caption at INFINITY), the accent ring on the active handle, the GATE "pad release" marker, the
-// locked shape as a dashed mod polyline while a step is held, and a playhead dot.
+// locked shape as a dashed mod polyline while a step is held, and a playhead dot. In 2000 MODE (docs/2000-mode.md) the
+// shape is the 2000's envelope, drawn from its points (EnvelopeTrace).
 #pragma once
 
 #include "gui/core/Widget.h"
 
+#include <array>
 #include <cstdint>
 
 namespace gui
@@ -16,6 +18,16 @@ enum class EnvCurve : std::uint8_t
 {
     Linear,
     Curve
+};
+
+// An envelope drawn from points: 2000 MODE's (gui/screens/ampenvelope/Mode2000View.h). (seconds from the trigger,
+// level 0–1 of the peak) points in time order, the first at (0, 0).
+struct EnvelopeTrace
+{
+    static constexpr int kMax = 24;
+    std::array<float, kMax> s {}, level {};
+    int n = 0;          // 0: none (the AHR shape)
+    bool waits = false; // no end known (END on a loop): the last level holds until the pad's release
 };
 
 struct EnvelopeModel
@@ -33,6 +45,12 @@ struct EnvelopeModel
     bool gate = false;  // GATE trigger mode: pad-release marker at the end of hold
     float bpm = 120;    // SYNC on: the time axis in note values at this tempo (UID-728)
     std::uint32_t colour = 0;
+    // 2000 MODE: the shape is `trace`; attackS is where its attack ends, holdS where its decay starts, releaseS the
+    // decay's length, `a` and `r` LINEAR. HOLD INFINITY is the 2000's END (the H handle's sub-caption reads END); with
+    // an end known the R handle sits at the decay's start (releaseHandleS), the time RELEASE moves.
+    EnvelopeTrace trace {};
+    bool end2000 = false;
+    float releaseHandleS = -1;
 };
 
 class EnvelopeEditor

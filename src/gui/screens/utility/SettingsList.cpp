@@ -128,8 +128,12 @@ constexpr RowSpec kStopButton[] = {
     {kValue, "FIRST PRESS CUTS REPEAT", "transport.stopCutsRepeat"},
     {kValue, "FIRST PRESS CUTS ALL", "transport.stopCutsAll"},
 };
+// SOUND: the project's 2000 MODE (project.mode2000, saved with the project).
+constexpr RowSpec kSound[] = {
+    {kValue, "2000 MODE", "project.mode2000"},
+};
 constexpr SectionSpec kPlayback[] = {
-    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}};
+    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}, {"SOUND", kSound}};
 
 constexpr RowSpec kSyncRows[] = {
     {kValue, "SYNC SOURCE SELECT", "settings.syncSource"},
@@ -355,8 +359,8 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch") ||
-           startsWith(key, "ribbon.atRelease");
+           startsWith(key, "project.padStartsSequence") || startsWith(key, "project.mode2000") ||
+           startsWith(key, "ribbon.pitch") || startsWith(key, "ribbon.atRelease");
 }
 
 // ---- rows -----------------------------------------------------------------------------------------------------------

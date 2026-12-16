@@ -700,6 +700,29 @@ TEST_CASE("model codec: a PLUGIN track's BYPASS is written as plugin field 4 and
     CHECK_FALSE(older.plugin.bypass);
 }
 
+TEST_CASE("model codec: 2000 MODE is project settings field 19 and read back; older files read OFF",
+          "[services][codec][mode2000]")
+{
+    model::ProjectSettings s;
+    s.mode2000 = true;
+    const auto v = toCbor(s);
+    REQUIRE(v.find(19) != nullptr);
+    CHECK(v.find(19)->asBool());
+    DecodeReport report;
+    model::ProjectSettings back;
+    fromCbor(v, back, report);
+    CHECK(report.warnings.empty());
+    CHECK(back.mode2000);
+    CHECK(back == s);
+
+    s.mode2000 = false; // the default: left out, so a file of a build before 2000 MODE reads the same
+    const auto off = toCbor(s);
+    CHECK(off.find(19) == nullptr);
+    model::ProjectSettings older;
+    fromCbor(off, older, report);
+    CHECK_FALSE(older.mode2000);
+}
+
 TEST_CASE("model codec: a PLUGIN track's preset reference is plugin field 5; none is left out",
           "[services][codec][plugin]")
 {

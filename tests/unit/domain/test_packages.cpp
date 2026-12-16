@@ -456,3 +456,22 @@ TEST_CASE("packages: DriftOS extras survive a stock re-save, but never a fingerp
     CHECK(imported->project->settings.tempo == 157);
     CHECK_FALSE(imported->project->scenes[0].patterns[2].hasSequenceAfter(64));
 }
+
+TEST_CASE("packages: 2000 MODE is saved with the project and read back", "[packages][mode2000]")
+{
+    const auto disk = scratch("mode2000");
+    auto project = model::newProject();
+    project->settings.mode2000 = true;
+    auto saved = domain::packages::savePackage(*project, "Mode2000", disk, {});
+    REQUIRE(saved);
+    auto reopened = sp::openPackageFile(saved->file, disk, disk / "Reopened.sixteen");
+    REQUIRE(reopened);
+    CHECK(reopened->project->settings.mode2000);
+
+    project->settings.mode2000 = false; // and OFF stays OFF
+    saved = domain::packages::savePackage(*project, "Mode2000Off", disk, {});
+    REQUIRE(saved);
+    reopened = sp::openPackageFile(saved->file, disk, disk / "ReopenedOff.sixteen");
+    REQUIRE(reopened);
+    CHECK_FALSE(reopened->project->settings.mode2000);
+}

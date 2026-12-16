@@ -523,11 +523,11 @@ Once slices are on the steps, one button deals them again.
 
 ## Smaller changes
 
-> Twenty-seven small things DriftOS adds, in four groups.
+> Twenty-eight small things DriftOS adds, in four groups.
 
 <img src="img/small-changes.svg" alt="Twelve small animated tiles: several held steps taking one knob's lock, a soloed pad, a motion lane being drawn, a slow LFO wave beside 256 and 512, a start marker moving past silence, tape reels with fading echoes, an EQ curve dragged by a handle, a touch strip with four, six and eight zones, headphones beside a crossed-out speaker, a file going to a bin and coming back, a two-tone waveform, and a temperature meter." width="100%">
 
-*Illustration.* Twelve of the twenty-seven, drawn small.
+*Illustration.* Twelve of the twenty-eight, drawn small.
 
 **Sequence and play**
 
@@ -557,6 +557,7 @@ Once slices are on the steps, one button deals them again.
 - **Drag the EQ curve.** Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.
 - **Pre or post sends.** Press the selector on an audio track in MIXER to choose a pre- or post-fader send. FX MODE sets where the send return enters.
 - **Longer LFO SYNC.** Two more synced lengths: 256 and 512 steps.
+- **2000 MODE.** In UTILITY › PLAYBACK › SOUND, saved with the project. SAMPLE tracks play like a late-1990s sampling drum machine: repitched samples read with linear interpolation, and notes take that machine's straight-line amp envelope, which AMP ENVELOPE draws with its own times.
 
 **Screen and system**
 

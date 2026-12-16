@@ -1,7 +1,7 @@
 // The Interpolator implementations (contract engine/voice/Interpolator.h; PLY-021):
 //   Hermite4  "hermite4", the default: 4-point Hermite, base::simd with a scalar reference (InterpKernels)
 //   Sinc16    "sinc16", render / quality mode: 16-tap Kaiser-windowed sinc, cutoff follows the rate
-//   Linear    "linear", reference for tests
+//   Linear    "linear", 2000 MODE (project.mode2000: x0 + f·(x1 − x0), a 1990s sampler's reader) and a test reference
 // render() accepts any source buffer: taps outside [0, srcFrames) read as zero, so no padding is required (a padded
 // SampleBuffer gives the same result). The voices call the unchecked kernels directly on padded buffers instead.
 #pragma once
