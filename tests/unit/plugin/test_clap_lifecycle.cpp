@@ -237,8 +237,10 @@ TEST_CASE("clap: request_restart detaches, re-activates and fades back in", "[pl
     rig.activate();
     const auto on = plugintest::note(NK::On, 0, 60, 127, 1);
     REQUIRE(rig.block({on}));
-    REQUIRE(rig.inst->setValue(2, 1.0)); // the fixture calls request_restart from process()
+    REQUIRE(rig.inst->beginEdit(2));
+    REQUIRE(rig.inst->edit(2, 1.0)); // the fixture calls request_restart from process()
     REQUIRE(rig.block());
+    CHECK(rig.fx->gestures == 1);
     rig.inst->idle(0);
     CHECK(rig.inst->restartPending());
     REQUIRE(rig.block()); // fade out + stop
@@ -248,11 +250,14 @@ TEST_CASE("clap: request_restart detaches, re-activates and fades back in", "[pl
     CHECK(rig.fx->activates == 2);
 
     // While the restart re-activates, notes are not lost afterwards: the next note wakes it and fades in.
-    REQUIRE(rig.inst->setValue(2, 0.0));
+    REQUIRE(rig.inst->edit(2, 0.0));
     REQUIRE(rig.block({on}));
     CHECK(rig.out.l[0] < 0.05f); // the first block after a restart fades in
     CHECK(rig.out.l[63] == 0.5f);
+    CHECK(rig.fx->gestures == 2); // begin was sent again after reactivation
+    REQUIRE(rig.inst->endEdit(2));
     REQUIRE(rig.block());
+    CHECK(rig.fx->gestures == 3);
     CHECK(rig.out.l[0] == 0.5f);
 
     SECTION("an instance the audio thread does not use restarts at once")
@@ -378,4 +383,36 @@ TEST_CASE("clap: one load and init per binary; live and offline hosts run instan
     CHECK(violations[0] == 0);
     CHECK(violations[1] == 0);
     CHECK(reg.loaded() == 1);
+}
+
+TEST_CASE("clap: a restart resumes a gesture before pending edits or its end", "[plugin][clap][restart]")
+{
+    Rig rig;
+    rig.activate();
+    constexpr clap_id gain = 1;
+    REQUIRE(rig.inst->beginEdit(gain));
+    REQUIRE(rig.block());
+    REQUIRE(rig.fx->gestures == 1);
+    rig.inst->requestRestart();
+    rig.inst->idle(0);
+    REQUIRE(rig.inst->restartPending());
+    REQUIRE(rig.block()); // fade out and detach before another UI edit
+    REQUIRE(rig.inst->edit(gain, 0.6));
+    bool ended = false;
+    SECTION("the edit ends before the restart")
+    {
+        REQUIRE(rig.inst->endEdit(gain));
+        ended = true;
+    }
+    SECTION("the edit ends after the restart") {}
+    rig.inst->idle(1);
+    REQUIRE(rig.inst->restarts() == 1);
+    REQUIRE(rig.block());
+    CHECK(rig.fx->gesturesBeforeLastValue == 2);
+    if (! ended)
+    {
+        REQUIRE(rig.inst->endEdit(gain));
+        REQUIRE(rig.block());
+    }
+    CHECK(rig.fx->gestures == 3);
 }

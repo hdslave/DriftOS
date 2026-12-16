@@ -1,8 +1,10 @@
 #include "engine/voice/InterpKernels.h"
 
 #include "base/simd/F32x4.h"
+#include "base/simd/Interpolation.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 
 
@@ -51,17 +53,21 @@ using base::simd::F32x4;
 
 // One channel's 4 output frames: rows a…d are the taps of frames 0…3; transposed, row m holds tap m of every frame.
 // Summed in the scalar reference's order: ((t0·wm1 + t1·w0) + t2·w1) + t3·w2.
-APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::int64_t (&i)[4], F32x4 wm1, F32x4 w0, F32x4 w1,
+APP_ALWAYS_INLINE F32x4 hermiteGroup(const float* s, const std::ptrdiff_t (&i)[4], F32x4 wm1, F32x4 w0, F32x4 w1,
                                      F32x4 w2) noexcept
 {
-    F32x4 t0 = F32x4::load(s + i[0] - 1), t1 = F32x4::load(s + i[1] - 1);
-    F32x4 t2 = F32x4::load(s + i[2] - 1), t3 = F32x4::load(s + i[3] - 1);
-    base::simd::transpose4(t0, t1, t2, t3);
+    F32x4 t0 = F32x4::load(s + i[0]), t1 = F32x4::load(s + i[1]);
+    F32x4 t2 = F32x4::load(s + i[2]), t3 = F32x4::load(s + i[3]);
+    base::simd::transposeFrames(t0, t1, t2, t3);
     return t0 * wm1 + t1 * w0 + t2 * w1 + t3 * w2;
 }
 
 template <int Channels>
-void hermiteBody(const float* const* src, Fixed& pos, Fixed step, float* const* dst, int groups) noexcept
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+// On ARMv7, keeping this loop out of the interpolator dispatch reduces stack traffic.
+APP_HOT APP_NOINLINE
+#endif
+Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* dst, int groups) noexcept
 {
     const F32x4 half = F32x4::splat(0.5f), one = F32x4::splat(1.0f), two = F32x4::splat(2.0f);
     const F32x4 oneHalf = F32x4::splat(1.5f), twoHalf = F32x4::splat(2.5f);
@@ -69,35 +75,44 @@ void hermiteBody(const float* const* src, Fixed& pos, Fixed step, float* const* 
     const float* s1 = Channels == 2 ? src[1] : nullptr;
     float* d0 = dst[0];
     float* d1 = Channels == 2 ? dst[1] : nullptr;
-    Fixed p = pos;
+    base::simd::FractionRamp fractions(static_cast<std::uint32_t>(pos), static_cast<std::uint32_t>(step));
+    // Advance the first tap (one frame before the playhead) directly. The low word is unchanged.
+    // Unsigned steps wrap in either direction. Recover signed indices before each load.
+    using Phase = std::uint64_t;
+    const auto fraction = [](Phase at) { return fractionOf(static_cast<Fixed>(at)); };
+    const auto first = [](Phase at) { return static_cast<std::ptrdiff_t>(indexOf(static_cast<Fixed>(at))); };
+    const Phase increment = static_cast<Phase>(step);
+    Phase p = static_cast<Phase>(pos) - kOne;
     for (int g = 0; g < groups; ++g)
     {
-        const Fixed p1 = p + step, p2 = p1 + step, p3 = p2 + step;
-        const F32x4 x = F32x4::set(fractionOf(p), fractionOf(p1), fractionOf(p2), fractionOf(p3));
-        const std::int64_t i[4] = {indexOf(p), indexOf(p1), indexOf(p2), indexOf(p3)};
-        p = p3 + step;
-        // hermiteWeights() lane by lane, the same operations in the same order
+        const Phase p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
+        const F32x4 x = fractions.next([&] {
+            return F32x4::set(fraction(p), fraction(p1), fraction(p2), fraction(p3));
+        });
+        const std::ptrdiff_t i[4] = {first(p), first(p1), first(p2), first(p3)};
+        p = p3 + increment;
+        // Halving a Q32 fraction is exact. Share that product between the two outer weights.
         const F32x4 x2 = x * x;
-        const F32x4 wm1 = ((x * -0.5f + one) * x - half) * x;
+        const F32x4 halfX = half * x;
+        const F32x4 wm1 = ((one - halfX) * x - half) * x;
         const F32x4 w0 = (oneHalf * x - twoHalf) * x2 + one;
         const F32x4 w1 = ((x * -1.5f + two) * x + half) * x;
-        const F32x4 w2 = (half * x - half) * x2;
+        const F32x4 w2 = (halfX - half) * x2;
         hermiteGroup(s0, i, wm1, w0, w1, w2).store(d0 + 4 * g);
         if constexpr (Channels == 2)
             hermiteGroup(s1, i, wm1, w0, w1, w2).store(d1 + 4 * g);
     }
-    pos = p;
+    return static_cast<Fixed>(p + kOne); // Restore the playhead for the scalar tail.
 }
 } // namespace
 
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
 {
     const int groups = frames / 4;
-    Fixed p = pos;
-    if (channels == 2)
-        hermiteBody<2>(src, p, step, dst, groups);
-    else
-        hermiteBody<1>(src, p, step, dst, groups);
+    if (groups == 0)
+        return scalar::hermite4(src, channels, pos, step, dst, frames);
+    const Fixed p = channels == 2 ? hermiteBody<2>(src, pos, step, dst, groups)
+                                  : hermiteBody<1>(src, pos, step, dst, groups);
     const int done = groups * 4;
     if (done < frames)
     {
@@ -273,19 +288,37 @@ int sincBand(Fixed step) noexcept
     return kSincBands - 1;
 }
 
-// One output sample: taps t[0 … 15] = src[idx − 7 … idx + 8], coefficients interpolated between two phases.
-inline float sincDot(const float* t, const float* c0, const float* c1, float f) noexcept
+// Interpolate the 16 phase weights once per output frame (shared across stereo channels) and dot with base::simd so
+// scalar, SSE2 and NEON — as well as the fast and edge-checked paths — agree bit for bit.
+constexpr int kSincQuads = kSincTaps / 4;
+static_assert(kSincQuads == 4 && kSincQuads * 4 == kSincTaps);
+
+APP_ALWAYS_INLINE void sincWeights(const float* c0, const float* c1, float f, base::simd::F32x4 (&w)[kSincQuads]) noexcept
 {
-    float acc = 0.0f;
-    for (int j = 0; j < kSincTaps; ++j)
-        acc += t[j] * (c0[j] + f * (c1[j] - c0[j]));
-    return acc;
+    using base::simd::F32x4;
+    const F32x4 vf = F32x4::splat(f);
+    for (int q = 0; q < kSincQuads; ++q)
+    {
+        const F32x4 a = F32x4::load(c0 + 4 * q);
+        const F32x4 b = F32x4::load(c1 + 4 * q);
+        w[q] = a + vf * (b - a);
+    }
+}
+
+APP_ALWAYS_INLINE float sincDot4(const float* t, const base::simd::F32x4 (&w)[kSincQuads]) noexcept
+{
+    using base::simd::F32x4;
+    const F32x4 s0 = F32x4::load(t) * w[0] + F32x4::load(t + 4) * w[1];
+    const F32x4 s1 = F32x4::load(t + 8) * w[2] + F32x4::load(t + 12) * w[3];
+    return base::simd::horizontalSum(s0 + s1);
 }
 } // namespace
 
 void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames, int pad, Fixed pos, Fixed step,
                    float* const* dst, int frames) noexcept
 {
+    if (channels <= 0 || frames <= 0)
+        return;
     const auto& table = gSinc.coef[sincBand(step)];
     constexpr int lo = -(kSincTaps / 2 - 1), hi = kSincTaps / 2;
     const auto phaseOf = [](Fixed p, int& ph, float& f) noexcept {
@@ -296,27 +329,66 @@ void sinc16Checked(const float* const* src, int channels, std::int64_t srcFrames
     splitRuns(
         srcFrames, pad, lo, hi, pos, step, frames,
         [&](int k, Fixed p, int m) {
-            for (int i = 0; i < m; ++i, p += step)
+            if (channels == 2)
             {
-                int ph;
-                float f;
-                phaseOf(p, ph, f);
-                const std::int64_t idx = indexOf(p);
-                for (int c = 0; c < channels; ++c)
-                    dst[c][k + i] = sincDot(src[c] + idx + lo, table[ph], table[ph + 1], f);
+                const float* s0 = src[0];
+                const float* s1 = src[1];
+                float* d0 = dst[0] + k;
+                float* d1 = dst[1] + k;
+                for (int i = 0; i < m; ++i, p += step)
+                {
+                    int ph;
+                    float f;
+                    phaseOf(p, ph, f);
+                    base::simd::F32x4 w[kSincQuads];
+                    sincWeights(table[ph], table[ph + 1], f, w);
+                    const std::int64_t baseIdx = indexOf(p) + lo;
+                    d0[i] = sincDot4(s0 + baseIdx, w);
+                    d1[i] = sincDot4(s1 + baseIdx, w);
+                }
+            }
+            else if (channels == 1)
+            {
+                const float* s0 = src[0];
+                float* d0 = dst[0] + k;
+                for (int i = 0; i < m; ++i, p += step)
+                {
+                    int ph;
+                    float f;
+                    phaseOf(p, ph, f);
+                    base::simd::F32x4 w[kSincQuads];
+                    sincWeights(table[ph], table[ph + 1], f, w);
+                    d0[i] = sincDot4(s0 + (indexOf(p) + lo), w);
+                }
+            }
+            else
+            {
+                for (int i = 0; i < m; ++i, p += step)
+                {
+                    int ph;
+                    float f;
+                    phaseOf(p, ph, f);
+                    base::simd::F32x4 w[kSincQuads];
+                    sincWeights(table[ph], table[ph + 1], f, w);
+                    const std::int64_t baseIdx = indexOf(p) + lo;
+                    for (int c = 0; c < channels; ++c)
+                        dst[c][k + i] = sincDot4(src[c] + baseIdx, w);
+                }
             }
         },
         [&](int k, Fixed p) {
             int ph;
             float f;
             phaseOf(p, ph, f);
-            const std::int64_t idx = indexOf(p);
+            base::simd::F32x4 w[kSincQuads];
+            sincWeights(table[ph], table[ph + 1], f, w);
+            const std::int64_t baseIdx = indexOf(p) + lo;
             for (int c = 0; c < channels; ++c)
             {
-                float t[kSincTaps];
+                alignas(16) float t[kSincTaps];
                 for (int j = 0; j < kSincTaps; ++j)
-                    t[j] = tapAt(src[c], idx + lo + j, srcFrames, pad);
-                dst[c][k] = sincDot(t, table[ph], table[ph + 1], f);
+                    t[j] = tapAt(src[c], baseIdx + j, srcFrames, pad);
+                dst[c][k] = sincDot4(t, w);
             }
         });
 }

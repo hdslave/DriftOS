@@ -35,11 +35,86 @@ TEST_CASE("seq.timing: a 16-step FULL pattern at 120 BPM / 44.1 kHz fires step n
     CHECK(r.of(NoteKind::Off).empty()); // a sample track has no gate: no Offs
 }
 
-TEST_CASE("seq.timing: swing 75 % delays the even steps by half a step; 50 % is straight", "[seq]")
+TEST_CASE("seq.timing: steps 64, 65 and 128 play on time and an eight-bar pattern wraps to step 1", "[seq]")
+{
+    Rig r;
+    auto p = pattern(128, 0, {0, 63, 64, 127});
+    p.setLock({.step = 127, .track = 0, .slot = model::LockSlot::Volume, .value = 93.0});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(32.02);
+    const auto ons = r.of(NoteKind::On, 0);
+    REQUIRE(ons.size() == 5);
+    const std::array<double, 5> ppq {0.0, 15.75, 16.0, 31.75, 32.0};
+    for (std::size_t i = 0; i < ppq.size(); ++i)
+        CHECK(ons[i].frame == frameOf(ppq[i]));
+    REQUIRE(ons[3].e.locks != nullptr);
+    float volume = 0;
+    CHECK(ons[3].e.locks->get(static_cast<int>(model::LockSlot::Volume), volume));
+    CHECK(volume == 93.0f);
+    CHECK(r.seq.playStep() == 0);
+}
+
+TEST_CASE("seq.stock zero lock: preview the fade across a block without playing the step early", "[seq]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 1});
+    p.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+    if (GENERATE(false, true))
+        p.loops.length[0] = 8; // The same hit on a track with its own grid.
+    const int skip = GENERATE(0, 1, 2);
+    if (skip == 1)
+        p.setLock({1, 0, model::LockSlot::Probability, 0.0});
+    if (skip == 2)
+        p.setLock({1, 0, model::LockSlot::Condition, 2.0});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+
+    constexpr int hit = 5512;
+    constexpr int fade = hit - 43;
+    r.run(fade / engine::kBlockFrames + 1);
+    const auto hints = r.seq.zeroLockFades();
+    REQUIRE(hints.size() == (skip ? 0u : 1u));
+    if (! skip)
+    {
+        CHECK(hints.front().track == 0);
+        CHECK(r.lastBlockStart + hints.front().frame == fade);
+    }
+    REQUIRE(r.of(NoteKind::On, 0).size() == 1);
+    r.step();
+    CHECK(r.seq.zeroLockFades().empty());
+    const auto hits = r.of(NoteKind::On, 0);
+    REQUIRE(hits.size() == (skip ? 1u : 2u));
+    if (! skip)
+        CHECK(hits.back().frame == hit);
+}
+
+TEST_CASE("seq.stock zero lock: the upcoming pattern switch excludes the old pattern from lookahead", "[seq]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 1});
+    p.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+    r.setPattern(0, 0, p);
+    r.setPattern(0, 1, pattern(16, 0, {0}));
+    r.sw.setUnit(engine::seq::SwitchUnit::Step);
+    r.clock.play();
+    r.step();
+    r.sw.request(0, 1);
+    r.run((5512 - 43) / engine::kBlockFrames);
+    CHECK(r.seq.zeroLockFades().empty());
+    r.step();
+    const auto hits = r.of(NoteKind::On, 0);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits.back().frame == 5512);
+    CHECK(hits.back().e.locks == nullptr);
+}
+
+TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by three quarters; 0 is straight",
+          "[seq]")
 {
     Rig r;
     r.setPattern(0, 0, pattern(16, 0, {0, 1, 2, 3})); // lint-ok: steps
-    r.seq.setSwing(75);
+    r.seq.setSwing(50);
     CHECK(r.seq.swing() == 0.5f);
     r.clock.play();
     r.runUntilPpq(1.1);
@@ -49,36 +124,38 @@ TEST_CASE("seq.timing: swing 75 % delays the even steps by half a step; 50 % is 
     CHECK(ons[1].frame == frameOf(0.25 + 0.125));
     CHECK(ons[2].frame == frameOf(0.5));
     CHECK(ons[3].frame == frameOf(0.75 + 0.125));
-    r.seq.setSwing(10); // clamped to 50 %
+    r.seq.setSwing(90); // clamped to 75 %
+    CHECK(r.seq.swing() == 0.75f);
+    r.seq.setSwing(-5);
     CHECK(r.seq.swing() == 0.0f);
 }
 
-TEST_CASE("seq.timing: OFF SET −24/24 on step 1 fires at the end of the previous pass, never before the first",
+TEST_CASE("seq.timing: OFF SET −47/48 on step 1 fires at the end of the previous pass, never before the first",
           "[seq]")
 {
     Rig r;
     auto p = pattern(8, 1, {0});
-    p.setLock({.step = 0, .track = 1, .slot = model::LockSlot::Offset, .value = -24.0});
+    p.setLock({.step = 0, .track = 1, .slot = model::LockSlot::Offset, .value = -47.0});
     r.setPattern(0, 0, p);
     r.clock.play();
     r.runUntilPpq(6.0 + 0.01); // 3 passes of 2 quarters
     const auto ons = r.of(NoteKind::On, 1);
-    REQUIRE(ons.size() == 3); // the first pass's step 1 would be at −0.25: nothing fires
-    CHECK(ons[0].frame == frameOf(2.0 - 0.25));
-    CHECK(ons[1].frame == frameOf(4.0 - 0.25));
-    CHECK(ons[2].frame == frameOf(6.0 - 0.25));
+    REQUIRE(ons.size() == 3); // the first pass's step 1 would be at −0.25 × 47/48: nothing fires
+    CHECK(ons[0].frame == frameOf(2.0 - 0.25 * 47 / 48));
+    CHECK(ons[1].frame == frameOf(4.0 - 0.25 * 47 / 48));
+    CHECK(ons[2].frame == frameOf(6.0 - 0.25 * 47 / 48));
     // The track's OFF SET applies to steps without their own; a cell's micro timing is its own.
     Rig t;
     auto q = pattern(16, 2, {4, 8}); // lint-ok: steps
-    q.cells[2][8].offset = 12;
+    q.cells[2][8].offset = 25; // 1/48 step a unit: odd values play between the 1/24 ticks
     t.setPattern(0, 0, q);
-    t.seq.setTrackOffset(0, 2, 6);
+    t.seq.setTrackOffset(0, 2, 7);
     t.clock.play();
     t.runUntilPpq(3.0);
     const auto ons2 = t.of(NoteKind::On, 2);
     REQUIRE(ons2.size() == 2);
-    CHECK(ons2[0].frame == frameOf(1.0 + 0.25 * 6 / 24));
-    CHECK(ons2[1].frame == frameOf(2.0 + 0.25 * 12 / 24));
+    CHECK(ons2[0].frame == frameOf(1.0 + 0.25 * 7 / 48));
+    CHECK(ons2[1].frame == frameOf(2.0 + 0.25 * 25 / 48));
 }
 
 TEST_CASE("seq.timing: an 8-step pattern wraps after 8 steps; STOP rewinds to step 1", "[seq]")
@@ -118,6 +195,36 @@ TEST_CASE("seq.switch: a PATTERN switch plays the old pattern before the boundar
     REQUIRE(now.size() == 2);
     CHECK(now[0].frame == frameOf(4.0)); // the new pattern's step 1 on the boundary frame
     CHECK(now[1].frame == frameOf(4.25));
+}
+
+TEST_CASE("seq.switch: a run plays from its boundary (CONTINUE too) or its start, never from the count-in", "[seq]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0})); // lint-ok: steps
+    r.setPattern(0, 1, pattern(16, 1, {0})); // lint-ok: steps
+    r.sw.setUnit(model::QuantizeUnit::Beat);
+    r.sw.setContinue(true);
+    r.clock.play(-4.0);
+    r.clock.preCount = true;
+    r.runUntilPpq(-2.0);
+    CHECK(r.seq.runStart() == Catch::Approx(0.0).margin(1e-9));
+    r.clock.preCount = false;
+    r.runUntilPpq(0.5);
+    CHECK(r.seq.runStart() == Catch::Approx(0.0).margin(1e-9));
+    r.sw.request(0, 1);
+    r.runUntilPpq(1.5);
+    // CONTINUE: pattern 2's pass began at 0 (its step 5 on the boundary); its run plays from quarter 1.
+    CHECK(r.timing.patternStartPpq == Catch::Approx(0.0).margin(1e-9));
+    CHECK(r.seq.runStart() == Catch::Approx(1.0));
+    r.runUntilPpq(4.5); // its next pass: the same run
+    CHECK(r.timing.patternStartPpq == Catch::Approx(4.0));
+    CHECK(r.seq.runStart() == Catch::Approx(1.0));
+    r.clock.stop();
+    r.run(2);
+    r.clock.play(6.0); // a start in the middle of a pass
+    r.run(1);
+    CHECK(r.timing.patternStartPpq == Catch::Approx(4.0));
+    CHECK(r.seq.runStart() == Catch::Approx(6.0));
 }
 
 TEST_CASE("seq.precount: the count-in plays no pattern; step 1 sounds on PPQ 0", "[seq]")
@@ -173,10 +280,10 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     REQUIRE(rec.size() == 1);
     CHECK(rec[0].track == 0);
     CHECK(rec[0].step == 4);
-    CHECK(rec[0].offset24 == 0);
+    CHECK(rec[0].offset48 == 0);
     CHECK(rec[0].value == 90);
     CHECK_FALSE(rec[0].pitched);
-    CHECK((r.seq.recordedThisPass(0) >> 4 & 1u) == 1u);
+    CHECK(r.seq.recordedThisPass(0)[4]);
     // The message thread writes the step; the new pattern object arrives before step 5 plays: it does not sound now.
     r.setPattern(0, 0, pattern(16, 0, {4})); // lint-ok: steps
     r.runUntilPpq(1.5);
@@ -193,33 +300,65 @@ TEST_CASE("seq.record: STEP quantise stores the nearest step; a hit before its s
     REQUIRE(rec.size() == 1);
     const double pos = (r.clock.ppqAt(r.clock.block - 1) - 4.0) / 0.25;
     CHECK(rec[0].step == static_cast<int>(std::floor(pos + 0.5)));
-    CHECK(rec[0].offset24 == static_cast<int>(std::lround((pos - rec[0].step) * 24)));
+    CHECK(rec[0].offset48 == static_cast<int>(std::lround((pos - rec[0].step) * 48)));
     r.seq.setRecordArmed(false);
     r.events.events.clear();
     r.step({{.pad = 1, .track = 1, .velocity = 80}});
     CHECK(r.events.events.empty());
 }
 
+TEST_CASE("seq.record: a SLICE-mode pad hit records the slice it played; other hits record none", "[seq][record]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {})); // lint-ok: steps
+    r.seq.setRecordArmed(true);
+    r.seq.setPadStartsSequence(true);
+    r.step();
+    float values[model::kLockSlotCount] {};
+    values[static_cast<int>(model::LockSlot::Slice)] = 9.0f; // slice 10 (voice/SlicePadLocks.h)
+    const engine::notes::LockSet slice {std::uint64_t {1} << static_cast<int>(model::LockSlot::Slice), values, nullptr};
+    NoteEvent pad {};
+    pad.kind = NoteKind::On;
+    pad.source = NoteSource::Pad;
+    pad.track = 3;
+    pad.velocity = 100;
+    pad.locks = &slice;
+    r.seq.onLiveHit(pad, false);
+    pad.locks = nullptr; // a PLAY-mode pad
+    pad.track = 4;
+    r.seq.onLiveHit(pad, false);
+    const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(rec.size() == 2);
+    CHECK(rec[0].track == 3);
+    CHECK(rec[0].slice == 9);
+    CHECK_FALSE(rec[0].pitched);
+    CHECK(rec[1].track == 4);
+    CHECK(rec[1].slice == -1);
+}
+
 TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
 {
-    using engine::seq::gridIn24ths;
+    using engine::seq::gridIn48ths;
     using engine::seq::quantizeHit;
     using model::QuantizeUnit;
-    CHECK(gridIn24ths(QuantizeUnit::Off, 16) == 1);    // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Step, 16) == 24);  // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Beat, 16) == 96);  // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Bar, 16) == 384);  // lint-ok: length
-    CHECK(gridIn24ths(QuantizeUnit::Pattern, 12) == 288);
-    auto q = quantizeHit(5.4, 16, 24, 0.0); // lint-ok: length
-    CHECK((q.step == 5 && q.offset24 == 0 && ! q.wrapped));
-    q = quantizeHit(5.4, 16, 96, 0.0); // BEAT: step 5 → step 4 (beat 2) // lint-ok: length
-    CHECK((q.step == 4 && q.offset24 == 0));
-    q = quantizeHit(15.7, 16, 24, 0.0); // the next pass's step 1 // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Off, 16) == 1);    // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Step, 16) == 48);  // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Beat, 16) == 192); // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Bar, 16) == 768);  // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Pattern, 12) == 576);
+    auto q = quantizeHit(5.4, 16, 48, 0.0); // lint-ok: length
+    CHECK((q.step == 5 && q.offset48 == 0 && ! q.wrapped));
+    q = quantizeHit(5.4, 16, 192, 0.0); // BEAT: step 5 → step 4 (beat 2) // lint-ok: length
+    CHECK((q.step == 4 && q.offset48 == 0));
+    q = quantizeHit(15.7, 16, 48, 0.0); // the next pass's step 1 // lint-ok: length
     CHECK((q.step == 0 && q.wrapped));
-    q = quantizeHit(5.4, 16, 16, 0.0); // v1's 1/16T grid still works: 5.4 steps → 5 + 8/24 // lint-ok: length
-    CHECK((q.step == 5 && q.offset24 == 8));
+    q = quantizeHit(5.4, 16, 32, 0.0); // v1's 1/16T grid still works: 5.4 steps → 5 + 16/48 // lint-ok: length
+    CHECK((q.step == 5 && q.offset48 == 16));
     q = quantizeHit(3.3, 8, 1, 0.5); // OFF on a swung step: compensated
-    CHECK((q.step == 3 && q.offset24 == static_cast<int>(std::lround((3.3 - 3 - 0.5) * 24))));
+    CHECK((q.step == 3 && q.offset48 == static_cast<int>(std::lround((3.3 - 3 - 0.5) * 48))));
+    CHECK(q.offset48 == -10); // 1/48 step a unit
+    q = quantizeHit(4.6, 8, 1, 0.75); // OFF, the full swing: 1.15 steps before step 6, at most 47/48 // lint-ok: length
+    CHECK((q.step == 5 && q.offset48 == -47));
 }
 
 TEST_CASE("seq.record: ERASE held removes the track's triggers as the playhead passes", "[seq][record]")
@@ -372,6 +511,26 @@ TEST_CASE("seq.gate: a full Off heap sends its earliest Off early; every On stil
     CHECK(ons.size() == offs.size());
 }
 
+TEST_CASE("seq.record: a bar 8 overdub suppresses the same step for the current pass", "[seq][record]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(128, 0, {}));
+    r.seq.setRecordArmed(true);
+    r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+    r.clock.play();
+    r.runUntilPpq(31.75 - 3 * engine::kBlockFrames * r.clock.ppqPerFrame());
+    r.step({{.pad = 0, .track = 0, .velocity = 90}});
+    const auto recorded = r.events.of(EngineEvent::Kind::RecordedHit);
+    REQUIRE(recorded.size() == 1);
+    CHECK(recorded[0].step == 127);
+    CHECK(r.seq.recordedThisPass(0)[127]);
+    r.setPattern(0, 0, pattern(128, 0, {127}));
+    r.runUntilPpq(32.02);
+    CHECK(r.of(NoteKind::On, 0).size() == 1);
+    r.runUntilPpq(64.02);
+    CHECK(r.of(NoteKind::On, 0).size() == 2);
+}
+
 TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
 {
     model::Pattern p;
@@ -384,16 +543,19 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     p.cells[2][6].retrig = 3;
     p.cells[2][7].trig = model::Trig::Full;
     p.cells[2][7].offset = 5;
-    p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Offset, .value = -30.0}); // the lock wins, clamped
+    p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Offset, .value = -60.0}); // the lock wins, clamped
     p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::RetriggerSpeed, .value = 4.0});
     p.setLock({.step = 7, .track = 2, .slot = model::LockSlot::Volume, .value = 90.0, .change = model::LockChange::Hold});
     p.setLock({.step = 9, .track = 1, .slot = model::LockSlot::Pitch, .value = -3.0});
     const auto* d = engine::seq::buildPattern(p);
-    CHECK(d->length == 64);
+    CHECK(d->length == base::kStepsPerPattern);
     CHECK(d->trackMutes == 0x0008);
     CHECK(d->trackSolos == 0x8001);
-    CHECK(d->triggerMask[2] == ((1ull << 5) | (1ull << 6) | (1ull << 7)));
-    CHECK(d->triggerMask[1] == 0); // a lock without a trigger is no content
+    CHECK(d->stepTracks[5] == (1u << 2));
+    CHECK(d->stepTracks[6] == (1u << 2));
+    CHECK(d->stepTracks[7] == (1u << 2));
+    CHECK(d->stepTracks[9] == 0); // a lock without a trigger is no content
+    CHECK(d->tracksWithSteps == (1u << 2));
     const auto& half = d->cells[5][2];
     CHECK(half.kind == engine::notes::NoteKind::Half);
     CHECK(half.velocity == 1);
@@ -401,7 +563,7 @@ TEST_CASE("seq.pattern: buildPattern compiles the model pattern", "[seq]")
     CHECK(d->cells[6][2].retrigCount == 3);
     const auto& c = d->cells[7][2];
     CHECK(c.ownOffset());
-    CHECK(c.offset24 == -24);
+    CHECK(c.offset48 == -47);
     CHECK(c.retrigSpeed == 5);
     REQUIRE(d->locks.size() == 2);
     const auto* l = d->lockOf(c);
@@ -490,4 +652,300 @@ TEST_CASE("seq.record: a hit heard before a PATTERN switch and taken after it go
     REQUIRE(rec.size() == 1);
     CHECK(rec[0].pattern == 1);
     CHECK(rec[0].step == 2);
+}
+
+// ── step chance (PROBABILITY) ────────────────────────────────────────────────────────────────────────────────────
+namespace
+{
+// The grid steps (0-based, counted from a start at frame `origin`) of the Ons on `track` in hits (120 BPM, 44.1 kHz).
+std::vector<long long> onSteps(const Rig& r, int track, std::int64_t origin = 0)
+{
+    std::vector<long long> out;
+    for (const auto& h : r.of(NoteKind::On, track))
+        out.push_back(std::llround(static_cast<double>(h.frame - origin) / 5512.5));
+    return out;
+}
+} // namespace
+
+TEST_CASE("seq.chance: a PROBABILITY lock of 0 silences its step (no On, no Off); 100 % and no lock always play",
+          "[seq][chance]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 4, 8, 12}); // lint-ok: steps
+    p.setLock({.step = 4, .track = 0, .slot = model::LockSlot::Probability, .value = 0.0});
+    p.setLock({.step = 8, .track = 0, .slot = model::LockSlot::Probability, .value = 100.0});
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 0, 1.0f); // gated: every On has its Off
+    r.clock.play();
+    r.runUntilPpq(16.0 + 0.01); // four passes and step 1 of the fifth
+    const auto ons = onSteps(r, 0);
+    REQUIRE(ons.size() == 13); // steps 1, 9 and 13 of four passes, and step 1 of the fifth
+    for (const auto s : ons)
+        CHECK(s % 16 != 4);
+    r.run(4 * 64); // the last gate ends
+    CHECK(r.of(NoteKind::Off, 0).size() == ons.size()); // a silent step leaves no Off behind
+    CHECK(r.seq.chanceSkipped() == 4);
+}
+
+TEST_CASE("seq.chance: the track's PROBABILITY applies to steps without a lock; a step's lock wins", "[seq][chance]")
+{
+    Rig r;
+    auto p = pattern(16, 2, {0, 4, 8, 12}); // lint-ok: steps
+    p.setLock({.step = 8, .track = 2, .slot = model::LockSlot::Probability, .value = 100.0});
+    r.setPattern(0, 0, p);
+    r.seq.setTrackProbability(0, 2, 0);
+    CHECK(r.seq.trackProbability(0, 2) == 0);
+    r.clock.play();
+    r.runUntilPpq(8.0 - 0.01); // two passes
+    const auto ons = onSteps(r, 2);
+    REQUIRE(ons.size() == 2);
+    CHECK(ons[0] == 8);
+    CHECK(ons[1] == 24); // lint-ok: step 9 of the second pass
+    r.seq.setTrackProbability(0, 2, -7); // clamped
+    CHECK(r.seq.trackProbability(0, 2) == 0);
+}
+
+TEST_CASE("seq.chance: out-of-range lock values clamp before rounding on either grid", "[seq][chance]")
+{
+    const bool polymeter = GENERATE(false, true);
+    auto p = pattern(16, 0, {0, 4});
+    if (polymeter)
+        p.loops.rate[0] = model::TrackRate::Eighth;
+    p.setLock({.step = 0, .track = 0, .slot = model::LockSlot::Probability, .value = 1e20});
+    p.setLock({.step = 4, .track = 0, .slot = model::LockSlot::Probability, .value = -1e20});
+    Rig r;
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(2.02);
+    CHECK(onSteps(r, 0) == std::vector<long long> {0});
+    CHECK(r.seq.chanceSkipped() == 1);
+}
+
+TEST_CASE("seq.chance: 50 % repeats from a fresh start (a render), rolls anew on the next start and lands near half",
+          "[seq][chance]")
+{
+    const auto play = [](Rig& r) {
+        r.clock.play();
+        r.runUntilPpq(64.0 - 0.01); // 16 passes of 16 steps
+    };
+    std::initializer_list<int> all {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    Rig a, b;
+    for (Rig* r : {&a, &b})
+    {
+        r->setPattern(0, 0, pattern(16, 5, all)); // lint-ok: 16 steps
+        r->seq.setTrackProbability(0, 5, 50);
+        play(*r);
+    }
+    const auto first = onSteps(a, 5);
+    CHECK(first == onSteps(b, 5)); // two fresh engines: the same steps
+    CHECK(first.size() > 256 * 35 / 100);
+    CHECK(first.size() < 256 * 65 / 100);
+    CHECK(a.seq.chanceSkipped() == 256 - first.size());
+
+    // The same engine started again: a new roll.
+    a.clock.stop();
+    a.run(4);
+    a.hits.clear();
+    const std::int64_t origin = a.clock.block * engine::kBlockFrames;
+    play(a);
+    const auto again = onSteps(a, 5, origin);
+    REQUIRE_FALSE(again.empty());
+    CHECK(again.front() >= 0);
+    CHECK(again != first);
+
+    // Another seed: another roll.
+    Rig c;
+    c.setPattern(0, 0, pattern(16, 5, all)); // lint-ok: 16 steps
+    c.seq.setTrackProbability(0, 5, 50);
+    c.seq.setChanceSeed(0x5EEDu);
+    play(c);
+    CHECK(onSteps(c, 5) != first);
+}
+
+TEST_CASE("seq.chance: the roll is stateless: the same inputs always give the same answer; 0 and 100 are certain",
+          "[seq][chance]")
+{
+    using engine::seq::Sequencer;
+    int wins = 0;
+    for (long long g = 0; g < 1000; ++g) // lint-ok: a sample of steps
+    {
+        CHECK(Sequencer::chanceWins(1, 2, g, 3, 25) == Sequencer::chanceWins(1, 2, g, 3, 25));
+        CHECK(Sequencer::chanceWins(9, 9, g, 9, 100));
+        CHECK_FALSE(Sequencer::chanceWins(9, 9, g, 9, 0));
+        wins += Sequencer::chanceWins(1, 2, g, 3, 25) ? 1 : 0;
+    }
+    CHECK(wins > 180); // about a quarter
+    CHECK(wins < 320);
+}
+
+TEST_CASE("seq.shift: a MIDI FX SHIFT turned while the pattern plays sounds each step once", "[seq][midifx]")
+{
+    for (const bool own : {false, true})
+    {
+        CAPTURE(own); // the pattern's own grid, or a POLYMETER track's (RATE 1/8)
+        const auto make = [own] {
+            if (! own)
+                return pattern(16, 0, {0, 4, 8, 12}); // lint-ok: steps, one per quarter
+            auto p = pattern(16, 0, {0, 2});          // lint-ok: steps, at quarters 0 and 1
+            p.loops.rate[0] = model::TrackRate::Eighth;
+            return p;
+        };
+        const auto ons = [](const Rig& r) {
+            std::vector<std::int64_t> out;
+            for (const auto& h : r.of(NoteKind::On, 0))
+                out.push_back(h.frame);
+            return out;
+        };
+        using Frames = std::vector<std::int64_t>;
+        {
+            // Toward 0: the step at quarter 1 sounded half a step early; it does not sound again on its grid point.
+            Rig r;
+            r.setPattern(0, 0, make());
+            r.seq.setEarlyShift(0, -0.5);
+            r.clock.play();
+            r.runUntilPpq(0.95);
+            REQUIRE(ons(r) == Frames {frameOf(0.875)}); // the one at quarter 0 would sound before PLAY: it waits
+            r.seq.setEarlyShift(0, 0.0);
+            r.runUntilPpq(1.5);
+            CHECK(ons(r) == Frames {frameOf(0.875)});
+        }
+        {
+            // Earlier: the step the new SHIFT moved behind the playhead sounds at once instead of never.
+            Rig r;
+            r.setPattern(0, 0, make());
+            r.clock.play();
+            r.runUntilPpq(0.95);
+            REQUIRE(ons(r) == Frames {0});
+            const std::int64_t now = r.clock.block * engine::kBlockFrames; // the next block's first frame
+            r.seq.setEarlyShift(0, -0.5);
+            r.runUntilPpq(1.5);
+            CHECK(ons(r) == Frames {0, now});
+        }
+    }
+}
+
+TEST_CASE("seq.shift: a track exchange takes what a SHIFT already sounded with the track",
+          "[seq][midifx][track-exchange]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0, 4, 8, 12})); // lint-ok: steps, one per quarter
+    r.seq.setEarlyShift(0, -0.5);
+    r.clock.play();
+    r.runUntilPpq(0.95);
+    REQUIRE(r.of(NoteKind::On, 0).size() == 1); // the step at quarter 1, half a step early
+    // TRACK SETTING's swap of tracks 1 and 2: the steps and the MIDI FX SHIFT go to track 2, and so does what it took.
+    r.seq.exchangeTracks(0, 0, 1, true);
+    r.setPattern(0, 0, pattern(16, 1, {0, 4, 8, 12})); // lint-ok: steps
+    r.seq.setEarlyShift(0, 0.0);
+    r.seq.setEarlyShift(1, -0.5);
+    r.runUntilPpq(1.5);
+    CHECK(r.of(NoteKind::On, 1).empty()); // quarter 1's step sounded before the swap: not again
+    CHECK(r.of(NoteKind::On, 0).size() == 1);
+}
+
+TEST_CASE("CONDITION and PROBABILITY are independent for track defaults and step locks", "[seq][condition]")
+{
+    Rig r;
+    auto p = pattern(8, 0, {0, 1, 2, 3, 4, 5, 6});
+    r.seq.setTrackCondition(0, 0, 1); // 1ST
+    p.setLock({1, 0, model::LockSlot::Condition, 2}); // !1ST
+    p.setLock({2, 0, model::LockSlot::Condition, 0}); // ALWAYS overrides 1ST
+    p.setLock({3, 0, model::LockSlot::Condition, 4}); // 2:2
+    p.setLock({4, 0, model::LockSlot::Condition, 4});
+    p.setLock({4, 0, model::LockSlot::Probability, 0});
+    p.cells[0][5].trig = model::Trig::Param;
+    p.cells[0][6].trig = model::Trig::Half;
+    r.setPattern(0, 0, p);
+    r.seq.setGateSteps(0, 0, 0.25f);
+    r.clock.play();
+    r.runUntilPpq(7.95);
+    CHECK(onSteps(r, 0) == std::vector<long long>{0, 2, 9, 10, 11, 17, 18, 25, 26, 27});
+    CHECK(r.of(NoteKind::LockOnly).size() == 1);
+    CHECK(r.of(NoteKind::Half).size() == 1);
+    CHECK(r.of(NoteKind::Off).size() == 11);
+    CHECK(r.seq.chanceSkipped() == 2); // only the eligible passes roll
+}
+
+TEST_CASE("CONDITION starts at pass one on PLAY and on a pattern change", "[seq][condition]")
+{
+    Rig r;
+    r.seq.setTrackCondition(0, 0, 1);
+    r.setPattern(0, 0, pattern(8, 0, {0}));
+    r.setPattern(0, 1, pattern(8, 0, {0}));
+    r.clock.play();
+    r.runUntilPpq(2.5);
+    r.sw.request(0, 1);
+    r.runUntilPpq(6.5);
+    CHECK(onSteps(r, 0) == std::vector<long long>{0, 16});
+    r.clock.stop();
+    r.run(2);
+    r.hits.clear();
+    r.clock.play();
+    r.runUntilPpq(2.5);
+    CHECK(r.of(NoteKind::On).size() == 1);
+}
+
+TEST_CASE("CONDITION uses the pattern pass on both sides of a shifted wrap", "[seq][condition]")
+{
+    const bool own = GENERATE(false, true);
+    Rig r;
+    auto p = pattern(8, 0, {0});
+    if (own)
+        p.loops.length[0] = 4;
+    p.setLock({0, 0, model::LockSlot::Condition, 4}); // 2:2
+    p.setLock({0, 0, model::LockSlot::Offset, -24});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(6.1);
+    const auto hits = r.of(NoteKind::On);
+    REQUIRE(hits.size() == (own ? 3u : 2u));
+    CHECK(hits.front().frame == frameOf(1.875));
+    if (own)
+        CHECK(hits[1].frame == frameOf(2.875)); // two loop turns in one pattern pass
+    CHECK(hits.back().frame == frameOf(5.875));
+}
+
+TEST_CASE("CONDITION keeps the same probability rolls on eligible passes after a track swap", "[seq][condition]")
+{
+    const auto play = [](bool conditional) {
+        Rig r;
+        auto p = pattern(4, 1, {0, 1, 2, 3});
+        if (conditional)
+            r.seq.setTrackCondition(0, 0, 4); // 2:2
+        r.seq.exchangeTracks(0, 0, 1, false);
+        r.seq.setTrackProbability(0, 1, 50);
+        r.setPattern(0, 0, p);
+        r.clock.play();
+        r.runUntilPpq(16.0 - 0.01);
+        return onSteps(r, 1);
+    };
+    auto every = play(false);
+    std::erase_if(every, [](long long step) { return step / 4 % 2 == 0; });
+    REQUIRE_FALSE(every.empty());
+    CHECK(every.size() < 32);
+    CHECK(play(true) == every);
+}
+
+TEST_CASE("CONDITION 1ST excludes the count-in and keeps a late last step on its original pass", "[seq][condition]")
+{
+    Rig r;
+    const bool own = GENERATE(false, true);
+    const std::uint8_t last = own ? 3 : 7;
+    auto p = pattern(8, 0, {0, last});
+    if (own)
+        p.loops.length[0] = 4;
+    r.seq.setTrackCondition(0, 0, 1);
+    r.seq.setSwing(50);
+    p.setLock({last, 0, model::LockSlot::Offset, 36}); // swing + offset delays the last hit by 1.25 steps
+    r.setPattern(0, 0, p);
+    r.clock.play(-4.0);
+    r.clock.preCount = true;
+    r.runUntilPpq(-0.01);
+    REQUIRE(r.hits.empty());
+    r.clock.preCount = false;
+    r.runUntilPpq(4.1);
+    const auto hits = r.of(NoteKind::On);
+    REQUIRE(hits.size() == (own ? 4u : 2u));
+    CHECK(hits.front().frame == frameOf(4.0));
+    CHECK(hits.back().frame == frameOf(6.0625));
 }

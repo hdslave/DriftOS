@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>stock</title>
+  <path d="M 2.5 4.5 H 21.5 V 19.5 H 2.5 Z" opacity="0.5"/>
+  <circle cx="8" cy="9.25" r="2.5"/>
+  <circle cx="16" cy="9.25" r="2.5"/>
+  <path d="M 8 9.25 L 6.6 7.85 M 16 9.25 L 17.4 7.85"/>
+  <path d="M 5.5 13.5 H 10.5 V 17 H 5.5 Z M 13.5 13.5 H 18.5 V 17 H 13.5 Z"/>
+</svg>

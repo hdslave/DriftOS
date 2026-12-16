@@ -15,6 +15,7 @@ namespace plugin::host
 namespace
 {
 constexpr const char* kTag = "clap-fx";
+constexpr std::uint16_t kBusyTries = 300; // frames (5 s at 60 fps)
 }
 
 PluginFxSlots::PluginFxSlots(clap::DsoRegistry& registry, engine::bridge::EngineBridge& bridge, double sampleRate,
@@ -53,6 +54,11 @@ void PluginFxSlots::reset(Slot& s)
 bool PluginFxSlots::mounted(int scene, int slot) const noexcept
 {
     return valid(scene, slot) && at(scene, slot).phase != Phase::Empty && ! at(scene, slot).unmountWhenDown;
+}
+
+bool PluginFxSlots::failed(int scene, int slot) const noexcept
+{
+    return valid(scene, slot) && at(scene, slot).failed;
 }
 
 bool PluginFxSlots::live(int scene, int slot) const noexcept
@@ -222,9 +228,10 @@ base::Result<int> PluginFxSlots::saveDirty(const clap::StateStore& store, bool s
             if (s.node != nullptr && s.phase == Phase::Live)
             {
                 auto& inst = s.node->instance();
-                if ((inst.stateDirty() || (settle && inst.snapshotStateOnDemand())) && inst.canSaveState())
+                const bool capture = settle && (inst.snapshotStateOnDemand() || s.controls->hasPendingPad());
+                if ((inst.stateDirty() || capture) && inst.canSaveState())
                 {
-                    auto st = settle ? inst.saveSettledState() : inst.saveState();
+                    auto st = settle ? s.controls->saveSettledState() : inst.saveState();
                     if (! st)
                     {
                         if (! failed)
@@ -264,6 +271,15 @@ void PluginFxSlots::exchange(int scene, int a, int b) noexcept
     {
         Slot& x = at(scene, engine::fxbank::insertSlot(a, u));
         Slot& y = at(scene, engine::fxbank::insertSlot(b, u));
+        // The live instances move. Close any touch from the old track while their controllers still own it.
+        if (x.controls)
+            x.controls->releasePad();
+        if (y.controls)
+            y.controls->releasePad();
+        if (x.screen)
+            x.screen->close();
+        if (y.screen)
+            y.screen->close();
         std::swap(x, y);
         x.generation = y.generation = std::max(x.generation, y.generation) + 1; // differs from both slots' before
     }
@@ -298,8 +314,13 @@ void PluginFxSlots::setScenes(int current, int queued)
     for (int sc = 0; sc < base::kScenes; ++sc)
         for (int sl = 0; sl < kSlots; ++sl)
         {
-            const Slot& s = at(sc, sl);
-            if (wanted(sc) && s.phase == Phase::Stored)
+            Slot& s = at(sc, sl);
+            if (! wanted(sc) && s.failed)
+            {
+                s.failed = false; // tried again (once) when its scene comes back
+                s.busyTries = 0;
+            }
+            if (wanted(sc) && s.phase == Phase::Stored && ! s.failed)
                 bringUp(sc, sl);
             else if (! wanted(sc) && s.phase == Phase::Live)
                 beginDown(sc, sl);
@@ -315,6 +336,7 @@ void PluginFxSlots::bringUp(int scene, int slot)
     if (! made)
     {
         lastError_ = made.error().message;
+        s.failed = true; // logged once, not every frame
         APP_LOG_WARN(kTag, "%d/%d %s: %s", scene, slot, s.pluginId.c_str(), made.error().detail.c_str());
         return;
     }
@@ -336,17 +358,28 @@ void PluginFxSlots::bringUp(int scene, int slot)
     }
     if (auto r = inst.activate(sampleRate_); ! r)
     {
+        // Not retried every frame (a plug-in that refuses to start would be created and dropped for ever).
         lastError_ = r.error().message;
+        s.failed = true;
+        APP_LOG_WARN(kTag, "%d/%d %s: not started: %s", scene, slot, s.pluginId.c_str(), lastError_.c_str());
         return;
     }
     inst.clearDirty();
     auto* node = new adapters::PluginEffect(std::move(made.value()));
     if (! node->installInto(bridge_, scene, slot))
     {
+        // The engine takes it on a later frame; one that never does (its queue stays full) gives up after a while.
         lastError_ = "The engine is busy";
         node->release();
+        if (++s.busyTries >= kBusyTries)
+        {
+            s.failed = true;
+            APP_LOG_WARN(kTag, "%d/%d %s: not started: the engine took no new plug-in for %d frames", scene, slot,
+                         s.pluginId.c_str(), static_cast<int>(kBusyTries));
+        }
         return;
     }
+    s.busyTries = 0;
     s.node = node;
     s.controls = std::make_unique<clap::RemoteControls>(node->instance());
     s.screen = std::make_unique<clap::PluginScreen>(node->instance());
@@ -359,11 +392,13 @@ void PluginFxSlots::beginDown(int scene, int slot)
     Slot& s = at(scene, slot);
     if (s.node == nullptr)
         return;
+    s.screen->releaseTouch(); // include controls that commit on finger-up in the saved state
     // The state now, while the instance is whole, with the edits still queued for it (the engine may have stopped
     // running it: they would never be delivered). An unmount drops the slot: no state kept.
     auto& inst = s.node->instance();
-    if (! s.unmountWhenDown && (inst.stateDirty() || inst.snapshotStateOnDemand() || s.state.empty()))
-        if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
+    if (! s.unmountWhenDown &&
+        (inst.stateDirty() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad() || s.state.empty()))
+        if (auto st = s.controls->saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
         {
             s.state = std::move(st.value());
             s.stateUnsaved = true;
@@ -419,8 +454,8 @@ base::Result<std::vector<std::byte>> PluginFxSlots::stateNow(int scene, int slot
     if (s.node != nullptr && s.phase == Phase::Live)
     {
         auto& inst = s.node->instance();
-        if (inst.stateDirty() || inst.snapshotStateOnDemand())
-            if (auto st = inst.saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
+        if (inst.stateDirty() || inst.snapshotStateOnDemand() || s.controls->hasPendingPad())
+            if (auto st = s.controls->saveSettledState(); st && (! inst.snapshotStateOnDemand() || st.value() != s.state))
             {
                 s.state = std::move(st.value());
                 s.stateUnsaved = true;
@@ -436,7 +471,7 @@ base::Result<std::vector<std::byte>> PluginFxSlots::state(int scene, int slot)
     Slot& s = at(scene, slot);
     if (s.node != nullptr && s.phase == Phase::Live)
     {
-        auto st = s.node->instance().saveSettledState();
+        auto st = s.controls->saveSettledState();
         if (st)
             s.state = st.value();
         return st;

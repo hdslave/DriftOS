@@ -95,12 +95,17 @@ bool ParamEq::idleTail() noexcept
     return true;
 }
 
-void ParamEq::process(float* left, float* right, const ProcessContext&) noexcept
+template <bool Vector> void ParamEq::run(float* left, float* right) noexcept
 {
+    using dsp::strip::Svf;
     constexpr int frames = base::kBlockFrames;
     if (dsp::strip::silent(left, right, frames) && idleTail())
         return;
     for (int s = 0; s < frames; s += dsp::strip::kSub)
+    {
+        // The bands' glides and designs first (they do not read the signal), then the bands that are on, in order.
+        Svf* active[kBands];
+        int count = 0;
         for (int b = 0; b < kBands; ++b)
         {
             auto& band = bands_[static_cast<std::size_t>(b)];
@@ -110,8 +115,23 @@ void ParamEq::process(float* left, float* right, const ProcessContext&) noexcept
             if (changed)
                 design(b);
             if (band.filter.on)
-                band.filter.process(left + s, right + s, dsp::strip::kSub);
+                active[count++] = &band.filter;
         }
+        if (Vector)
+            Svf::cascade(active, count, left + s, right + s, dsp::strip::kSub);
+        else
+            Svf::cascadeScalar(active, count, left + s, right + s, dsp::strip::kSub);
+    }
+}
+
+void ParamEq::process(float* left, float* right, const ProcessContext&) noexcept
+{
+    run<true>(left, right);
+}
+
+void ParamEq::processScalar(float* left, float* right) noexcept
+{
+    run<false>(left, right);
 }
 } // namespace fx
 

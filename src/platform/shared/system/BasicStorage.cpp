@@ -28,12 +28,20 @@ std::vector<hal::Volume> BasicStorage::volumes()
 
 hal::StoragePaths xdgPaths(const std::string& dataOverride)
 {
+    const auto homeWithLegacy = [](const std::string& home) {
+        auto current = home + "/driftos";
+        auto previous = home + "/hdslaveos-sp16";
+        std::error_code ec;
+        if (! std::filesystem::exists(current, ec) && ! ec && std::filesystem::is_directory(previous, ec))
+            return previous;
+        return current;
+    };
     hal::StoragePaths p;
-    p.data = dataOverride.empty() ? base::os::dataDirectory() + "/hdslaveos-sp16" : dataOverride;
-    p.config = base::os::configDirectory() + "/hdslaveos-sp16";
-    p.cache = base::os::cacheDirectory() + "/hdslaveos-sp16";
-    p.logs = base::os::cacheDirectory() + "/hdslaveos-sp16/logs";
-    p.temp = base::os::tempDirectory() + "/hdslaveos-sp16";
+    p.data = dataOverride.empty() ? homeWithLegacy(base::os::dataDirectory()) : dataOverride;
+    p.config = homeWithLegacy(base::os::configDirectory());
+    p.cache = base::os::cacheDirectory() + "/driftos";
+    p.logs = p.cache + "/logs";
+    p.temp = base::os::tempDirectory() + "/driftos";
     p.shared = p.data; // the desktop has no other app to share plug-ins with
     return p;
 }

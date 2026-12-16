@@ -35,5 +35,9 @@ std::uint32_t crc32(std::span<const std::byte>) noexcept;
 bool isPlainEntryName(std::string_view name) noexcept;
 
 base::Result<std::vector<ZipEntry>> readZip(std::span<const std::byte> bytes, std::size_t maxEntryBytes);
+// Inspect a single side file by suffix before replacing a package, without inflating its samples.
+// A non-empty suffix is case insensitive and must identify at most one entry.
+base::Result<std::vector<ZipEntry>> readZipEntries(std::span<const std::byte> bytes, std::size_t maxEntryBytes,
+                                                   std::string_view suffix);
 base::Result<std::vector<std::byte>> writeZip(std::span<const ZipEntry> entries);
 } // namespace services::interop::sp16

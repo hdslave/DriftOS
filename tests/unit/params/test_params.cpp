@@ -1,4 +1,5 @@
 #include "model/Project.h"
+#include "model/StepCondition.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
@@ -229,4 +230,113 @@ TEST_CASE("labels and ranges are sane", "[params]")
                 CHECK(std::string_view(b) == s.enumLabels[static_cast<std::size_t>(i)]);
             }
     }
+}
+
+TEST_CASE("TIME STRETCH GRAIN: the fourth mode, CC 14 unchanged, six lockable knobs", "[params][grain]")
+{
+    CHECK(text(ParamId::PlaybackStretch, 3) == "GRAIN");
+    const auto& stretch = params::spec(ParamId::PlaybackStretch);
+    CHECK(stretch.maxValue >= 3);
+    // CC 14 keeps its three modes (OFF, RESAMPLE, MASTER TEMPO) over its whole range; GRAIN sends as MASTER TEMPO.
+    CHECK(stretch.fromMidi(0) == 0);
+    CHECK(stretch.fromMidi(32) == 1);
+    CHECK(stretch.fromMidi(64) == 1);
+    CHECK(stretch.fromMidi(127) == 2);
+    CHECK(stretch.toMidi(1) == 64);
+    CHECK(stretch.toMidi(2) == 127);
+    CHECK(stretch.toMidi(3) == 127);
+
+    const ParamId knobs[] = {ParamId::PlaybackGrainJitter, ParamId::PlaybackGrainSpeed,   ParamId::PlaybackGrainSize,
+                             ParamId::PlaybackGrainDensity, ParamId::PlaybackGrainSpray, ParamId::PlaybackGrainSpread};
+    model::Track t;
+    for (int k = 0; k < model::kGrainKnobs; ++k)
+    {
+        const auto& s = params::spec(knobs[k]);
+        INFO(s.key);
+        CHECK(s.group == "GRAIN");
+        CHECK(s.has(params::kLockable));
+        CHECK(s.has(params::kLfoTarget));
+        REQUIRE(s.lockSlot.has_value());
+        CHECK(static_cast<int>(*s.lockSlot) == static_cast<int>(model::LockSlot::GrainJitter) + k);
+        CHECK(s.defaultValue == t.playback.grain[static_cast<std::size_t>(k)]);
+    }
+    CHECK(params::set(t, ParamId::PlaybackGrainSpeed, -100));
+    CHECK(t.playback.grain[1] == -64);
+    CHECK(params::set(t, ParamId::PlaybackGrainDensity, 12.4));
+    CHECK(t.playback.grain[3] == 12);
+    CHECK(params::set(t, ParamId::PlaybackStretch, 3));
+    CHECK(t.playback.stretch == model::StretchMode::Grain);
+}
+
+TEST_CASE("TIME STRETCH TWO BAND is the sixth mode and sends as MASTER TEMPO", "[params][stretch]")
+{
+    const auto& stretch = params::spec(ParamId::PlaybackStretch);
+    CHECK(text(ParamId::PlaybackStretch, 5) == "TWO BAND");
+    CHECK(stretch.maxValue == 5);
+    CHECK(stretch.fromMidi(127) == 2);
+    CHECK(stretch.toMidi(5) == 127);
+    model::Track track;
+    REQUIRE(params::set(track, ParamId::PlaybackStretch, 5));
+    CHECK(track.playback.stretch == model::StretchMode::TwoBand);
+}
+
+TEST_CASE("TIME STRETCH WAVE: the fifth mode, CC 14 unchanged, five lockable knobs and FRAME SIZE", "[params][wave]")
+{
+    CHECK(text(ParamId::PlaybackStretch, 4) == "WAVE");
+    const auto& stretch = params::spec(ParamId::PlaybackStretch);
+    CHECK(stretch.maxValue >= 4);
+    CHECK(stretch.fromMidi(127) == 2); // CC 14 still ends at MASTER TEMPO; WAVE sends as MASTER TEMPO
+    CHECK(stretch.toMidi(4) == 127);
+
+    const ParamId knobs[] = {ParamId::PlaybackWavePosition, ParamId::PlaybackWaveScan,   ParamId::PlaybackWaveFrameSize,
+                             ParamId::PlaybackWaveMorph,    ParamId::PlaybackWaveDetune, ParamId::PlaybackWaveTone};
+    model::Track t;
+    CHECK(t.playback.stretch == model::StretchMode::Off); // never the default
+    int slot = static_cast<int>(model::LockSlot::WavePosition);
+    for (int k = 0; k < model::kWaveKnobs; ++k)
+    {
+        const auto& s = params::spec(knobs[k]);
+        INFO(s.key);
+        CHECK(s.group == "WAVE");
+        CHECK(s.defaultValue == t.playback.wave[static_cast<std::size_t>(k)]);
+        if (k == 2) // FRAME SIZE rebuilds the table: neither a lock nor a modulation target
+        {
+            CHECK_FALSE(s.has(params::kLockable));
+            CHECK_FALSE(s.has(params::kLfoTarget));
+            CHECK_FALSE(s.lockSlot.has_value());
+            CHECK(s.enumCount() == 6);
+            CHECK(text(knobs[k], 0) == "AUTO");
+            CHECK(text(knobs[k], 5) == "4096");
+            continue;
+        }
+        CHECK(s.has(params::kLockable));
+        CHECK(s.has(params::kLfoTarget));
+        REQUIRE(s.lockSlot.has_value());
+        CHECK(static_cast<int>(*s.lockSlot) == slot++);
+    }
+    CHECK(slot == static_cast<int>(model::LockSlot::WaveTone) + 1);
+    CHECK(params::set(t, ParamId::PlaybackWaveScan, -100));
+    CHECK(t.playback.wave[1] == -64);
+    CHECK(params::set(t, ParamId::PlaybackWaveFrameSize, 3));
+    CHECK(t.playback.wave[2] == 3);
+    CHECK(params::set(t, ParamId::PlaybackStretch, 4));
+    CHECK(t.playback.stretch == model::StretchMode::Wave);
+}
+
+TEST_CASE("CONDITION labels select the corresponding pass of every cycle", "[params][condition]")
+{
+    using namespace model::condition;
+    CHECK(text(ParamId::SeqCondition, kAlways) == "ALWAYS");
+    CHECK(text(ParamId::SeqCondition, kFirst) == "1ST");
+    CHECK(text(ParamId::SeqCondition, kExceptFirst) == "!1ST");
+    int id = 3;
+    for (int period = 2; period <= 8; ++period)
+        for (int position = 1; position <= period; ++position, ++id)
+        {
+            CHECK(text(ParamId::SeqCondition, id) == std::to_string(position) + ":" + std::to_string(period));
+            for (int pass = 0; pass < 2 * period; ++pass)
+                CHECK(plays(id, pass) == (pass % period == position - 1));
+        }
+    CHECK(id == kLast + 1);
+    CHECK(plays(id, 1));
 }

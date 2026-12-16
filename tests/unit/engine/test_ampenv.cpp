@@ -48,20 +48,27 @@ double maxStep(const std::vector<float>& g, std::size_t from, std::size_t to)
 }
 } // namespace
 
-TEST_CASE("ampenv: stock-format Hold and Release use the measured timing", "[ampenv]")
+TEST_CASE("ampenv: stock-format Attack, Hold and Release round half samples to even", "[ampenv]")
 {
     engine::mod::AmpEnvTables tables;
     tables.prepare(kRate);
-    auto verify = [&](std::uint8_t index, double seconds) {
-        CHECK(tables.hold(index, false, true) == framesOf(seconds));
-        CHECK(tables.release(index, false, true).frames == framesOf(seconds));
+    auto verify = [&](std::uint8_t index, int frames)
+    {
+        CHECK(tables.hold(index, false, true) == frames);
+        CHECK(tables.release(index, false, true).frames == frames);
     };
-    verify(18, 0.1125);
-    verify(25, 0.1875);
-    verify(53, 0.825);
-    verify(93, 2.0625);
-    verify(119, 6.25);
-    verify(126, 8.0);
+    verify(18, 4961);
+    verify(20, 5512); // 5512.5 rounds down to the even integer
+    verify(25, 8269);
+    verify(45, 27562);
+    verify(53, 36382);
+    verify(93, 90956);
+    verify(119, 275625);
+    verify(126, 352800);
+    CHECK(tables.attack(20, false, true).frames == 5512);
+    CHECK(tables.attack(60, false, true).frames == 44100);
+    CHECK(tables.attack(105, false, true).frames == 143325);
+    CHECK(tables.attack(119, false, true).frames == 264600);
     CHECK(tables.hold(128, false, true) == engine::mod::AmpEnvTables::kInfinite);
     CHECK(tables.release(128, false, true).frames == engine::mod::AmpEnvTables::kInfinite);
     tables.setTempo(60.0);
@@ -70,18 +77,18 @@ TEST_CASE("ampenv: stock-format Hold and Release use the measured timing", "[amp
     CHECK(tables.hold(25, false) == framesOf(0.006129));
     CHECK(tables.release(25, false).frames == framesOf(0.007028));
 
-    auto params = envParams(0, 25, 25);
+    auto params = envParams(0, 25, 45);
     params.stockTiming = true;
     auto env = make(params);
     env.trigger(hit(0), false);
     std::vector<float> gain;
-    const auto holdFrames = static_cast<std::size_t>(framesOf(0.1875));
-    const auto end = holdFrames * 2;
+    constexpr std::size_t holdFrames = 8269, releaseFrames = 27562, end = holdFrames + releaseFrames;
     render(env, gain, static_cast<int>(end / kBlock) + 2);
     CHECK(gain[holdFrames - 1] == 1.0f);
-    CHECK(gain[holdFrames] < 1.0f);
-    CHECK(gain[end - 2] > 0.0f);
-    CHECK(gain[end] == 0.0f);
+    CHECK(gain[holdFrames + releaseFrames / 2 - 1] == 0.5f);
+    CHECK(gain[end - 2] == 1.0f / releaseFrames);
+    CHECK(gain[end - 1] == 0.0f);
+    CHECK(firstAt(gain, 0.0f) == end - 1);
 }
 
 TEST_CASE("ampenv: velocity gain follows stock with Drive at zero", "[ampenv]")
@@ -321,22 +328,69 @@ TEST_CASE("ampenv.gate: a GATE release at frame 20 enters the release at frame 2
     CHECK(zero.finished());
 }
 
-TEST_CASE("ampenv.hold: HOLD shorter than ATTACK releases from the level reached at the hold time (ENV-002)",
+TEST_CASE("ampenv.hold: HOLD shorter than ATTACK lets the attack reach the peak, then releases (ENV-002, stock)",
           "[ampenv]")
 {
-    auto p = envParams(100, 60, 50);
-    auto env = make(p);
-    env.trigger(hit(0), false);
-    std::vector<float> g;
-    render(env, g, 1000);
     using model::ampenv::EnvStage;
-    const auto Na = framesOf(model::ampenv::envSecondsExact(EnvStage::Attack, 100, false, 120));
-    const auto Nh = framesOf(model::ampenv::envSecondsExact(EnvStage::Hold, 60, false, 120));
-    REQUIRE(Nh < Na);
-    const auto top = std::max_element(g.begin(), g.end());
-    CHECK(top - g.begin() == Nh - 1);
-    CHECK(*top == Catch::Approx(static_cast<double>(Nh) / Na).margin(1e-5));
-    CHECK(env.finished());
+    const float peak = model::ampenv::velocityGain(127);
+    for (const int hold : {30, 0})
+    {
+        INFO("hold " << hold);
+        auto env = make(envParams(60, hold, 50)); // attack 93 ms, hold 8.8 ms / 0, release 49 ms
+        env.trigger(hit(0), false);
+        std::vector<float> g;
+        render(env, g, 300);
+        const auto Na = framesOf(model::ampenv::envSecondsExact(EnvStage::Attack, 60, false, 120));
+        const auto Nh = framesOf(model::ampenv::envSecondsExact(EnvStage::Hold, static_cast<std::uint8_t>(hold), false,
+                                                                120));
+        REQUIRE(Nh < Na);
+        REQUIRE(static_cast<std::size_t>(Na) + 1 < g.size());
+        CHECK(firstAt(g, peak) == Na - 1); // the attack runs its full length …
+        CHECK(g[static_cast<std::size_t>(Nh)] < peak);
+        CHECK(g[static_cast<std::size_t>(Na)] < peak); // … and the release follows at once, from the peak
+        CHECK(g[static_cast<std::size_t>(Na)] > peak * 0.99f);
+        CHECK(env.finished());
+    }
+    // Stock-format timing: ATTACK 30 (250 ms) with HOLD 20 (125 ms) releases at 250 ms, as stock 1.60 plays it.
+    auto p = envParams(30, 20, 0);
+    p.stockTiming = true;
+    auto stock = make(p);
+    stock.trigger(hit(0), false);
+    std::vector<float> g;
+    render(stock, g, 200);
+    const auto Na = framesOf(0.250);
+    CHECK(firstAt(g, peak) == Na - 1);
+    CHECK(g[static_cast<std::size_t>(Na)] > 0.0f);
+    CHECK(firstAt(g, 0.0f) == Na + engine::mod::AmpEnvTables::kDeclickFrames - 1);
+}
+
+TEST_CASE("ampenv.hold: HOLD 0 notes in a row each return to the peak, then release (stock)", "[ampenv]")
+{
+    const float peak = model::ampenv::velocityGain(127);
+    for (const bool stock : {false, true})
+        for (const int attack : {0, 10})
+        {
+            INFO("stock timing " << stock << ", attack " << attack);
+            auto p = envParams(attack, 0, stock ? 60 : 80); // RELEASE 1 s stock, 0.5 s ours
+            p.stockTiming = stock;
+            auto env = make(p);
+            std::vector<float> g;
+            constexpr int kStepBlocks = 86; // about 125 ms: a 16th at 120 BPM, inside the release's tail
+            for (int note = 0; note < 4; ++note)
+            {
+                env.trigger(hit(0, 127, NoteKind::On, NoteSource::Sequencer, 0, nullptr, note + 1), false);
+                const auto from = g.size();
+                render(env, g, kStepBlocks);
+                INFO("note " << note + 1);
+                // (ATTACK 0 from silence lands on the peak between frames: the first frame is the release's first step)
+                CHECK(*std::max_element(g.begin() + static_cast<std::ptrdiff_t>(from), g.end()) ==
+                      Catch::Approx(peak).epsilon(1e-4));
+                CHECK(env.stage() == AmpEnvStage::Release);
+                CHECK(env.currentGain() > 0.0f); // still sounding when the next one comes
+                if (note > 0) // the restart rises from the tail without a step (the first note starts from silence)
+                    CHECK(maxStep(g, from - 1, g.size()) <= static_cast<double>(peak) / 32 + 1e-6);
+            }
+        }
 }
 
 TEST_CASE("ampenv.velocity: VELOCITY is the ceiling, scaled by (vel/127)² when sensitive (ENV-005, PLY-041)",

@@ -6,6 +6,7 @@ app_module(midi
         Merge.cpp
         Guides.cpp
         PortManager.cpp
+        PresetCatalog.cpp
         Profiles.cpp
         Writer.cpp
     DEPS app::engine app::hal app::base)

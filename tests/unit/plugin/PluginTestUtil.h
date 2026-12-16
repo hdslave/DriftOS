@@ -14,7 +14,6 @@
 #include <array>
 #include <cmath>
 #include <condition_variable>
-#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <mutex>
@@ -24,20 +23,6 @@
 
 namespace plugintest
 {
-// The probe child the scanner runs. Under user-mode emulation (scripts/armel-check.sh sets FREESP16_QEMU and
-// FREESP16_QEMU_SYSROOT) a child cannot exec an ARM binary by itself: it runs through the emulator.
-inline void setProbe(plugin::scan::ScanOptions& o, const char* tool)
-{
-    o.probeExe = tool;
-    const char* qemu = std::getenv("FREESP16_QEMU");
-    const char* sysroot = std::getenv("FREESP16_QEMU_SYSROOT");
-    if (qemu != nullptr && *qemu != 0 && sysroot != nullptr)
-    {
-        o.probeExe = qemu;
-        o.probeArgs = {"-L", sysroot, tool, plugin::scan::kProbeFlag};
-    }
-}
-
 inline std::string fixture(const char* name) { return std::string(CLAP_FIXTURE_DIR) + "/" + name; }
 inline std::string effectFixture() { return fixture("clap_effect_fixture.clap"); }
 inline std::string behaviourFixture() { return fixture("clap_behaviour_fixture.clap"); }

@@ -2,7 +2,7 @@
 #include "platform/imx6/system/Imx6Power.h"
 
 #include "platform/imx6/display/Imx6Display.h"
-#include "platform/imx6/io/PanelLink.h"
+#include "platform/imx6/DeckPanel.h"
 
 namespace platform::imx6
 {

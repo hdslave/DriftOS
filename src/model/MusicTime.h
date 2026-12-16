@@ -5,8 +5,8 @@
 //   PPQ          transport position in quarter notes (double); one step = 1/16 note = 0.25 quarter (SEQ-002)
 //   Position     BAR:BEAT:STEP, 1-based (SYN-006); a negative PPQ (the recording pre-count, SEQ-044) gives bar −N … −1
 //   ppqPerFrame  quarters per sample frame at a tempo; the engine computes it once per block
-//   frameOf      the first frame of a block at or after a PPQ — the one rounding rule every engine stage uses, so the
-//                metronome, the sequencer and the scene switcher agree on the frame of an event to the sample
+//   frameOf      the first frame at or after a PPQ (transport starts and metronome). Sequenced events and
+//                pattern switches use engine::seq::frameAt, the frame containing the PPQ.
 //   TapTempo     SYN-003: the average of the last 4 tap intervals, from the second tap; restarts after 2 s
 #pragma once
 
@@ -22,6 +22,17 @@ constexpr int kStepsPerBeat = 4, kBeatsPerBar = 4, kStepsPerBar = kStepsPerBeat 
 constexpr double kQuartersPerBar = 4.0;
 constexpr double kMinBpm = 40.0, kMaxBpm = 300.0; // the project.tempo range (params catalogue), 0.1 BPM resolution
 constexpr double kMinArrangementBpm = 20.0;
+// OFF SET (SEQ-005) counts 1/48 of a step and reaches ±47, as the unit's OFFSET knob does: a track's OFF SET, a step's
+// OFF SET lock and a cell's micro timing alike.
+constexpr int kOffsetsPerStep = 48;
+constexpr int kMaxOffset = 47;
+// An OFF SET in 1/24 step (earlier DriftOS builds and freesp16 counted in it) as 1/48 step, within ±kMaxOffset: ±24, a
+// whole step, becomes ±47.
+constexpr double offsetFrom24ths(double v) noexcept
+{
+    const double d = 2.0 * v;
+    return d < -kMaxOffset ? -kMaxOffset : (d > kMaxOffset ? kMaxOffset : d);
+}
 
 struct Position // 1-based, BAR:BEAT:STEP (SYN-006)
 {

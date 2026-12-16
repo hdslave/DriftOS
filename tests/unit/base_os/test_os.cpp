@@ -17,11 +17,15 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <sys/mman.h>
+
 #include <algorithm>
 #include <atomic>
+#include <cfenv>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -57,6 +61,14 @@ TEST_CASE("Time: monotonic advances, absolute sleep does not return early")
     sleepUntilNs(deadline);
     REQUIRE(monotonicNs() >= deadline);
     REQUIRE(wallNs() > 1'400'000'000'000'000'000LL); // after 2014
+}
+
+TEST_CASE("Time: raw media clock advances independently or reports unavailable")
+{
+    const auto a = rawMonotonicNs();
+    sleepForNs(1'000'000);
+    const auto b = rawMonotonicNs();
+    CHECK(((a == -1 && b == -1) || (a >= 0 && b > a)));
 }
 
 TEST_CASE("Timer + Poller: periodic expirations wake the poller")
@@ -187,6 +199,70 @@ TEST_CASE("Memory: page size and prefault")
     prefaultStack(16 * 1024);
 }
 
+namespace
+{
+// Writes to `pages` fresh anonymous pages, one first-touch fault each. Each writable mapping holds at most 32 pages
+// between two inaccessible ones, so no neighbour can join it: too few for a transparent huge page at any page size.
+// Smaller huge pages are advised against (a kernel without them refuses the advice: nothing to refuse). qemu-arm does
+// not pass the advice on, so there only the size keeps a fault to one page, which holds unless the host turns on
+// smaller huge pages for anonymous memory (off by default); its counts also assume the host's pages are the guest's
+// 4 KiB. False when a mapping fails (callable off the test's thread).
+bool touchFreshPages(std::size_t pages)
+{
+    constexpr std::size_t kPagesPerMapping = 32;
+    for (std::size_t done = 0; done < pages; done += kPagesPerMapping)
+    {
+        const std::size_t bytes = std::min(kPagesPerMapping, pages - done) * pageSize();
+        const std::size_t whole = bytes + 2 * pageSize();
+        void* region = ::mmap(nullptr, whole, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (region == MAP_FAILED)
+            return false;
+        auto* p = static_cast<unsigned char*>(region) + pageSize();
+        if (::mprotect(p, bytes, PROT_READ | PROT_WRITE) != 0)
+        {
+            ::munmap(region, whole);
+            return false;
+        }
+        (void) ::madvise(p, bytes, MADV_NOHUGEPAGE);
+        auto* bytesAt = static_cast<volatile unsigned char*>(p);
+        for (std::size_t i = 0; i < bytes; i += pageSize())
+            bytesAt[i] = 1;
+        ::munmap(region, whole);
+    }
+    return true;
+}
+} // namespace
+
+TEST_CASE("Memory: the calling thread's page faults, not the process's")
+{
+    constexpr std::int64_t kPages = 96;
+    const auto start = threadPageFaults();
+    REQUIRE(start.minor >= 0);
+    REQUIRE(start.major >= 0);
+    REQUIRE(touchFreshPages(kPages));
+    const auto mine = threadPageFaults();
+    CHECK(mine.minor - start.minor >= kPages);
+    CHECK(mine.major >= start.major);
+
+    // Another thread's faults are its own. A reading of the whole process would gain at least the other thread's
+    // pages here; this thread's own work meanwhile (starting and joining it, and under qemu-arm the emulator's
+    // translation of that code, 120 faults once) stays well under half of them.
+    constexpr std::int64_t kOtherPages = 16 * kPages;
+    PageFaults otherStart, otherEnd;
+    bool otherTouched = false;
+    const auto beforeOther = threadPageFaults();
+    std::thread other([&] {
+        otherStart = threadPageFaults();
+        otherTouched = touchFreshPages(kOtherPages);
+        otherEnd = threadPageFaults();
+    });
+    other.join();
+    const auto afterOther = threadPageFaults();
+    REQUIRE(otherTouched);
+    CHECK(otherEnd.minor - otherStart.minor >= kOtherPages);
+    CHECK(afterOther.minor - beforeOther.minor < kOtherPages / 2);
+}
+
 TEST_CASE("Fpu: flush-to-zero toggles and flushes")
 {
     const bool before = denormalsFlushToZero();
@@ -198,6 +274,24 @@ TEST_CASE("Fpu: flush-to-zero toggles and flushes")
         REQUIRE(r == 0.0f);
     }
     REQUIRE(denormalsFlushToZero() == before);
+}
+
+TEST_CASE("Fpu: KeepFpuMode undoes a plug-in's rounding and flush changes")
+{
+    // A call into third-party DSP that leaves the rounding mode changed would change every later track on the thread.
+    const int round = std::fegetround();
+    const bool flush = denormalsFlushToZero();
+    volatile float one = 1.0f, three = 3.0f;
+    const float nearest = one / three;
+    {
+        const KeepFpuMode keep;
+        REQUIRE(std::fesetround(FE_DOWNWARD) == 0); // 1/3 to nearest rounds up, so downward differs
+        setDenormalsFlushToZero(! flush);
+        REQUIRE(one / three < nearest); // the change took effect inside the guard
+    }
+    CHECK(std::fegetround() == round);
+    CHECK(denormalsFlushToZero() == flush);
+    CHECK(one / three == nearest);
 }
 
 TEST_CASE("Cpu: counts and features")
@@ -275,6 +369,51 @@ TEST_CASE("File: synced write, read back, atomic replace, free space, fs type, m
     REQUIRE_FALSE(readFile(scratch("missing").string()).ok());
 }
 
+TEST_CASE("InputFile: positional reads beyond two GiB and after moving the handle")
+{
+    const auto path = scratch("large-input.wav");
+    constexpr std::int64_t offset = (std::int64_t{1} << 31) + 24;
+    {
+        std::ofstream stream(path, std::ios::binary);
+        stream.seekp(static_cast<std::streamoff>(offset));
+        stream.put('x');
+        REQUIRE(stream.good());
+    }
+    auto opened = base::os::InputFile::open(path.string());
+    REQUIRE(opened.ok());
+    auto input = std::move(opened.value());
+    CHECK(input.size() == offset + 1);
+    char bytes[2] = {};
+    REQUIRE(input.read(offset, bytes, sizeof(bytes)) == 1);
+    CHECK(bytes[0] == 'x');
+    CHECK(input.read(-1, bytes, sizeof(bytes)) == 0);
+    CHECK(input.read(offset + 1, bytes, sizeof(bytes)) == 0);
+    fs::remove(path);
+}
+
+TEST_CASE("OpenDirectory: writes stay on the opened directory after its path changes")
+{
+    const auto dir = fs::path(tempDirectory()) / ("open-directory-" + std::to_string(processId()));
+    const auto mount = dir / "mount", original = dir / "original";
+    fs::create_directories(mount);
+    {
+        auto opened = OpenDirectory::open(mount.string());
+        REQUIRE(opened);
+        const auto identity = opened.value().identity();
+        auto directory = std::move(opened.value());
+        fs::rename(mount, original);
+        fs::create_directory(mount);
+        const auto replacement = OpenDirectory::open(mount.string());
+        REQUIRE(replacement);
+        CHECK(replacement.value().identity() != identity);
+        const auto written = fs::path(directory.path()) / "project";
+        REQUIRE(writeFileSynced(written.string(), bytesOf("project")));
+        CHECK(fs::exists(original / "project"));
+        CHECK_FALSE(fs::exists(mount / "project"));
+    }
+    fs::remove_all(dir);
+}
+
 TEST_CASE("FolderLock: one holder at a time, released when it goes; no file is left")
 {
     // (In the temporary folder: the build folder may be a host mount without locks.)
@@ -301,6 +440,16 @@ TEST_CASE("FolderLock: one holder at a time, released when it goes; no file is l
     fs::remove_all(dir);
 }
 
+TEST_CASE("Socket: RTP unicast requires no multicast interface")
+{
+    auto tx = UdpSocket::bind(Ipv4::loopback(), 0, false);
+    REQUIRE(tx.ok());
+    CHECK(tx.value().configureAudio(Ipv4::loopback(), Ipv4::loopback()));
+    // A local loopback subnet broadcast must fail on an RTP socket.
+    CHECK_FALSE(tx.value().sendTo({{127, 255, 255, 255}}, 5004, {}));
+    CHECK(tx.value().configureAudio({{239, 16, 0, 16}}, Ipv4::any()));
+}
+
 TEST_CASE("Socket: UDP over loopback, interfaces listed")
 {
     auto rx = UdpSocket::bind(Ipv4::loopback(), 0);
@@ -323,7 +472,7 @@ TEST_CASE("Socket: UDP over loopback, interfaces listed")
 
     bool loopbackSeen = false;
     for (const auto& ni : networkInterfaces())
-        loopbackSeen |= ni.loopback && ni.address == Ipv4::loopback();
+        loopbackSeen |= ni.loopback && ni.running && ni.address == Ipv4::loopback();
     REQUIRE(loopbackSeen);
 }
 

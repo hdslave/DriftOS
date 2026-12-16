@@ -1,5 +1,7 @@
 #include "plugin/clap/DsoRegistry.h"
 
+#include "base/os/Memory.h"
+
 #include <clap/version.h>
 
 #include <filesystem>
@@ -113,6 +115,8 @@ base::Result<Dso*> DsoRegistry::acquire(const std::string& path)
         releaseEntry(*dso->entry_);
         return fail("The plug-in has no plug-in factory", path);
     }
+    if (base::os::currentMemoryLocked())
+        (void) base::os::lockModuleMemory(dso->entry_);
     Dso* out = dso.get();
     dsos_.emplace(path, std::move(dso));
     return out;

@@ -65,6 +65,7 @@ std::vector<NetInterface> networkInterfaces()
             continue;
         NetInterface& ni = find(a->ifa_name);
         ni.up = (a->ifa_flags & IFF_UP) != 0;
+        ni.running = (a->ifa_flags & IFF_RUNNING) != 0;
         ni.loopback = (a->ifa_flags & IFF_LOOPBACK) != 0;
         if (a->ifa_addr->sa_family == AF_INET)
         {
@@ -136,6 +137,27 @@ std::uint16_t UdpSocket::localPort() const noexcept
     if (handle_ < 0 || ::getsockname(handle_, reinterpret_cast<sockaddr*>(&in), &len) != 0)
         return 0;
     return ntohs(in.sin_port);
+}
+
+bool UdpSocket::configureAudio(Ipv4 destination, Ipv4 interfaceAddress) noexcept
+{
+    // bind() also serves discovery, but a mistyped unicast destination
+    // must never broadcast all sixteen tracks to the entire subnet.
+    const int off = 0;
+    const int tos = 46 << 2; // DSCP EF
+    if (::setsockopt(handle_, SOL_SOCKET, SO_BROADCAST, &off, sizeof off) != 0 ||
+        ::setsockopt(handle_, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0)
+        return false;
+    // Unicast already uses the bound source address. Leave the kernel's
+    // default multicast route alone unless an interface was requested.
+    if (destination.octets[0] < 224 || destination.octets[0] > 239)
+        return true;
+    const unsigned char ttl = 1;
+    if (::setsockopt(handle_, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl) != 0)
+        return false;
+    const auto addr = toSockaddr(interfaceAddress, 0).sin_addr;
+    return interfaceAddress == Ipv4::any() ||
+           ::setsockopt(handle_, IPPROTO_IP, IP_MULTICAST_IF, &addr, sizeof addr) == 0;
 }
 
 bool UdpSocket::sendTo(Ipv4 to, std::uint16_t port, std::span<const std::byte> payload) noexcept

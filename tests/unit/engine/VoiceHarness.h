@@ -20,7 +20,7 @@ using engine::kBlockFrames;
 constexpr double kRate = 44100.0;
 constexpr int kPad = SampleBuffer::pad;
 
-// A SampleBuffer over test-owned planar storage: exactly `pad` zero frames before 0 and after the end, ch[c]
+// A SampleBuffer over test-owned planar float storage: exactly `pad` zero frames before 0 and after the end, data[c]
 // 16-byte aligned.
 class TestBuffer
 {
@@ -30,10 +30,11 @@ public:
         const int channels = right.empty() ? 1 : 2;
         buf_.frames = static_cast<std::int64_t>(left.size());
         buf_.channels = static_cast<std::uint8_t>(channels);
+        buf_.format = dsp::SampleFormat::Float32;
         buf_.sampleRate = rate;
         buf_.contentId = 0;
         buf_.refs.store(0);
-        buf_.ch[0] = buf_.ch[1] = nullptr;
+        buf_.data[0] = buf_.data[1] = nullptr;
         for (int c = 0; c < channels; ++c)
         {
             const auto& src = c == 0 ? left : right;
@@ -45,18 +46,21 @@ public:
             float* base = v.data() + offset + kPad;
             for (std::size_t i = 0; i < src.size(); ++i)
                 base[i] = src[i];
-            buf_.ch[c] = base;
+            buf_.data[c] = base;
         }
+        if (channels == 1)
+            buf_.data[1] = buf_.data[0];
     }
     TestBuffer(const TestBuffer&) = delete;
     TestBuffer& operator= (const TestBuffer&) = delete;
 
     const SampleBuffer* get() const noexcept { return &buf_; }
+    const float* channel(int c) const noexcept { return static_cast<const float*>(buf_.data[c & 1]); } // never null
     std::uint32_t refs() const noexcept { return buf_.refs.load(); }
     std::int64_t frames() const noexcept { return buf_.frames; }
     float at(int c, std::int64_t i) const noexcept
     {
-        return i >= -kPad && i < buf_.frames + kPad ? buf_.ch[c][i] : 0.0f;
+        return i >= -kPad && i < buf_.frames + kPad ? channel(c)[i] : 0.0f;
     }
 
 private:

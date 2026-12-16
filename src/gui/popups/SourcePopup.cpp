@@ -342,9 +342,11 @@ private:
                                                               : std::string_view("LINE IN \xC2\xB7 MASTER");
         if (d == 1 && name.empty())
             name = known_ ? "NO INTERFACE" : "USB AUDIO INTERFACE";
+        // A long interface name (USB AUDIO INTERFACE) steps down a size before it is shortened in the middle.
+        const auto nameStyle = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::BodyStrong}, name, w);
         char nameBuf[64];
-        dl.text(x, r.y + 44, Align::Left, TextStyleId::Title, d == 1 && view_.interfaceName.empty() ? p.text3 : p.text1,
-                TrackTile::middleTruncate(name, w, TextStyleId::Title, ctx.measure, nameBuf, sizeof nameBuf));
+        dl.text(x, r.y + 44, Align::Left, nameStyle, d == 1 && view_.interfaceName.empty() ? p.text3 : p.text1,
+                TrackTile::middleTruncate(name, w, nameStyle, ctx.measure, nameBuf, sizeof nameBuf));
         char status[48];
         std::uint32_t ink = p.text2;
         statusOf(d, status, sizeof status, ink, p);

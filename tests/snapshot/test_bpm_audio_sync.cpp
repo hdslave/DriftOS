@@ -142,3 +142,20 @@ TEST_CASE("BPM/QUANTIZE without AUDIO IN sync: TAP is TAP (the tap tempo), no be
     fx.tap(288, 244);
     CHECK(fx.count("sync.beatOne") == 0);
 }
+
+TEST_CASE("BPM/QUANTIZE: the selector changes BPM in coarse and fine steps", "[gui][popup]")
+{
+    BpmFixture fx;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+
+    fx.send({Kind::Turn, Control::Selector, 1});
+    CHECK(fx.values.get("project.tempo", 0) == Catch::Approx(121.0f));
+    fx.send({Kind::Turn, Control::Selector, -1});
+    CHECK(fx.values.get("project.tempo", 0) == Catch::Approx(120.0f));
+
+    fx.send({Kind::Press, Control::Shift});
+    fx.send({Kind::Turn, Control::Selector, 1});
+    CHECK(fx.values.get("project.tempo", 0) == Catch::Approx(120.1f));
+    fx.send({Kind::Turn, Control::Selector, -1});
+    CHECK(fx.values.get("project.tempo", 0) == Catch::Approx(120.0f));
+}

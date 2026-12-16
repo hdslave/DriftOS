@@ -1,10 +1,11 @@
 // The capture ring (base/rt/CaptureHub.h; ported from v1 test_sampling_ring): one writer, readers by absolute frame
-// index, wrap-around, "already overwritten" and "not written yet" refusals, the hub's reference count, and a
-// concurrent writer / reader that never returns torn data as valid.
+// index, wrap-around, "already overwritten" and "not written yet" refusals, the hub's reference count, a concurrent
+// writer / reader that never returns torn data as valid, and the status's finished live take, read whole or not at all.
 #include "base/rt/CaptureHub.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -135,4 +136,97 @@ TEST_CASE("capture.ring: a concurrent reader never accepts a torn window", "[bas
     CHECK(torn == -1);
     INFO("accepted " << accepted << " refused " << refused);
     CHECK(accepted > 0);
+}
+
+TEST_CASE("capture.status: finished live takes take the slots in turn, each read whole or not at all, also against a "
+          "concurrent writer", "[base][capture]")
+{
+    using base::capture::FinishedTake;
+    using base::capture::kFinishedSlots;
+    base::capture::CaptureStatus st;
+    FinishedTake t;
+    for (int k = 0; k < kFinishedSlots; ++k)
+    {
+        REQUIRE(st.readFinished(k, t));
+        CHECK(t.seq == 0); // none yet
+        CHECK(t.length == 0);
+    }
+    st.writeFinished({7, -1200, 88200, 22050, 3, 1, 1});
+    REQUIRE(st.readFinished(0, t));
+    CHECK(t.seq == 7);
+    CHECK(t.start == -1200);
+    CHECK(t.length == 88200);
+    CHECK(t.margin == 22050);
+    CHECK(t.track == 3);
+    CHECK(t.scene == 1);
+    CHECK(t.channels == 1);
+    // Six takes in all: the slots hold the last four, one each, the oldest of them where the fifth went.
+    for (std::uint32_t q = 8; q <= 12; ++q)
+        st.writeFinished({q, static_cast<std::int64_t>(q) * 100, 1000, 10, 0, 0});
+    CHECK(st.finishedCount.load() == 6);
+    std::vector<std::uint32_t> held;
+    for (int k = 0; k < kFinishedSlots; ++k)
+    {
+        REQUIRE(st.readFinished(k, t));
+        held.push_back(t.seq);
+        CHECK(t.start == static_cast<std::int64_t>(t.seq) * 100);
+    }
+    CHECK(held == std::vector<std::uint32_t> {11, 12, 9, 10});
+    st.finished[2].writes.fetch_add(1); // a write under way in slot 2: that slot is refused, the others are not
+    CHECK_FALSE(st.readFinished(2, t));
+    CHECK(st.readFinished(1, t));
+    st.finished[2].writes.fetch_add(1);
+    CHECK(st.readFinished(2, t));
+
+    // One writer, one reader of every slot: every record the reader accepts is one the writer wrote, all of it.
+    std::atomic<bool> done {false};
+    std::thread writer([&] {
+        for (std::uint32_t k = 1; k <= 200000; ++k)
+        {
+            const auto v = static_cast<std::int32_t>(k);
+            st.writeFinished({k, v, 2 * static_cast<std::int64_t>(v), v + 1, v + 2, v + 3, v + 4});
+        }
+        done.store(true);
+    });
+    std::int64_t accepted = 0, torn = 0;
+    while (! done.load())
+        for (int k = 0; k < kFinishedSlots; ++k)
+        {
+            if (! st.readFinished(k, t) || t.seq <= 12)
+                continue;
+            ++accepted;
+            const auto v = static_cast<std::int32_t>(t.seq);
+            if (t.start != v || t.length != 2 * static_cast<std::int64_t>(v) || t.margin != v + 1 ||
+                t.track != v + 2 || t.scene != v + 3 || t.channels != v + 4)
+                ++torn;
+        }
+    writer.join();
+    CHECK(torn == 0);
+    CHECK(accepted > 0);
+    std::uint32_t newest = 0;
+    for (int k = 0; k < kFinishedSlots; ++k)
+    {
+        REQUIRE(st.readFinished(k, t));
+        newest = std::max(newest, t.seq);
+    }
+    CHECK(newest == 200000);
+}
+
+TEST_CASE("capture.status: only contiguous source history is available for the edit margin", "[base][capture]")
+{
+    base::capture::CaptureStatus st;
+    base::capture::FinishedTake take {7, 1000, 4000, 500, 3, 1, 1, 750, -250};
+    st.changeSource(750);
+    st.writeFinished(take);
+    base::capture::FinishedTake read;
+    REQUIRE(st.readFinished(0, read));
+    REQUIRE(read.nudge == -250);
+    REQUIRE(read.sourceStart == 750);
+    CHECK(st.validUntil(read) == 5500);
+    st.changeSource(5150);
+    st.changeSource(5250);
+    CHECK(st.validUntil(read) == 5150);
+    for (int i = 0; i < 32; ++i)
+        st.changeSource(5300 + i);
+    CHECK(st.validUntil(read) == 5000);
 }

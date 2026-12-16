@@ -33,6 +33,14 @@ public:
             if (b != nullptr)
                 b->collectInputs(engineIn, numIn);
     }
+    std::uint32_t routedOutputs(int first, int count) const noexcept
+    {
+        std::uint32_t mask = 0;
+        for (const auto* bridge : taken_)
+            if (bridge != nullptr)
+                mask |= bridge->routedOutputs(first, count);
+        return mask;
+    }
     void endPeriod(const float* const* engineOut, int numOut, int frames) noexcept
     {
         for (auto* b : taken_)

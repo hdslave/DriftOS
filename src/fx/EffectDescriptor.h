@@ -32,5 +32,7 @@ struct EffectDescriptor {                              // engine half of the spe
     ShellPolicy shell {};                              // how FxShell wraps this effect (FX-027…031)
     std::unique_ptr<EffectBase> (*create)();
     std::string_view featureFlag {};
+    int quietWindowMs = 0; // wait through this gap before treating the effect or a RING tail as silent
+    bool busTriggers = false; // opt in to source-track hits on SEND and MASTER
 };
 } // namespace fx

@@ -17,17 +17,21 @@
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/scene/SceneImage.h"
+#include "gui/core/TouchStripView.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/bpmquantize/BpmQuantizeView.h"
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -49,7 +53,7 @@ std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
 // ORDER are the model's analog filter send of the current scene (domain::frame::afsOf; the engine reads them from the
 // scene images: engine::scene::afsConfigOf). DRIVE and HP CUTOFF follow the panel's pots (kept for the session, as on
 // the reference: the pots are the values): DRIVE goes to the engine, HP CUTOFF to the board's DAC. afs.ping asks the
-// engine to measure the loop; afs.latency is its last result. frame(): the board's routing, limiter and HP CUTOFF CV.
+// engine to measure the loop; afs.latency is its last result. frame() writes HP CUTOFF CV if there is no CV worker.
 // The SP-16 keeps its selector in the normal send/return position while the engine handles ACTIVE. On a computer, use the
 // interface pairs of AFS SEND / AFS RETURN (UTILITY › OUTPUT CHANNEL MAP).
 class AfsValues final : public gui::ParamSource
@@ -151,12 +155,6 @@ public:
         control_ = feed.afsFx;
         if (auto* board = c_.analogLoop)
         {
-            if (! limiterSet_)
-            {
-                board->setLimiter(true);
-                limiterSet_ = true;
-            }
-            board->setRouting(feed.afsLooping);
             if (c_.analogCv == nullptr)
             {
                 // Encoders edit the panel setting even while the insert owns the DAC.
@@ -178,12 +176,11 @@ private:
     AppContext& c_;
     engine::fxbank::AnalogFilterControls control_ {};
     std::map<std::string, float, std::less<>> memory_;
-    bool limiterSet_ = false;
 };
 
 struct FrameState
 {
-    explicit FrameState(AppContext& c) : ctx(c), afs(c) {}
+    explicit FrameState(AppContext& c) : ctx(c), afs(c) { sceneManager.scenes = slots; }
     AppContext& ctx;
 
     arr::RowClipboard rows;
@@ -191,10 +188,10 @@ struct FrameState
     gui::screens::ArrangerView arranger;
 
     sc::Clipboard clip;
+    std::uint64_t clipGeneration = 0;
     std::array<gui::screens::SceneSlot, base::kScenes> slots {};
+    int slotsSteps = base::kStepsPerPattern; // BAR MODE's longest pattern the slots were filled for
     gui::screens::SceneManagerView sceneManager;
-    std::uint64_t cachedState = ~0ull;
-    const model::Project* cachedProject = nullptr;
     std::uint64_t seenBlocks = 0;
     int requestedScene = -1, requestedPattern = -1; // a switch posted to the engine, not yet seen in its feed
     edit::Subscription opened;
@@ -268,6 +265,19 @@ struct FrameState
         if (changes.touches(edit::Structure::Project))
             selectSaved();
     }
+
+    sc::Clipboard& clipboard()
+    {
+        const auto generation = ctx.bus->generation();
+        if (clipGeneration != generation)
+        {
+            clip.clear();
+            sceneManager.clipboard = {};
+            clipGeneration = generation;
+        }
+        return clip;
+    }
+
     void selectSaved()
     {
         if (ctx.engine == nullptr || playing() || songMode())
@@ -298,7 +308,7 @@ struct FrameState
             row.pattern = s.pattern & (base::kPatterns - 1);
             row.repeats = s.repeats;
             row.bpm = s.bpm ? static_cast<float>(*s.bpm) : 0.0f;
-            row.length16 = arr::length16(p, s);
+            row.length16 = arr::length16(p, s, maxPatternSteps(ctx.settings));
         }
         arranger.rows = arrangerRows;
         arranger.playing = -1;
@@ -316,41 +326,117 @@ struct FrameState
         return &arranger;
     }
 
+    static gui::screens::FollowRuleView followView(const model::FollowRule& r) noexcept // FOLLOW ACTIONS
+    {
+        return {static_cast<std::uint8_t>(r.action), r.count, r.chance, r.target, r.bars};
+    }
+
+    // `maxSteps`: BAR MODE's longest pattern (model/BarMode.h): the steps past it count as stored, not played.
+    static void refreshPattern(gui::screens::ScenePattern& view, const model::Pattern& pattern, int maxSteps)
+    {
+        constexpr int wordSteps = std::numeric_limits<std::uint32_t>::digits;
+        const int length = std::clamp(pattern.length, 0, maxSteps);
+        view.length = model::playedSteps(pattern.length, maxSteps);
+        view.follow = followView(pattern.follow);
+        view.hasStoredSteps.reset();
+        view.tracksWithTriggers = 0;
+        bool hasActiveSteps = false;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            view.trackFollow[at(t)] = followView(pattern.trackFollow[at(t)]);
+            base::StepMask bits;
+            const auto& cells = pattern.cells[at(t)];
+            // Pack one word at a time to avoid writing to the bitset for each cell.
+            for (int first = 0; first < length; first += wordSteps)
+            {
+                std::uint32_t word = 0;
+                const int count = std::min(wordSteps, length - first);
+                for (int bit = 0; bit < count; ++bit)
+                {
+                    const auto trig = cells[at(first + bit)].trig;
+                    const bool trigger = trig == model::Trig::Full || trig == model::Trig::Half;
+                    word |= static_cast<std::uint32_t>(trigger) << bit;
+                    hasActiveSteps |= trig != model::Trig::Off;
+                }
+                if (word != 0)
+                    bits |= base::StepMask {word} << first;
+            }
+            view.triggers[at(t)] = bits;
+            if (bits.any())
+                view.tracksWithTriggers |= static_cast<std::uint16_t>(1u << t);
+        }
+        view.hasContent = view.tracksWithTriggers != 0;
+        if (hasActiveSteps)
+            view.hasStoredSteps = true;
+    }
+
+    static bool hasStoredSteps(gui::screens::ScenePattern& view, const model::Pattern& pattern, int maxSteps)
+    {
+        if (! view.hasStoredSteps.has_value())
+        {
+            const int length = std::clamp(pattern.length, 0, maxSteps);
+            view.hasStoredSteps = std::any_of(pattern.cells.begin(), pattern.cells.end(), [length](const auto& cells) {
+                return std::any_of(cells.begin() + length, cells.end(),
+                                   [](const model::StepCell& cell) { return ! cell.empty(); });
+            });
+        }
+        return *view.hasStoredSteps;
+    }
+
     const gui::screens::SceneManagerView* sceneManagerView()
     {
+        clipboard();
         const auto& p = project();
-        const auto state = ctx.bus->history().state();
-        if (state != cachedState || &p != cachedProject)
+        const auto& revisions = ctx.bus->sceneRevisions();
+        bool refreshed = false;
+        if (const int steps = maxPatternSteps(ctx.settings); steps != slotsSteps) // BAR MODE changed: fill them again
         {
-            cachedState = state;
-            cachedProject = &p;
-            ++sceneManager.revision;
-            for (int s = 0; s < base::kScenes; ++s)
+            slotsSteps = steps;
+            for (auto& slot : slots)
             {
-                const auto& scene = p.scenes[at(s)];
-                auto& slot = slots[at(s)];
-                slot.name = scene.name;
-                slot.hasContent = sc::hasContent(p, s);
-                for (int pat = 0; pat < base::kPatterns; ++pat)
-                {
-                    const auto& src = scene.patterns[at(pat)];
-                    auto& dst = slot.patterns[at(pat)];
-                    dst.length = src.length;
-                    dst.hasContent = false;
-                    for (int t = 0; t < base::kTracks; ++t)
-                    {
-                        std::uint64_t bits = 0;
-                        const auto& cells = src.cells[at(t)];
-                        for (int st = 0; st < base::kStepsPerPattern; ++st)
-                            if (cells[at(st)].trig == model::Trig::Full || cells[at(st)].trig == model::Trig::Half)
-                                bits |= std::uint64_t {1} << st;
-                        dst.triggers[at(t)] = bits;
-                        dst.hasContent = dst.hasContent || bits != 0;
-                    }
-                }
+                slot.revision = ~std::uint64_t {};
+                for (auto& pattern : slot.patterns)
+                    pattern = {};
             }
         }
-        sceneManager.scenes = slots;
+        for (int s = 0; s < base::kScenes; ++s)
+        {
+            auto& slot = slots[at(s)];
+            const auto& revision = revisions[at(s)];
+            if (slot.revision == revision.scene)
+                continue;
+            slot.revision = revision.scene;
+            refreshed = true;
+            const auto& scene = p.scenes[at(s)];
+            slot.name = scene.name;
+            slot.follow = followView(scene.follow);
+            slot.loadedTracks = slot.loopingTracks = slot.tracksWithTriggers = 0;
+            for (int t = 0; t < base::kTracks; ++t)
+            {
+                const auto& track = scene.tracks[at(t)];
+                if (track.type != model::TrackType::Sample || ! track.playback.sample.empty())
+                    slot.loadedTracks |= static_cast<std::uint16_t>(1u << t);
+                if (track.type == model::TrackType::Sample && track.playback.loop)
+                    slot.loopingTracks |= static_cast<std::uint16_t>(1u << t);
+                slot.trackColours[at(t)] = track.colour;
+            }
+            slot.hasContent = ! slot.name.empty() || slot.loadedTracks != 0;
+            for (int pat = 0; pat < base::kPatterns; ++pat)
+            {
+                auto& dst = slot.patterns[at(pat)];
+                const auto& pattern = scene.patterns[at(pat)];
+                const auto patternRevision = revision.pattern(at(pat));
+                if (dst.revision != patternRevision)
+                {
+                    refreshPattern(dst, pattern, slotsSteps);
+                    dst.revision = patternRevision;
+                }
+                slot.hasContent = slot.hasContent || hasStoredSteps(dst, pattern, slotsSteps);
+                slot.tracksWithTriggers |= dst.tracksWithTriggers;
+            }
+        }
+        if (refreshed)
+            ++sceneManager.revision;
         sceneManager.pendingScene = sceneManager.pendingPattern = -1;
         sceneManager.queueHandled = ctx.engine != nullptr;
         if (ctx.engine != nullptr)
@@ -424,7 +510,8 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
         SwitchMsg m;
         m.op = SwitchOp::ArrangerStart;
         m.value = static_cast<float>(c.a);
-        return s->ctx.engine->bridge().post(m); // UI-305: the engine cues the row (PLAY starts there)
+        m.flag = true; // The panel shortcut starts playback as well as selecting the row.
+        return s->ctx.engine->bridge().post(m);
     });
     r.addCommand("edit.undo", [s](const UiCommand&) { return s->ctx.bus->undo(); });
     r.addCommand("edit.redo", [s](const UiCommand&) { return s->ctx.bus->redo(); });
@@ -452,36 +539,65 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
     const auto sceneOf = [](int at) { return (at / base::kPatterns) & (base::kScenes - 1); };
     const auto patternOf = [](int at) { return at & (base::kPatterns - 1); };
     r.addCommand("scene.queue", [s](const UiCommand& c) { return s->queue(c.a, c.b); });
-    r.addCommand("scene.copy", [s](const UiCommand& c) { return s->clip.copyScene(s->project(), c.a); });
-    r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clip.pasteScene(s->project(), c.a)); });
+    using Kind = gui::screens::SceneClipboard::Kind;
+    r.addCommand("scene.copy", [s](const UiCommand& c) {
+        if (! s->clipboard().copyScene(s->project(), c.a))
+            return false;
+        s->sceneManager.clipboard = {Kind::Scene, c.a};
+        return true;
+    });
+    r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pasteScene(s->project(), c.a)); });
     r.addCommand("scene.swap", [s](const UiCommand& c) { return s->run(sc::swapScenes(s->project(), c.a, c.b)); });
     r.addCommand("scene.delete", [s](const UiCommand& c) { return s->run(sc::resetScene(s->project(), c.a)); });
-    r.addCommand("pattern.copy", [s](const UiCommand& c) { return s->clip.copyPattern(s->project(), c.a, c.b); });
-    r.addCommand("pattern.paste", [s](const UiCommand& c) { return s->run(s->clip.pastePattern(s->project(), c.a, c.b)); });
+    r.addCommand("pattern.copy", [s](const UiCommand& c) {
+        if (! s->clipboard().copyPattern(s->project(), c.a, c.b))
+            return false;
+        s->sceneManager.clipboard = {Kind::Pattern, c.a, c.b};
+        return true;
+    });
+    r.addCommand("pattern.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pastePattern(s->project(), c.a, c.b)); });
     r.addCommand("pattern.swap", [=](const UiCommand& c) {
         return s->run(sc::swapPatterns(s->project(), sceneOf(c.a), patternOf(c.a), sceneOf(c.b), patternOf(c.b)));
     });
     r.addCommand("pattern.delete", [s](const UiCommand& c) { return s->run(sc::resetPattern(s->project(), c.a, c.b)); });
     constexpr int kByte = 8, kByteMask = 0xFF; // lint-ok: c packs first step << 8 | count
     r.addCommand("steps.copy", [=](const UiCommand& c) {
-        return s->clip.copySteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, (c.c >> kByte) & kByteMask, c.c & kByteMask);
+        const int scene = sceneOf(c.a), pattern = patternOf(c.a);
+        const int first = (c.c >> kByte) & kByteMask, count = c.c & kByteMask;
+        if (! s->clipboard().copySteps(s->project(), scene, pattern, c.b, first, count))
+            return false;
+        s->sceneManager.clipboard = {Kind::Sequence, scene, pattern, c.b, first, count};
+        return true;
     });
     r.addCommand("steps.paste", [=](const UiCommand& c) {
-        return s->run(s->clip.pasteSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, c.c));
+        return s->run(s->clipboard().pasteSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, c.c,
+                                                maxPatternSteps(s->ctx.settings)));
     });
     r.addCommand("steps.delete", [=](const UiCommand& c) {
         return s->run(sc::clearSteps(s->project(), sceneOf(c.a), patternOf(c.a), c.b, (c.c >> kByte) & kByteMask,
                                      c.c & kByteMask));
     });
-    r.addCommand("track.copy", [s](const UiCommand& c) { return s->clip.copyTrack(s->project(), c.a, c.b, c.c != 0); });
+    r.addCommand("track.copy", [s](const UiCommand& c) {
+        if (! s->clipboard().copyTrack(s->project(), c.a, c.b, c.c != 0))
+            return false;
+        s->sceneManager.clipboard = {Kind::Track, c.a, 0, c.b};
+        return true;
+    });
     r.addCommand("track.paste", [s](const UiCommand& c) {
-        return s->run(s->clip.pasteTrack(s->project(), c.a, c.b, c.c != 0));
+        return s->run(s->clipboard().pasteTrack(s->project(), c.a, c.b, c.c != 0));
     });
     r.addCommand("track.exchange", [s](const UiCommand& c) { // TRACK SETTING: a = scene, b / c = the tracks
         return s->run(sc::exchangeTracks(s->project(), c.a, c.b, c.c));
     });
     r.addCommand("track.delete", [s](const UiCommand& c) {
         return s->run(sc::resetTrack(s->project(), c.a, c.b, c.c != 0));
+    });
+    r.addCommand("follow.set", [=](const UiCommand& c) { // FOLLOW ACTIONS: c = field << 8 | value
+        const int field = (c.c >> kByte) & kByteMask;
+        if (field > static_cast<int>(sc::FollowField::Unit))
+            return false;
+        return s->run(sc::setFollow(s->project(), sceneOf(c.a), patternOf(c.a), c.b,
+                                    static_cast<sc::FollowField>(field), c.c & kByteMask));
     });
 }
 
@@ -531,6 +647,36 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
 }
 } // namespace
 
+namespace
+{
+// The screens that take the touch strip from the ribbon while their STRIP is on, in the engine's order
+// (EngineBridge, ControlId::RibbonStrip): the first one on has it. `also`: a second switch it needs (XFADER ON).
+struct StripTaker
+{
+    std::string_view label, key, also;
+};
+constexpr StripTaker kStripTakers[] = {{"XFADER", "xf.strip", "xf.enabled"}, {"XY FX", "xy.strip", {}}};
+static_assert(std::size(kStripTakers) <= gui::TouchStripView::kMaxOwners);
+
+// View "touchStrip": the takers whose STRIP is on (the status row's STRIP chips).
+void registerTouchStrip(UiRouter& router)
+{
+    auto view = std::make_shared<gui::TouchStripView>();
+    router.addView(gui::kTouchStripView,
+                   [view, &router]
+                   {
+                       auto& values = router.values();
+                       const auto on = [&values](std::string_view key)
+                       { return key.empty() || (values.spec(key) != nullptr && values.get(key, 0) >= 0.5f); };
+                       view->count = 0;
+                       for (const auto& t : kStripTakers)
+                           if (values.spec(t.key) != nullptr && on(t.key) && on(t.also))
+                               view->owners[static_cast<std::size_t>(view->count++)] = t.label;
+                       return static_cast<const void*>(view.get());
+                   });
+}
+} // namespace
+
 void registerFrameArea(UiRouter& router, AppContext& context)
 {
     if (context.bus == nullptr)
@@ -541,5 +687,8 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     registerMixerAndTransport(router, state);
     frame::registerProjectViews(router, context);
     frame::registerRenderViews(router, context);
+    frame::registerXyFxViews(router, context);
+    registerTouchStrip(router);
+    frame::registerXfaderViews(router, context);
 }
 } // namespace app

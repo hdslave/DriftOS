@@ -19,7 +19,7 @@ int scanMain(std::span<const char* const> args, const std::filesystem::path& uni
     opt.abi.unit = ! unitRoot.empty();
     if (opt.abi.unit)
         opt.documentationFolder = unitRoot / "PluginDocs";
-    const std::string cacheDir = base::os::cacheDirectory() + "/hdslaveos-sp16";
+    const std::string cacheDir = base::os::cacheDirectory() + "/driftos";
     std::error_code ec;
     std::filesystem::create_directories(cacheDir, ec);
     opt.cacheFile = cacheDir + "/clap-cache.txt";

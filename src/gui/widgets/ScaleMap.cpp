@@ -13,6 +13,7 @@ namespace
 {
 namespace tk = ::gui::tokens;
 namespace sc = ::params::display::scales;
+constexpr int kRows = 16, kColumns = 4;
 int floorMod(int a, int n) noexcept
 {
     return ((a % n) + n) % n;
@@ -24,23 +25,24 @@ float flash(double nowMs, double sinceMs) noexcept // pad-flash: 1 → 0 over mo
 }
 } // namespace
 
-RectF ScaleMap::windowFrame() noexcept
-{
-    const float wy = kY + static_cast<float>(kBaseRow - 3) * kPitch;
-    return {kX - 4, wy - 4, 4 * kCellW + 3 * kGap + 8, 4 * kPitch + 4};
-}
-
 void ScaleMap::draw(DrawList& dl, const UiContext& ctx, const ScaleMapModel& m)
 {
     const auto& p = ctx.palette;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     const int n = sc::degreeCount(m.mask);
     const int first = sc::midiFirstPadDegree(m.area, m.degreeOffset);
+    int baseRow = kBaseRow;
+    if (m.followSelection)
+    {
+        const int delta = m.selectedDegree - first;
+        const int row = (delta - floorMod(delta, kColumns)) / kColumns;
+        baseRow = std::clamp(baseRow, row, row + kRows - 1);
+    }
     const float f = flash(ctx.nowMs, m.flashSinceMs);
-    for (int r = 0; r < 16; ++r) // lint-ok: the 16 rows of the degree map
-        for (int c = 0; c < 4; ++c)
+    for (int r = 0; r < kRows; ++r)
+        for (int c = 0; c < kColumns; ++c)
         {
-            const int d = (kBaseRow - r) * 4 + c + first;
+            const int d = (baseRow - r) * kColumns + c + first;
             const RectF cell{kX + static_cast<float>(c) * (kCellW + kGap), kY + static_cast<float>(r) * kPitch, kCellW,
                              kCellH};
             if (d == m.selectedDegree)
@@ -55,7 +57,14 @@ void ScaleMap::draw(DrawList& dl, const UiContext& ctx, const ScaleMapModel& m)
             if (d == m.flashDegree && f > 0)
                 dl.fill(cell, theme::withOpacity(p.text1, 0.6f * f), tk::radiusXs);
         }
-    dl.stroke(windowFrame(), p.text1, 2, tk::radiusS);
+    const int top = std::max(0, baseRow - 3);
+    const int bottom = std::min(kRows - 1, baseRow);
+    if (top <= bottom)
+    {
+        const float y = kY + static_cast<float>(top) * kPitch;
+        const float height = static_cast<float>(bottom - top + 1) * kPitch + 4;
+        dl.stroke({kX - 4, y - 4, kColumns * kCellW + (kColumns - 1) * kGap + 8, height}, p.text1, 2, tk::radiusS);
+    }
 }
 
 RectF PadMap::cell(int pad) noexcept
@@ -102,23 +111,28 @@ void PadMap::draw(DrawList& dl, const UiContext& ctx, const PadMapModel& m)
             const int semi = params::display::scales::padSemitones(pd, m.mask, m.keyShift, m.area);
             std::snprintf(lab, sizeof lab, semi > 0 ? "+%d" : "%d", semi);
         }
+        const auto i = static_cast<std::size_t>(pd);
+        const std::string_view drumName = drums && i < m.drumNames.size() && m.drumNotes[i] <= 127
+                                             ? std::string_view(m.drumNames[i]) : std::string_view {};
+        const std::string_view label = drumName.empty() ? std::string_view(lab) : drumName;
+        const TextClip labelClip = drumName.empty() ? TextClip {} : TextClip {c.x + 8, c.right() - 8};
         const float cx = c.x + kCellW / 2, cy = c.y + kCellH / 2;
-        const int degree = first + pd;
+        const int degree = drums ? pd : first + pd;
         if (degree == m.selectedDegree) // the selected key (the manual's 1.6), white
         {
             dl.fill(c, p.text1, tk::radiusM);
-            dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, label, 0, labelClip);
         }
         else if (! drums && floorMod(degree, degrees) == 0)
         {
             dl.fill(c, m.colour, tk::radiusM);
-            dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.onAccent, lab);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.onAccent, label, 0, labelClip);
         }
         else
         {
             dl.fill(c, p.surface2, tk::radiusM);
-            dl.fill(c, theme::withOpacity(m.colour, p.hdslave ? 0.18f : 0.35f), tk::radiusM);
-            dl.text(cx, cy, Align::Centre, TextStyleId::Value, p.text1, lab);
+            dl.fill(c, theme::withOpacity(m.colour, p.driftos ? 0.18f : 0.35f), tk::radiusM);
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Value, p.text1, label, 0, labelClip);
         }
         if (! drums && degree == 0) // the root key: accent corner triangle (the manual's dog-ear) and its caption
         {

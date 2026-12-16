@@ -102,6 +102,7 @@ public:
     RoutingMatrix& routing() noexcept { return routing_; }
     // The devices to run as secondaries; `current` is the interface whose capture feeds the engine's USB inputs.
     void setWanted(std::vector<std::string> ids, std::string current);
+    void setUsbDirectAssignments(std::uint16_t assignments);
     void setUsbInputMask(std::uint64_t mask); // the USB inputs the project uses (re-routes running bridges)
     void setPolicy(const EndpointPolicy& policy) { policy_ = policy; }
 
@@ -164,6 +165,7 @@ private:
     std::vector<std::string> wanted_;
     std::string current_;
     std::uint64_t usbMask_ = 0;
+    std::uint16_t usbDirectAssignments_ = 0;
     std::map<std::string, Entry> devices_;
     std::map<std::string, double> ppm_; // DRIFT of each device as last seen (the seed for a re-plug)
     std::vector<DeviceEvent> events_;

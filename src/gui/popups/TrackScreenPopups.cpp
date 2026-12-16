@@ -66,6 +66,7 @@ struct SettingKey
 {
     std::string_view label, key;
     std::string_view opens {};
+    std::string_view shows {}; // the LfoTargetsView whose current destination an opening row shows
 };
 
 std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, std::span<const SettingKey> keys)
@@ -80,6 +81,12 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
         if (! k.opens.empty())
         {
             row.action = true;
+            if (! k.shows.empty())
+                row.shows = [&h, view = k.shows]
+                {
+                    const auto* v = h.viewAs<screens::LfoTargetsView>(view);
+                    return v != nullptr ? v->name : std::string_view {};
+                };
             req.rows.push_back(std::move(row));
             continue;
         }
@@ -126,8 +133,9 @@ constexpr SettingKey kLfoTrigger {"TRIGGER ON", "lfo.triggerOn"};
 constexpr SettingKey kLfoRandom {"RANDOM START", "lfo.randomSeeds"};
 constexpr SettingKey kAudioLfoSetting[] = {
     kLfoMode, kLfoTrigger, kLfoRandom,
-    {"ENV DEST", {}, "lfo.envelopeDestination"}, {"ENV DEPTH", "lfo.envelopeDepth"}, {"ENV DECAY", "lfo.envelopeDecay"},
-    {"AT DEST", {}, "lfo.aftertouchDestination"}, {"AT DEPTH", "lfo.aftertouchDepth"},
+    {"ENV DEST", {}, "lfo.envelopeDestination", "lfo.envelopeTargets"},
+    {"ENV DEPTH", "lfo.envelopeDepth"}, {"ENV DECAY", "lfo.envelopeDecay"},
+    {"AT DEST", {}, "lfo.aftertouchDestination", "lfo.aftertouchTargets"}, {"AT DEPTH", "lfo.aftertouchDepth"},
     {"AT MAPPINGS", "lfo.useAftertouchMappings"}};
 constexpr SettingKey kMidiLfoSetting[] = {kLfoMode, kLfoTrigger, kLfoRandom, {"AT MODE", "midi.padAftertouchMode"}};
 
@@ -155,7 +163,7 @@ std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
     req.title = s.title;
     const auto* v = h.viewAs<screens::SliceView>("slices");
     const int now = v != nullptr ? v->gridCount : screens::SliceView {}.gridCount;
-    const int edited = v != nullptr ? std::popcount(v->edited) : 0;
+    const int edited = v != nullptr ? std::popcount(v->edited >> 1u) : 0; // GRID keeps the first cut
     for (std::size_t i = 0; i < kGridCounts.size(); ++i)
     {
         req.items.push_back({kGridLabels[i], {}, {}, kGridCounts[i]});
@@ -198,6 +206,8 @@ std::string_view targetGroup(int id) noexcept
         return {};
     if (const int unit = params::fxParamUnit(static_cast<params::ParamId>(id)); unit >= 0)
         return base::effectSlotTab(base::insertFxSlot(unit));
+    if (params::isStepLfoTarget(static_cast<params::ParamId>(id)))
+        return "SEQUENCE";
     return params::spec(static_cast<params::ParamId>(id)).group;
 }
 
@@ -237,7 +247,7 @@ std::unique_ptr<PopupWidget> makeLfoDestination(const PopupSpec& s, ScreenHost& 
     return std::make_unique<ListPopup>(std::move(req));
 }
 
-// ---- MOTION › ADD PARAMETER: the slots without a lane, by group.
+// ---- AUTOMATION › ADD PARAMETER: the slots without a lane, by group.
 std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
 {
     const auto* v = h.viewAs<screens::MotionView>("motion");
@@ -246,10 +256,9 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     ListRequest req;
     req.title = s.title;
     req.grouped = true;
-    const std::uint64_t taken = v->lanes | v->added;
     for (const auto& slot : v->slots)
     {
-        if ((taken >> slot.slot & 1u) != 0)
+        if (v->lane(slot.slot) || v->isAdded(slot.slot) || v->isRecorded(slot.slot))
             continue;
         std::string_view label = slot.key;
         if (const auto* p = params::find(slot.key))
@@ -311,10 +320,12 @@ std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec& s, ScreenHost& h
 {
     SettingRequest req;
     req.title = s.title;
-    SettingRow monitor;
+    SettingRow monitor; // MAIN and the headphones, or the headphones only (engine::Engine::setPreviewPhonesOnly)
     monitor.label = "PREVIEW MONITOR";
     monitor.options.assign(std::begin(kPreviewMonitor), std::end(kPreviewMonitor));
-    monitor.disabled = true; // v2: the preview plays on MAIN (aux after the master fader)
+    const bool hasMonitor = h.values().spec("browse.previewMonitor") != nullptr;
+    monitor.current = hasMonitor && h.values().get("browse.previewMonitor", 0) >= 0.5f ? 1 : 0;
+    monitor.disabled = ! hasMonitor;
     req.rows.push_back(std::move(monitor));
     SettingRow volume;
     volume.label = "PREVIEW VOLUME";
@@ -322,12 +333,12 @@ std::unique_ptr<PopupWidget> makeBrowseSetting(const PopupSpec& s, ScreenHost& h
     volume.value = volume.spec != nullptr ? h.values().get("browse.previewVolume", 0) : 50.0f;
     volume.disabled = volume.spec == nullptr;
     req.rows.push_back(std::move(volume));
-    req.onCommit = [&h](int row, int, float value)
+    req.onCommit = [&h](int row, int option, float value)
     {
-        if (row != 1)
-            return;
-        h.values().set("browse.previewVolume", 0, value);
-        h.command({"browse.setting", 3, static_cast<int>(std::lround(value))});
+        if (row == 0)
+            h.values().set("browse.previewMonitor", 0, static_cast<float>(option));
+        else if (row == 1)
+            h.values().set("browse.previewVolume", 0, value);
     };
     return std::make_unique<SettingPopup>(std::move(req));
 }
@@ -384,8 +395,12 @@ std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h
     return std::make_unique<Dialog>(std::move(d));
 }
 
-constexpr std::string_view kEditRows[] = {"SAVE SELECTION", "NORMALIZE", "FADE IN", "FADE OUT"};
-constexpr std::string_view kEditCommands[] = {"", "sampling.normalize", "sampling.fadeIn", "sampling.fadeOut"};
+constexpr std::string_view kEditRows[] = {"SAVE SELECTION", "NORMALIZE SELECTION", "NORMALIZE WHOLE SAMPLE",
+                                         "FADE IN", "FADE OUT", "ZERO SNAP", "TRIM TO SELECTION", "AUTO TRIM",
+                                         "REVERSE SELECTION"};
+constexpr std::string_view kEditCommands[] = {"", "sampling.normalize", "sampling.normalizeWhole", "sampling.fadeIn",
+                                             "sampling.fadeOut", "sampling.zeroSnap", "sampling.trim",
+                                             "sampling.autoTrim", "sampling.reverse"};
 
 std::unique_ptr<PopupWidget> makeEditList(const PopupSpec& s, ScreenHost& h)
 {

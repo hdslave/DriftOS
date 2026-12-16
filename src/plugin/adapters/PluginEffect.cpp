@@ -136,6 +136,8 @@ engine::BlockContext PluginEffect::blockOf(const ::fx::ProcessContext& ctx) noex
     b.frames = engine::kBlockFrames;
     b.bpm = ctx.bpm;
     b.playing = ctx.transportRunning;
+    b.startedThisBlock = ctx.transportStarted;
+    b.blockIndex = ctx.blockIndex;
     b.ppqStart = ctx.ppqStart;
     b.ppqEnd = ctx.transportRunning && ctx.sampleRate > 0.0
                    ? ctx.ppqStart + ctx.bpm / 60.0 * engine::kBlockFrames / ctx.sampleRate

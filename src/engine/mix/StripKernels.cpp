@@ -1,6 +1,12 @@
 #include "engine/mix/StripKernels.h"
 
+#include "base/Limits.h"
 #include "base/simd/F32x4.h"
+#include "base/simd/Interpolation.h"
+
+#include <algorithm>
+#include <bit>
+#include <initializer_list>
 
 namespace engine::mix::kernels
 {
@@ -53,13 +59,16 @@ template <bool kRamp, bool kMute, bool kSend, bool kMain> StereoMeter stripT(con
             xl = xl * mg;
             xr = xr * mg;
         }
-        if constexpr (kSend)
-        {
-            (F32x4::load(a.sendL + i) + xl * gs).store(a.sendL + i);
-            (F32x4::load(a.sendR + i) + xr * gs).store(a.sendR + i);
-        }
+        const auto preL = xl, preR = xr;
         xl = xl * gf;
         xr = xr * gf;
+        if constexpr (kSend)
+        {
+            const auto sendL = a.sendPostFader ? xl : preL;
+            const auto sendR = a.sendPostFader ? xr : preR;
+            (F32x4::load(a.sendL + i) + sendL * gs).store(a.sendL + i);
+            (F32x4::load(a.sendR + i) + sendR * gs).store(a.sendR + i);
+        }
         xl.store(a.l + i);
         xr.store(a.r + i);
         if constexpr (kMain)
@@ -128,7 +137,7 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
             acc = acc + step;
             F32x4 f3 = acc;
             acc = acc + step;
-            transpose4(f0, f1, f2, f3); // → lane k over frames i … i + 3
+            base::simd::transposeFrames(f0, f1, f2, f3); // → lane k over frames i … i + 3
             f0.store(out + PanL * n + i);
             f1.store(out + PanR * n + i);
             f2.store(out + Send * n + i);
@@ -139,13 +148,19 @@ void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept
     }
     for (int k = 0; k < kLanes; ++k)
     {
+        // Only the moving part needs sequential adds. Hold the initial value before it and use the
+        // exact target afterwards, keeping the running value separate for finishBlock().
+        const int end = std::clamp(s.end[k], 0, n);
+        const int start = std::clamp(s.start[k], 0, end);
+        float* lane = out + k * n;
         float acc = s.cur[k];
-        for (int i = 0; i < n; ++i)
+        std::fill_n(lane, start, acc);
+        for (int i = start; i < end; ++i)
         {
-            out[k * n + i] = i >= s.end[k] ? s.target[k] : acc;
-            if (i >= s.start[k] && i < s.end[k])
-                acc = acc + s.step[k];
+            lane[i] = acc;
+            acc = acc + s.step[k];
         }
+        std::fill(lane + end, lane + n, s.target[k]);
         accOut[k] = acc;
     }
 }
@@ -156,5 +171,29 @@ StereoMeter meter(const float* l, const float* r, int n) noexcept
     for (int i = 0; i < n; i += 4)
         m.add(F32x4::load(l + i), F32x4::load(r + i));
     return m.result();
+}
+
+unsigned clearNonFinite(float* left, float* right) noexcept
+{
+    // Removing the sign orders IEEE-754 magnitudes as unsigned integers. This reduces to
+    // vector shifts and maxima, with one test per stereo block and no writes on finite input.
+    constexpr auto infinity = 0xff000000u; // magnitude of infinity after shifting out the sign bit
+    std::uint32_t largest = 0;
+    for (int i = 0; i < base::kBlockFrames; ++i)
+    {
+        largest = std::max(largest, std::bit_cast<std::uint32_t>(left[i]) << 1);
+        largest = std::max(largest, std::bit_cast<std::uint32_t>(right[i]) << 1);
+    }
+    if (largest < infinity)
+        return 0;
+    unsigned count = 0;
+    for (auto* channel : {left, right})
+        for (int i = 0; i < base::kBlockFrames; ++i)
+            if ((std::bit_cast<std::uint32_t>(channel[i]) << 1) >= infinity)
+            {
+                channel[i] = 0.0f;
+                ++count;
+            }
+    return count;
 }
 } // namespace engine::mix::kernels

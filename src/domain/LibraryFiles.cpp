@@ -2,17 +2,19 @@
 
 #include "base/os/File.h"
 #include "domain/Projects.h"
+#include "model/Project.h"
 #include "services/interop/sp16/PrjBundle.h"
 #include "services/interop/sp16/ProjectSidecar.h"
 #include "services/interop/sp16/StockDisk.h"
-#include "services/interop/sp16/TristanSidecar.h"
 #include "services/library/AudioFile.h"
 #include "services/library/FileOps.h"
 #include "services/store/AtomicWriter.h"
 #include "services/store/Autosave.h"
 #include "services/store/Bundle.h"
+#include "services/universal/sp16app/TristanSidecar.h"
 
 #include <algorithm>
+#include <fstream>
 #include <map>
 #include <set>
 
@@ -25,7 +27,7 @@ namespace sp = services::interop::sp16;
 namespace store = services::store;
 using base::Result;
 
-constexpr std::string_view kTrash = ".hdslave-trash";
+constexpr std::string_view kTrash = ".hdslave-trash"; // persistent on-volume location, also used by prior releases
 constexpr std::string_view kOrigin = "original-path";
 constexpr std::string_view kData = "file";
 
@@ -113,7 +115,7 @@ Result<std::vector<fs::path>> stockProjects(const Catalog& c)
     Paths unique;
     for (const auto& root : c.stockRoots)
     {
-        const auto files = sp::findStockProjects(root);
+        const auto files = sp::findStockProjects(root, sp::StockScan::References); // backups and subfolders too
         if (! files)
             return files.error();
         if (files.value().truncated)
@@ -145,10 +147,12 @@ Result<std::vector<Recovery>> recoverableProjects(const Catalog& catalog)
     return copies;
 }
 
+// The checks read only a project's samples. A value this build does not name (a newer build's) is not damage: such a
+// project is checked, and References::replaced counts those a move would replace.
 Result<store::OpenedProject> openNative(const fs::path& p)
 {
     auto r = store::openBundle(p, {.threads = 1});
-    if (! r || ! r.value().report.warnings.empty())
+    if (! r || r.value().report.damaged > 0)
         return Result<store::OpenedProject>::failure("Could not check sample references in " + p.filename().string());
     return r;
 }
@@ -229,6 +233,75 @@ bool safeOrigin(const fs::path& root, const fs::path& path)
 }
 } // namespace
 
+bool reachableDrivePath(const fs::path& root, const fs::path& path)
+{
+    if (root.empty() || ! root.is_absolute() || root == root.root_path())
+        return false;
+    const auto relative = path.lexically_relative(root);
+    if (path != root && ! lib::safeRelativePath(relative.generic_string()))
+        return false;
+    std::error_code ec;
+    const auto resolvedRoot = fs::canonical(root, ec);
+    if (ec)
+        return false;
+    const auto resolved = fs::weakly_canonical(path, ec);
+    // Reject links below the browse root, including a link to another folder on the same drive.
+    return ! ec && resolved == (path == root ? resolvedRoot : resolvedRoot / relative);
+}
+
+Protection driveProtection(const fs::path& root, DriveKind kind, const fs::path& path, const fs::path& source)
+{
+    const auto relative = path.lexically_relative(root);
+    if (root.empty() || root == root.root_path() || relative.empty())
+        return {WriteLock::Tree, "Outside the drive"};
+    if (relative == ".")
+        return {WriteLock::Item, "Top of this location"};
+    if (! lib::safeRelativePath(relative.generic_string()))
+        return {WriteLock::Tree, "Outside the drive"};
+    const auto lower = [](const fs::path& part) {
+        auto name = part.string();
+        for (auto& c : name)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+        return name;
+    };
+    auto it = relative.begin();
+    const auto first = lower(*it++);
+    const bool sampler = first == "pioneer dj sampler" || first == "toraiz";
+    if (first.starts_with('.'))
+        return {WriteLock::Tree, "Hidden application or drive data"};
+    if (kind == DriveKind::Library || sampler)
+    {
+        if (sampler && it == relative.end())
+            return {WriteLock::Item, "Sampler library folder"};
+        const auto name = sampler ? lower(*it++) : first;
+        if (name == "system" || name.starts_with('.'))
+            return {WriteLock::Tree, "Sampler settings and recovery data"};
+        if (it == relative.end() && (name == "samples" || name == "projects" || name == "midi" || name == "scenes"))
+            return {WriteLock::Item, "The sampler expects this folder here"};
+        return {};
+    }
+    if (first == "autoexec.bin" || first == "apps" || first.starts_with("bootmenu"))
+        return {WriteLock::Tree, "Boot menu files"};
+    if (first.ends_with("-data") || first.ends_with("-gui") || first.ends_with(".conf"))
+        return {WriteLock::Tree, "Application settings or resources"};
+    if (first == "system volume information" || first == "lost+found")
+        return {WriteLock::Tree, "Drive maintenance data"};
+    if (it == relative.end())
+    {
+        const auto& input = source.empty() ? path : source;
+        std::error_code ec;
+        if (fs::is_regular_file(fs::symlink_status(input, ec)))
+        {
+            char magic[4];
+            std::ifstream file(input, std::ios::binary);
+            if (file.read(magic, sizeof(magic)) && std::string_view(magic, sizeof(magic)) == "\x7f" "ELF")
+                return {WriteLock::Tree, "Boot menu application"};
+        }
+    }
+    return {};
+}
+
 bool uses(std::span<const model::SampleRef> samples, const lib::SampleRoots& roots, std::span<const Change> changes)
 {
     Paths paths;
@@ -280,6 +353,7 @@ Result<References> references(const Catalog& catalog, std::span<const Change> ch
             if (project.value().readOnly)
                 return Result<References>::failure(path.filename().string() + " uses the sample and is read-only");
             found.native.push_back(path);
+            found.replaced += project.value().unknownValues[0]; // relocate rewrites project.cbor only
         }
     }
     const auto recovery = recoverableProjects(catalog);
@@ -340,8 +414,11 @@ Result<void> copy(const Change& change)
     return {};
 }
 
-Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, const References& confirmed)
+Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, const References& confirmed,
+                      RelinkedProject* relinked)
 {
+    if (relinked)
+        *relinked = {};
     const auto current = references(catalog, changes);
     if (! current)
         return current.error();
@@ -358,6 +435,7 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         }
         copied.push_back(c);
     }
+    const auto open = catalog.roots.bundle.empty() ? fs::path {} : normalized(catalog.roots.bundle);
     for (const auto& path : confirmed.native)
     {
         auto p = openNative(path);
@@ -370,7 +448,12 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         store::SaveOptions opts;
         opts.dirty = store::Dirty::none();
         opts.dirty.project = true;
-        if (! store::saveBundle(*p.value().project, path, opts))
+        const auto before = relinked && path == open ? store::bundleManifestId(path) : std::string {};
+        bool installed = false;
+        const auto saved = store::saveBundle(*p.value().project, path, opts, &installed);
+        if (installed && relinked && path == open)
+            *relinked = {before, store::bundleManifestId(path)};
+        if (! saved)
             return Result<void>::failure("Both file copies were kept because a project could not be saved");
     }
     for (const auto& c : changes)
@@ -379,10 +462,39 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
     return {};
 }
 
+Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::path& file)
+{
+    using R = Result<TrashSource>;
+    if (! safeOrigin(root, file))
+        return R::failure("This file is outside its library location");
+    std::error_code ec;
+    if (! fs::is_regular_file(fs::symlink_status(file, ec)))
+        return R::failure("The file is unavailable");
+    const auto size = fs::file_size(file, ec);
+    if (ec)
+        return R::failure("Could not read the file size", ec.message());
+    const auto time = fs::last_write_time(file, ec);
+    if (ec)
+        return R::failure("Could not read the file timestamp", ec.message());
+    return TrashSource {root, file, size, time};
+}
+
 Result<void> trash(const fs::path& root, const fs::path& file)
 {
-    if (! safeOrigin(root, file))
-        return Result<void>::failure("This file is outside its library location");
+    const auto source = inspectTrashSource(root, file);
+    return source ? trash(source.value()) : Result<void>(source.error());
+}
+
+Result<void> trash(const TrashSource& source)
+{
+    const auto& root = source.root;
+    const auto& file = source.file;
+    const auto unchanged = [&] {
+        const auto current = inspectTrashSource(root, file);
+        return current && current.value() == source;
+    };
+    if (! unchanged())
+        return Result<void>::failure("The file changed. Review the move to Trash again.");
     const auto relative = normalized(file).lexically_relative(normalized(root)).generic_string();
     std::error_code ec;
     const auto storage = root / kTrash;
@@ -402,6 +514,8 @@ Result<void> trash(const fs::path& root, const fs::path& file)
         return result;
     if (auto result = copy({file, data}); ! result)
         return result;
+    if (! unchanged())
+        return Result<void>::failure("The file changed during copying. The original was kept.");
     return removePair(file);
 }
 
@@ -433,11 +547,13 @@ Result<std::vector<TrashItem>> trashed(const fs::path& root)
     return items;
 }
 
+fs::path TrashItem::savedFile() const { return entry / kData / original.filename(); }
+
 Result<void> restore(const fs::path& root, const TrashItem& item)
 {
     if (! safeOrigin(root, item.original) || item.entry.parent_path() != root / kTrash)
         return Result<void>::failure("The original path is unavailable");
-    const auto saved = item.entry / kData / item.original.filename();
+    const auto saved = item.savedFile();
     std::error_code ec;
     if (! fs::is_directory(fs::symlink_status(item.entry, ec)) ||
         ! fs::is_directory(fs::symlink_status(saved.parent_path(), ec)))
@@ -450,6 +566,63 @@ Result<void> restore(const fs::path& root, const TrashItem& item)
     fs::remove(item.entry / kOrigin, ec);
     fs::remove(item.entry, ec);
     return {};
+}
+
+Result<EmptiedTrash> emptyTrashOlderThan(const fs::path& root, int days, std::chrono::system_clock::time_point now)
+{
+    using namespace std::chrono;
+    EmptiedTrash out;
+    const system_clock::time_point clockFloor {seconds {1767225600}}; // 2026-01-01T00:00:00Z
+    if (days <= 0 || now < clockFloor || root.empty() || ! root.is_absolute() || root == root.root_path())
+        return out;
+    const auto items = trashed(root);
+    if (! items)
+        return items.error();
+    const auto storage = root / kTrash;
+    const auto keep = hours {24} * days;
+    for (const auto& item : items.value())
+    {
+        std::error_code ec;
+        if (item.entry.parent_path() != storage || ! fs::is_directory(fs::symlink_status(item.entry, ec)) ||
+            ! fs::is_regular_file(fs::symlink_status(item.entry / kOrigin, ec)))
+            continue;
+        const auto written = fs::last_write_time(item.entry / kOrigin, ec);
+        if (ec)
+            continue;
+        const auto when = time_point_cast<system_clock::duration>(file_clock::to_sys(written));
+        if (when < clockFloor || when >= now || now - when <= keep)
+            continue;
+        fs::remove_all(item.entry, ec);
+        if (ec)
+            ++out.failed;
+        else
+            out.removed.push_back(item.original);
+    }
+    return out;
+}
+
+std::vector<std::string> missingSamples(const model::Project& project, const lib::SampleRoots& roots)
+{
+    std::set<std::string> played; // pool ids a SAMPLE track plays, in any scene
+    for (const auto& scene : project.scenes)
+        for (const auto& track : scene.tracks)
+            if (track.type == model::TrackType::Sample && ! track.playback.sample.empty())
+                played.insert(track.playback.sample);
+    std::vector<std::string> missing;
+    std::set<std::string> listed;
+    for (const auto& ref : project.samples)
+    {
+        if (! played.contains(ref.id))
+            continue;
+        const auto file = lib::resolveSamplePath(ref.path, roots);
+        std::error_code ec;
+        if (file && fs::is_regular_file(*file, ec))
+            continue;
+        auto name = ref.name.empty() ? ref.path : ref.name;
+        if (listed.insert(name).second)
+            missing.push_back(std::move(name));
+    }
+    return missing;
 }
 
 Result<std::vector<fs::path>> unused(const Catalog& catalog, const fs::path& folder,

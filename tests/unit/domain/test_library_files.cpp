@@ -2,11 +2,15 @@
 #include "base/os/Process.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Projects.h"
+#include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/ValueTreeCodec.h"
 #include "services/store/Autosave.h"
 #include "services/store/Bundle.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <chrono>
 
 namespace files = domain::libraryFiles;
 namespace fs = std::filesystem;
@@ -86,6 +90,15 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
         CHECK(reopened.value().project->samples[0].path == "$Lib/Imported/new.wav");
     }
 
+    const auto confirmed = files::inspectTrashSource(path, free);
+    REQUIRE(confirmed);
+    REQUIRE(base::os::writeFileSynced(free.string(), bytes.first(3)));
+    CHECK_FALSE(files::trash(confirmed.value()));
+    REQUIRE(fs::exists(free));
+    const auto beforeTrash = files::trashed(path);
+    REQUIRE(beforeTrash);
+    CHECK(beforeTrash.value().empty());
+
     REQUIRE(files::trash(path, free));
     CHECK_FALSE(fs::exists(free));
     auto trash = files::trashed(path);
@@ -100,6 +113,102 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
     fs::remove_all(path);
 }
 
+
+TEST_CASE("Files moves a sample of a project holding a newer build's values, and counts those the move replaces",
+          "[library-files][enum-values]")
+{
+    const auto path = fs::temp_directory_path() / ("hdslave-files-newer-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Projects");
+    fs::create_directories(path / "Samples");
+    fs::create_directories(path / "Imported");
+    constexpr std::string_view contents = "generated file";
+    const auto bytes = std::as_bytes(std::span(contents));
+    const auto used = path / "Samples" / "used.wav", plain = path / "Samples" / "plain.wav",
+               free = path / "Samples" / "free.wav";
+    for (const auto& f : {used, plain, free})
+        REQUIRE(base::os::writeFileSynced(f.string(), bytes));
+
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    // Saved by a newer build: an effect type (scene-01.cbor) and a PATTERN QUANTIZE (project.cbor) this one does not
+    // name, written as the numbers they are.
+    auto newer = model::newProject();
+    newer->samples.push_back({"sha256:used", "$Lib/Samples/used.wav", "used.wav", {}});
+    newer->scenes[0].tracks[0].insertFx[0].type = static_cast<model::EffectType>(99);
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    const auto newerBundle = domain::projects::bundleFor(catalog.projects, "Newer");
+    REQUIRE(services::store::saveBundle(*newer, newerBundle));
+    auto mine = model::newProject();
+    mine->samples.push_back({"sha256:plain", "$Lib/Samples/plain.wav", "plain.wav", {}});
+    const auto mineBundle = domain::projects::bundleFor(catalog.projects, "Mine");
+    REQUIRE(services::store::saveBundle(*mine, mineBundle));
+
+    // Its samples count as used (the scan does not fail over it).
+    auto unused = files::unused(catalog, path / "Samples", {});
+    REQUIRE(unused);
+    CHECK(unused.value() == std::vector<fs::path> {free});
+
+    // A sample it does not use moves.
+    const files::Change other {plain, path / "Imported" / "plain.wav"};
+    auto refs = files::references(catalog, {&other, 1});
+    REQUIRE(refs);
+    CHECK(refs.value().native == std::vector<fs::path> {mineBundle});
+    CHECK(refs.value().replaced == 0);
+    REQUIRE(files::relocate(catalog, {&other, 1}, refs.value()));
+    CHECK(fs::exists(path / "Imported" / "plain.wav"));
+
+    // One it uses moves too: the review counts the value in project.cbor, which the move rewrites with the default.
+    const files::Change its {used, path / "Imported" / "used.wav"};
+    const auto theirs = files::references(catalog, {&its, 1});
+    REQUIRE(theirs);
+    CHECK(theirs.value().native == std::vector<fs::path> {newerBundle});
+    CHECK(theirs.value().replaced == 1);
+    REQUIRE(files::relocate(catalog, {&its, 1}, theirs.value()));
+    CHECK_FALSE(fs::exists(used));
+    const auto reopened = services::store::openBundle(newerBundle);
+    REQUIRE(reopened);
+    CHECK_FALSE(reopened.value().readOnly);
+    CHECK(reopened.value().project->samples[0].path == "$Lib/Imported/used.wav");
+    CHECK(reopened.value().unknownValues[0] == 0); // replaced
+    CHECK(reopened.value().unknownValues[1] == 1); // scene-01.cbor carried over with its value
+    fs::remove_all(path);
+}
+
+TEST_CASE("Files does not check or rewrite a damaged project", "[library-files][enum-values]")
+{
+    const auto path = fs::temp_directory_path() / ("hdslave-files-damaged-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Projects");
+    fs::create_directories(path / "Samples");
+    constexpr std::string_view contents = "generated file";
+    const auto used = path / "Samples" / "used.wav";
+    REQUIRE(base::os::writeFileSynced(used.string(), std::as_bytes(std::span(contents))));
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    auto project = model::newProject();
+    project->samples.push_back({"sha256:used", "$Lib/Samples/used.wav", "used.wav", {}});
+    const auto bundle = domain::projects::bundleFor(catalog.projects, "Damaged");
+    REQUIRE(services::store::saveBundle(*project, bundle));
+    // One byte of scene 1 changed, its size kept: its checksum no longer matches.
+    const auto chunk = bundle / services::store::sceneChunkName(0);
+    auto data = base::os::readFile(chunk.string(), 1u << 20);
+    REQUIRE(data);
+    REQUIRE_FALSE(data.value().empty());
+    data.value().back() ^= std::byte {0x5a};
+    REQUIRE(base::os::writeFileSynced(chunk.string(), data.value()));
+
+    const auto opened = services::store::openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened.value().report.damaged > 0);
+    CHECK_FALSE(files::unused(catalog, path / "Samples", {}));
+    const files::Change move {used, path / "Samples" / "moved.wav"};
+    CHECK_FALSE(files::references(catalog, {&move, 1}));
+    CHECK(fs::exists(used));
+    fs::remove_all(path);
+}
 
 TEST_CASE("Files protects stock samples referenced only in sidecar metadata", "[library-files]")
 {
@@ -142,5 +251,201 @@ TEST_CASE("Files protects stock samples referenced only in sidecar metadata", "[
     CHECK(fs::exists(free));
     CHECK_FALSE(fs::exists(target));
     CHECK(fs::exists(target.string() + ".dat"));
+    fs::remove_all(root);
+}
+
+TEST_CASE("FILES distinguishes writable folder contents from protected trees and USB boot files", "[library-files]")
+{
+    using enum files::WriteLock;
+    const auto root = fs::temp_directory_path() / ("hdslave-drive-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    const auto stick = root / "stick";
+    const auto library = stick / "PIONEER DJ SAMPLER";
+    fs::create_directories(library / "Samples");
+    fs::create_directories(stick / "Music");
+    const auto usb = [&](const fs::path& name, const fs::path& source = {}) {
+        return files::driveProtection(stick, files::DriveKind::Usb, stick / name, source).lock;
+    };
+    const auto internal = [&](const fs::path& name) {
+        return files::driveProtection(library, files::DriveKind::Library, library / name).lock;
+    };
+    for (const auto* name : {"apps/sampler/main", "AUTOEXEC.bin", "BootMenu.ini", "sampler.CONF",
+                             "other-DATA/prefs", "skin-gui", "System Volume Information", ".hdslave-trash",
+                             "PIONEER DJ SAMPLER/sYstem/resume"})
+        CHECK(usb(name) == Tree);
+    CHECK(usb("Music/private.conf") == None);
+    CHECK(usb("Music/skin-gui") == None);
+    CHECK(usb("PIONEER DJ SAMPLER") == Item);
+    for (const auto* name : {"Samples", "Projects", "Midi", "SCENES"})
+        CHECK(internal(name) == Item);
+    CHECK(internal("System/settings") == Tree);
+    CHECK(internal("Samples/kit/kick.wav") == None);
+    const auto program = stick / "other-sampler";
+    constexpr std::string_view executable = "\x7f" "ELF more bytes";
+    REQUIRE(base::os::writeFileSynced(program.string(), std::as_bytes(std::span(executable))));
+    CHECK(usb("other-sampler") == Tree);
+    CHECK(usb("renamed", program) == Tree);
+    CHECK(usb("Music/other-sampler", program) == None);
+    CHECK(files::reachableDrivePath(stick, stick));
+    CHECK(files::reachableDrivePath(stick, library / "Samples/new.wav"));
+    CHECK_FALSE(files::reachableDrivePath(stick, stick / "../outside"));
+    fs::create_directory_symlink(library, stick / "link");
+    CHECK_FALSE(files::reachableDrivePath(stick, stick / "link/Samples/new.wav"));
+    CHECK_FALSE(files::reachableDrivePath(root / "absent", root / "absent/new.wav"));
+    fs::remove_all(root);
+}
+
+TEST_CASE("TRASH AUTO-EMPTY removes only entries trashed more than the setting's days ago", "[library-files]")
+{
+    using namespace std::chrono;
+    const auto root = fs::temp_directory_path() / ("hdslave-trash-age-" + std::to_string(base::os::processId()));
+    const auto outside = fs::temp_directory_path() / ("hdslave-trash-outside-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    fs::remove_all(outside);
+    fs::create_directories(root / "Samples");
+    constexpr std::string_view contents = "generated file";
+    const auto bytes = std::as_bytes(std::span(contents));
+    // 2026-06-15T00:00:00Z; each file's age when the pass runs (the time its Trash entry was made)
+    const system_clock::time_point now {seconds {1781481600}};
+    const std::pair<const char*, system_clock::time_point> files[] = {
+        {"old.wav", now - hours {24 * 10}},          // past 7 days: goes
+        {"recent.wav", now - hours {24 * 3}},        // kept
+        {"edge.wav", now - hours {24 * 7}},          // exactly 7 days: kept (more than the setting goes)
+        {"future.wav", now + hours {24 * 2}},        // a clock ahead when it was trashed: kept
+        {"unset.wav", system_clock::time_point {seconds {1748736000}}}, // 2025-06-01: an unset clock: kept
+    };
+    for (const auto& [name, when] : files)
+    {
+        const auto file = root / "Samples" / name;
+        REQUIRE(base::os::writeFileSynced(file.string(), bytes));
+        REQUIRE(files::trash(root, file));
+    }
+    auto listed = files::trashed(root);
+    REQUIRE(listed);
+    REQUIRE(listed.value().size() == std::size(files));
+    for (const auto& item : listed.value())
+        for (const auto& [name, when] : files)
+            if (item.original.filename() == name)
+                fs::last_write_time(item.entry / "original-path", file_clock::from_sys(when));
+    // a link in the Trash folder to an old-looking entry elsewhere is never followed
+    fs::create_directories(outside / "file");
+    REQUIRE(base::os::writeFileSynced((outside / "file" / "x.wav").string(), bytes));
+    const std::string_view origin = "Samples/x.wav";
+    REQUIRE(base::os::writeFileSynced((outside / "original-path").string(), std::as_bytes(std::span(origin))));
+    fs::last_write_time(outside / "original-path", file_clock::from_sys(now - hours {24 * 100}));
+    fs::create_directory_symlink(outside, root / ".hdslave-trash" / "Item 99");
+
+    // OFF, or a clock that reads before 2026 (never set): nothing goes
+    CHECK(files::emptyTrashOlderThan(root, 0, now).value().removed.empty());
+    CHECK(files::emptyTrashOlderThan(root, 7, system_clock::time_point {seconds {946684800}}).value().removed.empty());
+    CHECK(files::trashed(root).value().size() == std::size(files));
+
+    const auto emptied = files::emptyTrashOlderThan(root, 7, now);
+    REQUIRE(emptied);
+    CHECK(emptied.value().removed == std::vector<fs::path> {root / "Samples" / "old.wav"});
+    CHECK(emptied.value().failed == 0);
+    const auto left = files::trashed(root);
+    REQUIRE(left);
+    std::vector<std::string> kept;
+    for (const auto& item : left.value())
+        kept.push_back(item.original.filename().string());
+    std::sort(kept.begin(), kept.end());
+    CHECK(kept == std::vector<std::string> {"edge.wav", "future.wav", "recent.wav", "unset.wav"});
+    CHECK(fs::exists(outside / "file" / "x.wav"));
+    CHECK(fs::exists(outside / "original-path"));
+
+    // 30 DAYS a year later: all but the 2025 stamp go (the one stamped ahead is in the past by then)
+    const auto later = files::emptyTrashOlderThan(root, 30, now + hours {24 * 365});
+    REQUIRE(later);
+    CHECK(later.value().removed.size() == 3);
+    REQUIRE(files::trashed(root).value().size() == 1);
+    CHECK(files::trashed(root).value().front().original.filename() == "unset.wav");
+    // a relative or top-level root is refused without touching anything
+    CHECK(files::emptyTrashOlderThan("relative", 7, now).value().removed.empty());
+    CHECK(files::emptyTrashOlderThan(root.root_path(), 7, now).value().removed.empty());
+    fs::remove_all(root);
+    fs::remove_all(outside);
+}
+
+TEST_CASE("OPEN lists a sample as missing only when a SAMPLE track plays it and its file is gone", "[library-files]")
+{
+    const auto root = fs::temp_directory_path() / ("hdslave-missing-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    fs::create_directories(root / "Samples");
+    constexpr std::string_view data = "generated";
+    for (const auto* name : {"kick.wav", "snare.wav"})
+        REQUIRE(base::os::writeFileSynced((root / "Samples" / name).string(), std::as_bytes(std::span(data))));
+    services::library::SampleRoots roots;
+    roots.library = root;
+
+    auto p = model::newProject();
+    p->samples.push_back({"sha256:kick", "$Lib/Samples/kick.wav", "kick.wav", {}});      // played, on disk
+    p->samples.push_back({"sha256:snare", "$Lib/Samples/snare.wav", "snare.wav", {}});   // played in scene 3
+    p->samples.push_back({"sha256:old", "$Lib/Samples/deleted.wav", "deleted.wav", {}}); // loaded once, replaced
+    p->samples.push_back({"sha256:synth", "$Lib/Samples/synth.wav", "synth.wav", {}});   // a PLUGIN track's
+    p->scenes[0].tracks[0].playback.sample = "sha256:kick";
+    p->scenes[0].tracks[1].playback.sample = "sha256:kick";
+    p->scenes[2].tracks[5].playback.sample = "sha256:snare";
+    p->scenes[0].tracks[2].type = model::TrackType::Plugin;
+    p->scenes[0].tracks[2].playback.sample = "sha256:synth";
+
+    // Every sample a track plays is there: nothing is missing, though the pool names two files that are gone.
+    CHECK(files::missingSamples(*p, roots).empty());
+
+    // The user deletes a played sample: it is missing, once, though two tracks play it.
+    fs::remove(root / "Samples" / "kick.wav");
+    CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav"});
+
+    // A track loads the deleted pool entry again: now that one is missing too.
+    p->scenes[1].tracks[0].playback.sample = "sha256:old";
+    CHECK(files::missingSamples(*p, roots) == std::vector<std::string>{"kick.wav", "deleted.wav"});
+
+    // A stock sample the importer could not find ("$Int0/…") resolves to nothing: missing when played.
+    p->samples.push_back({"sp16:$Int0/%Smp/1/gone.wav", "$Int0/%Smp/1/gone.wav", "", {}});
+    p->scenes[3].tracks[0].playback.sample = "sp16:$Int0/%Smp/1/gone.wav";
+    CHECK(files::missingSamples(*p, roots).back() == "$Int0/%Smp/1/gone.wav");
+    fs::remove_all(root);
+}
+
+TEST_CASE("Files protects samples used by stock projects kept outside a Projects folder", "[library-files]")
+{
+    namespace sp = services::interop::sp16;
+    const auto root = fs::temp_directory_path() / ("hdslave-files-backup-" + std::to_string(base::os::processId()));
+    fs::remove_all(root);
+    const auto disk = root / "Backup 2025" / "PIONEER DJ SAMPLER";
+    fs::create_directories(disk / "Projects");
+    fs::create_directories(disk / "Samples");
+    fs::create_directories(root / "Mine");
+    const auto used = disk / "Samples" / "held.wav";
+    const auto free = disk / "Samples" / "free.wav";
+    constexpr std::string_view data = "generated";
+    REQUIRE(base::os::writeFileSynced(used.string(), std::as_bytes(std::span(data))));
+    REQUIRE(base::os::writeFileSynced(free.string(), std::as_bytes(std::span(data))));
+    const sp::Node pb {"PlaybackData", {{"audioSourceUrl", sp::Var::ofString("$Int0/%Smp/held.wav")}}, {}};
+    const sp::Node project {"ProjectData", {}, {pb}};
+    for (const auto& prj : {disk / "Projects" / "backup.prj", root / "Mine" / "loose.prj"})
+        REQUIRE(base::os::writeFileSynced(prj.string(), sp::writeContainer(project)));
+
+    // The project list only reads the disk's own Projects/ folders: neither copy is listed there.
+    const auto listed = sp::findStockProjects(root);
+    REQUIRE(listed);
+    CHECK(listed.value().projects.empty());
+    // A reference check reads them all.
+    const auto all = sp::findStockProjects(root, sp::StockScan::References);
+    REQUIRE(all);
+    CHECK(all.value().projects ==
+          std::vector<fs::path>{disk / "Projects" / "backup.prj", root / "Mine" / "loose.prj"});
+
+    files::Catalog catalog;
+    catalog.projects = root / "NoNativeProjects";
+    catalog.roots.library = root;
+    catalog.stockRoots.push_back(root);
+    const auto unused = files::unused(catalog, disk / "Samples", {});
+    REQUIRE(unused);
+    CHECK(unused.value() == std::vector<fs::path>{free});
+    const files::Change move {used, disk / "Samples" / "moved.wav"};
+    const auto usedBy = files::references(catalog, {&move, 1});
+    REQUIRE(usedBy);
+    CHECK(usedBy.value().stock == std::vector<fs::path>{disk / "Projects" / "backup.prj"});
     fs::remove_all(root);
 }

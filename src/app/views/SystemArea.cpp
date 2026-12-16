@@ -23,16 +23,25 @@
 #include "app/TouchCalibrate.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
+#include "app/WebDisplay.h"
 #include "app/views/system/SystemViews.h"
+#include "app/views/track/FxKeys.h"
+#include "app/views/track/TrackShared.h"
+#include "base/FxSlot.h"
 #include "base/Log.h"
 #include "base/os/Time.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
+#include "engine/fx/FxModel.h"
+#include "fx/Knobs.h"
+#include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
+#include "gui/screens/miditrack/MidiCcStrip.h"
 #include "gui/screens/touchcal/TouchCalibrationView.h"
 #include "gui/screens/touchstrip/TouchStripView.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "hal/Platform.h"
+#include "midi/Profiles.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -85,33 +94,78 @@ std::string stateText(const audio::DeviceStatus& st)
     return {};
 }
 
+// Strip mappings are project-wide. Name each address for the selected track without changing the
+// available addresses or their indices when a different track or effect is selected.
+touchstrip::TouchStripView::Target stripTarget(const params::ParamSpec& p, const model::Track& selected,
+                                               const gui::screens::SynthCcNames* names)
+{
+    if (const int unit = params::fxParamUnit(p.id); unit >= 0)
+    {
+        const int k = static_cast<int>(p.id) - static_cast<int>(params::fxParamId(unit, 0));
+        const auto& slot = selected.insertFx[static_cast<std::size_t>(unit)];
+        const auto effect = engine::fxbank::effectIdOf(slot.type);
+        const auto* set = effect.empty() ? nullptr : fx::effectParams(effect, fx::kSlotInsert);
+        const auto* knob = set != nullptr ? fx::paramByK(*set, k) : nullptr;
+        const auto group = base::effectSlotTab(base::insertFxSlot(unit));
+        return {p.key, knob ? std::string(track::FxKeys::knobLabel(*knob, slot.sync)) : "KNOB " + std::to_string(k + 1),
+                group};
+    }
+    if (p.key.starts_with("midi.cc"))
+    {
+        for (int page : {1, 2})
+        {
+            const auto& columns = gui::screens::MidiCcStrip::page(page).columns;
+            // CC1 starts with pitch bend and aftertouch. Its four CCs occupy columns 3–6.
+            const auto it = std::find(columns.begin() + (page == 1 ? 2 : 0), columns.end(), p.key);
+            if (it == columns.end())
+                continue;
+            const auto column = static_cast<std::size_t>(it - columns.begin());
+            const auto& m = selected.midi;
+            const int cc = page == 1 ? m.cc1[column - 2].cc : m.cc2[column].cc;
+            std::string_view name;
+            if (names != nullptr)
+                name = (*names)[static_cast<std::size_t>(page - 1)][column];
+            if (name.empty() && selected.type != model::TrackType::As1)
+                name = midi::ccName(midi::genericMidi(), cc);
+            std::string label = "CC " + std::to_string(cc);
+            if (! name.empty())
+                label.append(" · ").append(name);
+            return {p.key, std::move(label), page == 1 ? "MIDI CC1" : "MIDI CC2"};
+        }
+    }
+    return {p.key, std::string(p.label), p.group};
+}
+
 class SystemArea
 {
 public:
     explicit SystemArea(AppContext& c) : ctx_(c), temperature_(c.platform != nullptr ? &c.platform->sensors() : nullptr)
     {
+        utility_.unitAudio = c.platform != nullptr && c.platform->id() == "imx6";
+        utility_.audioOverrides = c.audioOverrides;
         for (const auto& p : params::catalogue())
         {
             if (p.has(params::kStripTarget))
-                targets_.push_back({p.key, p.label, p.group});
+                targets_.push_back(&p);
             if (params::isAftertouchTarget(p))
-                pressureTargets_.push_back({p.key, p.label, p.group});
+                pressureTargets_.push_back(&p);
         }
         // Group by module in the catalogue's order of the groups.
         for (auto* targets : {&targets_, &pressureTargets_})
         {
             std::vector<std::string_view> order;
             for (const auto& t : *targets)
-                if (std::find(order.begin(), order.end(), t.group) == order.end())
-                    order.push_back(t.group);
+                if (std::find(order.begin(), order.end(), t->group) == order.end())
+                    order.push_back(t->group);
             std::stable_sort(targets->begin(), targets->end(), [&](const auto& a, const auto& b) {
-                return std::find(order.begin(), order.end(), a.group) < std::find(order.begin(), order.end(), b.group);
+                return std::find(order.begin(), order.end(), a->group) < std::find(order.begin(), order.end(), b->group);
             });
         }
     }
 
     const utility::UtilityView* utilityView()
     {
+        utility_.noteTracks = noteTracks(); // each time: cheap, and current as soon as a track's TYPE changes
         const auto now = base::os::monotonicNs();
         if (now - utilityAt_ < kRefreshNs && utilityAt_ != 0)
             return &utility_;
@@ -119,6 +173,13 @@ public:
         auto& v = utility_;
         v.version = APP_VERSION;
         fillAudio(v);
+        if (ctx_.driftnetStatus)
+            v.driftnetStatus = ctx_.driftnetStatus();
+        if (ctx_.webDisplay)
+        {
+            v.webCode = ctx_.webDisplay->code();
+            v.webAddress = ctx_.webDisplay->address();
+        }
         v.midiPorts = ctx_.midi != nullptr ? ctx_.midi->portNames() : std::vector<std::string> {};
         v.controllers = controllerCount(ctx_);
         v.keyboard = ctx_.platform == nullptr || ctx_.platform->caps().keyboard;
@@ -133,6 +194,22 @@ public:
         if (! v.addLocation && ctx_.settings != nullptr)
             v.addLocation = [this](std::string_view folder) { addLocation(folder); };
         return &v;
+    }
+
+    // The current scene's MIDI / AS-1 tracks (CHANNEL MAPPING (MIDI IN)'s warning).
+    std::uint16_t noteTracks() const
+    {
+        if (ctx_.bus == nullptr)
+            return 0;
+        const auto& project = ctx_.bus->project();
+        const auto* st = ctx_.state();
+        const int scene = st != nullptr ? (st->scene - 1) & (base::kScenes - 1) : project.settings.currentScene;
+        std::uint16_t bits = 0;
+        const auto& tracks = project.scenes[static_cast<std::size_t>(scene)].tracks;
+        for (std::size_t t = 0; t < tracks.size(); ++t)
+            if (tracks[t].type == model::TrackType::Midi || tracks[t].type == model::TrackType::As1)
+                bits = static_cast<std::uint16_t>(bits | 1u << t);
+        return bits;
     }
 
     // UTILITY › CPU TEMP (a preference: the settings layer's ui.showCpuTemp) into the status row, once per UI frame.
@@ -160,12 +237,14 @@ public:
         v.interfaceName = ext->chosenName();
         v.state = v.interfaceName.empty() ? State::None : State::NotConnected;
         v.usbInputs = 0;
+        v.usbOutputs = 0;
         if (const auto st = v.interfaceName.empty() ? std::nullopt : ext->status())
             switch (st->state)
             {
             case audio::DeviceState::Running:
                 v.state = State::Running;
                 v.usbInputs = st->inputs;
+                v.usbOutputs = st->outputs;
                 break;
             case audio::DeviceState::Present:
             case audio::DeviceState::Opening: v.state = State::Connecting; break;
@@ -177,6 +256,12 @@ public:
     const touchstrip::TouchStripView* stripView()
     {
         static_assert(touchstrip::kAftertouchMappingBank == model::kAftertouchMappings);
+        const track::Shared selection(ctx_);
+        const auto& scene = selection.project().scenes[static_cast<std::size_t>(selection.scene())];
+        const auto& selected = scene.tracks[static_cast<std::size_t>(selection.track())];
+        const auto* names = ctx_.host != nullptr
+                                ? ctx_.host->viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView)
+                                : nullptr;
         auto& v = strip_;
         for (int s = 0; s <= model::kAftertouchMappings; ++s)
             for (int k = 0; k < model::kRibbonItems; ++k)
@@ -187,13 +272,21 @@ public:
                 place.target = item.target;
                 place.path.clear();
                 if (const auto* p = item.target.empty() ? nullptr : params::find(item.target))
-                    place.path = std::string(p->group) + " \xE2\x80\xBA " + std::string(p->label);
+                {
+                    const auto t = stripTarget(*p, selected, names);
+                    place.path.assign(t.group).append(" › ").append(t.label);
+                }
             }
-        v.targets = set_ == model::kAftertouchMappings ? pressureTargets_ : targets_;
+        v.targets.clear();
+        for (const auto* p : set_ == model::kAftertouchMappings ? pressureTargets_ : targets_)
+            v.targets.push_back(stripTarget(*p, selected, names));
         v.selectedSet = set_;
         v.selectedPlace = place_;
         v.contact = ctx_.strip != nullptr && ctx_.strip->contact;
         v.position = ctx_.strip != nullptr ? ctx_.strip->position : 0;
+        const auto* state = ctx_.state();
+        v.scratchMode = state != nullptr && state->stripScratch;
+        v.scrubDirect = ctx_.settings != nullptr && ctx_.settings->get("ribbon.scratchLaw", 0) >= 0.5f;
         return &v;
     }
 
@@ -221,7 +314,7 @@ public:
         {
             const auto& targets = c.a == model::kAftertouchMappings ? pressureTargets_ : targets_;
             return c.c >= 0 && c.c < static_cast<int>(targets.size()) &&
-                   sys::assignRibbonItem(*ctx_.bus, c.a, c.b, std::string(targets[static_cast<std::size_t>(c.c)].key));
+                   sys::assignRibbonItem(*ctx_.bus, c.a, c.b, std::string(targets[static_cast<std::size_t>(c.c)]->key));
         }
         if (c.id == "ribbon.deleteItem")
             return sys::deleteRibbonItem(*ctx_.bus, c.a, c.b);
@@ -236,6 +329,12 @@ public:
         }
         if (c.id == "touch.calibrate")
             return calibrate();
+        if (c.id == "system.webDisplay" && ctx_.webDisplay)
+        {
+            ctx_.webDisplay->toggle();
+            utilityAt_ = 0;
+            return true;
+        }
         if (c.id == "system.exitBootmenu")
         {
             if (! ctx_.exitToBootmenu)
@@ -390,7 +489,7 @@ private:
     std::vector<hal::Volume> volumes_;
     int selectedLocation_ = -1;
     touchstrip::TouchStripView strip_;
-    std::vector<touchstrip::TouchStripView::Target> targets_, pressureTargets_;
+    std::vector<const params::ParamSpec*> targets_, pressureTargets_;
     int set_ = 0, place_ = 0;
     std::array<touchcal::Point, 3> touched_ {}; // TOUCH PANEL CALIBRATION's touch.calibrationPoint
 };
@@ -405,7 +504,7 @@ void registerSystemArea(UiRouter& router, AppContext& context)
     router.addFrame([area](double nowMs) { area->frame(nowMs); });
     const auto cmd = [area](const gui::UiCommand& c) { return area->command(c); };
     for (const char* id : {"audio.selectInterface", "library.selectLocation", "library.removeLocation",
-                           "midi.resetChannels", "system.exitBootmenu"})
+                           "midi.resetChannels", "system.exitBootmenu", "system.webDisplay"})
         router.addCommand(id, cmd);
     router.addCommand("ribbon.", cmd);
     registerControllerPages(router, context);

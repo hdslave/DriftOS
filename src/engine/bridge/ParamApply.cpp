@@ -1,6 +1,7 @@
 #include "engine/bridge/ParamApply.h"
 
 #include "engine/Engine.h"
+#include "params/MasterKey.h"
 
 #include <cmath>
 
@@ -49,6 +50,7 @@ bool strip(Engine& e, Where w, ParamId id, float v) noexcept
         case ParamId::TrackMuteMode: p.stopSteps = roundi(v) == static_cast<int>(model::MuteMode::Steps); break;
         case ParamId::SendAmount: p.send = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: the knob range
         case ParamId::SendChannel: p.sendChannel = clampTo<std::uint8_t>(v, 0, 1); break;
+        case ParamId::SendPostFader: p.sendPostFader = on(v); break;
         default: return false;
     }
     e.mixer().setStrip(w.scene, w.track, p, 0);
@@ -60,10 +62,12 @@ bool lfo(Engine& e, Where w, ParamId id, float v) noexcept
     auto p = e.lfos().params(w.scene, w.track);
     switch (id)
     {
-        case ParamId::LfoSpeed: p.speed = v < 0.0f ? 0.0f : (v > model::lfo::kKnobMax ? model::lfo::kKnobMax : v); break;
+        case ParamId::LfoSpeed: p.speed = model::lfo::clampSpeed(v); break;
         case ParamId::LfoDepth: p.depth = clampTo<std::uint8_t>(v, 0, 127); break;      // lint-ok: the knob range
         case ParamId::LfoDepth2: p.depth2 = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: the signed second depth
         case ParamId::EnvelopeModDepth: p.envelopeDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
+        case ParamId::EnvelopeModAttack: p.envelopeAttack = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
+        case ParamId::EnvelopeModHold: p.envelopeHold = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
         case ParamId::EnvelopeModDecay: p.envelopeDecay = clampTo<std::uint8_t>(v, 0, 127); break; // lint-ok: knob range
         case ParamId::PadAftertouchMappings: p.useAftertouchMappings = on(v); break;
         case ParamId::PadAftertouchDepth: p.aftertouchDepth = clampTo<std::int8_t>(v, -64, 63); break; // lint-ok: signed depth
@@ -121,6 +125,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         auto p = e.envelope(t.scene, t.track);
         if (mod::applyParam(p, f, v))
             e.setEnvelope(t.scene, t.track, p);
+        if (id == ParamId::EnvVelocitySensitive) // also a PLUGIN track's (midi_rt/TxTrack)
+            e.midi().setTrackParam(t.scene, t.track, id, v);
         return true;
     }
 
@@ -133,13 +139,16 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::TrackSolo:
         case ParamId::TrackMuteMode:
         case ParamId::SendAmount:
-        case ParamId::SendChannel: return t.ok && strip(e, t, id, v);
+        case ParamId::SendChannel:
+        case ParamId::SendPostFader: return t.ok && strip(e, t, id, v);
 
         // ---- LFO
         case ParamId::LfoSpeed:
         case ParamId::LfoDepth:
         case ParamId::LfoDepth2:
         case ParamId::EnvelopeModDepth:
+        case ParamId::EnvelopeModAttack:
+        case ParamId::EnvelopeModHold:
         case ParamId::EnvelopeModDecay:
         case ParamId::PadAftertouchMappings:
         case ParamId::PadAftertouchDepth:
@@ -157,6 +166,50 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
                 return false;
             e.sequencer().setTrackOffset(t.scene, t.track, roundi(v));
             return true;
+        case ParamId::SeqCondition:
+            if (! t.ok)
+                return false;
+            e.sequencer().setTrackCondition(t.scene, t.track, roundi(v));
+            return true;
+        case ParamId::SeqProbability:
+            if (! t.ok)
+                return false;
+            e.sequencer().setTrackProbability(t.scene, t.track, roundi(v));
+            return true;
+        case ParamId::SeqGenOn:
+        case ParamId::SeqGenHits:
+        case ParamId::SeqGenLength:
+        case ParamId::SeqGenRotate:
+        case ParamId::SeqGenPart:
+        case ParamId::SeqGenWoggle:
+        case ParamId::SeqGenRate:
+        case ParamId::SeqGenSmooth:
+        case ParamId::SeqGenDisturb:
+        case ParamId::SeqGenBurst:
+        case ParamId::SeqGenRoute:
+        case ParamId::SeqGenSeed:
+        case ParamId::SeqGenCell:
+        {
+            if (! t.ok)
+                return false;
+            auto g = e.sequencer().generative(t.scene, t.track);
+            const int n = roundi(v);
+            if (id == ParamId::SeqGenOn) g.enabled = on(v);
+            else if (id == ParamId::SeqGenHits) g.hits = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenLength) g.length = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenRotate) g.rotate = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenPart) g.part = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenWoggle) g.woggle = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenRate) g.rate = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenSmooth) g.smooth = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenDisturb) g.disturb = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenBurst) g.burst = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenCell) g.cell = static_cast<std::uint8_t>(std::clamp(n, 0, model::kGenCells - 1));
+            e.sequencer().setGenerative(t.scene, t.track, g);
+            return true;
+        }
         case ParamId::SeqRetriggerCount:
         case ParamId::SeqRetriggerSpeed:
         {
@@ -178,6 +231,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
 
         // ---- outputs
         case ParamId::TrackOutput: return t.ok && output(e, mix::RoutingParam::OutAssign, scope, v);
+        case ParamId::TrackDirectOut:
+            return t.ok && output(e, mix::RoutingParam::DirectAssign, scope, v);
         case ParamId::TrackThruBypass: return t.ok && output(e, mix::RoutingParam::ThruBypass, scope, v);
         case ParamId::RoutingAssign:
             return sceneOf(scope).ok &&
@@ -207,6 +262,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         // ---- project
         case ParamId::ProjectMasterVolume: e.mixer().setGlobal(mix::GlobalParam::MasterVolume, v); return true;
         case ParamId::ProjectSendVolume: e.mixer().setGlobal(mix::GlobalParam::SendReturnVolume, v); return true;
+        case ParamId::ProjectSendIntoMaster: e.mixer().setGlobal(mix::GlobalParam::SendIntoMaster, v); return true;
         case ParamId::ProjectHeadphoneVolume:
             e.mixer().setGlobal(mix::GlobalParam::HeadphoneVolume, v);
             e.outputs().setHeadphoneVolume(v);
@@ -218,6 +274,12 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             e.sampling().setLimiter(on(v));
             return true;
         case ParamId::ProjectSwing: e.sequencer().setSwing(roundi(v)); return true;
+        case ParamId::ProjectMasterKey: // MIDI FX: the scale of PITCH / NOTE ECHO with SCALE ON
+        {
+            const int key = clampTo<int>(v, 0, params::masterKey::kLast);
+            e.midiFx().setKey(key == 0 ? -1 : params::masterKey::pitchClass(key), params::masterKey::minor(key));
+            return true;
+        }
         case ParamId::ProjectTempo:
             if (! (v > 0.0f))
                 return false;

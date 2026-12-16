@@ -24,7 +24,7 @@ class IdleInhibitor
 {
 public:
     // `api` null: never inhibits. The api must outlive the inhibitor.
-    explicit IdleInhibitor(const dbus::DBusApi* api, std::string application = "hdslaveos-sp16");
+    explicit IdleInhibitor(const dbus::DBusApi* api, std::string application = "driftos");
     ~IdleInhibitor();
     IdleInhibitor(const IdleInhibitor&) = delete;
     IdleInhibitor& operator= (const IdleInhibitor&) = delete;

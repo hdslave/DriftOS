@@ -28,7 +28,7 @@ struct MigrationItem
     std::string path;        // "Scene 3 › Track 5 › MidiCc2Data.param4Value"
     std::string stockValue;  // as the file held it ("int 300", "string \"FxType_Foo\"")
     std::string mappedValue; // what the model got ("127", "—" when nothing)
-    std::string rule;        // "clamped to 0–127", "unknown effect type", "not used by freesp16"
+    std::string rule;        // "clamped to 0–127", "unknown effect type", "unused by DriftOS"
     Evidence evidence = Evidence::Documented;
 };
 

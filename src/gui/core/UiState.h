@@ -5,8 +5,10 @@
 // allocates.
 #pragma once
 
+#include "base/BarSelection.h"
 #include "base/Compiler.h"
-#include "base/Limits.h"
+#include "base/FxSlot.h"
+#include "base/StepMask.h"
 #include "gui/theme/Skin.h"
 
 #include <array>
@@ -20,9 +22,12 @@ namespace gui
 {
 struct TrackSummary
 {
-    std::string_view name{};                     // sample / source name; empty = empty track
-    std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / AS-1
-    std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP
+    std::string_view name{};                     // the track's own name, else the sample / source name; empty = none
+    std::string_view ownName{};                  // the track's own name (TRACK NAME, freesp16); empty = none
+    std::string_view sampleName{};               // the sample / source name (shown after an own name)
+    std::string_view pluginName{};               // the assigned instrument's name on HOME
+    std::string_view typeBadge = "SMPL";         // SMPL / THRU / MIDI / SYNTH / PLUG
+    std::string_view stretchBadge = "OFF";       // OFF / RSMPL / M.TMP / GRAIN / WAVE / 2BAND
     std::string_view loopGlyph = "\xE2\x86\x92"; // → one shot (home.md "Tile status glyphs")
     bool hasContent = false;
     bool muted = false, soloed = false, missing = false;
@@ -34,6 +39,9 @@ struct TrackSummary
     int scaleKey = kNoKey;
     float levelDb = -120.0f; // mini level
     float loading = -1.0f;   // 0–1 while the pool loads the track's sample (UI-410), < 0 = not loading
+    // MOTION RECORD's M badge (MotionMark): 1 a recorded lane plays in the current pattern, 2 all its lanes there are
+    // OFF, 3 a move records one now, 4 a control took one over (REC off); 0 none.
+    std::uint8_t motion = 0;
 };
 
 // A short fixed text (BPM "120.0", position "001:01:01"): set with printf-style formatting, read as a view.
@@ -65,16 +73,19 @@ struct UiState
 {
     struct StepKeyHold
     {
-        int step = 0; // pattern step (1–64), or zero when released
+        int step = 0; // pattern step (1–128), or zero when released
         bool edited = false;
     };
 
     int selectedTrack = 1; // 1–16, persists across screens (UID-502)
+    base::FxSlot rackSlot = base::FxSlot::Fx1; // stable address of the device open in the chain editor
     int scene = 1, pattern = 1;
     bool playing = false, recArmed = false, dirty = false;
     bool shift = false; // SHIFT held: fine steps or the strip's SHIFT page (UID-161)
     int stepHeld = 0;   // 1–16 for the held step shown in the knob strip, 0 = none
-    int shownBar = 0;   // 0–3: the bar the step keys address (SEQUENCE's BAR, command seq.showBar)
+    bool sequenceStepTouched = false; // from touch down, including before the long-press threshold
+    base::BarSelection bars;
+    int stepEntry = 0; // FULL, HALF, PARAM for physical step entry
     // BYPASS mode (UI-221): lit by the context bar's BYPASS; while on, a tap or push on a bypassable module toggles
     // its bypass instead of focusing or opening it. Ends with a second BYPASS tap or when the screen changes.
     bool bypassMode = false;
@@ -90,6 +101,7 @@ struct UiState
     float masterGain = 1.0f;
     std::array<TrackSummary, base::kTracks> tracks{};
     theme::Skin skin = theme::Skin::Dark; // UID-051 (THEME preference): the shell applies the saved one when it starts
+    std::uint32_t popupSerial = 0; // incremented whenever a modal popup opens (cancels active body drags behind it)
     bool reduceMotion = false; // UID-066
     // The SCENE | PATTERN context item is greyed (UI-206): set by the body each frame while switching is
     // blocked (SAMPLING/EDIT open, SMP-008; the song plays, ARR-007); the shell clears it on every screen entry.
@@ -98,18 +110,22 @@ struct UiState
     // set by the body each frame (blinking in standby), cleared on every screen entry.
     bool samplerRec = false;
     // The pads' MUTE key, for the status row's MUTE / SOLO badge: Mute = MUTE pad mode (pads toggle mutes), Solo = the
-    // MUTE key held (pads toggle solos). Set by the composition root every frame from the pad controller.
-    enum class PadMuteView : std::uint8_t { None, Mute, Solo } padMuteView = PadMuteView::None;
+    // MUTE key held (pads toggle solos); Latch = the mute latch's MUTE + TRACK gesture is open, Armed = tracks are
+    // armed to change at the pattern end (freesp16). Set by the composition root every frame from the pad controller.
+    bool stripScratch = false;
+    enum class PadMuteView : std::uint8_t { None, Mute, Solo, Latch, Armed } padMuteView = PadMuteView::None;
     // Which THRU / sampling SOURCE the running devices deliver: the view "audio.inputs" (gui/popups/InputSourcesView.h);
     // a THRU track's `missing` is set by the app from it.
 
     int heldPatternStep() const noexcept { return focusedStep_; }
-    std::uint64_t heldPatternSteps() const noexcept
+    base::StepMask heldPatternSteps() const noexcept
     {
-        const auto bit = [](int step) { return step > 0 ? std::uint64_t{1} << (step - 1) : 0; };
-        auto steps = bit(touchStep_);
+        base::StepMask steps;
+        if (touchStep_ > 0)
+            steps[touchStep_ - 1] = true;
         for (const auto& hold : stepKeys_)
-            steps |= bit(hold.step);
+            if (hold.step > 0)
+                steps[hold.step - 1] = true;
         return steps;
     }
     const StepKeyHold& stepKeyHold(int key) const noexcept { return stepKeys_[static_cast<std::size_t>(key - 1)]; }
@@ -120,7 +136,7 @@ struct UiState
         {
             if (hold.step == 0)
             {
-                hold.step = (shownBar & 3) * base::kPads + key;
+                hold.step = bars.shown() * base::kStepsPerBar + key;
                 focusStep(hold.step);
             }
             return;
@@ -128,7 +144,7 @@ struct UiState
         const int released = hold.step;
         hold = {};
         if (released == focusedStep_)
-            focusStep(static_cast<int>(std::bit_width(heldPatternSteps())));
+            focusStep(lastHeldStep());
     }
     void markStepKeysEdited() noexcept
     {
@@ -143,7 +159,7 @@ struct UiState
         if (step > 0)
             focusStep(step);
         else if (released == focusedStep_)
-            focusStep(static_cast<int>(std::bit_width(heldPatternSteps())));
+            focusStep(lastHeldStep());
     }
     const TrackSummary& selected() const noexcept { return tracks[static_cast<std::size_t>((selectedTrack - 1) & (base::kTracks - 1))]; }
     // engine::ParamChange scope of a track parameter of the selected track in the current scene.
@@ -152,8 +168,22 @@ struct UiState
         const int t = track1Based > 0 ? track1Based : selectedTrack;
         return static_cast<std::uint16_t>(((scene - 1) & (base::kScenes - 1)) << 4 | ((t - 1) & (base::kTracks - 1)));
     }
+    // A picker can pin its target even if playback advances while it is open.
+    std::uint16_t patternTrackScope() const noexcept
+    {
+        const int pat = ((pattern - 1) & (base::kPatterns - 1)) + 1;
+        return static_cast<std::uint16_t>(pat << 8 | trackScope());
+    }
 
 private:
+    int lastHeldStep() const noexcept
+    {
+        int last = touchStep_;
+        for (const auto& hold : stepKeys_)
+            if (hold.step > last)
+                last = hold.step;
+        return last;
+    }
     void focusStep(int step) noexcept
     {
         focusedStep_ = step;

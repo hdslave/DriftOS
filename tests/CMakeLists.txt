@@ -45,11 +45,13 @@ app_unit_tests(model DEPS app::model)
 app_unit_tests(params DEPS app::params)
 app_unit_tests(edit DEPS app::edit)
 app_unit_tests(dsp DEPS app::dsp)
+app_unit_tests(presets DEPS app::presets)
 app_unit_tests(fx DEPS app::fx)
 app_unit_tests(engine DEPS app::engine)
 app_unit_tests(midi DEPS app::midi app::platform_shared)
 app_unit_tests(sync DEPS app::sync)
 app_unit_tests(services DEPS app::services)
+app_unit_tests(universal DEPS app::services)
 app_unit_tests(domain DEPS app::domain)
 app_unit_tests(surface DEPS app::surface)
 app_unit_tests(audio DEPS app::audio)
@@ -66,11 +68,18 @@ find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
 add_test(NAME "app: app-info note" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info note" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info: hdslaveOS-SP16 ${PROJECT_VERSION} \\(io[.]github[.]hdslave[.]hdslaveos-sp16\\), icon 128 x 128, first-frame")
+                     "app-info: DriftOS ${APP_VERSION} \\(io[.]github[.]hdslave[.]driftos\\), icon 128 x 128, first-frame")
 add_test(NAME "app: app-info icon" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/gen/gen_app_info.py --check
                                            $<TARGET_FILE:${PROJECT_NAME}>)
 set_tests_properties("app: app-info icon" PROPERTIES LABELS "unit:app" PASS_REGULAR_EXPRESSION
-                     "app-info icon: sha256 73672db0cceaba3b54d528a5acc6e9ec270e748638bb1489f37f67d340aa3cfe")
+                     "app-info icon: sha256 37d7b2deb8a5783af3846475d53290bd75fe6689b137df6dac04c0b4e6c08027")
+
+# UNIVERSAL PROJECT LOADING's table of the other apps' revisions (src/services/universal/upstreams.tsv): its format and
+# rules files only; what changed upstream is tools/universal-drift.py's job, run by hand (it needs the network).
+add_test(NAME "universal: upstreams table" COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/universal-drift.py
+                                                   --check)
+set_tests_properties("universal: upstreams table" PROPERTIES LABELS "unit:universal" PASS_REGULAR_EXPRESSION
+                     "universal upstreams: [0-9]+ apps, table well formed")
 
 # CLAP host (src/plugin): the test plug-ins are built as .clap modules next to each other; the tests load them.
 set(APP_CLAP_FIXTURE_DIR ${CMAKE_CURRENT_BINARY_DIR}/clap-fixtures)
@@ -89,7 +98,7 @@ app_clap_fixture(clap_screen1_fixture fixtures/clap/Screen1Fixture.cpp)
 app_clap_fixture(clap_crash_fixture fixtures/clap/BadFixture.cpp)
 target_compile_definitions(clap_crash_fixture PRIVATE FIXTURE_CRASH=1)
 app_clap_fixture(clap_hang_fixture fixtures/clap/BadFixture.cpp)
-# The scanner's probe process (as `hdslaveos-sp16 --clap-probe`), for tests/unit/plugin/test_clap_scanner.
+# The scanner's probe process (as `driftos --clap-probe`), for tests/unit/plugin/test_clap_scanner.
 add_executable(clap_probe_tool fixtures/clap/ProbeTool.cpp)
 target_link_libraries(clap_probe_tool PRIVATE app::plugin)
 app_target_defaults(clap_probe_tool)
@@ -149,6 +158,7 @@ target_link_libraries(launch_transition PUBLIC m)
 app_unit_tests(app DEPS app::app launch_transition)
 if(TARGET tests_app AND TARGET clap_probe_tool)
     app_use_lv2_fixture(tests_app)
+    add_dependencies(tests_app lv2_fixture_reindexed)
     # app/PluginHost mounts the CLAP test plug-ins through the scanner's probe (an instrument, the effects; the SDK's
     # example synth: remote controls and a screen; the org.sixteen.screen/1 fixture: a knob bank; for the PLUGIN page).
     add_dependencies(tests_app clap_behaviour_fixture clap_effect_fixture sp16_example_synth clap_screen1_fixture
@@ -211,9 +221,20 @@ endfunction()
 
 app_harness_bench(bench_fx DEPS app::engine app::fx app::dsp app::base)
 app_harness_bench(bench_engine DEPS app::engine app::fx app::dsp app::base)
+if(TARGET app_platform_imx6_io)
+    app_harness_bench(bench_sp16_codec DEPS app::platform_imx6_io)
+endif()
+app_harness_bench(bench_midifx DEPS app::engine app::params app::model app::base)
 app_harness_bench(bench_decode DEPS app::services)
+app_harness_bench(bench_sample_memory DEPS app::engine app::fx app::services app::dsp app::base)
 app_harness_bench(bench_plugin DEPS app::plugin)
 add_dependencies(bench_plugin clap_behaviour_fixture sp16_example_synth)
 target_compile_definitions(bench_plugin PRIVATE CLAP_FIXTURE_DIR="${APP_CLAP_FIXTURE_DIR}")
 
 app_use_lv2_fixture(bench_plugin)
+
+# Render fingerprints for comparing unchanged FX character on the same toolchain/architecture.
+add_executable(fx_static_fingerprint bench/fx_static_fingerprint.cpp)
+target_link_libraries(fx_static_fingerprint PRIVATE app::fx)
+target_include_directories(fx_static_fingerprint PRIVATE ${PROJECT_SOURCE_DIR}/src)
+app_target_defaults(fx_static_fingerprint)

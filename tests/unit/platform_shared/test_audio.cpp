@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 using namespace platform::shared;
 
@@ -77,6 +78,28 @@ TEST_CASE("WAV writer writes a patched header")
     REQUIRE(le32(bytes.value(), 42) == 12);
 }
 
+TEST_CASE("WAV writer preserves PCM32 words and saturates float input in the same file")
+{
+    const std::string path = std::string(APP_ARTIFACT_DIR) + "/wav-writer-pcm32.wav";
+    WavWriter w;
+    REQUIRE(w.open(path, 44100, 2, WavSampleFormat::Pcm32));
+    const std::int32_t raw[]{1, -1, 0x1234567, -0x1234567};
+    REQUIRE(w.write(std::span(raw)));
+    const float normalized[]{1.0f, -1.0f, 0x1p-31f, std::numeric_limits<float>::infinity()};
+    REQUIRE(w.write(std::span(normalized)));
+    REQUIRE(w.frames() == 4);
+    REQUIRE(w.close());
+    const auto bytes = base::os::readFile(path);
+    REQUIRE(bytes);
+    REQUIRE(bytes.value().size() == 76);
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK(le32(bytes.value(), 44 + 4 * i) == static_cast<std::uint32_t>(raw[i]));
+    CHECK(le32(bytes.value(), 60) == 0x7fffffff);
+    CHECK(le32(bytes.value(), 64) == 0x80000000u);
+    CHECK(le32(bytes.value(), 68) == 1);
+    CHECK(le32(bytes.value(), 72) == 0);
+}
+
 TEST_CASE("offline device renders the callback deterministically")
 {
     OfflineAudioDevice dev(stereo(128), true);
@@ -109,6 +132,10 @@ TEST_CASE("null device paces periods in real time")
     const auto periods = dev.stats().periods;
     REQUIRE(periods >= 10); // ~20 expected; loose bounds for loaded CI machines
     REQUIRE(periods <= 25);
+    const float load = dev.takeLoad(); // the average DSP load over the periods that ran, then a new window
+    REQUIRE(load >= 0.0f);
+    REQUIRE(load < 1.0f);
+    REQUIRE(dev.takeLoad() < 0);
 }
 
 TEST_CASE("file device streams every period to the WAV file")

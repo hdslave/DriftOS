@@ -70,7 +70,7 @@ public:
         const int up = (p + kBlockFrames - 1) / kBlockFrames * kBlockFrames;
         return p % kBlockFrames == 0 ? up : up + kBlockFrames;
     }
-    // Drains the ports' queues, schedules them, and collects the events of [blockStart, blockStart + 64) in time
+    // Takes a bounded share from each port and collects the events of [blockStart, blockStart + 64) in time
     // order (equal times: arrival order).
     void collect(MidiHub& hub, const AudioClock& clock, std::int64_t blockStart, int latency) noexcept;
     // Tests and the headless loopback: one event at an exact engine frame.

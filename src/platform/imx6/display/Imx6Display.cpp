@@ -12,13 +12,16 @@
 #include <linux/fb.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <vector>
 
 namespace platform::imx6
@@ -28,6 +31,7 @@ namespace gl = shared::linux_gl;
 namespace
 {
 constexpr gl::GlDriver kVivanteFb {"vivante-fb", "libGAL-fb.so", "libEGL-fb.so", "libGLESv2-fb.so.2.0.0"};
+constexpr char kPrimaryFb[] = "/dev/fb0";
 
 int readInt(const std::string& path, int fallback)
 {
@@ -57,8 +61,8 @@ FbApi& fbApi()
 class FbSoftSurface final : public hal::RenderSurface
 {
 public:
-    FbSoftSurface(int fd, void* map, std::size_t mapBytes, int strideBytes, hal::Size size)
-        : fd_(fd), map_(static_cast<std::uint16_t*>(map)), mapBytes_(mapBytes), stridePixels_(strideBytes / 2), size_(size),
+    FbSoftSurface(int fd, void* map, std::size_t mapBytes, int stridePixels, hal::Size size)
+        : fd_(fd), map_(static_cast<std::uint16_t*>(map)), mapBytes_(mapBytes), stridePixels_(stridePixels), size_(size),
           pixels_(static_cast<std::size_t>(size.width) * static_cast<std::size_t>(size.height))
     {
         back_.pixels = pixels_.data();
@@ -102,7 +106,7 @@ private:
 } // namespace
 
 Imx6Display::Imx6Display(const hal::PlatformSettings& settings)
-    : fbDevice_(shared::setting(settings, "fb_device", "/dev/fb0")),
+    : fbDevice_(shared::setting(settings, "fb_device", kPrimaryFb)),
       backlightDir_(shared::setting(settings, "backlight", "/sys/class/backlight/pwm-backlight.1"))
 {
     fb_ = ::open(fbDevice_.c_str(), O_RDWR | O_CLOEXEC);
@@ -167,10 +171,28 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSurface(hal
 base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createGles2()
 {
     using R = base::Result<std::unique_ptr<hal::RenderSurface>>;
-    // Two pages when the frame buffer has room: eglSwapBuffers pans between them instead of copying.
+    if (fb_ < 0)
+        return R::failure("No frame buffer", fbDevice_);
+    if (fbDevice_ != kPrimaryFb)
+    {
+        // Vivante opens index 0 separately. Only accept another path if it refers to the same device.
+        struct stat selected {}, primary {};
+        if (::fstat(fb_, &selected) != 0 || ::stat(kPrimaryFb, &primary) != 0 ||
+            ! S_ISCHR(selected.st_mode) || ! S_ISCHR(primary.st_mode) || selected.st_rdev != primary.st_rdev)
+            return R::failure("Vivante GLES2 requires the primary frame buffer", fbDevice_);
+    }
+    // Pin the page count before loading Vivante so EGL can use the existing framebuffer allocation.
     fb_var_screeninfo var {};
-    if (fb_ >= 0 && ::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0 && var.yres_virtual >= 2 * var.yres)
-        ::setenv("FB_MULTI_BUFFER", "2", 0);
+    fb_fix_screeninfo fix {};
+    int pages = 1;
+    if (::ioctl(fb_, FBIOGET_VSCREENINFO, &var) == 0 && ::ioctl(fb_, FBIOGET_FSCREENINFO, &fix) == 0)
+    {
+        const char* requested = std::getenv("FB_MULTI_BUFFER");
+        const bool singlePageRequested = requested != nullptr && std::strcmp(requested, "1") == 0;
+        pages = io::framebufferPageCount(var.yres, var.yres_virtual, fix.line_length, fix.smem_len, singlePageRequested);
+    }
+    if (::setenv("FB_MULTI_BUFFER", pages == 2 ? "2" : "1", 1) != 0)
+        return R::failure("Cannot configure the frame buffer for GLES2", std::strerror(errno));
     auto& api = fbApi();
     if (! api.egl.loaded())
     {
@@ -203,7 +225,7 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createGles2()
     target.rgb565 = true;
     auto s = gl::makeEglSurface(target, kVivanteFb);
     if (s)
-        note_ = std::string("GLES2 ") + kVivanteFb.flavour + (std::getenv("FB_MULTI_BUFFER") ? ", 2 pages" : "");
+        note_ = std::string("GLES2 ") + kVivanteFb.flavour + (pages == 2 ? ", 2 pages" : ", 1 page");
     return s;
 }
 
@@ -218,6 +240,13 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSoft()
         return R::failure("Cannot read the frame buffer's mode", fbDevice_);
     if (var.bits_per_pixel != 16)
         return R::failure("The frame buffer is not RGB565", std::to_string(var.bits_per_pixel) + " bits per pixel");
+    if (! io::rgb565FrameFits(var.xres, var.yres, fix.line_length, fix.smem_len))
+        return R::failure("The frame buffer cannot fit an RGB565 frame", fbDevice_);
+    constexpr auto maxBackBufferWidth = std::numeric_limits<int>::max() / sizeof(std::uint32_t);
+    const auto backBufferPixels = static_cast<std::uint64_t>(var.xres) * var.yres;
+    if (var.xres > maxBackBufferWidth || backBufferPixels > std::vector<std::uint32_t>().max_size())
+        return R::failure("The frame buffer is too large for the software renderer", fbDevice_);
+
     if (var.xoffset != 0 || var.yoffset != 0)
     {
         var.xoffset = 0;
@@ -227,9 +256,10 @@ base::Result<std::unique_ptr<hal::RenderSurface>> Imx6Display::createSoft()
     void* map = ::mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fb_, 0);
     if (map == MAP_FAILED)
         return R::failure("Cannot map the frame buffer", fbDevice_);
+    size_ = {static_cast<int>(var.xres), static_cast<int>(var.yres)};
     note_ = "soft RGB565";
     return std::unique_ptr<hal::RenderSurface>(std::make_unique<FbSoftSurface>(
-        fb_, map, fix.smem_len, static_cast<int>(fix.line_length), size_));
+        fb_, map, fix.smem_len, static_cast<int>(fix.line_length / sizeof(std::uint16_t)), size_));
 }
 
 void Imx6Display::setBacklight(float level01)

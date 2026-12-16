@@ -27,6 +27,8 @@ struct ColumnSpec
     int (*format)(const void* ctx, float v, char* buf, int size) noexcept = nullptr;
     const void* ctx = nullptr;
 
+    // First turn of an untouched external control starts here. Negative means use its current value.
+    float unsetOrigin = -1.0f;
     float clamp(float v) const noexcept { return v < minValue ? minValue : (v > maxValue ? maxValue : v); }
     float normalised(float v) const noexcept
     {

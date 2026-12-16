@@ -92,6 +92,7 @@ TrackField trackFieldOf(params::ParamId) noexcept;
 
 // Lock slot of TRIGGER MODE (TRK-013).
 inline constexpr int kLockSlotTriggerMode = static_cast<int>(model::LockSlot::TriggerMode);
+inline constexpr int kLockSlotPitch = static_cast<int>(model::LockSlot::Pitch);
 
 // One parameter value into the block; recomputes the pad tables on a scale change. False when nothing changed.
 bool applyTrackParam(TrackSettings&, TrackField, float value) noexcept;

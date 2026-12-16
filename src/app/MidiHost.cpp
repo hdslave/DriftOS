@@ -49,12 +49,12 @@ bool operator== (const MidiHost::Config& a, const MidiHost::Config& b) noexcept
            sameRouting(a.routing, b.routing, a.own, b.own) && a.portIn == b.portIn && a.offsetNs == b.offsetNs &&
            a.tap == b.tap && a.pdjl == b.pdjl && a.pdjlMaster == b.pdjlMaster && a.pdjlMode == b.pdjlMode &&
            a.audioSync == b.audioSync && a.audioOffsetMs == b.audioOffsetMs && a.audioSource == b.audioSource &&
-           a.linkStartStop == b.linkStartStop;
+           a.linkStartStop == b.linkStartStop && a.inToMidiTracks == b.inToMidiTracks;
 }
 
 MidiHost::MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
-                   SettingsValues& settings, const edit::CommandBus* bus)
-    : system_(system), engine_(engine), settings_(settings), bus_(bus)
+                   SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network)
+    : system_(system), engine_(engine), settings_(settings), bus_(bus), network_(network)
 {
     auto& hub = engine_.engine().midi().hub();
     ports_ = std::make_unique<midi::PortManager>(hub, map);
@@ -108,8 +108,17 @@ void MidiHost::rescan()
         if (! slot)
             continue;
         auto* port = ports_->port(s);
-        if (listed(slot->id) && (port == nullptr || ! port->lost()))
-            continue;
+        if (listed(slot->id))
+        {
+            if (port == nullptr)
+            {
+                // A busy port can become available without a hot-plug. Keep its slot and retry on each scan.
+                attachSlot(s, true);
+                continue;
+            }
+            if (! port->lost())
+                continue;
+        }
         APP_LOG_INFO("midi", "port %d: %s gone", s + 1, slot->name.c_str());
         ports_->detach(s);
         slot.reset();
@@ -162,15 +171,18 @@ void MidiHost::rescan()
         remember();
 }
 
-void MidiHost::attachSlot(int slot)
+void MidiHost::attachSlot(int slot, bool retry)
 {
     auto& s = slots_[static_cast<std::size_t>(slot)];
     s->attached = false;
+    // Raw MIDI ports can be exclusive. Release the old handle before reopening with new settings.
+    ports_->detach(slot);
     auto opened = system_.open(s->id);
     if (! opened)
     {
-        APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), opened.error().message.c_str(),
-                     opened.error().detail.c_str());
+        if (! retry)
+            APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), opened.error().message.c_str(),
+                         opened.error().detail.c_str());
         return;
     }
     midi::PortOptions o;
@@ -179,7 +191,8 @@ void MidiHost::attachSlot(int slot)
     o.tap = (tapped_ >> slot & 1u) != 0;
     if (auto r = ports_->attach(slot, std::move(opened.value()), o); ! r)
     {
-        APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), r.error().message.c_str(), r.error().detail.c_str());
+        if (! retry)
+            APP_LOG_WARN("midi", "%s: %s (%s)", s->name.c_str(), r.error().message.c_str(), r.error().detail.c_str());
         return;
     }
     s->attached = true;
@@ -218,6 +231,8 @@ MidiHost::Config MidiHost::wanted() const
     }
     // SYNC SOURCE: INTERNAL | MIDI CLOCK on SYNC PORT p | PRO DJ LINK | AUDIO IN.
     const int source = intOf(settings_, "midi.syncSource");
+    if (source == 1 && settings_.inSession("midi.syncSource"))
+        c.in[0] = true; // the DJS-1000 SYNC button follows MIDI clock for this session
     const int port = std::clamp(intOf(settings_, "midi.syncPort"), 1, kSlots);
     c.pdjl = source == 2;
     c.audioSync = source == 3;
@@ -235,6 +250,7 @@ MidiHost::Config MidiHost::wanted() const
     c.usbPort = 1;
     c.clockLoss = intOf(settings_, "midi.clockLoss");
     c.clockWhileStopped = intOf(settings_, "midi.clockWhileStopped") != 0;
+    c.inToMidiTracks = intOf(settings_, "midi.inToMidiTracks") != 0;
     c.pdjlMaster = intOf(settings_, "pdjl.master");
     c.pdjlMode = intOf(settings_, "pdjl.syncMode");
 
@@ -310,6 +326,8 @@ void MidiHost::apply(const Config& c)
         post(ControlId::MidiClockLoss, static_cast<float>(c.clockLoss));
     if (all || c.clockWhileStopped != old.clockWhileStopped)
         post(ControlId::MidiClockWhileStopped, 0, c.clockWhileStopped);
+    if (all || c.inToMidiTracks != old.inToMidiTracks)
+        post(ControlId::MidiInToMidiTracks, 0, c.inToMidiTracks);
     if (all || c.routing.unitOut != old.routing.unitOut)
         post(ControlId::MidiUnitOutPorts, static_cast<float>(c.routing.unitOut));
     if (all || ! sameRouting(c.routing, old.routing, c.own, old.own))
@@ -353,7 +371,8 @@ void MidiHost::apply(const Config& c)
     {
         try
         {
-            link_ = std::make_unique<LinkSync>(engine_, bus_ != nullptr ? bus_->project().settings.tempo : 120.0);
+            link_ = std::make_unique<LinkSync>(engine_, bus_ != nullptr ? bus_->project().settings.tempo : 120.0,
+                                               network_);
         }
         catch (const std::exception& e)
         {
@@ -393,6 +412,8 @@ std::string MidiHost::describe() const
                       static_cast<unsigned long long>(pdjl_->packets()), pdjl_->followedMaster());
         out += line;
     }
+    if (link_ && ! link_->status().empty())
+        out += link_->status() + "\n";
     if (audio_->running())
     {
         static constexpr const char* kStates[] = {"searching", "locked", "holding"};

@@ -1,20 +1,50 @@
 # Contributing
 
-Bug reports, ideas and pull requests are welcome. Open an issue in this repository to discuss larger changes.
+Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in this repository to discuss larger changes.
 
 - **Bugs:** open an issue here with the app version, the platform (SP-16 or Linux), and steps to reproduce it.
   For an SP-16 report, attach `bootmenu.log` from the stick. It includes the app's output.
 - **Pull requests:** small, focused changes with tests are easiest to review. Branch and PR CI runs lint, the CLAP SDK
-  check, focused app and plug-in tests, boot smoke tests, and the unit build and stick packager. Version tags and manual
-  CI runs also run the full test suites. Changes that affect the hardware build also build with `scripts/unit-build.sh`
-  (which checks the glibc 2.13 limit).
+  check, focused app, plug-in and sync tests, boot smoke tests, and the unit build and stick packager. Headless CI
+  also checks project recovery, interchange, audio files and queue counters. The stick job checks the executable
+  and runs selected OS, panel and codec tests under QEMU with a Cortex-A9 CPU. Version tags and manual CI runs
+  also run the full host and ARM test suites. For local unit checks, run `scripts/unit-build.sh`
+  followed by `scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke`.
 - **Audio thread:** new audio-path code adds a benchmark under `tests/bench/` and stays within its time budget. No
   allocation, locks or I/O on the audio thread: the tests and `tools/lint/rt-lint.py` check this.
 - **Modules:** a module only depends on the modules below it (`tools/lint/check-deps.py`). New screens, effects and
   controllers register themselves instead of editing shared files.
+- **README:** the opening image stays `.github/screenshots/home-themes.gif`, one Home frame for every theme in
+  `kTheme`. `tools/lint/check-readme-themes.py` checks this.
 - **Commit messages:** an imperative subject of at most 72 characters; the body says why.
 - **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
   derived from disassembly. Test data is generated.
+
+## Before tagging a release
+
+1. Record the candidate commit SHA. In GitHub Actions, run the **ci** workflow manually on its branch.
+2. Check `gh run view RUN_ID --json headSha,event,conclusion` for that run. Confirm the exact SHA,
+   a `workflow_dispatch` event and a successful result, including the full host and ARM suites and Setup.
+   A branch push runs a smaller set of tests.
+3. Tag the verified commit by SHA. If the candidate changes, run the checks again before tagging.
+   Wait for the tag workflow to finish release packaging and create the draft.
+
+## Release requirement: DriftOS Setup
+
+Every new tagged release (including previews) must ship the desktop Setup applications alongside the stick ZIP:
+
+- `DriftOS-Setup-macOS-universal.zip` (Intel and Apple Silicon in one app)
+- `DriftOS-Setup-Windows-x64.exe`
+- `DriftOS-Setup-Linux-x64.tar.gz`
+- `driftos-setup.sha256` (checksums for all three downloads)
+
+The tag's CI builds and smoke-tests these downloads and blocks the draft release if any are missing. Run the
+[installer tests](tools/driftos-setup/README.md#maintenance) when changing the installer or stick package layout.
+Before publishing, check the draft contains the four named assets, test fresh and populated disposable sticks,
+verify interrupted-update recovery and boot on real SP-16 hardware, and document platform signing status.
+Keep the [Quest Markdown manual](docs/quest/README.md), [web manual](docs/quest/index.html), and generated stick
+`INSTALL.txt` aligned with the Setup workflow. Do not publish an incomplete asset set or silently fall back to
+replacing entire folders.
 
 ## License of contributions
 

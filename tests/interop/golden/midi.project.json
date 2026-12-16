@@ -11,7 +11,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 8
+    "importer": 13
   },
   "scenes": {
     "0": {
@@ -28,7 +28,8 @@
             "retrigger": true
           },
           "lfo": {
-            "depth": 64,
+            "speed": 127,
+            "destination": "playback.pitch",
             "triggerOn": 1
           }
         },
@@ -46,6 +47,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "midi.pitchBend",
             "triggerOn": 1
           },
           "midi": {
@@ -76,6 +78,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "midi.cc2.p6",
             "triggerOn": 1
           },
           "midi": {
@@ -93,6 +96,7 @@
           },
           "lfo": {
             "depth": 64,
+            "destination": "send.amount",
             "triggerOn": 1
           }
         },
@@ -259,9 +263,6 @@
           },
           "locks": [
             {
-              "value": 40
-            },
-            {
               "slot": 1,
               "value": 1500000
             },
@@ -270,12 +271,29 @@
               "value": 12
             },
             {
+              "slot": 6,
+              "value": 40
+            },
+            {
               "slot": 12,
               "value": 64
             },
             {
               "slot": 13,
               "value": 128
+            },
+            {
+              "slot": 18,
+              "value": 127
+            },
+            {
+              "slot": 19,
+              "value": 64
+            },
+            {
+              "track": 1,
+              "slot": 18,
+              "value": 25
             },
             {
               "track": 1,
@@ -331,6 +349,23 @@
               "track": 1,
               "slot": 52,
               "value": 127
+            },
+            {
+              "step": 1,
+              "track": 1,
+              "slot": 19,
+              "value": 3
+            },
+            {
+              "step": 8,
+              "track": 2,
+              "slot": 18,
+              "value": 64
+            },
+            {
+              "step": 8,
+              "track": 2,
+              "slot": 19
             },
             {
               "step": 8,

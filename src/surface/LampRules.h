@@ -78,7 +78,8 @@ inline constexpr std::uint8_t kFaintLevel = 6;                  // the smallest 
 inline constexpr std::uint8_t kPulseSelectedLevel = 170;        // a selected soloed pad breathes near full (own)
 // MUTE LED BRIGHTNESS (`lamps.mutedBrightness`, own): a muted pad's level for OFF (the default), FAINT, LOW, MEDIUM and
 // HIGH. Each step doubles the one before, so the steps look even, and HIGH stays near half of kDimLevel, so a muted pad
-// never looks like an audible one. FAINT is the light a pad a solo elsewhere silences keeps.
+// never looks like an audible one. FAINT is the light a pad a solo elsewhere silences keeps, so under a solo a muted pad
+// is dark whatever the setting (padLamp).
 inline constexpr std::array<std::uint8_t, 5> kMutedPadLevels = {0, kFaintLevel, 12, 24, 48};
 constexpr std::uint8_t mutedPadLevel(int setting) noexcept // the setting's index → the level (out of range: OFF)
 {
@@ -97,13 +98,13 @@ struct LampFrame
     const LampState& operator[] (hal::Control c) const noexcept { return lamps[static_cast<std::size_t>(c)]; }
 };
 
-// Resolves every lamp control and stages it on the panel, then commitLamps().
-void apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
+// Resolves and commits the panel lamps. Returns true while any lamp has a timed animation.
+bool apply(const LampFrame&, double nowMs, LampBrightness, hal::Panel&);
 
 // ---- rules ----
 
 enum class LampPadMode : std::uint8_t { Play, Track, Mute, Slice, Scale, Solo }; // Solo: MUTE held
-enum class StripMode : std::uint8_t { Pitch, Repeat, User1, User2 };
+enum class StripMode : std::uint8_t { Pitch, Repeat, User1, User2, Scratch = 4 };
 
 // UI-156: pad-mode keys white while on; REC red while armed, blinking during the pre-count; PLAY green while running,
 // blinking while paused; STOP white while stopped (neither running, paused nor counting in; own); SCENE / PATTERN white
@@ -138,17 +139,27 @@ struct PadLamp
 };
 LampState padLamp(LampPadMode, const PadLamp&) noexcept;
 
-// UI-153: the step keys of the shown bar on the selected track (step entry). trig per step: 0 none, 1 FULL, 2 HALF,
-// 3 PARAM; playStep = 1…16 within the shown bar while playing, else 0 (white).
-void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint32_t trackRgb, int playStep,
-                       LampFrame&) noexcept;
-// UI-154/161: PATTERN mode (the current scene's patterns) and SCENE mode (scenes): one state per key.
-enum class SlotState : std::uint8_t { Empty, Recorded, Current, Pending };
+// UI-153: the step keys of the shown bar on the selected track (step entry). trig per step: 0 none, 1 FULL (on),
+// 2 HALF (dim), 3 PARAM. A locked trigger breathes in the track colour. On steps without a note, motion bit k
+// lights key k + 1 dim white (PARAM, locks or recorded movement when MOTION STEP LEDS is ON).
+// playStep = 1…16 within the shown bar while playing, else 0. The playhead always wins (bright white).
+void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint16_t motion,
+                       std::uint32_t trackRgb, int playStep, LampFrame&) noexcept;
+// UI-154/161: PATTERN mode (the current scene's patterns) and SCENE mode (scenes): one state per key (Chained: a
+// pattern of the pattern chain, dim white).
+enum class SlotState : std::uint8_t { Empty, Recorded, Current, Pending, Chained };
 void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const std::uint32_t, 16> rgb,
                    LampFrame&) noexcept;
 // UI-154 pattern-length mode: every step key white, BAR keys 1…bars blue.
-void lengthModeLamps(int bars, LampFrame&) noexcept;
+void lengthModeLamps(LampFrame&) noexcept;
+// POLYMETER's TRACK LENGTH mode: the shown bar's steps inside the selected track's loop in the track colour, its first
+// and last step white (bit k = step key k + 1), the others off.
+void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t trackRgb, LampFrame&) noexcept;
 // UI-155: BAR keys lit inside the pattern length, the shown bar brighter; the position lamp shows the playing bar and
 // pulses on the beat (beatPhase 0…1, on for the first half).
-void barLamps(int lengthBars, int shownBar, int playingBar, bool playing, double beatPhase, LampFrame&) noexcept;
+void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame&) noexcept;
+// BAR MODE 4 BARS (stock, UI-154 / UI-155): the BAR keys lit white inside the pattern length, the shown bar full and the
+// others dim (LENGTH mode: blue up to the length); the position lamp of the playing bar pulses green on the beat
+// (playingBar 0 = not playing).
+void stockBarLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame&) noexcept;
 } // namespace surface

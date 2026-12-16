@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 using engine::mod::Lfo;
@@ -79,20 +80,31 @@ TEST_CASE("lfo.shapes: every shape matches its analytic value at 1000 phases (<=
     CHECK(engine::mod::sinTurns(0.0) == 0.0f);
 }
 
-TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYNC tables, depth and phase", "[lfo]")
+TEST_CASE("lfo.laws: free speed on stock 1.60's measured law (higher = slower), the step and musical SYNC tables, "
+          "depth and phase",
+          "[lfo]")
 {
     using model::lfo::SyncTable;
-    CHECK(std::fabs(model::lfo::speedHz(0) - 0.01f) < 1e-7f);
-    CHECK(std::fabs(model::lfo::speedHz(127) - 40.0f) < 1e-4f);
-    CHECK(std::fabs(model::lfo::speedHz(63.5f) - std::sqrt(0.01f * 40.0f)) < 1e-5f); // geometric middle
+    CHECK(model::lfo::speedHz(0) == 16.0f);
+    CHECK(model::lfo::speedHz(127) == 0.0625f);
+    // The rates measured on stock 1.60 (tristantinus's SP-16 APP notes), each within 0.5 %.
+    const std::pair<float, double> measured[] = {{0.0f, 16.0}, {21.0f, 2.006}, {49.0f, 0.4105}, {80.0f, 0.157},
+                                                 {105.0f, 0.0912}, {127.0f, 0.0625}};
+    for (const auto& [knob, hz] : measured)
+    {
+        INFO("SPEED " << knob);
+        CHECK(std::fabs(static_cast<double>(model::lfo::speedHz(knob)) / hz - 1.0) < 0.005);
+    }
     for (int v = 1; v <= 127; ++v)
-        CHECK(model::lfo::speedHz(static_cast<float>(v)) > model::lfo::speedHz(static_cast<float>(v - 1)));
+        CHECK(model::lfo::speedHz(static_cast<float>(v)) < model::lfo::speedHz(static_cast<float>(v - 1)));
+    CHECK(model::lfo::speedHz(200.0f) == model::lfo::speedHz(127.0f));
+    CHECK(model::lfo::speedHz(-5.0f) == model::lfo::speedHz(0.0f));
     for (const auto table : {SyncTable::Steps, SyncTable::Musical})
     {
         const auto d = model::lfo::divisions(table);
         const int n = static_cast<int>(d.size());
         INFO("table " << static_cast<int>(table));
-        CHECK(model::lfo::syncDivisionIndex(0, table) == 0);
+        CHECK(model::lfo::syncDivisionIndex(0, table) == (table == SyncTable::Steps ? 2 : 0));
         CHECK(model::lfo::syncDivisionIndex(127, table) == n - 1);
         for (int i = 0; i < n; ++i)
         {
@@ -101,10 +113,10 @@ TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYN
                 CHECK(d[static_cast<std::size_t>(i)].quarters < d[static_cast<std::size_t>(i - 1)].quarters);
         }
     }
-    // The manual's step counts (a step = 0.25 quarter): 128 steps … 1/2 step, the default table.
+    // Native extensions followed by the stock step counts (a step = 0.25 quarter).
     const auto steps = model::lfo::divisions(SyncTable::Steps);
-    REQUIRE(steps.size() == 12u);
-    constexpr double counts[] = {128, 64, 48, 32, 16, 12, 8, 4, 3, 2, 1, 0.5};
+    REQUIRE(steps.size() == 14u);
+    constexpr double counts[] = {512, 256, 128, 64, 48, 32, 16, 12, 8, 4, 3, 2, 1, 0.5};
     for (std::size_t i = 0; i < steps.size(); ++i)
         CHECK(steps[i].quarters == counts[i] * 0.25);
     CHECK(model::lfo::syncQuarters(127) == 0.125);
@@ -115,7 +127,7 @@ TEST_CASE("lfo.laws: speed knob 0.01-40 Hz exponential, the step and musical SYN
     CHECK(model::lfo::phase01(64) == 0.5f);
     CHECK(model::lfo::phase01(127) < 1.0f);
     // The catalogue's knob ranges and defaults are the law's.
-    CHECK(params::spec(params::ParamId::LfoSpeed).maxValue == static_cast<double>(model::lfo::kKnobMax));
+    CHECK(params::spec(params::ParamId::LfoSpeed).maxValue == static_cast<double>(model::lfo::kSteps512));
     CHECK(params::spec(params::ParamId::LfoSpeed).defaultValue == 21.0);
     CHECK(params::spec(params::ParamId::LfoShape).maxValue == static_cast<double>(engine::mod::kLfoShapes - 1));
 }

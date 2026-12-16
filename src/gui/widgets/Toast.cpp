@@ -11,6 +11,8 @@ namespace
 {
 namespace tk = ::gui::tokens;
 namespace L = layout;
+
+double holdOf(const ToastRequest& r) noexcept { return r.holdMs > 0 ? r.holdMs : timing::toastMs; }
 } // namespace
 
 Toast::Toast(ToastRequest request) : PopupWidget(PopupSpec::Kind::Toast), req_(std::move(request)) {}
@@ -26,7 +28,7 @@ void Toast::tick(double nowMs, const TextMeasure& m)
         return; // a running job keeps its toast
     if (doneAtMs_ < 0)
         doneAtMs_ = req_.progress >= 1 ? nowMs : openedMs;
-    if (nowMs - doneAtMs_ >= timing::toastMs + tk::motionFastMs)
+    if (nowMs - doneAtMs_ >= holdOf(req_) + tk::motionFastMs)
         closed = true;
 }
 
@@ -34,13 +36,13 @@ float Toast::opacity(double nowMs) const noexcept
 {
     if (doneAtMs_ < 0)
         return 1.0f;
-    const double fadeStart = doneAtMs_ + timing::toastMs;
+    const double fadeStart = doneAtMs_ + holdOf(req_);
     return nowMs < fadeStart ? 1.0f : 1.0f - theme::progress(nowMs, fadeStart, tk::motionFastMs);
 }
 
 bool Toast::dirty(double nowMs) const
 {
-    return doneAtMs_ >= 0 && nowMs >= doneAtMs_ + timing::toastMs;
+    return doneAtMs_ >= 0 && nowMs >= doneAtMs_ + holdOf(req_);
 }
 
 bool Toast::handle(const hal::ControlEvent& e, UiContext&)
@@ -66,7 +68,7 @@ void Toast::build(DrawList& dl, const UiContext& ctx) const
         glyph::draw(dl, req_.glyph, r.x + 12, r.y + 10, tk::sizeIconS, ink);
         tx = r.x + 36;
     }
-    dl.text(tx, r.y + r.h / 2, Align::Left, TextStyleId::Body, p.text1, req_.text);
+    dl.text(tx, CapMid{r.y + r.h / 2}, Align::Left, TextStyleId::Body, p.text1, req_.text);
     if (req_.progress >= 0)
     {
         dl.fill({r.x + 16, r.y + 31, r.w - 32, 2}, p.border, 1);
@@ -83,7 +85,7 @@ float Toast::drawCautionChip(DrawList& dl, const UiContext& ctx, float right, st
     dl.fill(r, p.surface2, r.h / 2);
     dl.stroke(r, p.warn, tk::borderHairline, r.h / 2);
     glyph::draw(dl, glyph::Kind::Caution, r.x + 10, r.y + 6, tk::sizeIconS, p.warn);
-    dl.text(r.x + 32, r.y + r.h / 2, Align::Left, TextStyleId::Caption, p.text1, text);
+    dl.text(r.x + 32, CapMid{r.y + r.h / 2}, Align::Left, TextStyleId::Caption, p.text1, text);
     return r.x;
 }
 } // namespace gui

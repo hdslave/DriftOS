@@ -2,6 +2,8 @@
 // sync the folder; base/os):
 //   StateStore   project state blobs named by their content (sha256 hex + ".clapstate"): the project keeps only the
 //                content id, identical states are stored once, and a blob is verified against its id on read.
+//                One folder takes the writes; reads may fall through further folders (the app's session store over
+//                the bundle's plugins/, app/PluginHost).
 // (User presets: UserPresets.h.) Main thread (or a file worker); never real-time.
 #pragma once
 
@@ -12,7 +14,6 @@
 #include <cstddef>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace plugin::clap
@@ -22,22 +23,27 @@ base::Result<void> writeFileAtomically(const std::string& path, std::span<const 
 class StateStore
 {
 public:
-    using Snapshots = std::unordered_map<std::string, std::vector<std::byte>>;
-
-    explicit StateStore(std::string dir) : dir_(std::move(dir)) {}
-    // Keep states written here in memory while the destination bundle can still be rolled back.
-    void retainSnapshots(Snapshots& pending) noexcept { pending_ = &pending; }
+    // `dir`: where put() writes (and get() reads first); `readAlso`: further stores get() reads from, in order (the
+    // app's session store over the bundle's own plugins/: app/PluginHost).
+    explicit StateStore(std::string dir, std::vector<std::string> readAlso = {})
+        : dir_(std::move(dir)), readAlso_(std::move(readAlso))
+    {
+    }
     // Stores `state` (if not stored yet); its content id ("sha256:<hex>").
     base::Result<std::string> put(std::span<const std::byte> state) const;
     base::Result<std::vector<std::byte>> get(const std::string& contentId) const;
-    std::string pathOf(const std::string& contentId) const; // empty for a malformed id
-    std::vector<std::string> ids() const;                   // the content ids of every state stored (in no order)
+    std::string pathOf(const std::string& contentId) const; // in `dir`; empty for a malformed id
+    // The first store whose file matches the content id (empty when there is no valid copy).
+    std::string locate(const std::string& contentId) const;
+    static std::string fileNameOf(const std::string& contentId); // "<hex>.clapstate"; empty for a malformed id
+    std::vector<std::string> ids() const;                         // the content ids of every state in `dir`
     // Saves the instance's state / restores it from a content id.
     base::Result<std::string> save(Instance& instance) const;
     base::Result<void> restore(Instance& instance, const std::string& contentId) const;
 
 private:
+    base::Result<std::vector<std::byte>> readVerified(const std::string& id, std::string* found) const;
     std::string dir_;
-    Snapshots* pending_ = nullptr;
+    std::vector<std::string> readAlso_;
 };
 } // namespace plugin::clap

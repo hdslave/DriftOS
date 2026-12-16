@@ -2,7 +2,9 @@
 
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/Meter.h"
+#include "gui/widgets/MotionBadge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,26 +16,67 @@ namespace
 {
 namespace tk = ::gui::tokens;
 constexpr float kPi = 3.14159265f;
+
+void midiReadout(DrawList& dl, float cx, float cy, std::uint32_t ink, MidiMeter activity)
+{
+    char values[24];
+    std::snprintf(values, sizeof(values), "%d/%d", activity.velocity, activity.notes);
+    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, values);
+}
 } // namespace
 
 void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
 {
     const auto& p = ctx.palette;
-    const auto layout = ChannelStrip::mixerLayout(m.track, true);
+    const auto layout = ChannelStrip::mixerLayout(m.track, true, m.showHold);
     const auto& r = layout.strip;
-    const float cx = r.x + r.w / 2;
+    const auto well = classicWell(m.track, m.showHold);
+    const float cx = well.x + well.w / 2;
     const auto colour = (p.bg & 0xff000000u) | (m.colour & 0x00ffffffu);
     const auto mixInk = [](std::uint32_t base, std::uint32_t tint, float amount)
     { return (base & 0xff000000u) | (theme::mix(base, tint, amount) & 0x00ffffffu); };
-    const auto mutedFace = p.hdslave ? mixInk(p.bg, p.surface1, 0.55f) : p.surface1;
+    const auto mutedFace = p.driftos ? mixInk(p.bg, p.surface1, 0.55f) : p.surface1;
     auto face = m.mute ? mutedFace : p.bg;
-    auto pad = m.mute ? (p.hdslave ? p.surface1 : p.border) : (m.hasContent ? colour : p.text3);
+    auto pad = m.mute ? (p.driftos ? p.surface1 : p.border) : (m.hasContent ? colour : p.text3);
     std::uint32_t washedColour = 0;
-    auto numberInk = m.mute ? (p.hdslave ? p.text3 : p.text2) : p.onAccent;
-    auto ringWell = m.mute ? theme::withOpacity(p.surface3, p.hdslave ? 0.45f : 0.6f) : p.surface3;
+    auto numberInk = m.mute ? (p.driftos ? p.text3 : p.text2) : p.onAccent;
+    auto ringWell = m.mute ? theme::withOpacity(p.surface3, p.driftos ? 0.45f : 0.6f) : p.surface3;
     auto dialInk = m.mute ? p.text3 : p.text1;
-    auto label = m.mute && p.hdslave ? p.text3 : p.text2;
-    if (m.solo)
+    auto label = m.mute && p.driftos ? p.text3 : p.text2;
+    if (p.outlined) // LIGHT: same wide mixer states, on the cooler, white surfaces.
+    {
+        pad = m.hasContent ? colour : p.surface3;
+        numberInk = p.text1;
+        ringWell = p.border;
+        if (m.mute)
+        {
+            face = mixInk(p.bg, p.surface3, 0.75f);
+            pad = m.solo ? p.text1 : p.borderStrong;
+            numberInk = m.solo ? colour : p.onAccent; // a muted solo still identifies its track
+            ringWell = mixInk(p.bg, p.border, 0.65f);
+            dialInk = p.text3;
+            label = p.text3;
+        }
+        else if (m.solo)
+        {
+            face = mixInk(p.surface2, colour, 0.35f);
+            pad = colour;
+            dialInk = m.colourDim;
+            ringWell = mixInk(p.border, colour, 0.35f);
+            label = m.colourDim;
+        }
+        else if (m.otherSolo)
+        {
+            // Wash the chip towards grey, not black: a subdued channel remains identifiable on LIGHT.
+            washedColour = mixInk(colour, p.bg, 0.88f);
+            pad = washedColour;
+            numberInk = p.text2;
+            ringWell = mixInk(p.bg, p.border, 0.65f);
+            dialInk = p.text3;
+            label = p.text3;
+        }
+    }
+    else if (m.solo)
     {
         const auto bright = mixInk(colour, p.playhead, 0.24f);
         if (m.mute)
@@ -48,7 +91,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     else if (m.otherSolo)
     {
-        if (! (p.hdslave && m.mute))
+        if (! (p.driftos && m.mute))
             washedColour = mixInk(colour, mixInk(p.text3, p.text1, 0.20f), 0.82f);
         if (! m.mute && m.hasContent)
             pad = washedColour;
@@ -56,31 +99,38 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     if (m.mute || m.solo)
         dl.fill(r, face);
-    const auto ring = [&](float cy, float amount, bool bipolar, std::string_view letter)
+    // Keep selection outside the meter and mute/solo pad. LIGHT already outlines its meters in grey.
+    if (m.selected)
     {
-        constexpr float radius = 13.4f;
-        if (p.hdslave)
-            arc(dl, cx, cy, radius, 0.75f * kPi, 2.25f * kPi, 3.2f, ringWell);
-        else
-        {
-            dl.stroke({cx - radius, cy - radius, 2 * radius, 2 * radius}, ringWell, 3.2f, radius);
-            dl.fill({cx - 11, cy + 8, 22, 8}, face);
-        }
-        const float start = bipolar ? 1.5f * kPi : 0.75f * kPi;
-        const float pos = (0.75f + 1.5f * std::clamp(amount, 0.0f, 1.0f)) * kPi;
-        if (std::abs(pos - start) > 0.02f)
+        constexpr float px = 1.6f; // one panel pixel
+        const auto ink = p.outlined ? theme::withOpacity(p.accent, 0.5f) : theme::withOpacity(p.text1, 0.3f);
+        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, ink, px, tk::radiusS);
+    }
+    if (! m.midi || m.showMidiSend)
+    {
+        constexpr float radius = kClassicSendRadius, cy = kClassicSendY;
+        dl.stroke({cx - radius, cy - radius, 2 * radius, 2 * radius}, ringWell, 3.2f, radius);
+        dl.fill({cx - 12.8f, cy + 9.6f, 25.6f, 8}, face);
+        constexpr float start = 0.75f * kPi;
+        const float pos = (0.75f + 1.5f * std::clamp(m.send01, 0.0f, 1.0f)) * kPi;
+        if (pos - start > 0.02f)
             ChannelStrip::arc(dl, cx, cy, radius, start, pos, 3.2f, dialInk);
-        if (bipolar)
-            dl.fill({cx - 0.8f, cy - radius - 1, 1.6f, 4}, dialInk);
-        dl.text(cx, cy, Align::Centre, TextStyleId::Label, label, letter);
-    };
-    if (! m.midi)
-        ring(193.6f, m.send01, false, "S");
-    ring(235.2f, 0.5f + 0.5f * m.pan, true, "P");
+        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::ValueS, label, "S");
+    }
+
+    // PAN grows left or right from centre. Keep the centre reference visible when panned.
+    const auto pan = classicPanTrack(well);
+    const float panX = cx + std::clamp(m.pan, -1.0f, 1.0f) * pan.w / 2;
+    dl.fill(pan, mixInk(ringWell, label, 0.28f), 1.6f);
+    dl.fill({cx - 0.8f, pan.y - 1.6f, 1.6f, 6.4f}, label);
+    if (panX != cx)
+        dl.fill({std::min(cx, panX), pan.y, std::abs(panX - cx), pan.h}, dialInk);
+    dl.fill({panX - 1.6f, pan.y - 3.2f, 3.2f, 9.6f}, dialInk);
     if (! m.outAssign.empty() && m.outAssign != "--")
-        dl.text(cx, 253, Align::Centre, TextStyleId::Caption, label, m.outAssign);
+        dl.text(cx, CapMid{244.8f}, Align::Centre, TextStyleId::Caption, label, m.outAssign);
 
     MeterModel level;
+    level.trackColours = true;
     for (int ch = 0; ch < 2; ++ch)
     {
         level.db[ch] = m.mute ? -120.0f : m.levelDb[ch];
@@ -88,18 +138,38 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     level.dim = m.mute || m.otherSolo;
     level.volume01 = m.volume01;
-    Meter::drawClassicMixerBars(dl, ctx, {r.x + 4.8f, layout.meter.y, 44.8f, layout.meter.h}, level, washedColour);
+    const auto bars = Meter::classicTrackBars(well);
+    if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
+    {
+        if (p.outlined)
+            draw::controlFace(dl, p, well, m.mute ? p.bg : (m.otherSolo ? p.surface1 : p.surface2), 2);
+        else
+            dl.fill(well, m.mute ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
+        Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
+        const float inset = Meter::kClassicFaderInset;
+        dl.fill({cx - 19.2f, well.bottom() - inset - m.volume01 * (well.h - 2 * inset) - 1, 38.4f, 2}, label);
+    }
+    else
+        Meter::drawClassicMixerBars(dl, ctx, well, bars, level, washedColour);
 
-    const RectF chip{cx - 16, 579.2f, 32, 32};
-    dl.fill(chip, pad, 3);
+    const float readoutY = well.y - 12.8f;
+    if (m.showHold && m.midi)
+        midiReadout(dl, cx, readoutY, label, m.activity);
+    else if (m.showHold)
+        Meter::peakReadout(dl, ctx, cx, readoutY, r.w - 6, m.holdDb, level.dim);
+
+    // A 32 × 24 panel-pixel face on the full 35 × 33 touch target.
+    const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
+    dl.fill(chip, pad, p.driftos ? tk::radiusS : 3);
     if (m.otherSolo && ! m.mute)
-        dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f, 2);
+        dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f,
+                  p.driftos ? tk::radiusS - 0.8f : 2);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    if (p.hdslave)
-        dl.text(cx, chip.y + chip.h / 2, Align::Centre, TextStyleId::ValueS, numberInk, number);
-    else
-        draw::classicTrackNumber(dl, chip, numberInk, number);
+    draw::classicTrackNumber(dl, chip, numberInk, number);
+    live::channelStrip(dl, ctx, m, true);
+    if (m.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(m.track, true, m.showHold), static_cast<MotionMark>(m.motion));
 }
 void ChannelStrip::arc(DrawList& dl, float cx, float cy, float r, float a0, float a1, float width, std::uint32_t c)
 {
@@ -124,7 +194,7 @@ void ChannelStrip::miniRing(DrawList& dl, const UiContext& ctx, float cx, float 
     const float st = bipolar ? kPi * 1.5f : a0, en = a0 + (a1 - a0) * std::clamp(v, 0.0f, 1.0f);
     if (std::fabs(en - st) > 0.02f)
         arc(dl, cx, cy, r, st, en, 3, dim ? theme::withOpacity(colour, 0.4f) : colour);
-    dl.text(cx, cy + 1, Align::Centre, TextStyleId::Caption, dim ? p.text3 : p.text2, letter);
+    dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::Caption, dim ? p.text3 : p.text2, letter);
 }
 
 void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripModel& m)
@@ -134,16 +204,18 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     const float x = r.x, cx = x + kW / 2;
     const bool output = m.variant == ChannelStripModel::Variant::Output;
     const bool assigned = m.outAssign != "--" && ! m.outAssign.empty();
+    const auto usbInk = m.usbAbsent ? p.warn : p.accent;
     if (output)
     {
-        dl.fill({x, 152, kW, 28}, p.surface2, tk::radiusXs);
-        dl.text(cx, 167, Align::Centre, p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Caption,
-                assigned ? p.text1 : p.text3, m.outAssign);
+        dl.fill({x, 152, kW, 28}, m.usbOut ? p.accentWeak : p.surface2, tk::radiusXs);
+        dl.text(cx, CapMid{166}, Align::Centre, p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption,
+                m.usbOut ? usbInk : (assigned ? p.text1 : p.text3), m.outAssign);
     }
     else
-        dl.text(cx, 162, Align::Centre, TextStyleId::Caption, assigned ? p.text2 : p.text3, m.outAssign);
+        dl.text(cx, 162, Align::Centre, TextStyleId::Caption, m.usbOut ? usbInk : (assigned ? p.text2 : p.text3),
+                m.outAssign);
     const bool dim = m.mute;
-    if (! output && ! m.midi)
+    if (! output && (! m.midi || m.showMidiSend))
         miniRing(dl, ctx, cx, 192, m.send01, false, m.colour, "S", dim);
     miniRing(dl, ctx, cx, 228, 0.5f + 0.5f * std::clamp(m.pan, -1.0f, 1.0f), true, m.colour, "P", dim);
     if (! output)
@@ -157,13 +229,17 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
         } toggles[] = {{"MUTE", m.mute, p.accent, 252}, {"SOLO", m.solo, p.warn, 300}};
         for (const auto& t : toggles)
         {
-            dl.fill({x, t.y, kW, 44}, p.surface2, tk::radiusS);
+            if (p.outlined)
+                draw::controlFace(dl, p, {x, t.y, kW, 44}, p.surface2, tk::radiusS);
+            else
+                dl.fill({x, t.y, kW, 44}, p.surface2, tk::radiusS);
             draw::toggleLamp(dl, p, {x + 8, t.y + 6, kW - 16, 3}, t.on, t.c);
-            dl.text(cx, t.y + 26, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
+            dl.text(cx, t.y + 26, Align::Centre, p.driftos ? TextStyleId::Label : TextStyleId::Caption,
                     t.on ? p.text1 : p.text2, t.label);
         }
     }
     MeterModel mm;
+    mm.trackColours = true;
     for (int ch = 0; ch < 2; ++ch)
     {
         mm.db[ch] = m.mute ? -120.0f : m.levelDb[ch];
@@ -173,20 +249,39 @@ void ChannelStrip::draw(DrawList& dl, const UiContext& ctx, const ChannelStripMo
     mm.dim = dim || m.otherSolo;
     mm.markerOver = true;
     mm.topDb = kMeterTopDb;
-    Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, kMeterTop, kMeterBottom, 10, mm);
+    if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
+    {
+        const auto area = meterRect(m.track, m.showHold);
+        Meter::drawMidiActivity(dl, ctx, {cx - 10, area.y, 20, area.h}, m.activity, true);
+        dl.fill({cx - 15, area.bottom() - m.volume01 * (area.h - 2) - 2, 30, 2}, p.text2);
+    }
+    else
+        Meter::drawBars(dl, ctx, x + (kW - kBarsW) / 2, m.showHold ? kMeterTopHold : kMeterTop, kMeterBottom, 10, mm);
+    if (m.showHold)
+    {
+        const auto rr = readoutRect(m.track);
+        if (m.midi)
+            midiReadout(dl, cx, rr.y + rr.h / 2, p.text2, m.activity);
+        else
+            Meter::peakReadout(dl, ctx, cx, rr.y + rr.h / 2 - 1, kW - 12, m.holdDb, dim);
+    }
 
     const auto chip = m.hasContent ? m.colour : m.colourDim;
     const float chipR = x + kW - 4;
     dl.fill({x + 4, 572, kW - 8, 32}, m.mute ? theme::withOpacity(chip, 0.45f) : chip, tk::radiusXs);
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    dl.text(cx, 589, Align::Centre, TextStyleId::BodyStrong, m.hasContent ? p.onAccent : p.text1, number);
+    dl.text(cx, CapMid{588}, Align::Centre, TextStyleId::BodyStrong,
+            theme::trackLabelInk(p, ! m.hasContent && ! (p.outlined && m.mute)), number);
     if (m.mute) // 10 lpx ✕ mute glyph on the chip
     {
         glyph::line(dl, chipR - 10, 576, chipR - 2, 584, 1.5f, p.text1);
         glyph::line(dl, chipR - 2, 576, chipR - 10, 584, 1.5f, p.text1);
     }
+    if (m.motion != 0)
+        MotionBadge::draw(dl, ctx, motionBadge(m.track, false, m.showHold), static_cast<MotionMark>(m.motion));
     if (m.selected) // one thin outline inside the strip (1 device px at x0.625): no ring over the neighbours
-        dl.stroke({x + 0.8f, r.y + 0.8f, kW - 1.6f, r.h - 1.6f}, m.colour, 1.6f, tk::radiusS);
+        dl.stroke({x + 0.8f, r.y + 0.8f, kW - 1.6f, r.h - 1.6f}, p.outlined ? m.colourDim : m.colour, 1.6f, tk::radiusS);
+    live::channelStrip(dl, ctx, m, false);
 }
 } // namespace gui

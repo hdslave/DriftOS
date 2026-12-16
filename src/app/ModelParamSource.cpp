@@ -1,13 +1,23 @@
 #include "app/ModelParamSource.h"
 
+#include "app/MidiPresetDefaults.h"
+
+#include "base/Log.h"
 #include "domain/FrameOps.h"
+#include "domain/ModelSlots.h"
+#include "domain/MuteMemory.h"
+#include "domain/SceneOps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 #include "gui/core/Columns.h"
+#include "model/LockEnds.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
+#include <bit>
 #include <memory>
+#include <vector>
 
 namespace app
 {
@@ -27,6 +37,39 @@ base::Scope scopeOf(const params::ParamSpec& p, std::uint16_t gui) noexcept
     }
     return base::Scope::ofTrack(scene, base::TrackIndex {gui & (base::kTracks - 1)});
 }
+
+int model::PatternMidiProgram::* programMember(params::ParamId id) noexcept
+{
+    switch (id)
+    {
+    case params::ParamId::MidiBankMsb: return &model::PatternMidiProgram::bankMsb;
+    case params::ParamId::MidiBankLsb: return &model::PatternMidiProgram::bankLsb;
+    case params::ParamId::MidiProgram: return &model::PatternMidiProgram::program;
+    default: return nullptr;
+    }
+}
+
+base::PatternIndex programPattern(std::uint16_t scope, const int* selected) noexcept
+{
+    const int pinned = scope >> 8;
+    return base::PatternIndex {pinned != 0 ? pinned - 1 : (selected != nullptr ? *selected : -1)};
+}
+
+template <typename Project>
+auto& programAt(Project& project, base::Scope track, base::PatternIndex pattern) noexcept
+{
+    return project.scenes[static_cast<std::size_t>(track.scene.value())]
+        .patterns[static_cast<std::size_t>(pattern.value())]
+        .midiPrograms[static_cast<std::size_t>(track.track.value())];
+}
+
+edit::ExchangeSlot<model::PatternMidiProgram> programSlot(base::Scope track, base::PatternIndex pattern) noexcept
+{
+    return {[](model::Project& p, const edit::StructuralChange& c) noexcept -> model::PatternMidiProgram& {
+                return programAt(p, c.scope, c.pattern);
+            },
+            {edit::Structure::PatternMidiProgram, track, pattern}};
+}
 } // namespace
 
 const gui::ColumnSpec* ModelParamSource::spec(std::string_view key) const
@@ -41,8 +84,23 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr ? fallback_->get(key, scope) : 0.0f;
-    const auto v = params::get(bus_.project(), p->id, scopeOf(*p, scope));
-    return static_cast<float>(v ? *v : p->defaultValue);
+    if ((p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo) && pattern_ != nullptr)
+    {
+        const auto s = scopeOf(*p, scope);
+        const auto flag = p->id == params::ParamId::TrackMute ? domain::mutes::Flag::Mute : domain::mutes::Flag::Solo;
+        return domain::mutes::on(bus_.project(), flag, s.scene.value(), *pattern_, s.track.value()) ? 1.0f : 0.0f;
+    }
+    const auto& project = bus_.project();
+    const auto target = scopeOf(*p, scope);
+    const auto v = params::get(project, p->id, target).value_or(p->defaultValue);
+    if (project.midi.output.programPerPattern || (scope >> 8) != 0)
+        if (const auto member = programMember(p->id))
+            if (const auto pattern = programPattern(scope, pattern_); pattern.valid())
+            {
+                const auto& program = programAt(project, target, pattern);
+                return static_cast<float>(model::PatternMidiProgram::resolve(program.*member, static_cast<int>(v)));
+            }
+    return static_cast<float>(v);
 }
 
 bool ModelParamSource::stockEnvelopeTiming(std::uint16_t scope) const noexcept
@@ -60,8 +118,35 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         return;
     }
     const auto s = scopeOf(*p, scope);
-    const auto now = params::get(bus_.project(), p->id, s);
     const double v = p->clamp(static_cast<double>(value));
+    if ((p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo) && pattern_ != nullptr)
+    {
+        // MUTE / SOLO MEMORY: to `v` as the track plays in the current pattern, in the layer the setting names.
+        const auto flag = p->id == params::ParamId::TrackMute ? domain::mutes::Flag::Mute : domain::mutes::Flag::Solo;
+        const auto memory = muteMemory ? muteMemory() : model::mutes::Memory::Scene;
+        if (auto edit = domain::mutes::set(bus_.project(), memory, flag, s.scene.value(), *pattern_, s.track.value(),
+                                           v >= 0.5))
+            bus_.execute(std::move(edit));
+        return;
+    }
+    const auto& project = bus_.project();
+    const auto now = params::get(project, p->id, s);
+    if (project.midi.output.programPerPattern || (scope >> 8) != 0)
+        if (const auto member = programMember(p->id))
+            if (const auto pattern = programPattern(scope, pattern_); pattern.valid())
+            {
+                const auto& prev = programAt(project, s, pattern);
+                const bool picker = (scope >> 8) != 0;
+                const int nextValue = picker && value == -1.0f ? -1 : static_cast<int>(v);
+                const int currentValue = picker ? prev.*member : model::PatternMidiProgram::resolve(
+                    prev.*member, static_cast<int>(now.value_or(p->defaultValue)));
+                if (currentValue == nextValue)
+                    return;
+                auto next = std::make_unique<model::PatternMidiProgram>(prev);
+                (*next).*member = nextValue;
+                bus_.execute(edit::makeExchange(p->label, programSlot(s, pattern), std::move(next)));
+                return;
+            }
     if (now && *now == v)
         return; // no command for no change (an encoder at its end stop)
     if (key == "track.type" && v == static_cast<double>(model::TrackType::Plugin) && trackTypeGuard_ &&
@@ -76,7 +161,67 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
             bus_.execute(std::move(edit));
         return;
     }
+    if (motionGesture && s.isTrack())
+        motionGesture(key, s, v);
+    if (p->id == params::ParamId::TrackType && s.isTrack())
+    {
+        // A new TRACK TYPE drops the track's MOTION RECORD lanes in the scene (they hold the old type's parameters):
+        // one undo step with the type, logged.
+        const int scene = s.scene.value(), track = s.track.value();
+        const auto& current = bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        int dropped = 0;
+        auto typeEdit = domain::scenes::changeTrackType(bus_.project(), scene, track, v, dropped);
+        if (dropped > 0)
+            APP_LOG_INFO("motion", "TRACK TYPE change: %d motion lane(s) of track %d dropped", dropped, track + 1);
+        if (current.midi.synthPreset.empty() &&
+            (current.usesAs1() || v == static_cast<double>(model::TrackType::As1)))
+        {
+            if (! typeEdit)
+                typeEdit = std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No);
+            auto next = current.midi;
+            next.synthPreset = model::kAs1SynthPreset;
+            // A stock AS-1 track already has its saved assignments.
+            if (! current.usesAs1())
+                applyCcDefaults(next, midi::toraizAs1());
+            auto change = std::make_unique<edit::CommandGroup>("TRACK TYPE");
+            change->add(std::move(typeEdit));
+            change->add(edit::makeSetValue("SYNTH PRESET", domain::midiControlsValue(scene, track),
+                                          std::move(next), edit::Coalesce::No));
+            typeEdit = std::move(change);
+        }
+        if (typeEdit)
+        {
+            bus_.execute(std::move(typeEdit));
+            return;
+        }
+    }
+    if (p->id == params::ParamId::PlaybackLoop && s.isTrack() &&
+        bus_.project().scenes[static_cast<std::size_t>(s.scene.value())]
+                .tracks[static_cast<std::size_t>(s.track.value())]
+                .type == model::TrackType::Sample)
+    {
+        // Use LOOP for the stock one-shot / loop defaults. A later manual velocity edit stays independent.
+        auto change = std::make_unique<edit::CommandGroup>("LOOP");
+        change->add(std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No));
+        change->add(std::make_unique<edit::SetParam>(params::ParamId::EnvVelocitySensitive, s, v >= 0.5 ? 0.0 : 1.0,
+                                                     edit::Coalesce::No));
+        bus_.execute(std::move(change));
+        return;
+    }
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
+}
+
+const model::StepLock* ModelParamSource::lockAt(const params::ParamSpec& p, std::uint16_t scope, int step) const
+{
+    if (! p.lockSlot || pattern_ == nullptr || step < 1 || step > base::kStepsPerPattern)
+        return nullptr;
+    const auto s = scopeOf(p, scope);
+    if (! s.isTrack())
+        return nullptr;
+    const auto& pat = bus_.project()
+                          .scenes[static_cast<std::size_t>(s.scene.value())]
+                          .patterns[static_cast<std::size_t>(*pattern_ & (base::kPatterns - 1))];
+    return pat.lock(step - 1, s.track.value(), *p.lockSlot);
 }
 
 bool ModelParamSource::lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
@@ -84,19 +229,67 @@ bool ModelParamSource::lockOf(std::string_view key, std::uint16_t scope, int ste
     const auto* p = params::find(key);
     if (p == nullptr)
         return fallback_ != nullptr && fallback_->lockOf(key, scope, step, value);
-    if (! p->lockSlot || pattern_ == nullptr || step < 1 || step > base::kStepsPerPattern)
-        return false;
-    const auto s = scopeOf(*p, scope);
-    if (! s.isTrack())
-        return false;
-    const auto& pat = bus_.project()
-                          .scenes[static_cast<std::size_t>(s.scene.value())]
-                          .patterns[static_cast<std::size_t>(*pattern_ & (base::kPatterns - 1))];
-    const auto* l = pat.lock(step - 1, s.track.value(), *p->lockSlot);
+    const auto* l = lockAt(*p, scope, step);
     if (l == nullptr)
         return false;
     value = static_cast<float>(l->value);
     return true;
+}
+
+int ModelParamSource::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->lockEndOf(key, scope, step) : -1;
+    const auto* l = lockAt(*p, scope, step);
+    return l != nullptr ? model::lockend::of(l->change) : -1;
+}
+
+unsigned ModelParamSource::lockEnds(std::string_view key) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->lockEnds(key) : 0;
+    return p->lockSlot ? model::lockend::modes(*p->lockSlot) : 0;
+}
+
+void ModelParamSource::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    if (step >= 1 && step <= base::kStepsPerPattern)
+        setLockEnds(key, scope, base::stepBit(step - 1), mode);
+}
+
+void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode)
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+    {
+        if (fallback_ != nullptr)
+            fallback_->setLockEnds(key, scope, steps, mode);
+        return;
+    }
+    if (! p->lockSlot || ((model::lockend::modes(*p->lockSlot) >> mode) & 1u) == 0)
+        return;
+    const auto s = scopeOf(*p, scope);
+    std::vector<std::unique_ptr<edit::Command>> edits;
+    for (int i = 0; i < base::kStepsPerPattern; ++i)
+    {
+        if (! steps[i])
+            continue;
+        const int step = i + 1;
+        const auto* l = lockAt(*p, scope, step);
+        if (l == nullptr || model::lockend::of(l->change) == mode)
+            continue;
+        const edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
+        edits.push_back(std::make_unique<edit::SetStepLock>(
+            at, *p->lockSlot, edit::SetStepLock::Lock {l->value, model::lockend::change(mode)}, edit::Coalesce::No));
+    }
+    bus_.execute(edit::asOne(std::move(edits))); // one undo step for the tap
+}
+
+bool ModelParamSource::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    return fallback_ != nullptr && fallback_->liveOf(key, scope, value);
 }
 
 void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int step, float value)
@@ -116,6 +309,82 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
     edit::SetStepLock::Lock lock;
     lock.value = p->clamp(static_cast<double>(value));
+    if (const auto* old = lockAt(*p, scope, step))
+        lock.change = old->change; // an edit keeps the lock's end mode
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
+}
+
+void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
+{
+    if (edits.empty())
+        return;
+    bool anyCatalogue = false, anyFallback = false;
+    for (const auto& e : edits)
+        if (params::find(e.key) != nullptr)
+            anyCatalogue = true;
+        else
+            anyFallback = true;
+    if (! anyCatalogue)
+    {
+        if (fallback_ != nullptr)
+            fallback_->setLocks(scope, edits, gesture);
+        return;
+    }
+    if (anyFallback)
+    {
+        gui::ParamSource::setLocks(scope, edits, gesture);
+        return;
+    }
+    if (pattern_ == nullptr)
+        return;
+    std::vector<std::unique_ptr<edit::Command>> cmds;
+    cmds.reserve(edits.size());
+    for (const auto& e : edits)
+    {
+        const auto* p = params::find(e.key);
+        if (p == nullptr || ! p->lockSlot || e.step < 1 || e.step > base::kStepsPerPattern)
+            continue;
+        const auto s = scopeOf(*p, scope);
+        if (! s.isTrack())
+            continue;
+        edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, e.step - 1};
+        edit::SetStepLock::Lock lock;
+        lock.value = p->clamp(static_cast<double>(e.value));
+        if (const auto* old = lockAt(*p, scope, e.step))
+            lock.change = old->change;
+        cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes));
+    }
+    bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
+}
+
+std::string_view ModelParamSource::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* p = params::find(key);
+    if (p == nullptr)
+        return fallback_ != nullptr ? fallback_->motionKey(key, scope) : std::string_view {};
+    return scopeOf(*p, scope).isTrack() ? p->key : std::string_view {};
+}
+
+int ModelParamSource::motionLane(std::string_view key, std::uint16_t scope, int& mark) const
+{
+    const auto lane = motionKey(key, scope);
+    if (lane.empty() || pattern_ == nullptr)
+        return -1;
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    const int pattern = *pattern_ & (base::kPatterns - 1);
+    const auto& lanes =
+        bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].motion;
+    for (std::size_t i = 0; i < lanes.size(); ++i)
+    {
+        const auto& l = lanes[i];
+        if (l.pattern != pattern || l.param != lane || l.points.empty())
+            continue;
+        mark = motionMoving && motionMoving(scene, pattern, track, lane)  ? 3
+               : motionTaken && motionTaken(scene, pattern, track, lane) ? 4
+               : l.enabled                                               ? 1
+                                                                         : 2;
+        return static_cast<int>(i);
+    }
+    return -1;
 }
 } // namespace app

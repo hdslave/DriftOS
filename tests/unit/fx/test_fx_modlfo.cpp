@@ -183,6 +183,27 @@ TEST_CASE("fx.modlfo: RING MOD — the carrier's pitch, the first sample heard, 
     m.setParam(2, 1.0f);
     runConst(m, 400, 1.0f, l, r, 44100.0);
     CHECK(allFinite(l));
+
+    // DEPTH 0 fast path keeps advancing LFO phase so raising DEPTH later starts at the same LFO position.
+    RingMod a, b;
+    a.prepare(44100.0, N);
+    b.prepare(44100.0, N);
+    for (auto* p : {&a, &b})
+    {
+        p->setParam(0, 0.5f);
+        p->setParam(2, 0.7f);
+        p->reset();
+    }
+    a.setParam(1, 0.0f);
+    b.setParam(1, 1e-7f); // tiny non-zero wobble so b runs the exp2 branch
+    std::vector<float> al, ar, bl, br;
+    runConst(a, 50, 1.0f, al, ar);
+    runConst(b, 50, 1.0f, bl, br);
+    a.setParam(1, 0.8f);
+    b.setParam(1, 0.8f);
+    runConst(a, 50, 1.0f, al, ar);
+    runConst(b, 50, 1.0f, bl, br);
+    CHECK(al.back() == Approx(bl.back()).margin(1e-3f));
 }
 
 TEST_CASE("fx.modlfo: SYNC follows the tempo; retrigger restarts the LFO; zero in gives zero out", "[fx][modlfo]")

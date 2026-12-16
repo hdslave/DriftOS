@@ -1,5 +1,5 @@
-// The HDSLAVE artwork (gui/theme/ThemeArt.h). The backdrop is hdslave's picture, carried in the program as raw pixels
-// (APP_HDSLAVE_FLARE names the file src/gui/CMakeLists.txt makes from resources/theme/hdslave-flare.png); the
+// The DRIFTOS artwork (gui/theme/ThemeArt.h). The backdrop is hdslave's picture, carried in the program as raw pixels
+// (APP_DRIFTOS_FLARE names the file src/gui/CMakeLists.txt makes from resources/theme/driftos-flare.png); the
 // selection print and the knob wash are drawn here, once, by a small anti-aliased stroker (the coverage of a line of
 // width w at distance d from its centre line is about w / 2 + 0.5 − d, at most w) and colour ramps.
 #include "gui/theme/ThemeArt.h"
@@ -15,13 +15,13 @@
 
 // The labels are global and hidden, so the code addresses them directly (as local labels, reached through the GOT,
 // their size check failed in the arm64 headless build: no picture).
-#if defined(APP_HDSLAVE_FLARE)
+#if defined(APP_DRIFTOS_FLARE)
 asm(".section .rodata\n"
     ".balign 16\n"
     ".globl freesp16_flare_begin\n"
     ".hidden freesp16_flare_begin\n"
     "freesp16_flare_begin:\n"
-    ".incbin \"" APP_HDSLAVE_FLARE "\"\n"
+    ".incbin \"" APP_DRIFTOS_FLARE "\"\n"
     ".globl freesp16_flare_end\n"
     ".hidden freesp16_flare_end\n"
     "freesp16_flare_end:\n"
@@ -39,7 +39,7 @@ static_assert(std::endian::native == std::endian::little, "the backdrop's words 
 constexpr int kPanelW = 800, kPanelH = 480;     // the canvas at the unit's 0.625
 constexpr float kPanelScale = 800.0f / 1280.0f; // lint-ok: canvas lpx → panel pixels
 constexpr int kPrintW = 800, kPrintH = 160, kPrintMiddle = 43;
-constexpr int kWashW = 800, kWashH = 90;
+constexpr int kWashW = kPanelW, kWashH = static_cast<int>(tk::sizeKnobStrip * kPanelScale);
 
 // A colour ramp: stops at positions 0..1, straight interpolation between them.
 struct Stop
@@ -131,7 +131,7 @@ struct Canvas
 std::vector<std::uint32_t> selectionPrint()
 {
     Canvas c(kPrintW, kPrintH);
-    constexpr std::array<Stop, 3> paper {{{0, 0xFF210B38u}, {0.56f, 0xFF1D0B38u}, {1, 0xFF310E43u}}};
+    constexpr std::array<Stop, 3> paper {{{0, 0xFF3D175Eu}, {0.56f, 0xFF2B104Bu}, {1, 0xFF481764u}}};
     const float radius = std::hypot(176.0f - 15.0f, 0.0f - 63.0f); // the paper's radial ramp from (15, 63)
     for (int y = 0; y < kPrintH; ++y)
         for (int x = 0; x < kPrintW; ++x)
@@ -148,7 +148,7 @@ std::vector<std::uint32_t> selectionPrint()
             c.cubic(x + 136, 67 - 2.0f * n, x + 155, 61 - 2.0f * n, x + 171, 54 - 2.3f * n, x + 185, 52 - 2.3f * n,
                     1.05f);
         }
-    constexpr std::array<Stop, 3> lineInk {{{0, 0xFF51136Du}, {0.55f, 0xFF421C70u}, {1, 0xFF372175u}}};
+    constexpr std::array<Stop, 3> lineInk {{{0, 0xFF632585u}, {0.55f, 0xFF5B2895u}, {1, 0xFF6B33A2u}}};
     c.lay([&](int x) { return ramp(lineInk, static_cast<float>(x) / kPrintW); });
     return std::move(c.px);
 }
@@ -160,7 +160,7 @@ std::vector<std::uint32_t> knobWash()
     Canvas c(kWashW, kWashH);
     static constexpr int bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
     constexpr std::array<Stop, 4> wash {
-        {{0, 0xFF432054u}, {0.38f, 0xFF2A1040u}, {0.74f, 0xFF1F0B38u}, {1, 0xFF1F0B38u}}};
+        {{0, 0xFF552173u}, {0.38f, 0xFF2D1150u}, {0.74f, 0xFF18092Du}, {1, 0xFF18092Du}}};
     for (int y = 0; y < kWashH; ++y)
     {
         const auto ink = ramp(wash, static_cast<float>(y) / (kWashH - 1));
@@ -177,7 +177,7 @@ std::vector<std::uint32_t> knobWash()
                 0xFF000000u | channel(16, 5) | channel(8, 6) | channel(0, 5);
         }
     }
-    const auto& p = tk::hdslave;
+    const auto& p = tk::driftos;
     constexpr float twoPi = 6.28318531f;
     for (int ring = 0; ring < 28; ++ring)
     {
@@ -197,7 +197,8 @@ std::vector<std::uint32_t> knobWash()
             c.segment(a[0], a[1], b[0], b[1], 0.85f);
         }
         const bool glint = ring >= 23 && ring <= 25;
-        const auto ink = mix(p.surface2, glint ? trackColour(p, 2) : p.mod, glint ? 0.85f : 0.46f);
+        constexpr std::uint32_t kGlint = 0xFFCEF855u; // DRIFTOS's lime (once its track 2 ink; the art keeps it)
+        const auto ink = mix(p.surface2, glint ? kGlint : p.mod, glint ? 0.85f : 0.46f);
         c.lay([ink](int) { return ink; });
     }
     return std::move(c.px);
@@ -235,7 +236,7 @@ struct PrintCrops
 
 void drawFlare(DrawList& dl, RectF bounds)
 {
-#if defined(APP_HDSLAVE_FLARE)
+#if defined(APP_DRIFTOS_FLARE)
     static const Image flare = [] {
         const auto words = static_cast<std::size_t>(freesp16_flare_end - freesp16_flare_begin);
         if (words != static_cast<std::size_t>(kPanelW) * kPanelH)
@@ -252,6 +253,9 @@ void drawFlare(DrawList& dl, RectF bounds)
 void drawSelectionInk(DrawList& dl, RectF bounds, std::uint32_t ink)
 {
     static PrintCrops crops;
+    // The print has square edges. Keep it inside the rounded bezel, two panel pixels from each edge.
+    constexpr float inset = 3.2f;
+    bounds = {bounds.x + inset, bounds.y + inset, bounds.w - 2 * inset, bounds.h - 2 * inset};
     const int w = std::clamp(static_cast<int>(std::lround(bounds.w * kPanelScale)), 1, kPrintW);
     const int h = std::clamp(static_cast<int>(std::lround(bounds.h * kPanelScale)), 1, kPrintH);
     dl.image(bounds, crops.crop(w, h), ink | 0x00FFFFFFu);

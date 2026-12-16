@@ -8,6 +8,7 @@
 #include "gui/theme/Theme.h"
 
 #include <cmath>
+#include <initializer_list>
 #include <string_view>
 
 namespace gui::screens
@@ -48,7 +49,7 @@ inline int padColour(ScreenHost& host, int track) noexcept
 }
 
 // Track t's pad colour as the current skin draws it (theme::trackColour of the THEME's palette): the track's ink on
-// its screens (waveforms, envelopes, frames), so HDSLAVE shows its own inks.
+// its screens (waveforms, envelopes, frames), so DRIFTOS shows its own inks.
 inline std::uint32_t padInk(ScreenHost& host, int track, bool dim = false) noexcept
 {
     return theme::trackColour(theme::palette(host.state().skin), padColour(host, track), dim);
@@ -67,6 +68,28 @@ inline int trackMode(ScreenHost& host, int track) noexcept
             return t < 5 ? kFromType[t] : 0;
     }
     const auto badge = host.state().tracks[static_cast<std::size_t>((track - 1) & (base::kTracks - 1))].typeBadge;
-    return badge == "MIDI" ? 1 : badge == "THRU" ? 2 : badge == "AS-1" ? 3 : badge == "PLUG" ? 4 : 0;
+    return badge == "MIDI" ? 1 : badge == "THRU" ? 2 : (badge == "SYNTH" || badge == "AS-1") ? 3 : badge == "PLUG" ? 4 : 0;
+}
+
+// MOTION RECORD's M badge over several of a track's parameters (a mixer strip's VOLUME / PAN / SEND): the first
+// recorded lane among `keys` in the current pattern (-1 = none) and the mark of them all (MotionMark: recording beats
+// taken over beats ON beats OFF).
+inline int motionMark(ScreenHost& host, int track, std::initializer_list<std::string_view> keys, std::uint8_t& mark)
+{
+    int first = -1;
+    mark = 0;
+    for (const auto key : keys)
+    {
+        int m = 0;
+        const int lane = host.values().motionLane(key, host.state().trackScope(track), m);
+        if (lane < 0)
+            continue;
+        if (first < 0)
+            first = lane;
+        const auto rank = [](int v) { return v == 3 ? 4 : v == 4 ? 3 : v == 1 ? 2 : v == 2 ? 1 : 0; };
+        if (rank(m) > rank(mark))
+            mark = static_cast<std::uint8_t>(m);
+    }
+    return first;
 }
 } // namespace gui::screens

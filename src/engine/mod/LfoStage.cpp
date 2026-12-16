@@ -3,6 +3,7 @@
 #include "engine/ExchangeBits.h"
 #include "engine/mix/Mixer.h"
 #include "engine/sources/SourceBank.h"
+#include "model/EnvTime.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,11 @@ void publishRoute(ModMatrix& matrix, int track, ModSource source, ParamId dest, 
 constexpr int kLockSlots[3] = {static_cast<int>(model::LockSlot::LfoSpeed), static_cast<int>(model::LockSlot::LfoDepth),
                                static_cast<int>(model::LockSlot::LfoPhase)};
 
+bool hasStepRoute(const LfoParams& p) noexcept
+{
+    return params::isStepLfoTarget(p.destination) || (params::isStepLfoTarget(p.destination2) && p.depth2 != 0);
+}
+
 bool padTrigger(const notes::NoteEvent& e) noexcept
 {
     return e.kind == notes::NoteKind::On &&
@@ -48,7 +54,7 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
                               params::ParamId envelope, params::ParamId aftertouch) noexcept
 {
     LfoParams p;
-    p.speed = clampF(static_cast<float>(l.speed), 0.0f, model::lfo::kKnobMax);
+    p.speed = model::lfo::clampSpeed(static_cast<float>(l.speed));
     p.depth = knobByte(l.depth);
     p.phase = knobByte(l.phaseOffset);
     p.randomStart = knobByte(l.randomSeedCount);
@@ -62,6 +68,8 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
     p.depth2 = signedDepth(l.depth2);
     p.envelopeDestination = envelope;
     p.envelopeDepth = signedDepth(l.envelopeDepth);
+    p.envelopeAttack = knobByte(l.envelopeAttack);
+    p.envelopeHold = knobByte(l.envelopeHold);
     p.envelopeDecay = knobByte(l.envelopeDecay);
     p.aftertouchDestination = aftertouch;
     p.aftertouchDepth = signedDepth(l.aftertouchDepth);
@@ -71,6 +79,7 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
 
 void LfoStage::prepare(double sampleRate) noexcept
 {
+    secondsPerFrame_ = 1.0 / (sampleRate > 0 ? sampleRate : base::kEngineRate);
     for (auto& l : lfo_)
         l.prepare(sampleRate);
     locks_ = {};
@@ -80,15 +89,18 @@ void LfoStage::prepare(double sampleRate) noexcept
     applied2_.fill(kNoDest);
     appliedEnvelope_.fill(kNoDest);
     appliedAftertouch_.fill(kNoDest);
-    envelope_.fill(0.0f);
+    envelope_.fill({});
     const double blockSeconds = static_cast<double>(kBlockFrames) / (sampleRate > 0 ? sampleRate : base::kEngineRate);
     for (std::size_t i = 1; i < decayFactor_.size(); ++i)
     {
         // Logarithmic decay from 10 ms to 10 s, measured to −60 dB. Compute once, before audio starts.
-        const double seconds = 0.01 * std::pow(1000.0, static_cast<double>(i - 1) / 126.0); // rt-ok: prepare only
+        const double seconds = model::ampenv::decaySeconds(static_cast<int>(i));
+        durationBlocks_[i] = std::max(1, static_cast<int>(std::lround(seconds / blockSeconds)));
+        attackStep_[i] = 1.0f / static_cast<float>(durationBlocks_[i]);
         decayFactor_[i] = static_cast<float>(std::pow(0.001, blockSeconds / seconds)); // rt-ok: prepare only
     }
     dirty_ = 0xFFFF;
+    routed_ = 0;
 }
 
 void LfoStage::setParams(int scene, int track, const LfoParams& p) noexcept
@@ -111,10 +123,8 @@ void LfoStage::setSyncTable(model::lfo::SyncTable t) noexcept
     }
 }
 
-void LfoStage::configure(int track, const LfoParams& p) noexcept
+void LfoStage::configureWave(Lfo& l, float& last, const Locks& lk, const LfoParams& p) const noexcept
 {
-    auto& l = lfo_[ti(track)];
-    const auto& lk = locks_[ti(track)];
     const float speed = (lk.mask & 1u) != 0 ? lk.value[0] : p.speed;
     const float depth = (lk.mask & 2u) != 0 ? lk.value[1] : static_cast<float>(p.depth);
     const float phase = (lk.mask & 4u) != 0 ? lk.value[2] : static_cast<float>(p.phase);
@@ -124,8 +134,7 @@ void LfoStage::configure(int track, const LfoParams& p) noexcept
     else
     {
         l.setSyncQuarters(0.0);
-        auto& last = speedSet_[ti(track)];
-        if (last != speed) // exp2 on a change only (never per block)
+        if (last != speed) // the law on a change only (never per block)
         {
             l.setSpeedHz(model::lfo::speedHz(speed));
             last = speed;
@@ -135,6 +144,58 @@ void LfoStage::configure(int track, const LfoParams& p) noexcept
     l.setPhaseOffset(model::lfo::phase01(phase));
     l.setSeed(model::lfo::seedOf(p.randomStart));
     l.setOneShot(p.mode == model::LfoTriggerMode::OneShot);
+}
+
+int LfoStage::stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
+                         double ppqPerFrame, bool start) const noexcept
+{
+    const auto& p = params(scene, track);
+    if (p.bypass || ! hasStepRoute(p))
+        return chance;
+
+    const auto evaluate = [&](const Lfo& wave) {
+        const auto depth = [&](ParamId id) {
+            return (p.destination == id ? wave.depth() : 0.0f) +
+                   (p.destination2 == id ? depthAmount(p.depth2) : 0.0f);
+        };
+        const float mute = std::clamp(depth(ParamId::TrackMute), -1.0f, 1.0f);
+        const float prob = depth(ParamId::SeqProbability);
+        if (mute == 0 && prob == 0)
+            return chance;
+        const double dt = wave.synced() || ppqPerFrame <= 0.0 ? 0.0 :
+                          (gridPpq - blockPpq) * secondsPerFrame_ / ppqPerFrame;
+        const float value = wave.gridValue(blockPpq, gridPpq, dt, start);
+        // Small depths catch the peak. Negative depth reverses polarity. Zero crossings stay open.
+        if ((mute > 0 && value > 1.0f - mute) || (mute < 0 && -value > 1.0f + mute))
+            return 0;
+        if (prob == 0)
+            return chance;
+        constexpr float full = 100.0f; // percent
+        const float effective = static_cast<float>(chance) + full * value * prob;
+        return static_cast<int>(std::clamp(effective, 0.0f, full) + 0.5f);
+    };
+
+    // The sequencer runs before process(). Only pending changes need a private oscillator.
+    const auto i = ti(track);
+    if (scene == scene_ && (dirty_ & (1u << i)) == 0 && (! start || locks_[i].mask == 0))
+        return evaluate(lfo_[i]);
+    auto wave = lfo_[i];
+    float last = speedSet_[i];
+    configureWave(wave, last, start || scene != scene_ ? Locks {} : locks_[i], p);
+    return evaluate(wave);
+}
+
+void LfoStage::configure(int track, const LfoParams& p) noexcept
+{
+    auto& l = lfo_[ti(track)];
+    configureWave(l, speedSet_[ti(track)], locks_[ti(track)], p);
+    const bool primary = p.destination < kNoDest && ! params::isStepLfoTarget(p.destination) && l.depth() > 0.0f;
+    const bool second = p.destination2 < kNoDest && ! params::isStepLfoTarget(p.destination2) && p.depth2 != 0;
+    const bool routed = (! p.bypass && (primary || second)) ||
+                        (p.envelopeDestination < kNoDest && p.envelopeDepth != 0) ||
+                        (p.aftertouchDestination < kNoDest && p.aftertouchDepth != 0);
+    const auto bit = static_cast<std::uint16_t>(1u << track);
+    routed_ = static_cast<std::uint16_t>(routed ? routed_ | bit : routed_ & ~bit);
 }
 
 // SEQ-021: the step's LFO locks apply from its trigger; the others revert unless their last lock held.
@@ -149,7 +210,7 @@ void LfoStage::applyLocks(int track, const notes::LockSet* locks) noexcept
         if (locks != nullptr && locks->get(kLockSlots[k], v))
         {
             mask = static_cast<std::uint8_t>(mask | bit);
-            lk.value[k] = clampF(v, 0.0f, model::lfo::kKnobMax);
+            lk.value[k] = k == 0 ? model::lfo::clampSpeed(v) : clampF(v, 0.0f, model::lfo::kKnobMax);
             if (locks->change != nullptr && locks->change[kLockSlots[k]] != 0) // 1 Hold, 2 Glide (held)
                 hold = static_cast<std::uint8_t>(hold | bit);
         }
@@ -168,16 +229,34 @@ void LfoStage::applyLocks(int track, const notes::LockSet* locks) noexcept
 void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
                        ModMatrix& matrix, sources::SourceBank* sources, std::span<const std::uint8_t> pressure) noexcept
 {
+    std::array<float, kTracks> p01 {};
+    for (std::size_t t = 0; t < kTracks && t < pressure.size(); ++t)
+        p01[t] = model::lfo::depth01(static_cast<float>(pressure[t]));
+    process(ctx, scene, events, matrix, sources, std::span<const float>(p01));
+}
+
+void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events,
+                       ModMatrix& matrix, sources::SourceBank* sources, std::span<const float> pressure) noexcept
+{
     scene &= kScenes - 1;
-    if (scene != scene_)
+    const bool newScene = scene != scene_;
+    if (newScene)
     {
         scene_ = scene;
         dirty_ = 0xFFFF; // the scene's own LFO settings; the phases keep running
-        envelope_.fill(0.0f);
+        envelope_.fill({});
     }
     const auto& sp = params_[static_cast<std::size_t>(scene)];
     const bool start = ctx.startedThisBlock;
-    const double ppqPerFrame = ctx.frames > 0 ? (ctx.ppqEnd - ctx.ppqStart) / ctx.frames : 0.0;
+    // Drop old step locks before accepting this block's locks. Otherwise a stale mute can
+    // suppress the very step that would have released it, even on a fresh PLAY.
+    if (start || newScene)
+        for (std::size_t i = 0; i < locks_.size(); ++i)
+            if (locks_[i].mask != 0 && hasStepRoute(sp[i]))
+            {
+                locks_[i] = {};
+                dirty_ = static_cast<std::uint16_t>(dirty_ | (1u << i));
+            }
 
     // Triggers in frame order: locks of sequencer steps (repeats and Offs re-apply nothing), restarts (LFO-007).
     std::uint16_t restart = 0;
@@ -190,11 +269,12 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         if (e.source == notes::NoteSource::Sequencer &&
             (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::LockOnly))
             applyLocks(e.track, e.locks);
-        if (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half)
-            envelope_[t] = 1.0f;
-        else if (e.kind == notes::NoteKind::Choke || e.kind == notes::NoteKind::AllOff)
-            envelope_[t] = 0.0f;
         const auto& p = sp[t];
+        if (e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half)
+            envelope_[t] = {p.envelopeAttack == 0 ? 1.0f : 0.0f, attackStep_[p.envelopeAttack],
+                            durationBlocks_[p.envelopeAttack], durationBlocks_[p.envelopeHold]};
+        else if (e.kind == notes::NoteKind::Choke || e.kind == notes::NoteKind::AllOff)
+            envelope_[t] = {};
         if (p.mode == model::LfoTriggerMode::Free)
             continue;
         const bool pad = p.triggerOn != model::LfoTriggerOn::Step && padTrigger(e);
@@ -206,20 +286,40 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         }
     }
 
+    const double ppqPerFrame = (restart != 0 || start) && ctx.frames > 0 ? (ctx.ppqEnd - ctx.ppqStart) / ctx.frames : 0.0;
+    // MIDI Start and count-in can end between frames. The first grid decision and subsequent
+    // blocks must use the same unrounded origin. Some synthetic clocks supply just the block.
+    const double edge = start && ctx.startPpq > ctx.ppqStart - ppqPerFrame && ctx.startPpq < ctx.ppqEnd ?
+                        ctx.startPpq : ctx.ppqStart;
     for (int t = 0; t < kTracks; ++t)
     {
         const auto i = static_cast<std::size_t>(t);
         auto& l = lfo_[i];
         const LfoParams& p = sp[i];
-        if (((dirty_ >> t) & 1u) != 0)
+        const auto bit = 1u << t;
+        const bool reconfigured = (dirty_ & bit) != 0;
+        if (reconfigured)
             configure(t, p);
         if (start) // every mode restarts with the transport (FREE "runs from transport start"; renders repeat)
-            l.restartAt(ctx.ppqStart);
+            l.restartAt(hasStepRoute(p) ? edge : ctx.ppqStart);
         if (((restart >> t) & 1u) != 0)
-            l.restartAt(ctx.ppqStart + ppqPerFrame * frame[i]);
+        {
+            if (l.synced())
+                l.restartAt(ctx.ppqStart + ppqPerFrame * frame[i]);
+            else
+                l.restart(); // keep free-rate pad and retrigger restarts at block resolution
+        }
         const float v = l.advanceBlock(ctx.bpm, ctx.ppqStart, ctx.playing);
 
-        const bool active = ! p.bypass && p.destination < kNoDest && l.depth() > 0.0f; // LFO-009
+        // Unrouted oscillators still advance. A reconfigured track also clears any previous routes.
+        if (! reconfigured && (routed_ & bit) == 0)
+        {
+            envelope_[i] = {};
+            continue;
+        }
+
+        const bool active = ! p.bypass && p.destination < kNoDest && ! params::isStepLfoTarget(p.destination) &&
+                            l.depth() > 0.0f; // LFO-009
         const params::ParamId dest = active ? p.destination : kNoDest;
         if (applied_[i] < kNoDest && applied_[i] != dest)
             matrix.clear(t, applied_[i], ModSource::Lfo);
@@ -230,31 +330,42 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
             applied_[i] = dest;
             amount_[i] = v * l.depth();
         }
-        const auto dest2 = p.bypass || p.depth2 == 0 ? kNoDest : p.destination2;
+        const auto dest2 = p.bypass || p.depth2 == 0 || params::isStepLfoTarget(p.destination2)
+                               ? kNoDest : p.destination2;
         publishRoute(matrix, t, ModSource::LfoSecond, dest2, applied2_[i], v * depthAmount(p.depth2));
 
-        auto& level = envelope_[i];
+        auto& shape = envelope_[i];
         const auto envDest = p.envelopeDepth == 0 ? kNoDest : p.envelopeDestination;
         float env = 0.0f;
         if (envDest < kNoDest)
         {
             if (p.envelopeDecay > 0)
             {
-                env = level;
-                level = level > 0.0001f ? level * decayFactor_[p.envelopeDecay] : 0.0f;
+                // Capture attack and hold on a hit. Zero for both preserves the original decay-only route.
+                env = shape.level;
+                if (shape.attackLeft > 0)
+                    shape.level = --shape.attackLeft == 0 ? 1.0f : shape.level + shape.rise;
+                else if (shape.holdLeft > 0)
+                    --shape.holdLeft;
+                else
+                    shape.level = env > 0.0001f ? env * decayFactor_[p.envelopeDecay] : 0.0f;
             }
-            else if (sources != nullptr)
-                env = clampF(sources->envelopes().currentGain(t), 0.0f, 1.0f);
+            else
+            {
+                shape = {};
+                if (sources != nullptr)
+                    env = clampF(sources->envelopes().currentGain(t), 0.0f, 1.0f);
+            }
         }
         else
-            level = 0.0f;
+            shape = {};
         publishRoute(matrix, t, ModSource::Envelope, env > 0.0f ? envDest : kNoDest,
                      appliedEnvelope_[i], env * depthAmount(p.envelopeDepth));
 
-        const auto at = i < pressure.size() ? pressure[i] : 0;
-        const auto atDest = at == 0 || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
+        const float at = i < pressure.size() ? clampF(pressure[i], 0.0f, 1.0f) : 0.0f;
+        const auto atDest = ! (at > 0.0f) || p.aftertouchDepth == 0 ? kNoDest : p.aftertouchDestination;
         publishRoute(matrix, t, ModSource::Aftertouch, atDest, appliedAftertouch_[i],
-                     model::lfo::depth01(static_cast<float>(at)) * depthAmount(p.aftertouchDepth));
+                     at * depthAmount(p.aftertouchDepth));
     }
     dirty_ = 0;
 }
@@ -265,6 +376,13 @@ bool TrackModSink::modulate(int track, params::ParamId dest, const ModValue& v) 
 
 void TrackModSink::release(int track, params::ParamId dest) noexcept { apply(track, dest, nullptr); }
 
+static_assert(static_cast<int>(ParamId::PlaybackGrainSpread) - static_cast<int>(ParamId::PlaybackGrainJitter) ==
+                  voice::kGrainKnobs - 1,
+              "the GRAIN knobs' ParamIds are consecutive, knob order");
+static_assert(static_cast<int>(ParamId::PlaybackWaveTone) - static_cast<int>(ParamId::PlaybackWavePosition) ==
+                  voice::kWaveKnobs - 1,
+              "the WAVE knobs' ParamIds are consecutive, knob order");
+
 bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noexcept
 {
     if (sources_ == nullptr || track < 0 || track >= kTracks)
@@ -273,6 +391,23 @@ bool TrackModSink::apply(int track, params::ParamId dest, const ModValue* v) noe
     {
         case ParamId::PlaybackPitch:
             sources_->sample(track).voice().setPitchModulation(v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackGrainJitter:
+        case ParamId::PlaybackGrainSpeed:
+        case ParamId::PlaybackGrainSize:
+        case ParamId::PlaybackGrainDensity:
+        case ParamId::PlaybackGrainSpray:
+        case ParamId::PlaybackGrainSpread:
+            sources_->sample(track).voice().setGrainModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackGrainJitter), v != nullptr ? *v : ModValue {});
+            return true;
+        case ParamId::PlaybackWavePosition: // FRAME SIZE is no target (it rebuilds the table)
+        case ParamId::PlaybackWaveScan:
+        case ParamId::PlaybackWaveMorph:
+        case ParamId::PlaybackWaveDetune:
+        case ParamId::PlaybackWaveTone:
+            sources_->sample(track).voice().setWaveModulation(
+                static_cast<int>(dest) - static_cast<int>(ParamId::PlaybackWavePosition), v != nullptr ? *v : ModValue {});
             return true;
         case ParamId::EnvVelocity: sources_->envelopes().setModulation(track, AmpEnvField::Velocity, v); return true;
         case ParamId::EnvAttack: sources_->envelopes().setModulation(track, AmpEnvField::Attack, v); return true;
@@ -324,6 +459,7 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(amount_[i], amount_[j]);
     std::swap(speedSet_[i], speedSet_[j]);
     dirty_ = exchangeBits(dirty_, static_cast<int>(i), static_cast<int>(j));
+    routed_ = exchangeBits(routed_, static_cast<int>(i), static_cast<int>(j));
 }
 
 } // namespace engine::mod

@@ -115,6 +115,35 @@ TEST_CASE("lfo.stage: second routing shares the waveform and clears independentl
     CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
 }
 
+TEST_CASE("lfo.stage: an unrouted oscillator advances and can acquire and clear a route", "[lfo]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    LfoParams p;
+    p.mode = model::LfoTriggerMode::Free;
+    p.shape = LfoShape::Random;
+    p.depth = 127;
+    stage->setParams(0, 0, p);
+    p.destination = ParamId::TrackPan;
+    stage->setParams(0, 1, p);
+    for (int i = 0; i < 1200; ++i)
+        stage->process(stopped(), 0, {}, matrix);
+
+    CHECK(stage->lfo(0).phase() == stage->lfo(1).phase());
+    CHECK(stage->lfo(0).value() == stage->lfo(1).value());
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackPan, ModSource::Lfo) == stage->lfo(1).value());
+    p.bypass = true;
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK_FALSE(matrix.modulated(0, ParamId::TrackPan));
+    CHECK(stage->lfo(0).phase() == stage->lfo(1).phase());
+}
+
 TEST_CASE("modulation routes: envelope retriggers and pad pressure springs back", "[mod-routes]")
 {
     auto stage = std::make_unique<engine::mod::LfoStage>();
@@ -183,7 +212,7 @@ TEST_CASE("lfo.stage: restarts per MODE / TRIGGER ON, bypass, destination change
     p.destination = pitch;
     p.shape = LfoShape::SawDown;
     p.depth = 127;
-    p.speed = 127.0f; // 40 Hz
+    p.speed = 0.0f; // 16 Hz, the fastest
     p.mode = model::LfoTriggerMode::Retrigger;
     p.triggerOn = model::LfoTriggerOn::Pad;
     stage->setParams(0, 0, p);
@@ -196,7 +225,7 @@ TEST_CASE("lfo.stage: restarts per MODE / TRIGGER ON, bypass, destination change
     REQUIRE(stage->appliedDestination(0) == pitch);
     CHECK(m.contribution(0, pitch, ModSource::Lfo) == stage->amount(0));
     const double before = stage->lfo(0).elapsed();
-    CHECK(before > 0.5);
+    CHECK(before > 0.15);
 
     // PAD: a sequencer step does not restart, a pad hit does.
     const NoteEvent step = event(NoteKind::On, NoteSource::Sequencer);
@@ -302,7 +331,7 @@ TEST_CASE("lfo.stage: SYNC picks the step-count table by default, v1's musical t
     m.prepare();
     LfoParams p;
     p.sync = true;
-    p.speed = model::lfo::syncDivisionKnob(10); // "1" step
+    p.speed = model::lfo::syncDivisionKnob(12); // "1" step
     stage.setParams(0, 5, p);
     stage.process(stopped(), 0, {}, m);
     CHECK(stage.lfo(5).synced());
@@ -444,4 +473,172 @@ TEST_CASE("mod.sink: an LFO on an envelope field a step locks modulates the lock
     f.sink.modulate(track, ParamId::EnvVelocity, down);
     CHECK(f.rig->bank().modulated(track, AmpEnvField::Velocity, 90) == 70);
     CHECK(f.rig->bank().modulated(track, AmpEnvField::Velocity, 127) == 107);
+}
+
+TEST_CASE("lfo: longer sync divisions preserve every original knob value", "[lfo]")
+{
+    namespace law = model::lfo;
+    constexpr double legacy[] = {32.0, 16.0, 12.0, 8.0, 4.0, 3.0,
+                                 2.0, 1.0, 0.75, 0.5, 0.25, 0.125};
+    for (int i = 0; i <= 127; ++i)
+        CHECK(law::syncQuarters(static_cast<float>(i)) == legacy[i * 12 / 128]);
+    CHECK(law::syncQuarters(law::syncDivisionKnob(0)) == 128.0);
+    CHECK(law::syncQuarters(law::syncDivisionKnob(1)) == 64.0);
+    CHECK(law::speedHz(law::kSteps512) == law::speedHz(127)); // the SYNC-only lengths are the free knob's slow end
+    const auto& speed = params::spec(params::ParamId::LfoSpeed);
+    CHECK(speed.fromMidi(127) == 127);
+    CHECK(speed.fromMidi(21) == 21);
+    CHECK(speed.toMidi(21) == 21);
+}
+
+TEST_CASE("modulation envelope rises, holds and decays on its own clock, then retriggers or clears", "[envmod]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(engine::kBlockFrames * 1000.0); // 1 ms/block
+    ModMatrix matrix;
+    model::Lfo model;
+    model.envelopeDepth = -64;
+    model.envelopeAttack = model.envelopeHold = model.envelopeDecay = 1; // 10 ms each
+    constexpr auto cutoff = ParamId::Fx1P1;
+    auto p = LfoParams::fromModel(model, engine::mod::kNoDest, engine::mod::kNoDest, cutoff);
+    stage->setParams(0, 0, p);
+    const auto hit = event(NoteKind::On, NoteSource::Sequencer);
+    const auto choke = event(NoteKind::Choke, NoteSource::Pad);
+    auto tick = [&](const NoteEvent* e = nullptr) {
+        base::rt::ScopedRealtimeThread rt;
+        stage->process(stopped(), 0, {e, e == nullptr ? 0u : 1u}, matrix);
+        return matrix.contribution(0, cutoff, ModSource::Envelope);
+    };
+    CHECK(tick(&hit) == 0.0f);
+    for (int i = 1; i < 10; ++i)
+        CHECK(tick() == Catch::Approx(-0.1 * i));
+    for (int i = 10; i <= 20; ++i)
+        CHECK(tick() == -1.0f);
+    for (int i = 21; i < 30; ++i)
+        tick();
+    CHECK(tick() == Catch::Approx(-0.001));
+    CHECK(tick(&hit) == 0.0f);
+    CHECK(tick() < 0);
+    CHECK(tick(&choke) == 0);
+    CHECK(tick() == 0);
+    p.envelopeDepth = 63;
+    stage->setParams(0, 0, p);
+    tick(&hit);
+    CHECK(tick() > 0);
+    p.envelopeDepth = 0;
+    stage->setParams(0, 0, p);
+    CHECK(tick() == 0);
+    CHECK_FALSE(matrix.modulated(0, cutoff));
+}
+
+TEST_CASE("step LFO: offsets clamp, signed routes sum and bypass clears without touching mixer mute", "[lfo][step-lfo]")
+{
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    LfoParams p;
+    p.sync = true;
+    p.speed = model::lfo::syncDivisionKnob(11); // two sixteenths
+    p.shape = LfoShape::Square;
+    p.destination = ParamId::SeqProbability;
+    p.depth = 32;
+    auto chance = [&](int base, double grid) {
+        stage->setParams(0, 0, p);
+        return stage->stepChance(0, 0, base, 0.0, grid, 1.0 / 22050, true);
+    };
+    CHECK(chance(30, 0) == 55);
+    CHECK(chance(30, 0.25) == 5);
+    CHECK(chance(90, 0) == 100);
+    CHECK(chance(10, 0.25) == 0);
+    p.destination2 = ParamId::SeqProbability;
+    p.depth2 = -16;
+    CHECK(chance(30, 0) == 30);
+    p.destination2 = ParamId::TrackMute;
+    p.depth2 = -32;
+    CHECK(chance(100, 0.25) == 0);
+    CHECK(chance(100, 0) == 100);
+    p.shape = LfoShape::Triangle;
+    p.depth = 0;
+    CHECK(chance(100, 0.3125) == 100); // exactly at the half-depth threshold
+    p.depth2 = -33;
+    CHECK(chance(100, 0.3125) == 0);
+    p.shape = LfoShape::Square;
+    p.depth = 32;
+    p.bypass = true;
+    CHECK(chance(30, 0) == 30);
+    CHECK(chance(30, 0.25) == 30);
+    p.bypass = false;
+    p.depth = 0;
+    p.depth2 = 0;
+    CHECK(chance(30, 0.25) == 30);
+
+    p.depth = 127;
+    p.depth2 = 63;
+    p.destination = ParamId::TrackVolume;
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackVolume, ModSource::Lfo) == 1.0f);
+    CHECK(matrix.contribution(0, ParamId::TrackMute, ModSource::LfoSecond) == 0.0f);
+    p.destination = ParamId::SeqProbability;
+    stage->setParams(0, 0, p);
+    stage->process(stopped(), 0, {}, matrix);
+    CHECK(matrix.contribution(0, ParamId::TrackVolume, ModSource::Lfo) == 0.0f);
+    CHECK(matrix.contribution(0, ParamId::SeqProbability, ModSource::Lfo) == 0.0f);
+}
+
+TEST_CASE("step LFO: sampling past and future grid points leaves phase and Random intact", "[lfo][step-lfo]")
+{
+    engine::mod::Lfo wave;
+    wave.prepare(44100.0);
+    wave.setSyncQuarters(0.25);
+    wave.setShape(LfoShape::Random);
+    wave.setSeed(345);
+    const float a = wave.advanceBlock(120, 0.0, true);
+    const float future = wave.gridValue(0.0, 0.75, 0, false);
+    CHECK(wave.rawValue() == a);
+    CHECK(wave.phase() == 0.0);
+    for (int i = 1; i < 4; ++i)
+        wave.advanceBlock(120, i * 0.25, true);
+    CHECK(wave.rawValue() == future);
+    CHECK(wave.gridValue(0.75, 0.0, 0, false) == a);
+    CHECK(wave.gridValue(0.75, 0.75, 0, true) == a);
+    CHECK(wave.rawValue() == future);
+    wave.setShape(LfoShape::Square);
+    wave.setOneShot(true);
+    CHECK(wave.gridValue(0.0, 0.5, 0, true) == -1.0f);
+    wave.setOneShot(false);
+    wave.setSyncQuarters(0.0);
+    wave.setSpeedHz(2.0f);
+    CHECK(wave.gridValue(0, 0, 0.25, true) == -1.0f);
+    CHECK(wave.gridValue(0, 0, 0.5, true) == 1.0f);
+}
+
+TEST_CASE("step LFO: a new transport run or scene starts with its own depth", "[lfo][step-lfo]")
+{
+    engine::mod::LfoStage stage;
+    stage.prepare(44100);
+    ModMatrix matrix;
+    LfoParams p;
+    p.destination = ParamId::TrackMute;
+    p.shape = LfoShape::Square;
+    p.depth = 0;
+    p.sync = true;
+    stage.setParams(0, 0, p);
+    stage.setParams(1, 0, p);
+    auto ctx = stopped();
+    ctx.playing = ctx.startedThisBlock = true;
+    ctx.ppqEnd = 0.001;
+    constexpr int slot = static_cast<int>(model::LockSlot::LfoDepth);
+    std::array<float, model::kLockSlotCount> values {};
+    values[slot] = 127.0f;
+    const engine::notes::LockSet locks {1ull << slot, values.data(), nullptr};
+    const auto hit = event(NoteKind::On, NoteSource::Sequencer, 0, &locks);
+    stage.process(ctx, 0, {&hit, 1}, matrix);
+    CHECK(stage.stepChance(0, 0, 100, 0, 0, 1.0 / 22050, false) == 0);
+    const int scene = GENERATE(0, 1);
+    ctx.startedThisBlock = scene == 0;
+    CHECK(stage.stepChance(scene, 0, 100, 0, 0, 1.0 / 22050, ctx.startedThisBlock) == 100);
+    stage.process(ctx, scene, {}, matrix);
+    CHECK(stage.lfo(0).depth() == 0.0f);
+    CHECK(stage.stepChance(scene, 0, 100, 0, 0, 1.0 / 22050, false) == 100);
 }

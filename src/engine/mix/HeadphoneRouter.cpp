@@ -214,6 +214,13 @@ void HeadphoneRouter::process(const OutputBuffers& out, const float* const*, con
         }
     }
 
+    // 2b. what only the headphones play (the preview with PREVIEW MONITOR = HEADPHONES), whatever the cue.
+    if (mon.phonesL != nullptr && mon.phonesR != nullptr)
+    {
+        routing::add(l, mon.phonesL, kN);
+        routing::add(r, mon.phonesR, kN);
+    }
+
     // 3. the HEADPHONES level (100-sample ramp).
     if (level_.idle())
     {

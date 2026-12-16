@@ -1,5 +1,5 @@
-// TrackTile (07-ui-design/screens/home.md, track-setting.md; UID-500…504, UID-525…531; UI-210…217, UI-410): one 278 ×
-// 102 tile of the 4 × 4 track grid in pad order. Header: the track chip (36 × 28, pad colour, `dim` when empty) and
+// TrackTile (07-ui-design/screens/home.md, track-setting.md; UID-500…504, UID-525…531; UI-210…217, UI-410): one
+// tile of the 4 × 4 track grid in pad order. Header: the track chip (pad colour, `dim` when empty) and
 // either the HOME status badges (type, stretch, loop × trigger glyph, ⚠ when the sample is missing; the 10-segment mini
 // level stands along the right edge) or the TRACK SETTING badges (`VEL`, `CHOKE`, `#NN` in the pad colour). Body: the
 // name in Title, fitted to the tile, or a 4 lpx accent progress bar while a sample loads. States: selected (2
@@ -39,6 +39,8 @@ class TrackTile
 {
 public:
     static void draw(DrawList&, const UiContext&, RectF bounds, const TrackTileModel&);
+    // Where a HOME tile's M badge (TrackSummary::motion, MotionBadge.h) is: the right end of its name row.
+    static RectF motionBadge(RectF bounds, const tokens::Palette&, const TrackSummary&);
     static void drawName(DrawList&, const UiContext&, float x, float y, float width, TextStyleId, std::uint32_t ink,
                          std::string_view name, float tracking = 0);
     static constexpr int kLevelSegments = 10;
@@ -47,6 +49,6 @@ public:
     // Copies `name` into `out` (capacity n) middle-truncated with "…" so it fits `maxW` lpx in `style`; returns the
     // view.
     static std::string_view middleTruncate(std::string_view name, float maxW, TextStyleId style,
-                                           const TextMeasure& measure, char* out, std::size_t n);
+                                           const TextMeasure& measure, char* out, std::size_t n, float tracking = 0);
 };
 } // namespace gui

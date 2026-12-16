@@ -40,7 +40,7 @@ struct TempDir
 ScanOptions options(const TempDir& t)
 {
     ScanOptions o;
-    plugintest::setProbe(o, CLAP_PROBE_TOOL);
+    o.probeExe = CLAP_PROBE_TOOL;
     o.timeoutNs = 1'500'000'000;
     o.cacheFile = t.path + "/cache.txt";
     o.workDir = t.path;

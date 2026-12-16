@@ -21,7 +21,7 @@ struct ProjectSettings // ProjectData
     AfsSettings afs {};
     bool softLimiter = false;
     bool playArrangement = false;
-    int swing = 50;       // 50–75 %
+    int swing = 0;        // the odd steps' delay in % of a step, 0–75 (as the stock screen shows it)
     double tempo = 120.0; // BPM
     QuantizeUnit patternQuantize = QuantizeUnit::Pattern;
     QuantizeUnit padQuantize = QuantizeUnit::Step; // record QUANTIZE 1/16*
@@ -29,6 +29,7 @@ struct ProjectSettings // ProjectData
     bool padStartsSequence = false;
     int currentScene = 0, currentPattern = 0;
     int masterKey = 0; // OFF or the index of a Camelot key
+    bool sendIntoMaster = false; // in BOTH mode, process the send return through MASTER FX
     Unknown unknown {};
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;
 };
@@ -53,6 +54,7 @@ struct RibbonItem
 {
     std::string target {}; // parameter key ("" = none)
     double top = 1.0, bottom = 0.0;
+    int release = 0; // AFTERTOUCH SETTING places: AT RELEASE choice (model/AftertouchLaw.h), 0 = the project's
     Unknown unknown {};
     friend bool operator== (const RibbonItem&, const RibbonItem&) = default;
 };
@@ -74,6 +76,7 @@ struct RibbonSettings // RibbonData
         return bank == kAftertouchMappings ? aftertouch : user[static_cast<std::size_t>(bank)];
     }
     int pitchTopCents = 200, pitchBottomCents = -200; // TOUCH STRIP PITCH RANGE ±200 ct (M p.15; also PB receive)
+    int aftertouchRelease = 0; // AT RELEASE choice (model/AftertouchLaw.h), 0 = AUTO
     Unknown unknown {};
     friend bool operator== (const RibbonSettings&, const RibbonSettings&) = default;
 };
@@ -83,6 +86,7 @@ inline constexpr std::array<int, base::kTracks> kDefaultChannels {1, 2, 3, 4, 5,
 struct MidiPortSettings // MidiSettingData Input / Output
 {
     bool clock = true, startStop = true, noteCc = true, songPosition = true;
+    bool programPerPattern = false; // output only
     std::array<int, base::kTracks> channels = kDefaultChannels; // per track: 1–16 (IN: 0 = OFF)
     Unknown unknown {};
     friend bool operator== (const MidiPortSettings&, const MidiPortSettings&) = default;
@@ -122,7 +126,7 @@ struct ProjectOrigin
     std::string contentId {}; // "sha256:<hex>" of the source's bytes
     int sourceVersion = 0, sourceMinorVersion = 0;
     int importer = 0; // the importer's version
-    bool nativeEnvelopeTiming = false; // an hdslaveOS package can carry native timing
+    bool nativeEnvelopeTiming = false; // a DriftOS package can carry native timing
     Unknown unknown {};
     friend bool operator== (const ProjectOrigin&, const ProjectOrigin&) = default;
     bool imported() const noexcept { return ! format.empty(); }

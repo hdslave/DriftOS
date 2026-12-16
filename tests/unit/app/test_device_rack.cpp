@@ -1,0 +1,855 @@
+// Stock import, native reopen, and rack edits through the same track menu and effect picker as the panel.
+#include "app/GuiHost.h"
+#include "domain/FxEdits.h"
+#include "edit/CommandBus.h"
+#include "gui/core/Layout.h"
+#include "gui/core/Touch.h"
+#include "gui/screens/effects/FxView.h"
+#include "gui/theme/Draw.h"
+#include "gui/theme/Theme.h"
+#include "services/interop/sp16/PrjBundle.h"
+#include "services/interop/sp16/ValueTreeCodec.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <initializer_list>
+#include <utility>
+
+TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-rack]")
+{
+    using namespace services::interop::sp16;
+    using base::FxSlot;
+    using model::EffectType;
+    const auto effect = [](std::string node, std::string type, bool bypass) {
+        std::vector<Var> knobs;
+        for (double value : {0.375, 0.5, 0.75, 0.625, 0.25, 0.5})
+            knobs.push_back(Var::ofArray({Var::ofString("None"), Var::ofDouble(value)}));
+        return Node{std::move(node), {{"effectType", Var::ofString(std::move(type))}, {"params", Var::ofArray(std::move(knobs))},
+                                     {"bBypass", Var::ofBool(bypass)}}, {}};
+    };
+    Node track{"TrackData0", {}, {effect("InsertFx0", "Reverb", false), effect("InsertFx1", "Chorus", true)}};
+    bool third = false;
+    SECTION("stock FX1 and FX2") {}
+    SECTION("SP16App adds its third insert")
+    {
+        third = true;
+        track.children.push_back(effect("InsertFx2", "TapeEcho", false));
+    }
+    Node tree{"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {std::move(track)}}}};
+    const auto bundle = std::filesystem::path(APP_ARTIFACT_DIR) / (third ? "three-devices.sixteen" : "two-devices.sixteen");
+    const auto imported = importPrjBytes(writeContainer(tree), "Devices.prj", bundle, {});
+    REQUIRE(imported);
+    auto reopened = services::store::openBundle(bundle);
+    REQUIRE(reopened);
+    edit::CommandBus bus(std::move(reopened.value().project));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto tap = [&](float x, float y) {
+        const int px = static_cast<int>(std::lround(x / gui::touch::kToCanvas));
+        const int py = static_cast<int>(std::lround(y / gui::touch::kToCanvas));
+        host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
+        host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
+        draw();
+    };
+    const auto drag = [&](float fromX, float fromY, float toX, float toY) {
+        const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+        host.touch({hal::TouchEvent::Kind::Down, point(fromX), point(fromY)}, ++now);
+        host.touch({hal::TouchEvent::Kind::Move, point(toX), point(toY)}, ++now);
+        host.touch({hal::TouchEvent::Kind::Up, point(toX), point(toY)}, ++now);
+        draw();
+    };
+    const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;
+    REQUIRE(inserts[0].type == EffectType::PlateReverb);
+    REQUIRE(inserts[1].type == EffectType::Chorus);
+    CHECK(inserts[1].bypass);
+    CHECK(inserts[0].params[3] == 0.625);
+    if (third)
+        CHECK(inserts[2].params[1] == 0.5);
+    CHECK(inserts[2].type == (third ? EffectType::TapeEcho : EffectType::Off));
+    REQUIRE(shell.open("track.menu"));
+    draw();
+    tap(543, 382); // second device in the inline strip
+    REQUIRE(shell.current().id == "track.rack");
+    REQUIRE(shell.popupDepth() == 0);
+    CHECK(shell.state().rackSlot == FxSlot::Fx2);
+    const auto drew = [&](std::string_view label) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
+        });
+    };
+    const auto drawnAt = [&](std::string_view label) { // the text's place in the frame's commands, −1: not drawn
+        const auto& cmds = dl.commands();
+        const auto it = std::ranges::find_if(
+            cmds, [&](const auto& cmd) { return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label; });
+        return it == cmds.end() ? -1 : static_cast<int>(it - cmds.begin());
+    };
+    for (auto label : {"TRACK", "SEND", "MASTER"})
+        CHECK(drew(label));
+    CHECK_FALSE(drew("SEND B"));
+    CHECK_FALSE(drew("SEND A"));
+    CHECK_FALSE(drew("RACK"));
+    CHECK_FALSE(drew("TRACK 01 SEND"));
+    CHECK(drew("TRACK 01  ·  DEVICE 2"));
+    CHECK(drew("BYPASSED"));
+    tap(638, 206); // move earlier near the bottom edge of the taller key
+    const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
+    REQUIRE(view()->trackOrder[0] == FxSlot::Fx2);
+    CHECK(view()->trackOrder[1] == FxSlot::Fx1);
+    CHECK(drew("TRACK 01  ·  DEVICE 1"));
+    tap(201, 268); // the right 44 lpx of the device now in first position, where its on / bypassed dot is
+    CHECK_FALSE(inserts[1].bypass);
+    CHECK_FALSE(drew("BYPASSED"));
+    CHECK(inserts[0].type == EffectType::PlateReverb);
+    // The row ends with one place to add a device; the empty places after it are not offered.
+    const int added = third ? 3 : 2;
+    const auto deviceX = [](int position) { return 125.0f + 206.0f * static_cast<float>(position); };
+    // The focus ring on a rack place: the first command draw::focusRing gives for it in the shell's theme.
+    const auto ringOn = [&](int position) {
+        gui::DrawList ring;
+        const gui::RectF r{28 + 206.0f * static_cast<float>(position), 216, 194, 56};
+        gui::draw::focusRing(ring, gui::theme::palette(shell.state().skin), r, gui::tokens::radiusS);
+        REQUIRE_FALSE(ring.commands().empty());
+        const auto& want = ring.commands().front();
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == want.op && cmd.argb == want.argb && cmd.rect.x == want.rect.x &&
+                   cmd.rect.y == want.rect.y && cmd.rect.w == want.rect.w && cmd.rect.h == want.rect.h;
+        });
+    };
+    tap(deviceX(added + 1), 218);
+    CHECK(shell.state().rackSlot == FxSlot::Fx2);
+    CHECK(shell.popupDepth() == 0);
+    CHECK(drew("+ ADD"));
+    tap(deviceX(added), 268);
+    REQUIRE(shell.state().rackSlot == base::insertFxSlot(added));
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK_FALSE(drew("BACK")); // the groups have no parent: ✕ closes them
+    tap(408, 200);             // NEW: NONE, the EQs, then A to Z, on two pages
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK(drawnAt("NONE") >= 0);
+    CHECK(drawnAt("NONE") < drawnAt("CHANNEL EQ"));
+    CHECK(drawnAt("CHANNEL EQ") < drawnAt("PARAM EQ"));
+    CHECK(drawnAt("PARAM EQ") < drawnAt("ANALOG FILTER CTRL"));
+    CHECK(drawnAt("ANALOG FILTER CTRL") < drawnAt("AUTO PAN"));
+    CHECK(drawnAt("AUTO PAN") < drawnAt("AUTO WAH"));
+    CHECK(drew("BACK"));
+    tap(892, 680); // the BACK key, left of the page buttons
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK_FALSE(drew("CHANNEL EQ"));
+    CHECK(drew("STOCK"));
+    tap(176, 200); // STOCK in the effect picker's groups
+    REQUIRE(shell.popupDepth() == 1);
+    tap(400, 200); // its second entry
+    REQUIRE(shell.popupDepth() == 0);
+    REQUIRE(inserts[static_cast<std::size_t>(added)].type == EffectType::Chorus); // STOCK's first effect
+    CHECK(view()->trackOrder[static_cast<std::size_t>(added)] == base::insertFxSlot(added));
+    const auto chain = view()->trackOrder;
+    tap(810, 174); // MOVE > is greyed on the last device: it never moves into the empty places
+    CHECK(view()->trackOrder == chain);
+    using Kind = hal::ControlEvent::Kind;
+    // The greyed key took the tap but not the focus: the selector goes on from the new device to the place after it.
+    host.control({Kind::Turn, hal::Control::Selector, 1}, ++now);
+    host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+    draw();
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK(shell.state().rackSlot == base::insertFxSlot(added + 1));
+    shell.back();
+    draw();
+    REQUIRE(shell.popupDepth() == 0);
+    tap(deviceX(added), 218);
+    REQUIRE(shell.state().rackSlot == base::insertFxSlot(added));
+    tap(1160, 206); // delete selected device
+    CHECK(inserts[static_cast<std::size_t>(added)].type == EffectType::Off);
+    REQUIRE(bus.undo());
+    CHECK(inserts[static_cast<std::size_t>(added)].type != EffectType::Off);
+    tap(75, 218); // first device is the original chorus after the move
+    tap(1160, 174);
+    CHECK(inserts[1].type == EffectType::Off);
+    CHECK(view()->trackOrder.front() == FxSlot::Fx1);
+    REQUIRE(bus.undo());
+    CHECK(view()->trackOrder.front() == FxSlot::Fx2);
+    CHECK(inserts[1].type == EffectType::Chorus);
+    tap(deviceX(added), 218);
+    REQUIRE(shell.state().rackSlot == base::insertFxSlot(added));
+    CHECK(ringOn(added));
+    CHECK_FALSE(ringOn(0));
+    shell.selectTrack(3); // an empty chain: the selection moves to its one place to add a device
+    draw();
+    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    CHECK(drew("ADD EFFECT")); // the empty device's body; no plug-in host here, so no ADD PLUG-IN
+    CHECK_FALSE(drew("ADD PLUG-IN"));
+    CHECK(ringOn(0)); // the focus from track 1's longer row shows on the last place there is, where it resumes
+    // The selector resumes from there: one detent back, past the hidden SEND AMOUNT and the greyed DEL, reaches FX.
+    host.control({Kind::Turn, hal::Control::Selector, -1}, ++now);
+    host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+    draw();
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK(drew("DEVICE 1 \xC2\xB7 TRACK 3")); // SELECT FX, for the first place of track 3's chain
+    shell.back();
+    draw();
+    REQUIRE(shell.popupDepth() == 0);
+    REQUIRE(shell.current().id == "track.rack");
+    shell.selectTrack(1);
+    draw();
+    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    tap(989, 206); // FX on FX1, the reverb: second in track 1's chain since the chorus moved earlier
+    REQUIRE(shell.popupDepth() == 1);
+    CHECK(drew("DEVICE 2 \xC2\xB7 TRACK 1"));
+    shell.back();
+    draw();
+    REQUIRE(shell.popupDepth() == 0);
+    tap(225, 206);
+    REQUIRE(shell.state().rackSlot == FxSlot::Send);
+    REQUIRE(drew("TRACK 01 SEND"));
+    tap(1190, 268); // upper end of the send fader
+    CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
+    shell.selectTrack(2);
+    draw();
+    REQUIRE(drew("TRACK 02 SEND"));
+    CHECK(shell.state().rackSlot == FxSlot::Send);
+    tap(1099, 218);
+    CHECK(bus.project().scenes[0].tracks[1].send.amount == 64);
+    CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
+    REQUIRE(drew("64"));
+    shell.values().set("send.amount", shell.state().trackScope(), 42);
+    draw();
+    CHECK(drew("42"));
+    drag(1099, 244, 982, 284); // follow the drag outside the rail, clamped at zero
+    CHECK(bus.project().scenes[0].tracks[1].send.amount == 0);
+    CHECK(bus.project().scenes[0].tracks[0].send.amount == 127);
+    tap(922, 218); // open the precise amount editor from the track label
+    REQUIRE(shell.popupDepth() == 1);
+    host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Turn, hal::Control::Selector, 1}, ++now);
+    host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+    host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+    CHECK(bus.project().scenes[0].tracks[1].send.amount == 1);
+    shell.back();
+    shell.selectTrack(1);
+    draw();
+    CHECK(drew("127"));
+    tap(450, 268); // third Send device
+    REQUIRE(shell.state().rackSlot == FxSlot::Send3);
+    REQUIRE(shell.popupDepth() == 1);
+    tap(176, 200); // STOCK
+    REQUIRE(shell.popupDepth() == 1);
+    tap(176, 380); // its sixth entry, DELAY's place (NONE, CHORUS, FLANGER, 2 BAND EQ, MULTI MODE FILTER, DELAY)
+    REQUIRE(shell.popupDepth() == 0);
+    CHECK(gui::screens::fxSlotOf(view(), FxSlot::Send3).effect == "delayBus"); // a bus's own DELAY
+    tap(450, 206);
+    REQUIRE(shell.state().rackSlot == FxSlot::Master);
+    CHECK_FALSE(drew("TRACK 01 SEND"));
+    CHECK(inserts[1].type == EffectType::Chorus);
+    REQUIRE(shell.open("track.menu"));
+    draw();
+    tap(445, 382); // first chip follows the new playback order
+    CHECK(shell.state().rackSlot == FxSlot::Fx2);
+    REQUIRE(shell.open("track.menu"));
+    draw();
+    const auto before = view()->trackOrder;
+    drag(425, 328, 665, 328); // grip across two devices
+    CHECK(shell.current().id == "track.menu");
+    CHECK(view()->trackOrder[2] == FxSlot::Fx2);
+    REQUIRE(bus.undo());
+    CHECK(view()->trackOrder == before); // the whole gesture is one undo
+    drag(425, 328, 942, 375); // drop outside the rack, over MIXER
+    CHECK(view()->trackOrder == before);
+    drag(799, 380, 445, 380); // swipe the chip bodies to reveal the end of the chain
+    CHECK(shell.current().id == "track.menu");
+    CHECK(view()->trackOrder == before);
+    tap(823, 380); // its ADD tile opens the picker for the next place
+    CHECK(shell.current().id == "track.rack");
+    CHECK(shell.state().rackSlot == base::insertFxSlot(added + 1));
+    CHECK(shell.popupDepth() == 1);
+
+}
+
+TEST_CASE("the rack's body focus moves to a stop the next track's device has, where a push acts", "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using Kind = hal::ControlEvent::Kind;
+    const int fx1 = static_cast<int>(FxSlot::Fx1);
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Compressor));  // several options
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 1, EffectType::Chorus));      // one: SYNC
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::PlateReverb)); // none
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto push = [&] {
+        host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+        host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+        draw();
+    };
+    // Classic snaps the ring to screen pixels. Draw the reference at the option's actual position.
+    const auto optionRing = [&](float x) {
+        gui::DrawList ring;
+        gui::draw::focusRing(ring, gui::theme::palette(shell.state().skin), {x, 280, 192, 80}, gui::tokens::radiusS);
+        REQUIRE_FALSE(ring.commands().empty());
+        const auto same = [](const auto& a, const auto& b) {
+            return a.op == b.op && a.argb == b.argb && a.strokeWidth == b.strokeWidth &&
+                   a.rect.x == b.rect.x && a.rect.y == b.rect.y && a.rect.w == b.rect.w && a.rect.h == b.rect.h;
+        };
+        return ! std::ranges::search(dl.commands(), ring.commands(), same).empty();
+    };
+    shell.state().rackSlot = FxSlot::Fx1;
+    REQUIRE(shell.open("track.rack"));
+    draw();
+    CHECK_FALSE(optionRing(1060));
+    host.control({Kind::Turn, hal::Control::Selector, 20}, ++now); // past + ADD, to the compressor's last option
+    draw();
+    REQUIRE(optionRing(1060)); // SOFT KNEE
+    const auto& chorus = bus.project().scenes[0].tracks[1].insertFx[0];
+    REQUIRE_FALSE(chorus.sync);
+    shell.selectTrack(2);
+    draw();
+    REQUIRE(shell.state().rackSlot == FxSlot::Fx1);
+    CHECK(optionRing(1060)); // the focus shows on the chorus's one option, SYNC …
+    push();
+    CHECK(chorus.sync); // … and a push turns it on
+    shell.selectTrack(3);
+    draw();
+    CHECK_FALSE(optionRing(1060)); // the plate has no option: the focus goes back to its device …
+    push();
+    CHECK(shell.popupDepth() == 0); // … where a push only selects it (not the + ADD place after it)
+    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    CHECK(shell.current().id == "track.rack");
+}
+
+TEST_CASE("the rack lowers the effect body under its device row, and its touches follow it", "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    const int fx1 = static_cast<int>(FxSlot::Fx1);
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));           // SYNC and its knobs
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 1, EffectType::ParametricEqFour)); // the EQ's handles
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 2, EffectType::LoFi));            // two switches and large dials
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    const auto gesture = [&](float x0, float y0, float x1, float y1) {
+        host.touch({TouchKind::Down, point(x0), point(y0)}, ++now);
+        host.touch({TouchKind::Move, point(x1), point(y1)}, ++now);
+        host.touch({TouchKind::Up, point(x1), point(y1)}, ++now);
+        draw();
+    };
+    const auto drewRect = [&](gui::RectF r) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.rect.x == r.x && cmd.rect.y == r.y && cmd.rect.w == r.w && cmd.rect.h == r.h;
+        });
+    };
+    shell.state().rackSlot = FxSlot::Fx1;
+    REQUIRE(shell.open("track.rack"));
+    for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+        draw();
+    // At 800 × 480 both rows are 35 pixels tall. The effect controls start 8 lpx below the devices.
+    for (int i = 0; i < 7; ++i)
+        CHECK(drewRect({28 + 176.0f * static_cast<float>(i), 154, 168, 56}));
+    CHECK(drewRect({28, 216, 194, 56}));
+    CHECK(drewRect({1060, 280, 192, 80}));
+    CHECK_FALSE(drewRect({24, 240, 192, 80}));
+    CHECK(drewRect({32, 376, 1216, 152}));
+    CHECK(drewRect({92 - 26, 588 - 26, 52, 52}));
+
+    const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
+    const auto params = chorus.params;
+    gesture(92, 508, 92, 448); // where the page's first knob is, above the rack's: nothing turns
+    CHECK(chorus.params == params);
+    gesture(92, 626, 92, 566); // the foot of the rack's first knob, under the page's: a drag up turns it
+    CHECK(chorus.params != params);
+    REQUIRE_FALSE(chorus.sync);
+    gesture(1150, 276, 1150, 276); // the margin above SYNC
+    CHECK_FALSE(chorus.sync);
+    gesture(1150, 356, 1150, 356); // the foot of the rack's SYNC
+    CHECK(chorus.sync);
+
+    shell.selectTrack(2);
+    draw();
+    const auto& eq = bus.project().scenes[0].tracks[1].insertFx[0];
+    float hx = -1, hy = -1;
+    for (const auto& cmd : dl.commands())
+        if (cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == "1" && cmd.rect.y >= 376 && cmd.rect.y <= 528)
+            hx = cmd.rect.x, hy = cmd.rect.y;
+    REQUIRE(hx >= 0);
+    // 26 lpx under the handle drawn: inside its 34 lpx reach, outside the reach of a handle 40 lpx higher.
+    const double freq = eq.params[0], gain = eq.params[1];
+    gesture(hx, hy + 26, hx + 120, hy + 2);
+    CHECK(eq.params[0] > freq + 0.08);
+    CHECK(eq.params[1] > gain + 0.20);
+
+    shell.selectTrack(3);
+    draw();
+    const auto& lofi = bus.project().scenes[0].tracks[2].insertFx[0];
+    CHECK(drewRect({92 - 39, 468 - 39, 78, 78}));
+    REQUIRE(lofi.type2 == 1);
+    // The four filter modes get 60 screen pixels each. The caption and the segments share a touch target.
+    for (int mode = 0; mode < 4; ++mode)
+    {
+        const float x = 600 + 96 * static_cast<float>(mode) + 48;
+        const float y = mode % 2 == 0 ? 292.0f : 346.0f;
+        gesture(x, y, x, y);
+        CHECK(lofi.type1 == mode);
+    }
+    gesture(1010, 340, 1010, 340);
+    CHECK(lofi.type2 == 0);
+    CHECK(lofi.type1 == 3);
+    const auto before = lofi.params;
+    gesture(92, 492, 92, 420); // the large first dial takes a drag where the EQ plot was
+    CHECK(lofi.params[0] > before[0]);
+    CHECK(lofi.params[1] == before[1]);
+}
+
+TEST_CASE("the rack's devices show place, icon, name and state; empty places are wells; an empty device offers ADD EFFECT",
+          "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    using Kind = hal::ControlEvent::Kind;
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    const auto gesture = [&](float x0, float y0, float x1, float y1) {
+        host.touch({TouchKind::Down, point(x0), point(y0)}, ++now);
+        host.touch({TouchKind::Move, point(x1), point(y1)}, ++now);
+        host.touch({TouchKind::Up, point(x1), point(y1)}, ++now);
+        draw();
+    };
+    const auto tap = [&](float x, float y) { gesture(x, y, x, y); };
+    const auto turn = [&](int detents) {
+        host.control({Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(detents)}, ++now);
+        draw();
+    };
+    const auto push = [&] {
+        host.control({Kind::Press, hal::Control::SelectorPush}, ++now);
+        host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+        draw();
+    };
+    const auto palette = [&] { return gui::theme::palette(shell.state().skin); };
+    const auto drewRect = [&](gui::DrawCmd::Op op, gui::RectF r, std::uint32_t argb) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == op && cmd.argb == argb && cmd.rect.x == r.x && cmd.rect.y == r.y && cmd.rect.w == r.w &&
+                   cmd.rect.h == r.h;
+        });
+    };
+    // An empty place: a key's outline in border-strong just inside it, nothing filled, no dashes (dashedRect's first run).
+    const auto outlinedEmpty = [&](gui::RectF r) {
+        return drewRect(gui::DrawCmd::Op::Stroke, {r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f},
+                        palette().borderStrong) &&
+               ! std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+                   return cmd.op == gui::DrawCmd::Op::Fill &&
+                          ((cmd.rect.x == r.x && cmd.rect.y == r.y && cmd.rect.w == r.w && cmd.rect.h == r.h) ||
+                           (cmd.rect.x == r.x + 8 && cmd.rect.y == r.y && cmd.rect.w == 6 && cmd.rect.h == 1));
+               });
+    };
+    const auto drewBox = [&](gui::RectF r) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.rect.x == r.x && cmd.rect.y == r.y && cmd.rect.w == r.w && cmd.rect.h == r.h;
+        });
+    };
+    const auto textAt = [&](std::string_view label, gui::RectF in) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label && cmd.rect.x >= in.x &&
+                   cmd.rect.x < in.right() && cmd.rect.y >= in.y && cmd.rect.y < in.bottom();
+        });
+    };
+    const auto drew = [&](std::string_view label) { return textAt(label, {0, 0, 1280, 768}); };
+    const auto ringOn = [&](gui::RectF r, float radius) {
+        gui::DrawList ring;
+        gui::draw::focusRing(ring, palette(), r, radius);
+        REQUIRE_FALSE(ring.commands().empty());
+        const auto& want = ring.commands().front();
+        return drewRect(want.op, want.rect, want.argb);
+    };
+    shell.state().rackSlot = FxSlot::Fx1;
+    REQUIRE(shell.open("track.rack"));
+    for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+        draw();
+    // The chorus: its place number at the tile's left, then its icon and name; a lit dot in the right 44 lpx.
+    const gui::RectF chorus{28, 216, 194, 56}, add{234, 216, 194, 56};
+    CHECK(textAt("1", {28, 216, 30, 56}));
+    CHECK(textAt("CHORUS", chorus));
+    CHECK(drewRect(gui::DrawCmd::Op::Fill, {196, 238, 12, 12}, palette().accent));
+    // The place to add a device is a solid outline with the panel showing through: no well, no dashes.
+    CHECK(outlinedEmpty(add));
+    CHECK(textAt("+ ADD", add));
+    const auto& insert = bus.project().scenes[0].tracks[0].insertFx[0];
+    REQUIRE_FALSE(insert.bypass);
+    tap(210, 268); // the dot's 44 lpx: BYPASS, and the dot becomes a warn ring
+    CHECK(insert.bypass);
+    CHECK(drewRect(gui::DrawCmd::Op::Stroke, {196, 238, 12, 12}, palette().warn));
+    CHECK_FALSE(drewRect(gui::DrawCmd::Op::Fill, {196, 238, 12, 12}, palette().accent));
+    tap(210, 218);
+    REQUIRE_FALSE(insert.bypass);
+
+    // The place to add: selecting it opens the effect list; behind it the body offers ADD EFFECT alone (no plug-ins).
+    tap(328, 213); // in the gap between SEND and + ADD
+    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    CHECK(shell.popupDepth() == 0);
+    tap(328, 268);
+    REQUIRE(shell.popupDepth() == 1);
+    shell.back();
+    draw();
+    REQUIRE(shell.popupDepth() == 0);
+    REQUIRE(shell.state().rackSlot == FxSlot::Fx2);
+    const gui::RectF tile{512, 374, 256, 152};
+    CHECK(drewBox(tile));
+    CHECK(textAt("ADD EFFECT", tile));
+    CHECK_FALSE(drew("ADD PLUG-IN"));
+    CHECK_FALSE(drew("Empty device. Tap FX for an effect."));
+    tap(520, 378); // inside the tile's top-left corner
+    CHECK(shell.popupDepth() == 1);
+    shell.back();
+    draw();
+    tap(504, 378); // 8 lpx left of the tile: nothing opens
+    CHECK(shell.popupDepth() == 0);
+    // The selector: from the place, one detent reaches the tile (its ring), a push opens the list.
+    tap(328, 218);
+    shell.back();
+    draw();
+    CHECK_FALSE(ringOn(tile, gui::tokens::radiusM));
+    turn(1);
+    CHECK(ringOn(tile, gui::tokens::radiusM));
+    push();
+    CHECK(shell.popupDepth() == 1);
+    shell.back();
+    draw();
+
+    // SEND's four fixed places read "+": quieter than the track chain's one place to add.
+    tap(285, 174);
+    CHECK(drew("+"));
+    CHECK_FALSE(drew("+ ADD"));
+    CHECK(outlinedEmpty({440, 216, 194, 56}));
+}
+
+TEST_CASE("every theme puts the effect knobs over the strip's readouts, and their drags follow", "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    const auto gesture = [&](float x0, float y0, float x1, float y1) {
+        host.touch({TouchKind::Down, point(x0), point(y0)}, ++now);
+        host.touch({TouchKind::Move, point(x1), point(y1)}, ++now);
+        host.touch({TouchKind::Up, point(x1), point(y1)}, ++now);
+        draw();
+    };
+    const auto knobBody = [&](float cx, float cy) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.rect.x == cx - 26 && cmd.rect.y == cy - 26 && cmd.rect.w == 52 && cmd.rect.h == 52;
+        });
+    };
+    const auto skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::Dark, gui::theme::Skin::Light,
+                               gui::theme::Skin::DriftOS);
+    CAPTURE(static_cast<int>(skin));
+    shell.state().skin = skin;
+    const auto page = GENERATE(std::string_view("track.rack"), std::string_view("track.fx1"));
+    CAPTURE(page);
+    shell.state().rackSlot = FxSlot::Fx1;
+    REQUIRE(shell.open(page));
+    for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+        draw();
+    const float y = page == "track.rack" ? 588 : 548;
+    // Knob 1 over readout 1 (x 92) and knob 6 over readout 6 (x 1187), not over their columns' centres (120, 1160).
+    CHECK(knobBody(92, y));
+    CHECK(knobBody(1187, y));
+    CHECK_FALSE(knobBody(120, y));
+    CHECK_FALSE(knobBody(1160, y));
+    const auto& chorus = bus.project().scenes[0].tracks[0].insertFx[0];
+    const auto params = chorus.params;
+    gesture(150, y + 30, 150, y - 30); // 58 lpx right of knob 1: past its reach
+    CHECK(chorus.params == params);
+    gesture(60, y + 30, 60, y - 30); // 32 lpx left of knob 1: inside it
+    CHECK(chorus.params != params);
+}
+
+TEST_CASE("TRACK MENU's devices move by the grip and only toggle bypass in BYPASS mode", "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx2), 0, 0, EffectType::Compressor));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    const auto gesture = [&](float x0, float y0, float x1, float y1) {
+        host.touch({TouchKind::Down, point(x0), point(y0)}, ++now);
+        host.touch({TouchKind::Move, point(x1), point(y1)}, ++now);
+        host.touch({TouchKind::Up, point(x1), point(y1)}, ++now);
+        draw();
+    };
+    const auto palette = [&] { return gui::theme::palette(shell.state().skin); };
+    const auto filled = [&](gui::RectF r, std::uint32_t argb) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Fill && cmd.argb == argb && cmd.rect.x == r.x && cmd.rect.y == r.y &&
+                   cmd.rect.w == r.w && cmd.rect.h == r.h;
+        });
+    };
+    const auto outlinedEmpty = [&](gui::RectF r) { // a solid border-strong outline just inside, nothing filled
+        const gui::RectF in{r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f};
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+                   return cmd.op == gui::DrawCmd::Op::Stroke && cmd.argb == palette().borderStrong &&
+                          cmd.rect.x == in.x && cmd.rect.y == in.y && cmd.rect.w == in.w && cmd.rect.h == in.h;
+               }) &&
+               ! std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+                   return cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.x >= r.x && cmd.rect.right() <= r.right() &&
+                          cmd.rect.y >= r.y && cmd.rect.bottom() <= r.bottom() && (cmd.rect.h == 1 || (cmd.rect.w == r.w && cmd.rect.h == r.h));
+               });
+    };
+    const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
+    const auto open = [&] {
+        REQUIRE(shell.open("track.menu"));
+        for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+            draw();
+    };
+    open();
+    // The device chain card spans cards 3-5 (x 384, 3 x 160 + 2 x 16): devices 8 lpx inside it, 126 apart, 116 tall.
+    const gui::RectF first{392, 310, 118, 116}, add{644, 310, 118, 116};
+    CHECK(filled(first, palette().surface1));
+    CHECK_FALSE(filled({first.right() - 20, first.y + 8, 12, 12}, palette().accent));
+    CHECK(outlinedEmpty(add)); // the place to add a device: an outline, no well, no dashes
+    const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;
+    // 41 lpx under the device's top: inside the 44 lpx band, so the drag moves the device past its neighbour.
+    const auto before = view()->trackOrder;
+    REQUIRE(before[0] == FxSlot::Fx1);
+    gesture(420, 351, 580, 351);
+    CHECK(shell.current().id == "track.menu");
+    CHECK(view()->trackOrder[0] == FxSlot::Fx2);
+    CHECK(view()->trackOrder[1] == FxSlot::Fx1);
+    REQUIRE(bus.undo());
+    REQUIRE(view()->trackOrder == before);
+    draw();
+    // A tap anywhere on the device in BYPASS mode toggles it and stays on TRACK MENU.
+    REQUIRE_FALSE(inserts[0].bypass);
+    const auto button = gui::layout::bypassBox;
+    const float x = button.x + button.w / 2, y = button.y + button.h / 2;
+    gesture(x, y, x, y);
+    REQUIRE(shell.state().bypassMode);
+    gesture(451, 380, 451, 380);
+    CHECK(inserts[0].bypass);
+    CHECK(shell.current().id == "track.menu");
+    // Outside BYPASS mode even a tap on the former button opens the device and leaves it bypassed.
+    gesture(x, y, x, y);
+    REQUIRE_FALSE(shell.state().bypassMode);
+    gesture(496, 324, 496, 324);
+    CHECK(inserts[0].bypass);
+    CHECK(shell.current().id == "track.rack");
+    CHECK(shell.state().rackSlot == FxSlot::Fx1);
+}
+
+TEST_CASE("a tap on TRACK MENU's devices that wanders as a finger does on the unit's panel still opens and adds",
+          "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx1), 0, 0, EffectType::Chorus));
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(FxSlot::Fx2), 0, 0, EffectType::Compressor));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    // Down at the first point, a move to each later one, up at the last: the unit sends a move for every 2 px.
+    const auto path = [&](std::initializer_list<std::pair<float, float>> points) {
+        auto it = points.begin();
+        host.touch({TouchKind::Down, point(it->first), point(it->second)}, ++now);
+        for (++it; it != points.end(); ++it)
+            host.touch({TouchKind::Move, point(it->first), point(it->second)}, ++now);
+        const auto last = *(points.end() - 1);
+        host.touch({TouchKind::Up, point(last.first), point(last.second)}, ++now);
+        draw();
+    };
+    const auto menu = [&] {
+        for (int i = 0; i < 4 && (shell.popupDepth() > 0 || shell.current().id != "track.menu"); ++i)
+            shell.back();
+        if (shell.current().id != "track.menu")
+            REQUIRE(shell.open("track.menu"));
+        for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+            draw();
+        REQUIRE(shell.current().id == "track.menu");
+        REQUIRE(shell.popupDepth() == 0);
+    };
+    const auto& inserts = bus.project().scenes[0].tracks[0].insertFx;
+    // The card spans x 384…896, y 268…436; CHORUS is at x 392, COMPRESSOR at 518, + ADD at 644, all from y 310, 116 tall.
+    menu();
+    SECTION("a wandering tap on a device's body opens it")
+    {
+        path({{451, 390}, {463, 381}, {485, 398}, {487, 399}}); // 35 lpx (22 px) across, 8 down, as taps on a unit wander
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx1);
+        CHECK(shell.popupDepth() == 0);
+    }
+    SECTION("a wandering tap on + ADD opens the effect picker for the next place")
+    {
+        path({{703, 380}, {690, 392}, {680, 396}}); // 23 lpx back, 16 down
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx3);
+        CHECK(shell.popupDepth() == 1);
+    }
+    SECTION("a wandering tap at the top right opens the device without bypassing it")
+    {
+        REQUIRE_FALSE(inserts[0].bypass);
+        path({{488, 330}, {498, 340}, {500, 342}}); // 12 lpx each way, inside the 44 lpx band
+        CHECK_FALSE(inserts[0].bypass);
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    }
+    SECTION("a tap at a device's foot opens it though the lift wanders past the card")
+    {
+        path({{451, 420}, {451, 434}, {451, 448}}); // the card ends at 436
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx1);
+    }
+    SECTION("past 40 lpx the touch is a swipe and opens nothing")
+    {
+        path({{451, 390}, {475, 390}, {499, 390}}); // 48 lpx
+        CHECK(shell.current().id == "track.menu");
+        CHECK(shell.popupDepth() == 0);
+        CHECK_FALSE(inserts[0].bypass);
+    }
+    SECTION("a touch on the chain whose lift goes to a popup leaves nothing behind: MIXER's taps focus it, then open it")
+    {
+        path({{200, 224}}); // the name row: TRACK NAME, and the row keeps the focus
+        REQUIRE(shell.popupDepth() == 1);
+        shell.back();
+        REQUIRE(shell.popupDepth() == 0);
+        draw();
+        host.touch({TouchKind::Down, point(451), point(390)}, ++now); // a finger on CHORUS...
+        using Kind = hal::ControlEvent::Kind;
+        host.control({Kind::Press, hal::Control::SelectorPush}, ++now); // ...while a push opens TRACK NAME
+        host.control({Kind::Release, hal::Control::SelectorPush}, ++now);
+        REQUIRE(shell.popupDepth() == 1);
+        host.touch({TouchKind::Up, point(451), point(390)}, ++now); // the popup takes the lift
+        shell.back();
+        REQUIRE(shell.popupDepth() == 0);
+        REQUIRE(shell.current().id == "track.menu");
+        draw();
+        path({{990, 380}}); // MIXER: a card's first tap focuses it (the chain's leftover touch would open the rack)
+        CHECK(shell.current().id == "track.menu");
+        path({{990, 380}});
+        CHECK(shell.current().id == "mixer");
+    }
+}
+
+TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dragged device scrolls back to the start",
+          "[app][device-rack]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    using TouchKind = hal::TouchEvent::Kind;
+    edit::CommandBus bus;
+    // Five devices and + ADD: the chain is 6 x 126 - 8 = 748 lpx in a 496 lpx window, so it scrolls up to 252.
+    for (auto [slot, type] : {std::pair{FxSlot::Fx1, EffectType::Chorus}, std::pair{FxSlot::Fx2, EffectType::Compressor},
+                              std::pair{FxSlot::Fx3, EffectType::Flanger}, std::pair{FxSlot::Fx4, EffectType::Phaser},
+                              std::pair{FxSlot::Fx5, EffectType::Distortion}})
+        REQUIRE(domain::selectFxType(bus, static_cast<int>(slot), 0, 0, type));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto point = [](float coord) { return static_cast<int>(std::lround(coord / gui::touch::kToCanvas)); };
+    const auto path = [&](std::initializer_list<std::pair<float, float>> points) {
+        auto it = points.begin();
+        host.touch({TouchKind::Down, point(it->first), point(it->second)}, ++now);
+        for (++it; it != points.end(); ++it)
+            host.touch({TouchKind::Move, point(it->first), point(it->second)}, ++now);
+        const auto last = *(points.end() - 1);
+        host.touch({TouchKind::Up, point(last.first), point(last.second)}, ++now);
+        draw();
+    };
+    const auto view = [&] { return shell.viewAs<gui::screens::FxSlotsView>("fx.slots"); };
+    REQUIRE(shell.open("track.menu"));
+    for (int frame = 0; frame < 4; ++frame) // past the screen's opening transition
+        draw();
+    SECTION("a swipe of 240 lpx scrolls the chain 200: the first 40 only made it a swipe")
+    {
+        const auto before = view()->trackOrder;
+        path({{866, 330}, {826, 330}, {626, 330}}); // swipe from the top right of device four, outside the grip
+        REQUIRE(shell.current().id == "track.menu");
+        CHECK(view()->trackOrder == before);
+        // Scrolled 200, the third device spans x 444...562 here; scrolled 240 (a jump by the slop) it would be the fourth.
+        path({{546, 380}});
+        CHECK(shell.current().id == "track.rack");
+        CHECK(shell.state().rackSlot == FxSlot::Fx3);
+    }
+    SECTION("a device dragged toward the chain's left end scrolls the chain back and moves to the front")
+    {
+        path({{799, 380}, {445, 380}}); // scroll to the end: the third device is the first in view, at x 392
+        REQUIRE(shell.current().id == "track.menu");
+        REQUIRE(view()->trackOrder[2] == FxSlot::Fx3);
+        // By its grip, down 50 lpx (a drag), then 20 and 32 lpx left into the edge: the chain scrolls back to its start.
+        path({{420, 330}, {420, 380}, {400, 380}, {388, 380}});
+        CHECK(shell.current().id == "track.menu");
+        CHECK(view()->trackOrder[0] == FxSlot::Fx3);
+        CHECK(view()->trackOrder[1] == FxSlot::Fx1);
+    }
+}

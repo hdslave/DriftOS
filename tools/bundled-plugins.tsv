@@ -1,6 +1,9 @@
-# Official SP-16 releases included by default. Update both hashes when changing a pin.
-# plugin	version	repository	tag	asset	zip_sha256	clap_sha256\tdocs_folder
-Anvil	0.11.1	hdslave/hdslave-Anvil-Synth	v0.11.1	hdslave-Anvil-freesp16-0.11.1.zip	83cb4f330093ae2ad3d0321441ff2a188e76710492203df2cf29184b11ef8b31	005bcdbfda30b571af3dcdbd2e452f0eaa2ffcdc5e25655cb6525a84e2d13965	Anvil-docs
-Cortex Filter	0.3.7	hdslave/hdslave-Cortex-Filter	v0.3.7	hdslave-Cortex-Filter-freesp16-0.3.7.zip	a718d33bfb6b67170ceac47dbd6070e68485783cd09b843dc63f7d3c43a4bf38	fa088619a998f50491264b2300cd067775318545863f4428d2aeb894bacbf7fe	CortexFilter-docs
-Reverie	0.4.4-sp16.20	hdslave/hdslave-Reverie-Synth	sp16-v0.4.4-sp16.20	Reverie-0.4.4-sp16.20-SP-16.zip	d86defe6421ea6f0a3799e29c4d98a3aeae0beee471a65d4752e7209ee1c8d13	18bf21a66f12e5f8d268a213ff180598735171fd0b467ec486bb4a2f41d40893	Reverie-docs
-Slink	0.9.16	hdslave/hdslave-Slink-Synth	sp16-v0.9.16	Slink-0.9.16-freesp16.zip	17b54489f454bb56ea984b61133aa26682ea3cf2ae565edcb9da63ebd59958ff	4ae6307478addba9989328108cf28fba6bfcbc6e028b8bc000fe676e7dae58ce	Slink-docs
+# Official SP-16 releases included by default. Verify all hashes when changing a pin.
+# An optional final hash pins PluginDocs/<docs_folder>/LICENSES.txt instead of the hdslave Plug-in License.
+# plugin	version	repository	tag	asset	zip_sha256	clap_sha256	docs_folder	licenses_sha256
+Anvil	0.11.5	hdslave/hdslave-Anvil-Synth	v0.11.5	hdslave-Anvil-freesp16-0.11.5.zip	c861e696f6de6b4b7f14b965ae89a16f674aadff97dfc9f485e5f55a8b149be0	c8ff1cbbb1dae5faec50a23abff567d3b3d22ce18bd9fd4ca9fd6bf76ead573e	hdslave Anvil-docs
+Cortex Filter	0.4.0	hdslave/hdslave-Cortex-Filter	v0.4.0	hdslave-Cortex-Filter-freesp16-0.4.0.zip	84b49a708881d52f70bb310f7a281a70addbfbda0ef9cc54c309c017205eb4dd	0159de4086f569b4a907d0caa8c8f18f3434246f9ea0c184b6644276f1f24266	hdslave Cortex Filter-docs
+Kerf	0.6.6	hdslave/kerf	v0.6.6	hdslave-Kerf-0.6.6-SP16.zip	ddbfb8722aba33c22b5eda7a56fccce74eb19ea97bd1cf46ff37e5b7c36ee953	49a24dc0f01b53c613e3f60143ca520b73df0dca62ac5ff00ddd525ed34f0710	hdslave Kerf-docs	63f1e6d7fc4862774dd62550a2f1be947f9bcc1c4a7d772198f3a83a4b6b71d7
+Machine	0.2.1-sp16.4	hdslave/hdslave-Machine	sp16-v0.2.1-sp16.4	Machine-0.2.1-sp16.4-SP-16.zip	43bc8bb5357a76408e39f41df1037aeea1871732073526fe7ca7dd93972f822e	eac28cfed9d5fa958af78fefbccccde18d952ea68d4a91f5ffdfeec0d4bf4e59	hdslave Machine-docs
+Reverie	0.4.4-sp16.29	hdslave/hdslave-Reverie-Synth	sp16-v0.4.4-sp16.29	Reverie-0.4.4-sp16.29-SP-16.zip	b63ba66a1e052392d9280c745f35aed7e5b25f36d684c938e7788613b4a59e8c	c709565ba14be4410090e5bd5b84f3392781994c750b457cb2a66b4f11cf37f2	hdslave Reverie-docs
+Slink	0.9.28	hdslave/hdslave-Slink-Synth	v0.9.28	Slink-0.9.28-SP-16.zip	2e996a65dac069329fa7d875502e57d4ca0d3e01041feffd2f3c72aa00c6378a	88a0ae981c8c6f7ec458eb8fa46531744b984b8aaae1c88f6f9d2b444a8d765a	hdslave Slink-docs

@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <fstream>
 #include <random>
+#include <optional>
 #include <set>
 #include <system_error>
 
@@ -332,6 +334,11 @@ Result<void> AtomicWriter::carryOver(const Path& from, const std::function<bool(
     return stageFiles(from, {}, skip, true);
 }
 
+Result<void> AtomicWriter::copyOver(const Path& from, const std::function<bool(const Path&)>& skip)
+{
+    return stageFiles(from, {}, skip, false);
+}
+
 Result<void> AtomicWriter::copyFolder(const Path& from, const Path& folder)
 {
     if (folder.empty() || folder.is_absolute() || folder.lexically_normal().string().starts_with(".."))
@@ -386,6 +393,20 @@ Result<void> AtomicWriter::stageFiles(const Path& from, const Path& prefix, cons
     return {};
 }
 
+Result<void> AtomicWriter::linkIn(const Path& relativePath, const Path& source)
+{
+    if (! initError_.empty())
+        return Result<void>::failure("Could not save: " + initError_);
+    if (relativePath.is_absolute() || relativePath.lexically_normal().string().starts_with(".."))
+        return Result<void>::failure("Could not save: " + relativePath.string() + " is outside the bundle");
+    const auto dst = stagingFile(relativePath);
+    std::error_code linkError;
+    fs::create_hard_link(source, dst, linkError);
+    if (linkError) // FAT has no hard links: an ordinary copy (synced with the rest at commit)
+        return copyFile(source, dst);
+    return {};
+}
+
 Result<void> AtomicWriter::syncTree(const Path& folder)
 {
     std::vector<Path> folders;
@@ -424,6 +445,50 @@ Result<void> AtomicWriter::writeJournal(Step step)
     return {};
 }
 
+Result<void> AtomicWriter::commitNew()
+{
+    if (done_ || crashed_ || ! initError_.empty())
+        return Result<void>::failure("Cannot publish the staged folder", initError_);
+    if (auto r = syncTree(staging_); ! r)
+        return r;
+    if (present(bundle_))
+        return Result<void>::failure("The destination already exists", str(bundle_));
+    if (const auto e = renamePath(staging_, bundle_); ! e.empty())
+        return failure("publish", bundle_, e);
+    done_ = true;
+    return base::os::syncDirectory(str(bundle_.parent_path()));
+}
+
+Result<void> AtomicWriter::commitNewFile(const Path& name)
+{
+    if (! initError_.empty() || done_ || crashed_ || name.empty() || name != name.filename() ||
+        ! isPlainFile(staging_ / name))
+        return Result<void>::failure("Cannot publish the staged file", initError_);
+    const auto file = staging_ / name;
+    if (auto synced = base::os::syncFile(str(file)); ! synced)
+        return synced;
+    std::error_code ec;
+    fs::create_hard_link(file, bundle_, ec);
+    if (ec)
+    {
+        if (ec != std::errc::operation_not_permitted && ec != std::errc::not_supported)
+            return failure("publish", bundle_, ec.message());
+        // FAT has no hard links. Claim a fresh name exclusively before installing the completed file.
+        auto* reserved = std::fopen(str(bundle_).c_str(), "wbx");
+        if (reserved == nullptr)
+            return failure("reserve", bundle_, std::generic_category().message(errno));
+        std::fclose(reserved);
+        if (auto moved = base::os::replaceFile(str(file), str(bundle_)); ! moved)
+        {
+            fs::remove(bundle_, ec);
+            return moved;
+        }
+    }
+    erase(staging_);
+    done_ = true;
+    return base::os::syncDirectory(str(bundle_.parent_path()));
+}
+
 Result<void> AtomicWriter::commit()
 {
     if (done_ || crashed_)
@@ -441,6 +506,15 @@ Result<void> AtomicWriter::commit()
         return Result<void>::failure("Could not save: " + str(sealed) + " or " + str(backup) +
                                      " is left from an earlier save and cannot be removed");
 
+    std::optional<Step> syncFault;
+    const auto syncParent = [&](Step step) -> Result<void>
+    {
+        if (syncFault == step)
+            return failure("sync", parent, "Input/output error (simulated)");
+        if (auto result = base::os::syncDirectory(str(parent)); ! result)
+            return failure("sync", result.error());
+        return {};
+    };
     // Runs the fault hook of one step: true = stop now (the result is in `out`).
     Result<void> out;
     const auto injected = [&](Step step, const Path& from, const Path& to) -> bool
@@ -448,6 +522,9 @@ Result<void> AtomicWriter::commit()
         switch (fault(step))
         {
             case Fault::None: return false;
+            case Fault::SyncFail:
+                syncFault = step;
+                return false;
             case Fault::Torn:
                 if (isFolder(from))
                 {
@@ -483,7 +560,8 @@ Result<void> AtomicWriter::commit()
         return crashed_ ? out : (cleanup(), out);
     if (const auto e = renamePath(staging_, sealed); ! e.empty())
         return cleanup(), failure("rename", staging_, e);
-    syncFolder(parent);
+    if (auto r = syncParent(Step::Seal); ! r)
+        return cleanup(), r;
 
     // 2. move the old bundle aside
     const bool hadOld = present(bundle_);
@@ -495,7 +573,14 @@ Result<void> AtomicWriter::commit()
             return crashed_ ? out : (cleanup(), out);
         if (const auto e = renamePath(bundle_, backup); ! e.empty())
             return cleanup(), failure("move aside", bundle_, e);
-        syncFolder(parent);
+        if (auto r = syncParent(Step::MoveOld); ! r)
+        {
+            if (renamePath(backup, bundle_).empty())
+                cleanup();
+            else
+                crashed_ = true; // keep the journal and backup for recovery
+            return r;
+        }
     }
 
     // 3. install
@@ -511,8 +596,9 @@ Result<void> AtomicWriter::commit()
         return crashed_ ? out : (undoMove(), out);
     if (const auto e = renamePath(sealed, bundle_); ! e.empty())
         return undoMove(), failure("install", sealed, e);
-    syncFolder(parent);
-    done_ = true; // the new bundle is in place: from here on nothing is undone
+    done_ = true; // once installed, keep the old bundle and journal unless the rename is durable
+    if (auto r = syncParent(Step::Install); ! r)
+        return r;
 
     // 4. clean
     if (hadOld)
@@ -580,7 +666,8 @@ Result<void> AtomicWriter::writeFileAtomically(const Path& target, std::span<con
         fs::remove(tmp, ec);
         return failure("replace", r.error());
     }
-    syncFolder(folder);
+    if (auto r = base::os::syncDirectory(str(folder)); ! r)
+        return failure("sync", r.error());
     return {};
 }
 

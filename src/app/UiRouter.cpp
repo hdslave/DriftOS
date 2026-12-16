@@ -100,10 +100,97 @@ void UiRouter::Values::setLock(std::string_view key, std::uint16_t scope, int st
         s->setLock(key, scope, step, value);
 }
 
+void UiRouter::Values::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture)
+{
+    if (edits.empty())
+        return;
+    auto* owner = find(edits.front().key);
+    bool shared = owner != nullptr;
+    for (std::size_t i = 1; shared && i < edits.size(); ++i)
+        shared = find(edits[i].key) == owner;
+    if (shared)
+        owner->setLocks(scope, edits, gesture);
+    else
+        gui::ParamSource::setLocks(scope, edits, gesture);
+}
+
+int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->lockEndOf(key, scope, step) : -1;
+}
+
+unsigned UiRouter::Values::lockEnds(std::string_view key) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->lockEnds(key) : 0;
+}
+
+void UiRouter::Values::setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode)
+{
+    if (auto* s = find(key))
+        s->setLockEnd(key, scope, step, mode);
+}
+
+void UiRouter::Values::setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode)
+{
+    if (auto* s = find(key))
+        s->setLockEnds(key, scope, steps, mode);
+}
+
 bool UiRouter::Values::columnDisabled(std::string_view key, std::uint16_t scope) const
 {
     const auto* s = find(key);
     return s != nullptr && s->columnDisabled(key, scope);
+}
+
+bool UiRouter::Values::liveOf(std::string_view key, std::uint16_t scope, float& value) const
+{
+    const auto* s = find(key);
+    if (s != nullptr && s->liveOf(key, scope, value))
+        return true;
+    // A layer with no keys of its own (spec() null) may still report live values of other keys: the catalogue's
+    // heard track values (app/views/track/TrackLive.cpp).
+    for (const auto* l : owned)
+        if (l != s && l->liveOf(key, scope, value))
+            return true;
+    return false;
+}
+
+std::uint32_t UiRouter::Values::liveSerial() const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerial();
+    for (const auto* l : owned)
+        sum += l->liveSerial();
+    return fallback != nullptr ? sum + fallback->liveSerial() : sum;
+}
+
+std::uint32_t UiRouter::Values::liveSerialOf(std::string_view key) const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerialOf(key);
+    for (const auto* l : owned)
+        sum += l->liveSerialOf(key);
+    return fallback != nullptr ? sum + fallback->liveSerialOf(key) : sum;
+}
+
+std::uint32_t UiRouter::Values::liveSerialAt(std::string_view key, std::uint16_t scope) const
+{
+    std::uint32_t sum = 0;
+    for (const auto& layer : layers)
+        sum += layer.second->liveSerialAt(key, scope);
+    for (const auto* l : owned)
+        sum += l->liveSerialAt(key, scope);
+    return fallback != nullptr ? sum + fallback->liveSerialAt(key, scope) : sum;
+}
+
+std::string_view UiRouter::Values::motionKey(std::string_view key, std::uint16_t scope) const
+{
+    const auto* s = find(key);
+    return s != nullptr ? s->motionKey(key, scope) : std::string_view {};
 }
 
 void UiRouter::frame(double nowMs) const

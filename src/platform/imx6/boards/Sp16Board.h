@@ -2,9 +2,9 @@
 // codec topology (which PCM and which TDM slots carry each port), the analog filter loop and the screen.
 //
 // Audio (one 44.1 kHz domain, 22.5792 MHz; sp16-emulator docs/audio-jack-map.md, v1 MIX-032):
-//   hw:ak4458audio,0  AUD4 TDM, 16 channels S16_LE in 8 two-channel DAC slots where only the even channel carries
-//                     audio: MAIN = 12/14 (grade O, observed), OUT 3-4 = 8/10, OUT 5-6 = 4/6 (grade I, inferred),
-//                     OUT 7-8 = 0/2; the odd channels are padding written as 0. The setting audio_map corrects the
+//   hw:ak4458audio,0  AUD4 TDM, eight 32-bit DAC words sent as 16 S16_LE channels, high half first.
+//                     MAIN = 12/14 (observed), OUT 3-4 = 8/10, OUT 5-6 = 4/6 (inferred),
+//                     OUT 7-8 = 0/2; odd channels carry the low halves. The setting audio_map corrects the
 //                     slots without a rebuild ("out34:8/10,out56:4/6").
 //   hw:ak4452audio,0  AUD5 PHONES playback S24_LE (−6 dB fixed gain, F111) + LINE IN capture (AK5386) S24_LE; the
 //                     clock master for AUD6.

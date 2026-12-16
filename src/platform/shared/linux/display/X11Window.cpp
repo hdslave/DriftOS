@@ -145,6 +145,12 @@ base::Result<std::unique_ptr<X11Window>> X11Window::open(const X11WindowOptions&
             XFree(hints);
         }
         XStoreName(x->dpy, x->win, o.title.c_str());
+        if (! o.appId.empty())
+        {
+            auto appId = o.appId;
+            XClassHint hint {appId.data(), appId.data()};
+            XSetClassHint(x->dpy, x->win, &hint);
+        }
         const Atom utf8 = XInternAtom(x->dpy, "UTF8_STRING", False);
         XChangeProperty(x->dpy, x->win, XInternAtom(x->dpy, "_NET_WM_NAME", False), utf8, 8, PropModeReplace,
                         reinterpret_cast<const unsigned char*>(o.title.c_str()), static_cast<int>(o.title.size()));

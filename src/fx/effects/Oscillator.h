@@ -71,6 +71,25 @@ public:
 
     // n samples of L and R (any n >= 0).
     void process(float* l, float* r, int n) noexcept;
+    // Chorus and Flanger only. Keep live delay edits separate from the oscillator's phase and 50 Hz filter.
+    struct DelayGlide
+    {
+        struct Pair
+        {
+            float x = 0.0f, y = 0.0f, targetX = 0.0f, targetY = 0.0f;
+            int remaining = -1; // apply initial values immediately after activation or sleep
+            void set(float a, float b, int frames) noexcept;
+        };
+        Pair depth, phase;
+    };
+    void processDelay(float* l, float* r, int n, DelayGlide& glide) noexcept;
+    // Moves the oscillator on by `frames` samples without computing them, as if process() had run that long: the
+    // phase jumps to where it would be, and the 50 Hz smoother to its steady state there (the sine, in closed form;
+    // another waveform with smoothing on runs its last kSettleFrames for real). The phase is computed exactly, so it
+    // can differ slightly from a long run of process(), which rounds as it goes. The random waveform and a held
+    // oscillator do not move. Real-time safe: a few libm calls, as resetPhase.
+    static constexpr int kSettleFrames = 512;
+    void advance(std::int64_t frames) noexcept;
 
     int wave() const noexcept { return wave_; }
     float frequency() const noexcept { return freq_; }
@@ -83,7 +102,8 @@ private:
     void resync() noexcept;
     float fetch() noexcept;
     void holdValues(float& l, float& r) const noexcept;
-    void runSine(float* l, float* r, int n) noexcept;
+    template <bool quadrature> void runSine(float* l, float* r, int n) noexcept;
+    void countFrames(int n) noexcept;
     void runTriangle(float* l, float* r, int n) noexcept;
     void runSaw(float* l, float* r, int n) noexcept;
     void runPulse(float* l, float* r, int n) noexcept;

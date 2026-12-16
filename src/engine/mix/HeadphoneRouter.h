@@ -17,6 +17,8 @@
 //              source that is fading out lets the fade-out finish and leaves the selector at gain 0 until the next
 //              change — reproduced only with setReferenceQuirk(true) (FX-052 reference profile); the app fades back in
 //              from the gain reached instead.
+//   phones-only the preview with PREVIEW MONITOR = HEADPHONES (MonitorBuses::phonesL / phonesR) is added at unity, with
+//              no gate: the master never carries it.
 //   monitors   preview + metronome (the aux bus) and the input monitor are added at unity (MIX-041), each behind a
 //              44-sample gate (the research MuteSmoother(44), F210) that is closed while the cue is MASTER (the master
 //              already carries them in the app). App: the audible cue decides; reference profile: the selected
@@ -47,6 +49,10 @@ struct MonitorBuses
     const float* auxR = nullptr;
     const float* inputL = nullptr; // the input monitor (InputMonitor)
     const float* inputR = nullptr;
+    // Only the headphones' (BlockBuffers::phonesAux: the preview with PREVIEW MONITOR = HEADPHONES): added at unity
+    // whatever the cue, MASTER included, since the master does not carry it.
+    const float* phonesL = nullptr;
+    const float* phonesR = nullptr;
 };
 
 // The cue the headphones play for `requested` in `mode` (MIX-040 lists; our correction of an invalid cue).

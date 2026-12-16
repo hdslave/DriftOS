@@ -122,3 +122,15 @@ TEST_CASE("transport.tap: 500 ms taps give 120.0 BPM from the second tap; 2 s wi
     CHECK(tap.taps() == 1);
     CHECK(tap.tap(6101.0).value() == 120.0);
 }
+
+TEST_CASE("OFF SET: 1/48 step a unit, ±47; an earlier build's 1/24-step value doubles within it", "[musictime]")
+{
+    static_assert(mt::kOffsetsPerStep == 48 && mt::kMaxOffset == 47);
+    CHECK(mt::offsetFrom24ths(0) == 0);
+    CHECK(mt::offsetFrom24ths(1) == 2);
+    CHECK(mt::offsetFrom24ths(-11) == -22);
+    CHECK(mt::offsetFrom24ths(23) == 46);
+    CHECK(mt::offsetFrom24ths(24) == 47); // a whole step is one 1/48 more than the knob reaches
+    CHECK(mt::offsetFrom24ths(-24) == -47);
+    CHECK(mt::offsetFrom24ths(5.5) == 11); // a lock's value need not be whole
+}

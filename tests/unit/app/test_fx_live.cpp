@@ -2,12 +2,17 @@
 // shows (FxMeteredSlot) and view "fx.live" reads its peaks and telemetry back from the UiFeed (the visual zone's
 // IN / OUT / GR bars, the duck dot, the LIMIT LED). Without an engine there is no live view.
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
+#include "engine/Engine.h"
+#include "engine/fx/FxSlotBank.h"
 #include "engine/fx/FxSlotState.h"
+#include "fx/EffectRegistryOrder.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxView.h"
 #include "model/Project.h"
@@ -15,6 +20,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 namespace
@@ -32,7 +38,7 @@ struct Rig
     std::array<const float*, engine::Engine::kInputs> in {};
     double now = 0;
 
-    Rig()
+    explicit Rig(std::unique_ptr<model::Project> project = nullptr) : bus(std::move(project))
     {
         bus.setApplyHook([this](const edit::ChangeSet& c, const model::Project& pr) { host.sync().apply(c, pr); });
         host.sync().installProject(bus.project());
@@ -108,6 +114,53 @@ TEST_CASE("fx live: fx.meter meters the panel's slot and fx.live reads it back f
     CHECK(r.live()->valid);
 }
 
+TEST_CASE("Ducker: DEPTH edits only gain and the source outline follows stopped pad hits", "[app][ducker][fx]")
+{
+    Rig r;
+    app::GuiHost gui {r.bus, &r.host, ""};
+    auto& shell = gui.shell();
+    shell.selectTrack(5);
+    REQUIRE(domain::selectFxType(r.bus, 0, 0, 4, model::EffectType::Ducker));
+    REQUIRE(domain::setFxOption(r.bus, 0, 0, 4, "type1", 0));
+    REQUIRE(shell.open("track.rack"));
+    gui::DrawList dl;
+    double now = 1000;
+    shell.frame(dl, now); // bind the meter and let the screen transition finish
+    const auto outline = [&]() -> std::uint32_t {
+        dl.clear();
+        shell.frame(dl, now);
+        for (const auto& cmd : dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.x == 96 && cmd.rect.w == 48)
+                return cmd.argb;
+        FAIL("Missing SOURCE outline");
+        return 0;
+    };
+    r.run(8);
+    now += 1000;
+    const auto unlit = outline();
+    engine::notes::NoteEvent ev;
+    ev.track = 0;
+    ev.velocity = 100;
+    REQUIRE(r.host.engine().router().push(ev));
+    r.run(20);
+    now += 30;
+    CHECK(shell.dirty(now));
+    CHECK(outline() != unlit);
+    r.run(100);
+    now += 145;
+    CHECK(shell.dirty(now));
+    CHECK(outline() == unlit);
+
+    const auto& effect = domain::fxSlotOf(r.bus.project(), 0, 0, 4);
+    const auto& playback = r.bus.project().scenes[0].tracks[4].playback;
+    const auto pitch = playback.pitchCents;
+    const auto depth = effect.params[5];
+    gui.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob6, -4}, ++now);
+    r.bus.flush();
+    CHECK(effect.params[5] < depth);
+    CHECK(playback.pitchCents == pitch);
+}
+
 TEST_CASE("fx live: no engine, no live view", "[app][fx]")
 {
     edit::CommandBus bus;
@@ -117,4 +170,118 @@ TEST_CASE("fx live: no engine, no live view", "[app][fx]")
     app::registerTrackArea(router, ctx);
     CHECK_FALSE(router.command({"fx.meter", 0, 0, 0}));
     CHECK(router.view("fx.live") == nullptr);
+}
+
+TEST_CASE("fx live: an insert knob's live value is what its effect hears now, for the engine's selected track",
+          "[app][fx][fx-live]")
+{
+    Rig r;
+    const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+    REQUIRE(sel != nullptr);
+    const int comp = choiceOf(*sel, "compressor");
+    REQUIRE(comp > 0);
+    REQUIRE(r.cmd("fx.select", 0, 0, comp)); // FX1 of track 1 (scene 1): the selected track without a shell
+    REQUIRE(r.cmd("fx.select", 1, 0, comp)); // ... and its FX2
+    r.run(4);
+    const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
+    REQUIRE(slots != nullptr);
+    const auto key = slots->slots[0].columns[0], key2 = slots->slots[1].columns[0];
+    REQUIRE(! key.empty());
+    REQUIRE(! key2.empty());
+    auto& values = r.router.values();
+    constexpr std::uint16_t scope = 0; // scene 1, track 1
+    float v = -1.0f;
+    REQUIRE(values.liveOf(key, scope, v)); // a live parameter, not moved: the knob's own value
+    CHECK(v == values.get(key, scope));
+    CHECK_FALSE(values.liveOf("track.mute", scope, v)); // neither an FX knob nor a heard track value
+    const auto serial = values.liveSerial();
+    const auto knobSerial = values.liveSerialOf(key), volumeSerial = values.liveSerialOf("track.volume");
+    const auto fx2Serial = values.liveSerialOf(key2);
+
+    // A step lock on every knob of FX1 (as the sequencer applies one; the engine is not running here).
+    auto& bank = r.host.engine().fx();
+    engine::fxbank::FxStepLocks lk;
+    lk.type[0] = static_cast<std::int8_t>(fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "compressor"));
+    lk.mask[0] = 0x3F;
+    for (auto& x : lk.value[0])
+        x = 0.9f;
+    bank.applyStepLocks(0, lk);
+    for (int i = 0; i < 3; ++i) // the live values are polled ≈ 30 times a second
+        r.run(1);
+    CHECK(values.liveSerial() != serial);
+    CHECK(values.liveSerialOf(key) != knobSerial);
+    CHECK(values.liveSerialOf("track.volume") == volumeSerial); // MIXER and HOME do not redraw for an FX knob
+    CHECK(values.liveSerialOf(key2) == fx2Serial);             // nor the FX2 page for FX1's
+    CHECK(values.liveSerialAt(key2, scope) == fx2Serial);
+    int moved = 0;
+    for (const auto k : slots->slots[0].columns)
+        if (! k.empty() && values.liveOf(k, scope, v))
+        {
+            CHECK(v == Catch::Approx(0.9f));
+            moved += values.get(k, scope) != Catch::Approx(0.9f) ? 1 : 0;
+        }
+    CHECK(moved > 0);
+    CHECK_FALSE(values.liveOf(key, 1, v));          // track 2: the engine reports the selected track only
+    CHECK_FALSE(values.liveOf(key, 1u << 4, v));    // scene 2: the engine plays scene 1
+
+    bank.applyStepLocks(0, engine::fxbank::FxStepLocks {}); // the next trigger without a lock
+    // A continuous knob glides back from its lock (lock end modes) and the live value follows it there.
+    for (int i = 0; i < 3 + engine::fxbank::FxSlotBank::kGlideBlocks; ++i)
+        r.run(1);
+    REQUIRE(bank.glideMask(0) == 0u);
+    REQUIRE(values.liveOf(key, scope, v));
+    CHECK(v == values.get(key, scope));
+}
+
+TEST_CASE("fx live: an FX knob's motion lane moves its live value while it plays", "[app][fx][fx-live][motion]")
+{
+    struct Case
+    {
+        int slot; // FxSlot order: FX1, FX2, SEND, MASTER, FX3
+        const char* key;
+    };
+    for (const auto& c : {Case {0, "fx1.p1"}, Case {1, "fx2.p1"}, Case {4, "fx3.p1"}})
+    {
+        CAPTURE(c.key);
+        auto project = model::newProject();
+        model::MotionLane lane; // the insert's first knob on track 1 at 0.9 throughout
+        lane.param = c.key;
+        lane.pattern = 0;
+        lane.points = {{0.0, 0.9, {}}};
+        project->scenes[0].tracks[0].motion.push_back(lane);
+        Rig r(std::move(project));
+        const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+        REQUIRE(sel != nullptr);
+        const int comp = choiceOf(*sel, "compressor");
+        REQUIRE(comp > 0);
+        REQUIRE(r.cmd("fx.select", c.slot, 0, comp)); // track 1 (scene 1): the selected track without a shell
+        r.run(4);
+        const auto* slots = static_cast<const gui::screens::FxSlotsView*>(r.router.view("fx.slots"));
+        REQUIRE(slots != nullptr);
+        auto& values = r.router.values();
+        constexpr std::uint16_t scope = 0;
+        // The knobs whose effect hears 0.9 while their own value is another.
+        const auto moved = [&] {
+            int n = 0;
+            for (const auto k : slots->slots[static_cast<std::size_t>(c.slot)].columns)
+                if (float v = 0; ! k.empty() && values.liveOf(k, scope, v))
+                    n += v == Catch::Approx(0.9f).margin(0.002) && values.get(k, scope) != Catch::Approx(0.9f) ? 1 : 0;
+            return n;
+        };
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(moved() == 0); // stopped: the lane does not play
+        const auto serial = values.liveSerial();
+
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(values.liveSerial() != serial);
+        CHECK(moved() == 1); // the lane's knob: its marker follows the recording
+
+        REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
+        for (int i = 0; i < 3; ++i)
+            r.run(4);
+        CHECK(moved() == 0);
+    }
 }

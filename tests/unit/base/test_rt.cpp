@@ -1,3 +1,4 @@
+#include "base/os/Memory.h"
 #include "base/rt/MpscQueue.h"
 #include "base/rt/ObjectSwap.h"
 #include "base/rt/RealtimeContract.h"
@@ -9,6 +10,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <atomic>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -203,4 +205,23 @@ TEST_CASE("Realtime contract: allocations on a marked thread are seen")
     }
     REQUIRE(violationCount() >= before + 2);
     setAbortOnViolation(true);
+}
+
+TEST_CASE("os.memory: lockModuleMemory rejects null and non-module addresses safely", "[base][os]")
+{
+    CHECK_FALSE(base::os::currentMemoryLocked());
+    CHECK_FALSE(base::os::lockModuleMemory(nullptr));
+    int stackVar = 0;
+    CHECK_FALSE(base::os::lockModuleMemory(&stackVar));
+}
+
+TEST_CASE("MpscQueue: neighboring sequence numbers across both counter boundaries", "[queue]")
+{
+    constexpr std::size_t lastPositive = std::numeric_limits<std::ptrdiff_t>::max();
+    constexpr std::size_t last = std::numeric_limits<std::size_t>::max();
+    using base::rt::detail::sequenceDistance;
+    STATIC_REQUIRE(sequenceDistance(lastPositive, lastPositive + 1) == -1);
+    STATIC_REQUIRE(sequenceDistance(lastPositive + 1, lastPositive) == 1);
+    STATIC_REQUIRE(sequenceDistance(last, 0) == -1);
+    STATIC_REQUIRE(sequenceDistance(0, last) == 1);
 }

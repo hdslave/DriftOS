@@ -4,16 +4,17 @@
     tools/gen/gen_atlas.py [--out resources/atlas] [--scale 0.625 --scale 1]
 
 Inputs: the text styles of resources/design/tokens.json (font.style.*: size, weight, tracking, tnum), the Inter
-subsets and the DejaVu symbol subset of resources/fonts and the code points of src/gui/render/Charset.h. Output: v1's
-atlas format 4, with the base and Classic styles in the order GlyphAtlas::loadBytes reads.
+subsets and the DejaVu symbol subset of resources/fonts and the code points of src/gui/render/Charset.h. Output:
+atlas format 5, with the base and Classic styles in the order GlyphAtlas::loadBytes reads.
 
 Rasterisation follows v1's atlas builder: one face per weight (Light ≤ 350, Regular
 < 450, Medium < 550, SemiBold), the em at style.size × scale px, the symbol font for code points Inter lacks, unhinted
-float advances plus tracking, tabular digits centred in the widest digit's cell, a 1 px margin around the ink, shelf
+float advances, font kerning for printable ASCII, tabular digits centred in the widest cell, a 1 px ink margin, shelf
 packing tallest first. Glyphs are drawn 8× supersampled by FreeType (Pillow) and box-filtered down, which gives the
 plain area coverage of v1's path fill.
 """
 import argparse
+from functools import cached_property
 import json
 import math
 import re
@@ -26,18 +27,17 @@ ROOT = Path(__file__).resolve().parents[2]
 STYLE_ORDER = ["caption", "label", "body", "body-strong", "title", "value-s", "value", "value-l", "display"]
 DIRECT_FIRST, DIRECT_LAST = 0x20, 0x17F
 SS = 8  # supersampling factor
-GENERATOR = b"gen_atlas.py 2"
-# Classic panel type: lighter interface labels, more open spacing and compact numeric readouts.
+GENERATOR = b"gen_atlas.py 3"
+KERN_FIRST, KERN_LAST = 0x20, 0x7E
+KERN_COUNT = KERN_LAST - KERN_FIRST + 1
+KERN_UNITS = 256  # signed adjustments in fractions of an em
+# Classic keeps lighter weights and slightly narrower large readouts. Letter spacing is shared across themes.
 CLASSIC_STYLES = {
-    "caption": {"weight": 400, "tracking": 0.065},
-    "label": {"weight": 400, "tracking": 0.045},
-    "body": {"weight": 400, "tracking": 0.015},
-    "body-strong": {"weight": 500, "tracking": 0.028},
-    "title": {"weight": 400, "tracking": 0.022},
-    "value-s": {"weight": 500, "tracking": 0.02},
-    "value": {"weight": 400, "tracking": 0.025, "width": 0.92},
-    "value-l": {"weight": 400, "tracking": 0.025, "width": 0.92},
-    "display": {"weight": 400, "tracking": 0.018, "width": 0.92},
+    "caption": {"weight": 400},
+    "label": {"weight": 400},
+    "value": {"weight": 400, "width": 0.96},
+    "value-l": {"weight": 400, "width": 0.96},
+    "display": {"weight": 400, "width": 0.96},
 }
 FACES = {"light": "Inter-Light.subset.ttf", "regular": "Inter-Regular.subset.ttf",
          "medium": "Inter-Medium.subset.ttf", "semibold": "Inter-SemiBold.subset.ttf"}
@@ -116,6 +116,22 @@ class Face:
         """Unhinted advance: measured at the em size in font units (exact integers), scaled."""
         return self.font(self.upm).getlength(ch) * px / self.upm
 
+    @cached_property
+    def kern_pairs(self) -> list:
+        """Shape pairs at the em size and keep their advance corrections in em units."""
+        font = ImageFont.truetype(str(self.path), size=self.upm, layout_engine=ImageFont.Layout.RAQM)
+        ordinary = ["-liga", "-clig", "-calt"]
+        plain = [*ordinary, "-kern"]
+        pairs = []
+        for left in range(KERN_FIRST, KERN_LAST + 1):
+            for right in range(KERN_FIRST, KERN_LAST + 1):
+                text = chr(left) + chr(right)
+                shift = font.getlength(text, features=ordinary) - font.getlength(text, features=plain)
+                if shift:
+                    index = (left - KERN_FIRST) * KERN_COUNT + right - KERN_FIRST
+                    pairs.append((index, shift / self.upm, any(c.isdigit() for c in text)))
+        return pairs
+
     def x_height(self, px: float) -> float:
         _, top, _, _ = self.font(px * SS).getbbox("x", anchor="ls")
         return -top / SS
@@ -163,7 +179,7 @@ def face_for_weight(w: int) -> str:
 
 def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) -> bytes:
     pending = []  # (style, cp, img, left, top, advance, present)
-    metrics = []
+    metrics, kerning = [], []
     for s, st in enumerate(styles):
         px = st["size"] * scale
         face = faces[face_for_weight(st["weight"])]
@@ -187,7 +203,11 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
                 add(cp)
         for cp in syms:
             add(cp)
-        if "tnum" in st.get("features", ""):
+        tabular = "tnum" in st.get("features", "")
+        kern = [(index, round(shift * width * KERN_UNITS)) for index, shift, has_digit in face.kern_pairs
+                if not (tabular and has_digit)]
+        kerning.append([(index, shift) for index, shift in kern if shift])
+        if tabular:
             digits = [p for p in pending[first:] if ord("0") <= p[1] <= ord("9")]
             widest = max(p[5] for p in digits)
             for p in digits:
@@ -237,7 +257,7 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
     key_src += json.dumps(styles, sort_keys=True).encode() + repr((ranges, syms)).encode()
 
     out = bytearray(b"SXATLAS\0")
-    out += struct.pack("<IIQfii", 4, 0x01020304, fnv(bytes(key_src)), scale, width, height)
+    out += struct.pack("<IIQfii", 5, 0x01020304, fnv(bytes(key_src)), scale, width, height)
     for m in metrics:
         out += struct.pack("<4f", *m)
     for s in range(len(styles)):
@@ -246,6 +266,9 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
         out += struct.pack("<I", len(sym[s]))
         for cp, g in sym[s]:
             out += struct.pack("<I4H3f", cp, *g)
+        out += struct.pack("<I", len(kerning[s]))
+        for index, shift in kerning[s]:
+            out += struct.pack("<Hb", index, shift)
     out += atlas.tobytes()
     out += struct.pack("<Q", fnv(bytes(out)))
     return bytes(out)
@@ -259,7 +282,7 @@ def main():
     a = ap.parse_args()
     tokens = json.loads(Path(a.tokens).read_text())
     styles = [tokens["font"]["style"][k] for k in STYLE_ORDER]
-    styles += [{**tokens["font"]["style"][k], **CLASSIC_STYLES[k]} for k in STYLE_ORDER]
+    styles += [{**tokens["font"]["style"][k], **CLASSIC_STYLES.get(k, {})} for k in STYLE_ORDER]
     fonts = ROOT / "resources/fonts"
     faces = {k: Face(fonts / v) for k, v in FACES.items()}
     symbols = Face(fonts / SYMBOLS)

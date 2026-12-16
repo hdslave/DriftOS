@@ -13,10 +13,12 @@
 // Cost on the message thread: one copy of the model into the snapshot (≈ 1.2 MB).
 #pragma once
 
+#include "base/Limits.h"
 #include "base/Result.h"
 #include "base/threads/ThreadMap.h"
 #include "edit/CommandBus.h"
 
+#include <bitset>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -40,11 +42,20 @@ public:
         const base::threads::ThreadMap* threads = nullptr; // the Worker role's scheduling (null: inherited)
     };
 
+    // A new snapshot gives defaulted chunks valid checksums again. Keep the restriction on
+    // saving over the original through later restarts, until the user saves a new copy.
+    struct Protection
+    {
+        std::bitset<1 + base::kScenes> damagedChunks {};
+        bool readOnly = false;
+    };
+
     struct Header
     {
         std::string name;
         std::filesystem::path project; // the bundle the copy belongs to ("" for a project never saved)
         std::uint32_t base = 0;        // stampOf(project) when the edits started
+        Protection protection {};
     };
 
     Autosave(edit::CommandBus& bus, Config config);
@@ -57,13 +68,16 @@ public:
     void setIdleInterval(double ms) noexcept { config_.idleIntervalMs = ms; }
     // The project being edited (after new / open / save as / rename). The next copy is complete.
     void setTarget(std::string name, std::filesystem::path bundle);
+    void setProtection(Protection protection) noexcept { protection_ = protection; }
 
     void tick(double nowMs, bool playing); // message thread
     bool writeNow();                       // starts a write; false when nothing is unsaved or one runs
     base::Result<void> writeBlocking();    // waits for a write in flight, then writes on the caller if needed
     void waitForWrite();                    // finish the current write, keeping pending edits
     void refreshBase();                     // a maintenance edit changed the saved bundle
-    void onSaved();                        // the user saved the bundle: the copy is stale
+    // The user saved the bundle: the copy is stale. `since`: chunks edited after the save's snapshot (a background
+    // save), still unsaved, so the next copy holds them.
+    void onSaved(const edit::DirtyChunks& since = {});
 
     bool busy() const noexcept { return job_ != nullptr; }
     int writes() const noexcept { return writes_; }
@@ -94,6 +108,7 @@ private:
     std::string name_ = "untitled";
     std::filesystem::path bundle_;
     std::uint32_t base_ = 0;
+    Protection protection_ {};
     std::shared_ptr<Job> job_;
     bool enabled_ = true;
     int writes_ = 0;

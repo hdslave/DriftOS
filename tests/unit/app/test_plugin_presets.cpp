@@ -46,7 +46,7 @@ constexpr const char* kTestSynth = "test.synth.clap";
 void makePlugin(edit::CommandBus& bus, app::EngineHost& audio, int track, const std::string& id)
 {
     bus.execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                 base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {track}),
+                                                 base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{track}),
                                                  static_cast<double>(model::TrackType::Plugin)));
     audio.engine().router().setTrackParam(0, track, engine::notes::TrackField::Type,
                                           static_cast<float>(model::TrackType::Plugin));
@@ -58,7 +58,7 @@ struct Rig
     fs::path dir = fs::path(base::os::tempDirectory()) / ("plugin-presets-" + std::to_string(base::os::processId()));
     fs::path clapDir = dir / "clap", bundle = dir / "Song.sixteen", presets = dir / "Presets" / "Plugins";
     plugin::clap::DsoRegistry libraries;
-    app::EngineHost engine {2, 0, 44100.0};
+    app::EngineHost engine{2, 0, 44100.0};
     edit::CommandBus ownBus;
     edit::CommandBus* bus = &ownBus;
     std::function<fs::path()> where = [this] { return bundle; };
@@ -75,12 +75,13 @@ struct Rig
     std::unique_ptr<app::PluginHost> host()
     {
         app::PluginHost::Options o;
-        plugintest::setProbe(o.scan, CLAP_PROBE_TOOL);
+        o.scan.probeExe = CLAP_PROBE_TOOL;
         o.scan.workDir = dir.string();
         o.searchPaths = {clapDir.string()};
         o.background = false;
         o.autosaveMs = 1u << 30; // only the saves the test asks for
         o.presetsFolder = presets.string();
+        o.sessionFolder = (dir / "session").string();
         return std::make_unique<app::PluginHost>(libraries, engine.bridge(), 44100.0, *bus, where, o);
     }
     void blocks(int n = 2)
@@ -186,9 +187,20 @@ TEST_CASE("plugin presets: USER A to Z, then FACTORY; INIT when the plug-in has 
     REQUIRE(page.source().save(token, "alpha", false, why) == Saved::Done);
     items = listOf(page.source(), token);
     REQUIRE(items.size() == 5);
-    CHECK(items[0].name == "Zed"); // byte order, as PR #16 listed them
+    CHECK(items[0].name == "alpha"); // A to Z, ASCII case ignored (presets::PresetFiles::names)
+    {
+        // The PRESET card: the slot names the preset saved last, unmodified (the state it records is the file's).
+        gui::PresetInfo info;
+        REQUIRE(page.source().info(info));
+        CHECK(info.name == "alpha");
+        CHECK(info.origin == gui::PresetKind::User);
+        CHECK_FALSE(info.modified);
+        CHECK(info.target == "EXAMPLE SYNTH");
+        CHECK(items[0].current);
+        CHECK(rig.bus->undoLabel() == "SAVE PRESET");
+    }
     CHECK(items[0].kind == Kind::User);
-    CHECK(items[1].name == "alpha");
+    CHECK(items[1].name == "Zed");
     CHECK(items[2].name == "Init");
     CHECK(items[2].kind == Kind::Factory);
 
@@ -262,6 +274,13 @@ TEST_CASE("plugin presets: a bundled preset loads on a fresh instance as one und
     CHECK(host->tracks().ref(0, 0)->stateFile == padState); // in the store already
     host->frame(now += 16, 0, -1);
     CHECK(host->tracks().node(0, 0) == after); // the project change does not mount it again
+    CHECK(rig.slot().mark.name == "Soft Pad"); // the PRESET card's name, origin and snapshot
+    CHECK(rig.slot().mark.origin == model::PresetOrigin::Factory);
+    CHECK(rig.slot().mark.snapshot == padState);
+    gui::PresetInfo info;
+    REQUIRE(page.source().info(info));
+    CHECK(info.name == "Soft Pad");
+    CHECK_FALSE(info.modified);
     items = listOf(page.source(), token);
     CHECK(items[static_cast<std::size_t>(indexOf(items, "Soft Pad"))].current);
     CHECK_FALSE(items[static_cast<std::size_t>(indexOf(items, "Init"))].current);
@@ -281,6 +300,12 @@ TEST_CASE("plugin presets: a bundled preset loads on a fresh instance as one und
     CHECK(rig.slot().state == padState);
     CHECK(live(*host).value(sp16example::Attack) == 600.0);
     CHECK(host->tracks().ref(0, 0)->presetRef == "plugin:pad");
+    // A turn after it: the card says modified ("*").
+    REQUIRE(page.command("plugin.turn", 1, 3, 0));
+    settle(rig, *host, now);
+    REQUIRE(page.source().info(info));
+    CHECK(info.name == "Soft Pad");
+    CHECK(info.modified);
     fs::remove_all(rig.dir);
 }
 
@@ -316,8 +341,7 @@ TEST_CASE("plugin presets: legacy parameter text loads after a plug-in adds nati
     REQUIRE(presets.load(*slot, entries[0]));
     settle(rig, *host, now);
     CHECK(live(*host).value(1) == 0.75);
-    const plugin::clap::StateStore store((rig.bundle / "plugins").string());
-    const auto state = store.get(rig.slot().state);
+    const auto state = host->store().get(rig.slot().state);
     REQUIRE(state);
     CHECK(valueIn(rig.libraries, (rig.clapDir / "synth.clap").string(), kTestSynth, state.value(), 1) == 0.75);
     REQUIRE(rig.bus->undo());
@@ -456,7 +480,8 @@ TEST_CASE("plugin presets: a list made for one plug-in does not act on another",
     fs::remove_all(rig.dir);
 }
 
-TEST_CASE("plugin presets: a project without a bundle holds the states; undo works; its first SAVE stores them",
+TEST_CASE("plugin presets: a project without a bundle keeps the states in the session; undo works, also after its "
+          "first SAVE",
           "[app][plugin][presets][unsaved]")
 {
     Rig rig;
@@ -469,7 +494,7 @@ TEST_CASE("plugin presets: a project without a bundle holds the states; undo wor
     rig.bus = &doc.bus();
     rig.where = [&doc] { return doc.bundle(); };
     auto host = rig.host();
-    doc.setBeforeSave([&host](const fs::path& b) { return host->saveFor(b); });
+    host->attach(doc);
     Page page(*rig.bus, *host);
     makePlugin(*rig.bus, rig.engine, 0, kSynth);
     host->frame(0, 0, -1);
@@ -496,14 +521,17 @@ TEST_CASE("plugin presets: a project without a bundle holds the states; undo wor
     REQUIRE_FALSE(doc.saveAs(failed));
     CHECK_FALSE(fs::exists(failed));
     CHECK(doc.bundle().empty());
+    // The first SAVE: the bundle gets the state the project names; the one undo brings back stays in the session
+    // store, so undo works after it too.
     REQUIRE(doc.save().ok());
-    const plugin::clap::StateStore store((doc.bundle() / "plugins").string());
-    CHECK(store.get(lead));
-    CHECK(store.get(mine));
+    const plugin::clap::StateStore bundle((doc.bundle() / "plugins").string());
+    CHECK(bundle.get(lead));
+    CHECK_FALSE(bundle.get(mine));
+    CHECK(host->store().get(mine));
     REQUIRE(rig.bus->undo());
     settle(rig, *host, now);
     CHECK(live(*host).value(sp16example::Cutoff) == 777.0);
-    doc.setBeforeSave({});
+    host->detach(doc);
     fs::remove_all(rig.dir);
 }
 TEST_CASE("plugin presets: after SAVE AS, undo of a preset load and a plug-in kept under another type find their "
@@ -519,7 +547,7 @@ TEST_CASE("plugin presets: after SAVE AS, undo of a preset load and a plug-in ke
     rig.bus = &doc.bus();
     rig.where = [&doc] { return doc.bundle(); };
     auto host = rig.host();
-    doc.setBeforeSave([&host](const fs::path& b) { return host->saveFor(b); });
+    host->attach(doc);
     Page page(*rig.bus, *host);
     makePlugin(*rig.bus, rig.engine, 0, kSynth);
     makePlugin(*rig.bus, rig.engine, 1, kSynth);
@@ -538,7 +566,7 @@ TEST_CASE("plugin presets: after SAVE AS, undo of a preset load and a plug-in ke
     settle(rig, *host, now);
     REQUIRE(doc.save().ok());
     rig.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::TrackType,
-                                                      base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {1}),
+                                                      base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{1}),
                                                       static_cast<double>(model::TrackType::Sample)));
     settle(rig, *host, now);
     REQUIRE_FALSE(host->tracks().mounted(0, 1));
@@ -552,7 +580,7 @@ TEST_CASE("plugin presets: after SAVE AS, undo of a preset load and a plug-in ke
     settle(rig, *host, now);
     REQUIRE(host->tracks().live(0, 0));
     CHECK(live(*host).value(sp16example::Cutoff) == 777.0);
-    doc.setBeforeSave({});
+    host->detach(doc);
     fs::remove_all(rig.dir);
 }
 TEST_CASE("plugin presets: CREATE NEW takes none of the project before's states into the new bundle",
@@ -567,7 +595,7 @@ TEST_CASE("plugin presets: CREATE NEW takes none of the project before's states 
     rig.bus = &doc.bus();
     rig.where = [&doc] { return doc.bundle(); };
     auto host = rig.host();
-    doc.setBeforeSave([&host](const fs::path& b) { return host->saveFor(b); });
+    host->attach(doc);
     Page page(*rig.bus, *host);
     makePlugin(*rig.bus, rig.engine, 0, kSynth);
     std::uint32_t now = 0;
@@ -598,7 +626,7 @@ TEST_CASE("plugin presets: CREATE NEW takes none of the project before's states 
     CHECK_FALSE(host->tracks().mounted(0, 0));
     REQUIRE(doc.save().ok()); // nor later: what it held went with it
     CHECK(states() == 0);
-    doc.setBeforeSave({});
+    host->detach(doc);
     fs::remove_all(rig.dir);
 }
 #endif

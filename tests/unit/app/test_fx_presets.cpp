@@ -17,12 +17,15 @@
 #include "engine/fx/FxSlotState.h"
 #include "engine/scene/SceneImage.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/FxView.h"
 #include "gui/screens/plugin/PluginPresets.h"
 #include "model/Project.h"
 #include "plugin/clap/StateFiles.h"
 #include "unit/plugin/PluginTestUtil.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
 
 #include <filesystem>
 
@@ -59,12 +62,13 @@ struct Rig
         fs::create_directories(bundle);
         fs::copy_file(fs::path(CLAP_FIXTURE_DIR) / "clap_effect_fixture.clap", clapDir / "effects.clap");
         app::PluginHost::Options o;
-        plugintest::setProbe(o.scan, CLAP_PROBE_TOOL);
+        o.scan.probeExe = CLAP_PROBE_TOOL;
         o.scan.workDir = dir.string();
         o.searchPaths = {clapDir.string()};
         o.background = false;
         o.autosaveMs = 1u << 30; // only the saves the test asks for
         o.presetsFolder = presets.string();
+        o.sessionFolder = (dir / "session").string();
         host = std::make_unique<app::PluginHost>(libraries, engine.bridge(), 44100.0, bus, [this] { return where; }, o);
         ctx.bus = &bus;
         ctx.plugins = host.get();
@@ -108,7 +112,7 @@ struct Rig
     }
     int gainIn(const std::string& stateId) const // the stored state's gain (the fixture's state is that one byte)
     {
-        auto st = plugin::clap::StateStore((where / "plugins").string()).get(stateId);
+        auto st = host->store().get(stateId);
         REQUIRE(st);
         REQUIRE(st.value().size() == 1);
         return static_cast<int>(st.value()[0]);
@@ -208,6 +212,59 @@ TEST_CASE("fx presets: a user preset saved from FX1 loads into FX2 as one undo s
     CHECK(rig.source(kFx2).save(token, "Other", false, why) == Saved::Failed);
 }
 
+TEST_CASE("rack preset lists stay bound to their effect and instance", "[device-rack][presets]")
+{
+    Rig rig;
+    const auto* view = static_cast<const gui::screens::FxPresetsView*>(rig.router->view("fx.presets"));
+    REQUIRE(view);
+    auto& browser = *view->slots[kFx1];
+    std::uint64_t oldToken = 0;
+    std::string why;
+    REQUIRE(domain::selectFxType(rig.bus, kFx1, 0, 0, model::EffectType::InsertDelay));
+    listOf(browser, oldToken);
+
+    SECTION("a new document contains the same built-in effect")
+    {
+        rig.bus.replaceProject(std::make_unique<model::Project>(rig.bus.project()));
+        CHECK(browser.save(oldToken, "Stale", false, why) == Saved::Failed);
+        why.clear();
+        CHECK_FALSE(browser.load(oldToken, 0, why));
+        CHECK(rig.fx(kFx1).preset.name.empty());
+    }
+    SECTION("an older built-in list cannot act on plug-in presets")
+    {
+        REQUIRE(domain::selectFxPlugin(rig.bus, kFx1, 0, 0, "test.stereo", "Gain", ""));
+        rig.settle();
+        std::uint64_t current = 0;
+        listOf(browser, current);
+        CHECK(current != oldToken);
+        CHECK(browser.save(oldToken, "Stale", false, why) == Saved::Failed);
+        CHECK_FALSE(rig.host->presets().users().exists("test.stereo", "Stale"));
+        REQUIRE(browser.save(current, "Current", false, why) == Saved::Done);
+        const auto items = listOf(browser, current);
+        const int item = indexOf(items, "Current");
+        REQUIRE(item >= 0);
+        why.clear();
+        CHECK_FALSE(browser.load(oldToken, item, why));
+        CHECK(browser.rename(oldToken, item, "Wrong", why) == Saved::Failed);
+        CHECK_FALSE(browser.remove(oldToken, item, why));
+        REQUIRE(rig.host->presets().users().exists("test.stereo", "Current"));
+        REQUIRE(browser.load(current, item, why));
+    }
+    SECTION("removing and restoring the same plug-in invalidates its old list")
+    {
+        REQUIRE(domain::selectFxPlugin(rig.bus, kFx1, 0, 0, "test.stereo", "Gain", ""));
+        rig.settle();
+        listOf(browser, oldToken);
+        REQUIRE(domain::selectFxType(rig.bus, kFx1, 0, 0, model::EffectType::Off));
+        rig.settle();
+        REQUIRE(rig.bus.undo());
+        rig.settle();
+        CHECK(browser.save(oldToken, "Stale", false, why) == Saved::Failed);
+        CHECK_FALSE(rig.host->presets().users().exists("test.stereo", "Stale"));
+    }
+}
+
 TEST_CASE("fx presets: an open EDITOR stays open across a preset load (on the new instance)",
           "[app][plugin][presets][fx]")
 {
@@ -264,8 +321,8 @@ TEST_CASE("fx presets: a preset reference alone mounts the slot again only witho
     CHECK(rig.host->fx().ref(0, master)->presetRef == "plugin:c");
 }
 
-TEST_CASE("fx presets: without a bundle the states are held until the first SAVE; SAVE has the queued turns, SAVE AS "
-          "takes the FX states along",
+TEST_CASE("fx presets: without a bundle the states are in the session store; SAVE has the queued turns, a save "
+          "takes the FX states the project names along",
           "[app][plugin][presets][fx][state]")
 {
     Rig rig;
@@ -281,12 +338,12 @@ TEST_CASE("fx presets: without a bundle the states are held until the first SAVE
     REQUIRE(rig.source(kFx1).load(token, static_cast<std::size_t>(indexOf(items, "INIT (parameter defaults)")), why));
     const auto init = rig.fx(kFx1).plugin.state;
     REQUIRE_FALSE(init.empty());
-    REQUIRE(rig.bus.undo()); // back to the state the load recorded (held in memory: no store yet)
+    REQUIRE(rig.bus.undo()); // back to the state the load recorded (in the session store: no bundle yet)
     rig.settle();
     CHECK(rig.live(kEngineFx1).value(kGain) == 80.0);
     const auto held = rig.fx(kFx1).plugin.state;
 
-    // The first SAVE: the held states go into its store, with a turn still queued in the live one.
+    // The first SAVE: the states are there, with a turn still queued in the live one.
     REQUIRE(rig.live(kEngineFx1).setValue(kGain, 45.0));
     rig.where = rig.bundle;
     REQUIRE(rig.host->saveFor(rig.bundle));
@@ -306,9 +363,16 @@ TEST_CASE("fx presets: without a bundle the states are held until the first SAVE
     const auto other = rig.dir / "Copy.sixteen";
     fs::create_directories(other);
     REQUIRE(rig.host->saveFor(other));
-    const plugin::clap::StateStore copy((other / "plugins").string());
-    CHECK(copy.get(rig.fx(kFx1).plugin.state));
-    CHECK(copy.get(kept));
+    const auto companions = rig.host->companions(rig.bus.project()); // what the save puts into the bundle
+    CHECK(companions.name == "plugins");
+    for (const auto& id : {rig.fx(kFx1).plugin.state, kept})
+    {
+        const auto file = plugin::clap::StateStore::fileNameOf(id);
+        const auto it = std::find_if(companions.files.begin(), companions.files.end(),
+                                     [&](const auto& f) { return f.first == file; });
+        REQUIRE(it != companions.files.end());
+        CHECK(fs::is_regular_file(it->second));
+    }
 }
 TEST_CASE("fx presets: after SAVE AS, undo finds the states it brings back in the new bundle",
           "[app][plugin][presets][fx][state][save]")

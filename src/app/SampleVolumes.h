@@ -23,6 +23,9 @@ inline constexpr const char* kStockFolder = "PIONEER DJ SAMPLER";
 inline constexpr const char* kStockFolderOld = "TORAIZ";
 inline constexpr const char* kInternalAlias = "$Ext:INTERNAL";
 
+// FILES offers the whole USB stick and only the sampler folder on internal storage.
+std::filesystem::path filesDriveRoot(const hal::Volume&);
+
 std::vector<services::library::Location> sampleLocations(std::span<const hal::Volume> volumes,
                                                          const std::filesystem::path& dataDir);
 } // namespace app

@@ -52,6 +52,7 @@ public:
     // The knob-strip bindings while this popup is open (UID-125); empty = the strip is dimmed under the scrim and the
     // encoders keep editing the screen behind.
     virtual std::span<const PopupBinding> bindings() const { return {}; }
+    virtual bool capturesPads() const { return false; }
     virtual bool swallowsEncoders() const { return false; } // a Modal binds the encoders itself
     virtual bool coversStrip() const { return false; }      // Dialog: the docked keyboard hides the strip
     virtual bool blocksHome() const { return false; }       // Progress: HOME ignored until done
@@ -62,6 +63,7 @@ public:
         return true;
     }
     virtual void cancel() { closed = true; } // BACK / HOME / click outside (when allowed)
+    virtual void back() { cancel(); }
     virtual bool text(std::string_view utf8) // a physical keyboard typed text
     {
         (void) utf8;
@@ -104,6 +106,11 @@ struct ListRequest
     std::function<void(int index, const ListItem&)> onChoose;
     std::function<void()> onCancel;
     std::vector<ListChip> chips; // per item (index-aligned with items; shorter = no chip on the rest)
+    std::function<void(const ListItem&)> onFocus; // called when the focused row changes
+    std::function<std::string_view(int)> rowDetail {}; // queried for visible rows only
+    std::function<void()> onBack {}; // open the parent after BACK; HOME and outside dismissal only cancel
+    // Optional live search. The provider returns indices into items in display order.
+    std::function<void(std::string_view, std::vector<int>&)> search {};
 };
 
 struct SettingRow
@@ -114,7 +121,11 @@ struct SettingRow
     const ColumnSpec* spec = nullptr; // numeric rows: formatted and stepped by the spec instead
     float value = 0;
     bool disabled = false;
-    bool action = false; // an action row (`›`, SAVE SELECTION): push commits at once, no value side
+    bool action = false; // an action row (`›`, SAVE SELECTION): tap or push commits at once
+    bool closeOnAction = false;
+    // An action row that opens a list (ENV DEST) shows that list's current choice, read each time it is drawn, so a
+    // choice made in the list shows on return.
+    std::function<std::string_view()> shows {};
 };
 struct SettingRequest
 {
@@ -144,6 +155,7 @@ struct DialogRequest
     std::string title, prompt, text, hint;
     std::vector<MessageButton> buttons; // ≤ 3 at the fixed slots: CANCEL, primary, secondary (project.md)
     int primary = 1, cancel = 0;
+    bool allowEmpty = false; // the primary button also on an empty field (TRACK NAME: empty = the sample's name)
     std::function<std::string(std::string_view)> validate; // non-empty = error text (rec), primary disabled
     std::function<void(int button, std::string_view text)> onResult;
 };
@@ -176,9 +188,14 @@ struct GridRequest
     std::string_view title;
     std::vector<GridItem> items;
     int current = -1;
+    int focus = -1; // the entry focused on open when it is not the current one (−1: the current)
     std::function<void(DrawList&, std::string_view icon, RectF cell48, std::uint32_t ink)> drawIcon; // 48 lpx icons
     std::function<void(DrawList&, const GridCell&)> drawCell; // replaces drawIcon when set
     std::function<void(int index)> onChoose;
+    // Open the parent after BACK (the key, or the BACK key the grid then shows at its foot); ✕, HOME and outside
+    // dismissal only cancel.
+    std::function<void()> onBack {};
+    std::string_view hint {}; // the footer's line when not the default (turn, push or tap to choose, BACK)
 };
 
 struct ToastRequest
@@ -188,5 +205,6 @@ struct ToastRequest
     glyph::Kind glyph = glyph::Kind::Check;
     float progress = -1;           // ≥ 0: inline bar; the toast stays until the job ends
     std::function<void()> onClick; // a toast with a target opens it
+    double holdMs = 0;             // > 0: its time on screen before it fades (ms); 0 = timing::toastMs
 };
 } // namespace gui

@@ -73,7 +73,8 @@ std::vector<OutputDest> RoutingMatrix::outputsOf(const std::string& device, engi
 }
 
 bridge::BridgeRoute RoutingMatrix::routeFor(const std::string& device, bool currentInterface,
-                                            std::uint64_t usbInputMask, int deviceInputs, int deviceOutputs) const
+                                            std::uint64_t usbInputMask, int deviceInputs, int deviceOutputs,
+                                            std::uint16_t directAssignments) const
 {
     bridge::BridgeRoute r;
     if (currentInterface)
@@ -89,6 +90,16 @@ bridge::BridgeRoute RoutingMatrix::routeFor(const std::string& device, bool curr
                 r.setOutput(d.chL - 1, 2 * p, d.gain);
             if (d.chR >= 1 && d.chR <= deviceOutputs)
                 r.setOutput(d.chR - 1, 2 * p + 1, d.gain);
+        }
+    }
+    if (currentInterface)
+    {
+        for (int c = 0; c < engine::kDirectChannels && c < deviceOutputs; ++c)
+        {
+            const bool mono = ((directAssignments >> (5 + c)) & 1u) != 0;
+            const bool pair = (c | 1) < deviceOutputs && ((directAssignments >> (1 + c / 2)) & 1u) != 0;
+            if (mono || pair)
+                r.setOutput(c, engine::kDirectFirst + c);
         }
     }
     return r;

@@ -15,8 +15,9 @@ struct FixtureIntrospect
     std::atomic<int> wrongThread {0};
     // events seen by process()
     std::atomic<int> noteOns {0}, noteOffs {0}, chokes {0}, midiNoteOns {0}, midiNoteOffs {0}, midiCcs {0},
-        midiBends {0}, expressions {0}, paramValues {0}, gestures {0};
+        midiBends {0}, expressions {0}, paramValues {0}, gestures {0}, gesturesBeforeLastValue {0};
     std::atomic<int> lastKey {-1}, lastNoteId {-2}, lastChannel {-1}, lastMidiStatus {0};
+    std::atomic<int> lastMidiData1 {-1}, lastMidiData2 {-1}; // of the last MIDI message
     std::atomic<int> lastOffKey {-2}, lastOffNoteId {-2}; // the last NOTE_OFF / NOTE_CHOKE
     std::atomic<int> paramMods {0};
     std::atomic<double> lastModAmount {0.0};
@@ -40,12 +41,13 @@ struct FixtureIntrospect
     std::atomic<std::uint32_t> outputChannels {2};
     std::atomic<bool> localSequence {false};     // keep a local sequence running with the host stopped
     std::atomic<int> sequenceRestBlocks {0};    // play a pulse after this many silent blocks in PLAY
+    std::atomic<bool> refuseActivate {false};    // activate() fails (counted in activates)
 
     void reset() noexcept
     {
         for (auto* a : {&inits, &activates, &deactivates, &starts, &stops, &processes, &resets, &wrongThread, &noteOns,
                         &noteOffs, &chokes, &midiNoteOns, &midiNoteOffs, &midiCcs, &midiBends, &expressions,
-                        &paramValues, &gestures, &timerTicks, &mainThreadCallbacks, &statusMode})
+                        &paramValues, &gestures, &gesturesBeforeLastValue, &timerTicks, &mainThreadCallbacks, &statusMode})
             a->store(0);
         lastKey = -1;
         lastNoteId = -2;
@@ -55,6 +57,7 @@ struct FixtureIntrospect
         lastParamTime = 0;
         lastChannel = -1;
         lastMidiStatus = 0;
+        lastMidiData1 = lastMidiData2 = -1;
         lastEventTime = 0;
         lastFrames = 0;
         lastSteadyTime = -1;
@@ -71,5 +74,6 @@ struct FixtureIntrospect
         outputChannels = 2;
         localSequence = false;
         sequenceRestBlocks = 0;
+        refuseActivate = false;
     }
 };

@@ -107,3 +107,35 @@ TEST_CASE("system settings: touch strip user sets")
     CHECK(p.ribbon.pitchTopCents == 200);
     CHECK(p.ribbon.pitchBottomCents == -200);
 }
+
+TEST_CASE("system settings: AT RELEASE of the project and of an AFTERTOUCH SETTING place", "[aftertouch]")
+{
+    edit::CommandBus bus;
+    const auto& p = bus.project();
+    constexpr int bank = model::kAftertouchMappings;
+    CHECK(sys::aftertouchRelease(p, -1) == 0); // AUTO
+    CHECK(sys::isProjectSetting("ribbon.atRelease"));
+    CHECK(sys::isProjectSetting("ribbon.atPlaceRelease"));
+    // An encoder turned through the choices: one undo step back to AUTO.
+    for (int c = 1; c <= 5; ++c)
+        CHECK(sys::setProjectSetting(bus, "ribbon.atRelease", 0, static_cast<float>(c)));
+    CHECK(p.ribbon.aftertouchRelease == 5);
+    CHECK(*sys::projectSetting(p, "ribbon.atRelease", 0) == 5.0f);
+    CHECK(bus.undo());
+    CHECK(p.ribbon.aftertouchRelease == 0);
+    CHECK_FALSE(sys::setAftertouchRelease(bus, -1, 0)); // no change, no command
+    CHECK(sys::setAftertouchRelease(bus, -1, 99));       // clamped to the last choice
+    CHECK(p.ribbon.aftertouchRelease == 14);
+
+    // A place's own (scope 2 × 8 + place); a new target keeps it, DELETE clears it.
+    REQUIRE(sys::assignRibbonItem(bus, bank, 3, "track.pan"));
+    CHECK(sys::setProjectSetting(bus, "ribbon.atPlaceRelease", bank * model::kRibbonItems + 3, 7.0f));
+    CHECK(p.ribbon.aftertouch[3].release == 7);
+    CHECK(*sys::projectSetting(p, "ribbon.atPlaceRelease", bank * model::kRibbonItems + 3) == 7.0f);
+    REQUIRE(sys::assignRibbonItem(bus, bank, 3, "track.volume"));
+    CHECK(p.ribbon.aftertouch[3].release == 7);
+    CHECK(sys::deleteRibbonItem(bus, bank, 3));
+    CHECK(p.ribbon.aftertouch[3].release == 0);
+    CHECK(bus.undo());
+    CHECK(p.ribbon.aftertouch[3].release == 7);
+}

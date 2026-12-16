@@ -7,6 +7,16 @@
 // (stored, or a step lock until the next trigger, FX-079…081), plus an LFO amount per k (FX-084:
 // clamp(effective + amount, 0, 1)). Every write reaches the effect at the block start it is applied in (FX-056/076).
 //
+// Lock end modes (after tristantinus's SP-16 APP): a STEP lock ends at the track's next step without a lock of that
+// knob; a LATCH lock (FxStepLocks::hold) stays through unlocked steps until the next lock of the knob or
+// releaseLatches() (the engine: transport start or stop, another pattern or scene). A lock that ends glides back to
+// the stored value over kGlideBlocks blocks on a continuous knob (a free grid of more than 8 steps and no SYNC form,
+// read from the knob sets at build()) and jumps on the others; a new lock jumps. The glide steps once per block.
+// A RING lock (FxStepLocks::ring) ends like a STEP lock on the live path, but the effect's tail keeps ringing with the
+// locked values: the processor hands its running instance to the tail and runs on with a spare (fx/FxProcessor.h
+// "RING"). A RING lock that plays asks for the spare (the bridge makes it, adoptSpare() hands it over); without one
+// the lock ends as STEP. PLUGIN and the analog filter controller have no RING (their locks end as STEP).
+//
 // v2: the bank takes typed controls (slot, type index, internal knob k) instead of v1's ParamSpec route table; the
 // model → slot translation is engine/fx/FxModel.h (EffectType ↔ effect id, knob page order → k, the options).
 //
@@ -67,7 +77,8 @@ public:
     void setKnob(int slot, int type, int k, float v01) noexcept;   // the stored value (FX-006/081)
     void setOption(int slot, int type, int which, int v) noexcept; // the descriptor's options[which]
     void applyScene(const FxSlotState& scene) noexcept;            // FX-004/045, at the switch block
-    void applyStepLocks(int track, const FxStepLocks&) noexcept;   // FX-079: locked or stored value, every k
+    void applyStepLocks(int track, const FxStepLocks&) noexcept;   // FX-079: locked, latched or stored value, every k
+    void releaseLatches() noexcept;                                // every LATCH lock ends (gliding back)
     void setModulation(int track, int unit, int type, int k, float amount) noexcept; // FX-084
     void setFxMode(::fx::FxMode) noexcept;                                           // FX-008/009
     void setQuirkProfile(std::uint32_t mask) noexcept;                               // FX-052/053
@@ -93,6 +104,12 @@ public:
     }
     // Audio thread: one released instance of any slot (null when none), to be freed off the audio thread.
     ::fx::EffectBase* takeReleased() noexcept;
+    // Audio thread: a prepared instance of `type` as slot `slot`'s RING spare (its spareWanted()); null when taken, else
+    // `e` to be freed off the audio thread.
+    ::fx::EffectBase* adoptSpare(int slot, int type, ::fx::EffectBase* e) noexcept
+    {
+        return validSlot(slot) && slot < kInsertSlots ? this->slot(slot).adoptSpare(type, e) : e;
+    }
 
     // ---- PLUGIN slots (fx/effects/Plugin.h, engine/fx/FxPlugin.h) ----
     // Audio thread: the hosted effect slot `s` runs while it holds PLUGIN (null = none: inserts and MASTER pass, SEND
@@ -123,11 +140,33 @@ public:
                 return false;
         return true;
     }
-    bool sendIdle() const noexcept { return slot(kSendSlot).idle(); }
-    bool masterIdle() const noexcept { return slot(kMasterSlot).idle(); }
-    void processInsert(int track, float* l, float* r) noexcept
+    bool insertRings(int track) const noexcept
     {
         for (int unit = 0; unit < kInsertUnits; ++unit)
+        {
+            const auto& p = slot(insertSlot(track, unit));
+            // A hit on another track can wake a sleeping insert before its own voice starts.
+            if (insertProcessesAudio(p) && (! p.asleep() || (ctx_.triggerMask != 0 && p.needsSilentInput(ctx_))))
+                return true;
+        }
+        return false;
+    }
+    void setSleepWhenSilent(bool on) noexcept
+    {
+        for (auto& p : owned_)
+            if (p)
+                p->setSleepWhenSilent(on);
+    }
+    bool sendIdle() const noexcept { return busIdle(base::kSendFxSlots); }
+    bool masterIdle() const noexcept { return busIdle(base::kMasterFxSlots); }
+    void skipSilentInserts(int track) noexcept
+    {
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            slot(insertSlot(track, unit)).skipSilentBlock();
+    }
+    void processInsert(int track, float* l, float* r) noexcept
+    {
+        for (const int unit : insertOrder_[static_cast<std::size_t>(track)])
         {
             auto& processor = slot(insertSlot(track, unit));
             if (insertProcessesAudio(processor))
@@ -136,22 +175,22 @@ public:
     }
     bool processSend(float* l, float* r) noexcept
     {
-        auto& s = slot(kSendSlot);
-        return s.idle() ? false : s.process(l, r, ctx_);
+        return processBus(base::kSendFxSlots, l, r);
     }
     void processMaster(float* l, float* r) noexcept
     {
-        auto& m = slot(kMasterSlot);
-        if (! m.idle())
-            m.process(l, r, ctx_);
+        processBus(base::kMasterFxSlots, l, r);
     }
     void publish(FxMeterFeed&) const noexcept;
+    // Track `track`'s inserts as heard (FxInsertLive): once per period for the GUI's knob markers; −1 = none.
+    void publishInserts(int track, FxInsertLive&) const noexcept;
     AnalogFilterControls analogFilterControls() const noexcept;
 
     // ---- the mixer seams (engine/mix/Mixer.h Hooks) ----
     const ::fx::ProcessContext& context() const noexcept { return ctx_; }
     // Idle slots get null hooks (Send null = Send FX Off = silent return, which is what an idle Send produces).
-    void fillHooks(mix::Hooks& h) noexcept;
+    // Return the number of active track inserts for this block's time-stretch budget.
+    int fillHooks(mix::Hooks& h) noexcept;
     // Tracks not in `b.activeTracks` whose inserts are not idle (delay/reverb tails): their buffers are cleared so the
     // insert runs from silence; the caller ORs the result into b.activeTracks.
     std::uint32_t claimTailTracks(BlockBuffers& b) noexcept;
@@ -169,11 +208,14 @@ public:
     float stored(int s, int type, int k) const noexcept;
     float effective(int s, int k) const noexcept { return state_[static_cast<std::size_t>(s)].effective[k]; }
     std::uint8_t lockMask(int s) const noexcept { return state_[static_cast<std::size_t>(s)].lockMask; }
+    std::uint8_t latchMask(int s) const noexcept { return state_[static_cast<std::size_t>(s)].latchMask; }
+    std::uint8_t glideMask(int s) const noexcept { return state_[static_cast<std::size_t>(s)].glideMask; }
+    static constexpr int kGlideBlocks = 8; // a lock's return glide: 512 frames, about 11 ms at 48 kHz (our choice)
     ::fx::FxMode fxMode() const noexcept { return mode_; }
     static ::fx::SlotKind kindOf(int s) noexcept
     {
         return s < kInsertSlots ? ::fx::SlotKind::Insert
-                                : (s == kSendSlot ? ::fx::SlotKind::Send : ::fx::SlotKind::Master);
+                                : (base::isFxSend(busAddress(s)) ? ::fx::SlotKind::Send : ::fx::SlotKind::Master);
     }
 
 private:
@@ -184,13 +226,23 @@ private:
         float amount[base::kKnobs]{};      // LFO
         std::uint8_t lockMask = 0, modMask = 0;
         std::int8_t modType = -1;
+        std::uint8_t latchMask = 0, glideMask = 0;  // knobs held by a LATCH lock / gliding back to effective
+        std::uint8_t ringMask = 0;                  // knobs locked by a RING lock on the last step
+        std::uint8_t glideLeft[base::kKnobs]{};     // blocks of the glide left
+        float glideFrom[base::kKnobs]{};            // the value the glide started from
     };
-    void push(int s, int type, int k) noexcept; // effective (+ modulation) of k → the effect
+    // What knob k of `type` gives the effect now: effective (or the glide's value) plus the modulation (FX-084).
+    static float heard(const SlotParams&, int type, int k) noexcept;
+    void push(int s, int type, int k) noexcept; // effective (or the glide's value) + modulation of k → the effect
+    void endLocks(int s, int type, std::uint8_t ended) noexcept; // those knobs back to stored, gliding where they may
+    void stopGlides(int s) noexcept;
+    void tickGlides() noexcept;                 // one block of every running glide
     ::fx::effects::Plugin* pluginEffect(int s) const noexcept; // the slot's PLUGIN instance (null: none held)
     void selectAnalogController() noexcept;
     void attachPlugin(int s) noexcept;                         // gives it plugins_[s]
     void retype(int s, int type) noexcept;      // a type change: effective := stored of the new type, locks off
     static bool validSlot(int s) noexcept { return s >= 0 && s < kFxSlots; }
+    bool ringable(int type) const noexcept { return type != pluginType_[0] && type != analogControlType_; }
 
     class Hook final : public mix::BusInsert
     {
@@ -202,17 +254,55 @@ private:
 
     std::array<std::unique_ptr<::fx::FxProcessor>, kFxSlots> owned_{}; // fixed: the processors live as long as the bank
     std::array<std::atomic<::fx::FxProcessor*>, kFxSlots> slots_{};     // which one each slot runs (exchangeInserts)
-    std::array<Hook, base::kTracks + 2> hooks_{};
+    static constexpr int kBusHooks = 2; // SEND and MASTER
+    std::array<Hook, base::kTracks + kBusHooks> hooks_{};
+    bool busIdle(std::span<const base::FxSlot> addresses) const noexcept
+    {
+        for (const auto address : addresses)
+            if (! slot(busSlot(address)).idle())
+                return false;
+        return true;
+    }
+    bool processBus(std::span<const base::FxSlot> addresses, float* l, float* r) noexcept
+    {
+        bool active = false;
+        for (const auto address : addresses)
+        {
+            auto& p = slot(busSlot(address));
+            if (! p.idle())
+                active |= p.process(l, r, ctx_);
+        }
+        return active;
+    }
     ::fx::ProcessContext ctx_{44100.0, 120.0, false, 0u, {}, 0};
     std::array<SlotParams, kFxSlots> state_{};
     std::array<::fx::HostedEffect*, kFxSlots> plugins_{};
     std::array<std::int8_t, 3> pluginType_{-1, -1, -1}; // PLUGIN's type index per slot kind (Insert, Send, Master)
     std::vector<const ::fx::EffectDescriptor*> insertTypes_, sendTypes_, masterTypes_;
+    std::vector<std::uint8_t> insertGlide_;     // per insert type: the knobs whose lock ends glide (build())
+    static constexpr std::size_t kGlideWordBits = 64;
+    std::array<std::uint64_t, (kInsertSlots + kGlideWordBits - 1) / kGlideWordBits> gliding_ {};
+    std::array<base::InsertOrder, base::kTracks> insertOrder_ = FxSlotState{}.insertOrder;
+    bool isGliding(int s) const noexcept
+    {
+        return (gliding_[static_cast<std::size_t>(s) / kGlideWordBits] &
+                (std::uint64_t{1} << (static_cast<std::size_t>(s) % kGlideWordBits))) != 0;
+    }
+    void setGliding(int s, bool on) noexcept
+    {
+        auto& word = gliding_[static_cast<std::size_t>(s) / kGlideWordBits];
+        const auto bit = std::uint64_t{1} << (static_cast<std::size_t>(s) % kGlideWordBits);
+        if (on)
+            word |= bit;
+        else
+            word &= ~bit;
+    }
     int analogControlType_ = -1;
-    const ::fx::FxShell* analogController_ = nullptr;
+    int analogControllerSlot_ = -1;
     ::fx::FxMode mode_ = ::fx::FxMode::Both;
     std::uint16_t midiMask_ = 0;
-    std::uint32_t triggerFlash_ = 0;
+    std::array<std::uint64_t, base::kTracks> flashUntil_ {};
+    std::uint64_t flashBlocks_ = 0;
     std::uint64_t blockIndex_ = 0;
     int metered_ = -1;
     bool restartLfos_ = true;

@@ -457,7 +457,7 @@ TEST_CASE("A.3 Note 0-15, any channel: trigger TRACK n+1")
     CHECK(ons(m, 4).empty());
 }
 
-TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24; M.TMP +/-12)")
+TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24, M.TMP and TWO BAND +/-12)")
 {
     Rig r;
     noteIn(r, 0, 72);
@@ -470,14 +470,20 @@ TEST_CASE("A.3 Note 24-72, mapped channel: PITCH = note - 48 (+/-24; M.TMP +/-12
     CHECK(v[0].e.semitones == 24);
     CHECK(v[1].e.semitones == -24);
     CHECK(countMidiOns(r) == 2);
-    REQUIRE(engine::bridge::applyParam(*r.e, params::ParamId::PlaybackStretch,
-                                       base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
-                                       static_cast<float>(model::StretchMode::MasterTempo)));
-    r.clear();
-    noteIn(r, 0, 72);
-    r.blocks(2);
-    REQUIRE(ons(r, 0).size() == 1);
-    CHECK(ons(r, 0)[0].e.semitones == 12);
+    for (const auto mode : {model::StretchMode::MasterTempo, model::StretchMode::TwoBand})
+    {
+        REQUIRE(engine::bridge::applyParam(*r.e, params::ParamId::PlaybackStretch,
+                                           base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0}),
+                                           static_cast<float>(mode)));
+        r.clear();
+        noteIn(r, 0, 72);
+        noteIn(r, 0, 24, 100, 0, 2);
+        r.blocks(2);
+        const auto pitched = ons(r, 0);
+        REQUIRE(pitched.size() == 2);
+        CHECK(pitched[0].e.semitones == 12);
+        CHECK(pitched[1].e.semitones == -12);
+    }
 }
 
 TEST_CASE("A.3 Note Off, mapped/any: releases the voices of the same (port, ch, note)")
@@ -579,6 +585,53 @@ TEST_CASE("A.3 CC 46-51 / 63-68: FX1 knob 1-6 / FX2 knob 1-6")
     cc(off, 0, 46, 127);
     off.blocks(2);
     CHECK(off.events(engine::EngineEvent::Kind::MidiParam).empty());
+}
+
+TEST_CASE("MIDI channel and poly pressure follow held notes on their input port", "[midi]")
+{
+    Rig r;
+    noteIn(r, 0, 48);
+    noteIn(r, 0, 50);
+    r.blocks(2);
+    r.in(r.frame() + 1, {0xD0, 43}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    r.in(r.frame() + 1, {0xA0, 48, 92}, 1);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    r.in(r.frame() + 1, {0xA0, 48, 92}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 92);
+    noteIn(r, 0, 48, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 43);
+    cc(r, 0, 123, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 0);
+    r.in(r.frame() + 1, {0xD0, 108}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 0);
+    noteIn(r, 0, 50);
+    r.blocks(2);
+    r.in(r.frame() + 1, {0xD0, 108}, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[0] == 108);
+}
+
+TEST_CASE("MIDI CC 110–115 control the third insert only", "[midi]")
+{
+    Rig r;
+    const int slot = engine::fxbank::insertSlot(0, 2);
+    r.e->setFxType(0, slot, 0);
+    cc(r, 0, 109, 1);
+    cc(r, 0, 110, 127);
+    cc(r, 0, 115, 32);
+    cc(r, 0, 116, 1);
+    r.blocks(2);
+    CHECK(r.e->fxScene(0).slot[static_cast<std::size_t>(slot)].params[0] == 1.0f);
+    CHECK(r.e->fxScene(0).slot[static_cast<std::size_t>(slot)].params[base::kKnobs - 1] == 32.0f / 127.0f);
+    CHECK(paramEvents(r, params::ParamId::Fx3P1).size() == 1);
+    CHECK(paramEvents(r, params::ParamId::Fx3P6).size() == 1);
 }
 
 TEST_CASE("A.3 CC 54 / 55 / 56: Offset / Retrigger count / Retrigger speed")
@@ -694,7 +747,7 @@ TEST_CASE("A.3 Pitch bend, mapped: strip PITCH mode only, R(v-8192)/8191 up, R(8
     CHECK(cents(0) == 0.0f); // not PITCH: ignored
 }
 
-TEST_CASE("A.3 Program change, aftertouch, SysEx: not received")
+TEST_CASE("A.3 Program change and SysEx are ignored, pressure without held notes is inert")
 {
     Rig r;
     r.in(r.frame() + 1, {0xC0, 5});
@@ -703,7 +756,8 @@ TEST_CASE("A.3 Program change, aftertouch, SysEx: not received")
     r.blocks(2);
     CHECK(r.notes.empty());
     CHECK(r.events(engine::EngineEvent::Kind::MidiParam).empty());
-    CHECK(r.midi().stats().ignored == 3);
+    CHECK(r.midi().stats().ignored == 1);
+    CHECK(r.e->router().padPressure()[0] == 0);
     // SysEx never reaches the engine: the hub carries 1–3 byte messages (midi::Parser hands SysEx to the merge only).
     STATIC_REQUIRE(sizeof(engine::midi_rt::MidiInEvent::bytes) == 3);
 }
@@ -842,6 +896,13 @@ TEST_CASE("MIDI SCALE reports the selected track's sequenced pitches", "[scale-l
     REQUIRE(router.push(step));
     r.blocks(1);
     CHECK(hits.blocks[0] == r.e->blocks()); // note 64 moved from pad 5 to pad 1
+    const auto lastHit = hits.blocks[0];
+    auto silent = locks;
+    silent.set(static_cast<int>(LockSlot::MidiVelocity)); // explicit OFF, including the chord
+    step.locks = &silent;
+    REQUIRE(router.push(step));
+    r.blocks(1);
+    CHECK(hits.blocks[0] == lastHit);
     router.setSelected(1);
     r.press(1, 0, 100, NoteSource::Retrigger);
     r.blocks(1);
@@ -1126,6 +1187,136 @@ TEST_CASE("live pad aftertouch sends channel or poly pressure and clears on lift
         CHECK(message.bytes.back() == 0);
 }
 
+TEST_CASE("AT ATTACK and AT RELEASE ease the pad pressure sent, back to 0 after the lift",
+          "[pad-aftertouch][aftertouch]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 71;
+    const bool poly = GENERATE(false, true);
+    tx.padAftertouchMode = poly ? 2 : 1;
+    tx.length = 4.0f; // the note outlasts the release
+    midiTrack(r, 0, tx);
+    r.e->pressureFollow().setAttackMs(10.0f);
+    r.e->pressureFollow().setReleaseMs(25.0f);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    r.clear();
+    pad.pressure = true;
+    pad.velocity = 76;
+    REQUIRE(r.e->router().pushLive(pad));
+    const std::uint8_t status = poly ? 0xA0 : 0xD0;
+    r.blocks(1);
+    auto out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 0);
+    CHECK(out[0].bytes.back() < 76); // eased in
+    r.blocks(60); // ≈ 87 ms: the last half step snaps to the value
+    out = r.sent(status);
+    REQUIRE(! out.empty());
+    CHECK(out.back().bytes.back() == 76);
+    for (std::size_t i = 1; i < out.size(); ++i)
+        CHECK(out[i].bytes.back() > out[i - 1].bytes.back());
+    r.clear();
+    pad.pressure = false;
+    pad.velocity = 0;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 0); // gliding back, not at once
+    r.blocks(12);                   // ≈ 17 ms: 76 of 127 at full scale per 25 ms
+    out = r.sent(status);
+    REQUIRE(out.size() > 2);
+    CHECK(out.back().bytes.back() == 0);
+    r.clear();
+    r.blocks(4);
+    CHECK(r.sent(status).empty());
+}
+
+TEST_CASE("AT ATTACK / AT RELEASE turned on while a pad is pressed ease on from the pressure already sent",
+          "[pad-aftertouch][aftertouch]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.notes[0] = 71;
+    const bool poly = GENERATE(false, true);
+    const bool lift = GENERATE(false, true); // the next event: a lighter press, or the lift
+    tx.padAftertouchMode = poly ? 2 : 1;
+    tx.length = 4.0f;
+    midiTrack(r, 0, tx);
+    engine::notes::LiveNote pad;
+    pad.pad = 0;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    pad.pressure = true;
+    pad.velocity = 100;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    const std::uint8_t status = poly ? 0xA0 : 0xD0;
+    auto out = r.sent(status);
+    REQUIRE(! out.empty());
+    REQUIRE(out.back().bytes.back() == 100); // both times OFF: sent as it came
+    r.e->pressureFollow().setAttackMs(10.0f);
+    r.e->pressureFollow().setReleaseMs(25.0f);
+    r.clear();
+    pad.pressure = ! lift;
+    pad.velocity = lift ? 0 : 40;
+    REQUIRE(r.e->router().pushLive(pad));
+    r.blocks(1);
+    out = r.sent(status);
+    REQUIRE(out.size() == 1);
+    CHECK(out[0].bytes.back() > 80); // gliding down from 100, not dropping to 0 and rising again
+    CHECK(out[0].bytes.back() < 100);
+    r.blocks(40);
+    out = r.sent(status);
+    REQUIRE(out.size() > 2);
+    for (std::size_t i = 1; i < out.size(); ++i)
+        CHECK(out[i].bytes.back() < out[i - 1].bytes.back());
+    CHECK(out.back().bytes.back() == (lift ? 0 : 40));
+}
+
+TEST_CASE("MIDI and AS-1 stop sounding notes on mute or solo exclusion", "[midi-mute]")
+{
+    Rig r;
+    const bool solo = GENERATE(false, true);
+    const bool as1 = GENERATE(false, true);
+    engine::midi_rt::TxTrack tx;
+    midiTrack(r, 0, tx, as1 ? TrackType::As1 : TrackType::Midi);
+    midiTrack(r, 1, tx);
+    r.press(0);
+    r.press(1);
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 2);
+    r.clear();
+    auto& mixer = r.e->mixer();
+    const int changedTrack = solo ? 1 : 0;
+    auto strip = mixer.strip(0, changedTrack);
+    strip.solo = solo;
+    strip.mute = ! solo;
+    mixer.setStrip(0, changedTrack, strip, 0);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
+    const auto off = r.sent(0x80);
+    REQUIRE(off.size() == 1);
+    CHECK(off.front().bytes[0] == 0x80);
+    r.clear();
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0x90).empty());
+    CHECK(r.sent(0x80).empty());
+    strip.solo = strip.mute = false;
+    mixer.setStrip(0, changedTrack, strip, 0);
+    r.press(0);
+    r.blocks(1);
+    REQUIRE(r.sent(0x90).size() == 1);
+}
+
 TEST_CASE("A.4 CC1 P3-6: CC 7 / 1 / 2 / 10 (MIDI); 70 / 71 / 78 / 79 (AS-1)")
 {
     Rig r;
@@ -1262,6 +1453,526 @@ TEST_CASE("A.4 BANK MSB / LSB / PROG: CC0, CC32, PC on confirm, type change, sce
     }
 }
 
+TEST_CASE("Pattern bank and program are sent at the quantized switch before the first note", "[midi-program-scope]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    using Unit = model::QuantizeUnit;
+    const auto unit = GENERATE(Unit::Off, Unit::Step, Unit::Beat, Unit::Bar, Unit::Pattern);
+    model::Pattern pattern;
+    pattern.midiPrograms[0] = {.bankLsb = 7, .program = 41};
+    pattern.cells[0][0].trig = model::Trig::Full;
+    const std::unique_ptr<const engine::seq::PatternData, decltype(&engine::seq::destroyPattern)> data(
+        engine::seq::buildPattern(pattern), &engine::seq::destroyPattern);
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.bankLsb = 2;
+    tx.program = 3;
+    midiTrack(r, 0, tx, type);
+    r.e->sequencer().install(0, 1, data.get());
+    r.e->switcher().setUnit(unit);
+    r.e->switcher().setPatternLength(0, 0, 4);
+    r.blocks(1);
+    r.clear();
+
+    r.e->switcher().request(0, 1);
+    r.blocks(1);
+    CHECK(r.sent(0xc0).empty()); // scene mode ignores same-scene pattern changes
+    r.midi().setProgramPerPattern(true);
+    r.blocks(1);
+    REQUIRE(r.sent(0xc0).size() == 1);
+    CHECK(r.sent(0xc0).front().bytes[1] == 41);
+
+    r.clear();
+    r.e->switcher().request(0, 0);
+    r.blocks(1);
+    REQUIRE(r.sent(0xc0).size() == 1);
+    CHECK(r.sent(0xc0).front().bytes[1] == 3); // pattern 1 inherits the scene's values
+    const int framesToSwitch = unit == Unit::Off ? kBlock : unit == Unit::Step ? 5512 : 22050;
+    const auto boundary = r.frame() + framesToSwitch;
+    r.play();
+    r.blocks(1);
+    r.clear();
+    r.e->switcher().request(0, 1);
+    while (r.frame() <= boundary)
+        r.blocks(1);
+    for (int port : {0, 1})
+    {
+        const auto pcs = r.sent(0xc0, port);
+        REQUIRE(pcs.size() == 1);
+        CHECK(pcs.front().frame == boundary);
+        CHECK(pcs.front().bytes[1] == 41);
+        const auto ccs = r.sent(0xb0, port);
+        REQUIRE(ccs.size() >= 2);
+        CHECK(ccs.back().bytes == std::vector<std::uint8_t>{0xb0, 32, 7});
+        CHECK(ccs.back().frame == boundary);
+        const auto pc = std::find_if(r.out.begin(), r.out.end(), [=](const auto& e) {
+            return e.port == port && e.bytes[0] == 0xc0;
+        });
+        const auto note = std::find_if(r.out.begin(), r.out.end(), [=](const auto& e) {
+            return e.port == port && e.bytes[0] == 0x90;
+        });
+        REQUIRE(note != r.out.end());
+        CHECK(note->frame == boundary);
+        CHECK(pc < note);
+    }
+}
+
+TEST_CASE("MIDI patch recall covers all scene and pattern slots, with all AS-1 policies", "[midi-program-scope]")
+{
+    using Policy = engine::midi_rt::As1SceneProgram;
+    const auto policy = GENERATE(Policy::Changed, Policy::Always, Policy::Hold);
+    const bool perPattern = GENERATE(false, true);
+    using Grid = std::array<std::array<engine::seq::PatternData, base::kPatterns>, base::kScenes>;
+    auto data = std::make_unique<Grid>();
+    Rig r;
+    r.midi().setAs1SceneProgram(policy);
+    r.midi().setProgramPerPattern(perPattern);
+    for (int scene = 0; scene < base::kScenes; ++scene)
+    {
+        engine::midi_rt::TxTrack tx;
+        tx.bankLsb = static_cast<std::uint8_t>(scene % 10);
+        tx.program = static_cast<std::uint8_t>(scene + 1);
+        r.setType(0, TrackType::Midi, scene);
+        r.setType(1, TrackType::As1, scene);
+        r.midi().setTrack(scene, 0, tx);
+        r.midi().setTrack(scene, 1, tx);
+        tx.as1Profile = false;
+        r.setType(2, TrackType::As1, scene); // External Synth with a non-AS-1 profile
+        r.midi().setTrack(scene, 2, tx);
+        for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        {
+            auto& row = (*data)[static_cast<std::size_t>(scene)][static_cast<std::size_t>(pattern)];
+            if (pattern % 4 >= 2)
+            {
+                row.midiPrograms[0] = row.midiPrograms[1] = {.bankLsb = 7, .program = pattern == 15 ? 0 : 41};
+                row.midiPrograms[2] = {.bankMsb = 127, .bankLsb = 7, .program = pattern == 15 ? 127 : 41};
+            }
+            r.e->sequencer().install(scene, pattern, &row);
+        }
+    }
+    int as1Bank = -1, as1Program = -1;
+    for (int scene = 0; scene < base::kScenes; ++scene)
+        for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        {
+            CAPTURE(scene, pattern, perPattern, policy);
+            r.clear();
+            r.e->switcher().request(scene, pattern);
+            r.blocks(1);
+            REQUIRE(r.e->buffers().timing.scene == scene);
+            REQUIRE(r.e->buffers().timing.pattern == pattern);
+            const bool initial = scene == 0 && pattern == 0;
+            const bool recall = pattern == 0 || perPattern;
+            const bool over = perPattern && pattern % 4 >= 2;
+            const int bank = over ? 7 : scene % 10;
+            const int program = over ? (pattern == 15 ? 0 : 41) : scene + 1;
+            const bool recallAs1 = initial || (recall && (policy == Policy::Always ||
+                (policy == Policy::Changed && (bank != as1Bank || program != as1Program))));
+            for (const int port : {0, 1})
+            {
+                std::vector<std::vector<std::uint8_t>> programs;
+                for (const auto& pc : r.sent(0xc0, port))
+                    programs.push_back(pc.bytes);
+                std::vector<std::vector<std::uint8_t>> expected;
+                if (recall)
+                    expected.push_back({0xc0, static_cast<std::uint8_t>(program)});
+                if (recallAs1)
+                    expected.push_back({0xc1, static_cast<std::uint8_t>(program)});
+                if (recall)
+                    expected.push_back({0xc2, static_cast<std::uint8_t>(over && pattern == 15 ? 127 : program)});
+                REQUIRE(programs == expected);
+                for (const int channel : {0, 1, 2})
+                {
+                    if (!(channel == 1 ? recallAs1 : recall))
+                        continue;
+                    const auto ccs = r.sent(0xb0, port);
+                    const auto bankSelect = std::find_if(ccs.begin(), ccs.end(), [=](const auto& cc) {
+                        return cc.bytes[0] == (0xb0 | channel) && cc.bytes[1] == 32;
+                    });
+                    REQUIRE(bankSelect != ccs.end());
+                    CHECK(bankSelect->bytes[2] == bank);
+                    const auto msb = std::find_if(ccs.begin(), ccs.end(), [=](const auto& cc) {
+                        return cc.bytes[0] == (0xb0 | channel) && cc.bytes[1] == 0;
+                    });
+                    REQUIRE(msb != ccs.end());
+                    CHECK(msb->bytes[2] == (channel == 2 && over ? 127 : 0));
+                }
+            }
+            if (recallAs1)
+            {
+                as1Bank = bank;
+                as1Program = program;
+            }
+        }
+}
+
+TEST_CASE("Pattern program recall follows MIDI port attachment and reconnection", "[midi-program-scope]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    engine::seq::PatternData pattern;
+    pattern.midiPrograms[0].program = 74;
+    Rig r;
+    midiTrack(r, 0, {}, type);
+    r.e->sequencer().install(0, 0, &pattern);
+    r.midi().setProgramPerPattern(true);
+    r.midi().hub().setOutputMask(1);
+    r.play();
+    r.blocks(2);
+    r.clear();
+
+    r.midi().hub().setOutputMask(3);
+    r.midi().hub().bumpGeneration(1);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    const auto usb = r.sent(0xc0, 1);
+    REQUIRE(usb.size() == 1);
+    CHECK(usb.front().bytes[1] == 74);
+    r.clear();
+    r.midi().hub().bumpGeneration(1); // same slot, output mask didn't change
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    REQUIRE(r.sent(0xc0, 1).size() == 1);
+    CHECK(r.sent(0xc0, 1).front().bytes[1] == 74);
+}
+
+TEST_CASE("Pattern patch recall follows chains and arranger rows", "[midi-program-scope]")
+{
+    const bool songMode = GENERATE(false, true);
+    const bool perPattern = GENERATE(false, true);
+    engine::seq::ChainPlan chain;
+    chain.length = 2;
+    chain.patterns[1] = 1;
+    engine::seq::ArrangementPlan song;
+    song.count = 3;
+    song.rows[1].pattern = 1;
+    song.rows[2].scene = 1;
+    song.rows[2].pattern = 1;
+    for (int i = 0; i <= song.count; ++i)
+        song.startPpq16[static_cast<std::size_t>(i)] = 4 * i;
+    engine::seq::PatternData first, second, third;
+    first.midiPrograms[0].program = 20;
+    second.midiPrograms[0].program = 21;
+    third.midiPrograms[0].program = 22;
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.program = 8;
+    midiTrack(r, 0, tx);
+    tx.program = 9;
+    r.setType(0, TrackType::Midi, 1);
+    r.midi().setTrack(1, 0, tx);
+    r.midi().setProgramPerPattern(perPattern);
+    r.e->sequencer().install(0, 0, &first);
+    r.e->sequencer().install(0, 1, &second);
+    r.e->sequencer().install(1, 1, &third);
+    r.e->switcher().setPatternLength(0, 0, 4);
+    r.e->switcher().setPatternLength(0, 1, 4);
+    r.e->switcher().setPatternLength(1, 1, 4);
+    if (songMode)
+    {
+        r.e->setArrangementPlan(&song);
+        r.e->arranger().setSongMode(true);
+    }
+    else
+        r.e->setChainPlan(&chain);
+    r.blocks(3);
+    const auto origin = r.frame();
+    r.play();
+    r.blocks(1);
+    r.clear();
+    while (r.frame() <= origin + 2 * 22050)
+        r.blocks(1);
+    std::vector<std::pair<std::int64_t, int>> actual;
+    for (const auto& pc : r.sent(0xc0))
+        actual.emplace_back(pc.frame - origin, pc.bytes[1]);
+    std::vector<std::pair<std::int64_t, int>> expected;
+    if (perPattern)
+        expected.emplace_back(22050, 21);
+    if (songMode || perPattern)
+        expected.emplace_back(44100, songMode ? (perPattern ? 22 : 9) : 20);
+    CHECK(actual == expected);
+}
+
+TEST_CASE("Pattern program retries respect AS-1 HOLD on shared channels", "[midi-program-scope]")
+{
+    using namespace engine::midi_rt;
+    engine::seq::PatternData pattern;
+    pattern.midiPrograms[0].program = 20;
+    pattern.midiPrograms[1].program = 35;
+    Rig r;
+    midiTrack(r, 0);
+    midiTrack(r, 1, {}, TrackType::As1);
+    r.midi().setOutChannel(1, 1);
+    r.midi().setAs1SceneProgram(As1SceneProgram::Hold);
+    r.midi().setProgramPerPattern(true);
+    r.e->sequencer().install(0, 1, &pattern);
+    r.blocks(1);
+    r.clear();
+    MidiOutEvent filler;
+    filler.size = 1;
+    filler.bytes[0] = 0xfe;
+    for (std::size_t i = 0; i < MidiHub::kOutQueue - 2; ++i)
+        REQUIRE(r.midi().hub().pushOut(filler));
+    r.e->switcher().request(0, 1);
+    r.press(0);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    CHECK(r.sent(0x90, 0).empty()); // the note must not arrive on the old patch
+    REQUIRE(r.sent(0xc0, 1).size() == 1);
+    CHECK(r.sent(0xc0, 1).front().bytes[1] == 20);
+    r.clear();
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 1).empty());
+    REQUIRE(r.sent(0xc0, 0).size() == 1);
+    CHECK(r.sent(0xc0, 0).front().bytes[1] == 20);
+}
+
+TEST_CASE("Adding the first MIDI track to a playing scene applies its program policy", "[as1-scene]")
+{
+    const auto type = GENERATE(TrackType::Midi, TrackType::As1);
+    const auto program = GENERATE(0, 37);
+    Rig r;
+    midiTrack(r, 0, {}, type);
+    r.play();
+    r.blocks(2);
+    r.e->router().setScene(1);
+    r.blocks(2);
+    r.clear();
+
+    engine::midi_rt::TxTrack tx;
+    tx.program = static_cast<std::uint8_t>(program);
+    r.setType(0, type, 1);
+    r.midi().setTrack(1, 0, tx);
+    r.blocks(3);
+    for (int port : {0, 1})
+    {
+        const auto pcs = r.sent(0xc0, port);
+        const bool recall = type == TrackType::Midi || program != 0;
+        REQUIRE(pcs.size() == (recall ? 1u : 0u));
+        if (recall)
+            CHECK(pcs.front().bytes[1] == program);
+    }
+}
+
+TEST_CASE("Arranger sends the AS-1 program at its scene boundary and keeps live input continuous", "[as1-scene]")
+{
+    using engine::midi_rt::As1SceneProgram;
+    const auto policy = GENERATE(As1SceneProgram::Changed, As1SceneProgram::Hold, As1SceneProgram::Always);
+    engine::seq::ArrangementPlan plan;
+    Rig r;
+    r.midi().setAs1SceneProgram(policy);
+    plan.count = 3;
+    for (int scene = 0; scene < plan.count; ++scene)
+    {
+        const auto i = static_cast<std::size_t>(scene);
+        plan.rows[i].scene = static_cast<std::uint8_t>(scene);
+        plan.startPpq16[i + 1] = 4 * (scene + 1);
+        r.e->switcher().setPatternLength(scene, 0, 4);
+        r.setType(0, TrackType::As1, scene);
+        r.setType(1, TrackType::Thru, scene);
+        engine::midi_rt::TxTrack tx;
+        tx.program = 41;
+        tx.notes[0] = static_cast<std::uint8_t>(60 + scene);
+        tx.bankLsb = scene == 2 ? 7 : 1; // a bank-only change must reload even with the same PC
+        tx.mixValue[0] = static_cast<std::int8_t>(60 + scene);
+        r.midi().setTrack(scene, 0, tx);
+    }
+    r.e->setArrangementPlan(&plan);
+    r.e->arranger().setSongMode(true);
+    std::array<float, kBlock> left, right, outL, outR;
+    left.fill(0.25f);
+    right.fill(-0.125f);
+    const float* in[] = {left.data(), right.data()};
+    float* out[] = {outL.data(), outR.data()};
+    const auto block = [&] { r.e->process({in, 2, out, 2, kBlock}); r.drain(); };
+    for (int i = 0; i < 5; ++i)
+        block();
+    REQUIRE(outL == left);
+    REQUIRE(outR == right);
+    const auto origin = r.frame();
+    r.play();
+    block();
+    REQUIRE(r.sent(0xc0).size() == 2); // initial setup and the first Start
+    r.clear();
+    for (int scene = 1; scene <= 2; ++scene)
+    {
+        const auto boundary = origin + 22050 * scene;
+        while (r.frame() <= boundary)
+        {
+            if (r.frame() + kBlock > boundary)
+            {
+                const int offset = static_cast<int>(boundary - r.frame());
+                r.press(0, offset - 1);
+                r.press(0, offset);
+            }
+            block();
+            REQUIRE(outL == left);
+            REQUIRE(outR == right);
+        }
+        REQUIRE(r.e->currentScene() == scene);
+        const bool recall = policy == As1SceneProgram::Always || (policy == As1SceneProgram::Changed && scene == 2);
+        for (int port : {0, 1})
+        {
+            const auto notes = r.sent(0x90, port);
+            REQUIRE(notes.size() == 2);
+            CHECK(notes[0].frame == boundary - 1);
+            CHECK(notes[0].bytes[1] == 59 + scene);
+            CHECK(notes[1].frame == boundary);
+            CHECK(notes[1].bytes[1] == 60 + scene);
+            const auto pcs = r.sent(0xc0, port);
+            REQUIRE(pcs.size() == (recall ? 1u : 0u));
+            const auto ccs = r.sent(0xb0, port);
+            REQUIRE(ccs.size() == (recall ? 7u : 1u));
+            for (const auto& cc : ccs)
+                CHECK(cc.frame == boundary);
+            CHECK(ccs.back().bytes == std::vector<std::uint8_t>{0xb0, 7, static_cast<std::uint8_t>(60 + scene)});
+            if (recall)
+            {
+                const auto pc = std::find_if(r.out.begin(), r.out.end(), [&](const auto& e) {
+                    return e.port == port && e.bytes[0] == 0xc0;
+                });
+                const auto note = std::find_if(r.out.begin(), r.out.end(), [&](const auto& e) {
+                    return e.port == port && e.frame == boundary && e.bytes[0] == 0x90;
+                });
+                CHECK(pc < note);
+                CHECK(pcs.front().frame == boundary);
+                CHECK(pcs.front().bytes[1] == 41);
+                CHECK(ccs[5].bytes[2] == (scene == 2 ? 7 : 1));
+            }
+        }
+        r.clear();
+    }
+    r.midi().requestBankProgram();
+    block();
+    CHECK(r.sent(0xc0).size() == 1);
+}
+
+TEST_CASE("Arranger crossfades a changed THRU input at the actual scene frame", "[as1-scene]")
+{
+    engine::seq::ArrangementPlan plan;
+    plan.count = 2;
+    plan.rows[1].scene = 1;
+    plan.startPpq16[1] = 4;
+    plan.startPpq16[2] = 8;
+    Rig r;
+    for (int s = 0; s < plan.count; ++s)
+    {
+        r.setType(0, TrackType::Thru, s);
+        r.e->router().setTrackParam(s, 0, engine::notes::TrackField::Input, static_cast<float>(s + 1));
+        r.e->switcher().setPatternLength(s, 0, 4);
+    }
+    r.e->setArrangementPlan(&plan);
+    r.e->arranger().setSongMode(true);
+    std::array<float, kBlock> left, right, outL, outR;
+    left.fill(0.5f);
+    right.fill(-0.5f);
+    const float* in[] = {left.data(), right.data()};
+    float* out[] = {outL.data(), outR.data()};
+    const auto block = [&] { r.e->process({in, 2, out, 2, kBlock}); };
+    for (int i = 0; i < 5; ++i)
+        block();
+    const auto boundary = r.frame() + 22050;
+    r.play();
+    while (r.frame() <= boundary + 128)
+    {
+        const auto start = r.frame();
+        block();
+        if (start + kBlock <= boundary)
+            continue;
+        for (int i = 0; i < kBlock; ++i)
+        {
+            const float elapsed = static_cast<float>(start + i - boundary);
+            const float expected = 0.5f - std::clamp(elapsed / 88.0f, 0.0f, 1.0f);
+            CHECK(outL[static_cast<std::size_t>(i)] == Catch::Approx(expected).margin(1e-6f));
+            CHECK(outR[static_cast<std::size_t>(i)] == outL[static_cast<std::size_t>(i)]);
+        }
+    }
+}
+
+TEST_CASE("AS-1 recall follows the last track on a shared channel and the known state of each port", "[as1-scene]")
+{
+    Rig r;
+    for (int scene = 0; scene < 3; ++scene)
+        for (int t = 0; t < 2; ++t)
+        {
+            engine::midi_rt::TxTrack tx;
+            tx.program = static_cast<std::uint8_t>(10 + t);
+            r.setType(t, TrackType::As1, scene);
+            r.midi().setTrack(scene, t, tx);
+            r.midi().setOutChannel(t, 1);
+        }
+    r.blocks(1);
+    r.clear();
+    r.e->router().setScene(1);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    CHECK(r.sent(0xc0, 1).empty());
+    r.midi().hub().forgetOutputPrograms(1, 1); // a merged PC on the USB port
+    r.e->router().setScene(2);
+    r.blocks(1);
+    CHECK(r.sent(0xc0, 0).empty());
+    const auto usb = r.sent(0xc0, 1);
+    REQUIRE(usb.size() == 1);
+    CHECK(usb.front().bytes[1] == 11);
+}
+
+TEST_CASE("A congested AS-1 port retries the entire program without recalling the healthy port", "[as1-scene]")
+{
+    Rig r;
+    engine::midi_rt::TxTrack tx;
+    tx.mixValue[0] = 73;
+    midiTrack(r, 0, tx, TrackType::As1);
+    r.blocks(1);
+    r.clear();
+    engine::midi_rt::MidiOutEvent filler;
+    filler.size = 1;
+    filler.bytes[0] = 0xfe;
+    for (std::size_t i = 0; i < engine::midi_rt::MidiHub::kOutQueue - 2; ++i)
+        REQUIRE(r.midi().hub().pushOut(filler));
+    r.midi().requestBankProgram();
+    r.blocks(1);
+    const auto firstCc = r.sent(0xb0, 0);
+    REQUIRE(firstCc.size() == 1);
+    CHECK(firstCc.front().bytes == std::vector<std::uint8_t>{0xb0, 7, 73});
+    CHECK(r.sent(0xc0, 0).empty());
+    CHECK(r.sent(0xc0, 1).size() == 1);
+    r.clear();
+    r.blocks(2);
+    const auto retriedCc = r.sent(0xb0, 0);
+    REQUIRE(retriedCc.size() == 7);
+    CHECK(retriedCc.back().bytes == std::vector<std::uint8_t>{0xb0, 7, 73});
+    CHECK(r.sent(0xb0, 1).empty());
+    CHECK(r.sent(0xc0, 0).size() == 1);
+    CHECK(r.sent(0xc0, 1).empty());
+}
+
+TEST_CASE("external synth preset uses chords and skips the AS-1 bank preamble", "[midi-guide]")
+{
+    Rig r;
+    model::MidiTrack setup;
+    setup.synthPreset = "KORG/minilogue xd";
+    r.midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
+    setup.notes[1] = 7;
+    setup.bankLsb = 2;
+    setup.cc1[0] = {16, 40, true, {}};
+    midiTrack(r, 0, engine::midi_rt::txTrackOf(setup), TrackType::As1);
+    r.blocks(1);
+    const auto bank = r.sent(0xB0);
+    REQUIRE(bank.size() == 2);
+    CHECK(bank[0].bytes[1] == 0);
+    CHECK(bank[1].bytes[1] == 32);
+    CHECK(bank[1].bytes[2] == 2);
+    r.press(0, 0, 100, NoteSource::Sequencer);
+    r.blocks(1);
+    const auto notes = r.sent(0x90);
+    REQUIRE(notes.size() == 2);
+    CHECK(notes[0].bytes[1] == 60);
+    CHECK(notes[1].bytes[1] == 67);
+    const auto cc = r.sent(0xB0);
+    REQUIRE(cc.size() == 3);
+    CHECK(cc.back().bytes[1] == 16);
+    CHECK(cc.back().bytes[2] == 40);
+}
+
 TEST_CASE("A.4 Clock: 24 PPQN; FA from top; F2 + FB resume; FC stop; regenerated when slaved")
 {
     Rig r;
@@ -1327,4 +2038,552 @@ TEST_CASE("MIDI controller groups are dropped whole when the destination queue f
     REQUIRE(hub->popOut(0, event));
     CHECK(event.bytes[1] == 53);
     CHECK_FALSE(hub->popOut(0, event));
+}
+
+TEST_CASE("MIDI mixer sends assigned controls once per destination and retries after reconnect", "[midi-mix]")
+{
+    using enum params::ParamId;
+    Rig r;
+    midiTrack(r, 0, {}, GENERATE(TrackType::Midi, TrackType::As1));
+    r.midi().setUnitOutPorts(1);
+    r.midi().setEnable(true, Enable::NoteCc, true);
+    r.blocks(10);
+    const auto heard = [&](int number, int value, int channel = 0, int port = 0) {
+        const auto events = r.sent(0xb0, port);
+        return std::count_if(events.begin(), events.end(), [&](const auto& event) {
+            return event.bytes[0] == (0xb0 | channel) && event.bytes[1] == number && event.bytes[2] == value;
+        });
+    };
+    CHECK(heard(7, 0) == 0);
+    r.clear();
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 0));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixPan, 64));
+    r.blocks(10);
+    CHECK(heard(7, 0) == 1);
+    CHECK(heard(10, 64) == 1);
+    r.clear();
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 20));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolume, 78));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixVolumeCc, 11));
+    REQUIRE(r.midi().setTrackParam(0, 0, MidiMixPanCc, -1));
+    r.blocks(40);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 20) == 0);
+    CHECK(heard(10, 64) == 0);
+    r.clear();
+    r.midi().setUnitOutPorts(3);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 0);
+    CHECK(heard(11, 78, 0, 1) == 1);
+    r.clear();
+    // A route can be switched off and back on between two mixer ticks.
+    r.midi().setUnitOutPorts(2);
+    r.midi().setUnitOutPorts(3);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 78, 0, 1) == 0);
+    r.clear();
+    r.midi().hub().bumpGeneration(0);
+    r.blocks(10);
+    CHECK(heard(11, 78) == 1);
+    CHECK(heard(11, 78, 0, 1) == 0);
+    r.clear();
+    r.midi().setOutChannel(0, 4);
+    r.blocks(10);
+    CHECK(heard(11, 78, 3) == 1);
+    CHECK(heard(11, 78, 3, 1) == 1);
+}
+
+TEST_CASE("MIDI mixer retries a full output queue without resending to the other port", "[midi-mix]")
+{
+    Rig r;
+    midiTrack(r, 0);
+    r.midi().setUnitOutPorts(3);
+    r.midi().setEnable(true, Enable::NoteCc, true);
+    r.blocks(10);
+    r.clear();
+    auto& hub = r.midi().hub();
+    engine::midi_rt::MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub.pushOut(filler)) {}
+    REQUIRE(r.midi().setTrackParam(0, 0, params::ParamId::MidiMixSend, 89));
+    // Keep port 0 full until at least one mixer tick has dropped there.
+    for (int i = 0; i < 7; ++i)
+        r.e->processBlock();
+    r.drain();
+    r.blocks(15);
+    for (int port = 0; port < 2; ++port)
+    {
+        const auto events = r.sent(0xb0, port);
+        CHECK(std::count_if(events.begin(), events.end(), [](const auto& e) {
+            return e.bytes[1] == 91 && e.bytes[2] == 89;
+        }) == 1);
+    }
+}
+
+TEST_CASE("MIDI activity follows queued attacks, mirrored chord pitches, releases and port loss", "[midi-mix]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler scheduler;
+    scheduler.attach(hub.get());
+    scheduler.beginBlock(0);
+    scheduler.note(0, 0, 60, 108, 0, 256, 0);
+    scheduler.note(1, 0, 60, 108, 0, 256, 0);
+    scheduler.note(1, 0, 67, 123, 1, 256, 0);
+    scheduler.note(2, 0, 72, 50, 2, 256, 0); // disconnected
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[0].velocity == 123);
+    CHECK(scheduler.activity()[0].notes == 2);
+    scheduler.beginBlock(64);
+    scheduler.note(1, 0, 67, 70, 64, 1, 1); // retrigger under another owner; gate ends in this block
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[1].notes == 0);
+    CHECK(scheduler.activity()[1].velocity == 70);
+    CHECK(scheduler.activity()[1].attacks > 0);
+    CHECK(scheduler.activity()[0].notes == 1);
+    scheduler.forgetPortActivity(1);
+    CHECK(scheduler.activity()[0].notes == 1);
+    scheduler.exchangeOwners(0, 3);
+    CHECK(scheduler.activity()[3].notes == 1);
+    scheduler.trackNotesOff(3);
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[3].notes == 0);
+
+    MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub->pushOut(filler)) {}
+    scheduler.note(0, 0, 70, 127, 128, 500, 4);
+    scheduler.endBlock();
+    CHECK(scheduler.activity()[4].attacks == 0);
+}
+
+TEST_CASE("MIDI channel mode releases clear only the accepted port and channel", "[midi-mix]")
+{
+    using namespace engine::midi_rt;
+    auto hub = std::make_unique<MidiHub>();
+    hub->setOutputMask(3);
+    OutScheduler out;
+    out.attach(hub.get());
+    out.beginBlock(0);
+    out.note(0, 0, 60, 64, 0, 4000, 0);
+    out.note(1, 0, 60, 64, 0, 4000, 0);
+    out.note(0, 1, 62, 90, 0, 4000, 0);
+    out.endBlock();
+    REQUIRE(out.activity()[0].notes == 2);
+    const int release = GENERATE(120, 123, 124, 125, 126, 127);
+    out.beginBlock(64);
+    out.cc(0, 0, release, 0, 64);
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 2); // pitch 60 still has a second destination
+    out.beginBlock(128);
+    const std::array<OutScheduler::Controller, 2> controls {{{11, 100}, {release, 0}}};
+    REQUIRE(out.controllerGroup(1, 0, controls, 128));
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+    out.beginBlock(192);
+    out.cc(0, 1, 121, 0, 192); // Reset All Controllers leaves notes alone
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+    MidiOutEvent filler {.port = 0, .size = 3, .bytes = {0xb0, 1, 1}};
+    while (hub->pushOut(filler)) {}
+    out.beginBlock(256);
+    out.cc(0, 1, release, 0, 256);
+    out.endBlock();
+    CHECK(out.activity()[0].notes == 1);
+}
+
+TEST_CASE("External keyboard plays every pitch and pairs eight independent gates on its PLUGIN track",
+          "[midi][keyboard]")
+{
+    Rig r;
+    constexpr int track = 4;
+    r.setType(track, TrackType::Plugin);
+    r.e->router().setTrackParam(0, track, engine::notes::TrackField::TriggerMode,
+                                static_cast<float>(model::TriggerMode::Toggle)); // a pad preference
+    r.midi().setInChannel(track, 11);
+    r.midi().setInChannel(10, 0);
+    const std::array<int, 8> keys {0, 16, 23, 24, 60, 72, 73, 127};
+    for (int i = 0; i < 8; ++i)
+        noteIn(r, 10, keys[i], 42 + i, 1, 5 + i);
+    noteIn(r, 2, 96); // a different receive channel
+    r.blocks(1);
+    const auto on = ons(r, track);
+    REQUIRE(on.size() == keys.size());
+    CHECK(countMidiOns(r) == 8); // the keyboard's low C did not also trigger sample track 1
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK(on[i].frame == 5 + i);
+        CHECK(on[i].e.gate);
+        CHECK(on[i].e.velocity == 42 + i);
+        CHECK(on[i].e.semitones + 60 == keys[i]);
+        CHECK(on[i].e.channel == 10);
+        CHECK(on[i].e.port == 1);
+        REQUIRE(on[i].e.noteId > 0);
+        for (int j = 0; j < i; ++j)
+            CHECK(on[i].e.noteId != on[j].e.noteId);
+    }
+    r.clear();
+    for (int i = 7; i >= 0; --i)
+        r.in(r.frame() + 10 - i, {static_cast<std::uint8_t>(i % 2 ? 0x8a : 0x9a),
+                                  static_cast<std::uint8_t>(keys[i]), static_cast<std::uint8_t>(i % 2 ? 53 : 0)}, 1);
+    r.blocks(1);
+    const auto off = r.heard(track);
+    REQUIRE(off.size() == keys.size());
+    for (int i = 0; i < 8; ++i)
+    {
+        CHECK(off[7 - i].e.kind == NoteKind::Off);
+        CHECK(off[7 - i].e.noteId == on[i].e.noteId);
+        CHECK(off[7 - i].e.velocity == (i % 2 ? 53 : 0));
+        CHECK(off[7 - i].e.key == keys[i]);
+    }
+}
+
+TEST_CASE("A PLUGIN keyboard channel owns bank select and keeps an explicitly layered sample in pitch range",
+          "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    r.midi().setInChannel(2, 4); // sample and plug-in both listen to CH4
+    cc(r, 3, 0, 2);
+    cc(r, 3, 32, 3);
+    cc(r, 3, 64, 127);
+    r.in(3, {0xe3, 5, 83});
+    r.in(4, {0xd3, 99});
+    r.in(5, {0xa3, 126, 56});
+    r.in(6, {0xc3, 41});
+    noteIn(r, 3, 60, 90, 0, 7);
+    r.blocks(1);
+    CHECK(r.e->currentScene() == 0);
+    const auto events = r.heard(3);
+    REQUIRE(events.size() == 8);
+    CHECK(events[0].e.kind == NoteKind::Cc);
+    CHECK(events[0].e.key == 0);
+    CHECK(events[1].e.key == 32);
+    CHECK(events[2].e.key == 64);
+    CHECK(events[2].e.value == 127);
+    CHECK(events[3].e.kind == NoteKind::Bend);
+    CHECK(events[3].e.value == ((83 * 128 + 5) - 8192) / 4096.0f);
+    CHECK(events[4].e.kind == NoteKind::Pressure);
+    CHECK(events[4].e.value == 99 / 127.0f);
+    CHECK(events[5].e.kind == NoteKind::PolyPressure);
+    CHECK(events[5].e.key == 126);
+    CHECK(events[5].e.velocity == 56);
+    CHECK(events[6].e.kind == NoteKind::Program);
+    CHECK(events[6].e.key == 41);
+    REQUIRE(ons(r, 2).size() == 1);
+    CHECK(ons(r, 2)[0].e.semitones == 12);
+    CHECK(events[7].e.semitones == 0);
+
+    r.clear();
+    SECTION("remapping while sustained releases the old assignment") { r.midi().setInChannel(3, 9); }
+    SECTION("disabling MIDI IN releases the old assignment") { r.midi().setEnable(false, Enable::NoteCc, false); }
+    noteIn(r, 3, 84);
+    r.blocks(1);
+    const auto end = r.heard(3);
+    REQUIRE(end.size() == 2);
+    CHECK(end[0].e.kind == NoteKind::Cc);
+    CHECK(end[0].e.channel == 3);
+    CHECK(end[0].e.key == 64);
+    CHECK(end[0].e.value == 0);
+    CHECK(end[1].e.kind == NoteKind::Off);
+    CHECK(end[1].e.noteId == events[7].e.noteId);
+}
+
+TEST_CASE("Keyboard note ownership survives overlapping strikes, port changes and a full event block",
+          "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(0, TrackType::Plugin);
+    noteIn(r, 0, 60, 90, 0);
+    noteIn(r, 0, 60, 99, 0);
+    noteIn(r, 0, 60, 91, 1);
+    cc(r, 0, 64, 127, 1);
+    r.blocks(1);
+    const auto held = ons(r, 0);
+    REQUIRE(held.size() == 3);
+    r.clear();
+    noteIn(r, 0, 60, 0, 0);
+    r.blocks(1);
+    REQUIRE(r.notes.size() == 1);
+    CHECK(r.notes.front().e.noteId == held[0].e.noteId);
+    r.clear();
+
+    r.midi().hub().bumpGeneration(1);
+    r.blocks(1);
+    REQUIRE(r.notes.size() == 2);
+    CHECK(r.notes[0].e.kind == NoteKind::Cc);
+    CHECK(r.notes[0].e.key == 64);
+    CHECK(r.notes[0].e.value == 0);
+    CHECK(r.notes[1].e.noteId == held[2].e.noteId);
+    r.clear();
+
+    // A full block defers the key-up. Its owner and release velocity must survive to the next block.
+    engine::notes::NoteEvent filler {};
+    filler.kind = NoteKind::LockOnly;
+    for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+        REQUIRE(r.e->router().push(filler));
+    r.in(r.frame() + 1, {0x80, 60, 47}, 0);
+    r.blocks(1);
+    r.clear();
+    r.blocks(1);
+    REQUIRE(r.notes.size() == 1);
+    CHECK(r.notes[0].e.noteId == held[1].e.noteId);
+    CHECK(r.notes[0].e.velocity == 47);
+}
+
+TEST_CASE("A MIDI track on a PLUGIN track's channel still plays every key", "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    midiTrack(r, 7);
+    r.midi().setInChannel(7, 4); // the MIDI track listens on CH4 with the plug-in
+    noteIn(r, 3, 5, 100, 0, 1);   // below the sampler's pitched range
+    noteIn(r, 3, 100, 100, 0, 2); // above it
+    r.blocks(1);
+    CHECK(ons(r, 3).size() == 2);
+    CHECK(ons(r, 7).size() == 2);
+    CHECK(countMidiOns(r) == 4); // and key 5 did not trigger SAMPLE track 6
+    r.clear();
+    noteIn(r, 3, 5, 0);
+    noteIn(r, 3, 100, 0);
+    r.blocks(1);
+    for (const int track : {3, 7})
+    {
+        const auto ended = r.heard(track);
+        REQUIRE(ended.size() == 2);
+        CHECK(ended[0].e.kind == NoteKind::Off);
+        CHECK(ended[1].e.kind == NoteKind::Off);
+    }
+}
+
+TEST_CASE("A port change drops the port's queued note-ons and pedal presses, and keeps the rest", "[midi][keyboard]")
+{
+    Rig r;
+    midiTrack(r, 2); // a key on a MIDI track sounds until its Off
+    noteIn(r, 2, 64, 100, 1);
+    r.blocks(1);
+    REQUIRE(ons(r, 2).size() == 1);
+    r.clear();
+    const int later = GENERATE(0, 2 * kBlock); // due in the block of the change, or still scheduled after it
+    r.in(r.frame() + later + 3, {0x82, 64, 33}, 1);
+    r.in(r.frame() + later + 4, {0x92, 67, 100}, 1);
+    r.in(r.frame() + later + 5, {0x93, 62, 100}, 1); // CH4: a PLUGIN track's
+    r.in(r.frame() + later + 6, {0xB3, 64, 127}, 1);
+    r.in(r.frame() + later + 7, {0xB3, 1, 55}, 1);
+    r.setType(3, TrackType::Plugin);
+    r.midi().hub().bumpGeneration(1); // the port changes before any of them is played
+    r.blocks(1 + later / kBlock);
+    const auto key = r.heard(2);
+    REQUIRE(key.size() == 1);
+    CHECK(key[0].e.kind == NoteKind::Off);
+    CHECK(key[0].e.velocity == 0); // a release velocity is a plug-in track's only
+    CHECK(countMidiOns(r) == 0);
+    const auto plug = r.heard(3);
+    REQUIRE(plug.size() == 1); // the mod wheel alone: neither the key nor the pedal press
+    CHECK(plug[0].e.kind == NoteKind::Cc);
+    CHECK(plug[0].e.key == 1);
+}
+
+TEST_CASE("Pressure on a PLUGIN track's channel is routed to the track and feeds its aftertouch", "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    noteIn(r, 3, 60);
+    r.blocks(2);
+    r.clear();
+    r.in(r.frame() + 1, {0xD3, 99}, 0);
+    r.blocks(2);
+    auto pressed = r.heard(3);
+    REQUIRE(pressed.size() == 1);
+    CHECK(pressed[0].e.kind == NoteKind::Pressure);
+    CHECK(pressed[0].e.value == 99 / 127.0f);
+    CHECK(r.e->router().padPressure()[3] == 99);
+    r.clear();
+    r.in(r.frame() + 1, {0xA3, 60, 120}, 0);
+    r.blocks(2);
+    pressed = r.heard(3);
+    REQUIRE(pressed.size() == 1);
+    CHECK(pressed[0].e.kind == NoteKind::PolyPressure);
+    CHECK(r.e->router().padPressure()[3] == 120);
+    cc(r, 3, 123, 0);
+    r.blocks(2);
+    CHECK(r.e->router().padPressure()[3] == 0);
+}
+
+TEST_CASE("A key held on a PLUGIN track through a scene switch still gets its key-up", "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin, 0);
+    r.setType(3, TrackType::Plugin, 1);
+    noteIn(r, 3, 60);
+    SECTION("held before the switch")
+    {
+        r.blocks(1);
+        r.e->switcher().request(1, 0); // stopped: immediate
+        r.blocks(1);
+    }
+    SECTION("struck in the block of the switch")
+    {
+        r.e->switcher().request(1, 0);
+        r.blocks(1);
+    }
+    REQUIRE(r.e->switcher().state().scene == 1);
+    const auto on = ons(r, 3);
+    REQUIRE(on.size() == 1);
+    r.clear();
+    noteIn(r, 3, 60, 0);
+    r.blocks(1);
+    const auto off = r.heard(3);
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].e.kind == NoteKind::Off);
+    CHECK(off[0].e.noteId == on[0].e.noteId);
+}
+
+TEST_CASE("ALL NOTES OFF or ALL SOUND OFF in a full block still reaches a PLUGIN track, with its keys' Offs",
+          "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    noteIn(r, 3, 60);
+    r.blocks(1);
+    const auto on = ons(r, 3);
+    REQUIRE(on.size() == 1);
+    engine::notes::NoteEvent filler {};
+    filler.kind = NoteKind::LockOnly;
+    for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+        REQUIRE(r.e->router().push(filler));
+    const int number = GENERATE(123, 120); // ALL NOTES OFF, ALL SOUND OFF
+    cc(r, 3, number, 0);
+    r.blocks(1); // the full block refuses the message and the key's Off
+    r.clear();
+    r.blocks(1); // both are sent in the next one
+    const auto end = r.heard(3);
+    REQUIRE(end.size() == 2);
+    CHECK(end[0].e.kind == NoteKind::Off);
+    CHECK(end[0].e.noteId == on[0].e.noteId);
+    CHECK(end[1].e.kind == (number == 123 ? NoteKind::AllOff : NoteKind::Choke));
+    r.clear();
+    r.blocks(2);
+    CHECK(r.heard(3).empty()); // once
+}
+
+TEST_CASE("Controllers on a PLUGIN track's channel: a bunched stream keeps its last value; the live share holds",
+          "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    SECTION("a continuous controller's later values replace its earlier one in the block, per port and track")
+    {
+        r.setType(8, TrackType::Plugin);
+        r.midi().setInChannel(8, 4); // a second PLUGIN track on CH4: it gets its own copy
+        for (int i = 0; i < 100; ++i)
+        {
+            r.in(r.frame() + 1 + i / 4, {0xB3, 1, static_cast<std::uint8_t>(i)}, 0);       // the mod wheel
+            r.in(r.frame() + 1 + i / 4, {0xE3, 0, static_cast<std::uint8_t>(i + 20)}, 0); // pitch bend
+        }
+        r.in(r.frame() + 30, {0xB3, 7, 99}, 0); // another controller keeps its own
+        r.in(r.frame() + 31, {0xB3, 1, 5}, 1);  // the same wheel from another port: not merged with port 0's
+        r.blocks(1);
+        for (const int track : {3, 8})
+        {
+            const auto got = r.heard(track);
+            REQUIRE(got.size() == 4);
+            CHECK(got[0].e.kind == NoteKind::Cc);
+            CHECK(got[0].e.key == 1);
+            CHECK(got[0].e.value == 99);
+            CHECK(got[0].e.port == 0);
+            CHECK(got[1].e.kind == NoteKind::Bend);
+            CHECK(got[1].e.value == ((119 * 128) - 8192) / 4096.0f);
+            CHECK(got[2].e.key == 7);
+            CHECK(got[3].e.key == 1);
+            CHECK(got[3].e.value == 5);
+            CHECK(got[3].e.port == 1);
+        }
+    }
+    SECTION("messages whose order counts are all kept, in order: an RPN, and a pedal lifted and pressed again")
+    {
+        const std::array<std::array<int, 2>, 9> sent {{{101, 0}, {100, 0}, {6, 12}, {38, 0}, {101, 127}, {100, 127},
+                                                       {64, 127}, {64, 0}, {64, 127}}};
+        for (std::size_t i = 0; i < sent.size(); ++i)
+            r.in(r.frame() + 1 + static_cast<int>(i),
+                 {0xB3, static_cast<std::uint8_t>(sent[i][0]), static_cast<std::uint8_t>(sent[i][1])}, 0);
+        r.blocks(1);
+        const auto got = r.heard(3);
+        REQUIRE(got.size() == sent.size());
+        for (std::size_t i = 0; i < sent.size(); ++i)
+        {
+            CHECK(got[i].e.key == sent[i][0]);
+            CHECK(got[i].e.value == sent[i][1]);
+        }
+    }
+    SECTION("more messages than the live share: the rest wait for their next one, a pedal lift still goes")
+    {
+        constexpr int sent = engine::notes::NoteRouter::kMaxLiveEvents + 10;
+        for (int i = 0; i < sent; ++i)
+            r.in(r.frame() + 1, {0xB3, static_cast<std::uint8_t>(i + 1), 5}, 0); // CC 1 … 58
+        r.in(r.frame() + 2, {0xB3, 64, 0}, 0);
+        r.blocks(1);
+        const auto got = r.heard(3);
+        REQUIRE(got.size() == engine::notes::NoteRouter::kMaxLiveEvents + 1);
+        for (int i = 0; i < engine::notes::NoteRouter::kMaxLiveEvents; ++i)
+            CHECK(got[static_cast<std::size_t>(i)].e.key == i + 1); // the first ones, in order
+        CHECK(got.back().e.key == 64);
+    }
+}
+
+TEST_CASE("A track exchange takes a PLUGIN track's held key and pedal along", "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin); // CH4
+    r.setType(5, TrackType::Plugin); // CH6
+    noteIn(r, 3, 60);
+    cc(r, 3, 64, 127);
+    r.blocks(1);
+    const auto on = ons(r, 3);
+    REQUIRE(on.size() == 1);
+    r.clear();
+    r.e->exchangeTracks(0, 3, 5); // the track with the key and the pedal is now track 6
+    r.blocks(1);
+    const auto lift = r.heard(5); // CH4's pedal lift would no longer reach it: lifted now, on its old channel
+    REQUIRE(lift.size() == 1);
+    CHECK(lift[0].e.kind == NoteKind::Cc);
+    CHECK(lift[0].e.key == 64);
+    CHECK(lift[0].e.value == 0);
+    CHECK(lift[0].e.channel == 3);
+    CHECK(r.heard(3).empty());
+    r.clear();
+    noteIn(r, 3, 60, 0); // the key-up still ends the note it started, where it went
+    r.blocks(1);
+    const auto off = r.heard(5);
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].e.kind == NoteKind::Off);
+    CHECK(off[0].e.noteId == on[0].e.noteId);
+    CHECK(r.heard(3).empty());
+}
+
+TEST_CASE("A sustain pedal's lift that a full block refuses is sent in the next block", "[midi][keyboard]")
+{
+    Rig r;
+    r.setType(3, TrackType::Plugin);
+    cc(r, 3, 64, 127);
+    r.blocks(1);
+    r.clear();
+    engine::notes::NoteEvent filler {};
+    filler.kind = NoteKind::LockOnly;
+    for (int i = 0; i < engine::notes::NoteRouter::kMaxEvents; ++i)
+        REQUIRE(r.e->router().push(filler));
+    SECTION("the pedal's own lift") { cc(r, 3, 64, 0); }
+    SECTION("the track's channel is remapped") { r.midi().setInChannel(3, 9); }
+    r.blocks(1);
+    CHECK(r.heard(3).empty()); // the block was full
+    r.blocks(1);
+    const auto lift = r.heard(3);
+    REQUIRE(lift.size() == 1);
+    CHECK(lift[0].e.kind == NoteKind::Cc);
+    CHECK(lift[0].e.key == 64);
+    CHECK(lift[0].e.value == 0);
+    CHECK(lift[0].e.channel == 3);
+    r.clear();
+    r.blocks(2);
+    CHECK(r.heard(3).empty()); // once
 }

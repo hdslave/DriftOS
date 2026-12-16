@@ -50,13 +50,16 @@ void Limiter::clearState() noexcept
 void Limiter::reset() noexcept
 {
     clearState();
+    if (dirty_)
+        derive();
+    inCur_ = in_;
 }
 
 void Limiter::setParam(int index, float value01) noexcept
 {
     if (index < 0 || index >= base::kKnobs)
         return;
-    if (v_[index] != value01)
+    if ((index < 3) && v_[index] != value01)
         dirty_ = true;
     v_[index] = value01;
 }
@@ -93,15 +96,20 @@ void Limiter::process(float* left, float* right, const ProcessContext&) noexcept
         zero = left[i] == 0.0f && right[i] == 0.0f;
     if (zero && zeroRun_ > la_ && hold_ == 0 && holdGain_ == 1.0f && g_ == 1.0f)
     {
+        inCur_ = in_;
         grDb_ = 0.0f; // every sample would read a zero the line already holds: the output is the zeros it is
         return;
     }
-    const float in = in_, ceil = ceil_, rel = rel_, atkStep = 1.0f / static_cast<float>(la_);
+    float in = inCur_;
+    const float inStep = (in_ - in) / static_cast<float>(base::kBlockFrames);
+    const float ceil = ceil_, rel = rel_, atkStep = 1.0f / static_cast<float>(la_);
     float g = g_, holdGain = holdGain_, gmin = 1.0f;
     int hold = hold_, w = w_;
     for (int i = 0; i < base::kBlockFrames; ++i)
     {
         const float xl = left[i] * in, xr = right[i] * in;
+        if (inStep != 0.0f)
+            in += inStep;
         const float pk = std::max(std::fabs(xl), std::fabs(xr));
         const float need = pk > ceil ? ceil / pk : 1.0f;
         if (need < holdGain) // a new peak: hold its gain while it crosses the look-ahead
@@ -130,6 +138,7 @@ void Limiter::process(float* left, float* right, const ProcessContext&) noexcept
         right[i] = std::clamp(lineR_[r] * g, -ceil, ceil);
         gmin = std::min(gmin, g);
     }
+    inCur_ = in_;
     g_ = g;
     holdGain_ = holdGain;
     hold_ = hold;

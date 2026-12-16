@@ -12,6 +12,7 @@
 // Block-rate maths (pow) runs only when RATE, SYNC or the tempo changed. Audio thread: no allocation.
 #pragma once
 
+#include "base/NearMath.h"
 #include "dsp/kernels/chorus_params.h"
 
 #include <cmath>
@@ -48,7 +49,7 @@ inline float rateHz(float v, bool sync, float bpm) noexcept
 // sin(2π·x) for x in cycles (any value).
 inline float sinCycle(float x) noexcept
 {
-    x -= std::floor(x);
+    x -= base::floorExact(x); // std::floor, without the library call per sample
     float t = x < 0.5f ? x : x - 1.0f; // −0.5 … 0.5
     if (t > 0.25f)                     // fold to the quarter wave −0.25 … 0.25
         t = 0.5f - t;

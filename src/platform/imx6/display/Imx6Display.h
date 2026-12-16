@@ -1,7 +1,7 @@
 // The unit's screen (plan §12, §13.1): the 800 × 480 LCD on /dev/fb0 (RGB565). GLES2 through the Vivante GC2000's
-// -fb driver flavour (fbGetDisplayByIndex / fbCreateWindow, FB_MULTI_BUFFER=2 when the frame buffer has room for two
-// pages), else the soft renderer: the GUI draws an XRGB8888 back buffer, present() converts the damaged areas into the
-// frame buffer. restore() clears the frame buffer and pans it to 0,0 for the launcher. The backlight is the
+// -fb driver flavour (fbGetDisplayByIndex / fbCreateWindow, FB_MULTI_BUFFER capped by the framebuffer mode and
+// allocation), else the soft renderer: the GUI draws an XRGB8888 back buffer, present() converts the damaged areas into
+// the frame buffer. restore() clears the frame buffer and pans it to 0,0 for the launcher. The backlight is the
 // pwm-backlight class device (LCD BRIGHTNESS, the dimmed screen of AUTO STANDBY).
 //
 // Under an X server (the stock image's, as v1 ran, or the emulator's display) the screen is an override-redirect window
@@ -10,6 +10,7 @@
 //
 // Settings: display=fb | x11 (default: fb, x11 when there is no frame buffer and DISPLAY is set), fb_device=/dev/fb0,
 // backlight=<sysfs dir> (default /sys/class/backlight/pwm-backlight.1, "none" = off).
+// Direct GLES2 requires fb_device to refer to the primary framebuffer. Other nodes use the software renderer.
 #pragma once
 
 #include "hal/Display.h"

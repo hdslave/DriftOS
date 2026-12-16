@@ -1,5 +1,6 @@
 // The desktop window's surfaces, on a real X display. Skipped (passes without checks) when there is no display.
 #include "base/os/Process.h"
+#include "gui/render/Damage.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/render/Renderer.h"
 #include "platform/shared/linux/display/EglSurface.h"
@@ -8,6 +9,10 @@
 #include "unit/gui/RenderFixtures.h"
 
 #include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <array>
+#include <vector>
 
 using namespace platform::shared;
 
@@ -25,6 +30,36 @@ std::unique_ptr<linux_x11::X11Window> openTestWindow(int width = 160, int height
     auto w = linux_x11::X11Window::open(o);
     return w ? std::move(w.value()) : nullptr;
 }
+
+class GeometrySurface final : public hal::RenderSurface
+{
+public:
+    GeometrySurface(hal::RenderSurface& surface, std::string_view path)
+        : surface_(surface), api_(*surface.gles())
+    {
+        if (path == "indexed-client")
+            api_.genBuffers = nullptr;
+        if (path == "triangles")
+            api_.drawElements = nullptr;
+        if (path == "upload-error")
+        {
+            nativeUpload_ = api_.bufferSubData;
+            api_.bufferSubData = [](unsigned target, std::ptrdiff_t, std::ptrdiff_t size, const void* vertices)
+            {
+                nativeUpload_(target, -1, size, vertices); // Mesa returns GL_INVALID_VALUE.
+            };
+        }
+    }
+    hal::RenderBackend backend() const noexcept override { return surface_.backend(); }
+    hal::Size size() const noexcept override { return surface_.size(); }
+    bool makeCurrent() noexcept override { return surface_.makeCurrent(); }
+    const hal::Gles2Api* gles() const noexcept override { return &api_; }
+    void present(std::span<const hal::Rect> damage) override { surface_.present(damage); }
+private:
+    hal::RenderSurface& surface_;
+    hal::Gles2Api api_;
+    static inline thread_local decltype(hal::Gles2Api::bufferSubData) nativeUpload_ = nullptr;
+};
 } // namespace
 
 TEST_CASE("x11 soft surface presents")
@@ -101,10 +136,12 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     gui::DrawList dl;
     rendertest::referenceList(dl);
     gui::FrameTiming t;
-    REQUIRE(gles->render(dl, t));
+    std::vector<std::uint32_t> captured;
+    REQUIRE(gles->renderAndRead(dl, t, captured));
     REQUIRE(t.damagedPixels == static_cast<long>(w) * h);
     std::vector<std::uint32_t> a, b;
     REQUIRE(gles->readPixels(a));
+    CHECK(captured == a);
 
     auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
     REQUIRE(soft->render(dl, t));
@@ -113,9 +150,48 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     INFO("match " << c.match << " maxDiff " << c.maxDiff << " exact diffs " << c.exactDiffs);
     CHECK(c.match >= 0.995);
 
-    // Nothing changed: neither drawn nor presented.
-    REQUIRE(gles->render(dl, t));
+    // Nothing changed. A viewer can still request the last presented image.
+    captured.clear();
+    REQUIRE(gles->renderAndRead(dl, t, captured));
     REQUIRE(t.damagedPixels == 0);
+    CHECK(captured == a);
+}
+
+TEST_CASE("gles2 indexed quads keep their order across index ranges and buffer rotations")
+{
+    const std::string_view path = GENERATE("indexed-vbo", "indexed-client", "triangles", "upload-error");
+    auto window = openTestWindow(800, 480);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    GeometrySurface s(*surface.value(), path);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, rendertest::atlas(0.625f), error);
+    INFO(error);
+    REQUIRE(renderer);
+    if (path == "triangles")
+        CHECK(renderer->describe().find("indexed-") == std::string::npos);
+    else
+        CHECK(renderer->describe().find(path == "upload-error" ? "indexed-vbo" : path) != std::string::npos);
+    renderer->setDamageTracking(false);
+    for (const auto colour : {0xff806040u, 0xff204060u, 0xff604020u, 0xff406080u})
+    {
+        gui::DrawList list;
+        list.fill({0, 0, 1280, 768}, 0xff000000u);
+        for (int i = 0; i < 4100; ++i)
+            list.fill({0, 0, 4, 4}, 0xff404040u);
+        list.fill({160, 160, 64, 64}, colour);
+        gui::FrameTiming timing;
+        REQUIRE(renderer->render(list, timing));
+        if (path == "upload-error")
+            CHECK(renderer->describe().find("indexed-client") != std::string::npos);
+        std::vector<std::uint32_t> pixels;
+        REQUIRE(renderer->readPixels(pixels));
+        CHECK((pixels[110 * 800 + 110] & 0xffffffu) == (colour & 0xffffffu));
+        CHECK(s.gles()->getError() == hal::gl::kNoError);
+    }
 }
 
 TEST_CASE("gles2 retained scrolling names match full frames through scene changes")
@@ -179,4 +255,254 @@ TEST_CASE("gles2 retained scrolling names match full frames through scene change
         if (frame == 6)
             CHECK(timing.damagedPixels < static_cast<long>(size.width) * size.height / 80);
     }
+}
+
+// A selected tile's outline is drawn after the tile's name and around it. The renderer must still keep the name on
+// top of its stored screen and redraw the name alone while it scrolls (gui::marqueesOnTop), pixel for pixel as a
+// full redraw. The stored screen is repaired when the tile's face changes under the name (frame nine) and when the
+// outline changes colour (twelve), given up while the outline stands across the name (fourteen, fifteen), and stored
+// again three steady frames after the outline is back around it.
+TEST_CASE("gles2 a scrolling name inside an outline is redrawn alone over the stored screen")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(renderer);
+
+    constexpr std::size_t frames = 22;
+    std::vector<std::vector<std::uint32_t>> full(frames);
+    gui::DrawList dl;
+    const auto build = [&](std::size_t frame)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.fill({24, 90, 260, 100}, frame >= 9 ? 0xff9b6621u : 0xff303840u, 8);
+        dl.text(40, 150, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                "An Analog Percussion rehearsal take.wav", 0, {40, 250}, static_cast<int>(frame), true);
+        const bool across = frame == 14 || frame == 15;
+        dl.stroke({across ? 120.0f : 24.8f, 90.8f, 258.4f, 98.4f}, frame >= 12 ? 0xff72c8ffu : 0xffff7e72u, 1.6f, 8);
+    };
+    renderer->setDamageTracking(false);
+    for (std::size_t frame = 0; frame < frames; ++frame)
+    {
+        gui::FrameTiming timing;
+        build(frame);
+        REQUIRE(renderer->render(dl, timing));
+        REQUIRE(renderer->readPixels(full[frame]));
+    }
+
+    // The name's ink alone: what a frame that redraws only the name reports.
+    gui::FrameDiff diff(&atlas);
+    gui::DamageTracker damage;
+    build(0);
+    diff.diff(dl, damage);
+    std::size_t index = 0;
+    long nameAlone = 0;
+    REQUIRE(gui::marqueesOnTop(dl, diff.commandBounds(), scale, {&index, 1}, nameAlone) == 1);
+    REQUIRE(nameAlone > 0);
+
+    renderer->setDamageTracking(true);
+    renderer->invalidate();
+    for (std::size_t frame = 0; frame < frames; ++frame)
+    {
+        CAPTURE(frame, scale);
+        gui::FrameTiming timing;
+        build(frame);
+        REQUIRE(renderer->render(dl, timing));
+        std::vector<std::uint32_t> retained;
+        REQUIRE(renderer->readPixels(retained));
+        REQUIRE(retained == full[frame]);
+        // Stored at frame three and again at nineteen; from the next frame on the name alone, but for the two
+        // frames that repair the stored screen. Across the name there is no stored screen without names.
+        const bool alone = (frame >= 4 && frame <= 13 && frame != 9 && frame != 12) || frame >= 20;
+        if (alone)
+            CHECK(timing.damagedPixels == nameAlone);
+        if (frame == 9 || frame == 12 || frame == 14)
+            CHECK(timing.damagedPixels > nameAlone);
+        if (frame >= 15 && frame <= 19)
+            CHECK(timing.damagedPixels != nameAlone);
+    }
+
+    // The same through the stored screen with outlines as near the name as marqueesOnTop lets them be: the three
+    // nearest of the cases the next test draws alone. The full frames go through the stored screen here too (a
+    // forced full redraw each): a hairline outline between pixel rows can come out a few colour steps apart in the
+    // window and in the texture (seen on Mesa's software driver, on a full frame), which is not this test's matter.
+    std::array<int, 3> nearest{-1, -1, -1};
+    std::array<float, 3> gaps{1e9f, 1e9f, 1e9f};
+    for (int n = 0; n < 600; ++n)
+    {
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        if (! o.onTop)
+            continue;
+        const auto worst = static_cast<std::size_t>(std::max_element(gaps.begin(), gaps.end()) - gaps.begin());
+        if (o.gap < gaps[worst])
+        {
+            gaps[worst] = o.gap;
+            nearest[worst] = n;
+        }
+    }
+    for (const int n : nearest)
+    {
+        REQUIRE(n >= 0);
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        const auto ring = o.alone.commands()[1];
+        const auto near = [&](std::size_t frame)
+        {
+            dl.clear();
+            dl.fill({0, 0, 1280, 768}, 0xff182327u);
+            dl.text(300, 300, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                    "An Analog Percussion rehearsal take.wav", 0, {300, 520}, static_cast<int>(frame), true);
+            dl.stroke(ring.rect, 0xffff7e72u, ring.strokeWidth, ring.radius);
+        };
+        constexpr std::size_t steps = 8;
+        std::vector<std::vector<std::uint32_t>> whole(steps);
+        renderer->setDamageTracking(true);
+        for (std::size_t frame = 0; frame < steps; ++frame)
+        {
+            gui::FrameTiming timing;
+            near(frame);
+            renderer->invalidate();
+            REQUIRE(renderer->render(dl, timing));
+            REQUIRE(timing.damagedPixels == static_cast<long>(size.width) * size.height);
+            REQUIRE(renderer->readPixels(whole[frame]));
+        }
+        near(0);
+        diff.reset();
+        diff.diff(dl, damage);
+        REQUIRE(gui::marqueesOnTop(dl, diff.commandBounds(), scale, {&index, 1}, nameAlone) == 1);
+        renderer->setDamageTracking(true);
+        renderer->invalidate();
+        for (std::size_t frame = 0; frame < steps; ++frame)
+        {
+            CAPTURE(n, frame, scale, ring.rect.x, ring.rect.y, ring.rect.w, ring.rect.h, ring.strokeWidth, ring.radius);
+            gui::FrameTiming timing;
+            near(frame);
+            REQUIRE(renderer->render(dl, timing));
+            std::vector<std::uint32_t> retained;
+            REQUIRE(renderer->readPixels(retained));
+            REQUIRE(retained == whole[frame]);
+            if (frame >= 4)
+                CHECK(timing.damagedPixels == nameAlone);
+        }
+    }
+}
+
+// The same claim as tests/unit/gui/test_damage.cpp checks on the software rasteriser, on the GPU's shader: an outline
+// that leaves a name on top paints no pixel in the name's room.
+TEST_CASE("gles2 an outline that leaves a name on top paints no pixel in the name's room")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(renderer);
+    renderer->setDamageTracking(false);
+    gui::FrameTiming t;
+    std::vector<std::uint32_t> ground, px;
+    int onTop = 0, close = 0, pills = 0;
+    for (int n = 0; n < 600; ++n)
+    {
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        if (! o.onTop)
+            continue;
+        ++onTop;
+        close += o.gap < 6;
+        pills += o.pill;
+        if (ground.empty())
+        {
+            REQUIRE(renderer->render(o.ground, t));
+            REQUIRE(renderer->readPixels(ground));
+        }
+        REQUIRE(renderer->render(o.alone, t));
+        REQUIRE(renderer->readPixels(px));
+        const auto& ring = o.alone.commands()[1];
+        INFO("case " << n << " scale " << scale << " ring " << ring.rect.x << "," << ring.rect.y << " " << ring.rect.w
+                     << "x" << ring.rect.h << " width " << ring.strokeWidth << " radius " << ring.radius);
+        REQUIRE(rendertest::differInRoom(o, ground, px, size.width) == 0);
+    }
+    INFO("on top " << onTop << ", close " << close << ", pills " << pills);
+    CHECK(onTop > 200);
+    CHECK(close > 20); // outlines within 6 lpx of the room among them
+    CHECK(pills > 5);  // and ones whose radius the shader clamps
+}
+
+// The GPU fades a name cut by its room as the soft rasteriser does (render text: a name cut by its room fades out over
+// its last 12 lpx): each glyph is split at the fade's ends and its quad's colour runs from one weight to the other.
+// The fading columns match within the soft rasteriser's own rounding of each column's weight.
+TEST_CASE("gles2 a name cut by its room fades out as the soft rasteriser fades it")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto gles = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(gles);
+    gles->setDamageTracking(false);
+    auto soft = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(size.width, size.height),
+                                     &atlas);
+    const auto build = [](gui::DrawList& dl, bool clipped)
+    {
+        using gui::Align;
+        using gui::TextStyleId;
+        constexpr std::string_view name = "Bass_Long_Name_Take_07.wav";
+        const auto clip = [clipped](float left, float right) { return clipped ? gui::TextClip{left, right} : gui::TextClip{}; };
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.text(96, 100, Align::Left, TextStyleId::Caption, 0xffe8edf7u, name, 0, clip(96, 216), 0);
+        dl.text(96, 160, Align::Left, TextStyleId::Label, 0xffe8edf7u, name, 0, clip(96, 216), 9);
+        dl.text(96, 220, Align::Left, TextStyleId::ClassicValue, 0xffe8edf7u, name, 0, clip(96, 260.4f), 40, true);
+        dl.text(156, 280, Align::Centre, TextStyleId::Caption, 0xffe8edf7u, name, 0, clip(101.3f, 210.7f), 0);
+        dl.text(216, 340, Align::Right, TextStyleId::Body, 0x80ffffffu, name, 0, clip(96, 216), 0);
+        dl.text(96, 400, Align::Left, TextStyleId::Label, 0xffe8edf7u, "KICK", 0, clip(96, 216), 0);
+    };
+    gui::DrawList dl;
+    gui::FrameTiming t;
+    std::vector<std::uint32_t> a, b;
+    int worst[2] = {};
+    for (const bool clipped : {false, true})
+    {
+        build(dl, clipped);
+        REQUIRE(gles->render(dl, t));
+        REQUIRE(gles->readPixels(a));
+        REQUIRE(soft->render(dl, t));
+        REQUIRE(soft->readPixels(b));
+        const auto c = rendertest::compare(rendertest::rgbOnly(a), rendertest::rgbOnly(b), size.width, size.height);
+        worst[clipped] = c.maxDiff;
+    }
+    INFO("scale " << scale << " unclipped maxDiff " << worst[0] << ", clipped maxDiff " << worst[1]);
+    CHECK(worst[0] <= 3); // on Mesa's llvmpipe both were 2 (2026-12-08)
+    CHECK(worst[1] <= 3);
 }

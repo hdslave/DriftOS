@@ -13,6 +13,9 @@
 //     "state": "<the clap.state bytes in base64, or the params-v1 text (ParamsState.h) as is>"
 //   }
 //
+// The files themselves are presets::PresetFiles' (the preset system's generic library, also used by the built-in
+// effects' presets); this class adds the plug-in's side: the folder per plug-in id and the state's two forms.
+//
 // Names follow the project-name rule (base/Names.h) and have at most kMaxNameBytes bytes (room on a FAT stick for the
 // prefix, the extension and the temporary file's suffix); they are matched with ASCII letters' case ignored, as FAT
 // matches them: saving a name that exists in another case replaces that file (its name keeps its case). A save writes
@@ -20,6 +23,8 @@
 // on the plug-in's folder (base/os FolderLock: no lock file). A file that is not such an object, whose version is not
 // 1, that names another plug-in or has no state is refused. Main thread (or a file worker); never real-time.
 #pragma once
+
+#include "presets/PresetFiles.h"
 
 #include "base/Result.h"
 
@@ -34,9 +39,11 @@ namespace plugin::clap
 class UserPresets
 {
 public:
-    static constexpr std::size_t kMaxNameBytes = 220;
-    static constexpr std::size_t kMaxFileBytes = std::size_t {96} << 20; // a 64 MiB state in base64, and the rest
-    static constexpr std::string_view kPrefix = "p-", kExtension = ".preset";
+    static constexpr std::size_t kMaxNameBytes = presets::PresetFiles::kMaxNameBytes;
+    static constexpr std::size_t kMaxFileBytes = presets::PresetFiles::kMaxFileBytes;
+    static constexpr std::string_view kPrefix = presets::PresetFiles::kPrefix,
+                                      kExtension = presets::PresetFiles::kExtension;
+    static constexpr std::string_view kIdMember = "pluginId";
 
     struct State
     {
@@ -45,30 +52,42 @@ public:
         std::vector<std::byte> bytes;
     };
 
-    explicit UserPresets(std::string root) : root_(std::move(root)) {}
-    const std::string& root() const noexcept { return root_; }
+    explicit UserPresets(std::string root) : files_(std::move(root), std::string(kIdMember)) {}
+    const std::string& root() const noexcept { return files_.root(); }
+    const presets::PresetFiles& files() const noexcept { return files_; }
 
     // Why `name` cannot be a preset name ("" = it can).
-    static std::string nameError(std::string_view name);
+    static std::string nameError(std::string_view name) { return presets::PresetFiles::nameError(name); }
     // The plug-in's folder: <root>/<sha256 hex of the id>.
-    std::string folderOf(const std::string& pluginId) const;
-    // The names of the plug-in's presets, sorted (byte order); files whose name breaks the rule are left out.
-    std::vector<std::string> names(const std::string& pluginId) const;
+    std::string folderOf(const std::string& pluginId) const { return files_.folderOf(pluginId); }
+    // The names of the plug-in's presets, sorted; files whose name breaks the rule are left out.
+    std::vector<std::string> names(const std::string& pluginId) const { return files_.names(pluginId); }
     // The file of `name`: the existing one (same name first, else case ignored), else the one a save would create.
-    std::string pathOf(const std::string& pluginId, const std::string& name) const;
-    bool exists(const std::string& pluginId, const std::string& name) const;
+    std::string pathOf(const std::string& pluginId, const std::string& name) const
+    {
+        return files_.pathOf(pluginId, name);
+    }
+    bool exists(const std::string& pluginId, const std::string& name) const { return files_.exists(pluginId, name); }
     // The preset's bytes and their format as declared in the file.
     base::Result<State> read(const std::string& pluginId, const std::string& name) const;
     // Saves `state` (Instance::saveState's bytes) as `name`. False: a preset of that name exists (case ignored) and
     // `replace` is false, nothing was written (the caller asks REPLACE PRESET).
     base::Result<bool> save(const std::string& pluginId, const std::string& name, std::span<const std::byte> state,
                             bool replace, bool nativeState = false) const;
+    base::Result<void> remove(const std::string& pluginId, const std::string& name) const
+    {
+        return files_.remove(pluginId, name);
+    }
+    base::Result<bool> rename(const std::string& pluginId, const std::string& from, const std::string& to) const
+    {
+        return files_.rename(pluginId, from, to);
+    }
 
     // The file's text for `state` / the state in a file's text (refused: not a preset of `pluginId`).
     static std::string encode(const std::string& pluginId, std::span<const std::byte> state, bool nativeState = false);
     static base::Result<State> decode(std::string_view text, const std::string& pluginId);
 
 private:
-    std::string root_;
+    presets::PresetFiles files_;
 };
 } // namespace plugin::clap

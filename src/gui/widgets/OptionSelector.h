@@ -1,6 +1,6 @@
 // OptionSelector (components/controls.md "OptionSelector"): surface-2 box (radius 8; 102 tall in rails, 80 in option
-// rows) with a caption in text-2 and an inset value box (surface-1, body-strong, ⌄ chevron in text-3). Push / tap opens
-// the matching ListPopup (the shell does that from the RailItemSpec `opens` / `binds`).
+// rows) with a caption in text-2 centred above an inset value box (surface-1, the value centred in body-strong, ⌄ chevron
+// in text-3). Push / tap opens the matching ListPopup (the shell does that from the RailItemSpec `opens` / `binds`).
 #pragma once
 
 #include "gui/core/Widget.h"

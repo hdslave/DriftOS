@@ -129,6 +129,12 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.l(12, 9, 12, 14);
         p.dot(12, 17.5f, 1.3f);
         break;
+    case Kind::Plug:
+        p.l(8, 2, 8, 8);
+        p.l(16, 2, 16, 8);
+        p.poly({5, 8, 19, 8, 19, 12, 15, 16, 9, 16, 5, 12}, true);
+        p.poly({12, 16, 12, 20, 14, 22, 18, 22});
+        break;
     case Kind::Usb:
         p.poly({7, 3, 17, 3, 17, 12, 7, 12}, true);
         p.poly({5, 12, 19, 12, 19, 21, 5, 21}, true);
@@ -239,6 +245,16 @@ void draw(DrawList& dl, Kind kind, float x, float y, float size, std::uint32_t c
         p.poly({2, 4, 22, 4, 22, 17, 2, 17}, true);
         p.l(12, 17, 12, 21);
         p.l(7, 21, 17, 21);
+        break;
+    case Kind::Edit: // the body from the eraser end (upper right) to the tip (lower left), the ferrule's seam
+        p.poly({15.5f, 4.5f, 19.5f, 8.5f, 8.5f, 19.5f, 4, 20, 4.5f, 15.5f}, true);
+        p.l(13, 7, 17, 11);
+        break;
+    case Kind::XyPad:
+        p.poly({3, 3, 21, 3, 21, 21, 3, 21}, true);
+        p.l(14, 6, 14, 18);
+        p.l(6, 10, 18, 10);
+        p.dot(14, 10, 2.6f);
         break;
     }
 }

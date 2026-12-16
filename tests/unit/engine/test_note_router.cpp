@@ -52,6 +52,190 @@ TEST_CASE("notes.router: pad 5 in PLAY mode starts track 5 at the block's frame 
     CHECK(r->src(4).voice().mainActive());
 }
 
+TEST_CASE("notes.source: a late stereo retrigger fades across blocks without replaying stale tails", "[notes]")
+{
+    TestBuffer old(dc(2048, 0.75f), dc(2048, -0.25f));
+    TestBuffer next(dc(2048, -0.0f), dc(2048, -0.0f));
+    auto r = makeRig();
+    r->src(0).setSample(old.get());
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+    r->blocks(2);
+    REQUIRE(r->bank().currentGain(0) == 1.0f);
+
+    // Leave three frames in the start block. The last partial tail leaves nonzero
+    // samples in its scratch buffer when the following block has no tail at all.
+    constexpr int frame = kBlockFrames - 3;
+    r->src(0).setSample(next.get(), true);
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, frame)));
+    for (int block = 0; block < 4; ++block)
+    {
+        REQUIRE(r->block() == 1u);
+        for (int i = 0; i < kBlockFrames; ++i)
+        {
+            const int elapsed = block * kBlockFrames + i - frame;
+            const float g = elapsed < 0 ? 1.0f : elapsed < kFade ? (kFade - 1 - elapsed) * (1.0f / kFade) : 0.0f;
+            CAPTURE(block, i);
+            CHECK(r->out[0].l[i] == 0.75f * g);
+            CHECK(r->out[0].r[i] == -0.25f * g);
+            if (elapsed >= kFade)
+            {
+                CHECK_FALSE(std::signbit(r->out[0].l[i]));
+                CHECK_FALSE(std::signbit(r->out[0].r[i]));
+            }
+        }
+    }
+}
+
+TEST_CASE("notes.router: the stock sample onset crosses a block without consuming the envelope", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    std::array<float, model::kLockSlotCount> values{};
+    constexpr auto attack = static_cast<int>(model::LockSlot::Attack);
+    values[attack] = 20.0f;
+    LockSet locks;
+    locks.values = values.data();
+    locks.set(attack);
+    auto on = Rig::event(0, NoteKind::On, 55);
+    on.locks = &locks;
+    REQUIRE(r->router.push(on));
+    CHECK(r->block() == 0);
+    values[attack] = 0.0f; // the producer may reuse the previous block's lock storage
+    r->block();
+    CHECK(at(*r, 0, 1, 34) == 0.0f);
+    CHECK(at(*r, 0, 1, 35) == Catch::Approx(0.5f / 5512.0f));
+    CHECK(at(*r, 0, 1, 36) == Catch::Approx(1.0f / 5512.0f));
+
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 12)));
+    r->block();
+    const float before = at(*r, 0, 2, 11);
+    CHECK(before < 0.01f);
+    // The new note's de-click ramp begins right at the retrigger frame.
+    CHECK(at(*r, 0, 2, 12) > before + 0.01f);
+}
+
+TEST_CASE("notes.router: a stock zero velocity lock ends its fade at the step", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    std::array<float, model::kLockSlotCount> values {};
+    LockSet locks;
+    locks.values = values.data();
+    locks.set(static_cast<int>(model::LockSlot::Velocity));
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+    r->block();
+    const bool previewed = GENERATE(true, false);
+    if (previewed)
+        r->src(0).fadeBeforeZeroLock(52, &locks);
+    r->block();
+    CHECK(at(*r, 0, 1, 51) == 0.5f);
+    CHECK(at(*r, 0, 1, 52) == Catch::Approx(previewed ? 0.5f * 43 / 44 : 0.5f));
+
+    auto silent = Rig::event(0, NoteKind::On, 31);
+    silent.source = NoteSource::Sequencer;
+    silent.locks = &locks;
+    REQUIRE(r->router.push(silent));
+    r->block();
+    if (previewed)
+    {
+        CHECK(at(*r, 0, 2, 30) == Catch::Approx(0.5f / 44));
+        for (int frame = silent.frame; frame < kBlockFrames; ++frame)
+            CHECK(at(*r, 0, 2, frame) == 0.0f);
+    }
+    else
+    {
+        // A hit known too late to pre-fade still fades the outgoing voice, with no signal from the new note.
+        CHECK(at(*r, 0, 2, 30) == 0.5f);
+        CHECK(at(*r, 0, 2, 31) == Catch::Approx(0.5f * (kFade - 1) / kFade));
+        r->block();
+        CHECK(at(*r, 0, 3, 54) == 0.0f);
+    }
+}
+
+TEST_CASE("notes.router: cancel a pending stock sample hit before its onset", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+    CHECK(r->block() == 0);
+    CHECK(r->src(0).hasPendingStarts());
+    r->src(0).choke(10);
+    CHECK(r->block() == 0);
+    CHECK_FALSE(r->src(0).hasPendingStarts());
+
+    r->param(0, TrackField::TriggerMode, 1.0f);
+    REQUIRE(r->router.pushLive(live(0, 127, 60, 0)));
+    REQUIRE(r->router.pushLive(live(0, 0, 60, 0)));
+    CHECK(r->block() == 0);
+    CHECK_FALSE(r->src(0).hasPendingStarts());
+}
+
+TEST_CASE("notes.router: a replacement stock sample hit gets a full lead-in", "[notes]")
+{
+    TestBuffer buf(dc(10000));
+    auto r = makeRig();
+    r->src(0).setSample(buf.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+    CHECK(r->block() == 0);
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 8)));
+    r->block();
+    CHECK(at(*r, 0, 1, 40) == 0.0f); // discarded hit's former onset
+    CHECK(at(*r, 0, 1, 51) == 0.0f);
+    CHECK(at(*r, 0, 1, 52) == 0.5f);
+}
+
+TEST_CASE("notes.router: a live sample swap keeps the sounding voice and clears the pending stock onset", "[notes]")
+{
+    TestBuffer first(dc(10000)), next(dc(10500));
+    auto r = makeRig();
+    auto& source = r->src(0);
+    source.setSample(first.get());
+    engine::mod::AmpEnvParams params;
+    params.stockTiming = true;
+    r->env(0, params);
+
+    SECTION("the sounding voice continues until the next trigger")
+    {
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->block();
+        REQUIRE(source.voice().mainActive());
+        const auto position = source.voice().position();
+        source.setSample(next.get(), true);
+        CHECK(source.voice().sample() == next.get());
+        r->block();
+        CHECK(source.voice().mainActive());
+        CHECK(source.voice().position() > position);
+    }
+    SECTION("an onset waiting for the old sample is discarded")
+    {
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+        CHECK(r->block() == 0);
+        REQUIRE(source.hasPendingStarts());
+        source.setSample(next.get(), true);
+        CHECK_FALSE(source.hasPendingStarts());
+        CHECK(r->block() == 0);
+    }
+}
+
 TEST_CASE("notes.router: pressure belongs to the press and follows the strongest held pad", "[notes][mod-routes]")
 {
     auto r = makeRig();
@@ -389,7 +573,9 @@ TEST_CASE("notes.source: Thru passes the input through bit-exactly with no envel
     // INPUT SOURCE L: the left channel on both sides.
     r->param(2, TrackField::Input, 1.0f);
     r->block(inL, inR);
-    CHECK(r->out[2].r[5] == inL[5]);
+    CHECK(r->out[2].r[0] == inR[0]); // old input on the first frame of the crossfade
+    r->block(inL, inR);
+    CHECK(r->out[2].r[63] == inL[63]);
     // Back to SAMPLE: the input fades out over 2 ms, then the track is silent.
     r->param(2, TrackField::Type, 0.0f);
     r->block(inL, inR);
@@ -397,6 +583,36 @@ TEST_CASE("notes.source: Thru passes the input through bit-exactly with no envel
     r->block(inL, inR);
     r->block(inL, inR);
     CHECK((r->active & 4u) == 0);
+}
+
+TEST_CASE("notes.source: THRU retargets from its audible mix and fades to an absent input", "[notes]")
+{
+    engine::sources::ThruSource thru;
+    thru.setActive(true);
+    thru.setInput(model::input::kCodeLineL);
+    thru.prepare(base::kEngineRate);
+    std::array<float, kBlockFrames> left, right, l, r;
+    left.fill(0.5f);
+    right.fill(-0.5f);
+    const float* inputs[] = {left.data(), right.data()};
+    const auto render = [&] { return thru.render(inputs, 2, l.data(), r.data(), false); };
+    REQUIRE(render());
+    thru.setInput(model::input::kCodeLineR);
+    REQUIRE(render());
+    CHECK(l.front() == 0.5f);
+    const float previous = l.back();
+    REQUIRE(previous < 0.0f);
+    thru.setInput(model::input::kCodeUsbFirst);
+    REQUIRE(render());
+    CHECK(l.front() == previous);
+    REQUIRE(render());
+    CHECK(l.back() == 0.0f);
+    CHECK_FALSE(render());
+    thru.setInput(model::input::kCodeLineL);
+    REQUIRE(render());
+    CHECK(l.front() == 0.0f);
+    REQUIRE(render());
+    CHECK(l.back() == 0.5f);
 }
 
 TEST_CASE("notes.source: changing the type stops a sounding sample with a 2 ms fade (TRK-002)", "[notes]")

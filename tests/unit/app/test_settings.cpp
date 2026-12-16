@@ -3,6 +3,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,7 @@ TEST_CASE("config text merges under the command line")
 
 TEST_CASE("environment prefix follows the boot menu's rule")
 {
+    REQUIRE(app::environmentPrefix("driftos") == "DRIFTOS_");
     REQUIRE(app::environmentPrefix("freesp16") == "FREESP16_");
     REQUIRE(app::environmentPrefix("freesp16-v2") == "FREESP16_V2_");
     REQUIRE(app::environmentPrefix("My App.2") == "MY_APP_2_");
@@ -56,6 +58,29 @@ TEST_CASE("environment merges under the command line and over the config file")
     hal::PlatformSettings v2;
     app::mergeEnvironment(env, "FREESP16_V2_", v2);
     REQUIRE(v2 == hal::PlatformSettings {{"scale", "2"}});
+}
+
+TEST_CASE("DriftOS keeps the previous environment prefix as a fallback")
+{
+    ::setenv("BOOTMENU_APP_ID", "test-custom-name", 1);
+    ::setenv("TEST_CUSTOM_NAME_TEST_CUSTOM", "from-config", 1);
+    ::setenv("DRIFTOS_TEST_CUSTOM", "current", 1);
+    ::setenv("DRIFTOS_TEST_SETTING", "current", 1);
+    ::setenv("HDSLAVEOS_SP16_TEST_SETTING", "legacy", 1);
+    ::setenv("HDSLAVEOS_SP16_TEST_FALLBACK", "legacy", 1);
+    ::setenv("DRIFTOS_TEST_OVERRIDE", "current", 1);
+
+    hal::PlatformSettings settings {{"test_override", "command-line"}};
+    app::mergeSettingsEnvironment(settings);
+
+    for (const char* key : {"BOOTMENU_APP_ID", "TEST_CUSTOM_NAME_TEST_CUSTOM", "DRIFTOS_TEST_CUSTOM",
+                            "DRIFTOS_TEST_SETTING", "HDSLAVEOS_SP16_TEST_SETTING", "HDSLAVEOS_SP16_TEST_FALLBACK",
+                            "DRIFTOS_TEST_OVERRIDE"})
+        ::unsetenv(key);
+    CHECK(settings.at("test_custom") == "from-config");
+    CHECK(settings.at("test_setting") == "current");
+    CHECK(settings.at("test_fallback") == "legacy");
+    CHECK(settings.at("test_override") == "command-line");
 }
 
 #include "app/DevConsole.h"

@@ -39,9 +39,21 @@ struct Scene
     std::array<Pattern, base::kPatterns> patterns;
     EffectSlot sendFx {};
     EffectSlot masterFx {};
+    std::array<EffectSlot, 4> rackFx {}; // Legacy scene tag 12, retained for project round-trips only.
+    std::array<EffectSlot, base::kSendFxSlots.size() - 1> sendFxExtra {};
+    std::array<EffectSlot, 4> sendBFx {}; // Retired send devices stored by older projects.
+    std::array<EffectSlot, base::kMasterFxSlots.size() - 1> masterFxExtra {};
     SceneRouting routing {};
     std::optional<AfsSettings> afs {}; // none = the project's
     std::optional<bool> stockEnvelopeTiming {}; // none = use the project origin
+    FollowRule follow {}; // FOLLOW ACTIONS: after COUNT plays (or bars) of the scene
+    // Only in a saved scene of a project imported before importer 12: its VOLUME and SEND AMOUNT locks are already as
+    // the unit reads them (store::saveBundle writes it, store::openBundle reads it and clears it).
+    bool stockMixerLocks = false;
+    // Only in a saved scene that holds an OFF SET: its OFF SET values (the tracks', the cells' micro timing, the locks)
+    // count 1/48 step. Earlier builds counted 1/24 step, and opening a scene saved without it converts them
+    // (store::saveBundle writes it, store::openBundle reads it and clears it).
+    bool stockOffsets = false;
     Unknown unknown {};
     friend bool operator== (const Scene&, const Scene&) = default;
 };

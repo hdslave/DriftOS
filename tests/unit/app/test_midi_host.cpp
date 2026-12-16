@@ -4,6 +4,7 @@
 #include "app/EngineHost.h"
 #include "app/MidiHost.h"
 #include "app/SettingsValues.h"
+#include "base/os/Time.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/SystemSettings.h"
 #include "edit/CommandBus.h"
@@ -14,6 +15,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <filesystem>
+#include <functional>
 
 namespace
 {
@@ -43,6 +45,8 @@ public:
     std::vector<hal::MidiPortInfo> list() override { return infos; }
     base::Result<std::unique_ptr<hal::MidiPort>> open(const std::string& id) override
     {
+        if (busy && busy())
+            return base::Result<std::unique_ptr<hal::MidiPort>>::failure("MIDI port busy", id);
         for (const auto& p : infos)
             if (p.id == id)
                 return std::unique_ptr<hal::MidiPort>(std::make_unique<platform::shared::LoopbackMidiPort>(p));
@@ -51,6 +55,7 @@ public:
     std::uint64_t changeCount() noexcept override { return changes; }
 
     std::vector<hal::MidiPortInfo> infos;
+    std::function<bool()> busy;
     std::uint64_t changes = 0;
 };
 
@@ -131,6 +136,54 @@ TEST_CASE("MidiHost: the unit's fixed DIN / USB-B slots")
     CHECK((c.routing.unitOut & 6u) == 6u); // USB-B and the further port carry the unit
 }
 
+TEST_CASE("MidiHost: clock and notes recover on a listed port after a busy open or an IN change", "[midi-reopen]")
+{
+    const int slot = GENERATE(0, 1);
+    const bool busyAtBoot = GENERATE(false, true);
+    CAPTURE(slot, busyAtBoot);
+    Rig r;
+    r.system.add("instrument", "Instrument", slot);
+    r.settings.set("midi.syncSource", 0, 1);
+    r.settings.set("midi.syncPort", 0, static_cast<float>(slot + 1));
+    r.settings.set("midi.out.clock", 0, 0); // keep the loopback from returning our own clock
+    r.settings.set("midi.out.startStop", 0, 0);
+    r.settings.set("midi.portIn", slot, busyAtBoot ? 1 : 0);
+    r.start();
+    auto& ports = r.host->ports();
+    bool busy = busyAtBoot;
+    r.system.busy = [&] { return busy || ports.attached(slot); }; // exclusive input
+    r.step();
+    REQUIRE(ports.attached(slot) == ! busyAtBoot);
+    if (busyAtBoot)
+    {
+        busy = false;
+        r.step();
+        CHECK_FALSE(ports.attached(slot)); // no retry loop on each UI frame
+        r.now += app::MidiHost::kRescanMs;
+    }
+    else
+        r.settings.set("midi.portIn", slot, 1);
+    r.step();
+    REQUIRE(ports.attached(slot));
+    REQUIRE(r.host->slots()[static_cast<std::size_t>(slot)]->attached);
+    REQUIRE(r.midi().following());
+    REQUIRE(r.midi().syncPort() == slot);
+    const std::uint8_t bytes[] = {0xFA, 0x90, 60, 0xF8, 100};
+    REQUIRE(ports.port(slot)->write(bytes) == 5);
+    const auto until = base::os::monotonicNs() + 2'000'000'000;
+    while (r.midi().stats().notesIn == 0 && base::os::monotonicNs() < until)
+    {
+        base::os::sleepForNs(1'000'000);
+        const auto frame = static_cast<std::int64_t>(r.engine.engine().blocks()) * engine::kBlockFrames;
+        r.midi().beginPeriod(frame, base::os::monotonicNs(), engine::kBlockFrames, 0);
+        r.step();
+    }
+    REQUIRE(ports.stats(slot).messagesIn == 3);
+    CHECK(r.midi().stats().ticksIn == 1);
+    CHECK(r.midi().stats().notesIn == 1);
+    CHECK(r.engine.engine().transport().playing());
+}
+
 TEST_CASE("MidiHost: the project's MIDI settings reach the engine, undo included")
 {
     Rig r;
@@ -200,6 +253,28 @@ TEST_CASE("MidiHost: SYNC SOURCE and port, clock loss, PRO DJ LINK")
     CHECK_FALSE(r.host->proDjLink().running());
 }
 
+TEST_CASE("MidiHost: DJS-1000 SYNC follows MIDI clock for the session", "[djs1000]")
+{
+    Rig r;
+    r.system.add("din", "DIN", 0, true);
+    r.settings.set("midi.in.clock", 0, 0);
+    r.start();
+    r.step();
+    CHECK_FALSE(r.midi().following());
+
+    r.settings.setSession("midi.syncSource", 1);
+    r.step();
+    CHECK(r.midi().following());
+    CHECK(r.midi().syncSource() == SyncSource::DinMidi);
+    CHECK_FALSE(r.bus.project().midi.input.clock);
+
+    r.settings.set("midi.syncSource", 0, 1); // choosing MIDI CLOCK in UTILITY clears the button's override
+    r.step();
+    CHECK_FALSE(r.settings.inSession("midi.syncSource"));
+    CHECK_FALSE(r.midi().following());
+    CHECK(r.settings.get("midi.syncSource", 0) == 1.0f);
+}
+
 TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on exit", "[ableton-link]")
 {
     Rig r;
@@ -209,6 +284,7 @@ TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on ex
     using engine::midi_rt::SyncSource;
     CHECK(r.midi().syncSource() == SyncSource::Link);
     CHECK(r.midi().followingGrid());
+    CHECK(r.host->describe().find("ABLETON LINK: ") != std::string::npos);
     CHECK(r.midi().hub().linkGrid().valid);
     CHECK(r.midi().hub().linkGrid().bpm == r.bus.project().settings.tempo);
     CHECK_FALSE(r.midi().syncLost());
@@ -217,6 +293,7 @@ TEST_CASE("MidiHost: Ableton Link publishes its session grid and clears it on ex
     r.step();
     CHECK(r.midi().syncSource() == SyncSource::Internal);
     CHECK_FALSE(r.midi().hub().linkGrid().valid);
+    CHECK(r.host->describe().find("ABLETON LINK: ") == std::string::npos);
 }
 
 TEST_CASE("MidiHost: MIDI OUT MODE of the further ports and the IN switch")
@@ -245,4 +322,21 @@ TEST_CASE("MidiHost: MIDI OUT MODE of the further ports and the IN switch")
     r.step();
     CHECK(r.host->ports().attached(1));
     CHECK_FALSE(r.host->wanted().portIn[1]);
+}
+
+TEST_CASE("MidiHost: MIDI IN TO MIDI TRACKS, a machine setting, reaches the engine and stays out of the project")
+{
+    Rig r;
+    r.start();
+    r.step();
+    CHECK(r.host->wanted().inToMidiTracks); // on by default
+    CHECK(r.midi().inToNoteTracks());
+    r.settings.set("midi.inToMidiTracks", 0, 0);
+    CHECK_FALSE(r.host->wanted().inToMidiTracks);
+    r.step();
+    CHECK_FALSE(r.midi().inToNoteTracks());
+    CHECK_FALSE(r.bus.canUndo()); // not a project edit
+    r.settings.set("midi.inToMidiTracks", 0, 1);
+    r.step();
+    CHECK(r.midi().inToNoteTracks());
 }

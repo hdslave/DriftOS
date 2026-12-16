@@ -2,8 +2,11 @@
 #include "engine/fx/FxSlotBank.h"
 
 #include "fx/EffectRegistryOrder.h"
+#include "fx/Knobs.h"
 #include "fx/effects/Plugin.h"
 
+#include <bit>
+#include <cmath>
 #include <cstring>
 
 namespace engine::fxbank
@@ -26,11 +29,12 @@ FxSlotBank::FxSlotBank()
         o = std::make_unique<::fx::FxProcessor>(); // rt-ok: message thread, construction
         slots_[static_cast<std::size_t>(i)].store(o.get(), std::memory_order_relaxed);
     }
-    for (int i = 0; i < base::kTracks + 2; ++i)
+    constexpr int buses[] {kSendSlot, kMasterSlot};
+    for (int i = 0; i < base::kTracks + kBusHooks; ++i)
     {
         auto& h = hooks_[static_cast<std::size_t>(i)];
         h.bank = this;
-        h.which = i < base::kTracks ? i : (i == base::kTracks ? kSendSlot : kMasterSlot);
+        h.which = i < base::kTracks ? i : buses[i - base::kTracks];
     }
     ctx_.triggerOffset.fill(-1);
 }
@@ -53,23 +57,39 @@ void FxSlotBank::Hook::process(float* l, float* r) noexcept
         bank->processMaster(l, r);
 }
 
-void FxSlotBank::fillHooks(mix::Hooks& h) noexcept
+int FxSlotBank::fillHooks(mix::Hooks& h) noexcept
 {
+    int active = 0;
     for (int t = 0; t < base::kTracks; ++t)
-        h.insert[static_cast<std::size_t>(t)] = insertIdle(t) ? nullptr : &hooks_[static_cast<std::size_t>(t)];
+    {
+        // The mixer needs one hook per rack. The stretch governor charges for every active slot.
+        const int before = active;
+        for (int unit = 0; unit < kInsertUnits; ++unit)
+            if (insertProcessesAudio(slot(insertSlot(t, unit))))
+                ++active;
+        const auto i = static_cast<std::size_t>(t);
+        h.insert[i] = active == before ? nullptr : &hooks_[i];
+    }
     h.sendFx = sendIdle() ? nullptr : &hooks_[base::kTracks];
     h.masterFx = masterIdle() ? nullptr : &hooks_[base::kTracks + 1];
+    return active;
 }
 
 std::uint32_t FxSlotBank::claimTailTracks(BlockBuffers& b) noexcept
 {
     std::uint32_t claimed = 0;
     for (int t = 0; t < base::kTracks; ++t)
-        if (((b.activeTracks >> t) & 1u) == 0 && ! insertIdle(t))
+    {
+        if (((b.activeTracks >> t) & 1u) != 0)
+            continue;
+        if (insertRings(t))
         {
             b.track[static_cast<std::size_t>(t)].clear();
             claimed |= 1u << t;
         }
+        else
+            skipSilentInserts(t);
+    }
     return claimed;
 }
 
@@ -77,10 +97,19 @@ void FxSlotBank::build(const ::fx::EffectRegistry& registry, std::span<const std
                        ::fx::Instances instances)
 {
     insertTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Insert, enabledFlags);
-    analogController_ = nullptr;
+    analogControllerSlot_ = -1;
     analogControlType_ = ::fx::typeIndexOf(insertTypes_, "afsControl");
     sendTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Send, enabledFlags);
     masterTypes_ = ::fx::listFor(registry, ::fx::SlotKind::Master, enabledFlags);
+    // The knobs whose lock ends glide back: continuous ones (more than 8 steps, no SYNC form). Message thread.
+    insertGlide_.assign(insertTypes_.size(), 0); // rt-ok: message thread, build()
+    for (std::size_t i = 0; i < insertTypes_.size(); ++i)
+        if (const auto* set = insertTypes_[i] != nullptr ? ::fx::effectParams(insertTypes_[i]->id, ::fx::kSlotInsert)
+                                                         : nullptr)
+            for (const auto& def : set->params)
+                if (def.k >= 0 && def.k < base::kKnobs && ! ::fx::hasSync(def.family) && def.free.span() > 8)
+                    insertGlide_[i] = static_cast<std::uint8_t>(insertGlide_[i] | 1u << def.k);
+    gliding_.fill(0);
     for (int k = 0; k < 3; ++k)
     {
         const auto list =
@@ -118,7 +147,7 @@ void FxSlotBank::attachPlugin(int s) noexcept
 // One board serves all tracks. The lowest numbered enabled insert owns it, even during rests.
 void FxSlotBank::selectAnalogController() noexcept
 {
-    analogController_ = nullptr;
+    analogControllerSlot_ = -1;
     if (analogControlType_ < 0)
         return;
     for (int s = 0; s < kInsertSlots; ++s)
@@ -126,7 +155,7 @@ void FxSlotBank::selectAnalogController() noexcept
         const auto& p = slot(s);
         if (p.pending() == analogControlType_ && ! p.bypassed() && ! p.disabled())
         {
-            analogController_ = p.shell(analogControlType_);
+            analogControllerSlot_ = s;
             break;
         }
     }
@@ -134,11 +163,14 @@ void FxSlotBank::selectAnalogController() noexcept
 
 AnalogFilterControls FxSlotBank::analogFilterControls() const noexcept
 {
-    if (analogController_ == nullptr)
+    if (analogControllerSlot_ < 0)
         return {};
     // The shell holds the stored value after step locks and LFO modulation.
-    return {static_cast<int>(analogController_->param(0) * 1023.0f + 0.5f),
-            static_cast<int>(analogController_->param(1) * 1023.0f + 0.5f), analogController_->param(2) >= 0.5f};
+    const auto& controller = *slot(analogControllerSlot_).shell(analogControlType_);
+    return {.highpass = static_cast<int>(controller.param(0) * 1023.0f + 0.5f),
+            .drive = static_cast<int>(controller.param(1) * 1023.0f + 0.5f),
+            .active = controller.param(2) >= 0.5f,
+            .slot = analogControllerSlot_};
 }
 
 void FxSlotBank::setPlugin(int s, ::fx::HostedEffect* node) noexcept
@@ -183,11 +215,12 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
     for (auto& o : owned_)
         if (! o->prepare(sampleRate, maxBlock))
             return false;
-    const auto f = ::fx::flagsFor(mode_);
-    slot(kSendSlot).setDisabled(f.sendDisabled);
-    slot(kMasterSlot).setDisabled(f.masterDisabled);
+    setFxMode(mode_);
     midiMask_ = 0;
-    analogController_ = nullptr;
+    flashUntil_.fill(0);
+    // Long enough to span multiple screen frames, with a dark interval between sixteenths at 120 BPM.
+    flashBlocks_ = static_cast<std::uint64_t>(std::ceil(0.080 * sampleRate / base::kBlockFrames));
+    analogControllerSlot_ = -1;
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
     return true;
@@ -202,19 +235,89 @@ float FxSlotBank::stored(int s, int type, int k) const noexcept
     return i < st.stored.size() ? st.stored[i] : 0.0f;
 }
 
-void FxSlotBank::push(int s, int type, int k) noexcept
+float FxSlotBank::heard(const SlotParams& st, int type, int k) noexcept
 {
-    const auto& st = state_[static_cast<std::size_t>(s)];
     float v = st.effective[k];
+    if (k < base::kKnobs && ((st.glideMask >> k) & 1u) != 0) // a lock's return glide: from glideFrom to effective
+        v += (st.glideFrom[k] - v) * static_cast<float>(st.glideLeft[k]) / static_cast<float>(kGlideBlocks);
     if (k < base::kKnobs && ((st.modMask >> k) & 1u) != 0 && st.modType == type)
         v = clamp01(v + st.amount[k]); // FX-084
-    slot(s).setParam(type, k, v);
+    return v;
+}
+
+void FxSlotBank::push(int s, int type, int k) noexcept
+{
+    slot(s).setParam(type, k, heard(state_[static_cast<std::size_t>(s)], type, k));
+}
+
+void FxSlotBank::stopGlides(int s) noexcept
+{
+    state_[static_cast<std::size_t>(s)].glideMask = 0;
+    if (s < kInsertSlots)
+        setGliding(s, false);
+}
+
+void FxSlotBank::endLocks(int s, int type, std::uint8_t ended) noexcept
+{
+    auto& st = state_[static_cast<std::size_t>(s)];
+    const auto t = static_cast<std::size_t>(type);
+    const std::uint8_t glides = t < insertGlide_.size() ? insertGlide_[t] : 0;
+    for (; ended != 0; ended &= static_cast<std::uint8_t>(ended - 1))
+    {
+        const int k = std::countr_zero(ended);
+        const auto bit = static_cast<std::uint8_t>(1u << k);
+        const float target = st.stored[t * kK + static_cast<std::size_t>(k)];
+        float now = st.effective[k]; // what the effect has now, before modulation
+        if ((st.glideMask & bit) != 0)
+            now += (st.glideFrom[k] - now) * static_cast<float>(st.glideLeft[k]) / static_cast<float>(kGlideBlocks);
+        if (target == st.effective[k] && now == target)
+            continue;
+        if ((glides & bit) != 0 && now != target)
+        {
+            st.glideFrom[k] = now;
+            st.glideLeft[k] = static_cast<std::uint8_t>(kGlideBlocks);
+            st.glideMask = static_cast<std::uint8_t>(st.glideMask | bit);
+            setGliding(s, true);
+        }
+        else
+            st.glideMask = static_cast<std::uint8_t>(st.glideMask & ~bit);
+        st.effective[k] = target;
+        push(s, type, k);
+    }
+}
+
+void FxSlotBank::tickGlides() noexcept
+{
+    for (std::size_t word = 0; word < gliding_.size(); ++word)
+    for (auto left = gliding_[word]; left != 0; left &= left - 1)
+    {
+        const int s = static_cast<int>(word * kGlideWordBits) + std::countr_zero(left);
+        auto& st = state_[static_cast<std::size_t>(s)];
+        const int t = slot(s).pending();
+        if (t < 0)
+        {
+            stopGlides(s);
+            continue;
+        }
+        for (auto m = st.glideMask; m != 0; m &= static_cast<std::uint8_t>(m - 1))
+        {
+            const int k = std::countr_zero(m);
+            if (--st.glideLeft[k] == 0)
+                st.glideMask = static_cast<std::uint8_t>(st.glideMask & ~(1u << k));
+            push(s, t, k);
+        }
+        if (st.glideMask == 0)
+            setGliding(s, false);
+    }
 }
 
 void FxSlotBank::retype(int s, int type) noexcept
 {
     auto& st = state_[static_cast<std::size_t>(s)];
     st.lockMask = 0;
+    st.latchMask = 0;
+    st.ringMask = 0; // the processor drops the spare and fades the tail out (FxProcessor::requestType)
+    stopGlides(s);
     if (type < 0)
         return;
     for (int k = 0; k < kK; ++k)
@@ -273,6 +376,7 @@ void FxSlotBank::setOption(int s, int type, int which, int v) noexcept
 
 void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
 {
+    insertOrder_ = scene.insertOrder;
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& in = scene.slot[static_cast<std::size_t>(s)];
@@ -283,7 +387,8 @@ void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
         const int t = proc.pending();
         if (t < 0)
         {
-            st.lockMask = 0;
+            st.lockMask = st.latchMask = st.ringMask = 0;
+            stopGlides(s);
             continue;
         }
         for (int k = 0; k < kK; ++k)
@@ -309,21 +414,72 @@ void FxSlotBank::applyStepLocks(int track, const FxStepLocks& locks) noexcept
         auto& st = state_[static_cast<std::size_t>(s)];
         if (t < 0)
         {
-            st.lockMask = 0;
+            st.lockMask = st.latchMask = st.ringMask = 0;
+            stopGlides(s);
             continue;
         }
-        const std::uint8_t mask = locks.type[u] == t ? locks.mask[u] : 0; // FX-080
+        const bool same = locks.type[u] == t; // FX-080
+        const std::uint8_t mask = same ? locks.mask[u] : 0;
+        const auto hold = static_cast<std::uint8_t>(same ? locks.hold[u] & mask : 0);
+        const auto ring = static_cast<std::uint8_t>(same && ringable(t) ? locks.ring[u] & mask & ~hold : 0);
+        const auto latched = static_cast<std::uint8_t>(st.latchMask & ~mask); // earlier LATCH locks not locked again
+        // RING: when a RING lock ends, the running instance rings on as the tail with every value it has (the locks
+        // of this step reach the instance that takes over); those knobs jump to the stored value on the live path.
+        // No spare: they end as STEP below. A RING lock that plays fades out a tail of an earlier throw.
+        auto& proc = slot(s);
+        const bool tailBefore = proc.ringing();
+        if (const auto ringEnds = static_cast<std::uint8_t>(st.ringMask & ~mask); ringEnds != 0 && proc.ringOut())
+            for (auto m = ringEnds; m != 0; m &= static_cast<std::uint8_t>(m - 1))
+            {
+                const int k = std::countr_zero(m);
+                st.glideMask = static_cast<std::uint8_t>(st.glideMask & ~(1u << k));
+                st.effective[k] = st.stored[static_cast<std::size_t>(t * kK + k)];
+                push(s, t, k);
+            }
+        if (ring != 0)
+        {
+            proc.requestSpare();
+            if (tailBefore)
+                proc.killTail();
+        }
+        st.ringMask = ring;
+        std::uint8_t ended = 0;
         for (int k = 0; k < base::kKnobs; ++k)
         {
-            const bool locked = ((mask >> k) & 1u) != 0;
-            const float v = locked ? clamp01(locks.value[u][k]) : st.stored[static_cast<std::size_t>(t * kK + k)];
-            if (v != st.effective[k])
+            const auto bit = static_cast<std::uint8_t>(1u << k);
+            if ((mask & bit) == 0)
+            {
+                if ((latched & bit) == 0 && st.effective[k] != st.stored[static_cast<std::size_t>(t * kK + k)])
+                    ended = static_cast<std::uint8_t>(ended | bit);
+                continue;
+            }
+            const float v = clamp01(locks.value[u][k]);
+            const bool gliding = (st.glideMask & bit) != 0;
+            st.glideMask = static_cast<std::uint8_t>(st.glideMask & ~bit); // a new lock jumps
+            if (v != st.effective[k] || gliding)
             {
                 st.effective[k] = v;
                 push(s, t, k);
             }
         }
-        st.lockMask = mask;
+        st.latchMask = static_cast<std::uint8_t>(latched | hold);
+        st.lockMask = static_cast<std::uint8_t>(mask | st.latchMask);
+        endLocks(s, t, ended); // STEP locks of earlier steps (FX-079), gliding back
+    }
+}
+
+void FxSlotBank::releaseLatches() noexcept
+{
+    for (int s = 0; s < kInsertSlots; ++s)
+    {
+        auto& st = state_[static_cast<std::size_t>(s)];
+        const std::uint8_t ended = st.latchMask;
+        if (ended == 0)
+            continue;
+        st.latchMask = 0;
+        st.lockMask = static_cast<std::uint8_t>(st.lockMask & ~ended);
+        if (const int t = slot(s).pending(); t >= 0)
+            endLocks(s, t, ended);
     }
 }
 
@@ -359,8 +515,10 @@ void FxSlotBank::setFxMode(::fx::FxMode m) noexcept
 {
     mode_ = m;
     const auto f = ::fx::flagsFor(mode_);
-    slot(kSendSlot).setDisabled(f.sendDisabled);
-    slot(kMasterSlot).setDisabled(f.masterDisabled);
+    for (const auto address : base::kSendFxSlots)
+        slot(busSlot(address)).setDisabled(f.sendDisabled);
+    for (const auto address : base::kMasterFxSlots)
+        slot(busSlot(address)).setDisabled(f.masterDisabled);
 }
 
 void FxSlotBank::setQuirkProfile(std::uint32_t mask) noexcept
@@ -382,8 +540,12 @@ void FxSlotBank::exchangeInserts(int a, int b) noexcept
         slots_[sa].store(slots_[sb].load(std::memory_order_relaxed), std::memory_order_relaxed);
         slots_[sb].store(pa, std::memory_order_relaxed);
         std::swap(state_[sa], state_[sb]); // the vectors swap their buffers: nothing is allocated
+        const bool ga = isGliding(static_cast<int>(sa)), gb = isGliding(static_cast<int>(sb));
+        setGliding(static_cast<int>(sa), gb);
+        setGliding(static_cast<int>(sb), ga);
         std::swap(plugins_[sa], plugins_[sb]); // a PLUGIN insert's hosted effect stays with its processor's Plugin
     }
+    std::swap(insertOrder_[static_cast<std::size_t>(a)], insertOrder_[static_cast<std::size_t>(b)]);
     selectAnalogController();
     if (metered_ >= 0)
         slot(metered_).setMetered(true);
@@ -415,7 +577,11 @@ void FxSlotBank::silenceAndClear() noexcept
 const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& ctx, bool startedThisBlock) noexcept
 {
     ++blockIndex_;
-    triggerFlash_ = ctx.triggerMask;
+    // A display frame spans many blocks. Hold only the SOURCE lamp, never the DSP trigger or its offset.
+    const auto hits = ctx.triggerMask & ~static_cast<std::uint32_t>(ctx.midiTrackMask) & ((1u << base::kTracks) - 1u);
+    for (std::uint32_t m = hits; m != 0; m &= m - 1)
+        flashUntil_[static_cast<std::size_t>(std::countr_zero(m))] = blockIndex_ + flashBlocks_;
+    tickGlides();
     if (startedThisBlock)
         onTransportStart();
     if (ctx.midiTrackMask != midiMask_) // FX-002: the inserts of a MIDI track are disabled
@@ -432,6 +598,8 @@ const ::fx::ProcessContext& FxSlotBank::beginBlock(const ::fx::ProcessContext& c
         selectAnalogController();
     }
     ctx_ = ctx;
+    ctx_.blockIndex = blockIndex_ - 1;
+    ctx_.transportStarted = startedThisBlock;
     return ctx_;
 }
 
@@ -439,14 +607,15 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
 {
     f.blockIndex = blockIndex_;
     f.meteredSlot = static_cast<std::int8_t>(metered_);
-    f.triggerFlash = triggerFlash_;
-    f.runningMask = 0;
+    f.triggerFlash = 0;
+    for (std::size_t t = 0; t < flashUntil_.size(); ++t)
+        if (blockIndex_ < flashUntil_[t])
+            f.triggerFlash |= 1u << t;
     for (int s = 0; s < kFxSlots; ++s)
     {
         const auto& p = slot(s);
         f.current[static_cast<std::size_t>(s)] = static_cast<std::int8_t>(p.current());
-        if (! p.idle())
-            f.runningMask |= std::uint64_t{1} << s;
+        f.running[static_cast<std::size_t>(s)] = ! p.idle();
     }
     if (metered_ >= 0)
     {
@@ -458,5 +627,30 @@ void FxSlotBank::publish(FxMeterFeed& f) const noexcept
     }
     else
         f.inPeak = f.outPeak = f.telemetry[0] = f.telemetry[1] = 0.0f;
+}
+void FxSlotBank::publishInserts(int track, FxInsertLive& f) const noexcept
+{
+    if (track < 0 || track >= base::kTracks)
+    {
+        f = {};
+        return;
+    }
+    f.track = static_cast<std::int8_t>(track);
+    for (int u = 0; u < kInsertUnits; ++u)
+    {
+        const int s = insertSlot(track, u);
+        const int type = slot(s).pending();
+        const auto& st = state_[static_cast<std::size_t>(s)];
+        const auto unit = static_cast<std::size_t>(u);
+        f.type[unit] = static_cast<std::int8_t>(type);
+        f.moved[unit] = 0;
+        for (int k = 0; k < base::kKnobs; ++k)
+        {
+            const float v = type >= 0 ? heard(st, type, k) : st.effective[k]; // what push() gives the effect
+            f.value[unit][static_cast<std::size_t>(k)] = v;
+            if (type >= 0 && std::fabs(v - stored(s, type, k)) > 1.0e-4f)
+                f.moved[unit] = static_cast<std::uint8_t>(f.moved[unit] | 1u << k);
+        }
+    }
 }
 } // namespace engine::fxbank

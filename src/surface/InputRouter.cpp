@@ -14,7 +14,7 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr std::string_view destinationName(Destination d) noexcept
 {
-    constexpr std::string_view names[] = {"sceneManager", "setScale", "setSlice", "liveSampling"};
+    constexpr std::string_view names[] = {"sceneManager", "setScale", "setSlice", "liveSampling", "generate"};
     return names[static_cast<int>(d)];
 }
 
@@ -42,10 +42,15 @@ void InputRouter::trace(const char* fmt, ...) const
 void InputRouter::setOptions(const SurfaceOptions& o)
 {
     options_ = o;
+    steps_.setSequenceFollow(o.sequenceFollow);
     perf_.setFeel(o.feel);
+    perf_.setPressureFeel(o.pressureFeel);
     perf_.setPreCountBars(o.preCountBars);
     perf_.setStripApplyTo(o.stripApplyTo);
+    perf_.setStripRepeatZones(o.stripRepeatZones);
     pads_.setModeHoldMs(o.modeHoldMs);
+    pads_.setSilentTrack(o.silentTrack);
+    updateSilence(); // TRACK MODE may have changed while TRACK mode is on
 }
 
 void InputRouter::knob(const hal::ControlEvent& e, double nowMs)
@@ -85,6 +90,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     case ChordAction::SetScale: open(Destination::SetScale, false); return true;
     case ChordAction::SetSlice: open(Destination::SetSlice, false); return true;
     case ChordAction::LiveSampling: open(Destination::LiveSampling, false); return true;
+    case ChordAction::Generate: open(Destination::Generate, true); return true;
     case ChordAction::UndoRecordingPass:
     {
         const bool ok = perf_.undoRecordingPass();
@@ -93,7 +99,9 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     }
     case ChordAction::PatternLength:
         steps_.patternKey(true, true);
-        trace("SURFACE chord shift+pattern -> length mode %s", steps_.mode() == KeyMode::Length ? "on" : "off");
+        trace("SURFACE chord shift+pattern -> %s", steps_.mode() == KeyMode::Length        ? "length mode"
+                                                   : steps_.mode() == KeyMode::TrackLength ? "track length mode"
+                                                                                           : "off");
         return true;
     case ChordAction::ClearTriggers:
         if (padsCaptured)
@@ -118,6 +126,23 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if (padsCaptured)
             return false;
         pads_.pause(pad, e.value, nowMs);
+        return true;
+    case ChordAction::SelectTrack:
+        pads_.selectSilent(pad); // also on a screen that takes the pads: its pad would record (SAMPLING/EDIT)
+        trace("SURFACE chord track+pad%d -> select", pad + 1);
+        if (pads_.muteHeld()) // a screen that takes the pads: the MUTE and PATTERN rows stepped aside, but this pad
+            pads_.usedWhileHeld(); // was their hold's too, so their release switches no mode
+        if (steps_.patternHeld())
+            steps_.padWhilePatternHeld();
+        if ((shell_.captures() & kSharePads) != 0)
+            shell_.forward(e, nowMs); // SCENE MANAGER's track tabs follow the pad (the shell notes the hit)
+        return true;
+    case ChordAction::BootmenuBack:
+        if (! shell_.canHoldBackToExit() || usbStopDownMs_ >= 0 || bootmenuExitDownMs_ >= 0)
+            return false;
+        // The panel reports BACK before SHIFT when both change in one frame.
+        pendingBack_ = e;
+        backExitDownMs_ = shift_ ? nowMs : -1;
         return true;
     case ChordAction::ExitToBootmenu:
         bootmenuExitDownMs_ = nowMs;
@@ -144,21 +169,48 @@ void InputRouter::setDirectPads(bool on) noexcept
 
 void InputRouter::updateSilence()
 {
-    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || (shell_.captures() & kCapturePads) != 0));
+    // SILENT TRACK mode: the pads only select, but SHIFT + pad still pauses its track in the engine (A p.89).
+    perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
+                                    (shell_.captures() & kCapturePads) != 0));
 }
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 {
+    steps_.syncBars();
     if (hal::isPad(e.control))
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
     route(e, nowMs);
     updateSilence(); // PATTERN went down / up, a screen opened that takes the pads
 }
 
+void InputRouter::finishBack(double nowMs)
+{
+    // Deliver a tap while SHIFT is still visible to the shell (CAUTIONS).
+    if (shell_.canHoldBackToExit() && ! steps_.back())
+        shell_.forward(*pendingBack_, nowMs);
+    pendingBack_.reset();
+}
+
 void InputRouter::route(const hal::ControlEvent& e, double nowMs)
 {
     const bool press = e.kind == Kind::Press, release = e.kind == Kind::Release;
     const auto c = e.control;
+    if (pendingBack_)
+    {
+        if (press && c == Control::Shift && ! shift_)
+            backExitDownMs_ = nowMs;
+        else if (release && (c == Control::Back || (c == Control::Shift && shift_)))
+            finishBack(nowMs);
+        else if ((press && c != Control::Shift) || e.kind == Kind::Touch)
+            pendingBack_.reset(); // never replay BACK into a new screen or a USB STOP gesture
+    }
+    if (press && c != Control::PadModeTrack) // TRACK held: any other press makes it a modifier, not the mode key
+    {
+        if (hal::isPad(c))
+            pads_.padWhileTrackHeld();
+        else
+            pads_.keyWhileTrackHeld();
+    }
     if (c == Control::Shift && (press || release))
     {
         shift_ = press;
@@ -171,27 +223,46 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         shell_.forward(e, nowMs);
         return;
     }
+    if (shell_.blocksNavigation() && ! release && c != Control::Play && c != Control::Stop &&
+        c != Control::UsbStop && ! hal::isPad(c))
+    {
+        shell_.forward(e, nowMs); // progress can take CANCEL, but the screen and edit shortcuts are unavailable
+        return;
+    }
     if (hal::isKnob(c) && e.kind == Kind::Turn)
     {
         knob(e, nowMs); // The shell resolves SHIFT pages and fine adjust; SHIFT is never accelerated.
         return;
     }
     const std::uint32_t cap = shell_.captures();
-    if (press)
+    if (press && ! (hal::isPad(c) && pads_.latching())) // the mute latch picks pads: no MUTE + pad solo chord
     {
         ChordContext ctx;
         ctx.held = static_cast<std::uint8_t>((shift_ ? kHeldShift : 0) | (steps_.patternHeld() ? kHeldPattern : 0) |
-                                             (pads_.muteHeld() ? kHeldMute : 0));
+                                             (pads_.muteHeld() ? kHeldMute : 0) | (pads_.trackHeld() ? kHeldTrack : 0));
         ctx.mode = pads_.mode();
         ctx.captures = cap;
-        if (const auto* ch = findChord(c, ctx); ch != nullptr && chord(*ch, e, nowMs))
-            return;
+        for (const auto* ch = findChord(c, ctx); ch != nullptr; ch = findChord(c, ctx, ch))
+            if (chord(*ch, e, nowMs))
+                return; // a row that refuses the press (a screen takes the pads) leaves it to the next
     }
     if (hal::isPad(c))
     {
-        if ((cap & kCapturePads) != 0)
+        const auto bit = static_cast<std::uint16_t>(1u << (hal::indexOf(c) - 1));
+        auto& captured = capturedPads_[e.source];
+        if (press && (cap & kCapturePads))
+            captured |= bit;
+        if ((captured & bit) != 0)
         {
-            if (release) // This pad may have started a note before the screen captured it.
+            if (release)
+                captured = static_cast<std::uint16_t>(captured & ~bit);
+            if (cap & kCapturePads)
+                shell_.forward(e, nowMs);
+            return;
+        }
+        if ((cap & kCapturePads) && ! press)
+        {
+            if (release) // End a note started before this editor opened.
                 perf_.padRelease(hal::indexOf(c) - 1);
             shell_.forward(e, nowMs);
             return;
@@ -212,20 +283,21 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         {
             if (steps_.ownsStepKeys())
             {
-                steps_.stepKey(step, true);
+                steps_.stepKey(step, true, shift_);
                 return;
             }
             if ((cap & kCaptureSteps) == 0)
-            {
                 steps_.stepKey(step, true);
-                shell_.setStepBar(steps_.shownBar() - 1);
-            }
             shellStepKeys_ |= key;
         }
         else
         {
             if ((shellStepKeys_ & key) == 0)
+            {
+                if (steps_.ownsStepKeys())
+                    steps_.stepKey(step, false); // a mode's own key (TRACK LENGTH's held step)
                 return;
+            }
             shellStepKeys_ &= ~key;
             steps_.stepKey(step, false);
         }
@@ -234,11 +306,14 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     }
     if (isBar(c) && (press || release))
     {
-        if (steps_.mode() != KeyMode::Length && (cap & kCaptureBars) != 0)
-            shell_.forward(e, nowMs);
-        else if (press)
-            steps_.barKey(barOf(c));
+        if (press)
+            steps_.barKey(barOf(c) + (shift_ && steps_.maxBars() > base::kStockBarsPerPattern ? 4 : 0));
         return;
+    }
+    if (c == Control::Back && press && steps_.back())
+    {
+        trace("SURFACE back -> length mode off");
+        return; // BACK leaves LENGTH / TRACK LENGTH (the screen stays)
     }
     switch (c)
     {
@@ -295,7 +370,10 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     case Control::StripMode:
         if (press)
         {
-            perf_.nextStripMode();
+            if (shift_)
+                perf_.toggleScratchMode();
+            else
+                perf_.nextStripMode();
             trace("RIBBON mode %d", perf_.stripMode());
         }
         return;
@@ -340,6 +418,14 @@ void InputRouter::frame(double nowMs)
 {
     pads_.tick(nowMs);
     updateSilence(); // the screen changed without a key (touch)
+    if (pendingBack_ && ! shell_.canHoldBackToExit())
+        pendingBack_.reset();
+    if (pendingBack_ && shift_ && nowMs - backExitDownMs_ >= kBackExitHoldMs)
+    {
+        pendingBack_.reset();
+        trace("SURFACE shift+back held -> exit to bootmenu");
+        shell_.exitToBootmenu();
+    }
     if (usbStopDownMs_ >= 0 && ! ejected_ && nowMs - usbStopDownMs_ >= kSafeEjectHoldMs)
     {
         ejected_ = true;

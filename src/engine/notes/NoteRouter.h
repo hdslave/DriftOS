@@ -21,7 +21,10 @@
 //   locks         the mixer's volume / pan / send / mute lock slots per note (Mixer::applyLocks, null = revert)
 //   ducks         On / Half from any source on an unmuted track (SEQ-027): duckMask() / duckFrame(t)
 //   live hits     On from pads, MIDI and REPEAT also go to the LiveHitSink (the sequencer records them, PAD-005);
-//                 MIDI notes, SCALE pads and the REPEAT hits of a held SCALE pad are "pitched"
+//                 MIDI notes, SCALE pads and the REPEAT hits of a held SCALE pad are "pitched"; a MIDI note's and a
+//                 pad's Off go to it too (onLiveRelease: a recorded key's or pad's length)
+//   keyboard      a MIDI note on a MIDI / AS-1 / PLUGIN track is a keyboard's: always gated (TOGGLE does not latch
+//                 it), and played only when its Off can be paired (a free held slot), so it never hangs
 //
 // blockEvents() lists the block's applied events; hits(t) counts track t's On / Half for the pad flashes.
 // Real-time: fixed arrays, a counting sort, no allocation; one virtual call per applied event (the sinks).
@@ -77,6 +80,8 @@ public:
     // The sequencer records (PAD-005). `pitched`: a MIDI note, a SCALE pad or a REPEAT hit in SCALE pad mode, whose
     // semitones are the note played.
     virtual void onLiveHit(const NoteEvent&, bool pitched) noexcept = 0;
+    // The Off of a held MIDI note or pad (its noteId is the On's): the sequencer records how long it was held.
+    virtual void onLiveRelease(const NoteEvent&) noexcept {}
 };
 
 class NoteRouter
@@ -106,7 +111,21 @@ public:
     // live share is full (the note is not played).
     bool pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port, std::uint8_t velocity,
                   int semitones) noexcept;
-    void midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port) noexcept;
+    // `velocity` is the key-up's release velocity. A PLUGIN track that holds the same key more than once (overlapping
+    // strikes) gets one Off per key-up, the oldest strike first; other tracks release every strike of the key. An Off
+    // the full block refuses is sent in the next block (the slot stays held until then).
+    void midiOff(int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port,
+                 std::uint8_t velocity = 0) noexcept;
+    void forgetMidiChannel(std::uint8_t port, std::uint8_t channel) noexcept;
+    // ALL NOTES / SOUND OFF of a port and channel: the MIDI notes it holds on MIDI / AS-1 / PLUGIN tracks get their Off
+    // now (a keyboard note on such a track sounds until its Off), the others stay for forgetMidiChannel.
+    void releaseMidiChannel(int frame, std::uint8_t port, std::uint8_t channel) noexcept;
+    void midiPressure(std::uint8_t port, std::uint8_t channel, int key, std::uint8_t value) noexcept; // key −1: channel
+    void releaseMidi(int track, int port = -1) noexcept; // the Off of every MIDI note the track holds (from `port`)
+    void forgetMidi(int track) noexcept; // the track's AllOff / Choke is queued: no Offs, its slots are freed
+    // A continuous controller's message of MIDI in (Cc, Bend, Pressure, PolyPressure): true = it replaced the same
+    // controller's earlier message of this block (same track, port and channel), false = none is queued.
+    bool replaceMidi(const NoteEvent& e) noexcept;
     std::int32_t newNoteId() noexcept;       // for producers that pair their own On / Off
 
     void setChoke(int scene, int track, int group) noexcept; // 0 = none, 1–8 (TRK-020)
@@ -166,13 +185,27 @@ public:
     std::uint16_t hits(int track) const noexcept { return hits_[static_cast<std::size_t>(track & (kTracks - 1))]; }
 
 private:
+    // A sequencer Off carries the id, so recover the pitch used for its On.
+    struct StepNote
+    {
+        std::int32_t id = kNoNote;
+        std::int8_t semitones = 0;
+    };
+    static constexpr std::size_t kHeldStepNotes = kTracks * 16; // the sequencer's pending Off capacity
+    std::array<StepNote, kHeldStepNotes> stepNotes_{};
+    std::size_t nextStepNote_ = 0, numStepNotes_ = 0;
+
     struct HeldMidi
     {
         std::int32_t noteId = kNoNote; // kNoNote = free
         std::uint8_t port = 0, channel = 0, key = 0, track = 0;
         std::int8_t semitones = 0;
+        std::uint8_t pressure = 0;
+        bool acceptsPressure = true;
+        int releaseVelocity = -1; // ≥ 0: its Off waits for the next block (this block was full)
     };
 
+    void releaseMidiNote(HeldMidi&, int frame, std::uint8_t velocity) noexcept;
     bool pushLiveNote(NoteEvent e, int pad) noexcept; // TOGGLE latching, then push
     void releaseLatch(int track, int frame) noexcept;
     bool muted(int track) const noexcept;
@@ -197,6 +230,9 @@ private:
     };
     std::array<HeldPad, base::kPads> heldPads_ {};
     std::array<HeldMidi, kMaxHeldMidi> heldMidi_ {};
+    static_assert(kMaxHeldMidi <= 64);
+    std::uint64_t pressuredMidi_ = 0; // bit per held MIDI note with nonzero pressure
+    bool retryMidiOffs_ = false;
     std::array<std::int32_t, kTracks> latch_ {}; // TOGGLE: the latched note per track
     std::array<NoteEvent, kMaxEvents> events_, applied_;
     int numEvents_ = 0, numApplied_ = 0;

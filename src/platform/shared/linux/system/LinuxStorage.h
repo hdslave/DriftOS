@@ -21,6 +21,7 @@ struct MountEntry
     std::string options;    // per-mount options ("rw,nosuid,…")
     std::string fileSystem;
     std::string source;     // "/dev/sdb1"
+    int mountId = 0;        // mountinfo field 1, distinguishes remounts at the same path
 };
 
 // Pure (tested): the lines of /proc/self/mountinfo; the removable volumes among them.
@@ -40,6 +41,7 @@ public:
     hal::StoragePaths paths() const override { return paths_; }
     // The data volume ("data") first, then the removable ones.
     std::vector<hal::Volume> volumes() override;
+    hal::Volume dataVolume(); // acknowledge changes without a second mount scan on the unit
     int changeHandle() const noexcept override { return handle_; }
     base::Result<void> eject(const std::string& volumeId) override;
     void syncAll() noexcept override;

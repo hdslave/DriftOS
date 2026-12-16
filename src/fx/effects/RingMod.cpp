@@ -1,6 +1,8 @@
 // RING MOD — see RingMod.h. Ported from tristantinus's SP-16 APP.
 #include "fx/effects/RingMod.h"
 
+#include "base/NearMath.h"
+
 #include "dsp/kernels/modlfo_kernels.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
@@ -36,7 +38,7 @@ void RingMod::setParam(int index, float value01) noexcept
 {
     if (index < 0 || index >= base::kKnobs)
         return;
-    if (v_[index] != value01)
+    if ((index == 0 || index == 2) && v_[index] != value01)
         dirty_ = true;
     v_[index] = value01;
 }
@@ -52,6 +54,33 @@ void RingMod::setOption(int which, int value) noexcept
         retrigger();
     else if (which == kClearState && value != 0)
         clearState();
+}
+
+void RingMod::advance(std::int64_t frames) noexcept
+{
+    if (frames <= 0)
+        return;
+    if (dirty_) // a RATE / FREQUENCY change made while the slot slept (the tempo is the last one seen)
+    {
+        const float f = v_[0] < 0.0f ? 0.0f : (v_[0] > 1.0f ? 1.0f : v_[0]);
+        f0_ = static_cast<float>(20.0 * std::pow(250.0, static_cast<double>(f)));
+        lfoHz_ = dsp::modlfo::rateHz(v_[2], sync_, bpm_);
+        dirty_ = false;
+    }
+    if (retrig_)
+    {
+        ph_ = 0.25f;
+        lph_ = 0.0f;
+        retrig_ = false;
+    }
+    const double fs = fs_, n = static_cast<double>(frames);
+    auto wrap = [](double x) {
+        const float v = static_cast<float>(x - std::floor(x));
+        return v < 1.0f ? v : 0.0f;
+    };
+    lph_ = wrap(static_cast<double>(lph_) + static_cast<double>(lfoHz_) / fs * n);
+    // The carrier at its centre frequency: exact with DEPTH 0; with the wobble its phase is only approximate.
+    ph_ = wrap(static_cast<double>(ph_) + static_cast<double>(f0_) / fs * n);
 }
 
 void RingMod::process(float* left, float* right, const ProcessContext& ctx) noexcept
@@ -76,12 +105,14 @@ void RingMod::process(float* left, float* right, const ProcessContext& ctx) noex
         retrig_ = false;
     }
     const float fs = static_cast<float>(fs_);
+    const float baseInc = f0_ / fs;
     const float lInc = lfoHz_ / fs, wob = v_[1] < 0.0f ? 0.0f : (v_[1] > 1.0f ? 1.0f : v_[1]);
     for (int s = 0; s < base::kBlockFrames; s += kCtl)
     {
         lph_ += lInc * static_cast<float>(kCtl);
-        lph_ -= std::floor(lph_);
-        const float inc = f0_ * std::exp2(wob * 2.0f * dsp::modlfo::sinCycle(lph_)) / fs; // ±2 octaves at DEPTH 100
+        lph_ -= base::floorExact(lph_);
+        // ±2 octaves at DEPTH 100; skip exp2/sinCycle when DEPTH is 0 (exp2(0) == 1)
+        const float inc = wob == 0.0f ? baseInc : f0_ * std::exp2(wob * 2.0f * dsp::modlfo::sinCycle(lph_)) / fs;
         float ph = ph_;
         for (int i = s; i < s + kCtl; ++i)
         {

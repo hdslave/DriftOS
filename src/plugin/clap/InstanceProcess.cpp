@@ -3,6 +3,8 @@
 // Real-time: no allocation, no lock, no system call (the buffers were sized by activate()).
 #include "plugin/clap/Instance.h"
 
+#include "base/os/Fpu.h"
+#include "base/os/Time.h"
 #include "base/rt/RealtimeContract.h"
 
 #include <clap/ext/params.h>
@@ -41,6 +43,7 @@ clap_event_transport_t transportOf(const engine::BlockContext& ctx) noexcept
 // still checked.
 template <class Call> decltype(auto) call(bool offline, Call&& c) noexcept
 {
+    const base::os::KeepFpuMode keepMode;
     if (! offline)
         return c();
     base::rt::ScopedAllowAllocation offlineCall;
@@ -97,7 +100,7 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
             break;
         case NoteKind::Off: heldOff(e.noteId); break;
         case NoteKind::Choke:
-            if (e.noteId > 0)
+            if (e.noteId > engine::notes::kNoNote)
                 heldOff(e.noteId);
             else
                 held_ = 0;
@@ -105,12 +108,10 @@ void Instance::pushNote(const engine::notes::NoteEvent& e) noexcept
         case NoteKind::AllOff: held_ = 0; break;
         default: break;
     }
-    const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc;
+    const bool channelMsg = e.kind == NoteKind::Bend || e.kind == NoteKind::Pressure || e.kind == NoteKind::Cc
+                            || e.kind == NoteKind::PolyPressure || e.kind == NoteKind::Program;
     const NoteDialect d = channelMsg && midiToo_ ? NoteDialect::Midi : dialect_;
-    engine::notes::NoteEvent n = e;
-    if (n.noteId <= engine::notes::kNoNote)
-        n.noteId = -1;
-    if (! pushNote_(n, d))
+    if (! pushNote_(e, d))
         ++droppedNotes_;
 }
 
@@ -171,6 +172,12 @@ bool Instance::startProcessing() noexcept
     return true;
 }
 
+void Instance::replayGestureBegins(std::uint32_t room) noexcept
+{
+    while (gestureReplayAt_ < gestureReplaySize_ && events_.size() < room)
+        events_.paramGesture(CLAP_EVENT_PARAM_GESTURE_BEGIN, 0, gestureReplay_[gestureReplayAt_++]);
+}
+
 void Instance::flushInstead() noexcept
 {
     checkAudio("params.flush");
@@ -178,8 +185,9 @@ void Instance::flushInstead() noexcept
     for (bool more = true; more;)
     {
         events_.clear(); // its notes are dropped
+        replayGestureBegins(InputEvents::kCapacity);
         std::uint32_t n = 0;
-        while (n < InputEvents::kCapacity && toAudio_.pop(p))
+        while (events_.size() < InputEvents::kCapacity && toAudio_.pop(p))
         {
             ++n;
             if (p.kind == OutputEvents::Param::Value)
@@ -189,7 +197,7 @@ void Instance::flushInstead() noexcept
                                                                           : CLAP_EVENT_PARAM_GESTURE_END,
                                      0, p.id);
         }
-        more = n == InputEvents::kCapacity;
+        more = events_.size() == InputEvents::kCapacity;
         if (paramsExt_ != nullptr && paramsExt_->flush != nullptr)
             call(offline_, [this] { paramsExt_->flush(plugin_, events_.list(), out_.list()); });
         delivered_.fetch_add(n, std::memory_order_release); // in the plug-in's state now (Instance.h "State")
@@ -271,18 +279,31 @@ void Instance::sleepCheck(clap_process_status st, float peak, bool inputActive, 
     quietFrames_ = requestedRest ? 0 : quietFrames_ + frames;
     if (noteEnded_ && voices_ <= 0)
         releasedAndQuiet_.store(true, std::memory_order_release);
+    // An effect can still have input in flight before its reported tail starts. Its own idle
+    // timer must wait for that output even when the enclosing FX slot is still rendering it.
+    const bool effect = role_ == Role::Effect;
+    const auto tailEnd = static_cast<std::int64_t>(tailFrames_) + (effect ? latency_ : 0u);
+    const bool tailDone = tailFrames_ < INT32_MAX && quietFrames_ >= tailEnd;
     bool sleep = false;
     switch (st)
     {
         case CLAP_PROCESS_SLEEP:
         case CLAP_PROCESS_CONTINUE_IF_NOT_QUIET: sleep = true; break;
         case CLAP_PROCESS_TAIL:
-            sleep = tailFrames_ < INT32_MAX && quietFrames_ >= static_cast<std::int64_t>(tailFrames_);
+            // Without a tail extension use the ordinary idle timeout for an effect.
+            sleep = tailDone && (! effect || tailFrames() >= 0 || quietBlocks_ >= kIdleBlocks);
             break;
-        default: sleep = quietBlocks_ >= kIdleBlocks; break;
+        default: sleep = quietBlocks_ >= kIdleBlocks && (! effect || tailDone); break;
     }
     if (sleep)
         stopProcessing();
+}
+
+int Instance::tailFrames() const noexcept
+{
+    if (tailExt_ == nullptr || tailExt_->get == nullptr)
+        return -1;
+    return tailFrames_ >= static_cast<std::uint32_t>(INT32_MAX) ? INT32_MAX : static_cast<int>(tailFrames_);
 }
 
 bool Instance::process(const engine::BlockContext& ctx, const float* inL, const float* inR, float* outL,
@@ -301,7 +322,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         return false;
     }
     const bool detach = state == DetachRequested;
-    const bool transportStarted = ctx.playing && ! transportPlaying_;
+    const bool transportStarted = ctx.startedThisBlock || (ctx.playing && ! transportPlaying_);
     transportPlaying_ = ctx.playing;
     const bool hasInput = role_ == Role::Effect && ports_.inChannels > 0;
     const bool inputActive = hasInput && (! silent(inL, frames) || ! silent(inR, frames));
@@ -350,6 +371,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     std::uint64_t taken = 0;
     const auto chokeEvents = static_cast<std::uint32_t>(std::max(1, std::popcount(midiNoteChannels_)));
     const std::uint32_t room = InputEvents::kCapacity - (detach && held_ > 0 ? chokeEvents : 0u);
+    replayGestureBegins(room);
     while (events_.size() < room && toAudio_.pop(p))
     {
         ++taken;
@@ -365,8 +387,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         // It lets go of the audio thread (a restart, an unmount): what it holds is choked after this block's own
         // events (the block fades out), or a note-off dropped while it is detached would leave the note held.
         engine::notes::NoteEvent choke;
-        choke.kind = engine::notes::NoteKind::Choke;
-        choke.noteId = -1;
+        choke.kind = engine::notes::NoteKind::Choke; // (no note id: every note)
         choke.frame = static_cast<std::uint8_t>(std::min<std::uint32_t>(frames - 1, UINT8_MAX));
         if (! pushNote_(choke, dialect_))
             ++droppedNotes_;
@@ -405,7 +426,9 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
         b.constant_mask = 0;
     const clap_event_transport_t transport = transportOf(ctx);
     clap_process_t proc {};
-    proc.steady_time = steadyTime_;
+    // Keep the clock advancing across skipped blocks and when an insert is attached mid-session.
+    const auto engineTime = static_cast<std::int64_t>(ctx.blockIndex) * engine::kBlockFrames;
+    proc.steady_time = std::max(steadyTime_, engineTime);
     proc.frames_count = frames;
     proc.transport = &transport;
     proc.audio_inputs = inBufs_.empty() ? nullptr : inBufs_.data();
@@ -415,9 +438,13 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     proc.in_events = events_.list();
     proc.out_events = out_.list();
     checkAudio("process");
+    const bool timed = processTimingOn_.load(std::memory_order_relaxed);
+    const auto callStart = timed ? base::os::monotonicNs() : 0;
     const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
+    if (timed)
+        processTiming_.add(base::os::monotonicNs() - callStart);
     delivered_.fetch_add(taken, std::memory_order_release); // the plug-in has them now (Instance.h "State")
-    steadyTime_ += frames;
+    steadyTime_ = proc.steady_time + frames;
     events_.clear();
 
     for (std::uint32_t k = 0; k < out_.paramCount(); ++k)

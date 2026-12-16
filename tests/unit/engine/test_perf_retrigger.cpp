@@ -49,7 +49,7 @@ struct Recorder
         return true;
     }
     std::int32_t newNoteId() { return nextId++; }
-    void scheduleOff(int track, std::int32_t id, long long at) { offs.push_back({track, id, at}); }
+    void scheduleOff(int track, std::int32_t id, long long at, bool) { offs.push_back({track, id, at}); }
 };
 struct Counter
 {
@@ -60,7 +60,7 @@ struct Counter
         return true;
     }
     std::int32_t newNoteId() noexcept { return 1; }
-    void scheduleOff(int, std::int32_t, long long) noexcept {}
+    void scheduleOff(int, std::int32_t, long long, bool) noexcept {}
 };
 
 // Runs blocks until nothing is pending; the recorder gets absolute frames.
@@ -223,6 +223,118 @@ TEST_CASE("perf.retrig: the step's locks are copied, so repeats outlive the patt
         CHECK(v == 12.0f);
         CHECK(ev.locks->change[pitch] == 1);
         CHECK_FALSE(ev.locks->get(static_cast<int>(model::LockSlot::Pan), v));
+    }
+}
+
+TEST_CASE("perf.retrig: from a switch on, a step's repeats drop its LATCH locks of the switch's slots; a later switch "
+          "does not take that back",
+          "[perf][retrig][lockend]")
+{
+    // A step with VOLUME LATCH and PAN STEP; RETRIGGER CNT 2 at 1 step (200 frames): its repeat at frame 200.
+    const int volume = static_cast<int>(model::LockSlot::Volume), pan = static_cast<int>(model::LockSlot::Pan);
+    const std::uint64_t slots = (1ull << volume) | (1ull << pan);
+    std::vector<float> values(model::kLockSlotCount, 0.0f);
+    std::vector<std::uint8_t> change(model::kLockSlotCount, 0);
+    values[static_cast<std::size_t>(volume)] = 0.5f;
+    values[static_cast<std::size_t>(pan)] = 0.25f;
+    change[static_cast<std::size_t>(volume)] = 1; // Hold (LATCH)
+    const LockSet set {slots, values.data(), change.data()};
+    struct Sink
+    {
+        std::vector<std::uint64_t> masks; // each repeat's lock mask when it was pushed
+        bool push(const NoteEvent& e)
+        {
+            masks.push_back(e.locks != nullptr ? e.locks->mask : 0);
+            return true;
+        }
+        std::int32_t newNoteId() { return 1; }
+        void scheduleOff(int, std::int32_t, long long, bool) {}
+    };
+    const auto step = [&](RetriggerScheduler& s, int frame) {
+        NoteEvent e {};
+        e.track = 3;
+        e.velocity = 100;
+        e.kind = NoteKind::On;
+        e.source = NoteSource::Sequencer;
+        e.frame = static_cast<std::uint8_t>(frame);
+        e.locks = &set;
+        s.onStep(e, {2, 5}, 200.0, 0);
+    };
+    // first: the frame of a switch in block 1 (−1: none); second: a switch in block 3 at frame 40, after the repeat
+    for (const int first : {-1, 10})
+    {
+        CAPTURE(first);
+        RetriggerScheduler s;
+        Sink sink;
+        step(s, 0);
+        for (int b = 0; b < 6; ++b)
+        {
+            if (b == 1 && first >= 0)
+                s.endLatchesAt(first, slots);
+            if (b == 3)
+                s.endLatchesAt(40, slots);
+            s.emitBlock(sink);
+        }
+        REQUIRE(sink.masks.size() == 1u);
+        CHECK(sink.masks[0] == (first < 0 ? slots : 1ull << pan)); // PAN (STEP) always goes with the repeat
+    }
+    // A step the old pattern still takes in the switch's block, before the switch: its repeat is past it.
+    for (const bool switches : {false, true})
+    {
+        CAPTURE(switches);
+        RetriggerScheduler s;
+        Sink sink;
+        s.emitBlock(sink);
+        if (switches)
+            s.endLatchesAt(30, slots);
+        step(s, 10);
+        for (int b = 0; b < 6; ++b)
+            s.emitBlock(sink);
+        REQUIRE(sink.masks.size() == 1u);
+        CHECK(sink.masks[0] == (switches ? 1ull << pan : slots));
+    }
+}
+
+TEST_CASE("perf.retrig: repeats keep the locks of slots past 63 (LockSet's second word: the GRAIN knobs)",
+          "[perf][retrig][grain]")
+{
+    RetriggerScheduler s;
+    std::vector<float> values(model::kLockSlotCount, 0.0f);
+    std::vector<std::uint8_t> change(model::kLockSlotCount, 0);
+    const int size = static_cast<int>(model::LockSlot::GrainSize), spread = static_cast<int>(model::LockSlot::GrainSpread);
+    REQUIRE(size < LockSet::kWordSlots);
+    REQUIRE(spread >= LockSet::kWordSlots);
+    values[static_cast<std::size_t>(size)] = 99.0f;
+    values[static_cast<std::size_t>(spread)] = 55.0f;
+    values[seq::kLockSlotRetrigCount] = 3.0f;
+    change[static_cast<std::size_t>(spread)] = 1; // Hold
+    LockSet set {0, values.data(), change.data(), 0};
+    set.set(size);
+    set.set(spread);
+    set.set(seq::kLockSlotRetrigCount);
+    NoteEvent e {};
+    e.track = 2;
+    e.velocity = 127;
+    e.kind = NoteKind::On;
+    e.source = NoteSource::Sequencer;
+    e.locks = &set;
+    s.onStep(e, {3, 0}, 2000.0, 0);
+    values.assign(values.size(), -1.0f);
+    change.assign(change.size(), 9);
+    Recorder r;
+    drain(s, r);
+    REQUIRE(r.events.size() == 2u);
+    for (const auto& ev : r.events)
+    {
+        REQUIRE(ev.locks != nullptr);
+        CHECK(ev.locks->maskHi == set.maskHi);
+        float v = 0.0f;
+        CHECK(ev.locks->get(size, v));
+        CHECK(v == 99.0f);
+        CHECK(ev.locks->get(spread, v));
+        CHECK(v == 55.0f);
+        CHECK(ev.locks->change[spread] == 1);
+        CHECK_FALSE(ev.locks->get(static_cast<int>(model::LockSlot::GrainJitter), v));
     }
 }
 

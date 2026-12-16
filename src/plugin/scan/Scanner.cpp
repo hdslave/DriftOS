@@ -77,6 +77,14 @@ std::vector<std::string> lines(const std::vector<std::byte>& bytes)
 
 Scanner::Scanner(ScanOptions options) : opt_(std::move(options))
 {
+    // User-mode QEMU cannot exec another ARM program on a host without an ARM binfmt handler.
+    const auto emulator = base::os::environment("FREESP16_QEMU");
+    const auto sysroot = base::os::environment("FREESP16_QEMU_SYSROOT");
+    if (emulator && ! emulator->empty() && sysroot && ! sysroot->empty() && ! opt_.probeExe.empty())
+    {
+        opt_.probeArgs.insert(opt_.probeArgs.begin(), {"-L", *sysroot, opt_.probeExe});
+        opt_.probeExe = *emulator;
+    }
     if (opt_.workDir.empty())
         opt_.workDir = base::os::tempDirectory();
     if (! opt_.documentationFolder.empty())

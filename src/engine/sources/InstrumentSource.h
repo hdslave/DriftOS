@@ -27,5 +27,9 @@ public:
     // The engine renders this instrument no more although it may still sound (a fade-out pushed out by newer ones):
     // it lets go now, as in a last block (ctx: this block's context), ending what it holds. Default: nothing to end.
     virtual void drop(const BlockContext& ctx) noexcept { (void)ctx; }
+    // The code this instrument runs in: one key per loaded plug-in binary, the same for every instance of it (the
+    // fork-join keeps the tracks of one binary on one thread in a block, engine/mix/TrackSlot). Null = not known: every
+    // instrument with a null key is counted as one binary.
+    virtual const void* library() const noexcept { return nullptr; }
 };
 } // namespace engine::sources

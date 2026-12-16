@@ -1,7 +1,7 @@
 // Captures for reviewing a THEME by eye (hidden: run it by its tag, `tests_snapshot '[theme-gallery]'`): every
 // registered screen, and a popup, in each skin at the unit's 800 × 480, written as <artifacts>/theme-<skin>-<id>.ppm.
 // It checks only that each screen opens; the look is for a person to judge.
-#include "snapshot/Fixture.h"
+#include "snapshot/Screens.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -11,7 +11,7 @@ TEST_CASE("snapshot.theme gallery: every screen in every skin at the unit's reso
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::Hdslave, "hdslave"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::screens::registerAll(screens, bodies);
@@ -21,6 +21,7 @@ TEST_CASE("snapshot.theme gallery: every screen in every skin at the unit's reso
             CAPTURE(name, spec.id);
             snapshot::ShellFixture fx;
             fx.shell->state().skin = skin;
+            snapshot::selectFixtureTrack(fx, spec.id);
             if (spec.id != "home" && ! fx.shell->open(spec.id))
                 continue; // a screen that needs a context the fixture lacks
             const auto& dl = fx.settle();

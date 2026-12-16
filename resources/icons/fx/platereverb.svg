@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>platereverb</title>
+  <path d="M 7 2.5 V 7 M 17 2.5 V 7" opacity="0.4"/>
+  <path d="M 2.5 7 H 21.5 V 19.5 H 2.5 Z"/>
+  <circle cx="12" cy="13.25" r="1.5" fill="currentColor" stroke="none"/>
+  <circle cx="12" cy="13.25" r="3.5" opacity="0.7"/>
+  <path d="M 16.98 9.07 A 6.5 6.5 0 0 1 16.98 17.43" opacity="0.4"/>
+  <path d="M 7.02 17.43 A 6.5 6.5 0 0 1 7.02 9.07" opacity="0.4"/>
+</svg>

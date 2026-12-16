@@ -20,8 +20,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -75,7 +75,9 @@ std::string fromHex(std::string_view hex)
 std::string readAll(const std::string& path)
 {
     std::ifstream f(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    std::ostringstream text;
+    text << f.rdbuf();
+    return text.str();
 }
 void writeAll(const std::string& path, std::string_view data)
 {
@@ -215,6 +217,26 @@ TEST_CASE("state files: stored by content hash, verified on read", "[plugin][sta
     CHECK(bad.error().message == "The plug-in state is damaged");
     CHECK(store.pathOf("sha256:../../etc").empty());
     CHECK_FALSE(store.get("md5:abc"));
+}
+
+TEST_CASE("state files: a damaged primary falls back to the project and is healed",
+          "[plugin][state]")
+{
+    TempDir t("clap-state-fallback");
+    StateStore project(t.path + "/project");
+    const auto good = bytes("known good state");
+    const auto id = project.put(good);
+    REQUIRE(id);
+    StateStore session(t.path + "/session", {t.path + "/project"});
+    writeAll(session.pathOf(id.value()), "damaged");
+
+    CHECK(session.locate(id.value()) == project.pathOf(id.value()));
+    const auto loaded = session.get(id.value());
+    CHECK(loaded);
+    if (loaded)
+        CHECK(text(loaded.value()) == "known good state");
+    REQUIRE(session.put(good));
+    CHECK(readAll(session.pathOf(id.value())) == "known good state");
 }
 
 TEST_CASE("presets: a bundled preset's reference names it back", "[plugin][presets]")

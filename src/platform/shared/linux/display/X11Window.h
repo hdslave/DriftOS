@@ -23,6 +23,7 @@ struct X11WindowOptions
     bool managed = false;      // false: override-redirect, borderless, covering the screen, blank cursor (imx6)
     int width = 0, height = 0; // managed: fixed client size (0 = the screen's)
     std::string title {};      // managed: WM_NAME / _NET_WM_NAME
+    std::string appId {};      // managed: WM_CLASS, matching the desktop file
     bool threads = false;      // XInitThreads first: another thread uses the connection (the unit's emulator shim)
 };
 

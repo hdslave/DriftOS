@@ -6,6 +6,7 @@
 
 #include "base/rt/RealtimeContract.h"
 #include "dsp/GainLaw.h"
+#include "engine/voice/stretch/StretchGovernor.h"
 #include "fx/FxShell.h"
 #include "fx/effects/InsertDelay.h"
 #include "fx/effects/SendDelay.h"
@@ -79,11 +80,87 @@ TEST_CASE("fx.bank: Off slots are idle and leave the buses as they are (FX-023/0
         CHECK(bank.sendIdle());
     }
     engine::mix::Hooks h;
-    bank.fillHooks(h);
+    CHECK(bank.fillHooks(h) == 0);
     for (auto* p : h.insert)
         CHECK(p == nullptr);
     CHECK(h.sendFx == nullptr);
     CHECK(h.masterFx == nullptr);
+}
+
+TEST_CASE("fx.bank: one mixer hook per rack and one stretch charge per active insert", "[fx][bank][stretch]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const int gain = gainTestType(bank);
+    const int controller = typeIndexOf(bank.types(SlotKind::Insert), "afsControl");
+    const int reverb = typeIndexOf(bank.types(SlotKind::Send), "reverb");
+    const int master = typeIndexOf(bank.types(SlotKind::Master), "gainTest");
+    REQUIRE(gain >= 0);
+    REQUIRE(controller >= 0);
+    REQUIRE(reverb >= 0);
+    REQUIRE(master >= 0);
+    auto scene = std::make_unique<FxSlotState>();
+    constexpr int last = base::kTracks - 1;
+    scene->slot[insertSlot(0, 0)].type = static_cast<std::int8_t>(gain);
+    scene->slot[insertSlot(0, kInsertUnits - 1)].type = static_cast<std::int8_t>(gain);
+    scene->slot[insertSlot(1, 0)].type = static_cast<std::int8_t>(controller);
+    scene->slot[insertSlot(last, kInsertUnits - 1)].type = static_cast<std::int8_t>(gain);
+    scene->slot[kSendSlot].type = static_cast<std::int8_t>(reverb);
+    scene->slot[kMasterSlot].type = static_cast<std::int8_t>(master);
+
+    engine::mix::Hooks hooks {};
+    int count = 0;
+    engine::voice::stretch::GovernorInput load;
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.applyScene(*scene);
+        bank.beginBlock(banktest::context(), false);
+        count = bank.fillHooks(hooks);
+        load = engine::voice::stretch::governorInput(bank, count);
+    }
+    CHECK(count == 3);
+    CHECK(hooks.insert[0] != nullptr);
+    CHECK(hooks.insert[1] == nullptr); // a settled analog controller processes no samples
+    CHECK(hooks.insert[last] != nullptr);
+    CHECK(load.activeInserts == 4); // three inserts plus the master
+    CHECK(load.reverb == 1);
+
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.exchangeInserts(0, 2);
+        count = bank.fillHooks(hooks);
+    }
+    CHECK(count == 3);
+    CHECK(hooks.insert[0] == nullptr);
+    CHECK(hooks.insert[2] != nullptr);
+    scene->slot.fill({});
+    {
+        base::rt::ScopedRealtimeThread rt;
+        bank.applyScene(*scene);
+        count = bank.fillHooks(hooks);
+    }
+    // All four outgoing slots stay active through their stop fades, including the retiring controller.
+    CHECK(count == 4);
+    CHECK(hooks.insert[1] != nullptr);
+    {
+        base::rt::ScopedRealtimeThread rt;
+        for (int block = 0; block < 32; ++block)
+        {
+            bank.beginBlock(banktest::context(), false);
+            bank.fillHooks(hooks);
+            for (auto* hook : hooks.insert)
+                if (hook != nullptr)
+                {
+                    Block silence {};
+                    hook->process(silence.l, silence.r);
+                }
+        }
+        count = bank.fillHooks(hooks);
+    }
+    CHECK(count == 0);
+    CHECK(hooks.insert[1] == nullptr);
+    CHECK(hooks.insert[2] == nullptr);
+    CHECK(hooks.insert[last] == nullptr);
 }
 
 TEST_CASE("fx.bank: the translator resolves slot, type, internal index and option position", "[fx][bank]")
@@ -112,7 +189,7 @@ TEST_CASE("fx.bank: the translator resolves slot, type, internal index and optio
 
 TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as bank data", "[fx][bank]")
 {
-    for (int i = 1; i <= static_cast<int>(model::EffectType::AnalogFilterControl); ++i) // PLUGIN and the SP-16 APP effects too
+    for (int i = 1; i <= static_cast<int>(model::EffectType::PlateReverb); ++i) // PLUGIN and the SP-16 APP effects too
     {
         const auto t = static_cast<model::EffectType>(i);
         INFO("type " << i);
@@ -169,6 +246,32 @@ TEST_CASE("fx.model: EffectType ↔ effect id, model slots and a whole scene as 
     CHECK(bank.fxMode() == FxMode::Master);
 }
 
+TEST_CASE("retired scene rack and second send devices stay out of the live track and bus slots", "[fx][bank][device-rack]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    for (auto& retired : scene.rackFx)
+        retired.type = model::EffectType::Compressor;
+    scene.sendFxExtra.back().type = model::EffectType::Chorus;
+    scene.sendBFx.back().type = model::EffectType::Chorus;
+    scene.masterFxExtra.back().type = model::EffectType::Chorus;
+    const auto state = sceneState(*project, 0, bank, kQuirkProfileReference);
+    int active = 0;
+    for (const auto& settings : state.slot)
+        active += settings.type >= 0;
+    CHECK(active == 2);
+    for (auto address : {base::FxSlot::Send4, base::FxSlot::Master6})
+    {
+        const int index = busSlot(address);
+        const int chorus = typeIndexOf(bank.types(FxSlotBank::kindOf(index)), "chorus");
+        REQUIRE(chorus >= 0);
+        CHECK(busAddress(index) == address);
+        CHECK(state.slot[static_cast<std::size_t>(index)].type == chorus);
+    }
+}
+
 TEST_CASE("fx.model: the SP-16 APP effects run in inserts and buses; CLIP and SYNC reach their option", "[fx][bank]")
 {
     FxSlotBank bank;
@@ -176,7 +279,8 @@ TEST_CASE("fx.model: the SP-16 APP effects run in inserts and buses; CLIP and SY
     const auto ins = bank.types(SlotKind::Insert), snd = bank.types(SlotKind::Send);
     for (auto t : {model::EffectType::RingMod, model::EffectType::Tremolo, model::EffectType::AutoPan,
                    model::EffectType::AutoWah, model::EffectType::Limiter, model::EffectType::ChannelEq,
-                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour})
+                   model::EffectType::Transient, model::EffectType::TapeEcho, model::EffectType::ParametricEqFour,
+                   model::EffectType::PlateReverb})
     {
         INFO("type " << static_cast<int>(t));
         model::EffectSlot s;
@@ -465,6 +569,9 @@ TEST_CASE("fx.bank: step locks, edits during a lock, type-tagged locks, LFO amou
     CHECK(bank.effective(s, 0) == 0.75f);
     bank.applyStepLocks(2, FxStepLocks{}); // next trigger without a lock: back to the stored value (FX-079)
     CHECK(bank.effective(s, 0) == 0.5f);
+    CHECK(bank.slot(s).shell(gt)->param(0) == 0.75f); // gliding back from the lock (lock end modes)
+    for (int b = 0; b < FxSlotBank::kGlideBlocks; ++b)
+        bank.beginBlock(banktest::context(), false);
     CHECK(bank.slot(s).shell(gt)->param(0) == 0.5f);
     FxStepLocks other = lk;
     other.type[1] = static_cast<std::int8_t>(none); // FX-080: a lock of another type does nothing
@@ -588,6 +695,10 @@ TEST_CASE("fx.shell: activation sends the full parameter set and resets; quirk a
     CHECK(shell.param(2) == 1.0f);
     CHECK(shell.dry() == 0.75f);
     CHECK(shell.wet() == 0.25f);
+    const int duplicateBefore = gProbe.params;
+    shell.setParam(5, 0.25f);
+    shell.setParam(2, 1.0f);
+    CHECK(gProbe.params == duplicateBefore); // redundant modulation must not dirty the DSP
     shell.setQuirkProfile(kQuirkProfileReference);
     shell.clearOnNextActivation();
     const int before = gProbe.params;
@@ -669,7 +780,7 @@ TEST_CASE("fx.bank: second STOP fades out, clears the effects and fades back in 
     bank.publish(feed);
     CHECK(feed.meteredSlot == kMasterSlot);
     CHECK(feed.outPeak > feed.inPeak);
-    CHECK(((feed.runningMask >> kMasterSlot) & 1u) == 1u);
+    CHECK(feed.running[kMasterSlot]);
     CHECK(feed.current[kMasterSlot] == 0);
     CHECK(feed.current[kSendSlot] == -1);
 }
@@ -703,4 +814,59 @@ TEST_CASE("fx.bank: FX3, SEND and MASTER run the new effects on their own signal
     CHECK(send.l[17] == Catch::Approx(expected));
     CHECK(master.l[17] == Catch::Approx(expected));
     CHECK(equal(input, other));
+}
+
+TEST_CASE("fx.bank: publishInserts reports what a track's inserts hear: the knob, a step lock, the modulation",
+          "[fx][bank][fx-live]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const int gt = gainTestType(bank);
+    const int s = insertSlot(2, 1);
+    banktest::post(bank, "fx2.type", static_cast<float>(gt + 1), 2);
+    banktest::post(bank, "fx2.gainTest.gain", 0.25f, 2);
+    FxInsertLive live;
+    bank.publishInserts(2, live);
+    CHECK(live.track == 2);
+    CHECK(live.type[0] == -1); // FX1 Off
+    CHECK(live.type[1] == gt);
+    CHECK(live.value[1][0] == 0.25f);
+    CHECK(live.moved[1] == 0); // the knob as set
+
+    FxStepLocks lk;
+    lk.type[1] = static_cast<std::int8_t>(gt);
+    lk.mask[1] = 1u;
+    lk.value[1][0] = 0.75f;
+    bank.applyStepLocks(2, lk);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.75f); // the lock until the next trigger
+    CHECK(live.moved[1] == 1u);
+
+    bank.applyStepLocks(2, FxStepLocks {});
+    bank.setModulation(2, 1, gt, 0, 0.5f); // FX-084: clamp(effective + amount)
+    // GAIN glides back from its lock (lock end modes): the report follows the glide, as the effect hears it.
+    REQUIRE(bank.glideMask(s) == 1u);
+    for (int b = 0; b <= FxSlotBank::kGlideBlocks; ++b)
+    {
+        bank.publishInserts(2, live);
+        INFO("block " << b);
+        CHECK(live.value[1][0] == bank.slot(s).shell(gt)->param(0));
+        bank.beginBlock(banktest::context(), false);
+    }
+    REQUIRE(bank.glideMask(s) == 0u);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.75f);
+    CHECK(live.value[1][0] == bank.slot(s).shell(gt)->param(0)); // exactly what the effect has
+    CHECK(live.moved[1] == 1u);
+    bank.setModulation(2, 1, gt, 0, 0.9f); // clamped
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 1.0f);
+
+    bank.setModulation(2, 1, gt, 0, 0.0f);
+    bank.publishInserts(2, live);
+    CHECK(live.value[1][0] == 0.25f);
+    CHECK(live.moved[1] == 0);
+    bank.publishInserts(-1, live); // no track: nothing
+    CHECK(live.track == -1);
+    CHECK(live.moved[1] == 0);
 }

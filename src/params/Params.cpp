@@ -1,8 +1,10 @@
 #include "params/Params.h"
 #include "params/MasterKey.h"
 
+#include "model/LfoLaw.h"
 #include "model/Project.h"
 #include "model/Reflect.h"
+#include "model/StepCondition.h"
 
 #include <algorithm>
 #include <array>
@@ -18,17 +20,40 @@ namespace
 {
 // ---- Labels (manual wording; v1 EnumStrings for the ones the manual does not list)
 constexpr std::string_view kOffOn[] = {"OFF", "ON"};
+constexpr std::string_view kSendTaps[] = {"PRE", "POST"};
+constexpr std::string_view kSendOrders[] = {"AFTER MASTER FX", "INTO MASTER FX"};
 constexpr std::string_view kMasterKeyFollowLabels[] = {"AUTO", "FOLLOW", "OFF"};
-constexpr std::string_view kTrackTypeLabels[] = {"SAMPLE", "THRU", "MIDI", "AS-1", "PLUGIN"};
+constexpr std::string_view kTrackTypeLabels[] = {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"};
 constexpr std::string_view kTriggerModeLabels[] = {"ONE SHOT", "GATE", "TOGGLE"};
 constexpr std::string_view kMuteModeLabels[] = {"SOUND", "STEPS"};
 constexpr std::string_view kOutputLabels[] = {"--", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                               "3",  "4",      "5",      "6",      "7",      "8"};
+constexpr std::string_view kDirectOutLabels[] = {"OFF",   "USB1-2", "USB3-4", "USB5-6", "USB7-8", "USB 1", "USB 2",
+                                                 "USB 3", "USB 4",  "USB 5",  "USB 6",  "USB 7",  "USB 8"};
 constexpr std::string_view kHeadphoneLabels[] = {"MASTER", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                                  "3",      "4",      "5",      "6",      "7",      "8"};
-constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO"};
+constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO", "GRAIN", "WAVE", "TWO BAND"};
+constexpr std::string_view kWaveFrameLabels[] = {"AUTO", "256", "512", "1024", "2048", "4096"};
+constexpr double kStretchCcModes = 2.0; // the last TIME STRETCH mode CC 14 reaches (MASTER TEMPO)
 constexpr std::string_view kCurveLabels[] = {"LINEAR", "CURVE"};
 constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16"};
+constexpr std::string_view kGenPartLabels[] = {"BODY", "ECHO", "GHOST", "HALF"};
+constexpr std::string_view kGenRateLabels[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
+constexpr std::string_view kGenRouteLabels[] = {"PLAY", "GATE", "ADD"};
+constexpr auto kGenCellLabels = [] {
+    std::array<std::string_view, model::kGenCells> labels {};
+    labels.front() = "EUCLID";
+    for (std::size_t i = 0; i < model::kGenRhythms.size(); ++i)
+        labels[i + 1] = model::kGenRhythms[i].name;
+    labels.back() = "RANDOM";
+    return labels;
+}();
+constexpr std::string_view kConditionLabels[] = {
+    "ALWAYS", "1ST", "!1ST", "1:2", "2:2", "1:3", "2:3", "3:3",
+    "1:4", "2:4", "3:4", "4:4", "1:5", "2:5", "3:5", "4:5", "5:5",
+    "1:6", "2:6", "3:6", "4:6", "5:6", "6:6", "1:7", "2:7", "3:7", "4:7", "5:7", "6:7", "7:7",
+    "1:8", "2:8", "3:8", "4:8", "5:8", "6:8", "7:8", "8:8"};
+static_assert(std::size(kConditionLabels) == model::condition::kLast + 1);
 constexpr std::string_view kShiftAreaLabels[] = {"BAR", "ALL"};
 constexpr std::string_view kScaleLabels[] = {
     "CHROMATIC",  "IONIAN",    "DORIAN",      "PHRYGIAN",   "LYDIAN",    "MIXOLYDIAN",  "AEOLIAN",  "LOCRIAN",
@@ -356,6 +381,8 @@ double ParamSpec::clamp(double v) const noexcept
     if (std::isnan(v))
         return defaultValue;
     v = std::clamp(v, minValue, maxValue);
+    if (id == ParamId::LfoSpeed && v > static_cast<double>(model::lfo::kKnobMax))
+        v = std::round(v);
     return integral() ? std::round(v) : v;
 }
 
@@ -374,6 +401,10 @@ double ParamSpec::fromNormalised(double n) const noexcept
 double ParamSpec::fromMidi(int cc) const noexcept
 {
     const double c = std::clamp(cc, 0, 127);
+    if (id == ParamId::LfoSpeed)
+        return c;
+    if (id == ParamId::PlaybackStretch) // CC 14 keeps its three modes (OFF, RESAMPLE, MASTER TEMPO); GRAIN has no CC
+        return clamp(c / 127.0 * kStretchCcModes);
     if (has(kBipolar) && minValue < 0 && maxValue > 0)
         return clamp(c >= 64 ? (c - 64) / 63.0 * maxValue : minValue * (64 - c) / 64.0);
     return clamp(minValue + c / 127.0 * (maxValue - minValue));
@@ -382,8 +413,12 @@ double ParamSpec::fromMidi(int cc) const noexcept
 int ParamSpec::toMidi(double v) const noexcept
 {
     v = clamp(v);
+    if (id == ParamId::LfoSpeed)
+        return static_cast<int>(std::lround(model::lfo::extendedSpeed(v) ? 0.0 : v));
     double c;
-    if (has(kBipolar) && minValue < 0 && maxValue > 0)
+    if (id == ParamId::PlaybackStretch)
+        c = std::min(v, kStretchCcModes) / kStretchCcModes * 127;
+    else if (has(kBipolar) && minValue < 0 && maxValue > 0)
         c = v >= 0 ? 64 + v / maxValue * 63 : 64 - v / minValue * 64;
     else
         c = (v - minValue) / (maxValue - minValue) * 127;

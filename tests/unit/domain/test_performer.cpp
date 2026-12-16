@@ -5,15 +5,18 @@
 #include "domain/Performer.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "fx/EffectRegistryOrder.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -70,7 +73,7 @@ struct Rig
 };
 } // namespace
 
-TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder, FIXED and OFF ignore the hit")
+TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder, FIXED ignores hit strength")
 {
     using domain::VelocityCurve;
     CHECK(domain::applyVelocityCurve(0, VelocityCurve::Linear, 100) == 0);
@@ -83,8 +86,50 @@ TEST_CASE("velocity curves: LINEAR is the identity, HARD is quieter, SOFT louder
     CHECK(domain::applyVelocityCurve(1, VelocityCurve::Hard3, 100) == 1); // a hit never becomes silent
     CHECK(domain::applyVelocityCurve(127, VelocityCurve::Hard3, 100) == 127);
     CHECK(domain::applyVelocityCurve(10, VelocityCurve::Fixed, 90) == 90);
-    CHECK(domain::padVelocity(10, {VelocityCurve::Linear, 100, false}) == 127);
-    CHECK(domain::padVelocity(0, {VelocityCurve::Linear, 100, false}) == 0);
+    CHECK(domain::padVelocity(10, {VelocityCurve::Linear, 100}) == 10); // no machine-wide switch: the track decides
+    CHECK(domain::padVelocity(0, {VelocityCurve::Linear, 100}) == 0);
+}
+
+TEST_CASE("aftertouch feel: the defaults pass pad pressure through; THRESHOLD, SENSITIVITY and CURVE shape it",
+          "[aftertouch]")
+{
+    using domain::PressureFeel;
+    using domain::VelocityCurve;
+    const PressureFeel plain {};
+    for (int v = 0; v <= 127; ++v)
+        CHECK(domain::shapePressure(v, plain) == v);
+    PressureFeel threshold {8, VelocityCurve::Linear, 20};
+    CHECK(domain::shapePressure(20, threshold) == 0);  // at or below the threshold: not pressed
+    CHECK(domain::shapePressure(21, threshold) == 1);  // just above: the bottom of the range
+    CHECK(domain::shapePressure(127, threshold) == 127);
+    CHECK(domain::shapePressure(74, threshold) == 64); // (74 − 20) · 127 / 107 = 64.1
+    PressureFeel hot {16, VelocityCurve::Linear, 0};
+    CHECK(domain::shapePressure(32, hot) == 64);
+    CHECK(domain::shapePressure(100, hot) == 127); // clamped
+    PressureFeel cool {4, VelocityCurve::Linear, 0};
+    CHECK(domain::shapePressure(100, cool) == 50);
+    CHECK(domain::shapePressure(1, cool) == 1); // a pressed pad stays pressed
+    PressureFeel hard {8, VelocityCurve::Hard2, 0};
+    CHECK(domain::shapePressure(64, hard) == domain::applyVelocityCurve(64, VelocityCurve::Hard2, 127));
+    CHECK(domain::shapePressure(64, hard) < 64);
+    PressureFeel fixed {8, VelocityCurve::Fixed, 0}; // FIXED is not a pressure curve: LINEAR
+    CHECK(domain::shapePressure(40, fixed) == 40);
+
+    // The Performer shapes what it posts; the engine's router holds the shaped value.
+    Rig r;
+    r.perf.setPadMode(PadMode::Play);
+    r.settle();
+    REQUIRE(r.perf.padPress(2, 100) > 0);
+    r.perf.setPressureFeel(threshold);
+    r.perf.padPressure(2, 74);
+    r.settle();
+    CHECK(r.engine->router().padPressure()[2] == 64);
+    r.perf.setPressureFeel(plain);
+    r.perf.padPressure(2, 74);
+    r.settle();
+    CHECK(r.engine->router().padPressure()[2] == 74);
+    r.perf.padRelease(2);
+    r.settle();
 }
 
 TEST_CASE("pad state and notes reach the engine's note router")
@@ -103,7 +148,7 @@ TEST_CASE("pad state and notes reach the engine's note router")
     r.settle();
     CHECK_FALSE(r.engine->router().padState().shift);
 
-    r.perf.setFeel({domain::VelocityCurve::Fixed, 77, true});
+    r.perf.setFeel({domain::VelocityCurve::Fixed, 77});
     CHECK(r.perf.padPress(3, 20) == 77);
     CHECK(r.perf.padPress(-1, 20) == 0);
     CHECK(r.perf.padPress(base::kPads, 20) == 0);
@@ -139,6 +184,133 @@ TEST_CASE("PLAY / STOP: play, pause, continue, stop, hard stop (SEQ-006)")
     r.perf.stop(); // again: the hard stop
     r.settle();
     CHECK(r.perf.transport() == TransportState::Stopped);
+}
+
+TEST_CASE("STOP twice cuts ringing one-shots and loops, and a toggle pad can play again", "[stop-tails]")
+{
+    constexpr int frames = 44100;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    engine::seq::PatternData pattern;
+    pattern.cells[0][0].velocity = 100;
+    pattern.stepTracks[0] = 1;
+    pattern.tracksWithSteps = 1;
+    Rig r;
+    r.engine->sequencer().install(0, 0, &pattern);
+    r.perf.setPadMode(PadMode::Play);
+    for (int t : {0, 1, 2})
+        REQUIRE(r.bridge.installSample(0, t, sample.get()));
+    auto playback = r.engine->playback(0, 1);
+    playback.region.length = 256; // wraps before the next STOP
+    playback.region.loop = true;
+    r.engine->setPlayback(0, 1, playback);
+    r.engine->router().setTrackParam(0, 1, engine::notes::TrackField::TriggerMode,
+                                     static_cast<float>(model::TriggerMode::Toggle));
+    r.perf.play();
+    r.settle();
+    REQUIRE(r.perf.padPress(1, 100) > 0);
+    r.perf.padRelease(1);
+    REQUIRE(r.perf.padPress(2, 100) > 0); // a live one-shot keeps playing after pad release
+    r.perf.padRelease(2);
+    r.settle();
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE_FALSE(r.engine->uiFeed().playing);
+    for (int t : {0, 1, 2})
+        REQUIRE(r.engine->uiFeed().peak[t][0] > 0.01f);
+
+    r.perf.stop();
+    r.settle();
+    for (int t : {0, 1, 2})
+        CHECK(r.engine->uiFeed().peak[t][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(1, 100) > 0);
+    r.settle();
+    CHECK(r.engine->uiFeed().peak[1][0] > 0.01f);
+}
+
+TEST_CASE("STOP twice silences held REPEAT pads until a new hit", "[stop-tails]")
+{
+    constexpr int frames = 44100;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    Rig r;
+    r.perf.setPadMode(PadMode::Play);
+    r.perf.setSelected(1);
+    REQUIRE(r.bridge.installSample(0, 0, sample.get()));
+    REQUIRE(r.bridge.installSample(0, 1, sample.get()));
+    auto& ribbon = r.engine->ribbon();
+    ribbon.setMode(engine::mod::RibbonMode::Repeat);
+    ribbon.setApplyTo(engine::mod::RibbonApplyTo::SelectedTrack);
+    ribbon.setRepeatPriority(engine::mod::Ribbon::RepeatPriority::HeldFirst);
+    r.perf.play();
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    ribbon.onStrip(127, true);
+    r.settle();
+    REQUIRE(ribbon.repeating());
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE(r.engine->uiFeed().peak[0][0] > 0.01f);
+    r.perf.stop();
+    r.settle(200);
+    CHECK_FALSE(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[0][0] == 0.0f);
+    r.perf.padRelease(0);
+    r.settle(200); // releasing the held pad must not restart REPEAT on the selected track
+    CHECK_FALSE(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[1][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    CHECK(ribbon.repeating());
+    CHECK(r.engine->uiFeed().peak[0][0] > 0.01f);
+}
+
+TEST_CASE("STOP twice clears a reverb tail after its sample finishes", "[stop-tails]")
+{
+    using namespace engine::fxbank;
+    const auto [slot, meter] = GENERATE(table<int, int>(
+        {{insertSlot(0, 0), 0}, {kSendSlot, engine::mix::kMeterSend}, {kMasterSlot, engine::mix::kMeterMaster}}));
+    CAPTURE(slot);
+    constexpr int frames = 2048;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> sample(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample);
+    std::fill_n(dsp::writableChannel(sample.get(), 0), frames, 0.5f);
+    Rig r;
+    r.perf.setPadMode(PadMode::Play);
+    REQUIRE(r.bridge.installSample(0, 0, sample.get()));
+    const auto type = fx::typeIndexOf(r.engine->fx().types(FxSlotBank::kindOf(slot)), "reverb");
+    REQUIRE(type >= 0);
+    r.engine->setFxType(0, slot, type);
+    r.engine->setFxKnob(0, slot, type, 1, 0.5f); // room size
+    r.engine->setFxKnob(0, slot, type, 2, 0.5f); // decay time
+    r.engine->setFxKnob(0, slot, type, 5, 1.0f); // wet mix
+    const auto track = base::Scope::ofTrack(base::SceneIndex{0}, base::TrackIndex{0});
+    REQUIRE(r.bridge.setParam(params::ParamId::SendAmount, track, 100.0f));
+    r.perf.play();
+    r.settle();
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle();
+    REQUIRE(r.engine->uiFeed().position[0] >= 0.0f);
+    r.settle(76);
+    REQUIRE(r.engine->uiFeed().position[0] < 0.0f);
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE(r.engine->uiFeed().peak[meter][0] > 0.001f);
+
+    r.perf.stop();
+    r.settle(16);
+    CHECK(r.engine->uiFeed().peak[meter][0] == 0.0f);
+
+    REQUIRE(r.perf.padPress(0, 100) > 0);
+    r.settle(80);
+    CHECK(r.engine->uiFeed().peak[meter][0] > 0.001f);
 }
 
 TEST_CASE("REC arms the recorder; PLAY from stop with REC armed counts in (SEQ-044)")

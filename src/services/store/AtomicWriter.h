@@ -20,8 +20,8 @@
 // frees clusters), the newest complete bundle is installed as B, and the report asks for a disk check. Orphans are
 // never deleted by the app.
 //
-// On failure (not a crash) commit() undoes what it did: the old bundle stays intact, the staging folder is removed and
-// the error names the path and the OS error. Single files (sidecars, settings, resume) use writeFileAtomically:
+// Before installation, a failed commit rolls back or leaves recovery files if rollback fails. A sync failure
+// after installation keeps the new bundle and any backup or journal. Single files use writeFileAtomically:
 // <file>.tmp-<pid>-<random> → sync → rename over the target → sync the folder. Worker threads only.
 #pragma once
 
@@ -61,8 +61,20 @@ public:
     base::Result<void> carryOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
     // Stages independent copies of the files under a relative bundle folder.
     base::Result<void> copyFolder(const Path& from, const Path& folder);
+    // Stages independent copies (never links) of every file of `from` unless `skip(relativePath)` says so or the
+    // caller already wrote it; a link in `from` is not followed. A new bundle made from another app's
+    // (SaveOptions::copyFrom).
+    base::Result<void> copyOver(const Path& from, const std::function<bool(const Path&)>& skip = {});
+    // One file into the staging folder at `relativePath`, hard-linked from `source` (copied where links are refused).
+    base::Result<void> linkIn(const Path& relativePath, const Path& source);
 
     base::Result<void> commit();
+    // The destination was installed. The result of commit still reports any subsequent sync error.
+    bool installed() const noexcept { return done_; }
+    // Publish a fresh directory under a parent folder lock. Existing siblings belong to the user.
+    base::Result<void> commitNew();
+    // Publish a single staged file to the fresh target, preserving any existing file.
+    base::Result<void> commitNewFile(const Path& name);
 
     struct Recovery
     {
@@ -80,7 +92,14 @@ public:
     // Fault injection (tests): called before each step. Crash stops there as a killed process would (nothing undone,
     // the staging folder stays); Torn (rename steps) leaves both names of the rename (a copy) and then crashes; Fail
     // makes the step fail with an I/O error (commit() undoes and reports).
-    enum class Fault { None, Crash, Torn, Fail };
+    enum class Fault
+    {
+        None,
+        Crash,
+        Torn,
+        Fail,
+        SyncFail
+    };
     void setFaultHook(std::function<Fault(Step)> hook) { faultHook_ = std::move(hook); }
 
     static Path sealedOf(const Path& bundle);

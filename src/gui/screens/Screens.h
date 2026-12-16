@@ -13,7 +13,9 @@ void registerHome(ScreenRegistry&, BodyRegistry&);
 void registerTrackMenu(ScreenRegistry&, BodyRegistry&);
 void registerPlayback(ScreenRegistry&, BodyRegistry&);
 void registerLfo(ScreenRegistry&, BodyRegistry&);
+void registerMidiFx(ScreenRegistry&, BodyRegistry&); // MIDI FX (gui/screens/midifx)
 void registerSequence(ScreenRegistry&, BodyRegistry&);
+void registerGenerate(ScreenRegistry&, BodyRegistry&);
 void registerMotion(ScreenRegistry&, BodyRegistry&);
 void registerMidiTrack(ScreenRegistry&, BodyRegistry&);
 void registerEffects(ScreenRegistry&, BodyRegistry&);
@@ -31,6 +33,8 @@ void registerTouchCalibration(ScreenRegistry&, BodyRegistry&); // TOUCH PANEL CA
 void registerBpmQuantize(ScreenRegistry&, BodyRegistry&); // the BPM/QUANTIZE panel body
 void registerBpmQuantizePopup(PopupRegistry&);            // … and its Modal popup `bpmQuantize`
 void registerMixer(ScreenRegistry&, BodyRegistry&);
+void registerXyFx(ScreenRegistry&, BodyRegistry&); // XY FX (freesp16, xyfx/)
+void registerXfader(ScreenRegistry&, BodyRegistry&); // XFADER (freesp16, xfader/)
 void registerOutput(ScreenRegistry&, BodyRegistry&);
 void registerAfs(ScreenRegistry&, BodyRegistry&);
 void registerArranger(ScreenRegistry&, BodyRegistry&);

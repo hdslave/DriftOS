@@ -13,10 +13,24 @@
 //   release    transport stopped or paused, another pattern or scene, a lane removed: its contribution is cleared
 //              and the destination returns to its stored or locked value (our choice: motion plays only while the
 //              pattern runs).
+//   live       a lane being recorded (MOTION RECORD's move, domain::Recorder; ported from tristantinus's SP-16 APP,
+//              its own design) does not play while the move goes on: the knob, controller or strip is heard
+//              (setLive, the bridge's ControlId::MotionLive), in the scene it records in. Released like a removed
+//              lane.
+//   MIDI rows a lane of a MIDI / AS-1 track's PITCH BEND, AFTER TOUCH or CC1–CC4 value (MOTION RECORD records them while
+//              ACTIVE) is not a modulation destination: the lane's value at the block is kept per track (midiValue,
+//              midiRows) for the MIDI stage, which sends it with each trigger in place of the stored value (a step
+//              lock wins on its note) and, while the pattern plays, whenever it changes (MidiStage::laneOut). Only
+//              lanes do this (an LFO or the strip on those rows still changes nothing).
+//   take-over  REC off, a parameter moved while its lane plays (domain::Recorder::takeOver; ported from
+//              tristantinus's SP-16 APP, its own design) takes the lane over until the pass ends: the lane rests,
+//              the control is heard, and from the next pass (or another pattern, or STOP) it plays again (setTaken,
+//              the bridge's ControlId::MotionTakeOver).
 //
 // Real-time: process() reads the installed set and a fixed table of what it published; nothing allocates.
 #pragma once
 
+#include "base/Limits.h"
 #include "engine/BlockBuffers.h"
 #include "engine/BlockContext.h"
 #include "engine/mod/ModMatrix.h"
@@ -38,6 +52,8 @@ struct MotionLaneData
     std::uint8_t track = 0;
     params::ParamId dest = kNoDest;
     bool stepped = false; // Enum / Bool destinations: no interpolation
+    std::int8_t midiRow = -1; // midiMotionRow(dest), set by buildMotion: a MIDI row the MIDI stage sends, or −1
+    bool seams = false;       // a MIDI row with two points at one step (FREEZE TO PATTERN's passes), set by buildMotion
     std::span<const MotionPoint> points;
 };
 struct MotionSet
@@ -47,10 +63,15 @@ struct MotionSet
 };
 
 // Message thread: the set of `pattern` in `scene` (null when it has no playable lane); destroyMotion frees it.
-const MotionSet* buildMotion(const model::Scene& scene, int pattern);
+// maxSteps: BAR MODE's longest pattern (model/BarMode.h).
+const MotionSet* buildMotion(const model::Scene& scene, int pattern, int maxSteps = base::kStepsPerPattern);
 void destroyMotion(const MotionSet* set) noexcept;
 // A lane's value at `step` (exposed for the tests and the MOTION screen's preview).
 float motionValueAt(const MotionLaneData& lane, double step) noexcept;
+// The MIDI rows a lane plays through the MIDI stage: PITCH BEND, AFTER TOUCH, CC1 P3–P6, CC2 P1–P6, CC3 / CC4 P1–P6
+// (in that order); −1 = not one.
+inline constexpr int kMidiMotionRows = 2 + 4 + 3 * base::kKnobs;
+int midiMotionRow(params::ParamId) noexcept;
 
 class MotionPlayer
 {
@@ -69,14 +90,37 @@ public:
     // Before ModMatrix::applyBlock.
     void process(const BlockContext& ctx, const BlockBuffers::Timing& timing, ModMatrix& matrix) noexcept;
     void releaseAll(ModMatrix& matrix) noexcept;
+    // `dest` of `track` in `scene` is being recorded (on) or not any more: its lane is not played meanwhile. At most
+    // kMaxLive per track (a further one plays on).
+    static constexpr int kMaxLive = 12;
+    void setLive(int track, params::ParamId dest, bool on, int scene) noexcept;
+    bool live(int track, params::ParamId dest, int scene) const noexcept;
+    // The value a lane gives MIDI row `dest` of `track` in this block (the parameter's units, rounded); false = none.
+    bool midiValue(int track, params::ParamId dest, int& value) const noexcept;
+    // The MIDI rows (midiMotionRow order) of `track` with a lane value this block, and the value of one of them.
+    std::uint32_t midiRows(int track) const noexcept { return midiMask_[static_cast<std::size_t>(track & (kTracks - 1))]; }
+    int midiRowValue(int track, int row) const noexcept
+    {
+        return midi_[static_cast<std::size_t>(track & (kTracks - 1))][static_cast<std::size_t>(row % kMidiMotionRows)];
+    }
+    // The lane slot (1/8 step of the pattern, as MOTION RECORD writes them) the block starts in; −1 = none playing.
+    static constexpr int kSlotsPerStep = 8;
+    int slot() const noexcept { return slot_; }
+    // REC-off take-over: `dest` of `track` rests until the pass it was taken in ends (on), or at once (off). At most
+    // kMaxTaken at a time (a further one plays on).
+    static constexpr int kMaxTaken = 16;
+    void setTaken(int track, params::ParamId dest, bool on) noexcept;
+    bool taken(int track, params::ParamId dest) const noexcept;
 
     // ---- inspection ----
     int published() const noexcept { return count_; }
     double playheadSteps() const noexcept { return playhead_; }
     std::uint64_t refused() const noexcept { return refused_; }
-    // Track exchange (Engine::exchangeTracks, current scene): what was published for tracks a and b is theirs on the
-    // other lane (the matrix moves the contributions; the scene's new motion sets carry the lanes).
-    void exchangeTracks(int a, int b) noexcept;
+    // Track exchange (Engine::exchangeStageTracks, every scene): the lanes of `scene` being recorded (live) are theirs
+    // on the other lane; in the current scene (`current`) also what was published for tracks a and b, their
+    // taken-over lanes and their MIDI row values (the matrix moves the contributions; the scene's new motion sets carry
+    // the lanes).
+    void exchangeTracks(int scene, int a, int b, bool current) noexcept;
 
 private:
     struct Published
@@ -85,6 +129,27 @@ private:
         params::ParamId dest = kNoDest;
     };
     std::array<std::array<const MotionSet*, base::kPatterns>, kScenes> sets_ {};
+    struct Live
+    {
+        params::ParamId dest = kNoDest; // kNoDest = a free entry
+        std::uint8_t scene = 0;
+    };
+    std::array<std::array<Live, kMaxLive>, kTracks> live_ {};
+    std::array<std::uint8_t, kTracks> liveCount_ {};
+    std::array<std::array<std::int16_t, kMidiMotionRows>, kTracks> midi_ {};
+    std::array<std::uint32_t, kTracks> midiMask_ {}; // bit r = row r of the track has a lane value this block
+    bool hasMidi_ = false;
+    int slot_ = -1;
+    struct Taken
+    {
+        std::uint8_t track = 0, scene = 0, pattern = 0;
+        params::ParamId dest = kNoDest; // kNoDest = a free entry
+        bool placed = false;            // pass known (the first block after setTaken)
+        double pass = 0.0;              // the PPQ the pass it was taken in began at
+    };
+    std::array<Taken, kMaxTaken> taken_ {};
+    int takenCount_ = 0;
+    void endTakeOvers(const MotionSet* set, const BlockContext&, const BlockBuffers::Timing&) noexcept;
     std::array<Published, kMaxPublished> pub_ {};
     std::array<Published, kMaxPublished> next_ {};
     int count_ = 0;

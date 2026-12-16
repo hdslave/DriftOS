@@ -1,6 +1,5 @@
 #include "services/interop/sp16/StockPackage.h"
 #include "services/interop/sp16/ProjectSidecar.h"
-#include "services/interop/sp16/TristanSidecar.h"
 
 #include "base/Limits.h"
 #include "base/os/File.h"
@@ -55,19 +54,45 @@ std::string uniqueName(std::string name, std::set<std::string>& used)
             return c;
 }
 
-// Calls f(node, track) for every node, `track` the index of the TrackData it is in (-1: none), with the importer's
-// placement rule (the type's number suffix, else its position among the parent's TrackData children).
-template <typename F>
-void walk(Node& n, int track, F& f)
+// Check the whole destination before creating it. A case-sensitive ZIP can hold two names that
+// would overwrite one another on a stick, including the scene identifier written after the samples.
+Result<void> checkSampleNames(const StockPackage& package)
 {
-    f(n, track);
-    int pos = 0;
-    for (auto& c : n.children)
+    std::set<std::string> names;
+    if (package.scenePack)
+        names.emplace(kScenePackIdEntry);
+    for (const auto& file : package.files)
     {
-        int t = track;
-        if (const auto [base, suffix] = splitSuffix(c.type); base == "TrackData")
-            t = suffix ? *suffix : pos++;
-        walk(c, t, f);
+        if (! isPlainEntryName(file.name))
+            return Result<void>::failure("Invalid package file name", file.name);
+        if (! names.insert(lower(file.name)).second)
+            return Result<void>::failure("Conflicting file names in package: " + file.name);
+    }
+    return {};
+}
+
+// Only stock playback URLs are sample references. Another app's nodes may use the same property name.
+template <typename F>
+void visitPlayback(Node& project, F& f)
+{
+    for (auto& scene : project.children)
+    {
+        if (splitSuffix(scene.type).first != "SceneData")
+            continue;
+        int pos = 0;
+        for (auto& track : scene.children)
+        {
+            const auto [type, suffix] = splitSuffix(track.type);
+            if (type != "TrackData")
+                continue;
+            const int index = suffix.value_or(pos++);
+            for (auto& child : track.children)
+                if (child.type == "PlaybackData")
+                {
+                    f(child, index);
+                    break;
+                }
+        }
     }
 }
 
@@ -107,37 +132,65 @@ Result<Bytes> readSmall(const fs::path& p, std::size_t max)
     return std::move(r.value());
 }
 
-// Does `folder` hold exactly what `package` would put there (its samples and sidecars; for a .scn the same
-// uid.spid)? An empty or missing folder counts as free (the caller tells them apart).
+// A scene id records the source paths and sizes. Different audio or sidecars can have the same id.
+// Compare in blocks so checking an existing folder never needs another whole sample in memory.
 bool sameContents(const StockPackage& package, const fs::path& folder)
 {
-    std::error_code ec;
     if (package.scenePack)
     {
         auto have = readSmall(folder / std::string(kScenePackIdEntry), kMaxPrjBytes);
         if (! have)
             return false;
         auto tree = readContainer(have.value());
-        return tree && tree.value() == *package.scenePack;
+        if (! tree || tree.value() != *package.scenePack)
+            return false;
     }
+    std::set<std::string> sidecars;
+    for (const auto& f : package.files)
+        if (endsWithNoCase(f.name, kSidecarSuffix))
+            sidecars.insert(lower(f.name));
+    constexpr std::size_t kBlockBytes = 64 * 1024;
+    Bytes block;
     for (const auto& f : package.files)
     {
-        const auto p = folder / f.name;
-        if (! fs::is_regular_file(p, ec) || fs::file_size(p, ec) != f.data.size())
+        auto file = base::os::InputFile::open((folder / f.name).string());
+        if (! file || file->size() != static_cast<std::int64_t>(f.data.size()))
             return false;
-        auto have = readSmall(p, f.data.size() + 1);
-        if (! have || have.value() != f.data)
-            return false;
+        // StockDisk automatically reads an adjacent .dat, even if this package supplied none.
+        if (! endsWithNoCase(f.name, kSidecarSuffix))
+        {
+            const auto sidecar = f.name + std::string(kSidecarSuffix);
+            std::error_code ec;
+            if (! sidecars.contains(lower(sidecar)) && (fs::exists(folder / sidecar, ec) || ec))
+                return false;
+        }
+        if (block.empty())
+            block.resize(kBlockBytes);
+        for (std::size_t pos = 0; pos < f.data.size();)
+        {
+            const auto count = std::min(block.size(), f.data.size() - pos);
+            if (file->read(static_cast<std::int64_t>(pos), block.data(), count) != count ||
+                ! std::equal(block.data(), block.data() + count, f.data.data() + pos))
+                return false;
+            pos += count;
+        }
     }
     return true;
 }
 
-bool emptyOrMissing(const fs::path& folder)
+enum class FolderState { Free, Matching, Occupied };
+
+FolderState folderState(const StockPackage& package, const fs::path& folder)
 {
     std::error_code ec;
-    if (! fs::exists(folder, ec))
-        return true;
-    return fs::is_directory(folder, ec) && fs::is_empty(folder, ec);
+    const auto status = fs::symlink_status(folder, ec);
+    if (status.type() == fs::file_type::not_found)
+        return FolderState::Free;
+    if (! fs::is_directory(status))
+        return FolderState::Occupied;
+    if (fs::is_empty(folder, ec))
+        return FolderState::Free;
+    return ! ec && sameContents(package, folder) ? FolderState::Matching : FolderState::Occupied;
 }
 
 std::string stemOf(const fs::path& file)
@@ -180,15 +233,35 @@ Result<StockPackage> readPackage(std::span<const std::byte> bytes)
     }
     if (! haveProject)
         return Result<StockPackage>::failure("The package holds no project"); // the unit's error 1
-    const auto sidecar = out.projectEntry + std::string(kProjectSidecarSuffix);
-    if (const auto it = std::find_if(out.files.begin(), out.files.end(),
-                                    [&](const ZipEntry& entry) { return entry.name == sidecar; });
-        it != out.files.end())
+    const auto sidecar = lower(out.projectEntry + std::string(kProjectSidecarSuffix));
+    const auto match = [&](const ZipEntry& entry) { return lower(entry.name) == sidecar; };
+    if (const auto it = std::find_if(out.files.begin(), out.files.end(), match); it != out.files.end())
     {
+        if (it->data.size() > kMaxProjectSidecarBytes || std::any_of(it + 1, out.files.end(), match))
+            return Result<StockPackage>::failure("The package has an oversized or duplicate project sidecar");
         out.projectSidecar = std::move(it->data);
         out.files.erase(it);
     }
+    if (auto checked = checkSampleNames(out); ! checked)
+        return checked.error();
     return out;
+}
+
+Result<void> checkPackageReplacement(const fs::path& file, std::span<const std::byte> foreign)
+{
+    std::error_code ec;
+    if (! fs::exists(file, ec) && ! ec)
+        return {};
+    auto mapped = base::os::MappedFile::open(file.string());
+    if (! mapped)
+        return Result<void>::failure("Cannot check the existing package. Choose another name.");
+    auto entries = readZipEntries(mapped->bytes(), kMaxProjectSidecarBytes, ".prj.sp16x");
+    if (! entries)
+        return Result<void>::failure("Cannot check the existing package. Choose another name.", entries.error().message);
+    for (const auto& entry : entries.value())
+        if (! entry.data.empty() && ! isDriftSidecar(entry.data) && ! std::ranges::equal(entry.data, foreign))
+            return Result<void>::failure("Another app has settings in this package. Choose another name.");
+    return {};
 }
 
 Result<Bytes> writePackage(const StockPackage& package)
@@ -232,7 +305,8 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
         std::int32_t size = 0, adjunct = 0;
     };
     std::map<std::string, Packed> packed; // original URL → what it became
-    std::set<std::string> used {lower(out.projectEntry), lower(kScenePackIdEntry)};
+    std::set<std::string> used {lower(out.projectEntry), lower(kScenePackIdEntry),
+                                lower(out.projectEntry + std::string(kProjectSidecarSuffix))};
     struct Source
     {
         std::string url;
@@ -278,7 +352,7 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
             ! it->second.entry.empty())
             sources[static_cast<std::size_t>(track)] = Source {original, it->second.size, it->second.adjunct};
     };
-    walk(out.project, -1, visit);
+    visitPlayback(out.project, visit);
     if (failure)
         return std::move(*failure);
     if (scene >= 0)
@@ -300,34 +374,48 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
     return out;
 }
 
-fs::path importFolder(const StockPackage& package, const fs::path& samplesRoot, std::string_view stem)
+namespace
+{
+struct Destination
+{
+    fs::path folder;
+    bool reuse = false;
+};
+
+Destination chooseFolder(const StockPackage& package, const fs::path& samplesRoot, std::string_view stem)
 {
     const fs::path base = samplesRoot / std::string(kImportedFolder);
     for (int n = 0; n <= kMaxFolderTries; ++n)
     {
         const auto name = n == 0 ? std::string(stem) : std::string(stem) + " (" + std::to_string(n) + ")";
         const auto folder = base / name;
-        if (emptyOrMissing(folder) || sameContents(package, folder))
-            return folder;
+        const auto state = folderState(package, folder);
+        if (state != FolderState::Occupied)
+            return {folder, state == FolderState::Matching};
     }
     return {};
 }
 
-Result<Node> unpackSamples(const StockPackage& package, const fs::path& folder)
+Result<void> writeSamples(const StockPackage& package, const fs::path& folder)
 {
     std::error_code ec;
     fs::create_directories(folder, ec);
     if (ec)
-        return Result<Node>::failure("Could not create the folder " + folder.filename().string(), ec.message());
+        return Result<void>::failure("Could not create the folder " + folder.filename().string(), ec.message());
     for (const auto& f : package.files)
         if (auto w = base::os::writeFileSynced((folder / f.name).string(), f.data); ! w)
-            return Result<Node>::failure("Could not write " + f.name, w.error().detail);
+            return Result<void>::failure("Could not write " + f.name, w.error().detail);
     if (package.scenePack)
         if (auto w = base::os::writeFileSynced((folder / std::string(kScenePackIdEntry)).string(),
                                                writeContainer(*package.scenePack));
             ! w)
-            return Result<Node>::failure("Could not write the scene package's id", w.error().detail);
-    std::set<std::string> present;
+            return Result<void>::failure("Could not write the scene package's id", w.error().detail);
+    return {};
+}
+
+Node linkedTree(const StockPackage& package, const fs::path& folder)
+{
+    std::set<std::string_view> present;
     for (const auto& f : package.files)
         present.insert(f.name);
     Node tree = package.project;
@@ -340,12 +428,10 @@ Result<Node> unpackSamples(const StockPackage& package, const fs::path& folder)
             url->unterminated = false;
         }
     };
-    walk(tree, -1, visit);
+    visitPlayback(tree, visit);
     return tree;
 }
 
-namespace
-{
 struct Unpacked
 {
     Node tree;
@@ -361,15 +447,34 @@ Result<Unpacked> unpackFile(const fs::path& file, const fs::path& diskRoot, Stoc
     if (! p)
         return p.error();
     package = std::move(p.value());
-    const auto folder = importFolder(package, diskRoot / "Samples", stemOf(file));
+    // readPackage checked the sample names. Reuse a verified folder without rewriting it.
+    const auto [folder, reuse] = chooseFolder(package, diskRoot / "Samples", stemOf(file));
     if (folder.empty())
         return Result<Unpacked>::failure("Too many imported folders named " + stemOf(file));
-    auto tree = unpackSamples(package, folder);
-    if (! tree)
-        return tree.error();
-    return Unpacked {std::move(tree.value()), folder};
+    if (! reuse)
+        if (auto result = writeSamples(package, folder); ! result)
+            return result.error();
+    return Unpacked {linkedTree(package, folder), folder};
 }
 } // namespace
+
+fs::path importFolder(const StockPackage& package, const fs::path& samplesRoot, std::string_view stem)
+{
+    return chooseFolder(package, samplesRoot, stem).folder;
+}
+
+Result<Node> unpackSamples(const StockPackage& package, const fs::path& folder)
+{
+    if (auto checked = checkSampleNames(package); ! checked)
+        return checked.error();
+    const auto state = folderState(package, folder);
+    if (state == FolderState::Occupied)
+        return Result<Node>::failure("The folder holds different samples", folder.filename().string());
+    if (state == FolderState::Free)
+        if (auto result = writeSamples(package, folder); ! result)
+            return result.error();
+    return linkedTree(package, folder);
+}
 
 Result<PrjBundleImport> openPackageFile(const fs::path& tpkg, const fs::path& diskRoot, const fs::path& bundle,
                                         const PrjBundleOptions& options)
@@ -400,11 +505,7 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     auto im = importTree(u.value().tree, io);
     if (! im)
         return im.error();
-    restoreTristanInline(package.project, *im.value().project);
-    if (! package.projectSidecar.empty())
-        if (auto restored = restoreProjectSidecar(package.projectSidecar, package.project, *im.value().project); ! restored)
-            im.value().report.add(Severity::Info, "Project sidecar", "native settings", "ignored",
-                                  restored.error().message, Evidence::Observed);
+    restoreProjectExtras(package.project, package.projectSidecar, *im.value().project, im.value().report);
     ImportedScene out;
     out.folder = u.value().folder.filename().string();
     out.project = std::move(im.value().project);

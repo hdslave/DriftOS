@@ -348,6 +348,40 @@ TEST_CASE("writer: merged input keeps its arrival order whatever the status")
     CHECK(values(port) == std::vector<std::uint8_t> {0x90, 60, 100, 0xF8, 0xFA, 0xF2, 1, 0});
 }
 
+TEST_CASE("writer: a bank/program group precedes its note on a byte-limited DIN port", "[as1-scene]")
+{
+    miditest::Rig r;
+    r.setType(0, model::TrackType::As1);
+    engine::midi_rt::TxTrack tx;
+    tx.bankLsb = 7;
+    tx.program = 41;
+    tx.notes[0] = 60;
+    r.midi().setTrack(0, 0, tx);
+    r.press(0);
+    r.e->processBlock();
+    midi::Writer writer;
+    midi::Writer::Config config;
+    config.bytesPerSecond = 3125;
+    writer.configure(config);
+    engine::midi_rt::TimeAnchor anchor;
+    anchor.valid = true;
+    anchor.ns = 10 * kMs;
+    engine::midi_rt::MidiOutEvent event;
+    while (r.midi().hub().popOut(0, event))
+        if (event.bytes[0] < 0xf0)
+            REQUIRE(writer.push(event, anchor));
+    FakePort port;
+    port.accept = 1;
+    run(writer, port, 50 * kMs);
+    REQUIRE(writer.empty());
+    const auto bytes = values(port);
+    REQUIRE(bytes.size() == 23);
+    CHECK(std::vector<std::uint8_t>(bytes.begin(), bytes.end() - 1) ==
+          std::vector<std::uint8_t>{0xb0, 99, 8, 0xb0, 98, 6, 0xb0, 6, 0, 0xb0, 38, 1,
+                                    0xb0, 0, 0, 0xb0, 32, 7, 0xc0, 41, 0x90, 60});
+    CHECK(bytes.back() != 0);
+}
+
 TEST_CASE("writer: a partial write resumes with the rest before anything else")
 {
     midi::Writer w;

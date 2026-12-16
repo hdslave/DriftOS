@@ -55,7 +55,7 @@ private:
     // GAIN 0 dB, CEILING −0.3 dB, RELEASE 100 ms (the original's defaults)
     float v_[base::kKnobs] = {0.0f, 117.0f / 120.0f, 95.0f / 995.0f, 0.0f, 0.0f, 0.0f};
     bool dirty_ = true;
-    float in_ = 1.0f, ceil_ = 0.966f, rel_ = 0.99f;
+    float in_ = 1.0f, inCur_ = 1.0f, ceil_ = 0.966f, rel_ = 0.99f;
     std::vector<float> lineL_, lineR_; // power-of-two rings, allocated in prepare()
     int mask_ = 0, w_ = 0, la_ = 66, hold_ = 0, zeroRun_ = 0;
     float g_ = 1.0f, holdGain_ = 1.0f, grDb_ = 0.0f;

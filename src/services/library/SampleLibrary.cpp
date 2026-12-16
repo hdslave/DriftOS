@@ -85,22 +85,28 @@ struct DirItem
 };
 
 // The visible files and folders of a folder; a linked folder is not followed, a linked file is.
-std::vector<DirItem> readFolder(const fs::path& folder)
+template<class Visit>
+bool visitFolder(const fs::path& folder, Visit visit)
 {
-    std::vector<DirItem> out;
     std::error_code ec;
     for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
     {
         std::string name = it->path().filename().string();
-        if (name.empty() || name.front() == '.') // LIB-003 (also macOS metadata)
+        if (name.empty() || name.front() == '.')
             continue;
         std::error_code e2;
         const bool link = it->is_symlink(e2);
         const bool dir = ! link && it->is_directory(e2);
-        const bool file = ! dir && it->is_regular_file(e2);
-        if (dir || file)
-            out.push_back({std::move(name), dir});
+        if (dir || it->is_regular_file(e2))
+            visit(DirItem {std::move(name), dir});
     }
+    return ! ec;
+}
+
+std::vector<DirItem> readFolder(const fs::path& folder)
+{
+    std::vector<DirItem> out;
+    visitFolder(folder, [&](DirItem item) { out.push_back(std::move(item)); });
     return out;
 }
 
@@ -330,6 +336,24 @@ bool SampleLibrary::isReadOnly(const fs::path& f) const
                 return true;
         }
     return false;
+}
+
+std::optional<std::size_t> SampleLibrary::countChildren(const fs::path& folder, bool libraryRoot)
+{
+    if (libraryRoot)
+    {
+        if (! isDir(folder))
+            return {};
+        return std::count_if(std::begin(kAudioFolders), std::end(kAudioFolders),
+                             [&](const char* name) { return isDir(folder / name); });
+    }
+    std::size_t count = 0;
+    if (! visitFolder(folder, [&](const DirItem& item) {
+            if (item.folder || isAudioFileName(item.name))
+                ++count;
+        }))
+        return {};
+    return count;
 }
 
 std::vector<Entry> SampleLibrary::listIn(const std::vector<Location>& locations, std::string_view aliasPath,

@@ -4,7 +4,10 @@
 #include "app/Document.h"
 
 #include "base/os/File.h"
+#include "domain/LibraryFiles.h"
+#include "domain/ModelSlots.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "services/library/Locations.h"
@@ -12,8 +15,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 namespace fs = std::filesystem;
 using params::ParamId;
@@ -73,6 +78,101 @@ TEST_CASE("document: new, save, resume at the next start", "[app][document]")
     d.newProject();
     REQUIRE(d.save().ok());
     CHECK(d.bundle() == dir / "Projects" / "Untitled 2.sixteen");
+}
+
+TEST_CASE("document: SAVE says how many values this build does not name it replaced, in the chunks it rewrites",
+          "[app][document][enum-values]")
+{
+    const auto dir = scratch("unknown-values");
+    fs::create_directories(dir / "Projects");
+    const auto bundle = dir / "Projects" / "Newer.sixteen";
+    auto newer = model::newProject(); // a newer build's values, written as the numbers they are
+    newer->scenes[0].tracks[0].insertFx[0].type = static_cast<model::EffectType>(99);       // scene-01.cbor
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);                 // project.cbor
+    newer->settings.tempo = 141;
+    REQUIRE(services::store::saveBundle(*newer, bundle));
+    const auto scene = base::os::readFile((bundle / "scene-01.cbor").string());
+    REQUIRE(scene);
+
+    app::Document d(config(dir, false));
+    REQUIRE(d.open(bundle));
+    CHECK_FALSE(d.readOnly());
+    CHECK(tempo(d) == 141);
+    setTempo(d, 120); // project.cbor only: scene-01.cbor is carried over, with its value
+    REQUIRE(d.save().ok());
+    CHECK(d.replacedByLastSave() == 1);
+    const auto carried = base::os::readFile((bundle / "scene-01.cbor").string());
+    REQUIRE(carried);
+    CHECK(carried.value() == scene.value());
+    auto reopened = services::store::openBundle(bundle);
+    REQUIRE(reopened);
+    CHECK(reopened.value().project->settings.tempo == 120);
+    CHECK(reopened.value().unknownValues[0] == 0);
+    CHECK(reopened.value().unknownValues[1] == 1);
+
+    setTempo(d, 121);
+    REQUIRE(d.save().ok());
+    CHECK(d.replacedByLastSave() == 0); // project.cbor holds the default now
+
+    const auto copy = dir / "Projects" / "Copy.sixteen";
+    REQUIRE(d.saveAs(copy).ok()); // every chunk
+    CHECK(d.replacedByLastSave() == 1);
+    auto copied = services::store::openBundle(copy);
+    REQUIRE(copied);
+    CHECK(copied.value().report.unknownValues == 0);
+    setTempo(d, 122);
+    REQUIRE(d.save().ok());
+    CHECK(d.replacedByLastSave() == 0);
+    d.shutdown();
+}
+
+TEST_CASE("document: a sample move and the next save each report only what they replaced", "[app][document][enum-values]")
+{
+    namespace files = domain::libraryFiles;
+    namespace store = services::store;
+    const bool external = GENERATE(false, true);
+    const auto dir = scratch(external ? "relink-usb" : "relink");
+    const auto bundle = dir / (external ? "Usb" : "Projects") / "Set.sixteen";
+    fs::create_directories(bundle.parent_path());
+    fs::create_directories(dir / "Samples");
+    const auto source = dir / "Samples" / "a.wav";
+    REQUIRE(base::os::writeFileSynced(source.string(), {}));
+    auto newer = model::newProject();
+    newer->samples.push_back({"sha256:a", "$Lib/Samples/a.wav", "a.wav", {}});
+    newer->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    newer->scenes[0].tracks[0].insertFx[0].type = static_cast<model::EffectType>(99);
+    REQUIRE(store::saveBundle(*newer, bundle));
+    app::Document doc(config(dir, false));
+    REQUIRE(doc.open(bundle));
+    files::Catalog catalog;
+    catalog.projects = doc.projectsDir();
+    catalog.roots.library = dir;
+    catalog.roots.bundle = bundle;
+    const files::Change move {source, dir / "Samples" / "b.wav"};
+    const auto refs = files::references(catalog, {&move, 1});
+    REQUIRE(refs);
+    CHECK(refs->replaced == 1);
+    files::RelinkedProject change;
+    doc.setFileEditInProgress(true);
+    REQUIRE(files::relocate(catalog, {&move, 1}, refs.value(), &change));
+    doc.setFileEditInProgress(false);
+    REQUIRE_FALSE(change.before.empty());
+    CHECK(change.after == store::bundleManifestId(bundle));
+    doc.sampleLinksUpdated(bundle, change.before, change.after);
+    CHECK(doc.isCurrentBundle(bundle));
+    auto pool = doc.bus().project().samples;
+    REQUIRE(files::rebind(pool, catalog.roots, {&move, 1}));
+    REQUIRE(doc.bus().execute(edit::makeSetValue("RELINK MOVED FILES", domain::samplePoolValue(), std::move(pool),
+                                                 edit::Coalesce::No)));
+    setTempo(doc, 137);
+    REQUIRE(doc.save());
+    CHECK(doc.replacedByLastSave() == 0);
+    REQUIRE(doc.saveAs(dir / "Copy.sixteen"));
+    CHECK(doc.replacedByLastSave() == 1);
+    doc.setFileEditInProgress(true);
+    CHECK_FALSE(doc.save());
+    CHECK(doc.replacedByLastSave() == 0);
+    doc.setFileEditInProgress(false);
 }
 
 TEST_CASE("document: unsaved changes at shutdown come back at the next start", "[app][document]")
@@ -272,6 +372,29 @@ TEST_CASE("document: a failed SAVE or SAVE AS keeps pending recovery edits", "[a
     CHECK(restored.value().project->settings.tempo == 149);
 }
 
+TEST_CASE("document: a failed save or create keeps the open project's contents and checkpoint", "[app][document]")
+{
+    app::Document d(config(scratch("failed-save-checkpoint"), false));
+    d.start(0);
+    setTempo(d, 123);
+    REQUIRE(d.save());
+    const auto old = d.bundle();
+    const auto unwritable = d.projectsDir() / (std::string(240, 'a') + ".sixteen");
+    CHECK_FALSE(d.saveAs(unwritable));
+    CHECK_FALSE(d.bus().dirty());
+    setTempo(d, 149);
+    CHECK_FALSE(d.create(unwritable));
+    CHECK(d.bundle() == old);
+    CHECK(d.bus().project().settings.tempo == 149);
+    REQUIRE(d.bus().undo());
+    CHECK_FALSE(d.bus().dirty());
+    const auto dest = d.projectsDir() / "New.sixteen";
+    REQUIRE(d.create(dest));
+    CHECK(d.bundle() == dest);
+    CHECK_FALSE(d.bus().dirty());
+    CHECK_FALSE(d.bus().canUndo());
+}
+
 TEST_CASE("document: a standby writes the unsaved changes and checks it; a failed write keeps them for the next try",
           "[app][document]")
 {
@@ -374,4 +497,193 @@ TEST_CASE("document: file operations pause recovery writes and refresh the saved
     auto restored = services::store::openBundle(*candidate);
     REQUIRE(restored);
     CHECK(restored.value().project->settings.tempo == 141);
+}
+
+TEST_CASE("document: a save rebuilds the companions' folder from exactly the files the hook names", "[app][document]")
+{
+    const auto dir = scratch("companions");
+    app::Document d(config(dir, false));
+    d.start(0);
+    const auto session = dir / "session";
+    fs::create_directories(session);
+    for (const char* f : {"a.clapstate", "b.clapstate"})
+        std::ofstream(session / f) << f;
+    std::vector<std::string> named {"a.clapstate"};
+    d.setCompanions(
+        [&](const model::Project&, const fs::path& openBundle)
+        {
+            services::store::Folder f {"plugins", {}};
+            for (const auto& n : named)
+            {
+                const auto saved = openBundle / "plugins" / n;
+                f.files.emplace_back(n, ! openBundle.empty() && fs::exists(saved) ? saved : session / n);
+            }
+            return f;
+        });
+    REQUIRE(d.saveAs(d.projectsDir() / "Song.sixteen").ok());
+    const auto store = d.bundle() / "plugins";
+    CHECK(fs::is_regular_file(store / "a.clapstate"));
+    CHECK_FALSE(fs::exists(store / "b.clapstate"));
+    std::ofstream(store / "stray.clapstate") << "left by an older version";
+
+    named = {"a.clapstate", "b.clapstate"}; // the project names another one now
+    setTempo(d, 101);
+    REQUIRE(d.save().ok());
+    CHECK(fs::is_regular_file(store / "a.clapstate")); // from the bundle itself
+    CHECK(fs::is_regular_file(store / "b.clapstate"));
+    CHECK_FALSE(fs::exists(store / "stray.clapstate")); // named by nothing: not carried over
+
+    named.clear();
+    setTempo(d, 102);
+    REQUIRE(d.save().ok());
+    CHECK_FALSE(fs::exists(store / "a.clapstate"));
+    d.setCompanions({});
+}
+
+TEST_CASE("document: a background save finishes in frame(); edits made meanwhile stay unsaved", "[app][document]")
+{
+    const auto dir = scratch("background");
+    app::Document d(config(dir, false));
+    d.start(0);
+    setTempo(d, 121);
+    int calls = 0;
+    base::Result<void> got;
+    d.saveInBackground(d.projectsDir() / "Bg.sixteen",
+                       [&](base::Result<void> r)
+                       {
+                           ++calls;
+                           got = std::move(r);
+                       });
+    CHECK(d.saving());
+    CHECK(d.bundle().empty()); // the open file until the save is written (a failed one leaves it so)
+    setTempo(d, 140);          // while the worker writes the snapshot
+    for (int i = 0; i < 2000 && d.saving(); ++i)
+    {
+        d.frame(0, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE_FALSE(d.saving());
+    CHECK(calls == 1);
+    CHECK(got.ok());
+    CHECK(d.bundle() == d.projectsDir() / "Bg.sixteen");
+    CHECK(d.bus().dirty()); // the edit after the snapshot is not in the bundle
+    auto opened = services::store::openBundle(d.bundle());
+    REQUIRE(opened);
+    CHECK(opened.value().project->settings.tempo == 121);
+
+    SECTION("waitForSave() finishes it on the caller, and a failure is reported there")
+    {
+        d.saveInBackground({}, [&](base::Result<void> r) { ++calls, got = std::move(r); });
+        d.waitForSave();
+        CHECK_FALSE(d.saving());
+        CHECK(calls == 2);
+        CHECK(got.ok());
+        CHECK_FALSE(d.bus().dirty());
+    }
+    SECTION("a save that cannot start (the before-save hook refuses it) answers at once")
+    {
+        app::Document ro(config(scratch("background-refused"), false));
+        ro.start(0);
+        bool answered = false;
+        ro.setBeforeSave([](const fs::path&) -> base::Result<void> { return base::Result<void>::failure("no"); });
+        ro.saveInBackground(ro.projectsDir() / "X.sixteen", [&](base::Result<void> r) { answered = ! r.ok(); });
+        CHECK(answered);
+        CHECK_FALSE(ro.saving());
+        ro.setBeforeSave({});
+    }
+}
+
+TEST_CASE("document: damaged projects need a new destination after open and resume", "[app][document][project-io]")
+{
+    namespace store = services::store;
+    const auto dir = scratch("recovery");
+    const auto original = dir / "Projects" / "Set.sixteen";
+    const auto copy = dir / "Projects" / "Saved.sixteen";
+    auto p = model::newProject();
+    p->settings.tempo = 139;
+    p->scenes[1].name = "Bridge";
+    p->scenes[2].name = "Verse";
+    REQUIRE(store::saveBundle(*p, original));
+    const auto source = (original / "scene-03.cbor").string();
+    const auto damaged = store::cbor::encode(store::toCbor(p->scenes[1]));
+    REQUIRE(base::os::writeFileSynced(source, damaged));
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.open(original));
+        CHECK(d.recoveryWarning().find("scene 3") != std::string::npos);
+        CHECK(d.bus().project().scenes[1].name == "Bridge");
+        CHECK(d.bus().project().scenes[2].name.empty());
+        CHECK(tempo(d) == 139);
+        int hooks = 0;
+        d.setBeforeSave([&](const fs::path&) { ++hooks; return base::Result<void> {}; });
+        CHECK_FALSE(d.save());
+        CHECK_FALSE(d.saveAs(original));
+        bool blocked = false;
+        d.saveInBackground({}, [&](base::Result<void> r) { blocked = ! r; });
+        CHECK(blocked);
+        CHECK(hooks == 0);
+        setTempo(d, 123);
+        d.shutdown();
+    }
+    app::Document d(config(dir));
+    d.start(0);
+    REQUIRE(d.bundle() == original);
+    CHECK(tempo(d) == 123);
+    CHECK_FALSE(d.recoveryWarning().empty());
+    REQUIRE_FALSE(d.save());
+    REQUIRE(d.saveAs(copy));
+    CHECK(d.recoveryWarning().empty());
+    setTempo(d, 120);
+    REQUIRE(d.save());
+    const auto saved = store::openBundle(copy);
+    REQUIRE(saved);
+    CHECK(saved->project->settings.tempo == 120);
+    CHECK(saved->report.damaged == 0);
+    const auto untouched = base::os::readFile(source);
+    REQUIRE(untouched);
+    CHECK(untouched.value() == damaged);
+    REQUIRE(d.open(original));
+    d.newProject();
+    CHECK(d.recoveryWarning().empty());
+}
+
+TEST_CASE("document: a damaged autosave stays protected after a second restart", "[app][document][project-io]")
+{
+    namespace store = services::store;
+    const auto dir = scratch("autosave-recovery");
+    const auto original = dir / "Projects" / "Set.sixteen";
+    auto p = model::newProject();
+    p->scenes[1].name = "Keep this scene";
+    REQUIRE(store::saveBundle(*p, original));
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.open(original));
+        setTempo(d, 123);
+        d.shutdown();
+    }
+    const auto copy = store::Autosave::newerThan(dir / "System/autosave", "Set", original);
+    REQUIRE(copy);
+    REQUIRE(fs::remove(*copy / "scene-02.cbor"));
+    {
+        app::Document d(config(dir));
+        d.start(0);
+        REQUIRE(d.bundle() == original);
+        REQUIRE(tempo(d) == 123);
+        REQUIRE(d.recoveryWarning().find("scene 2") != std::string::npos);
+        REQUIRE_FALSE(d.save());
+        setTempo(d, 135);
+        d.shutdown(); // rewrites the autosave with valid checksums and a defaulted scene
+    }
+    app::Document resumed(config(dir));
+    resumed.start(0);
+    REQUIRE(tempo(resumed) == 135);
+    CHECK(resumed.recoveryWarning().find("scene 2") != std::string::npos);
+    CHECK_FALSE(resumed.save());
+    const auto intact = store::openBundle(original);
+    REQUIRE(intact);
+    CHECK(intact->project->scenes[1].name == "Keep this scene");
+    REQUIRE(resumed.saveAs(dir / "Projects" / "Recovered.sixteen"));
+    CHECK(resumed.recoveryWarning().empty());
 }

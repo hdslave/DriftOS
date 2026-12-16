@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -65,6 +66,13 @@ private:
     const dsp::SampleBuffer* b_ = nullptr;
 };
 
+// Tempo belongs to the file. Different files may share decoded audio but have different sidecars.
+struct SidecarTempo
+{
+    double bpm = 0, bars = 0;
+    friend bool operator== (const SidecarTempo&, const SidecarTempo&) = default;
+};
+
 struct LoadInfo
 {
     std::filesystem::path file;
@@ -78,7 +86,8 @@ struct LoadInfo
 };
 
 // Min/max pyramid for waveform widgets: level 0 = kFinestBin frames per bin, each further level 4× coarser, down to one
-// bin; values are the min/max over all channels of the bin (≈ 1/6 byte per frame in all).
+// bin; values are the min/max over all channels of the bin, and its power: the mean square of the bin's samples over
+// all channels (WAVEFORM STYLE TWO TONE's loudness band; ≈ 1/4 byte per frame in all).
 struct Overview
 {
     static constexpr std::int64_t kFinestBin = 64;
@@ -86,6 +95,7 @@ struct Overview
     {
         std::int64_t framesPerBin = 0;
         std::vector<float> min, max;
+        std::vector<float> power;
     };
     std::vector<Level> levels;
     static Overview build(const dsp::SampleBuffer&);
@@ -140,6 +150,7 @@ public:
 
     const Overview& overview(const dsp::SampleBuffer*) const;
     const dsp::SampleBuffer* find(const std::filesystem::path& file, double engineRate) const;
+    SidecarTempo tempo(const std::filesystem::path& file, double engineRate) const;
     bool uses(const std::filesystem::path& file) const; // referenced at any rate (BROWSE refuses to move it)
 
     // Frees unreferenced buffers above the cache budget (oldest first) and replaced ones; call once per frame (cheap
@@ -149,6 +160,8 @@ public:
     std::size_t purge();
     std::size_t bufferCount() const noexcept { return buffers_.size(); }
     std::size_t pendingCount() const noexcept { return inFlight_.size(); }
+    // A worker is reading a file under this mount. A cached result awaiting delivery does not count.
+    bool loadingFrom(std::string_view root) const noexcept;
 
 private:
     struct Job;

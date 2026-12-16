@@ -1,7 +1,8 @@
 // The touch strip in the engine (RIB-001…007/010, FX-095; ported from v1 engine/ribbon/RibbonEngine): the four
 // modes PITCH → REPEAT → USER1 → USER2, HOLD, the pad rule and the LED mask, on the audio thread, inside the block:
 //
-//   step 1   setMode / setHold / setItem / setPitchRange / setApplyTo   typed setters (panel, project settings)
+//   step 1   setMode / setHold / setItem / setPitchRange / setApplyTo / setPitchMode   typed setters
+//            (panel, project settings, preferences)
 //            onStrip(position, contact), onPadPressure(pad, pressure, pads), onPitchBend(track, value14)
 //                                        the strip stream (the platform's strip reader through the bridge)
 //   step 6   collect(ctx, router)        REPEAT hits for the held pads → the router, before it sorts the block
@@ -10,8 +11,9 @@
 //                                        playback.pitch, USER items = Override on their targets, of the target tracks;
 //                                        incoming pitch bend (PITCH mode only, RIB-007) = ModSource::PitchBend Offset
 //
-// Laws (model/RibbonLaw.h): PITCH centre 64 = 0, linear to bottomCent / topCent (−200 / +200, RIB-002); REPEAT zones 1/4 …
-// 1/32 from the bottom (RIB-003, our choice); USER value = bottom + (top − bottom) · position / 127 (RIB-004).
+// Laws (model/RibbonLaw.h): PITCH BIPOLAR centre 64 = 0, linear to bottomCent / topCent (−200 / +200, RIB-002);
+// UP bottom 0, linear to topCent; REPEAT has four, six or eight rate zones; USER value = bottom +
+// (top − bottom) · position / 127 (RIB-004).
 //
 // Targets (our choices where the spec is silent):
 //   - The strip acts while a pad is held (RIB-010); touching first and pressing a pad later applies too. A held pad =
@@ -24,8 +26,8 @@
 //     it even when their pads are released, and pads pressed later receive it too. HOLD off releases everything; a
 //     MODE change cancels HOLD (and the UI turns the HOLD lamp off).
 //   - REPEAT repeats the held pads (RIB-003, preserving pressure, scale semitones, and slice locks). HOLD keeps
-//     the rate available for later pad presses. With HOLD off and the strip touched, REPEAT can instead fall back
-//     to the selected track or all tracks according to ribbon.applyTo. Running:
+//     the rate available for later pad presses. STRIP ACTS ON sets the fallback target when no pad is held. The
+//     REPEAT PRIORITY setting can give that scope precedence over held pads. Running:
 //     hits on the pattern's grid (k · interval from the pass start, every pass start a grid line: odd lengths,
 //     CONTINUE switches; the sequencer's frame rounding); stopped: free-running from the moment REPEAT became active
 //     (first hit one interval later; the pad hit itself is the first note). A rate change applies from the last hit.
@@ -35,8 +37,8 @@
 //     the press was heard at most kLateMs (≤ 1/4 interval) late, or a line the render had already passed: that note
 //     plays at once and is recorded on its line. A press lifted before its line still plays that one note.
 //     Velocity = the pad's last pressure (pressure 0 → 1), the hit's velocity until a pressure arrives (RIB-003).
-//     A repeat replays the last pad hit of its track: its scale note (SCALE pad mode: the hit's semitones) and, in
-//     the track source, its slice (SLICE pad mode). With REC armed the sequencer records the repeats (RIB-008, ours).
+//     Plug-in SCALE pads repeat independently. Other tracks replay their last pad hit, including its pitch or
+//     slice. With REC armed the sequencer records the repeats (RIB-008, ours).
 //
 // Real-time: fixed arrays, no allocation, no locks, no virtual call; publish() touches the matrix only when the
 // strip's output changed.
@@ -44,12 +46,14 @@
 
 #include "engine/BlockContext.h"
 #include "engine/mod/ModMatrix.h"
+#include "engine/mod/PressureFollow.h"
 #include "engine/notes/NoteEvent.h"
 #include "engine/notes/TrackSettings.h"
 #include "model/Enums.h"
 #include "model/RibbonLaw.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <span>
 
@@ -57,6 +61,7 @@ namespace engine::mod
 {
 using RibbonMode = model::ribbon::Mode;
 using RibbonApplyTo = model::ribbon::ApplyTo;
+using RibbonPitchMode = model::ribbon::PitchMode;
 
 struct RibbonItem
 {
@@ -69,8 +74,13 @@ class Ribbon
 public:
     using Mode = RibbonMode;
     using ApplyTo = RibbonApplyTo;
+    using PitchMode = RibbonPitchMode;
+    using RepeatZones = model::ribbon::RepeatZones;
+    using RepeatPriority = model::ribbon::RepeatPriority;
     using UserItem = RibbonItem;
-    static constexpr int kMaxHits = kTracks; // REPEAT: ≤ 1 hit per track per block (1/32 at 300 BPM = 1102 frames)
+    // One grid line at most per block. SCALE can put all physical pads on one plug-in track.
+    static constexpr int kMaxHits = kTracks + base::kPads;
+    static_assert(kMaxHits <= 32);
     static constexpr int kMaxOut = 1 + model::ribbon::kUserItems; // per track: the pitch offset or 8 USER items
 
     // ---- message thread (engine set-up) ----
@@ -86,15 +96,30 @@ public:
     void setMode(Mode) noexcept;                        // a change cancels HOLD (RIB-005)
     void setHold(bool) noexcept;
     void setApplyTo(ApplyTo) noexcept;
+    void setPitchMode(PitchMode m) noexcept
+    {
+        if (m == pitchMode_)
+            return;
+        pitchMode_ = m;
+        changed();
+    }
+    PitchMode pitchMode() const noexcept { return pitchMode_; }
+    void setSelectedTrack(int track) noexcept { selected_ = static_cast<std::uint8_t>(track & (kTracks - 1)); }
+    void setRepeatZones(RepeatZones zones) noexcept { repeatZones_ = zones; }
+    void setRepeatPriority(RepeatPriority priority) noexcept { repeatPriority_ = priority; }
     void setPitchRange(int bottomCents, int topCents) noexcept;
     void setItem(int set, int item, const UserItem&) noexcept;
+    // The AT MAPPINGS of the enabled tracks (ModSource::AftertouchMappings): pressure 0–127 per track with the
+    // places' built-in fade, or the followed pressure 0–1 (PressureFollow::held) with the AT ATTACK / RELEASE times.
     void publishPadMappings(ModMatrix&, std::span<const std::uint8_t> pressure, std::uint16_t enabled) noexcept;
+    void publishPadMappings(ModMatrix&, std::span<const float> pressure, std::uint16_t enabled,
+                            const PadMappingTimes& times) noexcept;
 
     // Step 5's timing (BlockBuffers::timing; the current pattern's pass length in quarters): the grid REPEAT follows
     // while running. Never called (tests): the plain PPQ grid from 0.
     void setGrid(double patternStartPpq, double lengthQuarters, bool boundary, double boundaryPpq, bool preCount) noexcept;
-    // Step 6, before collect: with REPEAT engaged and the transport running, takes this block's pad presses out of the
-    // router (Router: NoteRouter's takePending) — each one's first note becomes its track's next grid hit.
+    // Step 6, before collect: with REPEAT engaged and the transport running, takes REPEAT-targeted pad presses out
+    // of the router (Router: NoteRouter's takePending). Each first note becomes its track's next grid hit.
     template <class Router>
     void quantizePadHits(const BlockContext& ctx, Router& router) noexcept
     {
@@ -102,6 +127,9 @@ public:
             return;
         router.takePending([&](const notes::NoteEvent& e) {
             if (e.source != notes::NoteSource::Pad || e.kind != notes::NoteKind::On || e.track >= kTracks)
+                return false;
+            const auto pressed = static_cast<std::uint16_t>(1u << e.track);
+            if ((repeatTargets(static_cast<std::uint16_t>(held_ | pressed)) & pressed) == 0)
                 return false;
             deferPress(ctx, e);
             return true;
@@ -116,9 +144,32 @@ public:
     {
         std::array<notes::NoteEvent, kMaxHits> hits;
         const int n = collectHits(ctx, hits, pending);
+        // End each previous plug-in strike before its replacement. If the router fills up,
+        // retry the release next block and never overwrite the note ID that still needs it.
+        if (soundingPads_ != 0)
+        {
+            const auto ends = padReleases(pending, {hits.data(), static_cast<std::size_t>(n)});
+            for (auto mask = ends; mask; mask &= mask - 1)
+            {
+                const auto pad = static_cast<std::size_t>(std::countr_zero(mask));
+                const auto& gate = gates_[pad];
+                notes::NoteEvent off {};
+                off.track = gate.track;
+                off.kind = notes::NoteKind::Off;
+                off.source = notes::NoteSource::Repeat;
+                off.noteId = gate.id;
+                off.semitones = gate.semitones;
+                off.frame = gate.end;
+                if (sink.push(off))
+                    soundingPads_ = static_cast<std::uint16_t>(soundingPads_ & ~(1u << pad));
+            }
+        }
         for (int i = 0; i < n; ++i)
-            if (! sink.push(hits[static_cast<std::size_t>(i)]))
+        {
+            const auto& hit = hits[static_cast<std::size_t>(i)];
+            if ((hit.pad >= 0 && (soundingPads_ & (1u << hit.pad))) || ! sink.push(hit))
                 ++dropped_;
+        }
     }
     // Step 6, after the router: the block's applied events (held pads) and the pad state (selected track).
     void observe(std::span<const notes::NoteEvent> events, const notes::PadState& pads) noexcept;
@@ -137,6 +188,7 @@ public:
     std::uint16_t targetTracks() const noexcept { return targets_; } // PITCH / USER act on these
     std::uint8_t ledMask() const noexcept;                            // RIB-006 (model::ribbon::ledMask)
     bool repeating() const noexcept { return repeatActive_; }
+    RepeatPriority repeatPriority() const noexcept { return repeatPriority_; }
     double repeatIntervalFrames(double bpm) const noexcept; // the current zone's interval (0 = not REPEAT)
     float pitchCents() const noexcept;                       // the PITCH law at the effective position
     const UserItem& item(int set, int item) const noexcept
@@ -150,6 +202,20 @@ public:
     // b. The selected track stays (the surface sends it).
     void exchangeTracks(int a, int b) noexcept;
 
+    // ---- SCRATCH mode ----
+    bool scratchActive() const noexcept { return mode_ == Mode::Scratch && effectivePosition() >= 0; }
+    float scratchPos01() const noexcept
+    {
+        const int p = effectivePosition();
+        return p >= 0 ? static_cast<float>(p) / 127.0f : 0.0f;
+    }
+    bool scratchContact() const noexcept { return contact_; }
+    bool scratchHold() const noexcept { return hold_; }
+    void cancelScratchTouch() noexcept; // another strip owner takes contact and clears any latched scratch
+    std::uint16_t scratchTargets() const noexcept { return mode_ == Mode::Scratch ? targets_ : 0; }
+    void setScratchLaw(bool direct) noexcept { scratchDirect_ = direct; }
+    bool scratchDirect() const noexcept { return scratchDirect_; }
+
 private:
     struct Out
     {
@@ -159,7 +225,8 @@ private:
     };
     // The wanted contributions of every target track (≤ kMaxOut), from mode / position / items.
     int wanted(std::array<Out, kMaxOut>& out) const noexcept;
-    std::uint16_t repeatTargets() const noexcept;
+    std::uint16_t repeatTargets(std::uint16_t held) const noexcept;
+    double repeatQuartersAt(int position) const noexcept;
     void changed() noexcept { dirty_ = true; }
     bool quantizing(const BlockContext&) const noexcept;
     void deferPress(const BlockContext&, const notes::NoteEvent&) noexcept;
@@ -172,27 +239,54 @@ private:
 
     Mode mode_ = Mode::Pitch;
     ApplyTo applyTo_ = ApplyTo::HeldPads;
-    bool hold_ = false, contact_ = false, latched_ = false;
+    PitchMode pitchMode_ = PitchMode::Bipolar;
+    RepeatZones repeatZones_ = RepeatZones::Four;
+    RepeatPriority repeatPriority_ = RepeatPriority::HeldFirst;
+    bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false;
     int position_ = model::ribbon::kCentre, latchedPosition_ = model::ribbon::kCentre;
     int bottomCents_ = -200, topCents_ = 200;
     std::array<std::array<UserItem, model::ribbon::kUserItems>, model::ribbon::kUserSets + 1> items_ {};
     std::uint16_t padMappingsPublished_ = 0;
-    std::array<float, kTracks> padMappingLevel_ {}, padMappingWeight_ {};
-    float padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (0.06 * base::kEngineRate));
+    std::array<float, kTracks> padMappingLevel_ {};
+    // Per track and place (a place fades over its own RELEASE).
+    std::array<std::array<float, model::ribbon::kUserItems>, kTracks> padMappingWeight_ {};
+    float padMappingReleaseStep_ = static_cast<float>(kBlockFrames / (kAutoPlaceRelease * base::kEngineRate));
     bool padMappingsChanged_ = false;
 
-    // Pads (observe): presses minus releases per track, the hit velocity, the last pressure (−1 = none yet).
+    // The low bits of a repeat mask name tracks. The high bits name individual plug-in
+    // SCALE pads. A pad keeps the route it had at the press until the matching lift.
+    struct RepeatNote
+    {
+        double pressFrame = -1e9, catchUpPpq = 0.0;
+        std::int32_t pressId = notes::kNoNote;
+        std::uint8_t track = 0, velocity = 0;
+        std::int8_t semitones = 0, drumNote = -1;
+        std::int16_t pressure = -1;
+    };
+    double blockStart_ = 0.0; // running sample count, including stopped transport
+    std::array<RepeatNote, kMaxHits> notes_ {};
     std::array<std::uint8_t, kTracks> heldCount_ {};
-    std::array<std::uint8_t, kTracks> velocity_ {};
-    std::array<std::int8_t, kTracks> semitones_ {}; // the held pad's note (SCALE pad mode): the repeats play it too
-    std::array<std::int8_t, kTracks> drumNotes_ {};
-    std::array<std::int16_t, kTracks> pressure_ {};
-    std::array<double, kTracks> sincePress_ {}; // frames since the pad's own hit (REPEAT no-flam rule)
+    std::uint32_t heldPads_ = 0; // high bits only
+    std::size_t rememberPress(const notes::NoteEvent&) noexcept;
+    std::uint32_t repeatVoices(std::uint16_t tracks) const noexcept;
+
+    struct PadGate
+    {
+        std::int32_t id = notes::kNoNote;
+        std::uint8_t track = 0;
+        std::int8_t semitones = 0;
+        std::uint8_t end = kBlockFrames;
+    };
+    std::array<PadGate, base::kPads> gates_ {};
+    std::uint16_t soundingPads_ = 0;
+    unsigned padReleases(std::span<const notes::NoteEvent> pending, std::span<const notes::NoteEvent> hits) noexcept;
+    std::uint16_t activePads_ = 0;
+
     std::uint16_t held_ = 0, sticky_ = 0, targets_ = 0;
     std::uint8_t selected_ = 0;
 
     // REPEAT.
-    std::uint16_t stoppedRepeats_ = 0; // held pads silenced by STOP, until a fresh pad or strip press
+    std::uint32_t stoppedRepeats_ = 0; // held pads silenced by STOP, until a fresh pad or strip press
     bool repeatActive_ = false;
     double phase_ = 0.0; // frames since the last repeat hit (or since REPEAT became active)
     std::uint64_t dropped_ = 0;
@@ -204,9 +298,8 @@ private:
     bool gridBoundary_ = false, gridPreCount_ = false;
     double boundaryPpq_ = 0.0;
     double lastQuarters_ = 1.0;         // the rate of the last engaged block (a deferred press after the release)
-    std::uint16_t deferred_ = 0;        // quantised presses whose first note is still to come
-    std::uint16_t catchUp_ = 0;         // …on a line before this block: they play at once
-    std::array<double, kTracks> catchUpPpq_ {};
+    std::uint32_t deferred_ = 0;        // quantised presses whose first note is still to come
+    std::uint32_t catchUp_ = 0;         // …on a line before this block: they play at once
     // The SLICE pad's slice of a quantised press (its lock bank lasts two blocks): the track's repeats carry it.
     static constexpr int kSliceSlot = static_cast<int>(model::LockSlot::Slice);
     std::array<std::array<float, model::kLockSlotCount>, kTracks> sliceValues_ {};

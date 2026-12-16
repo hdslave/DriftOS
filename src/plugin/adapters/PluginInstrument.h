@@ -9,6 +9,9 @@
 // that block's own notes and not heard, so nothing is left held when BYPASS ends (PR #16's rule fix: a note sounding
 // as BYPASS went on, its note-off never delivered, stayed held). Its parameter edits and requested flushes still
 // reach it: it keeps running, unheard, when they wake it.
+//
+// STOP (sp16plugins 4.5): the block in which the sequencer stops releases every note the plug-in holds (a wildcard
+// NOTE_OFF, or CC 123 in MIDI: tails ring); the second STOP chokes them (NOTE_CHOKE, or CC 120).
 #pragma once
 
 #include "engine/sources/InstrumentSource.h"
@@ -54,6 +57,7 @@ public:
     void allNotesOff(int frame) noexcept override;
     bool render(const engine::BlockContext& ctx, float* l, float* r) noexcept override;
     bool sounding() const noexcept override { return instance_->sounding(); }
+    const void* library() const noexcept override { return instance_->library(); }
     // Pushed out of the engine's fades: this block detaches the instance (the detach block chokes what it holds and
     // stops processing on this thread), unheard, so the host can retire it.
     void drop(const engine::BlockContext& ctx) noexcept override;

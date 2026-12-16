@@ -23,6 +23,7 @@ struct ClapFixtureProbe
     // Set by a test: the next process() sets the gain itself and reports it (an output event), as its interface would.
     std::atomic<int> outputGain = -1;
     std::atomic<int> processCalls = 0;
+    std::atomic<int> processSpinUs = 0; // set by a test: each process() busy-waits this long (microseconds)
     std::atomic<int> activeFlushes = 0;         // params.flush on an active instance (CLAP: the audio thread's)
     std::atomic<int> activeFlushesOffAudio = 0; // … of them not on the audio thread
     std::atomic<int> inactiveFlushes = 0;       // params.flush while inactive (the main thread's)
@@ -32,6 +33,7 @@ struct ClapFixtureProbe
     std::atomic<int> heldKeys = 0;              // instrument keys a NOTE_ON holds until their NOTE_OFF or a choke
     std::atomic<int> noteOns = 0, chokes = 0;
     // The last process() call's transport as a plug-in that follows its flags reads it (0 when not declared).
+    std::atomic<std::int64_t> steadyTime = -1;
     std::atomic<double> tempo = 0.0;
     std::atomic<int> tsigNum = 0, tsigDenom = 0;
     std::atomic<bool> playing = false;
@@ -39,7 +41,7 @@ struct ClapFixtureProbe
     // test.mono's org.sixteen.screen/2 (main thread): opens, closes, renders, touches and selector input, the last
     // touch's pixel.
     std::atomic<int> screenOpens = 0, screenCloses = 0, screenRenders = 0, screenTouches = 0, screenSelector = 0;
-    std::atomic<int> touchX = -1, touchY = -1;
+    std::atomic<int> touchX = -1, touchY = -1, touchPhase = -1;
 };
 
 // The probe and "the plug-in's own interface changed a parameter": request_flush on the newest instance's host.

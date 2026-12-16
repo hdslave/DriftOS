@@ -1,11 +1,12 @@
 // Layout constants of 07-ui-design/03-layout-grid.md (UID-100…125) on the 1280 × 768 lpx canvas: the four fixed
 // regions, the context-bar slots, the body templates, rails, the knob strip and the popup catalogue
 // (screens/popups-and-feedback.md). Region heights and the rail width come from the size tokens; paddings from the
-// spacing scale (UID-050). Every rect is a multiple of 4 lpx (UID-103; tests/unit/ui/test_layout.cpp checks it).
+// spacing scale (UID-050). The header and pad grid align to the panel.
 // Screen packages check their own rects with insideTemplate() in their tests.
 #pragma once
 
 #include "gui/core/ScreenSpec.h"
+#include "gui/core/Touch.h"
 #include "gui/render/DrawList.h"
 #include "gui/theme/Theme.h"
 
@@ -23,9 +24,9 @@ inline constexpr float gap = tk::space[2]; // 8: gaps between context-bar slots 
 // The four regions (UID-001, UID-110).
 inline constexpr float statusY = 0, statusH = tk::sizeStatusRow;               // 0–40
 inline constexpr float contextY = statusH, contextH = tk::sizeContextBar;      // 40–136
-inline constexpr float stripH = tk::sizeKnobStrip, stripY = canvasH - stripH;  // 624–768
-inline constexpr float bodyY = contextY + contextH, bodyH = stripY - bodyY;    // 136–624
-inline constexpr float contentTop = bodyY + pad, contentBottom = stripY - pad; // 152–608
+inline constexpr float stripH = tk::sizeKnobStrip, stripY = canvasH - stripH;  // 648–768
+inline constexpr float bodyY = contextY + contextH, bodyH = stripY - bodyY;    // 136–648
+inline constexpr float contentTop = bodyY + pad, contentBottom = stripY - pad; // 152–632
 inline constexpr RectF statusRow{0, statusY, canvasW, statusH};
 inline constexpr RectF contextBar{0, contextY, canvasW, contextH};
 inline constexpr RectF body{0, bodyY, canvasW, bodyH};
@@ -37,29 +38,32 @@ inline constexpr float breadcrumbX = pad, breadcrumbMaxW = 560, statusCentreY = 
 inline constexpr float notifyX0 = 320, notifyX1 = 880;
 inline constexpr float indicatorsRight = canvasW - pad, indicatorPitch = 48;
 
-// Context bar: controls y 52–124 (72 tall, 12 padding), slots A–E (03-layout-grid.md "Context bar slots").
-inline constexpr float ctlY = contextY + tk::space[3], ctlH = 72;
-inline constexpr RectF slotA{16, ctlY, 96, ctlH};
-inline constexpr RectF slotB{120, ctlY, 256, ctlH}; // BPM 120–248 · QUANTIZE 248–376
-inline constexpr RectF slotC{384, ctlY, 256, ctlH}; // SCENE 384–512 · PATTERN 512–640
-inline constexpr RectF slotD{648, ctlY, 160, ctlH}; // BAR:BEAT:STEP readout (text at x 656)
+// HOME, TRACK SETTING and MIXER align the first key with the pad grid. Other screens extend it to the body margin.
+inline constexpr float ctlY = 58, ctlH = 78;
+inline constexpr RectF slotA{pad, ctlY, 142 - pad, ctlH}, padSlotA{29, ctlY, 113, ctlH};
+inline constexpr RectF slotB{152, ctlY, 236, ctlH}, menuTempo{152, ctlY, 228, ctlH};
+inline constexpr RectF slotC{398, ctlY, 236, ctlH}, menuScene{390, ctlY, 192, ctlH};
+inline constexpr RectF slotD{644, ctlY, 161, ctlH}, menuPosition{592, ctlY, 151, ctlH};
 inline constexpr RectF slotE{824, ctlY, 440, ctlH};
-inline constexpr float menuButtonW = 104, menuPitch = menuButtonW + gap; // 824, 936, 1048, 1160
+// Menu: TRACKS, MIXER, XY FX (freesp16), ARRANGER, UTILITY — five 96-wide buttons on 8 lpx gaps ending at the right margin:
+// 752, 856, 960, 1064, 1168.
+inline constexpr int menuCount = 5;
+inline constexpr float menuButtonW = 96, menuPitch = menuButtonW + gap;
+inline constexpr float menuX0 = slotE.x + slotE.w - menuCount * menuButtonW - (menuCount - 1) * gap;
 inline constexpr RectF menuButton(int i) noexcept
 {
-    return {slotE.x + menuPitch * static_cast<float>(i), ctlY, menuButtonW, ctlH};
+    return {menuX0 + menuPitch * static_cast<float>(i), ctlY, menuButtonW, ctlH};
 }
 inline constexpr float pairW = 216; // TRACK TYPE + BYPASS
 inline constexpr RectF trackTypeBox{slotE.x, ctlY, pairW, ctlH};
 inline constexpr RectF bypassBox{slotE.x + pairW + gap, ctlY, pairW, ctlH};
-inline constexpr float readoutX = 656, captionY = 72, valueY = 104; // context items: caption y+20, value y+52
 
 // Body templates (03-layout-grid.md "Body layouts"). Empty rects (w = 0) mean the template has no such column.
 struct BodyRects
 {
     RectF rail{}, content{}, meter{}, meter2{};
 };
-inline constexpr float contentH = contentBottom - contentTop; // 456
+inline constexpr float contentH = contentBottom - contentTop; // 480
 inline constexpr float railNarrowW = 144; // the MIXER / OUTPUT SETTING rail (hardware feedback: room for the strips)
 constexpr BodyRects bodyRects(BodyTemplate t) noexcept
 {
@@ -120,27 +124,31 @@ constexpr RectF railItem(int i, bool compact = false, float w = railW) noexcept
                    : RectF{16, contentTop + (railItemH + pad) * static_cast<float>(i), w, railItemH};
 }
 
-// Knob strip: tab x 0–248 at y 624–648; columns x = 16 + 208·(n−1); caption y 660, value 704, track 740 (UID-120).
+// The tab and six encoder columns share a 75-pixel strip on the native display.
 inline constexpr float tabW = 248, tabTopW = 224, tabH = 24;
 inline constexpr float columnX0 = pad, columnW = 208;
-inline constexpr float columnCaptionY = 660, columnValueY = 704, columnTrackY = 739, columnSubY = 754;
-inline constexpr float columnUnderlineY = 720, separatorY0 = 656, separatorY1 = 752;
+inline constexpr float columnTop = stripY + tabH, columnH = stripH - tabH;
+inline constexpr float columnCaptionY = columnTop + 12, columnValueY = columnTop + 44;
+inline constexpr float columnTrackY = columnTop + 73, columnTrackTightY = columnTop + 66, columnSubY = columnTop + 84;
+inline constexpr float columnUnderlineY = columnValueY + 16, separatorY0 = columnTop + 4, separatorY1 = canvasH - 4;
 constexpr float columnX(int n0) noexcept
 {
     return columnX0 + columnW * static_cast<float>(n0);
 }
 constexpr RectF column(int n0) noexcept
 {
-    return {columnX(n0), stripY + tabH, columnW, stripH - tabH};
+    return {columnX(n0), columnTop, columnW, columnH};
 }
 
-// Track tile grid (HOME, TRACK SETTING): 278 × 102 in pad order (UID-005, UID-500).
-inline constexpr float tileW = 278, tileH = 102;
+// HOME and TRACK SETTING pads in hardware order: 6 panel pixels between cards and 11 to the header and footer.
 constexpr RectF trackTile(int track1Based) noexcept
 {
-    const int row = 3 - (track1Based - 1) / 4, col = (track1Based - 1) % 4;
-    return {16.0f + (tileW + pad) * static_cast<float>(col), contentTop + (tileH + pad) * static_cast<float>(row),
-            tileW, tileH};
+    const int col = (track1Based - 1) % 4, row = 3 - (track1Based - 1) / 4;
+    constexpr float px = touch::kToCanvas;
+    const int x = 18 + 176 * col, y = 96 + 76 * row;
+    // Convert both edges like an incoming touch, including the first pixel of the gutter.
+    const float left = x * px, top = y * px;
+    return {left, top, (x + 170) * px - left, (y + 70) * px - top};
 }
 
 // Popups (03-layout-grid.md "Popups and modals", popups-and-feedback.md "Catalogue").

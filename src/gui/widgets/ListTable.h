@@ -9,6 +9,7 @@
 #include "gui/core/Widget.h"
 
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string_view>
 
@@ -37,6 +38,7 @@ struct ListTableModel
     bool previewing = false;     // ▶ PREVIEW after the focused file
     float loading = -1;          // progress 0–1 of the focused row's load, < 0 none
     int loadingRow = -1;
+    std::function<std::string_view(int)> folderCount {}; // visible folder rows only
 };
 
 class ListTable

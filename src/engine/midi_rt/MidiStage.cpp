@@ -3,6 +3,7 @@
 #include "engine/Engine.h"
 #include "engine/ExchangeBits.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -21,6 +22,8 @@ MidiStage::MidiStage() noexcept
     for (int t = 0; t < base::kTracks; ++t)
         inChannel_[static_cast<std::size_t>(t)] = outChannel_[static_cast<std::size_t>(t)] = static_cast<std::int8_t>(t + 1);
     outSched_.attach(&hub_);
+    sustainPort_.fill(-1);
+    liftOwed_.fill(-1);
     for (auto& port : ccCache_)
         for (auto& ch : port)
             ch.fill(-1);
@@ -39,12 +42,23 @@ void MidiStage::prepare(double sampleRate) noexcept
     master_ = Master::Unknown;
     lostHandled_ = false;
     bankPending_ = true;
+    programPorts_ = 0;
+    loadingPrograms_ = false;
     startedOnce_ = false;
     blockStart_ = 0;
     scalePadHits_ = {};
-    noteMask_ = 0;
+    audibleNoteMask_ = 0;
+    mixerSent_ = {};
+    mixerActive_ = false;
+    nextMixerFrame_ = 0;
     padOutput_ = {};
+    keyOutput_ = {};
+    echo_.prepare(sampleRate_);
     padChannelPressure_ = {};
+    sustainPort_.fill(-1);
+    liftOwed_.fill(-1);
+    allOffOwed_ = chokeOwed_ = 0;
+    changedPorts_ = 0;
     remoteScene_ = -1;
     activityAt_.fill(-(1LL << 40));
     for (int p = 0; p < kMaxPorts; ++p)
@@ -62,14 +76,57 @@ void MidiStage::setEnable(bool output, Enable which, bool on) noexcept
     {
         resumePpq_ = -1.0; // IN START/STOP/CONTINUE switched: nothing received before it is resumed from
         master_ = Master::Unknown;
+        if (pendingStart_ != Pending::None)
+        {
+            pendingStart_ = Pending::None;
+            follower_.clearPosition();
+        }
     }
+    if (output && which == Enable::NoteCc && ! on)
+        mixerSent_ = {};
+    if (! output && which == Enable::NoteCc && ! on && enables[static_cast<std::size_t>(which)])
+        for (int t = 0; t < base::kTracks; ++t)
+            releaseMidiInput(t); // IN NOTE/CC off: the key-ups will not arrive
     enables[static_cast<std::size_t>(which)] = on;
+}
+
+void MidiStage::setUnitOutPorts(std::uint32_t mask) noexcept
+{
+    if ((unitOut_ & ~mask) != 0)
+        for (auto& track : mixerSent_)
+            for (auto& control : track)
+                control.ports &= mask;
+    for (int p = 0; p < kMaxPorts; ++p)
+        if (((unitOut_ ^ mask) & (1u << p)) != 0)
+            outSched_.forgetPrograms(p);
+    unitOut_ = mask;
+}
+
+void MidiStage::setProgramPerPattern(bool on) noexcept
+{
+    if (programPerPattern_ == on)
+        return;
+    programPerPattern_ = on;
+    requestBankProgram();
+}
+
+void MidiStage::finishProjectPrograms(bool perPattern) noexcept
+{
+    programPerPattern_ = perPattern;
+    loadingPrograms_ = false;
+    startedOnce_ = false;
+    requestBankProgram();
 }
 
 void MidiStage::setInChannel(int track, int channel) noexcept
 {
-    inChannel_[static_cast<std::size_t>(track & kTracksMask)] =
-        static_cast<std::int8_t>(channel < 0 ? 0 : (channel > kChannels ? kChannels : channel));
+    const int t = track & kTracksMask;
+    auto& mapped = inChannel_[static_cast<std::size_t>(t)];
+    const auto next = static_cast<std::int8_t>(std::clamp(channel, 0, kChannels));
+    if (mapped != next && engine_ != nullptr &&
+        engine_->router().settings(engine_->router().scene(), t).type == model::TrackType::Plugin)
+        releaseMidiInput(t);
+    mapped = next;
 }
 
 void MidiStage::setOutChannel(int track, int channel) noexcept
@@ -143,15 +200,18 @@ void MidiStage::updateFollowing() noexcept
     engine_->transport().transport().setCorrection(want ? &MidiStage::correction : nullptr, want ? this : nullptr);
     correctionInstalled_ = want;
     if (! want)
+    {
+        shownTempo_ = 0.0f;
         event(static_cast<int>(EngineEvent::Kind::SyncTempo), 0, 0, 0, 0.0f);
+    }
 }
 
-void MidiStage::correction(void* self, double ppq, double& bpm, double& phase) noexcept
+void MidiStage::correction(void* self, double ppq, double& bpm, double& phase, double& tempo) noexcept
 {
-    static_cast<MidiStage*>(self)->correct(ppq, bpm, phase);
+    static_cast<MidiStage*>(self)->correct(ppq, bpm, phase, tempo);
 }
 
-void MidiStage::correct(double ppq, double& bpm, double& phase) noexcept
+void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed) noexcept
 {
     auto& tr = engine_->transport().transport();
     // NUDGE while following (FW setMidiNudgeOnUp/Down): a persistent offset of the phase, cleared by RESET.
@@ -224,6 +284,7 @@ void MidiStage::correct(double ppq, double& bpm, double& phase) noexcept
         }
     }
     bpm = b;
+    followed = tempo; // the bars' tempo (Transport::barBpm): the steer is left out
 }
 
 const BeatGrid& MidiStage::activeGrid() const noexcept
@@ -256,6 +317,7 @@ MidiStats MidiStage::stats() const noexcept
     s.sent = outSched_.sent();
     s.dropped = outSched_.dropped() + queue_.dropped() + hub_.inDropped() + hub_.outDropped();
     s.ignored = ignored_;
+    s.echoes = echoes_;
     return s;
 }
 void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
@@ -268,9 +330,27 @@ void MidiStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(sc[static_cast<std::size_t>(a)], sc[static_cast<std::size_t>(b)]);
     if (! live)
         return;
-    noteMask_ = exchangeBits(noteMask_, a, b);
+    std::swap(sustainPort_[static_cast<std::size_t>(a)], sustainPort_[static_cast<std::size_t>(b)]);
+    std::swap(liftOwed_[static_cast<std::size_t>(a)], liftOwed_[static_cast<std::size_t>(b)]);
+    allOffOwed_ = exchangeBits(allOffOwed_, a, b);
+    chokeOwed_ = exchangeBits(chokeOwed_, a, b);
+    // Receive channels belong to the lanes. Lift a moved pedal if its original release can no longer reach it.
+    if (inChannel(a) != inChannel(b))
+    {
+        liftPluginPedal(a, inChannel(b) - 1);
+        liftPluginPedal(b, inChannel(a) - 1);
+    }
+    audibleNoteMask_ = exchangeBits(audibleNoteMask_, a, b);
     for (auto& pad : padOutput_)
         pad.track = exchangedTrack(pad.track, a, b);
+    for (auto& key : keyOutput_)
+        if (key.track >= 0)
+            key.track = exchangedTrack(key.track, a, b);
+    for (int i = 0; i < numHeldFx_; ++i) // a MIDI FX chain's held notes: their Offs still find them
+    {
+        auto& h = heldFx_[static_cast<std::size_t>(i)];
+        h.track = static_cast<std::uint8_t>(exchangedTrack(h.track, a, b));
+    }
     outSched_.exchangeOwners(a, b);
 }
 

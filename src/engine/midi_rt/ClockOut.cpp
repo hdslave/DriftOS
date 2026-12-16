@@ -1,5 +1,7 @@
 #include "engine/midi_rt/ClockOut.h"
 
+#include "base/NearMath.h"
+
 #include <cmath>
 
 namespace engine::midi_rt
@@ -51,8 +53,10 @@ void ClockOut::process(const BlockContext& ctx, const ClockOutSettings& s, std::
             // begin at the start position (never before PPQ 0) and never before the Start / Continue message.
             const bool edge = ctx.startedThisBlock;
             const double from = edge ? (startPpq < 0.0 ? 0.0 : startPpq) : p0;
-            const double first = edge ? std::ceil(from * 24.0 - 1e-6) : std::ceil(from * 24.0); // start: PPQ noise
-            const double end = std::ceil(p1 * 24.0);
+            // (base::ceilExact: std::ceil's value without the library call, twice a block while the transport runs)
+            const double first = edge ? base::ceilExact(from * 24.0 - 1e-6) // start: PPQ noise
+                                      : base::ceilExact(from * 24.0);
+            const double end = base::ceilExact(p1 * 24.0);
             for (double n = first < 0.0 ? 0.0 : first; n < end; n += 1.0)
             {
                 double f = (n / 24.0 - p0) / ppqPerFrame;
@@ -73,11 +77,11 @@ void ClockOut::process(const BlockContext& ctx, const ClockOutSettings& s, std::
         const double endPhase = freePhase_ + ticksPerFrame * kBlockFrames;
         // Ticks ⌈phase⌉ ≤ n < ⌈endPhase⌉ (each tick in exactly one block, as above); the phase then drops its whole
         // ticks — exactly (endPhase − ⌊endPhase⌋), so the next block's ⌈phase⌉ continues this block's count.
-        for (double n = std::ceil(freePhase_); n < std::ceil(endPhase); n += 1.0)
+        for (double n = base::ceilExact(freePhase_); n < base::ceilExact(endPhase); n += 1.0)
         {
             tick(ports, blockStart, (n - freePhase_) / ticksPerFrame, out);
         }
-        freePhase_ = endPhase - std::floor(endPhase);
+        freePhase_ = endPhase - base::floorExact(endPhase);
     }
 }
 } // namespace engine::midi_rt

@@ -6,6 +6,7 @@
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "model/Pattern.h"
 #include "unit/engine/VoiceHarness.h"
 
 #include <catch_amalgamated.hpp>
@@ -106,11 +107,12 @@ TEST_CASE("engine.stretch: a MASTER TEMPO pad hit follows the transport tempo at
         e->prepare(engine::EngineConfig {});
         {
             EngineBridge b(*e);
-            REQUIRE(b.installSample(0, 0, buf.get()));
+            REQUIRE(b.installSample(0, 0, buf.get(), false, 120.0f));
             REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, 0), 2.0f)); // MASTER TEMPO
             REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 60.0f));
-            e->stretchBank().setSampleTempo(0, 0, 120.0f);
+            CHECK(e->stretchBank().sampleTempo(0, 0) == 0.0f); // pending with the sample until the next block
             render(*e, 1024, 256);
+            CHECK(e->stretchBank().sampleTempo(0, 0) == 120.0f);
             REQUIRE(b.postNote(pad(0, 0)));
             const auto out = render(*e, 3 * 44100, 256);
             CHECK(peak(out.l) > 0.1f);
@@ -129,6 +131,7 @@ TEST_CASE("engine.stretch: a MASTER TEMPO pad hit follows the transport tempo at
             e->stretchBank().collect();
             REQUIRE(b.installSample(0, 0, nullptr));
             render(*e, 16384, 256);
+            CHECK(e->stretchBank().sampleTempo(0, 0) == 0.0f);
         }
     }
     CHECK(buf.refs() == 0);
@@ -152,9 +155,10 @@ TEST_CASE("engine.stretch: priming is granted in track order, the same with the 
             EngineBridge b(*e);
             for (int t = 0; t < base::kTracks; ++t)
             {
-                REQUIRE(b.installSample(0, t, buf.get()));
-                REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, t), 2.0f));
-                e->stretchBank().setSampleTempo(0, t, 120.0f);
+                REQUIRE(b.installSample(0, t, buf.get(), false, 120.0f));
+                // MASTER TEMPO and TWO BAND share the same two starts per block.
+                const auto mode = t % 2 == 0 ? model::StretchMode::MasterTempo : model::StretchMode::TwoBand;
+                REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, t), static_cast<float>(mode)));
             }
             REQUIRE(b.setParam(ParamId::ProjectTempo, base::Scope::project(), 90.0f));
             render(*e, 256, 64);
@@ -249,4 +253,41 @@ TEST_CASE("engine.slice: each scene × track has its own table, applied with its
     render(*e, 64, 64);
     CHECK(e->sliceMap(5, 0) == other);
     CHECK(e->sliceMap(0, 0) == nullptr);
+}
+
+TEST_CASE("step LFO: a live pad rings through a suppressed step and its mixer locks", "[engine][step-lfo]")
+{
+    voicetest::TestBuffer buf(voicetest::sine(22050, 330.0, voicetest::kRate, 0.4f));
+    auto play = [&](bool withStep) {
+        auto e = std::make_unique<Engine>();
+        e->prepare(engine::EngineConfig {});
+        EngineBridge b(*e);
+        REQUIRE(b.installSample(0, 0, buf.get()));
+        model::Pattern pattern;
+        if (withStep)
+        {
+            pattern.cells[0][1].trig = model::Trig::Full;
+            pattern.setLock({1, 0, model::LockSlot::Mute, 1.0});
+            pattern.setLock({1, 0, model::LockSlot::Velocity, 0.0});
+            pattern.cells[0][1].retrig = 4;
+        }
+        REQUIRE(b.installRaw(InstallKind::Pattern, 0, 0, engine::seq::buildPattern(pattern),
+                             &engine::seq::destroyPattern));
+        engine::mod::LfoParams p;
+        p.shape = model::LfoShape::Square;
+        p.mode = model::LfoTriggerMode::Free;
+        p.sync = true; // the default division stays positive across the first two hits
+        p.destination = ParamId::TrackMute;
+        e->lfos().setParams(0, 0, p);
+        e->transport().setTempo(120.0);
+        b.transport(engine::TransportCmd::Play);
+        REQUIRE(b.postNote(pad(0, 0)));
+        return render(*e, 12000, 256);
+    };
+    const auto reference = play(false);
+    REQUIRE(lastAbove(reference.l, 0.05f) > 11000);
+    const auto muted = play(true);
+    CHECK(muted.l == reference.l);
+    CHECK(muted.r == reference.r);
+    CHECK(buf.refs() == 0);
 }

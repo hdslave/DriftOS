@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+env:
+  SP16_RELEASE_SUFFIX: ${{ github.ref_type == 'tag' && (endsWith(github.ref_name, '-alpha') && '-alpha' || endsWith(github.ref_name, '-experimental') && '-experimental') || '' }}
+  FULL_TEST_SUITE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -29,8 +33,12 @@ jobs:
         run: python3 tools/lint/lint-specifics.py
       - name: Real-time lint (tools/lint/rt-lint.py)
         run: python3 tools/lint/rt-lint.py
+      - name: README theme slideshow (tools/lint/check-readme-themes.py)
+        run: python3 tools/lint/check-readme-themes.py
       - name: Stick package contents
         run: python3 tests/unit/app/test_stick_package.py
+      - name: Desktop installer safety tests
+        run: python3 tools/driftos-setup/test_setup.py
 
   build:
     name: ${{ matrix.preset }}
@@ -39,8 +47,6 @@ jobs:
       matrix:
         preset: [linux-gcc, linux-clang, headless]
     runs-on: ubuntu-24.04
-    env:
-      FULL_TEST_SUITE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -54,17 +60,24 @@ jobs:
           if [ "$FULL_TEST_SUITE" = true ]; then
             cmake --build --preset ${{ matrix.preset }}
           else
-            cmake --build --preset ${{ matrix.preset }} --target hdslaveos-sp16 tests_app tests_plugin
+            cmake --build --preset ${{ matrix.preset }} --target driftos tests_app tests_plugin tests_sync
           fi
-      - name: Focused app and plug-in tests
+      - name: Focused app, plug-in and sync tests
         if: env.FULL_TEST_SUITE != 'true'
-        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin)$'
+        run: ctest --preset ${{ matrix.preset }} --no-tests=error -L '^unit:(app|plugin|sync)$'
+      - name: Project recovery, interchange, audio file and queue regressions
+        if: env.FULL_TEST_SUITE != 'true' && matrix.preset == 'headless'
+        run: |
+          cmake --build --preset headless --target tests_services tests_universal tests_base
+          build/headless/tests/tests_services '[project-io]'
+          build/headless/tests/tests_universal '[universal][import]'
+          build/headless/tests/tests_base 'MpscQueue:*'
       - name: Full unit tests
         if: env.FULL_TEST_SUITE == 'true'
         run: ctest --preset ${{ matrix.preset }}
       - name: Boot smoke (2 s, tone into a WAV file)
         # The CI runner has no desktop D-Bus session. The smoke check exercises boot and audio.
-        run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/hdslaveos-sp16 --display=none --dbus_library=off
+        run: scripts/smoke-boot.sh build/${{ matrix.preset }}/src/app/driftos --display=none --dbus_library=off
 
   sdk:
     name: CLAP SDK example
@@ -82,7 +95,9 @@ jobs:
 
   stick:
     name: unit build + stick package
-    needs: [lint, build, sdk]
+    # Runs beside the build and SDK jobs, so a tag's full ARM suite under QEMU overlaps their tests.
+    # The release waits for every job.
+    needs: lint
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -97,6 +112,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=toolchain-v2
       - name: Unit build (scripts/unit-build.sh)
         run: scripts/unit-build.sh sp16-toolchain:v2-gcc13 -j4
+      - name: ARM runtime smoke (Cortex-A9 under QEMU)
+        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13 --smoke
+      - name: Full ARM suite (QEMU)
+        if: env.FULL_TEST_SUITE == 'true'
+        run: scripts/armel-check.sh sp16-toolchain:v2-gcc13
       - name: Stick package (scripts/stick-package.sh)
         run: scripts/stick-package.sh
       - name: Archive the matching source for a version tag
@@ -105,19 +125,85 @@ jobs:
           read -r name version < <(scripts/stick-package.sh --identity)
           test "$GITHUB_REF_NAME" = "v$version"
           stem="$name-$version"
-          git archive --format=tar.gz --prefix="$stem/" --output="deliverables/package/$stem-source.tar.gz" HEAD
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          git archive --prefix="$stem/" HEAD | tar -xf - -C "$stage"
+          mkdir -p "$stage/$stem/third_party/deck"
+          tar -cf - --exclude=.git -C build/unit-armel/_deps/deck-src . |
+            tar -xf - -C "$stage/$stem/third_party/deck"
+          tar -czf "deliverables/package/$stem-source.tar.gz" -C "$stage" "$stem"
           cd deliverables/package
           sha256sum "$stem-source.tar.gz" >> "$stem.sha256"
+      - name: Check the package (every file listed and matching, the boot menu in the stick ZIP)
+        # The packager writes the boot menu's own ZIP and source archive beside the stick ZIP (tools/bundled-bootmenu.tsv).
+        working-directory: deliverables/package
+        run: |
+          read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
+          sha256sum --check --strict "$name-$version.sha256"
+          test "$(wc -l < "$name-$version.sha256")" -eq "$(find . -type f ! -name "$name-$version.sha256" | wc -l)"
+          python3 -c 'import sys, zipfile; sys.exit("autoexec.bin" not in zipfile.ZipFile(sys.argv[1]).namelist())' "$name-$version-stick.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: stick-package
           path: deliverables/package/*
           if-no-files-found: error
 
+  setup:
+    name: Setup (${{ matrix.runner }})
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-2022, ubuntu-22.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Linux display dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libtk8.6
+      - run: python -m pip install -r tools/driftos-setup/requirements-build.txt
+      - run: python tools/driftos-setup/test_setup.py
+      - name: Window workflow tests (Mac/Windows)
+        if: runner.os != 'Linux'
+        run: python tools/driftos-setup/test_gui.py
+      - name: Window workflow tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python tools/driftos-setup/test_gui.py
+      - name: Universal Mac application
+        if: runner.os == 'macOS'
+        run: python tools/driftos-setup/build.py --universal-mac
+      - name: Native Windows/Linux application
+        if: runner.os != 'macOS'
+        run: python tools/driftos-setup/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-${{ matrix.runner }}
+          path: deliverables/setup/*
+          if-no-files-found: error
+
+  setup-intel:
+    name: Setup (Intel Mac smoke)
+    if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: setup
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-macos-15
+          path: setup-test
+      - name: Launch the exact same Mac app on Intel
+        run: |
+          ditto -x -k setup-test/DriftOS-Setup-macOS-universal.zip setup-test
+          codesign --verify --deep --strict "setup-test/DriftOS Setup.app"
+          "setup-test/DriftOS Setup.app/Contents/MacOS/DriftOS Setup" --smoke-test
+
   release:
     name: draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: stick
+    needs: [lint, build, sdk, stick, setup, setup-intel]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -129,25 +215,28 @@ jobs:
         with:
           name: stick-package
           path: release-assets
-      - name: Add the prebuilt VHS boot menu
+      - name: Check the downloaded assets against their checksums
         working-directory: release-assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          gh release download release-input-vhs-bootmenu-v1.3.0 \
-            --pattern hdslaveos-sp16-vhs-bootmenu.zip \
-            --pattern hdslaveos-sp16-vhs-bootmenu-source.tar.gz
-          pins="$GITHUB_WORKSPACE/tools/launch-transition/release-assets.sha256"
-          sha256sum --check --strict "$pins"
           read -r name version < <("$GITHUB_WORKSPACE/scripts/stick-package.sh" --identity)
-          checksums="$name-$version.sha256"
-          test -s "$checksums"
-          cat "$pins" >> "$checksums"
+          sha256sum --check --strict "$name-$version.sha256"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: setup-*
+          merge-multiple: true
+          path: release-assets
+      - name: Checksum native installers
+        working-directory: release-assets
+        run: |
+          test -f DriftOS-Setup-macOS-universal.zip
+          test -f DriftOS-Setup-Windows-x64.exe
+          test -f DriftOS-Setup-Linux-x64.tar.gz
+          sha256sum DriftOS-Setup-* > driftos-setup.sha256
       - name: Create draft with matching source
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: >-
-          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "$GITHUB_REF_NAME"
-          --notes "Includes the SP-16 executable, USB stick package with four CLAP plug-ins, the optional prebuilt VHS boot menu, matching source archives, and SHA-256 checksums. For VHS startup, copy autoexec.bin from hdslaveos-sp16-vhs-bootmenu.zip to the stick root. See INSTALL.txt in the stick package for setup."
+          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
+          ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
+          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and six CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."

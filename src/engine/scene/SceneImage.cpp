@@ -2,8 +2,11 @@
 
 #include "engine/fx/FxModel.h"
 #include "engine/notes/TrackSettings.h"
+#include "model/BarMode.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/Scales.h"
+#include "model/StepCondition.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -45,6 +48,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.transpose = clampTo<std::int8_t>(t.seq.transpose, -24, 24); // lint-ok: ±2 octaves (A p.50)
     im.midiNote = clampTo<std::uint8_t>(t.midi.notes[0], 0, kKnobMax);
     im.outAssign = static_cast<std::uint8_t>(t.output);
+    im.directOut = static_cast<std::uint8_t>(t.directOut);
     im.thruBypass = t.thruBypass;
 
     auto& p = im.playback;
@@ -56,6 +60,12 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     p.pitchCents = static_cast<float>(t.playback.pitchCents);
     p.bypass = t.playback.bypass;
     p.stretch = t.playback.stretch;
+    for (int k = 0; k < voice::kGrainKnobs; ++k) // through setField: the knob's range
+        voice::setField(p, static_cast<voice::PlaybackField>(static_cast<int>(voice::PlaybackField::GrainJitter) + k),
+                        static_cast<float>(t.playback.grain[static_cast<std::size_t>(k)]));
+    for (int k = 0; k < voice::kWaveKnobs; ++k)
+        voice::setField(p, static_cast<voice::PlaybackField>(static_cast<int>(voice::PlaybackField::WavePosition) + k),
+                        static_cast<float>(t.playback.wave[static_cast<std::size_t>(k)]));
 
     auto& e = im.env;
     e.attack = clampTo<std::uint8_t>(t.ampEnv.attack * kEnvAttackMax, 0, kEnvAttackMax);
@@ -79,6 +89,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     s.solo = t.solo;
     s.send = clampTo<std::uint8_t>(t.send.amount, 0, kKnobMax);
     s.sendChannel = clampTo<std::uint8_t>(t.send.channel, 0, 1);
+    s.sendPostFader = t.send.postFader;
     s.stopSteps = t.muteMode == model::MuteMode::Steps;
 
     const auto lfoDestination = [](std::string_view key) {
@@ -86,17 +97,22 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
         return spec != nullptr && spec->has(params::kLfoTarget) ? spec->id : mod::kNoDest;
     };
     const bool midiOut = t.type == model::TrackType::Midi || t.type == model::TrackType::As1;
-    const auto audioDestination = [&](std::string_view key) {
-        return midiOut || key.starts_with("midi.") ? mod::kNoDest : lfoDestination(key);
+    const auto secondDestination = [&](std::string_view key) {
+        const auto id = lfoDestination(key);
+        if (params::isStepLfoTarget(id))
+            return id;
+        return midiOut || key.starts_with("midi.") ? mod::kNoDest : id;
     };
     const auto envelopeOrPressureDestination = [&](std::string_view key) {
-        const auto id = audioDestination(key);
+        const auto id = secondDestination(key);
+        if (params::isStepLfoTarget(id))
+            return mod::kNoDest;
         if (id == mod::kNoDest || t.type == model::TrackType::Sample)
             return id;
         const auto group = params::spec(id).group;
         return group == "MIXER" || group == "FX" ? id : mod::kNoDest;
     };
-    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), audioDestination(t.lfo.destination2),
+    im.lfo = mod::LfoParams::fromModel(t.lfo, lfoDestination(t.lfo.destination), secondDestination(t.lfo.destination2),
                                      envelopeOrPressureDestination(t.lfo.envelopeDestination),
                                      envelopeOrPressureDestination(t.lfo.aftertouchDestination));
 
@@ -104,18 +120,35 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.retrig.speedIndex = clampTo<std::uint8_t>(t.seq.retriggerSpeed, 0, seq::kRetrigSpeeds - 1);
     im.gateSteps = notes::isNoteTrack(t.type) ? static_cast<float>(t.midi.length) : 0.0f;
     im.midi = midi_rt::txTrackOf(t.midi);
-    im.offset24 = clampTo<std::int16_t>(t.seq.offset, -24, 24); // lint-ok: ±1 step in 1/24 (SEQ-005)
+    im.midi.velocitySensitive = t.ampEnv.velocitySensitive; // TRACK SETTING VELOCITY of a PLUGIN track
+    im.offset48 = clampTo<std::int16_t>(t.seq.offset, -model::musictime::kMaxOffset, model::musictime::kMaxOffset);
+    for (int k = 0; k < model::kMidiFxSlots; ++k)
+    {
+        const auto& src = t.midiFx[static_cast<std::size_t>(k)];
+        auto& dst = im.midiFx[static_cast<std::size_t>(k)];
+        const auto type = params::midifx::def(src.type) != nullptr ? static_cast<params::midifx::Type>(src.type)
+                                                                   : params::midifx::Type::None;
+        dst.type = static_cast<std::uint8_t>(type);
+        dst.bypass = src.bypass;
+        for (int v = 0; v < model::kMidiFxValues; ++v)
+            dst.values[static_cast<std::size_t>(v)] =
+                params::midifx::clampValue(type, v, src.values[static_cast<std::size_t>(v)]);
+    }
+    im.condition = static_cast<std::uint8_t>(model::condition::checked(t.seq.condition));
+    im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
+    im.generative = seq::specFrom(t.seq.gen);
     return im;
 }
 
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,
-                                            std::uint32_t quirkMask) // rt-ok: message thread / worker
+                                            std::uint32_t quirkMask, int maxSteps) // rt-ok: message thread / worker
 {
     auto im = std::make_unique<SceneImage>(); // rt-ok: message thread / worker
     const int s = scene & (base::kScenes - 1);
     const auto& sc = project.scenes[static_cast<std::size_t>(s)];
     im->scene = static_cast<std::uint8_t>(s);
     im->bpm = sc.bpm ? static_cast<float>(*sc.bpm) : 0.0f;
+    im->follow = model::normalisedRule(sc.follow);
     const auto stockEnvelopeTiming = project.stockEnvelopeTiming(s);
     for (int t = 0; t < base::kTracks; ++t)
         im->tracks[static_cast<std::size_t>(t)] =
@@ -123,15 +156,19 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     for (int p = 0; p < base::kPatterns; ++p)
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];
-        im->patternLength[static_cast<std::size_t>(p)] = clampTo<std::uint8_t>(pat.length, 1, base::kStepsPerPattern);
-        std::uint16_t mute = 0, solo = 0;
+        im->patternLength[static_cast<std::size_t>(p)] = static_cast<std::uint8_t>(model::playedSteps(pat.length, maxSteps));
+        std::uint16_t mute = 0, solo = 0, xfB = 0, mfxOff = 0;
         for (int t = 0; t < base::kTracks; ++t)
         {
+            xfB = static_cast<std::uint16_t>(xfB | (pat.xfadeB[static_cast<std::size_t>(t)] ? 1u << t : 0u));
+            mfxOff = static_cast<std::uint16_t>(mfxOff | (pat.midiFxOff[static_cast<std::size_t>(t)] ? 1u << t : 0u));
             mute = static_cast<std::uint16_t>(mute | (pat.trackMutes[static_cast<std::size_t>(t)] ? 1u << t : 0u));
             solo = static_cast<std::uint16_t>(solo | (pat.trackSolos[static_cast<std::size_t>(t)] ? 1u << t : 0u));
         }
         im->patternMute[static_cast<std::size_t>(p)] = mute;
         im->patternSolo[static_cast<std::size_t>(p)] = solo;
+        im->patternXfadeB[static_cast<std::size_t>(p)] = xfB;
+        im->patternMidiFxOff[static_cast<std::size_t>(p)] = mfxOff;
     }
     im->assignMode = sc.routing.assignMode;
     im->headphoneCue = clampTo<std::uint8_t>(sc.routing.headphoneSource, 0, UINT8_MAX);

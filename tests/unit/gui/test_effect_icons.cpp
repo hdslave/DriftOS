@@ -5,7 +5,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <fstream>
-#include <iterator>
+#include <sstream>
 #include <string>
 
 TEST_CASE("gui.icons: resources/icons/fx/<id>.svg are exactly the drawn icons", "[gui][icons]")
@@ -16,14 +16,16 @@ TEST_CASE("gui.icons: resources/icons/fx/<id>.svg are exactly the drawn icons", 
         std::ifstream f(std::string(APP_SOURCE_DIR) + "/resources/icons/fx/" + std::string(icon.id) + ".svg",
                         std::ios::binary);
         REQUIRE(f.good());
-        const std::string file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        CHECK(file == gui::effectIconSvg(icon));
+        std::ostringstream file;
+        file << f.rdbuf();
+        CHECK(file.str() == gui::effectIconSvg(icon));
     }
 }
 
 TEST_CASE("gui.icons: the SP-16 APP effects have their own drawings; others get EXT", "[gui][icons]")
 {
-    for (const auto id : {"ringmod", "tremolo", "autopan", "autowah", "limiter", "channeleq", "transient", "tapeecho", "parameq"})
+    for (const auto id : {"ringmod", "tremolo", "autopan", "autowah", "limiter", "channeleq", "transient", "tapeecho", "parameq",
+                          "platereverb"})
     {
         INFO(id);
         REQUIRE(gui::findEffectIcon(id) != nullptr);

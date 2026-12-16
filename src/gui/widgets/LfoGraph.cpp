@@ -144,8 +144,8 @@ void LfoGraph::build(DrawList& dl, const UiContext& ctx) const
     const auto& p = ctx.palette;
     const auto plot = kPlot;
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
-    const auto scaleStyle = p.hdslave ? TextStyleId::Body : TextStyleId::Caption;
-    const auto scaleInk = p.hdslave ? p.text2 : p.text3;
+    const auto scaleStyle = p.driftos ? TextStyleId::Body : TextStyleId::Caption;
+    const auto scaleInk = p.driftos ? p.text2 : p.text3;
     const float centre = plot.y + plot.h / 2;
     // Window grid: 5 lines at the quarters of the window; SYNC labels the bars, free the seconds.
     for (int k = 0; k <= 4; ++k)
@@ -177,7 +177,8 @@ void LfoGraph::build(DrawList& dl, const UiContext& ctx) const
     {
         const RectF badge{kPanel.right() - 96, kPanel.y + 12, 80, 22};
         dl.fill(badge, p.surface3, tk::radiusXs);
-        dl.text(badge.x + badge.w / 2, badge.y + 11, Align::Centre, TextStyleId::Caption, p.warn, "BYPASS");
+        dl.text(badge.x + badge.w / 2, CapMid{badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption, p.warn,
+                "BYPASS");
     }
     if (liveOn_)
     {

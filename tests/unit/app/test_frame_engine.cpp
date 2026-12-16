@@ -3,13 +3,16 @@
 // saved selection reaches the engine, the ARRANGER shows the row the song plays, nudge / metronome reach the engine.
 #include "app/EngineHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
 #include "app/views/Areas.h"
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "gui/core/UiState.h"
 #include "gui/screens/arranger/ArrangerView.h"
 #include "gui/screens/scenemanager/SceneManagerView.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -78,6 +81,59 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("The DSP helper starts when adaptive scheduling is unavailable", "[forkjoin]")
+{
+    app::EngineHost host {2, 0, 44100.0};
+    auto map = base::threads::unitThreadMap();
+    if (GENERATE(false, true))
+        map.fitToLimit(0);
+    else
+        map[base::threads::Role::Dsp].cores = 1u << 2;
+
+    REQUIRE(host.startDspHelper(map, true, false));
+    host.audioThreadReady(false);
+    host.stopDspHelper();
+}
+
+TEST_CASE("Frame area + engine: the bar counter follows the running pattern through a loop")
+{
+    const bool partialBar = GENERATE(false, true);
+    const int length = partialBar ? 19 : 64;
+    auto p = model::newProject();
+    p->scenes[0].patterns[0].length = length;
+    Rig r(std::move(p));
+    gui::UiState ui;
+    const auto position = [&] {
+        const auto feed = r.host.feed();
+        app::fillUiState(ui, r.bus.project(), &feed);
+        return ui.position.view();
+    };
+    constexpr double stepPpq = model::musictime::kQuartersPerStep;
+    const double loopEnd = length * stepPpq;
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Play));
+    r.run(8);
+    CHECK(position() == "001:01:01");
+
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Locate, loopEnd - stepPpq));
+    r.run(4);
+    CHECK(position() == (partialBar ? "002:01:03" : "004:04:04"));
+
+    // Cross the loop in real playback, with the transport clock still advancing.
+    for (int i = 0; i < 16 && r.host.feed().ppq < loopEnd; ++i)
+        r.run(8);
+    REQUIRE(r.host.feed().ppq >= loopEnd);
+    CHECK(position() == "001:01:01");
+    r.run(96);
+    CHECK(position() == "001:01:02");
+
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Pause));
+    r.run(4);
+    CHECK(position() == "001:01:02");
+    REQUIRE(r.host.bridge().transport(engine::TransportCmd::Stop, 1.0));
+    r.run(4);
+    CHECK(position() == "001:01:01");
+}
+
 TEST_CASE("Frame area + engine: scene / pattern switches and the selection")
 {
     Rig r;
@@ -129,7 +185,6 @@ TEST_CASE("Frame area + engine: the saved selection and the arrangement")
     r.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPlayArrangement, base::Scope::project(), 1.0));
     REQUIRE(r.cmd("arranger.start", 1));
     CHECK_FALSE(r.cmd("arranger.start", 5));
-    r.host.bridge().transport(engine::TransportCmd::Play);
     r.run(32);
     const auto* a = static_cast<const gui::screens::ArrangerView*>(r.router.view("arranger"));
     REQUIRE(a != nullptr);
@@ -193,4 +248,29 @@ TEST_CASE("EngineHost: the unit's codec group maps PHONES, FILTER SEND and the f
     const app::EngineHost partial {10, 2, 44100.0, app::EngineHost::ChannelMap::UnitCodecs}; // no loop PCM
     CHECK(partial.outputPairs() == 5);
     CHECK(partial.inputChannels() == 2);
+}
+
+TEST_CASE("EngineHost: DJS-1000 sends the second pair to PHONES", "[app][engine][routing]")
+{
+    app::EngineHost djs {4, 2, 44100.0, app::EngineHost::ChannelMap::MainPhones};
+    CHECK(djs.outputPairs() == 2);
+    CHECK(djs.inputChannels() == 2);
+    auto& outputs = djs.engine().outputs();
+    CHECK(outputs.hasPhones());
+    outputs.setHeadphoneVolume(127.0f);
+    outputs.set(engine::mix::RoutingParam::Monitor, base::Scope::project(), 1.0f);
+
+    constexpr auto frames = engine::kBlockFrames;
+    std::array<float, frames> left {}, right {};
+    left.fill(0.25f);
+    right.fill(0.125f);
+    const std::array<const float*, 2> input {left.data(), right.data()};
+    std::array<std::array<float, frames>, 4> sound {};
+    const std::array<float*, 4> output {sound[0].data(), sound[1].data(), sound[2].data(), sound[3].data()};
+    for (int block = 0; block < 8; ++block)
+        djs.process({input, output, frames});
+    CHECK(sound[0].back() > sound[1].back());
+    CHECK(sound[1].back() > 0.0f);
+    CHECK(sound[2].back() == sound[0].back());
+    CHECK(sound[3].back() == sound[1].back());
 }

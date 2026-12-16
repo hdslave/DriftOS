@@ -47,6 +47,15 @@ double pulse(double nowMs) noexcept // 0 … 1 … 0 over kPulseMs, the same pha
     return 0.5 - 0.5 * std::cos(kTwoPi * std::fmod(std::max(0.0, nowMs), kPulseMs) / kPulseMs);
 }
 
+bool animating(const LampState& s, double nowMs) noexcept
+{
+    if (s.mode == LampMode::Flash && nowMs - s.sinceMs < kFlashMs)
+        return true;
+    const auto mode = s.mode == LampMode::Flash ? s.settle : s.mode;
+    return s.rgb != 0 && (mode == LampMode::BlinkSlow || mode == LampMode::BlinkFast ||
+                         (mode == LampMode::Pulse && s.level < 255));
+}
+
 int steadyLevel(const LampState& s, double nowMs) noexcept // every state but Flash, unscaled
 {
     switch (s.mode)
@@ -70,9 +79,8 @@ LampState faint(std::uint32_t rgb) noexcept { return {LampMode::Faint, rgb, 0}; 
 LampState lit(bool b, std::uint32_t rgb) noexcept { return b ? on(rgb) : LampState {}; }
 
 constexpr Control kModeKeys[] = {Control::PadModeTrack, Control::PadModeMute, Control::PadModeSlice, Control::PadModeScale};
-constexpr Control kBarKeys[] = {Control::Bar1, Control::Bar2, Control::Bar3, Control::Bar4};
-constexpr Control kBarPosition[] = {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
-                                    Control::BarPosition4};
+constexpr Control kBarLamps[] = {Control::BarPosition1, Control::BarPosition2, Control::BarPosition3,
+                                 Control::BarPosition4, Control::Bar1, Control::Bar2, Control::Bar3, Control::Bar4};
 constexpr int kStripLeds = 8;
 } // namespace
 
@@ -101,19 +109,23 @@ LampOutput resolve(const LampState& s, double nowMs, LampBrightness b) noexcept
     return {level == 0 ? 0u : rgb, static_cast<std::uint8_t>(level)};
 }
 
-void apply(const LampFrame& frame, double nowMs, LampBrightness b, hal::Panel& panel)
+bool apply(const LampFrame& frame, double nowMs, LampBrightness b, hal::Panel& panel)
 {
+    bool active = false;
     for (std::size_t i = 0; i < hal::kControlCount; ++i)
     {
         const auto c = static_cast<Control>(i);
         if (hal::info(c).lamp == hal::LampKind::None)
             continue;
-        const auto out = resolve(frame.lamps[i], nowMs, b);
+        const auto& state = frame.lamps[i];
+        active = active || animating(state, nowMs);
+        const auto out = resolve(state, nowMs, b);
         panel.setLamp(c, hal::Rgb {static_cast<std::uint8_t>(out.rgb >> 16), static_cast<std::uint8_t>(out.rgb >> 8),
                                    static_cast<std::uint8_t>(out.rgb)},
                       out.level);
     }
     panel.commitLamps();
+    return active;
 }
 
 void modeLamps(const ModeLamps& m, LampFrame& f) noexcept
@@ -135,6 +147,8 @@ void modeLamps(const ModeLamps& m, LampFrame& f) noexcept
                              Control::StripModeUser2};
     for (int i = 0; i < 4; ++i)
         f[modes[i]] = lit(static_cast<int>(m.stripMode) == i, lampcolour::white);
+    if (m.stripMode == StripMode::Scratch)
+        f[Control::StripModePitch] = {LampMode::BlinkFast, lampcolour::white, 0};
 }
 
 void stripLamps(std::uint8_t mask, LampFrame& f) noexcept
@@ -149,9 +163,10 @@ LampState padLamp(LampPadMode mode, const PadLamp& p) noexcept
     // lights like any other, so its mute shows on the pad too.
     if (mode == LampPadMode::Slice && ! p.inSlices)
         return {};
-    // Silent, no hit flash. Muted: off, soloed or not, unless MUTE LED BRIGHTNESS gives it a steady level (selected,
-    // soloed or hit alike); silenced only by another track's solo: the smallest light.
-    if (p.muted && p.mutedLevel == 0)
+    // Silent, no hit flash. Muted: off, unless MUTE LED BRIGHTNESS gives it a steady level (selected or hit alike) and
+    // no track is soloed; silenced only by another track's solo: the smallest light. Under a solo a muted pad stays
+    // dark whatever the setting, or FAINT would make a mute toggle there change neither the light nor the sound.
+    if (p.muted && (p.mutedLevel == 0 || p.anySolo))
         return {};
     if (p.muted && p.mutedLevel <= kFaintLevel) // FAINT: the light of a pad a solo silences
         return faint(p.rgb);
@@ -178,18 +193,24 @@ LampState padLamp(LampPadMode mode, const PadLamp& p) noexcept
     return base;
 }
 
-void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint32_t trackRgb, int playStep,
-                       LampFrame& f) noexcept
+void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint16_t motion,
+                       std::uint32_t trackRgb, int playStep, LampFrame& f) noexcept
 {
     for (std::size_t i = 0; i < trig.size(); ++i)
     {
+        const bool locks = (locked >> i & 1u) != 0;
         LampState s;
         switch (trig[i])
         {
-        case 1: s = on(trackRgb); break;
-        case 2: s = dim(trackRgb); break;
-        case 3: s = dim(lampcolour::white); break;
-        default: break;
+        case 1:
+        case 2:
+            s = locks ? LampState {LampMode::Pulse, trackRgb, 0, trig[i] == 1 ? kPulseSelectedLevel : kFaintLevel}
+                      : trig[i] == 1 ? on(trackRgb) : dim(trackRgb);
+            break;
+        default:
+            if ((motion >> i & 1u) != 0)
+                s = dim(lampcolour::white);
+            break;
         }
         if (playStep == static_cast<int>(i) + 1)
             s = on(lampcolour::white);
@@ -209,27 +230,47 @@ void slotStepLamps(std::span<const SlotState, 16> slots, std::span<const std::ui
         case SlotState::Recorded: s = dim(rgb[i]); break;
         case SlotState::Current: s = on(rgb[i]); break;
         case SlotState::Pending: s = {LampMode::BlinkSlow, rgb[i], 0}; break; // SCN-022: 2 Hz, the SCENE MANAGER's rate
+        case SlotState::Chained: s = dim(lampcolour::white); break;           // a pattern of the chain
         }
         f[hal::step(static_cast<int>(i) + 1)] = s;
     }
 }
 
-void lengthModeLamps(int bars, LampFrame& f) noexcept
+void lengthModeLamps(LampFrame& f) noexcept
 {
     for (int i = 1; i <= base::kPads; ++i)
         f[hal::step(i)] = on(lampcolour::white);
-    for (int i = 0; i < 4; ++i)
-        f[kBarKeys[i]] = lit(i < bars, lampcolour::blue);
 }
 
-void barLamps(int lengthBars, int shownBar, int playingBar, bool playing, double beatPhase, LampFrame& f) noexcept
+void trackLengthLamps(std::uint16_t inLoop, std::uint16_t ends, std::uint32_t trackRgb, LampFrame& f) noexcept
 {
-    for (int i = 0; i < 4; ++i)
+    for (int k = 0; k < base::kPads; ++k)
+        f[hal::step(k + 1)] = (ends >> k & 1u) != 0     ? on(lampcolour::white)
+                              : (inLoop >> k & 1u) != 0 ? on(trackRgb)
+                                                        : LampState {};
+}
+
+void barLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame& f) noexcept
+{
+    for (int bar = 1; bar <= base::kBarsPerPattern; ++bar)
     {
-        const int bar = i + 1;
-        const LampState key = bar == shownBar ? on(lampcolour::white) : dim(lampcolour::white);
-        f[kBarKeys[i]] = bar > lengthBars ? LampState {} : key;
-        f[kBarPosition[i]] = lit(playing && bar == playingBar && beatPhase < 0.5, lampcolour::green);
+        const auto lamp = kBarLamps[bar - 1];
+        const auto colour = bar <= 4 ? lampcolour::green : lampcolour::blue;
+        const bool active = bar == playingBar ? beatPhase < 0.5 : lengthMode ? bar <= lengthBars : bar == shownBar;
+        f[lamp] = lit(active, colour);
+    }
+}
+
+void stockBarLamps(int lengthBars, int shownBar, int playingBar, double beatPhase, bool lengthMode, LampFrame& f) noexcept
+{
+    for (int bar = 1; bar <= base::kStockBarsPerPattern; ++bar)
+    {
+        const auto position = kBarLamps[bar - 1], key = kBarLamps[base::kStockBarsPerPattern + bar - 1];
+        f[key] = bar > lengthBars ? LampState {}
+                 : lengthMode     ? on(lampcolour::blue)
+                 : bar == shownBar ? on(lampcolour::white)
+                                   : dim(lampcolour::white);
+        f[position] = lit(bar == playingBar && beatPhase < 0.5, lampcolour::green);
     }
 }
 } // namespace surface

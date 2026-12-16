@@ -388,38 +388,25 @@ std::size_t MemorySource::read(std::int64_t offset, void* dst, std::size_t n) no
 
 base::Result<std::unique_ptr<FileSource>> FileSource::open(const std::filesystem::path& file)
 {
-    std::error_code ec;
-    const auto size = std::filesystem::file_size(file, ec);
-    if (ec || ! std::filesystem::is_regular_file(file, ec))
-        return base::Error {"File not found", file.string()};
+    auto in = base::os::InputFile::open(file.string());
+    if (! in)
+        return in.error();
     std::unique_ptr<FileSource> f(new FileSource());
-    f->in_.open(file, std::ios::binary);
-    if (! f->in_)
-        return base::Error {"Cannot read the file", file.string()};
-    f->size_ = static_cast<std::int64_t>(size);
-    f->in_.read(reinterpret_cast<char*>(f->head_), static_cast<std::streamsize>(kHeadBytes));
-    f->headLen_ = static_cast<std::size_t>(std::max<std::streamsize>(0, f->in_.gcount()));
-    f->in_.clear();
+    f->in_ = std::move(in.value());
+    f->headLen_ = f->in_.read(0, f->head_, kHeadBytes);
     return f;
 }
 
 std::size_t FileSource::read(std::int64_t offset, void* dst, std::size_t n) noexcept
 {
-    if (offset < 0 || offset >= size_ || n == 0)
+    if (offset < 0 || offset >= in_.size() || n == 0)
         return 0;
-    if (static_cast<std::size_t>(offset) + n <= headLen_)
+    if (static_cast<std::uint64_t>(offset) < headLen_ && n <= headLen_ - static_cast<std::size_t>(offset))
     {
-        std::memcpy(dst, head_ + offset, n);
+        std::memcpy(dst, head_ + static_cast<std::size_t>(offset), n);
         return n;
     }
-    in_.clear();
-    in_.seekg(static_cast<std::streamoff>(offset));
-    if (! in_)
-        return 0;
-    in_.read(static_cast<char*>(dst), static_cast<std::streamsize>(n));
-    const auto got = in_.gcount();
-    in_.clear();
-    return got > 0 ? static_cast<std::size_t>(got) : 0;
+    return in_.read(offset, dst, n);
 }
 
 int bytesPerSample(PcmEncoding e) noexcept
@@ -452,13 +439,31 @@ base::Result<AudioFileInfo> probeAudio(ByteSource& s)
         return probeWav(s, fileSize);
     if (tagIs(h, "FORM") && (tagIs(h + 8, "AIFF") || tagIs(h + 8, "AIFC")))
         return probeAiff(s, fileSize, tagIs(h + 8, "AIFC"));
-    if (tagIs(h, "fLaC") || std::memcmp(h, "ID3", 3) == 0 ||
+    // ID3 can precede FLAC or MP3. The MP3 reader skips only one tag and needs its first frame
+    // for gapless playback. Give both probe and playback the same start, including after footers.
+    std::int64_t start = 0;
+    for (int tags = 0; std::memcmp(h, "ID3", 3) == 0; ++tags)
+    {
+        const auto* size = h + 6; // ID3v2 stores the length in four seven-bit bytes.
+        if (tags >= kMaxChunks || (be32(size) & 0x80808080u) != 0)
+            return damaged("invalid ID3 tags");
+        const auto body = (size[0] << 21) | (size[1] << 14) | (size[2] << 7) | size[3];
+        const auto bytes = 10 + body + ((h[5] & 0x10) ? 10 : 0);
+        if (bytes > fileSize - start || ! readAt(s, start + bytes, h, sizeof h))
+            return damaged("truncated ID3 tag or audio header");
+        start += bytes;
+    }
+    if (tagIs(h, "fLaC") || start != 0 ||
         (h[0] == 0xff && (h[1] & 0xe6) == 0xe2)) // MPEG sync, Layer III
     {
-        auto reader = CompressedAudio::open(s, tagIs(h, "fLaC") ? AudioContainer::Flac : AudioContainer::Mp3, true);
+        const auto type = tagIs(h, "fLaC") ? AudioContainer::Flac : AudioContainer::Mp3;
+        auto reader = CompressedAudio::open(s, type, true, start);
         if (! reader)
             return reader.error();
-        return reader.value()->info();
+        auto info = reader.value()->info();
+        info.dataOffset = start;
+        info.dataBytes = fileSize - start;
+        return info;
     }
     if (tagIs(h, "RIFX") || tagIs(h, "RF64"))
         return unsupported("RIFX/RF64");

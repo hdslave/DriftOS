@@ -9,13 +9,16 @@
 //            the current slice (SHIFT: vertical); a tap on the editor selects the slice under it; a tap on the
 //            overview moves the window; a pad hit in SLICE mode selects its slice (SliceView::lastPadSlice).
 //   strip    SLICE No. (1–N) · POSITION (moves the current slice's start, ‹ ›: coarse = frames / 128 per detent, SHIFT
-//            = 1 frame) · START · END (read-only frames, time sub-readout) · AREA (which 16 slices the pads play, ‹ ›).
-//            These are the screen's own columns (v1's UI-only slice.* view values), not parameters.
+//            = 1 frame) · START (the current slice's start frame, time sub-readout; turning it moves that start as
+//            POSITION does — slice 1's too, so its sound begins later and the frames before it are in no slice) · END
+//            (read-only frames, time sub-readout) · AREA (which 16 slices the pads play, ‹ ›) · PAD COLOR
+//            (AUTO or a palette override per slice). These columns use the screen's slice.* view values.
 // v2: the slices come from the "slices" view, the edits are UiCommands (setslice/Commands.md) — the domain applies
 // them as one undo step each, with the zero-crossing snap of coarse moves (SLC-006).
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 
+#include "gui/core/Columns.h"
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
@@ -38,7 +41,7 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kPlot {232, 152, 944, 360};
-constexpr int kMaxSlices = base::kStepsPerPattern; // up to 64 slices (SLC-001)
+constexpr int kMaxSlices = base::kSlices; // up to 64 slices (SLC-001)
 constexpr std::int64_t kCoarseDetents = 128;       // PLY-002: a POSITION detent = frames / 128
 constexpr float kMaxExactFrames = 16777215.0f;     // 2^24 − 1 (v1's slice.start / slice.end span)
 
@@ -62,11 +65,19 @@ constexpr ColumnSpec column(std::string_view label, float lo, float hi, int (*fo
     return c;
 }
 // The strip's columns (v1 core/params/catalogue/slice.cpp view values), keyed as v1 named them.
-constexpr std::string_view kKeys[] = {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area"};
+constexpr std::string_view kKeys[] = {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area",
+                                      "slice.colour"};
+ColumnSpec colourColumn()
+{
+    auto c = *columns::find("track.colour");
+    c.minValue = -1;
+    return c;
+}
 const ColumnSpec kColumns[] = {column("SLICE No.", 1, kMaxSlices, &formatInt), column("POSITION", -1, 1, &formatRelative),
                                column("START", 0, kMaxExactFrames, &formatInt),
-                               column("END", 0, kMaxExactFrames, &formatInt), column("AREA", -1, 1, &formatRelative)};
-constexpr float kDefaults[] = {1, 0, 0, 0, 0};
+                               column("END", 0, kMaxExactFrames, &formatInt), column("AREA", -1, 1, &formatRelative),
+                               colourColumn()};
+constexpr float kDefaults[] = {1, 0, 0, 0, 0, -1};
 
 class SetSliceBody final : public Widget, public RailOwner, public StripOwner
 {
@@ -94,7 +105,7 @@ public:
             return false;
         const auto* sl = host_->viewAs<SliceView>("slices");
         return host_->feeds().position(host_->state().selectedTrack) >= 0 ||
-               (sl != nullptr && sl->lastHitMs != seenHit_);
+               (sl != nullptr && sl->hitSerial != seenHit_);
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -122,6 +133,8 @@ public:
             st.disabled = v.frames <= 0 || ! v.canAdd;
         else if (index == 1)
             st.disabled = ! deletable(v, v.selected);
+        else if (index == 3)
+            st.disabled = v.frames <= 0;
     }
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
@@ -151,6 +164,8 @@ public:
             host_->open("slice.grid"); // GRID SLICE: 2 … 64 (the popup asks before discarding edited points, UI-296)
             return true;
         }
+        if (index == 3)
+            return host_->command({"slice.auto", v.track});
         return false;
     }
 
@@ -199,19 +214,26 @@ public:
             c.value = static_cast<float>(f);
             c.valueText = text_[k].data();
             c.subReadout = timeText(f, v.rate, sub_[k - 2]);
-            c.readOnly = true;
+            c.readOnly = column == 3; // START turns: it moves the slice's start (slice 1's too)
+            c.stepped = column == 2;
             break;
         }
+        case 5:
+            c.value = static_cast<float>(v.colour);
+            if (v.colour < 0)
+                c.valueText = "AUTO";
+            c.stepped = true;
+            break;
         default:
             break;
         }
     }
     long long stripSteps(int column, const ColumnSpec&, bool fine) const override
     {
-        if (column != 1 || fine)
+        if ((column != 1 && column != 2) || fine)
             return 0; // SLICE No. and AREA walk entry by entry
         const auto v = view();
-        return v.frames > 0 ? v.frames / coarseStep(v.frames) : 0; // POSITION: frames / 128 a detent
+        return v.frames > 0 ? v.frames / coarseStep(v.frames) : 0; // POSITION: frames / 128 a detent (zoomed: the window's)
     }
     bool stripTurn(int column, const ColumnSpec&, int detents, bool fine) override
     {
@@ -225,13 +247,16 @@ public:
             selected_ = std::clamp(v.selected + detents, 0, std::max(0, count - 1));
             return true;
         case 1:
+        case 2: // POSITION and START move the current slice's start (slice 1's too: its sound then begins later)
         {
             if (v.frames <= 0 || count == 0)
                 return true;
-            const std::int64_t target =
-                v.starts[static_cast<std::size_t>(v.selected)] + (fine ? 1 : coarseStep(v.frames)) * detents;
-            // the domain snaps a coarse move to a zero crossing within ±5 ms (SLC-006)
-            host_->command({fine ? "slice.moveFine" : "slice.move", v.track, v.selected,
+            const std::int64_t step = fine ? 1 : coarseStep(v.frames);
+            const std::int64_t target = v.starts[static_cast<std::size_t>(v.selected)] + step * detents;
+            // The domain snaps a coarse move to a zero crossing within ±5 ms (SLC-006); not a zoomed detent finer than
+            // that window, which the snap would turn into jumps.
+            const bool snap = ! fine && (zoomX_ <= 1.0 || static_cast<double>(step) >= v.rate * 0.01);
+            host_->command({snap ? "slice.move" : "slice.moveFine", v.track, v.selected,
                             static_cast<int>(std::clamp<std::int64_t>(target, 0, v.frames))});
             return true;
         }
@@ -245,8 +270,17 @@ public:
             }
             return true;
         }
+        case 5:
+            if (count > 0)
+            {
+                const int maxColour = static_cast<int>(kColumns[5].maxValue);
+                const int next = std::clamp(v.colour + detents, -1, maxColour);
+                if (next != v.colour)
+                    host_->command({"slice.setColour", v.track, v.selected, next});
+            }
+            return true;
         default:
-            return true; // START / END are readouts
+            return true; // END is a readout
         }
     }
 
@@ -278,6 +312,18 @@ public:
         m.zoomX = zoomX_;
         m.zoomY = zoomY_;
         m.zoomCentre = centre_;
+        // Zoomed, the window follows the current slice: when another is selected (SLICE No., a tap, a pad, ADD SLICE)
+        // or its start moves, it comes into view if it is not (a tap on the overview still moves the window).
+        if (count > 0)
+        {
+            const std::int64_t start = v.starts[static_cast<std::size_t>(v.selected)];
+            if (v.selected != followSlice_ || start != followStart_)
+            {
+                followSlice_ = v.selected;
+                followStart_ = start;
+                centre_ = m.zoomCentre = WaveformEditor::keepInView(m, start);
+            }
+        }
         return m;
     }
 
@@ -292,11 +338,15 @@ private:
         std::uint64_t edited = 0, deletable = 0;
         bool canAdd = false;
         int area = 0, lastArea = 0, areaStride = base::kPads, selected = 0;
+        int colour = -1;
     };
 
-    static std::int64_t coarseStep(std::int64_t frames) noexcept
+    // A coarse POSITION / START detent: 1/128 of the sample, zoomed 1/128 of the window shown (as SAMPLING EDIT).
+    std::int64_t coarseStep(std::int64_t frames) const noexcept
     {
-        return frames / kCoarseDetents > 1 ? frames / kCoarseDetents : 1;
+        const std::int64_t s = zoomX_ <= 1.0 ? frames / kCoarseDetents
+                                             : std::llround(static_cast<double>(frames) / (kCoarseDetents * zoomX_));
+        return s > 1 ? s : 1;
     }
     static bool deletable(const View& v, int k) noexcept
     {
@@ -310,7 +360,8 @@ private:
         v.sample = sampleOf(*host_, v.track + 1);
         v.frames = v.sample.empty() ? 0 : v.sample.frames;
         v.rate = v.sample.sampleRate > 0 ? v.sample.sampleRate : 44100.0;
-        if (const auto* sl = host_->viewAs<SliceView>("slices"); sl != nullptr && v.frames > 0)
+        const auto* sl = host_->viewAs<SliceView>("slices");
+        if (sl != nullptr && v.frames > 0)
         {
             v.starts = sl->starts.first(std::min<std::size_t>(sl->starts.size(), kMaxSlices));
             v.edited = sl->edited;
@@ -320,11 +371,11 @@ private:
             v.lastArea = sl->lastArea;
             v.areaStride = sl->areaStride;
             // A pad hit in SLICE mode selects its slice (SLICE No. "also set by hitting a pad").
-            if (sl->lastHitMs != seenHit_)
+            if (sl->hitSerial != seenHit_)
             {
                 if (sl->lastPadSlice >= 0)
                     selected_ = sl->lastPadSlice;
-                seenHit_ = sl->lastHitMs;
+                seenHit_ = sl->hitSerial;
             }
         }
         const int count = static_cast<int>(v.starts.size());
@@ -336,6 +387,8 @@ private:
             lastCount_ = count;
         }
         v.selected = std::clamp(selected_, 0, std::max(0, count - 1));
+        if (count > 0 && (sl->colourOverrides & (std::uint64_t {1} << v.selected)) != 0)
+            v.colour = sl->colours[static_cast<std::size_t>(v.selected)];
         return v;
     }
     std::int64_t playFrame(const View& v) const
@@ -393,10 +446,12 @@ private:
     }
 
     ScreenHost* host_;
-    double zoomX_ = 1, zoomY_ = 1, centre_ = 0.5;
-    mutable int selected_ = 0, lastCount_ = 0;
+    double zoomX_ = 1, zoomY_ = 1;
+    mutable double centre_ = 0.5;
+    mutable int selected_ = 0, lastCount_ = 0, followSlice_ = -1;
+    mutable std::int64_t followStart_ = -1;
     mutable bool selectNext_ = false;
-    mutable double seenHit_ = 0;
+    mutable std::uint64_t seenHit_ = 0;
     mutable bool focusSet_ = false;
     mutable std::array<std::int64_t, kMaxSlices + 1> points_ {};
     mutable std::array<std::array<char, 24>, 4> text_ {};
@@ -410,7 +465,8 @@ std::unique_ptr<Widget> makeSliceEditor(const ScreenSpec&, const BodyArgs& a)
 
 constexpr RailItemSpec kSliceRail[] = {{RailItemSpec::Kind::Button, "ADD SLICE"},
                                        {RailItemSpec::Kind::Button, "DELETE SLICE"},
-                                       {RailItemSpec::Kind::Button, "GRID SLICE"}};
+                                       {RailItemSpec::Kind::Button, "GRID SLICE"},
+                                       {RailItemSpec::Kind::Button, "AUTO SLICE"}};
 } // namespace
 
 void registerSetSlice(ScreenRegistry& screens, BodyRegistry& bodies)
@@ -424,6 +480,6 @@ void registerSetSlice(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kSliceRail,
                             .bodyComponent = "SliceEditor",
                             .strip = {"SET SLICE",
-                                      {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area", ""}}});
+                                      {"slice.selected", "slice.position", "slice.start", "slice.end", "slice.area", "slice.colour"}}});
 }
 } // namespace gui::screens

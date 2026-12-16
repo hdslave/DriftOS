@@ -3,6 +3,7 @@
 #include <dr_flac.h> // lint-ok: vendored FLAC decoder
 #include <dr_mp3.h> // lint-ok: vendored MP3 decoder
 
+#include <array>
 #include <limits>
 
 namespace services::library
@@ -12,19 +13,22 @@ namespace
 struct Cursor
 {
     ByteSource& source;
+    std::int64_t start;
     std::int64_t position = 0;
+
+    std::int64_t size() const noexcept { return source.size() - start; }
 
     static std::size_t read(void* user, void* dst, std::size_t bytes) noexcept
     {
         auto& c = *static_cast<Cursor*>(user);
-        const auto actual = c.source.read(c.position, dst, bytes);
+        const auto actual = c.source.read(c.start + c.position, dst, bytes);
         c.position += static_cast<std::int64_t>(actual);
         return actual;
     }
 
     static bool seek(Cursor& c, int offset, std::int64_t base) noexcept
     {
-        if (static_cast<std::int64_t>(offset) < -base || static_cast<std::int64_t>(offset) > c.source.size() - base)
+        if (static_cast<std::int64_t>(offset) < -base || static_cast<std::int64_t>(offset) > c.size() - base)
             return false;
         c.position = base + offset;
         return true;
@@ -33,13 +37,13 @@ struct Cursor
     static drflac_bool32 seekFlac(void* user, int offset, drflac_seek_origin origin) noexcept
     {
         auto& c = *static_cast<Cursor*>(user);
-        return seek(c, offset, origin == DRFLAC_SEEK_CUR ? c.position : (origin == DRFLAC_SEEK_END ? c.source.size() : 0));
+        return seek(c, offset, origin == DRFLAC_SEEK_CUR ? c.position : (origin == DRFLAC_SEEK_END ? c.size() : 0));
     }
 
     static drmp3_bool32 seekMp3(void* user, int offset, drmp3_seek_origin origin) noexcept
     {
         auto& c = *static_cast<Cursor*>(user);
-        return seek(c, offset, origin == DRMP3_SEEK_CUR ? c.position : (origin == DRMP3_SEEK_END ? c.source.size() : 0));
+        return seek(c, offset, origin == DRMP3_SEEK_CUR ? c.position : (origin == DRMP3_SEEK_END ? c.size() : 0));
     }
 
     template <typename Int>
@@ -55,9 +59,13 @@ constexpr int kCountBlockFrames = 4096;
 class Flac final : public CompressedAudio
 {
 public:
-    explicit Flac(ByteSource& source) : cursor_{source}
+    Flac(ByteSource& source, std::int64_t start) : cursor_{source, start}
     {
         stream_ = drflac_open(Cursor::read, Cursor::seekFlac, Cursor::tell<drflac_int64>, &cursor_, nullptr);
+    }
+    bool seek(std::int64_t frame) noexcept override
+    {
+        return frame >= 0 && drflac_seek_to_pcm_frame(stream_, static_cast<drflac_uint64>(frame));
     }
     ~Flac() override
     {
@@ -96,9 +104,24 @@ private:
 class Mp3 final : public CompressedAudio
 {
 public:
-    explicit Mp3(ByteSource& source) : cursor_{source}
+    Mp3(ByteSource& source, std::int64_t start) : cursor_{source, start}
     {
         ready_ = drmp3_init(&stream_, Cursor::read, Cursor::seekMp3, Cursor::tell<drmp3_int64>, nullptr, &cursor_, nullptr) != 0;
+    }
+    bool seek(std::int64_t frame) noexcept override
+    {
+        if (frame < 0)
+            return false;
+        if (! indexed_)
+        {
+            // Reverse walks backwards in blocks. Avoid decoding from the start for each block.
+            auto count = static_cast<drmp3_uint32>(points_.size());
+            if (! drmp3_calculate_seek_points(&stream_, &count, points_.data()) ||
+                ! drmp3_bind_seek_table(&stream_, count, points_.data()))
+                return false;
+            indexed_ = true;
+        }
+        return drmp3_seek_to_pcm_frame(&stream_, static_cast<drmp3_uint64>(frame));
     }
     ~Mp3() override
     {
@@ -129,22 +152,26 @@ public:
 private:
     Cursor cursor_;
     drmp3 stream_ {};
+    std::array<drmp3_seek_point, 256> points_ {};
+    bool indexed_ = false;
     bool ready_ = false;
 };
 } // namespace
 
 base::Result<std::unique_ptr<CompressedAudio>> CompressedAudio::open(ByteSource& source, AudioContainer type,
-                                                                    bool countFrames)
+                                                                    bool countFrames, std::int64_t dataOffset)
 {
+    if (dataOffset < 0 || dataOffset >= source.size())
+        return base::Result<std::unique_ptr<CompressedAudio>>::failure("Invalid audio offset");
     if (type == AudioContainer::Flac)
     {
-        auto reader = std::make_unique<Flac>(source);
+        auto reader = std::make_unique<Flac>(source, dataOffset);
         if (reader->inspect(countFrames))
             return std::unique_ptr<CompressedAudio>(std::move(reader));
     }
     if (type == AudioContainer::Mp3)
     {
-        auto reader = std::make_unique<Mp3>(source);
+        auto reader = std::make_unique<Mp3>(source, dataOffset);
         if (reader->inspect(countFrames))
             return std::unique_ptr<CompressedAudio>(std::move(reader));
     }

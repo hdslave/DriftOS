@@ -1,10 +1,12 @@
 #include "domain/MidiImport.h"
 #include "edit/CommandBus.h"
+#include "base/Limits.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <iterator>
+#include <utility>
 
 namespace
 {
@@ -13,6 +15,13 @@ constexpr unsigned char kChord[] {
     'M', 'T', 'r', 'k', 0, 0, 0, 17,
     0, 0x90, 60, 100, 0, 67, 90,
     96, 60, 0, 0, 67, 0, 0, 0xff, 0x2f, 0
+};
+// Note 60 at step 0 and note 62 at step 64 (bar 5): 96 ticks a beat, four steps a beat.
+constexpr unsigned char kBarFive[] {
+    'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96,
+    'M', 'T', 'r', 'k', 0, 0, 0, 18,
+    0, 0x90, 60, 100, 0x60, 60, 0,
+    0x8B, 0x20, 62, 100, 0x60, 62, 0, 0, 0xff, 0x2f, 0
 };
 }
 
@@ -57,4 +66,31 @@ TEST_CASE("SMF truncation leaves the destination and undo history intact", "[mid
     const auto bytes = std::as_bytes(std::span{kChord}).first(std::size(kChord) - 1);
     CHECK_FALSE(domain::importMidiFile(bus, bytes, 0, 0, 0));
     CHECK_FALSE(bus.undo());
+}
+
+TEST_CASE("SMF import fills the steps BAR MODE plays: 64 a pattern in 4 BARS", "[midi-import][bar-mode]")
+{
+    const auto run = [](int maxSteps) {
+        auto project = model::newProject();
+        auto& scene = project->scenes[0];
+        scene.tracks[1].type = model::TrackType::Midi;
+        scene.patterns[0].length = base::kStepsPerPattern; // made in 8 BARS
+        scene.patterns[1].length = base::kStepsPerPattern;
+        edit::CommandBus bus(std::move(project));
+        const auto imported = domain::importMidiFile(bus, std::as_bytes(std::span{kBarFive}), 0, 0, 1, maxSteps);
+        REQUIRE(imported);
+        return std::pair {imported.value(), bus.project().scenes[0]};
+    };
+    const auto [eight, eightScene] = run(base::kStepsPerPattern);
+    CHECK(eight.patterns == 1);
+    CHECK(eightScene.patterns[0].cells[1][0].trig == model::Trig::Full);
+    CHECK(eightScene.patterns[0].cells[1][64].trig == model::Trig::Full);
+
+    const auto [four, fourScene] = run(64);
+    CHECK(four.patterns == 2);
+    CHECK(four.notes == 2);
+    CHECK(fourScene.patterns[0].cells[1][0].trig == model::Trig::Full);
+    CHECK(fourScene.patterns[0].cells[1][64].trig != model::Trig::Full); // would be silent in 4 BARS
+    CHECK(fourScene.patterns[1].cells[1][0].trig == model::Trig::Full);
+    CHECK(fourScene.patterns[0].length == base::kStepsPerPattern); // the stored length is not touched
 }

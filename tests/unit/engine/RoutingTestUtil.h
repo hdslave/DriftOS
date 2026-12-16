@@ -85,6 +85,7 @@ struct ChainRig
         for (int t = 0; t < engine::kTracks; ++t)
             for (int i = 0; i < kN; ++i)
                 b->track[static_cast<std::size_t>(t)].l[i] = b->track[static_cast<std::size_t>(t)].r[i] = value(t, i);
+        mixer->setMainExcluded(stage->directTracks());
         mixer->processTracks(*b, hooks);
         mixer->processSend(*b, hooks);
         stage->monitor(*b, *mixer);

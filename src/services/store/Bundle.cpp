@@ -1,8 +1,10 @@
 #include "services/store/Bundle.h"
 
+#include "base/Sha256.h"
 #include "base/os/Cpu.h"
 #include "base/os/File.h"
 #include "base/os/Thread.h"
+#include "model/MusicTime.h"
 #include "services/store/AtomicWriter.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <atomic>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <system_error>
 
 namespace services::store
@@ -22,6 +25,8 @@ namespace
 constexpr std::string_view kManifest = "manifest.cbor";
 constexpr std::string_view kProjectChunk = "project.cbor";
 constexpr int kScenesTag = 3; // Project::scenes in fields.def
+constexpr int kStockMixerLocksTag = 16; // Scene::stockMixerLocks in fields.def
+constexpr int kStockOffsetsTag = 17;    // Scene::stockOffsets in fields.def
 constexpr std::array kAssetFolders {"samples", "source"};
 
 struct ChunkEntry
@@ -47,6 +52,29 @@ struct Manifest
     }
 };
 
+// A lock the importers before kStockMixerLockImporter read from the other word: VOLUME or SEND AMOUNT on a track the
+// importer reads with its SAMPLE table (not MIDI or AS-1).
+bool mixerLock(const model::StepLock& lock, const model::Scene& kinds) noexcept
+{
+    if (lock.slot != model::LockSlot::Volume && lock.slot != model::LockSlot::SendAmount)
+        return false;
+    if (lock.track >= kinds.tracks.size())
+        return false;
+    const auto type = kinds.tracks[lock.track].type;
+    return type != model::TrackType::Midi && type != model::TrackType::As1;
+}
+
+// A scene with a trigger or a lock in any pattern: its chunk is larger than an empty scene's already.
+bool holdsSteps(const model::Scene& scene) noexcept
+{
+    return std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const model::Pattern& pattern) {
+        const auto stepped = [](const auto& track) {
+            return std::any_of(track.begin(), track.end(), [](const auto& cell) { return cell != model::StepCell {}; });
+        };
+        return ! pattern.locks.empty() || std::any_of(pattern.cells.begin(), pattern.cells.end(), stepped);
+    });
+}
+
 cbor::Value entryValue(const ChunkEntry& e)
 {
     cbor::Value v = e.raw.isMap() ? e.raw : cbor::Value(cbor::Map {});
@@ -68,7 +96,7 @@ base::Result<Manifest> readManifest(const fs::path& bundle)
     const auto& root = v.value();
     const auto* format = root.find(1);
     if (format == nullptr || format->asText() != kBundleFormat)
-        return base::Result<Manifest>::failure("This is not a freesp16 project", (bundle / kManifest).string());
+        return base::Result<Manifest>::failure("This project bundle uses an unsupported format", (bundle / kManifest).string());
     Manifest m;
     m.schema = static_cast<int>(root.find(2) ? root.find(2)->asInt() : 0);
     m.app = root.find(3) ? root.find(3)->asText() : std::string();
@@ -99,6 +127,12 @@ struct Chunk
 };
 } // namespace
 
+bool writtenByThisApp(const cbor::Value& entry) noexcept
+{
+    const auto* writer = entry.isMap() ? entry.find(kEntryWriterKey) : nullptr;
+    return writer != nullptr && writer->isText() && writer->asText() == kWriter;
+}
+
 std::uint32_t crc32c(std::span<const std::byte> bytes) noexcept
 {
     static const auto table = []
@@ -126,8 +160,104 @@ std::string sceneChunkName(int scene)
     return name;
 }
 
-Result<void> saveBundle(const model::Project& project, const fs::path& bundle, const SaveOptions& options)
+namespace
 {
+constexpr std::string_view kOffsetKey = "seq.offset"; // OFF SET's key (params/catalogue.def), for its motion lanes
+} // namespace
+
+bool holdsOffsets(const model::Scene& scene) noexcept
+{
+    const auto offset = [](const model::StepCell& cell) { return cell.offset != 0; };
+    const auto trackOffset = [](const model::Track& t) {
+        return t.seq.offset != 0 || std::any_of(t.motion.begin(), t.motion.end(), [](const model::MotionLane& l) {
+                   return l.param == kOffsetKey && ! l.points.empty();
+               });
+    };
+    return std::any_of(scene.tracks.begin(), scene.tracks.end(), trackOffset) ||
+           std::any_of(scene.patterns.begin(), scene.patterns.end(), [&](const model::Pattern& pattern) {
+               return std::any_of(pattern.locks.begin(), pattern.locks.end(),
+                                  [](const model::StepLock& l) { return l.slot == model::LockSlot::Offset; }) ||
+                      std::any_of(pattern.cells.begin(), pattern.cells.end(), [&](const auto& track) {
+                          return std::any_of(track.begin(), track.end(), offset);
+                      });
+           });
+}
+
+bool convertOffsetsFrom24ths(model::Scene& scene) noexcept
+{
+    using model::musictime::offsetFrom24ths;
+    bool any = false;
+    for (auto& track : scene.tracks)
+    {
+        if (track.seq.offset != 0)
+        {
+            track.seq.offset = static_cast<int>(offsetFrom24ths(track.seq.offset));
+            any = true;
+        }
+        for (auto& lane : track.motion)
+            if (lane.param == kOffsetKey)
+                for (auto& point : lane.points)
+                    if (point.value != 0.0)
+                    {
+                        point.value = offsetFrom24ths(point.value);
+                        any = true;
+                    }
+    }
+    for (auto& pattern : scene.patterns)
+    {
+        for (auto& lock : pattern.locks)
+            if (lock.slot == model::LockSlot::Offset && lock.value != 0.0)
+            {
+                lock.value = offsetFrom24ths(lock.value);
+                any = true;
+            }
+        for (auto& track : pattern.cells)
+            for (auto& cell : track)
+                if (cell.offset != 0)
+                {
+                    cell.offset = static_cast<std::int8_t>(offsetFrom24ths(cell.offset));
+                    any = true;
+                }
+    }
+    return any;
+}
+
+bool importedBeforeStockMixerLocks(const model::Project& project) noexcept
+{
+    return project.origin.format == "sp16-prj" && project.origin.importer < kStockMixerLockImporter;
+}
+
+bool swapStockMixerLocks(model::Scene& scene, const model::Scene& kinds)
+{
+    using enum model::LockSlot;
+    bool any = false;
+    for (auto& pattern : scene.patterns)
+    {
+        bool swapped = false;
+        for (auto& lock : pattern.locks)
+            if (mixerLock(lock, kinds))
+            {
+                lock.slot = lock.slot == Volume ? SendAmount : Volume; // the two allow the same end modes (LockEnds.h)
+                swapped = true;
+            }
+        if (swapped)
+            std::sort(pattern.locks.begin(), pattern.locks.end(), model::StepLock::before);
+        any = any || swapped;
+    }
+    return any;
+}
+
+std::string bundleManifestId(const fs::path& bundle)
+{
+    const auto manifest = base::os::readFile((bundle / kManifest).string(), 1 << 20);
+    return manifest ? base::Sha256::contentId(manifest.value()) : std::string {};
+}
+
+Result<void> saveBundle(const model::Project& project, const fs::path& bundle, const SaveOptions& options,
+                        bool* installed)
+{
+    if (installed != nullptr)
+        *installed = false;
     // What the bundle holds now: chunks that are not dirty are carried over (when they are really there).
     Manifest old;
     bool haveOld = false;
@@ -150,8 +280,31 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
                           cbor::encode(toCbor<model::Project, kScenesTag>(project))});
     for (int s = 0; s < base::kScenes; ++s)
         if (options.dirty.scenes.test(static_cast<std::size_t>(s)) || ! carried(sceneChunkName(s)))
-            chunks.push_back({sceneChunkName(s), kSceneSchema,
-                              cbor::encode(toCbor(project.scenes[static_cast<std::size_t>(s)]))});
+        {
+            const auto& scene = project.scenes[static_cast<std::size_t>(s)];
+            // A four-bar scene keeps its original schema. Older builds open scenes with eight-bar data read-only.
+            const bool extended = std::any_of(scene.patterns.begin(), scene.patterns.end(), [](const auto& pattern) {
+                constexpr int kFourBarSteps = 4 * base::kStepsPerBar;
+                return pattern.hasSequenceAfter(kFourBarSteps);
+            });
+            // An older stock import's scene with steps says it holds the unit's reading, so a lock an older build adds
+            // to it later (they keep the field through their saves) is not converted. An empty scene stays its
+            // default size (the project list counts scenes by size) and has nothing to convert.
+            const bool marked = importedBeforeStockMixerLocks(project) && holdsSteps(scene);
+            // A scene with an OFF SET says it counts 1/48 step, so the next open does not convert it again. A scene
+            // without one keeps its size and has nothing to convert.
+            const bool offsets = holdsOffsets(scene);
+            auto value = toCbor(scene); // the field itself, not a copy of the scene (a save thread's stack is small)
+            std::erase_if(value.map(), [](const auto& field) {
+                return field.first.isInt() &&
+                       (field.first.asInt() == kStockMixerLocksTag || field.first.asInt() == kStockOffsetsTag);
+            });
+            if (marked)
+                value.set(kStockMixerLocksTag, cbor::Value(true));
+            if (offsets)
+                value.set(kStockOffsetsTag, cbor::Value(true));
+            chunks.push_back({sceneChunkName(s), extended ? kSceneSchema : 1, cbor::encode(value)});
+        }
 
     // A first save into a folder that does not exist yet (Projects/ on a new stick): create it, durably.
     if (const auto parent = bundle.parent_path(); ! parent.empty() && ! fs::is_directory(parent))
@@ -165,7 +318,8 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             return Result<void>::failure("Could not create " + parent.string(), ec.message());
         // Each new directory's entry, from the deepest up to the one that existed.
         for (auto p = parent; p != existing && ! p.empty(); p = p.parent_path())
-            (void) base::os::syncDirectory(p.parent_path().string());
+            if (auto synced = base::os::syncDirectory(p.parent_path().string()); ! synced)
+                return Result<void>::failure("Could not create " + parent.string(), synced.error().detail);
     }
 
     AtomicWriter writer(bundle);
@@ -178,7 +332,10 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     {
         if (auto r = writer.writeFile(c.file, view(c.bytes)); ! r)
             return r;
-        entries.push_back({c.file, c.schema, c.bytes.size(), crc32c(view(c.bytes)), {}});
+        cbor::Value mark(cbor::Map {}); // a chunk carried over keeps its entry as it was (above), marked or not
+        mark.set(kEntryWriterKey, kWriter);
+        mark.set(kEntryWriterRevisionKey, kWriterRevision);
+        entries.push_back({c.file, c.schema, c.bytes.size(), crc32c(view(c.bytes)), std::move(mark)});
     }
     for (const auto& [file, bytes] : options.extraFiles)
         if (auto r = writer.writeFile(file, view(bytes)); ! r)
@@ -191,25 +348,33 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
             if (! rewritten && fs::exists(bundle / e.file))
                 entries.push_back(e); // unchanged, or a newer build's chunk: kept as it is
         }
+    // The folders a save rebuilds (plugins/: the states the project names) hold exactly their files.
+    for (const auto& folder : options.folders)
+        for (const auto& [file, source] : folder.files)
+            if (auto r = writer.linkIn(fs::path(folder.name) / file, source); ! r)
+                return r;
     // Ordinary saves keep the bundle's assets. SAVE AS takes samples and import files from the open project.
-    if (auto r = writer.carryOver(bundle,
-                                  [&](const fs::path& rel)
-                                  {
-                                      const auto name = rel.generic_string();
-                                      if (name == kManifest)
-                                          return true;
-                                      if (options.copyAssetsFrom &&
-                                          std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
-                                                      [&](const char* folder) { return *rel.begin() == folder; }))
-                                          return true;
-                                      for (const auto& extra : options.extraFiles)
-                                          if (extra.first == name)
-                                              return true;
-                                      return std::any_of(chunks.begin(), chunks.end(),
-                                                         [&](const Chunk& c) { return c.file == name; });
-                                  });
-        ! r)
+    const auto written = [&](const fs::path& rel)
+    {
+        const auto name = rel.generic_string();
+        if (name == kManifest)
+            return true;
+        if (options.copyAssetsFrom && std::any_of(kAssetFolders.begin(), kAssetFolders.end(),
+                                                  [&](const char* folder) { return *rel.begin() == folder; }))
+            return true;
+        for (const auto& folder : options.folders) // rebuilt above
+            if (! rel.empty() && *rel.begin() == folder.name)
+                return true;
+        for (const auto& extra : options.extraFiles)
+            if (extra.first == name)
+                return true;
+        return std::any_of(chunks.begin(), chunks.end(), [&](const Chunk& c) { return c.file == name; });
+    };
+    if (auto r = writer.carryOver(bundle, written); ! r)
         return r;
+    if (options.copyFrom)
+        if (auto r = writer.copyOver(*options.copyFrom, written); ! r)
+            return r;
 
     cbor::Value manifest(cbor::Map {});
     manifest.set(1, kBundleFormat);
@@ -223,13 +388,17 @@ Result<void> saveBundle(const model::Project& project, const fs::path& bundle, c
     const auto manifestBytes = cbor::encode(manifest);
     if (auto r = writer.writeFile(std::string(kManifest), view(manifestBytes)); ! r)
         return r;
-    return writer.commit();
+    auto result = writer.commit();
+    if (installed != nullptr)
+        *installed = writer.installed();
+    return result;
 }
 
 Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& options)
 {
     OpenedProject out;
-    out.recovery = AtomicWriter::recover(bundle).actions; // an interrupted save of this bundle is finished first
+    if (options.recover)
+        out.recovery = AtomicWriter::recover(bundle).actions; // an interrupted save of this bundle is finished first
     auto manifest = readManifest(bundle);
     if (! manifest)
         return base::Result<OpenedProject>::failure(manifest.error().message, manifest.error().detail);
@@ -237,7 +406,7 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     const auto newer = [&](const std::string& what)
     {
         if (! out.readOnly)
-            out.readOnly = true, out.readOnlyReason = "This project was saved by a newer freesp16 (" +
+            out.readOnly = true, out.readOnlyReason = "This project was saved by a newer version (" +
                                                       (m.app.empty() ? std::string("unknown version") : m.app) +
                                                       "): it opens read-only (" + what + ")";
     };
@@ -248,19 +417,25 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
     // back to palette colour 0 is stored as "nothing", and must not reopen with newProject()'s colour).
     out.project = std::make_unique<model::Project>();
 
-    // One chunk into its target, with its own report (chunks decode in parallel).
+    // One chunk into its target, with its own report (chunks decode in parallel). A chunk without this app's writer mark
+    // goes to the adapter first (services/universal): its bytes are kept and decoded again once the adapter has seen
+    // every such chunk and decided what wrote them, so no more than one chunk's tree is held per thread.
     struct Part
     {
         DecodeReport report;
         std::string newer; // the chunk's schema is newer than this build
+        cbor::Bytes held;  // a foreign chunk's bytes, for the second pass
+        bool foreign = false;
+        bool validUnmarked = false;
     };
-    const auto load = [&](std::string_view file, int knownSchema, const std::string& path, auto& target, Part& part)
+    const auto read = [&](std::string_view file, int knownSchema, const std::string& path,
+                          Part& part) -> std::optional<cbor::Value>
     {
         const auto* e = m.find(file);
         if (e == nullptr)
         {
             part.report.warn(path, std::string(file) + " is missing (defaults kept)");
-            return;
+            return std::nullopt;
         }
         if (e->schema > knownSchema)
             part.newer = std::string(file) + " schema " + std::to_string(e->schema);
@@ -268,46 +443,123 @@ Result<OpenedProject> openBundle(const fs::path& bundle, const OpenOptions& opti
         if (! bytes)
         {
             part.report.warn(path, std::string(file) + " cannot be read (defaults kept): " + bytes.error().detail);
-            return;
+            return std::nullopt;
         }
         if (bytes.value().size() != e->size || crc32c(bytes.value()) != e->crc)
+        {
+            if (! options.salvageChecksumMismatch)
+            {
+                part.report.warn(path, std::string(file) + " does not match its checksum (defaults kept)");
+                return std::nullopt;
+            }
             part.report.warn(path, std::string(file) + " does not match its checksum (damaged)");
+        }
         auto v = cbor::decode(bytes.value());
         if (! v)
         {
             part.report.warn(path, std::string(file) + " is damaged (defaults kept): " + v.error().detail);
-            return;
+            return std::nullopt;
         }
+        const bool unmarked = ! writtenByThisApp(e->raw);
+        // An intact chunk copied from another app can use a different type for a known field
+        // (for example, track lengths). Keep reporting those fields without blocking a no-edit save.
+        part.validUnmarked = unmarked && v.value().isMap() && part.report.damaged == 0;
+        if (options.adapter != nullptr && unmarked)
+        {
+            part.foreign = true;
+            part.held = std::move(bytes.value());
+        }
+        return std::move(v.value());
+    };
+    const auto load = [&](int chunk, std::string_view file, int knownSchema, const std::string& path, auto& target,
+                          Part& part)
+    {
+        auto v = read(file, knownSchema, path, part);
+        if (! v)
+            return;
+        if (part.foreign)
+            options.adapter->observe(chunk, *v);
+        else
+        {
+            if (options.adapter != nullptr)
+                options.adapter->marked(chunk);
+            fromCbor(*v, target, part.report, path);
+        }
+    };
+    const auto convert = [&](int chunk, const std::string& path, auto& target, Part& part)
+    {
+        if (! part.foreign)
+            return;
+        auto v = cbor::decode(part.held);
+        part.held = {};
+        if (! v)
+            return; // decoded once already: cannot fail
+        options.adapter->convert(chunk, v.value());
         fromCbor(v.value(), target, part.report, path);
     };
 
     // project.cbor first (it is small), then the scenes, each into its own Scene, on up to `threads` threads.
     std::array<Part, 1 + base::kScenes> parts {};
-    load(kProjectChunk, kProjectSchema, "", *out.project, parts[0]);
-    std::atomic<int> next {0};
-    const auto work = [&]
+    load(-1, kProjectChunk, kProjectSchema, "", *out.project, parts[0]);
+    const auto sceneLoop = [&](auto&& each)
     {
-        for (int s; (s = next.fetch_add(1)) < base::kScenes;)
-            load(sceneChunkName(s), kSceneSchema, "scenes[" + std::to_string(s) + "]",
-                 out.project->scenes[static_cast<std::size_t>(s)], parts[static_cast<std::size_t>(s) + 1]);
+        std::atomic<int> next {0};
+        const auto work = [&]
+        {
+            for (int s; (s = next.fetch_add(1)) < base::kScenes;)
+                each(s, "scenes[" + std::to_string(s) + "]", out.project->scenes[static_cast<std::size_t>(s)],
+                     parts[static_cast<std::size_t>(s) + 1]);
+        };
+        const int threads = std::clamp(options.threads > 0 ? options.threads : base::os::coreCount(), 1, 4);
+        std::vector<base::os::Thread> helpers;
+        for (int i = 1; i < threads; ++i)
+            if (auto t = base::os::Thread::start({.name = "open"}, work))
+                helpers.push_back(std::move(t.value()));
+        work();
+        for (auto& h : helpers)
+            h.join();
     };
-    const int threads = std::clamp(options.threads > 0 ? options.threads : base::os::coreCount(), 1, 4);
-    std::vector<base::os::Thread> helpers;
-    for (int i = 1; i < threads; ++i)
-        if (auto t = base::os::Thread::start({.name = "open"}, work))
-            helpers.push_back(std::move(t.value()));
-    work();
-    for (auto& h : helpers)
-        h.join();
-
-    for (auto& part : parts)
+    sceneLoop([&](int s, const std::string& path, model::Scene& scene, Part& part)
+              { load(s, sceneChunkName(s), kSceneSchema, path, scene, part); });
+    const bool anyForeign = std::any_of(parts.begin(), parts.end(), [](const Part& p) { return p.foreign; });
+    if (anyForeign)
     {
-        if (! part.newer.empty())
-            newer(part.newer);
-        for (auto& w : part.report.warnings)
-            if (out.report.warnings.size() < 200)
-                out.report.warnings.push_back(std::move(w));
-        out.report.unknownFields += part.report.unknownFields;
+        options.adapter->decide();
+        convert(-1, "", *out.project, parts[0]);
+        sceneLoop([&](int s, const std::string& path, model::Scene& scene, Part& part) { convert(s, path, scene, part); });
+    }
+    // Schema 1 kept SWING as 50–75 (50 = straight, the default, so never stored): now the shown 0–75.
+    if (const auto* e = m.find(kProjectChunk); e != nullptr && e->schema < 2)
+    {
+        auto& swing = out.project->settings.swing;
+        if (swing != 0 && (swing < 50 || swing > 75))
+            parts[0].report.warn("settings.swing", "invalid legacy swing (limited to 50–75)");
+        swing = 2 * (std::clamp(swing, 50, 75) - 50);
+    }
+    if (anyForeign)
+        options.adapter->finish(*out.project);
+
+    for (std::size_t i = 0; i < parts.size(); ++i)
+    {
+        if (! parts[i].newer.empty())
+            newer(parts[i].newer);
+        out.damagedChunks.set(i, parts[i].report.damaged > 0 && ! parts[i].validUnmarked);
+        out.unknownValues[i] = parts[i].report.unknownValues;
+        out.report.merge(std::move(parts[i].report));
+    }
+    // An older stock import's scenes as the unit reads them: a scene saved without the mark converts at every open
+    // until this build saves it.
+    const bool older = importedBeforeStockMixerLocks(*out.project);
+    for (auto& scene : out.project->scenes)
+    {
+        if (older && ! scene.stockMixerLocks)
+            swapStockMixerLocks(scene, scene);
+        scene.stockMixerLocks = false;
+        // An earlier build's OFF SET values, in 1/24 step: a scene saved without the mark converts at every open
+        // until this build saves it.
+        if (! scene.stockOffsets)
+            convertOffsetsFrom24ths(scene);
+        scene.stockOffsets = false;
     }
     return out;
 }

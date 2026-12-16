@@ -26,6 +26,11 @@ constexpr IconPart kReverb[] = {{K::Disc, {}, 4.5, 12, 1.75},
                                 {K::Arc, {}, 4.5, 12, 6, -48, 48, 0.9f},
                                 {K::Arc, {}, 4.5, 12, 11, -45, 45, 0.6f},
                                 {K::Arc, {}, 4.5, 12, 16, -40, 40, 0.35f}};
+// reverse reverb: the reflections build toward the source
+constexpr IconPart kReverseReverb[] = {{K::Disc, {}, 19.5, 12, 1.75},
+                                       {K::Arc, {}, 19.5, 12, 6, 132, 228, 0.9f},
+                                       {K::Arc, {}, 19.5, 12, 11, 135, 225, 0.6f},
+                                       {K::Arc, {}, 19.5, 12, 16, 140, 220, 0.35f}};
 // chorus: three overlapping voices
 constexpr IconPart kChorus[] = {
     {K::Circle, {}, 8, 12, 5.5}, {K::Circle, {}, 12, 12, 5.5, 0, 0, 0.7f}, {K::Circle, {}, 16, 12, 5.5, 0, 0, 0.45f}};
@@ -59,7 +64,7 @@ constexpr IconPart kDucker[] = {{K::Path, "M 7 3 V 21", {}, 0, 0, 0, 0, 0.4f},
 constexpr IconPart kVpitch[] = {
     {K::Path, "M 2 19 L 9.5 6 V 19 L 17 6 V 19 L 22 10.5"},
     {K::Path, "M 2 12.5 L 5.75 6 V 19 L 13.25 6 V 19 L 20.75 6 V 19", {}, 0, 0, 0, 0, 0.35f}};
-// The effects from tristantinus's SP-16 APP (hdslaveOS's own drawings):
+// The effects from tristantinus's SP-16 APP (DriftOS's own drawings):
 // limiter: a signal pushed up against a brick wall (the ceiling it never crosses)
 constexpr IconPart kLimiter[] = {{K::Path, "M 18 3 V 21"},
                                  {K::Path, "M 21 3 V 21", {}, 0, 0, 0, 0, 0.4f},
@@ -93,6 +98,39 @@ constexpr IconPart kTapeecho[] = {{K::Circle, {}, 7, 10, 4},
                                   {K::Disc, {}, 7, 10, 1.2f},
                                   {K::Disc, {}, 17, 10, 1.2f},
                                   {K::Path, "M 3 10 V 19 H 21 V 10", {}, 0, 0, 0, 0, 0.5f}};
+// platereverb: a plate hung on two wires, ringing out from where it is struck
+constexpr IconPart kPlatereverb[] = {{K::Path, "M 7 2.5 V 7 M 17 2.5 V 7", {}, 0, 0, 0, 0, 0.4f},
+                                     {K::Path, "M 2.5 7 H 21.5 V 19.5 H 2.5 Z"},
+                                     {K::Disc, {}, 12, 13.25f, 1.5f},
+                                     {K::Circle, {}, 12, 13.25f, 3.5f, 0, 0, 0.7f},
+                                     {K::Arc, {}, 12, 13.25f, 6.5f, -40, 40, 0.4f},
+                                     {K::Arc, {}, 12, 13.25f, 6.5f, 140, 220, 0.4f}};
+// ext: any effect without its own drawing (P3 extensions, test effects)
+constexpr IconPart kImager[] = {{K::Path, "M 12 20 L 3.5 5 M 12 20 L 20.5 5"},
+                                {K::Path, "M 12 20 V 4", {}, 0, 0, 0, 0, 0.4f}};
+constexpr IconPart kFreqshift[] = {{K::Path, "M 4 20 V 9 M 10 20 V 9 M 16 20 V 9", {}, 0, 0, 0, 0, 0.35f},
+                                   {K::Path, "M 7 20 V 5 M 13 20 V 5 M 19 20 V 5"}};
+constexpr IconPart kResonator[] = {{K::Path, "M 2 12 C 3.5 3 5 3 6.5 12 C 8 19.5 9.5 19.5 11 12 C 12.3 6 13.7 6 15 12 "
+                                             "C 16.2 16 17.4 16 18.6 12 C 19.6 9.5 20.6 9.5 22 12"}};
+// pingpong: a ball bouncing between a left and a right wall, fading as it goes
+constexpr IconPart kPingpong[] = {{K::Path, "M 3 3 V 21", {}, 0, 0, 0, 0, 0.4f},
+                                  {K::Path, "M 21 3 V 21", {}, 0, 0, 0, 0, 0.4f},
+                                  {K::Path, "M 5.5 4.5 L 18.5 9"},
+                                  {K::Path, "M 18.5 9 L 5.5 13.5", {}, 0, 0, 0, 0, 0.65f},
+                                  {K::Path, "M 5.5 13.5 L 18.5 18", {}, 0, 0, 0, 0, 0.35f}};
+// stock: SELECT FX's STOCK group (the instrument's own effects): the instrument's face, two knobs with their pointers
+// over two pads (bare rings in a box read as TAPE ECHO's reels)
+constexpr IconPart kStock[] = {{K::Path, "M 2.5 4.5 H 21.5 V 19.5 H 2.5 Z", {}, 0, 0, 0, 0, 0.5f},
+                               {K::Circle, {}, 8, 9.25f, 2.5f},
+                               {K::Circle, {}, 16, 9.25f, 2.5f},
+                               {K::Path, "M 8 9.25 L 6.6 7.85 M 16 9.25 L 17.4 7.85"},
+                               {K::Path, "M 5.5 13.5 H 10.5 V 17 H 5.5 Z M 13.5 13.5 H 18.5 V 17 H 13.5 Z"}};
+// new: SELECT FX's NEW group (the effects added since): a four-point spark and a smaller one
+constexpr IconPart kNew[] = {
+    {K::Path, "M 10 3 C 10 8.5 11.5 10 17 10 C 11.5 10 10 11.5 10 17 C 10 11.5 8.5 10 3 10 C 8.5 10 10 8.5 10 3 Z"},
+    {K::Path, "M 18.5 15 C 18.5 17.4 19.1 18 21.5 18 C 19.1 18 18.5 18.6 18.5 21 C 18.5 18.6 17.9 18 15.5 18 "
+              "C 17.9 18 18.5 17.4 18.5 15 Z",
+     {}, 0, 0, 0, 0, 0.6f}};
 // ext: any effect without its own drawing (P3 extensions, test effects)
 constexpr IconPart kExt[] = {{K::Path, "M 4 4 H 20 V 20 H 4 Z"}, {K::Path, "M 12 8 V 16 M 8 12 H 16"}};
 
@@ -105,11 +143,15 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"delay", kDelay},
                               {"delayBus", kDelay},
                               {"reverb", kReverb},
+                              {"reversereverb", kReverseReverb},
                               {"lofi", kLofi},
                               {"distortion", kDistortion},
                               {"compressor", kCompressor},
                               {"ducker", kDucker},
                               {"vpitch", kVpitch},
+                              {"imager", kImager},
+                              {"freqshift", kFreqshift},
+                              {"resonator", kResonator},
                               {"afsControl", kFilter},
                               {"limiter", kLimiter},
                               {"ringmod", kRingmod},
@@ -120,6 +162,10 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"parameq", kParamEq},
                               {"transient", kTransient},
                               {"tapeecho", kTapeecho},
+                              {"platereverb", kPlatereverb},
+                              {"pingpong", kPingpong},
+                              {"stock", kStock},
+                              {"new", kNew},
                               {"ext", kExt}};
 
 // --- flattening into primitives
@@ -135,6 +181,7 @@ struct Atlas
 {
     static constexpr float sizes[] = {24, 40, 48};
     std::vector<Prim> prims;
+    std::vector<std::uint8_t> part; // per primitive: the drawing part it belongs to (IconMotion's per-part motion)
     // [icon][size] → [begin, end)
     std::vector<std::array<std::pair<std::uint32_t, std::uint32_t>, 3>> ranges;
 };
@@ -287,6 +334,7 @@ Atlas& atlas()
     {
         Atlas at;
         at.prims.reserve(8192);
+        at.part.reserve(8192);
         for (const auto& icon : kIcons)
         {
             std::array<std::pair<std::uint32_t, std::uint32_t>, 3> r{};
@@ -295,8 +343,12 @@ Atlas& atlas()
                 const float size = Atlas::sizes[s];
                 const auto begin = static_cast<std::uint32_t>(at.prims.size());
                 Flattener f{at.prims, size / 24.0f, strokeWidth(size), 1};
-                for (const auto& p : icon.parts)
-                    f.part(p);
+                for (std::size_t j = 0; j < icon.parts.size(); ++j)
+                {
+                    f.part(icon.parts[j]);
+                    const auto part = std::min<std::size_t>(j, IconMotion::kParts - 1);
+                    at.part.resize(at.prims.size(), static_cast<std::uint8_t>(part));
+                }
                 r[s] = {begin, static_cast<std::uint32_t>(at.prims.size())};
             }
             at.ranges.push_back(r);
@@ -428,6 +480,65 @@ void EffectIcon::draw(DrawList& dl, std::string_view id, float x, float y, float
             dl.stroke(r, c, p.width * (exact ? 1 : scale), p.radius * (exact ? 1 : scale));
         else
             dl.fill(r, c, p.radius * (exact ? 1 : scale));
+    }
+}
+
+void EffectIcon::draw(DrawList& dl, std::string_view id, float x, float y, float size, std::uint32_t ink,
+                      const IconMotion& m)
+{
+    const auto& a = atlas();
+    const auto si = sizeIndex(size);
+    const auto [begin, end] = a.ranges[indexOf(id)][si];
+    const float scale = size / Atlas::sizes[si], g = size / 24.0f; // lpx per cached lpx, lpx per grid unit
+    const float midY = 12 * g, turnX = m.turnX * g, turnY = m.turnY * g;
+    for (auto i = begin; i < end; ++i)
+    {
+        const auto& p = a.prims[i];
+        const auto part = static_cast<std::size_t>(a.part[i]);
+        const float w = p.r.w * scale, h0 = p.r.h * scale;
+        const float x0 = p.r.x * scale, y0 = p.r.y * scale, cx = x0 + w / 2, cy = y0 + h0 / 2; // from the origin
+        float alpha = p.alpha * m.gain * m.partGain[part];
+        if (m.spot >= 0)
+        {
+            const float u = (cx / size - m.spot) / m.spotWidth;
+            alpha *= m.spotFloor + (1 - m.spotFloor) * std::exp(-u * u);
+        }
+        if (m.ring >= 0)
+        {
+            const float v = (std::hypot(cx / g - m.ringX, cy / g - m.ringY) - m.ring) / m.ringWidth;
+            alpha *= m.ringFloor + (1 - m.ringFloor) * std::exp(-v * v);
+        }
+        // The centre's displacement (0 in the still pose, so the rectangle is the still one exactly).
+        float nx = cx, ny = cy, h = h0;
+        if (m.partTurn[part] != 0)
+        {
+            const float c = std::cos(m.partTurn[part]), s = std::sin(m.partTurn[part]);
+            nx = turnX + (cx - turnX) * c - (cy - turnY) * s;
+            ny = turnY + (cx - turnX) * s + (cy - turnY) * c;
+        }
+        nx += m.partDx[part] * g;
+        ny += m.partDy[part] * g;
+        if (m.squash != 1)
+        {
+            ny = midY + (ny - midY) * m.squash;
+            if (h0 > w * 1.5f) // a vertical stroke shortens with the squash, never below its width
+                h = std::max(w, h0 * m.squash);
+        }
+        if (m.jitter != 0)
+        {
+            auto v = (m.seed + 1u) * 2654435761u ^ (i + 1u) * 2246822519u; // a cheap hash per primitive and pattern
+            v ^= v >> 15;
+            v *= 2246822519u;
+            v ^= v >> 13;
+            ny += m.jitter * g * (static_cast<float>(v & 1023u) / 511.5f - 1);
+        }
+        alpha = std::clamp(alpha, 0.0f, 1.0f);
+        const auto c = alpha < 1 ? theme::withOpacity(ink, alpha) : ink;
+        const RectF r {x + x0 + (nx - cx), y + y0 + (ny - cy) - (h - h0) / 2, w, h};
+        if (p.stroke)
+            dl.stroke(r, c, p.width * scale, p.radius * scale);
+        else
+            dl.fill(r, c, p.radius * scale);
     }
 }
 } // namespace gui

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "gui/ThemeTokens.h"
+#include "gui/theme/Theme.h"
+
+#include <string_view>
 
 namespace gui::theme
 {
@@ -14,4 +16,14 @@ inline constexpr tokens::Palette classicMixer = [] {
     p.meterHigh = 0xfff33921u;
     return p;
 }();
+
+inline const tokens::Palette& mixerPalette(Skin skin) noexcept
+{
+    return skin == Skin::Classic ? classicMixer : palette(skin);
+}
+
+inline const tokens::Palette& screenPalette(Skin skin, std::string_view screen) noexcept
+{
+    return screen == "mixer" ? mixerPalette(skin) : palette(skin);
+}
 } // namespace gui::theme

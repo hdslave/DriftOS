@@ -3,6 +3,7 @@
 // a sample load adds the pool entry and sets the region in one undo step, unload clears the id.
 #include "domain/FxEdits.h"
 #include "domain/SampleEdits.h"
+#include "domain/SliceEdits.h"
 
 #include "base/FxSlot.h"
 #include "edit/CommandBus.h"
@@ -53,6 +54,52 @@ TEST_CASE("domain: SYNC moves the delay time to the sync grid and back", "[domai
     CHECK_FALSE(domain::setFxOption(bus, 1, 0, 0, "unknownOption", 1));
 }
 
+TEST_CASE("a device can move in the rack while keeping its stable parameter address", "[device-rack]")
+{
+    edit::CommandBus bus;
+    constexpr int fx1 = static_cast<int>(base::FxSlot::Fx1), fx6 = static_cast<int>(base::FxSlot::Fx6);
+    REQUIRE(domain::selectFxType(bus, fx1, 0, 0, EffectType::Chorus));
+    REQUIRE(domain::selectFxType(bus, fx6, 0, 0, EffectType::InsertDelay));
+    REQUIRE(domain::setFxKnob(bus, fx6, 0, 0, 1, 0.3));
+    const auto& track = bus.project().scenes[0].tracks[0];
+    // Empty places between the two devices are skipped: FX6 trades places with FX1, and the chain closes up.
+    REQUIRE(domain::moveFxDevice(bus, 0, 0, 5, -1));
+    CHECK(track.insertOrder == base::InsertOrder{5, 0, 1, 2, 3, 4});
+    CHECK(track.insertFx[5].params[1] == Catch::Approx(0.3));
+    CHECK(track.insertFx[4].type == EffectType::Off);
+    CHECK_FALSE(domain::moveFxDevice(bus, 0, 0, 5, -1)); // already first
+    CHECK_FALSE(domain::moveFxDevice(bus, 0, 0, 0, 1));  // last device: nothing but empty places behind it
+    CHECK_FALSE(domain::moveFxDevice(bus, 0, 0, 2, -1)); // an empty place does not move
+    REQUIRE(domain::moveFxDevice(bus, 0, 0, 5, 1));
+    CHECK(track.insertOrder == base::InsertOrder{0, 5, 1, 2, 3, 4});
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    CHECK(track.insertOrder == base::kDefaultInsertOrder);
+    CHECK(track.insertFx[5].type == EffectType::InsertDelay);
+}
+
+TEST_CASE("a placed device closes up the empty places it passes", "[device-rack]")
+{
+    edit::CommandBus bus;
+    // An SP-16 APP project with FX1 OFF and FX2, FX3 set: the empty first place stays until a device moves.
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx2), 0, 0, EffectType::Chorus));
+    REQUIRE(domain::selectFxType(bus, static_cast<int>(base::FxSlot::Fx3), 0, 0, EffectType::InsertDelay));
+    const auto& track = bus.project().scenes[0].tracks[0];
+    CHECK(track.insertOrder == base::kDefaultInsertOrder);
+    REQUIRE(domain::placeFxDevice(bus, 0, 0, 2, 0)); // FX3 dropped on the empty first place
+    CHECK(track.insertOrder == base::InsertOrder{2, 1, 0, 3, 4, 5});
+    CHECK_FALSE(domain::placeFxDevice(bus, 0, 0, 0, 1)); // an empty place is not a device
+    REQUIRE(domain::placeFxDevice(bus, 0, 0, 1, 2));
+    CHECK(track.insertOrder == base::InsertOrder{1, 2, 0, 3, 4, 5});
+    CHECK_FALSE(domain::placeFxDevice(bus, 0, 0, 1, 1));
+    // FX3 dropped on the empty place after it: the chain closes up as it was, so no edit (and no undo step) is made.
+    CHECK_FALSE(domain::placeFxDevice(bus, 0, 0, 2, 0));
+    CHECK(track.insertOrder == base::InsertOrder{1, 2, 0, 3, 4, 5});
+    REQUIRE(bus.undo());
+    REQUIRE(bus.undo());
+    CHECK(track.insertOrder == base::kDefaultInsertOrder);
+}
+
 TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
 {
     edit::CommandBus bus;
@@ -79,6 +126,48 @@ TEST_CASE("domain: a sample load and unload are one undo step each", "[domain]")
     REQUIRE(bus.undo());
     CHECK(bus.project().samples.empty());
     CHECK(bus.project().scenes[0].tracks[1].slices.gridCount == 4);
+}
+
+TEST_CASE("domain: trimming rebases playback, slice starts and region locks together", "[domain][sample]")
+{
+    edit::CommandBus bus;
+    auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+    auto& tr = scene.tracks[0];
+    auto& pat = scene.patterns[0];
+    tr.playback.sample = "original";
+    tr.playback.start = 300;
+    tr.playback.length = 450;
+    tr.playback.loopStart = 410;
+    tr.slices.gridCount = 4;
+    pat.setLock({0, 0, model::LockSlot::Start, 420, model::LockChange::Hold});
+    pat.setLock({1, 0, model::LockSlot::Slice, 2});
+    pat.setLock({2, 0, model::LockSlot::Start, 750, model::LockChange::Hold});
+    pat.setLock({3, 0, model::LockSlot::LoopStart, 900});
+    pat.setLock({1, 1, model::LockSlot::Start, 420});
+    domain::SampleLoad load;
+    load.ref = {"trim", "$Lib/Recordings/trim.wav", "trim", {}};
+    load.frames = 450;
+    REQUIRE(domain::assignTrimmedSample(bus, 0, 0, load, 300, 1000));
+    CHECK(tr.playback.sample == "trim");
+    CHECK(tr.playback.start == 0);
+    CHECK(tr.playback.loopStart == 110);
+    const auto points = domain::slice::slicePoints(tr.slices, 450);
+    REQUIRE(points.count == 2);
+    CHECK(points.start(0) == 0);
+    CHECK(points.start(1) == 200);
+    CHECK(pat.lock(0, 0, model::LockSlot::Start)->value == 120);
+    CHECK(pat.lock(0, 0, model::LockSlot::Start)->change == model::LockChange::Hold);
+    CHECK(pat.lock(1, 0, model::LockSlot::Slice)->value == 1);
+    CHECK(pat.lock(1, 1, model::LockSlot::Start)->value == 420);
+    CHECK(pat.lock(2, 0, model::LockSlot::Start) == nullptr);
+    CHECK(pat.lock(3, 0, model::LockSlot::LoopStart) == nullptr);
+    REQUIRE(bus.undo());
+    CHECK(tr.playback.sample == "original");
+    CHECK(tr.slices.gridCount == 4);
+    REQUIRE(pat.lock(2, 0, model::LockSlot::Start));
+    CHECK(pat.lock(2, 0, model::LockSlot::Start)->value == 750);
+    CHECK(pat.lock(2, 0, model::LockSlot::Start)->change == model::LockChange::Hold);
+    CHECK(pat.lock(0, 0, model::LockSlot::Start)->value == 420);
 }
 
 TEST_CASE("domain: an edited sample keeps the region; DISCARD restores playback and slices", "[domain]")

@@ -4,11 +4,13 @@
 #include "FxBankTestUtil.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "engine/mod/LfoStage.h"
 #include "engine/mod/ModMatrix.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
+#include <memory>
 #include <vector>
 
 using engine::fxbank::FxSlotBank;
@@ -200,5 +202,41 @@ TEST_CASE("mod.fx: an empty FX slot waits (stale); the knob follows the effect t
     REQUIRE(banktest::post(bank, "fx2.type", static_cast<float>(none + 1), track));
     m.applyBlock(bank, sink);
     CHECK(std::fabs(bank.slot(s).shell(none)->param(0) - std::fmin(1.0f, bank.effective(s, 0) + 0.25f)) < 1e-6f);
+    CHECK(sink.calls.empty());
+}
+
+TEST_CASE("modulation envelope sweeps the filter cutoff and releases the stored value", "[envmod][mod]")
+{
+    auto bank = std::make_unique<FxSlotBank>();
+    banktest::build(*bank);
+    const int filter = typeOf(*bank, "filter");
+    REQUIRE(filter >= 0);
+    REQUIRE(banktest::post(*bank, "fx1.type", static_cast<float>(filter + 1)));
+    REQUIRE(banktest::post(*bank, "fx1.filter.cutoff", 0.25f));
+    const auto cutoff = [&] { return bank->slot(insertSlot(0, 0)).shell(filter)->param(0); };
+    auto stage = std::make_unique<engine::mod::LfoStage>();
+    stage->prepare(44100.0);
+    ModMatrix matrix;
+    matrix.prepare();
+    RecordingSink sink;
+    engine::mod::LfoParams p;
+    p.envelopeDestination = ParamId::Fx1P1;
+    p.envelopeDepth = 63;
+    p.envelopeDecay = 1;
+    stage->setParams(0, 0, p);
+    const engine::notes::NoteEvent hit {.velocity = 100};
+    auto process = [&](bool trigger) {
+        base::rt::ScopedRealtimeThread rt;
+        stage->process({}, 0, {&hit, trigger ? 1u : 0u}, matrix);
+        matrix.applyBlock(*bank, sink);
+    };
+    process(true);
+    CHECK(cutoff() == 1.0f);
+    process(false);
+    CHECK(cutoff() > 0.25f);
+    CHECK(cutoff() < 1.0f);
+    for (int i = 0; i < 15; ++i)
+        process(false);
+    CHECK(cutoff() == 0.25f);
     CHECK(sink.calls.empty());
 }

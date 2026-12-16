@@ -9,7 +9,7 @@
 //   begin(plan) / active()    MASTER TEMPO note start: resets the lane and sets its ratios (Start below)
 //   render(head, out, n)      n ≤ 64 output frames: pulls framesNeeded(n) frames from the head (64-frame chunks into
 //                             the bank's shared scratch) through the stretcher; true once a non-looping region has
-//                             played out completely (the input mapped by the output covers every valid head frame)
+//                             played out completely. Only the feed cursor advances into the lookahead.
 //   handOff(head, gain, fade) retrigger of a stretched note: the next `fade` output frames of the old note are
 //                             rendered now, faded linearly from `gain` to 0, into the stretch tail (the stretcher is
 //                             reset by the next note); a tail still sounding is kept and summed (no cut)
@@ -17,6 +17,7 @@
 // Real-time: everything but attach() is noexcept and allocation-free.
 #pragma once
 
+#include "base/NearMath.h"
 #include "engine/voice/VoiceHead.h"
 #include "engine/voice/stretch/StretchMode.h"
 
@@ -93,15 +94,24 @@ private:
     int lane_ = 0;
     int grants_ = -1; // primed starts granted this block (−1 = take them from the bank, StretcherBank::tryPrime)
     double projectBpm_ = kDefaultBpm;
+    struct PlanKey // everything planFor() is given
+    {
+        StretchMode mode = StretchMode::Off;
+        double projectBpm = 0.0, sampleBpm = 0.0;
+        float cents = 0.0f;
+        friend bool operator== (const PlanKey&, const PlanKey&) = default;
+    };
+    base::Memo<PlanKey, StretchPlan> plan_;
     float sampleBpm_ = 0.0f;
     const SampleBuffer* estimatedFor_ = nullptr;
     double estimatedBpm_ = 0.0;
 
-    bool active_ = false, draining_ = false;
+    bool active_ = false, feeding_ = false, twoBand_ = false;
     int fadeIn_ = kFadeIn; // frames of the fade-in played
     std::uint32_t generation_ = 0;
     double timeRatio_ = 1.0, pitch_ = 1.0;
-    double inValid_ = 0.0, inMapped_ = 0.0; // head frames fed before the region end / input covered by the output
+    Fixed feedD_ = 0;          // direction-normalised lookahead position, valid once feeding_
+    double remainder_ = 0.0;  // fractional input frame at the audible playhead
 
     alignas(16) float tail_[2][kMaxTail] {};
     int tailLen_ = 0, tailPos_ = 0;

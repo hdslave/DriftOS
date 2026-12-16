@@ -29,6 +29,7 @@
 // editing, tap ‹ / › = step, elsewhere = commit.
 #include "gui/screens/utility/SettingsList.h"
 
+#include "base/BarSelection.h"
 #include "gui/screens/utility/Categories.h"
 
 #include "gui/core/Layout.h"
@@ -38,6 +39,7 @@
 #include "gui/popups/InputSourcesView.h"
 #include "gui/popups/SourcePicker.h"
 #include "gui/screens/Screens.h"
+#include "gui/screens/TrackInfo.h"
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
@@ -95,6 +97,7 @@ struct SectionSpec
 {
     std::string_view title; // empty: no header
     std::span<const RowSpec> rows;
+    bool unitAudio = false;
 };
 constexpr auto kValue = RowSpec::Kind::Value;
 constexpr auto kAction = RowSpec::Kind::Action;
@@ -104,11 +107,15 @@ constexpr auto kInfo = RowSpec::Kind::Info;
 // sections. Every v1 row is on exactly one page; a row's label drops the words its section header already says.
 constexpr RowSpec kSequence[] = {
     {kValue, "PATTERN QUANTIZE", "settings.patternQuantize"},
+    {kValue, "BAR MODE", "seq.barMode"},
+    {kValue, "SEQUENCE FOLLOW", base::BarSelection::kFollowSetting},
     {kValue, "PAD STARTS SEQUENCE", "project.padStartsSequence"},
     {kValue, "PATTERN SWITCH", "scene.switchMode"},
     {kValue, "SCENE BPM", "scene.bpmPolicy"},
     {kValue, "SONG END", "arrangement.loop"},
     {kValue, "RESTART FX LFOS ON PLAY", "fx.restartLfoOnPlay"},
+    {kValue, "MUTE / SOLO MEMORY", "seq.muteMemory"},
+    {kValue, "REC INTO OFF LANE", "motion.recOffLane"},
 };
 constexpr RowSpec kMetronome[] = {
     {kValue, "MONITOR", "transport.metronomeMonitor"},
@@ -145,6 +152,7 @@ constexpr RowSpec kMidiOut[] = {
     {kAction, "CHANNEL MAPPING RESET", {}, "action:reset.midiOut"},
     {kValue, "SONG POSITION", "midi.out.songPosition"},
     {kAction, "CHANNEL MAPPING", {}, "utility.channelMapOut"}, // MID-011, appended
+    {kValue, "PROGRAM CHANGE", "midi.out.programScope"},
 };
 constexpr RowSpec kMidiConnections[] = {
     {kValue, "MIDI OUT MODE (DIN)", "settings.midiOutModeDin"},
@@ -152,38 +160,63 @@ constexpr RowSpec kMidiConnections[] = {
     {kAction, "MIDI PORTS", {}, "utility.midiPorts", "midi.count"},
     {kAction, "CONTROLLERS", {}, "utility.controllers", "controllers"},
 };
+// The machine's own MIDI IN behaviour (not saved with the project).
+constexpr RowSpec kMidiMachine[] = {
+    {kValue, "MIDI IN TO MIDI TRACKS", "midi.inToMidiTracks"},
+};
 constexpr SectionSpec kMidi[] = {
     {"PROJECT SETTING (MIDI IN)", kMidiIn},
     {"PROJECT SETTING (MIDI OUT)", kMidiOut},
     {"PORTS", kMidiConnections},
+    {"MACHINE SETTING", kMidiMachine},
 };
 
 constexpr RowSpec kPadRows[] = {
-    {kValue, "VELOCITY", "pads.velocity"},
     {kValue, "CURVE", "pads.velocityCurve"},
     {kValue, "THRESHOLD", "pads.threshold"},
     {kValue, "SENSITIVITY", "pads.sensitivity"},
     {kValue, "MODE SELECT RESPONSE", "pads.modeSelectResponse"},
+    {kValue, "TRACK MODE", "pads.trackMode"}, // own: STANDARD, or SILENT (the pads only select in TRACK mode)
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
+    {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
 constexpr RowSpec kStripRows[] = {
     {kAction, "USER1 SETTING", {}, "utility.touchStrip.user1"},
     {kAction, "USER2 SETTING", {}, "utility.touchStrip.user2"},
     {kValue, "PITCH RANGE", "settings.pitchRange"},
+    {kValue, "PITCH MODE", "ribbon.pitchMode"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},
+    {kValue, "REPEAT ZONES", "ribbon.repeatZones"},
+    {kValue, "REPEAT PRIORITY", "ribbon.repeatPriority"},
+    {kValue, "SCRATCH LAW", "ribbon.scratchLaw"},
 };
-constexpr SectionSpec kPads[] = {{"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}};
+// Own design (model/AftertouchLaw.h): how pad pressure feels; RELEASE is the project's (saved with it).
+constexpr RowSpec kAftertouchFeelRows[] = {
+    {kValue, "AT SENSITIVITY", "pads.atSensitivity"},
+    {kValue, "AT CURVE", "pads.atCurve"},
+    {kValue, "AT THRESHOLD", "pads.atThreshold"},
+    {kValue, "AT ATTACK", "pads.atAttack"},
+    {kValue, "AT RELEASE (PROJECT)", "ribbon.atRelease"},
+};
+constexpr SectionSpec kPads[] = {
+    {"PADS", kPadRows}, {"TOUCH STRIP", kStripRows}, {"AFTERTOUCH FEEL", kAftertouchFeelRows}};
 
 constexpr RowSpec kDisplayRows[] = {
     {kValue, "LCD BRIGHTNESS", "system.lcdBrightness", {}, "needs:backlight"},
     {kValue, "SCREEN SAVER", "system.screenSaver", {}, "needs:screen"},
     {kValue, "THEME", "ui.theme"},
+    {kAction, "WEB DISPLAY", {}, "action:system.webDisplay", "web.code"},
+    {kInfo, "BROWSER ADDRESS", {}, {}, "web.address"},
     {kValue, "UI SCALE", "ui.scale"},
     {kValue, "AMP ENV AUTO ZOOM", "ui.envAutoZoom"},
-    {kValue, "CPU USAGE", "ui.showCpu"},
+    {kValue, "DSP USAGE", "ui.showDsp"},
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
+    {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
+    {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
+    {kValue, "SCROLL NAMES", "ui.scrollNames"},
+    {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
 };
 constexpr SectionSpec kDisplay[] = {{{}, kDisplayRows}};
@@ -194,6 +227,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "AUTOSAVE", "settings.autosave"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
+    {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
     {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
@@ -232,7 +266,25 @@ constexpr RowSpec kDevice[] = {
     {kValue, "INPUT LATENCY", "live.inputLatency"},
     {kValue, "STRETCH ENGINE", "audio.stretchBackend"},
 };
-constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}};
+constexpr RowSpec kInternalAudio[] = {
+    {kValue, "FILTER RETURN HEADROOM", "audio_filter_return_headroom"},
+    {kValue, "PHONES / SEND HEADROOM", "audio_aux_headroom"},
+    {kValue, "DSP HELPER", "dsp_threads"},
+    {kValue, "ADAPTIVE DSP SPLIT", "dsp_adaptive"},
+    {kValue, "PLAYBACK DITHER", "dither"},
+    {kValue, "AUDIO DIAGNOSTICS", "audio_diagnostics"},
+};
+constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
+constexpr RowSpec kDriftNet[] = {
+    {kValue, "DriftNet 16 TRACKS", "driftnet.mode"},
+    {kInfo, "DESTINATION", {}, {}, "driftnet.status"},
+    {kValue, "MAC IP 1", "driftnet.ip1"},
+    {kValue, "MAC IP 2", "driftnet.ip2"},
+    {kValue, "MAC IP 3", "driftnet.ip3"},
+    {kValue, "MAC IP 4", "driftnet.ip4"},
+};
+constexpr SectionSpec kNetworkSection {"NETWORK AUDIO", kDriftNet, true};
+constexpr SectionSpec kAudioDevice[] = {{{}, kDevice}, kNetworkSection, kInternalSection};
 
 constexpr RowSpec kPorts[] = {
     {kValue, "MAIN", "audio.out.main"},           {kValue, "ASSIGN 3/4", "audio.out.assign34"},
@@ -242,7 +294,7 @@ constexpr RowSpec kPorts[] = {
 };
 constexpr SectionSpec kOutputMap[] = {{{}, kPorts}};
 // AUDIO: the AUDIO DEVICE and OUTPUT CHANNEL MAP rows on one page (both pages stay for a direct open).
-constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}};
+constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kNetworkSection, kInternalSection};
 
 std::span<const SectionSpec> categorySections(std::string_view page) noexcept
 {
@@ -294,7 +346,8 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch");
+           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch") ||
+           startsWith(key, "ribbon.atRelease");
 }
 
 // ---- rows -----------------------------------------------------------------------------------------------------------
@@ -426,9 +479,16 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
 {
     for (const auto& s : sections)
     {
+        if (s.unitAudio && (view == nullptr || ! view->unitAudio))
+            continue;
         std::vector<SettingsRow> rows;
         for (const auto& spec : s.rows)
         {
+            if (startsWith(spec.binds, "driftnet.ip") && view != nullptr &&
+                (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 0.5f))
+                continue; // edit a complete destination only while the route is off
+            if (startsWith(spec.info, "web.") && (view == nullptr || view->webCode.empty()))
+                continue;
             if (spec.info == "needs:keyboard" && view != nullptr && ! view->keyboard)
                 continue; // KEYBOARD MAP on a platform without a keyboard (the hardware)
             if (spec.info == "needs:backlight" && (view == nullptr || ! view->backlight))
@@ -453,6 +513,18 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue;
             SettingsRow r;
             r.label = std::string(spec.label);
+            if (s.unitAudio)
+            {
+                const auto it = view->audioOverrides.find(spec.binds);
+                if (it != view->audioOverrides.end())
+                {
+                    r.kind = SettingsRow::Kind::Info;
+                    const auto& value = it->second;
+                    r.info = "=CONFIG " + (value == "1" ? "ON" : value == "0" ? "OFF" : value);
+                    rows.push_back(std::move(r));
+                    continue;
+                }
+            }
             switch (spec.kind)
             {
             case RowSpec::Kind::Value:
@@ -637,11 +709,13 @@ public:
     {
         const auto* v = view();
         // DISK SPACE arrives from a worker; the interface's LATENCY / DRIFT / DROPS change while it runs.
-        return v != nullptr && (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_);
+        return v != nullptr &&
+               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_);
     }
     static std::string liveText(const UtilityView& v)
     {
-        return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting;
+        return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting +
+               v.webCode + v.webAddress;
     }
 
     void build(DrawList& dl, const UiContext& ctx) const override
@@ -651,19 +725,20 @@ public:
         {
             drawnDisk_ = v->diskBytes;
             drawnLive_ = liveText(*v);
+            drawnNoteTracks_ = v->noteTracks;
         }
-        // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The Classic
-        // geometry sets the name and the values in Value, its title band in the accent wash (HDSLAVE: surface-2).
-        const auto titleFill = p.classic && ! p.hdslave ? p.accentWeak : p.surface2;
+        // PanelTitle (project.md): the page name; right: "n settings" (a category) or the page's note. The name and the
+        // values are set in Value in every theme; SP-16 CLASSIC's title band is in the accent wash (others: surface-2).
+        const auto titleFill = p.classic && ! p.driftos ? p.accentWeak : p.surface2;
         dl.fill({kX, 152, kTitleW, 48}, titleFill, p.classic ? 1 : tk::radiusM);
         dl.fill({kX, 192, kTitleW, 8}, titleFill);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, 176, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Title, p.text1, title_);
+        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Value, p.text1, title_);
         if (isCategory(page_))
             note_.format("%d setting%s", settings_, settings_ == 1 ? "" : "s");
         else
             note_.set(pageNote(page_));
-        dl.text(kX + kTitleW - 24, 176, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
         float y = kListY;
         int shown = 0;
         for (int i = first_; i < static_cast<int>(rows_.size()); ++i)
@@ -684,29 +759,50 @@ public:
             m.labelX = 40;
             m.valueX = kCellX + 8 - kX; // the editing cell starts 8 lpx before this (x 648)
             const bool editingHere = editing_ && i == focus_;
-            char* buf = text_[static_cast<std::size_t>(shown % kMaxShown)];
-            int len = 0;
-            if (! head)
-                len = valueText(row, editingHere ? editValue_ : currentValue(row), buf, kTextN);
-            const std::string_view value(buf, static_cast<std::size_t>(std::clamp(len, 0, kTextN - 1)));
+            const float setting = editingHere ? editValue_ : (head ? 0 : currentValue(row));
+            const auto formatValue = [&] {
+                return valueText(row, setting, valueBuffer_.data(), static_cast<int>(valueBuffer_.size()));
+            };
+            const int len = head ? 0 : std::max(0, formatValue());
+            if (len >= static_cast<int>(valueBuffer_.size()))
+            {
+                valueBuffer_.resize(static_cast<std::size_t>(len) + 1);
+                formatValue();
+            }
+            const std::string_view value(valueBuffer_.data(), static_cast<std::size_t>(len));
+            char senderText[32]{};
+            std::string_view warning;
+            if (! head && experimental(row, setting))
+                warning = "EXPERIMENTAL";
+            else if (const int sender = head ? 0 : sendsHere(row, setting); sender > 0)
+            {
+                std::snprintf(senderText, sizeof senderText, "TRACK %d SENDS HERE", sender);
+                warning = senderText;
+            }
+            if (! warning.empty())
+                m.trailingValueWidth = 16 + (ctx.measure ? ctx.measure(TextStyleId::Caption, warning)
+                                                         : 12.0f * static_cast<float>(warning.size()));
+            m.scrollValue = true;
             if (editingHere)
             {
                 m.editing = true;
                 m.value = value;
             }
             ListRow::draw(dl, ctx, r, m);
-            if (p.hdslave && ! m.focused && ! editingHere && ! value.empty()) // the value sits in a darker cell
+            if (p.driftos && ! m.focused && ! editingHere && ! value.empty()) // the value sits in a darker cell
                 dl.fill({kDividerX + 1, y + 1, r.right() - kDividerX - 2, h - 3}, theme::withOpacity(p.bg, 0.28f));
             if (row.kind == SettingsRow::Kind::Value || row.kind == SettingsRow::Kind::Info)
                 if (! editingHere)
                     draw::vline(dl, kDividerX, y + 8, y + h - 8, p.border);
             if (! editingHere && ! value.empty())
-                dl.text(kValueX, y + h / 2, Align::Left, p.classic ? TextStyleId::Value : TextStyleId::Body,
-                        m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value);
-            if (! head && experimental(row, editingHere ? editValue_ : currentValue(row)))
-                dl.text(kX + kW - 24, y + h / 2, Align::Right, TextStyleId::Caption, p.warn, "EXPERIMENTAL");
-            if (row.track > 0)
-                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, row.track), 2);
+                ListRow::drawValue(dl, ctx, kValueX, r.right() - (m.opens ? 48 : 24) - m.trailingValueWidth, y + h / 2,
+                                   TextStyleId::Value,
+                                   m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value, m.focused);
+            if (! warning.empty())
+                dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
+                        p.warn, warning);
+            if (row.track > 0) // the track's PAD COLOR
+                dl.fill({kX + 24, y + 12, 4, 20}, theme::trackColour(p, padColour(*host_, row.track)), 2);
             y += h;
             ++shown;
         }
@@ -754,7 +850,7 @@ public:
                 push(); // a tap on the focused row = push (on its value: enter editing)
             else
             {
-                focus_ = i;
+                focusRow(i);
                 scroll();
             }
             return true;
@@ -773,8 +869,6 @@ public:
     }
 
 private:
-    static constexpr int kMaxShown = 12, kTextN = 96;
-
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }
     ParamSource& values() const { return host_->values(); }
     // The EXPERIMENTAL tag (v2) at the right of the value, in the warning colour, also while the value is edited:
@@ -792,6 +886,28 @@ private:
         case Binding::Store::Interface: return o != 0;
         default: return o != 0 && row.bind.key == "audio.hybrid";
         }
+    }
+    // CHANNEL MAPPING (MIDI IN), the rule follows tristantinus's SP-16 APP (its own design): a track listening on the
+    // channel another track sends MIDI / AS-1 notes on gets that track's number (1–16; 0 = none, OFF never warns).
+    // The track's own OUT channel does not count: what it sends and gets back is the feedback guard's (MidiStage).
+    int sendsHere(const SettingsRow& row, float v) const
+    {
+        const auto* view = this->view();
+        if (view == nullptr || view->noteTracks == 0 || row.kind != SettingsRow::Kind::Value ||
+            row.bind.key != "midi.in.channel")
+            return 0;
+        const int channel = static_cast<int>(std::lround(v));
+        if (channel <= 0)
+            return 0;
+        for (int m = 0; m < base::kTracks; ++m)
+        {
+            if (m == row.bind.scope || (view->noteTracks >> m & 1u) == 0)
+                continue;
+            const float out = values().get("midi.out.channel", static_cast<std::uint16_t>(m));
+            if (static_cast<int>(std::lround(out)) == channel)
+                return m + 1;
+        }
+        return 0;
     }
     // AUDIO IN SOURCE's code (L+R summed is not offered to an input tap: LINE IN).
     int audioInSource() const
@@ -1063,6 +1179,12 @@ private:
             return bytes >= 1e9 ? std::snprintf(buf, size, "%.1f GB", bytes / 1e9)
                                 : std::snprintf(buf, size, "%.0f MB", bytes / 1e6);
         }
+        if (source == "web.code" && v != nullptr)
+            return put(v->webCode);
+        if (source == "web.address" && v != nullptr)
+            return put(v->webAddress);
+        if (source == "driftnet.status")
+            return put(v != nullptr ? std::string_view(v->driftnetStatus) : std::string_view());
         if (source == "audio.device")
             return put(v != nullptr ? std::string_view(v->audioDevice) : std::string_view());
         if (source == "audio.format")
@@ -1181,6 +1303,7 @@ private:
     {
         const auto& row = rows_[static_cast<std::size_t>(focus_)];
         editValue_ = stepValue(row, editValue_, detents, fine);
+        host_->restartTextScroll();
         if (! commitOnly(row))
             write(row, editValue_); // live preview (BACK restores)
     }
@@ -1218,6 +1341,12 @@ private:
                 return i;
         return -1;
     }
+    void focusRow(int row)
+    {
+        if (focus_ != row)
+            host_->restartTextScroll();
+        focus_ = row;
+    }
     void moveFocus(int detents)
     {
         const int dir = detents > 0 ? 1 : -1;
@@ -1226,7 +1355,7 @@ private:
             const int n = next(focus_, dir);
             if (n < 0)
                 break;
-            focus_ = n;
+            focusRow(n);
         }
         scroll();
     }
@@ -1245,7 +1374,7 @@ private:
                     --h;
                 if (next(h, 1) != focus_ && h >= 0)
                 {
-                    focus_ = next(h, 1);
+                    focusRow(next(h, 1));
                     continue;
                 }
                 --h;
@@ -1253,7 +1382,7 @@ private:
                     --h;
                 const int n = next(std::max(-1, h), 1);
                 if (n >= 0)
-                    focus_ = n;
+                    focusRow(n);
             }
             else
             {
@@ -1262,7 +1391,7 @@ private:
                     ++h;
                 const int n = next(h, 1);
                 if (n >= 0)
-                    focus_ = n;
+                    focusRow(n);
             }
         }
         scroll();
@@ -1338,6 +1467,7 @@ private:
         // Inline editing: the value cell becomes the inset box (UID-877).
         savedValue_ = editValue_ = currentValue(row);
         editing_ = true;
+        host_->restartTextScroll();
     }
 
     // Actions ask the popup layer (their questions are its popups) and the domain (Commands.md).
@@ -1356,7 +1486,7 @@ private:
                                               }});
             return;
         }
-        if (row.action == "system.exitBootmenu" || row.action == "system.files")
+        if (row.action == "system.exitBootmenu" || row.action == "system.files" || row.action == "system.webDisplay")
         {
             host_->command({row.action});
             return;
@@ -1390,7 +1520,8 @@ private:
     float editValue_ = 0, savedValue_ = 0;
     mutable double drawnDisk_ = -1;
     mutable std::string drawnLive_;
-    mutable char text_[kMaxShown][kTextN] {};
+    mutable std::uint16_t drawnNoteTracks_ = 0;
+    mutable std::string valueBuffer_ = std::string(96, '\0'); // DrawList copies each formatted value
     mutable FixedText<48> note_;
 };
 

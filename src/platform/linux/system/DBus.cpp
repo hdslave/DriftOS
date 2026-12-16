@@ -13,7 +13,9 @@ base::Result<DBusApi> loadDBus(base::os::DynLib& library, const std::string& pat
 {
     if (! library.loaded())
     {
-        auto lib = base::os::DynLib::open(path.empty() ? "libdbus-1.so.3" : path);
+        // libdbus owns process-wide caches and locks. Retain their roots when the desktop closes its handle.
+        auto lib = base::os::DynLib::open(path.empty() ? "libdbus-1.so.3" : path,
+                                         base::os::DynLib::Residency::Process);
         if (! lib)
             return lib.error();
         library = std::move(lib.value());

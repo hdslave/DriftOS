@@ -13,10 +13,11 @@
 //     to them.
 //   - The six encoders: PluginKnobs (plugin.turn, through the plug-in's remote-controls pages).
 //   - No plug-in on the track: NO PLUGIN and SELECT PLUGIN; one that does not run: its name, why, SELECT PLUGIN.
+#include "gui/screens/plugin/PluginCanvas.h"
 #include "gui/screens/plugin/PluginKnobs.h"
+#include "gui/screens/plugin/PluginPresets.h"
 #include "gui/screens/plugin/PluginView.h"
 
-#include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
@@ -35,33 +36,38 @@ namespace gui::screens
 namespace
 {
 namespace tk = ::gui::tokens;
-namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 using Status = PluginPageView::Status;
 
-constexpr RectF kBody {16, L::contentTop, 1248, L::contentH}; // {16, 152, 1248, 456} lpx = 780 × 285 px on the unit
-constexpr RectF kPick {490, 404, 300, 64};                    // SELECT PLUGIN of the empty states
+constexpr RectF kBody = pluginCanvas::body;
+constexpr RectF kPick{490, 404, 300, 64}; // SELECT PLUGIN of the empty states
 // The parameter page's header row.
-constexpr RectF kPrev {496, 168, 60, 56}, kNext {672, 168, 60, 56};
-constexpr RectF kPresets {748, 168, 152, 56}, kSelect {912, 168, 184, 56}, kBypass {1108, 168, 136, 56};
+constexpr RectF kPrev{496, 168, 60, 56}, kNext{672, 168, 60, 56};
+constexpr RectF kPresets{748, 168, 152, 56}, kSelect{912, 168, 184, 56}, kBypass{1108, 168, 136, 56};
 constexpr float kRuleY = 238;
 constexpr RectF cardRect(int col) noexcept
 {
     return {32.0f + static_cast<float>(col) * 204.0f, 252.0f, 192.0f, 336.0f};
 }
-// The canvas: canvas pixels × 1.6 lpx (the unit's panel pixel), from the body's corner.
-constexpr RectF canvasRect(int w, int h) noexcept
-{
-    return {kBody.x, kBody.y, static_cast<float>(w) * touch::kToCanvas, static_cast<float>(h) * touch::kToCanvas};
-}
-int canvasPixel(float point, float origin, int size)
-{
-    return std::clamp(static_cast<int>(std::floor((point - origin) / touch::kToCanvas + 1e-3f)), 0, size - 1);
-}
 constexpr std::int32_t kTouchDown = 0, kTouchMove = 1, kTouchUp = 2; // sixteen_touch_phase
 
-class PluginPage final : public Widget, public StripOwner
+class PluginPage final : public Widget, public StripOwner, public PresetOwner, public SelectionKeeper
 {
+public:
+    bool keepsSelection(int track) const override
+    {
+        return host_ != nullptr && trackMode(*host_, host_->state().selectedTrack) == 4 &&
+               trackMode(*host_, track) != 4;
+    }
+
+    // PresetOwner: the instrument's presets (view "plugin.presets"): the PRESET card in the context bar, in the place
+    // the FX slots' card is (a plug-in's own screen fills the body, sp16plugins SPEC 9.5).
+    PresetSource* presetSource() const override
+    {
+        const auto* v = host_ != nullptr ? host_->viewAs<PluginPresetsView>("plugin.presets") : nullptr;
+        return v != nullptr ? v->source : nullptr;
+    }
+
 public:
     explicit PluginPage(const BodyArgs& a) : host_(a.host), knobs_(a.host)
     {
@@ -96,14 +102,15 @@ public:
         }
         if (canvas(*v))
         {
-            const auto r = canvasRect(v->screen.width, v->screen.height);
+            const auto r = pluginCanvas::rect(v->screen.width, v->screen.height);
             dl.fill(kBody, p.bg);
             dl.image(r, v->screen);
             if (bypassed())
             {
                 dl.fill(r, theme::withOpacity(p.bg, 0.55f));
                 dl.fill({kBody.right() - 144, kBody.y + 16, 128, 32}, p.warn, tk::radiusS);
-                dl.text(kBody.right() - 80, kBody.y + 32, Align::Centre, TextStyleId::Label, p.onAccent, "BYPASSED");
+                dl.text(kBody.right() - 80, CapMid{kBody.y + 32}, Align::Centre, TextStyleId::Label, p.onAccent,
+                        "BYPASSED");
             }
             return;
         }
@@ -131,11 +138,11 @@ public:
                 menu();
             else if (canvas(*v))
             {
-                const auto r = canvasRect(v->screen.width, v->screen.height);
+                const auto r = pluginCanvas::rect(v->screen.width, v->screen.height);
                 const auto x = touch::x(e), y = touch::y(e);
                 if (contains(r, x, y))
-                    host_->command({"plugin.push", 1, canvasPixel(x, r.x, v->screen.width),
-                                    canvasPixel(y, r.y, v->screen.height)});
+                    host_->command({"plugin.push", 1, pluginCanvas::pixel(x, r.x, v->screen.width),
+                                    pluginCanvas::pixel(y, r.y, v->screen.height)});
                 else
                     host_->command({"plugin.push", 0, 0, 0});
             }
@@ -207,7 +214,7 @@ private:
     // A touch that starts on the canvas belongs to the plug-in until it ends (moves and the release follow it out).
     bool canvasTouch(const PluginPageView& v, const hal::ControlEvent& e, float x, float y)
     {
-        const auto r = canvasRect(v.screen.width, v.screen.height);
+        const auto r = pluginCanvas::rect(v.screen.width, v.screen.height);
         if (e.value == touch::kDown)
         {
             if (! contains(r, x, y))
@@ -216,8 +223,8 @@ private:
         }
         else if (! touching_)
             return false;
-        // Back to panel points (the touch's own unit): canvas pixel = point − the body's corner.
-        const int px = canvasPixel(x, r.x, v.screen.width), py = canvasPixel(y, r.y, v.screen.height);
+        const int px = pluginCanvas::pixel(x, r.x, v.screen.width);
+        const int py = pluginCanvas::pixel(y, r.y, v.screen.height);
         const std::int32_t phase = e.value == touch::kDown   ? kTouchDown
                                    : e.value == touch::kDrag ? kTouchMove
                                                              : kTouchUp;
@@ -230,7 +237,12 @@ private:
     // The PLUGIN menu: SELECT PLUGIN, PRESETS and BYPASS.
     void menu()
     {
-        enum : int { kSelectItem, kPresetsItem, kBypassItem };
+        enum : int
+        {
+            kSelectItem,
+            kPresetsItem,
+            kBypassItem
+        };
         ListRequest req;
         req.title = "PLUGIN";
         req.items.push_back({"SELECT PLUGIN", {}, {}, kSelectItem});
@@ -324,14 +336,14 @@ private:
         knobText_[i].format("K%d", col + 1);
         dl.text(r.x + 14, r.y + 22, Align::Left, TextStyleId::Caption, colour, knobText_[i].view());
         char name[64];
-        const auto nameStyle = p.hdslave ? TextStyleId::ValueS : TextStyleId::Label;
+        const auto nameStyle = p.driftos ? TextStyleId::ValueS : TextStyleId::Label;
         dl.text(r.x + r.w * 0.5f, r.y + 72, Align::Centre, nameStyle, p.text2,
                 TrackTile::middleTruncate(k.name, r.w - 16, nameStyle, ctx.measure, name, sizeof name));
         dl.text(
             r.x + r.w * 0.5f, r.y + 156, Align::Centre,
             fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS}, k.value, r.w - 16),
             off ? p.text3 : p.text1, k.value);
-        const RectF bar {r.x + 20, r.y + 224, r.w - 40, 10};
+        const RectF bar{r.x + 20, r.y + 224, r.w - 40, 10};
         dl.fill(bar, p.surface1, 5.0f);
         const float norm = std::clamp(k.norm, 0.0f, 1.0f);
         const auto ink = off ? p.text3 : colour;
@@ -349,9 +361,9 @@ private:
     PluginKnobs knobs_;
     bool touching_ = false;
     mutable const StripSpec* bound_ = nullptr;
-    mutable std::uint64_t drawnChanges_ = ~std::uint64_t {0}, drawnSerial_ = ~std::uint64_t {0};
-    mutable FixedText<24> pageText_ {};
-    mutable std::array<FixedText<8>, base::kKnobs> knobText_ {};
+    mutable std::uint64_t drawnChanges_ = ~std::uint64_t{0}, drawnSerial_ = ~std::uint64_t{0};
+    mutable FixedText<24> pageText_{};
+    mutable std::array<FixedText<8>, base::kKnobs> knobText_{};
 };
 
 std::unique_ptr<Widget> makePluginPage(const ScreenSpec&, const BodyArgs& a)
@@ -363,7 +375,7 @@ std::unique_ptr<Widget> makePluginPage(const ScreenSpec&, const BodyArgs& a)
 void registerPluginPage(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("PluginPage", &makePluginPage);
-    screens.add(ScreenSpec {
+    screens.add(ScreenSpec{
         .id = "track.plugin",
         .title = "PLUGIN",
         .parent = "track.menu",

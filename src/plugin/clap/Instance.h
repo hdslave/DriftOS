@@ -10,7 +10,8 @@
 //
 // Sleep      process() status: CONTINUE keeps a transport-aware plug-in running during PLAY, even in silence.
 //            A CONTINUE plug-in may also request processing again from its current process call.
-//            Otherwise, it sleeps after kIdleBlocks quiet blocks with no note held.
+//            Otherwise, it sleeps after kIdleBlocks quiet blocks with no note held. For effects,
+//            CONTINUE and TAIL also wait out processing latency and the reported tail.
 //            CONTINUE_IF_NOT_QUIET sleeps after one quiet block with no note held; TAIL after the tail extension's
 //            frames of quiet; SLEEP at once. Notes, edits, state loads, transport starts, request_process and
 //            non-silent effect input wake it on the audio thread. A plug-in whose start_processing fails is not asked again
@@ -49,6 +50,7 @@
 
 #include "base/Result.h"
 #include "base/rt/SpscQueue.h"
+#include "base/rt/TimingHistogram.h"
 #include "engine/BlockContext.h"
 #include "engine/notes/NoteEvent.h"
 #include "plugin/clap/Events.h"
@@ -76,8 +78,11 @@ struct clap_plugin_tail;
 struct clap_plugin_timer_support;
 struct clap_plugin_render;
 
+namespace plugin::lv2 { struct Description; }
+
 namespace plugin::clap
 {
+struct ParamValue;
 class DsoRegistry;
 class Dso;
 
@@ -86,9 +91,9 @@ enum class Lifecycle : std::uint8_t { Created, Inited, Activated, Processing };
 
 struct HostInfo
 {
-    std::string name = "hdslaveOS-SP16";
+    std::string name = "DriftOS";
     std::string vendor = "hdslave";
-    std::string url = "https://github.com/hdslave/hdslaveOS-SP16";
+    std::string url = "https://github.com/hdslave/DriftOS";
     std::string version = "2.0.0";
 };
 
@@ -120,6 +125,10 @@ struct PortLayout
     int mainIn = -1, mainOut = 0;  // port indices
     std::vector<std::uint32_t> inputs, outputs; // channel counts of every port
 };
+
+// The fields of the "plugin process" line an instance logs when it is unloaded or the app exits, from its process()
+// times: n, p99_us, p999_us and max_us.
+void describeProcessTiming(const base::rt::TimingHistogram& t, char* out, std::size_t size) noexcept;
 
 class Instance
 {
@@ -162,7 +171,16 @@ public:
     bool beginEdit(clap_id id) noexcept;
     bool edit(clap_id id, double value) noexcept;
     bool endEdit(clap_id id) noexcept;
-    bool setValue(clap_id id, double value) noexcept { return beginEdit(id) && edit(id, value) && endEdit(id); }
+    bool setValue(clap_id id, double value) noexcept
+    {
+        return hasEditRoom(3) && beginEdit(id) && edit(id, value) && endEdit(id);
+    }
+    const lv2::Description* lv2Description() const noexcept { return lv2Description_; }
+    // Main-thread producer: the audio thread can only increase the room left during a batch of edits.
+    bool hasEditRoom(std::size_t count) const noexcept
+    {
+        return ! activated_ || count <= toAudio_.capacity() - toAudio_.sizeApprox();
+    }
     bool editsPending() const noexcept { return toAudio_.sizeApprox() != 0; }
     std::uint32_t paramsChanged() const noexcept { return paramsSerial_; } // bumps on rescans and value changes
     // The plug-in's own values (params.get_value; the cache where it gives none), in params() order.
@@ -182,7 +200,9 @@ public:
     // deliver the undelivered ones, else saves through a temporary inactive instance. Blocks the calling (main)
     // thread for at most `waitMs` plus that instance's creation; returns at once when nothing is undelivered.
     static constexpr std::uint32_t kSettleWaitMs = 50; // ≈ 34 blocks of 64 frames at 44.1 kHz
-    base::Result<std::vector<std::byte>> saveSettledState(std::uint32_t waitMs = kSettleWaitMs);
+    // A surface can supply its last absolute values if the audio queue has yet to admit them.
+    base::Result<std::vector<std::byte>> saveSettledState(std::uint32_t waitMs = kSettleWaitMs,
+                                                         std::span<const ParamValue> finalValues = {});
     // Host edits queued and not yet delivered by a process() or flush() that returned (State).
     bool editsUndelivered() const noexcept { return delivered_.load(std::memory_order_acquire) != queued_; }
     base::Result<void> loadState(std::span<const std::byte> bytes);
@@ -204,6 +224,9 @@ public:
     // allocate in its audio-thread calls (CLAP's offline render), which APP_RT_CHECKS then allows for those calls.
     bool setOfflineRender(bool offline);
     std::uint32_t latency() const noexcept { return latency_; }
+    // Audio thread, after process(): the tail extension's last answer in frames; -1 without the extension,
+    // INT32_MAX for an infinite tail (CLAP: any answer of INT32_MAX or more).
+    int tailFrames() const noexcept;
     NoteDialect noteDialect() const noexcept { return dialect_; }
     bool acceptsMidi() const noexcept { return midiToo_; }
     const PortLayout& ports() const noexcept { return ports_; }
@@ -212,13 +235,20 @@ public:
     const clap_plugin_t* plugin() const noexcept { return plugin_; }
     const void* extension(const char* id) const noexcept;
     const Dso& dso() const noexcept { return *dso_; }
+    // The binary this instance runs in, as a key: its clap_entry in the loaded image, the same for every instance of
+    // the file however its path was spelled (dlopen maps a file once); null for an LV2 plug-in, which the engine then
+    // counts with every other LV2 plug-in as one.
+    const void* library() const noexcept;
     DsoRegistry& registry() const noexcept { return *registry_; }
     const clap_host_t* host() const noexcept { return &host_; }
     const HostInfo& hostInfo() const noexcept { return hostInfo_; }
 
     // Host-extension notifications for the parts above the instance (remote controls, screen, presets).
     bool takeRemoteControlsChanged() noexcept { return remoteChanged_.exchange(false, std::memory_order_acq_rel); }
-    clap_id suggestedPage() const noexcept { return suggestedPage_.load(std::memory_order_acquire); }
+    // Both suggest_page and the encoder controls run on the main thread. A new
+    // request for the same page matters after a manual encoder page change.
+    clap_id suggestedPage() const noexcept { return suggestedPage_.load(std::memory_order_relaxed); }
+    std::uint32_t pageSuggestionSerial() const noexcept { return pageSuggestionSerial_.load(std::memory_order_acquire); }
     bool takeRedrawRequest() noexcept { return redraw_.exchange(false, std::memory_order_acq_rel); }
     bool takePresetLoaded() noexcept { return presetLoaded_.exchange(false, std::memory_order_acq_rel); }
     const std::string& presetError() const noexcept { return presetError_; }
@@ -226,6 +256,11 @@ public:
     std::uint64_t hostThreadViolations() const noexcept { return hostViolations_.load(std::memory_order_relaxed); }
     std::uint64_t pluginThreadViolations() const noexcept { return pluginViolations_.load(std::memory_order_relaxed); }
     std::uint64_t processErrors() const noexcept { return processErrors_.load(std::memory_order_relaxed); }
+    // Diagnostics (the app's audio_diagnostics): every instance times its plug-in's process() calls, two clock reads a
+    // call, and logs them when it is destroyed. Set before instances process; off by default.
+    static void setProcessTiming(bool on) noexcept { processTimingOn_.store(on, std::memory_order_relaxed); }
+    // Read once the thread that runs process() is done with this instance.
+    const base::rt::TimingHistogram& processTiming() const noexcept { return processTiming_; }
     bool onMainThread() const noexcept;
     bool onAudioThread() const noexcept;
 
@@ -267,11 +302,12 @@ private:
     void queryNotePorts();
     void queryLatency();
     void refreshParams();
-    base::Result<std::vector<std::byte>> saveParamsState();
+    base::Result<std::vector<std::byte>> saveParamsState(std::span<const ParamValue> finalValues = {});
     // state.save; `delivered` = the edits delivered before it was called (an edit delivered during it may or may not
     // be in it).
     base::Result<std::vector<std::byte>> saveClapState(std::uint64_t& delivered);
-    base::Result<std::vector<std::byte>> saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered);
+    base::Result<std::vector<std::byte>> saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered,
+                                                        std::span<const ParamValue> finalValues);
     void checkMain(const char* what) const noexcept;
     void checkAudio(const char* what) const noexcept;
     bool detachForMainThread() noexcept; // true when the audio side is detached (may need further idle() calls)
@@ -280,6 +316,8 @@ private:
     void discardClearedParamEdits();
     void pumpTimers(std::uint32_t nowMs);
     bool queueParam(OutputEvents::Param::Kind kind, clap_id id, double value) noexcept;
+    void prepareGestureReplay() noexcept; // main, before publishing the restarted activation
+    void replayGestureBegins(std::uint32_t room) noexcept; // audio, before consuming the host edit queue
     // audio side
     bool startProcessing() noexcept; // claimed (Running): start_processing; false = refused (startFailed_)
     void stopProcessing() noexcept;
@@ -311,6 +349,8 @@ private:
 
     bool inited_ = false, activated_ = false;
     bool offline_ = false; // clap.render set to offline before activation
+    bool renderOffline_ = false; // the host renders it offline (RENDER AUDIO), whether or not the plug-in took the mode
+    const lv2::Description* lv2Description_ = nullptr; // valid for the lifetime of the adapter
     bool receivesTransport_ = true; // native CLAP receives transport, LV2 needs a time:Position input
     double sampleRate_ = 0.0;
     std::uint32_t maxFrames_ = engine::kBlockFrames;
@@ -343,6 +383,7 @@ private:
     std::atomic<bool> startFailed_ = false;  // start_processing failed since the last activate (audio → main)
     bool startFailLogged_ = false;
     std::atomic<clap_id> suggestedPage_ {CLAP_INVALID_ID};
+    std::atomic<std::uint32_t> pageSuggestionSerial_ {0};
     std::string presetError_;
     mutable std::atomic<std::uint64_t> hostViolations_ {0}, pluginViolations_ {0};
     std::atomic<std::uint64_t> processErrors_ {0};
@@ -368,6 +409,18 @@ private:
     std::atomic<std::uint64_t> delivered_ {0};
     std::vector<Queued> undelivered_;
     std::atomic<bool> releasedAndQuiet_ {false}; // a quiet block after the last voice's NOTE_END
+    // The queue sequences of a gesture's begin and end. A restart replays a delivered begin if its end is
+    // still pending, including an end already queued. Main retains the records until the audio thread delivers them.
+    struct Gesture
+    {
+        clap_id id;
+        std::uint64_t begin;
+        std::uint64_t end = 0;
+    };
+    std::vector<Gesture> gestures_;
+    // Main prepares this while detached. Audio consumes it ahead of pending values and ends after activation.
+    std::array<clap_id, decltype(toAudio_)::capacity()> gestureReplay_ {};
+    std::size_t gestureReplayAt_ = 0, gestureReplaySize_ = 0;
 
     // Audio side (written by the audio thread only).
     InputEvents events_;
@@ -388,5 +441,8 @@ private:
     std::vector<std::vector<float>> scratch_;
     std::vector<std::vector<float*>> inPtrs_, outPtrs_;
     std::vector<clap_audio_buffer_t> inBufs_, outBufs_;
+    // Diagnostics, kept clear of the members process() uses on every call.
+    inline static std::atomic<bool> processTimingOn_ {false};
+    base::rt::TimingHistogram processTiming_; // written by the thread that runs process()
 };
 } // namespace plugin::clap

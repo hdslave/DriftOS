@@ -15,8 +15,8 @@
 //                            crossfade (FX-043/046/047)
 //                    Master: dry copy → poll/swap → effect → bypass crossfade (a disabled Master swaps without
 //                            activating, FX-046/047)
-//                    The tempo is clamped to 1…999 BPM for the effect (FX-049); Send and Master see no triggers
-//                    (FX-050: triggerMask 0, offsets −1).
+//                    The tempo is clamped to 1…999 BPM (FX-049). Bus effects see no triggers (FX-050) unless
+//                    they explicitly request source-track hits, as DUCKER does.
 //   setDisabled(b)   FX-047 (FX mode, MIDI tracks): stop fade; re-enable = full re-activation (+ N_mute unmute on
 //   Send). idle()           Off (or disabled and settled) with no ramp: process() returns at once — the idle
 //   slot.
@@ -36,8 +36,18 @@
 // reset() keeps across activations — the Filter's cutoff glide, ring contents a reset leaves — does not carry over
 // from its previous use; our choice, the price of D7).
 //
-// Threads: build()/prepare()/makeInstance() on the message thread (allocate); missing()/presentMask() on any thread;
-// everything else on the audio thread (noexcept).
+// RING (an Insert slot's lock end mode, after tristantinus's SP-16 APP; engine/fx/FxSlotBank.h): a RING lock that
+// plays asks for one spare instance of the slot's type (spareWanted(); the message thread makes it, adoptSpare() takes
+// it). When the lock ends, ringOut() turns the running instance, with every value it has, into the tail: its own copy
+// of the shell, whose input fades to zero over kRingFadeMs while the spare takes the live input at the slot's values,
+// fading in over the same time. The tail's output is added after the bypass crossfade (BYPASS does not cut it). It rings
+// until it has stayed under kRingSilent for kRingQuietMs (at most kRingMaxMs, then it fades out over kRingFadeMs) and
+// becomes the spare again. killTail() fades it out over kRingFadeMs (a new RING throw). No spare = ringOut() is false
+// (the lock ends as STEP). A type change drops the spare and fades the tail out; both then leave through the outbox.
+// Cost only where RING is used: one more instance, and a second shell's process() while a tail rings.
+//
+// Threads: build()/prepare()/makeInstance() on the message thread (allocate); missing()/presentMask()/spareWanted() on
+// any thread; everything else on the audio thread (noexcept).
 #pragma once
 
 #include "fx/EffectBase.h"
@@ -93,6 +103,30 @@ public:
     // disabled and settled; the buffer is then left as it was); true otherwise.
     bool process(float* left, float* right, const ProcessContext& ctx) noexcept;
     bool idle() const noexcept { return idle_; }
+    // Silent sleep (the units; off by default, so the goldens never see it): an Insert or Send slot whose input stayed
+    // below kSleepInput and whose output below kSleepOutput for kSleepBlocks in a steady state (no type change, fade,
+    // bypass ramp, kill or RING tail) stops calling its effect once the type's quiet window also elapses. A bypassed
+    // slot counts, but only once the effect's own output (which the bypass drops) is below kSleepOutput too. The first
+    // louder input, or any type / bypass / disable / kill, wakes it, with the effect as it was (its tail below
+    // −120 dBFS) except that an LFO moves on by the time it slept, so it comes back in step. A retrigger (PLAY with LFO
+    // restart on) does not wake it: the effect restarts its LFO and moves it on from there when it wakes. Asleep, an
+    // Insert slot's track needs no rendering for it (FxSlotBank::insertRings) and a Send slot's silent bus is skipped.
+    static constexpr float kSleepInput = 1.0e-7f, kSleepOutput = 1.0e-6f; // −140 / −120 dBFS
+    static constexpr int kSleepBlocks = 345;                              // 0.5 s of 64-frame blocks
+    static constexpr int kQuietBlocksCap = 0x3fffffff;                    // the quiet count stops here (no overflow)
+    void setSleepWhenSilent(bool on) noexcept { sleepEnabled_ = on, asleep_ = false, quietBlocks_ = 0, sleptFrames_ = 0; }
+    bool asleep() const noexcept { return asleep_; }
+    // The mixer can skip a silent track entirely. Count that block just as process() would.
+    void skipSilentBlock() noexcept
+    {
+        if (asleep_)
+            sleptFrames_ += base::kBlockFrames;
+    }
+    bool needsSilentInput(const ProcessContext& ctx) const noexcept
+    {
+        const auto* e = effect(cur_);
+        return e != nullptr && e->needsSilentInput(ctx);
+    }
 
     SlotKind kind() const noexcept { return kind_; }
     int typeCount() const noexcept { return static_cast<int>(effects_.size()); }
@@ -131,13 +165,35 @@ public:
     int instanceCount() const noexcept { return __builtin_popcountll(presentMask()); }
     bool hasInstance(int type) const noexcept { return valid(type) && effects_[static_cast<std::size_t>(type)]; }
 
+    // ---- RING (Insert slots) ----
+    static constexpr float kRingFadeMs = 5.0f, kRingQuietMs = 250.0f, kRingMaxMs = 10000.0f;
+    static constexpr float kRingSilent = 3.1622777e-5f; // −90 dBFS
+    // Any thread: the type a spare instance is wanted for (−1 = none).
+    int spareWanted() const noexcept { return spareWant_.load(std::memory_order_relaxed); }
+    // Audio thread: a RING lock plays. Asks for a spare unless one is held or a tail rings.
+    void requestSpare() noexcept;
+    // Audio thread: takes a prepared instance of `type` as the spare (null = taken), else returns `e` to be freed.
+    EffectBase* adoptSpare(int type, EffectBase* e) noexcept;
+    // Audio thread: the running instance becomes the tail and the spare runs on. False: no spare (nothing changes).
+    bool ringOut() noexcept;
+    void killTail() noexcept; // audio thread: the tail fades out over kRingFadeMs
+    bool ringing() const noexcept { return tailFx_ != nullptr; }
+    bool hasSpare() const noexcept { return spare_ != nullptr; }
+    const FxShell& tail() const noexcept { return tail_; } // meaningful only while ringing()
+
 private:
     bool valid(int t) const noexcept { return t >= 0 && t < static_cast<int>(effects_.size()); }
     void swap() noexcept;
-    void run(float* l, float* r, const ProcessContext& ctx) noexcept;
+    void run(float* l, float* r, ProcessContext& ctx) noexcept;
     void updateIdle() noexcept;
+    int quietWindowFrames(int type, const EffectBase* instance) const noexcept;
     void killStep() noexcept;
     void trim() noexcept; // OnDemand: release what is neither current, pending nor prefetched; publish missing/present
+    bool release(std::unique_ptr<EffectBase>& e) noexcept; // into the outbox; false = full (kept)
+    void dropRing() noexcept;                              // a type change: the spare leaves, the tail fades out
+    void ringSplit(float* l, float* r) noexcept;           // the input's tail share (fading out); l/r keep the rest
+    void ringTail(float* l, float* r, const ProcessContext& ctx) noexcept; // runs the tail, adds it to l/r
+    void endTail() noexcept;                               // rung out: the spare again, or into the outbox
 
     SlotKind kind_ = SlotKind::Insert;
     std::vector<const EffectDescriptor*> types_;
@@ -146,6 +202,11 @@ private:
     double fs_ = 44100.0;
     int cur_ = -1, pend_ = -1;
     bool bypass_ = false, disabled_ = false, idle_ = true, metered_ = false;
+    // Wakes a sleeping slot; its effect first moves any LFO on by the frames it slept (EffectBase::advance).
+    void wake() noexcept;
+    bool sleepEnabled_ = false, asleep_ = false;
+    int quietBlocks_ = 0;
+    std::int64_t sleptFrames_ = 0; // asleep: the silent frames skipped since it fell asleep or was last retriggered
     dsp::MuteSmoother ms_{};     // Insert: bypass crossfade; Send: input mute
     dsp::MuteSmoother kill_{};   // FX-036 output fade
     dsp::MuteSmoother byp_{};    // Send/Master: bypass crossfade (FX-046; the effect keeps running behind it)
@@ -158,6 +219,19 @@ private:
     std::atomic<int> missing_{-1};
     std::atomic<std::uint64_t> present_{0};
     float inPeak_ = 0.0f, outPeak_ = 0.0f;
+    // RING: the spare (an idle instance of spareType_) and the tail (tailFx_ run by its own shell copy tail_).
+    std::unique_ptr<EffectBase> spare_, tailFx_;
+    int spareType_ = -1, tailType_ = -1;
+    bool spareUsed_ = false; // the spare rang before: its state is cleared before it runs again
+    std::atomic<int> spareWant_{-1};
+    FxShell tail_{};
+    float ringIn_ = 1.0f;    // the live share of the input (0 → 1 over kRingFadeMs after a hand-over)
+    float tailGain_ = 1.0f;  // the tail's output gain (falls to 0 once killed)
+    float ringStep_ = 1.0f;  // per sample: 1 / the kRingFadeMs fade
+    bool tailKill_ = false;
+    int tailQuiet_ = 0, tailAge_ = 0, ringQuietFrames_ = 0, ringMaxFrames_ = 0; // frames
+    alignas(16) float tailL_[base::kBlockFrames]{};
+    alignas(16) float tailR_[base::kBlockFrames]{};
     alignas(16) float copyL_[base::kBlockFrames]{};
     alignas(16) float copyR_[base::kBlockFrames]{};
     alignas(16) float dryL_[base::kBlockFrames]{};

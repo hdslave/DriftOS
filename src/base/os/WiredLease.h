@@ -1,0 +1,30 @@
+// Transient DHCP fallback for the unit's wired interface. The sampler
+// never replaces an existing interface address, default route or resolver.
+#pragma once
+
+#include <cstdint>
+
+namespace base::os
+{
+bool randomCookie(std::uint64_t& value) noexcept;
+
+class WiredLease
+{
+public:
+    WiredLease() = default;
+    WiredLease(const WiredLease&) = delete;
+    WiredLease& operator= (const WiredLease&) = delete;
+    ~WiredLease();
+    void poll(std::int64_t now, bool configured);
+    void stop();
+    bool ownsAlias() const noexcept { return child_ > 0; }
+
+private:
+    int child_ = -1;
+    std::int64_t retry_ = 0;
+};
+
+// udhcpc invokes the existing executable with its event and lease environment.
+bool isLeaseEvent(const char* path, const char* event) noexcept;
+int leaseEvent(const char* event) noexcept;
+} // namespace base::os

@@ -42,7 +42,7 @@ public:
     const Segment& declickAttack() const noexcept { return declickAttack_; }
 
     // Lookups (index already clamped by model::ampenv::clampIndex).
-    Segment attack(std::uint8_t index, bool sync) const noexcept;
+    Segment attack(std::uint8_t index, bool sync, bool stockTiming = false) const noexcept;
     std::int32_t hold(std::uint8_t index, bool sync, bool stockTiming = false) const noexcept;
     Segment release(std::uint8_t index, bool sync, bool stockTiming = false) const noexcept;
 
@@ -53,8 +53,8 @@ private:
     Segment declickAttack_ {};
     std::array<Segment, kIndices> attack_ {}, release_ {};
     std::array<std::int32_t, kIndices> hold_ {}, stockHold_ {};
-    std::array<Segment, kIndices> stockRelease_ {};
-    std::array<double, kIndices> stockSeconds_ {};
+    std::array<Segment, kIndices> stockAttack_{}, stockRelease_{};
+    std::array<double, kIndices> stockSeconds_ {}, stockAttackSeconds_ {};
     std::array<Segment, model::ampenv::kSyncSteps> syncAttack_ {}, syncRelease_ {};
     std::array<std::int32_t, model::ampenv::kSyncSteps> syncHold_ {};
 };

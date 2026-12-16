@@ -1,6 +1,12 @@
+#include "app/GuiHost.h"
 #include "app/Loop.h"
+#include "app/SurfaceHost.h"
 
+#include "base/os/Event.h"
+#include "edit/CommandBus.h"
+#include "platform/shared/display/MemorySurface.h"
 #include "platform/shared/input/QueuedPanel.h"
+#include "platform/shared/system/BasicStorage.h"
 #include "platform/shared/system/VirtualClock.h"
 
 #include <catch_amalgamated.hpp>
@@ -47,23 +53,30 @@ public:
     std::string_view id() const noexcept override { return "loop-test"; }
     std::string describe() const override { return "simulated input and clock"; }
     hal::Capabilities caps() const noexcept override { return {}; }
-    const hal::BoardProfile& board() const noexcept override { std::abort(); }
+    const hal::BoardProfile& board() const noexcept override { return profile; }
     hal::AudioSystem& audio() noexcept override { std::abort(); }
     hal::MidiSystem& midi() noexcept override { std::abort(); }
-    hal::Storage& storage() noexcept override { std::abort(); }
+    hal::Storage& storage() noexcept override { return media; }
     hal::Power& power() noexcept override { std::abort(); }
-    hal::Sensors& sensors() noexcept override { std::abort(); }
+    hal::Sensors& sensors() noexcept override { return readings; }
     hal::SystemTuning& tuning() noexcept override { std::abort(); }
     base::threads::ThreadMap& threadMap() noexcept override { std::abort(); }
     hal::Clock& clock() noexcept override { return time; }
     hal::Panel* panel() noexcept override { return &keys; }
     hal::Strip* strip() noexcept override { return &ribbon; }
     hal::TouchInput* touch() noexcept override { return &screen; }
+    hal::Display* display() noexcept override { return surface; }
+    base::os::Event* inputWake() noexcept override { return wake; }
 
     platform::shared::VirtualClock time {0};
+    hal::BoardProfile profile {};
+    hal::Sensors readings;
+    platform::shared::BasicStorage media {hal::StoragePaths {}};
     platform::shared::QueuedPanel keys;
     Strip ribbon;
     Touch screen;
+    platform::shared::MemoryDisplay* surface = nullptr;
+    base::os::Event* wake = nullptr;
 };
 } // namespace
 
@@ -92,6 +105,40 @@ TEST_CASE("loop: panel, strip, and touch events reach callers in timestamp order
         {C::Shift, 10}, {C::Screen, 20}, {C::Strip, 25}, {C::Shift, 30}, {C::Strip, 40}, {C::Screen, 40}};
     CHECK(delivered == expected);
     CHECK(result.panelEvents == 2);
+}
+
+TEST_CASE("DJS-1000 panel keys cancel deferred BACK before opening LIVE SAMPLING", "[app][loop][djs1000]")
+{
+    using C = hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    Platform platform;
+    platform.profile.id = "djs1000";
+    int exits = 0;
+    app::AppContext ctx;
+    ctx.platform = &platform;
+    ctx.exitToBootmenu = [&] { ++exits; };
+    edit::CommandBus bus;
+    app::GuiHost gui {bus, nullptr, "", {}, ctx};
+    bus.checkpoint();
+    const bool shifted = GENERATE(false, true);
+    // BACK and SHIFT arrive in this order when pressed in the same panel frame.
+    REQUIRE(platform.keys.inject({Kind::Press, C::Back}));
+    if (shifted)
+        REQUIRE(platform.keys.inject({Kind::Press, C::Shift}));
+    platform.keys.tap(C::LiveSampling, 0, hal::kSourcePanel);
+    app::Loop loop(platform, {}, nullptr);
+    loop.setControlHook([&](const hal::ControlEvent& e) { gui.control(e, 100); });
+    loop.setFrameHook([&] { loop.quit(); });
+    loop.run();
+    REQUIRE(gui.shell().current().id == "sampling.live");
+    const double releaseMs = shifted ? 2200.0 : 150.0;
+    gui.surface().frame(releaseMs, nullptr);
+    CHECK(exits == 0);
+    CHECK_FALSE(gui.shell().popupOpen());
+    gui.control({Kind::Release, C::Back}, releaseMs);
+    if (shifted)
+        gui.control({Kind::Release, C::Shift}, releaseMs);
+    CHECK(gui.shell().current().id == "sampling.live");
 }
 
 TEST_CASE("loop: a slow frame resumes promptly without a burst of updates", "[app][loop]")
@@ -137,4 +184,39 @@ TEST_CASE("loop: reports arriving during dispatch reach the current frame", "[ap
     loop.run();
 
     CHECK(delivered == std::vector<C> {C::Shift, C::Strip, C::Screen, C::Shift});
+}
+
+TEST_CASE("loop: queued input wakes an idle wait and a held button keeps the active cadence", "[app][loop]")
+{
+    const bool held = GENERATE(false, true);
+    using Kind = hal::ControlEvent::Kind;
+    Platform platform;
+    platform::shared::MemoryDisplay display;
+    base::os::Event wake;
+    REQUIRE(wake.valid());
+    platform.surface = &display;
+    platform.wake = &wake;
+    app::Loop loop(platform, {}, nullptr);
+    loop.setIdlePredicate([] { return true; });
+    int frame = 0;
+    std::int64_t queuedAt = -1, deliveredAt = -1;
+    if (held)
+        REQUIRE(platform.keys.inject({Kind::Press, hal::Control::Shift, 127, hal::kSourcePanel, 0}));
+    loop.setFrameHook([&] {
+        ++frame;
+        if (frame == 31)
+        {
+            queuedAt = platform.time.monotonicNs();
+            REQUIRE(platform.keys.inject({held ? Kind::Release : Kind::Press, hal::Control::Shift, 127,
+                                          hal::kSourcePanel, queuedAt}));
+            wake.signal();
+        }
+        if (frame == 32)
+            loop.quit();
+    });
+    loop.setDrawHook([&](hal::RenderSurface&) { return frame == 1; });
+    loop.setControlHook([&](const hal::ControlEvent&) { deliveredAt = platform.time.monotonicNs(); });
+    CHECK(loop.run().panelEvents == (held ? 2 : 1));
+    CHECK(deliveredAt == queuedAt + (held ? 1'000 * kMs / 60 : 0));
+    CHECK(platform.time.monotonicNs() == deliveredAt); // quit during a frame skips the next wait
 }

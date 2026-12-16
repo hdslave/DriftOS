@@ -2,8 +2,9 @@
 // keeps them (0–127 volumes, cents, frames, 0–1 envelope times), defaults as a new project has them (the manual's).
 #pragma once
 
-#include "base/Limits.h"
+#include "base/FxSlot.h"
 #include "model/Enums.h"
+#include "model/Generative.h"
 #include "model/Scales.h"
 #include "model/Unknown.h"
 
@@ -24,6 +25,10 @@ struct Playback // PlaybackData
     StretchMode stretch = StretchMode::Off;
     std::string sample {}; // the pool id of the sample ("" = none)
     bool bypass = false;
+    // TIME STRETCH GRAIN's knobs: JITTER, SPEED (−64…63, 32 = real time), SIZE, DENSITY, SPRAY, SPREAD (0–127).
+    std::array<int, kGrainKnobs> grain {0, 32, 40, 80, 0, 0};
+    // TIME STRETCH WAVE's knobs: POSITION, SCAN (−64…63), FRAME SIZE (0 AUTO, 1–5 = 256…4096), MORPH, DETUNE, TONE.
+    std::array<int, kWaveKnobs> wave {0, 0, 0, 127, 0, 127};
     Unknown unknown {};
     friend bool operator== (const Playback&, const Playback&) = default;
 };
@@ -46,9 +51,12 @@ struct SequencerSettings // SequencerData
 {
     int retriggerCount = 1;          // a single trigger (M p.40)
     int retriggerSpeed = 2;          // 1/4 step (M p.40): 1/8, 1/6, 1/4, 1/3, 1/2, 1 step
-    int offset = 0;
+    int offset = 0;                  // OFF SET, 1/48 step (−47…+47, model::musictime::kMaxOffset)
     int stepShiftArea = 1;           // BAR, ALL*
     int transpose = 0; // −24…+24 (MIDI tracks: semitones added to NOTE, A p.50)
+    int condition = 0; // default pass condition for steps without their own lock
+    int probability = 100; // % chance that a step without its own PROBABILITY lock plays (100 = always)
+    GenerativeSettings gen {}; // GENERATE: Euclidean cell + clocked chaos (model/Generative.h)
     Unknown unknown {};
     friend bool operator== (const SequencerSettings&, const SequencerSettings&) = default;
 };
@@ -59,6 +67,8 @@ struct SliceSettings // SliceData
     int gridCount = 16;
     int windowOffset = 0;              // native AREA, in pages of 16 pads
     std::optional<int> padOffset {};   // stock AREA, in slices
+    std::vector<std::int64_t> colours {}; // per-slice overrides (−1 = automatic palette)
+    std::int64_t gridStart = 0;        // grid origin after re-slicing from a moved first cut
     Unknown unknown {};
     friend bool operator== (const SliceSettings&, const SliceSettings&) = default;
 };
@@ -75,8 +85,31 @@ struct MidiScale // ScaleSettingMidi (MIDI / AS-1 tracks)
     int type = 0, position = 0, rootNote = 60;
     std::array<std::uint8_t, base::kPads> drumNotes = scales::kDefaultDrumNotes;
     int degreeOffset = 0; // MIDI AREA adjustment in scale degrees, added to the saved 16-pad page
+    std::string drumMapName;
+    std::array<std::string, base::kPads> drumNames {};
     Unknown unknown {};
     friend bool operator== (const MidiScale&, const MidiScale&) = default;
+};
+
+// The preset a slot's settings came from (the preset system, presets/ and domain/FxPresets; one for a built-in effect,
+// one for a hosted plug-in): kept in the project so a project shows the name of what it plays on any drive, and the
+// screens mark it modified ("*") while the slot's settings differ from `snapshot`.
+enum class PresetOrigin : std::uint8_t
+{
+    None,    // no preset (the slot's settings are its own)
+    Factory, // a bundled preset (the effect's table, a plug-in's preset-discovery)
+    User,    // a user preset of the drive's library
+    Init     // the defaults
+};
+struct PresetMark
+{
+    std::string name {};                         // as listed ("" = none)
+    PresetOrigin origin = PresetOrigin::None;
+    // What the slot held right after the preset was loaded or saved: a built-in effect's settings in
+    // domain::fxPresetPayload form, a plug-in's state content id (clap::StateStore). Compared, never applied.
+    std::string snapshot {};
+    Unknown unknown {};
+    friend bool operator== (const PresetMark&, const PresetMark&) = default;
 };
 
 // The settings of one effect type, kept while the slot holds another (FX-007: switching back restores them).
@@ -87,6 +120,7 @@ struct EffectSettings
     std::array<double, base::kKnobs> params {}; // step fractions 0–1, knob order
     bool sync = false;
     bool lookAhead = false; // Send/Master compressor only
+    PresetMark preset {};   // the type's preset in this slot, kept with its settings
     Unknown unknown {};
     std::optional<std::array<double, base::kKnobs>> shiftParams {}; // absent uses the effect's defaults
     friend bool operator== (const EffectSettings&, const EffectSettings&) = default;
@@ -103,7 +137,14 @@ struct PluginFx
     // The bundled preset the state was loaded from (plugin/clap/Presets.h presetRef; "" = none, a user preset or INIT),
     // as PluginInstrument::preset: a plug-in without a state loads it when mounted.
     std::string preset{};
+    PresetMark mark{}; // the preset the state came from, for the screens (any origin, user presets too)
+    std::array<std::uint32_t, 2> xyParams{UINT32_MAX, UINT32_MAX}; // CLAP IDs or the last known LV2 port indices
     Unknown unknown{};
+    std::vector<std::string> xySymbols{}; // LV2 port symbols by axis; empty for native CLAP and older projects
+    std::string_view xySymbol(std::size_t axis) const noexcept
+    {
+        return axis < xySymbols.size() ? std::string_view{xySymbols[axis]} : std::string_view{};
+    }
     friend bool operator==(const PluginFx&, const PluginFx&) = default;
 };
 
@@ -117,6 +158,7 @@ struct EffectSlot // InsertFx0/1, SendFx, MasterFx
     bool bypass = false;
     std::vector<EffectSettings> memory {}; // the other types this slot has held
     PluginFx plugin{};                     // EffectType::Plugin's plug-in
+    PresetMark preset {};                  // the built-in effect's preset (a PLUGIN slot's: plugin.mark)
     Unknown unknown {};
     std::optional<std::array<double, base::kKnobs>> shiftParams {}; // absent uses the effect's defaults
     friend bool operator== (const EffectSlot&, const EffectSlot&) = default;
@@ -126,6 +168,7 @@ struct Send // SendData
 {
     int channel = 0;
     int amount = 0; // 0–127
+    bool postFader = false;
     Unknown unknown {};
     friend bool operator== (const Send&, const Send&) = default;
 };
@@ -138,6 +181,7 @@ struct Lfo // LfoData
     std::string destination2 {};
     int depth2 = 0; // signed amount for the second destination
     std::string envelopeDestination {}, aftertouchDestination {};
+    int envelopeAttack = 0, envelopeHold = 0; // separate modulation stages, 0 = instant
     int envelopeDepth = 0, envelopeDecay = 64; // zero decay follows the amp envelope
     bool useAftertouchMappings = false;
     int aftertouchDepth = 0;
@@ -173,6 +217,24 @@ struct MidiControl
     friend bool operator== (const MidiControl&, const MidiControl&) = default;
 };
 
+struct MidiGuideLabel
+{
+    int slot = 0; // zero-based column across the four CC pages
+    MidiControlMode mode = MidiControlMode::Cc7;
+    int number = 0;
+    std::string name {};
+    Unknown unknown {};
+    friend bool operator== (const MidiGuideLabel&, const MidiGuideLabel&) = default;
+};
+
+inline constexpr std::string_view kAs1SynthPreset = "toraiz-as1";
+inline constexpr std::string_view kGenericSynthPreset = "generic";
+
+constexpr bool isAs1SynthPreset(std::string_view key) noexcept
+{
+    return key.empty() || key == kAs1SynthPreset;
+}
+
 struct MidiTrack // MidiTrackData (plan §9.5)
 {
     // NOTE 0–119 (C0–B9), then NOTE2–4 as semitones from it (−127…+127, 0 = OFF).
@@ -193,8 +255,13 @@ struct MidiTrack // MidiTrackData (plan §9.5)
     bool cc2Bypass = false;
     std::array<MidiControl, base::kKnobs> cc3 {}, cc4 {};
     bool cc3Bypass = false, cc4Bypass = false;
+    std::array<int, 3> mixValue {-1, -1, -1}; // 7-bit wire values; -1 means untouched
+    std::array<int, 3> mixCc {7, 10, 91};       // volume, pan, reverb send; -1 disables a control
     int bankMsb = 0, bankLsb = 0, program = 0; // 0–127, always sent (no OFF, as the firmware)
     Unknown unknown {};
+    // Stable manufacturer/device key. An empty key on an External Synth track means the stock TORAIZ AS-1.
+    std::string synthPreset {};
+    std::vector<MidiGuideLabel> guideLabels {}; // only slots explicitly assigned from a guide or parameter list
     friend bool operator== (const MidiTrack&, const MidiTrack&) = default;
 };
 
@@ -207,6 +274,7 @@ struct PluginInstrument // PLUGIN tracks (plan §10.2)
     // The bundled preset the state was loaded from (plugin/clap/Presets.h presetRef: "plugin:<key>",
     // "file:<location>#<key>"; "" = none, a user preset or INIT). A plug-in without a state loads it when mounted.
     std::string preset {};
+    PresetMark mark {}; // the preset the state came from, for the screens (any origin, user presets too)
     Unknown unknown {};
     friend bool operator== (const PluginInstrument&, const PluginInstrument&) = default;
 };
@@ -226,7 +294,23 @@ struct MotionLane
     int pattern = 0;      // the pattern the lane belongs to
     std::vector<MotionPoint> points {};
     Unknown unknown {};
+    bool enabled = true;
     friend bool operator== (const MotionLane&, const MotionLane&) = default;
+};
+
+// One MIDI FX slot of a MIDI / AS-1 / PLUGIN track (ported from tristantinus's SP-16 APP, its own design): the effect
+// type (params/MidiFx.h numbers, 0 = none; stored as numbers, never renumbered), its twelve values (knobs 1–6, then
+// the SHIFT layer's six) and BYPASS. Three slots play in series, FX1 → FX2 → FX3, before the track's MIDI out or
+// instrument.
+inline constexpr int kMidiFxSlots = 3;
+inline constexpr int kMidiFxValues = 12;
+struct MidiFxSlot
+{
+    int type = 0;
+    std::array<int, kMidiFxValues> values {};
+    bool bypass = false;
+    Unknown unknown {};
+    friend bool operator== (const MidiFxSlot&, const MidiFxSlot&) = default;
 };
 
 struct Track
@@ -245,6 +329,7 @@ struct Track
     bool thruBypass = false;
     bool motionRec = false;
     OutputAssign output = OutputAssign::Master; // TrackRoutingData.assignableOutCh
+    DirectOut directOut = DirectOut::Off;       // USB OUT: a direct output instead (falls back to `output`)
     Playback playback {};
     AmpEnvelope ampEnv {};
     SequencerSettings seq {};
@@ -252,6 +337,8 @@ struct Track
     PadScale padScale {};
     MidiScale midiScale {};
     std::array<EffectSlot, base::kInsertsPerTrack> insertFx {};
+    base::InsertOrder insertOrder = base::kDefaultInsertOrder;
+    int sendB = 0; // Retained for round-tripping older projects.
     Send send {};
     Lfo lfo {};
     MidiTrack midi {};
@@ -259,6 +346,8 @@ struct Track
     std::vector<MotionLane> motion {};
     Unknown unknown {};
     int masterKeyFollow = 0; // Auto, Follow, Off
+    std::array<MidiFxSlot, kMidiFxSlots> midiFx {}; // MIDI FX1–FX3 (empty: the notes play as they are)
+    bool usesAs1() const noexcept { return type == TrackType::As1 && isAs1SynthPreset(midi.synthPreset); }
     friend bool operator== (const Track&, const Track&) = default;
 };
 } // namespace model

@@ -9,7 +9,7 @@
   "cases": [
     {
       "id": "trim_steps",
-      "description": "output trim (the app's table: 1 = -60 dB .. 1023 = 0 dB, 0 = mute) as the research OutputVolume, 100-sample ramps, on Main and the headphones alike (MIX-060, MIX-023)",
+      "description": "output trim (the app's table: the measured 1.60 curve, 1 = -44 dB .. 1023 = 0 dB, 0 = mute) as the research OutputVolume, 100-sample ramps, on Main and the headphones alike (MIX-060, MIX-023)",
       "blocks": 22,
       "params": {
         "trim": 1023,

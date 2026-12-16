@@ -90,6 +90,9 @@ public:
     bool mounted(int scene, int track) const noexcept;
     bool live(int scene, int track) const noexcept;
     bool hasInstance(int scene, int track) const noexcept; // includes instruments being taken down
+    // Mounted, but its bring-up gave up (logged; lastError()): not retried until it is mounted again or its scene
+    // leaves the window and comes back.
+    bool failed(int scene, int track) const noexcept;
     bool busy() const noexcept; // slots still being taken down
     adapters::PluginInstrument* node(int scene, int track) noexcept;
     // The slot's state: the live instance's (saved now, with the edits still queued) or the stored bytes.
@@ -113,6 +116,8 @@ private:
         adapters::PluginInstrument* node = nullptr;
         std::unique_ptr<clap::Instance> waiting; // replace(): the instance bringUp() takes instead of creating one
         bool unmountWhenDown = false;
+        bool failed = false;     // bringUp() gave up (logged): not retried until the slot is mounted again
+        std::uint16_t busyTries = 0; // bringUp()s the engine's install queue refused in a row
         bool ringOut = true;          // a scene leaving the window: wait for its voices; an unmount: not
         bool downTimed = false;       // downSinceMs is set
         bool detachAsked = false;     // past the ring-out: the audio side was asked to let go

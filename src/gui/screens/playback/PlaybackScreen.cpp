@@ -2,6 +2,11 @@
 // rail+content, context bar trackContext (BACK + track box). WaveformEditor + OverviewStrip + ZoomGauge of the
 // selected track's sample; rail SET SLICE · SET SCALE · REVERSE · GRID SNAP; strip PITCH, START, LOOP START, LENGTH,
 // LOOP, TRIGGER MODE (the voice parameters).
+//   - TIME STRETCH GRAIN: SHIFT shows the GRAIN page (JITTER, SPEED, SIZE, DENSITY, SPRAY, SPREAD; lockable while a
+//     step is held, like the other columns), and the waveform shows the sounding note's grains (amber, by their
+//     window) and the cloud's position.
+//   - TIME STRETCH WAVE: SHIFT shows the WAVE page (POSITION, SCAN, FRAME SIZE, MORPH, DETUNE, TONE; all but FRAME SIZE
+//     lockable while a step is held), and the waveform shades the frame the sounding note plays nearest its position.
 //   - START / LOOP START / LENGTH are always stored in sample frames (the engine's unit); END = START + LENGTH.
 //     GRID SNAP snaps a dragged START / LOOP START / END flag to the drawn slice grid (the equal grid of N =
 //     gridCount, or the moved / added points, SLC-011), PLY-004.
@@ -35,8 +40,25 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr std::string_view kCursorIds[] = {"playback.start", "playback.loopStart", "playback.length"};
-constexpr int kMaxSlices = base::kStepsPerPattern; // SET SLICE: up to 64 slices (SLC-001)
+constexpr int kMaxSlices = base::kSlices; // SET SLICE: up to 64 slices (SLC-001)
 constexpr float kV1FrameSpan = 16777215.0f;         // 2^24 − 1
+constexpr float kStretchGrain = 3.0f;                // playback.stretch: GRAIN
+constexpr float kStretchWave = 4.0f;                 // playback.stretch: WAVE
+// The strip of a GRAIN track: the screen's columns, and the GRAIN page under SHIFT.
+constexpr std::array<std::string_view, base::kKnobs> kPlaybackColumns {
+    "playback.pitch", "playback.start", "playback.loopStart", "playback.length", "playback.loop", "track.triggerMode"};
+constexpr StripSpec kGrainStrip {"PLAYBACK",
+                                 kPlaybackColumns,
+                                 0,
+                                 {"playback.grain.jitter", "playback.grain.speed", "playback.grain.size",
+                                  "playback.grain.density", "playback.grain.spray", "playback.grain.spread"},
+                                 "GRAIN"};
+constexpr StripSpec kWaveStrip {"PLAYBACK",
+                                kPlaybackColumns,
+                                0,
+                                {"playback.wave.position", "playback.wave.scan", "playback.wave.frameSize",
+                                 "playback.wave.morph", "playback.wave.detune", "playback.wave.tone"},
+                                "WAVE"};
 
 class PlaybackBody final : public Widget, public RailOwner, public StripOwner
 {
@@ -45,7 +67,7 @@ public:
     // track's sample instead.
     long long stripSteps(int column0, const ColumnSpec& spec, bool fine) const override
     {
-        if (column0 < 1 || column0 > 3 || host_ == nullptr)
+        if (column0 < 1 || column0 > 3 || host_ == nullptr || grainPage())
             return -1;
         if (fine || ! (spec.coarseStep > 0))
             return 0;
@@ -57,7 +79,7 @@ public:
     // range) while v2 stores up to 2·10^9 frames: a display-only copy of the column's spec, turns keep the catalogue's.
     void stripColumn(int column0, ParamColumnModel& c) const override
     {
-        if (column0 < 1 || column0 > 3 || c.spec == nullptr)
+        if (column0 < 1 || column0 > 3 || c.spec == nullptr || grainPage())
             return;
         auto& shown = shownSpecs_[static_cast<std::size_t>(column0 - 1)];
         shown = *c.spec;
@@ -65,9 +87,18 @@ public:
         c.spec = &shown;
     }
 
-    // The rail (SET SLICE · SET SCALE · REVERSE · GRID SNAP) is the shell's; the rotary zooms the waveform (UI-237), so
-    // the rail gets the focus with SHIFT + push (Shell) and turning past GRID SNAP returns it here.
-    bool railFocusEnter(int) override { return true; }
+    // A GRAIN (WAVE) track's strip has the GRAIN (WAVE) page under SHIFT.
+    const StripSpec* contextualStrip() const override
+    {
+        const float s = stretch();
+        return s == kStretchGrain ? &kGrainStrip : (s == kStretchWave ? &kWaveStrip : nullptr);
+    }
+
+    // Turning past GRID SNAP gives the rotary back to waveform zoom only when there is a sample.
+    bool railFocusEnter(int) override
+    {
+        return host_ != nullptr && ! sampleOf(*host_, host_->state().selectedTrack).empty();
+    }
 
     explicit PlaybackBody(const BodyArgs& a) noexcept : host_(a.host) {}
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
@@ -110,6 +141,25 @@ public:
         m.loopStart = std::min(m.loopStart, std::max<std::int64_t>(m.start, m.end - 1));
         const float pos = h.feeds().position(t);
         m.play = pos >= 0 && m.frames > 0 ? static_cast<std::int64_t>(pos * static_cast<float>(m.frames)) : -1;
+        if (const auto& g = h.feeds().grains(t); g.head >= 0 && m.frames > 0) // the GRAIN note's cloud
+        {
+            const auto frames = static_cast<double>(m.frames);
+            const int n = std::clamp(g.count, 0, GrainMarks::kGrains);
+            for (int i = 0; i < n; ++i)
+            {
+                grainFrames_[static_cast<std::size_t>(i)] =
+                    static_cast<std::int64_t>(static_cast<double>(g.pos[static_cast<std::size_t>(i)]) * frames);
+                grainLevels_[static_cast<std::size_t>(i)] = g.level[static_cast<std::size_t>(i)];
+            }
+            m.grainFrames = {grainFrames_.data(), static_cast<std::size_t>(n)};
+            m.grainLevels = {grainLevels_.data(), static_cast<std::size_t>(n)};
+            m.cloudHead = static_cast<std::int64_t>(static_cast<double>(g.head) * frames);
+            if (g.band0 >= 0 && g.band1 > g.band0) // the WAVE note's frame
+            {
+                m.waveFrom = static_cast<std::int64_t>(static_cast<double>(g.band0) * frames);
+                m.waveTo = static_cast<std::int64_t>(static_cast<double>(g.band1) * frames);
+            }
+        }
         // Active cursor: the value that changed last (UID-704).
         const float now[3] = {vs, vl, vn};
         for (int k = 0; k < 3; ++k)
@@ -156,16 +206,23 @@ public:
         if (host_ == nullptr)
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
-        {
-            zoom(e.value, host_->state().shift);
-            return true;
-        }
+            return zoom(e.value, host_->state().shift);
         if (touch::isTouch(e))
             return touchAt(e);
         return false;
     }
 
 private:
+    float stretch() const noexcept
+    {
+        return host_ != nullptr ? trackParam(*host_, "playback.stretch", host_->state().selectedTrack) : 0.0f;
+    }
+    // SHIFT on a GRAIN or WAVE track: the strip shows that mode's page.
+    bool grainPage() const noexcept
+    {
+        return host_ != nullptr && host_->state().shift && (stretch() == kStretchGrain || stretch() == kStretchWave);
+    }
+
     static std::int64_t toFrames(float v, const WaveformModel& m) noexcept
     {
         return std::clamp<std::int64_t>(static_cast<std::int64_t>(v), 0, m.frames);
@@ -194,21 +251,22 @@ private:
         const double maxZoom = std::max(2.0, static_cast<double>(view_.frames) / 944.0);
         return static_cast<float>(std::log2(zoomX_) / std::log2(maxZoom));
     }
-    void zoom(int detents, bool vertical)
+    bool zoom(int detents, bool vertical)
     {
-        if (vertical)
-        {
-            zoomY_ = std::clamp(zoomY_ * std::pow(2.0, detents / 4.0), 1.0, 8.0);
-            return;
-        }
         const auto m = model();
-        const double maxZoom = std::max(1.0, static_cast<double>(m.frames) / 944.0);
-        zoomX_ = std::clamp(zoomX_ * std::pow(2.0, detents / 2.0), 1.0, maxZoom);
-        if (m.frames > 0) // zoom about the active cursor (UI-237)
+        if (m.overview == nullptr)
+            return false; // Let the shell move focus onto the rail on an empty pad.
+        if (vertical)
+            zoomY_ = std::clamp(zoomY_ * std::pow(2.0, detents / 4.0), 1.0, 8.0);
+        else
         {
+            const double maxZoom = std::max(1.0, static_cast<double>(m.frames) / 944.0);
+            zoomX_ = std::clamp(zoomX_ * std::pow(2.0, detents / 2.0), 1.0, maxZoom);
+            // Zoom about the active cursor (UI-237).
             const std::int64_t at = active_ == 0 ? m.start : active_ == 1 ? m.loopStart : m.end;
             centre_ = static_cast<double>(at) / static_cast<double>(m.frames);
         }
+        return true;
     }
     bool touchAt(const hal::ControlEvent& e)
     {
@@ -274,6 +332,8 @@ private:
     mutable SampleView view_ {};
     mutable std::array<std::int64_t, kMaxSlices + 1> points_ {};
     mutable std::array<ColumnSpec, 3> shownSpecs_ {};
+    mutable std::array<std::int64_t, GrainMarks::kGrains> grainFrames_ {};
+    mutable std::array<float, GrainMarks::kGrains> grainLevels_ {};
     mutable float last_[3] = {0, 0, 0};
     mutable bool seen_ = false;
     mutable int active_ = 0;
@@ -299,8 +359,6 @@ void registerPlayback(ScreenRegistry& screens, BodyRegistry& bodies)
                             .contextBar = ContextBarKind::TrackContext,
                             .rail = kPlaybackRail,
                             .bodyComponent = "WaveformEditor",
-                            .strip = {"PLAYBACK",
-                                      {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
-                                       "playback.loop", "track.triggerMode"}}});
+                            .strip = {"PLAYBACK", kPlaybackColumns}});
 }
 } // namespace gui::screens

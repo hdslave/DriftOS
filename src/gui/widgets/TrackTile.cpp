@@ -1,8 +1,12 @@
 #include "gui/widgets/TrackTile.h"
 
+#include "gui/core/TextScroll.h"
+
 #include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/widgets/Meter.h"
+#include "gui/widgets/MotionBadge.h"
 
 #include <algorithm>
 #include <cmath>
@@ -22,22 +26,15 @@ float textW(const UiContext& ctx, TextStyleId s, std::string_view t)
     return ctx.measure ? ctx.measure(s, t) : 8.0f * static_cast<float>(t.size());
 }
 
-// A header badge 28 tall at y + 12, its text in Label (Caption when Label overflows); w = 0 sizes it to the text + 16
-// (+ 12 on the HDSLAVE panel). `large`: HDSLAVE sets the text one size up (Body Strong) when it fits. Returns the
-// next x.
+// Track settings and the unsaved-take badge use a fixed plate with a fitted caption.
 float badge(DrawList& dl, const UiContext& ctx, float x, float y, std::string_view text, std::uint32_t fill,
             std::uint32_t ink, float w, bool large = false)
 {
-    const bool big = large && ctx.palette.hdslave;
     const auto style =
-        w > 0 ? (big ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text,
-                                w - 8)
-                     : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, text, w - 8))
-              : TextStyleId::Label;
-    if (w <= 0)
-        w = textW(ctx, style, text) + (ctx.palette.hdslave ? 12 : 16);
+        large ? fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, text, w - 8)
+              : fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, text, w - 8);
     dl.fill({x, y + 12, w, 28}, fill, tk::radiusXs);
-    dl.text(x + w / 2, y + 26, Align::Centre, style, ink, text);
+    dl.text(x + w / 2, CapMid{y + 26}, Align::Centre, style, ink, text);
     return x + w + 6;
 }
 
@@ -73,7 +70,15 @@ void playbackBadge(DrawList& dl, RectF r, std::uint32_t fill, std::uint32_t ink,
             dl.fill({cx - 10.0f - i, cy - 6.5f + i * 1.6f, 2.0f + 2 * i, 1.6f}, ink);
     }
     else if (! mode.empty())
-        dl.text(cx, cy, Align::Centre, TextStyleId::ValueS, ink, mode);
+        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::ValueS, ink, mode);
+}
+
+std::uint32_t meterSegment(const tk::Palette& p, int segment, float db, bool muted)
+{
+    const float top = segment == TrackTile::kLevelSegments - 1 ? 0.0f
+                      : segment == TrackTile::kLevelSegments - 2 ? Meter::kOrangeDb
+                                                                  : -18.0f;
+    return theme::withOpacity(Meter::trackLevelColour(p, std::min(db, top)), muted ? 0.4f : 1.0f);
 }
 
 // The SP-16 Classic pad header: joined strips of the stock display (number, type, stretch, loop) in the track's
@@ -96,7 +101,7 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
             dl.fill({x, chip.y, width, chip.h}, fill, 1);
             const auto style = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption},
                                         label, width - 12);
-            dl.text(x + width / 2, chip.y + chip.h / 2, Align::Centre, style, p.onAccent, label);
+            dl.text(x + width / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, style, p.onAccent, label);
             x += width + 2;
         };
         segment(m.velBadge, 67, p.text2);
@@ -109,18 +114,16 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     {
         constexpr float width = 44 * kPanelPixel;
         // Leave the period and neighbouring strokes distinct in the five-character stretch modes.
-        const float tracking = label.size() > 4 ? 0.25f * kPanelPixel : 0;
-        const float gaps = label.empty() ? 0 : static_cast<float>(label.size() - 1);
         const auto style = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::BodyStrong, TextStyleId::Body},
-                                    label, width - 6 * kPanelPixel - gaps * tracking);
+                                    label, width - 6 * kPanelPixel);
         dl.fill({x, chip.y, width, chip.h}, fill, 1);
-        dl.text(x + width / 2, chip.y + chip.h / 2 + kPanelPixel, Align::Centre, style, p.onAccent, label, tracking);
+        dl.text(x + width / 2, CapMid{chip.y + chip.h / 2}, Align::Centre, style, p.onAccent, label);
         x += width + kPanelPixel;
     };
     homeLabel(s.typeBadge, strip);
     if (s.typeBadge == "SMPL")
     {
-        const bool stretchOn = s.stretchBadge == "M.TMP" || s.stretchBadge == "RSMPL";
+        const bool stretchOn = s.stretchBadge != "OFF" && ! s.stretchBadge.empty();
         const auto off = s.muted ? theme::withOpacity(p.borderStrong, 0.5f) : p.borderStrong;
         homeLabel(s.stretchBadge, stretchOn ? strip : off);
         playbackBadge(dl, {x, chip.y, r.right() - kHomeInset - x, chip.h}, strip, p.onAccent, s.loopGlyph);
@@ -130,9 +133,16 @@ void classicHeader(DrawList& dl, const UiContext& ctx, RectF r, const TrackTileM
     const int level = TrackTile::levelSegments(m.levelDb);
     for (int i = 0; i < level; ++i)
         dl.fill({r.x + kHomeInset + 8 * kPanelPixel * i, r.bottom() - 7 * kPanelPixel,
-                 7 * kPanelPixel, 2 * kPanelPixel}, strip);
+                 7 * kPanelPixel, 2 * kPanelPixel}, meterSegment(p, i, m.levelDb, s.muted));
 }
 } // namespace
+
+RectF TrackTile::motionBadge(RectF b, const tokens::Palette& p, const TrackSummary& s)
+{
+    const bool classic = p.classic && ! p.driftos; // the Classic geometry: no mini level on the right
+    const float right = classic ? b.right() - kHomeInset - (s.missing ? 28.0f : 0.0f) : b.x + b.w - 20 - 8;
+    return MotionBadge::at(right, b.y + (b.h + 40) / 2 - MotionBadge::kH / 2);
+}
 
 int TrackTile::levelSegments(float db) noexcept
 {
@@ -140,9 +150,11 @@ int TrackTile::levelSegments(float db) noexcept
 }
 
 std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, TextStyleId style,
-                                           const TextMeasure& measure, char* out, std::size_t n)
+                                           const TextMeasure& measure, char* out, std::size_t n, float tracking)
 {
-    if (name.empty() || ! measure || measure(style, name) <= maxW)
+    if (maxW <= 0)
+        return {};
+    if (name.empty() || ! measure || spacedTextWidth(measure, style, name, tracking) <= maxW)
         return name;
     // Keep head and tail halves, drop characters from the middle until it fits (UTF-8 safe on code point bounds).
     std::size_t keep = n < 4 ? 0 : std::min(name.size(), n - 3);
@@ -159,7 +171,7 @@ std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, Te
         std::memcpy(out + head, "\xE2\x80\xA6", 3);
         std::memcpy(out + head + 3, name.data() + from, name.size() - from);
         const std::string_view v{out, head + 3 + name.size() - from};
-        if (measure(style, v) <= maxW)
+        if (spacedTextWidth(measure, style, v, tracking) <= maxW)
             return v;
     }
     std::size_t firstEnd = 0;
@@ -171,33 +183,29 @@ std::string_view TrackTile::middleTruncate(std::string_view name, float maxW, Te
 void TrackTile::drawName(DrawList& dl, const UiContext& ctx, float x, float y, float width, TextStyleId style,
                          std::uint32_t ink, std::string_view name, float tracking)
 {
-    if (ctx.palette.classic && ! ctx.palette.hdslave)
+    if (width <= 0 || name.empty())
+        return;
+    if (ctx.scrollNames) // SCROLL NAMES: clipped to its room and scrolled, in every theme
     {
-        if (width <= 0)
-            return;
+        const float advance = ctx.measure ? spacedTextWidth(ctx.measure, style, name, tracking) : textW(ctx, style, name);
+        const float distance = advance - width;
+        const int travel = distance > 0 ? static_cast<int>(std::ceil(distance * ctx.textScale)) : 0;
+        const bool marquee = travel > 0 && ctx.trackTextWakeStep != nullptr;
         int scrollPixels = 0;
-        const float distance = textW(ctx, style, name) - width;
-        const bool marquee = distance > 0 && ctx.trackTextWakeStep != nullptr;
-        if (distance > 0 && (marquee || ctx.trackTextStep != 0))
+        if (! ctx.sharedTextScroll && travel > 0 && (marquee || ctx.trackTextStep != 0))
         {
-            const auto pixels = static_cast<unsigned>(std::ceil(distance * ctx.textScale));
-            const auto hold = static_cast<std::uint64_t>(ctx.trackTextHoldSteps);
-            const auto end = hold + pixels;
-            const auto cycle = end + hold;
-            const auto phase = ctx.trackTextStep % cycle;
-            if (phase > hold)
-                scrollPixels = static_cast<int>(std::min<std::uint64_t>(pixels, phase - hold));
+            const auto scroll = textScrollPosition(ctx.trackTextStep, ctx.trackTextHoldSteps, travel);
+            scrollPixels = scroll.pixels;
             if (marquee)
-            {
-                const auto until = phase <= hold ? hold + 1 - phase : (phase < end ? 1 : cycle - phase);
-                *ctx.trackTextWakeStep = std::min(*ctx.trackTextWakeStep, ctx.trackTextStep + until);
-            }
+                *ctx.trackTextWakeStep = std::min(*ctx.trackTextWakeStep, scroll.nextChange);
         }
-        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels, marquee);
+        dl.text(x, y, Align::Left, style, ink, name, tracking, {x, x + width}, scrollPixels, marquee,
+                ctx.sharedTextScroll ? travel : 0);
         return;
     }
     char buf[96];
-    dl.text(x, y, Align::Left, style, ink, middleTruncate(name, width, style, ctx.measure, buf, sizeof buf), tracking);
+    const auto fitted = middleTruncate(name, width, style, ctx.measure, buf, sizeof buf, tracking);
+    dl.text(x, y, Align::Left, style, ink, fitted, tracking, {x, x + width});
 }
 
 void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTileModel& m)
@@ -208,27 +216,36 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
     const int colourIndex = m.colour > 0 ? m.colour : m.track;
     const auto colour = theme::trackColour(p, colourIndex);
     const bool setting = m.variant == TrackTileModel::Variant::Setting;
-    const bool stock = p.classic && ! p.hdslave;
+    const bool stock = p.classic && ! p.driftos;
     const bool stockHome = stock && ! setting;
 
-    // HDSLAVE: an empty pad's face lets the backdrop through; a selected or focused pad carries the selection print.
-    const auto face = p.hdslave && ! s.hasContent ? theme::withOpacity(p.surface2, 0.76f) : p.surface2;
-    draw::controlFace(dl, p, b, s.muted && ! stockHome ? theme::withOpacity(p.surface2, 0.4f) : face, tk::radiusM);
-    if (p.hdslave && (m.selected || m.focused))
+    // DRIFTOS: an empty pad's face lets the backdrop through; a selected or focused pad carries the selection print.
+    if (p.driftos && ! s.hasContent)
+    {
+        dl.fill(b, theme::withOpacity(p.surface1, s.muted ? 0.4f : 0.76f), tk::radiusM);
+        dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f}, p.border, 1.6f, tk::radiusM - 0.8f);
+    }
+    else
+        draw::controlFace(dl, p, b, s.muted && ! stockHome ? theme::withOpacity(p.surface2, 0.4f) : p.surface2,
+                          tk::radiusM);
+    if (p.driftos && (m.selected || m.focused))
         theme::drawSelectionInk(dl, b, s.muted ? theme::withOpacity(p.bg, 0.4f) : p.bg);
     if (m.flash > 0) // hit: fill flashes to the track colour at 30 % and decays (motion.pad-flash)
-        dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), p.classic ? 2 : tk::radiusM);
+        dl.fill(b, theme::withOpacity(colour, 0.3f * std::min(1.0f, m.flash)), stock ? 2 : tk::radiusM);
     if (s.soloed)
-        dl.fill({b.x + 8, b.y, b.w - 16, 2}, p.warn, 1);
+        dl.fill({b.x + 8, b.y + 4, b.w - 16, 2}, p.warn, 1);
 
     char number[4];
     std::snprintf(number, sizeof number, "%d", m.track);
-    const RectF plate {b.x + (p.hdslave ? 16.0f : 12.0f), b.y + 12, p.hdslave ? 32.0f : 36.0f, 28};
+    const RectF plate{b.x + 16, b.y + 12, 32, 28};
     if (! stock)
     {
-        draw::labelPlate(dl, p, plate, s.hasContent ? colour : theme::trackIndicator(p, colourIndex, true));
-        dl.text(plate.x + plate.w / 2, b.y + 26, Align::Centre,
-                p.hdslave ? TextStyleId::BodyStrong : TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
+        if (s.hasContent)
+            dl.fill(plate, colour, tk::radiusS);
+        else
+            dl.stroke(plate, theme::trackIndicator(p, colourIndex, true), 1.6f, tk::radiusS);
+        dl.text(plate.x + plate.w / 2, CapMid{plate.y + plate.h / 2}, Align::Centre, TextStyleId::BodyStrong,
+                s.hasContent ? theme::trackLabelInk(p) : p.text1, number);
     }
 
     // The mini level: a vertical bar of 10 segments along the right edge (lit from the bottom), so the header badges
@@ -241,28 +258,40 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const auto ink = s.hasContent ? p.text2 : p.text3;
         float x = badge(dl, ctx, b.x + 54, b.y, m.velBadge, p.surface1, ink, 72, true);
         x = badge(dl, ctx, x, b.y, m.chokeBadge, p.surface1, ink, 80, true);
-        badge(dl, ctx, x, b.y, m.colourBadge, colour, p.onAccent, 48, true);
+        badge(dl, ctx, x, b.y, m.colourBadge, colour, theme::trackLabelInk(p), 48, true);
     }
-    else if (! s.hasContent)
-        badge(dl, ctx, b.x + 54, b.y, "SMPL", p.surface1, p.text3, 0);
     else
     {
-        float x = badge(dl, ctx, b.x + 54, b.y, s.typeBadge, p.surface3, p.text1, 0);
-        if (s.typeBadge == "SMPL")
+        // Print the mode directly on the pad. The number is the only filled label.
+        const auto modeInk = p.outlined ? theme::trackColour(p, colourIndex, true) : colour;
+        const float mid = plate.y + plate.h / 2;
+        const float typeX = plate.right() + 10;
+        dl.text(typeX, CapMid{mid}, Align::Left, TextStyleId::BodyStrong, s.hasContent ? modeInk : p.text3,
+                s.hasContent ? s.typeBadge : "SMPL");
+        if (s.hasContent && s.typeBadge == "SMPL")
         {
-            x = badge(dl, ctx, x, b.y, s.stretchBadge, p.surface1, p.text2, 0);
-            x = badge(dl, ctx, x, b.y, s.loopGlyph, p.surface1, colour, 32);
+            const float split = typeX + 58;
+            draw::vline(dl, split, mid - 9, mid + 9, p.borderStrong);
+            dl.text(split + 10, CapMid{mid}, Align::Left, TextStyleId::Body,
+                    s.stretchBadge == "OFF" ? p.text3 : p.text2, s.stretchBadge);
+            const float iconX = meterX - (s.missing ? 62 : 50);
+            playbackBadge(dl, {iconX, plate.y, 36, plate.h}, 0, modeInk, s.loopGlyph);
         }
-        if (s.missing && x + tk::sizeIconS <= meterX - 4) // UID-504
-            glyph::draw(dl, glyph::Kind::Caution, x, b.y + 18, tk::sizeIconS, p.warn);
+        if (s.missing)
+            glyph::draw(dl, glyph::Kind::Caution, meterX - tk::sizeIconS - 2, mid - tk::sizeIconS / 2,
+                        tk::sizeIconS, p.warn);
+    }
+    if (! stock && ! setting && s.hasContent)
+    {
         const int segs = levelSegments(m.levelDb);
         constexpr float segGap = 2;
         const float segH = (b.h - 24 - segGap * (kLevelSegments - 1)) / kLevelSegments;
         for (int k = 0; k < kLevelSegments; ++k)
             dl.fill({meterX, b.y + b.h - 12 - segH - (segH + segGap) * static_cast<float>(k), 8, segH},
-                    k < segs ? colour : p.surface3, 1);
+                    k < segs ? meterSegment(p, k, m.levelDb, s.muted) : p.surface3, 1);
     }
 
+    const auto name = ! setting && ! s.pluginName.empty() ? s.pluginName : s.name;
     if (m.loading >= 0) // UI-410: a 4 lpx accent progress bar instead of the name
     {
         const float inset = stockHome ? kHomeInset : 16;
@@ -270,7 +299,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         dl.fill({b.x + inset, b.y + 68, w, 4}, p.surface3, 2);
         dl.fill({b.x + inset, b.y + 68, std::max(4.0f, w * std::min(1.0f, m.loading)), 4}, p.accent, 2);
     }
-    else if (s.hasContent && ! s.name.empty())
+    else if (! name.empty())
     {
         // sampling.md "Take ready (unsaved)": an UNSAVED TAKE badge at the right of the name row until it is saved.
         const bool sample = stockHome && s.typeBadge == "SMPL";
@@ -278,7 +307,7 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
         const float nameX = b.x + inset;
         const float right = stock ? b.right() - inset - (s.missing ? 28.0f : 0.0f)
                                   : (setting ? b.right() - 16 : meterX - 8);
-        float nameW = right - nameX;
+        float nameW = right - nameX - (s.motion != 0 && ! setting ? MotionBadge::kW + 8 : 0.0f); // the M badge's room
         if (s.unsavedTake)
         {
             constexpr std::string_view kUnsaved = "UNSAVED TAKE";
@@ -286,25 +315,21 @@ void TrackTile::draw(DrawList& dl, const UiContext& ctx, RectF b, const TrackTil
             badge(dl, ctx, nameX + nameW - w, b.y + (sample ? 50 : 45), kUnsaved, p.surface1, p.warn, w);
             nameW -= w + 8;
         }
-        const auto style = p.hdslave || sample ? TextStyleId::Value : TextStyleId::Title;
-        float tracking = 0;
-        if (stock && ! setting && s.typeBadge == "MIDI" && ctx.measure && s.name.size() > 1)
-        {
-            // Spend spare width on the name. The byte count also leaves enough room for multibyte characters.
-            const float spare = nameW - ctx.measure(style, s.name);
-            tracking = std::clamp(spare / static_cast<float>(s.name.size() - 1), 0.0f, 1.6f);
-        }
+        const auto style = p.driftos || sample ? TextStyleId::Value : TextStyleId::Title;
         // Put the two cap heights on the same upper guide in the name row.
-        const float nameY = stockHome ? (sample ? 46 : 44) * kPanelPixel : (p.hdslave ? 73 : 72);
-        drawName(dl, ctx, nameX, b.y + nameY, nameW, style, s.missing ? p.text3 : p.text1, s.name, tracking);
+        const float nameY = setting ? 72 : (b.h + 40) / 2 + capMidAboveCentre(style)
+                                                   - (stockHome && ! sample ? 2 * kPanelPixel : 0);
+        const auto ink = s.missing || ! s.hasContent ? p.text3 : p.text1;
+        if (setting || m.selected || ! ctx.scrollNames)
+            drawName(dl, ctx, nameX, b.y + nameY, nameW, style, ink, name);
+        else if (nameW > 0)
+            dl.text(nameX, b.y + nameY, Align::Left, style, ink, name, 0, {nameX, nameX + nameW});
     }
 
-    // One thin outline inside the tile (1 device px at x0.625, as on MIXER): the track colour when
-    // selected, else the accent when the rotary's focus is on it — no second ring outside the tile. The Classic
-    // geometry draws its cursor instead.
-    if (p.classic && (m.selected || m.focused))
-        draw::focusRing(dl, p, b, 2);
-    else if (m.selected || m.focused)
-        dl.stroke({b.x + 0.8f, b.y + 0.8f, b.w - 1.6f, b.h - 1.6f}, m.selected ? colour : p.accent, 1.6f, tk::radiusM);
+    if (s.motion != 0 && ! setting && m.loading < 0) // MOTION RECORD's M badge at the right end of the name row
+        MotionBadge::draw(dl, ctx, motionBadge(b, p, s), static_cast<MotionMark>(s.motion));
+
+    if (m.selected || m.focused)
+        draw::focusRing(dl, p, b, tk::radiusM);
 }
 } // namespace gui

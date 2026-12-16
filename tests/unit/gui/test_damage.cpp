@@ -9,7 +9,11 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
+#include <cmath>
 #include <random>
+#include <span>
+#include <vector>
 
 namespace
 {
@@ -263,4 +267,182 @@ TEST_CASE("render damage: repaint of a retained backdrop excludes matched scroll
     REQUIRE(damage.compute(dl, 800, 480) == gui::FrameDamage::Kind::Partial);
     REQUIRE(damage.rects().size() == 2); // complete framebuffer still needs the scrolling name's old pixels cleared
     CHECK((damage.rects()[0].y0 < 80 || damage.rects()[1].y0 < 80));
+}
+
+namespace
+{
+// The frame of a name scrolling on a panel, and what marqueesOnTop says of it.
+struct NameFrame
+{
+    gui::DrawList dl;
+    gui::FrameDiff diff{&rendertest::atlas(0.625f)};
+    std::array<std::size_t, 4> indices{};
+    long pixels = -1;
+    static constexpr gui::TextClip kViewport{40, 250};
+
+    void begin()
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xff182327u);
+        dl.fill({24, 90, 260, 100}, 0xff303840u, 8);
+    }
+    void name(float y = 150)
+    {
+        dl.text(40, y, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                "An Analog Percussion rehearsal take.wav", 0, kViewport, 3, true);
+    }
+    std::size_t onTop(std::size_t room = 4)
+    {
+        gui::DamageTracker out;
+        diff.reset();
+        diff.diff(dl, out);
+        return gui::marqueesOnTop(dl, diff.commandBounds(), 0.625f, std::span(indices).first(room), pixels);
+    }
+};
+} // namespace
+
+TEST_CASE("render damage: a scrolling name inside an outline is drawn on top; under a ring or a fill it is not",
+          "[render][damage]")
+{
+    NameFrame f;
+    f.begin();
+    CHECK(f.onTop() == 0); // no name
+    f.name();
+    REQUIRE(f.onTop() == 1);
+    CHECK(f.indices[0] == 2);
+    const auto ink = f.diff.commandBounds()[2];
+    CHECK(f.pixels == static_cast<long>(std::ceil(ink.w * 0.625f)) * static_cast<long>(std::ceil(ink.h * 0.625f)));
+    CHECK(f.pixels > 0);
+
+    SECTION("a selected tile's outline, drawn after its name")
+    {
+        f.dl.stroke({24.8f, 90.8f, 258.4f, 98.4f}, 0xffff7e72u, 1.6f, 8);
+        CHECK(f.onTop() == 1);
+        CHECK(f.indices[0] == 2);
+    }
+    SECTION("a focused card's two rings, and a ring outside the panel")
+    {
+        f.dl.stroke({25, 91, 258, 98}, 0xffff7e72u, 2);
+        f.dl.stroke({28, 94, 252, 92}, 0xff8090a0u, 1);
+        f.dl.stroke({19, 85, 270, 110}, 0xffff7e72u, 2, 12);
+        CHECK(f.onTop() == 1);
+    }
+    SECTION("an outline whose side crosses the name's room: left, right, top, bottom")
+    {
+        const gui::RectF crossing[] = {{120, 90, 260, 100}, {-100, 90, 260, 100}, {24, 148, 260, 60},
+                                       {24, 60, 260, 92}};
+        for (const auto& ring : crossing)
+        {
+            CAPTURE(ring.x, ring.y);
+            f.begin();
+            f.name();
+            f.dl.stroke(ring, 0xffff7e72u, 1.6f, 8);
+            CHECK(f.onTop() == 0);
+        }
+    }
+    SECTION("an outline that hugs the name's room")
+    {
+        f.dl.stroke({38, 120, 214, 60}, 0xffff7e72u, 2);
+        CHECK(f.onTop() == 0);
+    }
+    SECTION("square corners leave the room clear where round ones may reach into it")
+    {
+        f.dl.stroke({36, 120, 222, 60}, 0xffff7e72u, 2);
+        CHECK(f.onTop() == 1);
+        f.begin();
+        f.name();
+        f.dl.stroke({36, 120, 222, 60}, 0xffff7e72u, 2, 30);
+        CHECK(f.onTop() == 0);
+    }
+    SECTION("an outline of no width (the GPU fills it), and one with a negative radius")
+    {
+        f.dl.stroke({24.8f, 90.8f, 258.4f, 98.4f}, 0xffff7e72u, 0, 8);
+        CHECK(f.onTop() == 0);
+        f.begin();
+        f.name();
+        f.dl.stroke({39, 120, 220, 60}, 0xffff7e72u, 2, -10); // square to the shader: its side is too near
+        CHECK(f.onTop() == 0);
+        f.begin();
+        f.name();
+        f.dl.stroke({36, 120, 222, 60}, 0xffff7e72u, 2, -10);
+        CHECK(f.onTop() == 1);
+    }
+    SECTION("a fill over the name, and one beside it")
+    {
+        f.dl.fill({60, 200, 70, 20}, 0xaa2040ffu, 3);
+        CHECK(f.onTop() == 1);
+        f.dl.fill({60, 142, 70, 20}, 0xaa2040ffu, 3);
+        CHECK(f.onTop() == 0);
+    }
+    SECTION("a translucent fill over the whole panel, name and all")
+    {
+        f.dl.fill({24, 90, 260, 100}, 0x80000000u, 8);
+        CHECK(f.onTop() == 0);
+    }
+    SECTION("an outline before the name never counts; a text over it does")
+    {
+        f.begin();
+        f.dl.stroke({120, 90, 260, 100}, 0xffff7e72u, 1.6f, 8);
+        f.name();
+        REQUIRE(f.onTop() == 1);
+        CHECK(f.indices[0] == 3);
+        f.dl.text(100, 150, gui::Align::Left, gui::TextStyleId::Label, 0xffffffffu, "REC");
+        CHECK(f.onTop() == 0);
+    }
+    SECTION("more names than there is room for; another frame's bounds")
+    {
+        f.name(170);
+        REQUIRE(f.onTop() == 2);
+        CHECK(f.indices[0] == 2);
+        CHECK(f.indices[1] == 3);
+        CHECK(f.onTop(2) == 2);
+        CHECK(f.onTop(1) == 0);
+        const std::vector<gui::RectF> other(f.dl.commands().size() + 1);
+        CHECK(gui::marqueesOnTop(f.dl, other, 0.625f, f.indices, f.pixels) == 0);
+    }
+}
+
+// The claim behind it: an outline that marqueesOnTop leaves a name on top of paints no pixel in the name's room.
+// Checked on the software rasteriser here (the GPU backend: tests/unit/platform_linux_gpu), over outlines of every
+// width and corner radius set close around the room.
+TEST_CASE("render damage: an outline that leaves a name on top paints no pixel in the name's room", "[render][damage]")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const int w = scale == 1.0f ? 1280 : 800, h = scale == 1.0f ? 768 : 480;
+    const auto& atlas = rendertest::atlas(scale);
+    auto renderer = gui::makeCpuRenderer(gui::makeSoftRasterizer(atlas), gui::makeMemoryPresenter(w, h), &atlas);
+    renderer->setDamageTracking(false);
+    gui::FrameTiming t;
+    std::vector<std::uint32_t> ground, px;
+    int onTop = 0, close = 0, refused = 0;
+    for (int n = 0; n < 600; ++n)
+    {
+        const auto o = rendertest::outlinedName(atlas, scale, n);
+        if (! o.onTop)
+        {
+            ++refused;
+            continue;
+        }
+        // The software rasteriser does not clamp an outline's radius to its size as the GPU's shader does (and as
+        // marqueesOnTop, which only the GPU backend asks, assumes): such outlines are checked on the GPU alone.
+        if (o.pill)
+            continue;
+        ++onTop;
+        close += o.gap < 6;
+        if (ground.empty())
+        {
+            REQUIRE(renderer->render(o.ground, t));
+            REQUIRE(renderer->readPixels(ground));
+        }
+        REQUIRE(renderer->render(o.alone, t));
+        REQUIRE(renderer->readPixels(px));
+        const auto& ring = o.alone.commands()[1];
+        INFO("case " << n << " scale " << scale << " ring " << ring.rect.x << "," << ring.rect.y << " " << ring.rect.w
+                     << "x" << ring.rect.h << " width " << ring.strokeWidth << " radius " << ring.radius);
+        REQUIRE(rendertest::differInRoom(o, ground, px, w) == 0);
+    }
+    INFO("on top " << onTop << ", close " << close << ", refused " << refused);
+    CHECK(onTop > 200);
+    CHECK(close > 20); // outlines within 6 lpx of the room among them
+    CHECK(refused > 100);
 }

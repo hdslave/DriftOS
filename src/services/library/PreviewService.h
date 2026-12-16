@@ -14,12 +14,14 @@
 #include "base/Result.h"
 #include "dsp/SampleBuffer.h"
 #include "services/library/SamplePool.h"
+#include "services/library/Decoder.h"
 #include "services/library/Workers.h"
 
 #include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace services::library
@@ -41,12 +43,14 @@ public:
     void focus(const std::filesystem::path& file); // the browser's focus moved to this file (a folder / none: {})
     void setEnabled(bool);                         // browse.preview (default ON)
     bool enabled() const noexcept { return enabled_; }
+    void playClip(const std::filesystem::path&, SampleBufferPtr); // explicit audition of an edited file region
     void stop(); // silence now (leaving BROWSE, loading the file)
     void tick(); // frame loop: debounce, frees spent buffers
 
     const std::filesystem::path& focused() const noexcept { return focused_; }
     const std::filesystem::path& playing() const noexcept { return playing_; } // last file handed to onPlay
     std::size_t ownedBuffers() const noexcept { return owned_.size(); }
+    bool loadingFrom(std::string_view root) const noexcept;
 
     std::function<bool(const dsp::SampleBuffer*)> onPlay; // nullptr = stop the preview
     std::function<void(const base::Error&)> onError;      // a file that cannot be previewed
@@ -65,7 +69,8 @@ private:
     std::filesystem::path focused_, playing_;
     double focusAt_ = 0;
     bool pending_ = false;
-    std::shared_ptr<std::atomic<bool>> inFlight_; // the decode in flight's cancel flag
+    struct Read;
+    std::vector<std::shared_ptr<Read>> reads_; // cancelled reads stay busy until the worker returns
     std::vector<const dsp::SampleBuffer*> owned_;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

@@ -10,8 +10,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <limits>
+#include <sstream>
+#include <utility>
 
 namespace golden
 {
@@ -43,7 +44,9 @@ std::string readF32(const std::filesystem::path& file, std::size_t channels, int
     std::ifstream in(file, std::ios::binary);
     if (! in)
         return "cannot open " + file.string() + " (generate it: tools/golden-gen/gen.py)";
-    std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::ostringstream data;
+    data << in.rdbuf();
+    const std::string bytes = std::move(data).str();
     const std::size_t want = channels * static_cast<std::size_t>(frames) * sizeof(float);
     if (bytes.size() != want)
         return format("%s: %zu bytes, expected %zu (%zu channels x %d frames)", file.string().c_str(), bytes.size(),

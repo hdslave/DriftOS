@@ -10,6 +10,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <map>
 
@@ -38,8 +40,8 @@ std::vector<std::byte> noise(std::size_t n, unsigned seed)
 // A fresh stock tree (the exporter's 1.6x schema) whose scene `s`, track `t` plays `url`.
 Node tree(const std::map<std::pair<int, int>, std::string>& urls)
 {
-    model::Project p;
-    auto ex = exportTree(p, nullptr);
+    auto owned = std::make_unique<model::Project>(); // a Project is ~4 MB: keep it off the stack
+    auto ex = exportTree(*owned, nullptr);
     REQUIRE(ex);
     Node root = std::move(ex.value().tree);
     for (const auto& [at, url] : urls)
@@ -340,4 +342,106 @@ with open(d + "/streamed.zip", "wb") as f:
     REQUIRE(streamed);
     REQUIRE(streamed.value().size() == 1);
     CHECK(streamed.value()[0].data == bytes(std::string(2000, 'z')));
+}
+
+TEST_CASE("package: do not overwrite a foreign sidecar even when the entry uses capitals", "[shared]")
+{
+    const auto folder = interop_test::runDir() / "check-sidecar";
+    fs::create_directories(folder);
+    const auto file = folder / "My.tpkg";
+    const auto foreign = bytes("an unknown sidecar");
+    const auto stock = writeContainer({"ProjectData", {{"versionNo", Var::ofInt(3)}}, {}});
+    std::vector<ZipEntry> entries {{"My.prj", stock, 0}, {"MY.PRJ.SP16X", foreign, 5}};
+    const auto package = writeZip(entries);
+    REQUIRE(package);
+    const auto read = readPackage(package.value());
+    REQUIRE(read);
+    CHECK(read->projectSidecar == foreign);
+    CHECK(read->files.empty());
+    REQUIRE(base::os::writeFileSynced(file.string(), package.value()));
+    CHECK_FALSE(checkPackageReplacement(file, {}));
+    CHECK_FALSE(checkPackageReplacement(file, bytes("different")));
+    CHECK(checkPackageReplacement(file, foreign));
+    entries.push_back({"My.prj.sp16x", foreign, 0});
+    const auto duplicate = writeZip(entries);
+    REQUIRE(duplicate);
+    CHECK_FALSE(readPackage(duplicate.value()));
+    REQUIRE(base::os::writeFileSynced(file.string(), duplicate.value()));
+    CHECK_FALSE(checkPackageReplacement(file, foreign));
+}
+
+TEST_CASE("package: conflicting sample names are refused before any extraction", "[services][interop][project-io]")
+{
+    StockPackage pack;
+    pack.projectEntry = "Song.prj";
+    pack.project.type = "ProjectData";
+    pack.files = {{"Intro.wav", bytes("intro"), 0}, {"Kick.wav", bytes("first"), 0}, {"kick.WAV", bytes("last"), 0}};
+    auto archive = writePackage(pack);
+    REQUIRE(archive);
+    CHECK_FALSE(readPackage(archive.value()));
+    const auto folder = fs::path(APP_ARTIFACT_DIR) / "services" / "ambiguous-pack";
+    fs::remove_all(folder);
+    CHECK_FALSE(unpackSamples(pack, folder));
+    CHECK_FALSE(fs::exists(folder));
+    pack.scenePack = Node {"ScenePackId", {}, {}};
+    pack.files.back().name = "UID.SPID";
+    CHECK_FALSE(unpackSamples(pack, folder));
+    CHECK_FALSE(fs::exists(folder));
+    pack.files.back().name = "Kick (1).wav";
+    REQUIRE(unpackSamples(pack, folder));
+    CHECK(fs::file_size(folder / "Kick.wav") == 5);
+    CHECK(fs::file_size(folder / "Kick (1).wav") == 4);
+}
+
+TEST_CASE("package: a matching scene id must not replace a different sample or sidecar",
+          "[services][interop][project-io]")
+{
+    const auto disk = interop_test::runDir() / "scene-reuse";
+    fs::create_directories(disk);
+    const auto file = disk / "Beat.scn";
+    const auto folder = disk / "Samples" / "[Imported]" / "Beat";
+    const Node playback {"PlaybackData", {{"audioSourceUrl", Var::ofString("$Int0/%Smp/kick.wav")}}, {}};
+    const Node root {"ProjectData", {{"versionNo", Var::ofInt(3)}},
+                     {{"SceneData0", {}, {{"TrackData0", {}, {playback}}}}}};
+    const auto audio = noise(131073, 9);
+    auto pack = packTree(root, "Beat", [&](const std::string&) -> std::optional<PackSample> {
+        return PackSample {audio, bytes("first")};
+    }, 0);
+    REQUIRE(pack);
+    REQUIRE(pack->files.size() == 2);
+    const auto load = [&] {
+        const auto zip = writePackage(pack.value());
+        REQUIRE(zip);
+        REQUIRE(base::os::writeFileSynced(file.string(), zip.value()));
+        const auto imported = importScenePackageFile(file, disk);
+        REQUIRE(imported);
+        return imported->folder;
+    };
+    REQUIRE(load() == "Beat");
+    const auto kick = folder / "kick.wav";
+    // Reopening an identical package should not rewrite the original sample.
+    fs::last_write_time(kick, fs::last_write_time(kick) - std::chrono::hours(1));
+    const auto stamp = fs::last_write_time(kick);
+    CHECK(load() == "Beat");
+    CHECK(fs::last_write_time(kick) == stamp);
+
+    // The scene id records names and sizes only. Even a change in the last byte matters.
+    pack->files[0].data.back() ^= std::byte {1};
+    CHECK(load() == "Beat (1)");
+    const auto kept = base::os::readFile(kick.string());
+    REQUIRE(kept);
+    CHECK(std::ranges::equal(kept.value(), audio));
+    pack->files[0].data = audio;
+    pack->files[1].data = bytes("other");
+    CHECK(load() == "Beat (2)");
+    const auto sidecar = base::os::readFile((folder / "kick.wav.dat").string());
+    REQUIRE(sidecar);
+    CHECK(sidecar.value() == bytes("first"));
+    CHECK_FALSE(unpackSamples(pack.value(), folder));
+    CHECK(unpackSamples(pack.value(), folder.parent_path() / "Beat (2)"));
+
+    // A plain project package without the sidecar must not pick up old settings from this folder.
+    pack->scenePack.reset();
+    pack->files.pop_back();
+    CHECK(importFolder(pack.value(), disk / "Samples", "Beat").filename() == "Beat (3)");
 }

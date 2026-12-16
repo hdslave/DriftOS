@@ -1,44 +1,68 @@
 #include "engine/parallel/ForkJoin.h"
 
+#include "base/os/Time.h"
 #include "base/os/WaitWord.h"
+#include "base/rt/RealtimeContract.h"
+
+#include <bit>
 
 namespace engine::parallel
 {
-namespace
-{
-// `done` has reached `ticket` (a stop() may have moved the helper's sequence one past it).
-bool reached(std::uint32_t done, std::uint32_t ticket) noexcept
-{
-    return static_cast<std::int32_t>(done - ticket) >= 0;
-}
-} // namespace
-
 void ForkJoin::workerLoop() noexcept
 {
-    std::uint32_t seen = go_.load(std::memory_order_acquire);
-    done_.store(seen, std::memory_order_release);
+    base::rt::ScopedRealtimeThread realtime;
+    auto heard = bell_.load(std::memory_order_acquire);
     worker_.store(true, std::memory_order_release);
     while (! stop_.load(std::memory_order_acquire))
     {
-        const std::uint32_t g = go_.load(std::memory_order_acquire);
-        if (g == seen)
+        const auto bell = bell_.load(std::memory_order_acquire);
+        if (bell != heard)
         {
-            base::os::waitWhileEqual(go_, seen);
-            continue;
+            heard = bell;
+            // A head start overlaps wake-up with engine preparation. Park again if work still isn't ready.
+            for (int i = 0; i < kEarlyLoads && state_.load(std::memory_order_relaxed) == 0; ++i)
+                if (stop_.load(std::memory_order_relaxed))
+                    break;
+            if (state_.load(std::memory_order_relaxed) == 0)
+                ++idleWakes_; // woken with nothing to render yet (or everything taken back already)
         }
-        seen = g;
-        job_(ctx_, mask_);
-        done_.store(seen, std::memory_order_release);
-        base::os::wakeOne(done_);
+        if (stop_.load(std::memory_order_acquire))
+            break;
+        auto work = state_.load(std::memory_order_acquire);
+        while (work != 0)
+        {
+            const auto pending = work & ~kBusy;
+            if (pending == 0)
+            {
+                // Only the helper can clear kBusy, and the caller cannot publish again until we do.
+                state_.store(0, std::memory_order_release);
+                base::os::wakeOne(state_);
+                break;
+            }
+            // Pinned work first, all of it in one call; then the shared bits, lowest first.
+            const auto pinned = pending & pinned_.load(std::memory_order_relaxed);
+            const auto take = pinned != 0 ? pinned : lowest(pending, width_.load(std::memory_order_relaxed));
+            if (! state_.compare_exchange_weak(work, (work ^ take) | kBusy, std::memory_order_acq_rel))
+                continue;
+            job_(ctx_, take);
+            renderedTracks_ += static_cast<unsigned>(std::popcount(take));
+            work = state_.load(std::memory_order_acquire);
+        }
+        base::os::waitWhileEqual(bell_, bell);
     }
     worker_.store(false, std::memory_order_release);
+}
+
+void ForkJoin::wake() noexcept
+{
+    bell_.fetch_add(1, std::memory_order_release);
+    base::os::wakeOne(bell_);
 }
 
 void ForkJoin::stop() noexcept
 {
     stop_.store(true, std::memory_order_release);
-    go_.fetch_add(1, std::memory_order_acq_rel); // a word change wakes the helper's wait
-    base::os::wakeAll(go_);
+    wake(); // The wake word carries no jobs.
 }
 
 void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB) noexcept
@@ -50,24 +74,94 @@ void ForkJoin::run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB)
     }
     job_ = job;
     ctx_ = ctx;
-    mask_ = maskB;
-    const std::uint32_t ticket = go_.load(std::memory_order_relaxed) + 1;
-    go_.store(ticket, std::memory_order_release);
-    base::os::wakeOne(go_);
+    pinned_.store(0, std::memory_order_relaxed);
+    width_.store(1, std::memory_order_relaxed);
+    state_.store(maskB, std::memory_order_release);
+    wake();
     ++forks_;
     job(ctx, maskA);
-    for (int i = 0; i < kSpinLoads; ++i)
-        if (reached(done_.load(std::memory_order_acquire), ticket))
-            return;
-    ++sleeps_;
-    for (std::uint32_t d = done_.load(std::memory_order_acquire); ! reached(d, ticket); d = done_.load(std::memory_order_acquire))
+
+    // Claim any tracks the helper hasn't started. If it has already claimed a track, only it may finish that track.
+    auto work = state_.load(std::memory_order_acquire);
+    while (const auto pending = work & ~kBusy)
     {
-        if (! hasWorker()) // the helper stopped before taking the job: do it here
-        {
-            job(ctx, maskB);
-            return;
-        }
-        base::os::waitWhileEqual(done_, d, 1'000'000); // 1 ms re-check (a stop racing the hand-off)
+        if (! state_.compare_exchange_weak(work, work & kBusy, std::memory_order_acq_rel))
+            continue;
+        takebacks_ += static_cast<unsigned>(std::popcount(pending));
+        job(ctx, pending);
+        break;
     }
+    join();
+}
+
+void ForkJoin::share(Job job, void* ctx, std::uint32_t mine, std::uint32_t pinned, std::uint32_t shared,
+                     int width) noexcept
+{
+    if ((pinned | shared) == 0 || ! hasWorker() || stop_.load(std::memory_order_relaxed))
+    {
+        job(ctx, mine | pinned | shared);
+        return;
+    }
+    job_ = job;
+    ctx_ = ctx;
+    width = width < 2 ? 1 : 2;
+    pinned_.store(pinned, std::memory_order_relaxed);
+    width_.store(width, std::memory_order_relaxed);
+    state_.store(pinned | shared, std::memory_order_release);
+    wake();
+    ++forks_;
+    pinnedForks_ += pinned != 0 ? 1u : 0u;
+    if (mine != 0)
+        job(ctx, mine);
+
+    // Then the shared bits, `width` at a time, lowest first, as the helper takes them: whichever thread is free renders
+    // the next. The pinned bits stay for the helper.
+    auto work = state_.load(std::memory_order_acquire);
+    while (const auto open = work & ~kBusy & ~pinned)
+    {
+        const auto take = lowest(open, width);
+        if (! state_.compare_exchange_weak(work, work ^ take, std::memory_order_acq_rel, std::memory_order_acquire))
+            continue;
+        takebacks_ += static_cast<unsigned>(std::popcount(take));
+        job(ctx, take);
+        work = state_.load(std::memory_order_acquire);
+    }
+    // Nothing else left here: if the helper has not started the pinned work yet (it is late to wake), render all of it
+    // now rather than wait for the wake and then the work. All of it or none: the helper claims the pinned bits in
+    // one call, so while every one of them is still in the word it has none of them, and after this CAS it never will.
+    // A helper held up with a stale pinned_ may have taken only some; then they stay its own.
+    while (const auto take = reclaimablePinned(work, pinned))
+    {
+        if (! state_.compare_exchange_weak(work, work & ~take, std::memory_order_acq_rel, std::memory_order_acquire))
+            continue;
+        ++pinnedTakebacks_;
+        job(ctx, take);
+        break;
+    }
+    join();
+}
+
+// Waits until the helper has finished its in-flight bits (after share(), possibly the pinned work).
+void ForkJoin::join() noexcept
+{
+    auto now = state_.load(std::memory_order_acquire);
+    if (now == 0)
+        return;
+    const auto started = timing_ ? base::os::monotonicNs() : 0;
+    // Relaxed spin (no barrier per load on ARMv7); the acquire load below is the one that joins the helper's writes.
+    for (int i = 0; i < kSpinLoads && state_.load(std::memory_order_relaxed) != 0; ++i)
+    {
+    }
+    if ((now = state_.load(std::memory_order_acquire)) != 0)
+    {
+        ++sleeps_;
+        // Only the helper's last store (0, then wakeOne) ends the wait; a word that changed in between (pinned work
+        // claimed: kBusy) is waited on again.
+        do
+            base::os::waitWhileEqual(state_, now);
+        while ((now = state_.load(std::memory_order_acquire)) != 0);
+    }
+    if (timing_)
+        waits_.add(base::os::monotonicNs() - started);
 }
 } // namespace engine::parallel

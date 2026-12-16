@@ -53,6 +53,16 @@ void DeviceManager::setUsbInputMask(std::uint64_t mask)
             e.bridge->setRoute(routeOf(e));
 }
 
+void DeviceManager::setUsbDirectAssignments(std::uint16_t assignments)
+{
+    if (assignments == usbDirectAssignments_)
+        return;
+    usbDirectAssignments_ = assignments;
+    for (auto& [id, entry] : devices_)
+        if (entry.bridge != nullptr && entry.state == DeviceState::Running)
+            entry.bridge->setRoute(routeOf(entry));
+}
+
 bool DeviceManager::wanted(const std::string& id) const
 {
     return std::find(wanted_.begin(), wanted_.end(), id) != wanted_.end();
@@ -72,7 +82,8 @@ void DeviceManager::leaveStartup(Entry& e, const std::string& id)
 bridge::BridgeRoute DeviceManager::routeOf(const Entry& e) const
 {
     const auto& f = e.device->format();
-    return routing_.routeFor(e.info.id, e.info.id == current_, usbMask_, f.inputChannels, f.outputChannels);
+    return routing_.routeFor(e.info.id, e.info.id == current_, usbMask_, f.inputChannels, f.outputChannels,
+                             usbDirectAssignments_);
 }
 
 void DeviceManager::reconcile(std::int64_t now)

@@ -18,12 +18,10 @@ GovernorDecision govern(const GovernorInput& in, const GovernorConfig& cfg) noex
     return d;
 }
 
-GovernorInput governorInput(const fxbank::FxSlotBank& bank) noexcept
+GovernorInput governorInput(const fxbank::FxSlotBank& bank, int activeTrackInserts) noexcept
 {
     GovernorInput in;
-    for (int s = 0; s < fxbank::kInsertSlots; ++s)
-        if (bank.insertProcessesAudio(bank.slot(s)))
-            ++in.activeInserts;
+    in.activeInserts = activeTrackInserts;
     const auto& send = bank.slot(fxbank::kSendSlot);
     if (! send.idle())
     {

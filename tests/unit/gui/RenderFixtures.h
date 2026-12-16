@@ -3,6 +3,7 @@
 // tests/unit/render/RenderFixtures.h (referenceList unchanged: v1's pixels of it are the parity reference).
 #pragma once
 
+#include "gui/render/Damage.h"
 #include "gui/render/DrawList.h"
 #include "gui/render/GlyphAtlas.h"
 
@@ -14,6 +15,7 @@
 #include <catch_amalgamated.hpp>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -130,6 +132,72 @@ inline const gui::GlyphAtlas& atlas(float scale)
 {
     static const std::string dir = atlasDir();
     return atlas(scale, dir);
+}
+
+// An outline set close around a scrolling name's room (case `n`: its sides 0 … 26 lpx outside the room, every width
+// and corner radius), for the claim behind gui::marqueesOnTop: an outline it leaves a name on top of paints no pixel
+// in the name's room. `ground` is the background alone, `alone` the outline over it, `scene` the name and then the
+// outline; the room is [x0, x1) × [y0, y1) surface pixels.
+struct OutlinedName
+{
+    gui::DrawList ground, alone, scene;
+    bool onTop = false;
+    bool pill = false; // the corner radius is over half the outline's smaller side (the GPU's shader clamps it)
+    float gap = 0;     // the nearest side's distance from the room, lpx
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+inline OutlinedName outlinedName(const gui::GlyphAtlas& atlas, float scale, int n)
+{
+    constexpr gui::TextClip viewport{300, 520};
+    constexpr float widths[] = {1, 1.6f, 2, 3, 5, 8};
+    constexpr float radii[] = {0, 2, 4, 8, 14, 24, 60};
+    std::mt19937 rng(static_cast<std::uint32_t>(20261204 + n));
+    // The four sides about as far out as each other, so that many cases sit at the edge of what is let pass. In one
+    // case of three the top and bottom stand further out, so that the left and right sides decide; in another the
+    // left and right do.
+    const float about = static_cast<float>(rng() % 129) * 0.125f;
+    const auto gap = [&] { return about + static_cast<float>(rng() % 17) * 0.125f; };
+    const float sides = n % 3 == 2 ? 8.0f : 0.0f, ends = n % 3 == 1 ? 8.0f : 0.0f;
+    OutlinedName o;
+    for (auto* dl : {&o.ground, &o.alone, &o.scene})
+        dl->fill({0, 0, 1280, 768}, 0xff182327u);
+    o.scene.text(300, 300, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                 "An Analog Percussion rehearsal take.wav", 0, viewport, n % 9, true);
+    gui::FrameDiff diff(&atlas);
+    gui::DamageTracker damage;
+    diff.diff(o.scene, damage);
+    const auto ink = diff.commandBounds()[1];
+    const float left = gap() + sides, top = gap() + ends, right = gap() + sides, bottom = gap() + ends;
+    const gui::RectF ring{viewport.left - left, ink.y - top, viewport.right - viewport.left + left + right,
+                          ink.h + top + bottom};
+    const float width = widths[rng() % std::size(widths)], radius = radii[rng() % std::size(radii)];
+    o.alone.stroke(ring, 0xffff7e72u, width, radius);
+    o.scene.stroke(ring, 0xffff7e72u, width, radius);
+    diff.reset();
+    diff.diff(o.scene, damage);
+    std::size_t index = 0;
+    long pixels = 0;
+    o.onTop = gui::marqueesOnTop(o.scene, diff.commandBounds(), scale, {&index, 1}, pixels) == 1;
+    o.gap = std::min({left, top, right, bottom});
+    o.pill = 2 * radius > std::min(ring.w, ring.h);
+    o.x0 = static_cast<int>(std::round(viewport.left * scale));
+    o.x1 = static_cast<int>(std::round(viewport.right * scale));
+    o.y0 = static_cast<int>(std::floor(ink.y * scale));
+    o.y1 = static_cast<int>(std::ceil(ink.bottom() * scale));
+    return o;
+}
+// How many of the room's pixels differ between two frames of `width` pixels a row.
+inline long differInRoom(const OutlinedName& o, const std::vector<std::uint32_t>& a,
+                         const std::vector<std::uint32_t>& b, int width)
+{
+    long n = 0;
+    for (int y = o.y0; y < o.y1; ++y)
+        for (int x = o.x0; x < o.x1; ++x)
+        {
+            const auto at = static_cast<std::size_t>(y * width + x);
+            n += ((a[at] ^ b[at]) & 0x00FFFFFFu) != 0;
+        }
+    return n;
 }
 
 inline std::vector<std::uint32_t> rgbOnly(std::vector<std::uint32_t> px)

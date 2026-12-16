@@ -1,0 +1,231 @@
+// Ping Pong Delay — see PingPong.h.
+#include "fx/effects/PingPong.h"
+
+#include "fx/EffectRegistryOrder.h"
+#include "fx/FxShell.h"
+#include "fx/effects/Effects.h"
+#include "fx/effects/InsertDelay.h"
+
+#include <cmath>
+
+namespace fx
+{
+namespace
+{
+constexpr double kTwoPi = 6.283185307179586;
+
+float onePole(double hz, double fs) noexcept // the one-pole's coefficient a: y += a·(x − y)
+{
+    return static_cast<float>(1.0 - std::exp(-kTwoPi * hz / fs));
+}
+} // namespace
+
+float PingPong::timeMs(float v, bool sync, float bpm) noexcept
+{
+    return sync ? InsertDelay::syncMs(v, bpm) : InsertDelay::freeMs(v);
+}
+
+int PingPong::feedbackPct(float v) noexcept
+{
+    return static_cast<int>(std::lrint(std::fmin(std::fmax(v, 0.0f), 1.0f) * 100.0f));
+}
+
+float PingPong::hiCutHz(float v) noexcept
+{
+    return 1000.0f * std::pow(20.0f, std::fmin(std::fmax(v, 0.0f), 1.0f));
+}
+
+float PingPong::loCutHz(float v) noexcept
+{
+    return 20.0f * std::pow(50.0f, std::fmin(std::fmax(v, 0.0f), 1.0f));
+}
+
+int PingPong::widthPct(float v) noexcept
+{
+    return feedbackPct(v);
+}
+
+float PingPong::saturate(float x) noexcept
+{
+    x = x > 3.0f ? 3.0f : (x < -3.0f ? -3.0f : x);
+    const float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+void PingPong::prepare(double sampleRate, int)
+{
+    fs_ = sampleRate;
+    maxDelay_ = static_cast<std::uint32_t>(std::ceil(static_cast<double>(kMaxMs) * 0.001 * sampleRate)) + 2u;
+    std::uint32_t size = 1024;
+    while (size < maxDelay_ + 4u)
+        size <<= 1u;
+    ringL_.assign(size, 0.0f); // rt-ok: prepare (message thread, start-up)
+    ringR_.assign(size, 0.0f); // rt-ok: prepare
+    mask_ = size - 1u;
+    glide_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.050 * sampleRate)));  // 50 ms
+    smooth_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.010 * sampleRate))); // 10 ms
+    init();
+}
+
+void PingPong::init() noexcept
+{
+    constexpr float kDefaults[base::kKnobs] = {49.0f / 99.0f, 0.45f, 0.75f, 0.25f, 1.0f, 0.45f};
+    for (int k = 0; k < base::kKnobs; ++k)
+    {
+        v_[k] = kDefaults[k];
+        applied_[k] = -1.0f;
+    }
+    sync_ = cross_ = syncApplied_ = false;
+    bpmApplied_ = -1.0f;
+    bpm_ = 120.0f;
+    w_ = written_ = 0;
+    lpL_ = lpR_ = hpL_ = hpR_ = 0.0f;
+    applyParams(bpm_);
+    d_ = dTarget_;
+    g_ = gTarget_;
+    wid_ = widTarget_;
+}
+
+void PingPong::setParam(int index, float value01) noexcept
+{
+    if (index >= 0 && index < base::kKnobs)
+        v_[index] = value01;
+}
+
+void PingPong::setOption(int which, int value) noexcept
+{
+    if (which == kOptSync)
+        sync_ = value != 0;
+    else if (which == kOptMode)
+        cross_ = value == 1;
+    else if (which == kClearState && value != 0)
+        init();
+}
+
+void PingPong::applyParams(float bpm) noexcept // control rate: only what moved
+{
+    const bool timeMoved = v_[0] != applied_[0] || sync_ != syncApplied_ || (sync_ && bpm != bpmApplied_);
+    if (timeMoved)
+    {
+        applied_[0] = v_[0];
+        syncApplied_ = sync_;
+        bpmApplied_ = bpm;
+        float s = timeMs(v_[0], sync_, bpm) * 0.001f * static_cast<float>(fs_);
+        const float hi = static_cast<float>(maxDelay_ - 2u);
+        dTarget_ = s < 1.0f ? 1.0f : (s > hi ? hi : s);
+    }
+    if (v_[1] != applied_[1])
+    {
+        applied_[1] = v_[1];
+        gTarget_ = static_cast<float>(feedbackPct(v_[1])) * 0.01f;
+    }
+    if (v_[2] != applied_[2])
+    {
+        applied_[2] = v_[2];
+        const double nyq = 0.45 * fs_;
+        const double hz = static_cast<double>(hiCutHz(v_[2]));
+        lpA_ = onePole(hz < nyq ? hz : nyq, fs_);
+    }
+    if (v_[3] != applied_[3])
+    {
+        applied_[3] = v_[3];
+        hpA_ = onePole(static_cast<double>(loCutHz(v_[3])), fs_);
+    }
+    if (v_[4] != applied_[4])
+    {
+        applied_[4] = v_[4];
+        widTarget_ = static_cast<float>(widthPct(v_[4])) * 0.01f;
+    }
+}
+
+void PingPong::reset() noexcept // activation / type change: the stored values apply, no pre-reset audio
+{
+    for (auto& a : applied_)
+        a = -1.0f;
+    bpmApplied_ = -1.0f;
+    applyParams(bpm_);
+    d_ = dTarget_;
+    g_ = gTarget_;
+    wid_ = widTarget_;
+    written_ = 0;
+    lpL_ = lpR_ = hpL_ = hpR_ = 0.0f;
+}
+
+float PingPong::tap(const std::vector<float>& ring, std::uint32_t age) const noexcept
+{
+    return age <= written_ ? ring[(w_ - age) & mask_] : 0.0f; // older than the last reset: silence
+}
+
+void PingPong::process(float* left, float* right, const ProcessContext& ctx) noexcept
+{
+    bpm_ = static_cast<float>(ctx.bpm);
+    applyParams(bpm_);
+    float* rl = ringL_.data();
+    float* rr = ringR_.data();
+    const std::uint32_t full = mask_ + 1u;
+    for (int i = 0; i < base::kBlockFrames; ++i)
+    {
+        d_ += (dTarget_ - d_) * glide_;
+        g_ += (gTarget_ - g_) * smooth_;
+        wid_ += (widTarget_ - wid_) * smooth_;
+
+        const auto whole = static_cast<std::uint32_t>(d_);
+        const float frac = d_ - static_cast<float>(whole);
+        const float aL = tap(ringL_, whole), bL = tap(ringL_, whole + 1u);
+        const float aR = tap(ringR_, whole), bR = tap(ringR_, whole + 1u);
+        float yL = aL + frac * (bL - aL);
+        float yR = aR + frac * (bR - aR);
+
+        lpL_ += lpA_ * (yL - lpL_); // HI CUT
+        lpR_ += lpA_ * (yR - lpR_);
+        hpL_ += hpA_ * (lpL_ - hpL_); // LO CUT: the low part, subtracted
+        hpR_ += hpA_ * (lpR_ - hpR_);
+        yL = lpL_ - hpL_;
+        yR = lpR_ - hpR_;
+
+        const float fbL = saturate(g_ * yL), fbR = saturate(g_ * yR);
+        const float inL = left[i], inR = right[i];
+        if (cross_)
+        {
+            rl[w_ & mask_] = inL + fbR;
+            rr[w_ & mask_] = inR + fbL;
+        }
+        else
+        {
+            rl[w_ & mask_] = 0.5f * (inL + inR) + fbR;
+            rr[w_ & mask_] = fbL;
+        }
+        ++w_;
+        if (written_ < full)
+            ++written_;
+
+        const float m = 0.5f * (yL + yR), s = 0.5f * (yL - yR) * wid_;
+        left[i] = m + s;
+        right[i] = m - s;
+    }
+}
+} // namespace fx
+
+namespace
+{
+constexpr std::string_view kPingPongOptions[] = {"fx.pingpong.sync", "fx.pingpong.type1"};
+} // namespace
+
+// Registration: every slot kind (a delay on the send is the classic), the shell's input fade, no wet high-pass (the
+// LO CUT is in the loop), the delays' piecewise mix law of k5.
+const fx::EffectDescriptor fx::effects::kPingPongEffect{
+    .id = "pingpong",
+    .name = "PING PONG DELAY",
+    .slots = fx::kAllSlotKinds,
+    .params = {"fx.pingpong.time", "fx.pingpong.feedback", "fx.pingpong.hiCut", "fx.pingpong.loCut",
+               "fx.pingpong.width", "fx.pingpong.mix"},
+    .options = kPingPongOptions,
+    .visual = "pingPongTaps",
+    .shell = {.gateMode = static_cast<std::uint8_t>(fx::GateMode::InputFade),
+              .mixLaw = static_cast<std::uint8_t>(fx::MixLaw::DelayPiecewise),
+              .wetHighPass = false,
+              .skipWhenSilent = false,
+              .clampOutput = false},
+    .create = &fx::make<fx::PingPong>,
+    .featureFlag = {},
+    .quietWindowMs = static_cast<int>(fx::PingPong::kMaxMs)};

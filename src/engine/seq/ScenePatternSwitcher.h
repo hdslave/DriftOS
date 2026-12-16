@@ -31,6 +31,14 @@
 //     with boundary.has = false. Play from the top (start edge with p0 ≤ 0, incl. the pre-count's negative PPQ)
 //     anchors the pass at PPQ 0; Continue keeps the pass phase; a locate backwards steps back whole passes.
 //
+// Mute latch (freesp16): the UI arms per-track mutes / unmutes (setMuteArm, bridge::MuteArmMsg); they land at the end of
+// the playing pass, whatever the pattern length (4–128 steps), or at an earlier queued switch (PATTERN QUANTIZE STEP /
+// BEAT / BAR, a chain step), in the scene that plays from that frame. SwitchResult::latched carries them (the engine
+// sets the mixer strips' mute at r.frame, the 128-sample mute ramp starts there) and process() pushes EngineEvent
+// MuteLatch (kLatchLanded) so the message thread writes the same mutes into the model. Arming while
+// stopped is the UI's business (it mutes at once); a stop with tracks armed cancels them (kLatchCanceled; the
+// pre-count keeps them: the pass starts after it). Re-arming a track replaces its action.
+//
 // Our assumptions: the scene BPM is sent as SetTempo when the switch happens, so it governs from
 // the next block start (≤ 64 frames, 1.45 ms after the boundary); a scene without a BPM keeps the running tempo; with
 // setSwitchable(false) new requests are ignored and a queued switch waits until switching is allowed again.
@@ -63,6 +71,10 @@ constexpr double kQuartersPerBeat = 1.0, kQuartersPerBar = model::musictime::kQu
 constexpr int kQueueCancel = -1, kQueueBlock = -2, kQueueUnblock = -3, kQueueApplyBpm = 256;
 static_assert(kScenes * kPatterns <= kQueueApplyBpm);
 
+// Mute latch actions for armMute(): what the track does at the end of the playing pass; kMuteArmCancelAll
+// (any track) disarms every track without an event.
+constexpr int kMuteArmNone = 0, kMuteArmMute = 1, kMuteArmUnmute = 2, kMuteArmCancelAll = -1;
+
 // The grid of a PATTERN QUANTIZE unit in quarters (`lenQ` = the pass length). OFF switches at the next block start; its
 // grid here is a step (the pass-start tolerance of the boundary arithmetic only).
 constexpr double unitQuarters(SwitchUnit u, double lenQ) noexcept
@@ -78,13 +90,20 @@ constexpr double unitQuarters(SwitchUnit u, double lenQ) noexcept
     return lenQ;
 }
 
-// Frame of PPQ `t` inside a block that starts at `p0` (see the boundary contract above), clamped to the block.
-constexpr int frameAt(double t, double p0, double ppqPerFrame) noexcept
+// The sequencer's rounding, also used to predict a boundary beyond this block.
+constexpr int framesUntil(double t, double p0, double ppqPerFrame) noexcept
 {
     if (! (ppqPerFrame > 0.0))
         return 0;
     const double f = (t - p0) / ppqPerFrame + 1e-6;
-    const int i = f < 0.0 ? 0 : static_cast<int>(f);
+    constexpr int limit = 1 << 30;
+    return ! (f > 0.0) ? 0 : (f >= limit ? limit : static_cast<int>(f));
+}
+
+// Frame of PPQ `t` inside a block that starts at `p0`, clamped to the block.
+constexpr int frameAt(double t, double p0, double ppqPerFrame) noexcept
+{
+    const int i = framesUntil(t, p0, ppqPerFrame);
     return i > kBlockFrames - 1 ? kBlockFrames - 1 : i;
 }
 
@@ -96,6 +115,10 @@ struct SwitchResult
     bool masksChanged = false;  // the pattern mute/solo masks to send to the mixer (at `frame`)
     int frame = 0;
     float tempo = 0.0f;         // > 0: SetTempo to send (scene BPM, SCN-004)
+    bool latched = false;       // mute latch: the armed mutes land this block (at `frame`, in the current scene)
+    bool latchCanceled = false; // the transport stopped with tracks armed: they were dropped
+    std::uint16_t latchedMute = 0, latchedUnmute = 0; // the tracks the latch mutes / unmutes
+    bool latchToPattern = false; // MUTE / SOLO MEMORY = PATTERN: into the playing pattern's mutes, else the tracks'
 };
 
 class ScenePatternSwitcher
@@ -118,8 +141,11 @@ public:
     void setContinue(bool) noexcept;                              // SCN-025: false = RESTART (default)
     void setSceneBpm(int scene, float bpmOrZero) noexcept;        // SCN-004: 0 = the scene has no BPM
     void setFollowSceneBpm(bool) noexcept;                        // policy APPLY (ASK / IGNORE: false)
-    void setPatternLength(int scene, int pattern, int steps) noexcept; // 1–64 (the UI enforces 4–64)
+    void setPatternLength(int scene, int pattern, int steps) noexcept; // 1–128 (the UI enforces 4–128)
     void setPatternMuteSolo(int scene, int pattern, std::uint16_t mute, std::uint16_t solo) noexcept; // SCN-011/012
+    void armMute(int track, int action) noexcept; // mute latch: a kMuteArm* action for track 0–15
+    void setMuteArm(std::uint16_t changed, std::uint16_t mute, std::uint16_t unmute, bool toPattern = false) noexcept;
+    void cancelMuteArm() noexcept;                // disarm every track (no event)
 
     // ---- step 5 ----
     // Advances the switch state over the block [ctx.ppqStart, ctx.ppqEnd) and fills `timing` (scene, pattern,
@@ -148,6 +174,18 @@ public:
             e.value = static_cast<std::int16_t>(state_.scene * kPatterns + state_.pattern);
             events.pushEvent(e);
         }
+        if (r.latched || r.latchCanceled) // after SwitchDone: the message thread's current pattern is the new one
+        {
+            EngineEvent e {};
+            e.kind = EngineEvent::Kind::MuteLatch;
+            e.scene = static_cast<std::int8_t>(state_.scene);
+            e.pattern = static_cast<std::int8_t>(state_.pattern);
+            e.step = static_cast<std::uint8_t>(r.frame);
+            e.origin = r.latchCanceled ? EngineEvent::kLatchCanceled : EngineEvent::kLatchLanded;
+            e.value = static_cast<std::int16_t>(r.latchedMute);
+            e.unmuted = r.latchedUnmute;
+            events.pushEvent(e);
+        }
         return r;
     }
 
@@ -162,6 +200,8 @@ public:
     bool continues() const noexcept { return continue_; }
     bool followsSceneBpm() const noexcept { return followBpm_; }
     SwitchUnit unit() const noexcept { return unit_; }
+    std::uint16_t armedMute() const noexcept { return armMute_; }     // mute latch: tracks armed to mute
+    std::uint16_t armedUnmute() const noexcept { return armUnmute_; } // … and to unmute
     bool switchable() const noexcept { return switchable_; }
     // The step (0-based, within the current pattern) at transport position `ppq`; 0 before the pass starts.
     int stepAt(double ppq) const noexcept;
@@ -170,6 +210,7 @@ private:
     static_assert((kScenes & kSceneMask) == 0 && (kPatterns & kPatternMask) == 0);
     double nextBoundary(double p0) const noexcept;
     void switchTo(double at, int frame, SwitchResult& r) noexcept;
+    void latchMutes(int frame, SwitchResult& r) noexcept; // the armed mutes into the result at `frame`
     double lengthQuarters(int scene, int pattern) const noexcept
     {
         return static_cast<double>(length_[scene][pattern]) * kQuartersPerStep;
@@ -184,5 +225,7 @@ private:
     std::array<float, kScenes> sceneBpm_ {};
     std::uint8_t length_[kScenes][kPatterns] {};
     std::uint16_t mute_[kScenes][kPatterns] {}, solo_[kScenes][kPatterns] {};
+    std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: the armed tracks (disjoint)
+    bool latchToPattern_ = false;               // … and where they land (MUTE / SOLO MEMORY)
 };
 } // namespace engine::seq

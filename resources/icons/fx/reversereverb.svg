@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+  <title>reversereverb</title>
+  <circle cx="19.5" cy="12" r="1.75" fill="currentColor" stroke="none"/>
+  <path d="M 15.49 16.46 A 6 6 0 0 1 15.49 7.54" opacity="0.9"/>
+  <path d="M 11.72 19.78 A 11 11 0 0 1 11.72 4.22" opacity="0.6"/>
+  <path d="M 7.24 22.28 A 16 16 0 0 1 7.24 1.72" opacity="0.35"/>
+</svg>

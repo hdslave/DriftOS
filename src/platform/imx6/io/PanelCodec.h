@@ -4,7 +4,7 @@
 // frame are TouchDecoder's (TouchDecoder.h). Layout: PanelMap.h.
 //
 // Velocity: the panel reports a linear velocity 1…127 from the calibrated pressure word (PAD THRESHOLD and PAD
-// SENSITIVITY shift the calibration); the curve (PAD CURVE, FIXED, PAD VELOCITY) is applied above the HAL by the
+// SENSITIVITY shift the calibration); the curve (PAD CURVE, FIXED) is applied above the HAL by the
 // engine's trigger path and the surface, as for every other pad source.
 //
 // Calibration ([OBS] in the sp16-emulator, panel_map.py E3/E10, not firmware code): a hit needs a contact word ≥ 60 and

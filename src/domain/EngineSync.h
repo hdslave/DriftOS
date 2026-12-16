@@ -3,9 +3,12 @@
 //
 //   ParamChange (id, scope)          → EngineBridge::setParam(id, scope, value now in the model)
 //   Structure::Project               → installProject: 16 SceneImages, every playable pattern and motion set, the
-//                                      arrangement, every project / scene / track parameter, the samples (hook)
-//   Scene / Track / Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
+//                                      arrangement, no pattern chain, every project / scene / track parameter, the
+//                                      samples (hook)
+//   Addressed Effect                  → one FX slot snapshot, preserving unrelated live state
+//   Scene / Track / other Effect / LfoTarget → that scene's SceneImage (+ FX instance prefetch, D7)
 //   Pattern / Cells / Locks          → that pattern's PatternData (+ the SceneImage for a Pattern change: length, masks)
+//   PatternMidiProgram               → that pattern's PatternData
 //   Motion                           → the scene's motion sets
 //   Arrangement                      → the ArrangementPlan
 //   TrackExchange (two tracks swapped) → one bundle: the scene's image, its 16 patterns and motion sets, which the
@@ -15,12 +18,16 @@
 //                                      the bundle cannot be posted, the scene is installed as for a Track change and
 //                                      the two tracks' samples load again.
 //   Sample                           → the sample hook for every track of the scope (the app's library loads it)
-//   Name, Ribbon, MidiSettings, MidiLearn → nothing in the engine (the GUI, the surface and the MIDI layer read them)
+//                                      and the region parameters for an individual track assignment
+//   Masks                            → the pattern's mute and solo masks alone (ControlId::PatternMasks)
+//   MidiSettings                     → bank/program scope (the MIDI host handles channels and filters)
+//   Name, Ribbon, MidiLearn           → nothing in the engine (the GUI, the surface and the MIDI layer read them)
 //
 // Message thread only. A full bridge queue drops nothing silently: failures are counted (stats()) and the next
 // installProject (or the same edit again) repairs the engine state.
 #pragma once
 
+#include "base/Limits.h"
 #include "edit/ChangeSet.h"
 
 #include <cstdint>
@@ -58,11 +65,19 @@ public:
 
     void setSampleHook(SampleHook hook) { sampleHook_ = std::move(hook); }
     // Tracks `a` and `b` of `scene` exchanged lanes in the engine (after its bundle was posted, before anything else
-    // of the change): a host moves what it holds for them. Returns an id for removeExchangeHook.
+    // of the change): a host moves what it holds for them. Returns an id for removeExchangeHook. A hook added with
+    // `unposted` runs instead for an exchange the model made but whose bundle could not be posted (the engine
+    // installs the scene again, its tracks' state stays on the old lanes).
     using ExchangeHook = std::function<void(int scene, int a, int b)>;
-    int addExchangeHook(ExchangeHook hook);
+    int addExchangeHook(ExchangeHook hook, bool unposted = false);
     void removeExchangeHook(int id);
     void setQuirkMask(std::uint32_t mask) noexcept { quirkMask_ = mask; }
+    // BAR MODE (model/BarMode.h): the most steps a pattern plays (64 in 4 BARS). A change installs again what holds a
+    // pattern's length (every scene image, pattern, motion set and the arrangement); false = it was already so.
+    bool setMaxPatternSteps(const model::Project& project, int steps);
+    // The same before anything is installed (start-up): the cap alone, so the first install is already capped.
+    void startMaxPatternSteps(int steps) noexcept;
+    int maxPatternSteps() const noexcept { return maxSteps_; }
 
     // The CommandBus apply hook.
     void apply(const edit::ChangeSet& changes, const model::Project& project);
@@ -70,29 +85,40 @@ public:
     void installProject(const model::Project& project);
 
     void installScene(const model::Project& project, int scene);
+    void installFxSlot(const model::Project& project, int scene, int slot);
     void installPattern(const model::Project& project, int scene, int pattern);
-    void installMotion(const model::Project& project, int scene);
+    void installMotion(const model::Project& project, int scene, std::uint64_t mask = UINT64_MAX);
     void installArrangement(const model::Project& project);
     // The bundle of an exchange (the project as it is after it). False = not posted (counted as failed).
     bool installExchange(const model::Project& project, const edit::TrackExchange& exchange);
     void sendParam(const model::Project& project, const edit::ParamChange& change);
+    void sendMasks(const model::Project& project, int scene, int pattern); // a pattern's mute and solo masks
 
     struct Stats
     {
         std::uint64_t params = 0, scenes = 0, patterns = 0, motions = 0, arrangements = 0, samples = 0, exchanges = 0;
+        std::uint64_t fxSlots = 0;
         std::uint64_t failed = 0; // a bridge queue was full: the state is repaired by the next installProject
     };
     const Stats& stats() const noexcept { return stats_; }
 
 private:
     void sendAllParams(const model::Project& project);
+    void sendMidiProgramScope(const model::Project& project);
 
     engine::bridge::EngineBridge& bridge_;
     const engine::fxbank::FxSlotBank& fx_;
     SampleHook sampleHook_;
-    std::vector<std::pair<int, ExchangeHook>> exchangeHooks_;
+    struct Hook
+    {
+        int id = 0;
+        bool unposted = false;
+        ExchangeHook run;
+    };
+    std::vector<Hook> exchangeHooks_;
     int nextHook_ = 0;
     std::uint32_t quirkMask_ = 0;
+    int maxSteps_ = base::kStepsPerPattern;
     Stats stats_ {};
 };
 } // namespace domain

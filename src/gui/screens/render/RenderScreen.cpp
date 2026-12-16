@@ -3,10 +3,9 @@
 // PROJECT screen already used), template grid, breadcrumb HOME › PROJECT › RENDER AUDIO, slot A = BACK. Moved here from
 // ui/screens/project (where it was laid out behind flag `render`) and wired to the offline render through
 // RenderHost (the RenderService in the product).
-//   - RENDERED TARGET: MIX (OUT1-2 MASTER on by default; OUT3-4 … OUT7-8 stay disabled: the render service
-//     renders the master mix and single tracks, a per-output stem needs a router tap — I-item) and INDIVIDUAL TRACKS
-//     1–16 in pad order (empty tracks disabled). Each target that is on renders one file: MIX = the pattern (or the
-//     song) with the send / master FX; a track = that track through its insert FX on a direct output (REN-001).
+//   - RENDERED TARGET: the four stereo output pairs (OUT1-2 MASTER on by default) and INDIVIDUAL TRACKS
+//     1–16 in pad order (empty tracks disabled). Each enabled pair captures the pattern or arrangement through
+//     its scene routing. Individual tracks render the pattern through their own inserts (REN-001).
 //   - RENDER MODE PATTERN | ARRANGEMENT (disabled while the arrangement is empty), REMAINDER CUT | WRAP | LEAVE
 //     (render.remainder, REN-002), DESTINATION LIBRARY | EXTERNAL | TO TRACK (REN-003/004; TO TRACK needs one empty
 //     track per file: the summary says so in `warn` and RENDER is disabled).
@@ -75,7 +74,6 @@ constexpr int trackAtFocus(int f) noexcept // focus 0–15 → track 1–16 in p
 {
     return 13 - 4 * (f / 4) + f % 4;
 }
-constexpr std::uint8_t kMixEnabled = 1; // OUT1-2 MASTER only (OUT3-4 … OUT7-8: see the header)
 
 // The screen's choices for the session (OUT1-2 MASTER on by default; kept while the app runs).
 struct Memory
@@ -112,12 +110,13 @@ public:
         draw::plotPanel(dl, p, {16, 152, 776, 456}, tk::radiusM);
         dl.stroke({16.5f, 152.5f, 775, 455}, p.border, 1, tk::radiusM);
         caption(dl, ctx, 32, 172, 744, "RENDERED TARGET", p.surface1);
-        caption(dl, ctx, 32, 200, 744, "MIX", p.surface1);
+        // 16 lpx above its toggles, as INDIVIDUAL TRACKS and the right column's captions sit above theirs.
+        caption(dl, ctx, 32, 196, 744, "MIX", p.surface1);
         static constexpr std::string_view mix[4][2] = {
             {"OUT1-2", "MASTER"}, {"OUT3-4", {}}, {"OUT5-6", {}}, {"OUT7-8", {}}};
         for (int i = 0; i < 4; ++i)
             ledToggle(dl, ctx, mixToggle(i), mix[i][0], mix[i][1], (mem.mix >> i & 1u) != 0,
-                      (kMixEnabled >> i & 1u) == 0, focus == kFocusMix + i);
+                      false, focus == kFocusMix + i);
         caption(dl, ctx, 32, 300, 744, "INDIVIDUAL TRACKS", p.surface1);
         for (int f = 0; f < base::kTracks; ++f)
         {
@@ -275,7 +274,7 @@ private:
         auto& mem = memory();
         int n = 0;
         for (int i = 0; i < 4; ++i)
-            n += (mem.mix >> i & 1u) != 0 && (kMixEnabled >> i & 1u) != 0 ? 1 : 0;
+            n += static_cast<int>(mem.mix >> i & 1u);
         for (int t = 1; t <= base::kTracks; ++t)
             n += (mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t) ? 1 : 0;
         return n;
@@ -302,8 +301,7 @@ private:
         }
         else if (f < kFocusMode)
         {
-            if ((kMixEnabled >> (f - kFocusMix) & 1u) != 0)
-                mem.mix = static_cast<std::uint8_t>(mem.mix ^ (1u << (f - kFocusMix)));
+            mem.mix = static_cast<std::uint8_t>(mem.mix ^ (1u << (f - kFocusMix)));
         }
         else if (f == kFocusMode)
         {
@@ -338,7 +336,8 @@ private:
         if (mem.destination == 2 && freeTracks() < files)
             return;
         RenderRequest req;
-        req.mix = (mem.mix & kMixEnabled & 1u) != 0;
+        req.mix = (mem.mix & 1u) != 0;
+        req.directOutputs = static_cast<std::uint8_t>(mem.mix >> 1u);
         req.arrangement = mem.mode == 1;
         for (int t = 1; t <= base::kTracks; ++t)
             if ((mem.tracks >> (t - 1) & 1u) != 0 && ! empty(t))
@@ -415,7 +414,9 @@ private:
         const float cw = ctx.measure ? ctx.measure(TextStyleId::Caption, text) : 8.0f * static_cast<float>(text.size());
         draw::captionLine(dl, ctx.palette, x, y, w, text, cw, bg);
     }
-    // kit_global led_toggle: surface-2 (surface-1 disabled), LED (w − 24) × 4 at y + 7, one or two label lines.
+    // kit_global led_toggle: surface-2 (surface-1 disabled), LED (w − 24) × 4 at y + 7, one or two label lines. Two
+    // lines sit 20 lpx apart about the middle of the room under the LED, so the gaps above, between and below them are
+    // even (about 9 lpx each with Label's 10.9 lpx capitals); 16 lpx apart left 5 lpx between the lines.
     static void ledToggle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view l1, std::string_view l2,
                           bool on, bool disabled, bool focused)
     {
@@ -423,13 +424,13 @@ private:
         dl.fill(r, disabled ? p.surface1 : p.surface2, tk::radiusS);
         draw::toggleLamp(dl, p, {r.x + 12, r.y + 7, r.w - 24, 4}, on && ! disabled, p.accent, disabled);
         const auto ink = disabled ? p.text3 : p.text1;
-        const float cy = r.y + r.h / 2 + 4;
         if (l2.empty())
-            dl.text(r.x + r.w / 2, cy, Align::Centre, TextStyleId::Label, ink, l1);
+            dl.text(r.x + r.w / 2, CapMid{r.y + r.h / 2 + 4}, Align::Centre, TextStyleId::Label, ink, l1);
         else
         {
-            dl.text(r.x + r.w / 2, cy - 8, Align::Centre, TextStyleId::Label, ink, l1);
-            dl.text(r.x + r.w / 2, cy + 8, Align::Centre, TextStyleId::Label, ink, l2);
+            const float room = (r.y + 11 + r.bottom()) / 2;
+            dl.text(r.x + r.w / 2, CapMid{room - 10}, Align::Centre, TextStyleId::Label, ink, l1);
+            dl.text(r.x + r.w / 2, CapMid{room + 10}, Align::Centre, TextStyleId::Label, ink, l2);
         }
         if (focused)
             draw::focusRing(dl, p, r, tk::radiusS);

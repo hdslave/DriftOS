@@ -8,6 +8,8 @@
 #include "gui/theme/Theme.h"
 #include "hal/Controls.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <string_view>
@@ -29,12 +31,32 @@ inline TextStyleId fitStyle(const TextMeasure& m, std::initializer_list<TextStyl
     return *(styles.end() - 1);
 }
 
+inline float textGaps(std::string_view text) noexcept
+{
+    int characters = 0;
+    for (std::size_t i = 0; i < text.size(); ++characters)
+        nextCodepoint(text, i);
+    return static_cast<float>(std::max(0, characters - 1));
+}
+
+inline float spacedTextWidth(const TextMeasure& measure, TextStyleId style, std::string_view text, float tracking = 0)
+{
+    return measure ? measure(style, text) + (tracking != 0 ? tracking * textGaps(text) : 0) : 0;
+}
+
 // Focus and two-tap state of the current screen (UID-150…181).
 struct FocusState
 {
     std::string_view screen {};
     int focused = -1;        // focus ring index, −1 = none
     bool stripBound = false; // first tap bound the knob strip (two-tap model)
+};
+
+// UTILITY › DISPLAY › WAVEFORM STYLE: how sample waveforms are drawn (gui/widgets/WaveformEditor.h WaveLook).
+enum class WaveStyle : std::uint8_t
+{
+    Standard, // one-colour min / max columns in the theme's geometry
+    TwoTone   // the peak envelope in a muted tone, the loudness (RMS) band in a strong one
 };
 
 struct UiContext
@@ -47,6 +69,15 @@ struct UiContext
     unsigned trackTextHoldSteps = 0;
     float textScale = 0.625f;
     std::uint64_t* trackTextWakeStep = nullptr; // next step requested by a visible marquee
+    WaveStyle waveStyle = WaveStyle::Standard;   // the shell sets it from the setting ui.waveStyle every frame
+    // SCROLL NAMES (ui.scrollNames), in every theme: a name wider than its room is clipped there and scrolls
+    // (TrackTile::drawName; still while trackTextWakeStep is null); otherwise it is shortened in the middle.
+    bool scrollNames = false;
+    // TOUCH BUTTON RESPONSE (ui.touchRelease; the setting after tristantinus's SP-16 APP): false = ON TOUCH, a button
+    // acts on the touch; true = ON RELEASE, it lights on the touch and acts on the lift inside it (the header, the rail
+    // and Message's buttons; screen bodies, lists, tiles and drags act on the touch either way).
+    bool touchOnRelease = false;
+    bool sharedTextScroll = false; // resolve offsets after the visible names have been drawn
 };
 
 class Widget

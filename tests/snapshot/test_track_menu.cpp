@@ -1,9 +1,11 @@
 // TRACK MENU against v1's frame (tests/snapshot/v1/track_menu.dl): opened from HOME on track 1 (SAMPLE, Kick_01),
-// default data — the SAMPLE chain with FX1 / FX2 / FX3 NONE, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
-// card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC.
-#include "snapshot/Fixture.h"
+// default data — the SAMPLE track with its inline device chain, no sample overview, no motion, BROWSE focused. The AMP ENVELOPE
+// card's thumbnail against the strip's ATTACK / HOLD / RELEASE detents, INFINITY and SYNC. A long FX name on its card.
+#include "snapshot/Screens.h"
 
 #include "gui/core/Touch.h"
+#include "gui/widgets/Meter.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/ModuleCard.h"
 #include "params/Display.h"
 
@@ -12,6 +14,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 TEST_CASE("snapshot.track_menu: TRACK MENU matches its reference frame", "[snapshot]")
 {
@@ -22,10 +26,159 @@ TEST_CASE("snapshot.track_menu: TRACK MENU matches its reference frame", "[snaps
     CHECK(d.same());
 }
 
+
+TEST_CASE("snapshot.track_menu: the device chain spans the old three inserts with MIXER and LFO on its right", "[snapshot][device-rack]")
+{
+    for (const int mode : {0, 1, 4}) // track.type values for SAMPLE, THRU and PLUGIN
+    {
+        CAPTURE(mode);
+        snapshot::ShellFixture fx;
+        fx.values.set("track.type", fx.shell->state().trackScope(), static_cast<float>(mode));
+        REQUIRE(fx.shell->open("track.menu"));
+        const auto& dl = fx.settle();
+        const int first = mode == 4 ? 1 : 2;
+        const auto start = gui::ModuleCard::rect(first, true);
+        const auto end = gui::ModuleCard::rect(first + 2, true);
+        const auto cmds = dl.commands();
+        CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x == start.x && c.rect.right() == end.right() &&
+                   c.rect.y == start.y && c.rect.h == start.h;
+        }));
+        const auto hasLabel = [&](std::string_view label, gui::RectF card) {
+            return std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == label && c.rect.x >= card.x &&
+                       c.rect.x < card.right() && c.rect.y >= card.y && c.rect.y < card.bottom();
+            });
+        };
+        CHECK(hasLabel("DEVICE CHAIN", start));
+        CHECK(hasLabel("MIXER", gui::ModuleCard::rect(first + 3, true)));
+        CHECK(hasLabel("LFO", gui::ModuleCard::rect(first + 4, true)));
+    }
+}
+
+TEST_CASE("snapshot.track_menu: empty places and BYPASS mode are solid outlines, never dashed", "[snapshot][device-rack]")
+{
+    // dashedRect draws runs 6 lpx long and 1 lpx thick every 12 lpx; TRACK MENU draws no such pair now (a lone 6 × 1
+    // fill is a step of a focused item's corner triangle).
+    const auto dashes = [](const gui::DrawList& dl) {
+        const auto& cmds = dl.commands();
+        const auto run = [](const auto& c, bool across) {
+            return c.op == gui::DrawCmd::Op::Fill && (across ? c.rect.w == 6 && c.rect.h == 1 : c.rect.w == 1 && c.rect.h == 6);
+        };
+        return std::count_if(cmds.begin(), cmds.end(), [&](const auto& a) {
+            return std::any_of(cmds.begin(), cmds.end(), [&](const auto& b) {
+                return (run(a, true) && run(b, true) && b.rect.y == a.rect.y && b.rect.x == a.rect.x + 12) ||
+                       (run(a, false) && run(b, false) && b.rect.x == a.rect.x && b.rect.y == a.rect.y + 12);
+            });
+        });
+    };
+    // A solid outline 1.5 lpx just inside `r` in `ink`, and nothing filled over the whole of `r`.
+    const auto outlined = [](const gui::DrawList& dl, gui::RectF r, std::uint32_t ink) {
+        const auto& cmds = dl.commands();
+        return std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+                   return c.op == gui::DrawCmd::Op::Stroke && c.argb == ink && c.rect.x == r.x + 0.75f &&
+                          c.rect.y == r.y + 0.75f && c.rect.w == r.w - 1.5f && c.rect.h == r.h - 1.5f;
+               }) &&
+               std::none_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+                   return c.op == gui::DrawCmd::Op::Fill && c.rect.x == r.x && c.rect.y == r.y && c.rect.w == r.w &&
+                          c.rect.h == r.h;
+               });
+    };
+    SECTION("THRU: the two empty cards and the absent SEQUENCE and AUTOMATION")
+    {
+        snapshot::ShellFixture fx;
+        fx.values.set("track.type", fx.shell->state().trackScope(), 1.0f); // THRU
+        REQUIRE(fx.shell->open("track.menu"));
+        const auto& dl = fx.settle();
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        CHECK(dashes(dl) == 0);
+        CHECK(outlined(dl, gui::ModuleCard::rect(0, true), p.border));
+        CHECK(outlined(dl, gui::ModuleCard::rect(1, true), p.border));
+        CHECK(outlined(dl, {32, 448, 1216, 88}, p.border));
+        CHECK(outlined(dl, {32, 544, 1216, 64}, p.border));
+    }
+    SECTION("BYPASS mode: a warn outline 4 lpx outside each card it can bypass")
+    {
+        snapshot::ShellFixture fx;
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle(); // past the opening transition: the screen change ends BYPASS mode (UI-221)
+        fx.shell->state().bypassMode = true;
+        const auto& dl = fx.settle();
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        CHECK(dashes(dl) == 0);
+        int ringed = 0;
+        for (int s = 0; s < 7; ++s)
+        {
+            const auto r = gui::ModuleCard::rect(s, true);
+            ringed += outlined(dl, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn) ? 1 : 0;
+        }
+        CHECK(ringed > 0);
+    }
+}
+
+TEST_CASE("snapshot.track_menu: the cards' thumbnails and the device chain's devices fill the cards on one line", "[snapshot][device-rack]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& dl = fx.settle();
+    const auto& cmds = dl.commands();
+    const auto filled = [&](gui::RectF r) {
+        return std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Fill && c.rect.x == r.x && c.rect.y == r.y && c.rect.w == r.w &&
+                   c.rect.h == r.h;
+        });
+    };
+    // PLAYBACK, AMP ENVELOPE, MIXER and LFO: the thumbnail's well 8 lpx inside the card's sides, from 42 lpx under its
+    // top to 10 lpx above its foot.
+    for (const int slot : {0, 1, 5, 6})
+    {
+        CAPTURE(slot);
+        const auto card = gui::ModuleCard::rect(slot, true);
+        const gui::RectF well {card.x + 8, card.y + 42, card.w - 16, card.h - 52};
+        CHECK(filled(well));
+    }
+    // The device chain (cards 2-4): the place to add a device, 8 lpx inside the card, on the thumbnails' line.
+    const auto chain = gui::ModuleCard::rect(2, true);
+    const gui::RectF add {chain.x + 8, chain.y + 42, 118, chain.h - 52};
+    CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Stroke && c.rect.x == add.x + 0.75f && c.rect.y == add.y + 0.75f &&
+               c.rect.w == add.w - 1.5f && c.rect.h == add.h - 1.5f;
+    }));
+}
+
+TEST_CASE("snapshot.track_menu: track meters show green, orange and red as the signal rises", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& palette = gui::theme::palette(fx.shell->state().skin);
+    const auto card = gui::ModuleCard::rect(5, true);
+    const auto checkLevel = [&](float signal, bool orange, bool red)
+    {
+        gui::MeterSnapshot meters;
+        meters.trackPeak[0] = {signal, signal};
+        fx.shell->feeds().supply(meters, {});
+        const auto& dl = fx.settle();
+        const auto has = [&](float db)
+        {
+            const auto ink = gui::Meter::trackLevelColour(palette, db);
+            return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Fill && c.argb == ink && c.rect.x >= card.x &&
+                       c.rect.right() <= card.right() && c.rect.y >= card.y && c.rect.bottom() <= card.bottom();
+            });
+        };
+        CHECK(has(-12.0f));
+        CHECK(has(-3.0f) == orange);
+        CHECK(has(0.0f) == red);
+    };
+    checkLevel(0.25f, false, false);
+    checkLevel(0.75f, true, false);
+    checkLevel(1.0f, true, true);
+}
+
 namespace
 {
-// The AMP ENVELOPE card's thumbnail as drawn: its opaque stroke inside the thumbnail box (ModuleCard: 152 × 88 at
-// card + (16, 44); the 12 % fill under it is translucent). `xa` / `xPeak` are the left and right ends of the stroke on
+// The AMP ENVELOPE card's thumbnail as drawn: its opaque stroke inside the thumbnail box (ModuleCard::thumb; the 12 %
+// fill under it is translucent). `xa` / `xPeak` are the left and right ends of the stroke on
 // the peak row (the attack corner; the end of HOLD, or the right end when RELEASE is INFINITY), `xr` its right end.
 struct EnvThumb
 {
@@ -34,7 +187,7 @@ struct EnvThumb
 EnvThumb envThumb(const gui::DrawList& dl)
 {
     const auto r = gui::ModuleCard::rect(1, true);
-    const gui::RectF t {r.x + 16, r.y + 44, r.w - 32, 88};
+    const auto t = gui::ModuleCard::thumb(r);
     EnvThumb e;
     e.x0 = t.x + 14;
     e.w = t.w - 28;
@@ -183,4 +336,209 @@ TEST_CASE("snapshot.track_menu: the AMP ENVELOPE thumbnail keeps the peak at REL
                                                         std::log(range.maxSeconds / range.minSeconds))
               .margin(0.05));
     CHECK(std::abs(e.xa - plain) > 2.0f);
+}
+
+#include "gui/core/Touch.h"
+#include "gui/screens/trackmenu/TrackNameView.h"
+#include "gui/widgets/Dialog.h"
+
+#include <cmath>
+#include <string>
+
+namespace
+{
+void tapAt(snapshot::ShellFixture& fx, float x, float y)
+{
+    hal::ControlEvent e;
+    e.kind = hal::ControlEvent::Kind::Touch;
+    e.control = hal::Control::Screen;
+    e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+    e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+    e.value = gui::touch::kDown;
+    fx.shell->dispatch(e, fx.now);
+    e.value = gui::touch::kUp;
+    fx.shell->dispatch(e, fx.now);
+    fx.settle();
+}
+} // namespace
+
+TEST_CASE("snapshot.track_menu: CC pages are reached from a MIDI track's module cards", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto hasLabel = [&](std::string_view label) {
+        const auto& frame = fx.settle();
+        return std::any_of(frame.commands().begin(), frame.commands().end(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && frame.textOf(cmd) == label;
+        });
+    };
+    REQUIRE(hasLabel("PLAYBACK"));
+    CHECK_FALSE(hasLabel("CC2"));
+
+    snapshot::selectFixtureTrack(fx, "track.cc2");
+    REQUIRE(hasLabel("CC2"));
+    const auto card = gui::ModuleCard::rect(2, true);
+    tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
+    tapAt(fx, card.x + card.w / 2, card.y + card.h / 2);
+    CHECK(fx.shell->current().id == "track.cc2");
+    CHECK(hasLabel("MIDI CH.10"));
+    CHECK(fx.shell->state().tracks[0].typeBadge == "SMPL");
+}
+
+TEST_CASE("snapshot.track_menu: a tap on the name row opens TRACK NAME; OK renames the track (freesp16)", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    int renamedScene = -1, renamedTrack = -1;
+    std::string renamed = "-";
+    gui::screens::TrackNameView view;
+    view.setName = [&](int s, int t, std::string_view n) {
+        renamedScene = s;
+        renamedTrack = t;
+        renamed = std::string(n);
+    };
+    fx.views[std::string(gui::screens::kTrackNameView)] = &view;
+    fx.shell->selectTrack(3);
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    tapAt(fx, 200, 224); // the name row: the dialog on the first tap
+    auto* d = dynamic_cast<gui::Dialog*>(fx.shell->topPopup());
+    REQUIRE(d != nullptr);
+    CHECK(d->valid()); // an empty field may be confirmed: the sample's name again
+    d->text("HIHAT");
+    d->finish(1);
+    CHECK(renamedScene == 0);
+    CHECK(renamedTrack == 2);
+    CHECK(renamed == "HIHAT");
+}
+
+TEST_CASE("snapshot.track_menu: an own name with its sample's name after it, and the pencil (freesp16)", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    auto& t = fx.shell->state().tracks[0];
+    t.ownName = "KICK";
+    t.sampleName = t.name;
+    t.name = "KICK";
+    REQUIRE(fx.shell->open("track.menu"));
+    const auto& dl = fx.settle();
+    bool own = false, sample = false;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Text)
+        {
+            own |= dl.textOf(c) == "KICK";
+            sample |= dl.textOf(c) == "Kick_01";
+        }
+    CHECK(own);
+    CHECK(sample);
+}
+
+TEST_CASE("snapshot.track_menu: a long FX name keeps FX1 in place and stays inside its card", "[snapshot]")
+{
+    const gui::TextMeasure measure = &snapshot::measure;
+    gui::FocusState focus;
+    gui::ModuleCardModel m;
+    m.slot = 1;
+    m.compact = true;
+    m.thumb = gui::ModuleCardModel::Thumb::Effect;
+    const std::string_view title = "FX1 : hdslave Cortex Filter Deluxe";
+    m.title = title;
+    m.nameAt = 6;
+    const auto card = gui::ModuleCard::rect(m.slot, m.compact);
+    struct Drawn
+    {
+        std::string text;
+        gui::DrawCmd cmd;
+    };
+    const auto texts = [](const gui::DrawList& dl)
+    {
+        std::vector<Drawn> out;
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text)
+                out.push_back({std::string(dl.textOf(c)), c});
+        return out;
+    };
+
+    SECTION("SCROLL NAMES OFF: the name is shortened in the room after FX1")
+    {
+        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::Classic), measure, 0, focus};
+        gui::DrawList dl;
+        gui::ModuleCard::draw(dl, ctx, m);
+        const auto t = texts(dl);
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].text == "FX1 : ");
+        CHECK(t[0].cmd.align == gui::Align::Left);
+        CHECK(t[0].cmd.rect.x > card.x);
+        CHECK(t[1].text != "hdslave Cortex Filter Deluxe");
+        CHECK(t[1].text.find("\xE2\x80\xA6") != std::string::npos); // shortened in the middle
+        CHECK(t[1].cmd.rect.x == t[0].cmd.rect.x + measure(t[0].cmd.style, "FX1 : "));
+        CHECK(t[1].cmd.rect.x + measure(t[1].cmd.style, t[1].text) <= card.right());
+    }
+    SECTION("SCROLL NAMES ON: the name scrolls inside the card in DRIFTOS; FX1 stays put")
+    {
+        std::uint64_t wake = ~std::uint64_t {0};
+        gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::DriftOS), measure, 0, focus, 0, 36, 0.625f, &wake};
+        ctx.scrollNames = true;
+        gui::DrawList dl;
+        gui::ModuleCard::draw(dl, ctx, m);
+        auto t = texts(dl);
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].text == "FX1 : ");
+        CHECK_FALSE(t[0].cmd.marquee);
+        CHECK(t[1].text == "hdslave Cortex Filter Deluxe");
+        CHECK(t[1].cmd.marquee);
+        CHECK(t[1].cmd.textClip.left == t[1].cmd.rect.x);
+        CHECK(t[1].cmd.textClip.right <= card.right());
+        CHECK(t[1].cmd.scrollPixels == 0); // still at the start through the hold
+        ctx.trackTextStep = 36 + 20;
+        dl.clear();
+        gui::ModuleCard::draw(dl, ctx, m);
+        t = texts(dl);
+        REQUIRE(t.size() == 2);
+        CHECK(t[0].cmd.rect.x == card.x + gui::tokens::space[2]);
+        CHECK(t[1].cmd.scrollPixels == 20);
+    }
+    SECTION("a name that shows whole in the card stays one still, centred title")
+    {
+        // TAPE ECHO is 131.25 lpx: inside the card's 139, though past a 12 lpx edge's 131.
+        for (const std::string_view fits : {"FX1 : DELAY", "FX1 : TAPE ECHO"})
+        {
+            CAPTURE(fits);
+            m.title = fits;
+            std::uint64_t wake = ~std::uint64_t {0};
+            gui::UiContext ctx{gui::theme::palette(gui::theme::Skin::DriftOS), measure, 0, focus, 40, 36, 0.625f,
+                               &wake};
+            ctx.scrollNames = true;
+            gui::DrawList dl;
+            gui::ModuleCard::draw(dl, ctx, m);
+            const auto t = texts(dl);
+            REQUIRE(t.size() == 1);
+            CHECK(t[0].text == fits);
+            CHECK(t[0].cmd.align == gui::Align::Centre);
+            CHECK_FALSE(t[0].cmd.marquee);
+            CHECK(measure(t[0].cmd.style, fits) <= card.w - 16); // whole inside the card
+        }
+    }
+}
+
+TEST_CASE("snapshot.track_menu: the LFO card's SPEED shows the SYNC division, as the LFO page does", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.menu"));
+    fx.settle();
+    const auto r = gui::ModuleCard::rect(6, true); // a sample track's LFO card
+    tapAt(fx, r.x + r.w / 2, r.y + r.h / 2);
+    fx.settle();
+    REQUIRE(fx.shell->current().id == "track.menu");
+    REQUIRE(fx.shell->strip().model().tab == "LFO");
+    const auto scope = fx.shell->state().trackScope();
+    const auto speed = [&] {
+        fx.settle();
+        return std::string(fx.shell->strip().model().columns[0].valueText);
+    };
+    namespace lfo = params::display::lfo;
+    fx.values.set("lfo.speed", scope, lfo::syncDivisionKnob(9)); // "4": four steps a cycle
+    CHECK(speed().empty()); // SYNC off: the column's own formatter (the free rate)
+    fx.values.set("lfo.sync", scope, 1);
+    CHECK(speed() == "4");
+    fx.values.set("lfo.speed", scope, lfo::syncDivisionKnob(13));
+    CHECK(speed() == "1/2");
 }

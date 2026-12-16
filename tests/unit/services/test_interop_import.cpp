@@ -4,6 +4,7 @@
 #include "services/interop/sp16/Importer.h"
 
 #include "InteropFixtures.h"
+#include "model/LfoLaw.h"
 #include "model/SliceTable.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/StepMatrix.h"
@@ -58,6 +59,16 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(sc.tracks[1].type == model::TrackType::Midi);
     CHECK(sc.tracks[2].type == model::TrackType::As1); // not MIDI + drum map (I4)
     CHECK(sc.tracks[3].type == model::TrackType::Thru);
+    CHECK(sc.tracks[0].lfo.destination == "playback.pitch");
+    CHECK(sc.tracks[0].lfo.speed == 127);
+    CHECK(sc.tracks[0].lfo.depth == 63);
+    CHECK(sc.tracks[1].lfo.destination == "midi.pitchBend");
+    CHECK(sc.tracks[2].lfo.destination == "midi.cc2.p6");
+    CHECK(sc.tracks[3].lfo.destination == "send.amount");
+    CHECK(sc.tracks[4].lfo.destination.empty()); // sample frame position is unavailable as an LFO target
+    CHECK(sc.tracks[5].lfo.destination.empty()); // MIDI velocity does not apply to a sample track
+    CHECK(reported(im.report, "LfoData.destination", "playback.start is unavailable"));
+    CHECK(reported(im.report, "LfoData.destination", "midi.velocity is unavailable"));
 
     CHECK(sc.tracks[0].chokeGroup == 1);
     CHECK(sc.tracks[1].chokeGroup == 4);
@@ -95,6 +106,8 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(lockValue(pat, 0, 1, LockSlot::PitchBend) == -1000.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::MidiLength) == 2.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Aftertouch) == 70.0);
+    CHECK(lockValue(pat, 0, 1, LockSlot::LfoSpeed) == 25.0);
+    CHECK(lockValue(pat, 1, 1, LockSlot::LfoDepth) == 3.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Cc1P3) == 10.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Cc1P6) == 33.0);
     CHECK(lockValue(pat, 0, 1, LockSlot::Cc2P1) == 44.0);
@@ -108,14 +121,23 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(lockValue(pat, 8, 2, LockSlot::MidiNote) == 60.0);
     CHECK(pat.cells[2][8].velocity == 127);
     CHECK(lockValue(pat, 8, 2, LockSlot::MidiVelocity) == 0.0);
+    CHECK(lockValue(pat, 8, 2, LockSlot::LfoSpeed) == 64.0);
+    CHECK(lockValue(pat, 8, 2, LockSlot::LfoDepth) == 0.0);
     CHECK(pat.cells[2][12].trig == model::Trig::Param);
     CHECK(lockValue(pat, 12, 2, LockSlot::Cc2P1) == 100.0);
     // Sample track: the sample table (cents → semitones, frames with the high part, envelope indices).
     CHECK(lockValue(pat, 0, 0, LockSlot::Pitch) == 12.0);
     CHECK(lockValue(pat, 0, 0, LockSlot::Start) == 1500000.0);
-    CHECK(lockValue(pat, 0, 0, LockSlot::Volume) == 40.0);
+    CHECK(lockValue(pat, 0, 0, LockSlot::SendAmount) == 40.0); // stock slot 15 (13 is VOLUME)
     CHECK(lockValue(pat, 0, 0, LockSlot::Attack) == 64.0);
     CHECK(lockValue(pat, 0, 0, LockSlot::Hold) == 128.0); // INFINITY
+    const auto speed = lockValue(pat, 0, 0, LockSlot::LfoSpeed);
+    CHECK(speed == 127.0);
+    CHECK_FALSE(model::lfo::extendedSpeed(speed));
+    CHECK(model::lfo::syncQuarters(static_cast<float>(speed)) == 0.125);
+    CHECK(lockValue(pat, 0, 0, LockSlot::LfoDepth) == 64.0);
+    CHECK(pat.lock(0, 0, LockSlot::Loop) == nullptr);
+    CHECK(pat.lock(0, 0, LockSlot::TriggerMode) == nullptr);
     CHECK(pat.cells[0][0].velocity == 127);
 
     // Counts and the report.
@@ -124,16 +146,36 @@ TEST_CASE("import: MIDI and AS-1 tracks keep their notes, velocities and MIDI lo
     CHECK(c.as1Tracks == 1);
     CHECK(c.thruTracks == 1);
     CHECK(c.notes == 4); // MIDI/AS-1 triggers (the PARAM step is not a note)
-    CHECK(c.droppedLocks == 1); // MIDI slot 9
+    CHECK(c.droppedLocks == 0);
     CHECK(c.samples == 1);
     CHECK(c.samplesMissing == 1);
-    CHECK(reported(im.report, "Step locks", "no parameter known"));
     CHECK(im.report.headline().find("(1 MIDI, 1 AS-1)") != std::string::npos);
     // One bad channel entry costs only that entry (I6).
     CHECK(p.midi.input.channels[12] == 13);
     CHECK(p.midi.input.channels[13] == 14); // the default
     CHECK(p.midi.input.channels[14] == 15);
     CHECK(reported(im.report, "Input.channelNo[14]"));
+}
+
+TEST_CASE("import: sample velocity defaults follow LOOP only when a project omits the switch", "[interop][velocity]")
+{
+    const Node loop {"PlaybackData", {{"bLoop", Var::ofBool(true)}}, {}};
+    const Node on {"AmpEnvelopeData", {{"bVelocityEffective", Var::ofBool(true)}}, {}};
+    const Node off {"AmpEnvelopeData", {{"bVelocityEffective", Var::ofBool(false)}}, {}};
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {{"SceneData0", {}, {
+        {"TrackData0", {}, {loop}},
+        {"TrackData1", {}, {loop, on}},
+        {"TrackData2", {}, {off}},
+        {"TrackData3", {}, {{"AmpEnvelopeData", {}, {}}}},
+    }}}};
+    const auto imported = importTree(stock);
+    REQUIRE(imported);
+    const auto& tracks = imported.value().project->scenes[0].tracks;
+    REQUIRE(tracks[0].playback.loop);
+    CHECK_FALSE(tracks[0].ampEnv.velocitySensitive);
+    CHECK(tracks[1].ampEnv.velocitySensitive);
+    CHECK_FALSE(tracks[2].ampEnv.velocitySensitive);
+    CHECK(tracks[3].ampEnv.velocitySensitive);
 }
 
 TEST_CASE("import: samples resolve once per URL; unknown properties are reported, not dropped", "[services][interop]")
@@ -153,7 +195,7 @@ TEST_CASE("import: samples resolve once per URL; unknown properties are reported
     CHECK(tr.playback.sample == "sha256:$Ext0/%Smp/kick.wav");
     CHECK(im.project->sample(tr.playback.sample) != nullptr);
     CHECK(im.project->scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
-    CHECK(lockValue(im.project->scenes[0].patterns[0], 8, 0, LockSlot::Volume) == 40.0);
+    CHECK(lockValue(im.project->scenes[0].patterns[0], 8, 0, LockSlot::SendAmount) == 40.0); // stock slot 15
 }
 
 TEST_CASE("import: invalid arranger tempos keep the preceding tempo", "[services][interop][arranger-interop]")
@@ -190,6 +232,10 @@ TEST_CASE("import: stock slice boundaries, pad offset and frame locks", "[servic
     CHECK(scene.tracks[3].slices.gridCount == 32);
     CHECK(scene.tracks[3].slices.grids.empty());
     CHECK(scene.tracks[3].slices.padOffset == 3);
+    // A table whose first boundary is after frame 0: slice 1 starts there (a moved start, kept in the grid).
+    CHECK(scene.tracks[4].slices.gridCount == 3);
+    CHECK(scene.tracks[4].slices.grids == std::vector<std::int64_t> {0, 1000, 1, 5000, 2, 9000});
+    CHECK_FALSE(reported(im.report, "Track 5 › SliceData.grids"));
     CHECK_FALSE(reported(im.report, "Track 1 › SliceData.grids"));
     CHECK(reported(im.report, "SliceData.grids", "invalid slice boundary table"));
 
@@ -206,6 +252,7 @@ TEST_CASE("import: stock slice boundaries, pad offset and frame locks", "[servic
     REQUIRE(again);
     CHECK(again.value().project->scenes[0].tracks[0].slices == scene.tracks[0].slices);
     CHECK(again.value().project->scenes[0].tracks[1].slices == scene.tracks[1].slices);
+    CHECK(again.value().project->scenes[0].tracks[4].slices == scene.tracks[4].slices);
 }
 
 TEST_CASE("import: a version 1 project's steps (112-byte records) import like version 3", "[services][interop]")

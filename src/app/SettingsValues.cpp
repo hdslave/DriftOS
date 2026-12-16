@@ -2,7 +2,9 @@
 
 #include "base/Log.h"
 #include "domain/SystemSettings.h"
+#include "dsp/stretch/TimeStretcher.h"
 #include "edit/CommandBus.h"
+#include "model/BarMode.h"
 #include "gui/screens/utility/SettingsColumns.h"
 
 #include <charconv>
@@ -13,6 +15,21 @@
 namespace app
 {
 namespace utility = gui::screens::utility;
+
+std::string_view stretchBackend(const gui::ParamSource* settings) noexcept
+{
+    const auto engines = dsp::stretch::backends();
+    const auto index = settings ? static_cast<std::size_t>(std::lround(settings->get("audio.stretchBackend", 0))) : 0u;
+    return engines[index < engines.size() ? index : 0].name;
+}
+
+int maxPatternSteps(const gui::ParamSource* settings) noexcept
+{
+    const auto mode = settings != nullptr && settings->spec("seq.barMode") != nullptr
+                          ? model::barModeOf(static_cast<int>(std::lround(settings->get("seq.barMode", 0))))
+                          : model::kDefaultBarMode;
+    return model::maxSteps(mode);
+}
 
 SettingsValues::SettingsValues(std::filesystem::path file) : file_(std::move(file))
 {
@@ -30,6 +47,9 @@ float SettingsValues::get(std::string_view key, std::uint16_t scope) const
     const auto* s = utility::findSetting(key);
     if (s == nullptr)
         return 0;
+    if (scope == 0)
+        if (const auto it = sessions_.find(key); it != sessions_.end())
+            return it->second;
     if (bus_ != nullptr)
         if (const auto v = domain::system::projectSetting(bus_->project(), key, scope))
             return *v;
@@ -43,6 +63,12 @@ void SettingsValues::set(std::string_view key, std::uint16_t scope, float value)
     const auto* s = utility::findSetting(key);
     if (s == nullptr)
         return;
+    if (scope == 0)
+        if (const auto it = sessions_.find(key); it != sessions_.end())
+        {
+            sessions_.erase(it);
+            ++revision_;
+        }
     const float v = s->column.clamp(value);
     if (get(key, scope) == v)
         return;
@@ -52,6 +78,18 @@ void SettingsValues::set(std::string_view key, std::uint16_t scope, float value)
     unsaved_ = true;
     ++revision_;
     save();
+}
+
+void SettingsValues::setSession(std::string_view key, float value)
+{
+    const auto* s = utility::findSetting(key);
+    if (s == nullptr)
+        return;
+    const float v = s->column.clamp(value);
+    if (const auto it = sessions_.find(key); it != sessions_.end() && it->second == v)
+        return;
+    sessions_.insert_or_assign(std::string(key), v);
+    ++revision_;
 }
 
 std::string SettingsValues::text(std::string_view key) const
@@ -124,8 +162,14 @@ void SettingsValues::load()
         std::string key;
         unsigned scope = 0;
         float value = 0;
-        if (! (fields >> key >> scope >> value) || ! std::isfinite(value) || utility::findSetting(key) == nullptr ||
-            scope > 0xffffu)
+        if (fields >> key && key.starts_with("spante."))
+        {
+            // Saved before the rename to DriftNet: keep the setting under its new key and rewrite the file.
+            key = "driftnet." + key.substr(7);
+            unsaved_ = true;
+        }
+        if (key.empty() || ! (fields >> scope >> value) || ! std::isfinite(value) ||
+            utility::findSetting(key) == nullptr || scope > 0xffffu)
         {
             skipped += line.empty() ? 0 : 1;
             continue;

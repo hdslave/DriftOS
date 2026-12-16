@@ -13,6 +13,7 @@
 #include "dsp/kernels/reverb_kernels.h"
 #include "dsp/kernels/strip_kernels.h"
 #include "dsp/kernels/vpitch_kernels.h"
+#include "dsp/kernels/xy_limiter_kernels.h"
 
 #include <catch_amalgamated.hpp>
 

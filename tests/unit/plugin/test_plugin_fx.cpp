@@ -447,3 +447,22 @@ TEST_CASE("plugin fx: saves keep the knob turns still queued for the audio threa
     rig.bridge->collect();
     fs::remove_all(dir);
 }
+
+TEST_CASE("plugin fx: a newly mounted insert receives the engine sample clock", "[plugin][fx][engine]")
+{
+    DsoRegistry reg;
+    Probe probe;
+    Rig rig;
+    const std::string lib = plugintest::effectFixture();
+    PluginTracks tracks(reg, *rig.bridge, 44100.0);
+    PluginFxSlots slots(reg, *rig.bridge, 44100.0);
+    REQUIRE(tracks.mount(0, kTrack, lib, "test.instrument"));
+    rig.note();
+    REQUIRE(rig.settled() > 0.0f);
+
+    rig.setPlugin(0, kFx1);
+    rig.install(0);
+    REQUIRE(slots.mount(0, kFx1, lib, "test.stereo"));
+    REQUIRE(rig.settled() > 0.0f);
+    CHECK(probe.p->steadyTime == static_cast<std::int64_t>(rig.e->context().blockIndex - 1) * engine::kBlockFrames);
+}

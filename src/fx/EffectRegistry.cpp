@@ -21,6 +21,7 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kNoneEffect);
         r.add(effects::kParametricEqEffect);
         r.add(effects::kPhaserEffect);
+        r.add(effects::kPingPongEffect);
         r.add(effects::kPluginEffect);
         r.add(effects::kReverbEffect);
         r.add(effects::kSendDelayEffect);
@@ -35,6 +36,11 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kTransientEffect);
         r.add(effects::kTapeEchoEffect);
         r.add(effects::kAnalogFilterControlEffect);
+        r.add(effects::kPlateReverbEffect);
+        r.add(effects::kStereoImagerEffect);
+        r.add(effects::kFreqShifterEffect);
+        r.add(effects::kResonatorEffect);
+        r.add(effects::kReverseReverbEffect);
         return r;
     }();
     return registry;

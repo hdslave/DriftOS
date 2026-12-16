@@ -1,0 +1,28 @@
+{
+  "name": "MidiPhrygian",
+  "schema": "observed",
+  "version": [3, 1],
+  "project": {"projectBpm": 120.0},
+  "scenes": {
+    "1": {
+      "tracks": {
+        "1": {"TrackData": {"trackMode": "Midi"},
+              "ScaleSetting": {"scaleType": "Chromatic"},
+              "ScaleSettingMidi": {"scaleTypeMidi": "Phrygian", "scalePosition": 60, "rootNote": 53},
+              "MidiTrackData/MidiModeData": {"midimode": 0},
+              "MidiTrackData/MidiNoteData": {"note1": 53, "velocity": 100, "length": 4}}
+      },
+      "patterns": {
+        "1": {"Length": 32, "steps": [
+          {"step": 1,  "track": 1, "type": 15, "locks": {"0": {"idx": 128, "raw": 53}, "4": {"idx": 132, "raw": 100}}},
+          {"step": 17, "track": 1, "type": 15, "locks": {"0": {"idx": 128, "raw": 53}, "4": {"idx": 132, "raw": 100}}}]},
+        "2": {"Length": 32, "steps": [
+          {"step": 1,  "track": 1, "type": 15, "locks": {"0": {"idx": 128, "raw": 54}, "4": {"idx": 132, "raw": 100}}},
+          {"step": 17, "track": 1, "type": 15, "locks": {"0": {"idx": 128, "raw": 54}, "4": {"idx": 132, "raw": 100}}}]},
+        "3": {"Length": 32, "steps": [
+          {"step": 1,  "track": 1, "type": 15, "locks": {"0": {"idx": 128, "raw": 89}, "4": {"idx": 132, "raw": 0}}},
+          {"step": 17, "track": 1, "type": 15, "locks": {"0": {"idx": 128, "raw": 101}, "4": {"idx": 132, "raw": 0}}}]}
+      }
+    }
+  }
+}

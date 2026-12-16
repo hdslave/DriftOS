@@ -8,12 +8,14 @@
 // - MIDI: v2 shows "000" where v1 showed "---".
 // - TRACK TYPE lists v1's four types and PLUGIN (a CLAP instrument, freesp16 PR #16) last; the rows are also checked
 //   by name.
+#include "gui/core/Touch.h"
 #include "gui/popups/FxSelectView.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -38,9 +40,9 @@ void check(const snapshot::Diff& d)
 }
 } // namespace
 
-TEST_CASE("snapshot.popup track.type: v1's frame pixel for pixel", "[snapshot][popup]")
+TEST_CASE("snapshot.popup track.type: the picker matches its reference frame", "[snapshot][popup]")
 {
-    check(popupDiff("track.type")); // v1's four rows and PLUGIN
+    check(popupDiff("track.type"));
 }
 
 TEST_CASE("snapshot.popup track.type: v1's rows in v1's order, then PLUGIN", "[snapshot][popup]")
@@ -51,12 +53,12 @@ TEST_CASE("snapshot.popup track.type: v1's rows in v1's order, then PLUGIN", "[s
     std::vector<std::string> rows;
     for (const auto& c : mine.commands())
         if (c.op == gui::DrawCmd::Op::Text)
-            for (const char* want : {"SAMPLE", "THRU", "MIDI", "TORAIZ AS-1", "PLUGIN"})
+            for (const char* want : {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"})
                 if (mine.textOf(c) == want)
                     rows.emplace_back(want);
     REQUIRE(rows.size() >= 5); // HOME behind the popup draws type badges too: the popup's rows come last
     CHECK(std::vector<std::string>(rows.end() - 5, rows.end()) ==
-          std::vector<std::string> {"SAMPLE", "THRU", "MIDI", "TORAIZ AS-1", "PLUGIN"});
+          std::vector<std::string> {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"});
     CHECK(std::count(rows.begin(), rows.end(), "PLUGIN") == 1);
 }
 
@@ -115,15 +117,95 @@ TEST_CASE("snapshot.popup bpmQuantize: v1's frame pixel for pixel", "[snapshot][
     check(popupDiff("bpmQuantize"));
 }
 
-TEST_CASE("snapshot.popup fx.select: v1's frame pixel for pixel", "[snapshot][popup]")
+TEST_CASE("snapshot.popup fx.select: the groups STOCK, NEW and PLUGIN match their reference frame", "[snapshot][popup]")
 {
-    // v1's insert list (the reference effects in SELECT FX order, UID-831); FX1 of track 1 holds NONE.
+    // The insert list (the reference effects in SELECT FX order, UID-831, each with its place in STOCK, then VINTAGE
+    // PITCH and PLUGIN); FX1 of track 1 holds NONE, so no group is current. The cards say "11 EFFECTS" and "1 EFFECT".
     using gui::popups::FxChoice;
-    static constexpr FxChoice inserts[] = {
-        {"NONE", "none"},         {"CHORUS", "chorus"},         {"FLANGER", "flanger"}, {"2 BAND EQ", "eq2"},
-        {"MULTI MODE FILTER", "filter"}, {"DELAY", "delay"},    {"LO-FI", "lofi"},      {"COMPRESSOR", "compressor"},
-        {"DISTORTION", "distortion"},    {"PHASER", "phaser"},  {"DUCKER", "ducker"},   {"REVERB", "reverb"},
-        {"VINTAGE PITCH", "vpitch"}};
+    static constexpr FxChoice inserts[] = {{"NONE", "none"},
+                                           {"CHORUS", "chorus", false, 0},
+                                           {"FLANGER", "flanger", false, 1},
+                                           {"2 BAND EQ", "eq2", false, 2},
+                                           {"MULTI MODE FILTER", "filter", false, 3},
+                                           {"DELAY", "delay", false, 4},
+                                           {"LO-FI", "lofi", false, 6},
+                                           {"COMPRESSOR", "compressor", false, 8},
+                                           {"DISTORTION", "distortion", false, 7},
+                                           {"PHASER", "phaser", false, 9},
+                                           {"DUCKER", "ducker", false, 10},
+                                           {"REVERB", "reverb", false, 5},
+                                           {"VINTAGE PITCH", "vpitch"},
+                                           {"PLUGIN", "ext", true}};
     static const gui::popups::FxSelectView view {inserts, {}, {}, {0, 0, 0, 0}};
     check(popupDiff("fx.select", [](auto& fx) { fx.views["fx.select"] = &view; }));
+}
+
+TEST_CASE("snapshot.popup fx.select: a list without groups opens as one grid", "[snapshot][popup]")
+{
+    // No view: NONE alone, with no group to show.
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("fx.select"));
+    const auto& dl = fx.settle();
+    const auto shown = [&](std::string_view label) {
+        return std::ranges::count_if(dl.commands(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == label;
+        });
+    };
+    CHECK(shown("SELECT FX") == 1);
+    CHECK(shown("NONE") >= 1);
+    CHECK(shown("STOCK") == 0);
+    CHECK(shown("NEW") == 0);
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now); // NONE
+    fx.settle();
+    CHECK(fx.shell->popupDepth() == 0);
+}
+
+TEST_CASE("snapshot.popup fx.select: footer arrows browse pages without choosing an effect", "[snapshot][popup]")
+{
+    // STOCK of a long list: NONE and 31 effects, three pages; PLUGIN is its own group.
+    std::array<gui::popups::FxChoice, 33> choices;
+    choices.fill({"DELAY", "delay", false, 4});
+    choices.front() = {"FIRST EFFECT", "delay"};
+    choices[15] = {"SECOND PAGE", "delay", false, 4};
+    choices[31] = {"LAST PAGE", "delay", false, 4};
+    choices.back() = {"PLUGIN", "ext", true};
+    const gui::popups::FxSelectView view{choices, {}, {}, {}};
+    snapshot::ShellFixture fx;
+    fx.views["fx.select"] = &view;
+    REQUIRE(fx.shell->open("fx.select"));
+    fx.settle();
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush, 1}, ++fx.now); // STOCK
+    fx.settle();
+    const auto tap = [&](std::int16_t x, std::int16_t y) {
+        using Kind = hal::ControlEvent::Kind;
+        for (const auto phase : {gui::touch::kDown, gui::touch::kUp})
+            fx.shell->dispatch({Kind::Touch, hal::Control::Screen, phase, 0, 0, x, y}, ++fx.now);
+        fx.settle();
+    };
+    const auto checkPage = [&](std::string_view count, std::string_view effect) {
+        REQUIRE(fx.shell->popupDepth() == 1);
+        const auto shown = [&](std::string_view label) {
+            return std::ranges::count_if(fx.dl.commands(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label;
+            });
+        };
+        CHECK(shown(count) == 1);
+        CHECK(shown(effect) == 1);
+        CHECK(shown("EXT") == 0);
+    };
+    checkPage("1 / 3", "FIRST EFFECT");
+    tap(626, 425); // previous on the first page
+    checkPage("1 / 3", "FIRST EFFECT");
+    tap(731, 425);
+    checkPage("2 / 3", "SECOND PAGE");
+    tap(731, 425);
+    checkPage("3 / 3", "LAST PAGE");
+    tap(731, 425); // next on the partial last page
+    checkPage("3 / 3", "LAST PAGE");
+    tap(626, 425);
+    checkPage("2 / 3", "SECOND PAGE");
+    tap(626, 425);
+    checkPage("1 / 3", "FIRST EFFECT");
+    tap(100, 120); // only tapping a cell chooses and closes
+    CHECK(fx.shell->popupDepth() == 0);
 }

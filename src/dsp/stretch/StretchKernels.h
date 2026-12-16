@@ -8,6 +8,8 @@
 // Real-time safe: no allocation, no libm, n >= 0 (a 4-wide body plus a scalar tail), any alignment.
 #pragma once
 
+#include "base/IntMath.h"
+
 #include <cstdint>
 #include <cstring>
 
@@ -59,10 +61,25 @@ inline float reciprocal(float x) noexcept
     return e;
 }
 
+// The fraction of a Q32.32 position as the resampler takes it: the low word over 2^32, rounded to float once.
+inline float fractionOf(std::int64_t pos) noexcept
+{
+    return static_cast<float>(base::lowWordToDouble(pos) * (1.0 / 4294967296.0));
+}
+
 #define APP_STRETCH_KERNELS                                                                                            \
     void mulWindow(float* dst, const float* src, const float* win, int n) noexcept;   /* dst = src · win */            \
     void addWindowed(float* acc, const float* src, const float* win, int n) noexcept; /* acc += src · win */           \
     float dot(const float* a, const float* b, int n) noexcept;                       /* Σ a·b (lane order) */         \
+    /* out[j] = dot(a + j·stride, b, n) for j in [0, count): a search's correlations against one template. Each is  \
+       dot()'s sum in dot()'s order; the vector version runs four of them side by side, so their additions do not    \
+       wait on one another, and loads the template once for the four. */                                             \
+    void dotRun(const float* a, int stride, const float* b, int n, float* out, int count) noexcept;                  \
+    /* dst[c][k] = the cubic Hermite read of x[c] at pos + k·step (Q32.32; the taps x[i − 1] … x[i + 2] around the   \
+       whole part i ≥ 1), for k in [0, n) and c in [0, channels): GrainStretcher's pitch resampler. The vector       \
+       version reads four frames' taps and runs the same arithmetic in four lanes. */                              \
+    void hermiteRun(float* const* dst, const float* const* x, int channels, std::int64_t pos, std::int64_t step,   \
+                    int n) noexcept;                                                                                 \
     /* One radix-2 stage of an in-place complex FFT (structure of arrays): for every block of 2·half points,        \
        t = x[j + half]·w[j]; x[j + half] = x[j] − t; x[j] += t. w (wr, wi) holds `half` twiddles; n = all points. */ \
     void butterflies(float* re, float* im, const float* wr, const float* wi, int half, int n) noexcept;             \
@@ -83,9 +100,18 @@ APP_STRETCH_KERNELS
 inline void mulWindow(float* d, const float* s, const float* w, int n) noexcept { vector::mulWindow(d, s, w, n); }
 inline void addWindowed(float* a, const float* s, const float* w, int n) noexcept { vector::addWindowed(a, s, w, n); }
 inline float dot(const float* a, const float* b, int n) noexcept { return vector::dot(a, b, n); }
+inline void dotRun(const float* a, int stride, const float* b, int n, float* out, int count) noexcept
+{
+    vector::dotRun(a, stride, b, n, out, count);
+}
 inline void butterflies(float* re, float* im, const float* wr, const float* wi, int half, int n) noexcept
 {
     vector::butterflies(re, im, wr, wi, half, n);
+}
+inline void hermiteRun(float* const* dst, const float* const* x, int channels, std::int64_t pos, std::int64_t step,
+                       int n) noexcept
+{
+    vector::hermiteRun(dst, x, channels, pos, step, n);
 }
 inline void magSq(float* o, const float* re, const float* im, int n) noexcept { vector::magSq(o, re, im, n); }
 inline void atan2(float* o, const float* y, const float* x, int n) noexcept { vector::atan2(o, y, x, n); }

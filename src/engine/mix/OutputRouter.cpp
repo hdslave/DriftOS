@@ -1,6 +1,7 @@
 #include "engine/mix/OutputRouter.h"
 
 #include "engine/ExchangeBits.h"
+#include "engine/mix/Mixer.h"
 #include "engine/mix/RouterKernels.h"
 
 #include <cstring>
@@ -78,10 +79,13 @@ void OutputRouter::setAssign(int track, OutAssign a) noexcept
         a.pair = -1;
     if (a.pair >= 0 || a.mono < 0 || a.mono >= 2 * kRouterPairs)
         a.mono = -1;
+    a.direct = a.direct && (a.pair >= 0 || a.mono >= 0);
     auto& s = assign_[static_cast<std::size_t>(track)];
     if (a == s.pending)
         return;
     s.pending = a;
+    const auto bit = 1u << track;
+    directTracks_ = a.direct ? directTracks_ | bit : directTracks_ & ~bit;
     trackFades_ |= 1u << track; // process() steps its selector until it has settled
 }
 
@@ -105,6 +109,12 @@ void OutputRouter::setMuteAll(bool on) noexcept
 bool OutputRouter::resolve(OutAssign a, int& pair, int& mono) const noexcept
 {
     pair = mono = -1;
+    if (a.direct) // a direct output: no mode, no folding
+    {
+        pair = a.pair;
+        mono = a.pair >= 0 ? -1 : a.mono;
+        return true;
+    }
     if (mode_ == AssignMode::MasterPlus6)
     {
         // OUT 1-2 and the mono channels 1/2 are not selectable in M + 6CH (M p.23): master only.
@@ -139,6 +149,17 @@ void OutputRouter::updateRouted() noexcept
     dirty_ = false;
 }
 
+float* OutputRouter::directFor(int pair) noexcept
+{
+    float* l = directBuf_[pair][0];
+    if (((directUsed_ >> pair) & 1u) == 0)
+    {
+        std::memset(directBuf_[pair], 0, sizeof directBuf_[pair]);
+        directUsed_ = static_cast<std::uint8_t>(directUsed_ | 1u << pair);
+    }
+    return l;
+}
+
 float* OutputRouter::pairFor(int pair) noexcept
 {
     float* l = pairBuf_[pair][0];
@@ -150,15 +171,25 @@ float* OutputRouter::pairFor(int pair) noexcept
     return l;
 }
 
-void OutputRouter::addTrack(int track, const StereoBlock& b, const float* gain) noexcept
+void OutputRouter::addTrack(int track, const StereoBlock& b, const float* gain, OutAssign xy) noexcept
 {
     int pair = -1, mono = -1;
-    if (! resolve(assign_[static_cast<std::size_t>(track)].current, pair, mono))
+    const OutAssign& a = assign_[static_cast<std::size_t>(track)].current;
+    if (! resolve(a, pair, mono))
         return;
+    auto& bufs = a.direct ? directBuf_ : pairBuf_;
+    const auto claim = [&](int p) { return a.direct ? directFor(p) : pairFor(p); };
     if (pair >= 0)
     {
-        float* l = pairFor(pair);
-        float* r = pairBuf_[pair][1];
+        float* l = claim(pair);
+        float* r = bufs[pair][1];
+        if (! a.direct)
+        {
+            if (xy.pair == pair || xy.mono == 2 * pair)
+                l = xyBus_.l;
+            if (xy.pair == pair || xy.mono == 2 * pair + 1)
+                r = xyBus_.r;
+        }
         if (gain == nullptr)
         {
             routing::add(l, b.l, kN);
@@ -171,8 +202,10 @@ void OutputRouter::addTrack(int track, const StereoBlock& b, const float* gain) 
         }
         return;
     }
-    pairFor(mono >> 1);
-    float* dst = pairBuf_[mono >> 1][mono & 1];
+    claim(mono >> 1);
+    float* dst = bufs[mono >> 1][mono & 1];
+    if (! a.direct && (xy.pair == (mono >> 1) || xy.mono == mono))
+        dst = (mono & 1) == 0 ? xyBus_.l : xyBus_.r;
     if (gain == nullptr)
         routing::addMono(dst, b.l, b.r, kN);
     else
@@ -188,12 +221,47 @@ void OutputRouter::stepSelectors() noexcept
             dirty_ = true;
 }
 
-void OutputRouter::process(const TrackOutputs& tracks, const float* const* master, OutputBuffers& out) noexcept
+void OutputRouter::processXyOutput(BusInsert& xy, int index, bool split) noexcept
+{
+    const auto assign = outAssignFromIndex(index);
+    const bool mono = assign.mono >= 0;
+    const int pair = mono ? assign.mono / 2 : assign.pair;
+    // FX destinations require the actual jack. Track routing can fold a missing pair into the main output.
+    if ((pair == 0 && mode_ == AssignMode::MasterPlus6) || (present_ & (1u << pair)) == 0)
+        return;
+    float* l = pairFor(pair);
+    float* r = pairBuf_[pair][1];
+    if (! mono)
+    {
+        if (split)
+        {
+            xy.process(xyBus_.l, xyBus_.r);
+            routing::add(l, xyBus_.l, kN);
+            routing::add(r, xyBus_.r, kN);
+        }
+        else
+            xy.process(l, r);
+        return;
+    }
+    float* dst = (assign.mono & 1) == 0 ? l : r;
+    float* jack = split ? ((assign.mono & 1) == 0 ? xyBus_.l : xyBus_.r) : dst;
+    std::memcpy(xyMono_, jack, sizeof xyMono_);
+    xy.process(jack, xyMono_);
+    for (int n = 0; n < kN; ++n)
+        jack[n] = 0.5f * jack[n] + 0.5f * xyMono_[n];
+    if (split)
+        routing::add(dst, jack, kN);
+}
+
+void OutputRouter::process(const TrackOutputs& tracks, const float* const* master, OutputBuffers& out, BusInsert* xy,
+                           int xyOutput, BusInsert* main12) noexcept
 {
     tapL_ = master != nullptr ? master[0] : nullptr;
     tapR_ = master != nullptr ? master[1] : nullptr;
     out.ch.fill(nullptr);
+    out.direct.fill(nullptr);
     used_ = 0;
+    directUsed_ = 0;
     stepSelectors();
     if (dirty_)
         updateRouted();
@@ -207,6 +275,13 @@ void OutputRouter::process(const TrackOutputs& tracks, const float* const* maste
     // The assign feeds: tracks with a direct output and a post-fader block this block; every changing or fading track
     // steps its fade (also while silent, as the reference selectors run every block).
     const bool haveTracks = tracks.track != nullptr;
+    // Split only the actual destination, after selectors have switched. Never divert a folded or absent jack.
+    OutAssign split;
+    if (xy != nullptr && xyOutput > 0 && xyOutput < kOutAssigns && tracks.xyTracks != 0)
+    {
+        split = outAssignFromIndex(xyOutput);
+        xyBus_.clear();
+    }
     std::uint32_t todo = (routed_ & tracks.valid) | trackFades_;
     for (int t = 0; todo != 0; ++t, todo >>= 1)
     {
@@ -226,8 +301,12 @@ void OutputRouter::process(const TrackOutputs& tracks, const float* const* maste
                 trackFades_ &= ~(1u << t); // settled (the gains of this block are still applied below)
         }
         if (feed)
-            addTrack(t, tracks.track[t], g);
+            addTrack(t, tracks.track[t], g, (tracks.xyTracks & (1u << t)) != 0 ? split : OutAssign {});
     }
+
+    // Fade the completed output on mode changes, including any tails or sound generated by the insert.
+    if (xy != nullptr && xyOutput > 0 && xyOutput < kOutAssigns)
+        processXyOutput(*xy, xyOutput, tracks.xyTracks != 0);
 
     // OUT 1-2 in M + 6CH: the master itself (no copy unless the mode fade runs; no track can be routed to it).
     const bool mainIsMaster = mode_ == AssignMode::MasterPlus6 && tapL_ != nullptr;
@@ -251,6 +330,9 @@ void OutputRouter::process(const TrackOutputs& tracks, const float* const* maste
             out.ch[1] = tapR_;
         }
     }
+    // 8CH: the analog filter's MASTER point on OUT 1-2, even with no track on it (the loop's tail still sounds).
+    if (main12 != nullptr && mode_ == AssignMode::EightChannel)
+        main12->process(pairFor(0), pairBuf_[0][1]);
     for (int p = 0; p < kRouterPairs; ++p)
     {
         if (((used_ >> p) & 1u) == 0 || (p == 0 && mainIsMaster))
@@ -263,6 +345,12 @@ void OutputRouter::process(const TrackOutputs& tracks, const float* const* maste
         out.ch[static_cast<std::size_t>(2 * p)] = pairBuf_[p][0];
         out.ch[static_cast<std::size_t>(2 * p + 1)] = pairBuf_[p][1];
     }
+    for (int p = 0; p < kDirectChannels / 2; ++p) // direct outputs: no mode fade (their device has no master pair)
+        if (((directUsed_ >> p) & 1u) != 0)
+        {
+            out.direct[static_cast<std::size_t>(2 * p)] = directBuf_[p][0];
+            out.direct[static_cast<std::size_t>(2 * p + 1)] = directBuf_[p][1];
+        }
     renderMuteAll();
 }
 
@@ -290,7 +378,8 @@ void OutputRouter::renderMuteAll() noexcept
 std::uint8_t OutputRouter::destinations(int track) const noexcept
 {
     int pair = -1, mono = -1;
-    if (! resolve(assign_[static_cast<std::size_t>(track & (kTracks - 1))].current, pair, mono))
+    const OutAssign& a = assign_[static_cast<std::size_t>(track & (kTracks - 1))].current;
+    if (a.direct || ! resolve(a, pair, mono))
         return 0;
     if (pair >= 0)
         return static_cast<std::uint8_t>((1u << pair) | (1u << (4 + pair)));
@@ -303,6 +392,7 @@ void OutputRouter::exchangeTracks(int a, int b) noexcept
     std::swap(assign_[static_cast<std::size_t>(a)], assign_[static_cast<std::size_t>(b)]);
     trackFades_ = exchangeBits(trackFades_, a, b);
     routed_ = exchangeBits(routed_, a, b);
+    directTracks_ = exchangeBits(directTracks_, a, b);
 }
 
 } // namespace engine::mix

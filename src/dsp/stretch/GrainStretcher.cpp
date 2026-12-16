@@ -1,5 +1,9 @@
 #include "dsp/stretch/GrainStretcher.h"
 
+#include "base/IntMath.h"
+#include "base/simd/F32x4.h"
+#include "dsp/stretch/StretchKernels.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -106,7 +110,7 @@ int GrainStretcher::framesNeeded(int outFrames) const noexcept
         return 0;
     const std::int64_t grains = warm_ + (need + geo_.hop - 1) / geo_.hop;
     const std::int64_t lastStart = floorOf(anaPos_ + (grains - 1) * anaHop_);
-    const std::int64_t coreNeed = lastStart + geo_.window + geo_.search - coreWritten_;
+    const std::int64_t coreNeed = lastStart + geo_.window + inputPadding() - coreWritten_;
     if (coreNeed <= 0)
         return 0;
     const std::int64_t last = floorOf(rpos_ + (coreNeed - 1) * step_);
@@ -133,7 +137,7 @@ int GrainStretcher::process(const float* const* in, int inFrames, float* const* 
     const int target = outFrames > 0 ? outFrames + ahead() : 0;
     while (fifoLevel() < target)
     {
-        if (floorOf(anaPos_) + geo_.window + geo_.search > coreWritten_)
+        if (floorOf(anaPos_) + geo_.window + inputPadding() > coreWritten_)
             break;
         emitGrain();
     }
@@ -178,14 +182,42 @@ void GrainStretcher::resample() noexcept
     }
     else
     {
+        // n more frames can be read while the last one's taps are staged (frames come in order, so the earlier are).
+        const auto staged = [this](std::int64_t n) noexcept
+        {
+            return floorOf(rpos_ + (n - 1) * step_) + 2 < inWritten_;
+        };
         while (coreWritten_ < limit)
         {
+            const std::int64_t w = coreWritten_ & coreMask_;
+            // Whole groups of four frames in one kernel call (kernels::hermiteRun: the arithmetic below in four
+            // lanes): as many as stay under the limit, before the ring's end and inside the staged input. The most
+            // that are staged is found by halving, without the 64-bit division its formula would take.
+            const std::int64_t room = std::min(limit - coreWritten_, coreMask_ + 1 - w);
+            if (! reference_ && room >= 4 && staged(4))
+            {
+                std::int64_t lo = 4, hi = room;
+                while (lo < hi)
+                {
+                    const std::int64_t mid = (lo + hi + 1) >> 1;
+                    if (staged(mid))
+                        lo = mid;
+                    else
+                        hi = mid - 1;
+                }
+                const std::int64_t run = lo & ~std::int64_t {3};
+                float* dst[2] = {core_[0].data() + w, channels_ > 1 ? core_[1].data() + w : nullptr};
+                const float* src[2] = {stage_[0].data(), channels_ > 1 ? stage_[1].data() : nullptr};
+                kernels::hermiteRun(dst, src, channels_, rpos_ - stageBase_ * kOne, step_, static_cast<int>(run));
+                coreWritten_ += run;
+                rpos_ += run * step_;
+                continue;
+            }
             const std::int64_t i = floorOf(rpos_);
             if (i + 2 >= inWritten_)
                 break;
-            const float f = static_cast<float>(static_cast<double>(rpos_ & (kOne - 1)) * (1.0 / 4294967296.0));
+            const float f = kernels::fractionOf(rpos_);
             const std::int64_t k = i - stageBase_;
-            const std::int64_t w = coreWritten_ & coreMask_;
             for (int c = 0; c < channels_; ++c)
             {
                 const float* x = stage_[c].data() + k;
@@ -213,14 +245,53 @@ void GrainStretcher::resample() noexcept
     }
 }
 
+void GrainStretcher::addHalfOverlap(int c, const float* frame, const float* window) noexcept
+{
+    const int h = geo_.hop;
+    float* tail = acc(c);
+    const auto start = fifoWrite_ & fifoMask_;
+    if (reference_ || h % 4 != 0 || start + h > fifoMask_ + 1)
+    {
+        kernels::addWindowed(tail, frame, window, 2 * h);
+        return;
+    }
+    // The second half of a 50% overlap is the only contribution to carry
+    // forward. Avoid copying and clearing a full window on every hop.
+    using base::simd::F32x4;
+    float* dst = fifo_[c].data() + start;
+    for (int i = 0; i < h; i += 4)
+    {
+        if (warm_ == 0)
+        {
+            const auto first = F32x4::load(frame + i) * F32x4::load(window + i);
+            (F32x4::load(tail + i) + first).store(dst + i);
+        }
+        // Retain the original accumulator's +0 even for negative zero input.
+        const auto second = F32x4::load(frame + h + i) * F32x4::load(window + h + i);
+        (F32x4::zero() + second).store(tail + i);
+    }
+    wroteHop_ = true;
+}
+
 void GrainStretcher::emitGrain() noexcept
 {
     const std::int64_t a = floorOf(anaPos_);
     const int hop = firstGrain() ? 0 : static_cast<int>(a - prevAna_);
+    wroteHop_ = false;
     synthesise(a, hop);
     prevAna_ = a;
     anaPos_ += anaHop_;
     ++grains_;
+    if (! wroteHop_)
+        shiftOverlap();
+    if (warm_ > 0)
+        --warm_;
+    else
+        fifoWrite_ += geo_.hop;
+}
+
+void GrainStretcher::shiftOverlap() noexcept
+{
     const int hs = geo_.hop, w = geo_.window;
     for (int c = 0; c < channels_; ++c)
     {
@@ -235,10 +306,6 @@ void GrainStretcher::emitGrain() noexcept
         std::memmove(x, x + hs, static_cast<std::size_t>(w - hs) * sizeof(float));
         std::fill(x + (w - hs), x + w, 0.0f);
     }
-    if (warm_ > 0)
-        --warm_;
-    else
-        fifoWrite_ += hs;
 }
 
 void GrainStretcher::readCore(int c, std::int64_t start, int n, float* dst) const noexcept

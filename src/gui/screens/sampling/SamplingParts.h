@@ -51,7 +51,7 @@ inline void drawRecItem(DrawList& dl, const UiContext& ctx, RectF r, RecLed led,
     dl.fill({r.x + 16, r.y + 8, r.w - 32, 4}, ledInk, 2);
     const float cx = r.x + r.w / 2, cy = r.y + r.h / 2 + 4;
     dl.fill({cx - 34, cy - 6, 12, 12}, led == RecLed::Off ? p.text3 : p.rec, 6);
-    dl.text(cx + 6, cy, Align::Centre, TextStyleId::Label, p.text1, "REC");
+    dl.text(cx + 6, CapMid{cy}, Align::Centre, TextStyleId::Label, p.text1, "REC");
     if (focused)
         draw::focusRing(dl, p, r, tk::radiusS);
 }
@@ -119,7 +119,7 @@ inline float thresholdDb(float value) noexcept
 
 inline constexpr std::array<std::string_view, kSamplingSettings> kSettingKeys = {
     {"sampling.source", "sampling.threshold", "sampling.length", "sampling.quantize", "live.track", "live.length",
-     "live.loopAfterRec", "live.nudge", "live.saveTo"}};
+     "live.loopAfterRec", "live.nudge", "live.retro"}};
 
 // SOURCE (SMP-001; v1 core/audio/InputChannels.h): LINE IN stereo, L, R, RESAMPLE, then a USB interface's pairs and
 // channels — code 4 + 3j = USB a/b, 5 + 3j = USB a, 6 + 3j = USB b (a = 2j + 1, b = 2j + 2), j = 0 … 15
@@ -177,17 +177,17 @@ inline RectF drawSourceChip(DrawList& dl, const UiContext& ctx, const ScreenHost
     dl.stroke(r, present ? p.borderStrong : p.warn, 1, tk::radiusS);
     const auto dim = [&](std::uint32_t c) { return enabled ? c : theme::withOpacity(c, 0.45f); };
     float x = r.x + 12;
-    dl.text(x, cy, Align::Left, TextStyleId::Caption, dim(p.text3), "SOURCE");
+    dl.text(x, CapMid{cy}, Align::Left, TextStyleId::Caption, dim(p.text3), "SOURCE");
     x += captionW + 10;
     dl.fill({x, cy - 8, tagW, 16}, usb ? p.accentWeak : p.surface3, tk::radiusXs);
-    dl.text(x + tagW / 2, cy, Align::Centre, TextStyleId::Caption, dim(usb ? p.accent : p.text2), tag);
+    dl.text(x + tagW / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, dim(usb ? p.accent : p.text2), tag);
     x += tagW + 10;
     if (! present)
     {
         glyph::draw(dl, glyph::Kind::Caution, x, cy - 8, tk::sizeIconS, dim(p.warn));
         x += warnW;
     }
-    dl.text(x, cy, Align::Left, TextStyleId::BodyStrong, dim(present ? p.text1 : p.warn), text);
+    dl.text(x, CapMid{cy}, Align::Left, TextStyleId::BodyStrong, dim(present ? p.text1 : p.warn), text);
     glyph::draw(dl, glyph::Kind::ChevronDown, r.right() - 26, cy - 8, tk::sizeIconS, dim(p.text2));
     return r;
 }
@@ -233,11 +233,6 @@ inline int formatOffOn(const void*, float v, char* buf, int n) noexcept
     static constexpr std::string_view kLabels[] = {"OFF", "ON"};
     return formatLabel(kLabels, v, buf, n);
 }
-inline int formatSaveTo(const void*, float v, char* buf, int n) noexcept // LIBRARY = <library>/Recordings (SMP-025)
-{
-    static constexpr std::string_view kLabels[] = {"LIBRARY"};
-    return formatLabel(kLabels, v, buf, n);
-}
 inline int formatFrames(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%ld", std::lround(v));
@@ -270,7 +265,7 @@ inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
         makeColumn("REC LENGTH", K::Enum, 0, 5, &formatLiveLength),
         makeColumn("LOOP AFTER REC", K::Bool, 0, 1, &formatOffOn),
         makeColumn("NUDGE", K::Integer, -200000, 200000, &formatFrames, 64, true),
-        makeColumn("SAVE TO", K::Enum, 0, 0, &formatSaveTo),
+        makeColumn("RETRO", K::Bool, 0, 1, &formatOffOn),
     }};
     return columns;
 }

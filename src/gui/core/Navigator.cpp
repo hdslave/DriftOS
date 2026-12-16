@@ -1,10 +1,17 @@
 #include "gui/core/Navigator.h"
 
+#include <algorithm>
+
 namespace gui
 {
 Navigator::Navigator(const ScreenRegistry& screens) : screens_(screens)
 {
     setCurrent(resolve(kRoot), 0);
+}
+
+const ScreenSpec* Navigator::parentOf(const ScreenSpec* s) const
+{
+    return s == called_ ? caller_ : (s->parent.empty() ? nullptr : resolve(s->parent));
 }
 
 void Navigator::setCurrent(const ScreenSpec* s, int direction)
@@ -16,8 +23,14 @@ void Navigator::setCurrent(const ScreenSpec* s, int direction)
     ++changes_;
     std::array<const ScreenSpec*, kMaxDepth> chain {};
     std::size_t n = 0;
-    for (const ScreenSpec* c = s; c != nullptr && n < kMaxDepth; c = c->parent.empty() ? nullptr : resolve(c->parent))
+    bool inCalledScreen = false;
+    for (const ScreenSpec* c = s; c != nullptr && n < kMaxDepth; c = parentOf(c))
+    {
         chain[n++] = c;
+        inCalledScreen |= c == called_;
+    }
+    if (! inCalledScreen)
+        called_ = caller_ = nullptr;
     depth_ = n;
     for (std::size_t i = 0; i < n; ++i)
     {
@@ -26,14 +39,19 @@ void Navigator::setCurrent(const ScreenSpec* s, int direction)
     }
 }
 
-bool Navigator::open(std::string_view id)
+bool Navigator::open(std::string_view id, bool returnToCurrent)
 {
     if (const auto* s = resolve(id))
     {
         if (s == current_)
             return true;
+        if (returnToCurrent && std::find(path().begin(), path().end(), s->id) == path().end())
+        {
+            caller_ = current_;
+            called_ = s;
+        }
         int dir = 0;
-        for (const ScreenSpec* c = s; c != nullptr; c = c->parent.empty() ? nullptr : resolve(c->parent))
+        for (const ScreenSpec* c = s; c != nullptr; c = parentOf(c))
             if (c == current_)
             {
                 dir = 1;
@@ -56,7 +74,7 @@ void Navigator::back()
     }
     if (current_ == nullptr || current_->parent.empty())
         return; // HOME is the base of every screen
-    setCurrent(resolve(current_->parent), -1);
+    setCurrent(parentOf(current_), -1);
 }
 
 void Navigator::home()

@@ -2,7 +2,9 @@
 // app/PluginHost's FX slots (plugin::host::PluginFxSlots, engine::fxbank slot order):
 //   view "fx.pluginSelect"   SELECT EFFECT PLUGIN: the effect-capable plug-ins of the last scan (an audio effect with a
 //                            1–2 channel main input and an output, declaring the audio-effect feature), A→Z, and each
-//                            slot's (asking for it starts the first scan)
+//                            slot's selection (starts a scan only if none has run)
+//   view "fx.pluginSelect.peek"  the same, without starting a scan: SELECT FX's PLUGIN caption, which must not scan
+//                            when the effect list opens (before any scan: no plug-ins, not scanned)
 //   command fx.pluginSelect  a = FxSlot, b = scope, c = the index (−1 NONE) → domain::selectFxPlugin (one undo step)
 //   view "fx.plugin"         gui/screens/effects/FxPluginView.h: per slot of the selected track the plug-in's name,
 //                            loaded, screen, editor, page, its PRESETS source (app/PluginPresets over
@@ -22,6 +24,7 @@
 #include "gui/core/ScreenHost.h"
 #include "gui/popups/FxSelectView.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/PluginXy.h"
 
 #include <array>
 #include <cstdint>
@@ -47,16 +50,20 @@ namespace app::track
 {
 struct Shared;
 
-class PluginFx final : public gui::ParamSource
+class PluginFx final : public gui::ParamSource, public gui::screens::PluginXySource
 {
 public:
     explicit PluginFx(Shared& shared);
     void registerWith(UiRouter& r); // the views, commands, the frame hook and this key layer
 
     // The six knob keys of PLUGIN slot `slot` (FxSlot order) of the selected track: its page's slots 1–5 and `mixKey`,
-    // or slots 1–6 while its EDITOR is open.
-    void columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out) const;
+    // or slots 1–6 while its EDITOR is open. `shifted` = SHIFT's: page slots 7–8 on knobs 1–2 and, under `mixKey`,
+    // slot 6 on knob 6; the other knobs keep their key (shiftFallback). Returns StripSpec::shiftFine.
+    std::uint8_t columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out,
+                         std::array<std::string_view, 6>& shifted) const;
     std::uint32_t changes(int slot) const; // what columns() and the knobs' specs depend on (fx.slots' change hash)
+    // The presets of PLUGIN slot `slot`'s plug-in (FxSlot order; null: no plug-in host).
+    gui::PresetSource* presets(int slot);
 
     // gui::ParamSource ("<slot>.plugin.c<n>")
     const gui::ColumnSpec* spec(std::string_view key) const override;
@@ -83,7 +90,7 @@ private:
     static bool parse(std::string_view key, int& slot, int& control) noexcept;
     static int formatControl(const void* ctx, float v, char* buf, int size) noexcept; // ctx = a Key
 
-    const gui::popups::FxPluginSelectView* fillSelect();
+    const gui::popups::FxPluginSelectView* fillSelect(bool scan); // scan: start the first scan if none ran yet
     bool choose(const gui::UiCommand& c);
     const gui::screens::FxPluginView* fillView();
     bool editor(const gui::UiCommand& c);
@@ -93,7 +100,36 @@ private:
     void frame(double nowMs);
     void closeEditor();
     bool editorOpen() const;
+    bool usesPanelKnobs(int slot) const;
     bool editorOf(int slot, int scene, int track) const; // the open EDITOR is this slot's (a bus slot's: any track)
+
+    struct TouchOrigin
+    {
+        std::string_view page;
+        std::uint32_t popupSerial = 0;
+        bool operator==(const TouchOrigin&) const = default;
+    };
+    TouchOrigin touchOrigin() const;
+    bool touchInterrupted(TouchOrigin origin) const;
+    TouchOrigin editorTouchOrigin_;
+
+    using XyTarget = gui::screens::PluginXyTarget;
+    XyTarget bind(int slot, int scope) const override;
+    std::uint64_t revision(XyTarget) const override;
+    gui::screens::PluginXyState read(XyTarget) const override;
+    std::vector<gui::screens::PluginXyChoice> choices(XyTarget) const override;
+    bool assign(XyTarget, int axis, std::uint32_t id) override;
+    void touchPad(XyTarget, int phase, float x, float y) override;
+    plugin::clap::Instance* xyInstance(XyTarget, bool requireSelected = true) const;
+    void endPadGesture();
+    gui::screens::PluginXyView xyView_{this};
+    struct PadGesture
+    {
+        XyTarget target;
+        std::array<std::uint32_t, 2> ids{UINT32_MAX, UINT32_MAX};
+        TouchOrigin origin;
+    };
+    PadGesture padGesture_;
 
     Shared& sh_;
     mutable std::map<std::string, Key, std::less<>> keys_;
@@ -108,7 +144,7 @@ private:
     gui::popups::FxPluginSelectView select_;
     // fx.plugin
     gui::screens::FxPluginView view_;
-    std::array<std::string, base::kFxSlotCount> names_, pages_;
+    std::array<std::string, base::kFxSlotCount> names_, pages_, ids_;
     std::array<std::unique_ptr<PresetSource>, base::kFxSlotCount> presets_; // per FxSlot, made with the host
     // The open EDITOR's image: a serial of its own, and the rectangles its last render changed.
     std::uint64_t imageSerial_ = 0;
@@ -121,4 +157,8 @@ private:
     };
     Editor editor_;
 };
+// When SHIFT has a column of its own, each empty SHIFT column takes the unshifted column's key, so SHIFT turns that
+// control finely instead of nothing (a plug-in instrument's page does the same). Returns the mask of those columns.
+std::uint8_t shiftFallback(const std::array<std::string_view, 6>& columns,
+                           std::array<std::string_view, 6>& shifted) noexcept;
 } // namespace app::track

@@ -13,17 +13,37 @@ namespace
 namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
+constexpr float kPageButtonW = 76, kPageButtonH = 56, kPageCountW = 92, kBackButtonW = 120, kFooterGap = 12;
+
+RectF pageButton(RectF b, bool next) noexcept
+{
+    const float right = b.right() - 24;
+    const float x = right - kPageButtonW - (next ? 0.0f : kPageCountW + kPageButtonW);
+    return {x, b.bottom() - 12 - kPageButtonH, kPageButtonW, kPageButtonH};
+}
+
+// BACK, in a grid with a parent (GridRequest::onBack): at the foot, just left of the page buttons, or in their place
+// when there is one page.
+RectF backButton(RectF b, bool paged) noexcept
+{
+    const float right = paged ? pageButton(b, false).x - kFooterGap : b.right() - 24;
+    return {right - kBackButtonW, b.bottom() - 12 - kPageButtonH, kBackButtonW, kPageButtonH};
+}
 } // namespace
 
 GridPopup::GridPopup(GridRequest request) : PopupWidget(PopupSpec::Kind::Grid), req_(std::move(request))
 {
+    int focusAt = -1, currentAt = -1;
     for (int i = 0; i < static_cast<int>(req_.items.size()); ++i)
         if (req_.items[static_cast<std::size_t>(i)].available)
         {
+            if (i == req_.focus)
+                focusAt = static_cast<int>(visible_.size());
             if (i == req_.current)
-                focus_ = static_cast<int>(visible_.size());
+                currentAt = static_cast<int>(visible_.size());
             visible_.push_back(i);
         }
+    focus_ = focusAt >= 0 ? focusAt : std::max(currentAt, 0);
 }
 
 RectF GridPopup::bounds() const noexcept
@@ -69,7 +89,7 @@ bool GridPopup::handle(const hal::ControlEvent& e, UiContext&)
     }
     if (e.control == hal::Control::Back && e.kind == Kind::Press)
     {
-        cancel();
+        back();
         return true;
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
@@ -86,6 +106,20 @@ bool GridPopup::handle(const hal::ControlEvent& e, UiContext&)
             cancel();
             return true;
         }
+        if (req_.onBack && contains(backButton(b, pages() > 1), x, y))
+        {
+            back();
+            return true;
+        }
+        if (pages() > 1)
+            for (const bool next : {false, true})
+                if (contains(pageButton(b, next), x, y))
+                {
+                    const int targetPage = page() + (next ? 1 : -1);
+                    if (targetPage >= 0 && targetPage < pages())
+                        focus_ = std::min(targetPage * kPerPage + focus_ % kPerPage, n - 1);
+                    return true;
+                }
         for (int s = 0; s < kPerPage; ++s)
         {
             const int idx = page() * kPerPage + s;
@@ -124,11 +158,20 @@ bool GridPopup::textKey(TextKey k)
         choose();
         return true;
     case TextKey::Escape:
-        cancel();
+        back();
         return true;
     default:
         return false;
     }
+}
+
+void GridPopup::back()
+{
+    if (closed)
+        return;
+    cancel();
+    if (req_.onBack)
+        req_.onBack();
 }
 
 void GridPopup::build(DrawList& dl, const UiContext& ctx) const
@@ -148,7 +191,7 @@ void GridPopup::build(DrawList& dl, const UiContext& ctx) const
         const auto c = cell(s);
         const bool cur = item == req_.current;
         dl.fill(c, p.surface2, tk::radiusM);
-        if (p.hdslave && idx == focus_)
+        if (p.driftos && idx == focus_)
             theme::drawSelectionInk(dl, c, p.bg);
         if (cur)
             dl.stroke(c, p.accent, tk::borderFocus, tk::radiusM);
@@ -186,12 +229,34 @@ void GridPopup::build(DrawList& dl, const UiContext& ctx) const
         }
     }
     dl.text(b.x + 24, b.y + 636, Align::Left, TextStyleId::Caption, p.text3,
-            "Turn to move \xC2\xB7 push or tap again to choose \xC2\xB7 BACK cancels");
+            ! req_.hint.empty() ? req_.hint
+            : req_.onBack       ? "Turn to move \xC2\xB7 push or tap again to choose \xC2\xB7 BACK returns"
+                                : "Turn to move \xC2\xB7 push or tap again to choose \xC2\xB7 BACK cancels");
     if (pages() > 1)
     {
-        for (int k = 0; k < pages(); ++k)
-            dl.fill({b.x + 1028 + 16 * static_cast<float>(k), b.y + 632, 8, 8}, k == page() ? p.accent : p.borderStrong,
-                    4);
+        const auto prev = pageButton(b, false);
+        const auto next = pageButton(b, true);
+        FixedText<32> count;
+        count.format("%d / %d", page() + 1, pages());
+        dl.text((prev.right() + next.x) / 2, CapMid{prev.y + prev.h / 2}, Align::Centre,
+                TextStyleId::Label, p.text1, count.view());
+        for (const bool forward : {false, true})
+        {
+            const auto r = forward ? next : prev;
+            const bool enabled = forward ? page() + 1 < pages() : page() > 0;
+            draw::controlFace(dl, p, r, enabled ? p.surface3 : p.surface1, tk::radiusS, false);
+            constexpr float size = 32;
+            glyph::draw(dl, forward ? glyph::Kind::ArrowRight : glyph::Kind::ArrowLeft,
+                        r.x + (r.w - size) / 2, r.y + (r.h - size) / 2, size, enabled ? p.text1 : p.text3);
+        }
+    }
+    if (req_.onBack)
+    {
+        const auto r = backButton(b, pages() > 1);
+        draw::controlFace(dl, p, r, p.surface3, tk::radiusS, false);
+        constexpr float size = 20; // the ↩ glyph is 32 × 28 on its 24 grid
+        glyph::draw(dl, glyph::Kind::Back, r.x + 18, r.y + (r.h - size * 28 / 24) / 2, size, p.text1);
+        dl.text(r.x + 56, CapMid{r.y + r.h / 2}, Align::Left, TextStyleId::Label, p.text1, "BACK");
     }
 }
 } // namespace gui

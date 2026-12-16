@@ -1,6 +1,7 @@
 #include "app/Settings.h"
 
 #include "base/os/File.h"
+#include "base/os/Process.h"
 
 namespace app
 {
@@ -89,6 +90,20 @@ void mergeEnvironment(std::span<const std::pair<std::string, std::string>> vars,
     }
 }
 
+void mergeSettingsEnvironment(hal::PlatformSettings& out)
+{
+    constexpr std::string_view currentPrefix = "DRIFTOS_";
+    constexpr std::string_view previousPrefix = "HDSLAVEOS_SP16_";
+    if (const auto id = base::os::environment("BOOTMENU_APP_ID"); id && ! id->empty())
+    {
+        const auto prefix = environmentPrefix(*id);
+        if (prefix != currentPrefix && prefix != previousPrefix)
+            mergeEnvironment(base::os::environmentWithPrefix(prefix), prefix, out);
+    }
+    mergeEnvironment(base::os::environmentWithPrefix(currentPrefix), currentPrefix, out);
+    mergeEnvironment(base::os::environmentWithPrefix(previousPrefix), previousPrefix, out);
+}
+
 base::Result<void> mergeConfigFile(const std::string& path, hal::PlatformSettings& settings)
 {
     auto text = base::os::readFile(path, 1 << 20);
@@ -101,23 +116,39 @@ base::Result<void> mergeConfigFile(const std::string& path, hal::PlatformSetting
 
 const char* usage() noexcept
 {
-    return "usage: hdslaveos-sp16 [--config=<file>] [--<key>=<value>] ...\n"
-           "  or HDSLAVEOS_SP16_<KEY>=<value> in the environment (the command line wins, then the environment, then the\n"
-           "  config file)\n"
+    return "usage: driftos [--config=<file>] [--<key>=<value>] ...\n"
+           "  or DRIFTOS_<KEY>=<value> in the environment. The command line takes precedence,\n"
+           "  then the environment, then the config file.\n"
            "\n"
            "  audio_device=<id>     null | offline | file:<out.wav> | jack | a device id from --list_audio\n"
            "  audio_rate=<hz>       44100 (default)\n"
+           "  unit=sp16|djs1000     override the boot menu unit on the i.MX6 build\n"
            "  audio_period=<frames> 64 for SP-16 internal audio, 256 elsewhere by default\n"
            "  audio_periods=<n>      2 for SP-16 internal audio, 3 elsewhere by default\n"
+           "  audio_filter_return_headroom=0|1 request at least four FILTER RETURN capture periods (default 1)\n"
+           "  audio_aux_headroom=0|1 reserve a writable period on PHONES and FILTER SEND (default 1)\n"
+           "  dsp_threads=0|1        track render helper (SP-16 with a pinned DSP role defaults to 1)\n"
+           "  dsp_adaptive=0|1      cost-based track scheduling on SP-16 internal audio (default 1 there)\n"
+           "  afs_loop_latency_frames=<frames>  analog loop delay before the engine input block (optional)\n"
+           "  dither=0|1            SP-16 internal playback dither (default 0)\n"
+           "  as1_scene_program=changed|hold|always  AS-1 bank/program recall on scene changes (default changed)\n"
+           "  audio_diagnostics=0|1  log SP-16 period, queue and DSP timings at exit (default 0)\n"
+           "  audio_pcm_trace=<dir>  export a short SP-16 route recording to an existing directory at exit\n"
            "  audio_inputs=<n>      input channels to open (-1 = all; default: all on the unit, 0 on a desktop)\n"
+           "  driftnet=auto|off|<IPv4>   16 mono tracks to UDP 5004 and 5006 (unit default auto)\n"
+           "  driftnet_interface=<name>  local IPv4 interface for the stream (optional)\n"
+           "  driftnet_tai_offset=<s>    TAI minus UTC, only with external PTP clock discipline\n"
+           "                             (the older spante, spante_interface and spante_tai_offset still work)\n"
            "  test_tone=<hz>        play a sine on MAIN instead of the engine (diagnostics)\n"
            "  run_seconds=<s>       quit after s seconds (smoke tests)\n"
            "  list_audio=1          print the audio devices and quit\n"
            "  list_midi=1           print the MIDI ports and quit\n"
            "  midi=0                no MIDI ports and no PRO DJ LINK\n"
-           "  plugins=0             no CLAP plug-ins (PLUGIN tracks stay silent)\n"
+           "  plugins=0             no CLAP or LV2 plug-ins (PLUGIN tracks stay silent)\n"
+           "  plugin_scan=boot|lazy  scan before audio starts (unit default) or on first use (desktop default)\n"
            "  console=1             developer console on standard input (type help)\n"
            "  render=soft|gles2     the renderer (default gles2 on SP-16, soft elsewhere)\n"
+           "  ui_idle=0|1          slow the native SP-16 UI when idle, with panel wake-up (default 1)\n"
            "  gui=0                 no GUI (a plain frame; the engine and the document still run)\n"
            "  screenshot=<file>     write the last GUI frame (PPM) at quit\n"
            "  resources=<dir>       where atlas/ is (default: next to or above the program)\n"

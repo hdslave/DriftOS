@@ -5,17 +5,21 @@
 #include "app/PowerHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
+#include "app/WebDisplay.h"
 #include "gui/popups/InputSourcesView.h"
 #include "app/views/Areas.h"
 #include "base/Log.h"
+#include "base/os/Time.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Touch.h"
 #include "gui/render/GlesRenderer.h"
 #include "gui/screens/Screens.h"
 #include "hal/Platform.h"
+#include "model/MuteLayers.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -103,7 +107,10 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     context_.bus = &bus;
     context_.engine = engine;
     if (const auto* display = context_.platform != nullptr ? context_.platform->display() : nullptr)
-        textScrollCadence_ = gui::TextScrollCadence(display->mode().refreshHz);
+    {
+        refreshHz_ = display->mode().refreshHz;
+        textScrollCadence_ = gui::TextScrollCadence(refreshHz_);
+    }
     if (context_.settings == nullptr) // the application's (shared with its subsystems), else the GUI's own
         context_.settings = &settings_;
     context_.settings->attachProject(&bus);
@@ -143,12 +150,62 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
                 shell_->showToast(allowed.error().message);
             return static_cast<bool>(allowed);
         });
-    surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform);
+    // Both panel shortcuts and UTILITY go through the same checked return to the launcher.
+    if (context_.exitToBootmenu)
+        context_.exitToBootmenu = [this, leave = context_.exitToBootmenu] {
+            if (! allowBootmenuExit())
+                return;
+            if (! bus_.dirty())
+            {
+                leave();
+                return;
+            }
+            gui::MessageRequest message;
+            message.title = "QUIT TO BOOT MENU";
+            message.lines = {"The project has unsaved changes.", "Return to the boot menu?",
+                             "DriftOS will keep a recovery copy."};
+            message.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"OK", gui::ButtonStyle::Primary}};
+            message.defaultButton = 0;
+            message.onResult = [this, leave](int button) {
+                if (button == 1 && allowBootmenuExit())
+                    leave();
+            };
+            shell_->showMessage(std::move(message));
+        };
+    surface_ = std::make_unique<SurfaceHost>(*shell_, bus, engine, context_.settings, context_.platform,
+                                             context_.document, context_.samples);
     surface_->exitToBootmenu = context_.exitToBootmenu;
+    context_.motionGesture = [this](std::string_view key, base::Scope scope, double value) {
+        surface_->motionGesture(key, scope, value);
+    };
+    values_.motionGesture = context_.motionGesture;
+    values_.muteMemory = [this] {
+        return model::mutes::memoryOf(static_cast<int>(std::lround(context_.settings->get("seq.muteMemory", 0))));
+    };
+    context_.motionMoving = [this](int scene, int pattern, int track, std::string_view key) {
+        return surface_->recorder().moving(scene, pattern, track, key);
+    };
+    values_.motionMoving = context_.motionMoving;
+    values_.motionTaken = [this](int scene, int pattern, int track, std::string_view key) {
+        return surface_->recorder().takenOver(scene, pattern, track, key);
+    };
     registerAreas(router_, context_);
 }
 
 GuiHost::~GuiHost() = default;
+
+bool GuiHost::allowBootmenuExit()
+{
+    if (! context_.exitToBootmenu || shell_->popupOpen())
+        return false;
+    if (context_.projectChangeBlocked)
+        if (const auto reason = context_.projectChangeBlocked(); ! reason.empty())
+        {
+            shell_->showToast(reason);
+            return false;
+        }
+    return true;
+}
 
 bool GuiHost::admit(const hal::ControlEvent& e, double nowMs)
 {
@@ -211,7 +268,7 @@ void GuiHost::touch(const hal::TouchEvent& t, double nowMs)
     e.source = hal::kSourceVirtual;
     if (! admit(e, nowMs))
         return;
-    shell_->dispatch(e, nowMs);
+    surface_->control(e, nowMs); // update direct-pad capture as soon as a touch opens or closes an editor
 }
 
 bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)
@@ -251,7 +308,12 @@ bool GuiHost::ensureRenderer(hal::RenderSurface& surface, std::string& error)
 
 bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
 {
+    // Diagnostics: the frame's start, and whether the tick before drew (an interval only between consecutive frames).
+    const std::int64_t startNs = frameStats_ ? base::os::monotonicNs() : 0;
+    const bool tickBeforeDrew = lastTickDrew_;
+    lastTickDrew_ = false;
     auto& state = shell_->state();
+    const bool wasPlaying = state.playing;
     engine::UiFeed feed {};
     const bool live = engine_ != nullptr;
     if (live)
@@ -259,10 +321,22 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         engine_->collect();
         feed = engine_->feed();
         supplyFeeds(shell_->feeds(), feed);
+        shell_->feeds().pollMidi(nowMs);
     }
+    const auto* plugins = context_.plugins;
+    const auto pluginScan = plugins != nullptr ? plugins->scanGeneration() : 0;
     fillUiState(state, bus_.project(), live ? &feed : nullptr,
-                static_cast<const gui::popups::InputSourcesView*>(router_.view(gui::popups::kInputSourcesView)));
+                static_cast<const gui::popups::InputSourcesView*>(router_.view(gui::popups::kInputSourcesView)),
+                plugins != nullptr ? plugins->scanner() : nullptr);
     pattern_ = state.pattern - 1;
+    for (int t = 0; t < base::kTracks; ++t) // a tile's M badge: REC colour while a move records, dim while taken over
+        if (auto& s = state.tracks[static_cast<std::size_t>(t)]; s.motion != 0)
+        {
+            const auto& rec = surface_->recorder();
+            s.motion = rec.moving(state.scene - 1, pattern_, t, {})     ? 3
+                       : rec.takenOver(state.scene - 1, pattern_, t, {}) ? 4
+                                                                         : s.motion;
+        }
     const bool input = surface_->frame(nowMs, live ? &feed : nullptr);
     router_.frame(nowMs);
     if (context_.power != nullptr)
@@ -272,12 +346,14 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     if (blank && blanked_)
         return false;
     const bool unblank = ! blank && blanked_;
-    const bool moving = live && feed.playing;
+    const bool moving = live && (feed.playing || wasPlaying); // draw the frame that clears playback
     // Count opportunities before the dirty check. A delayed UI loop cannot skip pixels to catch up.
     const auto scrollTick = textScrollCadence_.atFrame(visibleFrame_);
     if (! blank)
         ++visibleFrame_;
-    if (! blank && ! unblank && ! shell_->dirty(nowMs, scrollTick) && ! moving && ! input && drawn_ > 0)
+    // A completed scan can resolve a HOME plug-in name while the display is idle.
+    if (! blank && ! unblank && pluginScan == drawnPluginScan_ && ! shell_->dirty(nowMs, scrollTick) && ! moving &&
+        ! input && drawn_ > 0)
         return false;
     std::string error;
     if (! ensureRenderer(surface, error))
@@ -300,10 +376,61 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         presenter_->setSurface(&surface);
         renderer_->setDamageTracking(dl_.scrollingText());
     }
+    const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
-    renderer_->render(dl_, timing);
+    auto* web = context_.webDisplay;
+    if (auto* pixels = web ? web->beginCapture(drawn_ + 1) : nullptr)
+    {
+        if (renderer_->renderAndRead(dl_, timing, *pixels))
+            web->finishCapture(drawn_ + 1, {renderer_->width(), renderer_->height()});
+    }
+    else
+        renderer_->render(dl_, timing);
+    if (! blank)
+        drawnPluginScan_ = pluginScan;
     ++drawn_;
+    if (frameStats_)
+    {
+        FrameSample sample;
+        sample.intervalNs = tickBeforeDrew ? static_cast<std::int64_t>(std::llround((nowMs - lastDrawnMs_) * 1e6)) : -1;
+        sample.buildNs = renderNs - startNs;
+        sample.totalNs = base::os::monotonicNs() - startNs;
+        sample.screenPixels = static_cast<long>(renderer_->width()) * renderer_->height();
+        frameStats_->add(sample, timing);
+    }
+    lastTickDrew_ = true;
+    lastDrawnMs_ = nowMs;
     return true;
+}
+
+void GuiHost::setFrameDiagnostics(bool on)
+{
+    if (on && ! frameStats_)
+        frameStats_ = std::make_unique<FrameStats>(refreshHz_);
+    else if (! on)
+        frameStats_.reset();
+}
+
+void GuiHost::reportFrameStats() const
+{
+    if (! frameStats_)
+        return;
+    const auto renderer = renderer_ ? renderer_->name() : std::string_view("none");
+    for (const auto& line : frameStats_->summary(renderer))
+        APP_LOG_INFO("gui", "%s", line.c_str());
+}
+
+bool GuiHost::canIdle() const noexcept
+{
+    return ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
+}
+
+bool GuiHost::readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const
+{
+    if (! renderer_ || drawn_ == 0)
+        return false;
+    size = {renderer_->width(), renderer_->height()};
+    return renderer_->readPixels(pixels);
 }
 
 bool GuiHost::writeScreenshot(const std::string& path) const // rt-ok: message thread, on request

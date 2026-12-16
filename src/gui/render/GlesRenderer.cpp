@@ -1,6 +1,5 @@
 #include "gui/render/GlesRenderer.h"
 
-#include "base/Limits.h"
 #include "base/os/Time.h"
 #include "gui/render/GlyphAtlas.h"
 #include "hal/Display.h"
@@ -37,6 +36,26 @@ struct Vertex
     std::uint8_t rgba[4];
     float pad;
 };
+
+constexpr int kQuadVertices = 4;
+constexpr int kQuadIndices = 6;
+constexpr int kIndexedQuads = 4096; // each draw can reuse the same bounded 16-bit index range
+constexpr auto kQuadIndexBuffer = []
+{
+    std::array<std::uint16_t, kIndexedQuads * kQuadIndices> indices {};
+    for (int q = 0; q < kIndexedQuads; ++q)
+    {
+        const auto vertex = static_cast<std::uint16_t>(q * kQuadVertices);
+        const auto i = static_cast<std::size_t>(q * kQuadIndices);
+        indices[i] = vertex;
+        indices[i + 1] = vertex + 1;
+        indices[i + 2] = vertex + 2;
+        indices[i + 3] = vertex + 2;
+        indices[i + 4] = vertex + 1;
+        indices[i + 5] = vertex + 3;
+    }
+    return indices;
+}();
 
 constexpr const char* kVertexShader = R"(
 attribute vec2 a_pos; attribute vec2 a_uv; attribute vec4 a_shape; attribute vec2 a_rs; attribute vec4 a_col;
@@ -107,6 +126,12 @@ public:
                 api_->deleteFramebuffers(1, &backingFbo_);
             if (backingTex_ != 0)
                 api_->deleteTextures(1, &backingTex_);
+            if (api_->deleteBuffers != nullptr)
+            {
+                api_->deleteBuffers(static_cast<int>(vbos_.size()), vbos_.data());
+                if (indexBuffer_ != 0)
+                    api_->deleteBuffers(1, &indexBuffer_);
+            }
         }
     }
 
@@ -147,6 +172,7 @@ public:
         g.blendFunc(gl::kSrcAlpha, gl::kOneMinusSrcAlpha);
         verts_.reserve(16384);
         batches_.reserve(4);
+        initGeometryBuffers();
         const auto* renderer = reinterpret_cast<const char*>(g.getString(gl::kRenderer));
         const auto* version = reinterpret_cast<const char*>(g.getString(gl::kVersion));
         char info[320];
@@ -160,13 +186,30 @@ public:
     std::string_view name() const noexcept override { return "gles2"; }
     int width() const noexcept override { return w_; }
     int height() const noexcept override { return h_; }
-    std::string describe() const override { return info_; }
+    std::string describe() const override
+    {
+        return info_ + (streamVertices_ ? " indexed-vbo" : indexed_ ? " indexed-client" : "");
+    }
     void setDamageTracking(bool on) override { damage_.setEnabled(on); }
     void invalidate() override { damage_.forceFull(); }
 
     bool render(const DrawList& list, FrameTiming& t) override
     {
+        return renderFrame(list, t, nullptr);
+    }
+
+    bool renderAndRead(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>& out) override
+    {
+        return renderFrame(list, t, &out);
+    }
+
+    bool renderFrame(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>* capture)
+    {
         const double a = nowMs();
+        uploads_ = {};
+        t.textureBytes = 0;
+        t.textureAllocs = 0;
+        t.vertexBytes = 0;
         const auto kind = damage_.compute(list, w_, h_, backing_ == Backing::Backdrop);
         if (kind == FrameDamage::Kind::None)
         {
@@ -176,7 +219,7 @@ public:
             t.damagedPixels = 0;
             t.rasterMs = nowMs() - a;
             t.presentMs = 0;
-            return true;
+            return ! capture || readPixels(*capture);
         }
         if (! surface_.makeCurrent())
         {
@@ -230,10 +273,15 @@ public:
             draw();
             t.damagedPixels = screenPixels;
         }
+        if (capture)
+            readBackBuffer(*capture);
         const double b = nowMs();
         surface_.present({}); // waits for vsync where the platform does
         t.rasterMs = b - a;
         t.presentMs = nowMs() - b;
+        t.textureBytes = uploads_.textureBytes;
+        t.textureAllocs = uploads_.textureAllocs;
+        t.vertexBytes = uploads_.vertexBytes;
         return true;
     }
 
@@ -250,23 +298,37 @@ public:
             if (backing_ == Backing::Backdrop)
                 draw(false);
         }
-        std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_) * 4);
-        api_->pixelStorei(gl::kPackAlignment, 1);
-        api_->readPixels(0, 0, w_, h_, gl::kRgba, gl::kUnsignedByte, rgba.data());
-        out.resize(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_));
-        for (int y = 0; y < h_; ++y)
-            for (int x = 0; x < w_; ++x)
-            {
-                const auto* p = &rgba[(static_cast<std::size_t>(h_ - 1 - y) * static_cast<std::size_t>(w_) +
-                                       static_cast<std::size_t>(x)) *
-                                      4];
-                out[static_cast<std::size_t>(y) * static_cast<std::size_t>(w_) + static_cast<std::size_t>(x)] =
-                    static_cast<std::uint32_t>(p[0]) << 16 | static_cast<std::uint32_t>(p[1]) << 8 | p[2];
-            }
+        readBackBuffer(out);
         return true;
     }
 
 private:
+    void readBackBuffer(std::vector<std::uint32_t>& out)
+    {
+        // Read straight into the caller's reusable frame. A live viewer otherwise
+        // allocates and clears a second 1.5 MB canvas on every 800x480 capture.
+        out.resize(static_cast<std::size_t>(w_) * static_cast<std::size_t>(h_));
+        api_->pixelStorei(gl::kPackAlignment, 1);
+        api_->readPixels(0, 0, w_, h_, gl::kRgba, gl::kUnsignedByte, out.data());
+        const auto xrgb = [](const std::uint32_t& rgba)
+        {
+            const auto* p = reinterpret_cast<const unsigned char*>(&rgba);
+            return static_cast<std::uint32_t>(p[0]) << 16 | static_cast<std::uint32_t>(p[1]) << 8 | p[2];
+        };
+        // Flip and repack together. On odd heights both pointers meet at the middle row.
+        for (int y = 0; y < (h_ + 1) / 2; ++y)
+        {
+            auto* top = out.data() + y * w_;
+            auto* bottom = out.data() + (h_ - 1 - y) * w_;
+            for (int x = 0; x < w_; ++x)
+            {
+                const auto pixel = xrgb(top[x]);
+                top[x] = xrgb(bottom[x]);
+                bottom[x] = pixel;
+            }
+        }
+    }
+
     enum class Backing : std::uint8_t
     {
         None,
@@ -290,38 +352,10 @@ private:
         return prepareMarquees(list);
     }
 
+    // Compositing the names last is only safe when no later static painter can cover them (gui::marqueesOnTop).
     bool prepareMarquees(const DrawList& list)
     {
-        marqueeCount_ = 0;
-        marqueePixels_ = 0;
-        const auto commands = list.commands();
-        const auto bounds = damage_.commandBounds();
-        const auto scale = atlas_.scale();
-        // Damage bounds already include one canvas pixel. Allow one full surface pixel for shape quads.
-        const float pad = std::max(0.0f, 1.0f - scale);
-        for (std::size_t i = 0; i < commands.size(); ++i)
-        {
-            if (! commands[i].marquee)
-                continue;
-            if (marqueeCount_ == marqueeIndices_.size())
-                return false;
-            const auto& ink = bounds[i];
-            const auto& clip = commands[i].textClip;
-            // The horizontal clip snaps exactly to pixel edges. Test the first and last sample centres.
-            const float left = std::round(clip.left * scale) + 0.5f;
-            const float right = std::round(clip.right * scale) - 0.5f;
-            const float top = ink.y * scale - pad, bottom = ink.bottom() * scale + pad;
-            // Compositing the names last is only safe when no later static painter can cover them.
-            for (std::size_t j = i + 1; j < commands.size(); ++j)
-            {
-                const auto& b = bounds[j];
-                if (! commands[j].marquee && left <= b.right() * scale + pad && right >= b.x * scale - pad &&
-                    top <= b.bottom() * scale + pad && bottom >= b.y * scale - pad)
-                    return false;
-            }
-            marqueeIndices_[marqueeCount_++] = i;
-            marqueePixels_ += static_cast<long>(std::ceil(ink.w * scale)) * static_cast<long>(std::ceil(ink.h * scale));
-        }
+        marqueeCount_ = marqueesOnTop(list, damage_.commandBounds(), atlas_.scale(), marqueeIndices_, marqueePixels_);
         return marqueeCount_ != 0;
     }
 
@@ -350,6 +384,7 @@ private:
         g.texParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<int>(gl::kClampToEdge));
         g.texParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<int>(gl::kClampToEdge));
         const auto format = rgb565 ? gl::kRgb : gl::kRgba;
+        ++uploads_.textureAllocs;
         g.texImage2D(gl::kTexture2D, 0, static_cast<int>(format), w_, h_, 0, format,
                      rgb565 ? gl::kUnsignedShort565 : gl::kUnsignedByte, nullptr);
         g.activeTexture(gl::kTexture0);
@@ -414,6 +449,78 @@ private:
         g.useProgram(program_);
     }
 
+    void initGeometryBuffers()
+    {
+        const auto& g = *api_;
+        indexed_ = g.drawElements != nullptr && g.bindBuffer != nullptr;
+        if (! indexed_ || g.genBuffers == nullptr || g.deleteBuffers == nullptr || g.bufferData == nullptr ||
+            g.bufferSubData == nullptr || g.getError == nullptr)
+            return;
+        g.genBuffers(static_cast<int>(vbos_.size()), vbos_.data());
+        streamVertices_ = std::ranges::all_of(vbos_, [](unsigned buffer) { return buffer != 0; });
+        g.genBuffers(1, &indexBuffer_);
+        if (indexBuffer_ != 0)
+        {
+            g.bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
+            g.bufferData(gl::kElementArrayBuffer, sizeof(kQuadIndexBuffer), kQuadIndexBuffer.data(), gl::kStaticDraw);
+            g.bindBuffer(gl::kElementArrayBuffer, 0);
+            if (g.getError() != gl::kNoError)
+            {
+                g.deleteBuffers(1, &indexBuffer_);
+                indexBuffer_ = 0;
+            }
+        }
+    }
+
+    bool uploadVertices()
+    {
+        constexpr std::size_t maxBytes = 4 * 1024 * 1024; // bounded GPU storage per slot
+        const auto bytes = verts_.size() * sizeof(Vertex);
+        if (! streamVertices_ || bytes > maxBytes)
+            return false;
+        const auto& g = *api_;
+        const auto useClientVertices = [&]
+        {
+            g.bindBuffer(gl::kArrayBuffer, 0);
+            g.deleteBuffers(static_cast<int>(vbos_.size()), vbos_.data());
+            vbos_.fill(0);
+            streamVertices_ = false;
+            return false;
+        };
+        vboIndex_ = (vboIndex_ + 1) % vbos_.size();
+        g.bindBuffer(gl::kArrayBuffer, vbos_[vboIndex_]);
+        auto& capacity = vboCapacity_[vboIndex_];
+        if (bytes > capacity)
+        {
+            const auto requested = std::min(maxBytes, std::max(bytes, capacity * 2));
+            g.bufferData(gl::kArrayBuffer, static_cast<std::ptrdiff_t>(requested), nullptr, gl::kStreamDraw);
+            if (g.getError() != gl::kNoError)
+                return useClientVertices();
+            capacity = requested;
+        }
+        g.bufferSubData(gl::kArrayBuffer, 0, static_cast<std::ptrdiff_t>(bytes), verts_.data());
+        if (g.getError() != gl::kNoError)
+            return useClientVertices();
+        return true;
+    }
+
+    void bindVertices(int first, bool buffered)
+    {
+        const auto& g = *api_;
+        const auto* base = reinterpret_cast<const char*>(verts_.data() + first);
+        const auto pointer = [&](std::size_t member) -> const void*
+        {
+            return buffered ? reinterpret_cast<const void*>(static_cast<std::size_t>(first) * sizeof(Vertex) + member)
+                            : base + member;
+        };
+        constexpr int stride = static_cast<int>(sizeof(Vertex));
+        g.vertexAttribPointer(0, 2, gl::kFloat, 0, stride, pointer(offsetof(Vertex, x)));
+        g.vertexAttribPointer(1, 2, gl::kFloat, 0, stride, pointer(offsetof(Vertex, u)));
+        g.vertexAttribPointer(2, 4, gl::kFloat, 0, stride, pointer(offsetof(Vertex, lx)));
+        g.vertexAttribPointer(3, 2, gl::kFloat, 0, stride, pointer(offsetof(Vertex, radius)));
+        g.vertexAttribPointer(4, 4, gl::kUnsignedByte, 1, stride, pointer(offsetof(Vertex, rgba)));
+    }
+
     void draw(bool clear = true)
     {
         const auto& g = *api_;
@@ -425,21 +532,47 @@ private:
         }
         if (verts_.empty())
             return;
-        const auto* base = reinterpret_cast<const char*>(verts_.data());
-        constexpr int stride = static_cast<int>(sizeof(Vertex));
-        g.vertexAttribPointer(0, 2, gl::kFloat, 0, stride, base + offsetof(Vertex, x));
-        g.vertexAttribPointer(1, 2, gl::kFloat, 0, stride, base + offsetof(Vertex, u));
-        g.vertexAttribPointer(2, 4, gl::kFloat, 0, stride, base + offsetof(Vertex, lx));
-        g.vertexAttribPointer(3, 2, gl::kFloat, 0, stride, base + offsetof(Vertex, radius));
-        g.vertexAttribPointer(4, 4, gl::kUnsignedByte, 1, stride, base + offsetof(Vertex, rgba));
+        uploads_.vertexBytes += verts_.size() * sizeof(Vertex); // the VBO upload, or what the client-array draws read
+        const bool buffered = uploadVertices();
+        if (indexBuffer_ != 0)
+            g.bindBuffer(gl::kElementArrayBuffer, indexBuffer_);
+        bindVertices(0, buffered);
+        int vertexBase = 0;
         for (const auto& b : batches_)
         {
             if (b.count <= 0)
                 continue;
             if (b.image != nullptr)
                 upload(*b.image);
-            g.drawArrays(gl::kTriangles, b.first, b.count);
+            if (! indexed_)
+            {
+                g.drawArrays(gl::kTriangles, b.first, b.count);
+                continue;
+            }
+            // Large lists reuse the indices with an offset vertex binding, preserving painter order across batches.
+            constexpr int chunkVertices = kIndexedQuads * kQuadVertices;
+            const int end = b.first + b.count;
+            for (int first = b.first; first < end;)
+            {
+                const int chunk = first - first % chunkVertices;
+                if (chunk != vertexBase)
+                {
+                    bindVertices(chunk, buffered);
+                    vertexBase = chunk;
+                }
+                const int count = std::min(end, chunk + chunkVertices) - first;
+                const auto index = static_cast<std::size_t>((first - chunk) / kQuadVertices * kQuadIndices);
+                const void* indices = indexBuffer_ != 0
+                                          ? reinterpret_cast<const void*>(index * sizeof(std::uint16_t))
+                                          : kQuadIndexBuffer.data() + index;
+                g.drawElements(gl::kTriangles, count / kQuadVertices * kQuadIndices, gl::kUnsignedShort, indices);
+                first += count;
+            }
         }
+        if (indexBuffer_ != 0)
+            g.bindBuffer(gl::kElementArrayBuffer, 0);
+        if (buffered)
+            g.bindBuffer(gl::kArrayBuffer, 0); // the backing-copy triangle still uses a client pointer
     }
 
     // Brings the image texture to `img`'s serial: nothing when it holds it, its dirty rectangles when it holds the
@@ -455,8 +588,11 @@ private:
         g.bindTexture(gl::kTexture2D, imageTex_);
         g.pixelStorei(gl::kUnpackAlignment, 4);
         if (img.width != texW_ || img.height != texH_)
+        {
+            ++uploads_.textureAllocs;
             g.texImage2D(gl::kTexture2D, 0, static_cast<int>(gl::kRgba), img.width, img.height, 0, gl::kRgba,
                          gl::kUnsignedByte, nullptr);
+        }
         const ImageRect whole {0, 0, img.width, img.height};
         const bool partial = same && img.serial == texSerial_ + 1 && ! img.dirty.empty();
         const std::span<const ImageRect> rects = partial ? img.dirty : std::span<const ImageRect>(&whole, 1);
@@ -477,6 +613,7 @@ private:
                 src = scratch_.data();
             }
             g.texSubImage2D(gl::kTexture2D, 0, x, y, w, h, gl::kRgba, gl::kUnsignedByte, src);
+            uploads_.textureBytes += static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * sizeof(std::uint32_t);
         }
         g.pixelStorei(gl::kUnpackAlignment, 1);
         g.activeTexture(gl::kTexture0);
@@ -571,17 +708,38 @@ private:
         return 0;
     }
 
+    static std::uint32_t faded(std::uint32_t argb, float weight) noexcept
+    {
+        const auto a = static_cast<std::uint32_t>(std::lround(static_cast<float>(argb >> 24) * weight));
+        return (argb & 0x00FFFFFFu) | (a << 24);
+    }
+
     void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, float cx, float cy,
               float hw, float hh, float r, float sw, std::uint32_t argb)
     {
-        const std::uint8_t c[4] = {static_cast<std::uint8_t>(argb >> 16), static_cast<std::uint8_t>(argb >> 8),
-                                   static_cast<std::uint8_t>(argb), static_cast<std::uint8_t>(argb >> 24)};
-        constexpr int kQuad = 6; // lint-ok: two triangles
-        const float xs[kQuad] = {x0, x1, x0, x0, x1, x1}, ys[kQuad] = {y0, y0, y1, y1, y0, y1};
-        const float us[kQuad] = {u0, u1, u0, u0, u1, u1}, vs[kQuad] = {v0, v0, v1, v1, v0, v1};
-        for (int k = 0; k < kQuad; ++k)
+        quad(x0, y0, x1, y1, u0, v0, u1, v1, cx, cy, hw, hh, r, sw, argb, argb);
+    }
+    // The left two vertices take `argb`, the right two `argbRight` (a horizontal ramp: the fade of clipped text).
+    void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, float cx, float cy,
+              float hw, float hh, float r, float sw, std::uint32_t argb, std::uint32_t argbRight)
+    {
+        const auto bytes = [](std::uint32_t v) {
+            return std::array<std::uint8_t, 4>{static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8),
+                                               static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 24)};
+        };
+        const std::array<std::uint8_t, 4> sides[2] = {bytes(argb), bytes(argbRight)};
+        const float xs[kQuadVertices] = {x0, x1, x0, x1}, ys[kQuadVertices] = {y0, y0, y1, y1};
+        const float us[kQuadVertices] = {u0, u1, u0, u1}, vs[kQuadVertices] = {v0, v0, v1, v1};
+        const int count = indexed_ ? kQuadVertices : kQuadIndices;
+        // Client triangles need the same diagonal and winding as the indexed path.
+        constexpr int fallback[kQuadIndices] = {0, 1, 2, 2, 1, 3};
+        for (int i = 0; i < count; ++i)
+        {
+            const int k = indexed_ ? i : fallback[i];
+            const auto& c = sides[k & 1]; // vertices 1 and 3 are the right side
             verts_.push_back({xs[k], ys[k], us[k], vs[k], xs[k] - cx, ys[k] - cy, hw, hh, r, sw,
                               {c[0], c[1], c[2], c[3]}, 0});
+        }
     }
 
     struct Batch
@@ -656,27 +814,48 @@ private:
                 if (clipped && ! visible(clipLeft, centreY - 2 * m.sizePx, clipRight, centreY + 2 * m.sizePx))
                     continue;
                 const float baseline = centreY + m.baselineBelowCentre();
-                for (std::size_t i = 0; i < text.size();)
+                ClipFade fade;
+                if (clipped && atlas_.refined())
                 {
-                    const auto* g = atlas_.find(c.style, nextCodepoint(text, i));
-                    if (g == nullptr)
-                        continue;
-                    if (g->w != 0)
-                    {
-                        const float gx = std::round(pen + g->left) - shift, gy = std::round(baseline + g->top);
-                        const float gw = static_cast<float>(g->w), gh = static_cast<float>(g->h);
-                        const float x0 = clipped ? std::max(gx, clipLeft) : gx;
-                        const float x1 = clipped ? std::min(gx + gw, clipRight) : gx + gw;
-                        if (x1 > x0 && visible(x0, gy, x1, gy + gh))
-                        {
-                            const float u0 = (static_cast<float>(g->x) + x0 - gx) * aw;
-                            const float u1 = (static_cast<float>(g->x) + x1 - gx) * aw;
-                            const float v0 = static_cast<float>(g->y) * ah;
-                            quad(x0, gy, x1, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
-                        }
-                    }
-                    pen += g->advance + tracking;
+                    const float w = atlas_.measure(c.style, text, tracking);
+                    fade = ClipFade::of(clipLeft, clipRight, pen - shift, pen + w - shift, kClipFadeLpx * s);
                 }
+                atlas_.layout(c.style, text, pen, tracking, [&](const GlyphAtlas::Glyph& g, int x) noexcept {
+                    const float gx = static_cast<float>(x) - shift, gy = std::round(baseline + g.top);
+                    const float gw = static_cast<float>(g.w), gh = static_cast<float>(g.h);
+                    const float x0 = clipped ? std::max(gx, clipLeft) : gx;
+                    const float x1 = clipped ? std::min(gx + gw, clipRight) : gx + gw;
+                    if (x1 > x0 && visible(x0, gy, x1, gy + gh))
+                    {
+                        const float v0 = static_cast<float>(g.y) * ah;
+                        auto piece = [&](float a, float b) // a strip of the glyph, its ink weighed by the fade at each end
+                        {
+                            const float u0 = (static_cast<float>(g.x) + a - gx) * aw;
+                            const float u1 = (static_cast<float>(g.x) + b - gx) * aw;
+                            quad(a, gy, b, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0,
+                                 faded(c.argb, fade.at(a)), faded(c.argb, fade.at(b)));
+                        };
+                        if (! fade.any())
+                        {
+                            const float u0 = (static_cast<float>(g.x) + x0 - gx) * aw;
+                            const float u1 = (static_cast<float>(g.x) + x1 - gx) * aw;
+                            quad(x0, gy, x1, gy + gh, u0, v0, u1, v0 + gh * ah, 0, 0, 0, 0, 0, 0, c.argb);
+                            return;
+                        }
+                        // The fade is linear between these points (where each side's ramp ends, and where the two
+                        // ramps meet on a clip narrower than both): the colours interpolate exactly between them.
+                        float cuts[5] = {x0, fade.left + fade.width, fade.right - fade.width,
+                                         (fade.left + fade.right) * 0.5f, x1};
+                        std::sort(cuts + 1, cuts + 4);
+                        float a = x0;
+                        for (int k = 1; k < 5; ++k)
+                            if (cuts[k] > a && cuts[k] <= x1)
+                            {
+                                piece(a, cuts[k]);
+                                a = cuts[k];
+                            }
+                    }
+                });
                 continue;
             }
             const float x0 = ox + c.rect.x * s, y0 = oy + c.rect.y * s;
@@ -699,6 +878,11 @@ private:
     const hal::Gles2Api* api_ = nullptr;
     int w_ = 0, h_ = 0;
     unsigned program_ = 0, atlasTex_ = 0, imageTex_ = 0;
+    std::array<unsigned, 3> vbos_ {};
+    std::array<std::size_t, 3> vboCapacity_ {};
+    std::size_t vboIndex_ = 0;
+    unsigned indexBuffer_ = 0;
+    bool indexed_ = false, streamVertices_ = false;
     std::vector<Vertex> verts_;
     std::vector<Batch> batches_;
     const std::uint32_t* texPixels_ = nullptr; // what the image texture holds
@@ -710,11 +894,16 @@ private:
     unsigned backingFbo_ = 0, backingTex_ = 0, copyProgram_ = 0;
     bool backingTried_ = false, marqueeChecked_ = false;
     Backing backing_ = Backing::None;
-    std::array<std::size_t, base::kTracks + 2> marqueeIndices_{};
+    std::array<std::size_t, kMaxMarqueesOnTop> marqueeIndices_{};
     std::size_t marqueeCount_ = 0;
     long marqueePixels_ = 0;
     unsigned steadyScrollFrames_ = 0;
     FrameDamage damage_;
+    struct Uploads
+    {
+        std::size_t textureBytes = 0, vertexBytes = 0;
+        int textureAllocs = 0;
+    } uploads_; // the frame being rendered (FrameTiming's upload fields)
 };
 } // namespace
 

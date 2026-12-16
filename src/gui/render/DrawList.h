@@ -4,14 +4,13 @@
 //
 // Colours are 0xAARRGGBB with straight alpha (theme tokens). Text is UTF-8, positioned by its vertical centre line
 // like the mockups' dominant-baseline="middle": the alphabetic baseline sits half the style's
-// x-height below y. After reserve(), appending does not allocate.
+// x-height below y. That centres lowercase letters and leaves capitals and figures (most labels and every readout)
+// above the line, so a text that stands alone in a box is drawn at CapMid{the box's centre} instead: the middle of
+// its capitals. After reserve(), appending does not allocate.
 //
 // Damage (gui/render/Damage.h): a DrawList is always the whole frame; backends diff it against the previous frame and
 // redraw only what changed. invalidate()/invalidateAll() add explicit damage on top (the shell forwards Widget::dirty
 // rects, or forces a full redraw); clear() drops it with the commands.
-//
-// Square corners (setSquareCorners, a skin's choice, the HDSLAVE theme's): every rounded rectangle appended after it is
-// square, except a circle (a square rect with a radius of half its side or more: indicator dots, round knobs).
 //
 // Images (Op::Image, a CLAP plug-in's canvas, a skin's artwork): the list holds a pointer to the producer's Image,
 // which must stay as it is while a frame that names it is drawn. Its serial says when the pixels changed and its dirty
@@ -19,6 +18,9 @@
 // those.
 #pragma once
 
+#include "gui/ThemeTokens.h"
+
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -79,11 +81,53 @@ constexpr TextStyleId baseTextStyle(TextStyleId s) noexcept
     return i >= kBaseTextStyles ? static_cast<TextStyleId>(i - kBaseTextStyles) : s;
 }
 
+// A text's y given as the middle of its capitals and figures (DrawList::text). Use it for a label or a readout
+// centred in a box, a key or a row; a line set by its place in a stack of lines keeps the plain y.
+struct CapMid
+{
+    float y = 0;
+};
+
+// How far the capitals' middle lies above a text command's centre line, in lpx: half of Inter 4.1's cap height less
+// its x-height (1490 and 1118 of 2048 font units, in every weight) at the style's size.
+constexpr float capMidAboveCentre(TextStyleId style) noexcept
+{
+    constexpr float sizes[] = {tokens::caption.size,    tokens::label.size,  tokens::body.size,
+                               tokens::bodyStrong.size, tokens::title.size,  tokens::valueS.size,
+                               tokens::value.size,      tokens::valueL.size, tokens::display.size};
+    return sizes[static_cast<std::uint8_t>(baseTextStyle(style))] * ((1490.0f - 1118.0f) / 2048.0f / 2.0f);
+}
+
 // A horizontal text viewport, in canvas coordinates.
 struct TextClip
 {
     float left = 0, right = 0;
     bool active() const noexcept { return right > left; }
+};
+
+// A clipped text that runs on past an edge of its clip fades out over kClipFadeLpx inside that edge, so a name cut by
+// its room (SCROLL NAMES, before and while it scrolls) ends in a fade, not in half a letter. In surface pixels: the
+// clip's edges, the fade's width, and the sides the text runs past. at(x) weighs the column whose centre is at x.
+inline constexpr float kClipFadeLpx = 12.0f;
+struct ClipFade
+{
+    float left = 0, right = 0, width = 1;
+    bool fadeLeft = false, fadeRight = false;
+    // textLeft/textRight: where the text's pen starts and ends (scroll applied); it runs past a side by half a pixel.
+    static ClipFade of(float left, float right, float textLeft, float textRight, float width) noexcept
+    {
+        return {left, right, width, textLeft < left - 0.5f, textRight > right + 0.5f};
+    }
+    bool any() const noexcept { return fadeLeft || fadeRight; }
+    float at(float x) const noexcept
+    {
+        float f = 1;
+        if (fadeLeft)
+            f = std::min(f, (x - left) / width);
+        if (fadeRight)
+            f = std::min(f, (right - x) / width);
+        return std::clamp(f, 0.0f, 1.0f);
+    }
 };
 
 // A rectangle of image pixels.
@@ -123,6 +167,7 @@ struct DrawCmd
     float tracking = 0;                // Op::Text: extra lpx between adjacent glyphs
     TextClip textClip{};               // Op::Text: optional horizontal viewport
     int scrollPixels = 0;              // Op::Text: shift left after snapping glyphs to surface pixels
+    int scrollTravelPixels = 0;        // Op::Text: maximum shift when using the screen's shared scroll cycle
 };
 
 class DrawList
@@ -141,6 +186,7 @@ public:
         damage_.clear();
         damageAll_ = false;
         scrollingText_ = false;
+        maxTextScrollTravel_ = 0;
     }
 
     // Explicit damage in canvas lpx, redrawn even when the commands there did not change.
@@ -154,21 +200,28 @@ public:
     bool invalidatedAll() const noexcept { return damageAll_; }
 
     // Kept across clear(): the shell sets it at the start of every frame.
-    void setSquareCorners(bool square) noexcept { squareCorners_ = square; }
-    bool squareCorners() const noexcept { return squareCorners_; }
     void setClassicText(bool classic) noexcept { classicText_ = classic; }
     bool scrollingText() const noexcept { return scrollingText_; }
+    int maxTextScrollTravel() const noexcept { return maxTextScrollTravel_; }
+    void setSharedTextScrollOffset(int pixels) noexcept
+    {
+        if (maxTextScrollTravel_ == 0)
+            return;
+        for (auto& cmd : cmds_)
+            if (cmd.scrollTravelPixels > 0)
+                cmd.scrollPixels = std::min(pixels, cmd.scrollTravelPixels);
+    }
 
     void fill(RectF r, std::uint32_t argb, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, false, r, corner(r, radius), 0, argb, 0,
+            cmds_.push_back({DrawCmd::Op::Fill, Align::Left, TextStyleId::Body, false, r, radius, 0, argb, 0,
                              0, nullptr});
     }
     void stroke(RectF r, std::uint32_t argb, float width, float radius = 0)
     {
         if ((argb >> 24) != 0)
-            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, false, r, corner(r, radius), width,
+            cmds_.push_back({DrawCmd::Op::Stroke, Align::Left, TextStyleId::Body, false, r, radius, width,
                              argb, 0, 0, nullptr});
     }
     // `img` scaled into r; only argb's alpha is used (the opacity). An image without pixels draws nothing.
@@ -179,10 +232,12 @@ public:
             cmds_.push_back({DrawCmd::Op::Image, Align::Left, TextStyleId::Body, false, r, 0, 0, argb, 0, 0, &img});
     }
     void text(float x, float yCentre, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
-              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false)
+              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false,
+              int scrollTravelPixels = 0)
     {
         marquee = marquee && clip.active();
         scrollingText_ |= marquee;
+        maxTextScrollTravel_ = std::max(maxTextScrollTravel_, scrollTravelPixels);
         const auto offset = static_cast<std::uint32_t>(text_.size());
         text_.insert(text_.end(), utf8.begin(), utf8.end());
         cmds_.push_back({DrawCmd::Op::Text,
@@ -198,24 +253,28 @@ public:
                          nullptr,
                          tracking,
                          clip,
-                         scrollPixels});
+                         scrollPixels,
+                         scrollTravelPixels});
+    }
+
+    // The same with y as the middle of the text's capitals and figures (CapMid).
+    void text(float x, CapMid mid, Align align, TextStyleId style, std::uint32_t argb, std::string_view utf8,
+              float tracking = 0, TextClip clip = {}, int scrollPixels = 0, bool marquee = false)
+    {
+        text(x, mid.y + capMidAboveCentre(style), align, style, argb, utf8, tracking, clip, scrollPixels, marquee);
     }
 
     std::span<const DrawCmd> commands() const noexcept { return cmds_; }
     std::string_view textOf(const DrawCmd& c) const noexcept { return {text_.data() + c.textOffset, c.textLength}; }
 
 private:
-    float corner(RectF r, float radius) const noexcept
-    {
-        return squareCorners_ && ! (r.w == r.h && 2 * radius >= r.w) ? 0.0f : radius;
-    }
     std::vector<DrawCmd> cmds_;
     std::vector<char> text_;
     std::vector<RectF> damage_;
     bool damageAll_ = false;
-    bool squareCorners_ = false;
     bool classicText_ = false;
     bool scrollingText_ = false;
+    int maxTextScrollTravel_ = 0;
 };
 
 // Decodes one UTF-8 code point and advances i; invalid bytes decode as U+FFFD.

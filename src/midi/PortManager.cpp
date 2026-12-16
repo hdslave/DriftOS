@@ -1,5 +1,7 @@
 #include "midi/PortManager.h"
 
+#include "base/Limits.h"
+
 #include "base/os/Poller.h"
 #include "base/os/Time.h"
 #include "base/threads/Spawn.h"
@@ -80,6 +82,7 @@ base::Result<void> PortManager::attach(int slot, std::unique_ptr<hal::MidiPort> 
     s->port = std::move(port);
     // A new producer / consumer on the slot's queues (the previous threads are gone).
     hub_.releasePort(slot);
+    hub_.bumpGeneration(slot); // tag the new reader's very first message with the new connection
     MergeMsg stale {};
     for (auto& q : (*merge_)[static_cast<std::size_t>(slot)])
     {
@@ -114,7 +117,6 @@ base::Result<void> PortManager::attach(int slot, std::unique_ptr<hal::MidiPort> 
     }
     slots_[static_cast<std::size_t>(slot)] = std::move(s);
     updateMask();
-    hub_.bumpGeneration(slot); // the engine ends what it had sounding on the slot
     return {};
 }
 
@@ -315,6 +317,8 @@ void PortManager::writerLoop(Slot& s) noexcept
     {
         // The engine's messages, on the published time anchor.
         const auto anchor = hub_.anchor();
+        const auto droppedBefore = s.writer.dropped();
+        std::uint32_t externalPrograms = 0;
         MidiOutEvent e;
         while (hub_.popOut(s.index, e))
         {
@@ -341,7 +345,10 @@ void PortManager::writerLoop(Slot& s) noexcept
                     }
                     const MergeMsg& mm = held[i];
                     if (! mm.sysex)
-                        s.writer.pushMerged(mm.timeNs, {mm.bytes.data(), mm.size});
+                    {
+                        if (s.writer.pushMerged(mm.timeNs, {mm.bytes.data(), mm.size}) && (mm.bytes[0] & 0xf0) == 0xc0)
+                            externalPrograms |= 1u << (mm.bytes[0] & (base::kMidiChannels - 1));
+                    }
                     else
                     {
                         if (sysexOwner >= 0 && sysexOwner != static_cast<int>(i))
@@ -359,6 +366,10 @@ void PortManager::writerLoop(Slot& s) noexcept
 
         const std::int64_t now = base::os::monotonicNs();
         const std::int64_t next = s.writer.service(now, *s.port);
+        if (s.writer.dropped() != droppedBefore)
+            externalPrograms = UINT16_MAX; // evictions can remove bank select as well as the PC
+        if (externalPrograms != 0)
+            hub_.forgetOutputPrograms(s.index, externalPrograms);
         s.written.store(s.writer.written(), std::memory_order_relaxed);
         s.bytesOut.store(s.writer.bytesWritten(), std::memory_order_relaxed);
         s.late.store(s.writer.late(), std::memory_order_relaxed);

@@ -1,20 +1,23 @@
 #include "edit/UndoStack.h"
 
-#include <limits>
 #include <utility>
 
 namespace edit
 {
-void UndoStack::push(std::unique_ptr<Command> inverse) { push(std::move(inverse), state_); }
+void UndoStack::push(std::unique_ptr<Command> inverse)
+{
+    if (! inverse)
+        return;
+    closeGroup(std::move(inverse), state_);
+    touch();
+}
 
-void UndoStack::push(std::unique_ptr<Command> inverse, std::uint64_t restores)
+void UndoStack::closeGroup(std::unique_ptr<Command> inverse, std::uint64_t restores)
 {
     if (! inverse)
         return;
     clearRedo();
-    // A push without a time never coalesces with the next edit.
-    pushEntry(undo_, std::move(inverse), restores, -std::numeric_limits<double>::infinity(), false);
-    state_ = nextState_++;
+    pushEntry(undo_, std::move(inverse), restores, 0.0, true);
     enforceCap(true);
 }
 
@@ -26,12 +29,23 @@ bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
     if (! undo_.empty())
     {
         Entry& top = undo_.back();
-        if (! top.sealed && nowMs - top.lastMs <= kCoalesceWindowMs && top.cmd->absorbs(*inverse))
+        if (! top.sealed)
         {
-            top.lastMs = nowMs;
-            state_ = nextState_++; // the model changed: a checkpoint taken before this edit is left behind
-            enforceCap(true);
-            return true;
+            const bool absorbed = nowMs - top.lastMs <= kCoalesceWindowMs && top.cmd->absorbs(*inverse);
+            const bool merged = ! absorbed && top.cmd->merge(*inverse);
+            if (absorbed || merged)
+            {
+                if (merged)
+                {
+                    const std::size_t after = top.cmd->sizeBytes();
+                    bytes_ = bytes_ - top.bytes + after;
+                    top.bytes = after;
+                }
+                top.lastMs = nowMs;
+                state_ = nextState_++; // the model changed: a checkpoint taken before this edit is left behind
+                enforceCap(true);
+                return true;
+            }
         }
     }
     pushEntry(undo_, std::move(inverse), state_, nowMs, false);

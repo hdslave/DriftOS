@@ -1,19 +1,17 @@
-// Fork-join for the track render (plan §7.3): the audio thread hands one part of step 9 to the `dsp` helper thread,
-// renders the other part itself, then joins. The helper's loop runs on a thread the app spawns (base::threads, role
-// dsp: core 2, FIFO); the engine never creates threads. Without a helper (dsp_threads = 0, or before it started) run()
-// does both parts on the calling thread — the result is identical either way (the parts write disjoint state; the
-// caller sums after the join in a fixed order).
+// Two-way track render. The audio thread publishes a mask and renders its own tracks, then takes back any
+// unclaimed tracks. It waits only for work the helper has already claimed. The caller sums in track order.
+// The owner detaches and stops the helper only after the device callback has stopped.
 //
-//   hand-off   job, context and mask are written, then `go_` is incremented (release) and the helper woken (futex,
-//              base/os/WaitWord: one syscall, never blocks). The helper runs job(ctx, maskB), stores `done_ = go_`
-//              (release) and wakes the caller.
-//   join       the caller spins a bounded number of loads on `done_` (the helper usually finishes within the caller's
-//              own part), then sleeps on the word until it changes. No std::atomic::wait (GCC's spin-yield), no
-//              condition variable (plan §7.2).
-//
-// Threads: run() on the audio thread only (one caller); workerLoop() on the helper only; stop() from the owner, after
-// which workerLoop() returns and the owner joins its thread.
+// run(): the helper claims maskB one bit at a time, lowest first; the caller renders maskA, then takes back what the
+// helper has not started, in one call.
+// share(): the helper renders `pinned` first, in one call; then both threads claim the bits of `shared`, lowest first,
+// `width` at a time, until none is left: neither waits while the other has work it could take. The caller takes the
+// pinned work only as a whole, only after its own and the shared work, and only if the helper has not started it (a
+// late wake): the pinned bits are always rendered in one call on one thread. A bit is any unit of work the job knows
+// (engine/mix/TrackSlot numbers its tracks heaviest first).
 #pragma once
+
+#include "base/rt/TimingHistogram.h"
 
 #include <atomic>
 #include <cstdint>
@@ -24,32 +22,73 @@ class ForkJoin
 {
 public:
     using Job = void (*)(void* ctx, std::uint32_t mask) noexcept;
-    static constexpr int kSpinLoads = 4096; // ≈ a few µs on the A9 before the join sleeps
+    static constexpr auto kBusy = std::uint32_t {1} << 31; // separate from the track mask
 
     ForkJoin() = default;
     ForkJoin(const ForkJoin&) = delete;
-    ForkJoin& operator= (const ForkJoin&) = delete;
+    ForkJoin& operator=(const ForkJoin&) = delete;
 
-    // ---- the helper thread ----
-    void workerLoop() noexcept;
-    // ---- the owner (message thread) ----
-    void stop() noexcept;                                      // workerLoop() returns; joins are then local
+    void workerLoop() noexcept; // helper only
+    void stop() noexcept; // owner, after audio stops
     bool hasWorker() const noexcept { return worker_.load(std::memory_order_acquire); }
+    void setTiming(bool enabled) noexcept { timing_ = enabled; } // before starting
 
-    // ---- audio thread ----
-    // job(ctx, maskB) on the helper (or here without one), job(ctx, maskA) here; returns when both are done.
+    // Audio thread. wake() may also be called early; the bell alone never publishes work.
+    void wake() noexcept;
     void run(Job job, void* ctx, std::uint32_t maskA, std::uint32_t maskB) noexcept;
+    // mine, pinned and shared are disjoint and leave kBusy clear; width is 1 or 2. Without a helper the caller renders
+    // all of it in one call.
+    void share(Job job, void* ctx, std::uint32_t mine, std::uint32_t pinned, std::uint32_t shared, int width) noexcept;
 
-    std::uint64_t forks() const noexcept { return forks_; }  // blocks handed to the helper
-    std::uint64_t sleeps() const noexcept { return sleeps_; } // joins that had to sleep
+    // Caller thread, or after audio stops.
+    std::uint64_t forks() const noexcept { return forks_; }
+    std::uint64_t sleeps() const noexcept { return sleeps_; }
+    // run(): the bits taken back; share(): the shared bits the caller took.
+    std::uint64_t takebacks() const noexcept { return takebacks_; }
+    // share() calls with pinned work, and those in which the caller rendered it because the helper had not started.
+    std::uint64_t pinnedForks() const noexcept { return pinnedForks_; }
+    std::uint64_t pinnedTakebacks() const noexcept { return pinnedTakebacks_; }
+    const base::rt::TimingHistogram& waits() const noexcept { return waits_; }
+    std::uint64_t renderedTracks() const noexcept { return renderedTracks_; } // bits, after joining the helper
+    // Wake-ups that found no track to render after the helper's short wait: against forks(), how often the wake at
+    // the start of a block came too early to be a head start (after joining the helper).
+    std::uint64_t idleWakes() const noexcept { return idleWakes_; }
+
+    // The pinned bits the caller may take from the word `work`: all of them while every one is unclaimed (the helper
+    // has not started), otherwise none.
+    static constexpr std::uint32_t reclaimablePinned(std::uint32_t work, std::uint32_t pinned) noexcept
+    {
+        return pinned != 0 && (work & pinned) == pinned ? pinned : 0u;
+    }
 
 private:
-    alignas(64) std::atomic<std::uint32_t> go_ {0};
-    alignas(64) std::atomic<std::uint32_t> done_ {0};
+    void join() noexcept;
+    static std::uint32_t lowest(std::uint32_t bits, int width) noexcept
+    {
+        const auto first = bits & (0u - bits);
+        if (width < 2)
+            return first;
+        const auto rest = bits ^ first;
+        return first | (rest & (0u - rest));
+    }
+
+    static constexpr int kSpinLoads = 256;
+    static constexpr int kEarlyLoads = 512;
+    alignas(64) std::atomic<std::uint32_t> bell_ {0};
+    alignas(64) std::atomic<std::uint32_t> state_ {0}; // unclaimed tracks and the helper's in-flight bit
     alignas(64) Job job_ = nullptr;
     void* ctx_ = nullptr;
-    std::uint32_t mask_ = 0;
+    // How the helper claims (share()): written before the work is published, read by the helper before its claim. A
+    // helper held up past the end of a fork can read the next fork's values for a word the CAS then rejects, or for
+    // the same word of the next fork: either way it only changes how many bits it takes at once. The caller uses its
+    // own copy of pinned, and takes the pinned bits only while all of them are unclaimed.
+    std::atomic<std::uint32_t> pinned_ {0};
+    std::atomic<int> width_ {1};
     std::atomic<bool> worker_ {false}, stop_ {false};
-    std::uint64_t forks_ = 0, sleeps_ = 0;
+    bool timing_ = false;
+    std::uint64_t forks_ = 0, sleeps_ = 0, takebacks_ = 0, pinnedForks_ = 0, pinnedTakebacks_ = 0;
+    base::rt::TimingHistogram waits_;
+    alignas(64) std::uint64_t renderedTracks_ = 0; // helper thread only
+    std::uint64_t idleWakes_ = 0;                  // helper thread only
 };
 } // namespace engine::parallel

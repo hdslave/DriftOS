@@ -556,6 +556,21 @@ void SecondaryBridge::collectInputs(const float** engineIn, int numIn) const noe
     }
 }
 
+std::uint32_t SecondaryBridge::routedOutputs(int first, int count) const noexcept
+{
+    if (active_ == nullptr || lost() || stopRequested_.load(std::memory_order_acquire) ||
+        ! playArmed_.load(std::memory_order_acquire))
+        return 0;
+    std::uint32_t mask = 0;
+    for (int c = 0; c < config_.deviceOutputs; ++c)
+    {
+        const int index = active_->outputs[static_cast<std::size_t>(c)].engineOutput - first;
+        if (index >= 0 && index < count)
+            mask |= 1u << index;
+    }
+    return mask;
+}
+
 void SecondaryBridge::endPeriod(const float* const* engineOut, int numOut, int frames) noexcept
 {
     frames = std::clamp(frames, 0, kMaxPeriod);

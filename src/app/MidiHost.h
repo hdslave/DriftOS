@@ -18,8 +18,9 @@
 //              input tap takes, for the AUDIO IN sync and AUDIO INPUT BPM alike, whatever the SYNC SOURCE.
 //
 // Open: OUTPUT LATENCY (midi.outLatency) is not applied — the writers use the device's measured lead (plan §9.1);
-// LINK SETTING (Ableton Link) does not exist. Controller ports (setTapped) bypass the engine's MIDI IN. Message
-// thread only; the port and listener threads are the modules'.
+// ABLETON LINK (midi.syncSource 4, app/LinkSync) scans running IPv4 interfaces; LINK SETTING is its start/stop.
+// Controller ports (setTapped) bypass the engine's MIDI IN. Message thread only; the port and listener threads are the
+// modules'.
 #pragma once
 
 #include "app/AudioBeatSync.h"
@@ -46,6 +47,7 @@ class CommandBus;
 namespace hal
 {
 class MidiSystem;
+class Network;
 }
 
 namespace app
@@ -60,9 +62,10 @@ public:
     static constexpr int kSlots = midi::PortManager::kSlots;
     static constexpr double kRescanMs = 2000.0;
 
-    // `bus`: the document's (the project's MIDI settings); null = the project's defaults.
+    // `bus`: the document's (the project's MIDI settings); null = the project's defaults. `network`: the platform's,
+    // for ABLETON LINK's routes and USB driver report (null = the system's interfaces).
     MidiHost(hal::MidiSystem& system, EngineHost& engine, const base::threads::ThreadMap& map,
-             SettingsValues& settings, const edit::CommandBus* bus);
+             SettingsValues& settings, const edit::CommandBus* bus, hal::Network* network = nullptr);
     ~MidiHost();
     MidiHost(const MidiHost&) = delete;
     MidiHost& operator= (const MidiHost&) = delete;
@@ -99,6 +102,7 @@ public:
         int dinPort = 0, usbPort = 1;           // MidiSyncPorts
         int clockLoss = 0;
         bool clockWhileStopped = false;
+        bool inToMidiTracks = true; // MIDI IN TO MIDI TRACKS
         midi::Routing routing {};
         midi::OwnOutput own {};
         std::array<bool, kSlots> portIn {};
@@ -115,7 +119,7 @@ public:
     std::uint64_t posts() const noexcept { return posts_; } // engine messages sent so far
 
 private:
-    void attachSlot(int slot);
+    void attachSlot(int slot, bool retry = false);
     void apply(const Config& c);
     void remember();
 
@@ -123,6 +127,7 @@ private:
     EngineHost& engine_;
     SettingsValues& settings_;
     const edit::CommandBus* bus_;
+    hal::Network* network_;
     std::unique_ptr<midi::PortManager> ports_;
     std::unique_ptr<pdjl::ProDjLinkListener> pdjl_;
     std::unique_ptr<AudioBeatSync> audio_;

@@ -87,7 +87,15 @@ Poly shape(const EnvelopeModel& m, RectF plot)
         return poly;
     }
     const float xr = X(holdEnd(m) + m.releaseS);
-    if (m.r == EnvCurve::Curve && xr - xh > 4) // kit mock: Q(xh + 60, bottom − 20) at a 585 lpx release
+    if (m.modulation)
+    {
+        for (int i = 1; i <= 40; ++i)
+        {
+            const float t = static_cast<float>(i) / 40;
+            poly.add(std::lerp(xh, xr, t), bottom - plot.h * std::pow(0.001f, t));
+        }
+    }
+    else if (m.r == EnvCurve::Curve && xr - xh > 4) // kit mock: Q(xh + 60, bottom − 20) at a 585 lpx release
     {
         const float cx = xh + (xr - xh) * 0.103f, cy = bottom - (bottom - top) * 0.053f;
         for (int i = 1; i <= 40; ++i)
@@ -197,7 +205,10 @@ void handle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view letter
 {
     const auto& p = ctx.palette;
     dl.fill(r, p.surface3, tk::radiusXs);
-    dl.text(r.x + 14, r.y + (inf ? 11 : 15), Align::Centre, TextStyleId::Label, p.text1, letter);
+    if (inf)
+        dl.text(r.x + 14, r.y + 11, Align::Centre, TextStyleId::Label, p.text1, letter);
+    else
+        dl.text(r.x + 14, CapMid{r.y + 14}, Align::Centre, TextStyleId::Label, p.text1, letter);
     if (inf)
         dl.text(r.x + 14, r.y + 22, Align::Centre, TextStyleId::Caption, p.text2, "\xE2\x88\x9E");
     if (focused)
@@ -229,7 +240,7 @@ float EnvelopeEditor::fitWindow(const EnvelopeModel& m) noexcept
     return std::ceil(target / 5.0f - 1e-3f) * 5.0f;
 }
 
-RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h, bool separateHandles) noexcept
+RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h) noexcept
 {
     const float right = kPlot.right() - 56; // INFINITY handles sit at x 1176
     switch (h)
@@ -241,8 +252,8 @@ RectF EnvelopeEditor::handleRect(const EnvelopeModel& m, int h, bool separateHan
         const float left = (m.holdInf ? right : xOf(m, holdEnd(m))) - 14;
         const float attackLeft = xOf(m, m.attackS) + 2;
         // Keep both 28 lpx handles and their 12 lpx touch margins apart when the stages coincide.
-        constexpr float touchWidth = 28 + 2 * 12;
-        const bool stacked = separateHandles && std::abs(left - attackLeft) < touchWidth;
+        constexpr float touchWidth = 28 + 2 * kHandleMargin;
+        const bool stacked = std::abs(left - attackLeft) < touchWidth;
         return {left, kPlot.y + 4 + (stacked ? touchWidth : 0), 28, 28};
     }
     default:
@@ -284,13 +295,17 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
             std::snprintf(lab, sizeof lab, "%d ms", static_cast<int>(std::lround(s * 1000)));
         else
             std::snprintf(lab, sizeof lab, "%g s", static_cast<double>(std::round(s * 10) / 10));
-        dl.text(xx, plot.bottom() + 24, Align::Centre, p.hdslave ? TextStyleId::Body : TextStyleId::Caption,
-                p.hdslave ? p.text2 : p.text3, lab);
+        // The last label ends at the plot's edge: centred on its tick it ran past the panel's.
+        dl.text(xx, plot.bottom() + 24, k == 5 ? Align::Right : Align::Centre, // lint-ok: the last of the six ticks
+                p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3, lab);
     }
     draw::hline(dl, plot.x, plot.right(), plot.bottom(), p.borderStrong);
     char vel[8];
-    std::snprintf(vel, sizeof vel, "%d", m.velocity);
-    dl.text(plot.x - 8, plot.y + 4, Align::Right, TextStyleId::Caption, p.text3, vel);
+    if (m.modulation)
+        std::snprintf(vel, sizeof vel, "%+d", m.velocity);
+    else
+        std::snprintf(vel, sizeof vel, "%d", m.velocity);
+    dl.text(plot.x - 4, plot.y + 4, Align::Right, TextStyleId::Caption, p.text3, vel); // three figures in the gutter
 
     const auto poly = shape(m, plot);
     const auto fill = theme::withOpacity(m.colour, 0.12f);
@@ -301,7 +316,7 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         if (y < plot.bottom() - 0.5f)
             dl.fill({x, y, 2, plot.bottom() - y}, fill);
     }
-    stroke(dl, poly, p.hdslave ? 2.6f : 2.0f, m.colour);
+    stroke(dl, poly, p.driftos ? 2.6f : 2.0f, m.colour);
     if (m.gate && ! m.holdInf) // GATE: dashed "pad release" marker at the end of hold
     {
         Poly marker;
@@ -322,9 +337,9 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         const float y = yAt(poly, x);
         dl.fill({x - 7, y - 7, 14, 14}, p.playhead, 7);
     }
-    handle(dl, ctx, handleRect(m, 0, p.hdslave), "A", false, m.activeHandle == 0);
-    handle(dl, ctx, handleRect(m, 1, p.hdslave), "H", m.holdInf, m.activeHandle == 1);
-    handle(dl, ctx, handleRect(m, 2, p.hdslave), "R", m.releaseInf, m.activeHandle == 2);
+    handle(dl, ctx, handleRect(m, 0), "A", false, m.activeHandle == 0);
+    handle(dl, ctx, handleRect(m, 1), "H", m.holdInf, m.activeHandle == 1);
+    handle(dl, ctx, handleRect(m, 2), m.modulation ? "D" : "R", m.releaseInf, m.activeHandle == 2);
 }
 
 void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext&, RectF r, const EnvelopeModel& m)

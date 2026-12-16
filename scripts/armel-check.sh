@@ -4,27 +4,63 @@
 # with the sysroot's own glibc. The kernel is the host's, so kernel-version specifics (3.0.101) are not covered.
 #
 #   scripts/armel-check.sh [toolchain image]      default: sp16-toolchain:v2-gcc13
+#   scripts/armel-check.sh [toolchain image] --smoke    after scripts/unit-build.sh
+# Smoke mode checks the packaged executable's command-line entry point and runs selected OS tests and the i.MX6 suite.
 set -euo pipefail
 image=${1:-sp16-toolchain:v2-gcc13}
+mode=${2:-}
+if [[ -n "$mode" && "$mode" != --smoke ]] || [[ $# -gt 2 ]]; then
+  echo "usage: $0 [toolchain image] [--smoke]" >&2
+  exit 2
+fi
 root=$(cd "$(dirname "$0")/.." && pwd)
-docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" "$image" sh -ec '
+docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e CHECK_MODE="$mode" "$image" sh -ec '
   trap "chown -R \$HOST_UID:\$HOST_GID build/armel-headless" EXIT
   cmake --preset armel-headless >/dev/null
-  cmake --build --preset armel-headless
-  sh toolchain/check-glibc.sh build/armel-headless/src/app/hdslaveos-sp16 build/armel-headless/tests/tests_*[!.cmake] \
-    build/armel-headless/tests/golden/tests_golden
   command -v qemu-arm >/dev/null || { apt-get update >/dev/null && apt-get install -y --no-install-recommends qemu-user >/dev/null; } # images before v2
+  export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=/opt/sp16/sysroot
+  if [ "$CHECK_MODE" = --smoke ]; then
+    unit=deliverables/unit-armel/driftos
+    test -x "$unit" || { echo "Run scripts/unit-build.sh first" >&2; exit 1; }
+    export QEMU_CPU=cortex-a9
+    sysroot=/opt/sp16/sysroot
+    qemu-arm -L "$sysroot" "$unit" --help >/tmp/driftos-unit-help.txt
+    grep "^usage: driftos " /tmp/driftos-unit-help.txt
+
+    cmake --build --preset unit-armel --parallel 2 --target test_deck_audio
+    timeout 15 qemu-arm -L "$sysroot" build/unit-armel/test_deck_audio
+
+    cmake --build --preset armel-headless --parallel 4 --target tests_base_os tests_platform_imx6 sp16_example_synth
+    scan_dir=$(mktemp -d)
+    mkdir "$scan_dir/Plugins"
+    cp build/armel-headless/tests/clap-fixtures/sp16_example_synth.clap "$scan_dir/Plugins/"
+    XDG_CACHE_HOME="$scan_dir/cache" qemu-arm -L "$sysroot" "$unit" --clap-scan "$scan_dir/Plugins" >"$scan_dir/result"
+    grep -F "1 usable plug-ins, 1 probed now" "$scan_dir/result"
+
+    os_tests=build/armel-headless/tests/tests_base_os
+    panel_tests=build/armel-headless/tests/tests_platform_imx6
+    sh toolchain/check-glibc.sh "$os_tests" "$panel_tests"
+    qemu-arm -L "$sysroot" "$os_tests" "InputFile:*,OpenDirectory:*,Fpu:*"
+    qemu-arm -L "$sysroot" "$panel_tests"
+    exit 0
+  fi
+  cmake --build --preset armel-headless
+  sh toolchain/check-glibc.sh build/armel-headless/src/app/driftos
   status=0
   ulimit -c 0 # the crash-isolation tests crash a probe on purpose: no qemu core files in the tree
-  # The CLAP scanner tests spawn the probe as a child: under qemu-user it runs through the emulator.
-  export FREESP16_QEMU=$(command -v qemu-arm) FREESP16_QEMU_SYSROOT=/opt/sp16/sysroot
   # tests_golden runs every committed golden case bit-exact (parity) on the NEON build.
   for t in build/armel-headless/tests/tests_* build/armel-headless/tests/golden/tests_golden; do
     case "$t" in *.cmake) continue;; esac
+    sh toolchain/check-glibc.sh "$t"
     printf "%-48s " "$t"
     qemu-arm -L /opt/sp16/sysroot "$t" >/tmp/out.txt 2>&1 && grep -E "^(All tests passed|test cases:)" /tmp/out.txt || { status=1; cat /tmp/out.txt; }
   done
-  qemu-arm -L /opt/sp16/sysroot build/armel-headless/src/app/hdslaveos-sp16 --run_seconds=1 --audio_device=null | tail -1
+  if qemu-arm -L /opt/sp16/sysroot build/armel-headless/src/app/driftos --run_seconds=1 --audio_device=null >/tmp/out.txt 2>&1; then
+    tail -1 /tmp/out.txt
+  else
+    cat /tmp/out.txt
+    status=1
+  fi
   # Project open/save under emulation (not the A9 timing: the unit measures that, HIL), the round trip on the ABI.
   qemu-arm -L /opt/sp16/sysroot build/armel-headless/tests/bench_project 1 /tmp/bench || status=1
   # The FX and engine benches on the ABI (smoke: timings under qemu are relative only; the unit enforces, HIL).

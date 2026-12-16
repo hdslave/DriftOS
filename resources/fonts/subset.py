@@ -12,13 +12,12 @@ Inputs (checked by SHA-256; download them yourself from the projects' GitHub rel
 
 Outputs (committed):
   resources/fonts/Inter-{Light,Regular,Medium,SemiBold}.subset.ttf   weights 300/400/500/600 of the token styles;
-      Light and Medium carry only the value styles (tokens.json: value-s/value/value-l 500, display 300, all "tnum",
-      font.feature.values "tnum, ss01"), so tnum + ss01 are frozen into their cmap: digits are tabular open digits
-      without any shaping at run time (the glyph atlas rasterises one code point at a time).
+      Light and Medium use the open digit shapes from ss01. Numeric styles become tabular in the atlas, so
+      the same face can still use proportional figures in a name or label.
   resources/fonts/JetBrainsMono-Regular.subset.ttf                   debug readouts (02-tokens.md font.family.mono)
   resources/fonts/DejaVuSans-Symbols.subset.ttf                      fallback for the UI symbols Inter lacks
 Subsets keep the code points of src/gui/render/Charset.h (printable ASCII, Latin-1, Latin Extended-A and the UI's
-symbols); hinting and OpenType layout tables are dropped (the atlas builder rasterises outlines and does no shaping).
+symbols). Inter keeps Latin kerning for the offline atlas builder. Other layout features and hinting are dropped.
 After a font change the glyph atlases (resources/atlas/README.md) must be rebuilt.
 OFL 1.1 (Inter, JetBrains Mono: no Reserved Font Name) and the Bitstream Vera terms (DejaVu: the name contains neither
 "Bitstream" nor "Vera") allow these modified versions; the licences are next to the files.
@@ -81,16 +80,18 @@ def freeze(font, tags):
                         table.cmap[cp] = mapping[g]
 
 
-def make_subset(raw, cps, out, frozen=()):
+def make_subset(raw, cps, out, frozen=(), kerning=False):
     font = TTFont(io.BytesIO(raw), recalcTimestamp=False)  # reproducible bytes
     if frozen:
         freeze(font, frozen)
     have = font.getBestCmap()
     keep = [c for c in cps if c in have]
     options = subset.Options()
-    options.layout_features = []
+    options.layout_features = ["kern"] if kerning else []
     options.hinting = False
-    options.drop_tables += ["GSUB", "GPOS", "GDEF", "kern", "STAT", "DSIG", "meta", "gasp"]
+    options.drop_tables += ["GSUB", "STAT", "DSIG", "meta", "gasp"]
+    if not kerning:
+        options.drop_tables += ["GPOS", "GDEF", "kern"]
     options.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]
     options.notdef_outline = True
     sub = subset.Subsetter(options)
@@ -110,9 +111,9 @@ def main():
     cps = charset()
     covered = set()
     outs = []
-    for weight, frozen in (("Light", ("ss01", "tnum")), ("Regular", ()), ("Medium", ("ss01", "tnum")), ("SemiBold", ())):
+    for weight, frozen in (("Light", ("ss01",)), ("Regular", ()), ("Medium", ("ss01",)), ("SemiBold", ())):
         out = FONTS / f"Inter-{weight}.subset.ttf"
-        got = make_subset(read_zip(inter_zip, f"extras/ttf/Inter-{weight}.ttf"), cps, out, frozen)
+        got = make_subset(read_zip(inter_zip, f"extras/ttf/Inter-{weight}.ttf"), cps, out, frozen, kerning=True)
         covered |= got
         outs.append((f"inter{weight}", out))
     out = FONTS / "JetBrainsMono-Regular.subset.ttf"

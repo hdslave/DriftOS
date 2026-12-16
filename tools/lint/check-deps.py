@@ -14,7 +14,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 
-L0_4 = ["base", "hal", "dsp", "model", "params", "fx", "engine", "edit", "audio", "midi", "sync", "plugin", "services"]
+L0_4 = ["base", "hal", "dsp", "presets", "model", "params", "fx", "engine", "edit", "audio", "midi", "sync", "plugin", "services"]
 
 # module → modules it may include (besides itself). "base/os" is the OS boundary inside base.
 RULES = {
@@ -22,6 +22,7 @@ RULES = {
     "base": ["base"],
     "hal": ["base"],
     "dsp": ["base"],
+    "presets": ["base"],
     "model": ["base"],
     "params": ["base", "model"],
     "fx": ["base", "dsp", "params"],
@@ -30,7 +31,7 @@ RULES = {
     "audio": ["base", "hal", "dsp", "engine"],
     "midi": ["base", "hal", "engine"],
     "sync": ["base", "hal", "engine"],
-    "plugin": ["base", "hal", "engine"],
+    "plugin": ["base", "hal", "engine", "presets"],
     "services": ["base", "hal", "model", "params", "edit", "dsp"],
     "domain": L0_4,
     "surface": ["base", "hal", "domain"],
@@ -58,6 +59,8 @@ def module_of(rel: str) -> str:
 
 
 def allowed(src_module: str, target: str) -> bool:
+    if target.startswith("deck/"):
+        return src_module == "platform/imx6"
     # platform/shared is OS-neutral: it never includes its OS sub-folders.
     if src_module == "platform/shared" and target.startswith("platform/shared/linux"):
         return False

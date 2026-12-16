@@ -25,11 +25,17 @@
 // the voice's lane of the engine's StretcherBank (timeRatio = sampleBpm / projectBpm, pitch ±12 st). Without a lane
 // (no bank, backend "none") or while the governor holds new MASTER TEMPO notes, MASTER TEMPO plays as RESAMPLE; a
 // start beyond the block's priming budget waits for the next block. A stretched note's retrigger fade is rendered
-// ahead into the stretch tail (the stretcher cannot be shared with a tail head).
+// ahead into the stretch tail (the stretcher cannot be shared with a tail head). GRAIN (engine/voice/ResynthStage.h)
+// moves the main head at the note's rate (as OFF) without reading it and renders a grain cloud of the region; WAVE
+// leaves the head where the note began (LOOP, REVERSE and the region's end do not apply: the envelope or a stop ends
+// the note) and plays the track's wavetable (setWaveTable) at the note's rate. Their retrigger fade is rendered ahead
+// into the stage's tail the same way.
 #pragma once
 
+#include "dsp/stretch/ScratchScrubber.h"
 #include "engine/Block.h"
 #include "engine/mod/ModValue.h"
+#include "engine/voice/ResynthStage.h"
 #include "engine/voice/VoiceHead.h"
 #include "engine/voice/stretch/VoiceStretch.h"
 
@@ -62,7 +68,7 @@ public:
     void prepare(double sampleRate, int maxBlock);
 
     // ---- audio thread, block start ----
-    void setSample(const SampleBuffer*) noexcept; // retains the new buffer, releases the old one
+    void setSample(const SampleBuffer*, bool keepVoice = false) noexcept; // the sounding head owns its own buffer
     // Track exchange (SampleInstrument::exchange): the two voices swap everything they play and hold, references
     // included (nothing is retained or released); each keeps its stretcher lane (StretcherBank::exchangeLanes).
     void exchange(TrackVoice& o) noexcept;
@@ -73,6 +79,19 @@ public:
     void stopPlayback(bool loopsOnly) noexcept;            // block start, before new triggers
     void setModCents(int source, float cents) noexcept;   // ModSource index
     void setPitchModulation(const mod::ModValue& modulation) noexcept { pitchModulation_ = modulation; }
+    // The mod matrix's value for GRAIN knob `knob` (0–5: JITTER … SPREAD), applied where the note reads it.
+    void setGrainModulation(int knob, const mod::ModValue& modulation) noexcept
+    {
+        resynth_.setModulation(knob, modulation);
+    }
+    // … for WAVE knob `knob` (0–5: POSITION … TONE; FRAME SIZE is never modulated).
+    void setWaveModulation(int knob, const mod::ModValue& modulation) noexcept
+    {
+        resynth_.setWaveModulation(knob, modulation);
+    }
+    // The track's WAVE table in the current scene (null = none yet; the engine's, never freed while set here).
+    void setWaveTable(const wave::WaveTable* table) noexcept { resynth_.setTable(table); }
+    const mod::ModValue& pitchModulation() const noexcept { return pitchModulation_; } // the UI's heard PITCH
     float modCents(int source) const noexcept;
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
     // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.
@@ -90,12 +109,16 @@ public:
 
     // Writes 64 frames of the main voice (pre-envelope) to dst, adds the faded tails into tail.
     void render(float* dstL, float* dstR, float* tailL, float* tailR) noexcept;
+    bool scratchEngaged() const noexcept { return scratchInput_.active; }
+    void setScratch(bool active, float pos01, bool contact, bool hold, bool direct) noexcept;
 
     // ---- state ----
-    bool active() const noexcept // anything sounding
+    bool active() const noexcept { return main_.active || tailsActive(); }
+    bool tailsActive() const noexcept
     {
-        return main_.active || tail_.active || cut_.active || stretch_.tailActive();
+        return tail_.head.active || cut_.head.active || stretch_.tailActive() || resynth_.tailActive();
     }
+    bool hasPendingEvents() const noexcept { return numEvents_ != 0 || deferred_; }
     bool mainActive() const noexcept { return main_.active; }
     bool deferred() const noexcept { return deferred_; } // a MASTER TEMPO start waits for this block's render
     bool stretching() const noexcept { return stretch_.active(); }            // the main note runs a stretcher
@@ -104,6 +127,7 @@ public:
     std::int64_t position() const noexcept;        // main voice frame, −1 when idle (PLY-045)
     float playPosition() const noexcept;           // position / sample frames (0–1), −1 when idle (PlayheadFeed)
     const SampleBuffer* sample() const noexcept { return sample_; }
+    const ResynthStage& resynth() const noexcept { return resynth_; } // the GRAIN / WAVE note (waveform marks)
     int fadeFrames() const noexcept { return fadeFrames_; } // 2 ms at the engine rate
 
 private:
@@ -131,7 +155,21 @@ private:
     InterpolatorKind quality_ = InterpolatorKind::Hermite4;
     const SampleBuffer* sample_ = nullptr; // the track's buffer (one reference)
 
-    Head main_, tail_, cut_;
+    struct ScratchFade
+    {
+        std::array<float, 2> from {};
+        int remaining = 0;
+        void start(const std::array<float, 2>& sample) noexcept;
+        void apply(float* const out[2], int frames) noexcept;
+    };
+    struct Tail
+    {
+        Head head;
+        dsp::stretch::ScratchScrubber scrubber;
+        ScratchFade scratchFade;
+    };
+    Head main_;
+    Tail tail_, cut_;
     PlaybackParams note_ {};  // the sounding note's parameters (with its locks)
     std::array<float, static_cast<int>(ModSource::Count)> mod_ {};
     mod::ModValue pitchModulation_ {};
@@ -142,6 +180,17 @@ private:
     int numEvents_ = 0;
 
     stretch::VoiceStretch stretch_;
+    ResynthStage resynth_;                     // GRAIN, WAVE
+    dsp::stretch::ScratchScrubber scrubber_;
+    struct ScratchInput
+    {
+        float position = 0;
+        bool active = false, contact = false, hold = false, direct = false;
+    } scratchInput_;
+    std::array<float, 2> lastMainSample_ {};
+    ScratchFade scratchFade_;
+    bool resumeStretch_ = false;
+    void updateScratch() noexcept;
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step
     bool deferred_ = false;                    // a MASTER TEMPO start waits for the next block's priming budget

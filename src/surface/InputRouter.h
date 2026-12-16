@@ -16,8 +16,8 @@
 //
 // Direct pads (setDirectPads; the app's when the panel runs the pads' fast path, domain/PadTriggers): the reader thread
 // played a pad already, so the surface posts no note for it (it still selects, flashes, solos, …), and keeps the
-// engine's pads silent while a pad means something else (PATTERN held, a screen that takes the pads). MIDI sources
-// (hal::kSourceMidi and up) never take the fast path.
+// engine's pads silent while a pad means something else (PATTERN or TRACK held, TRACK mode at SILENT without SHIFT,
+// a screen that takes the pads). MIDI sources (hal::kSourceMidi and up) never take the fast path.
 //
 // frame() runs the timed parts once per UI frame (PAD MODE SELECT RESPONSE, USB STOP's 2 s hold, the selection made
 // on the screen reaching the engine); lamps() fills a lamp frame (surface/LampModel). Message thread.
@@ -47,12 +47,17 @@ struct SurfaceOptions
 {
     domain::PadFeel feel {};
     double modeHoldMs = 0;  // PAD MODE SELECT RESPONSE: 0 IMMEDIATELY, 1000 OVER 1sec
+    bool silentTrack = false; // TRACK MODE: false STANDARD, true SILENT (surface::PadModes::setSilentTrack)
     int preCountBars = 0;   // PRE-COUNT
     LampBrightness brightness = LampBrightness::Normal;
     // MUTE LED BRIGHTNESS: a muted pad's lamp level (surface::mutedPadLevel), 0 = off.
     std::uint8_t mutedPadLevel = 0;
+    base::SequenceFollow sequenceFollow = base::SequenceFollow::Auto;
+    bool motionStepLeds = false; // MOTION STEP LEDS: dim white for motion on steps without a note
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
+    int stripRepeatZones = 0; // REPEAT ZONES (model::ribbon::RepeatZones), for the panel lamps
+    domain::PressureFeel pressureFeel {}; // AFTERTOUCH FEEL: SENSITIVITY, CURVE, THRESHOLD of the pad pressure
 };
 
 // What the lamps need of the engine beyond the model (the app fills it from the engine feed).
@@ -62,9 +67,13 @@ struct LampFeed
     int playStep = -1;      // 0-based step of the current pattern, −1 = not playing
     double beatPhase = 0.0; // 0…1 within the beat
     bool afsActive = false; // the analog filter's ACTIVE (red)
-    bool afsOver = false;   // its OVER (amber): the drive output above +5.1 dBFS
+    bool afsOver = false;   // its OVER (amber): the filter input (ACTIVE off: the master) above +5.1 dBFS
     int scaleScene = -1, scaleTrack = -1;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
+    std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
+    std::optional<std::uint8_t> scratchStripLeds {};
+    bool usbMounted = false;
+    bool usbBusy = false;
 };
 
 class InputRouter
@@ -72,6 +81,7 @@ class InputRouter
 public:
     static constexpr double kSafeEjectHoldMs = 2000.0;    // USB STOP held (BM)
     static constexpr double kBootmenuExitHoldMs = 1500.0; // SHIFT + USB STOP held (livesp16)
+    static constexpr double kBackExitHoldMs = 2000.0;     // SHIFT + BACK
 
     InputRouter(domain::Performer& perf, ShellPort& shell);
 
@@ -81,6 +91,7 @@ public:
     void setDirectPads(bool on) noexcept;
     bool directPads() const noexcept { return direct_; }
     void frame(double nowMs);
+    void setPlayStep(int step) noexcept { steps_.setPlayStep(step); }
     void lamps(LampFrame& f, const LampFeed& feed, double nowMs) const;
 
     // One line per decision (emulator traces), e.g. "SURFACE chord shift+scene -> sceneManager (freesp16)".
@@ -96,6 +107,7 @@ public:
 private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
+    void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
     APP_PRINTF_FORMAT(2, 3) void trace(const char* fmt, ...) const;
@@ -106,6 +118,7 @@ private:
     StepKeys steps_;
     EncoderAccel accel_;
     SurfaceOptions options_ {};
+    std::array<std::uint16_t, 256> capturedPads_ {}; // presses owned by the foreground editor until release
     std::uint32_t shellStepKeys_ = 0; // deliver releases to the shell for the step presses it received
     bool shift_ = false;
     bool direct_ = false;
@@ -113,5 +126,7 @@ private:
     bool ejected_ = false;
     double bootmenuExitDownMs_ = -1; // SHIFT + USB STOP held since, −1 = up
     bool bootmenuExited_ = false;
+    std::optional<hal::ControlEvent> pendingBack_;
+    double backExitDownMs_ = -1; // both SHIFT and BACK down
 };
 } // namespace surface

@@ -11,12 +11,18 @@ namespace
 {
 using model::ampenv::EnvStage;
 
-std::int32_t framesOf(double seconds, double sampleRate) noexcept
+std::int32_t framesOf(double seconds, double sampleRate, bool tiesToEven = false) noexcept
 {
     if (std::isinf(seconds))
         return AmpEnvTables::kInfinite;
-    const double f = std::floor(seconds * sampleRate + 0.5);
-    return f > 2.0e9 ? 2000000000 : static_cast<std::int32_t>(f);
+    const double frames = seconds * sampleRate;
+    if (frames >= 2.0e9)
+        return 2000000000;
+    if (! tiesToEven)
+        return static_cast<std::int32_t>(std::floor(frames + 0.5));
+    const auto whole = static_cast<std::int32_t>(frames);
+    const double fraction = frames - whole;
+    return whole + (fraction > 0.5 || (fraction == 0.5 && whole % 2 != 0));
 }
 
 double rhoFor(std::int32_t frames, double residual) noexcept
@@ -24,15 +30,15 @@ double rhoFor(std::int32_t frames, double residual) noexcept
     return frames > 0 ? std::exp(std::log(residual) / static_cast<double>(frames)) : 0.0;
 }
 
-AmpEnvTables::Segment attackSegment(double seconds, double sampleRate) noexcept
+AmpEnvTables::Segment attackSegment(double seconds, double sampleRate, bool tiesToEven = false) noexcept
 {
-    const auto n = framesOf(seconds, sampleRate);
+    const auto n = framesOf(seconds, sampleRate, tiesToEven);
     return {n, rhoFor(n, AmpEnvTables::kAttackResidual)};
 }
 
-AmpEnvTables::Segment releaseSegment(double seconds, double sampleRate) noexcept
+AmpEnvTables::Segment releaseSegment(double seconds, double sampleRate, bool tiesToEven = false) noexcept
 {
-    auto n = framesOf(seconds, sampleRate);
+    auto n = framesOf(seconds, sampleRate, tiesToEven);
     if (n != AmpEnvTables::kInfinite && n < AmpEnvTables::kDeclickFrames)
         n = AmpEnvTables::kDeclickFrames;
     return {n, n == AmpEnvTables::kInfinite ? 1.0 : rhoFor(n, AmpEnvTables::kReleaseResidual)};
@@ -56,8 +62,10 @@ void AmpEnvTables::prepare(double sampleRate) noexcept
             releaseSegment(model::ampenv::envSecondsExact(EnvStage::Release, idx, false, 120.0), sampleRate_);
         const auto stockSeconds = model::ampenv::envSecondsExact(EnvStage::Hold, idx, false, 120.0, true);
         stockSeconds_[idx] = stockSeconds;
-        stockHold_[idx] = framesOf(stockSeconds, sampleRate_);
-        stockRelease_[idx] = releaseSegment(stockSeconds, sampleRate_);
+        stockAttackSeconds_[idx] = model::ampenv::envSecondsExact(EnvStage::Attack, idx, false, 120.0, true);
+        stockAttack_[idx] = attackSegment(stockAttackSeconds_[idx], sampleRate_, true);
+        stockHold_[idx] = framesOf(stockSeconds, sampleRate_, true);
+        stockRelease_[idx] = releaseSegment(stockSeconds, sampleRate_, true);
     }
     bpm_ = 0.0;
     setTempo(120.0);
@@ -81,10 +89,14 @@ bool AmpEnvTables::setTempo(double bpm) noexcept
     return true;
 }
 
-AmpEnvTables::Segment AmpEnvTables::attack(std::uint8_t index, bool sync) const noexcept
+AmpEnvTables::Segment AmpEnvTables::attack(std::uint8_t index, bool sync, bool stockTiming) const noexcept
 {
     if (index > model::ampenv::kMaxFiniteIndex)
         index = model::ampenv::kMaxFiniteIndex;
+    if (stockTiming)
+        return sync ? attackSegment(stockAttackSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)),
+                                    sampleRate_, true)
+                    : stockAttack_[index];
     return sync ? syncAttack_[static_cast<std::size_t>(model::ampenv::syncStep(index))] : attack_[index];
 }
 
@@ -93,7 +105,7 @@ std::int32_t AmpEnvTables::hold(std::uint8_t index, bool sync, bool stockTiming)
     if (index >= model::ampenv::kInfinityIndex)
         return kInfinite;
     if (stockTiming)
-        return sync ? framesOf(stockSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)), sampleRate_)
+        return sync ? framesOf(stockSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)), sampleRate_, true)
                     : stockHold_[index];
     return sync ? syncHold_[static_cast<std::size_t>(model::ampenv::syncStep(index))] : hold_[index];
 }
@@ -103,7 +115,7 @@ AmpEnvTables::Segment AmpEnvTables::release(std::uint8_t index, bool sync, bool 
     if (index >= model::ampenv::kInfinityIndex)
         return release_[model::ampenv::kInfinityIndex];
     if (stockTiming)
-        return sync ? releaseSegment(stockSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)), sampleRate_)
+        return sync ? releaseSegment(stockSeconds_[index] * (120.0 / std::clamp(bpm_, 20.0, 999.0)), sampleRate_, true)
                     : stockRelease_[index];
     return sync ? syncRelease_[static_cast<std::size_t>(model::ampenv::syncStep(index))] : release_[index];
 }

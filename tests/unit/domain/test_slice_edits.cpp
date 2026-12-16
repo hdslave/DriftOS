@@ -4,6 +4,7 @@
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -21,6 +22,29 @@ model::SliceSettings& slices(edit::CommandBus& bus, int scene, int track)
         .slices;
 }
 } // namespace
+
+TEST_CASE("AUTO SLICE remaps step locks and keeps colors on the same boundary", "[slice][auto-slice]")
+{
+    edit::CommandBus bus;
+    auto& slice = slices(bus, 0, 0);
+    slice.gridCount = 4;
+    slice.gridStart = 100;
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 0, 3, 500));
+    const edit::StepAt step {base::SceneIndex{0}, base::PatternIndex{0}, base::TrackIndex{0}, 0};
+    REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(step, model::LockSlot::Slice,
+                                                           edit::SetStepLock::Lock{3.0})));
+    const auto& locks = bus.project().scenes[0].patterns[0].locks;
+    const std::array<std::int64_t, 3> starts {100, 215, 345};
+    CHECK(sl::changedSliceLocks(bus.project(), 0, 0, starts, 500) == 1);
+    REQUIRE(sl::applyGrid(bus, 0, 0, starts, 500));
+    CHECK(sl::slicePoints(slice, 500).start(2) == 345);
+    CHECK(sl::colourOverride(slice, 0) == 3);
+    REQUIRE(locks.size() == 1);
+    CHECK(locks[0].value == 2.0);
+    REQUIRE(bus.undo());
+    CHECK(locks[0].value == 3.0);
+    CHECK(sl::slicePoints(slice, 500).start(3) == 400);
+}
 
 TEST_CASE("domain: slice points of a grid with moved and added points", "[domain][slice]")
 {
@@ -81,16 +105,34 @@ TEST_CASE("domain: SET SLICE edits are undoable and keep slices non-empty", "[do
     CHECK(sl::editedPoints(slices(bus, 1, 3)) == 0);
     CHECK_FALSE(sl::setArea(bus, 1, 3, 9, kFrames)); // clamps to the one area it has: no change
     CHECK(slices(bus, 1, 3).windowOffset == 0); // 16 slices: one area
-    CHECK(sl::setCount(bus, 1, 3, 64));
+    CHECK(sl::setCount(bus, 1, 3, 64, kFrames));
     CHECK(slices(bus, 1, 3).gridCount == 64);
     CHECK(sl::setArea(bus, 1, 3, 3, kFrames));
     CHECK(slices(bus, 1, 3).windowOffset == 3);
-    CHECK_FALSE(sl::setCount(bus, 1, 3, 64)); // no change
+    CHECK_FALSE(sl::setCount(bus, 1, 3, 64, kFrames)); // no change
 
     while (bus.undo())
     {
     }
     CHECK(slices(bus, 1, 3) == before);
+}
+
+TEST_CASE("domain: rebuilding the slice grid starts from the current first cut", "[domain][slice]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 1600;
+    CHECK(sl::movePoint(bus, 0, 0, 0, 80, frames));
+    CHECK(sl::setCount(bus, 0, 0, 4, frames));
+    auto points = sl::slicePoints(slices(bus, 0, 0), frames);
+    REQUIRE(points.count == 4);
+    CHECK(points.start(0) == 80);
+    CHECK(points.start(1) == 460);
+    CHECK(points.start(3) == 1220);
+    CHECK(sl::movePoint(bus, 0, 0, 0, 100, frames));
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 460);
+    CHECK(bus.undo());
+    CHECK(bus.undo());
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 100);
 }
 
 TEST_CASE("domain: an imported slice area positions the pads one slice at a time", "[domain][slice]")
@@ -130,4 +172,87 @@ TEST_CASE("domain: a coarse slice move lands on the nearest zero crossing within
     slices(bus, 0, 0).gridCount = 2; // points 0 and 1000
     CHECK(sl::movePoint(bus, 0, 0, 1, 990, kFrames, buf.get()));
     CHECK(sl::slicePoints(slices(bus, 0, 0), kFrames).start(1) == 1010);
+}
+
+TEST_CASE("domain: slice 1's start moves; the table plays slice 1 from it and GRID SLICE keeps it", "[domain][slice][slice1]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 16000;
+    CHECK(sl::movePoint(bus, 0, 0, 0, 700, frames)); // SET SLICE START (or POSITION) on slice 1
+    auto points = sl::slicePoints(slices(bus, 0, 0), frames);
+    REQUIRE(points.count == 16);
+    CHECK(points.start(0) == 700);
+    CHECK(points.start(1) == 1000); // the other slices stay
+    CHECK_FALSE(sl::canDelete(slices(bus, 0, 0), 0, frames)); // slice 1 is never deleted
+    // The engine's table: pad 1 in SLICE mode and a step's slice-1 lock play [700, 1000).
+    auto table = sl::buildTable(slices(bus, 0, 0), frames);
+    CHECK(table.region(0) == model::slice::SliceRegion {700, 1000});
+    CHECK(sl::movePoint(bus, 0, 0, 0, 5000, frames)); // never past slice 2's start
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 999);
+
+    // GRID SLICE keeps the moved start and slices only what follows it.
+    CHECK(sl::movePoint(bus, 0, 0, 0, 800, frames));
+    CHECK(sl::setCount(bus, 0, 0, 4, frames));
+    points = sl::slicePoints(slices(bus, 0, 0), frames);
+    REQUIRE(points.count == 4);
+    CHECK(points.start(0) == 800);
+    CHECK(points.start(1) == 800 + (frames - 800) / 4);
+    CHECK(points.end(3) == frames);
+    CHECK(sl::buildTable(slices(bus, 0, 0), frames).region(0) == model::slice::SliceRegion {800, 4600});
+    // ADD SLICE and DELETE SLICE on later slices keep it.
+    CHECK(sl::addPoint(bus, 0, 0, 2000, frames));
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 800);
+    CHECK(sl::deletePoint(bus, 0, 0, 1, frames));
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 800);
+    // START back to 0, then GRID SLICE: whole-file equal slices again.
+    CHECK(sl::movePoint(bus, 0, 0, 0, 0, frames));
+    CHECK(sl::setCount(bus, 0, 0, 16, frames));
+    CHECK(slices(bus, 0, 0).gridStart == 0);
+    CHECK(slices(bus, 0, 0).grids.empty());
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 1000);
+}
+
+TEST_CASE("domain: a stock boundary table that starts after frame 0 is slice 1's start", "[domain][slice][slice1]")
+{
+    // What the stock importer stores for boundaries 1000 / 5000 / 9000 / end 12000 (nGrids 3): every grid point moved.
+    edit::CommandBus bus;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 3;
+    s.grids = {0, 1000, 1, 5000, 2, 9000};
+    constexpr std::int64_t frames = 12000;
+    const auto points = sl::slicePoints(s, frames);
+    REQUIRE(points.count == 3);
+    CHECK(points.start(0) == 1000);
+    CHECK(sl::buildTable(s, frames).region(0) == model::slice::SliceRegion {1000, 5000});
+    CHECK(sl::setCount(bus, 0, 0, 2, frames)); // GRID SLICE from the imported start
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(0) == 1000);
+    CHECK(sl::slicePoints(slices(bus, 0, 0), frames).start(1) == 6500);
+}
+
+TEST_CASE("domain: slice colours follow cuts through add, delete, undo and reset", "[slice][colour]")
+{
+    edit::CommandBus bus;
+    auto& s = slices(bus, 0, 0);
+    constexpr int frames = 4000;
+    s.gridCount = 4;
+    s.gridStart = 100;
+    s.padOffset = 0;
+    CHECK(sl::sliceColour(s, 2) == 2);
+    CHECK_FALSE(sl::setSliceColour(bus, 0, 0, 4, 5, frames));
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 1, 7, frames));
+    REQUIRE(sl::addPoint(bus, 0, 0, 400, frames));
+    CHECK(sl::colourOverride(s, 1) == -1);
+    CHECK(sl::colourOverride(s, 2) == 7);
+    REQUIRE(sl::deletePoint(bus, 0, 0, 1, frames));
+    CHECK(sl::colourOverride(s, 1) == 7);
+    REQUIRE(bus.undo());
+    CHECK(sl::colourOverride(s, 2) == 7);
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 2, -1, frames));
+    CHECK(s.colours.empty());
+    CHECK(s.padOffset == 0);
+    CHECK(s.gridStart == 100);
+
+    bus.setGuard([](const edit::Command&) { return true; });
+    CHECK_FALSE(sl::setSliceColour(bus, 0, 0, 2, 7, frames));
+    CHECK(s.colours.empty());
 }

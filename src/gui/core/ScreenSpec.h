@@ -44,6 +44,7 @@ struct RailItemSpec
     std::string_view label;
     std::string_view opens {};
     std::string_view binds {};
+    bool selectorFocusable = true;
 };
 struct StripSpec
 {
@@ -52,6 +53,9 @@ struct StripSpec
     std::uint8_t groupMask = 0;
     std::array<std::string_view, base::kKnobs> shiftColumns {};
     std::string_view shiftTab {};
+    // Bit n: SHIFT column n repeats column n and SHIFT turns it finely (a plug-in's knob with no SHIFT control of its
+    // own, as on a plug-in instrument's page). Without it a SHIFT page column turns at its usual step.
+    std::uint8_t shiftFine = 0;
 };
 struct ScreenSpec
 {
@@ -63,6 +67,8 @@ struct ScreenSpec
     StripSpec strip;
     std::string_view meter {};
     std::string_view featureFlag {};
+    // HOME, TRACK SETTING and MIXER align their first key and breadcrumb with the pad grid.
+    bool alignToPads = false;
 };
 
 class ScreenRegistry

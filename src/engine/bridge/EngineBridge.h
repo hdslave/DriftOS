@@ -60,6 +60,9 @@ public:
 
     // ---- message thread (single producer) ----
     bool post(const EngineMsg& m) noexcept;
+    // Reserve room for the end message so a partially queued load cannot leave bank/program output suspended.
+    bool beginProjectPrograms() noexcept;
+    bool finishProjectPrograms(int scene, int pattern, bool perPattern) noexcept;
     bool setParam(params::ParamId id, base::Scope scope, float value) noexcept
     {
         return post(ParamMsg {id, scope, value});
@@ -82,7 +85,8 @@ public:
     // Refcounted objects (a CaptureHub: destroy = its release).
     bool installRaw(InstallKind kind, int scene, int index, const void* object, void (*destroy)(const void*) noexcept) noexcept;
     // A sample for (scene, track): retained here, adopted by the engine (null = clear the slot).
-    bool installSample(int scene, int track, const dsp::SampleBuffer* buffer) noexcept;
+    bool installSample(int scene, int track, const dsp::SampleBuffer* buffer, bool keepVoice = false,
+                       float sampleBpm = 0.0f) noexcept;
     // Tracks `a` and `b` of `scene` exchanged (bridge/TrackExchange.h; the bundle's scene names the scene). False =
     // the queue is full (the bundle is freed here).
     bool installTrackExchange(std::unique_ptr<TrackExchange> exchange) noexcept;
@@ -94,7 +98,8 @@ public:
     bool prefetchFx(int slot, int type);
     // D7: prefetchFx for every slot of a scene's FX (before its install or a switch to it). Returns the number sent.
     int prefetchFxScene(const fxbank::FxSlotState& scene);
-    // D7: posts the instances the slots wait for. Returns the number posted (collect() calls it).
+    // D7: posts the instances the slots wait for, and the RING spares the insert slots ask for (fx/FxProcessor.h
+    // spareWanted). Returns the number posted (collect() calls it).
     int serviceFx();
 
     // ---- any thread ----
@@ -109,6 +114,16 @@ public:
     std::uint64_t deferred() const noexcept { return deferred_.load(std::memory_order_relaxed); }  // kept for later
     std::uint64_t ignored() const noexcept { return ignored_.load(std::memory_order_relaxed); }    // no engine effect
     std::uint64_t engineBlock() const noexcept { return block_.load(std::memory_order_acquire); }
+    // The most messages applied in one block (one kept for the next block is not counted), the engine block (its
+    // blocks() then) of the last block that applied that many, and the blocks that applied kMaxPerBlock, the limit
+    // (more may have waited). They start in the block after the first block that finds the queue empty (budget
+    // left and nothing held): messages applied up to then (what was sent before the engine's first blocks, and
+    // anything sent while that drains) are left out, and what is sent later (a start-up's samples as they load
+    // included) is counted. countedFromBlock() is that first counted block, -1 until a block finds the queue empty.
+    std::int64_t countedFromBlock() const noexcept { return countedFrom_.load(std::memory_order_relaxed); }
+    std::uint32_t mostInOneBlock() const noexcept { return mostInOneBlock_.load(std::memory_order_relaxed); }
+    std::uint64_t mostAtBlock() const noexcept { return mostAtBlock_.load(std::memory_order_relaxed); }
+    std::uint64_t blocksAtLimit() const noexcept { return blocksAtLimit_.load(std::memory_order_relaxed); }
 
 private:
     struct Held
@@ -125,6 +140,7 @@ private:
     void applySwitch(Engine& e, const SwitchMsg& m) noexcept;
     void applyFx(Engine& e, const FxMsg& m) noexcept;
     bool swapHeld(Held& slot, const InstallMsg& m) noexcept; // retires the old object; false = retire queue full
+    bool postInstall(const InstallMsg& m) noexcept;
     static void freeMsg(const EngineMsg& m) noexcept;        // an install that never reached the engine
 
     Engine& engine_;
@@ -137,24 +153,44 @@ private:
     bool hasPending_ = false;
     notes::LiveNote pendingNote_ {};
     bool hasPendingNote_ = false;
+    bool counting_ = false; // the queue has emptied once: mostInOneBlock and blocksAtLimit count from the next block
     std::array<std::array<Held, base::kPatterns>, base::kScenes> patterns_ {};
     std::array<std::array<Held, base::kPatterns>, base::kScenes> motion_ {};
     std::array<std::array<Held, base::kTracks>, base::kScenes> slices_ {};
     std::array<std::array<Held, base::kTracks>, base::kScenes> instruments_ {};
+    std::array<std::array<Held, base::kTracks>, base::kScenes> waves_ {};
     std::array<std::array<Held, fxbank::kFxSlots>, base::kScenes> fxPlugins_{};
     Held hub_ {}, chain_ {}, arrangement_ {};
 
+    bool postingProjectPrograms_ = false; // message thread only
+
     // Message-thread side (D7): the last instance posted per slot, so a waiting slot is not sent one every collect().
+    // The guard ends when the engine has handled the instance (adopted or refused it: fxHandled_ counts the slot's
+    // instance messages in queue order, seq numbers them), so a type released and chosen again is sent at once; an
+    // instance the queue refused is sent again after kFxResendBlocks.
     struct FxSent
     {
         int type = -1;
         std::uint64_t block = 0;
+        std::uint64_t seq = 0;
     };
     static constexpr std::uint64_t kFxResendBlocks = 2048; // ≈ 3 s: a lost instance (queue full) is sent again
+    static constexpr std::uint64_t kFxNeverHandled = ~std::uint64_t {0};
     std::array<FxSent, fxbank::kFxSlots> fxSent_ {};
+    std::array<std::uint64_t, fxbank::kFxSlots> fxPosted_ {};               // message thread
+    std::array<std::atomic<std::uint64_t>, fxbank::kFxSlots> fxHandled_ {}; // audio thread writes
     bool sendFx(int slot, int type);
+    // RING spares, as for the instances; resent sooner (a spare that a type change made useless is not adopted).
+    static constexpr std::uint64_t kSpareResendBlocks = 64;
+    std::array<FxSent, fxbank::kInsertSlots> spareSent_ {};
+    bool sendSpare(int slot, int type);
 
     std::atomic<std::uint64_t> block_ {0};
     std::atomic<std::uint64_t> dropped_ {0}, applied_ {0}, deferred_ {0}, ignored_ {0};
+    std::atomic<std::int64_t> countedFrom_ {-1}; // the audio thread writes these four
+    std::atomic<std::uint32_t> mostInOneBlock_ {0};
+    std::atomic<std::uint64_t> mostAtBlock_ {0};
+    std::atomic<std::uint64_t> blocksAtLimit_ {0};
+    void countTaken(int taken) noexcept;
 };
 } // namespace engine::bridge

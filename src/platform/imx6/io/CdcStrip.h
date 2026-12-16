@@ -4,6 +4,7 @@
 // LEDs are panel lamps (strip.led.1…8 in the TX frame), so setLeds() has nothing to do here.
 #pragma once
 
+#include "base/os/Event.h"
 #include "base/os/Thread.h"
 #include "base/rt/SpscQueue.h"
 #include "base/threads/ThreadMap.h"
@@ -23,7 +24,7 @@ class CdcStrip final : public hal::Strip
 {
 public:
     CdcStrip(const base::threads::ThreadMap& map, std::string device = kStripDevice, IoctlFn ioctl = &systemIoctl,
-             int adoptFd = -1, std::function<void()> afterStart = {});
+             int adoptFd = -1, std::function<void()> afterStart = {}, base::os::Event* inputWake = nullptr);
     ~CdcStrip() override;
     CdcStrip(const CdcStrip&) = delete;
     CdcStrip& operator= (const CdcStrip&) = delete;
@@ -36,10 +37,12 @@ public:
 
 private:
     void run() noexcept;
+    void publish(const hal::StripEvent& event) noexcept;
 
     const base::threads::ThreadMap& map_;
     SpiDevice device_;
     std::function<void()> afterStart_;
+    base::os::Event* inputWake_;
     StripDecoder decoder_;
     base::rt::SpscQueue<hal::StripEvent, 256> queue_;
     base::os::Thread thread_;

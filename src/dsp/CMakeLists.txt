@@ -13,7 +13,9 @@ app_module(dsp
         stretch/GrainStretcher.cpp
         stretch/NoneStretcher.cpp
         stretch/PvocStretcher.cpp
+        stretch/ScratchScrubber.cpp
         stretch/StretchFft.cpp
         stretch/StretchKernels.cpp
+        stretch/TwoBandStretcher.cpp
         stretch/WsolaStretcher.cpp
     DEPS app::base)

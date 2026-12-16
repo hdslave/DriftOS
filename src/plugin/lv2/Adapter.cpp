@@ -188,6 +188,7 @@ public:
 
     ~Adapter() { deactivate(); }
     const clap_plugin_t* plugin() const noexcept { return &clap_; }
+    const Description& description() const noexcept { return desc_; }
 
 private:
     static Adapter& self(const clap_plugin_t* p) noexcept { return *static_cast<Adapter*>(p->plugin_data); }
@@ -877,7 +878,7 @@ base::Result<AdaptedPlugin> create(const std::string& bundle, const std::string&
                     return p.input && p.type == PortType::Sequence && p.time;
                 });
                 auto* adapter = new Adapter(std::move(*it), std::move(lib.value()), *descriptor, host);
-                return AdaptedPlugin{adapter->plugin(), receivesTransport};
+                return AdaptedPlugin{adapter->plugin(), receivesTransport, &adapter->description()};
             }
         }
     return R::failure("Could not load the LV2 descriptor", id);

@@ -27,6 +27,7 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     const float dim = m.muted ? 0.4f : 1.0f;
     const auto colour = theme::withOpacity(m.colour, dim);
+    const auto keys = m.muted ? theme::faded(p, dim) : p;
     for (int n = 1; n <= kStepsPerBar; ++n)
     {
         const auto r = cell(n);
@@ -34,12 +35,11 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const bool boxed = (n - 1) % 4 == 0; // 1, 5, 9, 13 (UID-751)
         if (boxed)
             dl.stroke({cx - 14, 174, 28, 20}, p.text2, 1, tk::radiusXs);
-        dl.text(cx, 184, Align::Centre, p.hdslave ? TextStyleId::Label : TextStyleId::Caption,
-                boxed ? p.text1 : p.text2, kNumbers[n - 1]);
+        dl.text(cx, CapMid{184}, Align::Centre, TextStyleId::Label, boxed ? p.text1 : p.text2, kNumbers[n - 1]);
         const bool target = (m.targets >> (n - 1) & 1u) != 0;
         if (target)
             dl.fill({r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.accentWeak, tk::radiusM);
-        dl.fill(r, theme::withOpacity(p.hdslave ? p.surface2 : p.surface3, dim), tk::radiusS);
+        draw::controlFace(dl, keys, r, keys.surface2, tk::radiusS);
         const auto& c = m.cells[static_cast<std::size_t>(n - 1)];
         // A locked step (any p-lock) in a lighter tint of the track colour, as on the step keys.
         const auto cellColour = c.locked ? theme::withOpacity(0xFF000000u | theme::lockedTint(m.colour), dim) : colour;
@@ -58,19 +58,29 @@ void StepGrid::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         case StepKind::Empty:
             break;
         }
-        if (p.hdslave && (c.kind == StepKind::Full || c.kind == StepKind::Half))
-            dl.fill({r.x + 1, r.bottom() - 4, r.w - 2, 3}, theme::withOpacity(p.bg, 0.4f * dim));
-        if (c.kind != StepKind::Empty && c.retrigCount > 1)
+        if (c.kind == StepKind::Full || c.kind == StepKind::Half)
+            dl.fill({r.x + 4, r.bottom() - 5, r.w - 8, 3}, theme::withOpacity(p.bg, 0.4f * dim), 1.5f);
+        // Only FULL fills the top half behind the count or slice number.
+        const auto topInk = c.kind == StepKind::Full ? theme::trackLabelInk(p) : p.text1;
+        if ((c.kind == StepKind::Full || c.kind == StepKind::Half) && c.retrigCount > 1)
         {
             char buf[16]; // lint-ok: text buffer size
             std::snprintf(buf, sizeof buf, "\xC3\x97%d", c.retrigCount);
-            dl.text(cx, r.y + 18, Align::Centre, TextStyleId::Caption, c.kind == StepKind::Param ? p.text1 : p.onAccent,
-                    buf);
+            dl.text(cx, r.y + (c.slice >= 0 ? 68 : 18), Align::Centre, TextStyleId::Caption,
+                    c.slice >= 0 ? theme::trackLabelInk(p) : topInk, buf);
         }
-        if (p.hdslave && boxed)
-            dl.fill({r.x - 3, r.y, 2, r.h}, p.text2);
+        if (c.slice >= 0)
+        {
+            char buf[16]; // lint-ok: text buffer size
+            std::snprintf(buf, sizeof buf, "%02d", c.slice + 1);
+            dl.text(cx, CapMid{r.y + 34}, Align::Centre, TextStyleId::ValueS, topInk, buf);
+        }
+        if ((m.outside >> (n - 1) & 1u) != 0) // POLYMETER: not in the track's loop
+            dl.fill(r, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
+        if (boxed)
+            dl.fill({r.x - 4, r.y + 8, 2, r.h - 16}, keys.text2, 1);
         if (n == m.playStep)
-            dl.stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, p.hdslave ? p.warn : p.playhead, 2, tk::radiusM);
+            dl.stroke({r.x - 3, r.y - 3, r.w + 6, r.h + 6}, p.driftos ? p.warn : p.playhead, 2, tk::radiusM);
         if ((m.heldSteps >> (n - 1) & 1u) != 0)
             draw::focusRing(dl, p, r, tk::radiusS);
     }

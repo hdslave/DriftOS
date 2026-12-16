@@ -38,6 +38,15 @@ int formatPan(const void*, float v, char* buf, int n) noexcept
     return put(buf, n, "%c%ld", p < 0 ? 'L' : 'R', p < 0 ? -p : p);
 }
 
+int formatMidiPan(const void* ctx, float v, char* buf, int n) noexcept
+{
+    return v < 0 ? put(buf, n, "--") : formatPan(ctx, v - 64.0f, buf, n);
+}
+int formatCcNumber(const void*, float v, char* buf, int n) noexcept
+{
+    return v < 0 ? put(buf, n, "OFF") : put(buf, n, "CC %ld", std::lround(v));
+}
+
 int formatPitch(const void*, float v, char* buf, int n) noexcept
 {
     if (std::fabs(v) < 0.05f)
@@ -52,11 +61,16 @@ template <env::EnvStage S> int formatEnv(const void*, float v, char* buf, int n)
     return env::formatEnvTime(S, env::clampIndex(S, v), false, buf, n);
 }
 
-int formatAmpDecay(const void*, float v, char* buf, int n) noexcept
+int formatDecayTime(const void* ctx, float v, char* buf, int n) noexcept
 {
     const double seconds = env::decaySeconds(static_cast<int>(std::lround(v)));
     if (seconds == 0.0)
-        return put(buf, n, "OFF");
+    {
+        const auto& spec = *static_cast<const params::ParamSpec*>(ctx);
+        if (spec.id == params::ParamId::EnvelopeModDecay)
+            return put(buf, n, "AMP");
+        return put(buf, n, spec.id == params::ParamId::EnvDecay ? "OFF" : "0 ms");
+    }
     return seconds < 1.0 ? put(buf, n, "%ld ms", std::lround(seconds * 1000.0)) : put(buf, n, "%.1f s", seconds);
 }
 
@@ -137,7 +151,11 @@ constexpr Override kOverrides[] = {
     {"env.attack", &formatEnv<env::EnvStage::Attack>},
     {"env.hold", &formatEnv<env::EnvStage::Hold>},
     {"env.release", &formatEnv<env::EnvStage::Release>},
-    {"env.decay", &formatAmpDecay},
+    {"env.decay", &formatDecayTime, false, "AMP DECAY"},
+    {"env.sustain", nullptr, false, "AMP SUSTAIN"},
+    {"lfo.envelopeAttack", &formatDecayTime},
+    {"lfo.envelopeHold", &formatDecayTime},
+    {"lfo.envelopeDecay", &formatDecayTime},
     {"env.velocitySensitive", nullptr, true},
     {"lfo.phase", &formatLfoPhase},
     {"lfo.speed", &formatLfoSpeed},
@@ -153,6 +171,22 @@ constexpr Override kOverrides[] = {
     {"midi.cc2.p4", nullptr, false, "PARAM 4"},
     {"midi.cc2.p5", nullptr, false, "PARAM 5"},
     {"midi.cc2.p6", nullptr, false, "PARAM 6"},
+    {"midi.cc3.p1", nullptr, false, "PARAM 1"}, // CC3 and CC4 caption as CC1 and CC2 do
+    {"midi.cc3.p2", nullptr, false, "PARAM 2"},
+    {"midi.cc3.p3", nullptr, false, "PARAM 3"},
+    {"midi.cc3.p4", nullptr, false, "PARAM 4"},
+    {"midi.cc3.p5", nullptr, false, "PARAM 5"},
+    {"midi.cc3.p6", nullptr, false, "PARAM 6"},
+    {"midi.cc4.p1", nullptr, false, "PARAM 1"},
+    {"midi.cc4.p2", nullptr, false, "PARAM 2"},
+    {"midi.cc4.p3", nullptr, false, "PARAM 3"},
+    {"midi.cc4.p4", nullptr, false, "PARAM 4"},
+    {"midi.cc4.p5", nullptr, false, "PARAM 5"},
+    {"midi.cc4.p6", nullptr, false, "PARAM 6"},
+    {"midi.mix.pan", &formatMidiPan},
+    {"midi.mixCc.volume", &formatCcNumber},
+    {"midi.mixCc.pan", &formatCcNumber},
+    {"midi.mixCc.send", &formatCcNumber},
     {"midi.length", &formatSteps},
     {"midi.note", nullptr, false, "NOTE 1"},
     {"midi.note2", nullptr, false, "NOTE 2"},
@@ -195,6 +229,8 @@ ColumnSpec make(const params::ParamSpec& s) noexcept
     c.coarseStep = static_cast<float>(s.coarseStep);
     c.fineStep = static_cast<float>(s.fineStep);
     c.ctx = &s;
+    if (s.id == params::ParamId::MidiMixVolume || s.id == params::ParamId::MidiMixPan || s.id == params::ParamId::MidiMixSend)
+        c.unsetOrigin = s.id == params::ParamId::MidiMixVolume ? 100.0f : s.id == params::ParamId::MidiMixPan ? 64.0f : 0.0f;
     const bool special = s.specialValue.has_value();
     if (s.type == ParamType::Enum || s.type == ParamType::Bool || s.type == ParamType::Note || special)
         c.format = &formatSpec;

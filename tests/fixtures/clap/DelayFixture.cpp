@@ -36,6 +36,7 @@ bool portGet(const clap_plugin_t*, std::uint32_t i, bool, clap_audio_port_info_t
 }
 const clap_plugin_audio_ports_t kPorts {portCount, portGet};
 const clap_plugin_latency_t kLatency {[](const clap_plugin_t*) { return kDelay; }};
+const clap_plugin_tail_t kTail {[](const clap_plugin_t*) -> std::uint32_t { return 0; }};
 
 clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
 {
@@ -52,7 +53,7 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr)
         }
         s.pos = (s.pos + 1) % kDelay;
     }
-    return CLAP_PROCESS_CONTINUE;
+    return CLAP_PROCESS_TAIL; // pure latency, no further tail
 }
 
 const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t*, const char* id)
@@ -78,6 +79,8 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t*, co
             return &kPorts;
         if (std::strcmp(ext, CLAP_EXT_LATENCY) == 0)
             return &kLatency;
+        if (std::strcmp(ext, CLAP_EXT_TAIL) == 0)
+            return &kTail;
         return nullptr;
     };
     s->plugin.on_main_thread = [](const clap_plugin_t*) {};

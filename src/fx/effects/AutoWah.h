@@ -43,9 +43,9 @@ private:
     bool dirty_ = true;
     // derived (when a knob changed)
     float sens_ = 1.0f, fLo_ = 200.0f, range_ = 3.5f, damp_ = 1.0f, gMax_ = 1.0f;
-    float atk_ = 0.0f, rel_ = 0.0f, fMax_ = 10584.0f;
+    float atk_ = 0.0f, rel_ = 0.0f, fMax_ = 10584.0f, invFs_ = 1.0f / 44100.0f;
     // state
     float env_ = 0.0f, b1l_ = 0.0f, b2l_ = 0.0f, b1r_ = 0.0f, b2r_ = 0.0f, lastF_ = 0.0f, lastG_ = 0.0f;
-    bool quiet_ = true;
+    bool quiet_ = true, gValid_ = false;
 };
 } // namespace fx

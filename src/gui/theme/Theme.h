@@ -1,8 +1,8 @@
 // The active theme: generated token constants (tools/gen/gen_theme.py <- resources/design/tokens.json and the app's
 // palettes in resources/design/app-tokens.json) plus the THEME choice and the motion helpers. Components reference
-// token names only (UID-050, UID-230); no colour, size or duration is written in a component. Dark and light are the
-// spec's palettes (UID-051, UID-017), HDSLAVE and SP-16 CLASSIC are the app's. The choice reaches every widget through
-// UiContext::palette, whose flags (Palette::classic, Palette::hdslave) select the geometry a skin draws. Ported from
+// token names only (UID-050, UID-230); no colour, size or duration is written in a component. DARK is the spec's palette
+// (UID-051, UID-017); LIGHT, DRIFTOS and SP-16 CLASSIC use the app's palettes. The choice reaches every widget through
+// UiContext::palette, whose flags select the face, typography and artwork for each skin. Ported from
 // v1 ui/theme/Theme.h.
 #pragma once
 
@@ -20,7 +20,7 @@ namespace tk = ::gui::tokens;
 
 inline const tk::Palette& palette(bool dark = true) noexcept
 {
-    return dark ? tk::dark : tk::light;
+    return dark ? tk::dark : tk::lightContrast;
 }
 
 inline const tk::Palette& palette(Skin skin) noexcept
@@ -28,14 +28,20 @@ inline const tk::Palette& palette(Skin skin) noexcept
     switch (skin)
     {
     case Skin::Light:
-        return tk::light;
-    case Skin::Hdslave:
-        return tk::hdslave;
+        return tk::lightContrast;
+    case Skin::DriftOS:
+        return tk::driftos;
     case Skin::Classic:
         return tk::classic;
     default:
         return tk::dark;
     }
+}
+
+// LIGHT uses dark lettering on pastel track plates, and white on their dark (empty) variants.
+inline std::uint32_t trackLabelInk(const tk::Palette& p, bool dim = false) noexcept
+{
+    return (dim != p.outlined) ? p.text1 : p.onAccent;
 }
 
 inline const tk::TextStyle& textStyle(TextStyleId id) noexcept
@@ -54,28 +60,33 @@ inline std::uint32_t trackColour(int track1Based, bool dim = false) noexcept
     return dim ? t.dim : t.base;
 }
 
-// The track colour as the palette draws it: the token colours (above) in the spec's palettes; in the Classic geometry
-// saturated strips for the same sixteen pad assignments, HDSLAVE's own sixteen inks in its skin. In pad order, each dim
-// variant at half brightness; the alpha follows the palette's (a faded screen).
+// The track colour as the palette draws it: token colours (above) in DARK and LIGHT, independent of geometry;
+// in SP-16 CLASSIC saturated strips for the same sixteen pad assignments, DRIFTOS's own sixteen inks in its skin. In
+// pad order, each dim variant at half brightness; the alpha follows the palette's (a faded screen).
+//
+// Every skin keeps PAD COLOR's order (RED, VERMILION, ORANGE … ROSE, Columns.cpp), which the pads' LEDs show too
+// (surface/LampRules.h): colour n is the same named colour in every theme, only its shade differs. DRIFTOS's inks
+// are the tokens' hues (tokens.json color.track.n.hue, within 0.5°) in its lighter pastel: OKLCH lightness 0.76–0.86,
+// near 0.80, with chroma up to 0.16 where sRGB allows.
 inline std::uint32_t trackColour(const tk::Palette& p, int track1Based, bool dim = false) noexcept
 {
-    if (! p.classic)
+    if (! p.customTrackColours)
         return trackColour(track1Based, dim);
     static constexpr std::uint32_t classicColours[] = {0xf04a3a, 0xf2672b, 0xf5822a, 0xf8a82c, 0xf6cd36, 0xe8e64b,
                                                        0xaeed4a, 0x60e05a, 0x24db98, 0x22ced7, 0x329eef, 0x657bef,
                                                        0x9365eb, 0xce52eb, 0xf14baf, 0xf33e75};
-    static constexpr std::uint32_t hdslaveColours[] = {0xd398ff, 0xcef855, 0xa69dff, 0xf08dda, 0x82baff, 0xff789f,
-                                                       0xb0e785, 0xda7cff, 0x76cdd7, 0xe1c783, 0xf594bc, 0x96d9c1,
-                                                       0x919fff, 0xff997b, 0xf582e9, 0xc1bbd4};
-    const auto c = (p.hdslave ? hdslaveColours : classicColours)[(track1Based - 1) & (base::kTracks - 1)];
+    static constexpr std::uint32_t driftosColours[] = {0xff8b7f, 0xff8d65, 0xff9440, 0xfea92f, 0xedb417, 0xd6bf1f,
+                                                       0xa6cf51, 0x66da85, 0x04e1b1, 0x03edf7, 0x62b9fe, 0x96acff,
+                                                       0xb89eff, 0xeb9afd, 0xfe8acf, 0xff869c};
+    const auto c = (p.driftos ? driftosColours : classicColours)[(track1Based - 1) & (base::kTracks - 1)];
     return (p.bg & 0xff000000u) | (dim ? ((c >> 1) & 0x007f7f7fu) : c);
 }
 
-// A track's marker beside other content (chips, frames, a ducker's source): the palette's ink in HDSLAVE, the token
+// A track's marker beside other content (chips, frames, a ducker's source): the palette's ink in DRIFTOS, the token
 // colour in every other skin (SP-16 Classic too: only its strips are saturated).
 inline std::uint32_t trackIndicator(const tk::Palette& p, int track1Based, bool dim = false) noexcept
 {
-    return p.hdslave ? trackColour(p, track1Based, dim) : trackColour(track1Based, dim);
+    return p.driftos ? trackColour(p, track1Based, dim) : trackColour(track1Based, dim);
 }
 
 // The panel's RGB LEDs (requested: "different colors for each pad"): the 16 pastel track colours are 6–40° apart

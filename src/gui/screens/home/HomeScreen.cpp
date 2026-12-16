@@ -1,7 +1,8 @@
 // HOME (07-ui-design/screens/home.md; 03-ui/screens.md UI-210…217; UID-500…504; v1 ui/screens/home/HomeScreen.cpp):
 // template content+meter, context bar menu, the TrackTile grid and the MASTER meter, knob strip VOLUME, PAN, PITCH,
 // TIME STRETCH, LOOP, TRIGGER MODE of the selected sample track. THRU has no playback columns. MIDI and AS-1 show
-// note, velocity and length, with the chord intervals available on MIDI tracks.
+// note, velocity and length, with the chord intervals available on MIDI tracks. A PLUGIN track shows VOLUME, PAN and
+// TRANSPOSE, then VELOCITY (the track's ON/OFF switch). The last two knobs stay empty.
 #include "gui/screens/home/TrackGrid.h"
 
 #include "gui/core/Feeds.h"
@@ -9,6 +10,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/SynthPresetView.h"
 #include "gui/widgets/Button.h"
 
 #include <algorithm>
@@ -22,23 +24,6 @@ namespace tk = ::gui::tokens;
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
-// A pad's tile: the token grid, or the SP-16 Classic grid (the stock display's tiles, a little wider and lower).
-RectF padRect(int track, const tk::Palette& palette, TrackTileModel::Variant variant)
-{
-    if (! palette.classic)
-        return L::trackTile(track);
-    const int col = (track - 1) % 4, row = 3 - (track - 1) / 4;
-    if (! palette.hdslave && variant == TrackTileModel::Variant::Home)
-    {
-        // Panel pixels: 170 × 64 pads on a 176 × 70 pitch. Hit testing uses these same edges.
-        constexpr float px = touch::kToCanvas;
-        const int x = 18 + 176 * col, y = 108 + 70 * row;
-        const float left = x * px, top = y * px;
-        // Convert the far edges like an incoming touch, so the first gutter pixel is always outside.
-        return {left, top, (x + 170) * px - left, (y + 64) * px - top};
-    }
-    return {29.0f + 282 * static_cast<float>(col), 173.0f + 112 * static_cast<float>(row), 272, 102};
-}
 constexpr int kTracks = base::kTracks;
 
 constexpr StripSpec kHomeStrip {
@@ -49,6 +34,9 @@ constexpr StripSpec kHomeMidiStrip {
     "TRACK {track}",
     {"midi.note", "midi.velocity", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr StripSpec kHomeAs1Strip {"TRACK {track}", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
+constexpr StripSpec kHomePluginStrip {
+    "TRACK {track}",
+    {"track.volume", "track.pan", "seq.transpose", "env.velocitySensitive", "", ""}};
 
 constexpr std::string_view kNumbers[] = {"#01", "#02", "#03", "#04", "#05", "#06", "#07", "#08",
                                          "#09", "#10", "#11", "#12", "#13", "#14", "#15", "#16"};
@@ -98,28 +86,25 @@ TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
     return m;
 }
 
-void TrackGrid::bindStripForMode() const
+// Selection and an encoder turn can arrive before the next draw. Resolve the selected track at input time too.
+const StripSpec* TrackGrid::contextualStrip() const
 {
     if (host_ == nullptr || variant_ != TrackTileModel::Variant::Home)
-        return;
-    const int mode = trackMode(*host_, host_->state().selectedTrack);
-    if (mode == boundMode_)
-        return;
-    boundMode_ = mode;
-    switch (mode)
+        return nullptr;
+    switch (trackMode(*host_, host_->state().selectedTrack))
     {
-    case 1: host_->bindStrip(&kHomeMidiStrip); break;
-    case 2: host_->bindStrip(&kHomeThruStrip); break;
-    case 3: host_->bindStrip(&kHomeAs1Strip); break;
-    default: host_->bindStrip(nullptr); break;
+    case 1: return &kHomeMidiStrip;
+    case 2: return &kHomeThruStrip;
+    case 3: return usesAs1(*host_) ? &kHomeAs1Strip : &kHomeMidiStrip;
+    case 4: return &kHomePluginStrip;
+    default: return nullptr;
     }
 }
 
 void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
-    bindStripForMode();
     for (int t = 1; t <= kTracks; ++t)
-        TrackTile::draw(dl, ctx, padRect(t, ctx.palette, variant_), model(t, ctx));
+        TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
 }
 
 bool TrackGrid::dirty(double nowMs) const
@@ -133,7 +118,7 @@ bool TrackGrid::dirty(double nowMs) const
         const auto& s = state.tracks[static_cast<std::size_t>(t - 1)];
         if (nowMs - std::max(s.lastHitMs, feeds.lastHitMs(t)) < tk::motionPadFlashMs + 20)
             return true;
-        if (feeds.track(t).db[0] > -120.0f || feeds.track(t).db[1] > -120.0f || s.loading >= 0)
+        if (feeds.track(t).levelNeedsRedraw() || s.loading >= 0)
             return true;
     }
     return false;
@@ -188,9 +173,13 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
     }
     if (touch::isTouch(e) && e.value == touch::kDown)
         for (int t = 1; t <= kTracks; ++t)
-            if (contains(padRect(t, ctx.palette, variant_), touch::x(e), touch::y(e)))
+            if (const auto pad = L::trackTile(t); contains(pad, touch::x(e), touch::y(e)))
             {
-                if (! home)
+                const auto& summary = state.tracks[static_cast<std::size_t>(t - 1)];
+                if (home && summary.motion != 0 && summary.loading < 0 &&
+                    contains(TrackTile::motionBadge(pad, ctx.palette, summary), touch::x(e), touch::y(e)))
+                    host_->command({"motion.open", t - 1, -1, state.shift ? 1 : 0}); // SHIFT: clear (the app asks)
+                else if (! home)
                     swapSelection(t);
                 else if (state.selectedTrack == t)
                     host_->open("track.menu");
@@ -218,6 +207,7 @@ void registerHome(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = {},
                             .bodyComponent = "TrackTile",
                             .strip = kHomeStrip,
-                            .meter = "master"});
+                            .meter = "master",
+                            .alignToPads = true});
 }
 } // namespace gui::screens

@@ -38,8 +38,8 @@ int rowCount(const model::Project&) noexcept;
 // A row as the commands store it: scene / pattern 0–15, repeats 1–99, BPM none or 20–300 on 0.1.
 model::Section normalised(model::Section) noexcept;
 model::Section rowOf(int scene, int pattern) noexcept; // REPEAT 1, BPM "--" (UI-302 / UI-303)
-// The row's length in 16th steps: repeats × the pattern's length.
-long length16(const model::Project&, const model::Section&) noexcept;
+// The row's length in 16th steps: repeats × the pattern's length (as BAR MODE plays it, model/BarMode.h).
+long length16(const model::Project&, const model::Section&, int maxSteps = base::kStepsPerPattern) noexcept;
 // The value knob `field` shows for `row` (END OF ARRANGEMENT: scene / pattern 0, repeat 1, BPM 0 = "--").
 double rowValue(const model::Project&, int row, RowField) noexcept;
 // `section` with `field` = value (scene / pattern 0-based, BPM < 20 = "--"), normalised.

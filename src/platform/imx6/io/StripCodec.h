@@ -7,6 +7,7 @@
 
 #include "hal/Input.h"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace platform::imx6::io
@@ -27,33 +28,50 @@ constexpr StripSample decodeStripFrame(const std::uint8_t* f) noexcept
 class StripDecoder
 {
 public:
-    // At most one event per frame. False = no change.
+    static constexpr std::int64_t kReleaseHoldNs = 12'000'000;
+
     bool decode(const std::uint8_t* frame, std::int64_t timeNs, hal::StripEvent& out) noexcept
     {
-        const auto s = decodeStripFrame(frame);
-        if (s.contact && (! contact_ || s.position != position_))
+        const auto sample = decodeStripFrame(frame);
+        if (! sample.contact)
         {
-            contact_ = true;
-            position_ = s.position;
-            out = {true, static_cast<std::uint8_t>(s.position), timeNs};
-            return true;
+            if (contact_ && liftNs_ < 0)
+                liftNs_ = timeNs;
+            return expire(timeNs, out);
         }
-        if (! s.contact && contact_)
-        {
-            contact_ = false;
-            out = {false, static_cast<std::uint8_t>(position_ < 0 ? 0 : position_), timeNs};
-            return true;
-        }
-        return false;
+        liftNs_ = -1;
+        if (contact_ && sample.position == position_)
+            return false;
+        contact_ = true;
+        position_ = sample.position;
+        out = {true, static_cast<std::uint8_t>(position_), timeNs};
+        return true;
     }
+
+    bool expire(std::int64_t nowNs, hal::StripEvent& out) noexcept
+    {
+        if (liftNs_ < 0 || nowNs - liftNs_ < kReleaseHoldNs)
+            return false;
+        out = {false, static_cast<std::uint8_t>(position_), liftNs_};
+        reset();
+        return true;
+    }
+
+    std::int64_t pendingNs(std::int64_t nowNs) const noexcept
+    {
+        return liftNs_ < 0 ? -1 : std::max<std::int64_t>(0, liftNs_ + kReleaseHoldNs - nowNs);
+    }
+
     void reset() noexcept
     {
         contact_ = false;
         position_ = -1;
+        liftNs_ = -1;
     }
 
 private:
     bool contact_ = false;
     int position_ = -1;
+    std::int64_t liftNs_ = -1; // hold a short lift so a light glide stays continuous
 };
 } // namespace platform::imx6::io

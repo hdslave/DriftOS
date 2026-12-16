@@ -16,9 +16,14 @@
 #include <string>
 #include <string_view>
 
+namespace base::os
+{
+class Event;
+}
+
 namespace hal
 {
-// key=value settings the platform reads (hdslaveos-sp16.conf on the unit, the command line / config file on the desktop).
+// key=value settings the platform reads (driftos.conf on the unit, the command line / config file on the desktop).
 using PlatformSettings = std::map<std::string, std::string>;
 
 class Platform
@@ -32,6 +37,8 @@ public:
     virtual const BoardProfile& board() const noexcept = 0;
 
     virtual Clock& clock() noexcept = 0;
+    // Apply the machine audio preferences after storage is available and before opening the internal device.
+    virtual void configureInternalAudio(const PlatformSettings&) {}
     virtual AudioSystem& audio() noexcept = 0;
     virtual MidiSystem& midi() noexcept = 0;
     virtual Storage& storage() noexcept = 0;
@@ -45,6 +52,8 @@ public:
     virtual TouchInput* touch() noexcept { return nullptr; }
     virtual Panel* panel() noexcept { return nullptr; }
     virtual Strip* strip() noexcept { return nullptr; }
+    // Optional wake for every queued control, strip or touch report on this platform.
+    virtual base::os::Event* inputWake() noexcept { return nullptr; }
     virtual Network* network() noexcept { return nullptr; }
     virtual KeyBindings* keyBindings() noexcept { return nullptr; } // KEYBOARD MAP (a desktop's keyboard)
 

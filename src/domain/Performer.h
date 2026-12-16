@@ -20,8 +20,18 @@
 //               others / unmute all, one undo step, A p.89), PATTERN + pad (clear that track's triggers, A p.23), the
 //               pattern length (SHIFT + PATTERN, SCN-011), step entry (a step key on the selected track, SEQ-040),
 //               undo / redo, SHIFT + REC (undo the last recording pass, A p.23 / p.89)
+//   mute latch  (freesp16) armMutes(scene, picked): while the sequencer plays, the picked tracks are armed — a muted
+//               one to unmute, the others to mute; a track armed before keeps its action — and the engine changes them
+//               at the end of the playing pass (engine/seq/ScenePatternSwitcher.h); stopped (or without an engine)
+//               they change at once (one "MUTE" undo step). Picking nothing disarms all. onEngineEvent takes the
+//               engine's MuteLatch events: the landed mutes into the model (one "MUTE" undo step), a cancel (STOP)
+//               forgets them
 //   scenes      requestPattern(scene, pattern) → the switcher's request (queued to PATTERN QUANTIZE; the current one
-//               again cancels, SCN-020/021)
+//               again cancels, SCN-020/021). setChain(scene, first, last) → a pattern chain (engine/seq/ChainPlan.h:
+//               first … last in turn, looping) that starts on `first` (requested with it); clearChain() ends it;
+//               chainNext(scene, pattern) → SHIFT + a pattern key: that pattern next, the chain kept;
+//               observeChain(feed) forgets a chain the engine ended (another scene, a switch it did not ask for,
+//               a project open, song mode)
 //   queries     what the lamps and the pad modes need of the model (colours, mutes, content), so the surface never
 //               includes the model
 //
@@ -30,14 +40,22 @@
 #pragma once
 
 #include "domain/VelocityCurve.h"
+#include "model/BarMode.h"
+#include "model/MuteLayers.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace edit
 {
 class CommandBus;
+}
+namespace engine
+{
+struct EngineEvent;
 }
 namespace engine::bridge
 {
@@ -80,6 +98,9 @@ public:
     // ---- pads ----
     void setFeel(const PadFeel& feel) noexcept { feel_ = feel; }
     const PadFeel& feel() const noexcept { return feel_; }
+    // AFTERTOUCH FEEL (SENSITIVITY, CURVE, THRESHOLD): shapes every pad pressure padPressure() posts.
+    void setPressureFeel(const PressureFeel& feel) noexcept;
+    const PressureFeel& pressureFeel() const noexcept { return pressureFeel_; }
     // The velocity posted (0 = nothing: no hit, or the queue was full). With direct pads the velocity the fast path
     // posted, nothing is posted here.
     int padPress(int pad, int rawVelocity) noexcept;
@@ -119,11 +140,14 @@ public:
 
     // ---- touch strip, MAIN VOLUME ----
     void nextStripMode() noexcept;
+    void toggleScratchMode() noexcept;
     void toggleStripHold() noexcept;
     void strip(int position, bool contact) noexcept; // position 0…127 (bottom → top)
     void setStripApplyTo(int applyTo) noexcept;      // model::ribbon::ApplyTo; posted when it changes
+    void setStripRepeatZones(int zones) noexcept;   // panel LEDs; UtilitySync sends the setting to the engine
     void setMainVolume(int value) noexcept;          // 0–1023: PHONES + OUT 3–8 level, the MAIN gate
-    int stripMode() const noexcept { return stripMode_; } // model::ribbon::Mode: 0 PITCH … 3 USER2
+    int stripMode() const noexcept { return stripMode_; } // model::ribbon::Mode: 0 PITCH … 4 SCRATCH
+    bool stripScratch() const noexcept;
     bool stripHold() const noexcept { return stripHold_; }
     bool stripTouched() const noexcept { return stripContact_; }
     int stripPosition() const noexcept; // the position shown: touched, or latched under HOLD; −1 = none
@@ -135,14 +159,55 @@ public:
     int currentPattern() const noexcept;
     int pendingScene() const noexcept { return pendingScene_; }     // −1 = none
     int pendingPattern() const noexcept { return pendingPattern_; } // −1 = none
+    void setChain(int scene, int first, int last);
+    void clearChain();
+    void chainNext(int scene, int pattern); // SHIFT + a pattern key: the chain plays it next (inside: on from it)
+    bool hasChain() const noexcept { return chainFirst_ >= 0; }
+    int chainScene() const noexcept { return chainScene_; } // −1 none
+    bool chained(int scene, int pattern) const noexcept // the pattern is part of the chain
+    {
+        return hasChain() && scene == chainScene_ && pattern >= chainFirst_ && pattern <= chainLast_;
+    }
+    bool chainNextIs(int scene, int pattern) const noexcept // chainNext's pattern, not yet playing
+    {
+        return hasChain() && scene == chainScene_ && pattern == chainNext_;
+    }
+    // Once per UI frame with the feed's chainActive and chainNext, after observe().
+    void observeChain(bool active, int next) noexcept;
 
     // ---- edits (true = the document changed) ----
     bool toggleMute(int scene, int track);
     bool toggleSolo(int scene, int track);
+    // MUTE / SOLO MEMORY (model/MuteLayers.h): the layer mute and solo edits write, the playing pattern's or the
+    // tracks' own. Without the UTILITY setting: SCENE, the tracks' own (what this class always did).
+    void setMuteMemory(model::mutes::Memory m) noexcept { memory_ = m; }
+    model::mutes::Memory muteMemory() const noexcept { return memory_; }
+    // BAR MODE (model/BarMode.h): 4 BARS shows and edits every pattern as at most its first 64 steps (patternLength,
+    // the LENGTH keys); a longer stored LENGTH is kept. Without the UTILITY setting: 8 BARS.
+    void setBarMode(model::BarMode m) noexcept { barMode_ = m; }
+    model::BarMode barMode() const noexcept { return barMode_; }
+    int maxPatternSteps() const noexcept { return model::maxSteps(barMode_); }
+    // Mute latch: `picked` bit t = track t. True = something was armed, disarmed or changed.
+    bool armMutes(int scene, std::uint16_t picked);
+    std::uint16_t armedToMute() const noexcept { return armMute_; }
+    std::uint16_t armedToUnmute() const noexcept { return armUnmute_; }
+    bool muteArmed() const noexcept { return (armMute_ | armUnmute_) != 0; }
+    // The engine's MuteLatch events (true = it was one: consumed); other kinds are left alone.
+    bool onEngineEvent(const engine::EngineEvent& e);
+    // An arm was canceled (picked nothing, or STOP) since the last call: the app shows it once.
+    bool takeArmCanceled() noexcept
+    {
+        const bool c = armCanceled_;
+        armCanceled_ = false;
+        return c;
+    }
     bool muteOthers(int scene, int track); // every other track muted already: unmute all
     bool clearTriggers(int scene, int pattern, int track);
     bool setPatternLength(int scene, int pattern, int steps);
+    // POLYMETER (TRACK LENGTH mode): the track's loop [start, start + steps) in the pattern (domain/StepEdits.h).
+    bool setTrackLoop(int scene, int pattern, int track, int start, int steps);
     bool toggleStep(int scene, int pattern, int track, int step);
+    bool setStepTrigger(int scene, int pattern, int track, int step, bool on, int entry);
     void setStepTrig(int trig) noexcept { stepTrig_ = trig; } // the TRIGGER TYPE step entry writes (1 FULL, 2 HALF)
     bool undo();
     bool redo();
@@ -154,8 +219,12 @@ public:
     std::uint16_t patternContent(int scene) const noexcept; // bit p = pattern p has a trigger
     bool sceneHasContent(int scene) const noexcept;
     int patternLength(int scene, int pattern) const noexcept;
+    // POLYMETER: the loop the track plays (first step 0-based, steps; the whole pattern when it has none of its own).
+    std::pair<int, int> trackLoop(int scene, int pattern, int track) const noexcept;
     int stepTrig(int scene, int pattern, int track, int step) const noexcept; // 0 off, 1 full, 2 half, 3 param
     bool hasLocks(int scene, int pattern, int track, int step) const noexcept;
+    // Bit k marks a point of an enabled MOTION RECORD lane on key k + 1 of the given 0-based bar.
+    std::uint16_t recordedMotionKeys(int scene, int pattern, int track, int bar) const noexcept;
     int sceneColour(int scene) const noexcept; // the scene colour 0–15
     bool scaleRoot(int scene, int track, int pad) const noexcept; // SCALE pads: pad plays a root note of the track's scale
 
@@ -165,6 +234,9 @@ private:
     edit::CommandBus& bus_;
     engine::bridge::EngineBridge* bridge_;
     PadFeel feel_ {};
+    PressureFeel pressureFeel_ {};
+    std::array<std::uint8_t, 128> pressureTable_ = identityPressure(); // shapePressure of 0–127 under pressureFeel_
+    static std::array<std::uint8_t, 128> identityPressure() noexcept;
     PadMode mode_ = PadMode::Play;
     bool direct_ = false, silent_ = false;
     int selected_ = 0;
@@ -175,8 +247,16 @@ private:
     std::uint64_t feedBlocks_ = 0, postedAt_ = 0;
     int feedScene_ = -1, feedPattern_ = -1;
     int pendingScene_ = -1, pendingPattern_ = -1;
+    int chainScene_ = -1, chainFirst_ = -1, chainLast_ = -1; // the chain set (−1 none)
+    int chainNext_ = -1;                                     // chainNext's pattern until it plays (−1 none)
     std::unique_ptr<model::musictime::TapTempo> tap_;
     int stripMode_ = 0, stripPos_ = 0, stripLatched_ = -1, stripApplyTo_ = -1, mainVolume_ = -1;
+    int stripRepeatZones_ = 0;
     bool stripHold_ = false, stripContact_ = false;
+    std::uint16_t armMute_ = 0, armUnmute_ = 0; // mute latch: armed in the engine (cleared by its MuteLatch events)
+    model::mutes::Memory memory_ = model::mutes::Memory::Scene;
+    model::BarMode barMode_ = model::kDefaultBarMode;
+    model::mutes::Memory latchMemory_ = model::mutes::Memory::Scene; // the memory the armed tracks land with
+    bool armCanceled_ = false;
 };
 } // namespace domain

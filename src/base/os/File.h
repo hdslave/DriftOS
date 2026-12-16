@@ -22,12 +22,40 @@ Result<void> syncFile(const std::string& path);
 Result<void> syncDirectory(const std::string& path);
 // Atomically replaces `to` with `from` (same file system). The caller syncs `from` first and the directory after.
 Result<void> replaceFile(const std::string& from, const std::string& to);
+// Identity of the mounted filesystem containing an existing path.
+Result<std::uint64_t> volumeId(const std::string& path);
 // Bytes available to us on the file system holding `path`.
 Result<std::uint64_t> freeBytes(const std::string& path);
 // Flushes a stdio stream and makes its data durable (the log file).
 bool syncStdioFile(std::FILE* f) noexcept;
 // The file-system type holding `path` ("vfat", "ext4", "tmpfs", …), from the mount table.
 std::string fileSystemType(const std::string& path);
+
+// An open directory keeps I/O relative to that directory even if its original mount point is detached.
+class OpenDirectory
+{
+public:
+    struct Identity
+    {
+        std::uint64_t device = 0, inode = 0, mount = 0;
+        friend bool operator== (const Identity&, const Identity&) = default;
+    };
+
+    ~OpenDirectory();
+    OpenDirectory(const OpenDirectory&) = delete;
+    OpenDirectory& operator= (const OpenDirectory&) = delete;
+    OpenDirectory(OpenDirectory&& other) noexcept;
+    OpenDirectory& operator= (OpenDirectory&& other) noexcept;
+
+    static Result<OpenDirectory> open(const std::string& path);
+    Identity identity() const noexcept { return identity_; }
+    std::string path() const;
+
+private:
+    OpenDirectory(int fd, Identity identity) noexcept : fd_(fd), identity_(identity) {}
+    int fd_;
+    Identity identity_;
+};
 
 // An exclusive advisory lock on a folder (flock of the folder itself: no lock file is left on the medium), held until
 // the object goes. Advisory: it orders the programs that take it (another app writing the same shared folder), not
@@ -49,6 +77,27 @@ public:
 private:
     int fd_ = -1;
     bool locked_ = false;
+};
+
+// An open regular file with 64-bit positional reads.
+class InputFile
+{
+public:
+    InputFile() noexcept = default;
+    ~InputFile();
+    InputFile(const InputFile&) = delete;
+    InputFile& operator=(const InputFile&) = delete;
+    InputFile(InputFile&& other) noexcept;
+    InputFile& operator=(InputFile&& other) noexcept;
+
+    static Result<InputFile> open(const std::string& path);
+    std::int64_t size() const noexcept { return size_; }
+    std::size_t read(std::int64_t offset, void* dst, std::size_t bytes) const noexcept;
+
+private:
+    void close() noexcept;
+    int fd_ = -1;
+    std::int64_t size_ = 0;
 };
 
 // A read-only memory map of a whole file (sample loading, large stock projects).

@@ -24,6 +24,7 @@ void Arranger::reset() noexcept
     resetCue();
     jumpRow_ = -1;
     jumpRemaining_ = 0;
+    jumpAtRowEnd_ = false;
     passStart_ = lastPpq_ = 0.0;
     rowBegan_ = startEdge_ = passEnded_ = false;
     rowChanges_ = 0;
@@ -91,20 +92,23 @@ void Arranger::setLoop(bool on) noexcept
     loop_ = on;
 }
 
-void Arranger::startFrom(int row) noexcept
+double Arranger::startFrom(int row, bool playing) noexcept
 {
     row = row < 0 ? 0 : row;
     if (plan_ != nullptr && plan_->count > 0)
         row = row >= plan_->count ? plan_->count - 1 : row; // else: kept for its posted plan (install clamps)
-    if (active_ && playing_)
+    if (active_ && playing)
     {
-        jumpRow_ = row; // at the next pattern end (ARR-006)
+        jumpRow_ = row;
         jumpRemaining_ = 0;
-        return;
+        jumpAtRowEnd_ = true;
+        return 0.0;
     }
-    active_ = false; // stopped or paused: PLAY / CONTINUE starts from it
+    active_ = false;
+    jumpRow_ = -1;
     cueRow_ = row;
     cueRemaining_ = 0;
+    return engaged() ? static_cast<double>(plan_->rows[static_cast<std::size_t>(row)].bpm) : 0.0;
 }
 
 void Arranger::locate16th(std::int64_t pos) noexcept
@@ -122,6 +126,7 @@ void Arranger::locate16th(std::int64_t pos) noexcept
     {
         jumpRow_ = row;
         jumpRemaining_ = remaining;
+        jumpAtRowEnd_ = false;
         return;
     }
     active_ = false;
@@ -200,8 +205,7 @@ bool Arranger::advance(const BlockContext& ctx, const BlockBuffers::Timing& timi
         ++rowChanges_;
         resetCue();
         const auto& s = plan_->rows[static_cast<std::size_t>(row_)];
-        if (needsSwitch(sw, row_))
-            sw.request(s.scene, s.pattern); // not cued yet (posted with PLAY): the start boundary takes it
+        sw.request(s.scene, s.pattern); // apply the cue on the start boundary and replace any earlier request
     }
     if (! active_ && sw.state().pendingPattern >= 0)
         sw.cancel(); // song mode came on while playing: a request made before it does not land first
@@ -227,14 +231,8 @@ bool Arranger::onPatternEnd(ScenePatternSwitcher& sw, double at) noexcept
     if (! active_ || plan_ == nullptr || plan_->count == 0)
         return false;
     --remaining_;
-    if (jumpRow_ >= 0)
-    {
-        const int row = jumpRow_, remaining = jumpRemaining_;
-        jumpRow_ = -1;
-        enterRow(sw, row, remaining, at);
-        return false;
-    }
-    if (remaining_ > 0)
+    const bool jumping = jumpRow_ >= 0 && (! jumpAtRowEnd_ || remaining_ <= 0);
+    if (! jumping && remaining_ > 0)
     {
         passStart_ = at; // the next pass of the same row: the pattern wraps on `at`
         if (needsSwitch(sw, row_))
@@ -242,7 +240,7 @@ bool Arranger::onPatternEnd(ScenePatternSwitcher& sw, double at) noexcept
                                 plan_->rows[static_cast<std::size_t>(row_)].pattern); // the row was edited while playing
         return false;
     }
-    int next = row_ + 1;
+    int next = jumping ? jumpRow_ : row_ + 1;
     if (next >= plan_->count)
     {
         if (! loop_)
@@ -260,7 +258,9 @@ bool Arranger::onPatternEnd(ScenePatternSwitcher& sw, double at) noexcept
         passStart_ = at;
         return false;
     }
-    enterRow(sw, next, 0, at);
+    enterRow(sw, next, jumping ? jumpRemaining_ : 0, at);
+    if (jumping)
+        jumpRow_ = -1;
     return false;
 }
 

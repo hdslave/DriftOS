@@ -1,6 +1,7 @@
 #include "gui/render/GlyphAtlas.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <type_traits>
@@ -10,7 +11,8 @@ namespace gui
 namespace
 {
 constexpr std::uint32_t kLegacyFormat = 3;
-constexpr std::uint32_t kFormat = 4;
+constexpr std::uint32_t kClassicFormat = 4;
+constexpr std::uint32_t kFormat = 5;
 constexpr char kMagic[8] = {'S', 'X', 'A', 'T', 'L', 'A', 'S', '\0'};
 constexpr std::size_t kStyles = static_cast<std::size_t>(TextStyleId::Count);
 static_assert(std::is_trivially_copyable_v<GlyphAtlas::Glyph> && sizeof(GlyphAtlas::Glyph) == 20);
@@ -91,7 +93,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     float fileScale = 0;
     std::int32_t w = 0, h = 0;
     if (in.size() < 8 + 8 + 8 || ! get(magic, 8) || std::memcmp(magic, kMagic, 8) != 0 || ! get(&format, 4) ||
-        (format != kLegacyFormat && format != kFormat) || ! get(&endian, 4) || endian != 0x01020304u)
+        (format < kLegacyFormat || format > kFormat) || ! get(&endian, 4) || endian != 0x01020304u)
         return error = "atlas " + path + ": not an atlas of this format", false;
     std::uint64_t stored = 0;
     std::memcpy(&stored, in.data() + in.size() - 8, 8);
@@ -101,7 +103,8 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         return error = "atlas " + path + ": written for another scale", false;
     std::array<StyleMetrics, kStyles> metrics{};
     std::array<StyleGlyphs, kStyles> styles{};
-    const std::size_t styleCount = format == kFormat ? kStyles : kBaseTextStyles;
+    const bool classicStyles = format >= kClassicFormat;
+    const std::size_t styleCount = classicStyles ? kStyles : kBaseTextStyles;
     if (! get(&w, 4) || ! get(&h, 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
         ! get(metrics.data(), styleCount * sizeof(StyleMetrics)))
         return error = "atlas " + path + ": truncated", false;
@@ -122,6 +125,24 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         if (! std::is_sorted(st.symbols.begin(), st.symbols.end(),
                              [](const auto& a, const auto& b) { return a.first < b.first; }))
             return error = "atlas " + path + ": symbols not sorted", false;
+        if (format >= kFormat)
+        {
+            constexpr auto kPairCount = kKernLetters * kKernLetters;
+            std::uint32_t pairs = 0;
+            if (! get(&pairs, sizeof pairs) || pairs > kPairCount)
+                return error = "atlas " + path + ": invalid kerning table size", false;
+            if (pairs != 0)
+                st.kerning.resize(kPairCount);
+            for (std::uint32_t p = 0; p < pairs; ++p)
+            {
+                std::uint16_t index = 0;
+                std::int8_t adjustment = 0;
+                if (! get(&index, sizeof index) || ! get(&adjustment, sizeof adjustment) ||
+                    index >= kPairCount || adjustment == 0 || st.kerning[index] != 0)
+                    return error = "atlas " + path + ": invalid kerning pair", false;
+                st.kerning[index] = adjustment;
+            }
+        }
     }
     const auto count = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
     if (at + count + 8 != in.size())
@@ -139,7 +160,8 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     metrics_ = metrics;
     width_ = w;
     height_ = h;
-    hasClassicStyles_ = format == kFormat;
+    hasClassicStyles_ = classicStyles;
+    fitted_ = format >= kFormat;
     scale_ = fileScale;
     key_ = key;
     path_ = path;
@@ -158,14 +180,60 @@ const GlyphAtlas::Glyph* GlyphAtlas::find(TextStyleId style, char32_t cp) const 
     return &st.direct['?' - kDirectFirst];
 }
 
+void GlyphAtlas::fitRun(Placed* run, std::size_t n, bool fitted) noexcept
+{
+    if (! fitted)
+    {
+        for (std::size_t k = 0; k < n; ++k)
+            run[k].x = static_cast<int>(std::lround(run[k].edge));
+        return;
+    }
+    if (n == 0)
+        return;
+    // Two choices per edge: c = 0 is the pixel at or before it, c = 1 the next one; e(k, c) how far that moves it.
+    // A gap's error is the difference of its two edges' moves. Viterbi: cost[c] is the least cost of the run so far
+    // with this edge at choice c, and bit c of from[k] the previous edge's choice on that path.
+    constexpr float kPull = 0.1f;
+    auto e = [run](std::size_t k, int c) noexcept { return std::floor(run[k].edge) + static_cast<float>(c) - run[k].edge; };
+    std::array<std::uint8_t, kRun> from{};
+    float cost[2] = {kPull * e(0, 0) * e(0, 0), kPull * e(0, 1) * e(0, 1)};
+    for (std::size_t k = 1; k < n; ++k)
+    {
+        float next[2];
+        std::uint8_t bits = 0;
+        for (int c = 0; c < 2; ++c)
+        {
+            const float here = e(k, c);
+            const float g0 = here - e(k - 1, 0), g1 = here - e(k - 1, 1);
+            const float via0 = cost[0] + g0 * g0, via1 = cost[1] + g1 * g1;
+            if (via1 < via0)
+                bits = static_cast<std::uint8_t>(bits | (1u << c));
+            next[c] = std::min(via0, via1) + kPull * here * here;
+        }
+        from[k] = bits;
+        cost[0] = next[0];
+        cost[1] = next[1];
+    }
+    int c = cost[1] < cost[0] ? 1 : 0;
+    for (std::size_t k = n; k-- > 0;)
+    {
+        run[k].x = static_cast<int>(std::floor(run[k].edge)) + c;
+        c = (from[k] >> c) & 1;
+    }
+}
+
 float GlyphAtlas::measure(TextStyleId style, std::string_view utf8, float trackingPx) const noexcept
 {
     float w = 0;
+    char32_t previous = 0;
     for (std::size_t i = 0; i < utf8.size();)
     {
-        if (i != 0)
-            w += trackingPx;
-        w += find(style, nextCodepoint(utf8, i))->advance;
+        const bool first = i == 0;
+        const auto cp = nextCodepoint(utf8, i);
+        if (! first)
+            w += trackingPx + kerning(style, previous, cp);
+        w += find(style, cp)->advance;
+        previous = cp;
     }
     return w;
 }

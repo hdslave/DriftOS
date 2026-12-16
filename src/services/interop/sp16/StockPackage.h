@@ -13,8 +13,8 @@
 //
 // Opening (both): the samples go to "Samples/[Imported]/<file stem>/" on the disk (the stock unit unpacks a .tpkg
 // to its temporary area first and moves the samples there when the project is saved; v2 puts them there at once).
-// A .scn folder that exists with another uid.spid gets " (n)" until one matches or is free (a matching one is reused:
-// the same pack is not imported twice); a .tpkg folder the same way with its files. The archived URLs are rewritten to
+// Both formats reuse a folder only when the samples and sidecars match, plus uid.spid for a .scn. Otherwise
+// the folder gets " (n)" until one matches or is free. The archived URLs are rewritten to
 // "$Int0/%Smp/[Imported]/<folder>/<file>" and the tree is imported like any stock project.
 //
 // Packages are read in memory (kMaxPackageBytes). Worker threads only (file access).
@@ -53,6 +53,9 @@ struct StockPackage
 Result<StockPackage> readPackage(std::span<const std::byte> bytes);
 Result<std::vector<std::byte>> writePackage(const StockPackage& package);
 
+// An existing package can be replaced only if every foreign sidecar in it will survive the save.
+Result<void> checkPackageReplacement(const std::filesystem::path& file, std::span<const std::byte> foreign);
+
 // A sample to pack: its bytes and its sidecar's (nullopt: none).
 struct PackSample
 {
@@ -73,7 +76,7 @@ Result<StockPackage> packTree(const Node& project, std::string_view name, const 
 std::filesystem::path importFolder(const StockPackage& package, const std::filesystem::path& samplesRoot,
                                    std::string_view stem);
 
-// Writes the package's samples into `folder` (created) and returns the tree with its URLs pointing there
+// Writes into a new or empty folder, or reuses matching files, and returns the tree with its URLs pointing there
 // ("$Int0/%Smp/[Imported]/<folder name>/<file>"; the disk's Samples folder is %Smp).
 Result<Node> unpackSamples(const StockPackage& package, const std::filesystem::path& folder);
 

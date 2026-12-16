@@ -1,4 +1,5 @@
 #include "engine/mix/Mixer.h"
+#include "engine/mix/Xfader.h"
 
 #include "engine/ExchangeBits.h"
 
@@ -16,6 +17,7 @@ namespace engine::mix
 namespace
 {
 constexpr int kN = kBlockFrames;
+constexpr int kReturnRouteFadeFrames = static_cast<int>(base::kEngineRate / 100); // 10 ms
 
 int roundIndex(float v) noexcept
 {
@@ -140,11 +142,26 @@ void SoftLimiter::process(float* l, float* r, int n) noexcept
 
 float outputTrimGain(int index) noexcept
 {
+    // The 1.60 curve, measured from outside on the stock PHONES (tristantinus's SP-16 APP notes: the emulator at
+    // 20 / 256 / 512 / 768 / 1023, the unit a hair above the end stop); linear in dB between the points.
+    struct Knot
+    {
+        int index;
+        double db;
+    };
+    static constexpr std::array<Knot, 6> kKnots {
+        {{1, -44.0}, {20, -40.7}, {256, -24.5}, {512, -14.2}, {768, -6.7}, {1023, 0.0}}};
     static const std::array<float, 1024> table = [] {
         std::array<float, 1024> t {};
+        std::size_t k = 1;
         for (int i = 1; i < 1024; ++i)
-            t[static_cast<std::size_t>(i)] =
-                static_cast<float>(std::pow(10.0, (-60.0 + (i - 1) * (60.0 / 1022.0)) / 20.0));
+        {
+            while (kKnots[k].index < i)
+                ++k;
+            const Knot a = kKnots[k - 1], b = kKnots[k];
+            const double db = a.db + (b.db - a.db) * (i - a.index) / (b.index - a.index);
+            t[static_cast<std::size_t>(i)] = static_cast<float>(std::pow(10.0, db / 20.0));
+        }
         return t;
     }();
     return table[static_cast<std::size_t>(clampi(index, 0, 1023))];
@@ -159,6 +176,7 @@ Mixer::Mixer() noexcept
     for (int t = 0; t < kTracks; ++t)
         retarget(t, 0);
     updateGates(0);
+    mainGain_.fill(1.0f); // every track in the main bus
     prepare(44100.0, kN);
 }
 
@@ -168,12 +186,15 @@ void Mixer::prepare(double, int)
     // the research model's smoothers start at 1.0 and its mute fades in over the first 128 samples).
     for (int t = 0; t < kTracks; ++t)
     {
-        for (auto& r : ramps_[static_cast<std::size_t>(t)])
+        const auto ti = static_cast<std::size_t>(t);
+        for (auto& r : rt_[ti].ramps)
             r.reset(r.target());
-        mute_[static_cast<std::size_t>(t)].reset(((audible_ >> t) & 1u) == 0);
+        rt_[ti].mute.reset(((audible_ >> t) & 1u) == 0);
+        mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
     }
     busyRamps_ = 0;
     hardCut_ = 0;
+    returnRoute_.reset(static_cast<float>(global(GlobalParam::SendIntoMaster)));
     returnRamp_.reset(faderGain(global(GlobalParam::SendReturnVolume)));
     masterRamp_.reset(faderGain(global(GlobalParam::MasterVolume)));
     trimRamp_.reset(outputTrimGain(global(GlobalParam::OutputTrim)));
@@ -248,7 +269,7 @@ void Mixer::retarget(int track, int frame) noexcept
     const StripParams p = effective(track);
     float gl = 1.0f, gr = 1.0f;
     panGains(p.pan, gl, gr);
-    auto& r = ramps_[static_cast<std::size_t>(track)];
+    auto& r = rt_[static_cast<std::size_t>(track)].ramps;
     r[kernels::PanL].setTarget(gl, frame);
     r[kernels::PanR].setTarget(gr, frame);
     r[kernels::Send].setTarget(sendGain(p.send), frame);
@@ -265,13 +286,15 @@ void Mixer::updateGates(int frame) noexcept
     std::uint16_t mute = patternMute_, solo = patternSolo_, baseMute = patternMute_, lockMute = 0, steps = 0;
     for (int t = 0; t < kTracks; ++t)
     {
-        const StripParams p = effective(t);
+        // Only a mute lock can override a gate. Leave gain, pan and send modulation to retarget().
         const auto& own = params_[static_cast<std::size_t>(scene_)][static_cast<std::size_t>(t)];
-        mute = static_cast<std::uint16_t>(mute | (p.mute ? 1u << t : 0u));
-        solo = static_cast<std::uint16_t>(solo | (p.solo ? 1u << t : 0u));
+        const auto& lock = locks_[static_cast<std::size_t>(t)];
+        const bool gateMute = (lock.mask & 8u) != 0 ? lock.mute : own.mute;
+        mute = static_cast<std::uint16_t>(mute | (gateMute ? 1u << t : 0u));
+        solo = static_cast<std::uint16_t>(solo | (own.solo ? 1u << t : 0u));
         baseMute = static_cast<std::uint16_t>(baseMute | (own.mute ? 1u << t : 0u));
         steps = static_cast<std::uint16_t>(steps | (own.stopSteps ? 1u << t : 0u));
-        if (p.mute && ! own.mute)
+        if (gateMute && ! own.mute)
             lockMute = static_cast<std::uint16_t>(lockMute | 1u << t); // a step's MUTE lock (it silences its step)
     }
     const std::uint16_t soloMask = solo != 0 ? solo : 0xFFFFu;
@@ -283,7 +306,7 @@ void Mixer::updateGates(int frame) noexcept
     std::uint32_t changed = static_cast<std::uint16_t>(audible ^ audible_);
     for (std::uint32_t t = 0; changed != 0; ++t, changed >>= 1)
         if (changed & 1u)
-            mute_[t].set(((audible >> t) & 1u) == 0, frame);
+            rt_[t].mute.set(((audible >> t) & 1u) == 0, frame);
     audible_ = audible;
 }
 
@@ -291,11 +314,20 @@ void Mixer::setStrip(int scene, int track, const StripParams& p, int frame) noex
 {
     if (scene < 0 || scene >= kScenes || track < 0 || track >= kTracks)
         return;
-    params_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)] = sanitise(p);
+    auto& stored = params_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
+    const auto next = sanitise(p);
     if (scene != scene_)
+    {
+        stored = next;
         return;
-    retarget(track, frame);
-    updateGates(frame);
+    }
+    const auto previous = stored;
+    stored = next;
+    // A fader move only changes this strip's ramps. Mute, solo and mute mode affect the whole mix.
+    if (previous.volume != stored.volume || previous.pan != stored.pan || previous.send != stored.send)
+        retarget(track, frame);
+    if (previous.mute != stored.mute || previous.solo != stored.solo || previous.stopSteps != stored.stopSteps)
+        updateGates(frame);
 }
 
 void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
@@ -317,6 +349,10 @@ void Mixer::setGlobal(GlobalParam p, float value, int frame) noexcept
         case GlobalParam::HeadphoneVolume: globals_[i] = clampi(v, 0, 127); break;
         case GlobalParam::SoftLimiter:
         case GlobalParam::MasterLimiter: globals_[i] = value >= 0.5f ? 1 : 0; break;
+        case GlobalParam::SendIntoMaster:
+            globals_[i] = value >= 0.5f ? 1 : 0;
+            returnRoute_.setTarget<kReturnRouteFadeFrames>(static_cast<float>(globals_[i]), frame);
+            break;
         case GlobalParam::OutputTrim:
             globals_[i] = clampi(v, 0, 1023);
             trimRamp_.setTarget(outputTrimGain(globals_[i]), frame);
@@ -336,9 +372,7 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(mod_[i], mod_[j]);
     std::swap(override_[i], override_[j]);
     std::swap(overrideWeight_[i], overrideWeight_[j]);
-    std::swap(ramps_[i], ramps_[j]);
-    std::swap(mute_[i], mute_[j]);
-    std::swap(result_[i], result_[j]);
+    std::swap(rt_[i], rt_[j]);
     std::swap(sendTap_[i], sendTap_[j]);
     std::swap(overridden_[i], overridden_[j]);
     busyRamps_ = exchangeBits(busyRamps_, a, b);
@@ -369,6 +403,8 @@ void Mixer::setScene(int scene, int frame) noexcept
 
 void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, const float* values, int frame) noexcept
 {
+    if (releaseAt_ >= 0 && frame >= releaseAt_)
+        flushRelease(); // the switch comes first
     LockState& l = locks_[static_cast<std::size_t>(track)];
     for (int k = 0; k < 4; ++k)
     {
@@ -392,17 +428,43 @@ void Mixer::applyLockValues(int track, std::uint8_t mask, std::uint8_t hold, con
     updateGates(frame);
 }
 
+void Mixer::flushRelease() noexcept
+{
+    if (releaseAt_ < 0)
+        return;
+    const int frame = releaseAt_;
+    releaseAt_ = -1;
+    releaseHolds(frame);
+}
+
+void Mixer::releaseHolds(int frame) noexcept
+{
+    bool any = false;
+    for (int t = 0; t < kTracks; ++t)
+    {
+        LockState& l = locks_[static_cast<std::size_t>(t)];
+        if (l.hold == 0)
+            continue;
+        l.mask = static_cast<std::uint8_t>(l.mask & ~l.hold);
+        l.hold = 0;
+        retarget(t, frame);
+        any = true;
+    }
+    if (any)
+        updateGates(frame);
+}
+
 void Mixer::hardMute(int track) noexcept
 {
     if (track < 0 || track >= kTracks)
         return;
-    mute_[static_cast<std::size_t>(track)].cut();
+    rt_[static_cast<std::size_t>(track)].mute.cut();
     hardCut_ = static_cast<std::uint16_t>(hardCut_ | 1u << track);
 }
 
 bool Mixer::finishLanes(int track, const float* acc) noexcept
 {
-    auto& r = ramps_[static_cast<std::size_t>(track)];
+    auto& r = rt_[static_cast<std::size_t>(track)].ramps;
     bool busy = false;
     for (int k = 0; k < kernels::kLanes; ++k)
     {
@@ -415,6 +477,8 @@ bool Mixer::finishLanes(int track, const float* acc) noexcept
 void Mixer::beginTracks(BlockBuffers& b) noexcept
 {
     b.mainBus.clear();
+    if (xyTracks_ != 0)
+        xyBus_.clear();
     sendUsed_ = false; // the send bus is cleared by its first tap (or by processSend): most blocks have no send
     stripOut_ = 0;
     std::memset(&meters_, 0, sizeof meters_);
@@ -422,18 +486,32 @@ void Mixer::beginTracks(BlockBuffers& b) noexcept
 
 void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noexcept
 {
+    StripPass pass;
+    if (! beginStrip(t, b, h, active, pass))
+        return;
+    if (h.xfader != nullptr)
+    {
+        auto& blk = b.track[static_cast<std::size_t>(t & (kTracks - 1))];
+        h.xfader->process(t, blk.l, blk.r);
+    }
+    endStrip(t, b, pass);
+}
+
+bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, StripPass& pass) noexcept
+{
     const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
-    auto& res = result_[ti];
+    auto& tr = rt_[ti];
+    auto& res = tr.result;
     res = {};
     auto& blk = b.track[ti];
-    auto& r = ramps_[ti];
-    float* gains = gains_[ti];
+    auto& r = tr.ramps;
     float* muteGain = muteGain_[ti];
     const bool busy = ((busyRamps_ >> ti) & 1u) != 0;
-    const MuteRamp::Kind mk = mute_[ti].fill(active ? muteGain : nullptr, kN);
+    const MuteRamp::Kind mk = tr.mute.fill(active ? muteGain : nullptr, kN);
+    pass.busy = busy;
+    pass.mute = mk;
 
-    kernels::Ramp4 lanes;
-    alignas(16) float acc[kernels::kLanes];
+    kernels::Ramp4& lanes = pass.lanes;
     if (busy)
         for (int k = 0; k < kernels::kLanes; ++k)
         {
@@ -450,13 +528,34 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
         // Silent or fully muted: nothing reaches the buses, the ramps advance exactly as if they had run.
         if (busy)
         {
-            kernels::rampFill(lanes, gains, acc, kN);
+            alignas(16) float acc[kernels::kLanes];
+            kernels::rampFill(lanes, gains_[ti], acc, kN);
             res.rampsIdle = finishLanes(static_cast<int>(ti), acc);
         }
-        return;
+        return false;
     }
+    guardTrack(t, blk.l, blk.r); // protect recursive inserts and the pre-FX analog send from a bad source
     if (h.insert[ti] != nullptr)
+    {
         h.insert[ti]->process(blk.l, blk.r);
+        guardTrack(t, blk.l, blk.r); // before the crossfader, send taps, meters and direct outputs
+    }
+    return true;
+}
+
+void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
+{
+    const auto ti = static_cast<std::size_t>(t & (kTracks - 1));
+    auto& tr = rt_[ti];
+    auto& res = tr.result;
+    auto& blk = b.track[ti];
+    auto& r = tr.ramps;
+    float* gains = gains_[ti];
+    float* muteGain = muteGain_[ti];
+    const bool busy = pass.busy;
+    const MuteRamp::Kind mk = pass.mute;
+    const kernels::Ramp4& lanes = pass.lanes;
+    alignas(16) float acc[kernels::kLanes];
 
     kernels::StripArgs a;
     a.l = blk.l;
@@ -472,6 +571,7 @@ void Mixer::stripTrack(int t, BlockBuffers& b, const Hooks& h, bool active) noex
         std::fill(std::begin(tap.r), std::end(tap.r), -0.0f);
         a.sendL = tap.l;
         a.sendR = tap.r;
+        a.sendPostFader = params_[static_cast<std::size_t>(scene_)][ti].sendPostFader;
         res.send = true;
     }
     if (busy)
@@ -501,14 +601,40 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
     for (int t = 0; t < kTracks; ++t)
     {
         const auto ti = static_cast<std::size_t>(t);
-        const TrackResult& res = result_[ti];
+        const TrackResult& res = rt_[ti].result;
         if (res.rampsIdle)
             busyRamps_ &= ~(1u << t);
-        if (! res.out)
+        if (! res.out) // silent: its main-bus share settles at once
+        {
+            mainGain_[ti] = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
             continue;
+        }
         const auto& blk = b.track[ti];
-        dsp::add(b.mainBus.l, blk.l, kN);
-        dsp::add(b.mainBus.r, blk.r, kN);
+        auto& bus = (xyTracks_ & (1u << t)) != 0 ? xyBus_ : b.mainBus;
+        const float target = ((mainExcluded_ >> t) & 1u) != 0 ? 0.0f : 1.0f;
+        float& g = mainGain_[ti];
+        if (g == target)
+        {
+            if (target != 0.0f)
+            {
+                dsp::add(bus.l, blk.l, kN);
+                dsp::add(bus.r, blk.r, kN);
+            }
+        }
+        else // to or from a direct output: a linear ramp of kMainFadeFrames
+        {
+            constexpr float step = 1.0f / static_cast<float>(kMainFadeFrames);
+            for (int i = 0; i < kN; ++i)
+            {
+                g = target > g ? std::min(target, g + step) : std::max(target, g - step);
+                mainRamp_[i] = g;
+            }
+            for (int i = 0; i < kN; ++i)
+            {
+                bus.l[i] += blk.l[i] * mainRamp_[i];
+                bus.r[i] += blk.r[i] * mainRamp_[i];
+            }
+        }
         if (res.send)
         {
             if (! sendUsed_)
@@ -523,9 +649,19 @@ void Mixer::endTracks(BlockBuffers& b) noexcept
     // A hard-muted track that is still audible fades back in from the next block.
     for (std::uint32_t cut = hardCut_, t = 0; cut != 0; ++t, cut >>= 1)
         if ((cut & 1u) != 0 && ((audible_ >> t) & 1u) != 0)
-            mute_[t].set(false, 0);
+            rt_[t].mute.set(false, 0);
     hardCut_ = 0;
 }
+
+namespace
+{
+void processBusFx(BusInsert& effect, StereoBlock& block, std::uint64_t& invalid) noexcept
+{
+    effect.process(block.l, block.r);
+    if (const unsigned repaired = kernels::clearNonFinite(block.l, block.r))
+        invalid += repaired;
+}
+} // namespace
 
 void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 {
@@ -540,7 +676,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
     if (! sendUsed_)
         b.sendBus.clear();
     sendUsed_ = true;
-    h.sendFx->process(b.sendBus.l, b.sendBus.r);
+    processBusFx(*h.sendFx, b.sendBus, invalidSend_);
     applyGain(returnRamp_, busGain_, return_.l, return_.r, b.sendBus.l, b.sendBus.r);
     returnActive_ = true;
     b.sendActive = true;
@@ -549,20 +685,54 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
 {
-    if (h.masterFx != nullptr)
-        h.masterFx->process(b.mainBus.l, b.mainBus.r);
-    auto& m = b.master;
-    std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
-    if (returnActive_) // the send return is added after the master FX (F106)
+    if (xyTracks_ != 0)
     {
-        dsp::add(m.l, return_.l, kN);
-        dsp::add(m.r, return_.r, kN);
+        if (h.xyFx != nullptr)
+            processBusFx(*h.xyFx, xyBus_, invalidMaster_);
+        dsp::add(b.mainBus.l, xyBus_.l, kN);
+        dsp::add(b.mainBus.r, xyBus_.r, kN);
+    }
+    const StereoBlock* wet = returnActive_ ? &return_ : nullptr;
+    auto& m = b.master;
+    if (! returnRoute_.idle() && h.masterFx != nullptr && wet != nullptr)
+    {
+        // Split the return around one live master processor so delay lines and other FX tails keep advancing once.
+        returnRoute_.fill(busGain_, kN);
+        for (int i = 0; i < kN; ++i)
+        {
+            m.l[i] = b.mainBus.l[i] + wet->l[i] * busGain_[i];
+            m.r[i] = b.mainBus.r[i] + wet->r[i] * busGain_[i];
+        }
+        processBusFx(*h.masterFx, m, invalidMaster_);
+        for (int i = 0; i < kN; ++i)
+        {
+            m.l[i] += wet->l[i] * (1.0f - busGain_[i]);
+            m.r[i] += wet->r[i] * (1.0f - busGain_[i]);
+        }
+    }
+    else
+    {
+        if (! returnRoute_.idle())
+            returnRoute_.fill(nullptr, kN);
+        const bool serial = h.masterFx != nullptr && global(GlobalParam::SendIntoMaster) != 0;
+        if (h.masterFx != nullptr && ! serial)
+            processBusFx(*h.masterFx, b.mainBus, invalidMaster_);
+        std::memcpy(&m, &b.mainBus, sizeof(StereoBlock));
+        if (wet != nullptr)
+        {
+            dsp::add(m.l, wet->l, kN);
+            dsp::add(m.r, wet->r, kN);
+        }
+        if (serial)
+            processBusFx(*h.masterFx, m, invalidMaster_);
     }
     if (monitorL_ != nullptr && monitorR_ != nullptr) // + input monitor, before the master fader
     {
         dsp::add(m.l, monitorL_, kN);
         dsp::add(m.r, monitorR_, kN);
     }
+    if (xyTracks_ == 0 && h.xyFx != nullptr) // XY FX (freesp16): the whole bus as it reaches the master fader
+        h.xyFx->process(m.l, m.r);
     applyGain(masterRamp_, busGain_, m.l, m.r, m.l, m.r);
     if (b.auxActive) // post-master additions (preview, metronome)
     {

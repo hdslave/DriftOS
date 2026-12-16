@@ -68,6 +68,17 @@ std::string_view effectIdOf(EffectType t) noexcept
         case EffectType::TapeEcho: return "tapeecho";
         case EffectType::ParametricEqFour: return "parameq";
         case EffectType::AnalogFilterControl: return "afsControl";
+        case EffectType::PlateReverb: return "platereverb";
+        case EffectType::StereoImager:
+            return "imager";
+        case EffectType::FreqShifter:
+            return "freqshift";
+        case EffectType::Resonator:
+            return "resonator";
+        case EffectType::PingPong:
+            return "pingpong";
+        case EffectType::ReverseReverb:
+            return "reversereverb";
         case EffectType::Off: break;
     }
     return {};
@@ -75,7 +86,7 @@ std::string_view effectIdOf(EffectType t) noexcept
 
 EffectType effectTypeOf(std::string_view id) noexcept
 {
-    for (int i = 1; i <= static_cast<int>(EffectType::AnalogFilterControl); ++i)
+    for (int i = 1; i <= static_cast<int>(EffectType::ReverseReverb); ++i)
         if (effectIdOf(static_cast<EffectType>(i)) == id)
             return static_cast<EffectType>(i);
     return EffectType::Off;
@@ -148,12 +159,22 @@ FxSlotState sceneState(const model::Project& p, int scene, const FxSlotBank& ban
     st.quirkMask = quirkMask;
     const auto ins = bank.types(::fx::SlotKind::Insert);
     for (int t = 0; t < base::kTracks; ++t)
+    {
+        const auto& track = sc.tracks[static_cast<std::size_t>(t)];
+        st.insertOrder[static_cast<std::size_t>(t)] = base::validInsertOrder(track.insertOrder);
         for (int u = 0; u < kInsertUnits; ++u)
             st.slot[static_cast<std::size_t>(insertSlot(t, u))] =
-                settingsOf(sc.tracks[static_cast<std::size_t>(t)].insertFx[static_cast<std::size_t>(u)],
-                           ::fx::SlotKind::Insert, ins);
+                settingsOf(track.insertFx[static_cast<std::size_t>(u)], ::fx::SlotKind::Insert, ins);
+    }
     st.slot[kSendSlot] = settingsOf(sc.sendFx, ::fx::SlotKind::Send, bank.types(::fx::SlotKind::Send));
     st.slot[kMasterSlot] = settingsOf(sc.masterFx, ::fx::SlotKind::Master, bank.types(::fx::SlotKind::Master));
+    const auto fillBus = [&](const auto& addresses, const auto& devices, std::size_t offset, ::fx::SlotKind kind) {
+        const auto types = bank.types(kind);
+        for (std::size_t i = 0; i < devices.size(); ++i)
+            st.slot[static_cast<std::size_t>(busSlot(addresses[i + offset]))] = settingsOf(devices[i], kind, types);
+    };
+    fillBus(base::kSendFxSlots, sc.sendFxExtra, 1, ::fx::SlotKind::Send);
+    fillBus(base::kMasterFxSlots, sc.masterFxExtra, 1, ::fx::SlotKind::Master);
     return st;
 }
 } // namespace engine::fxbank

@@ -12,6 +12,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerPlayback(screens, bodies);
     registerLfo(screens, bodies);
     registerSequence(screens, bodies);
+    registerGenerate(screens, bodies);
     registerMotion(screens, bodies);
     registerMidiTrack(screens, bodies);
     registerEffects(screens, bodies);
@@ -28,6 +29,8 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerTouchCalibration(screens, bodies);
     registerBpmQuantize(screens, bodies);
     registerMixer(screens, bodies);
+    registerXyFx(screens, bodies);
+    registerXfader(screens, bodies);
     registerOutput(screens, bodies);
     registerAfs(screens, bodies);
     registerArranger(screens, bodies);
@@ -35,6 +38,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerRender(screens, bodies);
     registerSceneManager(screens, bodies);
     registerPluginPage(screens, bodies);
+    registerMidiFx(screens, bodies);
 }
 
 void registerPopups(PopupRegistry& popups)

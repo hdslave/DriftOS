@@ -4,9 +4,18 @@
 
 namespace base::os
 {
-Result<DynLib> DynLib::open(const std::string& path)
+Result<DynLib> DynLib::open(const std::string& path, Residency residency)
 {
-    void* h = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    int flags = RTLD_NOW | RTLD_LOCAL;
+    if (residency == Residency::Process)
+    {
+#if defined(RTLD_NODELETE)
+        flags |= RTLD_NODELETE;
+#else
+        return Result<DynLib>::failure("Process residency is unavailable", path);
+#endif
+    }
+    void* h = ::dlopen(path.c_str(), flags);
     if (h == nullptr)
     {
         const char* e = ::dlerror();

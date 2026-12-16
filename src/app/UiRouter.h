@@ -15,8 +15,11 @@
 // Message thread only. Providers return pointers valid until the next call of the same provider.
 #pragma once
 
+#include "base/Types.h"
+
 #include "gui/core/ScreenHost.h"
 
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -33,7 +36,7 @@ namespace hal
 class AnalogLoop;
 class KeyBindings;
 class Platform;
-}
+} // namespace hal
 
 namespace gui
 {
@@ -52,6 +55,7 @@ class PluginHost;
 class PowerHost;
 class SampleHost;
 class SettingsValues;
+class WebDisplay;
 struct StripLive;
 
 // What an area's providers may reach. Pointers may be null (no engine without a device is still an engine; no document
@@ -64,20 +68,30 @@ struct AppContext
     Document* document = nullptr;
     SettingsValues* settings = nullptr;
     hal::Platform* platform = nullptr;
-    MidiHost* midi = nullptr;          // the MIDI ports (null: midi=0, tests)
-    ExtAudioHost* extAudio = nullptr;  // the external audio interface (null: no master device, tests)
+    MidiHost* midi = nullptr;              // the MIDI ports (null: midi=0, tests)
+    ExtAudioHost* extAudio = nullptr;      // the external audio interface (null: no master device, tests)
     ControllerHost* controllers = nullptr; // the MIDI controllers (null: no MIDI, tests)
     hal::KeyBindings* keys = nullptr;      // KEYBOARD MAP (null: the platform has no keyboard)
     const StripLive* strip = nullptr;      // the touch strip's live contact (null: not observed)
     PowerHost* power = nullptr;            // SCREEN SAVER / AUTO STANDBY / LCD BRIGHTNESS (null: tests)
     PluginHost* plugins = nullptr;         // PLUGIN tracks' CLAP host (null: plugins=0, tests)
+    std::string fxPresetsFolder;           // the built-in effects' user presets (<shared>/Presets/FX; "" = none)
     hal::AnalogLoop* analogLoop = nullptr; // the unit's analog filter board (null: a computer, tests)
     AnalogFilterCv* analogCv = nullptr;    // owns the DAC when its worker started
+    std::filesystem::path synthPresetFile;
     gui::ScreenHost* host = nullptr;
     // Why the open project may not be replaced now (OPEN, CREATE NEW): a live take not saved or unloaded, a take still
     // being recorded (the sampling session sets it). "" or null: it may.
     std::function<std::string()> projectChangeBlocked;
+    std::map<std::string, std::string, std::less<>> audioOverrides;
+    std::function<std::string()> driftnetStatus;
+    WebDisplay* webDisplay = nullptr;
     std::function<void()> exitToBootmenu;
+    std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
+    std::function<bool(const std::filesystem::path&)> openChop;
+    std::function<void(std::string_view, base::Scope, double)> motionGesture;
+    // MOTION RECORD: a move of (scene, pattern, track 0-based, lane key) records now (RECORDED MOTION's RECORDING).
+    std::function<bool(int, int, int, std::string_view)> motionMoving;
     // The UI's selection (1-based track / scene / pattern as UiState holds them).
     const gui::UiState* state() const;
 };
@@ -97,6 +111,7 @@ public:
     //   addValues(prefix, source)  every key starting with `prefix` (e.g. "afs."), longest prefix first;
     //   addValues(source)          the keys the layer's spec() knows (FX knobs and options, seq.triggerType, browse.*),
     //                              asked in registration order after the prefix layers.
+    //                              A layer whose spec() knows no key is asked for live values only (liveOf).
     void addValues(std::string_view prefix, gui::ParamSource* source);
     void addValues(gui::ParamSource* layer) { values_.owned.push_back(layer); }
     // The layers as one ParamSource whose unknown keys go to `fallback` (null: unknown).
@@ -121,10 +136,20 @@ private:
         void set(std::string_view key, std::uint16_t scope, float value) override;
         bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const override;
         void setLock(std::string_view key, std::uint16_t scope, int step, float value) override;
+        void setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std::uint64_t gesture = 0) override;
+        int lockEndOf(std::string_view key, std::uint16_t scope, int step) const override;
+        unsigned lockEnds(std::string_view key) const override;
+        void setLockEnd(std::string_view key, std::uint16_t scope, int step, int mode) override;
+        void setLockEnds(std::string_view key, std::uint16_t scope, base::StepMask steps, int mode) override;
         bool columnDisabled(std::string_view key, std::uint16_t scope) const override;
+        bool liveOf(std::string_view key, std::uint16_t scope, float& value) const override;
+        std::uint32_t liveSerial() const override; // the sum of every layer's
+        std::uint32_t liveSerialOf(std::string_view key) const override; // the sum of every layer's for `key`
+        std::uint32_t liveSerialAt(std::string_view key, std::uint16_t scope) const override; // ... at `scope`
+        std::string_view motionKey(std::string_view key, std::uint16_t scope) const override;
         gui::ParamSource* find(std::string_view key) const;
         std::vector<std::pair<std::string, gui::ParamSource*>> layers; // longest prefix first
-        std::vector<gui::ParamSource*> owned;                         // by spec(), in registration order
+        std::vector<gui::ParamSource*> owned;                          // by spec(), in registration order
         gui::ParamSource* fallback = nullptr;
     };
 

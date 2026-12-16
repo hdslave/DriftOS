@@ -1,21 +1,34 @@
-# Effect screens commands (FX1 / FX2, and MIXER's MASTER/SEND FX through the same panel)
+# Effect screens commands (FX1 / FX2 / FX3, and MIXER's MASTER/SEND FX through the same panel)
 
-- `fx.toggleBypass` — a = FX slot (FxSlot: 0 FX1, 1 FX2, 2 SEND, 3 MASTER), b = scene 0–15, c = track 0–15: flips the slot's bypass (SetFxBypass, FX-044). Shared with TRACK MENU's FX cards.
+TRACK MENU opens `track.rack` on the stable address of the tapped device. Both effect pickers use that address.
+Dragging a grip in TRACK MENU sends `fx.placeDevice` with the source and destination addresses. After the move, empty
+places go behind the devices, so a drop on an empty place closes the gap.
+The TRACK row follows the track’s insert order, up to one empty place after the last device. An empty place between
+devices (an import, or an effect chosen on a later FX page) shows as a place to add until a device moves. `fx.moveDevice` takes
+the address and direction (−1 or +1). It swaps with the next device in that direction, skipping empty places, and
+refuses an empty address or a device with no device beyond it. When another track leaves the selection past the
+end of the chain, the rack selects that track’s last device, or its empty first place.
+`fx.removeDevice` clears the addressed effect in one undo step. The chain fits the plug-in’s touch panel beside its controls. The upper-right expand arrows open it at native size. XY PAD opens the selected device’s own pad. The X and Y selectors list its visible, writable parameters. Lifting a finger leaves the values in place. Assignments are saved with the project and follow the device when it moves. LV2 assignments use the control’s port symbol across plug-in updates. Playing another track pad keeps the current insert’s XY pad open.
+BACK returns to the same device. The plug icon opens the picker and × removes the selected plug-in.
+
+- `fx.toggleBypass` — a = FX slot (FxSlot: 0 FX1, 1 FX2, 2 SEND, 3 MASTER, 4 FX3), b = scene 0–15, c = track 0–15: flips the slot's bypass (SetFxBypass, FX-044). Shared with TRACK MENU's FX cards.
 - `fx.meter` — a = FX slot (FxSlot), b = scene 0–15, c = track 0–15: the slot whose peaks and telemetry the engine measures for the panel's visual (FxMeteredSlot; one slot at a time), read back as view `fx.live`.
 - `fx.setMode` — a = scene 0–15, b = FX mode (FxMode: 0 BOTH, 1 SEND, 2 MASTER): sets the scene's FX mode (SetFxMode, FX-008) — the bus page's MASTER | SEND segment in a parity mode, and the banner's USE SEND / USE MASTER.
 
 - `fx.plugin.page` — a = FX slot (FxSlot), b = scope (UiState::trackScope), c = pages to step (wraps): the PLUGIN slot's encoder page (its remote-control pages).
-- `fx.plugin.editor` — a = FX slot, b = scope, c = 1 open / 0 close: the PLUGIN slot's EDITOR (the plug-in's screen; one open at a time; the app closes it once no effect page shows it).
+- `fx.plugin.editor` — a = FX slot, b = scope, c = 1 open / 0 close: the PLUGIN slot's EDITOR uses the same 1:1 canvas as an instrument. Back leaves the effect slot in one press. One editor can be open at a time, and the app closes it when the effect page is left.
 - `fx.plugin.touch` — a = phase (0 down, 1 drag, 2 up), b / c = x / y in the open screen's pixels.
 - `fx.plugin.selector` — a = 0 turn by b detents / 1 push, c = scope: the selector on the open screen.
 
 Option values and knob values are parameters (`FxSlotView::options[i].key`, `columns[n]`) written through the ParamSource.
 
 Popup ids opened:
-- PLUGIN's PRESETS — no id: `ScreenHost::showList(pluginPresetsList(host, source))` over the slot's source (`fx.plugin`'s `presets`), the PLUGIN tracks' PRESETS list (gui/screens/plugin/PluginPresets.h: SAVE PRESET…, the user presets, the bundled ones or INIT; a load is one undo step).
-- `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: `track.fx2` → FX2, `mixer.busFx` → the bus page, else FX1); its choice is the domain's SelectFxType (FX-041).
+- The PRESET card opens the shared browser through the slot's `fx.presets` source. On plug-in FX pages, the PRESETS button opens the same browser. The browser lists user presets, factory presets where available, and INIT. The card steps through the list with its arrows. Loading a preset is one undo step.
+- `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: `track.fx2` → FX2, `track.fx3` → FX3, `mixer.busFx` → the bus page, else FX1). It opens on STOCK, NEW and PLUGIN; a choice in STOCK or NEW is the domain's SelectFxType (FX-041), and PLUGIN opens the effect plug-in picker.
 - An effect option opens its registered picker when it has one, such as the Ducker’s SOURCE track list. Other selectors build the list from the parameter’s labels and highlight its current value.
 
-A PLUGIN slot's knobs are parameter keys too: `<slot>.plugin.c1` … `c6` (the plug-in's current page, slots 1–6) and `<slot>.plugin.mix`.
+SELECT PLUGIN on an empty or external slot opens the CLAP and LV2 effect picker for that slot. Selecting a plug-in with a device screen opens its editor. Tap FX MENU on the encoder strip or press SHIFT + selector to change or remove the effect, bypass it, adjust wet/dry mix, open presets or step its parameter page. REMOVE PLUGIN (beside SELECT PLUGIN on the parameter cards, and in the FX MENU) sends `fx.pluginSelect` with no choice: the slot returns to NONE as one undo step. While the editor is open, the PRESET card on the context bar carries an FX key (SELECT FX) in its origin badge's place (no USER or FACTORY badge then), which opens `fx.select` for the slot. Stepping presets with the card's ‹ › shows no toast: the card names the preset. Back from the editor returns to the previous screen. Effects without a device editor use parameter cards.
+
+External slots use `<slot>.plugin.c1` through `c8` for the current remote page. On the host panel K1–K5 control the first five parameters and K6 controls slot MIX. SHIFT + K6 reaches parameter 6. In the editor K6 controls parameter 6 directly and the FX menu provides slot MIX. SHIFT + K1 and K2 reach parameters 7 and 8 when assigned. While SHIFT has any of these, the other knobs keep their own parameter under SHIFT and turn it finely; with none, SHIFT turns every knob finely.
 
 Views read: `fx.plugin` (FxPluginView.h: per slot the plug-in's name, loaded, screen, editor, page, its PRESETS source; the open screen's pixels), `fx.slots` (FxView.h) and `fx.live` (FxLiveView: the metered slot's IN / OUT, telemetry and track triggers). `fx.slots` supplies per slot the effect id / name / icon, bypass, the six knob keys (the synced forms while the effect's SYNC is on), the option row (key, control, cell), the LO-FI bracket, the MIX hint, SYNC, the visual kind and the scene's FX mode.

@@ -283,7 +283,7 @@ private:
         const RectF led{x1 - 56, zone_.y + 8, 56, 20};
         const float lim = std::clamp(model_.limit, 0.0f, 1.0f);
         dl.fill(led, lim > 0.02f ? theme::withOpacity(p.rec, (0.35f + 0.65f * lim) * model_.opacity) : p.surface2, 4);
-        dl.text(led.x + led.w / 2, led.y + led.h / 2, Align::Centre, TextStyleId::Caption,
+        dl.text(led.x + led.w / 2, CapMid{led.y + led.h / 2}, Align::Centre, TextStyleId::Caption,
                 lim > 0.02f ? p.text1 : p.text3, "LIMIT");
 
         // scope: two input cycles (thin) and the D/A staircase at ratio × the frequency

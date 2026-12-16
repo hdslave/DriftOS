@@ -1,5 +1,5 @@
 // The unit's internal audio device (plan §13.1 "CodecGroup", replaces v1's juce-alsa AudioOut and the codec half of
-// AlsaOutput): the AK4458 TDM16 PCM is the master and paces the period thread with blocking writes; the AK4452,0
+// AlsaOutput): the AK4458 TDM16 PCM is the master and paces the period thread with ALSA waits; the AK4452,0
 // PHONES playback (S24_LE, never linked to the master) and LINE IN capture (S24_LE, never linked: a
 // linked capture's overrun stops the whole group, seen on a unit) run beside it non-blocking, one 44.1 kHz domain.
 // The capture is kept one period behind, never more than two (snd_pcm_forward).
@@ -17,10 +17,15 @@
 // (AudioTopology::invertAnalogReturn). The filter board's controls are analogLoop() (AnalogLoop.h).
 #pragma once
 
+#include "base/rt/FaultTally.h"
+#include "base/rt/TimingHistogram.h"
+
 #include "base/os/Thread.h"
 #include "base/threads/ThreadMap.h"
 #include "hal/Audio.h"
 #include "platform/imx6/boards/Sp16Board.h"
+#include "platform/imx6/io/CodecMap.h"
+#include "platform/imx6/io/CodecTrace.h"
 #include "platform/shared/audio/PlanarBuffers.h"
 
 #include <array>
@@ -41,6 +46,11 @@ struct CodecOptions
     std::string loopPcm = boards::kLoopPcm;     // "" = no FILTER SEND / RETURN streams
     boards::TdmMap map = boards::kTdmMap;
     bool lockMemory = true;
+    bool diagnostics = false;
+    std::string pcmTraceDirectory; // optional USB folder, written after stop
+    bool auxPlaybackHeadroom = true;
+    bool filterReturnHeadroom = true;
+    bool dither = false;
     float mainGain = 0.5f, phonesGain = 0.5f;
     float sendGain = 0.5f;      // FILTER SEND pack gain (−6.02 dB)
     float returnGain = 2.1672f; // FILTER RETURN gain: 2.0 (undoes sendGain) × 1.0836 (undoes the −0.697 dB analog loss)
@@ -62,6 +72,7 @@ public:
     base::Result<void> start(hal::AudioCallback& callback) override;
     void stop() override;
     hal::AudioStats stats() const noexcept override;
+    float takeLoad() noexcept override { return load_.take(); }
     bool lost() const noexcept override { return lost_.load(std::memory_order_relaxed); }
     hal::AnalogLoop* analogLoop() noexcept override;
     std::string describe() const;
@@ -71,10 +82,28 @@ public:
 private:
     CodecGroup(hal::AudioDeviceInfo info, const CodecOptions& options, const base::threads::ThreadMap& map);
     void run() noexcept;
-    bool writeMain() noexcept;
-    void writeAux(Pcm& pcm, const std::int32_t* bytes) noexcept;
-    void readCapture(Pcm& pcm, std::int32_t* bytes, int firstInput, float gain) noexcept;
-    void prefill() noexcept;
+    void closeStreams() noexcept;
+    int openStreams() noexcept;
+    int primePlayback(Pcm& pcm) noexcept;
+    int primeStreams() noexcept;
+    int startStreams() noexcept;
+    int writeMain() noexcept;
+    int writePeriod(bool starting, std::int64_t periodStart = 0) noexcept;
+    bool recoverPeriod(int error) noexcept;
+    bool writeAux(Pcm& pcm, const std::int32_t* bytes, bool starting) noexcept;
+    void requestRepair(Pcm& pcm) noexcept;
+    void repairLoop() noexcept;
+    void wakeRepair() noexcept;
+    enum GroupWork : std::uint32_t
+    {
+        Idle,
+        Reopen,
+        Close
+    };
+    int serviceGroup(GroupWork work) noexcept;
+    void recordQueue() noexcept;
+    void reportTiming() const noexcept;
+    bool readCapture(Pcm& pcm, std::int32_t* bytes, int firstInput, float gain) noexcept;
 
     hal::AudioDeviceInfo info_;
     CodecOptions options_;
@@ -83,14 +112,32 @@ private:
     std::vector<hal::ChannelInfo> inputNames_, outputNames_;
     std::unique_ptr<Pcm> main_, phones_, lineIn_, send_, return_;
     std::vector<std::int16_t> tdm_;
-    std::vector<std::int32_t> phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
+    std::vector<std::int32_t> silence_, phonesBytes_, lineBytes_, sendBytes_, returnBytes_;
     shared::PlanarBuffers buffers_;
+    io::PhonesOutput phonesOutput_;
+    io::Dither dither_;
     std::array<float, 4> lastCap_ {};
     hal::AudioCallback* callback_ = nullptr;
-    base::os::Thread thread_;
+    base::os::Thread thread_, repairThread_;
+    std::atomic<std::uint32_t> repairEpoch_{0}, groupWork_{Idle};
+    int groupResult_ = 0;
+    bool sendHealthy_ = true;
     std::atomic<bool> quit_ {false}, lost_ {false};
-    std::atomic<std::uint64_t> periods_ {0}, xruns_ {0}, auxDrops_ {0}, captureGaps_ {0};
-    std::atomic<std::uint32_t> loadPermille_ {0};
+    std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
+    std::atomic<int> mainBufferFrames_ {0};
+    // Only the device thread writes these; stop() reports them after joining it.
+    std::uint64_t mainErrors_ = 0, recoveries_ = 0, recoveryAttempts_ = 0, auxOpenErrors_ = 0;
+    int lastMainError_ = 0;
+    std::int64_t lastRecoveryNs_ = 0;
+    struct Diagnostics
+    {
+        base::rt::TimingHistogram capture, callback, packing, auxWrite, ready, queueProbe, mainWrite, wholePeriod;
+        std::uint64_t queueSamples = 0, emptyQueue = 0, nearEmptyQueue = 0, queueErrors = 0;
+        std::int64_t minQueued = 0;
+        base::rt::FaultTally pageFaults; // the audio thread's, sampled once a period
+    } timing_;
+    std::unique_ptr<CodecTrace> trace_;
+    hal::LoadMeter load_;
     std::string note_;
 };
 } // namespace platform::imx6

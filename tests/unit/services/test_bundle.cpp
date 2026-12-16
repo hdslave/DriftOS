@@ -7,9 +7,11 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <thread>
 
@@ -44,6 +46,14 @@ std::unique_ptr<model::Project> sampleProject()
     t.type = model::TrackType::As1;
     t.midi.notes = {48, 7, 0, -12};
     t.midi.bankLsb = 3;
+    t.midi.synthPreset = "KORG/minilogue xd";
+    t.midi.cc1[0] = {16, 40, true, {}};
+    t.midi.guideLabels = {{2, model::MidiControlMode::Cc7, 16, "Modulation"}};
+    auto& slices = p->scenes[2].tracks[3].slices;
+    slices.gridCount = 32;
+    slices.padOffset = 5;
+    slices.gridStart = 120;
+    slices.colours = {-1, 7};
     t.motion.push_back({"track.volume", 0, {{0.0, 10.0, {}}, {7.5, 120.0, {}}}, {}});
     auto& pat = p->scenes[2].patterns[1];
     pat.length = 32;
@@ -71,6 +81,9 @@ TEST_CASE("bundle: a project saves into 18 files and opens as saved", "[services
     const auto dir = scratch("roundtrip");
     const auto bundle = dir / "Song.sixteen";
     const auto p = sampleProject();
+    p->midi.output.programPerPattern = true;
+    p->scenes[0].patterns[0].midiPrograms[0] = {.bankMsb = 127, .program = 0};
+    p->scenes[14].patterns[15].midiPrograms[15] = {.bankLsb = 127, .program = 127};
     REQUIRE(saveBundle(*p, bundle).ok());
     CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
     CHECK(fs::is_regular_file(bundle / "project.cbor"));
@@ -88,6 +101,24 @@ TEST_CASE("bundle: a project saves into 18 files and opens as saved", "[services
     const auto before = readText(bundle / "scene-03.cbor");
     REQUIRE(saveBundle(*opened.value().project, bundle).ok());
     CHECK(readText(bundle / "scene-03.cbor") == before);
+}
+
+TEST_CASE("bundle: eight-bar patterns reopen with their last trigger, lock and loop", "[services][bundle]")
+{
+    const auto bundle = scratch("eight-bars") / "Long.sixteen";
+    auto p = sampleProject();
+    auto& pattern = p->scenes[2].patterns[1];
+    pattern.length = 128;
+    pattern.cells[4][127] = {model::Trig::Half, 61, -7, 2};
+    pattern.setLock({127, 4, model::LockSlot::Volume, 77.0, model::LockChange::Hold});
+    pattern.loops.start[4] = 64;
+    pattern.loops.length[4] = 64;
+    REQUIRE(saveBundle(*p, bundle));
+
+    auto opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened.value().report.warnings.empty());
+    CHECK(*opened.value().project == *p);
 }
 
 TEST_CASE("bundle: the delays' MODE (the slot's type1) saves and opens in every slot and in a slot's memory",
@@ -212,6 +243,284 @@ TEST_CASE("bundle: a chunk from a newer build opens read-only", "[services][bund
     CHECK(opened.value().readOnlyReason.find("scene-05.cbor schema 9") != std::string::npos);
 }
 
+TEST_CASE("bundle: values this build does not name are counted by chunk, and the project opens editable",
+          "[services][bundle][enum-values]")
+{
+    // A newer build's values (written here as the numbers they are) keep their defaults: a save that rewrites their
+    // chunk replaces them, one that carries the chunk over keeps them.
+    const auto dir = scratch("unknown-values");
+    const auto bundle = dir / "Song.sixteen";
+    auto project = sampleProject();
+    project->scenes[4].tracks[2].insertFx[0].type = static_cast<model::EffectType>(99);
+    project->settings.patternQuantize = static_cast<model::QuantizeUnit>(77);
+    REQUIRE(saveBundle(*project, bundle).ok());
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK_FALSE(opened.value().readOnly);
+    CHECK(opened.value().readOnlyReason.empty());
+    CHECK(opened.value().report.unknownValues == 2);
+    CHECK(opened.value().report.damaged == 0);
+    std::array<int, 1 + base::kScenes> expected {};
+    expected[0] = 1; // project.cbor: PATTERN QUANTIZE
+    expected[5] = 1; // scene-05.cbor: the effect
+    CHECK(opened.value().unknownValues == expected);
+
+    SaveOptions projectOnly;
+    projectOnly.dirty = Dirty::none();
+    projectOnly.dirty.project = true;
+    REQUIRE(saveBundle(*opened.value().project, bundle, projectOnly).ok());
+    auto again = openBundle(bundle);
+    REQUIRE(again.ok());
+    expected[0] = 0;
+    CHECK(again.value().unknownValues == expected);
+    CHECK(again.value().report.unknownValues == 1);
+}
+
+TEST_CASE("bundle: a project.cbor of schema 1 opens with its SWING 50–75 read as the shown 0–50",
+          "[services][bundle][project-io]")
+{
+    const auto dir = scratch("swing1");
+    const auto bundle = dir / "Song.sixteen";
+    for (const auto& [stored, opens] : {std::pair {60, 20}, std::pair {75, 50}, std::pair {0, 0}, std::pair {50, 0},
+                                        std::pair {-1, 0}, std::pair {49, 0}, std::pair {76, 50},
+                                        std::pair {std::numeric_limits<int>::min(), 0},
+                                        std::pair {std::numeric_limits<int>::max(), 50}})
+    {
+        auto p = sampleProject();
+        p->settings.swing = stored; // as 0.2.1 wrote it (0 = never written: 0.2.1's default 50)
+        REQUIRE(saveBundle(*p, bundle).ok());
+        auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
+        REQUIRE(bytes.ok());
+        auto v = cbor::decode(bytes.value()).value();
+        for (auto& [k, val] : v.map())
+            if (k.asInt() == 4)
+                for (auto& c : val.array())
+                    if (c.find(1)->asText() == "project.cbor")
+                        c.set(2, 1);
+        REQUIRE(base::os::writeFileSynced((bundle / "manifest.cbor").string(), cbor::encode(v)).ok());
+        auto opened = openBundle(bundle);
+        REQUIRE(opened.ok());
+        CHECK(opened.value().project->settings.swing == opens);
+        CHECK(opened->report.damaged == (stored != 0 && (stored < 50 || stored > 75) ? 1 : 0));
+        CHECK_FALSE(opened.value().readOnly);
+    }
+}
+
+namespace
+{
+// A scene chunk as saved (its Scene::stockMixerLocks says whether it holds the unit's reading).
+model::Scene savedScene(const fs::path& bundle, int scene)
+{
+    auto bytes = base::os::readFile((bundle / sceneChunkName(scene)).string());
+    REQUIRE(bytes.ok());
+    model::Scene out;
+    DecodeReport report;
+    fromCbor(cbor::decode(bytes.value()).value(), out, report, "");
+    REQUIRE(report.warnings.empty());
+    return out;
+}
+
+// The bundle as a build before importer 12 wrote it: no scene says it holds the unit's reading (or OFF SET in 1/48
+// step).
+void asOlderBuild(const fs::path& bundle)
+{
+    auto bytes = base::os::readFile((bundle / "manifest.cbor").string());
+    REQUIRE(bytes.ok());
+    auto v = cbor::decode(bytes.value()).value();
+    for (auto& [k, val] : v.map())
+        if (k.asInt() == 4)
+            for (auto& c : val.array())
+                for (int s = 0; s < base::kScenes; ++s)
+                    if (c.find(1)->asText() == sceneChunkName(s))
+                    {
+                        auto scene = savedScene(bundle, s);
+                        scene.stockMixerLocks = false;
+                        scene.stockOffsets = false;
+                        const auto out = cbor::encode(toCbor(scene));
+                        REQUIRE(base::os::writeFileSynced((bundle / sceneChunkName(s)).string(), out).ok());
+                        c.set(3, static_cast<unsigned long long>(out.size()));
+                        c.set(4, static_cast<unsigned long long>(crc32c(out)));
+                    }
+    REQUIRE(base::os::writeFileSynced((bundle / "manifest.cbor").string(), cbor::encode(v)).ok());
+}
+} // namespace
+
+TEST_CASE("bundle: an older stock import's scenes open with VOLUME and SEND AMOUNT as the unit reads them",
+          "[services][bundle]")
+{
+    using model::LockSlot;
+    using model::TrackType;
+    const auto dir = scratch("mixer-locks");
+    const auto bundle = dir / "Song.sixteen";
+    // As importers before 12 left a stock file: what the unit plays as VOLUME held as SEND AMOUNT, and the other way
+    // round, in scenes 1 and 2, on SAMPLE, THRU, MIDI, AS-1 and PLUGIN tracks (MIDI and AS-1 have no such words);
+    // scene 3 holds only a note, scene 4 only a MIDI track's VOLUME lock.
+    const auto older = [](std::string format, int importer) {
+        auto p = model::newProject();
+        p->origin.format = std::move(format);
+        p->origin.importer = importer;
+        for (const int s : {0, 1})
+        {
+            auto& scene = p->scenes[static_cast<std::size_t>(s)];
+            scene.tracks[1].type = TrackType::Thru;
+            scene.tracks[2].type = TrackType::Midi;
+            scene.tracks[3].type = TrackType::As1;
+            scene.tracks[4].type = TrackType::Plugin;
+            auto& pattern = scene.patterns[3];
+            for (std::uint8_t t = 0; t < 5; ++t)
+            {
+                pattern.setLock({2, t, LockSlot::SendAmount, 10.0 + t});
+                pattern.setLock({2, t, LockSlot::Pan, -5.0});
+                pattern.setLock({6, t, LockSlot::Volume, 60.0 + t, model::LockChange::Hold});
+            }
+        }
+        p->scenes[2].patterns[0].cells[0][0].trig = model::Trig::Full;
+        p->scenes[3].tracks[2].type = TrackType::Midi;
+        p->scenes[3].patterns[0].setLock({0, 2, LockSlot::Volume, 70.0});
+        return p;
+    };
+    const auto imported = [&] { return older("sp16-prj", kStockMixerLockImporter - 1); };
+    auto expected = imported();
+    for (const int s : {0, 1})
+        for (const std::uint8_t t : {0, 1, 4})
+        {
+            auto& pattern = expected->scenes[static_cast<std::size_t>(s)].patterns[3];
+            REQUIRE(pattern.clearLock(2, t, LockSlot::SendAmount));
+            REQUIRE(pattern.clearLock(6, t, LockSlot::Volume));
+            pattern.setLock({2, t, LockSlot::Volume, 10.0 + t});
+            pattern.setLock({6, t, LockSlot::SendAmount, 60.0 + t, model::LockChange::Hold});
+        }
+
+    REQUIRE(saveBundle(*imported(), bundle).ok());
+    asOlderBuild(bundle);
+    REQUIRE_FALSE(savedScene(bundle, 0).stockMixerLocks);
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK(opened.value().report.warnings.empty());
+    CHECK_FALSE(opened.value().readOnly);
+    for (const auto& pattern : opened.value().project->scenes[0].patterns)
+        CHECK(std::is_sorted(pattern.locks.begin(), pattern.locks.end(), model::StepLock::before));
+    CHECK(*opened.value().project == *expected);
+
+    // A scene saved since says so: it does not convert again, a scene not saved does (at every open until saved), and
+    // neither does one added since (IMPORT SCENE reads the unit's words).
+    opened.value().project->scenes[5].patterns[0].setLock({0, 0, LockSlot::Volume, 40.0});
+    expected->scenes[5].patterns[0].setLock({0, 0, LockSlot::Volume, 40.0});
+    Dirty dirty = Dirty::none();
+    dirty.scenes.set(0);
+    dirty.scenes.set(5);
+    REQUIRE(saveBundle(*opened.value().project, bundle, {.dirty = dirty}).ok());
+    CHECK(savedScene(bundle, 0).stockMixerLocks);
+    CHECK_FALSE(savedScene(bundle, 1).stockMixerLocks);
+    CHECK(savedScene(bundle, 5).stockMixerLocks);
+    auto again = openBundle(bundle);
+    REQUIRE(again.ok());
+    CHECK(*again.value().project == *expected);
+    REQUIRE(saveBundle(*again.value().project, bundle).ok());
+    CHECK(savedScene(bundle, 1).stockMixerLocks);
+    CHECK(savedScene(bundle, 2).stockMixerLocks); // a lock an older build adds to it later is not converted
+    CHECK(savedScene(bundle, 3).stockMixerLocks);
+    CHECK_FALSE(savedScene(bundle, 9).stockMixerLocks);
+    CHECK(*openBundle(bundle).value().project == *expected);
+
+    // A project made here and one imported by importer 12 hold the unit's reading: opened as saved, no scene marked.
+    // An empty scene is saved as a native project's (the project list counts scenes by their size).
+    const auto native = dir / "Native.sixteen";
+    for (const auto& [format, importer] :
+         {std::pair {std::string {}, 0}, std::pair {std::string("sp16-prj"), kStockMixerLockImporter}})
+    {
+        INFO("format '" << format << "' importer " << importer);
+        const auto p = older(format, importer);
+        REQUIRE(saveBundle(*p, native).ok());
+        CHECK_FALSE(savedScene(native, 0).stockMixerLocks);
+        const auto same = openBundle(native);
+        REQUIRE(same.ok());
+        CHECK(*same.value().project == *p);
+    }
+    CHECK(readText(bundle / "scene-10.cbor") == readText(native / "scene-10.cbor"));
+}
+
+TEST_CASE("bundle: an earlier build's OFF SET in 1/24 step opens in 1/48 step, once", "[services][bundle][offset]")
+{
+    using model::LockSlot;
+    const auto dir = scratch("offsets");
+    const auto bundle = dir / "Song.sixteen";
+    // As an earlier build saved them, in 1/24 step: a track's OFF SET, a cell's micro timing and OFF SET locks (the
+    // ends, ±24, a whole step, and between); scene 3 holds only a note.
+    auto older = model::newProject();
+    for (const int s : {0, 1})
+    {
+        auto& scene = older->scenes[static_cast<std::size_t>(s)];
+        scene.tracks[2].seq.offset = -5;
+        scene.tracks[3].seq.offset = 24;
+        auto& pattern = scene.patterns[4];
+        pattern.cells[1][3].trig = model::Trig::Full;
+        pattern.cells[1][3].offset = 23;
+        pattern.cells[1][5].offset = -24;
+        pattern.setLock({7, 1, LockSlot::Offset, -24.0});
+        pattern.setLock({8, 1, LockSlot::Offset, 11.0});
+        pattern.setLock({9, 1, LockSlot::Offset, 0.0});
+        pattern.setLock({9, 1, LockSlot::Volume, 24.0}); // not an OFF SET: kept
+        scene.tracks[5].motion.push_back({.param = "seq.offset", .pattern = 4, .points = {{0.0, -24.0}, {2.0, 5.0}}});
+        scene.tracks[5].motion.push_back({.param = "track.volume", .pattern = 4, .points = {{0.0, 12.0}}}); // kept
+    }
+    older->scenes[6].tracks[0].motion.push_back({.param = "seq.offset", .pattern = 0, .points = {{1.0, 3.0}}});
+    older->scenes[2].patterns[0].cells[0][0].trig = model::Trig::Full;
+    auto expected = model::newProject();
+    *expected = *older;
+    for (const int s : {0, 1})
+    {
+        auto& scene = expected->scenes[static_cast<std::size_t>(s)];
+        scene.tracks[2].seq.offset = -10;
+        scene.tracks[3].seq.offset = 47; // a whole step is more than ±47 reaches
+        auto& pattern = scene.patterns[4];
+        pattern.cells[1][3].offset = 46;
+        pattern.cells[1][5].offset = -47;
+        pattern.setLock({7, 1, LockSlot::Offset, -47.0});
+        pattern.setLock({8, 1, LockSlot::Offset, 22.0});
+        scene.tracks[5].motion[0].points = {{0.0, -47.0}, {2.0, 10.0}};
+    }
+    expected->scenes[6].tracks[0].motion[0].points = {{1.0, 6.0}}; // a scene holding only an OFFSET lane
+
+    REQUIRE(saveBundle(*older, bundle).ok());
+    asOlderBuild(bundle);
+    REQUIRE_FALSE(savedScene(bundle, 0).stockOffsets);
+    auto opened = openBundle(bundle);
+    REQUIRE(opened.ok());
+    CHECK(opened.value().report.warnings.empty());
+    CHECK(*opened.value().project == *expected);
+
+    // A scene saved since says so and does not convert again; one not saved does (at every open until saved). A scene
+    // without an OFF SET is not marked: it keeps its size.
+    Dirty dirty = Dirty::none();
+    dirty.scenes.set(0);
+    dirty.scenes.set(2);
+    REQUIRE(saveBundle(*opened.value().project, bundle, {.dirty = dirty}).ok());
+    CHECK(savedScene(bundle, 0).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 1).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 2).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 6).stockOffsets); // not saved since
+    auto again = openBundle(bundle);
+    REQUIRE(again.ok());
+    CHECK(*again.value().project == *expected);
+    REQUIRE(saveBundle(*again.value().project, bundle).ok());
+    CHECK(savedScene(bundle, 1).stockOffsets);
+    CHECK(savedScene(bundle, 6).stockOffsets);
+    CHECK_FALSE(savedScene(bundle, 9).stockOffsets);
+    CHECK(*openBundle(bundle).value().project == *expected);
+
+    // This build's own values are not converted, the furthest included.
+    auto native = model::newProject();
+    native->scenes[0].tracks[0].seq.offset = -47;
+    native->scenes[0].patterns[0].setLock({0, 0, LockSlot::Offset, 47.0});
+    native->scenes[0].patterns[0].cells[0][0].offset = 1;
+    const auto own = dir / "Own.sixteen";
+    REQUIRE(saveBundle(*native, own).ok());
+    CHECK(savedScene(own, 0).stockOffsets);
+    CHECK(*openBundle(own).value().project == *native);
+    CHECK(readText(bundle / "scene-10.cbor") == readText(own / "scene-10.cbor"));
+}
+
 TEST_CASE("bundle: other files and a newer build's chunks survive saves", "[services][bundle]")
 {
     const auto dir = scratch("carry");
@@ -284,4 +593,51 @@ TEST_CASE("bundle: a value set back to the member default reopens as set, not as
     CHECK(opened.value().project->scenes[2].colour == -1);
     CHECK(opened.value().project->scenes[1].tracks[7].colour == 7);
     CHECK(*opened.value().project == *p);
+}
+
+TEST_CASE("bundle: valid CBOR with a bad size or checksum keeps the affected chunk at defaults",
+          "[services][bundle][project-io]")
+{
+    const bool size = GENERATE(false, true);
+    const auto bundle = scratch(size ? "size" : "checksum") / "Song.sixteen";
+    const auto p = sampleProject();
+    REQUIRE(saveBundle(*p, bundle));
+    const auto file = (bundle / "scene-03.cbor").string();
+    const auto original = base::os::readFile(file);
+    REQUIRE(original);
+    auto scene = cbor::decode(original.value());
+    REQUIRE(scene);
+    scene->set(1, size ? "Shorter verse" : "Nerse");
+    const auto changed = cbor::encode(scene.value());
+    REQUIRE(cbor::decode(changed));
+    REQUIRE((changed.size() != fs::file_size(file)) == size);
+    REQUIRE(base::os::writeFileSynced(file, changed));
+    const auto opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened->report.damaged == 1);
+    CHECK(opened->project->scenes[2].name.empty());
+    CHECK(opened->project->scenes[2].tracks[4].type == model::TrackType::Sample);
+    CHECK(opened->project->settings.tempo == p->settings.tempo);
+    CHECK(opened->project->scenes[15] == p->scenes[15]);
+}
+
+TEST_CASE("bundle: invalid track and step numbers cannot redirect a lock to another track",
+          "[services][bundle][project-io]")
+{
+    const auto bundle = scratch("bad-lock") / "Song.sixteen";
+    auto p = model::newProject();
+    auto& pattern = p->scenes[0].patterns[0];
+    pattern.setLock({0, 15, model::LockSlot::Volume, 63.0});
+    pattern.setLock({0, 16, model::LockSlot::Volume, 62.0});
+    pattern.setLock({1, 255, model::LockSlot::Volume, 61.0});
+    pattern.setLock({128, 0, model::LockSlot::Volume, 60.0});
+    pattern.setLock({127, 0, model::LockSlot::Volume, 59.0});
+    REQUIRE(saveBundle(*p, bundle));
+    const auto opened = openBundle(bundle);
+    REQUIRE(opened);
+    CHECK(opened->report.damaged == 3);
+    const auto& locks = opened->project->scenes[0].patterns[0].locks;
+    REQUIRE(locks.size() == 2);
+    CHECK(locks.front() == pattern.locks.front());
+    CHECK(locks.back() == pattern.locks[3]);
 }

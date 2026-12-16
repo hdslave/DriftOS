@@ -7,10 +7,13 @@ namespace gui
 namespace
 {
 namespace tk = ::gui::tokens;
-constexpr const char* kBeatLabels[4][4] = {{"1.1", "1.2", "1.3", "1.4"},
-                                           {"2.1", "2.2", "2.3", "2.4"},
-                                           {"3.1", "3.2", "3.3", "3.4"},
-                                           {"4.1", "4.2", "4.3", "4.4"}};
+constexpr auto kBeatLabels = [] {
+    std::array<std::array<char, 4>, base::kBarsPerPattern * 4> labels {};
+    for (int bar = 0; bar < base::kBarsPerPattern; ++bar)
+        for (int beat = 0; beat < 4; ++beat)
+            labels[bar * 4 + beat] = {static_cast<char>('1' + bar), '.', static_cast<char>('1' + beat), '\0'};
+    return labels;
+}();
 } // namespace
 
 void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
@@ -38,7 +41,9 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
         const auto& c = m.cells[static_cast<std::size_t>(n - 1)];
         if (c.kind == StepKind::Empty)
             continue;
-        const float x = markX(n, c.offset24);
+        // A near-step pickup can precede the panel. Keep its marker visible and its repeats on the time grid.
+        const float start = markX(n, c.offset48);
+        const float x = std::max(start, StepGrid::kPanel.x + 12);
         const RectF mark{x - 1.5f, kBase - 64, 3, 60};
         if (c.kind == StepKind::Param)
             dl.stroke(mark, m.colour, 1);
@@ -46,25 +51,29 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             dl.fill(mark, c.kind == StepKind::Full ? m.colour : theme::withOpacity(m.colour, 0.5f));
         const float spacing = StepGrid::kPitch *
                               kRetrigSteps[std::clamp(c.retrigSpeed, 0, static_cast<int>(std::size(kRetrigSteps)) - 1)];
-        const int repeats = std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
+        const int repeats =
+            c.kind == StepKind::Param ? 1 : std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
+        float last = x;
         for (int r = 1; r < repeats; ++r)
         {
-            const float rx = x + spacing * static_cast<float>(r);
-            if (rx > kX0 + kW + StepGrid::kPitch)
+            const float rx = start + spacing * static_cast<float>(r);
+            if (rx >= kX0 + kW)
                 break;
+            if (rx <= x)
+                continue;
             dl.fill({rx - 1, kBase - 40, 2, 36}, m.colour);
+            last = rx;
         }
         if ((m.flashing >> (n - 1) & 1u) != 0)
-            dl.stroke({x - 6, kBase - 70, 12 + spacing * static_cast<float>(repeats - 1), 72}, p.accent, 1.5f,
-                      tk::radiusXs);
+            dl.stroke({x - 6, kBase - 70, 12 + last - x, 72}, p.accent, 1.5f, tk::radiusXs);
     }
     if (m.playStep > 0) // playing: a 2 lpx playhead line at the current step (sequence.md "States")
         dl.fill(
             {kX0 + StepGrid::kPitch * (static_cast<float>(m.playStep - 1) + m.playFraction) - 1, kTop, 2, kBase - kTop},
             p.playhead);
-    const auto& labels = kBeatLabels[std::clamp(m.bar, 1, 4) - 1];
+    const int firstLabel = (std::clamp(m.bar, 1, base::kBarsPerPattern) - 1) * 4;
     for (int k = 0; k < 4; ++k)
         dl.text(kX0 + StepGrid::kPitch * 4 * static_cast<float>(k), 466, Align::Left,
-                p.hdslave ? TextStyleId::Body : TextStyleId::Caption, p.hdslave ? p.text2 : p.text3, labels[k]);
+                p.driftos ? TextStyleId::Body : TextStyleId::Caption, p.driftos ? p.text2 : p.text3, kBeatLabels[firstLabel + k].data());
 }
 } // namespace gui

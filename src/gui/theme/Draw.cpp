@@ -7,9 +7,52 @@
 
 namespace gui::draw
 {
+void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill, float radius, bool selected)
+{
+    if (p.classic && ! p.driftos)
+    {
+        dl.fill(r, fill, 2);
+        dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, p.border, 1.5f, 2);
+        return;
+    }
+    constexpr float px = 1.6f; // one panel pixel
+    const float corner = std::min({std::max(radius, static_cast<float>(tk::radiusS)), r.w / 2, r.h / 2});
+    dl.fill(r, fill, corner);
+    const bool flat = flatFaces(p);
+    if (p.driftos && selected)
+        theme::drawSelectionInk(dl, r, p.bg);
+    // Light falls off quickly at the top of a moulded key. Short strips keep it in the same draw batch.
+    if (! flat && ! selected && r.h >= 16 * px && r.w > 2 * corner) // lint-ok: minimum key height in panel pixels
+    {
+        constexpr float light[] = {0.09f, 0.06f, 0.04f, 0.025f, 0.012f};
+        const auto highlight = p.outlined ? p.surface1 : p.text2;
+        const auto shadow = p.outlined ? p.border : p.bg;
+        float top = r.y + px;
+        for (const float opacity : light)
+        {
+            dl.fill({r.x + px, top, r.w - 2 * px, 2 * px}, theme::withOpacity(highlight, opacity), px);
+            top += 2 * px;
+        }
+        dl.fill({r.x + px, r.bottom() - 3 * px, r.w - 2 * px, 2 * px}, theme::withOpacity(shadow, 0.22f), px);
+    }
+    dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, p.border, px, std::max(0.0f, corner - px / 2));
+    if (flat)
+        return; // DARK keeps the edge without the raised lips.
+    dl.fill({r.x + corner, r.y, r.w - 2 * corner, px}, selected ? p.accent : p.borderStrong, px / 2);
+    dl.fill({r.x + corner, r.bottom() - px, r.w - 2 * corner, px}, p.outlined ? p.border : p.surface1, px / 2);
+}
+
+void readoutWell(DrawList& dl, const tk::Palette& p, RectF r)
+{
+    if (flatFaces(p))
+        return;
+    dl.fill({r.x + tk::radiusXs, r.bottom(), r.w - 2 * tk::radiusXs, 1.6f}, p.border, 0.8f);
+    dl.fill(r, p.driftos ? p.surface1 : p.bg, tk::radiusXs);
+}
+
 void toggleLamp(DrawList& dl, const tk::Palette& p, RectF slot, bool on, std::uint32_t onColour, bool disabled)
 {
-    if (p.hdslave)
+    if (p.driftos)
     {
         const float width = std::min(slot.w, on ? 40.0f : 14.0f);
         slot.x += (slot.w - width) / 2;
@@ -17,7 +60,7 @@ void toggleLamp(DrawList& dl, const tk::Palette& p, RectF slot, bool on, std::ui
         if (! on)
             slot.h = 2;
     }
-    const auto offColour = disabled || p.hdslave ? p.border : p.borderStrong;
+    const auto offColour = disabled || p.driftos ? p.border : p.borderStrong;
     dl.fill(slot, on ? onColour : offColour, slot.h / 2);
 }
 
@@ -25,14 +68,17 @@ void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
 {
     // Both inks fade with the screen: mix their colours and keep the panel's transition alpha.
     const auto fill =
-        p.hdslave ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
-    dl.fill(r, fill, radius);
+        p.driftos ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
+    if (p.outlined)
+        controlFace(dl, p, r, fill, radius);
+    else
+        dl.fill(r, fill, radius);
 }
 
 void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
 {
     dl.fill(r, p.accentWeak);
-    if (p.hdslave)
+    if (p.driftos)
     {
         theme::drawSelectionInk(dl, r, p.bg);
         focusRing(dl, p, r, 0);
@@ -78,10 +124,10 @@ void classicFocusRing(DrawList& dl, RectF r, std::uint32_t ink)
 
 void panel(DrawList& dl, const tk::Palette& p, RectF r)
 {
-    if (p.hdslave)
+    if (p.driftos)
     {
-        dl.fill(r, p.surface2);
-        dl.stroke(r, p.borderStrong, 2);
+        dl.fill(r, p.surface2, tk::radiusL);
+        dl.stroke(r, p.borderStrong, 2, tk::radiusL);
         return;
     }
     if (p.classic)
@@ -100,16 +146,15 @@ void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::st
                bool close, bool hairline)
 {
     const auto band = p.classic ? p.accentWeak : p.surface2;
-    dl.fill({r.x, r.y, r.w, bandH}, band, p.classic ? 2 : tk::radiusL);
+    dl.fill({r.x, r.y, r.w, bandH}, band, p.classic && ! p.driftos ? 2 : tk::radiusL);
     dl.fill({r.x, r.y + bandH - tk::radiusL, r.w, static_cast<float>(tk::radiusL)}, band);
     if (hairline)
         hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);
     const float cy = r.y + bandH / 2;
-    const float textY = p.classic && ! p.hdslave ? cy + 1.6f : cy;
     if (centred)
-        dl.text(r.x + r.w / 2, textY, Align::Centre, TextStyleId::Title, p.text1, title);
+        dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Title, p.text1, title);
     else
-        dl.text(r.x + tk::space[5], textY, Align::Left, TextStyleId::Title, p.text1, title);
+        dl.text(r.x + tk::space[5], CapMid{cy}, Align::Left, TextStyleId::Title, p.text1, title);
     if (close) // ✕ centred at x + w − 28 (a 44 × 44 hit area around it)
         glyph::draw(dl, glyph::Kind::Close, r.x + r.w - 28 - 12, cy - 12, tk::sizeIcon, p.text2);
 }
@@ -120,6 +165,6 @@ void captionLine(DrawList& dl, const tk::Palette& p, float x, float y, float w, 
     hline(dl, x, x + w, y, p.border);
     const float cw = captionW + 20;
     dl.fill({x + w / 2 - cw / 2, y - 8, cw, 16}, background);
-    dl.text(x + w / 2, y, Align::Centre, TextStyleId::Caption, p.text2, caption);
+    dl.text(x + w / 2, CapMid{y}, Align::Centre, TextStyleId::Caption, p.text2, caption);
 }
 } // namespace gui::draw

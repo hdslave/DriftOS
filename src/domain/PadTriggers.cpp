@@ -11,7 +11,7 @@ constexpr std::uint32_t kByte = 0xFFu;
 std::uint32_t pack(const PadFeel& f) noexcept
 {
     const auto fixed = static_cast<std::uint32_t>(f.fixed < 1 ? 1 : (f.fixed > 127 ? 127 : f.fixed));
-    return static_cast<std::uint32_t>(f.curve) | fixed << 8 | (f.velocityOn ? 1u : 0u) << 16;
+    return static_cast<std::uint32_t>(f.curve) | fixed << 8;
 }
 
 PadFeel unpack(std::uint32_t v) noexcept
@@ -19,7 +19,6 @@ PadFeel unpack(std::uint32_t v) noexcept
     PadFeel f;
     f.curve = static_cast<VelocityCurve>(v & kByte);
     f.fixed = static_cast<int>(v >> 8 & kByte);
-    f.velocityOn = (v >> 16 & 1u) != 0;
     return f;
 }
 

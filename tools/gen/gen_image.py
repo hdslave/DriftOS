@@ -4,7 +4,7 @@ rows top to bottom, no header, so the program can carry the file as read-only da
 
     tools/gen/gen_image.py IN.png OUT.argb --size W H
 
-Called by src/gui/CMakeLists.txt for the HDSLAVE backdrop (resources/theme/hdslave-flare.png → gui/theme/ThemeArt.cpp).
+Called by src/gui/CMakeLists.txt for the DRIFTOS backdrop (resources/theme/driftos-flare.png → gui/theme/ThemeArt.cpp).
 --size is the size the program expects; another size is an error, not a silent stretch. The PNG decoder is
 tools/gen/gen_app_info.py's (plain Python + zlib).
 """

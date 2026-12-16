@@ -8,12 +8,14 @@
 // start; default: the system's level).
 #pragma once
 
+#include "deck/platforms/sp16/io/Unit.h"
 #include "hal/Platform.h"
 #include "platform/imx6/audio/Imx6AudioSystem.h"
 #include "platform/imx6/display/Imx6Display.h"
 #include "platform/imx6/io/CdcStrip.h"
-#include "platform/imx6/io/PanelLink.h"
+#include "platform/imx6/DeckPanel.h"
 #include "platform/imx6/midi/Imx6MidiSystem.h"
+#include "platform/imx6/system/Imx6Network.h"
 #include "platform/imx6/system/Imx6Power.h"
 #include "platform/imx6/system/Imx6Storage.h"
 #include "platform/imx6/system/Imx6Tuning.h"
@@ -29,7 +31,7 @@ namespace platform::imx6
 class UnitTouch final : public hal::TouchInput
 {
 public:
-    UnitTouch(io::PanelLink* panel, Imx6Display& display, std::string configDir);
+    UnitTouch(DeckPanel* panel, Imx6Display& display, std::string configDir);
     bool pop(hal::TouchEvent& out) noexcept override;
     void setCalibration(const hal::TouchCalibration& c) override;
     std::optional<hal::TouchCalibration> calibration() const override
@@ -40,7 +42,7 @@ public:
     const std::string& note() const noexcept { return note_; }
 
 private:
-    io::PanelLink* panel_;
+    DeckPanel* panel_;
     Imx6Display& display_;
     std::string file_, note_;
     hal::TouchCalibration current_; // the panel's map: the factory one, the saved one, or the last set
@@ -49,7 +51,7 @@ private:
 class Imx6Platform final : public hal::Platform
 {
 public:
-    explicit Imx6Platform(const hal::PlatformSettings& settings);
+    Imx6Platform(const hal::PlatformSettings& settings, deck::platform::imx6::io::Unit unit);
     ~Imx6Platform() override;
 
     std::string_view id() const noexcept override { return "imx6"; }
@@ -58,6 +60,7 @@ public:
     const hal::BoardProfile& board() const noexcept override;
 
     hal::Clock& clock() noexcept override { return clock_; }
+    void configureInternalAudio(const hal::PlatformSettings& options) override { audio_.configure(options); }
     hal::AudioSystem& audio() noexcept override { return audio_; }
     hal::MidiSystem& midi() noexcept override { return midi_; }
     hal::Storage& storage() noexcept override { return storage_; }
@@ -70,19 +73,24 @@ public:
     hal::TouchInput* touch() noexcept override { return touch_.present() ? &touch_ : nullptr; }
     hal::Panel* panel() noexcept override { return panel_.get(); }
     hal::Strip* strip() noexcept override { return strip_.get(); }
+    base::os::Event* inputWake() noexcept override { return inputWakeSource_; }
 
 private:
+    deck::platform::imx6::io::Unit unit_;
     hal::PlatformSettings settings_;
     base::threads::ThreadMap map_;
     hal::SystemClock clock_;
     Imx6Tuning tuning_;
+    DjsAudioState djsAudio_;
     Imx6AudioSystem audio_;
     Imx6MidiSystem midi_;
     Imx6Storage storage_;
     shared::linux_sys::SysfsSensors sensors_;
-    hal::Network network_;
+    Imx6Network network_;
     Imx6Display display_;
-    std::unique_ptr<io::PanelLink> panel_;
+    base::os::Event inputReady_;
+    base::os::Event* inputWakeSource_;
+    std::unique_ptr<DeckPanel> panel_;
     std::unique_ptr<io::CdcStrip> strip_;
     Imx6Power power_;
     UnitTouch touch_;

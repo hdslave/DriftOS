@@ -14,6 +14,7 @@ namespace plugin::host
 namespace
 {
 constexpr const char* kTag = "clap-tracks";
+constexpr std::uint16_t kBusyTries = 300; // frames (5 s at 60 fps)
 }
 
 PluginTracks::PluginTracks(clap::DsoRegistry& registry, engine::bridge::EngineBridge& bridge, double sampleRate,
@@ -41,6 +42,11 @@ bool PluginTracks::valid(int scene, int track) noexcept
 bool PluginTracks::mounted(int scene, int track) const noexcept
 {
     return valid(scene, track) && at(scene, track).phase != Phase::Empty && ! at(scene, track).unmountWhenDown;
+}
+
+bool PluginTracks::failed(int scene, int track) const noexcept
+{
+    return valid(scene, track) && at(scene, track).failed;
 }
 
 bool PluginTracks::live(int scene, int track) const noexcept
@@ -292,7 +298,12 @@ void PluginTracks::setScenes(int current, int queued)
         for (int t = 0; t < base::kTracks; ++t)
         {
             Slot& s = at(sc, t);
-            if (wanted(sc) && s.phase == Phase::Stored)
+            if (! wanted(sc) && s.failed)
+            {
+                s.failed = false; // tried again (once) when its scene comes back
+                s.busyTries = 0;
+            }
+            if (wanted(sc) && s.phase == Phase::Stored && ! s.failed)
                 bringUp(sc, t);
             else if (wanted(sc) && s.phase == Phase::Detaching && ! s.unmountWhenDown && ! s.detachAsked)
             {
@@ -315,6 +326,7 @@ void PluginTracks::bringUp(int scene, int track)
     if (! made)
     {
         lastError_ = made.error().message;
+        s.failed = true; // logged once, not every frame
         APP_LOG_WARN(kTag, "%d/%d %s: %s", scene, track, s.pluginId.c_str(), made.error().detail.c_str());
         return;
     }
@@ -336,7 +348,10 @@ void PluginTracks::bringUp(int scene, int track)
     }
     if (auto r = inst.activate(sampleRate_); ! r)
     {
+        // Not retried every frame (a plug-in that refuses to start would be created and dropped for ever).
         lastError_ = r.error().message;
+        s.failed = true;
+        APP_LOG_WARN(kTag, "%d/%d %s: not started: %s", scene, track, s.pluginId.c_str(), lastError_.c_str());
         return;
     }
     inst.clearDirty();
@@ -344,10 +359,18 @@ void PluginTracks::bringUp(int scene, int track)
     node->setBypass(s.bypass);
     if (! node->installInto(bridge_, scene, track))
     {
+        // The engine takes it on a later frame; one that never does (its queue stays full) gives up after a while.
         lastError_ = "The engine is busy";
         node->release();
+        if (++s.busyTries >= kBusyTries)
+        {
+            s.failed = true;
+            APP_LOG_WARN(kTag, "%d/%d %s: not started: the engine took no new plug-in for %d frames", scene, track,
+                         s.pluginId.c_str(), static_cast<int>(kBusyTries));
+        }
         return;
     }
+    s.busyTries = 0;
     s.node = node;
     s.phase = Phase::Live;
 }

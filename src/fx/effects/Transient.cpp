@@ -1,6 +1,8 @@
 // TRANSIENT — see Transient.h. Ported from tristantinus's SP-16 APP.
 #include "fx/effects/Transient.h"
 
+#include "base/NearMath.h"
+
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
@@ -109,7 +111,7 @@ void Transient::process(float* left, float* right, const ProcessContext&) noexce
         float* r = right + s;
         for (int i = 0; i < kCtl; ++i) // the detector
         {
-            const float in = std::fmax(std::fabs(l[i]), std::fabs(r[i]));
+            const float in = base::fmaxExact(std::fabs(l[i]), std::fabs(r[i])); // std::fmax, no call per sample
             if (in >= pk_) // peak hold: only real level changes count as attack or sustain
             {
                 pk_ = in;
@@ -133,7 +135,8 @@ void Transient::process(float* left, float* right, const ProcessContext&) noexce
             const float atk = 20.0f * std::log10((e1_ + eps) / (e2_ + eps));
             const float sus = 20.0f * std::log10((e3_ + eps) / (e1_ + eps));
             // sustain ×1.5: tails differ by fewer dB than onsets
-            float db = ka * std::fmax(atk, 0.0f) + ks * 1.5f * std::fmax(sus, 0.0f);
+            // (fmax: 20·log10 is never −0, the one value the helper could answer differently)
+            float db = ka * base::fmaxExact(atk, 0.0f) + ks * 1.5f * base::fmaxExact(sus, 0.0f);
             db = db > 24.0f ? 24.0f : (db < -24.0f ? -24.0f : db);
             gt = dsp::strip::dbToGain(db);
         }

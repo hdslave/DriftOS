@@ -3,11 +3,21 @@
 // the value cache, state, timers and on_main_thread. The audio side runs on a real-time-marked thread (no
 // allocation allowed there).
 #include "PluginTestUtil.h"
+#include "base/Log.h"
+#include "base/os/DynLib.h"
+#include "fixtures/clap/FixtureProbe.h"
 #include "plugin/clap/DsoRegistry.h"
 
 #include <clap/ext/params.h>
 
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
+
+#include <unistd.h>
 
 #include <catch_amalgamated.hpp>
 
@@ -73,6 +83,111 @@ TEST_CASE("clap: effects respect descriptor roles and port layouts (PR #16)", "[
         CHECK(fx.hostThreadViolations() == 0);
     }
     CHECK(reg.loaded() == 1); // one load of the binary for every instance
+}
+
+TEST_CASE("clap: audio diagnostics time each process() call and log them when the instance goes",
+          "[plugin][clap][diagnostics]")
+{
+    struct Off
+    {
+        ~Off() { Instance::setProcessTiming(false); }
+    } off;
+    const std::string log =
+        (std::filesystem::temp_directory_path() / ("clap-process-timing-" + std::to_string(::getpid()) + ".log"))
+            .string();
+    std::filesystem::remove(log);
+    REQUIRE(base::Log::instance().openFile(log));
+    DsoRegistry reg;
+    AudioThread audio;
+    auto fx = make(reg, plugintest::effectFixture(), "test.stereo", Role::Effect);
+    Block in, out;
+    const auto ctx = context();
+    const auto run = [&] {
+        audio.run([&] { out.wrote = fx->process(ctx, in.l.data(), in.r.data(), out.l.data(), out.r.data()); });
+        return out.wrote;
+    };
+    in.l.fill(0.5f);
+    in.r.fill(0.5f);
+    REQUIRE(run()); // off by default: not timed
+    CHECK(fx->processTiming().count() == 0);
+
+    Instance::setProcessTiming(true);
+    for (int i = 0; i < 3; ++i)
+        REQUIRE(run());
+    CHECK(fx->processTiming().count() == 3);
+    Instance::setProcessTiming(false);
+    REQUIRE(run());
+    CHECK(fx->processTiming().count() == 3);
+
+    // A known tail: 1,986 quick calls, ten that busy-wait 4 ms in the plug-in and one 9 ms. The waits spin on the
+    // monotonic clock, so load can only lengthen a call: the checks are lower bounds, and the line is
+    // describeProcessTiming's for this histogram (its fields are checked with fixed times in the next test).
+    auto lib = base::os::DynLib::open(plugintest::effectFixture());
+    REQUIRE(lib);
+    const auto probeFn = lib.value().function<ClapFixtureProbeFn>("clap_fixture_probe");
+    REQUIRE(probeFn != nullptr);
+    struct NoSpin
+    {
+        ClapFixtureProbe& probe;
+        ~NoSpin() { probe.processSpinUs = 0; }
+    } noSpin {*probeFn()};
+    Instance::setProcessTiming(true);
+    for (const auto& [calls, spinUs] : {std::pair {1986, 0}, std::pair {10, 4000}, std::pair {1, 9000}})
+    {
+        noSpin.probe.processSpinUs = spinUs;
+        for (int i = 0; i < calls; ++i)
+            REQUIRE(run());
+    }
+    noSpin.probe.processSpinUs = 0;
+    Instance::setProcessTiming(false);
+    const auto& t = fx->processTiming();
+    REQUIRE(t.count() == 2000);
+    CHECK(t.percentileUs(999) >= 4000); // eleven calls take at least 4 ms
+    CHECK(t.maxUs() >= 9000);
+    char fields[128];
+    plugin::clap::describeProcessTiming(t, fields, sizeof fields);
+    const std::string stereo = std::string("dsp: plugin process test.stereo (effect): ") + fields;
+
+    fx.reset();
+
+    // An instance RENDER AUDIO asked to render offline is labelled so, whether or not the plug-in takes the mode (this
+    // fixture has no clap.render).
+    auto r = Instance::create(reg, plugintest::effectFixture(), "test.mono", Role::Effect);
+    REQUIRE(r);
+    auto rendered = std::move(r.value());
+    CHECK_FALSE(rendered->setOfflineRender(true));
+    REQUIRE(rendered->activate(44100.0));
+    Instance::setProcessTiming(true);
+    audio.run([&] { out.wrote = rendered->process(ctx, in.l.data(), in.r.data(), out.l.data(), out.r.data()); });
+    REQUIRE(out.wrote);
+    rendered.reset();
+
+    base::Log::instance().sync();
+    std::ifstream file(log);
+    std::string line;
+    std::vector<std::string> found;
+    while (std::getline(file, line))
+        if (line.find("plugin process ") != std::string::npos)
+            found.push_back(line);
+    REQUIRE(found.size() == 2);
+    CHECK(found[0].ends_with(stereo));
+    CHECK(found[1].find("dsp: plugin process test.mono (effect, offline): n=1 ") != std::string::npos);
+    std::filesystem::remove(log);
+}
+
+TEST_CASE("clap: the plugin process line gives the count, p99, p99.9 and maximum, in that order", "[plugin][clap]")
+{
+    // Fixed times, three different results in 25 µs steps: 1,989 calls of 10 µs (p99 in the first step), ten of 4 ms
+    // (p99.9 in the step from 4,000 µs) and one of 9 ms (the maximum).
+    base::rt::TimingHistogram t;
+    for (int i = 0; i < 1989; ++i)
+        t.add(10'000);
+    for (int i = 0; i < 10; ++i)
+        t.add(4'000'000);
+    t.add(9'000'000);
+    char fields[128];
+    plugin::clap::describeProcessTiming(t, fields, sizeof fields);
+    CHECK(std::string(fields) == "n=2000 p99_us=24 p999_us=4024 max_us=9000");
 }
 
 TEST_CASE("clap: an instrument gets silent inputs and its mono output on both sides (PR #16)", "[plugin][clap]")
@@ -330,4 +445,25 @@ TEST_CASE("clap: engine automation (PARAM_VALUE, into the cache) and modulation 
     while (! h.inst->detach())
         h.block();
     h.audio.run([&] { CHECK_FALSE(h.inst->automate(1, 0.5)); }); // detached: refused
+}
+
+TEST_CASE("clap: library() is one key per loaded binary, null without one", "[plugin][clap]")
+{
+    // The fork-join groups plug-in tracks by this key (engine/mix/TrackSlot): every instance of one file shares it,
+    // however the path was spelled; another file's differs; an LV2 instance loads no DSO, so its key is null.
+    DsoRegistry reg;
+    const std::filesystem::path fx(plugintest::effectFixture());
+    auto stereo = make(reg, fx.string(), "test.stereo", Role::Effect);
+    auto mono = make(reg, fx.string(), "test.mono", Role::Effect);
+    REQUIRE(stereo->library() != nullptr);
+    CHECK(mono->library() == stereo->library());
+    auto respelled = make(reg, (fx.parent_path() / "." / fx.filename()).string(), "test.stereo", Role::Effect);
+    CHECK(respelled->library() == stereo->library());
+    auto synth = make(reg, plugintest::behaviourFixture(), "test.synth.clap", Role::Instrument);
+    REQUIRE(synth->library() != nullptr);
+    CHECK(synth->library() != stereo->library());
+    auto lv2 = Instance::create(reg, LV2_FIXTURE_DIR, "lv2:urn:hdslave:test:gain", Role::Effect);
+    INFO((lv2 ? std::string() : lv2.error().message + ": " + lv2.error().detail));
+    REQUIRE(lv2);
+    CHECK(lv2.value()->library() == nullptr);
 }

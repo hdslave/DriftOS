@@ -9,6 +9,9 @@ BOTTOM / TOP VALUE are ParamSource values (`ribbon.userBottom` / `ribbon.userTop
 
 Popups opened by id (the popup layer's; v1 built them inline):
 
-- `utility.touchStrip.select` — SELECT PARAMETER: NONE first, then the strip targets grouped with headers (FX groups for
-  the effects in the selected track's slots), the current one marked; an empty place opens on the first PLAYBACK row.
+- `utility.touchStrip.select` opens SELECT PARAMETER with NONE first, followed by targets grouped by module.
+  The picker marks the current target and opens on the first PLAYBACK row for an empty place.
+  FX1–FX6 show the selected track's knob names, falling back to a knob number for an empty slot or unused knob.
+  MIDI CC1 and CC2 show the controller number and its name when available. Changing tracks updates the displayed
+  names while preserving the project's assignments.
 - `utility.touchStrip.delete` — DELETE: "Remove <MODULE › NAME> from USER<n>?" CANCEL / DELETE (destructive).

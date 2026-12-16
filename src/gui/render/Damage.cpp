@@ -351,6 +351,63 @@ bool FrameDiff::diff(const DrawList& now, DamageTracker& out, bool hasBackdrop)
     return hasBackdrop && marqueeMoved;
 }
 
+namespace
+{
+// Whether the outline `c` leaves the box (surface pixels) clear: the box lies inside the ring's inner edge. The ring's
+// ink ends half its width plus half a pixel inside the rect's edge (the GLES2 shader's coverage of an outline, its
+// radius clamped to the rect); a rounded corner's arc comes in further, by under 0.3 of its radius; one more pixel is
+// spare. An outline of no width is no ring: the shader fills it.
+bool insideOutline(const DrawCmd& c, float scale, float left, float top, float right, float bottom) noexcept
+{
+    if (! (c.strokeWidth > 0))
+        return false;
+    const float x0 = c.rect.x * scale, y0 = c.rect.y * scale;
+    const float x1 = x0 + c.rect.w * scale, y1 = y0 + c.rect.h * scale;
+    const float radius = std::max(0.0f, std::min(c.radius * scale, 0.5f * std::min(x1 - x0, y1 - y0)));
+    const float inset = c.strokeWidth * scale * 0.5f + 0.5f + 0.3f * radius + 1.0f;
+    return left >= x0 + inset && right <= x1 - inset && top >= y0 + inset && bottom <= y1 - inset;
+}
+} // namespace
+
+std::size_t marqueesOnTop(const DrawList& list, std::span<const RectF> bounds, float scale,
+                          std::span<std::size_t> indices, long& pixels) noexcept
+{
+    std::size_t count = 0;
+    pixels = 0;
+    const auto commands = list.commands();
+    if (bounds.size() != commands.size())
+        return 0;
+    // Damage bounds already include one canvas pixel. Allow one full surface pixel for shape quads.
+    const float pad = std::max(0.0f, 1.0f - scale);
+    for (std::size_t i = 0; i < commands.size(); ++i)
+    {
+        if (! commands[i].marquee)
+            continue;
+        if (count == indices.size())
+            return 0;
+        const auto& ink = bounds[i];
+        const auto& clip = commands[i].textClip;
+        // The horizontal clip snaps exactly to pixel edges. Test the first and last sample centres.
+        const float left = std::round(clip.left * scale) + 0.5f;
+        const float right = std::round(clip.right * scale) - 0.5f;
+        const float top = ink.y * scale - pad, bottom = ink.bottom() * scale + pad;
+        // Compositing the names last is only safe when no later static painter can cover them.
+        for (std::size_t j = i + 1; j < commands.size(); ++j)
+        {
+            const auto& b = bounds[j];
+            if (commands[j].marquee || left > b.right() * scale + pad || right < b.x * scale - pad ||
+                top > b.bottom() * scale + pad || bottom < b.y * scale - pad)
+                continue;
+            if (commands[j].op == DrawCmd::Op::Stroke && insideOutline(commands[j], scale, left, top, right, bottom))
+                continue;
+            return 0;
+        }
+        indices[count++] = i;
+        pixels += static_cast<long>(std::ceil(ink.w * scale)) * static_cast<long>(std::ceil(ink.h * scale));
+    }
+    return count;
+}
+
 FrameDamage::Kind FrameDamage::compute(const DrawList& list, int width, int height, bool hasBackdrop)
 {
     if (width != w_ || height != h_)

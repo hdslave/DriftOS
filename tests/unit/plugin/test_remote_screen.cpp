@@ -18,6 +18,23 @@ using plugintest::Hosted;
 namespace
 {
 constexpr const char* kSynth = "org.freesp16.example-synth";
+
+void fillEditQueue(plugin::clap::Instance& inst, clap_id id, double value)
+{
+    int accepted = 0;
+    while (accepted < 2048 && inst.edit(id, value))
+        ++accepted;
+    REQUIRE(accepted > 0);
+    REQUIRE(accepted < 2048);
+}
+
+void drainEdits(Hosted& h)
+{
+    for (int block = 0; block < 8 && h.inst->editsPending(); ++block)
+        h.block();
+    REQUIRE_FALSE(h.inst->editsPending());
+}
+
 }
 
 TEST_CASE("remote controls: the plug-in's page on the encoders, SHIFT for slots 7 and 8", "[plugin][remote]")
@@ -75,6 +92,93 @@ TEST_CASE("remote controls: the host's pages of six without the extension; gestu
     h.block();
     CHECK(fx.gestures == 2); // ended
     CHECK(h.inst->value(1) == Catch::Approx(1.4)); // the default 1 + 20 detents of 2/100
+}
+
+TEST_CASE("remote controls: overlapping XY and encoder edits use one gesture even when release must wait",
+          "[plugin][remote][plugin-xy]")
+{
+    Hosted h(plugintest::behaviourFixture(), "test.synth.clap");
+    auto& fx = plugintest::introspect(*h.inst);
+    fx.reset();
+    RemoteControls rc(*h.inst);
+    REQUIRE(rc.turn(0, false, 1, 0));
+    rc.movePad({1, CLAP_INVALID_ID}, {1.25, 0});
+    REQUIRE(rc.turn(0, false, 1, 10));
+    h.block();
+    CHECK(fx.gestures == 1);
+
+    while (h.inst->hasEditRoom(3) && h.inst->edit(1, 1.5)) {}
+    REQUIRE_FALSE(h.inst->hasEditRoom(3));
+    CHECK_FALSE(h.inst->setValue(1, 1.0));
+    CHECK(h.inst->value(1) == 1.5);
+    rc.movePad({1, CLAP_INVALID_ID}, {1.75, 0});
+    rc.releasePad();
+    h.block();
+    rc.idle(RemoteControls::kGestureEndMs + 10);
+    h.block();
+    CHECK(h.inst->value(1) == 1.75);
+    CHECK(fx.gestures == 2);
+}
+
+TEST_CASE("remote controls: an encoder follows the last XY point before idle", "[plugin][remote][plugin-xy]")
+{
+    Hosted h(plugintest::behaviourFixture(), "test.synth.clap");
+    auto& fx = plugintest::introspect(*h.inst);
+    fx.reset();
+    RemoteControls rc(*h.inst);
+    rc.movePad({1, CLAP_INVALID_ID}, {1.25, 0});
+    fillEditQueue(*h.inst, 1, 1.4);
+    rc.movePad({1, CLAP_INVALID_ID}, {1.75, 0});
+    rc.releasePad();
+    h.block(); // audio drained, but the UI has not retried the release
+    REQUIRE(rc.turn(0, false, 1, 30));
+    rc.idle(30 + RemoteControls::kGestureEndMs);
+    drainEdits(h);
+    CHECK(h.inst->value(1) == Catch::Approx(1.77));
+    CHECK(fx.gestures == 4); // the pad and subsequent turn each began and ended
+}
+
+TEST_CASE("remote controls: encoder gesture ends survive a full queue", "[plugin][remote][plugin-xy]")
+{
+    Hosted h(plugintest::behaviourFixture(), "test.synth.clap");
+    auto& fx = plugintest::introspect(*h.inst);
+    fx.reset();
+    RemoteControls rc(*h.inst);
+    REQUIRE(rc.turn(0, false, 1, 100));
+    fillEditQueue(*h.inst, 1, 1.4);
+    SECTION("encoder timeout") { rc.idle(100 + RemoteControls::kGestureEndMs); }
+    SECTION("explicit end") { rc.endGestures(); }
+    h.block();
+    rc.idle(100 + RemoteControls::kGestureEndMs + 1);
+    drainEdits(h);
+    CHECK(fx.gestures == 2);
+}
+
+TEST_CASE("remote controls: reassigning a busy XY pad retains the released parameters", "[plugin][remote][plugin-xy]")
+{
+    Hosted h(plugintest::exampleSynth(), kSynth);
+    RemoteControls rc(*h.inst);
+    using namespace sp16example;
+    rc.movePad({Cutoff, Volume}, {5500, 0.25});
+    fillEditQueue(*h.inst, Attack, 7);
+    rc.movePad({Cutoff, Volume}, {8400, 0.75});
+    rc.releasePad();
+    rc.movePad({Width, Volume}, {0.375, 0.125});
+    rc.releasePad();
+    auto saved = rc.saveSettledState();
+    REQUIRE(saved);
+    auto copy = plugin::clap::Instance::create(h.reg, plugintest::exampleSynth(), kSynth, plugin::clap::Role::Instrument);
+    REQUIRE(copy);
+    REQUIRE(copy.value()->loadState(saved.value()));
+    CHECK(copy.value()->value(Cutoff) == 8400);
+    CHECK(copy.value()->value(Width) == 0.375);
+    CHECK(copy.value()->value(Volume) == 0.125);
+    h.block();
+    rc.idle(200);
+    drainEdits(h);
+    CHECK(h.inst->value(Cutoff) == 8400);
+    CHECK(h.inst->value(Width) == 0.375);
+    CHECK(h.inst->value(Volume) == 0.125);
 }
 
 TEST_CASE("remote controls: changed and suggest_page from the plug-in", "[plugin][remote]")

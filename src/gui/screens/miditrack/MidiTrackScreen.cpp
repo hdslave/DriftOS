@@ -1,6 +1,6 @@
 // MIDI track screens (07-ui-design/screens/midi-track.md, UID-800…811; 03-ui/screens.md MIDI NOTE / CC1 / CC2;
 // MID-040…050; v1 ui/screens/miditrack). Screen ids `track.note`, `track.cc1`, `track.cc2` over the midi.*
-// parameters; the knob strips bind at run time (ScreenHost::bindStrip: an AS-1 track has no chord columns).
+// parameters. The NOTE strip follows the selected track, with no chord columns for an AS-1.
 //   - MIDI NOTE: the PianoKeyboard (two octaves in bands, the overview C0–B9 with the shown window framed, ‹ ›); NOTE
 //     in the track colour, NOTE2–4 at 60 % with their index. Knobs NOTE, VELOCITY, LENGTH, NOTE2, NOTE3, NOTE4 —
 //     NOTE2–4 are semitones from NOTE (`+7`; −127 ~ OFF ~ +127, the manual's MIDI NOTE settings), so a new NOTE
@@ -12,6 +12,7 @@
 //     Rotary: the card focus; push toggles ACTIVE; SHIFT + push (or a second tap) opens the CC NUMBER list (the popup
 //     over the card's number parameter, e.g. `midi.cc1.p3.cc`; miditrack/Commands.md); SHIFT + turn on a column steps that card's CC
 //     number.
+//     On a PLUGIN track knob 2 is the same VELOCITY switch as on HOME and TRACK SETTING.
 // The popups SELECT CH, BANK SELECT and PROG CHANGE that TRACK MENU's MIDI cards open belong to the popup stack.
 #include "gui/core/Columns.h"
 #include "gui/core/Layout.h"
@@ -19,6 +20,9 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/miditrack/MidiCcStrip.h"
+#include "gui/screens/miditrack/SynthPresetView.h"
+#include "gui/widgets/TrackTile.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/CcCard.h"
 #include "gui/widgets/ParamColumn.h"
@@ -37,46 +41,15 @@ namespace
 namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 constexpr int kCards = base::kKnobs;
-constexpr int kAs1 = 3; // trackMode: Instrument (TORAIZ AS-1)
+constexpr int kAs1 = 3;    // trackMode: Instrument (TORAIZ AS-1)
+constexpr int kPlugin = 4; // trackMode: PLUGIN
 constexpr int kChordNotes = base::kMidiNotesPerStep;
 
 constexpr StripSpec kNoteStrip {"NOTE",
                                 {"midi.note", "midi.velocity", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr StripSpec kAs1NoteStrip {"NOTE", {"midi.note", "midi.velocity", "midi.length", "", "", ""}};
-constexpr StripSpec kCc1Strip {
-    "CC1", {"midi.pitchBend", "midi.aftertouch", "midi.cc1.p3", "midi.cc1.p4", "midi.cc1.p5", "midi.cc1.p6"}};
-constexpr StripSpec kCc2Strip {
-    "CC2", {"midi.cc2.p1", "midi.cc2.p2", "midi.cc2.p3", "midi.cc2.p4", "midi.cc2.p5", "midi.cc2.p6"}};
-constexpr std::array<std::string_view, kCards> kCc1Num = {
-    {{}, {}, "midi.cc1.p3.cc", "midi.cc1.p4.cc", "midi.cc1.p5.cc", "midi.cc1.p6.cc"}};
-constexpr std::array<std::string_view, kCards> kCc1Act = {{"midi.pitchBendActive", "midi.aftertouchActive",
-                                                           "midi.cc1.p3.active", "midi.cc1.p4.active",
-                                                           "midi.cc1.p5.active", "midi.cc1.p6.active"}};
-constexpr std::array<std::string_view, kCards> kCc2Num = {
-    {"midi.cc2.p1.cc", "midi.cc2.p2.cc", "midi.cc2.p3.cc", "midi.cc2.p4.cc", "midi.cc2.p5.cc", "midi.cc2.p6.cc"}};
-constexpr std::array<std::string_view, kCards> kCc2Act = {{"midi.cc2.p1.active", "midi.cc2.p2.active",
-                                                           "midi.cc2.p3.active", "midi.cc2.p4.active",
-                                                           "midi.cc2.p5.active", "midi.cc2.p6.active"}};
-constexpr std::array<int, kCards> kCc1Defaults = {{-1, -2, 7, 1, 2, 10}};    // MID-041 (−1 Pitch Bend, −2 After Touch)
-constexpr std::array<int, kCards> kCc2Defaults = {{71, 72, 73, 74, 75, 76}}; // MID-042
-#define APP_CC_KEYS(Bank, Suffix) { \
-    "midi." Bank ".p1" Suffix, "midi." Bank ".p2" Suffix, "midi." Bank ".p3" Suffix, \
-    "midi." Bank ".p4" Suffix, "midi." Bank ".p5" Suffix, "midi." Bank ".p6" Suffix }
-constexpr StripSpec kCc3Strip {"CC3", APP_CC_KEYS("cc3", "")};
-constexpr StripSpec kCc4Strip {"CC4", APP_CC_KEYS("cc4", "")};
-constexpr std::array<std::string_view, kCards> kCc3Num = APP_CC_KEYS("cc3", ".cc");
-constexpr std::array<std::string_view, kCards> kCc4Num = APP_CC_KEYS("cc4", ".cc");
-constexpr std::array<std::string_view, kCards> kCc3Act = APP_CC_KEYS("cc3", ".active");
-constexpr std::array<std::string_view, kCards> kCc4Act = APP_CC_KEYS("cc4", ".active");
-constexpr std::array<std::string_view, kCards> kCc3Mode = APP_CC_KEYS("cc3", ".mode");
-constexpr std::array<std::string_view, kCards> kCc4Mode = APP_CC_KEYS("cc4", ".mode");
-#undef APP_CC_KEYS
-constexpr std::array kCcStrips {&kCc1Strip, &kCc2Strip, &kCc3Strip, &kCc4Strip};
-constexpr std::array kCcNumbers {&kCc1Num, &kCc2Num, &kCc3Num, &kCc4Num};
-constexpr std::array kCcActives {&kCc1Act, &kCc2Act, &kCc3Act, &kCc4Act};
-constexpr std::array<std::string_view, 3> kControlModes {"CC", "14-BIT CC", "NRPN"};
-constexpr int kSevenBitMax = 127, kFourteenBitMax = 16383, kFourteenBitCcMsbMax = 31;
-constexpr std::array kNumberMax {kSevenBitMax, kFourteenBitCcMsbMax, kFourteenBitMax};
+constexpr StripSpec kPluginNoteStrip {
+    "NOTE", {"midi.note", "env.velocitySensitive", "midi.length", "midi.note2", "midi.note3", "midi.note4"}};
 constexpr std::array<std::string_view, kChordNotes> kNoteIds = {{"midi.note", "midi.note2", "midi.note3", "midi.note4"}};
 
 // The value of a track parameter of the selected track, `fallback` while the ParamSource does not know it.
@@ -90,7 +63,7 @@ void setValue(ScreenHost& h, std::string_view id, float v)
 }
 
 // ---- MIDI NOTE ------------------------------------------------------------------------------------------------------
-class MidiNoteBody final : public Widget
+class MidiNoteBody final : public Widget, public StripOwner
 {
 public:
     explicit MidiNoteBody(const BodyArgs& a) : host_(a.host) {}
@@ -114,17 +87,19 @@ public:
         m.colour = padInk(*host_, host_->state().selectedTrack);
         return m;
     }
-    void build(DrawList& dl, const UiContext& ctx) const override
+    const StripSpec* contextualStrip() const override
     {
         if (host_ == nullptr)
-            return;
-        if (const bool as1Track = as1(); ! bound_ || as1Track != as1Bound_)
-        {
-            host_->bindStrip(as1Track ? &kAs1NoteStrip : &kNoteStrip);
-            bound_ = true;
-            as1Bound_ = as1Track;
-        }
-        PianoKeyboard::draw(dl, ctx, model());
+            return nullptr;
+        const int mode = trackMode(*host_, host_->state().selectedTrack);
+        if (mode == kPlugin)
+            return &kPluginNoteStrip;
+        return mode == kAs1 && usesAs1(*host_) ? &kAs1NoteStrip : &kNoteStrip;
+    }
+    void build(DrawList& dl, const UiContext& ctx) const override
+    {
+        if (host_ != nullptr)
+            PianoKeyboard::draw(dl, ctx, model());
     }
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
@@ -157,30 +132,20 @@ public:
     }
 
 private:
-    bool as1() const { return trackMode(*host_, host_->state().selectedTrack) == kAs1; }
+    bool as1() const
+    {
+        return trackMode(*host_, host_->state().selectedTrack) == kAs1 && usesAs1(*host_);
+    }
     ScreenHost* host_;
     mutable int window_ = -1;
-    mutable bool bound_ = false, as1Bound_ = false;
 };
 
 // ---- MIDI CC1 / CC2 -------------------------------------------------------------------------------------------------
 class MidiCcBody final : public Widget, public StripOwner
 {
 public:
-    MidiCcBody(const BodyArgs& a, int page) : host_(a.host), page_(page) {}
+    MidiCcBody(const BodyArgs& a, int page) : host_(a.host), knobs_(host_), page_(page) {}
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
-
-    int ccOf(int i) const
-    {
-        const auto& ids = numbers();
-        if (extended())
-            return std::clamp(intValue(ids[static_cast<std::size_t>(i)]), 0, kNumberMax[mode(i)]);
-        const int def = (page_ == 1 ? kCc1Defaults : kCc2Defaults)[static_cast<std::size_t>(i)];
-        if (ids[static_cast<std::size_t>(i)].empty())
-            return def;
-        return static_cast<int>(std::lround(value(*host_, ids[static_cast<std::size_t>(i)], static_cast<float>(def))));
-    }
-    bool activeOf(int i) const { return value(*host_, actives()[static_cast<std::size_t>(i)], 0) >= 0.5f; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -188,27 +153,41 @@ public:
             return;
         if (! bound_)
         {
-            host_->bindStrip(&strip());
+            host_->bindStrip(&MidiCcStrip::page(page_));
             bound_ = true;
         }
+        names_ = host_->viewAs<SynthCcNames>(kSynthCcNamesView);
         for (int i = 0; i < kCards; ++i)
         {
             CcCardModel m;
             m.index = i;
-            m.cc = ccOf(i);
+            m.cc = knobs_.number(page_, i);
             CcCard::nameOf(m.cc, m.name1, m.name2);
             if (extended())
             {
-                m.numberLabel = kControlModes[mode(i)];
-                if (mode(i) == 2)
+                const auto mode = static_cast<std::size_t>(knobs_.mode(page_, i));
+                m.numberLabel = MidiCcStrip::kModes[mode];
+                if (mode == 2)
                 {
                     m.name1 = "Parameter";
                     m.name2 = {};
                 }
             }
+            if (names_ != nullptr)
+            {
+                const auto column = static_cast<std::size_t>(i);
+                const auto name = (*names_)[static_cast<std::size_t>(page_ - 1)][column];
+                if (! name.empty())
+                {
+                    auto& label = labels_[column];
+                    label.format(name, ctx);
+                    m.name1 = label.firstLine;
+                    m.name2 = label.secondLine;
+                }
+            }
             if (m.cc < 0)
                 m.cc = -1; // Pitch Bend / After Touch: no number
-            m.active = activeOf(i);
+            m.active = knobs_.active(page_, i);
             m.focused = i == focus_;
             CcCard::draw(dl, ctx, m);
         }
@@ -227,7 +206,7 @@ public:
             if (host_->state().shift)
                 ccList(focus_);
             else
-                toggleActive(focus_);
+                knobs_.toggleActive(page_, focus_);
             return true;
         }
         if (! touch::isTouch(e) || e.value != touch::kDown)
@@ -237,7 +216,7 @@ public:
         {
             if (contains(CcCard::toggle(i), x, y))
             {
-                toggleActive(i);
+                knobs_.toggleActive(page_, i);
                 return true;
             }
             if (contains(CcCard::card(i), x, y))
@@ -251,101 +230,125 @@ public:
         return false;
     }
 
-    void stripColumn(int column0, ParamColumnModel& c) const override
+    void stripColumn(int index, ParamColumnModel& c) const override
     {
-        if (c.spec == nullptr || column0 < 0 || column0 >= kCards)
-            return;
-        if (extended())
-        {
-            auto& spec = ranges_[static_cast<std::size_t>(column0)];
-            spec = *c.spec;
-            spec.maxValue = static_cast<float>(mode(column0) == 0 ? kSevenBitMax : kFourteenBitMax);
-            c.spec = &spec;
-            c.value = spec.clamp(c.value);
-        }
-        if (! activeOf(column0))
-            c.inactive = true; // UID-803: text-3, still editable
+        knobs_.column(page_, index, c, names_);
     }
-    bool stripTurn(int column0, const ColumnSpec&, int detents, bool fine) override
+    bool stripTurn(int index, const ColumnSpec&, int detents, bool fine) override
     {
-        if (extended() && column0 >= 0 && column0 < kCards)
-        {
-            const auto id = strip().columns[static_cast<std::size_t>(column0)];
-            const bool highResolution = mode(column0) != 0;
-            const int step = highResolution && ! fine ? kSevenBitMax + 1 : 1;
-            const int limit = highResolution ? kFourteenBitMax : kSevenBitMax;
-            setValue(*host_, id, static_cast<float>(std::clamp(intValue(id) + detents * step, 0, limit)));
-            return true;
-        }
-        if (! host_->state().shift || column0 < 0 || column0 >= kCards)
-            return false; // the value: the shell's default write
-        const auto id = numbers()[static_cast<std::size_t>(column0)];
-        if (id.empty())
-            return true;
-        setValue(*host_, id, static_cast<float>(std::clamp(ccOf(column0) + detents, 0, 127)));
-        return true;
+        return knobs_.turn(page_, index, detents, fine);
     }
 
 private:
+    struct CardLabel
+    {
+        void format(std::string_view name, const UiContext& ctx)
+        {
+            if (name == source && measure == &ctx.measure && scale == ctx.textScale)
+                return;
+            source = name;
+            measure = &ctx.measure;
+            scale = ctx.textScale;
+            const auto width = [&ctx](std::string_view line) {
+                return spacedTextWidth(ctx.measure, TextStyleId::Title, line);
+            };
+            const auto fit = [&ctx](std::string_view line, char* buffer, std::size_t capacity) {
+                return TrackTile::middleTruncate(line, CcCard::kNameWidth, TextStyleId::Title, ctx.measure,
+                                                 buffer, capacity);
+            };
+            secondLine = {};
+            float widest = width(name);
+            if (widest > CcCard::kNameWidth)
+            {
+                auto split = name.npos;
+                for (auto space = name.find(' '); space != name.npos; space = name.find(' ', space + 1))
+                {
+                    const float lineWidth = std::max(width(name.substr(0, space)), width(name.substr(space + 1)));
+                    if (lineWidth < widest)
+                    {
+                        widest = lineWidth;
+                        split = space;
+                    }
+                }
+                if (split != name.npos)
+                {
+                    secondLine = fit(name.substr(split + 1), second, sizeof second);
+                    name = name.substr(0, split);
+                }
+            }
+            firstLine = fit(name, first, sizeof first);
+        }
+
+        // The source name comes from the immutable catalog or a built-in MIDI guide.
+        std::string_view source, firstLine, secondLine;
+        const TextMeasure* measure = nullptr;
+        float scale = 0;
+        char first[128], second[128];
+    };
+
     bool extended() const noexcept { return page_ >= 3; }
-    const StripSpec& strip() const noexcept { return *kCcStrips[static_cast<std::size_t>(page_ - 1)]; }
-    const std::array<std::string_view, kCards>& numbers() const noexcept
-    {
-        return *kCcNumbers[static_cast<std::size_t>(page_ - 1)];
-    }
-    const std::array<std::string_view, kCards>& actives() const noexcept
-    {
-        return *kCcActives[static_cast<std::size_t>(page_ - 1)];
-    }
-    std::string_view modeId(int i) const noexcept
-    {
-        return (page_ == 3 ? kCc3Mode : kCc4Mode)[static_cast<std::size_t>(i)];
-    }
     void numberRange(int i, std::string_view id)
     {
         numberSpec_ = *columns::find(id);
-        numberSpec_.maxValue = static_cast<float>(kNumberMax[mode(i)]);
-        numberSpec_.coarseStep = mode(i) == 2 ? 128.0f : 1.0f;
-    }
-    int intValue(std::string_view id) const { return static_cast<int>(std::lround(value(*host_, id, 0))); }
-    std::size_t mode(int i) const { return static_cast<std::size_t>(std::clamp(intValue(modeId(i)), 0, 2)); }
-    void toggleActive(int i)
-    {
-        setValue(*host_, actives()[static_cast<std::size_t>(i)], activeOf(i) ? 0.0f : 1.0f);
+        numberSpec_.maxValue = static_cast<float>(knobs_.numberMax(page_, i));
+        numberSpec_.coarseStep = knobs_.mode(page_, i) == 2 ? 128.0f : 1.0f;
     }
     void ccList(int i)
     {
-        const auto id = numbers()[static_cast<std::size_t>(i)];
+        const auto id = MidiCcStrip::numberKey(page_, i);
         if (id.empty())
             return; // Pitch Bend / After Touch have no number
+        const bool synth = host_->viewAs<SynthPresetView>(kSynthPresetView) != nullptr;
         if (extended())
         {
             SettingRequest request;
             request.title = "MIDI CONTROLLER";
-            request.rows.push_back({"TYPE", {kControlModes.begin(), kControlModes.end()}, static_cast<int>(mode(i))});
+            request.rows.push_back({"TYPE", {MidiCcStrip::kModes.begin(), MidiCcStrip::kModes.end()},
+                                    knobs_.mode(page_, i)});
             numberRange(i, id);
-            request.rows.push_back({"NUMBER", {}, 0, &numberSpec_, static_cast<float>(ccOf(i))});
-            request.rows.push_back({"INSTRUMENT GUIDE", {}, 0, nullptr, 0, false, true});
+            request.rows.push_back({"NUMBER", {}, 0, &numberSpec_, static_cast<float>(knobs_.number(page_, i))});
+            request.rows.push_back({"INSTRUMENT GUIDE", {}, 0, nullptr, 0, false, true, true});
+            if (synth)
+                request.rows.push_back({"SYNTH PARAMETERS", {}, 0, nullptr, 0, false, true, true});
             request.onCommit = [this, i, id](int row, int selected, float next) {
                 if (row == 2)
                     host_->command({"midi.guide", page_, i});
+                else if (row == 3)
+                    host_->command({kSynthParameterCommand, page_, i});
                 else if (row == 0)
                 {
-                    setValue(*host_, modeId(i), static_cast<float>(selected));
+                    setValue(*host_, MidiCcStrip::modeKey(page_, i), static_cast<float>(selected));
                     numberRange(i, id);
                 }
                 else
-                    setValue(*host_, id, std::min(next, static_cast<float>(kNumberMax[mode(i)])));
+                    setValue(*host_, id, std::min(next, static_cast<float>(knobs_.numberMax(page_, i))));
             };
             host_->showSetting(std::move(request));
             return;
         }
-        host_->open(id); // the CC NUMBER list over the card's number parameter: "CC #n <name>" 0–127, current ✓
+        ListRequest request;
+        request.title = "MIDI CONTROLLER";
+        request.items.reserve(3);
+        if (synth)
+            request.items.push_back({"SYNTH PARAMETERS", {}, {}, 2});
+        request.items.push_back({"CC NUMBER", {}, {}, 0});
+        request.items.push_back({"INSTRUMENT GUIDE", {}, {}, 1});
+        request.onChoose = [this, id, i](int, const ListItem& item) {
+            if (item.value == 0)
+                host_->open(id);
+            else if (item.value == 2)
+                host_->command({kSynthParameterCommand, page_, i});
+            else
+                host_->command({"midi.guide", page_, i});
+        };
+        host_->showList(std::move(request));
     }
 
     ScreenHost* host_;
+    MidiCcStrip knobs_;
     int page_;
-    mutable std::array<ColumnSpec, kCards> ranges_ {};
+    mutable const SynthCcNames* names_ = nullptr;
+    mutable std::array<CardLabel, kCards> labels_ {};
     ColumnSpec numberSpec_ {};
     int focus_ = 0;
     mutable bool bound_ = false;

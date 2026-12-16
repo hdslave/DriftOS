@@ -7,7 +7,7 @@
       "routeMode": 2
     },
     "softLimiter": true,
-    "swing": 58,
+    "swing": 16,
     "tempo": 131,
     "patternQuantize": 3,
     "currentScene": 2,
@@ -17,7 +17,7 @@
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 8
+    "importer": 13
   },
   "scenes": {
     "0": {
@@ -321,22 +321,23 @@
             },
             {
               "step": 4,
-              "value": 64
-            },
-            {
-              "step": 4,
               "slot": 1,
               "value": 1500000
             },
             {
               "step": 4,
-              "slot": 8,
-              "value": 1
+              "slot": 6,
+              "value": 64
             },
             {
               "step": 4,
               "slot": 12,
               "value": 96
+            },
+            {
+              "step": 4,
+              "slot": 18,
+              "value": 127
             },
             {
               "step": 4,
@@ -351,14 +352,12 @@
             {
               "step": 5,
               "track": 1,
-              "slot": 6,
               "value": 70
             },
             {
               "step": 5,
               "track": 1,
-              "slot": 8,
-              "value": 1
+              "slot": 18
             },
             {
               "step": 6,

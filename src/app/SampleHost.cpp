@@ -5,6 +5,7 @@
 #include "base/Log.h"
 #include "domain/SliceEdits.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/voice/stretch/StretchMode.h"
 
 #include <algorithm>
 #include <utility>
@@ -43,14 +44,34 @@ SampleHost::~SampleHost()
     workers_.reset();
 }
 
+float SampleHost::sourceBpm(base::SceneIndex scene, base::TrackIndex track) const noexcept
+{
+    const auto* buffer = tracks_->current(scene, track);
+    if (buffer == nullptr || buffer->sampleRate <= 0.0)
+        return 0.0f;
+    const auto tag = tracks_->tempo(scene, track);
+    if (tag.bpm <= 0.0 && tag.bars <= 0.0)
+        return 0.0f;
+    const double seconds = static_cast<double>(buffer->frames) / buffer->sampleRate;
+    const auto source = engine::voice::stretch::sampleTempo(tag.bpm, tag.bars, seconds, 0.0);
+    return source.estimated ? 0.0f : static_cast<float>(source.bpm);
+}
+
 void SampleHost::attach(EngineHost& engine)
 {
     engine_ = &engine;
     tracks_->onInstalled = [this](base::SceneIndex s, base::TrackIndex t, const dsp::SampleBuffer* buffer)
     {
-        if (engine_ != nullptr && ! engine_->bridge().installSample(s.value(), t.value(), buffer))
-            APP_LOG_WARN("samples", "scene %d track %d: the engine's queue is full, the sample waits for a re-sync",
-                         s.value() + 1, t.value() + 1);
+        const bool sameTrack = s.value() == liveScene_ && t.value() == liveTrack_ && ! liveReplacement_.empty();
+        const bool keepVoice = sameTrack && buffer != nullptr && tracks_->path(s, t) == liveReplacement_;
+        if (engine_ != nullptr)
+        {
+            if (! engine_->bridge().installSample(s.value(), t.value(), buffer, keepVoice, sourceBpm(s, t)))
+                APP_LOG_WARN("samples", "scene %d track %d: the engine's queue is full, the sample waits for a re-sync",
+                             s.value() + 1, t.value() + 1);
+            else if (sameTrack)
+                liveReplacement_.clear();
+        }
         installSlices(s.value(), t.value()); // the table follows the new frame count
     };
     preview_->onPlay = [this](const dsp::SampleBuffer* b) {

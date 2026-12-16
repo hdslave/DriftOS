@@ -176,6 +176,32 @@ TEST_CASE("popup stack: a long enum row opens the nested list (UID-914)", "[gui]
     CHECK(h.value("midi.program") == 5.0f);
 }
 
+TEST_CASE("Pattern MIDI pickers show their target and let the track inherit its scene", "[midi-program-scope]")
+{
+    const bool as1 = GENERATE(false, true);
+    const bool bank = GENERATE(false, true);
+    Harness h;
+    h.values.set("midi.out.programScope", 0, 1);
+    h.shell->state().pattern = 16;
+    const auto id = as1 ? (bank ? "as1.bankSelect" : "as1.progChange")
+                        : (bank ? "midi.bankSelect" : "midi.progChange");
+    REQUIRE(h.shell->open(id));
+    h.frame();
+    CHECK(h.drewText(bank ? "BANK SELECT \xC2\xB7 PATTERN 16" : "PROG CHANGE \xC2\xB7 PATTERN 16"));
+    if (! as1)
+    {
+        h.press(Control::SelectorPush);
+        h.frame();
+    }
+    auto* list = dynamic_cast<gui::ListPopup*>(h.shell->topPopup());
+    REQUIRE(list != nullptr);
+    CHECK(list->rowCount() == (as1 ? (bank ? 11 : 100) : 129));
+    CHECK(list->focusedItem() == 1);
+    CHECK(h.drewText("USE SCENE"));
+    h.turn(Control::Selector, -1);
+    CHECK(list->focusedItem() == 0);
+}
+
 TEST_CASE("popup stack: a Message defaults to the affirmative button, BACK is CANCEL (UID-906)", "[gui][shell][popup]")
 {
     Harness h;
@@ -295,6 +321,64 @@ TEST_CASE("popup stack: toasts never block input and hide after 2 s; progress sh
     CHECK_FALSE(cancelled);
 }
 
+TEST_CASE("popup stack: blocking progress holds navigation and step keys",
+          "[gui][shell][popup]")
+{
+    Harness h;
+    gui::ProgressRequest p;
+    p.title = "SAVING";
+    auto* progress = h.shell->showProgress(p);
+    REQUIRE(progress != nullptr);
+    h.frame(400);
+    REQUIRE(h.shell->popupDepth() == 1);
+    REQUIRE(h.shell->current().id == "home");
+
+    h.press(Control::Shift);
+    h.press(Control::Home);
+    CHECK(h.shell->current().id == "home");
+    h.release(Control::Shift);
+    h.press(Control::ExtProject);
+    CHECK(h.shell->current().id == "home");
+    h.press(hal::step(1));
+    CHECK(h.shell->state().heldPatternSteps() == 0);
+    h.release(hal::step(1));
+    CHECK(h.shell->popupDepth() == 1);
+    progress->done();
+}
+
+TEST_CASE("popup stack: a popup whose panel runs into the knob strip hides the strip", "[gui][shell][popup]")
+{
+    // BPM/QUANTIZE's panel ends at 704, inside the strip (648–768): the strip's values showed below its lower edge,
+    // cut in half. A popup clear of the strip leaves it as it is.
+    Harness h;
+    h.frame();
+    REQUIRE(h.drewText("TRACK 1"));
+    REQUIRE(h.drewText("VOLUME"));
+    gui::ListRequest r;
+    r.title = "SHORT";
+    r.items = {{"A"}, {"B"}};
+    h.shell->showList(r);
+    h.frame();
+    REQUIRE(h.shell->topPopup()->bounds().bottom() <= gui::layout::stripY);
+    CHECK(h.drewText("TRACK 1"));
+    CHECK(h.drewText("VOLUME"));
+    h.press(Control::Back);
+    h.frame(1000);
+    h.frame(1000);
+    REQUIRE(h.shell->popupDepth() == 0);
+    REQUIRE(h.shell->open("bpmQuantize"));
+    h.frame();
+    REQUIRE(h.shell->topPopup()->bounds().bottom() > gui::layout::stripY + 8);
+    CHECK_FALSE(h.drewText("TRACK 1"));
+    CHECK_FALSE(h.drewText("VOLUME"));
+    h.press(Control::Back);
+    h.frame(); // closing: the panel fades out over a still hidden strip
+    CHECK_FALSE(h.drewText("VOLUME"));
+    h.frame(1000);
+    h.frame(1000);
+    CHECK(h.drewText("VOLUME"));
+}
+
 TEST_CASE("popup stack: popup bindings rebind the strip, nesting stops at two (UID-125, UID-914)", "[gui][shell][popup]")
 {
     static constexpr gui::PopupBinding bindings[] = {{0, "playback.pitch"}, {2, "track.pan"}};
@@ -302,6 +386,7 @@ TEST_CASE("popup stack: popup bindings rebind the strip, nesting stops at two (U
     h.popups.add({.kind = gui::PopupSpec::Kind::Modal, .id = "bpm.test", .title = "TEST", .bindings = bindings});
     REQUIRE(h.shell->open("bpm.test"));
     h.frame();
+    CHECK(h.drewText("PITCH")); // the panel runs into the strip, but the strip is the popup's own: it stays
     CHECK(h.shell->strip().model().columns[0].spec == h.values.spec("playback.pitch"));
     CHECK(h.shell->strip().model().columns[1].spec == nullptr);
     h.turn(hal::knob(3), 4);

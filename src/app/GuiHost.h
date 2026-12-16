@@ -8,6 +8,7 @@
 // UI thread only.
 #pragma once
 
+#include "app/FrameStats.h"
 #include "app/ModelParamSource.h"
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
@@ -45,14 +46,25 @@ public:
     void touch(const hal::TouchEvent& e, double nowMs);
     // Builds and, when something changed, draws and presents one frame. False: no frame was drawn.
     bool frame(hal::RenderSurface& surface, double nowMs);
+    bool canIdle() const noexcept;
+    // Check again after draining input, before saving and leaving for the launcher.
+    bool allowBootmenuExit();
 
     gui::Shell& shell() noexcept { return *shell_; }
     UiRouter& router() noexcept { return router_; }
     SurfaceHost& surface() noexcept { return *surface_; }
     AppContext& context() noexcept { return context_; }
     std::uint64_t framesDrawn() const noexcept { return drawn_; }
+    // The last rendered image in XRGB format. Only the UI thread may read back GLES.
+    bool readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const;
     // The last drawn canvas as a binary PPM (screenshot=<file> at quit; the console's "shot").
     bool writeScreenshot(const std::string& path) const;
+    // Frame diagnostics (app/FrameStats.h; audio_diagnostics=1): on, each drawn frame is measured; off (the default),
+    // frame() keeps nothing and reads no clock for them. Set before the first frame.
+    void setFrameDiagnostics(bool on);
+    const FrameStats* frameStats() const noexcept { return frameStats_.get(); }
+    // The shutdown summary's "gui" lines; nothing when diagnostics are off or no frame was drawn.
+    void reportFrameStats() const;
 
 private:
     bool ensureRenderer(hal::RenderSurface& surface, std::string& error);
@@ -83,7 +95,12 @@ private:
     bool swallowTouch_ = false; // the touch that woke the screen, until it lifts
     hal::Control swallowControl_ = hal::Control::Count; // the press that woke the screen, until its release
     std::uint64_t drawn_ = 0, visibleFrame_ = 0;
+    std::uint64_t drawnPluginScan_ = 0;
     gui::TextScrollCadence textScrollCadence_;
     bool atlasFailed_ = false;
+    double refreshHz_ = 60.0;
+    std::unique_ptr<FrameStats> frameStats_; // only while diagnostics are on
+    bool lastTickDrew_ = false;              // the previous frame() call drew (its start is lastDrawnMs_)
+    double lastDrawnMs_ = 0;
 };
 } // namespace app

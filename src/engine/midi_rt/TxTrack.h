@@ -31,6 +31,9 @@ struct TxTrack
 {
     std::array<std::int16_t, base::kMidiNotesPerStep> notes {60, 0, 0, 0}; // NOTE 0–119, NOTE2–4 −127…127 (0 OFF)
     std::uint8_t velocity = 100; // 0 = OFF (the pad / step velocity)
+    // TRACK SETTING VELOCITY (env.velocitySensitive): OFF plays a PLUGIN track's notes at full velocity, as a SAMPLE
+    // track plays at its AMP ENVELOPE VELOCITY. MIDI / AS-1 tracks keep the stock MIDI NOTE VELOCITY above.
+    bool velocitySensitive = true;
     float length = 1.0f;         // steps, 0.25–64
     std::int16_t pitchBend = 0;  // −8192…8191
     std::uint8_t aftertouch = 0;
@@ -42,7 +45,9 @@ struct TxTrack
     std::array<bool, kCcSlots> ccActive {};
     std::array<std::array<TxControl, base::kKnobs>, 2> extraCc {};
     std::array<bool, 2> extraCcBypass {};
-    std::uint8_t bankMsb = 0, bankLsb = 0, program = 0; // always sent (no OFF, A.4)
+    std::array<std::int8_t, 3> mixValue {-1, -1, -1}, mixCc {7, 10, 91};
+    bool as1Profile = true; // only relevant when the router has an External Synth track
+    std::uint8_t bankMsb = 0, bankLsb = 0, program = 0; // zero is a valid bank/program (A.4)
 };
 
 // The model's values (SceneImage build: message thread / worker).

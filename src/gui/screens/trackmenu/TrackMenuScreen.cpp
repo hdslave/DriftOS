@@ -1,8 +1,13 @@
 // TRACK MENU (07-ui-design/screens/track-menu.md; UI-220…225, UI-258/259, UID-650…666; v1 ui/screens/trackmenu).
 // Template full, context bar TRACK TYPE + BYPASS. The TrackPanel: identity block (chip, type / stretch / loop badges,
 // name — the HOME tile header; at its right end the small MUTE button toggling track.muteMode between SOUND = STOP
-// SOUND and STEPS = STOP STEPS), four header action slots, six fixed ModuleCard slots per track type with connectors
-// only between chain neighbours, the wide SEQUENCE card and under it the MOTION bar (a tap opens the MOTION page).
+// SOUND and STEPS = STOP STEPS), four header action slots, module cards and a device chain on audio tracks, with connectors
+// only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
+// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the AUTOMATION bar.
+// The cards, SEQUENCE and AUTOMATION span x 32…1248, the width of the header's actions. The cards
+// are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
+// thumbnail line. Drag the grip to move a device. Tap anywhere on it to open it or, in BYPASS mode, toggle bypass.
+// The place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
 //   - Opened: focus on BROWSE (SAMPLE, UI-222), SAMPLING/EDIT (THRU), SELECT CH (MIDI / AS-1), SELECT PLUGIN (PLUGIN,
@@ -13,14 +18,27 @@
 //   - THRU's SOURCE names the side (INT / USB tag), the device (LINE IN or the USB interface's name) and the channel;
 //     knob 1 steps it, a tap or push opens THRU SOURCE (gui/popups/SourcePopup.cpp: device, then channel).
 //   - While a step is held, cards whose strip holds a lock on that step get the mod corner badge (UID-658).
-//   - BYPASS mode (UI-221, UiState::bypassMode): bypassable cards show the dashed warn outline and a tap or push
+//   - BYPASS mode (UI-221, UiState::bypassMode): bypassable cards show the warn outline and a tap or push
 //     toggles their bypass (the PLUGIN card: plugin.bypass); with BYPASS off a bypassed card focuses but does not open
 //     (the manual, p.36).
+//   - Track name (freesp16): the identity block's name row (the track's own name, else the sample's; with a name of
+//     its own, the sample's name follows in text-3) ends in a pencil. A tap on the row, or the rotary on it (after the
+//     MUTE MODE button) and a push, opens the TRACK NAME dialog (≤ 16 characters, empty = the sample's name again;
+//     the view track.name, one undo step). Every track type has the row.
+//   - MIDI FX (MIDI, AS-1 and PLUGIN tracks, the view midiFx.slots): the SEQUENCE card leaves room for three tiles
+//     MIDI FX1–FX3 (the slot's effect and its values in short; BYPASS; OFF while the current pattern plays the steps
+//     dry). The first tap binds the strip to the slot's values (gui/screens/midifx/MidiFxKnobs.h), the second opens the
+//     MIDI FX page on that slot (midiFx.select, track.midiFx); BYPASS mode: a tap toggles the slot's bypass.
 // v2: the FX slots, the sample overview and the recorded motion come through views (fx.slots, samples, motion), FX
 // bypass through the fx.toggleBypass command; the popups (track.type, the MIDI pickers) are opened by id.
 #include "gui/screens/effects/FxView.h"
+#include "gui/screens/midifx/MidiFxKnobs.h"
+#include "gui/screens/midifx/MidiFxView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/sequence/SequenceView.h"
+#include "gui/screens/trackmenu/FxIconMotion.h"
+#include "gui/screens/trackmenu/TrackNameView.h"
 
 #include "gui/popups/InputSourcesView.h"
 #include "gui/popups/PluginSelectView.h"
@@ -30,9 +48,14 @@
 #include "gui/core/Feeds.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
+#include "gui/core/Popup.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/AmpStrip.h"
+#include "gui/screens/miditrack/MidiCcStrip.h"
+#include "gui/screens/miditrack/SynthPresetView.h"
+#include "gui/screens/mixer/MidiMix.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -59,11 +82,32 @@ namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
 constexpr int kCards = base::kKnobs + 1; // the longest module chain
+constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
-constexpr RectF kSequence {48, 448, 1184, 88}, kMotion {48, 544, 1184, 48};
+constexpr RectF kSequence {32, 448, 1216, 88}, kMotion {32, 544, 1216, 64};
+// With MIDI FX: SEQUENCE on the left, the three MIDI FX tiles on its right (8 lpx apart).
+constexpr RectF kSequenceMidiFx {32, 448, 568, 88};
+constexpr int kMidiFxSlots = params::midifx::kSlots;
+constexpr RectF midiFxTile(int slot) noexcept
+{
+    return {608 + 216 * static_cast<float>(slot), 448, 208, 88};
+}
+constexpr RectF kSynthPreset {156, 168, 284, 32};
+// Four devices fit the card (8 lpx inside its edges). Only the top-left grip starts a reorder.
+constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
+constexpr float kChipGripWidth = 74, kChipGripHeight = 44;
+// A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
+// 2 px or more: on a unit, most taps moved up to 15 px and a few more than 20. A touch stays a tap on the device it went
+// down on until it has moved kDragSlop; only then does it drag a device or scroll the chain.
+constexpr float kDragSlop = 40; // canvas units, 25 touchscreen pixels
+// A dragged device scrolls the chain toward an edge once it is this far from where it went down, in that direction.
+constexpr float kRevealSlop = 10;
 constexpr RectF kMuteMode {456, 170, 112, 28}; // the identity row's MUTE MODE button (≥ 44 lpx hit, kMuteModeHit)
 constexpr RectF kMuteModeHit {448, 160, 128, 48};
+// The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
+// the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
+constexpr RectF kNameRow {28, 208, 544, 32}, kNameHit {24, 206, 552, 48};
 constexpr RectF actionRect(int slot) noexcept
 {
     return {kActionX[slot], 168, 160, 72};
@@ -73,14 +117,8 @@ constexpr RectF actionRect(int slot) noexcept
 constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
-constexpr StripSpec kAmpStrip {
-    .tab = "AMP ENVELOPE",
-    .columns = {"env.velocity", "env.attack", "env.hold", "env.release", "track.triggerMode", ""},
-    .shiftColumns = {"", "", "env.decay", "env.sustain", "lfo.envelopeDecay", "lfo.envelopeDepth"},
-    .shiftTab = "AMP ENVELOPE SHIFT"};
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
-    kNoteStrip {"NOTE", {}}, kCc1Strip {"CC1", {}}, kCc2Strip {"CC2", {}},
-    kCc3Strip {"CC3", {}}, kCc4Strip {"CC4", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
+    kNoteStrip {"NOTE", {}}, kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
     // The MIDI track's BANK SELECT / PROG CHANGE values (midi.*)
@@ -89,10 +127,10 @@ constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}
     kScaleStrip {"SET SCALE", {"midi.scale.area", "", "midi.scale.root", "", "", ""}},
     // v1's mixer.softLimiter was the project's bSoftLimitter: v2's project.softLimiter.
     kLimiterStrip {"SOFT LIMITER", {"project.softLimiter", "", "", "", "", ""}},
-    kMotionRecStrip {"MOTION RECORD", {"track.motionRec", "", "", "", "", ""}}, kMotionStrip {"MOTION", {}},
+    kMotionRecStrip {"MOTION RECORD", {"track.motionRec", "", "", "", "", ""}}, kMotionStrip {"AUTOMATION", {}},
     // The plug-in's encoders' page (PluginKnobs::strip, bound in its place).
     kPluginStrip {"PLUGIN", {}}, kSelectPluginStrip {"SELECT PLUGIN", {}}, kPresetsStrip {"PRESETS", {}},
-    kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}},
+    kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}}, kNameStrip {"TRACK NAME", {}},
     // THRU SOURCE: LINE IN (stereo, L, R, L+R) or a USB interface's pair / channel.
     kSourceStrip {"SOURCE", {"track.input", "", "", "", "", ""}};
 
@@ -130,25 +168,24 @@ struct Chain
 using AK = Action::Kind;
 constexpr Card kNoCard {};
 constexpr Card kPlayback {"playback", "PLAYBACK", Thumb::Wave, "track.playback", &kPlaybackStrip};
-constexpr Card kAmp {"ampEnvelope", "AMP ENVELOPE", Thumb::Envelope, "track.ampEnvelope", &kAmpStrip};
-constexpr Card kFx1 {"fx1", "FX1 : NONE", Thumb::Effect, "track.fx1", nullptr};
-constexpr Card kFx2 {"fx2", "FX2 : NONE", Thumb::Effect, "track.fx2", nullptr};
-constexpr Card kFx3 {"fx3", "FX3 : NONE", Thumb::Effect, "track.fx3", nullptr};
+constexpr Card kAmp {"ampEnvelope", "AMP ENVELOPE", Thumb::Envelope, "track.ampEnvelope", &amp::kStrip};
+constexpr Card kDeviceRack {"deviceRack", "DEVICE CHAIN", Thumb::None, "track.rack", &kChainStrip};
 constexpr Card kMixer {"mixer", "MIXER", Thumb::Mixer, "mixer", &kMixerStrip};
+constexpr Card kMidiMixer {"mixer", "MIDI MIXER", Thumb::Mixer, "mixer", &kMidiMixStrip};
 constexpr Card kLfo {"lfo", "LFO", Thumb::Lfo, "track.lfo", &kLfoStrip};
 constexpr Card kNote {"note", "NOTE", Thumb::Keys, "track.note", &kNoteStrip};
-constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &kCc1Strip, false, 1};
-constexpr Card kCc2 {"cc2", "CC2", Thumb::Port, "track.cc2", &kCc2Strip, false, 2};
-constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &kCc3Strip, false, 3};
-constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &kCc4Strip, false, 4};
-constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Keys, "track.plugin", &kPluginStrip};
+constexpr Card kCc1 {"cc1", "CC1", Thumb::Port, "track.cc1", &MidiCcStrip::page(1), false, 1};
+constexpr Card kCc2 {"cc2", "CC2", Thumb::Port, "track.cc2", &MidiCcStrip::page(2), false, 2};
+constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &MidiCcStrip::page(3), false, 3};
+constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &MidiCcStrip::page(4), false, 4};
+constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Instrument, "track.plugin", &kPluginStrip};
 
 // By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4).
 constexpr int kModes = 5;
 constexpr Chain kChains[kModes] = {
     // Sample
-    {{kPlayback, kAmp, kFx1, kFx2, kFx3, kMixer, kLfo},
-     0b11111,
+    {{kPlayback, kAmp, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo},
+     0b10011,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "LIVE SAMPLING", "sampling.live", {}, &kLiveStrip},
@@ -156,7 +193,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
     // Midi
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -165,15 +202,15 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
     // Thru
-    {{kNoCard, kNoCard, kFx1, kFx2, kFx3, kMixer, kLfo},
-     0b11100,
+    {{kNoCard, kNoCard, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo},
+     0b10000,
      false,
      {Action {AK::Value, "SOURCE", popups::kSourcePopup, "LINE IN", &kSourceStrip, "track.input"}, Action {},
       Action {AK::Toggle, "SOFT LIMITER", {}, {}, &kLimiterStrip, "project.softLimiter"},
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      3},
     // Instrument (AS-1 profile, MID-060)
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -181,10 +218,9 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Value, "PROG CHANGE", "as1.progChange", "P01", &kAs1ProgStrip},
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
-    // Plugin (a CLAP instrument, PR #16): its sound runs through FX1 → FX2 → MIXER. PRESETS (PR #16's second slot)
-    // opens the plug-in's presets, OPEN UI its page.
-    {{kPlugin, kFx1, kFx2, kFx3, kMixer, kLfo},
-     0b1111,
+    // The instrument feeds the device chain and mixer. LFO and NOTE keep their own cards.
+    {{kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNote},
+     0b1001,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
       Action {AK::Button, "PRESETS", "plugin.presets", {}, &kPresetsStrip},
@@ -192,7 +228,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "OPEN UI", "track.plugin", {}, &kPluginStrip}},
      2},
 };
-constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "AS-1", "PLUG"};
+constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "SYNTH", "PLUG"};
 constexpr int modeIndex(int mode) noexcept
 {
     return mode >= 0 && mode < kModes ? mode : 0;
@@ -203,19 +239,22 @@ constexpr int modeIndex(int mode) noexcept
 constexpr std::string_view kAs1Banks[] = {"U1", "U2", "U3", "U4", "U5", "F1", "F2", "F3", "F4", "F5"};
 constexpr int kAs1Programs = 99;
 
-// Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 MOTION, 12 the MUTE MODE button. The rotary visits them
+// Focus items: 0–3 header actions, 4–9 cards, 10 SEQUENCE, 11 AUTOMATION, the MUTE MODE button and the name row. The rotary visits them
 // in screen order: the MUTE button (left of the header actions) first.
-constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kLastItem = kMuteItem;
-constexpr int kFocusOrder[] = {kMuteItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem, kMotionItem};
+constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1, kNameItem = kMuteItem + 1;
+constexpr int kSynthItem = kNameItem + 1, kMidiFx0 = kSynthItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1; // the MIDI FX tiles
+constexpr int kFocusOrder[] = {kMuteItem, kNameItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
+                               kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
 public:
-    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host)
+    explicit TrackPanel(const BodyArgs& a) noexcept : host_(a.host), knobs_(a.host), midiFxKnobs_(a.host), ccStrip_(a.host)
     {
         if (host_ != nullptr)
         {
             mode_ = trackMode(*host_, host_->state().selectedTrack);
+            as1_ = mode_ == 3 && usesAs1(*host_);
             focus_ = s_returnFocus >= 0 && focusable(s_returnFocus) ? s_returnFocus : chain().openFocus;
             s_returnFocus = -1;
             boundFocus_ = -2;
@@ -231,17 +270,24 @@ public:
         const auto& p = ctx.palette;
         const int t = h.state().selectedTrack;
         const int mode = trackMode(h, t);
-        if (mode != mode_)
+        const bool as1 = mode == 3 && usesAs1(h);
+        if (mode != mode_ || as1 != as1_)
         {
+            const bool modeChanged = mode != mode_;
             mode_ = mode;
-            focus_ = chain().openFocus;
+            as1_ = as1;
+            if (modeChanged)
+                focus_ = chain().openFocus;
+            boundFocus_ = -2;
         }
         if (const auto* v = mode_ == kPluginMode ? h.viewAs<PluginPageView>("plugin.page") : nullptr)
             pluginChanges_ = v->changes; // drawn with these values (the strip too, whatever holds the focus)
         bindFocused();
+        ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
-        dl.fill({16, 152, 1248, 456}, p.classic ? p.bg : p.surface1, p.classic ? 2 : tk::radiusM);
-        dl.stroke({16, 152, 1248, 456}, colour, tk::borderTrackFrame, p.classic ? 2 : tk::radiusM);
+        const float corner = p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM);
+        dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, corner);
+        dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, corner);
         draw::hline(dl, 32, 1248, 256, p.border);
         identity(dl, ctx, t, colour);
         const auto& c = chain();
@@ -249,32 +295,74 @@ public:
             action(dl, ctx, s, c.actions[static_cast<std::size_t>(s)], focus_ == s);
         const auto lockMask = lockedCards();
         drawnMixerLevel_ = mixerLevel();
-        for (int s = 0; s < cardCount(); ++s)
-            ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
-        for (int s = 0; s < cardCount() - 1; ++s)
+        drawnMidi_ = h.feeds().midi(t);
+        if (hasRack())
+            fxFrame(ctx.nowMs); // ANIMATED FX ICONS: this frame's poses of the FX cards' icons
+        for (int s = 0; s < kCards; ++s)
+            if (! hasRack() || s < rackCard() || s >= rackCard() + 3)
+                ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
+        for (int s = 0; s < kCards - 1; ++s)
             if (c.links & (1u << s))
                 ModuleCard::connector(dl, ctx, s, compactCards());
+        if (hasRack())
+            drawRack(dl, ctx, colour);
         sequence(dl, ctx, c.sequence);
+        if (const auto* v = midiFx())
+        {
+            drawnMidiFx_ = v->changes + 1;
+            for (int s = 0; s < kMidiFxSlots; ++s)
+                midiFxTileDraw(dl, ctx, *v, s);
+        }
         motionBar(dl, ctx, c.sequence, colour);
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         if (host_ == nullptr)
             return false;
-        const auto& st = host_->state();
-        if (host_->feeds().position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
-            mixerLevel() != drawnMixerLevel_)
+        if (hasRack() && fxDirty(nowMs))
             return true;
+        const auto& st = host_->state();
+        const auto& feeds = host_->feeds();
+        const auto& level = feeds.track(st.selectedTrack);
+        const bool audioMeterMoving = mode_ != 1 && mode_ != 3 && level.levelNeedsRedraw(kMixerFloorDb);
+        if (feeds.position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
+            audioMeterMoving || mixerLevel() != drawnMixerLevel_ || feeds.midi(st.selectedTrack) != drawnMidi_)
+            return true;
+        if (const auto* m = midiFx(); m != nullptr && m->changes + 1 != drawnMidiFx_)
+            return true; // the MIDI FX tiles
         const auto* v = mode_ == kPluginMode ? host_->viewAs<PluginPageView>("plugin.page") : nullptr;
         return v != nullptr && v->changes != pluginChanges_; // the plug-in's values on the strip
     }
 
     // --- StripOwner: the plug-in's encoders while the PLUGIN card or OPEN UI holds the focus ------------------------
-    const ColumnSpec* stripSpec(std::string_view key) const override { return knobs_.stripSpec(key); }
-    void stripColumn(int column0, ParamColumnModel& c) const override { knobs_.stripColumn(column0, c); }
-    bool stripTurn(int column0, const ColumnSpec&, int detents, bool fine) override
+    const ColumnSpec* stripSpec(std::string_view key) const override
     {
+        if (key == amp::kDestination)
+            return &amp::kDestColumn;
+        return MidiFxKnobs::isKey(key) ? midiFxKnobs_.stripSpec(key) : knobs_.stripSpec(key);
+    }
+    void stripColumn(int column0, ParamColumnModel& c) const override
+    {
+        if (boundStrip_ == &amp::kStrip && host_ != nullptr)
+            return amp::column(*host_, column0, c);
+        if (midiFxKnobs_.stripColumn(c))
+            return;
+        if (const int page = focusedCcPage(); page > 0)
+            ccStrip_.column(page, column0, c, ccNames_, true);
+        else if (boundStrip_ == &kMidiMixStrip)
+            midiMixReadout(*host_, column0, c, mixLabels_);
+        else
+            knobs_.stripColumn(column0, c);
+    }
+    bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
+    {
+        if (boundStrip_ == &amp::kStrip && host_ != nullptr)
+            return amp::turn(*host_, spec, detents);
+        if (midiFxKnobs_.stripTurn(spec, detents, fine))
+            return true;
+        if (const int page = focusedCcPage(); page > 0)
+            return ccStrip_.turn(page, column0, detents, fine);
         return PluginKnobs::isKey(boundKey(column0)) && knobs_.stripTurn(column0, detents, fine);
     }
 
@@ -293,13 +381,20 @@ public:
             activate(focus_);
             return true;
         }
-        if (! touch::isTouch(e) || e.value != touch::kDown)
+        if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kDown)
+            rackTouch_ = {}; // each touch starts afresh: one whose lift went to a popup no longer claims the next
+        if (rackTouch_.active || (hasRack() && e.value == touch::kDown && contains(rackRect(), x, y)))
+            return touchRack(e.value, x, y);
+        if (e.value != touch::kDown)
+            return false;
         for (int i = 0; i <= kLastItem; ++i)
             if (focusable(i) && contains(itemRect(i), x, y))
             {
-                const bool card = i >= kCard0 && i != kMotionItem; // the MOTION bar opens on the first tap
+                // The AUTOMATION bar and the name row (its dialog) open on the first tap.
+                const bool card = i >= kCard0 && i != kMotionItem && i != kNameItem && i != kSynthItem;
                 if (toggleBypass(i))
                     return true;         // BYPASS mode: the tap toggles the module's bypass (UI-221)
                 if (card && focus_ != i) // first tap focuses and binds the strip (UI-223)
@@ -325,25 +420,43 @@ private:
                    : std::string_view {};
     }
 
-    const Chain& chain() const noexcept { return kChains[modeIndex(mode_)]; }
+    int focusedCcPage() const noexcept
+    {
+        return boundFocus_ >= kCard0 && boundFocus_ < kSeqItem
+                   ? chain().cards[static_cast<std::size_t>(boundFocus_ - kCard0)].port
+                   : 0;
+    }
+
+    const Chain& chain() const noexcept { return kChains[mode_ == 3 && ! as1_ ? 1 : modeIndex(mode_)]; }
     UiState& state() const noexcept { return host_->state(); }
     bool compactCards() const noexcept { return ! chain().cards.back().id.empty(); }
-    int cardCount() const noexcept { return compactCards() ? kCards : kCards - 1; }
+    bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == kPluginMode; }
+    int rackCard() const noexcept { return mode_ == kPluginMode ? 1 : 2; }
+    RectF rackRect() const noexcept
+    {
+        const auto first = ModuleCard::rect(rackCard(), compactCards());
+        const auto last = ModuleCard::rect(rackCard() + 2, compactCards());
+        return {first.x, first.y, last.right() - first.x, first.h};
+    }
 
     std::array<int, 2> mixerLevel() const noexcept
     {
         const auto& level = host_->feeds().track(state().selectedTrack);
-        const float width = ModuleCard::rect(0, compactCards()).w - 56;
-        return {static_cast<int>(width * std::clamp((level.db[0] + 60) / 60, 0.0f, 1.0f)),
-                static_cast<int>(width * std::clamp((level.db[1] + 60) / 60, 0.0f, 1.0f))};
+        const auto halfDb = [](float db) { return static_cast<int>(std::lround(2 * std::clamp(db, kMixerFloorDb, 0.0f))); };
+        return {halfDb(level.db[0]), halfDb(level.db[1])};
     }
 
     RectF itemRect(int i) const noexcept
     {
+        if (hasRack() && i == kCard0 + rackCard())
+            return rackRect();
         return i < kCard0          ? actionRect(i)
-               : i == kSeqItem    ? kSequence
+               : i == kSeqItem    ? sequenceRect()
+               : i >= kMidiFx0    ? midiFxTile(i - kMidiFx0)
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
+               : i == kNameItem   ? kNameHit
+               : i == kSynthItem  ? kSynthPreset
                                   : ModuleCard::rect(i - kCard0, compactCards());
     }
     bool focusable(int i) const noexcept
@@ -351,8 +464,12 @@ private:
         const auto& c = chain();
         if (i < 0 || i > kLastItem)
             return false;
-        if (i == kMuteItem)
+        if (i == kMuteItem || i == kNameItem)
             return true;
+        if (i == kSynthItem)
+            return mode_ == 3;
+        if (i >= kMidiFx0)
+            return midiFx() != nullptr;
         if (i < kCard0)
             return c.actions[static_cast<std::size_t>(i)].kind != AK::None;
         if (i == kSeqItem || i == kMotionItem)
@@ -381,10 +498,6 @@ private:
         focus_ = kFocusOrder[at];
     }
 
-    static bool isFx(std::string_view id) noexcept { return id == "fx1" || id == "fx2" || id == "fx3"; }
-    static FxSlot fxSlot(std::string_view id) noexcept { return id == "fx1" ? FxSlot::Fx1 : (id == "fx2" ? FxSlot::Fx2 : FxSlot::Fx3); }
-    const FxSlotView& fxView(FxSlot s) const noexcept { return fxSlotOf(host_->viewAs<FxSlotsView>("fx.slots"), s); }
-
     const StripSpec* stripOf(int i) const
     {
         const auto& c = chain();
@@ -401,35 +514,14 @@ private:
             return &kMotionStrip;
         if (i == kMuteItem)
             return &kMuteModeStrip;
+        if (i == kNameItem)
+            return &kNameStrip;
+        if (i == kSynthItem)
+            return nullptr;
+        if (i >= kMidiFx0)
+            return midiFxKnobs_.strip(i - kMidiFx0);
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
-        if (isFx(cd.id))
-            return fxStrip(fxSlot(cd.id));
         return cd.strip == &kPluginStrip ? knobs_.strip() : cd.strip;
-    }
-    // A FX card's strip is the slot's effect's six knobs (as on the FX page, UID-125: the synced forms while SYNC is
-    // on), double-buffered so a rebind is a new source for the shell.
-    const StripSpec* fxStrip(FxSlot slot) const
-    {
-        const auto& v = fxView(slot);
-        fxStripIndex_ ^= 1;
-        auto& strip = fxStrips_[static_cast<std::size_t>(fxStripIndex_)];
-        strip = {fxTab(slot), {}, 0};
-        if (! fxIsNone(v.effect))
-        {
-            strip.columns = v.columns;
-            strip.shiftColumns = v.shiftColumns;
-            if (std::any_of(v.shiftColumns.begin(), v.shiftColumns.end(), [](auto key) { return ! key.empty(); }))
-                strip.shiftTab = fxShiftTab(slot);
-        }
-        return &strip;
-    }
-    // A FX card follows its slot: a new effect or a SYNC change rebinds the strip while the card stays focused.
-    std::uint32_t fxKey() const noexcept
-    {
-        if (focus_ < kCard0 || focus_ >= kSeqItem || ! isFx(chain().cards[static_cast<std::size_t>(focus_ - kCard0)].id))
-            return 0;
-        const auto* v = host_->viewAs<FxSlotsView>("fx.slots");
-        return v == nullptr ? 0 : v->changes + 1;
     }
     // The plug-in's strip follows its page: a new page is a new strip object (PluginKnobs::strip).
     bool pluginFocused() const noexcept
@@ -442,14 +534,15 @@ private:
     }
     void bindFocused() const
     {
-        const auto key = fxKey();
         const StripSpec* plugin = pluginFocused() ? knobs_.strip() : nullptr;
-        if (focus_ == boundFocus_ && key == boundFx_ && plugin == boundPlugin_)
+        // A MIDI FX tile follows its slot (a new effect, SYNC / MODE): a new strip object (MidiFxKnobs).
+        const StripSpec* midi = focus_ >= kMidiFx0 && midiFx() != nullptr ? midiFxKnobs_.strip(focus_ - kMidiFx0) : nullptr;
+        if (focus_ == boundFocus_ && plugin == boundPlugin_ && midi == boundMidiFx_)
             return;
         boundFocus_ = focus_;
-        boundFx_ = key;
         boundPlugin_ = plugin;
-        boundStrip_ = plugin != nullptr ? plugin : stripOf(focus_);
+        boundMidiFx_ = midi;
+        boundStrip_ = plugin != nullptr ? plugin : (midi != nullptr ? midi : stripOf(focus_));
         host_->bindStrip(boundStrip_);
     }
     // UI-221: the bypass of a card (a parameter or an FX slot); empty = not bypassable. A MIDI / AS-1 track bypasses
@@ -463,8 +556,6 @@ private:
             return "playback.bypass";
         if (id == "ampEnvelope")
             return "env.bypass";
-        if (isFx(id))
-            return id;
         if (id == "plugin")
             return "plugin.bypass";
         if (id == "lfo")
@@ -482,25 +573,27 @@ private:
     bool bypassedCard(int i) const
     {
         const auto id = bypassId(i);
-        if (isFx(id))
-            return fxView(fxSlot(id)).bypass;
         return ! id.empty() && trackFlag(*host_, id, state().selectedTrack);
     }
     bool bypassable(int i) const
     {
         const auto id = bypassId(i);
-        return isFx(id) || (! id.empty() && host_->values().spec(id) != nullptr);
+        return ! id.empty() && host_->values().spec(id) != nullptr;
     }
     bool toggleBypass(int i)
     {
+        if (state().bypassMode && i >= kMidiFx0)
+        {
+            const auto* v = midiFx();
+            if (v == nullptr || v->slots[static_cast<std::size_t>(i - kMidiFx0)].type == 0)
+                return false;
+            host_->command({"midiFx.toggleBypass", i - kMidiFx0});
+            return true;
+        }
         if (! state().bypassMode || ! bypassable(i))
             return false;
         const auto id = bypassId(i);
-        if (isFx(id))
-            host_->command({"fx.toggleBypass", static_cast<int>(fxSlot(id)), state().scene - 1,
-                            state().selectedTrack - 1});
-        else
-            setTrackParam(*host_, id, state().selectedTrack, bypassedCard(i) ? 0.0f : 1.0f);
+        setTrackParam(*host_, id, state().selectedTrack, bypassedCard(i) ? 0.0f : 1.0f);
         return true;
     }
 
@@ -516,6 +609,23 @@ private:
         if (i == kMuteItem) // MUTE MODE: STOP SOUND ↔ STOP STEPS
         {
             setTrackParam(*host_, "track.muteMode", t, trackFlag(*host_, "track.muteMode", t) ? 0.0f : 1.0f);
+            return;
+        }
+        if (i == kNameItem)
+        {
+            askName();
+            return;
+        }
+        if (i == kSynthItem)
+        {
+            host_->command({kSynthPresetCommand});
+            return;
+        }
+        if (i >= kMidiFx0) // the MIDI FX page on this slot
+        {
+            host_->command({"midiFx.select", i - kMidiFx0});
+            if (host_->open("track.midiFx"))
+                s_returnFocus = i;
             return;
         }
         if (i < kCard0)
@@ -536,8 +646,262 @@ private:
                                         : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (opens == "track.plugin" && ! holdsPlugin())
             opens = "plugin.select"; // nothing to show yet: the list
+        if (opens == "track.rack")
+        {
+            const auto slots = deviceChain(rackView(), base::FxScope::Track);
+            openRack(slots.front(), false);
+            return;
+        }
         if (! opens.empty() && host_->open(opens))
             s_returnFocus = i; // BACK returns with the focus on this module
+    }
+
+    const FxSlotsView* rackView() const { return host_->viewAs<FxSlotsView>("fx.slots"); }
+
+    void openRack(FxSlot slot, bool add)
+    {
+        auto* host = host_;
+        state().rackSlot = slot;
+        s_returnFocus = kCard0 + rackCard();
+        if (host->open("track.rack") && add)
+            host->open("fx.select");
+    }
+
+    struct RackTouch
+    {
+        bool active = false, dragged = false, grip = false;
+        int scene = 0, track = 0, position = -1, target = -1;
+        float x = 0, y = 0, scroll = 0;
+        std::uint32_t revision = 0;
+    };
+    struct RackLayout
+    {
+        RectF panel;
+        int count = 1, occupied = 0;
+        float scroll = 0;
+        float left() const { return panel.x + ModuleCard::kInset; }
+        float right() const { return panel.right() - ModuleCard::kInset; }
+        float limit() const { return std::max(0.0f, kChipPitch * static_cast<float>(count) - kChipGap - (right() - left())); }
+        RectF chip(int i) const
+        {
+            return {left() + kChipPitch * static_cast<float>(i) - scroll, panel.y + ModuleCard::kThumbY, kChipWidth, kChipHeight};
+        }
+        int position(float x) const { return std::clamp(static_cast<int>((x - left() + scroll) / kChipPitch), 0, count - 1); }
+    };
+    RackLayout rackLayout(const FxSlotsView* v, std::span<const FxSlot> slots) const
+    {
+        RackLayout layout{rackRect()};
+        for (std::size_t i = 0; i < slots.size(); ++i)
+            if (! fxIsNone(fxSlotOf(v, slots[i]).effect))
+            {
+                ++layout.occupied;
+                layout.count = std::min(static_cast<int>(i) + 2, static_cast<int>(slots.size()));
+            }
+        layout.scroll = std::clamp(rackScroll_, 0.0f, layout.limit());
+        return layout;
+    }
+
+    bool touchRack(int phase, float x, float y)
+    {
+        const auto* v = rackView();
+        const auto slots = deviceChain(v, base::FxScope::Track);
+        auto layout = rackLayout(v, slots);
+        const int pos = layout.position(x);
+        const auto r = layout.chip(pos);
+        const auto revision = v ? v->changes : 0;
+        if (phase == touch::kDown)
+        {
+            const bool hit = x >= layout.left() && x < layout.right() && contains(r, x, y);
+            const bool grip = hit && x < r.x + kChipGripWidth && y < r.y + kChipGripHeight &&
+                              ! fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(pos)]).effect);
+            rackTouch_ = {true, false, grip, state().scene, state().selectedTrack,
+                          hit ? pos : -1, -1, x, y, layout.scroll, revision};
+            return true;
+        }
+        if (! rackTouch_.active)
+            return false;
+        if (! hasRack() || state().scene != rackTouch_.scene || state().selectedTrack != rackTouch_.track ||
+            revision != rackTouch_.revision)
+        {
+            rackTouch_ = {};
+            return true;
+        }
+        const float dx = x - rackTouch_.x, dy = y - rackTouch_.y;
+        rackTouch_.dragged |= std::max(std::abs(dx), std::abs(dy)) >= kDragSlop;
+        if (rackTouch_.dragged)
+        {
+            if (rackTouch_.grip)
+            {
+                // Edge distance controls the reveal, so even a single drag event can reach the last device.
+                if (contains(layout.panel, x, y))
+                {
+                    constexpr float margin = 48;
+                    const float left = std::clamp((layout.left() + margin - x) / margin, 0.0f, 1.0f);
+                    const float right = std::clamp((x - layout.right() + margin) / margin, 0.0f, 1.0f);
+                    if (dx < -kRevealSlop)
+                        layout.scroll = std::min(layout.scroll, rackTouch_.scroll * (1 - left));
+                    else if (dx > kRevealSlop)
+                        layout.scroll = std::max(layout.scroll, rackTouch_.scroll + (layout.limit() - rackTouch_.scroll) * right);
+                    rackScroll_ = layout.scroll;
+                }
+                rackTouch_.target = contains(layout.panel, x, y) ? layout.position(x) : -1;
+                // The trailing ADD tile is the end of the populated chain.
+                if (rackTouch_.target == layout.count - 1 &&
+                    fxIsNone(fxSlotOf(v, slots[static_cast<std::size_t>(rackTouch_.target)]).effect))
+                    --rackTouch_.target;
+            }
+            else // the chain follows the finger from where the touch became a swipe, so it does not jump by the slop
+            {
+                const float travel = dx > kDragSlop ? dx - kDragSlop : dx < -kDragSlop ? dx + kDragSlop : 0.0f;
+                rackScroll_ = std::clamp(rackTouch_.scroll - travel, 0.0f, layout.limit());
+            }
+        }
+        if (phase != touch::kUp)
+            return true;
+        const auto gesture = rackTouch_;
+        rackTouch_ = {};
+        if (gesture.dragged)
+        {
+            if (gesture.grip && gesture.target >= 0 && gesture.target != gesture.position)
+                host_->command({"fx.placeDevice", static_cast<int>(slots[static_cast<std::size_t>(gesture.position)]),
+                                static_cast<int>(slots[static_cast<std::size_t>(gesture.target)])});
+            return true;
+        }
+        // A tap acts where the finger went down (inside the panel): the lift may have wandered past its edge.
+        if (gesture.position < 0)
+        {
+            openRack(slots.front(), false);
+            return true;
+        }
+        const auto slot = slots[static_cast<std::size_t>(gesture.position)];
+        const bool empty = fxIsNone(fxSlotOf(v, slot).effect);
+        if (! empty && state().bypassMode)
+            return host_->command({"fx.toggleBypass", static_cast<int>(slot), state().scene - 1, state().selectedTrack - 1});
+        openRack(slot, empty);
+        return true;
+    }
+
+    void drawRack(DrawList& dl, const UiContext& ctx, std::uint32_t colour) const
+    {
+        const auto& p = ctx.palette;
+        const auto* v = rackView();
+        const auto slots = deviceChain(v, base::FxScope::Track);
+        const auto layout = rackLayout(v, slots);
+        const auto panel = layout.panel;
+        draw::controlFace(dl, p, panel, p.surface2, tk::radiusM);
+        if (focus_ == kCard0 + rackCard())
+            draw::focusRing(dl, p, panel, tk::radiusM);
+        dl.text(panel.x + 12, panel.y + 21, Align::Left, TextStyleId::Label, p.text1, "DEVICE CHAIN");
+        char count[16]; // lint-ok: text size. Device count and capacity.
+        std::snprintf(count, sizeof count, "%d / %d", layout.occupied, base::kInsertsPerTrack);
+        dl.text(panel.right() - 12, panel.y + 21, Align::Right, TextStyleId::Caption, p.text2, count);
+        for (int i = 0; i < layout.count; ++i)
+        {
+            const auto slot = slots[static_cast<std::size_t>(i)];
+            const auto& sv = fxSlotOf(v, slot);
+            const auto r = layout.chip(i);
+            const float left = std::max(r.x, layout.left()), right = std::min(r.right(), layout.right());
+            if (right - left < 3)
+                continue;
+            const RectF face{left, r.y, right - left, r.h};
+            const bool empty = fxIsNone(sv.effect);
+            if (empty)
+                ModuleCard::emptyPlace(dl, ctx, face, tk::radiusS, true);
+            else
+            {
+                draw::controlFace(dl, p, face, p.surface1, tk::radiusS);
+                dl.stroke(face, sv.bypass ? p.warn : colour, 1, tk::radiusS);
+            }
+            if (rackTouch_.active && rackTouch_.grip && rackTouch_.dragged && i == rackTouch_.target)
+                dl.stroke(face, p.accent, 3, tk::radiusS);
+            const float centre = r.x + r.w / 2;
+            if (empty)
+            {
+                if (centre > left + 20 && centre < right - 20)
+                {
+                    dl.text(centre, r.y + 44, Align::Centre, TextStyleId::Title, p.accent, "+");
+                    dl.text(centre, r.y + 84, Align::Centre, TextStyleId::Caption, p.text2, "ADD");
+                }
+                continue;
+            }
+            const auto ink = sv.bypass ? p.text3 : p.text1;
+            if (r.x >= left && r.x + 48 <= right)
+            {
+                char number[] = {static_cast<char>('1' + i), 0};
+                dl.text(r.x + 8, r.y + 15, Align::Left, TextStyleId::Caption, p.text2, number);
+                for (int line = 0; line < 3; ++line)
+                    dl.fill({r.x + 23, r.y + 9 + 4.0f * static_cast<float>(line), 18, 2}, p.text3);
+                if (state().stepHeld > 0 && hasLock(sv.columns))
+                    dl.fill({r.x + 8, r.y + 28, 8, 8}, p.mod, 2);
+            }
+            if (centre - 18 >= left && centre + 18 <= right)
+            {
+                const auto icon = sv.icon.empty() ? iconIdFor(sv.effect) : sv.icon;
+                if (const auto* pose = fxPose(slot))
+                    EffectIcon::draw(dl, icon, centre - 18, r.y + 34, 36, ink, *pose);
+                else
+                    EffectIcon::draw(dl, icon, centre - 18, r.y + 34, 36, ink);
+            }
+            const auto name = sv.name.empty() ? sv.effect : sv.name;
+            if (face.w == r.w)
+                TrackTile::drawName(dl, ctx, r.x + 5, r.y + 90, r.w - 10, TextStyleId::Caption, ink, name);
+            else if (right - left > 12)
+                dl.text(r.x + 5, r.y + 90, Align::Left, TextStyleId::Caption, ink, name, 0, {left + 3, right - 3});
+        }
+        if (layout.limit() > 0)
+        {
+            const float width = layout.right() - layout.left();
+            const float scale = width / (layout.limit() + width);
+            const float y = panel.bottom() - 7; // in the 10 lpx under the devices
+            dl.fill({layout.left(), y, width, 3}, p.surface3);
+            dl.fill({layout.left() + layout.scroll * scale, y, width * scale, 3}, p.text2);
+        }
+    }
+    RackTouch rackTouch_{};
+    float rackScroll_ = 0;
+
+    // The MIDI FX tiles' view: MIDI, AS-1 and PLUGIN tracks (null: another type, or no app behind the screen).
+    const MidiFxSlotsView* midiFx() const
+    {
+        if (host_ == nullptr || (mode_ != 1 && mode_ != 3 && mode_ != kPluginMode) || ! chain().sequence)
+            return nullptr;
+        const auto* v = host_->viewAs<MidiFxSlotsView>(kMidiFxView);
+        return v != nullptr && v->takes ? v : nullptr;
+    }
+    RectF sequenceRect() const { return midiFx() != nullptr ? kSequenceMidiFx : kSequence; }
+
+    // A MIDI FX tile: "MIDI FX1", the effect's row name (NONE) and its values in short; BYPASS or the pattern's OFF in
+    // warn at the right (the name in text-3 then); BYPASS mode: the warn outline on a slot that holds an effect.
+    void midiFxTileDraw(DrawList& dl, const UiContext& ctx, const MidiFxSlotsView& v, int s) const
+    {
+        const auto& p = ctx.palette;
+        const auto r = midiFxTile(s);
+        const auto& slot = v.slots[static_cast<std::size_t>(s)];
+        const bool focused = focus_ == kMidiFx0 + s && state().stepHeld == 0;
+        const auto* d = params::midifx::def(slot.type);
+        draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focused);
+        dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text2,
+                kMidiFxTitles[static_cast<std::size_t>(s)]);
+        if (d != nullptr && (slot.bypass || v.patternOff))
+            dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, p.warn,
+                    slot.bypass ? std::string_view("BYPASS") : std::string_view("OFF"));
+        const bool dim = d == nullptr || slot.bypass || v.patternOff;
+        dl.text(r.x + 16, r.y + 46, Align::Left, TextStyleId::BodyStrong, dim ? p.text3 : p.text1,
+                d == nullptr ? std::string_view("NONE") : d->rowName);
+        if (d != nullptr)
+        {
+            auto& text = midiFxSummary_[static_cast<std::size_t>(s)];
+            const int n = params::midifx::summary(text.data(), static_cast<int>(text.size()), d->type, slot.values);
+            if (n > 0)
+                dl.text(r.x + 16, r.y + 70, Align::Left, TextStyleId::Caption, dim ? p.text3 : p.text2, text.data());
+        }
+        if (state().bypassMode && d != nullptr)
+            ModuleCard::outline(dl, p, r, p.warn, tk::radiusM);
+        if (focused)
+        {
+            draw::focusRing(dl, p, r, tk::radiusM);
+            ModuleCard::cornerTriangle(dl, r, p.accent);
+        }
     }
 
     // The selected track holds a plug-in in this scene (installed or not).
@@ -547,6 +911,52 @@ private:
         return v != nullptr && ! v->currentName.empty();
     }
 
+    // TRACK NAME: the dialog of the name row (the shell's Dialog + keyboard, as SCENE NAME).
+    void askName()
+    {
+        const int scene = state().scene - 1, track = (state().selectedTrack - 1) & (base::kTracks - 1);
+        const auto& s = state().tracks[static_cast<std::size_t>(track)];
+        DialogRequest r;
+        r.title = "TRACK NAME";
+        // The sample's name (the one the row falls back to) in the prompt, so an empty field says what it brings back.
+        char prompt[96];
+        std::snprintf(prompt, sizeof prompt, "TRACK %d%s%.*s", track + 1, s.sampleName.empty() ? "" : " \xC2\xB7 ",
+                      static_cast<int>(std::min<std::size_t>(s.sampleName.size(), 64)), s.sampleName.data());
+        r.prompt = prompt;
+        r.text = std::string(s.ownName);
+        char hint[64];
+        std::snprintf(hint, sizeof hint, "Up to %d characters. Empty = the sample's name.", kTrackNameMax);
+        r.hint = hint;
+        r.buttons = {{"CANCEL", ButtonStyle::Plain}, {"OK", ButtonStyle::Primary}};
+        r.allowEmpty = true; // OK on an empty field: the sample's name again
+        r.validate = [](std::string_view t) -> std::string
+        {
+            int chars = 0;
+            for (const char c : t)
+                chars += (static_cast<unsigned char>(c) & 0xC0u) != 0x80u ? 1 : 0; // lint-ok: UTF-8 lead bytes
+            return chars > kTrackNameMax ? "Too long" : std::string();
+        };
+        r.onResult = [h = host_, scene, track](int button, std::string_view text)
+        {
+            const auto* v = h->viewAs<TrackNameView>(kTrackNameView);
+            if (button == 1 && v != nullptr && v->setName)
+                v->setName(scene, track, text);
+        };
+        host_->showDialog(std::move(r));
+    }
+
+    bool hasLock(std::span<const std::string_view> columns) const
+    {
+        for (const auto key : columns)
+            if (! key.empty())
+                if (const auto* spec = host_->values().spec(key); spec && spec->lockable)
+                {
+                    float value = 0;
+                    if (host_->values().lockOf(key, state().trackScope(), state().heldPatternStep(), value))
+                        return true;
+                }
+        return false;
+    }
     std::uint8_t lockedCards() const
     {
         const auto& st = state();
@@ -557,17 +967,8 @@ private:
         for (int s = 0; s < kCards; ++s)
         {
             const auto& cd = c.cards[static_cast<std::size_t>(s)];
-            const bool fx = isFx(cd.id);
-            if (! fx && cd.strip == nullptr)
-                continue;
-            const auto& columns = fx ? fxView(fxSlot(cd.id)).columns : cd.strip->columns;
-            for (const auto key : columns)
-                if (const auto* spec = key.empty() ? nullptr : host_->values().spec(key))
-                {
-                    float v = 0;
-                    if (spec->lockable && host_->values().lockOf(key, st.trackScope(), st.heldPatternStep(), v))
-                        mask |= static_cast<std::uint8_t>(1u << s);
-                }
+            if (cd.strip && hasLock(cd.strip->columns))
+                mask |= static_cast<std::uint8_t>(1u << s);
         }
         return mask;
     }
@@ -580,7 +981,11 @@ private:
         m.compact = compactCards();
         m.colour = colour;
         if (cd.thumb == Thumb::Mixer)
-            m.meter = drawnMixerLevel_;
+        {
+            m.meterHalfDb = drawnMixerLevel_;
+            m.midiMixer = mode_ == 1 || mode_ == 3;
+            m.activity = drawnMidi_;
+        }
         if (cd.id.empty())
         {
             m.state = ModuleCardModel::State::Empty;
@@ -588,25 +993,15 @@ private:
         }
         m.title = cd.title;
         const auto& st = state();
-        if (isFx(cd.id)) // "FX1 : DELAY" — the effect the slot holds (hardware feedback)
-        {
-            const auto slot = fxSlot(cd.id);
-            const auto& v = fxView(slot);
-            const bool none = fxIsNone(v.effect);
-            auto& buf = fxTitle_[static_cast<std::size_t>(base::insertFxUnit(slot))];
-            const auto name = none ? std::string_view("NONE") : (v.name.empty() ? v.effect : v.name);
-            std::snprintf(buf.data(), buf.size(), "%.*s : %.*s", static_cast<int>(fxTab(slot).size()),
-                          fxTab(slot).data(), static_cast<int>(name.size()), name.data());
-            m.title = buf.data();
-            m.effect = none ? std::string_view {} : (v.icon.empty() ? v.effect : v.icon);
-        }
-        else if (cd.id == "plugin") // "PLUGIN : <name>" — the track's instrument in this scene
+        if (cd.id == "plugin") // "PLUGIN : <name>" — the track's instrument in this scene
         {
             const auto* v = host_->viewAs<popups::PluginSelectView>("plugin.select");
             const auto name = v == nullptr || v->currentName.empty() ? std::string_view("NONE") : v->currentName;
             std::snprintf(pluginTitle_.data(), pluginTitle_.size(), "PLUGIN : %.*s", static_cast<int>(name.size()),
                           name.data());
             m.title = pluginTitle_.data();
+            m.nameAt = std::string_view("PLUGIN : ").size();
+            m.vacant = v == nullptr || v->currentName.empty();
         }
         m.thumb = cd.thumb;
         m.port = cd.port;
@@ -644,7 +1039,7 @@ private:
             const double bpm = std::max(20.0, std::strtod(st.bpm.text, nullptr));
             auto& e = m.envelope;
             e.sync = sync;
-            e.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm);
+            e.attackS = env::envSeconds(env::EnvStage::Attack, ia, sync, bpm, stockTiming);
             e.holdInf = env::isInfinite(env::EnvStage::Hold, ih);
             e.releaseInf = env::isInfinite(env::EnvStage::Release, ir);
             e.holdS = e.holdInf ? 0 : env::envSeconds(env::EnvStage::Hold, ih, sync, bpm, stockTiming);
@@ -666,18 +1061,18 @@ private:
             if (w <= 0)
                 w = textW(text) + 16;
             dl.fill({x, 173, w, 22}, fill, tk::radiusXs);
-            dl.text(x + w / 2, 185, Align::Centre, TextStyleId::Caption, ink, text);
+            dl.text(x + w / 2, CapMid{184}, Align::Centre, TextStyleId::Caption, ink, text);
             return x + w + 6;
         };
         dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, "%d", t);
-        dl.text(48, 185, Align::Centre, TextStyleId::Label, s.hasContent ? p.onAccent : p.text1, number);
-        float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, p.onAccent, 0);
+        dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
+        float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, theme::trackLabelInk(p), 0);
         if (mode_ == 0 && s.hasContent)
         {
             x = badge(x, s.stretchBadge, p.surface3, p.text2, 0);
-            x = badge(x, s.loopGlyph, p.surface3, colour, 32);
+            x = badge(x, s.loopGlyph, p.surface3, p.outlined ? padInk(*host_, t, true) : colour, 32);
         }
         if (mode_ == 2) // THRU input meters (horizontal, L / R), up to the MUTE MODE button
         {
@@ -686,6 +1081,22 @@ private:
                 dl.fill({x, 174 + 12.0f * static_cast<float>(k), w, 6}, p.surface3, 3);
             dl.text(x + w + 8, 183, Align::Left, TextStyleId::Caption, p.text3, "IN");
         }
+        if (mode_ == 3)
+        {
+            const auto* v = host_->viewAs<SynthPresetView>(kSynthPresetView);
+            const auto name = v != nullptr ? v->name : std::string_view("TORAIZ AS-1");
+            constexpr std::string_view label = "SYNTH PRESET";
+            const auto roomForName = kSynthPreset.w - textW(label) - 36;
+            char nameBuffer[128];
+            const auto shortName = TrackTile::middleTruncate(name, roomForName, TextStyleId::Caption, ctx.measure,
+                                                           nameBuffer, sizeof nameBuffer);
+            const bool focused = focus_ == kSynthItem;
+            draw::controlFace(dl, p, kSynthPreset, p.surface2, tk::radiusS, focused);
+            dl.text(kSynthPreset.x + 10, CapMid{184}, Align::Left, TextStyleId::Caption, p.text2, label);
+            dl.text(kSynthPreset.x + kSynthPreset.w - 14, CapMid{184}, Align::Right, TextStyleId::Caption, p.text1, shortName);
+            if (focused)
+                draw::focusRing(dl, p, kSynthPreset, tk::radiusS);
+        }
         muteModeButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
         {
@@ -693,10 +1104,37 @@ private:
             dl.fill({32, 222, std::max(4.0f, 536 * std::min(1.0f, s.loading)), 4}, p.accent, 2);
             return;
         }
-        if (s.hasContent && ! s.name.empty())
-            TrackTile::drawName(dl, ctx, 32, 224, 536, TextStyleId::Title, s.missing ? p.text3 : p.text1, s.name);
-        else
+        nameRow(dl, ctx, s);
+    }
+
+    // The name row: the name in title (text-3 without a sample, "----" with neither), with a name of its own the
+    // sample's name after it in body text-3, the pencil at the right end (text-2, accent while focused) and the ring.
+    void nameRow(DrawList& dl, const UiContext& ctx, const TrackSummary& s) const
+    {
+        const auto& p = ctx.palette;
+        const bool focused = focus_ == kNameItem;
+        constexpr float kPencil = 24, kPencilX = 540, kGap = 12;
+        const float room = kPencilX - kGap - 32; // the name and the sample's name end before the pencil
+        const auto measure = [&ctx](TextStyleId st, std::string_view x)
+        { return ctx.measure ? ctx.measure(st, x) : 9.0f * static_cast<float>(x.size()); };
+        if (s.name.empty())
             dl.text(32, 224, Align::Left, TextStyleId::Title, p.text3, "----");
+        else
+        {
+            TrackTile::drawName(dl, ctx, 32, 224, room, TextStyleId::Title,
+                                s.missing || ! s.hasContent ? p.text3 : p.text1, s.name);
+            const float after = 32 + measure(TextStyleId::Title, s.name) + kGap;
+            if (! s.ownName.empty() && ! s.sampleName.empty() && room - (after - 32) > 48)
+            {
+                char sbuf[96];
+                const auto sample = TrackTile::middleTruncate(s.sampleName, room - (after - 32), TextStyleId::Body,
+                                                              ctx.measure, sbuf, sizeof sbuf);
+                dl.text(after, 224, Align::Left, TextStyleId::Body, p.text3, sample);
+            }
+        }
+        glyph::draw(dl, glyph::Kind::Edit, kPencilX, 224 - kPencil / 2, kPencil, focused ? p.accent : p.text2);
+        if (focused)
+            draw::focusRing(dl, p, kNameRow, tk::radiusS);
     }
 
     // MUTE MODE: "MUTE" and the mode, SOUND (default) in text-1, STEPS in accent (the MIXER's MUTE colour); the focus
@@ -707,7 +1145,7 @@ private:
         const bool steps = trackFlag(*host_, "track.muteMode", t);
         const auto& r = kMuteMode;
         dl.fill(r, p.surface2, tk::radiusS);
-        if (p.hdslave && focus_ == kMuteItem)
+        if (p.driftos && focus_ == kMuteItem)
             theme::drawSelectionInk(dl, r, p.bg);
         if (steps)
             dl.stroke(r, p.accent, 1, tk::radiusS);
@@ -717,11 +1155,11 @@ private:
         const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
         if (w("MUTE") + w(mode) + 20 <= r.w)
         {
-            dl.text(r.x + 8, cy, Align::Left, TextStyleId::Caption, p.text3, "MUTE");
-            dl.text(r.x + r.w - 8, cy, Align::Right, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
+            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, "MUTE");
+            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         }
         else
-            dl.text(r.x + r.w / 2, cy, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
+            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         if (focus_ == kMuteItem)
             draw::focusRing(dl, p, r, tk::radiusS);
     }
@@ -736,7 +1174,7 @@ private:
             return;
         case AK::Button:
             Button::draw(dl, ctx, r, {a.label, ButtonStyle::Plain, false, false, focused});
-            if (focused && ! p.hdslave)
+            if (focused && ! p.driftos)
                 ModuleCard::cornerTriangle(dl, r, p.accent);
             return;
         case AK::Value:
@@ -747,7 +1185,7 @@ private:
             {
                 dl.text(r.x + 80, 184, Align::Centre, TextStyleId::Caption, p.text2, a.label);
                 dl.fill({r.x + 12, 198, 136, 32}, p.surface1, tk::radiusS);
-                dl.text(r.x + 80, 214, Align::Centre, TextStyleId::ValueS, p.text1, valueOf(slot, a));
+                dl.text(r.x + 80, CapMid{214}, Align::Centre, TextStyleId::ValueS, p.text1, valueOf(slot, a));
             }
             if (focused)
             {
@@ -762,7 +1200,7 @@ private:
             if (a.binds == "track.motionRec") // MOTION RECORD: the label raised, ENABLED (rec) / DISABLED under it
             {
                 Toggle::draw(dl, ctx, r, {{}, on, false, false, focused, p.rec}, Toggle::Lamp::FullWidth);
-                dl.text(r.x + r.w / 2, r.y + (p.hdslave ? 34 : 36), Align::Centre, controlLabelStyle(ctx, a.label, r.w),
+                dl.text(r.x + r.w / 2, r.y + 34, Align::Centre, controlLabelStyle(ctx, a.label, r.w),
                         p.text1, a.label);
                 dl.text(r.x + r.w / 2, r.y + 56, Align::Centre, TextStyleId::Caption, on ? p.rec : p.text3,
                         on ? "ENABLED" : "DISABLED");
@@ -787,7 +1225,8 @@ private:
         const std::string_view tag = usb ? "USB" : "INT";
         const float tw = (ctx.measure ? ctx.measure(TextStyleId::Caption, tag) : 24.0f) + 12;
         dl.fill({r.right() - 12 - tw, 173, tw, 16}, usb ? p.accentWeak : p.surface3, tk::radiusXs);
-        dl.text(r.right() - 12 - tw / 2, 181, Align::Centre, TextStyleId::Caption, usb ? p.accent : p.text2, tag);
+        dl.text(r.right() - 12 - tw / 2, CapMid{181}, Align::Centre, TextStyleId::Caption, usb ? p.accent : p.text2,
+                tag);
         const RectF box {r.x + 12, 192, 136, 42};
         dl.fill(box, p.surface1, tk::radiusS);
         std::string_view device = "LINE IN";
@@ -849,14 +1288,21 @@ private:
     void sequence(DrawList& dl, const UiContext& ctx, bool present) const
     {
         const auto& p = ctx.palette;
-        const auto r = kSequence;
+        const auto r = sequenceRect();
         if (! present)
         {
-            ModuleCard::dashedRect(dl, r, p.border);
+            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
             return;
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, p.text1, "SEQUENCE");
+        if (const auto* sv = host_->viewAs<SequenceView>("sequence"); sv != nullptr && sv->generative)
+        {
+            const RectF badge {r.right() - 78, r.y + 5, 62, 18};
+            dl.fill(badge, theme::trackColour(state().selectedTrack), tk::radiusXs);
+            dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
+                    theme::trackLabelInk(p), "GEN ON");
+        }
         dl.fill({r.x + 16, r.y + 26, r.w - 32, 54}, p.surface1, tk::radiusS);
         const float ix = r.x + 32, iw = r.w - 64;
         static constexpr std::string_view steps[] = {"1", "2",  "3",  "4",  "5",  "6",  "7",  "8",
@@ -872,7 +1318,16 @@ private:
             draw::vline(dl, ix + iw * static_cast<float>(k) / kTicks, r.y + (tall ? 56 : 62), r.y + 72,
                         tall ? p.borderStrong : p.border);
         }
-        // The triggers of the shown bar come from the pattern; none are drawn here.
+        // The triggers of the shown bar come from the pattern; none are drawn here. MOTION RECORD's recorded movement
+        // (ported from tristantinus's SP-16 APP, its own design): a 2 lpx accent line under each step of the shown bar
+        // that holds a point of an ON lane.
+        if (const auto* mv = host_->viewAs<MotionView>("motion"); mv != nullptr && mv->recordedSteps.any())
+        {
+            const int bar = state().bars.shown();
+            for (int i = 0; i < kSteps; ++i)
+                if (mv->recordedSteps[bar * kSteps + i])
+                    dl.fill({ix + iw * static_cast<float>(i) / kSteps + 2, r.y + 75, iw / kSteps - 4, 2}, p.accent);
+        }
         if (focus_ == kSeqItem)
         {
             draw::focusRing(dl, p, r, tk::radiusM);
@@ -880,46 +1335,49 @@ private:
         }
     }
 
-    // MOTION bar: the parameters and steps holding motion in the current pattern, one tick per step that holds some
-    // (the pattern's length across the bar), MOTION RECORD's state; a tap opens the MOTION page.
+    // AUTOMATION bar: the parameters and steps holding motion in the current pattern, one tick per step that holds some
+    // (the pattern's length across the bar), MOTION RECORD's state; a tap opens the AUTOMATION page.
     void motionBar(DrawList& dl, const UiContext& ctx, bool present, std::uint32_t colour) const
     {
         const auto& p = ctx.palette;
         const auto r = kMotion;
         if (! present)
         {
-            ModuleCard::dashedRect(dl, r, p.border);
+            ModuleCard::emptyPlace(dl, ctx, r, tk::radiusM);
             return;
         }
         draw::controlFace(dl, p, r, p.surface2, tk::radiusM, focus_ == kMotionItem);
         const float cy = r.y + r.h / 2;
-        dl.text(r.x + 24, cy, Align::Left, TextStyleId::Label, p.text1, "MOTION");
+        dl.text(r.x + 24, CapMid{cy}, Align::Left, TextStyleId::Label, p.text1, "AUTOMATION");
+        const float labelW =
+            ctx.measure ? ctx.measure(TextStyleId::Label, "AUTOMATION") : 104.0f; // the caption starts past it
         const auto* mv = host_->viewAs<MotionView>("motion");
         const int length = mv != nullptr ? std::clamp(mv->length, 1, base::kStepsPerPattern) : MotionView {}.length;
-        const int params = mv != nullptr ? std::popcount(mv->lanes) : 0;
-        const std::uint64_t stepMask = mv == nullptr ? 0
-                                       : length >= base::kStepsPerPattern ? mv->stepsMask
-                                                      : mv->stepsMask & ((std::uint64_t {1} << length) - 1);
-        const int steps = std::popcount(stepMask);
+        const int params = mv != nullptr ? std::popcount(mv->lanes) + std::popcount(mv->lanesHi) + mv->recordedLanes : 0;
+        const base::StepMask stepMask = mv != nullptr ? (mv->stepsMask | mv->recordedSteps) : base::StepMask{};
+        const auto steps = static_cast<int>(stepMask.count());
         if (params == 0)
-            motionText_.set("NO MOTION");
+            motionText_.set("NO AUTOMATION");
+        else if (steps == 0)
+            motionText_.format("%d PARAM%s", params, params == 1 ? "" : "S");
         else
             motionText_.format("%d PARAM%s \xC2\xB7 %d STEP%s", params, params == 1 ? "" : "S", steps,
                                steps == 1 ? "" : "S");
-        dl.text(r.x + 128, cy, Align::Left, TextStyleId::Caption, params == 0 ? p.text3 : p.text2, motionText_.view());
+        dl.text(r.x + 36 + labelW, CapMid{cy}, Align::Left, TextStyleId::Caption, params == 0 ? p.text3 : p.text2,
+                motionText_.view());
         // The steps holding motion, across the pattern.
         const float x0 = r.x + 360, w = r.w - 360 - 200;
         dl.fill({x0, cy - 1, w, 2}, p.border);
         for (int s = 0; s < length; ++s)
         {
-            if ((stepMask >> s & 1u) == 0)
+            if (! stepMask[s])
                 continue;
             const float sx = x0 + w * static_cast<float>(s) / static_cast<float>(length);
             dl.fill({sx, cy - 10, std::max(2.0f, w / static_cast<float>(length) - 2), 20}, colour, 2);
         }
         const bool rec = trackFlag(*host_, "track.motionRec", state().selectedTrack);
         dl.fill({r.right() - 176, cy - 4, 8, 8}, rec ? p.rec : p.borderStrong, 4);
-        dl.text(r.right() - 160, cy, Align::Left, TextStyleId::Caption, rec ? p.rec : p.text3,
+        dl.text(r.right() - 160, CapMid{cy}, Align::Left, TextStyleId::Caption, rec ? p.rec : p.text3,
                 rec ? "REC ENABLED" : "REC DISABLED");
         dl.text(r.right() - 24, cy, Align::Right, TextStyleId::Label, p.text2, "\xE2\x80\xBA"); // ›
         if (focus_ == kMotionItem)
@@ -929,20 +1387,132 @@ private:
         }
     }
 
+    // --- ANIMATED FX ICONS (UTILITY › DISPLAY; FxIconMotion.h) ------------------------------------------------------
+    // The FX cards' icons move only with the setting on, while the transport plays or within half a second of the
+    // track sounding; a bypassed or empty slot stays still. The poses step every 50 ms (≤ 20 a second, so the frame
+    // diff redraws the icons no more often) and each slot's phase advances by its effect's rate over the step (at most
+    // 0.1 s, after a stall), so a rate change never jumps. Off, or with the TRACK MENU closed, nothing runs.
+    static constexpr double kFxStepMs = 50, kFxSoundingMs = 500, kFxMaxStepS = 0.1;
+    // A track's last trigger: a pad press (the shell's) or a step or MIDI note (the engine's feed), as HOME flashes.
+    double fxLastHitMs(int track1Based) const noexcept
+    {
+        const auto& s = host_->state().tracks[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
+        return std::max(s.lastHitMs, host_->feeds().lastHitMs(track1Based));
+    }
+    bool fxSounding(double nowMs) const noexcept
+    {
+        const auto& st = host_->state();
+        return st.playing || nowMs - fxLastHitMs(st.selectedTrack) < kFxSoundingMs;
+    }
+    bool fxAnyLive() const noexcept
+    {
+        const auto* slots = rackView();
+        for (int u = 0; u < base::kInsertsPerTrack; ++u)
+            if (const auto& v = fxSlotOf(slots, base::insertFxSlot(u)); ! fxIsNone(v.effect) && ! v.bypass)
+                return true;
+        return false;
+    }
+    void fxFrame(double nowMs) const
+    {
+        fxAnimOn_ = host_->values().get("ui.fxIconAnim", 0) >= 0.5f;
+        fxMoving_ = fxAnimOn_ && fxSounding(nowMs);
+        if (! fxMoving_)
+        {
+            fxStep_ = -1;
+            return;
+        }
+        const double step = std::floor(nowMs / kFxStepMs);
+        if (step == fxStep_)
+            return; // the poses of this step
+        const double dt = fxStep_ < 0 ? 0 : std::min(kFxMaxStepS, (nowMs - fxStepMs_) / 1000);
+        fxStep_ = step;
+        fxStepMs_ = nowMs;
+        const auto* slots = rackView();
+        for (int u = 0; u < base::kInsertsPerTrack; ++u)
+        {
+            const auto i = static_cast<std::size_t>(u);
+            const auto& v = fxSlotOf(slots, base::insertFxSlot(u));
+            fxLive_[i] = ! fxIsNone(v.effect) && ! v.bypass;
+            if (! fxLive_[i])
+                continue;
+            const auto drive = fxDrive(v, nowMs);
+            // 12 whole cycles of every motion (the delay's sequence is 3), so the wrap is seamless
+            fxPhase_[i] = std::fmod(fxPhase_[i] + static_cast<double>(drive.hz) * dt, 12.0);
+            fxPose_[i] = fxIconMotion(iconIdFor(v.icon.empty() ? v.effect : v.icon), drive, fxPhase_[i], nowMs);
+        }
+    }
+    const IconMotion* fxPose(FxSlot slot) const noexcept
+    {
+        const auto i = static_cast<std::size_t>(base::insertFxUnit(slot));
+        return fxMoving_ && fxLive_[i] ? &fxPose_[i] : nullptr;
+    }
+    // A slot's drive: its page's visual model from the knob values (as the FX page reads them), the track's level and
+    // its last hit (the ducker's: its SOURCE track's).
+    FxIconDrive fxDrive(const FxSlotView& v, double nowMs) const
+    {
+        const auto& st = host_->state();
+        auto& values = host_->values();
+        const auto scope = st.trackScope();
+        auto knob = [&](std::string_view key)
+        {
+            const auto* spec = key.empty() ? nullptr : values.spec(key);
+            return spec == nullptr ? 0.0f : spec->normalised(values.get(key, scope));
+        };
+        fxvis::VisualInputs in;
+        for (std::size_t n = 0; n < v.columns.size(); ++n)
+        {
+            in.knob01[n] = knob(v.columns[n]);
+            in.knob01[n + base::kKnobs] = knob(v.shiftColumns[n]);
+        }
+        for (std::size_t n = 0; n < in.options.size() && n < v.options.size(); ++n)
+            if (const auto* spec = v.options[n].key.empty() ? nullptr : values.spec(v.options[n].key))
+                in.options[n] = static_cast<int>(std::lround(values.get(v.options[n].key, scope) - spec->minValue));
+        in.sync = v.sync;
+        in.bpm = std::strtod(st.bpm.text, nullptr);
+        if (in.bpm <= 0)
+            in.bpm = 120;
+        fxvis::VisualModel model;
+        fxvis::visualAdapter(v.visual, v.effect)(in, model);
+        model.sync = in.sync;
+        auto d = fxIconDrive(v.visual, model, in.bpm);
+        d.level = std::clamp((st.selected().levelDb + 60) / 60, 0.0f, 1.0f);
+        const int source = v.visual == "duckEnvelope" && in.options[1] >= 0 ? in.options[1] : st.selectedTrack - 1;
+        d.sinceHitMs = nowMs - fxLastHitMs((source & (base::kTracks - 1)) + 1); // TRANSIENT, DUCKER: steps too
+        return d;
+    }
+    bool fxDirty(double nowMs) const noexcept
+    {
+        if (! fxAnimOn_)
+            return false;
+        if (! fxSounding(nowMs))
+            return fxMoving_; // once more, to draw the icons still
+        return std::floor(nowMs / kFxStepMs) != fxStep_ && fxAnyLive();
+    }
+    mutable bool fxAnimOn_ = false, fxMoving_ = false;
+    mutable double fxStep_ = -1, fxStepMs_ = 0;
+    mutable std::array<bool, base::kInsertsPerTrack> fxLive_ {};
+    mutable std::array<double, base::kInsertsPerTrack> fxPhase_ {};
+    mutable std::array<IconMotion, base::kInsertsPerTrack> fxPose_ {};
+
     ScreenHost* host_;
     PluginKnobs knobs_;
+    MidiFxKnobs midiFxKnobs_;
+    MidiCcStrip ccStrip_;
+    mutable const SynthCcNames* ccNames_ = nullptr;
+    mutable bool as1_ = false;
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
-    mutable std::uint32_t boundFx_ = 0;
     mutable const StripSpec* boundPlugin_ = nullptr;
+    mutable const StripSpec* boundMidiFx_ = nullptr;
+    mutable std::uint32_t drawnMidiFx_ = 0;
+    mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
     mutable const StripSpec* boundStrip_ = nullptr;
     mutable std::uint64_t pluginChanges_ = 0;
-    mutable std::array<StripSpec, 2> fxStrips_ {};
-    mutable std::array<char, 48> pluginTitle_ {};
-    mutable int fxStripIndex_ = 0;
-    mutable std::array<int, 2> drawnMixerLevel_ {};
-    mutable std::array<std::array<char, 40>, base::kInsertsPerTrack> fxTitle_ {};
+    mutable std::array<char, 96> pluginTitle_ {};
+    mutable MidiMeter drawnMidi_ {};
+    mutable std::array<int, 2> drawnMixerLevel_ {-120, -120};
     mutable SampleView view_ {};
     mutable std::array<FixedText<16>, 4> values_ {}; // lint-ok: text size. BANK SELECT / PROG CHANGE texts
+    mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<40> motionText_ {};
 };
 

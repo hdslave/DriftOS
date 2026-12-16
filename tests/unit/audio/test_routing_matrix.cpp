@@ -70,3 +70,16 @@ TEST_CASE("routing: stored maps per interface and the routed inputs", "[audio][r
     const auto small = m.routeFor("usb:Duo", true, 0b1100, 2, 2);
     CHECK(small.inputCount == 0);
 }
+
+TEST_CASE("routing: USB track routes override only available channels on the selected device", "[audio][routing]")
+{
+    audio::RoutingMatrix matrix;
+    constexpr auto assignments = static_cast<std::uint16_t>((1u << 2) | (1u << 5)); // 3-4 and 1
+    const auto route = matrix.routeFor("usb", true, 0, 0, 4, assignments);
+    CHECK(route.outputs[0].engineOutput == engine::kDirectFirst);
+    CHECK(route.outputs[1].engineOutput == 1);
+    CHECK(route.outputs[2].engineOutput == engine::kDirectFirst + 2);
+    CHECK(route.outputs[3].engineOutput == engine::kDirectFirst + 3);
+    CHECK(matrix.routeFor("usb", true, 0, 0, 3, assignments).outputs[2].engineOutput < 0);
+    CHECK(matrix.routeFor("usb", false, 0, 0, 4, assignments).outputs[0].engineOutput == 0);
+}

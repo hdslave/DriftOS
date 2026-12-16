@@ -16,7 +16,8 @@
 //     REC QUANTIZE, SELECTION START, SELECTION END (the take's playback.start / start + length). Every column is
 //     disabled while recording (UI-320).
 //   - Pads (PLAY / TRACK pad mode, no SHIFT): a hit records into that pad's track like REC does; the same pad again
-//     during its take drops it; other pads keep the take's track selected.
+//     during its take drops it; other pads keep the take's track selected. TRACK + pad selects a track without
+//     recording (surface/PadModes); while a take runs the screen keeps its track (SelectionKeeper).
 //   - Leaving with an unsaved take asks `Discard the recording?` (popup `sampling.discard`, UID-784, LeaveGuard).
 //   - Rotary: the rail; SHIFT + rotary zooms about the last-touched flag.
 // v1 drove the sampler itself (m5::SamplingHost); here the app's sampling session publishes the capture hub and the
@@ -59,7 +60,7 @@ int asInt(float v) noexcept
     return static_cast<int>(std::lround(v));
 }
 
-class SamplingEdit final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
+class SamplingEdit final : public Widget, public RailOwner, public StripOwner, public LeaveGuard, public SelectionKeeper
 {
 public:
     explicit SamplingEdit(const BodyArgs& a) : host_(a.host), settings_(a.host)
@@ -315,6 +316,15 @@ public:
         return false;
     }
 
+    // --- SelectionKeeper ---------------------------------------------------------------------------------------------
+    // A take in standby or recording keeps its track on screen (as its pads do): TRACK + pad selects another track
+    // only when no take runs.
+    bool keepsSelection(int track1) const override
+    {
+        const int busy = host_ != nullptr ? busyTrack() : -1;
+        return busy >= 0 && ((track1 - 1) & (base::kTracks - 1)) != busy;
+    }
+
 private:
     float param(std::string_view key) const
     {
@@ -505,7 +515,7 @@ private:
         if (rs == RecState::Recording && hb != nullptr && span_ > 0)
         {
             const float cy = y + 32 + (h - 64) / 2, half = (h - 64) / 2 * 0.92f;
-            const float columnWidth = p.hdslave ? 3.0f : 1.8f;
+            const float columnWidth = p.driftos ? 3.0f : 1.8f;
             for (int i = 0; i < filled_; ++i)
             {
                 const float xx = kPlotX + 3.0f * static_cast<float>(i) + 1.5f;

@@ -12,7 +12,16 @@ enum class TrackType : std::uint8_t { Sample, Thru, Midi, As1, Plugin };
 // Pad hits (M p.18, p.38); Toggle is freesp16's E11 (latch on, latch off). Steps always play one shot.
 enum class TriggerMode : std::uint8_t { OneShot, Gate, Toggle };
 enum class MuteMode : std::uint8_t { Sound, Steps };            // freesp16: MUTE silences the sound or the steps
-enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo };
+// GRAIN plays the sample as a cloud of short windowed grains (engine/voice/grain/GrainCloud.h); WAVE plays its region
+// as a wavetable (engine/voice/wave/WaveTable.h).
+enum class StretchMode : std::uint8_t { Off, Resample, MasterTempo, Grain, Wave, TwoBand };
+// TWO BAND fixes the engine for this track. MASTER TEMPO uses the machine preference.
+constexpr bool usesMasterTempo(StretchMode mode) noexcept
+{
+    return mode == StretchMode::MasterTempo || mode == StretchMode::TwoBand;
+}
+inline constexpr int kGrainKnobs = 6; // TIME STRETCH GRAIN's knobs (PLAYBACK's SHIFT layer; Playback::grain)
+inline constexpr int kWaveKnobs = 6;  // TIME STRETCH WAVE's knobs (PLAYBACK's SHIFT layer; Playback::wave)
 enum class EnvelopeCurve : std::uint8_t { Linear, Curve };
 enum class EffectType : std::uint8_t
 {
@@ -31,7 +40,8 @@ enum class EffectType : std::uint8_t
     Ducker,
     VintagePitch, // ours (no stock counterpart)
     Plugin,       // a hosted CLAP effect (EffectSlot::plugin; freesp16 PR #16)
-    RingMod,      // RingMod … ParametricEqFour: tristantinus's SP-16 APP effects (no stock counterpart: the export writes Off)
+    RingMod, // RingMod … ParametricEqFour: tristantinus's SP-16 APP effects (no stock counterpart: the export writes
+             // Off)
     Tremolo,
     AutoPan,
     AutoWah,
@@ -41,13 +51,23 @@ enum class EffectType : std::uint8_t
     TapeEcho,
     ParametricEqFour,
     AnalogFilterControl,
+    PlateReverb, // tristantinus's SP-16 APP plate (no stock counterpart: the export writes Off)
+    StereoImager,
+    FreqShifter,
+    Resonator,
+    PingPong, // App extension, appended to preserve released effect IDs.
+    ReverseReverb,
 };
 enum class LfoShape : std::uint8_t { Sine, Triangle, SawUp, SawDown, Square, Random, Pulse25, Pulse12 };
 enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };
 enum class LfoTriggerOn : std::uint8_t { Pad, Step, Both };
 // A step's trigger (SEQ-011; stock flags 15 / 11 / 8): Param = a step that only carries locks.
 enum class Trig : std::uint8_t { Off, Full, Half, Param };
-enum class LockChange : std::uint8_t { Revert, Hold, Glide }; // value change to the next step (SEQ-021)
+// A lock's value change to the next step (SEQ-021), and its end mode in the UI (after tristantinus's SP-16 APP):
+// Revert = STEP (this step only), Hold = LATCH (until the next lock of the slot, a transport start or stop, or another
+// pattern or scene), Ring = RING (insert knobs only: the live input returns at the next note while the effect's tail
+// keeps ringing with the locked values; elsewhere it plays as STEP). Glide plays as Hold (no UI sets it).
+enum class LockChange : std::uint8_t { Revert, Hold, Glide, Ring };
 enum class QuantizeUnit : std::uint8_t { Off, Step, Beat, Bar, Pattern };
 enum class FxMode : std::uint8_t { Both, Send, Master };
 enum class AssignMode : std::uint8_t { MasterPlus6, EightChannel }; // M + 6CH / 8CH
@@ -66,6 +86,25 @@ enum class OutputAssign : std::uint8_t
     Mono6,
     Mono7,
     Mono8,
+};
+// USB OUT (our addition): the track plays on a direct output 1–8 instead of its OUT ASSIGN — the external interface's
+// channels by default (app/AudioHost patches them). The OutputAssign layout without Master (1 pair 1-2 … 4 pair 7-8,
+// 5 channel 1 … 12 channel 8, mono = (L + R) / 2).
+enum class DirectOut : std::uint8_t
+{
+    Off,
+    Pair12,
+    Pair34,
+    Pair56,
+    Pair78,
+    Ch1,
+    Ch2,
+    Ch3,
+    Ch4,
+    Ch5,
+    Ch6,
+    Ch7,
+    Ch8,
 };
 enum class AfsRouteMode : std::uint8_t { Off, Pre, Post, Master };
 
@@ -134,13 +173,30 @@ enum class LockSlot : std::uint8_t
     Fx3P6,
     AmpDecay,
     AmpSustain,
+    GrainJitter, // the GRAIN knobs (playback.grain.*): slot 64 and up need LockSet's second mask word
+    GrainSpeed,
+    GrainSize,
+    GrainDensity,
+    GrainSpray,
+    GrainSpread,
+    WavePosition, // the WAVE knobs but FRAME SIZE (playback.wave.*; FRAME SIZE rebuilds the table: no lock)
+    WaveScan,
+    WaveMorph,
+    WaveDetune,
+    WaveTone,
+    Probability, // the step's chance to play, 0–100 % (a lock only; the track's default is seq.probability)
+    Fx4P1, Fx4P2, Fx4P3, Fx4P4, Fx4P5, Fx4P6,
+    Fx5P1, Fx5P2, Fx5P3, Fx5P4, Fx5P5, Fx5P6,
+    Fx6P1, Fx6P2, Fx6P3, Fx6P4, Fx6P5, Fx6P6,
+    Condition, // pattern pass, independent of probability
     Count_
 };
 inline constexpr int kLockSlotCount = static_cast<int>(LockSlot::Count_);
 
 constexpr LockSlot fxLockSlot(int unit, int knob) noexcept
 {
-    constexpr LockSlot first[] = {LockSlot::Fx1P1, LockSlot::Fx2P1, LockSlot::Fx3P1};
+    constexpr LockSlot first[] = {LockSlot::Fx1P1, LockSlot::Fx2P1, LockSlot::Fx3P1,
+                                  LockSlot::Fx4P1, LockSlot::Fx5P1, LockSlot::Fx6P1};
     return static_cast<LockSlot>(static_cast<int>(first[unit]) + knob);
 }
 
@@ -151,6 +207,16 @@ constexpr int fxLockUnit(LockSlot slot) noexcept
             return unit;
     return -1;
 }
+
+// POLYMETER (ported from tristantinus's SP-16 APP, its own design; model::Pattern::loops): the grid a track steps on
+// (RATE, 1/32 … 1/4 note) and when the tracks with a loop of their own start it again (RESET: never, at every pass of
+// the pattern, or every 1–16 bars of the pattern's run).
+enum class TrackRate : std::uint8_t { ThirtySecond, SixteenthTriplet, Sixteenth, EighthTriplet, Eighth, Quarter };
+enum class PhaseReset : std::uint8_t { Free, Pattern, Bar1, Bars2, Bars4, Bars8, Bars16 };
+
+// FOLLOW ACTIONS (ported from tristantinus's SP-16 APP, its own design; model/FollowRule.h): what a pattern, a track's
+// pattern or a scene does after it has played COUNT times.
+enum class FollowAction : std::uint8_t { Off, Next, Prev, First, Last, Random, Other, Goto, Stop };
 
 // Pad, track and scene colours index a palette of this many (RED … ROSE; the UI shows #01 … #16).
 inline constexpr int kPaletteColours = 16; // lint-ok: the palette's size, not the track count

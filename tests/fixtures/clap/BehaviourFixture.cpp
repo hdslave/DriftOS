@@ -188,6 +188,8 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
             const auto* m = reinterpret_cast<const clap_event_midi_t*>(e);
             const int st = m->data[0] & 0xf0;
             gInfo.lastMidiStatus = m->data[0];
+            gInfo.lastMidiData1 = m->data[1];
+            gInfo.lastMidiData2 = m->data[2];
             if (st == 0x90 && m->data[2] > 0)
             {
                 ++gInfo.midiNoteOns;
@@ -208,6 +210,7 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
         {
             const auto* v = reinterpret_cast<const clap_event_param_value_t*>(e);
             ++gInfo.paramValues;
+            gInfo.gesturesBeforeLastValue = gInfo.gestures.load();
             gInfo.lastParamTime = e->time;
             if (v->param_id == kGain)
                 s.gain = v->value;
@@ -457,6 +460,8 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 expectMain(self(pl));
                 self(pl).outputChannels = gInfo.outputChannels.load();
                 ++gInfo.activates;
+                if (gInfo.refuseActivate)
+                    return false;
                 self(pl).host->request_callback(self(pl).host);
                 return true;
             };

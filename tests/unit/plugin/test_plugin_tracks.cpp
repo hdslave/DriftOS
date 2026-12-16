@@ -264,7 +264,7 @@ TEST_CASE("plugin tracks: a project's reference resolves through the scanner; au
     fs::remove_all(dir);
     fs::create_directories(dir);
     plugin::scan::ScanOptions o;
-    plugintest::setProbe(o, CLAP_PROBE_TOOL);
+    o.probeExe = CLAP_PROBE_TOOL;
     o.workDir = dir;
     plugin::scan::Scanner scanner(o);
     const std::string synth = fs::weakly_canonical(plugintest::behaviourFixture()).string();
@@ -404,6 +404,109 @@ TEST_CASE("plugin tracks: BYPASS reaches the live instrument and one brought up 
         CHECK(tracks.node(1, kTrack)->bypassed());
         CHECK(tracks.ref(1, kTrack)->bypass);
         tracks.setBypass(16, kTrack, true); // out of range: nothing
+    }
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
+TEST_CASE("plugin tracks: an outgoing instrument hears STOP while the host keeps playing", "[plugin][engine][scene]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    auto made = Instance::create(reg, plugintest::behaviourFixture(), "test.synth.clap", Role::Instrument);
+    REQUIRE(made);
+    auto& fx = plugintest::introspect(*made.value());
+    fx.reset();
+    REQUIRE(made.value()->activate(44100.0));
+    auto* node = new plugin::adapters::PluginInstrument(std::move(made.value()));
+    const bool installed = node->installInto(*rig.bridge, 0, kTrack);
+    node->release(); // only the engine's reference remains
+    REQUIRE(installed);
+
+    REQUIRE(rig.bridge->transport(engine::TransportCmd::Play));
+    rig.block();
+    REQUIRE(fx.lastPlaying);
+    rig.audio.run([&] { rig.e->sources().setInstrument(kTrack, nullptr, true); });
+    rig.block();
+    CHECK(rig.e->context().playing);
+    CHECK_FALSE(fx.lastPlaying);
+    CHECK(rig.e->sources().fadingInstruments(kTrack) == 1);
+}
+
+TEST_CASE("plugin tracks: a plug-in that will not start is tried once, stays in the project and is shown as failed",
+          "[plugin][engine][failed]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    auto probe = Instance::create(reg, synth, "test.synth.clap", Role::Instrument);
+    REQUIRE(probe);
+    FixtureIntrospect& fx = plugintest::introspect(*probe.value());
+    fx.refuseActivate = true;
+    const int before = fx.activates.load();
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        tracks.setScenes(0, -1);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+        CHECK_FALSE(tracks.live(0, kTrack));
+        CHECK(tracks.failed(0, kTrack));
+        CHECK(tracks.mounted(0, kTrack));
+        CHECK(tracks.ref(0, kTrack).has_value()); // a save keeps it in the project
+        CHECK_FALSE(tracks.lastError().empty());
+        for (std::uint32_t k = 0; k < 10; ++k) // the UI frames: not created and dropped again on each
+        {
+            tracks.setScenes(0, -1);
+            tracks.idle(k * 16);
+        }
+        CHECK(fx.activates.load() == before + 1);
+
+        // Its scene leaves the window and comes back: tried again, and this time it starts.
+        fx.refuseActivate = false;
+        tracks.setScenes(1, -1);
+        CHECK_FALSE(tracks.failed(0, kTrack));
+        tracks.setScenes(0, -1);
+        CHECK(tracks.live(0, kTrack));
+        CHECK(fx.activates.load() == before + 2);
+    }
+    fx.refuseActivate = false;
+    probe.value().reset();
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
+TEST_CASE("plugin tracks: TRACK SETTING VELOCITY OFF plays every note at full velocity, ON at the note's own",
+          "[plugin][engine][velocity]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    const auto at = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {kTrack});
+    const float soft = 0.5f * 40.0f / 127.0f; // the fixture's L level for a velocity-40 note
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+        rig.block();
+        CHECK(rig.e->midi().track(0, kTrack).velocitySensitive); // ON by default for PLUGIN
+
+        rig.note(40);
+        rig.block();
+        CHECK(rig.block() == Catch::Approx(soft).margin(1e-3));
+
+        REQUIRE(rig.bridge->setParam(params::ParamId::EnvVelocitySensitive, at, 0.0f)); // VELOCITY OFF
+        rig.block();
+        CHECK_FALSE(rig.e->midi().track(0, kTrack).velocitySensitive);
+        CHECK(rig.e->envelope(0, kTrack).velocitySensitive == false); // the SAMPLE side keeps the same switch
+        rig.note(40);
+        rig.block();
+        CHECK(rig.block() == Catch::Approx(0.5f).margin(1e-3)); // full velocity
+
+        REQUIRE(rig.bridge->setParam(params::ParamId::EnvVelocitySensitive, at, 1.0f)); // back ON
+        rig.block();
+        rig.note(40);
+        rig.block();
+        CHECK(rig.block() == Catch::Approx(soft).margin(1e-3));
     }
     for (int k = 0; k < 4; ++k)
         rig.block();

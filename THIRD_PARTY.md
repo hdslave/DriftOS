@@ -25,9 +25,13 @@ new dependency and its license to this list when it is added to the project.
 | FreeType | 2.13.3 (build tool only: `tools/gen/gen_atlas.py`) | FreeType License (BSD-style) or GPLv2 | developer system / toolchain image | rasterising the glyph atlas at build time; not linked into the app |
 | fdlibm `logf` / `log10f` / `powf` / `tanf` (float versions, as in glibc ≤ 2.27) | the public algorithm (Sun Microsystems 1993, float conversion by Ian Lance Taylor, Cygnus Support), ported in C++ from the research's MIT transliteration `tools/fx/fdlibm_powf.py` at `8901c97` | fdlibm notice (permissive) ([notice](licenses/FDLIBM-LICENSE.txt)) | `src/dsp/kernels/filter_fdlibm.h`, `src/dsp/kernels/phaser_tanf.h` → linked | filter and EQ glide timing, EQ and phaser frequency calculations |
 | Design tokens and mockups | Sixteen spec, `07-ui-design/tokens.json`, `mockups/*.svg` (pinned copies listed with their SHA-256 in `resources/design/SPEC_VERSION`) | AGPL-3.0-only for the copy used by this project | `resources/design/` | theme generation, snapshot test |
+| MIDI Guide by Pencil Research and contributors | [215c64e8](https://github.com/pencilresearch/midi/tree/215c64e8d3b33e0b248f62f75531b409a002ea2f) | [CC BY-SA 4.0](resources/midi-guide/LICENSE.txt) | [bundled preset data and attribution](resources/midi-guide/NOTICE.txt) | External Synth controller presets |
+| freesp16 boot menu | [v1.3.0, 6c3b071](https://github.com/freesp16/bootmenu/tree/v1.3.0) with [the VHS patch](tools/launch-transition/bootmenu-v1.3.0.patch); the prebuilt image and its source archive are pinned by SHA-256 in `tools/bundled-bootmenu.tsv` | GPL-3.0-or-later (`licenses/BOOTMENU-LICENSE.txt`); the VHS additions AGPL-3.0-only; its Inter subsets SIL OFL 1.1 (notice in the source archive) | the stick ZIP's `autoexec.bin`: a separate program, not linked, not in this repository | starts the app from the stick, plays the launch transition, unmounts the stick before power-off |
 
 Time-stretch: no third-party library. The MASTER TEMPO backends are the project's own code
-(`src/engine/voice/stretch/`: `pvoc` phase vocoder with its own FFT, `wsola` time-domain, `none` resample only).
+in `src/dsp/stretch/`. They include `pvoc` (phase vocoder), `wsola` (time domain), `none` (resample only)
+and `two-band` (a streaming implementation of tristantinus's SP-16 APP transient-locked two-band WSOLA design,
+ported with the author's permission).
 Signalsmith Stretch (MIT) and Rubber Band (GPLv2+ or a commercial licence from its authors, R2 engine) stay candidates should the device bench and a
 listening test reject the own backends; either would then be vendored at a pinned release and listed above.
 
@@ -40,7 +44,11 @@ generated signals run through those models; nothing firmware-derived is loaded (
 
 ## Bundled SP-16 plug-ins
 
-Anvil, Cortex Filter, Reverie, and Slink run as separate CLAP plug-ins. Their SP-16 releases use the
-[hdslave Plug-in License](LICENSE-hdslave-plugins.txt). The stick ZIP includes each original binary,
-documentation, and third-party notices in `Plugins/`. The release assets and their SHA-256 pins are in
+Anvil, Cortex Filter, Machine, Reverie and Slink use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+Kerf's code uses the MIT license and its Inter font uses the SIL Open Font License 1.1.
+The stick ZIP keeps Kerf's [original notices](https://github.com/hdslave/kerf/blob/v0.6.6/release-docs/LICENSES.txt)
+in `PluginDocs/hdslave Kerf-docs/LICENSES.txt`.
+
+Each plug-in runs as a separate CLAP module. The original binaries go in `Plugins/` and their manuals and
+licenses go in `PluginDocs/`. The release assets and their SHA-256 pins are in
 [tools/bundled-plugins.tsv](tools/bundled-plugins.tsv).

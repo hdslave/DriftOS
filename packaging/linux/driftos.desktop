@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DriftOS
+GenericName=Sampler and sequencer
+Comment=Open firmware of the TORAIZ SP-16, running on the desktop
+Exec=driftos
+Icon=driftos
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=sampler;sequencer;drum machine;MIDI;JACK;
+StartupWMClass=driftos

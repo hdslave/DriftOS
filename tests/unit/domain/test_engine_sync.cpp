@@ -2,12 +2,17 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/FxEdits.h"
 
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
+#include "domain/MuteMemory.h"
+#include "domain/StepEdits.h"
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/seq/ChainPlan.h"
+#include "base/Limits.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -75,6 +80,8 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     auto p = model::newProject();
     p->scenes[3].tracks[5].volume = 42;
     p->scenes[3].patterns[2].cells[1][0].trig = model::Trig::Full;
+    p->settings.currentScene = 3;
+    p->arrangement.sections.push_back({6, 0, 1, {}, {}});
     REQUIRE(params::set(*p, ParamId::ProjectTempo, base::Scope::project(), 133.0));
     r.bus.replaceProject(std::move(p)); // the hook hears Structure::Project
     for (int k = 0; k < 16 && r.bridge.applied() < r.sync.stats().params + r.sync.stats().scenes; ++k)
@@ -83,10 +90,73 @@ TEST_CASE("domain.sync: a project open installs every scene, pattern and project
     CHECK(r.sync.stats().scenes == static_cast<std::uint64_t>(base::kScenes));
     CHECK(r.sync.stats().patterns == static_cast<std::uint64_t>(base::kScenes * base::kPatterns));
     CHECK(r.sampleCalls.size() == static_cast<std::size_t>(base::kScenes * base::kTracks));
+    REQUIRE(r.sampleCalls.size() >= static_cast<std::size_t>(base::kTracks + 1));
+    CHECK(r.sampleCalls.front() == std::pair<int, int> {3, 0});
+    CHECK(r.sampleCalls[base::kTracks] == std::pair<int, int> {6, 0});
     r.settle(8);
     CHECK(r.engine->mixer().strip(3, 5).volume == 42);
     CHECK(r.engine->transport().bpm() == Catch::Approx(133.0));
     CHECK(r.engine->sequencer().installed(3, 2) != nullptr);
+}
+
+TEST_CASE("domain.sync: replacing a project recalls its active AS-1 even with scene programs held", "[as1-scene]")
+{
+    const bool perPattern = GENERATE(false, true);
+    const bool delayedPort = GENERATE(false, true);
+    Rig r;
+    auto& hub = r.engine->midi().hub();
+    r.engine->midi().setAs1SceneProgram(engine::midi_rt::As1SceneProgram::Hold);
+    for (const auto program : {5, 11})
+    {
+        hub.setOutputMask(delayedPort ? 0u : 1u);
+        auto project = model::newProject();
+        // Switch across scenes and patterns during reopen, with a different patch at the previous selection.
+        project->settings.currentScene = program;
+        project->settings.currentPattern = 15;
+        project->midi.output.programPerPattern = perPattern;
+        project->midi.output.channels[0] = 7;
+        for (auto& scene : project->scenes)
+            scene.tracks[0].type = model::TrackType::As1;
+        auto& scene = project->scenes[static_cast<std::size_t>(program)];
+        auto& track = scene.tracks[0];
+        track.type = model::TrackType::As1;
+        track.midi.program = program;
+        scene.patterns[15].midiPrograms[0].program = program + 21;
+        r.bus.replaceProject(std::move(project));
+        r.settle(32);
+        if (delayedPort)
+        {
+            hub.setOutputMask(1);
+            r.settle();
+        }
+        std::vector<int> programs;
+        engine::midi_rt::MidiOutEvent event;
+        while (hub.popOut(0, event))
+            if ((event.bytes[0] & 0xf0) == 0xc0)
+            {
+                CHECK(event.bytes[0] == 0xc6);
+                programs.push_back(event.bytes[1]);
+            }
+        CHECK(r.engine->buffers().timing.scene == program);
+        CHECK(r.engine->buffers().timing.pattern == 15);
+        REQUIRE(programs == std::vector<int>{perPattern ? program + 21 : program});
+    }
+}
+
+TEST_CASE("domain.sync: a project open or a new project ends the pattern chain", "[domain][chain]")
+{
+    Rig r;
+    r.bus.replaceProject(model::newProject());
+    r.settle();
+    auto chain = std::make_unique<engine::seq::ChainPlan>();
+    chain->length = 2;
+    chain->patterns[1] = 1;
+    REQUIRE(r.bridge.install(engine::bridge::InstallKind::Chain, 0, 0, std::move(chain)));
+    r.settle();
+    REQUIRE(r.engine->chain().active());
+    r.bus.replaceProject(model::newProject());
+    r.settle();
+    CHECK_FALSE(r.engine->chain().active());
 }
 
 TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messages", "[domain]")
@@ -121,4 +191,172 @@ TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")
     r.settle();
     CHECK(r.engine->sequencer().installed(1, 4) != old);
     CHECK(r.engine->sequencer().installed(1, 4) != nullptr);
+}
+
+TEST_CASE("domain.sync: BAR MODE 4 BARS installs every pattern again with its first 64 steps", "[domain][bar-mode]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[1].patterns[4].length = base::kStepsPerPattern; // made in 8 BARS
+    p->scenes[1].patterns[5].length = 48;
+    r.bus.replaceProject(std::move(p));
+    r.settle(16);
+    REQUIRE(r.engine->sequencer().installed(1, 4) != nullptr);
+    CHECK(r.engine->sequencer().installed(1, 4)->length == base::kStepsPerPattern);
+    const auto before = r.sync.stats();
+    CHECK(r.sync.setMaxPatternSteps(r.bus.project(), 64));
+    CHECK_FALSE(r.sync.setMaxPatternSteps(r.bus.project(), 64)); // already so: nothing installed
+    CHECK(r.sync.maxPatternSteps() == 64);
+    CHECK(r.sync.stats().patterns == before.patterns + base::kScenes * base::kPatterns);
+    CHECK(r.sync.stats().scenes == before.scenes + base::kScenes);
+    for (int k = 0; k < 16 && r.bridge.applied() < r.sync.stats().params + r.sync.stats().scenes; ++k)
+        r.settle();
+    r.settle(16);
+    REQUIRE(r.engine->sequencer().installed(1, 4) != nullptr);
+    CHECK(r.engine->sequencer().installed(1, 4)->length == 64);
+    CHECK(r.engine->sequencer().installed(1, 5)->length == 48); // shorter patterns are as they were
+    CHECK(r.bus.project().scenes[1].patterns[4].length == base::kStepsPerPattern); // the model keeps eight bars
+
+    // An edit in 4 BARS is installed capped too.
+    edit::StepAt at {base::SceneIndex {1}, base::PatternIndex {4}, base::TrackIndex {2}, 100};
+    model::StepCell cell;
+    cell.trig = model::Trig::Full;
+    r.bus.execute(std::make_unique<edit::SetStepCell>(at, cell));
+    r.settle();
+    CHECK(r.engine->sequencer().installed(1, 4)->length == 64);
+
+    CHECK(r.sync.setMaxPatternSteps(r.bus.project(), base::kStepsPerPattern));
+    r.settle(16);
+    CHECK(r.engine->sequencer().installed(1, 4)->length == base::kStepsPerPattern);
+}
+
+TEST_CASE("domain.sync: live FX knob edits touch one slot and preserve latches on every track", "[domain][fx-live-edit]")
+{
+    Rig r;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[1].insertFx[0].type = model::EffectType::InsertDelay;
+    scene.tracks[2].insertFx[5].type = model::EffectType::InsertDelay;
+    scene.sendFx.type = model::EffectType::SendDelay;
+    scene.masterFx.type = model::EffectType::Compressor;
+    r.bus.replaceProject(std::move(project));
+    r.settle(32);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play));
+    r.settle(2);
+    REQUIRE(r.engine->transport().playing());
+    auto& fx = r.engine->fx();
+    const int first = engine::fxbank::insertSlot(1, 0), second = engine::fxbank::insertSlot(2, 5);
+    const int delay = fx.slot(first).pending();
+    REQUIRE(delay >= 0);
+    REQUIRE(fx.slot(second).pending() == delay);
+    for (const int track : {1, 2})
+    {
+        const int unit = track == 1 ? 0 : 5;
+        engine::fxbank::FxStepLocks locks;
+        locks.type[unit] = static_cast<std::int8_t>(delay);
+        locks.mask[unit] = locks.hold[unit] = 1;
+        locks.value[unit][0] = 0.81f;
+        fx.applyStepLocks(track, locks);
+    }
+    const auto stats = r.sync.stats();
+    const int fx6 = static_cast<int>(base::FxSlot::Fx6), send = static_cast<int>(base::FxSlot::Send),
+              master = static_cast<int>(base::FxSlot::Master);
+    REQUIRE(domain::setFxKnob(r.bus, fx6, 0, 2, 0, 0.24)); // the locked knob's stored value changes
+    REQUIRE(domain::setFxKnob(r.bus, fx6, 0, 2, 1, 0.35));
+    REQUIRE(domain::setFxKnob(r.bus, send, 0, 0, 1, 0.45));
+    REQUIRE(domain::setFxKnob(r.bus, master, 0, 0, 1, 0.65));
+    r.settle();
+    CHECK(r.sync.stats().scenes == stats.scenes);
+    CHECK(r.sync.stats().fxSlots == stats.fxSlots + 4);
+    CHECK(r.sync.stats().failed == stats.failed);
+    CHECK(fx.latchMask(first) == 1);
+    CHECK(fx.latchMask(second) == 1);
+    CHECK(fx.effective(first, 0) == Catch::Approx(0.81f));
+    CHECK(fx.effective(second, 0) == Catch::Approx(0.81f));
+    CHECK(fx.stored(second, delay, 0) == Catch::Approx(0.24f));
+    CHECK(fx.effective(second, 1) == Catch::Approx(0.35f));
+    CHECK(fx.effective(engine::fxbank::kSendSlot, 1) == Catch::Approx(0.45f));
+    CHECK(fx.effective(engine::fxbank::kMasterSlot, 1) == Catch::Approx(0.65f));
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(fx.latchMask(first) == 1);
+    CHECK(fx.latchMask(second) == 1);
+    CHECK(fx.effective(engine::fxbank::kMasterSlot, 1) == Catch::Approx(0.0f));
+    REQUIRE(r.bus.redo());
+    r.settle();
+    CHECK(fx.effective(engine::fxbank::kMasterSlot, 1) == Catch::Approx(0.65f));
+    CHECK(r.sync.stats().scenes == stats.scenes);
+    CHECK(r.engine->transport().playing());
+}
+
+TEST_CASE("domain.sync: RANDOMIZE SLICES preserves the active FX latch through undo and redo", "[slice-reroll]")
+{
+    Rig r;
+    auto project = model::newProject();
+    project->scenes[0].tracks[1].insertFx[0].type = model::EffectType::InsertDelay;
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.cells[0][0].trig = model::Trig::Full;
+    pattern.cells[0][1].trig = model::Trig::Full;
+    pattern.setLock({0, 0, model::LockSlot::Slice, 0.0});
+    pattern.setLock({1, 0, model::LockSlot::Slice, 1.0});
+    r.bus.replaceProject(std::move(project));
+    r.settle(32);
+
+    auto& fx = r.engine->fx();
+    const int slot = engine::fxbank::insertSlot(1, 0);
+    const int type = fx.slot(slot).pending();
+    REQUIRE(type >= 0);
+    engine::fxbank::FxStepLocks locks;
+    locks.type[0] = static_cast<std::int8_t>(type);
+    locks.mask[0] = locks.hold[0] = 1;
+    locks.value[0][0] = 0.8f;
+    fx.applyStepLocks(1, locks);
+    REQUIRE(fx.latchMask(slot) == 1);
+
+    const auto before = r.sync.stats();
+    const auto check = [&](std::uint64_t installs, double first, double second) {
+        r.settle();
+        CHECK(r.sync.stats().scenes == before.scenes);
+        CHECK(r.sync.stats().patterns == before.patterns + installs);
+        CHECK(fx.latchMask(slot) == 1);
+        CHECK(fx.effective(slot, 0) == Catch::Approx(0.8f));
+        const auto& p = r.bus.project().scenes[0].patterns[0];
+        REQUIRE(p.lock(0, 0, model::LockSlot::Slice) != nullptr);
+        REQUIRE(p.lock(1, 0, model::LockSlot::Slice) != nullptr);
+        CHECK(p.lock(0, 0, model::LockSlot::Slice)->value == first);
+        CHECK(p.lock(1, 0, model::LockSlot::Slice)->value == second);
+    };
+
+    REQUIRE(domain::randomizeSlices(r.bus, {0, 0, 0}, domain::barSteps(0, 0b11), 2) == 2);
+    CHECK(r.bus.history().undoDepth() == 1);
+    check(1, 1.0, 0.0);
+    REQUIRE(r.bus.undo());
+    check(2, 0.0, 1.0);
+    REQUIRE(r.bus.redo());
+    check(3, 1.0, 0.0);
+}
+
+TEST_CASE("domain.sync: a PATTERN memory mute or solo reaches the engine as the pattern's masks, not a scene install",
+          "[domain][mutes]")
+{
+    namespace mutes = domain::mutes;
+    Rig r;
+    r.bus.replaceProject(model::newProject());
+    r.settle(16);
+    const auto before = r.sync.stats();
+    r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Mute, 0, 0, 5, true));
+    r.bus.execute(mutes::set(r.bus.project(), mutes::Memory::Pattern, mutes::Flag::Solo, 0, 0, 2, true));
+    CHECK(r.sync.stats().scenes == before.scenes); // the playing scene's FX locks and voices go on
+    CHECK(r.sync.stats().failed == 0);
+    r.settle();
+    CHECK(r.engine->switcher().patternMute(0, 0) == 1u << 5);
+    CHECK(r.engine->switcher().patternSolo(0, 0) == 1u << 2);
+    CHECK(r.engine->mixer().audibleMask() == 1u << 2); // the playing pattern: track 2 soloed
+    REQUIRE(r.bus.undo());
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(r.engine->switcher().patternMute(0, 0) == 0);
+    CHECK(r.engine->switcher().patternSolo(0, 0) == 0);
+    CHECK(r.engine->mixer().audibleMask() == 0xFFFF);
+    CHECK(r.sync.stats().scenes == before.scenes);
 }

@@ -4,14 +4,17 @@
 #include "snapshot/Fixture.h"
 
 #include "gui/popups/PluginSelectView.h"
+#include "gui/widgets/ModuleCard.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/ListPopup.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -94,6 +97,34 @@ TEST_CASE("track popups: every id the Track screens open is registered and opens
         fx.settle();
         CHECK(fx.shell->popupDepth() == 0);
     }
+}
+
+TEST_CASE("track popups: BROWSE's SETTING chooses PREVIEW MONITOR and VOLUME and writes both", "[popups][preview]")
+{
+    PopupFixture fx;
+    using Kind = hal::ControlEvent::Kind;
+    fx.values.set("browse.previewMonitor", 0, 0.0f);
+    fx.values.set("browse.previewVolume", 0, 50.0f);
+    REQUIRE(fx.shell->open("browse.setting"));
+    fx.settle();
+    fx.selector(Kind::Press); // PREVIEW MONITOR, the first row: edit
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press); // HEADPHONES
+    CHECK(fx.values.get("browse.previewMonitor", 0) == 1.0f);
+    fx.selector(Kind::Turn, 1); // PREVIEW VOLUME
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Turn, 3);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("browse.previewVolume", 0) == 53.0f);
+    CHECK(fx.values.get("browse.previewMonitor", 0) == 1.0f);
+    fx.shell->back();
+    fx.settle();
+    REQUIRE(fx.shell->open("browse.setting")); // opens on the saved choice
+    fx.settle();
+    fx.selector(Kind::Press);
+    fx.selector(Kind::Turn, -1);
+    fx.selector(Kind::Press); // back to MASTER + HEADPHONES
+    CHECK(fx.values.get("browse.previewMonitor", 0) == 0.0f);
 }
 
 TEST_CASE("track popups: GRID SLICE asks before discarding edited points, then sends slice.setCount", "[popups]")
@@ -199,6 +230,26 @@ TEST_CASE("LFO SHIFT binds the second destination and depth while retaining fine
     CHECK(fx.values.get("lfo.speed", scope) == Catch::Approx(21.1f));
 }
 
+TEST_CASE("LFO SPEED with SYNC off: SYNC's longest values (128, 129) read and turn as the slow end, 127",
+          "[popups][lfo]")
+{
+    for (const float stored : {128.0f, 129.0f})
+    {
+        INFO("stored " << stored);
+        PopupFixture fx;
+        REQUIRE(fx.shell->open("track.lfo"));
+        fx.settle();
+        const auto scope = fx.shell->state().trackScope();
+        REQUIRE(fx.values.get("lfo.sync", scope) == 0.0f);
+        fx.values.set("lfo.speed", scope, stored);
+        fx.settle();
+        CHECK(fx.shell->strip().model().columns[0].value == 127.0f); // as it plays: 1/16 Hz
+        using Kind = hal::ControlEvent::Kind;
+        fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob1, .value = -1}, fx.now);
+        CHECK(fx.values.get("lfo.speed", scope) == 126.0f);
+    }
+}
+
 TEST_CASE("track popups: LFO settings opens ENV DEST and pad aftertouch controls", "[popups][mod-routes]")
 {
     PopupFixture fx;
@@ -227,6 +278,43 @@ TEST_CASE("track popups: LFO settings opens ENV DEST and pad aftertouch controls
     CHECK(fx.sent[1] == "lfo.setDestination 0 2 3");
 }
 
+TEST_CASE("track popups: LFO settings shows each destination it opens, read when drawn", "[popups][mod-routes]")
+{
+    // ENV DEST and AT DEST open a list; their value cell was empty, so the current destination never showed.
+    PopupFixture fx;
+    const std::vector<gui::screens::LfoTarget> targets {{"NONE", -1}, {"PAN", 2}, {"PITCH", 3}};
+    gui::screens::LfoTargetsView envelope, aftertouch;
+    envelope.targets = aftertouch.targets = targets;
+    aftertouch.current = 1;
+    aftertouch.name = "PAN";
+    aftertouch.none = false;
+    fx.views["lfo.envelopeTargets"] = &envelope;
+    fx.views["lfo.aftertouchTargets"] = &aftertouch;
+    REQUIRE(fx.shell->open("lfo.setting"));
+    fx.settle();
+    const auto b = fx.shell->topPopup()->bounds();
+    const auto valueBeside = [&](std::string_view label, std::string_view value)
+    {
+        const gui::DrawCmd* l = nullptr;
+        const gui::DrawCmd* v = nullptr;
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label)
+                l = &c;
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == value && c.rect.x > b.x + b.w / 2 &&
+                l != nullptr && std::abs(c.rect.y - l->rect.y) < 4)
+                v = &c;
+        return v != nullptr;
+    };
+    CHECK(valueBeside("ENV DEST", "NONE"));
+    CHECK(valueBeside("AT DEST", "PAN"));
+    envelope.current = 2; // a choice made in ENV DEST's list shows on return
+    envelope.name = "PITCH";
+    envelope.none = false;
+    fx.settle();
+    CHECK(valueBeside("ENV DEST", "PITCH"));
+}
+
 TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[popups][mod-routes]")
 {
     PopupFixture fx;
@@ -241,6 +329,56 @@ TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[p
     fx.selector(Kind::Turn, 2);
     fx.selector(Kind::Press);
     CHECK(fx.values.get("midi.padAftertouchMode", fx.shell->state().trackScope()) == 2.0f);
+}
+
+TEST_CASE("track popups: EDIT is a list of actions, each label whole across the row", "[popups]")
+{
+    // Drawn with a value column it never fills, the label had half the row: "NORMALIZE …OLE SAMPLE".
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS})
+    {
+        CAPTURE(static_cast<int>(skin));
+        PopupFixture fx;
+        fx.shell->state().skin = skin;
+        const gui::WaveOverview overview {.levels = {}, .frames = 44100};
+        gui::screens::SampleViews samples; // a sample on the selected track, so the actions are live
+        samples.tracks[static_cast<std::size_t>(fx.shell->state().selectedTrack - 1)] = {&overview, overview.frames};
+        fx.views["samples"] = &samples;
+        REQUIRE(fx.shell->open("sampling.editList"));
+        fx.settle();
+        fx.selector(hal::ControlEvent::Kind::Turn, 2); // NORMALIZE WHOLE SAMPLE, the longest label
+        fx.settle();
+        const auto b = fx.shell->topPopup()->bounds();
+        if (skin == gui::theme::Skin::Classic) // the cursor still lights the whole focused label, inverted
+        {
+            const auto& p = gui::theme::palette(skin);
+            const gui::DrawCmd* label = nullptr;
+            for (const auto& c : fx.dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "NORMALIZE WHOLE SAMPLE")
+                    label = &c;
+            REQUIRE(label != nullptr);
+            CHECK(label->argb == p.onAccent);
+            const float end = label->rect.x + snapshot::measure(label->style, "NORMALIZE WHOLE SAMPLE");
+            bool lit = false;
+            for (const auto& c : fx.dl.commands())
+                lit |= c.op == gui::DrawCmd::Op::Fill && c.argb == p.text1 && c.rect.x <= label->rect.x &&
+                       c.rect.right() >= end + 8 && c.rect.y <= label->rect.y && c.rect.bottom() >= label->rect.y;
+            CHECK(lit);
+        }
+        for (const std::string_view label : {"SAVE SELECTION", "NORMALIZE WHOLE SAMPLE", "REVERSE SELECTION"})
+        {
+            CAPTURE(label);
+            int drawn = 0;
+            for (const auto& c : fx.dl.commands())
+                if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label)
+                {
+                    ++drawn;
+                    CHECK(c.rect.x + snapshot::measure(c.style, label) <= b.right() - 48); // clear of the ›
+                }
+            CHECK(drawn == 1);
+        }
+        for (const auto& c : fx.dl.commands()) // no column divider
+            CHECK_FALSE((c.op == gui::DrawCmd::Op::Fill && c.rect.w == 1 && c.rect.x == b.x + b.w / 2 - 0.5f));
+    }
 }
 
 TEST_CASE("track popups: SAVE SELECTION proposes a name and sends it on the command id", "[popups]")
@@ -314,10 +452,74 @@ TEST_CASE("track menu: a PLUGIN track shows its instrument and SELECT PLUGIN", "
     const auto has = [&](std::string_view t) { return std::find(texts.begin(), texts.end(), t) != texts.end(); };
     CHECK(has("PLUGIN : Pad"));
     CHECK(has("SELECT PLUGIN"));
-    CHECK(has("FX1 : NONE"));
+    CHECK(has("DEVICE CHAIN"));
+    CHECK(has("ADD"));
+    CHECK_FALSE(has("FX1 : NONE"));
     CHECK(has("PLUG"));
     // Opened with the focus on SELECT PLUGIN: a push opens the list.
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.list() != nullptr);
     CHECK(fx.list()->focusedItem() == 1);
+}
+
+TEST_CASE("track menu: a PLUGIN track's PLUGIN card shows an instrument and NOTE keeps the keyboard", "[popups][trackmenu]")
+{
+    const auto inside = [](const gui::DrawCmd& c, gui::RectF t) {
+        return c.rect.x >= t.x && c.rect.y >= t.y && c.rect.right() <= t.right() && c.rect.bottom() <= t.bottom();
+    };
+    for (const bool loaded : {true, false})
+    {
+        CAPTURE(loaded);
+        PopupFixture fx;
+        const std::vector<gui::popups::PluginChoice> plugins {{"org.b.pad", "Pad", ""}};
+        gui::popups::PluginSelectView view;
+        view.plugins = plugins;
+        if (loaded)
+        {
+            view.current = 0;
+            view.currentName = "Pad";
+        }
+        fx.views["plugin.select"] = &view;
+        fx.values.set("track.type", fx.shell->state().trackScope(), 4);
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle();
+        const auto& cmds = fx.dl.commands();
+        const auto& p = gui::theme::palette(fx.shell->state().skin);
+        // The first card (PLUGIN) and the seventh (NOTE): their thumbnails, 8 lpx inside, from 42 lpx under the top
+        // to 10 lpx above the foot.
+        const auto well = [](int slot) {
+            const auto r = gui::ModuleCard::rect(slot, true);
+            return gui::RectF {r.x + 8, r.y + 42, r.w - 16, r.h - 52};
+        };
+        const auto plugin = well(0), note = well(6);
+        // A keyboard's seven white keys (as tall as the thumbnail less 28): on NOTE, not on PLUGIN.
+        const auto keys = [&](gui::RectF t) {
+            return std::count_if(cmds.begin(), cmds.end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Fill && inside(c, t) && c.rect.h == t.h - 28;
+            });
+        };
+        CHECK(keys(note) == 7);
+        CHECK(keys(plugin) == 0);
+        // PLUGIN's plug symbol, on a 92-unit grid scaled to its thumbnail (edges on whole pixels): its body (44 x 40
+        // units) in the track's colour with a plug-in, text-3 without; nothing of it in the track's colour without.
+        const float unit = plugin.h / 92;
+        const auto near = [](float a, float b) { return std::abs(a - b) <= 1; };
+        const auto grey = [&](std::uint32_t argb) { return argb == p.text1 || argb == p.text2 || argb == p.text3; };
+        int bodies = 0, coloured = 0;
+        for (const auto& c : cmds)
+        {
+            if (! inside(c, plugin) || (c.rect.x == plugin.x && c.rect.y == plugin.y)) // not the well itself
+                continue;
+            if (c.op == gui::DrawCmd::Op::Fill && near(c.rect.w, 44 * unit) && near(c.rect.h, 40 * unit) &&
+                (loaded ? ! grey(c.argb) : c.argb == p.text3))
+                ++bodies;
+            if (c.op == gui::DrawCmd::Op::Fill && ! grey(c.argb))
+                ++coloured;
+        }
+        CHECK(bodies == 1);
+        if (loaded)
+            CHECK(coloured >= 5);
+        else
+            CHECK(coloured == 0);
+    }
 }

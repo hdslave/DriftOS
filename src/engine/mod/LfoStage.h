@@ -56,7 +56,7 @@ struct LfoParams // [scene][track]; the catalogue's defaults
     std::int8_t depth2 = 0;
     params::ParamId envelopeDestination = kNoDest, aftertouchDestination = kNoDest;
     std::int8_t envelopeDepth = 0, aftertouchDepth = 0;
-    std::uint8_t envelopeDecay = 64;
+    std::uint8_t envelopeAttack = 0, envelopeHold = 0, envelopeDecay = 64;
     bool useAftertouchMappings = false;
 
     static LfoParams fromModel(const model::Lfo& l, params::ParamId dest, params::ParamId dest2 = kNoDest,
@@ -72,9 +72,15 @@ public:
     // ---- audio thread ----
     void setParams(int scene, int track, const LfoParams& p) noexcept; // takes effect at this block's process()
     void setSyncTable(model::lfo::SyncTable t) noexcept;              // STEPS (default) or MUSICAL divisions
+    // Sequencer decisions precede router triggers and matrix publication. Read only.
+    int stepChance(int scene, int track, int chance, double blockPpq, double gridPpq,
+                   double ppqPerFrame, bool start) const noexcept;
     // Restarts, locks, one value per LFO → the matrix (see the file comment).
     void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
                  sources::SourceBank* sources = nullptr, std::span<const std::uint8_t> pressure = {}) noexcept;
+    // The same with AT DEST's pressure already followed (0–1 per track, PressureFollow::dest: ATTACK / RELEASE).
+    void process(const BlockContext& ctx, int scene, std::span<const notes::NoteEvent> events, ModMatrix& matrix,
+                 sources::SourceBank* sources, std::span<const float> pressure) noexcept;
 
     // ---- inspection (audio thread / tests) ----
     const Lfo& lfo(int track) const noexcept { return lfo_[ti(track)]; }
@@ -96,6 +102,7 @@ private:
         std::uint8_t mask = 0, hold = 0; // bit 0 speed, 1 depth, 2 phase
         float value[3] {};
     };
+    void configureWave(Lfo& l, float& lastSpeed, const Locks& locks, const LfoParams& p) const noexcept;
     void configure(int track, const LfoParams& p) noexcept; // shape, speed, sync, depth, phase, seed, one-shot
     void applyLocks(int track, const notes::LockSet* locks) noexcept;
 
@@ -105,11 +112,20 @@ private:
     std::array<params::ParamId, kTracks> applied_ {}; // the destination the matrix holds for each LFO
     std::array<params::ParamId, kTracks> applied2_ {};
     std::array<params::ParamId, kTracks> appliedEnvelope_ {}, appliedAftertouch_ {};
-    std::array<float, kTracks> envelope_ {};
+    struct ModEnvelope
+    {
+        float level = 0.0f, rise = 0.0f;
+        int attackLeft = 0, holdLeft = 0;
+    };
+    std::array<ModEnvelope, kTracks> envelope_ {};
+    std::array<int, 128> durationBlocks_ {};
+    std::array<float, 128> attackStep_ {};
     std::array<float, 128> decayFactor_ {};
     std::array<float, kTracks> amount_ {};
-    std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (exp2 only on change)
+    std::array<float, kTracks> speedSet_ {};          // the speed knob value last converted (the law only on change)
     std::uint16_t dirty_ = 0xFFFF;                     // bit t = reconfigure LFO t at the next process()
+    std::uint16_t routed_ = 0;                         // tracks with any configured modulation destination
+    double secondsPerFrame_ = 1.0 / base::kEngineRate;
     int scene_ = -1;
     model::lfo::SyncTable table_ = model::lfo::SyncTable::Steps;
 };

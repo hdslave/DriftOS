@@ -59,6 +59,7 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     inst->hostInfo_ = host;
     inst->mainToken_ = base::rt::threadToken();
     inst->undelivered_.reserve(2 * inst->toAudio_.capacity()); // the queue plus one block's worth being processed
+    inst->gestures_.reserve(inst->toAudio_.capacity());
     initHost(inst->host_, *inst, inst->hostInfo_);
 
     const clap_plugin_descriptor_t* desc = nullptr;
@@ -69,6 +70,7 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
             return made.error();
         inst->plugin_ = made.value().plugin;
         inst->receivesTransport_ = made.value().receivesTransport;
+        inst->lv2Description_ = made.value().description;
         desc = inst->plugin_->desc;
     }
     else
@@ -120,11 +122,27 @@ base::Result<std::unique_ptr<Instance>> Instance::create(DsoRegistry& registry, 
     return inst;
 }
 
+void describeProcessTiming(const base::rt::TimingHistogram& t, char* out, std::size_t size) noexcept
+{
+    if (size == 0)
+        return;
+    std::snprintf(out, size, "n=%llu p99_us=%llu p999_us=%llu max_us=%llu", static_cast<unsigned long long>(t.count()),
+                  static_cast<unsigned long long>(t.percentileUs(990)),
+                  static_cast<unsigned long long>(t.percentileUs(999)), static_cast<unsigned long long>(t.maxUs()));
+}
+
 Instance::~Instance()
 {
     if (plugin_ == nullptr)
         return;
     checkMain("destroy");
+    if (const auto& t = processTiming_; t.count() != 0)
+    {
+        char fields[128];
+        describeProcessTiming(t, fields, sizeof fields);
+        APP_LOG_INFO("dsp", "plugin process %s (%s%s): %s", info_.id.c_str(),
+                     role_ == Role::Effect ? "effect" : "instrument", renderOffline_ ? ", offline" : "", fields);
+    }
     // The engine retired this instance: the audio thread is done with it. A plug-in still processing (installed in an
     // engine that was torn down) is stopped here, the only place left to do it: this thread is its audio thread for
     // that last call, so the plug-in's thread-check agrees.
@@ -165,6 +183,11 @@ void Instance::checkAudio(const char* what) const noexcept
 }
 
 bool Instance::onMainThread() const noexcept { return base::rt::threadToken() == mainToken_; }
+
+const void* Instance::library() const noexcept
+{
+    return dso_ != nullptr ? static_cast<const void*>(&dso_->entry()) : nullptr;
+}
 
 bool Instance::onAudioThread() const noexcept
 {
@@ -362,6 +385,9 @@ base::Result<void> Instance::activate(double sampleRate, std::uint32_t maxFrames
     build(ports_.outputs, outPtrs_, outBufs_);
     if (plugin_->activate == nullptr || ! plugin_->activate(plugin_, sampleRate_, 1, maxFrames_))
         return base::Result<void>::failure("The plug-in could not start its audio", info_.id);
+    gestureReplayAt_ = gestureReplaySize_ = 0;
+    if (restarting_ || restartActivationPending_)
+        prepareGestureReplay();
     activated_ = true;
     restartActivationPending_ = false;
     startFailed_.store(false, std::memory_order_release); // a new activation may start
@@ -536,23 +562,45 @@ void Instance::discardClearedParamEdits()
     if (clearedParamIds_.empty())
         return;
     // Inactive after detach. Retire the old queue's sequence numbers and requeue IDs that still apply.
-    std::array<OutputEvents::Param, decltype(toAudio_)::capacity()> kept;
+    struct PendingEdit
+    {
+        OutputEvents::Param event;
+        std::uint64_t sequence;
+    };
+    std::array<PendingEdit, decltype(toAudio_)::capacity()> kept;
     std::size_t count = 0;
     OutputEvents::Param p {};
+    const auto delivered = delivered_.load(std::memory_order_acquire);
+    std::erase_if(gestures_, [&](const Gesture& g) {
+        const auto* info = param(g.id);
+        return (g.end != 0 && g.end <= delivered) || info == nullptr || info->readOnly() ||
+               std::ranges::find(clearedParamIds_, g.id) != clearedParamIds_.end();
+    });
+    auto sequence = delivered;
     toAudio_.releaseOwnership();
     while (toAudio_.pop(p))
+    {
+        ++sequence;
         if (std::ranges::find(clearedParamIds_, p.id) == clearedParamIds_.end())
-            kept[count++] = p;
+            kept[count++] = {p, sequence};
+    }
     clearedParamIds_.clear();
     delivered_.store(queued_, std::memory_order_release);
     undelivered_.clear();
     for (std::size_t k = 0; k < count; ++k)
     {
-        const auto& edit = kept[k];
+        const auto& [edit, previousSequence] = kept[k];
         const auto found = paramIndex_.find(edit.id);
         if (found == paramIndex_.end() || params_[found->second].readOnly() || ! toAudio_.push(edit))
             continue;
         ++queued_;
+        for (auto& g : gestures_)
+        {
+            if (g.begin == previousSequence)
+                g.begin = queued_;
+            if (g.end == previousSequence)
+                g.end = queued_;
+        }
         if (edit.kind == OutputEvents::Param::Value)
         {
             values_[found->second] = edit.value;
@@ -631,9 +679,14 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         v = std::clamp(v, p.minValue, p.maxValue);
         if (p.stepped())
             v = std::round(v);
+    }
+    if (activated_ && ! toAudio_.push({kind, id, v}))
+        return false;
+    if (kind == OutputEvents::Param::Value)
+    {
         values_[it->second] = v;
         ++paramsSerial_;
-        dirty_.store(true, std::memory_order_release); // the plug-in's state changes with it
+        dirty_.store(true, std::memory_order_release);
     }
     if (! activated_)
     {
@@ -647,8 +700,6 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
         }
         return true;
     }
-    if (! toAudio_.push({kind, id, v}))
-        return false;
     ++queued_;
     if (kind == OutputEvents::Param::Value)
     {
@@ -665,9 +716,49 @@ bool Instance::queueParam(OutputEvents::Param::Kind kind, clap_id id, double v) 
     return true;
 }
 
-bool Instance::beginEdit(clap_id id) noexcept { return queueParam(OutputEvents::Param::Begin, id, 0.0); }
+bool Instance::beginEdit(clap_id id) noexcept
+{
+    if (! queueParam(OutputEvents::Param::Begin, id, 0.0))
+        return false;
+    const auto delivered = delivered_.load(std::memory_order_acquire);
+    std::erase_if(gestures_, [id, delivered](const Gesture& g) {
+        return g.end == 0 ? g.id == id : g.end <= delivered;
+    });
+    if (activated_ && gestures_.size() < gestures_.capacity())
+        gestures_.push_back({id, queued_});
+    return true;
+}
+
 bool Instance::edit(clap_id id, double v) noexcept { return queueParam(OutputEvents::Param::Value, id, v); }
-bool Instance::endEdit(clap_id id) noexcept { return queueParam(OutputEvents::Param::End, id, 0.0); }
+
+bool Instance::endEdit(clap_id id) noexcept
+{
+    if (! queueParam(OutputEvents::Param::End, id, 0.0))
+        return false;
+    const auto open = std::ranges::find_if(gestures_, [id](const Gesture& g) { return g.id == id && g.end == 0; });
+    if (open != gestures_.end())
+    {
+        if (activated_)
+            open->end = queued_;
+        else
+            gestures_.erase(open);
+    }
+    return true;
+}
+
+void Instance::prepareGestureReplay() noexcept
+{
+    const auto delivered = delivered_.load(std::memory_order_acquire);
+    std::erase_if(gestures_, [&](const Gesture& g) {
+        const auto* info = param(g.id);
+        return (g.end != 0 && g.end <= delivered) || info == nullptr || info->readOnly();
+    });
+    for (const auto& g : gestures_)
+        if (g.begin <= delivered)
+            gestureReplay_[gestureReplaySize_++] = g.id;
+    if (gestureReplaySize_ != 0)
+        processRequested_.store(true, std::memory_order_release);
+}
 
 bool Instance::canLoadPresets() const noexcept
 {
@@ -710,11 +801,12 @@ base::Result<std::vector<std::byte>> Instance::saveState()
     return saveClapState(delivered);
 }
 
-base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t waitMs)
+base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t waitMs,
+                                                              std::span<const ParamValue> finalValues)
 {
     checkMain("state.save");
     if (stateExt_ == nullptr)
-        return saveParamsState();
+        return saveParamsState(finalValues);
     // The audio thread takes queued edits at its next block: wait for it while it can (active and attached).
     const std::uint64_t target = queued_;
     if (activated_ && delivered_.load(std::memory_order_acquire) != target &&
@@ -726,12 +818,13 @@ base::Result<std::vector<std::byte>> Instance::saveSettledState(std::uint32_t wa
     }
     std::uint64_t delivered = 0;
     auto live = saveClapState(delivered);
-    if (! live || delivered == target)
+    if (! live || (delivered == target && finalValues.empty()))
         return live;
-    return saveThroughCopy(live.value(), delivered);
+    return saveThroughCopy(live.value(), delivered, finalValues);
 }
 
-base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered)
+base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const std::byte> live, std::uint64_t delivered,
+                                                            std::span<const ParamValue> finalValues)
 {
     // A temporary inactive instance: the live state, then every value queued after the first `delivered` events (an
     // edit delivered while the live state was saved is applied again: the same absolute value), then its state. The
@@ -753,6 +846,9 @@ base::Result<std::vector<std::byte>> Instance::saveThroughCopy(std::span<const s
     for (const auto& q : undelivered_)
         if (q.seq > delivered)
             c.queueParam(OutputEvents::Param::Value, q.id, q.value); // inactive: a main-thread flush
+    for (const auto& v : finalValues)
+        if (! c.edit(v.id, v.value))
+            return base::Result<std::vector<std::byte>>::failure("Could not save the pending parameter", info_.id);
     std::uint64_t ignored = 0;
     return c.saveClapState(ignored);
 }
@@ -819,7 +915,7 @@ base::Result<void> Instance::loadNativeState(std::span<const std::byte> bytes)
     return {};
 }
 
-base::Result<std::vector<std::byte>> Instance::saveParamsState()
+base::Result<std::vector<std::byte>> Instance::saveParamsState(std::span<const ParamValue> finalValues)
 {
     using R = base::Result<std::vector<std::byte>>;
     // Only a plug-in that can take the values back (flush) is given a params-v1 state, as in PR #16.
@@ -830,6 +926,9 @@ base::Result<std::vector<std::byte>> Instance::saveParamsState()
     for (std::size_t k = 0; k < params_.size(); ++k)
         if (! params_[k].readOnly())
             values.push_back({params_[k].id, values_[k]}); // the cache: host edits not yet processed included
+    for (const auto& v : finalValues)
+        if (auto it = std::ranges::find(values, v.id, &ParamValue::id); it != values.end())
+            it->value = v.value;
     const std::string text = encodeParamsState(values);
     const auto* b = reinterpret_cast<const std::byte*>(text.data());
     clearDirty();
@@ -889,6 +988,7 @@ base::Result<void> Instance::loadParamsState(std::span<const std::byte> bytes)
 bool Instance::setOfflineRender(bool offline)
 {
     checkMain("render.set");
+    renderOffline_ = offline; // asked, for the diagnostics' label
     if (renderExt_ == nullptr || renderExt_->set == nullptr)
         return false;
     const bool set = renderExt_->set(plugin_, offline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME);

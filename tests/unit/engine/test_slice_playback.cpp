@@ -295,3 +295,34 @@ TEST_CASE("slice.playback: REPEAT hits replay the held pad's slice", "[slice]")
     s.r->block();
     CHECK(s.r->history[3][from + 1] == audio[6 * kSliceFrames + 1]);
 }
+
+TEST_CASE("slice.playback: a moved slice 1 start: pad 1 and a slice 1 lock play from it, never the frames before", "[slice]")
+{
+    const auto audio = noise(kFrames, 11);
+    TestBuffer buf(audio);
+    SliceRig s;
+    s.r->src(3).setSample(buf.get());
+    Grid set; // 16 × 640, slice 1 starting 200 frames in
+    set.movedSlice = 0;
+    set.movedFrame = 200;
+    s.install(3, set, kFrames);
+    s.hitPad(0);
+    s.r->blocks(12);
+    const auto& out = s.r->history[3];
+    for (int i = 0; i < kSliceFrames - 200; ++i)
+        REQUIRE(out[static_cast<std::size_t>(i)] == audio[static_cast<std::size_t>(200 + i)]);
+    CHECK(out[static_cast<std::size_t>(kSliceFrames - 200)] == 0.0f);
+
+    // A sequencer step's slice lock on slice 1 plays the same region.
+    float values[model::kLockSlotCount] {};
+    std::uint8_t change[model::kLockSlotCount] {};
+    LockSet locks {std::uint64_t {1} << engine::voice::kLockSlotSlice, values, change};
+    auto e = Rig::event(3, NoteKind::On, 0);
+    e.locks = &locks;
+    const auto from = out.size();
+    REQUIRE(s.r->router.push(e));
+    s.r->blocks(12);
+    for (int i = 0; i < kSliceFrames - 200; ++i)
+        REQUIRE(out[from + static_cast<std::size_t>(i)] == audio[static_cast<std::size_t>(200 + i)]);
+    CHECK(out[from + static_cast<std::size_t>(kSliceFrames - 200)] == 0.0f);
+}

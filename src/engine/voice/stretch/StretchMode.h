@@ -6,6 +6,7 @@
 //   MASTER TEMPO  the stretcher gets timeRatio = sampleBpm / projectBpm (output length / input length) and
 //                 pitchScale = 2^(cents/1200) with PITCH limited to ±12 st (PLY-020); the head feeds it at unity
 //
+// TWO BAND uses the same plan as MASTER TEMPO and selects its own stretcher.
 // The sample's BPM (PLY-031): the sidecar `bpm`, else `bars` (bpm = 240 · bars / length_s), else an estimate: bars =
 // the nearest power of two of the sample's length at the project tempo (between 1/4 and 64 bars), shown for
 // confirmation by the UI. CC 14 (PLY-033, our bands): 0–42 OFF, 43–85 RESAMPLE, 86–127 MASTER TEMPO.

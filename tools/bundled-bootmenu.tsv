@@ -1,0 +1,4 @@
+# The VHS boot menu that the stick ZIP installs as autoexec.bin, and its corresponding source archive.
+# app_name and app_id are the sampler this menu plays the VHS transition for. Update every field together.
+# version	repository	tag	asset	zip_sha256	autoexec_sha256	source_asset	source_sha256	app_name	app_id
+1.3.0-driftos-vhs-panel-v2	hdslave/DriftOS	bootmenu-v1.3.0-driftos-vhs-panel-v2	driftos-vhs-bootmenu.zip	ba460d643f320fa5da5f891e9d32b55bf0b5206561a121e4bff3025eaba50abb	f277c457f430ad126e529fa6c4b0afa1a720dcdf75a040e328e7b5b7aec1fb4c	driftos-vhs-bootmenu-source.tar.gz	be96484df26c997f0bb0bcfc4660ec0f46b8f4584bab0b0ab40377334f56a36d	DriftOS	io.github.hdslave.driftos

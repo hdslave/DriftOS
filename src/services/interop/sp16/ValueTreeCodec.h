@@ -88,6 +88,7 @@ struct DecodeInfo
 };
 
 constexpr std::string_view kContainerMagic = "vltrgzip";
+inline constexpr std::string_view kInlineExtras = "driftosExtrasV1"; // binary ProjectData property
 constexpr int kOuterLevel = 1, kInnerLevel = 6; // zlib levels (research "Tooling": byte-identical with these)
 
 // One tree from `bytes`, which must be consumed exactly (trailing bytes are an error).

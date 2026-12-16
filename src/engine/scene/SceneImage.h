@@ -22,9 +22,12 @@
 #include "engine/mix/Mixer.h"
 #include "engine/mod/AmpEnvelopeParams.h"
 #include "engine/mod/LfoStage.h"
+#include "engine/notes/mfx/MidiFxStage.h"
+#include "engine/seq/Generative.h"
 #include "engine/seq/Retrigger.h"
 #include "engine/voice/PlaybackParams.h"
 #include "model/Enums.h"
+#include "model/FollowRule.h"
 
 #include <array>
 #include <cstdint>
@@ -56,6 +59,7 @@ struct TrackImage
     std::uint8_t midiNote = 60;
     std::array<std::uint8_t, base::kPads> drumNotes = model::scales::kDefaultDrumNotes;
     std::uint8_t outAssign = 0;
+    std::uint8_t directOut = 0;
     bool thruBypass = false;
     voice::PlaybackParams playback {};
     mod::AmpEnvParams env {};
@@ -64,7 +68,11 @@ struct TrackImage
     seq::RetrigSpec retrig {};
     float gateSteps = 0.0f; // the note length of note tracks (steps); 0 = sample tracks (no Off)
     midi_rt::TxTrack midi {}; // what a MIDI / AS-1 track transmits (A.4)
-    std::int16_t offset24 = 0;
+    std::int16_t offset48 = 0;
+    notes::mfx::TrackImage midiFx {}; // MIDI FX1–FX3 (types params::midifx::Type, values clamped to their ranges)
+    std::uint8_t condition = 0; // seq.condition
+    std::uint8_t probability = 100; // seq.probability: the chance of a step without its own lock (%)
+    seq::GenSpec generative {};     // GENERATE (seq.gen): the Euclidean cell and its clocked chaos
 };
 
 struct SceneImage
@@ -74,17 +82,20 @@ struct SceneImage
     std::array<TrackImage, base::kTracks> tracks {};
     std::array<std::uint8_t, base::kPatterns> patternLength {};
     std::array<std::uint16_t, base::kPatterns> patternMute {}, patternSolo {};
+    std::array<std::uint16_t, base::kPatterns> patternXfadeB {}; // XFADER (freesp16): the tracks in group B
+    std::array<std::uint16_t, base::kPatterns> patternMidiFxOff {}; // MIDI FX OFF (FREEZE TO PATTERN) per track
     model::AssignMode assignMode = model::AssignMode::MasterPlus6;
     std::uint8_t headphoneCue = 0;
     afs::AfsConfig afs {}; // the analog filter's ACTIVE / INSERT TRACK / INSERT ORDER (the scene's or the project's)
     fxbank::FxSlotState fx {};
+    model::FollowRule follow {}; // FOLLOW ACTIONS: the scene's rule (engine/seq/FollowPlayer.h)
 };
 static_assert(std::is_trivially_copyable_v<SceneImage>);
 
 // Message thread / worker: the image of `scene`. `fx` gives the slot kinds' type lists (FxSlotBank::types, fixed
-// after build()); quirkMask = the project's FX quirk profile.
+// after build()); quirkMask = the project's FX quirk profile; maxSteps = BAR MODE's longest pattern (model/BarMode.h).
 std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int scene, const fxbank::FxSlotBank& fx,
-                                            std::uint32_t quirkMask = 0);
+                                            std::uint32_t quirkMask = 0, int maxSteps = base::kStepsPerPattern);
 // The analog filter slot's settings of a scene's AfsSettings (stock DaveSmith*): INSERT TRACK is sendTrack (−1 or a
 // MASTER route = MASTER); INSERT ORDER is the route mode PRE / POST, else the send mode (0 PRE FX, 1 POST FX).
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;

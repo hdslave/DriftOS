@@ -77,13 +77,27 @@ void InQueue::schedule(const MidiInEvent& e, double at) noexcept
 
 void InQueue::collect(MidiHub& hub, const AudioClock& clock, std::int64_t blockStart, int latency) noexcept
 {
-    for (int p = 0; p < kMaxPorts; ++p)
+    // Leave overflow in the reader rings. One large controller burst must not consume every slot before
+    // another port's releases and clock have a chance to enter this block.
+    constexpr int batch = kMaxDue / kMaxPorts;
+    std::uint32_t ready = (1u << kMaxPorts) - 1;
+    while (ready != 0 && numPending_ < kMaxPending)
     {
-        MidiInEvent e;
-        for (std::size_t n = 0; n < MidiHub::kInQueue && hub.popIn(p, e); ++n)
+        for (int p = 0; p < kMaxPorts && numPending_ < kMaxPending; ++p)
         {
-            ++received_;
-            schedule(e, clock.frameOf(e.timeNs) + static_cast<double>(latency));
+            if ((ready & (1u << p)) == 0)
+                continue;
+            for (int n = 0; n < batch && numPending_ < kMaxPending; ++n)
+            {
+                MidiInEvent e;
+                if (! hub.popIn(p, e))
+                {
+                    ready &= ~(1u << p);
+                    break;
+                }
+                ++received_;
+                schedule(e, clock.frameOf(e.timeNs) + static_cast<double>(latency));
+            }
         }
     }
     // The due events of this block, inserted by (time, arrival order); the pending list stays unordered (a few

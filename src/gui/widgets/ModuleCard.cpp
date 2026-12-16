@@ -6,6 +6,8 @@
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Arc.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/Meter.h"
+#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -58,6 +60,21 @@ void midiPort(DrawList& dl, const tk::Palette& p, float cx, float cy, int n)
         dl.text(cx, cy + 6, Align::Centre, TextStyleId::ValueS, p.text1, t);
     }
 }
+// A PLUGIN card's instrument (the NOTE card keeps the keyboard), in its thumbnail `t` (drawn on a 92-unit-high grid
+// scaled to t.h, every edge on a whole pixel): the plug symbol, one solid shape: two prongs, a body flat on top and
+// round below, a short cord; in the track's colour, in text-3 with no plug-in loaded.
+void instrumentThumb(DrawList& dl, const tk::Palette& p, RectF t, std::uint32_t colour, bool vacant)
+{
+    const float k = t.h / 92, y = std::round(t.y + 2 * k), cx = std::round(t.x + t.w / 2);
+    const auto u = [k](float units) { return std::round(units * k); };
+    const auto c = vacant ? p.text3 : colour;
+    for (const float side : {-1.0f, 1.0f}) // the prongs
+        dl.fill({cx + side * u(11) - u(3), y + u(8), u(6), u(24)}, c, u(3));
+    const RectF body {cx - u(22), y + u(28), 2 * u(22), u(40)};
+    dl.fill(body, c, u(22));                             // round below,
+    dl.fill({body.x, body.y, body.w, u(20)}, c, u(3)); // flat on top
+    dl.fill({cx - u(3), body.bottom() - u(2), u(6), y + u(88) - body.bottom() + u(2)}, c, u(3)); // the cord
+}
 } // namespace
 
 void ModuleCard::dashedRect(DrawList& dl, RectF r, std::uint32_t c)
@@ -74,6 +91,17 @@ void ModuleCard::dashedRect(DrawList& dl, RectF r, std::uint32_t c)
     }
 }
 
+void ModuleCard::outline(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t colour, float radius)
+{
+    dl.stroke({r.x + 0.75f, r.y + 0.75f, r.w - 1.5f, r.h - 1.5f}, colour, 1.5f, p.classic && ! p.driftos ? 2 : radius);
+}
+
+void ModuleCard::emptyPlace(DrawList& dl, const UiContext& ctx, RectF r, float radius, bool strong)
+{
+    const auto& p = ctx.palette;
+    outline(dl, p, r, strong ? p.borderStrong : p.border, radius);
+}
+
 void ModuleCard::cornerTriangle(DrawList& dl, RectF r, std::uint32_t c)
 {
     for (int k = 0; k < 10; ++k) // right angle at (right − 4, bottom − 4), legs 10
@@ -82,10 +110,30 @@ void ModuleCard::cornerTriangle(DrawList& dl, RectF r, std::uint32_t c)
                 c);
 }
 
+void ModuleCard::drawTitle(DrawList& dl, const UiContext& ctx, RectF r, std::string_view title, std::size_t nameAt,
+                           std::uint32_t ink)
+{
+    const auto style = controlLabelStyle(ctx, title, r.w);
+    // A title is centred whenever it shows whole inside the card, an 8 lpx edge each side ("FX1 : TAPE ECHO").
+    const float room = r.w - 2 * tk::space[2];
+    if (nameAt == 0 || nameAt >= title.size() || ! ctx.measure || ctx.measure(style, title) <= room)
+    {
+        char fitted[96];
+        title = TrackTile::middleTruncate(title, room, style, ctx.measure, fitted, sizeof fitted);
+        dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, style, ink, title);
+        return;
+    }
+    // Too wide: the slot's caption stays at the left edge, the name after it is a track name's marquee (TrackTile).
+    const auto lead = title.substr(0, nameAt);
+    const float x = r.x + tk::space[2], leadW = ctx.measure(style, lead);
+    dl.text(x, r.y + 22, Align::Left, style, ink, lead);
+    TrackTile::drawName(dl, ctx, x + leadW, r.y + 22, room - leadW, style, ink, title.substr(nameAt));
+}
+
 void ModuleCard::connector(DrawList& dl, const UiContext& ctx, int slot, bool compact)
 {
     const auto r = rect(slot, compact);
-    dl.fill({r.right(), kY + 87, 16, 2}, ctx.palette.borderStrong, 1);
+    dl.fill({r.right(), kY + kThumbY + kThumbH / 2 - 1, gap(compact), 2}, ctx.palette.borderStrong, 1);
 }
 
 void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel& m)
@@ -94,26 +142,25 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     const auto r = rect(m.slot, m.compact);
     if (m.state == ModuleCardModel::State::Empty)
     {
-        dashedRect(dl, r, p.border);
+        emptyPlace(dl, ctx, r, tk::radiusM);
         return;
     }
     const bool dis = m.state == ModuleCardModel::State::Disabled;
     draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
-    dl.text(r.x + r.w / 2, r.y + 22, Align::Centre, controlLabelStyle(ctx, m.title, r.w), dis ? p.text3 : p.text1,
-            m.title);
-    // The thumbnail's well: bg in the Classic geometry (HDSLAVE keeps surface-1 on its darker panel).
-    const RectF t{r.x + 16, r.y + 44, r.w - 32, 88};
-    dl.fill(t, dis || (p.classic && ! p.hdslave) ? p.bg : p.surface1, p.classic ? 2 : tk::radiusS);
+    drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
+    // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
+    const RectF t = thumb(r);
+    dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic && ! p.driftos ? 2 : tk::radiusS);
     if (! dis)
         switch (m.thumb)
         {
         case ModuleCardModel::Thumb::Wave:
             if (m.wave != nullptr && m.waveTo > m.waveFrom)
             {
-                const float cy = t.y + 6 + 38;
-                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, 38 * 0.92f,
+                const float half = (t.h - 12) / 2, cy = t.y + 6 + half;
+                WaveformEditor::drawColumns(dl, *m.wave, m.waveFrom, m.waveTo, static_cast<int>((t.w - 12) / 2), t.x + 6, 2, 1.2f, cy, half * 0.92f,
                                             static_cast<std::int64_t>(m.waveFrom), static_cast<std::int64_t>(m.waveTo),
-                                            m.colour);
+                                            m.colour, WaveLook::of(ctx, 0.04f));
                 draw::hline(dl, t.x + 6, t.right() - 6, cy, p.border);
                 if (m.playhead >= 0)
                     dl.fill({t.x + 6 + (t.w - 12) * std::min(1.0f, m.playhead) - 1, t.y + 4, 2, t.h - 8}, p.playhead);
@@ -128,10 +175,14 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         }
         case ModuleCardModel::Thumb::Effect: // the effect's own icon (UI-261, 48 lpx), ⊘ for NONE
         {
-            const float cx = t.x + t.w / 2, cy = t.y + 44;
+            const float cx = t.x + t.w / 2, cy = t.y + t.h / 2;
             if (! m.effect.empty() && m.effect != "none") // hardware feedback: the card kept ⊘ whatever the slot held
             {
-                EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, m.bypassed ? p.text3 : p.text2);
+                const auto ink = m.bypassed ? p.text3 : p.text2;
+                if (m.motion != nullptr && ! m.bypassed) // a bypassed effect's icon stays still
+                    EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, ink, *m.motion);
+                else
+                    EffectIcon::draw(dl, iconIdFor(m.effect), cx - 24, cy - 24, 48, ink);
                 break;
             }
             draw::arc(dl, cx, cy, 18, 0, 2 * kPi, 2, p.text2);
@@ -147,15 +198,30 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         case ModuleCardModel::Thumb::Port:
             midiPort(dl, p, t.x + t.w / 2, t.y + t.h / 2, m.port);
             break;
+        case ModuleCardModel::Thumb::Instrument:
+            instrumentThumb(dl, p, t, m.colour, m.vacant);
+            break;
         case ModuleCardModel::Thumb::Mixer:
-            for (std::size_t channel = 0; channel < m.meter.size(); ++channel)
+            if (m.midiMixer)
             {
-                const float y = t.y + 31 + 18.0f * static_cast<float>(channel);
+                Meter::drawMidiActivity(dl, ctx, {t.x + 12, t.y + t.h / 2 - 13, t.w - 24, 26}, m.activity, false);
+                break;
+            }
+            for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
+            {
+                const float y = t.y + t.h / 2 - 13 + 18.0f * static_cast<float>(channel);
                 const float w = t.w - 24;
                 dl.fill({t.x + 12, y, w, 8}, p.surface3, 2);
-                const float fill = std::min(w, static_cast<float>(m.meter[channel]));
+                const auto width = [w](float db) { return w * (db + 60.0f) / 60.0f; };
+                const float fill = width(0.5f * static_cast<float>(m.meterHalfDb[channel]));
+                const float orange = width(Meter::kOrangeDb), red = width(Meter::kRedDb);
                 if (fill > 0)
-                    dl.fill({t.x + 12, y, fill, 8}, m.colour, 2);
+                    dl.fill({t.x + 12, y, std::min(fill, orange), 8}, Meter::trackLevelColour(p, -18.0f), 2);
+                if (fill > orange)
+                    dl.fill({t.x + 12 + orange, y, std::min(fill, red) - orange, 8},
+                            Meter::trackLevelColour(p, Meter::kOrangeDb));
+                if (fill > red)
+                    dl.fill({t.x + 12 + red, y, fill - red, 8}, Meter::trackLevelColour(p, Meter::kRedDb));
             }
             break;
         case ModuleCardModel::Thumb::None:
@@ -164,11 +230,12 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     if (m.bypassed)
     {
         dl.fill(t, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
-        dl.fill({r.x + r.w - 80, r.y + kH - 30, 68, 22}, p.warn, tk::radiusXs);
-        dl.text(r.x + r.w - 46, r.y + kH - 18, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
+        const RectF badge{t.right() - 74, t.bottom() - 28, 68, 22}; // 6 lpx inside the thumbnail's corner
+        dl.fill(badge, p.warn, tk::radiusXs);
+        dl.text(badge.x + 34, CapMid{badge.y + 11}, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
     }
     if (m.bypassable)
-        dashedRect(dl, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn);
+        outline(dl, p, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn, tk::radiusM + 4);
     if (m.state == ModuleCardModel::State::Focused)
     {
         draw::focusRing(dl, p, r, tk::radiusM);

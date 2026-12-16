@@ -1,6 +1,7 @@
 // TIME STRETCH in the track voice (TrackVoice + engine/voice/stretch/VoiceStretch.h): RESAMPLE speed, MASTER TEMPO
 // length and pitch, the onset, the region end, priming (two MASTER TEMPO starts per block), the governor's hold, the
 // "none" backend, and a click-free retrigger of a stretched note. Every voice call runs on a real-time-marked thread.
+#include "engine/voice/VoiceHead.h"
 #include "engine/voice/stretch/StretcherBank.h"
 #include "unit/engine/VoiceHarness.h"
 
@@ -54,6 +55,68 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("stretch voice: direct pulls respect the sample region and seam", "[stretch][voice]")
+{
+    using namespace engine::voice;
+    const std::vector<float> left(1024, 0.5f), right(1024, -0.25f);
+    const TestBuffer mono(left), stereo(left, right);
+    const float* src[2] {};
+    float leftScratch[641], rightScratch[641];
+    float* converted[2] = {leftScratch, rightScratch};
+    for (const TestBuffer* buf : {&mono, &stereo})
+    {
+        Head h;
+        beginHead(h, buf->get(), Region {32, 96, 640, true, false}, kernels::kOne, InterpolatorKind::Hermite4);
+        Fixed cursor = h.d;
+        CHECK_FALSE(readHeadSpan(h, cursor, src, 577, converted)); // one frame into the 64-frame seam
+        CHECK(cursor == h.d);
+        REQUIRE(readHeadSpan(h, cursor, src, 576, converted));
+        CHECK(src[0] == buf->channel(0) + 32);
+        CHECK(src[1] == buf->channel(1) + 32);
+        CHECK(cursor == 608 * kernels::kOne);
+        CHECK_FALSE(readHeadSpan(h, cursor, src, 1, converted));
+        CHECK(cursor == 608 * kernels::kOne);
+        CHECK(h.position() == 32); // the audible head never moved
+        endHead(h);
+
+        beginHead(h, buf->get(), Region {32, 32, 640}, kernels::kOne, InterpolatorKind::Hermite4);
+        cursor = h.d;
+        CHECK_FALSE(readHeadSpan(h, cursor, src, 641, converted));
+        REQUIRE(readHeadSpan(h, cursor, src, 640, converted));
+        CHECK(cursor == h.stopD);
+        CHECK_FALSE(readHeadSpan(h, cursor, src, 1, converted));
+        CHECK_FALSE(h.finished);
+        endHead(h);
+        CHECK(buf->refs() == 0);
+    }
+}
+
+TEST_CASE("stretch voice: unsupported spans leave the cursor for the regular renderer", "[stretch][voice]")
+{
+    using namespace engine::voice;
+    const TestBuffer buf(std::vector<float>(512, 0.25f));
+    const float* src[2] {};
+    float left[64], right[64];
+    float* converted[2] = {left, right};
+    auto check = [&](Region region, Fixed step, Fixed offset, InterpolatorKind kind)
+    {
+        Head h;
+        beginHead(h, buf.get(), region, step, kind);
+        Fixed cursor = h.d + offset;
+        CHECK_FALSE(readHeadSpan(h, cursor, src, 64, converted));
+        CHECK(cursor == h.d + offset);
+        CHECK_FALSE(h.finished);
+        endHead(h);
+    };
+    const auto one = kernels::kOne;
+    const Region forward {0, 0, 512};
+    check({0, 0, 512, false, true}, one, 0, InterpolatorKind::Hermite4);
+    check({0, 511, 512, true, false}, one, 0, InterpolatorKind::Hermite4);
+    check(forward, one / 2, 0, InterpolatorKind::Hermite4);
+    check(forward, one, one / 2, InterpolatorKind::Hermite4);
+    check(forward, one, 0, InterpolatorKind::Sinc16);
+}
+
 TEST_CASE("stretch voice: RESAMPLE plays at project / sample BPM and ignores PITCH", "[stretch][voice]")
 {
     const TestBuffer buf(sine(44100, 440.0)); // 1 s
@@ -72,7 +135,7 @@ TEST_CASE("stretch voice: RESAMPLE plays at project / sample BPM and ignores PIT
 
 TEST_CASE("stretch voice: MASTER TEMPO keeps the pitch and follows the tempo", "[stretch][voice]")
 {
-    for (const char* backend : {"wsola", "pvoc"})
+    for (const char* backend : {"wsola", "pvoc", "two-band"})
     {
         INFO("backend " << backend);
         const TestBuffer buf(sine(44100, 440.0), sine(44100, 440.0));
@@ -219,7 +282,7 @@ TEST_CASE("stretch voice: unknown sample BPM uses the PLY-031 estimate, then fol
 TEST_CASE("stretch voice: a retrigger of a stretched loop is click-free", "[stretch][voice]")
 {
     const TestBuffer buf(sine(44100, 220.0, kRate, 0.5f));
-    for (const char* backend : {"pvoc", "wsola"})
+    for (const char* backend : {"pvoc", "wsola", "two-band"})
     {
         INFO("backend " << backend);
         Rig rig(backend);
@@ -245,4 +308,81 @@ TEST_CASE("stretch voice: a retrigger of a stretched loop is click-free", "[stre
         CHECK(worst < 0.05f);
         CHECK(rig.voice.stretching());
     }
+}
+
+TEST_CASE("stretch voice: scratch release waits for a MASTER TEMPO prime", "[stretch][voice][scratch-review]")
+{
+    const TestBuffer sample(sine(44100, 440.0));
+    Rig rig("wsola");
+    rig.voice.setSample(sample.get());
+    const auto loop = stretchParams(StretchMode::MasterTempo, 0, true);
+    run(rig.voice, 5, [&](int block) {
+        rig.bank.beginBlock({});
+        rig.voice.setTempo(120.0, 120.0f);
+        if (block == 0)
+            rig.voice.start(loop, 0, 0, 1);
+        rig.voice.setScratch(block == 1 || block == 2, 0.7f, true, false, true);
+        rig.voice.grantPrimes(block == 3 ? 0 : rig.bank.grantPrimes(rig.voice.masterTempoStarts()));
+    }, [&](int block) {
+        if (block == 4)
+        {
+            CHECK_FALSE(rig.voice.stretching());
+            CHECK(rig.voice.masterTempoStarts() == 1);
+            CHECK(rig.voice.playMode() == StretchMode::MasterTempo);
+        }
+    });
+    CHECK(rig.voice.stretching());
+    CHECK(rig.voice.masterTempoStarts() == 0);
+}
+
+TEST_CASE("stretch voice: a TWO BAND track overrides NONE and keeps its note across preference changes",
+          "[stretch][voice][two-band]")
+{
+    const TestBuffer buf(sine(44100, 110.0));
+    Rig rig("none");
+    rig.voice.setSample(buf.get());
+    const auto out = run(rig.voice, 1500, [&](int b) {
+        rig.bank.beginBlock({});
+        rig.voice.setTempo(60.0, 120.0f);
+        if (b == 0)
+            rig.voice.start(stretchParams(StretchMode::TwoBand, 2400.0f), 0.0f, 0, 1.0f);
+    }, [&](int b) {
+        if (b == 150)
+        {
+            CHECK(rig.voice.stretching());
+            CHECK(rig.voice.playMode() == StretchMode::TwoBand);
+            CHECK(rig.voice.position() == b * kBlockFrames / 2);
+            REQUIRE(rig.bank.select("pvoc"));
+        }
+        if (b == 400)
+            REQUIRE(rig.bank.select("none"));
+    });
+    CHECK(std::abs(frequency(out.mainL, 4410, 80000) - 220.0) < 1.0);
+    CHECK(std::abs(lastAbove(out.mainL, 0.1f) - 88200.0) <= 882.0);
+    CHECK(rig.voice.ended());
+}
+
+TEST_CASE("stretch voice: a live MASTER TEMPO engine change keeps the audible position through a one-shot",
+          "[stretch][voice][two-band]")
+{
+    const auto in = sine(12000, 440.0);
+    const TestBuffer buf(in);
+    Rig rig;
+    rig.voice.setSample(buf.get());
+    const auto out = run(rig.voice, 200, [&](int b) {
+        rig.bank.beginBlock({});
+        rig.voice.setTempo(120.0, 120.0f);
+        if (b == 0)
+            rig.voice.start(stretchParams(StretchMode::MasterTempo), 0.0f, 0, 1.0f);
+    }, [&](int b) {
+        if (b == 50)
+            REQUIRE(rig.bank.select("two-band"));
+        if (b == 150) // the input reader has already reached the end
+            REQUIRE(rig.bank.select("none"));
+    });
+    float error = 0;
+    for (std::size_t i = 1024; i < in.size(); ++i)
+        error = std::max(error, std::abs(in[i] - out.mainL[i]));
+    CHECK(error < 1.0e-5f);
+    CHECK(rig.voice.ended());
 }

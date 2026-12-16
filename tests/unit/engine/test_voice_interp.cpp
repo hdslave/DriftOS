@@ -3,6 +3,7 @@
 // out-of-bounds read) and the sinc16 quality mode.
 #include "VoiceHarness.h"
 
+#include "base/simd/Interpolation.h"
 #include "engine/voice/InterpKernels.h"
 #include "engine/voice/Interpolators.h"
 
@@ -11,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -49,7 +51,7 @@ TEST_CASE("voice.hermite: weights sum to one and hit the taps at fraction 0 and 
 TEST_CASE("voice.hermite: a linear ramp is reproduced exactly at any fraction and rate", "[voice][interp]")
 {
     voicetest::TestBuffer b(voicetest::ramp(400, -1.0f, 0.005f));
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     for (const double rate : {1.0, 1.0594630943592953, 0.5, 2.0, -1.0, -0.73})
     {
         std::vector<float> out(64);
@@ -68,7 +70,7 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
 {
     const auto l = noise(5000, 7), r = noise(5000, 8);
     voicetest::TestBuffer b(l, r);
-    const float* src[2] = {b.get()->ch[0], b.get()->ch[1]};
+    const float* src[2] = {b.channel(0), b.channel(1)};
     std::mt19937 rng(42);
     std::uniform_real_distribution<double> rates(-4.0, 4.0);
     int mismatches = 0;
@@ -100,11 +102,77 @@ TEST_CASE("voice.hermite: the vector kernel matches the scalar reference bit for
     CHECK(mismatches == 0);
 }
 
+TEST_CASE("voice.hermite: tap transpose preserves frame order and all sample bits", "[voice][interp][simd]")
+{
+    using base::simd::F32x4;
+    constexpr std::uint32_t bits[4][4] {{0u, 0x80000000u, 1u, 0x80000001u},
+                                        {0x3f800000u, 0xbf800000u, 0x7f800000u, 0xff800000u},
+                                        {0x7fc12345u, 0xffc12345u, 0x007fffffu, 0x807fffffu},
+                                        {0x12345678u, 0xabcdef01u, 0x7f7fffffu, 0xff7fffffu}};
+    F32x4 rows[4];
+    for (int frame = 0; frame < 4; ++frame)
+    {
+        float taps[4];
+        std::memcpy(taps, bits[frame], sizeof taps);
+        rows[frame] = F32x4::load(taps);
+    }
+    base::simd::transposeFrames(rows[0], rows[1], rows[2], rows[3]);
+    for (int tap = 0; tap < 4; ++tap)
+    {
+        float frames[4];
+        rows[tap].store(frames);
+        for (int frame = 0; frame < 4; ++frame)
+            CHECK(std::bit_cast<std::uint32_t>(frames[frame]) == bits[frame][tap]);
+    }
+}
+
+TEST_CASE("voice.hermite: Q32 fractions round and wrap identically in both directions", "[voice][interp][simd]")
+{
+    const auto l = noise(512, 19), r = noise(512, 29);
+    const float* src[] {l.data() + 256, r.data() + 256};
+    float reference[2][67] {}, result[2][67] {};
+    float* ds[] {reference[0], reference[1]};
+    float* dv[] {result[0], result[1]};
+    for (auto low : {0u, 1u, 0x7fffffbfu, 0x7fffffc0u, 0x80000081u, 0xffffff7fu, 0xffffff80u, 0xffffffffu})
+        for (auto step : {k::kOne + 1, -k::kOne - 1, k::kOne / 3, -k::kOne / 3})
+            for (int frames : {3, 4, 5, 8, 15, 64, 67})
+            {
+                CAPTURE(low, step, frames);
+                const k::Fixed start = -k::kOne + low;
+                k::scalar::hermite4(src, 2, start, step, ds, frames);
+                k::vector::hermite4(src, 2, start, step, dv, frames);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < frames; ++i)
+                        CHECK(std::bit_cast<std::uint32_t>(dv[c][i]) == std::bit_cast<std::uint32_t>(ds[c][i]));
+            }
+}
+
+TEST_CASE("voice.hermite: the first tap crosses zero in forward and reverse playback", "[voice][interp][simd]")
+{
+    // Seven output frames span exactly ten input samples, including the two outer taps.
+    const auto l = noise(10, 73), r = noise(10, 79);
+    const float* src[] {l.data() + 4, r.data() + 4};
+    for (int channels : {1, 2})
+        for (auto step : {k::kOne, -k::kOne})
+            for (auto low : {0u, 1u, 0x80000000u, 0xffffffffu})
+                for (int frames : {4, 5, 6, 7})
+                {
+                    CAPTURE(channels, step, low, frames);
+                    const k::Fixed start = -3 * step + low;
+                    float reference[2][8] {}, result[2][8] {};
+                    float* ds[] {reference[0], reference[1]};
+                    float* dv[] {result[0], result[1]};
+                    k::scalar::hermite4(src, channels, start, step, ds, frames);
+                    k::vector::hermite4(src, channels, start, step, dv, frames);
+                    CHECK(std::memcmp(reference, result, sizeof result) == 0);
+                }
+}
+
 TEST_CASE("voice.hermite: the copy fast path equals the interpolated path at rate ±1", "[voice][interp]")
 {
     const auto l = noise(300, 3);
     voicetest::TestBuffer b(l);
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     std::vector<float> a(64), c(64);
     float* da[1] = {a.data()};
     float* dc[1] = {c.data()};
@@ -152,7 +220,7 @@ TEST_CASE("voice.sinc16: transposition up keeps aliasing far below hermite4", "[
     // interpolator removes it; Hermite leaves a large alias.
     const int n = 8192;
     voicetest::TestBuffer b(voicetest::sine(n, 18000.0));
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     auto energy = [&](engine::voice::Interpolator& ip) {
         std::vector<float> out(2048);
         float* dst[1] = {out.data()};
@@ -174,7 +242,7 @@ TEST_CASE("voice.sinc16: a low tone is reproduced accurately at fractional posit
 {
     const int n = 4096;
     voicetest::TestBuffer b(voicetest::sine(n, 1000.0));
-    const float* src[1] = {b.get()->ch[0]};
+    const float* src[1] = {b.channel(0)};
     engine::voice::Sinc16 s;
     std::vector<float> out(1000);
     float* dst[1] = {out.data()};
@@ -187,4 +255,64 @@ TEST_CASE("voice.sinc16: a low tone is reproduced accurately at fractional posit
     }
     INFO("worst error " << 20 * std::log10(worst) << " dBFS");
     CHECK(worst < 1e-3); // < −60 dBFS
+}
+
+TEST_CASE("voice.sinc16: stereo matches independent mono bit for bit and agrees across padded and unpadded buffers",
+          "[voice][interp][sinc][simd]")
+{
+    const int n = 1024;
+    const auto l = noise(n, 11), r = noise(n, 12);
+    voicetest::TestBuffer padded(l, r);
+    const float* srcPadded[2] = {padded.channel(0), padded.channel(1)};
+    const float* srcRaw[2] = {l.data(), r.data()};
+    for (const double rate : {0.5, 0.77, 1.0, 1.37, 2.25, -0.83, -1.6})
+    {
+        const double pos = rate > 0 ? 64.31 : 950.73;
+        const int frames = 97;
+        std::vector<float> stL(static_cast<std::size_t>(frames)), stR(static_cast<std::size_t>(frames));
+        std::vector<float> monoL(static_cast<std::size_t>(frames)), monoR(static_cast<std::size_t>(frames));
+        std::vector<float> rawL(static_cast<std::size_t>(frames)), rawR(static_cast<std::size_t>(frames));
+        float* dstSt[2] = {stL.data(), stR.data()};
+        float* dstML[1] = {monoL.data()};
+        float* dstMR[1] = {monoR.data()};
+        float* dstRaw[2] = {rawL.data(), rawR.data()};
+        const float* srcML[1] = {padded.channel(0)};
+        const float* srcMR[1] = {padded.channel(1)};
+        const k::Fixed fpos = k::toFixed(pos), fstep = k::toFixed(rate);
+        k::sinc16Checked(srcPadded, 2, n, voicetest::kPad, fpos, fstep, dstSt, frames);
+        k::sinc16Checked(srcML, 1, n, voicetest::kPad, fpos, fstep, dstML, frames);
+        k::sinc16Checked(srcMR, 1, n, voicetest::kPad, fpos, fstep, dstMR, frames);
+        k::sinc16Checked(srcRaw, 2, n, 0, fpos, fstep, dstRaw, frames);
+        int diffMono = 0, diffRaw = 0;
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto at = static_cast<std::size_t>(i);
+            if (std::bit_cast<std::uint32_t>(stL[at]) != std::bit_cast<std::uint32_t>(monoL[at]) ||
+                std::bit_cast<std::uint32_t>(stR[at]) != std::bit_cast<std::uint32_t>(monoR[at]))
+                ++diffMono;
+            if (std::bit_cast<std::uint32_t>(stL[at]) != std::bit_cast<std::uint32_t>(rawL[at]) ||
+                std::bit_cast<std::uint32_t>(stR[at]) != std::bit_cast<std::uint32_t>(rawR[at]))
+                ++diffRaw;
+        }
+        INFO("rate " << rate);
+        CHECK(diffMono == 0);
+        CHECK(diffRaw == 0);
+    }
+    // Edge crossing with stereo unpadded buffer (ASan catches any OOB read and exercises the shared-weight edge path).
+    std::vector<float> edgeL(80), edgeR(80), edgeMonoL(80), edgeMonoR(80);
+    float* dstEdge[2] = {edgeL.data(), edgeR.data()};
+    float* dstEML[1] = {edgeMonoL.data()};
+    float* dstEMR[1] = {edgeMonoR.data()};
+    const float* srcRawL[1] = {l.data()};
+    const float* srcRawR[1] = {r.data()};
+    const k::Fixed epos = k::toFixed(-3.4), estep = k::toFixed(0.65);
+    k::sinc16Checked(srcRaw, 2, n, 0, epos, estep, dstEdge, 80);
+    k::sinc16Checked(srcRawL, 1, n, 0, epos, estep, dstEML, 80);
+    k::sinc16Checked(srcRawR, 1, n, 0, epos, estep, dstEMR, 80);
+    for (int i = 0; i < 80; ++i)
+    {
+        const auto at = static_cast<std::size_t>(i);
+        CHECK(std::bit_cast<std::uint32_t>(edgeL[at]) == std::bit_cast<std::uint32_t>(edgeMonoL[at]));
+        CHECK(std::bit_cast<std::uint32_t>(edgeR[at]) == std::bit_cast<std::uint32_t>(edgeMonoR[at]));
+    }
 }

@@ -69,15 +69,15 @@ public:
         dl.fill({kX, 152, kTitleW, 48}, p.surface2, tk::radiusM);
         dl.fill({kX, 192, kTitleW, 8}, p.surface2);
         draw::hline(dl, kX, kX + kTitleW, 200, p.border);
-        dl.text(kX + 24, 176, Align::Left, TextStyleId::Title, p.text1, title_);
+        dl.text(kX + 24, CapMid{176}, Align::Left, TextStyleId::Title, p.text1, title_);
         note_.format("%d categories", kCount);
-        dl.text(kX + kTitleW - 24, 176, Align::Right, TextStyleId::Body, p.text2, note_.view());
+        dl.text(kX + kTitleW - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, note_.view());
         for (int i = 0; i < kCount; ++i)
         {
             const auto& c = kCategories[static_cast<std::size_t>(i)];
             const auto r = tile(i);
             const bool focused = i == focus_;
-            dl.fill(r, focused ? p.surface3 : p.surface2, tk::radiusL);
+            draw::controlFace(dl, p, r, focused ? p.surface3 : p.surface2, tk::radiusL, focused);
             if (focused)
                 draw::focusRing(dl, p, r, tk::radiusL);
             glyph::draw(dl, c.icon, r.x + (r.w - kIcon) / 2, r.y + 28, kIcon, focused ? p.accent : p.text1);

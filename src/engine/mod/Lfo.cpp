@@ -1,9 +1,11 @@
 #include "engine/mod/Lfo.h"
 
+#include "base/NearMath.h"
 #include "engine/Block.h"
 #include "engine/mod/LfoMath.h"
 #include "model/LfoLaw.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::mod
@@ -29,11 +31,8 @@ double frac(double x) noexcept
 {
     return x - static_cast<double>(floorToInt(x));
 }
-} // namespace
-
-float lfoShapeValue(LfoShape shape, double phase) noexcept
+float shapeAtPhase(LfoShape shape, double p) noexcept
 {
-    const double p = frac(fold(phase));
     switch (shape)
     {
         case LfoShape::Sine: return sinTurns(p);
@@ -47,6 +46,12 @@ float lfoShapeValue(LfoShape shape, double phase) noexcept
         case LfoShape::Random: break;
     }
     return 0.0f;
+}
+} // namespace
+
+float lfoShapeValue(LfoShape shape, double phase) noexcept
+{
+    return shapeAtPhase(shape, frac(fold(phase)));
 }
 
 void Lfo::prepare(double sampleRate) noexcept
@@ -111,6 +116,55 @@ void Lfo::restartAt(double ppq) noexcept
     restartPpq_ = ppq;
 }
 
+float Lfo::gridValue(double blockPpq, double gridPpq, double secondsFromBlock, bool start) const noexcept
+{
+    const bool restart = start || restartPending_;
+    double e = restart ? 0.0 : elapsed_;
+    if (q_ > 0.0)
+    {
+        // A change of division preserves phase at the block boundary, as in advanceBlock().
+        if (! restart && anchored_ && q_ == quarters_)
+            e = (gridPpq - anchor_) * invQ_;
+        else
+        {
+            if (! restart && anchored_)
+                e = (blockPpq - anchor_) / quarters_;
+            e += (gridPpq - blockPpq) * invQ_;
+        }
+    }
+    else
+        e += secondsFromBlock * static_cast<double>(hz_);
+    if (e < 0.0)
+        e = 0.0;
+    if (oneShot_ && e > kOneShotHold)
+        e = kOneShotHold;
+    double total = fold(static_cast<double>(offset_) + e);
+    // Keep exact zero crossings and square/pulse edges on the right side of PPQ rounding.
+    const double edge = base::floorExact(total * 8.0 + 0.5) * 0.125;
+    if (std::abs(total - edge) < 1e-10)
+        total = edge;
+    if (shape_ != LfoShape::Random)
+        return shapeAtPhase(shape_, frac(total));
+
+    auto state = restart ? model::lfo::xorshift32(seed_) : state_;
+    int steps = floorToInt(total) - (restart ? 0 : cycle_);
+    if (steps > kMaxRandomSteps || steps < -kMaxRandomSteps)
+        steps = 1; // a locate, as in advanceBlock()
+    for (; steps > 0; --steps)
+        state = model::lfo::xorshift32(state);
+    for (; steps < 0; ++steps)
+    {
+        // Inverse xorshift32 for a late step belonging to a previous cycle.
+        state ^= state << 5;
+        state ^= state << 10;
+        state ^= state << 20;
+        state ^= state >> 17;
+        state ^= state << 13;
+        state ^= state << 26;
+    }
+    return model::lfo::bipolar(state);
+}
+
 float Lfo::advanceBlock(double bpm, double ppq, bool running) noexcept
 {
     const bool sync = q_ > 0.0;
@@ -150,7 +204,15 @@ float Lfo::advanceBlock(double bpm, double ppq, bool running) noexcept
 
     // The next block start for the accumulating modes (in SYNC + running it is recomputed from the PPQ).
     const double rate = sync ? (bpm > 0.0 ? bpm : 0.0) * (1.0 / 60.0) * blockSeconds_ * invQ_ : freeRate_;
-    elapsed_ = fold(e + rate);
+    // A free-rate oscillator accumulates seconds. Only the part after PLAY belongs to
+    // the first block, including when MIDI Start lands between two sample frames.
+    double advance = rate;
+    if (! sync && restarted && restartExact_ && running && bpm > 0.0 && restartPpq_ != ppq)
+    {
+        const double remaining = blockSeconds_ - (restartPpq_ - ppq) * 60.0 / bpm;
+        advance = std::max(0.0, remaining) * static_cast<double>(hz_);
+    }
+    elapsed_ = fold(e + advance);
     if (oneShot_ && elapsed_ > kOneShotHold)
         elapsed_ = kOneShotHold;
 
@@ -176,7 +238,7 @@ float Lfo::advanceBlock(double bpm, double ppq, bool running) noexcept
         cycle_ = cycle;
     }
 
-    raw_ = shape_ == LfoShape::Random ? held_ : lfoShapeValue(shape_, phase_);
+    raw_ = shape_ == LfoShape::Random ? held_ : shapeAtPhase(shape_, phase_);
     if (lfoShapeSmoothed(shape_))
         smoothY_ += smoothK_ * (raw_ - smoothY_); // LFO-011
     else

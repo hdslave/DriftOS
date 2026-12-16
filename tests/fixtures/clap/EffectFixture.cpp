@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <chrono>
 #include <cstring>
 #include <thread>
 
@@ -190,6 +191,7 @@ clap_process_status playInstrument(const clap_plugin_t* p, const clap_process_t*
 
 clap_process_status applyGain(const clap_plugin_t* p, const clap_process_t* block)
 {
+    probe.steadyTime = block->steady_time;
     const auto& in = block->audio_inputs[0];
     const auto& out = block->audio_outputs[0];
     if (in.channel_count != out.channel_count || in.constant_mask)
@@ -222,9 +224,10 @@ const sixteen_plugin_screen_t screen{
         dirty[0] = {0, 0, s->width, s->height};
         return 1;
     },
-    [](const void*, int32_t, int32_t x, int32_t y)
+    [](const void*, int32_t phase, int32_t x, int32_t y)
     {
         ++probe.screenTouches;
+        probe.touchPhase = phase;
         probe.touchX = x;
         probe.touchY = y;
         return true;
@@ -333,6 +336,13 @@ const clap_plugin_t* create(const clap_plugin_factory_t*, const clap_host_t* hos
                 .process = [](const clap_plugin_t* p, const clap_process_t* block) -> clap_process_status
                 {
                     ++probe.processCalls;
+                    if (const int us = probe.processSpinUs.load(); us > 0)
+                    {
+                        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
+                        while (std::chrono::steady_clock::now() < until)
+                        {
+                        }
+                    }
                     expectAudio(instance(p));
                     readTransport(block->transport);
                     if (! instance(p).processing) // CLAP: process() only between start and stop_processing

@@ -5,11 +5,14 @@
 // same way (a type change away keeps the plug-in in the slot with its state of then; an undoable state remounts it),
 // SELECT EFFECT PLUGIN and the effect panel's keys over the plug-in's page, and a slot's EDITOR (the fixture's /2
 // screen: opened, rendered by the frame hook, its input, closed once no effect page shows it).
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/GuiHost.h"
 #include "app/PluginHost.h"
 #include "app/PowerHost.h"
 #include "app/UiRouter.h"
+#include "app/UiSync.h"
+#include "app/views/track/PluginFx.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/DynLib.h"
 #include "base/os/Paths.h"
@@ -29,12 +32,16 @@
 #include "gui/popups/FxSelectView.h"
 #include "gui/popups/PluginSelectView.h"
 #include "gui/screens/effects/FxPluginView.h"
+#include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/FxView.h"
 #include "model/Project.h"
 #include "params/Params.h"
 #include "unit/plugin/PluginTestUtil.h"
 
 #include "fixtures/clap/FixtureProbe.h"
+
+#include "plugin/clap/RemoteControls.h"
+#include "plugin/clap/StateFiles.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -81,11 +88,12 @@ struct Rig
     app::PluginHost::Options options(bool background = false) const
     {
         app::PluginHost::Options o;
-        plugintest::setProbe(o.scan, CLAP_PROBE_TOOL); // through qemu-arm in the armel check
+        o.scan.probeExe = CLAP_PROBE_TOOL;
         o.scan.workDir = dir.string();
         o.searchPaths = {clapDir.string()};
         o.background = background;
         o.autosaveMs = 1u << 30; // save() by hand
+        o.sessionFolder = (dir / "session").string();
         return o;
     }
     std::unique_ptr<app::PluginHost> host(bool background = false)
@@ -120,6 +128,34 @@ TEST_CASE("PluginHost: LV2 and CLAP select, mount and save through the same host
     REQUIRE(lv2.setValue(2, 0.7));
     REQUIRE(host.saveFor(rig.bundle));
     CHECK_FALSE(rig.slot(0, kTrack).state.empty());
+}
+
+TEST_CASE("PluginHost: background save preserves a valid bundle state when the session file is damaged",
+          "[plugin][state]")
+{
+    Rig rig;
+    app::Document document({.dataDir = rig.dir, .resume = false, .autosave = false});
+    auto options = rig.options();
+    const plugin::clap::StateStore session(options.sessionFolder);
+    const plugin::clap::StateStore saved((rig.bundle / "plugins").string());
+    const std::string_view good = "known good state";
+    const auto bytes = std::as_bytes(std::span(good.data(), good.size()));
+    const auto id = session.put(bytes);
+    REQUIRE(id);
+    document.bus().replaceProject(withPlugin(document.bus().project(), 2, kTrack, "test.synth.clap", id.value()));
+    REQUIRE(document.saveAs(rig.bundle));
+    REQUIRE(saved.put(bytes));
+    REQUIRE(plugin::clap::writeFileAtomically(session.pathOf(id.value()), {}));
+
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, document.bus(),
+                         [&] { return document.bundle(); }, std::move(options));
+    host.attach(document);
+    bool savedOk = false;
+    document.saveInBackground({}, [&](base::Result<void> r) { savedOk = r.ok(); });
+    document.waitForSave();
+    CHECK(savedOk);
+    CHECK(saved.get(id.value()).ok());
+    host.detach(document);
 }
 
 TEST_CASE("PluginHost: the shared documentation tree stays out of both plug-in scans", "[plugin][scan]")
@@ -276,7 +312,8 @@ TEST_CASE("PluginHost: PLUGIN tracks are mounted from the project; states autosa
         CHECK(host->save() >= 1);
         saved = rig.slot(0, kTrack).state;
         CHECK(saved.rfind("sha256:", 0) == 0);
-        CHECK(fs::is_directory(rig.bundle / "plugins"));
+        CHECK(fs::is_regular_file(plugin::clap::StateStore((rig.dir / "session").string()).pathOf(saved)));
+        CHECK_FALSE(fs::exists(rig.bundle / "plugins")); // the bundle gets states from a SAVE only
         CHECK_FALSE(rig.bus.canUndo());
         CHECK(rig.bus.dirty());
         host->frame(now += 16, 0, 5);
@@ -343,6 +380,107 @@ TEST_CASE("PluginHost: a track exchange moves the mounted plug-in with its track
     CHECK(tracks.node(0, kTrack) == node);
     CHECK(rig.engine.engine().instrument(0, kTrack) == node);
     rig.engine.sync().removeExchangeHook(hook);
+}
+
+TEST_CASE("PluginHost: both pickers reuse the completed boot scan with the search folder offline", "[plugin][scan]")
+{
+    Rig rig;
+    fs::copy(LV2_FIXTURE_DIR, rig.clapDir / "test.lv2", fs::copy_options::recursive);
+    auto options = rig.options(true); // ordinary requests would use a worker
+    options.lv2Paths = options.searchPaths;
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
+    host.scanAtBoot();
+    REQUIRE(host.scanned());
+    REQUIRE_FALSE(host.scanning());
+    REQUIRE(host.scanGeneration() == 1);
+    fs::rename(rig.clapDir, rig.dir / "offline");
+
+    app::AppContext context;
+    context.bus = &rig.bus;
+    context.plugins = &host;
+    app::UiRouter router;
+    app::track::Shared shared(context);
+    app::track::registerPlugins(router, shared);
+    app::track::registerEffects(router, shared);
+    for (int i = 0; i < 2; ++i)
+    {
+        REQUIRE(router.command({"plugin.scan"}));
+        const auto* instruments = static_cast<const gui::popups::PluginSelectView*>(router.view("plugin.select"));
+        REQUIRE(instruments != nullptr);
+        CHECK_FALSE(instruments->scanning);
+        CHECK(std::ranges::any_of(instruments->plugins, [](auto p) { return p.id == "test.synth.clap"; }));
+        const auto* effects = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
+        REQUIRE(effects != nullptr);
+        CHECK_FALSE(effects->scanning);
+        CHECK(std::ranges::any_of(effects->plugins, [](auto p) { return p.id == "lv2:urn:hdslave:test:gain"; }));
+        host.frame(16, 0, -1);
+        CHECK_FALSE(host.scanning());
+        CHECK(host.scanGeneration() == 1);
+    }
+}
+
+TEST_CASE("PluginHost: project resume mounts the saved instrument from the boot scan", "[plugin][scan]")
+{
+    Rig rig;
+    const app::Document::Config config{.dataDir = rig.dir, .autosave = false};
+    {
+        app::Document original(config);
+        original.start(0);
+        original.bus().replaceProject(withPlugin(original.bus().project(), 0, kTrack, "test.synth.clap"));
+        REQUIRE(original.saveAs(original.projectsDir() / "Song.sixteen"));
+        original.shutdown();
+    }
+    app::Document resumed(config);
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, resumed.bus(),
+                         [&] { return resumed.bundle(); }, rig.options(true));
+    host.scanAtBoot();
+    REQUIRE(host.scanned());
+    resumed.start(0);
+    host.attach(resumed);
+    host.frame(16, 0, -1);
+    CHECK(host.tracks().live(0, kTrack));
+    CHECK_FALSE(host.scanning());
+    CHECK(host.scanGeneration() == 1);
+    host.detach(resumed);
+}
+
+TEST_CASE("PluginHost: boot reuses an unchanged cache and drops removed plug-ins", "[plugin][scan]")
+{
+    Rig rig;
+    const auto cache = rig.dir / "plugin-scan.cache";
+    auto options = rig.options(true);
+    options.scan.cacheFile = cache.string();
+    const auto boot = [&] {
+        auto host = std::make_unique<app::PluginHost>(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                                                      [&] { return rig.bundle; }, options);
+        host->scanAtBoot();
+        REQUIRE(host->scanned());
+        return host;
+    };
+    REQUIRE(boot()->scanner()->probesRun() == 1);
+    REQUIRE(fs::exists(cache));
+    fs::last_write_time(cache, fs::last_write_time(cache) - std::chrono::hours(1));
+    const auto stamp = fs::last_write_time(cache);
+    {
+        const auto host = boot();
+        CHECK(host->scanner()->probesRun() == 0);
+        CHECK(host->scanner()->plugin("test.synth.clap") != nullptr);
+        CHECK(fs::last_write_time(cache) == stamp);
+    }
+    const auto binary = rig.clapDir / "synth.clap";
+    fs::last_write_time(binary, fs::last_write_time(binary) + std::chrono::seconds(5));
+    CHECK(boot()->scanner()->probesRun() == 1);
+    CHECK(boot()->scanner()->probesRun() == 0);
+    fs::remove(binary);
+    const auto empty = boot();
+    CHECK(empty->scanner()->files().empty());
+    empty->requestScan();
+    CHECK_FALSE(empty->scanning());
+    CHECK(empty->scanGeneration() == 1);
+    plugin::scan::Scanner saved(options.scan);
+    REQUIRE(saved.loadCache());
+    CHECK(saved.files().empty());
 }
 
 TEST_CASE("PluginHost: the scan runs in the background; slots wait for it")
@@ -415,10 +553,23 @@ TEST_CASE("PluginHost: SELECT PLUGIN lists the scanned instruments; a choice mou
     host->frame(16, 0, -1);
     CHECK(host->tracks().mounted(0, 0));
 
+    gui::UiState state;
+    app::fillUiState(state, rig.bus.project(), nullptr);
+    CHECK(state.tracks[0].pluginName == "Synth (CLAP notes)");
+
+    auto legacy = std::make_unique<model::Project>(rig.bus.project());
+    legacy->scenes[0].tracks[0].plugin.name.clear();
+    app::fillUiState(state, *legacy, nullptr);
+    CHECK(state.tracks[0].pluginName == "test.synth.clap");
+    app::fillUiState(state, *legacy, nullptr, nullptr, host->scanner());
+    CHECK(state.tracks[0].pluginName == "Synth (CLAP notes)");
+
     REQUIRE(router.command({"plugin.select", 0, 0, -1})); // NONE
     CHECK(rig.slot(0, 0).id.empty());
     host->frame(32, 0, -1);
     CHECK_FALSE(host->tracks().mounted(0, 0));
+    app::fillUiState(state, rig.bus.project(), nullptr, nullptr, host->scanner());
+    CHECK(state.tracks[0].pluginName.empty());
     REQUIRE(rig.bus.undo());
     CHECK(rig.slot(0, 0).id == "test.synth.clap");
     CHECK_FALSE(router.command({"plugin.select", 0, 0, 99}));
@@ -705,7 +856,7 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
           "[track-exchange]")
 {
     FxRig rig;
-    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, kTrack, "test.stereo")); // FX1
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, kTrack, "test.mono")); // FX1
     rig.bus.setApplyHook([&](const edit::ChangeSet& c, const model::Project& p) { rig.engine.sync().apply(c, p); });
     auto host = rig.host();
     const int hook = rig.engine.sync().addExchangeHook([&](int s, int a, int b) { host->exchange(s, a, b); });
@@ -720,6 +871,10 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     REQUIRE(node != nullptr);
     REQUIRE(rig.engine.engine().fx().plugin(from) == node);
     const auto generation = fx.generation(0, from);
+    auto* screen = fx.screen(0, from);
+    REQUIRE(screen);
+    REQUIRE(screen->open());
+    REQUIRE(screen->touch(SIXTEEN_TOUCH_DOWN, 10, 12));
 
     auto swap = domain::scenes::exchangeTracks(rig.bus.project(), 0, kTrack, kOther);
     REQUIRE(swap != nullptr);
@@ -729,6 +884,11 @@ TEST_CASE("PluginHost: a track exchange moves a PLUGIN insert with its track; no
     host->frame(now += 16, 0, -1);
     CHECK(fx.node(0, to) == node); // the same instance: not mounted again
     CHECK(fx.live(0, to));
+    REQUIRE(fx.screen(0, to) == screen);
+    CHECK_FALSE(screen->isOpen());
+    CHECK_FALSE(screen->touchHeld());
+    REQUIRE(screen->open());
+    CHECK_FALSE(screen->touch(SIXTEEN_TOUCH_UP, 12, 14));
     CHECK_FALSE(fx.mounted(0, from));
     CHECK(fx.generation(0, to) != generation);
     CHECK(rig.engine.engine().fxPlugin(0, to) == node);
@@ -749,7 +909,10 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
           "the plug-in's page")
 {
     FxRig rig;
-    auto host = rig.host();
+    auto options = rig.options();
+    options.lv2Paths = {LV2_FIXTURE_DIR};
+    auto host = std::make_unique<app::PluginHost>(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                                                  [&] { return rig.bundle; }, std::move(options));
     app::AppContext ctx;
     ctx.bus = &rig.bus;
     ctx.plugins = host.get();
@@ -757,22 +920,35 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     app::track::Shared shared(ctx);
     app::track::registerEffects(router, shared);
 
+    // SELECT FX's PLUGIN caption reads "fx.pluginSelect.peek", which starts no scan; the picker's own view does.
+    const auto* peek = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect.peek"));
+    REQUIRE(peek != nullptr);
+    CHECK_FALSE(host->scanned());
+    CHECK_FALSE(host->scanning());
+    CHECK_FALSE(peek->scanned);
+    CHECK(peek->plugins.empty());
     const auto* view = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect"));
     REQUIRE(view != nullptr);
     REQUIRE(host->scanned());
     std::vector<std::string> names;
-    int stereo = -1;
+    int stereo = -1, lv2 = -1;
     for (std::size_t i = 0; i < view->plugins.size(); ++i)
     {
         names.emplace_back(view->plugins[i].name);
+        if (view->plugins[i].id == "lv2:urn:hdslave:test:gain")
+            lv2 = static_cast<int>(i);
         if (view->plugins[i].id == "test.stereo")
             stereo = static_cast<int>(i);
         CHECK(view->plugins[i].id != "test.instrument"); // effects only
         CHECK(view->plugins[i].id != "test.synth.clap");
         CHECK(view->plugins[i].id != "test.unsupported"); // 6 channels
     }
-    CHECK(names == std::vector<std::string>{"Mono gain", "Stereo gain"}); // A→Z
+    CHECK(names == std::vector<std::string>{"LV2 Gain", "Mono gain", "Stereo gain"}); // A→Z
+    peek = static_cast<const gui::popups::FxPluginSelectView*>(router.view("fx.pluginSelect.peek"));
+    CHECK(peek->scanned); // after the scan, the caption's view lists the same effects
+    CHECK(peek->plugins.size() == 3);
     REQUIRE(stereo >= 0);
+    REQUIRE(lv2 >= 0);
     CHECK(view->current[0] == -1);
 
     // SELECT FX lists PLUGIN as a picker (it opens this list instead of choosing).
@@ -800,6 +976,7 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     const auto* panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     REQUIRE(panel != nullptr);
     CHECK(panel->slots[0].name == "Stereo gain");
+    CHECK(panel->slots[0].format == "CLAP");
     CHECK(panel->slots[0].loaded);
     CHECK_FALSE(panel->slots[0].screen);
     CHECK(panel->slots[0].pageCount == 1);
@@ -820,6 +997,23 @@ TEST_CASE("PluginHost: SELECT EFFECT PLUGIN lists the effects; a choice makes th
     char text[32];
     CHECK(gain->formatValue(30.0f, text, sizeof text) > 0);
     CHECK_FALSE(router.command({"fx.plugin.editor", 0, 0, 1})); // no screen
+
+    // During a replacement the previous instance must never supply the new assignment's controls.
+    REQUIRE(router.command({"fx.pluginSelect", 0, 0, lv2}));
+    CHECK(values.spec("fx1.plugin.c1") == nullptr);
+    host->frame(24, 0, -1);
+    panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
+    CHECK(panel->slots[0].name == "LV2 Gain");
+    CHECK(panel->slots[0].format == "LV2");
+    CHECK(panel->slots[0].loaded);
+    CHECK_FALSE(panel->slots[0].screen);
+    REQUIRE(values.spec("fx1.plugin.c1") != nullptr);
+    CHECK(values.spec("fx1.plugin.c1")->maxValue == 1.0f);
+    values.set("fx1.plugin.c1", 0, 0.75f);
+    CHECK_THAT(values.get("fx1.plugin.c1", 0), Catch::Matchers::WithinAbs(0.75, 0.001));
+    slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
+    CHECK(slots->slots[0].name == "LV2 Gain");
+    CHECK(slots->slots[0].visual.empty());
 
     // NONE: the slot goes Off; undo brings the plug-in back.
     REQUIRE(router.command({"fx.pluginSelect", 0, 0, -1}));
@@ -858,6 +1052,350 @@ struct PageHost final : gui::ScreenHost
 };
 } // namespace
 
+TEST_CASE("Plugin XY edits only the assigned device and rejects a stale pad", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    auto project = withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo");
+    rig.bus.replaceProject(withFxPlugin(*project, 1, 0, 0, "test.stereo"));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, rig.options());
+    PageHost page;
+    page.page.id = "track.rack.xy";
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = &host;
+    ctx.host = &page;
+    app::UiRouter router;
+    page.source = &router.values();
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    host.frame(0, 0, -1);
+    const auto* view = static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"));
+    REQUIRE(view);
+    auto& pad = *view->source;
+    const auto first = pad.bind(0, 0);
+    REQUIRE(pad.choices(first).size() == 1);
+    const auto id = pad.choices(first).front().id;
+    CHECK(pad.read(first).axes[0].id == UINT32_MAX);
+    REQUIRE(pad.assign(first, 0, id));
+    host.frame(8, 0, -1);
+    CHECK(pad.bind(0, 0) == first);
+    CHECK_FALSE(pad.assign(first, 1, id));
+    CHECK_FALSE(pad.assign(first, 1, 999));
+    pad.touchPad(first, 0, 0.1f, 0.5f);
+    pad.touchPad(first, 1, 0.756f, 0.9f);
+    CHECK(host.fx().node(0, 0)->instance().value(id) == 76);
+    pad.touchPad(first, 2, 0.8f, 0.9f);
+    CHECK(host.fx().node(0, 0)->instance().value(id) == 80);
+    REQUIRE(rig.bus.undo());
+    CHECK(pad.read(first).axes[0].id == UINT32_MAX);
+    REQUIRE(rig.bus.redo());
+    REQUIRE(pad.read(first).axes[0].id == id);
+
+    page.ui.rackSlot = base::FxSlot::Fx2;
+    const auto second = pad.bind(1, 0);
+    CHECK(pad.read(second).axes[0].id == UINT32_MAX);
+    REQUIRE(pad.assign(second, 1, id));
+    pad.touchPad(second, 0, 1, 0.1f);
+    pad.touchPad(second, 2, 1, 0.1f);
+    CHECK(host.fx().node(0, domain::fxEngineSlot(1, 0))->instance().value(id) == 10);
+    CHECK(host.fx().node(0, 0)->instance().value(id) == 80);
+    CHECK_FALSE(pad.assign(first, 0, UINT32_MAX));
+
+    REQUIRE(domain::selectFxPlugin(rig.bus, 1, 0, 0, "test.mono", "Mono", {}));
+    host.frame(20, 0, -1);
+    CHECK(pad.read(second).plugin.empty());
+    pad.touchPad(second, 0, 0, 0);
+    CHECK_FALSE(pad.assign(second, 0, id));
+    const auto replacement = pad.bind(1, 0);
+    CHECK(pad.read(replacement).axes[1].id == UINT32_MAX);
+    CHECK(host.fx().node(0, domain::fxEngineSlot(1, 0))->instance().value(id) == 25);
+
+    // OPEN replaced the model, but this frame still holds the old instance at the same address.
+    auto oldPreset = host.presetFxSlot(0, 1, 0);
+    REQUIRE(oldPreset);
+    auto next = withFxPlugin(*model::newProject(), 1, 0, 0, "test.mono");
+    next->scenes[0].tracks[0].insertFx[1].plugin.xyParams[0] = id;
+    rig.bus.replaceProject(std::move(next));
+    CHECK(pad.read(replacement).plugin.empty());
+    pad.touchPad(replacement, 0, 0.9f, 0.1f);
+    pad.touchPad(replacement, 2, 0.9f, 0.1f);
+    CHECK(host.fx().node(0, domain::fxEngineSlot(1, 0))->instance().value(id) == 25);
+    CHECK_FALSE(pad.assign(replacement, 0, UINT32_MAX));
+    CHECK(rig.fx(1, 0, 0).plugin.xyParams[0] == id);
+    host.keepFxState(0, 1, 0);
+    CHECK(rig.fx(1, 0, 0).plugin.state.empty());
+    CHECK_FALSE(host.presetFxSlot(0, 1, 0));
+    CHECK_FALSE(oldPreset->instance());
+    host.frame(40, 0, -1);
+    rig.block();
+    host.frame(60, 0, -1);
+    REQUIRE(host.presetFxSlot(0, 1, 0));
+    CHECK_FALSE(oldPreset->instance());
+}
+
+TEST_CASE("shared rack XY stays on its bus and discards a touch interrupted by a popup or scene change",
+          "[device-rack][plugin-xy]")
+{
+    const auto slot = GENERATE(base::FxSlot::Send2, base::FxSlot::Master2);
+    const auto index = static_cast<int>(slot);
+    FxRig rig;
+    auto first = withFxPlugin(rig.bus.project(), index, 0, 0, "test.stereo");
+    rig.bus.replaceProject(withFxPlugin(*first, index, 1, 0, "test.stereo"));
+    auto host = rig.host();
+    host->frame(0, 0, 1);
+    PageHost page;
+    page.page.id = "track.rack.xy";
+    page.ui.rackSlot = slot;
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = host.get();
+    ctx.host = &page;
+    app::UiRouter router;
+    page.source = &router.values();
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+    const auto target = pad.bind(index, page.ui.trackScope());
+    REQUIRE(pad.assign(target, 0, 42));
+    auto* a = host->fx().node(0, domain::fxEngineSlot(index, 0));
+    auto* b = host->fx().node(1, domain::fxEngineSlot(index, 0));
+    REQUIRE(a);
+    REQUIRE(b);
+    pad.touchPad(target, 0, 0.2f, 0);
+    page.ui.selectedTrack = 4;
+    pad.touchPad(target, 1, 0.4f, 0);
+    REQUIRE(a->instance().value(42) == 40);
+    SECTION("a modal opened and closed before the next frame")
+    {
+        ++page.ui.popupSerial;
+        pad.touchPad(target, 2, 0.8f, 0);
+        CHECK(a->instance().value(42) == 40);
+        pad.touchPad(target, 0, 0.6f, 0);
+        pad.touchPad(target, 2, 0.7f, 0);
+        CHECK(a->instance().value(42) == 70);
+    }
+    SECTION("a scene switch leaves the identically addressed plug-in alone")
+    {
+        page.ui.scene = 2;
+        router.frame(30);
+        pad.touchPad(target, 2, 0.8f, 0);
+        CHECK(a->instance().value(42) == 40);
+        CHECK(b->instance().value(42) == 25);
+        const auto next = pad.bind(index, page.ui.trackScope());
+        REQUIRE(pad.assign(next, 1, 42));
+        pad.touchPad(next, 0, 0, 0.3f);
+        pad.touchPad(next, 2, 0, 0.6f);
+        CHECK(a->instance().value(42) == 40);
+        CHECK(b->instance().value(42) == 60);
+    }
+}
+
+TEST_CASE("reordered copies of a plug-in keep separate XY mappings and sounds on a cold reopen",
+          "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    for (bool reopen : {false, true})
+    {
+        app::Document document({.dataDir = rig.dir, .resume = false, .autosave = false});
+        auto& bus = document.bus();
+        if (reopen)
+            REQUIRE(document.open(rig.bundle));
+        else
+            for (int slot : {0, 1})
+                REQUIRE(domain::selectFxPlugin(bus, slot, 0, 0, "test.stereo", "Gain", {}));
+        auto options = rig.options();
+        if (reopen)
+            options.sessionFolder = (rig.dir / "new-session").string();
+        app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100, bus,
+                             [&] { return document.bundle(); }, std::move(options));
+        host.attach(document);
+        app::AppContext ctx;
+        ctx.bus = &bus;
+        ctx.plugins = &host;
+        app::UiRouter router;
+        app::track::Shared shared(ctx);
+        app::track::registerEffects(router, shared);
+        host.frame(0, 0, -1);
+        auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+        for (int slot : {0, 1})
+        {
+            CAPTURE(reopen, slot);
+            const auto target = pad.bind(slot, 0);
+            REQUIRE(pad.choices(target).size() == 1);
+            const auto id = pad.choices(target).front().id;
+            if (! reopen)
+            {
+                REQUIRE(pad.assign(target, slot, id));
+                pad.touchPad(target, 0, 0.15f, 0.85f);
+                pad.touchPad(target, 2, 0.31f, 0.79f);
+            }
+            const auto state = pad.read(target);
+            CHECK(state.axes[slot].id == id);
+            CHECK(state.axes[1 - slot].id == UINT32_MAX);
+            CHECK(host.fx().node(0, domain::fxEngineSlot(slot, 0))->instance().value(id) == (slot == 0 ? 31 : 79));
+        }
+        if (! reopen)
+        {
+            REQUIRE(domain::moveFxDevice(bus, 0, 0, 1, -1));
+            REQUIRE(document.saveAs(rig.bundle));
+        }
+        const auto& order = bus.project().scenes[0].tracks[0].insertOrder;
+        CHECK(order[0] == 1);
+        CHECK(order[1] == 0);
+        host.detach(document);
+    }
+}
+
+TEST_CASE("Plugin XY: saving immediately after a preset undo keeps the restored sound", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    const plugin::clap::StateStore session(rig.options().sessionFolder);
+    const auto before = session.put(std::array{std::byte{31}});
+    const auto after = session.put(std::array{std::byte{72}});
+    REQUIRE(before);
+    REQUIRE(after);
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo", before.value()));
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, rig.options());
+    REQUIRE(domain::setFxPluginState(rig.bus, 0, 0, 0, after.value()));
+    host.frame(0, 0, -1);
+    auto* controls = host.fx().controls(0, 0);
+    REQUIRE(controls);
+    controls->movePad({42, CLAP_INVALID_ID}, {91, 0});
+    controls->releasePad();
+    REQUIRE(rig.bus.undo());
+    REQUIRE(rig.fx(0, 0, 0).plugin.state == before.value());
+    REQUIRE(host.saveFor(rig.bundle));
+    CHECK(rig.fx(0, 0, 0).plugin.state == before.value());
+}
+
+TEST_CASE("Plugin XY delivers its release point after the audio edit queue fills", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.stereo"));
+    auto options = rig.options();
+    options.presetsFolder = (rig.dir / "presets").string();
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                         [&] { return rig.bundle; }, std::move(options));
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = &host;
+    app::UiRouter router;
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    host.frame(0, 0, -1);
+    auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+    const auto target = pad.bind(0, 0);
+    REQUIRE(pad.assign(target, 0, 42));
+    auto& inst = host.fx().node(0, 0)->instance();
+    for (bool pressWhileFull : {false, true})
+    {
+        if (! pressWhileFull)
+            pad.touchPad(target, 0, 0.2f, 0);
+        int queued = 0;
+        while (queued < 2048 && inst.edit(42, 40))
+            ++queued;
+        REQUIRE(queued > 0);
+        REQUIRE(queued < 2048);
+        REQUIRE_FALSE(inst.edit(42, 47));
+        CHECK(inst.value(42) == 40);
+        if (pressWhileFull)
+            pad.touchPad(target, 0, 0.2f, 0);
+        pad.touchPad(target, 1, 0.75f, 0);
+        pad.touchPad(target, 2, 0.91f, 0);
+        // Both the slot snapshot and the PRESETS browser must take the finger's final value before the next block.
+        auto presetSlot = host.presetFxSlot(0, 0, 0);
+        REQUIRE(presetSlot);
+        auto saved = host.presets().save(*presetSlot, "XY Release", true);
+        REQUIRE(saved);
+        REQUIRE(saved.value());
+        const auto preset = host.presets().users().read("test.stereo", "XY Release");
+        REQUIRE(preset);
+        CHECK(preset.value().bytes == std::vector<std::byte>{std::byte{91}});
+        const auto snapshot = host.fx().state(0, 0);
+        REQUIRE(snapshot);
+        CHECK(snapshot.value() == std::vector<std::byte>{std::byte{91}});
+        rig.block();
+        host.frame(100, 0, -1);
+        router.frame(100);
+        rig.block();
+        std::vector<double> values;
+        inst.pluginValues(values);
+        REQUIRE(values.size() == 1);
+        CHECK(values[0] == 91);
+    }
+
+    // Loading another preset takes an undo snapshot through the same user-facing path.
+    int queued = 0;
+    while (queued < 2048 && inst.edit(42, 32))
+        ++queued;
+    REQUIRE(queued > 0);
+    REQUIRE(queued < 2048);
+    pad.touchPad(target, 0, 0.83f, 0);
+    pad.touchPad(target, 2, 0.83f, 0);
+    auto slot = host.presetFxSlot(0, 0, 0);
+    REQUIRE(slot);
+    app::PluginPresets::Entry init;
+    init.kind = app::PluginPresets::Entry::Kind::Init;
+    REQUIRE(host.presets().load(*slot, init));
+    REQUIRE(rig.bus.undo());
+    const plugin::clap::StateStore session(rig.options().sessionFolder);
+    const auto restored = session.get(rig.fx(0, 0, 0).plugin.state);
+    REQUIRE(restored);
+    CHECK(restored.value() == std::vector<std::byte>{std::byte{83}});
+}
+
+TEST_CASE("Plugin XY retains the LV2 control when a bundle renumbers its ports", "[device-rack][plugin-xy]")
+{
+    FxRig rig;
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "lv2:urn:hdslave:test:gain"));
+    for (bool reindexed : {false, true})
+    {
+        auto opts = rig.options();
+        const fs::path original = LV2_FIXTURE_DIR;
+        const auto bundle = reindexed ? original.parent_path() / "reindexed.lv2" : original;
+        opts.lv2Paths = {bundle.string()};
+        app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus,
+                             [&] { return rig.bundle; }, std::move(opts));
+        app::AppContext ctx;
+        ctx.bus = &rig.bus;
+        ctx.plugins = &host;
+        app::UiRouter router;
+        app::track::Shared shared(ctx);
+        app::track::registerEffects(router, shared);
+        host.frame(0, 0, -1);
+        auto& pad = *static_cast<const gui::screens::PluginXyView*>(router.view("fx.plugin.xy"))->source;
+        const auto target = pad.bind(0, 0);
+        REQUIRE(pad.choices(target).size() == 1);
+        const auto id = pad.choices(target).front().id;
+        REQUIRE(id == (reindexed ? 5u : 4u));
+        if (! reindexed)
+            REQUIRE(pad.assign(target, 0, id));
+        REQUIRE(pad.read(target).axes[0].name == "Gain");
+        CHECK(pad.read(target).axes[0].id == id);
+        CHECK_FALSE(pad.assign(target, 1, id));
+        pad.touchPad(target, 0, 0.875f, 0);
+        pad.touchPad(target, 2, 0.875f, 0);
+        CHECK(host.fx().node(0, 0)->instance().value(id) == 0.875);
+        if (reindexed)
+        {
+            REQUIRE(pad.assign(target, 0, UINT32_MAX));
+            CHECK(rig.fx(0, 0, 0).plugin.xySymbols.empty());
+            REQUIRE(rig.bus.undo());
+            CHECK(pad.read(target).axes[0].id == id);
+            REQUIRE(domain::assignFxPluginAxis(rig.bus, 0, 0, 0, 0, id, "removed_gain"));
+            CHECK(pad.read(target).axes[0].unavailable);
+            CHECK(pad.read(target).axes[0].id == UINT32_MAX);
+            pad.touchPad(target, 0, 0.1f, 0);
+            pad.touchPad(target, 2, 0.1f, 0);
+            CHECK(host.fx().node(0, 0)->instance().value(id) == 0.875);
+            REQUIRE(pad.assign(target, 1, id));
+            CHECK(pad.read(target).axes[1].id == id);
+        }
+    }
+}
+
 TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, renders, takes its input, closes when no "
           "effect page shows it")
 {
@@ -868,18 +1406,22 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     REQUIRE(probe != nullptr);
     const int opens = probe->screenOpens, closes = probe->screenCloses, touches = probe->screenTouches;
     rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.mono")); // FX1 of track 1
-    auto host = rig.host();
+    float audioLoad = 0.0f;
+    auto options = rig.options();
+    options.audioLoad = [&audioLoad] { return audioLoad; };
+    app::PluginHost host(rig.libraries, rig.engine.bridge(), 44100.0, rig.bus, [&] { return rig.bundle; },
+                         std::move(options));
     PageHost page;
     app::AppContext ctx;
     ctx.bus = &rig.bus;
-    ctx.plugins = host.get();
+    ctx.plugins = &host;
     ctx.host = &page;
     app::UiRouter router;
     page.source = &router.values();
     app::track::Shared shared(ctx);
     app::track::registerEffects(router, shared);
-    host->frame(0, 0, -1);
-    REQUIRE(host->fx().live(0, 0));
+    host.frame(0, 0, -1);
+    REQUIRE(host.fx().live(0, 0));
 
     const auto* panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     REQUIRE(panel != nullptr);
@@ -887,6 +1429,7 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK_FALSE(panel->slots[0].editor);
     const auto* slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
     CHECK(slots->slots[0].columns[5] == "fx1.plugin.mix"); // SLOT MIX: knob 6 is MIX
+    CHECK(slots->slots[0].visual.empty()); // no built-in visual: the compressor's meters are not a plug-in's
 
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
     CHECK(probe->screenOpens == opens + 1);
@@ -905,7 +1448,8 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK(panel->image.serial >= 3); // opened (+2: drawn whole), rendered (+1)
     CHECK_FALSE(panel->image.dirty.empty());
     slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
-    CHECK(slots->slots[0].columns[5] == "fx1.plugin.c6"); // EDITOR: knob 6 on the page's slot 6
+    CHECK(slots->slots[0].columns[5] == "fx1.plugin.c6");
+    CHECK(slots->slots[0].pluginMixKey == "fx1.plugin.mix");
 
     REQUIRE(router.command({"fx.plugin.touch", 0, 10, 20}));
     CHECK(probe->screenTouches == touches + 1);
@@ -928,8 +1472,34 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     CHECK(probe->screenRenders == renders + 1);
     ctx.power = nullptr;
 
-    page.page.id = "home"; // no effect page shows it: closed by the next frame
-    router.frame(200);
+    page.page.id = "track.rack";
+    page.ui.rackSlot = base::FxSlot::Fx1;
+    router.frame(185);
+    panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
+    REQUIRE(panel->slots[0].editor);
+    slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
+    CHECK(slots->slots[0].columns[5] == "fx1.plugin.mix");
+    // Keep the chain responsive to the audio budget while the inline panel animates.
+    audioLoad = 0.8f;
+    REQUIRE(router.command({"fx.plugin.selector", 0, 1, 0}));
+    router.frame(213);
+    router.frame(279);
+    CHECK(probe->screenRenders == renders + 1);
+    router.frame(280);
+    CHECK(probe->screenRenders == renders + 2);
+    audioLoad = 0.79f;
+    REQUIRE(router.command({"fx.plugin.selector", 0, 1, 0}));
+    router.frame(313);
+    CHECK(probe->screenRenders == renders + 3);
+
+    page.page.id = "track.rack.editor";
+    router.frame(320);
+    slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
+    CHECK(slots->slots[0].columns[5] == "fx1.plugin.c6");
+    CHECK(probe->screenOpens == opens + 1);
+    CHECK(probe->screenCloses == closes);
+    page.page.id = "track.fx2"; // leaving FX1 closes its editor even on another effect page
+    router.frame(330);
     CHECK(probe->screenCloses == closes + 1);
     panel = static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin"));
     CHECK_FALSE(panel->slots[0].editor);
@@ -941,6 +1511,70 @@ TEST_CASE("PluginHost: a PLUGIN slot's EDITOR: the plug-in's screen opens, rende
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
     REQUIRE(router.command({"fx.plugin.editor", 0, 0, 0})); // SLOT MIX
     CHECK(probe->screenCloses == closes + 2);
+}
+
+TEST_CASE("rack editor releases the original contact when interrupted", "[device-rack][plugin][editor]")
+{
+    FxRig rig;
+    auto lib = base::os::DynLib::open((rig.clapDir / "effects.clap").string());
+    REQUIRE(lib);
+    auto* probe = lib.value().function<ClapFixtureProbeFn>("clap_fixture_probe")();
+    REQUIRE(probe);
+    rig.bus.replaceProject(withFxPlugin(rig.bus.project(), 0, 0, 0, "test.mono"));
+    auto host = rig.host();
+    PageHost page;
+    page.page.id = "track.rack";
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = host.get();
+    ctx.host = &page;
+    app::UiRouter router;
+    page.source = &router.values();
+    app::track::Shared shared(ctx);
+    app::track::registerEffects(router, shared);
+    host->frame(0, 0, -1);
+    REQUIRE(router.command({"fx.plugin.editor", 0, 0, 1}));
+    REQUIRE(router.command({"fx.plugin.touch", 0, 6, 4}));
+    REQUIRE(router.command({"fx.plugin.touch", 1, 16, 14}));
+    const int touches = probe->screenTouches;
+    SECTION("modal or navigation ends the contact on its last pixel")
+    {
+        SECTION("popup between frames") { ++page.ui.popupSerial; }
+        SECTION("same device opened full size") { page.page.id = "track.rack.editor"; }
+        router.frame(20);
+        CHECK(probe->screenTouches == touches + 1);
+        CHECK(probe->touchPhase == 2);
+        CHECK(probe->touchX == 16);
+        CHECK(probe->touchY == 14);
+    }
+    SECTION("a preset put a fresh instance in the same rack slot")
+    {
+        auto slot = host->presetFxSlot(0, 0, 0);
+        REQUIRE(slot);
+        const app::PluginPresets::Entry init{app::PluginPresets::Entry::Kind::Init, "INIT", {}, {}};
+        REQUIRE(host->presets().load(*slot, init));
+        router.frame(20);
+    }
+    const int after = probe->screenTouches;
+    CHECK_FALSE(router.command({"fx.plugin.touch", 1, 42, 20}));
+    CHECK_FALSE(router.command({"fx.plugin.touch", 2, 42, 20}));
+    CHECK(probe->screenTouches == after);
+    REQUIRE(router.command({"fx.plugin.touch", 0, 26, 12}));
+    REQUIRE(router.command({"fx.plugin.touch", 2, 32, 18}));
+    CHECK(probe->screenTouches == after + 2);
+}
+
+TEST_CASE("PluginFx: once SHIFT has a plug-in control of its own, its other knobs keep theirs, turned finely",
+          "[app][plugin][fx]")
+{
+    using Keys = std::array<std::string_view, 6>;
+    const Keys columns{"fx1.plugin.c1", "fx1.plugin.c2", "fx1.plugin.c3", "", "fx1.plugin.c5", "fx1.plugin.mix"};
+    Keys none{};
+    CHECK(app::track::shiftFallback(columns, none) == 0); // no SHIFT page: SHIFT already turns every knob finely
+    CHECK(none == Keys{});
+    Keys shifted{"fx1.plugin.c7", "", "", "", "", "fx1.plugin.c6"}; // slot 7 on knob 1, slot 6 under MIX
+    CHECK(app::track::shiftFallback(columns, shifted) == 0b010110);
+    CHECK(shifted == Keys{"fx1.plugin.c7", "fx1.plugin.c2", "fx1.plugin.c3", "", "fx1.plugin.c5", "fx1.plugin.c6"});
 }
 
 TEST_CASE("PluginHost: a SEND or MASTER EDITOR stays open and shown across a track change; an insert's closes",
@@ -1073,5 +1707,32 @@ TEST_CASE("PluginHost: a plug-in that leaves its track or FX slot keeps the turn
     REQUIRE(host->fx().live(0, 0));
     CHECK(host->tracks().node(0, 0)->instance().value(1) == Catch::Approx(0.3));
     CHECK(host->fx().node(0, 0)->instance().value(42) == 70.0);
+}
+TEST_CASE("PluginHost: the session store adopts the states a project names, from its bundle; a save takes them from "
+          "there")
+{
+    Rig rig;
+    const auto bytes = [](unsigned char c) { return std::vector<std::byte>(8, std::byte {c}); };
+    const plugin::clap::StateStore bundleStore((rig.bundle / "plugins").string());
+    const plugin::clap::StateStore session((rig.dir / "session").string());
+    const auto inBundle = bundleStore.put(bytes(1)).value();
+    const auto stale = session.put(bytes(2)).value(); // the project before's
+    // A plug-in that is not installed: nothing mounts, the states are only files here.
+    rig.bus.replaceProject(withPlugin(rig.bus.project(), 0, kTrack, "no.such.plugin", inBundle));
+    auto host = rig.host();
+    host->frame(0, 0, -1);
+    CHECK(fs::is_regular_file(session.pathOf(inBundle))); // copied in: SAVE AS, a move of the bundle need it not
+    CHECK_FALSE(fs::exists(session.pathOf(stale)));
+    fs::remove_all(rig.bundle / "plugins");
+    CHECK(host->store().get(inBundle)); // from the session now
+    const auto files = host->companions(rig.bus.project());
+    REQUIRE(files.files.size() == 1);
+    CHECK(files.files[0].first == plugin::clap::StateStore::fileNameOf(inBundle));
+    CHECK(files.files[0].second == fs::path(session.pathOf(inBundle)));
+
+    // OPEN of another project: the session follows it.
+    rig.bus.replaceProject(withPlugin(model::Project {}, 0, kTrack, "no.such.plugin"));
+    host->frame(16, 0, -1);
+    CHECK(session.ids().empty());
 }
 #endif

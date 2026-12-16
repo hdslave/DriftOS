@@ -36,6 +36,7 @@ public:
     void setOption(int which, int value) noexcept override; // kOptSync, kRetrigger, kClearState
     void process(float* left, float* right, const ProcessContext&) noexcept override;
     void retrigger() noexcept override { retrig_ = true; }
+    void advance(std::int64_t frames) noexcept override; // FX sleep: the LFO moves on as if it had run
 
     float lfoHz() const noexcept { return hz_; }
     float phase() const noexcept { return ph_; }
@@ -45,6 +46,7 @@ protected:
 
 private:
     void clearState() noexcept;
+    void gainsAt(float depth, float shape, float spread, float& gl, float& gr) const noexcept; // at ph_
 
     const bool pan_;
     double fs_ = 44100.0;

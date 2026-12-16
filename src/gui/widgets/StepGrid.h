@@ -1,7 +1,7 @@
 // StepGrid (components/visuals.md "StepGrid"; screens/sequence.md "Layout", UID-750…761): the SEQUENCE screen's 16
 // step cells of one bar of one track (the micro-timing ruler under them is StepRuler.h, on the same model).
 //   StepGrid: panel 16, 152, 1248 × 336 (surface-1, radius 8); cells x = 72 + 72·(n−1), y 200, 56 × 88 (radius 6):
-//     empty surface-3, FULL track-colour fill, HALF the bottom half (OQ-09), PARAM a 2 lpx outline + 8 lpx mod dot,
+//     empty key face, FULL track-colour fill, HALF the bottom half (OQ-09), PARAM a 2 lpx outline + 8 lpx mod dot,
 //     `×n` (caption, on-accent) when RETRIGGER CNT > 1; numbers above at y 184 (1, 5, 9, 13 boxed 28 × 20); targets on
 //     an 8 lpx accent-weak halo; the playing step outlined 2 lpx playhead; held steps get a focus ring; a muted
 //     track draws its cells at 40 %.
@@ -17,8 +17,8 @@
 
 namespace gui
 {
-// One bar: the 16 step keys show a quarter of the longest pattern.
-inline constexpr int kStepsPerBar = base::kStepsPerPattern / 4;
+// One bar: the 16 step keys show one bar.
+inline constexpr int kStepsPerBar = base::kStepsPerBar;
 
 enum class StepKind : std::uint8_t
 {
@@ -32,21 +32,23 @@ enum class StepKind : std::uint8_t
 struct StepCellView
 {
     StepKind kind = StepKind::Empty;
-    int offset24 = 0;    // −24 … +24 = ±1 step in 1/24 (SEQ-005)
+    int offset48 = 0;    // −47 … +47 in 1/48 step (SEQ-005)
     int retrigCount = 1; // 1–16 (SEQ-030)
     int retrigSpeed = 2; // index into StepRuler::kRetrigSteps (default 1/4 step, SEQ-030 M p.40)
     bool locked = false; // any lock on the cell
+    int slice = -1;      // displayed slice number (0-based), or -1
 };
 
 struct StepGridModel
 {
-    int track = 1, bar = 1, length = 16; // bar 1–4 shown; pattern length in steps
+    int track = 1, bar = 1, length = 16; // bar 1–8 shown; pattern length in steps
     std::array<StepCellView, kStepsPerBar> cells{};
     std::uint16_t targets = 0;  // bit n−1: step n is a target (UID-755)
     std::uint16_t flashing = 0; // bit n−1: step n's ruler mark is boxed this frame (targets at 2 Hz)
     int playStep = 0;           // 1–16 in the shown bar while playing, 0 = none (UID-761)
     float playFraction = 0;     // position inside the playing step 0–1 (the ruler's playhead line)
     std::uint16_t heldSteps = 0; // bit n−1: step n has a focus ring while held
+    std::uint16_t outside = 0;   // bit n−1: step n is outside the track's own loop (POLYMETER): drawn dimmed
     std::uint32_t colour = 0;   // track colour
     bool muted = false;
 };

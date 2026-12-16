@@ -3,6 +3,7 @@
 #include "domain/ModelSlots.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "model/Project.h"
 
@@ -21,11 +22,11 @@ const model::SliceSettings& settingsOf(const model::Project& p, int scene, int t
         .slices;
 }
 
-void commit(edit::CommandBus& bus, int scene, int track, model::SliceSettings next, std::string_view label,
+bool commit(edit::CommandBus& bus, int scene, int track, model::SliceSettings next, std::string_view label,
             edit::Coalesce c)
 {
-    bus.execute(edit::makeSetValue(label, sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1)),
-                                   std::move(next), c));
+    return bus.execute(edit::makeSetValue(label, sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1)),
+                                          std::move(next), c));
 }
 
 // The stored (tag, frame) pair of a point (its index in pairs), −1 for an unmoved grid point.
@@ -47,6 +48,12 @@ void erasePair(model::SliceSettings& s, int pair)
     s.grids.erase(at, at + 2);
 }
 
+void trimColours(model::SliceSettings& s)
+{
+    while (! s.colours.empty() && s.colours.back() == -1)
+        s.colours.pop_back();
+}
+
 void updateArea(model::SliceSettings& s, int area, int slices) noexcept
 {
     auto& position = s.padOffset ? *s.padOffset : s.windowOffset;
@@ -55,7 +62,13 @@ void updateArea(model::SliceSettings& s, int area, int slices) noexcept
 
 float valueAt(const dsp::SampleBuffer& b, std::int64_t i) noexcept
 {
-    return b.channels > 1 ? b.ch[0][i] + b.ch[1][i] : b.ch[0][i];
+    return b.channels > 1 ? dsp::sampleAt(b, 0, i) + dsp::sampleAt(b, 1, i) : dsp::sampleAt(b, 0, i);
+}
+
+std::int64_t frameOnGrid(const model::SliceSettings& s, int g, int count, std::int64_t frames) noexcept
+{
+    const auto origin = std::clamp<std::int64_t>(s.gridStart, 0, frames - 1);
+    return origin + gridFrame(g, count, frames - origin);
 }
 } // namespace
 
@@ -86,7 +99,7 @@ SlicePoints slicePoints(const model::SliceSettings& s, std::int64_t frames) noex
     std::array<SlicePoint, 2 * kMaxSlices> cand {};
     int m = 0;
     for (int g = 0; g < n; ++g)
-        cand[static_cast<std::size_t>(m++)] = {gridFrame(g, n, frames), static_cast<std::int8_t>(g), false};
+        cand[static_cast<std::size_t>(m++)] = {frameOnGrid(s, g, n, frames), static_cast<std::int8_t>(g), false};
     for (std::size_t i = 0; i + 1 < s.grids.size(); i += 2)
     {
         const std::int64_t tag = s.grids[i], frame = s.grids[i + 1];
@@ -94,7 +107,7 @@ SlicePoints slicePoints(const model::SliceSettings& s, std::int64_t frames) noex
         {
             auto& p = cand[static_cast<std::size_t>(tag)];
             p.frame = frame;
-            p.moved = frame != gridFrame(static_cast<int>(tag), n, frames);
+            p.moved = frame != frameOnGrid(s, static_cast<int>(tag), n, frames);
         }
         else if (tag == kAddedTag && m < static_cast<int>(cand.size()))
             cand[static_cast<std::size_t>(m++)] = {frame, -1, false};
@@ -184,7 +197,7 @@ int windowFrames(const dsp::SampleBuffer& b, double ms) noexcept
 
 std::int64_t nearestZeroCrossing(const dsp::SampleBuffer& b, std::int64_t frame, int window) noexcept
 {
-    if (b.frames < 2 || b.ch[0] == nullptr)
+    if (b.frames < 2 || b.data[0] == nullptr)
         return std::max<std::int64_t>(frame, 0);
     const std::int64_t last = b.frames - 1;
     const std::int64_t at = std::clamp<std::int64_t>(frame, 0, last);
@@ -198,13 +211,20 @@ std::int64_t nearestZeroCrossing(const dsp::SampleBuffer& b, std::int64_t frame,
     return best;
 }
 
-bool setCount(edit::CommandBus& bus, int scene, int track, int count)
+bool setCount(edit::CommandBus& bus, int scene, int track, int count, std::int64_t frames)
 {
+    if (frames <= 0)
+        return false;
     const auto& now = settingsOf(bus.project(), scene, track);
+    const auto points = slicePoints(now, frames);
     model::SliceSettings s = now;
     s.gridCount = validCount(count);
+    if (points.count > 0)
+        s.gridStart = points.start(0);
     s.grids.clear();
-    updateArea(s, s.padOffset.value_or(s.windowOffset), s.gridCount);
+    updateArea(s, s.padOffset.value_or(s.windowOffset), slicePoints(s, frames).count);
+    if (s.gridCount != now.gridCount || s.grids != now.grids)
+        s.colours.clear(); // a new grid assigns new slices
     if (s == now)
         return false;
     commit(bus, scene, track, std::move(s), "GRID SLICE", edit::Coalesce::No);
@@ -234,7 +254,7 @@ bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int6
         erasePair(s, pair);
     if (pt.grid >= 0)
     {
-        if (frame != gridFrame(pt.grid, gridCountOf(s), frames)) // back on the grid = not moved
+        if (frame != frameOnGrid(s, pt.grid, gridCountOf(s), frames)) // back on the grid = not moved
             s.grids.insert(s.grids.end(), {static_cast<std::int64_t>(pt.grid), frame});
     }
     else
@@ -249,10 +269,14 @@ bool addPoint(edit::CommandBus& bus, int scene, int track, std::int64_t frame, s
     if (! canAdd(cur, frames) || frame <= 0 || frame >= frames)
         return false;
     const SlicePoints pts = slicePoints(cur, frames);
-    for (int i = 0; i < pts.count; ++i)
-        if (pts.start(i) == frame)
-            return false; // already a point: a slice is never empty
+    int index = 0;
+    while (index < pts.count && pts.start(index) < frame)
+        ++index;
+    if (index < pts.count && pts.start(index) == frame)
+        return false; // already a point: a slice is never empty
     model::SliceSettings s = cur;
+    if (static_cast<std::size_t>(index) < s.colours.size())
+        s.colours.insert(s.colours.begin() + index, -1);
     s.grids.insert(s.grids.end(), {kAddedTag, frame});
     commit(bus, scene, track, std::move(s), "ADD SLICE", edit::Coalesce::No);
     return true;
@@ -269,6 +293,11 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
     if (pair < 0)
         return false;
     erasePair(s, pair);
+    if (static_cast<std::size_t>(slice) < s.colours.size())
+    {
+        s.colours.erase(s.colours.begin() + slice);
+        trimColours(s);
+    }
     updateArea(s, s.padOffset.value_or(s.windowOffset), pts.count - 1);
     commit(bus, scene, track, std::move(s), "DELETE SLICE", edit::Coalesce::No);
     return true;
@@ -284,5 +313,110 @@ bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t
         return false;
     commit(bus, scene, track, std::move(s), "AREA", edit::Coalesce::Yes);
     return true;
+}
+
+int colourOverride(const model::SliceSettings& s, int slice) noexcept
+{
+    if (slice < 0 || static_cast<std::size_t>(slice) >= s.colours.size())
+        return -1;
+    const auto colour = s.colours[static_cast<std::size_t>(slice)];
+    return colour >= 0 && colour < model::kPaletteColours ? static_cast<int>(colour) : -1;
+}
+
+int sliceColour(const model::SliceSettings& s, int slice) noexcept
+{
+    const int colour = colourOverride(s, slice);
+    return colour >= 0 ? colour : std::max(0, slice) % model::kPaletteColours;
+}
+
+bool setSliceColour(edit::CommandBus& bus, int scene, int track, int slice, int colour, std::int64_t frames)
+{
+    const auto& cur = settingsOf(bus.project(), scene, track);
+    if (slice < 0 || slice >= slicePoints(cur, frames).count || colour < -1 || colour >= model::kPaletteColours ||
+        colourOverride(cur, slice) == colour)
+        return false;
+    auto next = cur;
+    if (static_cast<std::size_t>(slice) >= next.colours.size())
+        next.colours.resize(static_cast<std::size_t>(slice + 1), -1);
+    next.colours[static_cast<std::size_t>(slice)] = colour;
+    trimColours(next);
+    return commit(bus, scene, track, std::move(next), "SLICE COLOR", edit::Coalesce::No);
+}
+
+namespace
+{
+template <class Changed>
+void remappedLocks(const model::Project& project, int scene, int track, const SlicePoints& old,
+                   std::span<const std::int64_t> starts, Changed changed)
+{
+    if (starts.empty() || old.count == 0)
+        return;
+    const auto& patterns = project.scenes[static_cast<std::size_t>(scene)].patterns;
+    for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        for (const auto& lock : patterns[static_cast<std::size_t>(pattern)].locks)
+        {
+            if (lock.track != track || lock.slot != model::LockSlot::Slice || ! std::isfinite(lock.value) ||
+                lock.value < 0 || lock.value >= old.count)
+                continue;
+            const auto frame = old.start(static_cast<int>(lock.value));
+            const auto after = std::upper_bound(starts.begin(), starts.end(), frame);
+            const auto next = std::max<std::ptrdiff_t>(0, after - starts.begin() - 1);
+            if (static_cast<double>(next) != lock.value || starts[static_cast<std::size_t>(next)] != frame)
+                changed(pattern, lock, static_cast<double>(next));
+        }
+}
+} // namespace
+
+int changedSliceLocks(const model::Project& project, int scene, int track, std::span<const std::int64_t> starts,
+                      std::int64_t frames)
+{
+    int count = 0;
+    remappedLocks(project, scene, track, slicePoints(settingsOf(project, scene, track), frames), starts,
+                  [&](int, const model::StepLock&, double) { ++count; });
+    return count;
+}
+
+bool applyGrid(edit::CommandBus& bus, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames)
+{
+    if (starts.empty() || starts.size() > static_cast<std::size_t>(kMaxSlices) || starts.front() < 0 ||
+        starts.back() >= frames || std::adjacent_find(starts.begin(), starts.end(), std::greater_equal<>{}) != starts.end())
+        return false;
+    const auto& before = settingsOf(bus.project(), scene, track);
+    const auto old = slicePoints(before, frames);
+    auto next = before;
+    next.gridStart = starts.front();
+    next.gridCount = static_cast<int>(starts.size());
+    next.grids.clear();
+    next.colours.assign(starts.size(), -1);
+    for (int i = 0; i < next.gridCount; ++i)
+    {
+        const auto frame = starts[static_cast<std::size_t>(i)];
+        if (frameOnGrid(next, i, next.gridCount, frames) != frame)
+        {
+            next.grids.push_back(i);
+            next.grids.push_back(frame);
+        }
+    }
+    for (int i = 0; i < old.count; ++i)
+    {
+        const auto at = std::lower_bound(starts.begin(), starts.end(), old.start(i));
+        if (at != starts.end() && *at == old.start(i))
+            next.colours[static_cast<std::size_t>(at - starts.begin())] = colourOverride(before, i);
+    }
+    trimColours(next);
+    updateArea(next, next.padOffset.value_or(next.windowOffset), next.gridCount);
+    if (next == before)
+        return false;
+    auto group = std::make_unique<edit::CommandGroup>("AUTO SLICE");
+    group->add(edit::makeSetValue("AUTO SLICE", sliceValue(scene, track), std::move(next), edit::Coalesce::No));
+    remappedLocks(bus.project(), scene, track, old, starts, [&](int pattern, const model::StepLock& lock, double mapped) {
+        if (mapped != lock.value)
+        {
+            const edit::StepAt at {base::SceneIndex{scene}, base::PatternIndex{pattern}, base::TrackIndex{track}, lock.step};
+            group->add(std::make_unique<edit::SetStepLock>(at, lock.slot, edit::SetStepLock::Lock{mapped, lock.change},
+                                                           edit::Coalesce::No));
+        }
+    });
+    return bus.execute(std::move(group));
 }
 } // namespace domain::slice

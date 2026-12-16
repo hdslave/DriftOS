@@ -28,7 +28,7 @@ class JackMidiPorts;
 
 struct JackOptions
 {
-    std::string clientName = "hdslaveos-sp16";
+    std::string clientName = "driftos";
     bool autoConnect = true; // MAIN → the first two physical playback ports, in_1/in_2 ← the first two captures
     bool midi = false;       // register midi_in / midi_out
 };
@@ -38,7 +38,7 @@ std::string jackOutputName(int channel);
 std::string jackInputName(int channel);
 
 // The server as a device entry, when one runs (a short-lived probe client). Nothing without a server.
-std::optional<hal::AudioDeviceInfo> probeJack(const jack::JackApi& api, const std::string& clientName = "hdslaveos-sp16");
+std::optional<hal::AudioDeviceInfo> probeJack(const jack::JackApi& api, const std::string& clientName = "driftos");
 
 class JackAudioDevice final : public hal::AudioDevice
 {
@@ -62,13 +62,14 @@ public:
     base::Result<void> start(hal::AudioCallback& callback) override;
     void stop() override;
     hal::AudioStats stats() const noexcept override;
+    float takeLoad() noexcept override { return load_.take(); }
     bool lost() const noexcept override { return lost_.load(std::memory_order_relaxed); }
 
     // The server's current buffer size (follows the buffer-size callback).
     int bufferFrames() const noexcept { return bufferFrames_.load(std::memory_order_relaxed); }
     // The MIDI ports, when opened with options.midi (null otherwise); shared with the hal::MidiPort that serves them.
     std::shared_ptr<JackMidiPorts> midi() const noexcept { return midi_; }
-    // The full JACK names of our ports ("hdslaveos-sp16:main_L").
+    // The full JACK names of our ports ("driftos:main_L").
     std::vector<std::string> portNames() const;
 
 private:
@@ -96,6 +97,6 @@ private:
     std::atomic<bool> lost_ {false};
     std::atomic<int> bufferFrames_ {0};
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
-    std::atomic<std::uint32_t> loadPermille_ {0};
+    hal::LoadMeter load_;
 };
 } // namespace platform::linux_desktop

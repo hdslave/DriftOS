@@ -2,6 +2,8 @@
 // chunks:
 //
 //   source/original.prj        the file's bytes as read (the exporter writes over it; a later importer reads it)
+//   source/original.prj.sp16x  DriftOS settings rebased onto the stored project for a later import
+//   source/foreign.prj.sp16x   a different app's sidecar, preserved verbatim for package export
 //   source/import-report.json  the MigrationReport
 //   source/import-state        "sha256:<hex>" of the project as imported (its canonical CBOR)
 //
@@ -18,8 +20,10 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace services::interop::sp16
 {
@@ -40,6 +44,15 @@ struct PrjBundleImport
     MigrationReport report;
 };
 
+struct ExportSource
+{
+    std::optional<Node> tree; // absent for a native project
+    std::vector<std::byte> foreignSidecar;
+};
+
+// Only use the source files of the actual import. A different bundle must never supply its extensions.
+Result<ExportSource> readExportSource(const model::Project& project, const fs::path& bundle);
+
 // Reads `prj`, imports it (samples through the stock disk) and writes `bundle` (created or replaced).
 Result<PrjBundleImport> importPrjFile(const fs::path& prj, const fs::path& bundle, const PrjBundleOptions& options = {});
 // The same for a project's bytes already in memory (a package's tree): `file` is the name its origin records;
@@ -53,11 +66,11 @@ std::string projectState(const model::Project& project);
 
 enum class Refresh : std::uint8_t
 {
-    NotImported, // made in freesp16
+    NotImported, // made in DriftOS
     Current,     // imported by this importer (or a newer one)
     ReadOnly,    // opened read-only: not touched
     Edited,      // changed since the import: kept as it is
-    NoOriginal,  // source/original.prj or source/import-state is missing or unreadable: kept as it is
+    NoOriginal,  // source missing, unreadable or different from the original import: kept as it is
     Reimported,  // imported again and saved; `report` is the new import's
 };
 
@@ -70,6 +83,8 @@ struct Refreshed
 // After store::openBundle: re-import an unedited project imported by an older importer (`opened.project` is
 // replaced and the bundle saved). Samples keep the pool entries the first import found ("sp16:<url>" ids); the stock
 // disk is searched only for the others. A failed re-import or save leaves the project and the bundle as they were.
+// A project whose scenes openBundle converted (to the unit's VOLUME and SEND AMOUNT, or OFF SET in 1/48 step) no
+// longer matches its import state: it counts as edited.
 Result<Refreshed> refreshImport(store::OpenedProject& opened, const fs::path& bundle,
                                 const PrjBundleOptions& options = {});
 } // namespace services::interop::sp16

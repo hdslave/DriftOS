@@ -57,7 +57,7 @@ public:
     // The bridge route of a device. `usbInputMask` bit k = USB input k + 1 is used (only the current interface has
     // engine inputs; inputs of other devices by key have no engine slot yet — open).
     bridge::BridgeRoute routeFor(const std::string& device, bool currentInterface, std::uint64_t usbInputMask,
-                                 int deviceInputs, int deviceOutputs) const;
+                                 int deviceInputs, int deviceOutputs, std::uint16_t directAssignments = 0) const;
 
 private:
     std::map<std::string, std::map<int, std::vector<OutputDest>>> outputs_;

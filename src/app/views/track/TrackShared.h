@@ -9,6 +9,7 @@
 
 #include "base/Limits.h"
 
+#include <optional>
 #include <string>
 
 namespace dsp
@@ -23,6 +24,7 @@ class CommandBus;
 namespace model
 {
 struct Project;
+enum class MidiControlMode : std::uint8_t;
 }
 
 namespace app::track
@@ -43,6 +45,9 @@ struct Shared
     // The transport's step in the current pattern (1–length) while it plays the current scene / pattern, else 0;
     // `fraction` = the position inside that step.
     int playStep(int length, float* fraction = nullptr) const noexcept;
+    // BAR MODE (model/BarMode.h): the most steps a pattern plays and shows (64 in 4 BARS), and a pattern's length so.
+    int maxSteps() const noexcept;
+    int playedSteps(int length) const noexcept;
     // The buffer track `track` (0-based) of the current scene plays now (null: no library, nothing loaded yet).
     const dsp::SampleBuffer* buffer(int track) const noexcept;
     // A toast on the shell (none in tests without one).
@@ -50,9 +55,6 @@ struct Shared
     // The screen saver has blanked the screen (nothing drawn is seen: a plug-in's canvas need not render).
     bool screenBlank() const noexcept;
 
-    // SEQUENCE: the bar the step keys address (seq.showBar) and the type step entry writes (seq.triggerType).
-    int shownBar = 0;
-    model::Trig entryType = model::Trig::Full;
     // The effects' key layer (set by registerEffects): MOTION and LFO name FX knobs with it.
     const FxKeys* fx = nullptr;
 };
@@ -68,5 +70,11 @@ void registerSlices(UiRouter&, Shared&);
 void registerLfo(UiRouter&, Shared&);
 void registerTrackMisc(UiRouter&, Shared&); // samples, midi.outChannels
 void registerMidiGuides(UiRouter&, Shared&);
+void registerSynthPresets(UiRouter&, Shared&);
+void assignMidiControl(Shared&, int page, int column, model::MidiControlMode mode, int number,
+                       std::string_view name, std::optional<int> defaultValue = std::nullopt);
 void registerSampling(UiRouter&, Shared&);
+void registerMidiFx(UiRouter&, Shared&); // MIDI FX slots, MIDI FX OFF, FREEZE TO PATTERN (MidiFx.cpp)
+void registerSendHint(UiRouter&, Shared&); // a toast when a SEND AMOUNT modulation cannot be heard (SendHint.cpp)
+void registerTrackLive(UiRouter&, Shared&); // the heard VOLUME, PAN, SEND and PITCH as live values (TrackLive.cpp)
 } // namespace app::track

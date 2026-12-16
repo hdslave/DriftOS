@@ -48,7 +48,8 @@ enum class SwitchOp : std::uint8_t
     Continue,        // flag
     FollowSceneBpm,  // flag
     SongMode,        // flag (project.playArrangement)
-    ArrangerStart,   // value = the arrangement row the song starts from (SHIFT + push, UI-305 / ARR-004)
+    ArrangerStart,   // value = row; flag = start the transport when idle (SHIFT + push)
+    ChainNext,       // scene, pattern: SHIFT + a pattern key, the pattern chain kept (seq::ChainPlayer::setNext)
 };
 
 struct SwitchMsg
@@ -94,9 +95,13 @@ enum class ControlId : std::uint8_t
     RibbonMode,       // value = mod::RibbonMode
     RibbonHold,       // flag
     RibbonApplyTo,    // value = mod::RibbonApplyTo
+    RibbonRepeatZones,    // value = model::ribbon::RepeatZones
+    RibbonRepeatPriority, // value = model::ribbon::RepeatPriority
+    RibbonPitchMode,      // value = model::ribbon::PitchMode (PITCH MODE: BIPOLAR / UP)
     RibbonStrip,      // value = position, flag = contact
     RibbonItemTarget, // a = USER set, b = place, value = the target's ParamId (−1 = none)
     RibbonItemRange,  // a = USER set, b = place, flag = TOP (else BOTTOM), value 0–1
+    RibbonScratchLaw, // flag = Direct (else Velocity)
     SamplingSource,   // value = input code
     SamplingThreshold,
     SamplingLength,   // bars
@@ -118,17 +123,32 @@ enum class ControlId : std::uint8_t
     MidiClockWhileStopped, // flag
     MidiCcResend,         // value = midi_rt::CcResend
     MidiNudgeReset,       // RESET of the sync nudge offset (A p.72)
-    MidiBankProgram,      // send BANK / PROGRAM of the current scene's MIDI tracks now (popup confirm, type change)
+    MidiBankProgram,      // send BANK / PROGRAM of the current MIDI tracks now
+    MidiProgramScope,    // flag = per pattern (otherwise per scene)
+    MidiProjectPrograms, // flag = begin load; finish: a/b = saved selection, value = per-pattern mode
     PreviewGain,          // value = the BROWSE preview's linear gain (PREVIEW VOLUME)
+    PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)
+    SamplingNewProject,   // invalidate capture history at the next audio block
     LiveMode,             // flag = LIVE SAMPLING open (off disarms an armed track)
-    LiveArm,              // a = scene, b = track
+    LiveArm,              // a = scene, b = track, value = the arm's id (1 … 2^24 − 1, exact in a float)
     LiveDisarm,           // Armed → Idle, Recording → stops now
+    LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
     LiveLoopAfterRec,     // flag
+    LiveRetro,            // flag = RETRO: a take is the REC LENGTH that ends at the boundary
     LiveNudge,            // value = frames
     LiveTakeReady,        // a = track, value = the take's liveSeq: its buffer is installed in the track's slot
     LiveUnload,           // a = track: the take left the track (no more loop triggers)
+    Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)
+    Xfade,                // XFADER (freesp16): a = mix::XfField, value
+    MidiInToMidiTracks,   // flag = MIDI IN TO MIDI TRACKS (machine setting): MIDI IN keys play MIDI / AS-1 tracks
+    AftertouchAttack,     // AT ATTACK: value = ms (0 = OFF)
+    AftertouchRelease,    // AT RELEASE of the project: value = ms (−1 = AUTO, 0 = INSTANT)
+    AftertouchPlaceRelease, // an AFTERTOUCH SETTING place's RELEASE: b = place, value = ms (−1 = the project's)
+    MotionLive,           // a = track, b = scene, value = the ParamId being recorded (its lane rests), flag = on
+    MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
+    PatternMasks,         // a = scene, b = pattern, flag = the solo mask (else the mute mask), value = the mask
     Count
 };
 
@@ -156,6 +176,10 @@ enum class InstallKind : std::uint8_t
     FxPlugin,    // fxbank::FxPlugin of (scene, index = FX slot): a PLUGIN slot's hosted effect (plan §10.2)
     TrackExchange, // bridge::TrackExchange: two tracks of a scene exchanged, with the scene's image, patterns and
                    // motion sets, all applied in one block (TRACK SETTING swap)
+    WaveTable,     // voice::wave::WaveTableRef of (scene, index = track): TIME STRETCH WAVE's table, null = none
+    FxSpare,       // fx::EffectBase prepared for (scene = insert FX slot, index = type): its RING spare
+    LiveSample,    // Sample while the sounding take stays alive until its next loop retrigger
+    FxSettings,    // one fxbank::FxSlotSettings of (scene, index = FX slot), copied and retired
 };
 
 struct InstallMsg
@@ -164,8 +188,16 @@ struct InstallMsg
     std::uint8_t scene = 0, index = 0;
     const void* object = nullptr;
     void (*destroy)(const void*) noexcept = nullptr; // frees `object` off the audio thread (null for samples)
+    float sampleBpm = 0; // install together with the sample, 0 = estimate from length
 };
 
-using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg>;
+// Change the armed actions as a unit. Tracks outside changed keep their actions.
+struct MuteArmMsg
+{
+    std::uint16_t changed = 0, mute = 0, unmute = 0;
+    bool toPattern = false; // MUTE / SOLO MEMORY = PATTERN: they land in the playing pattern's mutes (MuteLayers.h)
+};
+
+using EngineMsg = std::variant<ParamMsg, LfoDestMsg, TransportCmd, SwitchMsg, FxMsg, ControlMsg, InstallMsg, MuteArmMsg>;
 static_assert(std::is_trivially_copyable_v<EngineMsg>);
 } // namespace engine::bridge

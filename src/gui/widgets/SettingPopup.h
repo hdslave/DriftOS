@@ -33,7 +33,7 @@ public:
 
 private:
     void push();
-    void back();
+    void back() override;
     void turn(int detents, bool fine);
     std::string_view valueText(const SettingRow&, char* buf, int n) const;
 

@@ -4,6 +4,8 @@
 // document unsaved, so the next save carries the new id. SELECT PLUGIN and a preset load are the user's: undo steps.
 #pragma once
 
+#include "model/Track.h"
+
 #include <string>
 #include <string_view>
 
@@ -23,6 +25,12 @@ bool setTrackPlugin(edit::CommandBus& bus, int scene, int track, const std::stri
 // the bundled preset it came from (Track::plugin.preset; "" = none), one undo step. Undo brings back the state the
 // project named before: the host records the live state with recordPluginState just before. False when (scene,
 // track) is out of range, holds no plug-in, or already names both. `label`: a literal.
+// `mark`: the preset the screens name (model::PresetMark; null = kept).
 bool setTrackPreset(edit::CommandBus& bus, int scene, int track, const std::string& stateId,
-                    const std::string& presetRef, std::string_view label = "LOAD PRESET");
+                    const std::string& presetRef, std::string_view label = "LOAD PRESET",
+                    const model::PresetMark* mark = nullptr);
+// The preset the track's plug-in names now (after SAVE PRESET or a rename), one undo step. False when unchanged or
+// there is no plug-in.
+bool setTrackPresetMark(edit::CommandBus& bus, int scene, int track, const model::PresetMark& mark,
+                        std::string_view label = "SAVE PRESET");
 } // namespace domain::plugins

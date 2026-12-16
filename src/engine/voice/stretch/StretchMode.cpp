@@ -30,6 +30,8 @@ StretchPlan planFor(StretchMode mode, double projectBpm, double sampleBpm, float
     switch (mode)
     {
         case StretchMode::Off:
+        case StretchMode::Grain: // the play position moves at the pitch rate, as OFF
+        case StretchMode::Wave:  // the oscillator plays at the pitch rate
         {
             const float c = cents < -kOffMaxCents ? -kOffMaxCents : (cents > kOffMaxCents ? kOffMaxCents : cents);
             p.rate = std::exp2(static_cast<double>(c) / 1200.0);
@@ -38,6 +40,7 @@ StretchPlan planFor(StretchMode mode, double projectBpm, double sampleBpm, float
         case StretchMode::Resample:
             p.rate = known ? project / sampleBpm : 1.0;
             break;
+        case StretchMode::TwoBand:
         case StretchMode::MasterTempo:
         {
             const float m = kMasterTempoMaxCents;

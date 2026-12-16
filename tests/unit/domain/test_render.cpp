@@ -5,6 +5,7 @@
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
+#include "model/LfoLaw.h"
 #include "model/Project.h"
 
 #include <catch_amalgamated.hpp>
@@ -45,9 +46,9 @@ std::unique_ptr<model::Project> project()
     return p;
 }
 
-Rendered run(const model::Project& p, const Job& job, const Burst& b)
+Rendered run(const model::Project& p, const Job& job, const Burst& b, float bpm = 0.0f)
 {
-    OfflineRender r(p, job, [&](int s, int t) { return s == 0 && t == 0 ? b.buffer : nullptr; });
+    OfflineRender r(p, job, [&](int s, int t) { return RenderSample {s == 0 && t == 0 ? b.buffer : nullptr, bpm}; });
     int guard = 0;
     while (r.step(256) && ++guard < 100000)
     {
@@ -99,6 +100,50 @@ TEST_CASE("render: a stem hears only its track")
     CHECK(peak(run(*p, job, b).left, 0, 3000) > 0.05f);
     job.track = 1;
     CHECK(peak(run(*p, job, b).left, 0, 88200) < 1e-6f);
+}
+
+TEST_CASE("render: a muted track's stem repeats the same step LFO decisions", "[step-lfo]")
+{
+    Burst b(2000);
+    auto p = project();
+    auto& t = p->scenes[0].tracks[0];
+    t.mute = true; // stem isolation overrides mixer mute, but keeps the sequencer's decisions
+    t.seq.probability = 0;
+    t.lfo.triggerMode = model::LfoTriggerMode::Free;
+    t.lfo.sync = true;
+    t.lfo.speed = static_cast<double>(model::lfo::syncDivisionKnob(8)); // eight steps
+    t.lfo.shape = model::LfoShape::Square;
+    t.lfo.destination = "track.mute";
+    t.lfo.depth = 127;
+    t.lfo.destination2 = "seq.probability";
+    t.lfo.depth2 = -64;
+    Job job;
+    job.source = Source::Track;
+    job.track = 0;
+    const auto a = run(*p, job, b);
+    CHECK(peak(a.left, 0, 3000) < 1e-4f);
+    CHECK(peak(a.left, 22050, 25000) > 0.05f);
+    CHECK(peak(a.left, 44100, 47000) < 1e-4f);
+    CHECK(peak(a.left, 66150, 69000) > 0.05f);
+    const auto again = run(*p, job, b);
+    CHECK(a.left == again.left);
+    CHECK(a.right == again.right);
+}
+
+TEST_CASE("render: a physical output stem follows the scene's routing")
+{
+    Burst b(2000);
+    auto p = project();
+    auto& scene = p->scenes[0];
+    scene.routing.assignMode = model::AssignMode::EightChannel;
+    scene.tracks[0].output = model::OutputAssign::Out56;
+    Job job;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
+    job.output = Output::Out56;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) > 0.05f);
+    CHECK(fileFor(".", "Kit", job).filename() == "Kit_01_01_OUT5-6_1.wav");
+    job.output = Output::Out78;
+    CHECK(peak(run(*p, job, b).left, 0, 3000) == 0.0f);
 }
 
 TEST_CASE("render: the arrangement until the song stops")
@@ -206,4 +251,42 @@ TEST_CASE("render: TO TRACK puts the files on the free SAMPLE tracks, one undo s
     // Not enough free tracks: refused.
     std::vector<model::SampleRef> many(free.size() + 1, refs[0]);
     CHECK_FALSE(placeOnTracks(bus.project(), 1, many));
+}
+
+TEST_CASE("render: STRETCH ENGINE applies to MASTER TEMPO, TWO BAND stays per track", "[stretch]")
+{
+    Burst b(33075);
+    auto* samples = dsp::writableChannel(b.buffer, 0);
+    for (int i = 0; i < b.buffer->frames; ++i)
+        samples[i] = 0.5f * std::sin(static_cast<float>(i) * 0.01f);
+    auto p = project();
+    p->scenes[0].patterns[0].length = 4;
+    auto& playback = p->scenes[0].tracks[0].playback;
+    playback.stretch = model::StretchMode::MasterTempo;
+    playback.pitchCents = 700;
+    Job job;
+    job.stretchBackend = "two-band";
+    const auto global = run(*p, job, b);
+    CHECK(peak(global.left, 1000, 15000) > 0.05f);
+    job.stretchBackend = "none";
+    const auto resampled = run(*p, job, b);
+    CHECK_FALSE(global.left == resampled.left);
+    playback.stretch = model::StretchMode::TwoBand;
+    CHECK((run(*p, job, b).left == global.left));
+}
+
+TEST_CASE("render: TWO BAND uses the source tempo with the sample", "[stretch]")
+{
+    Burst b(22050);
+    auto p = project();
+    auto& scene = p->scenes[0];
+    scene.patterns[0].length = 12;
+    for (int step : {4, 8})
+        scene.patterns[0].cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Off;
+    scene.tracks[0].playback.stretch = model::StretchMode::TwoBand;
+    // At 120 BPM a half-second source tagged 180 lasts 0.75 s. Tagged 90 it lasts 0.375 s.
+    const auto longer = run(*p, Job {}, b, 180.0f);
+    const auto shorter = run(*p, Job {}, b, 90.0f);
+    CHECK(peak(longer.left, 24000, 30000) > 0.05f);
+    CHECK(peak(shorter.left, 24000, 30000) < 0.001f);
 }

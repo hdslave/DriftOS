@@ -1,5 +1,5 @@
 // The THEME skins on whole frames (gui/theme/Skin.h, resources/design/app-tokens.json): UTILITY › DISPLAY › THEME
-// offers them (HDSLAVE, SP-16 CLASSIC) and the frame follows at once; HOME or the pads, a TRACK MENU and a popup are
+// offers them (DRIFTOS, SP-16 CLASSIC) and the frame follows at once; HOME or the pads, a TRACK MENU and a popup are
 // drawn with the skin's tokens, its geometry and its artwork. The checks read the frame's commands (which colour,
 // where, which image) and, for the artwork, the rendered pixels at the unit's 800 × 480.
 #include "snapshot/Fixture.h"
@@ -7,6 +7,8 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/utility/SettingsList.h"
+#include "gui/widgets/EnvelopeEditor.h"
+#include "gui/widgets/Meter.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -73,35 +75,26 @@ const DrawCmd* textCmd(const gui::DrawList& dl, std::string_view text)
             return &d;
     return nullptr;
 }
-// No rounded rectangle except circles (indicator dots, round knobs): the HDSLAVE panel is square-cornered.
-bool squareCorners(const gui::DrawList& dl)
+bool hasRoundedFace(const gui::DrawList& dl, gui::RectF r, float radius)
 {
-    for (const auto& d : dl.commands())
-        if ((d.op == DrawCmd::Op::Fill || d.op == DrawCmd::Op::Stroke) && d.radius > 0 &&
-            ! (d.rect.w == d.rect.h && 2 * d.radius >= d.rect.w))
-            return false;
-    return true;
-}
-// The pad tiles of the SP-16 Classic grid the HDSLAVE skin draws on (track 1 bottom left).
-constexpr gui::RectF classicPad(int track)
-{
-    return {29.0f + 282 * static_cast<float>((track - 1) % 4), 173.0f + 112 * static_cast<float>(3 - (track - 1) / 4),
-            272, 102};
+    return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+                       { return c.op == DrawCmd::Op::Fill && same(c.rect, r) && c.radius == radius; });
 }
 } // namespace
 
-TEST_CASE("snapshot.theme: a fresh start is HDSLAVE; a saved THEME is kept", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept", "[snapshot][theme]")
 {
     {
         snapshot::ShellFixture fx(false); // nothing saved: the setting's default
-        CHECK(fx.values.get("ui.theme", 0) == 2);
-        CHECK(fx.shell->state().skin == Skin::Hdslave);
+        CHECK(fx.values.get("ui.theme", 0) == 3);
+        CHECK(fx.shell->state().skin == Skin::Classic);
         const auto& dl = fx.settle();
         REQUIRE_FALSE(dl.commands().empty());
-        CHECK(dl.commands()[0].argb == gui::tokens::hdslave.bg);
-        CHECK(imageAt(dl, L::canvas) != nullptr);
+        CHECK(dl.commands()[0].argb == gui::tokens::classic.bg);
+        CHECK(imageAt(dl, L::canvas) == nullptr);
     }
-    for (const auto& [saved, skin] : {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}})
+    for (const auto& [saved, skin] :
+         {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS}})
     {
         snapshot::ShellFixture fx(false);
         fx.values.set("ui.theme", 0, saved);
@@ -119,10 +112,10 @@ TEST_CASE("snapshot.theme: a fresh start is HDSLAVE; a saved THEME is kept", "[s
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
-    CHECK(textCmd(fx.settle(), "HDSLAVE") != nullptr);
+    CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
 }
 
-TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once", "[snapshot][theme]")
 {
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx; // a saved DARK
@@ -136,24 +129,24 @@ TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once",
     CHECK(images(fx.dl) == 0);
 
     push(fx);                                        // edit THEME
-    send(fx, Kind::Turn, hal::Control::Selector, 2); // DARK → LIGHT → HDSLAVE, live
-    CHECK(fx.shell->state().skin == Skin::Hdslave);
+    send(fx, Kind::Turn, hal::Control::Selector, 2); // DARK → LIGHT → DRIFTOS, live
+    CHECK(fx.shell->state().skin == Skin::DriftOS);
     push(fx); // commit
     CHECK(fx.values.get("ui.theme", 0) == 2);
-    REQUIRE(fx.shell->state().skin == Skin::Hdslave);
+    REQUIRE(fx.shell->state().skin == Skin::DriftOS);
     const auto& dl = fx.settle();
-    REQUIRE(textCmd(dl, "HDSLAVE") != nullptr); // the row shows the choice
+    REQUIRE(textCmd(dl, "DRIFTOS") != nullptr); // the row shows the choice
     const auto cmds = dl.commands();
     REQUIRE(cmds.size() > 2);
     CHECK(cmds[0].op == DrawCmd::Op::Fill);
-    CHECK(cmds[0].argb == gui::tokens::hdslave.bg);
+    CHECK(cmds[0].argb == gui::tokens::driftos.bg);
     // The backdrop straight after the background: the whole canvas, one 800 × 480 picture.
     REQUIRE(cmds[1].op == DrawCmd::Op::Image);
     CHECK(same(cmds[1].rect, L::canvas));
     REQUIRE(cmds[1].image != nullptr);
     CHECK(cmds[1].image->width == 800);
     CHECK(cmds[1].image->height == 480);
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, {16, 58, 126, 78}, gui::tokens::radiusM));
 
     push(fx);
     send(fx, Kind::Turn, hal::Control::Selector, -2); // back to DARK
@@ -163,36 +156,45 @@ TEST_CASE("snapshot.theme: THEME offers HDSLAVE, and the frame follows at once",
     CHECK(images(fx.settle()) == 0);
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks and the Classic grid",
+TEST_CASE("snapshot.theme: DRIFTOS draws HOME on its backdrop with its own inks and the shared pad grid",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->state().skin = Skin::DriftOS;
     fx.shell->selectTrack(1);
     const auto& dl = fx.settle();
     REQUIRE(fx.shell->current().id == "home");
-    const auto& p = gui::tokens::hdslave;
+    const auto& p = gui::tokens::driftos;
     const auto* flare = imageAt(dl, L::canvas);
     REQUIRE(flare != nullptr);
 
-    // The pads on the Classic grid, square, surface-2 (track 1 has a sample); track 1's plate in HDSLAVE's first ink.
-    CHECK(hasFill(dl, classicPad(1), p.surface2));
-    CHECK(hasFill(dl, classicPad(16), gui::theme::withOpacity(p.surface2, 0.76f))); // an empty pad lets the backdrop in
-    CHECK(hasFillColour(dl, 0xFFD398FFu));
-    CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
-    // The selected pad carries the selection print, a crop at panel resolution (272 × 102 lpx = 170 × 64 px).
-    const auto* print = imageAt(dl, classicPad(1));
+    // Only a loaded pad has a solid number plate. Empty pads let the backdrop through.
+    const auto pad = L::trackTile(1);
+    const auto empty = L::trackTile(16);
+    CHECK(hasFill(dl, pad, p.surface2));
+    CHECK(hasFill(dl, empty, gui::theme::withOpacity(p.surface1, 0.76f)));
+    CHECK(hasFill(dl, {pad.x + 16, pad.y + 12, 32, 28}, gui::theme::trackColour(p, 1)));
+    CHECK(gui::theme::trackColour(p, 1) == 0xFFFF8B7Fu);
+    const gui::RectF outline{empty.x + 16, empty.y + 12, 32, 28};
+    const auto cmds = dl.commands();
+    CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
+                      { return d.op == DrawCmd::Op::Stroke && same(d.rect, outline); }));
+    CHECK_FALSE(hasRoundedFace(dl, outline, gui::tokens::radiusS));
+    // The selected pad carries the selection print at native panel resolution.
+    const auto* print = imageAt(dl, {pad.x + 3.2f, pad.y + 3.2f, pad.w - 6.4f, pad.h - 6.4f});
     REQUIRE(print != nullptr);
-    CHECK(print->width == 170);
-    CHECK(print->height == 64);
-    // The knob strip's wash: one 800 × 90 image over the whole strip.
+    CHECK(print->width == 166);
+    CHECK(print->height == 66);
+    // The knob strip's wash: one 800 × 75 image over the whole strip.
     const auto* wash = imageAt(dl, L::knobStrip);
     REQUIRE(wash != nullptr);
     CHECK(wash->width == 800);
-    CHECK(wash->height == 90);
+    CHECK(wash->height == 75);
     // The Classic header: PROJECT's key in the stock display's place, the ARRANGER key a note on a staff.
     CHECK(hasFill(dl, {29, 58, 113, 78}, p.surface2));
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, {29, 58, 113, 78}, gui::tokens::radiusM));
+    CHECK(hasRoundedFace(dl, pad, gui::tokens::radiusM));
+    CHECK(hasRoundedFace(dl, empty, gui::tokens::radiusM));
 
     // On the unit's 800 × 480 the gap between two pads shows the backdrop's own pixel, the wash its own.
     const auto image = snapshot::render(dl, 800, 480);
@@ -202,24 +204,48 @@ TEST_CASE("snapshot.theme: HDSLAVE draws HOME on its backdrop with its own inks 
     CHECK(image.px[static_cast<std::size_t>(gy * 800 + gx)] == at(*flare, gx, gy));
     CHECK(at(*flare, gx, gy) != (p.bg & 0x00FFFFFFu));
     const int wy = 470, wx = 400; // in the strip, clear of its readouts' text
-    CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 390));
+    CHECK(image.px[static_cast<std::size_t>(wy * 800 + wx)] == at(*wash, wx, wy - 405));
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
+TEST_CASE("snapshot.theme: DRIFTOS keeps large track names on both pad grids", "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->state().skin = Skin::DriftOS;
+    for (const std::string_view screen : {"home", "trackSetting"})
+    {
+        CAPTURE(screen);
+        if (screen != "home")
+            REQUIRE(fx.shell->open(screen));
+        const auto& dl = fx.settle();
+        for (const auto label : {"Kick_01", "MIDI CH.10"})
+        {
+            CAPTURE(label);
+            const auto* name = textCmd(dl, label);
+            REQUIRE(name != nullptr);
+            CHECK(name->style == gui::TextStyleId::Value);
+            CHECK(name->textClip.active());
+        }
+    }
+}
+
+TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on the backdrop", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::DriftOS;
     REQUIRE(fx.shell->open("track.menu"));
     const auto& dl = fx.settle();
     REQUIRE(fx.shell->current().id == "track.menu");
-    const auto& p = gui::tokens::hdslave;
+    const auto& p = gui::tokens::driftos;
     CHECK(imageAt(dl, L::canvas) != nullptr);
-    const gui::RectF frame {16, 152, 1248, 456};
-    CHECK(hasFill(dl, frame, p.bg)); // the Classic geometry: the frame's inside in bg, square
+    const gui::RectF frame {16, 152, 1248, 472};
+    CHECK(hasFill(dl, frame, p.bg));
     const auto cmds = dl.commands();
-    CHECK(std::any_of(
-        cmds.begin(), cmds.end(), [&](const DrawCmd& d)
-        { return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) && d.argb == 0xFFD398FFu && d.radius == 0; }));
+    CHECK(std::any_of(cmds.begin(), cmds.end(),
+                      [&](const DrawCmd& d)
+                      {
+                          return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) &&
+                                 d.argb == gui::theme::trackColour(p, 1) && d.radius == gui::tokens::radiusL;
+                      }));
     CHECK(imageAt(dl, L::knobStrip) != nullptr);
     // The focused module card is printed with the selection ink: an image inside the frame other than the strip's.
     CHECK(std::any_of(cmds.begin(), cmds.end(),
@@ -229,18 +255,18 @@ TEST_CASE("snapshot.theme: HDSLAVE draws the TRACK MENU in the track's ink on th
                                  d.rect.bottom() <= frame.bottom() && d.image != nullptr && d.image->stride == 800 &&
                                  d.image->height < 160;
                       }));
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, frame, gui::tokens::radiusL));
 }
 
-TEST_CASE("snapshot.theme: HDSLAVE draws a modal popup with its title band, square, over its scrim",
+TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band and rounded rim over its scrim",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = Skin::Hdslave;
+    fx.shell->state().skin = Skin::DriftOS;
     REQUIRE(fx.shell->open("bpmQuantize"));
     const auto& dl = fx.settle();
-    const auto& p = gui::tokens::hdslave;
-    CHECK(hasFill(dl, L::canvas, p.overlay));      // the scrim in the HDSLAVE overlay
+    const auto& p = gui::tokens::driftos;
+    CHECK(hasFill(dl, L::canvas, p.overlay));      // the scrim in the DRIFTOS overlay
     CHECK(hasFill(dl, L::modalPanel, p.surface1)); // the body
     CHECK(hasFill(dl, {L::modalPanel.x, L::modalPanel.y, L::modalPanel.w, L::modalTitleH}, p.surface3));
     const auto* title = textCmd(dl, "BPM/QUANTIZE");
@@ -251,7 +277,27 @@ TEST_CASE("snapshot.theme: HDSLAVE draws a modal popup with its title band, squa
     const auto* tap = textCmd(dl, "TAP");
     REQUIRE(tap != nullptr);
     CHECK(tap->style == gui::TextStyleId::ValueL); // TAP's own large key
-    CHECK(squareCorners(dl));
+    CHECK(hasRoundedFace(dl, L::modalPanel, gui::tokens::radiusL));
+}
+
+TEST_CASE("snapshot.theme: LIGHT uses a white TAP key between flashes", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::Light;
+    REQUIRE(fx.shell->open("bpmQuantize"));
+    const auto& p = gui::tokens::lightContrast;
+    constexpr gui::RectF key{120, 164, 336, 160};
+    CHECK(hasFill(fx.settle(), key, p.surface2));
+    hal::ControlEvent tap;
+    tap.kind = Kind::Press;
+    tap.control = hal::Control::ExtTap;
+    fx.shell->dispatch(tap, fx.now);
+    fx.dl.clear();
+    fx.shell->frame(fx.dl, fx.now + 10);
+    CHECK(hasFill(fx.dl, key, p.accent));
+    CHECK(hasFill(fx.settle(), key, p.surface2));
+    fx.shell->state().syncBadge = "MIDI";
+    CHECK(hasFill(fx.settle(), key, p.surface1));
 }
 
 TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at once", "[snapshot][theme]")
@@ -261,7 +307,7 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
     REQUIRE(fx.shell->open("utility.display"));
     fx.settle();
     push(fx);
-    send(fx, Kind::Turn, hal::Control::Selector, 3); // DARK → LIGHT → HDSLAVE → SP-16 CLASSIC
+    send(fx, Kind::Turn, hal::Control::Selector, 3); // DARK → LIGHT → DRIFTOS → SP-16 CLASSIC
     push(fx);
     CHECK(fx.values.get("ui.theme", 0) == 3);
     REQUIRE(fx.shell->state().skin == Skin::Classic);
@@ -276,7 +322,33 @@ TEST_CASE("snapshot.theme: THEME offers SP-16 CLASSIC, and the frame follows at 
     CHECK(hasFill(dl, L::statusRow, gui::tokens::classic.surface1));
 }
 
-TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with saturated track strips",
+TEST_CASE("snapshot.theme: TRACK SETTING draws all pads at the HOME bounds", "[snapshot][theme]")
+{
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = skin;
+        const auto checkPads = [&]
+        {
+            const auto& dl = fx.settle();
+            const auto& p = gui::theme::palette(skin);
+            for (int track = 1; track <= base::kTracks; ++track)
+            {
+                CAPTURE(track);
+                const auto& summary = fx.shell->state().tracks[static_cast<std::size_t>(track - 1)];
+                const auto fill = p.driftos && ! summary.hasContent ? gui::theme::withOpacity(p.surface1, 0.76f)
+                                                                  : p.surface2;
+                CHECK(hasFill(dl, L::trackTile(track), fill));
+            }
+        };
+        checkPads();
+        REQUIRE(fx.shell->open("trackSetting"));
+        checkPads();
+    }
+}
+
+TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated track strips",
           "[snapshot][theme]")
 {
     snapshot::ShellFixture fx;
@@ -286,9 +358,9 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with
     const auto& dl = fx.settle();
     const auto& p = gui::tokens::classic;
     CHECK(images(dl) == 0);
-    // The header's PROJECT/BACK key and the pads in the stock display's places, square-ish (radius 2).
+    // The header's PROJECT/BACK key and pad faces have radius 2.
     const auto cmds = dl.commands();
-    const auto pad = classicPad(1);
+    const auto pad = L::trackTile(1);
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, {29, 58, 113, 78}) && d.radius == 2; }));
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
@@ -300,11 +372,10 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the pads on the stock layout with
     const auto img = snapshot::render(dl, 800, 480);
     const auto pixel = [&](int x, int y) { return img.px[static_cast<std::size_t>(y * img.w + x)]; };
     const auto ring = p.text1 & 0xffffffu;
-    CHECK(pixel(22, 319) == ring);
-    CHECK(pixel(182, 375) == ring);
-    CHECK(pixel(186, 380) != ring);
-    CHECK(pixel(170, 380) == ring);
-    CHECK_FALSE(hasFill(dl, L::trackTile(1), p.surface2)); // not the token grid
+    CHECK(pixel(22, 325) == ring);
+    CHECK(pixel(187, 370) == ring);
+    CHECK(pixel(186, 392) != ring);
+    CHECK(pixel(170, 392) == ring);
 }
 
 TEST_CASE("snapshot.theme: Classic stretch labels keep side padding on HOME", "[snapshot][theme]")
@@ -377,7 +448,7 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
     for (int t = 1; t <= 16; ++t)
     {
         CAPTURE(t);
-        const int x = 18 + 176 * ((t - 1) % 4), y = 108 + 70 * (3 - (t - 1) / 4);
+        const int x = 18 + 176 * ((t - 1) % 4), y = 96 + 76 * (3 - (t - 1) / 4);
         const auto& track = tracks[t - 1];
         const bool sample = track.typeBadge == "SMPL";
         checkLetters(x + 8, y + 9, 18, std::to_string(t));
@@ -397,24 +468,25 @@ TEST_CASE("snapshot.theme: Classic HOME repeats the same pixel spacing on every 
         CHECK(pixel(x + 10, y + 26) == face);
         if (t == 1) // The active meter keeps two clear rows above the selected pad's bottom outline.
         {
-            CHECK(pixel(x + 10, y + 57) == pixel(x + 10, y + 10));
-            CHECK(pixel(x + 10, y + 58) == pixel(x + 10, y + 10));
-            CHECK(pixel(x + 10, y + 59) == face);
-            CHECK(pixel(x + 10, y + 60) == face);
+            const auto green = gui::Meter::trackLevelColour(gui::theme::palette(Skin::Classic), track.levelDb);
+            CHECK(pixel(x + 10, y + 63) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, y + 64) == (green & 0xffffffu));
+            CHECK(pixel(x + 10, y + 65) == face);
+            CHECK(pixel(x + 10, y + 66) == face);
         }
         for (int gap = 0; gap < 6; ++gap)
         {
             if ((t - 1) % 4 != 3)
                 CHECK(pixel(x + 170 + gap, y + 30) == background);
             if (t > 4)
-                CHECK(pixel(x + 80, y + 64 + gap) == background);
+                CHECK(pixel(x + 80, y + 70 + gap) == background);
         }
         const int other = t == 1 ? 2 : 1;
         fx.shell->selectTrack(other);
         tap(x + 170, y + 32);
-        tap(x + 85, y + 64);
+        tap(x + 85, y + 70);
         CHECK(fx.shell->state().selectedTrack == other);
-        tap(x + 169, y + 63);
+        tap(x + 169, y + 69);
         CHECK(fx.shell->state().selectedTrack == t);
     }
 }
@@ -435,7 +507,7 @@ TEST_CASE("snapshot.theme: Classic HOME scrolls a full sample title beside its t
     };
     const auto& dl = frame(0);
     const auto image = snapshot::render(dl, 800, 480);
-    CHECK(image.px[(318 + 30) * image.w + 18 + 8] == (gui::tokens::classic.surface2 & 0xffffffu));
+    CHECK(image.px[(324 + 30) * image.w + 18 + 8] == (gui::tokens::classic.surface2 & 0xffffffu));
     const auto* take = textCmd(dl, "UNSAVED TAKE");
     REQUIRE(take != nullptr);
     REQUIRE(take != dl.commands().data());
@@ -580,14 +652,15 @@ TEST_CASE("snapshot.theme: Classic HOME balances track type labels and gives MID
     }
     const auto* name = textCmd(dl, "MIDI CH.10");
     REQUIRE(name != nullptr);
-    CHECK(name->tracking > 0);
+    CHECK(name->style == gui::TextStyleId::ClassicTitle);
+    CHECK(name->tracking == 0);
 
     const std::string longName(120, 'W');
     fx.shell->state().tracks[9].name = longName;
     const auto* renamed = textCmd(fx.settle(), longName);
     REQUIRE(renamed != nullptr);
     REQUIRE(renamed->textClip.active());
-    CHECK(renamed->textClip.right - renamed->textClip.left <= classicPad(10).w - 24);
+    CHECK(renamed->textClip.right - renamed->textClip.left <= L::trackTile(10).w - 24);
 }
 
 TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with its square faces", "[snapshot][theme]")
@@ -598,7 +671,7 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
         fx.shell->state().skin = Skin::Classic;
         REQUIRE(fx.shell->open("track.menu"));
         const auto& dl = fx.settle();
-        const gui::RectF frame {16, 152, 1248, 456};
+        const gui::RectF frame {16, 152, 1248, 472};
         const auto cmds = dl.commands();
         CHECK(std::any_of(
             cmds.begin(), cmds.end(), [&](const DrawCmd& d)
@@ -614,10 +687,171 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
     CHECK(hasFill(dl, L::canvas, p.overlay));
     CHECK(hasFill(dl, L::modalPanel, p.surface1)); // the panel: a key face, no drop shadow
     CHECK(hasFill(dl, {L::modalPanel.x, L::modalPanel.y, L::modalPanel.w, L::modalTitleH}, p.accentWeak)); // title band
-    // BPM/QUANTIZE centres its title over the band in the band's own colour (no darker patch).
-    CHECK(hasFill(dl, {L::modalPanel.x + 12, L::modalPanel.y + 8, 360, 40}, p.accentWeak));
+    const auto* title = textCmd(dl, "BPM/QUANTIZE");
+    REQUIRE(title != nullptr);
+    CHECK(title->align == gui::Align::Left);
     const auto cmds = dl.commands();
     CHECK(std::none_of(
         cmds.begin(), cmds.end(), [&](const DrawCmd& d)
         { return d.op == DrawCmd::Op::Fill && d.argb == gui::theme::withOpacity(gui::tokens::elevation2Shadow, 1); }));
+}
+
+TEST_CASE("snapshot.theme: rounded HOME pads share number plates and visible edges", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    const auto skin = GENERATE(Skin::Light, Skin::Dark, Skin::DriftOS);
+    fx.shell->state().skin = skin;
+    const auto& p = gui::theme::palette(skin);
+    const auto& dl = fx.settle();
+    for (int t = 1; t <= base::kTracks; ++t)
+    {
+        CAPTURE(t);
+        const auto r = L::trackTile(t);
+        const gui::RectF edge{r.x + 0.8f, r.y + 0.8f, r.w - 1.6f, r.h - 1.6f};
+        const bool loaded = fx.shell->state().tracks[t - 1].hasContent;
+        if (loaded || skin != Skin::DriftOS)
+            CHECK(hasFill(dl, r, p.surface2));
+        CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+        {
+            return c.op == DrawCmd::Op::Stroke && c.argb == p.border && same(c.rect, edge) &&
+                   c.radius == gui::tokens::radiusM - 0.8f;
+        }));
+        const auto number = std::find_if(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+        {
+            return c.op == DrawCmd::Op::Text && c.rect.x == r.x + 32 && c.rect.y > r.y + 12 && c.rect.y < r.y + 40 &&
+                   dl.textOf(c) == std::to_string(t);
+        });
+        REQUIRE(number != dl.commands().end());
+        CHECK(number->argb == (loaded ? gui::theme::trackLabelInk(p) : p.text1));
+        const gui::RectF plate{r.x + 16, r.y + 12, 32, 28};
+        const auto op = loaded ? DrawCmd::Op::Fill : DrawCmd::Op::Stroke;
+        CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const DrawCmd& c)
+                          { return c.op == op && same(c.rect, plate); }));
+    }
+}
+
+TEST_CASE("snapshot.theme: simultaneous attack and hold have separate touch areas", "[snapshot][theme]")
+{
+    using Editor = gui::EnvelopeEditor;
+    gui::EnvelopeModel m;
+    m.holdInf = false;
+    m.holdS = m.attackS = 0.25f;
+    const auto attack = Editor::handleRect(m, 0);
+    const auto hold = Editor::handleRect(m, 1);
+    CHECK(attack.bottom() + Editor::kHandleMargin <= hold.y - Editor::kHandleMargin);
+    m.holdS = 0.75f;
+    CHECK(attack.y == Editor::handleRect(m, 1).y);
+}
+
+TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; OFF shortens long names",
+          "[snapshot][theme]")
+{
+    const auto* s = gui::screens::utility::findSetting("ui.scrollNames");
+    REQUIRE(s != nullptr);
+    CHECK(s->column.label == "SCROLL NAMES");
+    CHECK(s->defaultValue == 1.0f);
+    for (const auto skin : {Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        snapshot::ShellFixture fx;
+        fx.shell->state().skin = skin;
+        auto& sample = fx.shell->state().tracks[0];
+        sample.name = "Analog percussion overdub from the second rehearsal.wav";
+        const double start = fx.now;
+        const auto frame = [&](double elapsed) -> const gui::DrawList&
+        {
+            fx.dl.clear();
+            fx.shell->frame(fx.dl, start + elapsed);
+            return fx.dl;
+        };
+        const auto* title = textCmd(frame(0), sample.name);
+        REQUIRE(title != nullptr); // whole, clipped to the tile
+        CHECK(title->textClip.active());
+        CHECK(title->marquee);
+        CHECK(title->scrollPixels == 0); // the hold at the start
+        title = textCmd(frame(1801), sample.name);
+        REQUIRE(title != nullptr);
+        CHECK(title->scrollPixels > 0);
+        CHECK(fx.dl.scrollingText());
+
+        fx.values.set("ui.scrollNames", 0, 0); // OFF: shortened in the middle, still
+        const auto& off = frame(1900);
+        CHECK(textCmd(off, sample.name) == nullptr);
+        CHECK_FALSE(off.scrollingText());
+        CHECK(std::any_of(off.commands().begin(), off.commands().end(), [&](const DrawCmd& c) {
+            const auto t = off.textOf(c);
+            return c.op == DrawCmd::Op::Text && t.starts_with("An") && t.ends_with(".wav") &&
+                   t.find("\xE2\x80\xA6") != t.npos;
+        }));
+    }
+}
+
+// The GPU backend redraws a scrolling name over the stored screen. The selected tile's outline surrounds its name
+// without covering it, so the renderer can keep using the stored screen while the name moves.
+TEST_CASE("snapshot.theme: HOME scrolls only the selected track name over the stored screen",
+          "[snapshot][theme]")
+{
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic);
+    CAPTURE(static_cast<int>(skin));
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = skin;
+    REQUIRE(state.selectedTrack == 1);
+    const gui::TextScrollCadence cadence(60.0);
+    const auto draw = [&](std::uint64_t opportunity)
+    {
+        fx.dl.clear();
+        fx.shell->frame(fx.dl, fx.now + static_cast<double>(opportunity) * 1000.0 / 60.0, 0.625f,
+                        cadence.atFrame(opportunity));
+        return snapshot::namesOnTop(fx.dl);
+    };
+    auto& selected = state.tracks[0];
+    selected.hasContent = true;
+    selected.name = "Analog percussion overdub from the second rehearsal.wav";
+    auto names = draw(0);
+    const auto* name = textCmd(fx.dl, selected.name);
+    REQUIRE(name != nullptr);
+    CHECK(name->marquee);
+    REQUIRE(names.names >= 1);
+    CHECK(names.outlined == (skin != Skin::Classic)); // the outline this test is about (Classic draws a cursor)
+    CHECK(names.onTop == names.names);
+
+    // Even when every name overflows, only the selected name moves.
+    constexpr std::string_view otherName =
+        "Long sample name from a different recording session with a separate take number and microphone.wav";
+    for (std::size_t i = 1; i < state.tracks.size(); ++i)
+    {
+        state.tracks[i].hasContent = true;
+        state.tracks[i].name = otherName;
+    }
+    names = draw(200);
+    CHECK(names.names == 1);
+    CHECK(names.onTop == 1);
+    name = textCmd(fx.dl, selected.name);
+    REQUIRE(name != nullptr);
+    CHECK(name->scrollPixels > 0);
+    const auto* other = textCmd(fx.dl, otherName);
+    REQUIRE(other != nullptr);
+    CHECK(other->textClip.active());
+    CHECK_FALSE(other->marquee);
+    CHECK(other->scrollPixels == 0);
+
+    fx.shell->selectTrack(2);
+    draw(202);
+    names = draw(302);
+    CHECK(names.names == 1);
+    CHECK(names.onTop == 1);
+    other = textCmd(fx.dl, otherName);
+    REQUIRE(other != nullptr);
+    CHECK(other->marquee);
+    CHECK(other->scrollPixels > 0);
+    name = textCmd(fx.dl, selected.name);
+    REQUIRE(name != nullptr);
+    CHECK_FALSE(name->marquee);
+    CHECK(name->scrollPixels == 0);
+
+    state.tracks[2].name = "Hat";
+    fx.shell->selectTrack(3);
+    CHECK(draw(304).names == 0);
+    CHECK_FALSE(fx.shell->textScrollPending());
 }

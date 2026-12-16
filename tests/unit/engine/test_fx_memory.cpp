@@ -90,6 +90,7 @@ EffectRegistry standIns()
     reg.add(fp("reverb", kIns | kBus, &make<Footprint<15500, 0>>));
     reg.add(fp("vpitch", kIns | kBus, &make<Footprint<6950, 0>>));
     reg.add(fp("tapeecho", kIns | kBus, &make<Footprint<70860, 260>>)); // mono: half a planar stereo ring
+    reg.add(fp("platereverb", kIns | kBus, &make<Footprint<38912, 0>>)); // its lines at 48 kHz: 77,824 floats
     return reg;
 }
 
@@ -119,9 +120,11 @@ std::size_t measureOnDemand(double fs, bool worst)
             const bool ins = FxSlotBank::kindOf(s) == SlotKind::Insert;
             if (! worst)
             {
-                const int t = typeIndex(p, s == engine::fxbank::kSendSlot ? "reverb" : (ins ? "delay" : "delayBus"));
                 if (ins && (s >= engine::fxbank::insertSlot(4, 0) || s % engine::fxbank::kInsertUnits >= 2))
                     continue;
+                if (! ins && s != engine::fxbank::kSendSlot && s != engine::fxbank::kMasterSlot)
+                    continue;
+                const int t = typeIndex(p, s == engine::fxbank::kSendSlot ? "reverb" : (ins ? "delay" : "delayBus"));
                 REQUIRE(p.adopt(t, p.makeInstance(t).release()) == nullptr);
                 p.requestType(t);
                 continue;
@@ -148,9 +151,9 @@ std::size_t measure(double fs)
         auto bank = std::make_unique<FxSlotBank>();
         bank->build(reg, {});
         REQUIRE(bank->prepare(fs, base::kBlockFrames));
-        CHECK(bank->types(SlotKind::Insert).size() == 13);
-        CHECK(bank->types(SlotKind::Send).size() == 14);
-        CHECK(bank->types(SlotKind::Master).size() == 14);
+        CHECK(bank->types(SlotKind::Insert).size() == 14);
+        CHECK(bank->types(SlotKind::Send).size() == 15);
+        CHECK(bank->types(SlotKind::Master).size() == 15);
         held = heapInUse() - before;
     }
     return held;

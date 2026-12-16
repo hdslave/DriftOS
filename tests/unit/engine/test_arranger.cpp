@@ -142,13 +142,13 @@ TEST_CASE("seq.arranger: manual scene/pattern requests are refused while song mo
     CHECK_FALSE(rig.seq.refusesSwitch(17.0f));
 }
 
-TEST_CASE("seq.arranger: startFrom cues a row when stopped and jumps at the next pattern end when playing",
+TEST_CASE("seq.arranger: startFrom cues a row when stopped and jumps at the row end when playing",
           "[arrangement]")
 {
     SongRig rig;
     setSong(rig, kSong);
     rig.run(2);
-    rig.seq.startFrom(2); // row 3 (2.1, 64 steps)
+    rig.seq.startFrom(2, false); // row 3 (2.1, 64 steps)
     rig.run(2);
     CHECK(rig.sw.state().scene == 1);
     CHECK(rig.sw.state().pattern == 0);
@@ -159,7 +159,7 @@ TEST_CASE("seq.arranger: startFrom cues a row when stopped and jumps at the next
     CHECK(rig.seq.playing().row == 2);
     CHECK(rig.seq.playing().remaining == 1);
     // While playing: jump to row 1 at the end of the current pass (16 quarters at 120 BPM = 352 800 frames).
-    rig.seq.startFrom(0);
+    rig.seq.startFrom(0, true);
     rig.run(6000);
     REQUIRE_FALSE(rig.switches.empty());
     const auto it =

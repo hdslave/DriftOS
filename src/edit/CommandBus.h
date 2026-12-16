@@ -16,6 +16,7 @@
 #include "edit/Command.h"
 #include "edit/UndoStack.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -31,6 +32,18 @@ struct Project;
 namespace edit
 {
 class CommandGroup;
+
+struct SceneRevision
+{
+    std::uint64_t scene = 0;
+    std::uint64_t allPatterns = 0;
+    std::array<std::uint64_t, base::kPatterns> patterns {};
+
+    std::uint64_t pattern(std::size_t index) const noexcept
+    {
+        return patterns[index] > allPatterns ? patterns[index] : allPatterns;
+    }
+};
 
 class CommandBus
 {
@@ -52,6 +65,8 @@ public:
     // +1 per replaceProject(): a part that keeps what belongs to the document (the plug-in host's states) can tell it
     // is another one before observers hear it at the next flush().
     std::uint64_t generation() const noexcept { return generation_; }
+    // Updated synchronously, including undo and redo, so scene and pattern views can refresh before a flush.
+    const auto& sceneRevisions() const noexcept { return sceneRevisions_; }
 
     bool execute(std::unique_ptr<Command> cmd); // false: null, or refused by the guard
     bool undo();                                // false: nothing to undo, or refused by the guard
@@ -67,16 +82,25 @@ public:
 
     // Saved: the current state is clean.
     void checkpoint() noexcept { history_.checkpoint(); }
-    // The document differs from its bundle without an edit (an autosave copy restored at start-up, a failed save):
+    // A background save: the state it snapshots (the top entry sealed: no later edit merges into it), and once written,
+    // that state is the clean one (edits made meanwhile stay unsaved).
+    std::uint64_t beginCheckpoint() noexcept
+    {
+        history_.seal();
+        return history_.state();
+    }
+    void checkpointAt(std::uint64_t state) noexcept { history_.markCleanAt(state); }
+    // The document differs from its bundle without an edit (an autosave copy restored at start-up):
     // dirty, with these chunks to write.
     void markModified(const DirtyChunks& chunks) noexcept
     {
         history_.touch();
-        chunks_.merge(chunks);
+        recordDirty(chunks);
     }
     bool dirty() const noexcept { return history_.dirty(); }
     // The bundle chunks changed since the last call (autosave and save write only these).
     DirtyChunks takeDirtyChunks() noexcept;
+    void restoreDirtyChunks(const DirtyChunks& chunks) noexcept { chunks_.merge(chunks); }
     const DirtyChunks& dirtyChunks() const noexcept { return chunks_; }
 
     void setApplyHook(ApplyHook hook) { hook_ = std::move(hook); }
@@ -101,6 +125,7 @@ private:
 
     std::unique_ptr<Command> run(Command& cmd);
     void publish(const ChangeSet& changes);
+    void recordDirty(const DirtyChunks& chunks, const ChangeSet* changes = nullptr) noexcept;
     void record(std::unique_ptr<Command> inverse);
     void closeGroup();
     bool openGroupHasEdits() const noexcept;
@@ -113,6 +138,8 @@ private:
     Guard guard_;
     ChangeSet scratch_, batch_, delivering_;
     DirtyChunks chunks_ {};
+    std::array<SceneRevision, base::kScenes> sceneRevisions_ {};
+    std::uint64_t changeRevision_ = 0;
     std::unique_ptr<CommandGroup> group_;
     std::uint64_t groupStart_ = 0; // the state id before the open group's first edit
     std::vector<std::unique_ptr<Entry>> observers_;

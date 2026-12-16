@@ -3,8 +3,8 @@
 // functions over model::SliceSettings and the sample's frame count, and the edits over the CommandBus (one undo step
 // each; edit::SetValue<SliceSettings> on the track, a Structure::Track change that reaches the engine's slice map).
 //
-// Encoding (v1's, kept so v1 projects read the same): the grid is `gridCount` equal slices over the whole sample,
-// grid point g (0…N−1) at g·frames / N rounded down. Only edited points are stored, in SliceSettings::grids as flat
+// The grid is `gridCount` equal slices from gridStart to the sample end. Earlier projects start at frame 0.
+// Manually edited points are stored in SliceSettings::grids as flat
 // (tag, frame) pairs — empty for an untouched grid:
 //   tag 0…63   grid point `tag` moved to `frame`
 //   tag 64     a point added at `frame` (ADD SLICE)
@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace dsp
 {
@@ -32,6 +33,7 @@ class CommandBus;
 }
 namespace model
 {
+struct Project;
 struct SliceSettings;
 }
 
@@ -96,7 +98,7 @@ std::int64_t nearestZeroCrossing(const dsp::SampleBuffer&, std::int64_t frame, i
 int windowFrames(const dsp::SampleBuffer&, double ms = kZeroCrossingWindowMs) noexcept;
 
 // The edits (scene, track 0-based; `frames` = the track's sample length). False / 0 = nothing changed (no command).
-bool setCount(edit::CommandBus&, int scene, int track, int count);
+bool setCount(edit::CommandBus&, int scene, int track, int count, std::int64_t frames);
 // Moves point `slice` to `frame`, clamped between its neighbours; `buffer` (optional, of `frames` frames): snap to a
 // zero crossing within ±5 ms first (a coarse move, SLC-006). Consecutive moves of a track coalesce.
 bool movePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t frame, std::int64_t frames,
@@ -104,4 +106,11 @@ bool movePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t 
 bool addPoint(edit::CommandBus&, int scene, int track, std::int64_t frame, std::int64_t frames);
 bool deletePoint(edit::CommandBus&, int scene, int track, int slice, std::int64_t frames);
 bool setArea(edit::CommandBus&, int scene, int track, int area, std::int64_t frames);
+// Stored override (−1 = automatic) and the colour shown by a pad in SLICE mode.
+int colourOverride(const model::SliceSettings&, int slice) noexcept;
+int sliceColour(const model::SliceSettings&, int slice) noexcept;
+bool setSliceColour(edit::CommandBus&, int scene, int track, int slice, int colour, std::int64_t frames);
+int changedSliceLocks(const model::Project&, int scene, int track, std::span<const std::int64_t> starts,
+                      std::int64_t frames);
+bool applyGrid(edit::CommandBus&, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames);
 } // namespace domain::slice

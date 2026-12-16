@@ -36,6 +36,17 @@ constexpr std::string_view kTestEffectFlag = "fx.test"; // None, GainTest and te
 // FX-040 reference orders (ids; each effect registers its own id).
 std::span<const std::string_view> referenceOrder(SlotKind) noexcept;
 
+// SELECT FX's STOCK group, the same in every slot: the effects that recreate the instrument's own, its two reference
+// arrays together (the insert array's ten, CHORUS … DUCKER, and REVERB from the bus array), in one order, the insert
+// array's with REVERB after DELAY. "delay" stands for both DELAYs: a bus's "delayBus" takes its place. A stock effect a
+// slot kind does not allow is simply not listed there. Every other listed effect but NONE and PLUGIN is under NEW.
+std::span<const std::string_view> stockStyleIds() noexcept;
+int stockStyleRank(std::string_view id) noexcept; // the place in stockStyleIds(); −1: not a stock effect (NEW)
+inline bool isStockStyle(std::string_view id) noexcept
+{
+    return stockStyleRank(id) >= 0;
+}
+
 std::vector<const EffectDescriptor*> listFor(const EffectRegistry&, SlotKind,
                                              std::span<const std::string_view> enabledFlags = {});
 int typeIndexOf(std::span<const EffectDescriptor* const> list, std::string_view id) noexcept; // −1 = not listed

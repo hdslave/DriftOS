@@ -35,12 +35,16 @@ enum class Structure : std::uint8_t
     Name,         // a scene or track name
     Sample,       // the sample a track plays, or the pool
     Effect,       // an FX slot's type or settings
+    PluginXy,     // per-device touch assignments, stored without reinstalling the audio scene
     LfoTarget,    // an LFO destination
     Motion,       // motion lanes of a track
     Arrangement,  // the arranger
     Ribbon,       // touch strip user sets
     MidiSettings, // MIDI channels and filters
+    MidiControls, // one track's CC assignments and synth profile
     MidiLearn,    // learnt controls
+    Masks,        // a pattern's track mute / solo masks only (MUTE / SOLO MEMORY): set without installing the scene
+    PatternMidiProgram, // bank / program overrides: install only the pattern
 };
 
 struct StructuralChange
@@ -48,6 +52,7 @@ struct StructuralChange
     Structure kind = Structure::Project;
     base::Scope scope {};             // project, a scene, or a track of a scene
     base::PatternIndex pattern {};    // Pattern / Cells / Locks
+    int effectSlot = -1;              // Effect: base::FxSlot address, -1 means a general scene change
     friend auto operator<=> (const StructuralChange&, const StructuralChange&) = default;
 };
 

@@ -3,6 +3,8 @@
 #include "base/Limits.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "model/BarMode.h"
+#include "model/MusicTime.h"
 #include "model/Project.h"
 
 #include <algorithm>
@@ -233,7 +235,9 @@ void insertChord(model::Pattern& pattern, int track, int step, int absoluteStep,
     const auto s = static_cast<std::uint8_t>(step);
     const auto t = static_cast<std::uint8_t>(track);
     const double scaled = static_cast<double>(root.start) * kMidiStepsPerBeat / static_cast<double>(ppqn);
-    const int offset = std::clamp(static_cast<int>(std::lround((scaled - absoluteStep) * 24.0)), -23, 23);
+    using model::musictime::kMaxOffset, model::musictime::kOffsetsPerStep;
+    const int offset = std::clamp(static_cast<int>(std::lround((scaled - absoluteStep) * kOffsetsPerStep)), -kMaxOffset,
+                                  kMaxOffset);
     pattern.cells[t][s] = {model::Trig::Full, static_cast<std::uint8_t>(root.velocity), static_cast<std::int8_t>(offset), 0};
     if (midi)
     {
@@ -255,18 +259,19 @@ void insertChord(model::Pattern& pattern, int track, int step, int absoluteStep,
 } // namespace
 
 base::Result<MidiImportStats> importMidiFile(edit::CommandBus& bus, std::span<const std::byte> bytes,
-                                           int scene, int pattern, int track)
+                                           int scene, int pattern, int track, int maxSteps)
 {
     using R = Result<MidiImportStats>;
     if (scene < 0 || scene >= base::kScenes || pattern < 0 || pattern >= base::kPatterns ||
         track < 0 || track >= base::kTracks)
         return R::failure("Select an import destination first");
     const auto& dest = bus.project().scenes[static_cast<std::size_t>(scene)];
-    const auto type = dest.tracks[static_cast<std::size_t>(track)].type;
+    const auto& target = dest.tracks[static_cast<std::size_t>(track)];
+    const auto type = target.type;
     const bool midi = type == model::TrackType::Midi || type == model::TrackType::As1 || type == model::TrackType::Plugin;
-    const bool polyphonic = midi && type != model::TrackType::As1;
+    const bool polyphonic = midi && ! target.usesAs1();
     if (! midi && type != model::TrackType::Sample)
-        return R::failure("Select a sample, MIDI, AS-1, or plug-in track");
+        return R::failure("Select a sample, MIDI, External Synth, or plug-in track");
     auto parsed = readSong(bytes);
     if (! parsed)
         return parsed.error();
@@ -278,7 +283,7 @@ base::Result<MidiImportStats> importMidiFile(edit::CommandBus& bus, std::span<co
     for (int i = pattern; i < base::kPatterns && at < song.notes.size(); ++i)
     {
         const auto& old = dest.patterns[static_cast<std::size_t>(i)];
-        const int length = std::clamp(old.length, 1, base::kStepsPerPattern);
+        const int length = model::playedSteps(old.length, maxSteps);
         auto next = std::make_unique<model::Pattern>(old);
         next->cells[static_cast<std::size_t>(track)] = {};
         std::erase_if(next->locks, [track](const auto& lock) { return lock.track == track; });

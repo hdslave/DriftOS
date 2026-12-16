@@ -77,7 +77,8 @@ Result FileOps::copyTo(const fs::path& source, const fs::path& target, bool excl
         }
         if (ec)
             return fail("read", source, ec);
-        (void) base::os::syncDirectory(target.string());
+        if (auto synced = base::os::syncDirectory(target.string()); ! synced)
+            return synced.error();
         return target;
     }
     std::ifstream in(source, std::ios::binary);
@@ -148,10 +149,13 @@ Result FileOps::copyTo(const fs::path& source, const fs::path& target, bool excl
     const auto synced = base::os::syncDirectory(target.parent_path().string());
     if (synced)
         step("fsync-dir", target.parent_path());
-    else if (exclusive)
+    else
     {
-        std::error_code ignored;
-        fs::remove(target, ignored);
+        if (exclusive)
+        {
+            std::error_code ignored;
+            fs::remove(target, ignored);
+        }
         return synced.error();
     }
     return target;

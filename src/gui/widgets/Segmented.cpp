@@ -27,7 +27,7 @@ void Segmented::draw(DrawList& dl, const UiContext& ctx, RectF r, const Segmente
         if (i == m.selected)
         {
             dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.accentWeak, tk::radiusS);
-            if (p.hdslave)
+            if (p.driftos)
                 theme::drawSelectionInk(dl, {sx + 2, r.y + 2, sw - 4, r.h - 4}, p.bg);
             dl.fill({sx + 12, r.y + 2, sw - 24, 3}, p.accent, 1);
         }

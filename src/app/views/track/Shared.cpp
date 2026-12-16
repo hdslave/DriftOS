@@ -3,12 +3,12 @@
 #include "app/EngineHost.h"
 #include "app/PowerHost.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
+#include "app/UiSync.h"
 #include "edit/CommandBus.h"
 #include "gui/core/ScreenHost.h"
+#include "model/BarMode.h"
 #include "model/Project.h"
-
-#include <algorithm>
-#include <cmath>
 
 namespace app::track
 {
@@ -59,15 +59,17 @@ int Shared::playStep(int length, float* fraction) const noexcept
     const auto feed = ctx.engine->feed();
     if (! feed.playing || feed.scene != scene() || feed.pattern != pattern())
         return 0;
-    constexpr double kStepsPerQuarter = 4; // a step is a 16th note
-    // The step being heard, from the pattern's pass start (a pass that began off the bar, a chain, a RESTART): the
-    // grid the recorder records into.
-    const double steps = (feed.heardPpq - feed.patternStartPpq) * kStepsPerQuarter;
-    const double whole = std::floor(steps);
-    if (fraction != nullptr)
-        *fraction = static_cast<float>(steps - whole);
-    const auto len = static_cast<long long>(length);
-    return static_cast<int>(((static_cast<long long>(whole) % len) + len) % len) + 1;
+    return heardPatternStep(feed, length, fraction) + 1;
+}
+
+int Shared::maxSteps() const noexcept
+{
+    return maxPatternSteps(ctx.settings);
+}
+
+int Shared::playedSteps(int length) const noexcept
+{
+    return model::playedSteps(length, maxSteps());
 }
 
 void Shared::toast(std::string_view text) const

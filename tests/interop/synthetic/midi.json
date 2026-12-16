@@ -7,32 +7,38 @@
     "1": {
       "props": {"name": "RIG"},
       "tracks": {
-        "1": {"TrackData": {"chokeGroup": 0}, "PlaybackData": {"audioSourceUrl": "$Int0/%Smp/kick.wav", "lengthSample": 5292}},
-        "2": {"TrackData": {"trackMode": "Midi", "chokeGroup": 3},
+        "1": {"TrackData": {"chokeGroup": 0}, "PlaybackData": {"audioSourceUrl": "$Int0/%Smp/kick.wav", "lengthSample": 5292},
+              "LfoData": {"destination": 10, "speed": 1.0, "depth": 63}},
+        "2": {"TrackData": {"trackMode": "Midi", "chokeGroup": 3}, "LfoData": {"destination": 1020},
               "ScaleSettingMidi": {"scaleTypeMidi": "Chromatic", "scalePosition": 64, "rootNote": 63},
               "MidiTrackData/MidiModeData": {"midimode": 0},
               "MidiTrackData/MidiNoteData": {"note1": 48, "note2": 7, "note3": -5, "velocity": 94, "length": 8},
               "MidiTrackData/MidiCc1Data": {"pitchBendValue": -2000, "param6CcNo": 99, "param6Value": 12,
                                              "param6Active": 1},
               "MidiTrackData/MidiOtherData": {"bankselmsb": 0, "banksellsb": 0, "programchange": 0}},
-        "3": {"TrackData": {"trackMode": "Midi", "chokeGroup": -1},
+        "3": {"TrackData": {"trackMode": "Midi", "chokeGroup": -1}, "LfoData": {"destination": 1045},
               "ScaleSettingMidi": {"scaleTypeMidi": "Ionian", "scalePosition": 52, "rootNote": 63},
               "MidiTrackData/MidiModeData": {"midimode": 1},
               "MidiTrackData/MidiNoteData": {"velocity": 0},
               "MidiTrackData/MidiOtherData": {"bankselmsb": 0, "banksellsb": 3, "programchange": 5}},
-        "4": {"TrackData": {"trackMode": "Thru"}}
+        "4": {"TrackData": {"trackMode": "Thru"}, "LfoData": {"destination": 32}},
+        "5": {"LfoData": {"destination": 11}},
+        "6": {"LfoData": {"destination": 1000}}
       },
       "patterns": {
         "1": {"Length": 16, "steps": [
           {"step": 1, "track": 1, "type": 15, "locks": {
-            "0": {"raw": 1200}, "1": {"frames": 1500000}, "15": {"raw": 40}, "5": {"k127": 64}, "6": {"k127": 127}}},
+            "0": {"raw": 1200}, "1": {"frames": 1500000}, "15": {"raw": 40}, "5": {"k127": 64}, "6": {"k127": 127},
+            "8": {"k127": 127}, "9": {"raw": 64}}},
           {"step": 1, "track": 2, "type": 15, "locks": {
             "0": {"raw": 64, "idx": 128}, "1": {"raw": 4, "idx": 129}, "4": {"raw": 14, "idx": 132},
             "5": {"raw": -1000, "idx": 133}, "6": {"raw": 8, "idx": 134}, "7": {"raw": 70, "idx": 135},
+            "8": {"k127": 25, "idx": 136},
             "13": {"raw": 10, "idx": 141}, "16": {"raw": 33, "idx": 144}, "17": {"raw": 44, "idx": 145},
             "18": {"raw": 55, "idx": 146}, "22": {"raw": 127, "idx": 150}}},
           {"step": 5, "track": 2, "type": 11},
-          {"step": 9, "track": 3, "type": 15, "locks": {"0": {"raw": 60, "idx": 128}, "4": {"raw": 0, "idx": 132}}},
+          {"step": 9, "track": 3, "type": 15, "locks": {"0": {"raw": 60, "idx": 128}, "4": {"raw": 0, "idx": 132},
+             "8": {"k127": 64, "idx": 136}, "9": {"raw": 0, "idx": 137}}},
           {"step": 13, "track": 3, "type": 8, "empty": true, "locks": {"17": {"raw": 100, "idx": 145}}},
           {"step": 2, "track": 2, "type": 15, "locks": {"9": {"raw": 3, "idx": 137}}}
         ]}

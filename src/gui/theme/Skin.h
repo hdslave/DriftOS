@@ -1,5 +1,5 @@
-// The THEME choice (UTILITY › DISPLAY › THEME, UID-051) as the shell keeps it: which palette, and with it which
-// geometry, the frame is drawn in. The preference stores the option's index, so a skin's value is its place in THEME's
+// THEME (UTILITY › DISPLAY › THEME, UID-051) selects the palette and artwork for the shared layout.
+// The preference stores the option's index, so a skin's value is its place in THEME's
 // list (gui/screens/utility/SettingsColumns.cpp kTheme); the first two are the spec's DARK and LIGHT.
 #pragma once
 
@@ -12,7 +12,7 @@ enum class Skin : std::uint8_t
 {
     Dark,
     Light,
-    Hdslave,
+    DriftOS,
     Classic,
 };
 
@@ -24,7 +24,7 @@ inline Skin skinFromPreference(float value) noexcept
     case 1:
         return Skin::Light;
     case 2:
-        return Skin::Hdslave;
+        return Skin::DriftOS;
     case 3:
         return Skin::Classic;
     default:

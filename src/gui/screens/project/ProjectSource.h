@@ -48,16 +48,31 @@ public:
     virtual ~ProjectSource() = default;
     virtual std::vector<ProjectEntry> list(ProjectSort) = 0;
     virtual const std::string& currentName() const = 0; // a reference: the title band reads it every frame
+    virtual std::string currentPath() const { return {}; }
     virtual bool dirty() const = 0;                     // unsaved changes
     virtual bool hasFile() const = 0;                   // saved at least once (else SAVE asks for a name)
     virtual bool exists(std::string_view name) = 0;
+    // A different bundle is already at the destination of SAVE AS or SAVE TO USB.
+    virtual bool wouldReplace(SaveTarget target, std::string_view name)
+    {
+        return target != SaveTarget::SaveTo && exists(name);
+    }
+    // SAVE TO USB's places (the USB sticks it can save to), by name; empty: none, `why` says why. The screen asks which
+    // one when there are several (chooseUsbTarget, by index), and save(SaveTo) writes to the one chosen.
+    virtual std::vector<std::string> usbTargets(std::string& why)
+    {
+        why = "No USB stick: insert one to save to it";
+        return {};
+    }
+    virtual void chooseUsbTarget(int index) { (void)index; }
     // PRJ-004 (UTF-8 in): empty = valid, else the reason in UI wording.
     virtual std::string validateName(std::string_view utf8) const = 0;
     virtual void create(const std::string& name, std::function<void(bool ok, std::string error)> done) = 0;
     virtual void open(const ProjectEntry&, std::function<void(float)> progress,
-                      std::function<void(bool ok, std::string error, std::vector<std::string> missing)> done) = 0;
+                      std::function<void(bool ok, std::string message, std::vector<std::string> missing)> done) = 0;
+    // `done`: why it failed, or, when it saved, what the user should know (empty: nothing; the screen shows "Saved").
     virtual void save(SaveTarget, const std::string& name, std::function<void(float)> progress,
-                      std::function<void(bool ok, std::string error)> done) = 0;
+                      std::function<void(bool ok, std::string message)> done) = 0;
     virtual bool remove(const ProjectEntry&, std::string& error) = 0;
     virtual bool rename(const ProjectEntry&, const std::string& name, std::string& error) = 0;
     virtual bool duplicate(const ProjectEntry&, std::string& error) = 0;
@@ -68,18 +83,17 @@ public:
         (void) name;
         done(false, "SAVE AS PACKAGE is not available yet");
     }
-    // EXPORT SCENE / IMPORT SCENE (the PROJECT menu): the current scene as a stock .scn named `name`; the scene files
-    // IMPORT SCENE offers; one of them into the current scene (it replaces it). `done` gets the message to show.
-    virtual std::string sceneExportName() const { return "SCENE 1"; }
-    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done)
+    // Export or import a stock .scn. PROJECT defaults to the current scene. SCENE MANAGER passes its focused slot.
+    virtual std::string sceneExportName(int scene = -1) const { return "SCENE " + std::to_string(scene < 0 ? 1 : scene + 1); }
+    virtual void exportScene(const std::string& name, std::function<void(bool ok, std::string message)> done, int scene = -1)
     {
-        (void) name;
+        (void) name, (void) scene;
         done(false, "EXPORT SCENE is not available yet");
     }
     virtual std::vector<ProjectEntry> scenePacks() { return {}; }
-    virtual void importScene(const ProjectEntry& entry, std::function<void(bool ok, std::string message)> done)
+    virtual void importScene(const ProjectEntry& entry, std::function<void(bool ok, std::string message)> done, int scene = -1)
     {
-        (void) entry;
+        (void) entry, (void) scene;
         done(false, "IMPORT SCENE is not available yet");
     }
     virtual void cancel() {} // a running open (PRJ-051)
