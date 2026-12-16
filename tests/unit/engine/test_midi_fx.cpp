@@ -341,6 +341,35 @@ TEST_CASE("MIDI FX ARP: the held chord one note per tick, UP / DOWN / UP-DN / OC
     }
 }
 
+TEST_CASE("MIDI FX ARP: turning LATCH off stops the latched notes; a new note plays alone", "[midifx][arplatch]")
+{
+    using engine::notes::mfx::FromLive;
+    Rig r;
+    r.slot(0, fxp::Type::Arp, {{fxp::arp::Latch, 1}});
+    r.on(0, 64, -1, 1, 100, 0, FromLive);
+    r.on(0, 60, -1, 2, 100, 0, FromLive);
+    r.off(static_cast<std::int64_t>(0.5 * r.sps()), 1);
+    r.off(static_cast<std::int64_t>(0.5 * r.sps()), 2);
+    r.steps(4.0);
+    REQUIRE(r.ons().size() >= 4); // positive control: the released pair keeps playing under LATCH
+
+    r.slot(0, fxp::Type::Arp, {{fxp::arp::Latch, 0}});
+    r.block(); // the switch lands
+    const auto before = r.ons().size();
+    r.steps(4.0);
+    CHECK(r.ons().size() == before); // nothing is held: no more notes
+
+    const std::int64_t at = r.t + 8;
+    r.on(at, 67, -1, 3, 100, 0, FromLive);
+    r.steps(3.0);
+    std::vector<int> k;
+    for (const auto& n : r.ons())
+        if (n.at >= at)
+            k.push_back(n.e.key);
+    REQUIRE_FALSE(k.empty());
+    CHECK(std::ranges::all_of(k, [](int key) { return key == 67; })); // the old latched notes do not join it
+}
+
 // The edge tolerance: at 172.265625 BPM a step is exactly 3840 samples = 60 blocks, so every grid tick falls on a
 // block boundary, where the position summed block by block and the block's own end differ in the last bits. Each tick
 // must play exactly once, in the later block, one step apart.
