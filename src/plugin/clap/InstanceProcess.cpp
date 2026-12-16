@@ -429,7 +429,7 @@ bool Instance::process(const engine::BlockContext& ctx, const float* inL, const 
     const clap_event_transport_t transport = transportOf(ctx);
     clap_process_t proc {};
     // Keep the clock advancing across skipped blocks and when an insert is attached mid-session.
-    const auto engineTime = static_cast<std::int64_t>(ctx.blockIndex) * engine::kBlockFrames;
+    const auto engineTime = static_cast<std::int64_t>(ctx.blockIndex) * engine::kBlockFrames + ctx.offset;
     proc.steady_time = std::max(steadyTime_, engineTime);
     proc.frames_count = frames;
     proc.transport = &transport;

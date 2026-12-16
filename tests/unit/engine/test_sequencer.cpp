@@ -84,6 +84,47 @@ TEST_CASE("seq.frozen: a frozen track's print starts on every downbeat of a patt
         CHECK(starts[i] == frameOf(4.0 * static_cast<double>(i)));
 }
 
+TEST_CASE("seq.top: a pattern's top is reported on its every downbeat, steps or none, and where a switch lands; a "
+          "pass of the same run wraps, a CONTINUE landing is mid-pass",
+          "[seq][frozen]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));  // lint-ok: 16 steps, none set
+    r.setPattern(0, 1, pattern(16, 1, {0})); // lint-ok: steps
+    r.clock.play();
+    std::vector<std::int64_t> tops;
+    std::vector<bool> wraps, midPasses;
+    const auto until = [&](double ppq)
+    {
+        while (r.clock.ppqAt(r.clock.block) < ppq)
+        {
+            r.step();
+            if (const auto top = r.seq.top(); top.frame >= 0)
+            {
+                const auto at = r.lastBlockStart + top.frame;
+                CHECK(at == frameOf(top.ppq));
+                tops.push_back(at);
+                wraps.push_back(top.wrap);
+                midPasses.push_back(top.midPass);
+            }
+        }
+    };
+    until(8.01);
+    r.sw.request(0, 1); // at the pass end: pattern 2 from its top
+    until(16.5);
+    r.sw.setUnit(model::QuantizeUnit::Beat);
+    r.sw.setContinue(true);
+    r.sw.request(0, 0); // on the next beat, CONTINUE: pattern 1 in the middle of its pass
+    until(20.01);
+    const std::vector<std::int64_t> expected {frameOf(0.0),  frameOf(4.0),  frameOf(8.0), frameOf(12.0),
+                                              frameOf(16.0), frameOf(17.0), frameOf(20.0)};
+    CHECK(tops == expected);
+    const std::vector<bool> wrapped {false, true, true, false, true, false, true}; // PLAY, the switches: no
+    CHECK(wraps == wrapped);
+    const std::vector<bool> midPass {false, false, false, false, false, true, false}; // RESTART's starts a pass
+    CHECK(midPasses == midPass);
+}
+
 TEST_CASE("seq.stock zero lock: preview the fade across a block without playing the step early", "[seq]")
 {
     Rig r;

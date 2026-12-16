@@ -69,6 +69,20 @@ public:
     void stopPlayback(bool loopsOnly) noexcept;
     void choke(int frame) noexcept; // TRK-020: 2 ms fade of the sounding note, pending starts of this block dropped
     void stop() noexcept;           // TRK-002 (type change), a frozen track's STOP: its sounding note fades out (2 ms)
+    // UNFREEZE while the transport plays (SourceBank::handOver): the print plays on as it is, its notes gone to the
+    // track's plug-in, until the plug-in takes over at a pattern's top. The track's own sample and playback, as they
+    // arrive meanwhile, wait until the print is silent: a print's head reads the track's region, which would move it.
+    bool beginCarry() noexcept; // false: not a frozen track's playback, or no print loaded
+    bool carrying() const noexcept { return carrying_; }
+    // A pass's top before the plug-in is there: the print from its start, going on from its loop's end as a frozen
+    // track's downbeat does.
+    void restartCarry(int frame, double bpm) noexcept;
+    // Block start, playing: a tempo change before the top stretches the print from where its head is, as a frozen
+    // track's (Engine::stepProducers), so it keeps its pitch.
+    void chaseCarryTempo(double bpm) noexcept;
+    void endCarry(int frame) noexcept; // the plug-in takes over at `frame`: the print fades out there
+    // STOP, another scene, plug-in or type: stop() as a frozen track's, then (once silent) what waited.
+    void cancelCarry() noexcept;
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
     bool render(float* l, float* r) noexcept;
 
@@ -143,6 +157,13 @@ private:
     // from it, the track's amp envelope (idle: it shaped no note) does not apply to it.
     bool printFading_ = false;
     int rising_ = 0; // frames of the raw loop's fade-in still to play (Start::rise)
+    // The carried print (beginCarry), then its fade (closing_): what setSample / setPlayback gave meanwhile.
+    bool carrying_ = false, closing_ = false;
+    bool carryHasSample_ = false, carryKeepVoice_ = false, carryHasPlayback_ = false;
+    const voice::SampleBuffer* carrySample_ = nullptr; // one reference while held
+    voice::PlaybackParams carryPlayback_ {};
+    bool waits() const noexcept { return carrying_ || closing_; }
+    void applyCarried() noexcept;
     void mutePrint(int frame, bool mute) noexcept;
     void gatePrint(float* l, float* r, std::uint64_t muted) noexcept;
     void leavePrint() noexcept;

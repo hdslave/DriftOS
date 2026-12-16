@@ -151,6 +151,17 @@ public:
         bool wrap;
     };
     std::span<const PrintStart> printStarts() const noexcept { return {printStarts_.data(), numPrintStarts_}; }
+    // The block's first pattern top (frame −1: none): a pass of a pattern starting, where a frozen print starts
+    // again, with or without steps, or a switch landing. UNFREEZE hands a track over to its plug-in there
+    // (SourceBank::handOver). wrap: a pass of the same run (a print goes on from its loop's end), else a start or a
+    // switch (it crossfades). midPass: a CONTINUE landing, the new pattern coming in mid-pass (no pass starts there).
+    struct Top
+    {
+        int frame = -1;
+        double ppq = 0.0;
+        bool wrap = false, midPass = false;
+    };
+    Top top() const noexcept { return top_; }
     void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset48) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
@@ -401,6 +412,12 @@ private:
     // The block being processed (collect → onLiveHit, same block).
     bool playing_ = false, preCount_ = false, hasPrev_ = false, boundary_ = false;
     int boundaryFrame_ = 0, firstFrame_ = 0; // start block: no step before the transport edge
+    Top top_ {};
+    void markTop(int frame, double ppq, bool wrap, bool midPass = false) noexcept
+    {
+        if (top_.frame < 0 || frame < top_.frame)
+            top_ = {frame, ppq, wrap, midPass};
+    }
     double p0_ = 0.0, ppf_ = 0.0, p1_ = 0.0, zeroLockUntil_ = 0.0;
     int zeroFadeFrames_ = 44;
     std::array<ZeroLockFade, notes::NoteRouter::kMaxEvents> zeroFades_ {};

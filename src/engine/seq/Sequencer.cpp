@@ -399,6 +399,7 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     pushed_ = 0;
     numZeroFades_ = 0;
     numPrintStarts_ = 0;
+    top_ = {};
     if (ctx.startedThisBlock)
         ++starts_; // a new start rolls its steps anew
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
@@ -483,6 +484,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
         zeroLockUntil_ = std::min(zeroLockUntil_, cutAt_);
     fenced_ = false;
     const auto& b = timing.boundary;
+    if (b.has && b.ppq < end) // a switch landing (on the block's first frame too); CONTINUE's keeps the pass's phase
+        markTop(b.frame, b.ppq, false, b.ppq - timing.patternStartPpq > kEpsPpq);
     if (b.has && hadPrev && b.ppq > from && b.ppq < end)
     {
         // Old pattern: [p0, B) and frames [0, boundary.frame); new pattern: [B, p1), from boundary.frame on.
@@ -617,6 +620,18 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     }
     const int len = pd->length > 0 ? pd->length : 1;
     const double lo = a - kEpsPpq, hi = b - kEpsPpq;
+    // The segment's pattern top (top()): the grid step a frozen print starts on below, steps or none.
+    const auto first = static_cast<long long>(std::ceil((lo - w.start) / (len * kStepPpq))) - 1;
+    for (auto k = first; k <= first + 1; ++k)
+    {
+        const auto n = static_cast<int>(k * len);
+        if (const double grid = w.start + n * kStepPpq; grid >= lo && grid < hi)
+        {
+            if (const int frame = frameAt(grid, p0_, ppf_); frame < frameEnd)
+                markTop(frame, grid, ! ctxReset_);
+            break;
+        }
+    }
     const unsigned sources = w.scene == srcScene_ && w.pattern == srcPattern_ ? srcMask_ : 0;
     const unsigned gen = genVoice_[static_cast<std::size_t>(w.scene)] & ~static_cast<unsigned>(pd->frozenGenerators);
     const unsigned voiced = pd->tracksWithSteps | gen;

@@ -1,5 +1,7 @@
 #include "engine/sources/SourceBank.h"
 
+#include "engine/ExchangeBits.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -7,7 +9,10 @@
 
 namespace engine::sources
 {
-SourceBank::SourceBank() noexcept = default;
+SourceBank::SourceBank() noexcept
+{
+    split_.fill(-1);
+}
 SourceBank::~SourceBank() = default;
 
 void SourceBank::prepare(double sampleRate, int maxBlock)
@@ -15,6 +20,11 @@ void SourceBank::prepare(double sampleRate, int maxBlock)
     envelopes_.prepare(sampleRate);
     numPluginNotes_ = 0;
     pluginNotesOf_.fill(0);
+    carry_.fill(false);
+    pendingCarry_ = 0;
+    split_.fill(-1);
+    heldBack_ = {};
+    withheld_ = {};
     for (int t = 0; t < kTracks; ++t)
     {
         heldPrints_[idx(t)] = {};
@@ -94,51 +104,179 @@ void SourceBank::freezeState(int scene, int track, bool printed, bool plugin, st
     // Onto another (a live track pasted over the frozen one), none does, as a live track given another plug-in starts
     // it on none (setInstrument).
     const bool thaw = scene == h.scene && plugin && ! printed && (h.printed || h.thawing);
-    if (scene != h.scene || (! printed && ! plugin) || (thaw && pluginKey != h.pluginKey))
+    // Carrying, the plug-in UNFREEZE brought back is the one whatever its key says once it is there: a SAVE or a
+    // preset records its state in it (another plug-in comes as another instance: setInstrument). Before, another key
+    // is another plug-in (a paste while it loads).
+    const bool same = pluginKey == h.pluginKey || (thaw && carrying(track) && instruments_[idx(track)] != nullptr);
+    if (scene != h.scene || (! printed && ! plugin) || (thaw && ! same))
         h.clear();
-    h.thawing = thaw && pluginKey == h.pluginKey;
+    h.thawing = thaw && same;
     h.printed = printed;
     h.scene = scene;
     h.pluginKey = pluginKey;
+    // The print setType carried on: UNFREEZE onto the plug-in it holds goes on to the top (handOver), anything else
+    // ends it now.
+    const auto bit = static_cast<std::uint16_t>(1u << idx(track));
+    if ((pendingCarry_ & bit) != 0)
+    {
+        pendingCarry_ = static_cast<std::uint16_t>(pendingCarry_ & ~bit);
+        if (h.thawing)
+            carry_[idx(track)] = true;
+        else
+            sample_[idx(track)].cancelCarry();
+    }
+    else if (carrying(track) && ! h.thawing)
+        endCarry(track);
+}
+
+void SourceBank::endCarry(int track) noexcept
+{
+    carry_[idx(track)] = false;
+    sample_[idx(track)].cancelCarry();
 }
 
 void SourceBank::chaseThaws(bool playing) noexcept
 {
+    for (unsigned m = pendingCarry_; m != 0; m &= m - 1)
+        sample_[idx(std::countr_zero(m))].cancelCarry(); // no UNFREEZE came with it (freezeState)
+    pendingCarry_ = 0;
     for (int t = 0; t < kTracks; ++t)
     {
         auto& h = heldPrints_[idx(t)];
         if (! playing)
-            h.clear();
-        if (h.thawing && types_[idx(t)] == notes::TrackType::Plugin && instruments_[idx(t)])
         {
-            // As the track's own triggers, oldest first: each note remembered (playPlugin), so the trigger's Off ends
-            // it. On the lane the track has now (exchangeTracks moves the record, not the notes in it). Through MIDI FX
-            // only a pattern's dry steps reach the plug-in (push): the others are the chain's, which plays nothing
-            // held across the thaw, and their Offs go to it. A chain's own notes are never held (deliver).
-            if (((divert_ >> t) & 1u) != 0)
-            {
-                for (int i = 0; i < h.count;)
-                {
-                    if (h.notes[static_cast<std::size_t>(i)].dry)
-                        ++i;
-                    else
-                        h.erase(i);
-                }
-            }
-            for (int i = 0; i < h.count; ++i)
-            {
-                auto on = h.notes[static_cast<std::size_t>(i)];
-                on.track = static_cast<std::uint8_t>(t);
-                playPlugin(on, *instruments_[idx(t)], &h.plays[static_cast<std::size_t>(i)]);
-            }
-            h.thawing = false;
+            if (carrying(t))
+                endCarry(t); // STOP: the print fades as a frozen track's does, and the plug-in is the track's now
+            h.clear();
+            withheld_[idx(t)].count = 0; // (the chain's notes end with the transport)
+        }
+        if (! carrying(t)) // (one carrying its print: at the top, handOver)
+            chase(t);
+    }
+}
+
+void SourceBank::chase(int track) noexcept
+{
+    const auto t = idx(track);
+    auto& h = heldPrints_[t];
+    if (! h.thawing || types_[t] != notes::TrackType::Plugin || instruments_[t] == nullptr)
+        return;
+    // As the track's own triggers, oldest first: each note remembered (playPlugin), so the trigger's Off ends it. On
+    // the lane the track has now (exchangeTracks moves the record, not the notes in it), at the handover's frame.
+    // Through MIDI FX only a pattern's dry steps reach the plug-in (push): the others are the chain's, which plays
+    // nothing held across the thaw, and their Offs go to it. A chain's own notes are never held (deliver).
+    if (((divert_ >> t) & 1u) != 0)
+    {
+        for (int i = 0; i < h.count;)
+        {
+            if (h.notes[static_cast<std::size_t>(i)].dry)
+                ++i;
+            else
+                h.erase(i);
         }
     }
+    for (int i = 0; i < h.count; ++i)
+    {
+        auto on = h.notes[static_cast<std::size_t>(i)];
+        on.track = static_cast<std::uint8_t>(track);
+        on.frame = static_cast<std::uint8_t>(split_[t] > 0 ? split_[t] : 0);
+        playPlugin(on, *instruments_[t], &h.plays[static_cast<std::size_t>(i)]);
+    }
+    h.thawing = false;
+}
+
+namespace
+{
+// The context a carrying track's plug-in plays in: the transport stopped where this block starts.
+BlockContext stoppedAt(const BlockContext& ctx) noexcept
+{
+    auto c = ctx;
+    c.playing = c.startedThisBlock = c.stoppedThisBlock = c.hardStopThisBlock = c.locatedThisBlock = false;
+    c.ppqEnd = c.ppqStart;
+    return c;
+}
+} // namespace
+
+void SourceBank::handOver(int frame, double ppq, bool wrap, bool midPass, const BlockContext& ctx) noexcept
+{
+    for (int t = 0; t < kTracks; ++t)
+    {
+        auto& q = heldBack_[idx(t)];
+        if (split_[idx(t)] < 0 && q.count == 0)
+            continue;
+        // A handover the block did not render (render() ends it): its notes go now, at the block's start.
+        split_[idx(t)] = -1;
+        for (int i = 0; i < q.count; ++i)
+            if (auto* inst = instruments_[idx(t)]; inst != nullptr)
+                inst->push(q.events[static_cast<std::size_t>(i)]);
+        q.count = q.chased = 0;
+    }
+    for (int t = 0; t < kTracks; ++t)
+    {
+        if (! carrying(t))
+            continue;
+        auto& sample = sample_[idx(t)];
+        const bool ready = instruments_[idx(t)] != nullptr;
+        if (ctx.locatedThisBlock)
+        {
+            // A locate: the print would not follow it. The plug-in from the block's start (when it is there yet: else
+            // chaseThaws plays the held notes onto it as it comes, as for a stopped transport's UNFREEZE).
+            sample.endCarry(0);
+            if (ready)
+            {
+                split_[idx(t)] = 0;
+                splitPpq_[idx(t)] = ctx.ppqStart;
+            }
+            else
+                carry_[idx(t)] = false;
+            continue;
+        }
+        if (frame < 0)
+            continue;
+        if (midPass || (! wrap && ! ready))
+        {
+            sample.endCarry(frame); // a switch: the old pattern's print ends (the plug-in waits for a pass's start)
+            continue;
+        }
+        if (! ready)
+        {
+            sample.restartCarry(frame, ctx.bpm); // the plug-in still loads: the print goes round once more
+            continue;
+        }
+        split_[idx(t)] = frame; // (the print ends there as the notes up to it have gated it: handOverNow)
+        splitPpq_[idx(t)] = ppq;
+    }
+}
+
+void SourceBank::handOverNow(int track) noexcept
+{
+    carry_[idx(track)] = false;
+    sample_[idx(track)].endCarry(split_[idx(track)]); // (none: a switch ended it)
+    chase(track); // before the top's own notes: as the live track, the held notes started before them
+    heldBack_[idx(track)].chased = heldBack_[idx(track)].count;
+}
+
+void SourceBank::finishHandovers() noexcept
+{
+    for (int t = 0; t < kTracks; ++t)
+        if (carrying(t) && split_[idx(t)] >= 0)
+            handOverNow(t);
 }
 
 void SourceBank::push(const notes::NoteEvent& e) noexcept
 {
-    const bool note = e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half || e.kind == notes::NoteKind::Off;
+    using notes::NoteKind;
+    using notes::NoteSource;
+    // A carried print is gated as a frozen track's (SampleInstrument::push), up to the top: its steps (STOP STEPS), a
+    // choke. The top's own are the plug-in's: the print fades out there as it was (handOverNow).
+    const int split = split_[idx(e.track)];
+    if (auto& sample = sample_[idx(e.track)];
+        sample.carrying() && (split < 0 || e.frame < split) &&
+        (e.kind == NoteKind::Choke ||
+         ((e.kind == NoteKind::On || e.kind == NoteKind::Half || e.kind == NoteKind::LockOnly) &&
+          (e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger))))
+        sample.push(e);
+    const bool note = e.kind == NoteKind::On || e.kind == NoteKind::Half || e.kind == NoteKind::Off;
     if (note && ! e.dry && ((divert_ >> e.track) & 1u) != 0)
         return; // the MIDI FX stage plays it (Engine::stepMidiFx)
     deliver(e, true);
@@ -148,9 +286,33 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
 {
     const int t = e.track;
     auto& h = heldPrints_[idx(t)];
+    const int split = split_[idx(t)];
+    if (split >= 0 && e.frame >= split && carrying(t))
+        handOverNow(t); // the top: the notes held for it (this block's before the top too) go on first
+    // The track's own notes, not a MIDI FX chain's (pushGenerated).
     const auto* play = resolve && (h.printed || types_[idx(t)] == notes::TrackType::Plugin)
                            ? h.observe(e, *this)
                            : nullptr;
+    using notes::NoteKind;
+    using notes::NoteSource;
+    if (types_[idx(t)] == notes::TrackType::Plugin && (carrying(t) || e.frame < split) &&
+        (e.kind == NoteKind::On || e.kind == NoteKind::Half || e.kind == NoteKind::Off) &&
+        (e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger))
+    {
+        // Before the top the print plays the steps (a chain's from them too): the plug-in, live notes only. A chain's
+        // note kept from it is not ended on it either, as its Off comes (a length's or a flush's, sourced as a pad's).
+        if (! resolve && e.noteId != notes::kNoNote)
+        {
+            if (e.kind == NoteKind::Off)
+                (void) withheld(t, e.noteId); // (ended before the top: forgotten)
+            else
+                withhold(t, e.noteId);
+        }
+        return;
+    }
+    if (! resolve && (e.kind == NoteKind::Off || e.kind == NoteKind::Choke) && e.noteId != notes::kNoNote &&
+        withheld(t, e.noteId))
+        return;
     switch (types_[idx(t)])
     {
         case notes::TrackType::Sample: sample_[idx(t)].push(e); return;
@@ -163,7 +325,7 @@ void SourceBank::deliver(const notes::NoteEvent& e, bool resolve) noexcept
                 if (resolve && types_[idx(t)] == notes::TrackType::Plugin)
                     playPlugin(e, *inst, play);
                 else
-                    inst->push(e);
+                    toInstrument(t, *inst, e);
                 return;
             }
             if (auto* sink = noteSinks_[idx(t)]; sink != nullptr)
@@ -229,7 +391,7 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, c
             auto& note = pluginNotes_[static_cast<std::size_t>(numPluginNotes_++)];
             note = {e.noteId, on.noteId, order, on.semitones, e.track, e.channel};
             ++held;
-            inst.push(on);
+            toInstrument(e.track, inst, on);
         }
         return;
     }
@@ -241,7 +403,81 @@ void SourceBank::playPlugin(const notes::NoteEvent& e, InstrumentSource& inst, c
     }
     if (e.kind == NoteKind::AllOff || e.kind == NoteKind::Choke)
         forgetPluginNotes(e.track);
-    inst.push(e);
+    toInstrument(e.track, inst, e);
+}
+
+void SourceBank::toInstrument(int track, InstrumentSource& inst, const notes::NoteEvent& e) noexcept
+{
+    const auto t = idx(track);
+    const int split = split_[t];
+    if (split < 0 || e.frame < split)
+    {
+        inst.push(e);
+        return;
+    }
+    // From the top on: the call that starts there (renderHandover), at its frame 0.
+    using notes::NoteKind;
+    auto& q = heldBack_[t];
+    const auto drop = [&q](int i)
+    {
+        std::move(q.events.begin() + i + 1, q.events.begin() + q.count, q.events.begin() + i);
+        --q.count;
+        if (i < q.chased)
+            --q.chased;
+    };
+    const bool ends = e.kind == NoteKind::Off || e.kind == NoteKind::Choke || e.kind == NoteKind::AllOff;
+    if (ends && e.frame == split)
+    {
+        // A held note ending on the top: the plug-in does not start it there (a choke without a note, ALL OFF: none
+        // of them; the end still goes, for the notes played live).
+        const bool all = e.kind == NoteKind::AllOff || e.noteId == notes::kNoNote;
+        for (int i = q.chased - 1; i >= 0; --i)
+            if (const auto& c = q.events[static_cast<std::size_t>(i)];
+                c.kind == NoteKind::On && (all || c.noteId == e.noteId))
+            {
+                drop(i);
+                if (! all)
+                    return;
+            }
+    }
+    if (q.count == static_cast<int>(q.events.size()))
+    {
+        // Full (a flood of notes and controller messages): an end takes the latest start's place, so no note sticks.
+        int i = q.count - 1;
+        while (ends && i >= 0 && q.events[static_cast<std::size_t>(i)].kind != NoteKind::On &&
+               q.events[static_cast<std::size_t>(i)].kind != NoteKind::Half)
+            --i;
+        if (! ends || i < 0)
+            return;
+        drop(i);
+    }
+    auto& held = q.events[static_cast<std::size_t>(q.count++)];
+    held = e;
+    held.frame = static_cast<std::uint8_t>(e.frame - split);
+}
+
+void SourceBank::withhold(int track, std::int32_t id) noexcept
+{
+    auto& w = withheld_[idx(track)];
+    if (w.count < static_cast<int>(w.ids.size()))
+        w.ids[static_cast<std::size_t>(w.count++)] = id;
+    else
+    {
+        w.ids[static_cast<std::size_t>(w.next)] = id; // the oldest, about: its Off comes, if ever, to the plug-in
+        w.next = (w.next + 1) % static_cast<int>(w.ids.size());
+    }
+}
+
+bool SourceBank::withheld(int track, std::int32_t id) noexcept
+{
+    auto& w = withheld_[idx(track)];
+    for (int i = 0; i < w.count; ++i)
+        if (w.ids[static_cast<std::size_t>(i)] == id)
+        {
+            w.ids[static_cast<std::size_t>(i)] = w.ids[static_cast<std::size_t>(--w.count)];
+            return true;
+        }
+    return false;
 }
 
 bool SourceBank::endPluginNotes(int track, std::int32_t owner, notes::NoteEvent end, InstrumentSource& inst) noexcept
@@ -261,7 +497,7 @@ bool SourceBank::endPluginNotes(int track, std::int32_t owner, notes::NoteEvent 
         end.channel = n.channel;
         end.noteId = n.id;
         end.semitones = n.semitones;
-        inst.push(end);
+        toInstrument(track, inst, end);
         found = true;
     }
     return found;
@@ -300,8 +536,20 @@ void SourceBank::setType(int track, notes::TrackType type) noexcept
     auto& current = types_[idx(track)];
     if (type == current)
         return;
+    const auto bit = static_cast<std::uint16_t>(1u << idx(track));
+    if (carrying(track) || (pendingCarry_ & bit) != 0)
+    {
+        pendingCarry_ = static_cast<std::uint16_t>(pendingCarry_ & ~bit);
+        endCarry(track); // the track is another type now
+    }
     if (current == notes::TrackType::Sample)
-        sample_[idx(track)].stop();
+    {
+        // A printed track going live while the transport plays: its print plays on, if this is UNFREEZE (freezeState).
+        if (type == notes::TrackType::Plugin && ctx_ != nullptr && ctx_->playing && sample_[idx(track)].beginCarry())
+            pendingCarry_ = static_cast<std::uint16_t>(pendingCarry_ | bit);
+        else
+            sample_[idx(track)].stop();
+    }
     else if (current == notes::TrackType::Plugin && instruments_[idx(track)] != nullptr)
     {
         instruments_[idx(track)]->allNotesOff(0); // its release tail still renders (render: sounding)
@@ -321,6 +569,13 @@ void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noe
     auto& cur = instruments_[idx(track)];
     if (cur == inst)
         return;
+    if (cur != nullptr && carrying(track))
+    {
+        // The plug-in UNFREEZE brought back is replaced (a paste) or gone: the carry ends, with the notes held for it.
+        endCarry(track);
+        heldPrints_[idx(track)].clear();
+        heldPrints_[idx(track)].thawing = false;
+    }
     forget(inst); // an instrument coming back while it fades takes over from where it is
     forgetPluginNotes(track); // the one leaving ends its notes itself (allNotesOff, or it is dropped)
     if (cur != nullptr && fade)
@@ -347,13 +602,19 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
     std::swap(types_[i], types_[j]);
     std::swap(instruments_[i], instruments_[j]);
     std::swap(fading_[i], fading_[j]);
+    std::swap(heldPrints_[i], heldPrints_[j]);
+    std::swap(carry_[i], carry_[j]);
+    pendingCarry_ = exchangeBits(pendingCarry_, static_cast<int>(i), static_cast<int>(j));
+    std::swap(split_[i], split_[j]);
+    std::swap(splitPpq_[i], splitPpq_[j]);
+    std::swap(heldBack_[i], heldBack_[j]);
+    std::swap(withheld_[i], withheld_[j]);
     for (int k = 0; k < numPluginNotes_; ++k) // a sounding note stays with its instrument
         if (auto& n = pluginNotes_[static_cast<std::size_t>(k)]; n.track == i)
             n.track = static_cast<std::uint8_t>(j);
         else if (n.track == j)
             n.track = static_cast<std::uint8_t>(i);
     std::swap(pluginNotesOf_[i], pluginNotesOf_[j]);
-    std::swap(heldPrints_[i], heldPrints_[j]);
 }
 
 void SourceBank::forget(const InstrumentSource* inst) noexcept
@@ -404,6 +665,51 @@ bool renderInstrument(InstrumentSource& inst, const BlockContext& ctx, float* l,
 }
 } // namespace
 
+// The block of the handover: up to the top as if stopped, from it playing, the transport starting on its first frame
+// (its PPQ the top's), with the notes held back for it.
+bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockContext& ctx, float* l, float* r,
+                                bool wrote) noexcept
+{
+    const auto t = idx(track);
+    const int f = split_[t];
+    split_[t] = -1; // its notes go straight to it again
+    carry_[t] = false;
+    alignas(16) float hl[kBlockFrames] {};
+    alignas(16) float hr[kBlockFrames] {};
+    bool any = false;
+    if (f > 0)
+    {
+        auto before = stoppedAt(ctx);
+        before.frames = f;
+        any = inst.render(before, hl, hr);
+    }
+    auto& q = heldBack_[t];
+    for (int i = 0; i < q.count; ++i)
+        inst.push(q.events[static_cast<std::size_t>(i)]);
+    q.count = q.chased = 0;
+    auto from = ctx;
+    from.offset = f;
+    from.frames = kBlockFrames - f;
+    from.ppqStart = splitPpq_[t];
+    from.startedThisBlock = true;
+    alignas(16) float fl[kBlockFrames];
+    alignas(16) float fr[kBlockFrames];
+    const bool sounds = inst.render(from, fl, fr);
+    if (! any && ! sounds)
+        return false;
+    for (int i = f; i < kBlockFrames; ++i)
+    {
+        hl[i] = sounds ? fl[i - f] : 0.0f;
+        hr[i] = sounds ? fr[i - f] : 0.0f;
+    }
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        l[i] = wrote ? l[i] + hl[i] : hl[i];
+        r[i] = wrote ? r[i] + hr[i] : hr[i];
+    }
+    return true;
+}
+
 bool SourceBank::render(int track, const float* const* in, int numIn, float* l, float* r) noexcept
 {
     const auto t = idx(track);
@@ -414,7 +720,12 @@ bool SourceBank::render(int track, const float* const* in, int numIn, float* l, 
     const BlockContext& ctx = ctx_ != nullptr ? *ctx_ : kIdle;
     if (auto* inst = instruments_[t];
         inst != nullptr && (types_[t] == notes::TrackType::Plugin || inst->sounding()))
-        wrote = renderInstrument(*inst, ctx, l, r, wrote) || wrote;
+    {
+        if (split_[t] >= 0)
+            wrote = renderHandover(track, *inst, ctx, l, r, wrote) || wrote; // (finishHandovers chased its notes)
+        else
+            wrote = renderInstrument(*inst, carrying(track) ? stoppedAt(ctx) : ctx, l, r, wrote) || wrote;
+    }
     for (auto& f : fading_[t])
     {
         if (f.source == nullptr)

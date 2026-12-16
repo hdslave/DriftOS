@@ -5,6 +5,7 @@
 #include "domain/FxEdits.h"
 
 #include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "domain/MuteMemory.h"
 #include "domain/SceneOps.h"
@@ -25,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -58,7 +60,8 @@ void runBlocks(Engine& e, int blocks)
 
 base::Scope trackScope(int s, int t) { return base::Scope::ofTrack(base::SceneIndex {s}, base::TrackIndex {t}); }
 
-// A PLUGIN track's instrument that records the notes reaching it, each at its frame of the engine's run.
+// A PLUGIN track's instrument that records the notes reaching it, each at its frame of the engine's run (as the call
+// that takes them starts at BlockContext::offset: UNFREEZE's handover splits a block in two).
 class Played final : public engine::sources::InstrumentSource
 {
 public:
@@ -67,13 +70,20 @@ public:
         std::uint64_t at;
         engine::notes::NoteEvent e;
     };
-    explicit Played(const Engine& e) : e_(e) { notes.reserve(2048); } // push() runs on the audio thread: no allocation
-    void push(const engine::notes::NoteEvent& e) noexcept override
+    explicit Played(const Engine& e) : e_(e) // push() runs on the audio thread: no allocation
     {
-        notes.push_back({e_.blocks() * engine::kBlockFrames + e.frame, e});
+        notes.reserve(2048);
+        pending_.reserve(256);
     }
+    void push(const engine::notes::NoteEvent& e) noexcept override { pending_.push_back(e); }
     void allNotesOff(int) noexcept override {}
-    bool render(const engine::BlockContext&, float*, float*) noexcept override { return false; }
+    bool render(const engine::BlockContext& ctx, float*, float*) noexcept override
+    {
+        for (const auto& e : pending_)
+            notes.push_back({e_.blocks() * engine::kBlockFrames + static_cast<std::uint64_t>(ctx.offset) + e.frame, e});
+        pending_.clear();
+        return false;
+    }
     bool sounding() const noexcept override { return false; }
     std::vector<int> keys() const
     {
@@ -139,6 +149,7 @@ private:
         return keys;
     }
     const Engine& e_;
+    std::vector<engine::notes::NoteEvent> pending_;
 };
 
 struct Rig
@@ -566,7 +577,8 @@ TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with the
         Half,
         Exchanged,
         MidiFx,
-        Newest
+        Newest,
+        NoTopStep
     };
     std::optional<Case> c;
     SECTION("its NOTE, NOTE2 and PITCH locks") { c = Case::Locks; }
@@ -574,19 +586,26 @@ TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with the
     SECTION("a track exchanged while frozen") { c = Case::Exchanged; }
     SECTION("through MIDI FX, a pattern's dry steps (MIDI FX OFF, which FREEZE needs)") { c = Case::MidiFx; }
     SECTION("more chords than the track sounds: the newest, as its plug-in keeps") { c = Case::Newest; }
+    SECTION("no step on the pattern's top, where they go on (the print played up to it)") { c = Case::NoTopStep; }
     REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    // The print's audio (the rig loads none: without it UNFREEZE goes live at once, as the other cases do). Declared
+    // before the rig: the engine releases its reference as it goes.
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> print(
+        dsp::allocateSampleBuffer(4096, 1, base::kEngineRate));
+    REQUIRE(print);
     Rig r;
     auto p = model::newProject();
     auto& sc = p->scenes[0];
     sc.patterns[0].length = 16;
     const int chords = *c == Case::Newest ? 12 : 1;
+    const int first = *c == Case::NoTopStep ? 1 : 0; // the chords' first step
     for (const int t : {kFrozen, kLive})
     {
         auto& track = sc.tracks[static_cast<std::size_t>(t)];
         track.type = model::TrackType::Plugin;
         track.plugin.id = "test.synth";
-        track.midi.length = *c == Case::Newest ? 16 : 8; // steps: two seconds, or one, at 120 BPM
-        for (int step = 0; step < chords; ++step)
+        track.midi.length = *c == Case::Newest || *c == Case::NoTopStep ? 16 : 8; // steps: two seconds, or one
+        for (int step = first; step < first + chords; ++step)
         {
             auto& cell = sc.patterns[0].cells[static_cast<std::size_t>(t)][static_cast<std::size_t>(step)];
             cell.trig = *c == Case::Half ? model::Trig::Half : model::Trig::Full;
@@ -623,6 +642,11 @@ TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with the
     sc.tracks[kFrozen].plugin.frozen = loop;
     r.bus.replaceProject(std::move(p));
     r.settle(16);
+    if (*c == Case::NoTopStep)
+    {
+        dsp::retain(print.get()); // (the reference setSample adopts)
+        r.engine->setSample(0, kFrozen, print.get());
+    }
     Played frozen(*r.engine), live(*r.engine);
     r.engine->setInstrument(0, kFrozen, &frozen);
     r.engine->setInstrument(0, kLive, &live);
@@ -655,6 +679,13 @@ TEST_CASE("domain.sync: the notes held at UNFREEZE go on in the plug-in with the
                        [](const auto& k) { return k.off == std::numeric_limits<std::uint64_t>::max(); }));
     if (*c == Case::Locks)
         CHECK(held.front().key != 60); // the locks give the step its keys
+    if (*c == Case::NoTopStep)
+    {
+        // On the top's frame (PLAY at a block's start: step n on ⌊n × 5512.5⌋ from there), as the engine hands over
+        // with no step of the track's own to do it.
+        const auto frameOf = [](int step) { return static_cast<std::uint64_t>(std::floor(step * 5512.5)); };
+        CHECK(thaw == live.notes.front().at - frameOf(first) + frameOf(16));
+    }
     for (const auto& on : frozen.notes) // none starts and ends at once
         for (const auto& off : frozen.notes)
             CHECK_FALSE((on.e.kind == engine::notes::NoteKind::On && off.e.kind == engine::notes::NoteKind::Off &&

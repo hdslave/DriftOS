@@ -925,11 +925,15 @@ they were.
 ## Freeze a plug-in track
 
 **FREEZE**, beside MUTE MODE at the top of TRACK MENU, records a PLUGIN track to audio. Each pattern is played a few
-times offline and its last pass is kept as one loop, so notes that ring past the pattern's end are in it; patterns
-that play the same share a loop. The loops play in time with the transport, and the plug-in is unloaded, so it no
-longer counts against the plug-in DSP and active limits. **UNFREEZE** brings the plug-in back with the sound
-and preset it had, playing the track's notes live again. If the instrument fails to start or reports a processing
-error during recording, Freeze cancels the take and leaves the live instrument in place.
+times offline and its last pass is kept as one loop, so notes that ring past the pattern's end are in it; patterns that
+play the same share a loop. The loops play in time with the transport, and the plug-in is unloaded, so it no longer
+counts against the plug-in DSP and active limits. **UNFREEZE** brings the plug-in back with the sound and preset it had,
+playing the track's notes live again. While the transport plays, the loop plays on until the pattern starts again (or a
+switch starts the next pattern), and the plug-in takes over on that beat, so a plug-in with its own sequencer starts in
+step with the pattern. A switch that lands mid-pass (CONTINUE) ends the loop there, and the plug-in comes in where the
+next pass starts. A tempo change meanwhile stretches the loop as it does a frozen track's. STOP ends the loop at once.
+If the instrument fails to start or reports a processing error during recording, Freeze cancels the take and leaves the
+live instrument in place.
 
 Turn off GENERATE on the instrument and its choke group before freezing. To keep a generated rhythm,
 write it to the pattern first. Generated notes can change on each pass. Set CONDITION to ALWAYS on the
@@ -946,9 +950,11 @@ moves their loops with them, and deleting a pattern silences its loop. A copied 
 another frozen track, plays for each pattern the loop this recording made from the notes it lands on, where there is
 one, so the copy of a track whose notes were edited after FREEZE can play a different loop from its source.
 
-Compared with the live plug-in, a frozen track that starts from the top, or switches pattern mid-pass, carries the
-tails of the last pass. STOP fades it out over 2 ms without release tails. A STOP STEPS mute or a choke silences the
-loop until the track's next note, and a tempo change stretches it.
+Compared with the live plug-in, a frozen track that starts from the top, or switches pattern mid-pass, carries the tails
+of the last pass. STOP fades it out over 2 ms without release tails. A STOP STEPS mute or a choke silences the loop
+until the track's next note. A tempo change time-stretches the loop and keeps its pitch, as MASTER TEMPO does. While the
+CPU governor holds new MASTER TEMPO notes, or with STRETCH ENGINE set to NONE, it follows the tempo resampled instead,
+so its pitch moves, until a downbeat where a stretcher is free.
 
 The recordings are kept in the project's `frozen/` folder. If one is missing, the PLUGIN card reads **MISSING WAV**.
 **DETACH** looks for it again and, if it is still missing, unfreezes the track to its live plug-in; FREEZE records it

@@ -748,6 +748,7 @@ void Engine::stepEvents() noexcept
     const auto sampleScaleHits = stepProducers();  // 6
     stepModulation();                              // 7
     midi_.processOut(ctx_, sampleScaleHits);       // 8
+    sources_.finishHandovers();                    // (UNFREEZE at a top: before the tracks render on their threads)
 }
 
 void Engine::stepDrain() noexcept
@@ -894,9 +895,14 @@ std::uint16_t Engine::stepProducers() noexcept
             if (sources_.sample(t).needsPrintStretch(ctx_.bpm))
                 sequencer_.sampleArrived(tm.scene, t);
         }
+    if (ctx_.playing)
+        for (int t = 0; t < kTracks; ++t)
+            sources_.sample(t).chaseCarryTempo(ctx_.bpm); // UNFREEZE's print up to the top, as a frozen track's
     stepMidiFxBegin();
     sources_.chaseThaws(ctx_.playing); // after the MIDI FX routing: a thawed track's chain plays its notes
     sequencer_.collect(ctx_, b.timing, router_);
+    const auto top = sequencer_.top();
+    sources_.handOver(top.frame, top.ppq, top.wrap, top.midPass, ctx_); // UNFREEZE: from the print to the plug-in
     for (const auto& print : sequencer_.printStarts())
         if (sources_.type(print.track) == notes::TrackType::Sample)
             sources_.sample(print.track)

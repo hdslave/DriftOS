@@ -3,15 +3,19 @@
 // track, the release tail after a type change, the fade of the outgoing scene's instrument at a scene switch, and the
 // retirement of a replaced instrument (≥ 2 blocks, freed by collect, never on the audio thread).
 #include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/sources/InstrumentSource.h"
+#include "engine/sources/SourceBank.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -533,4 +537,545 @@ TEST_CASE("instrument: UNFREEZE plays on what the live track would still be soun
         case Case::Dry: CHECK(live.held() == std::vector<int> {5}); break;
         default: CHECK(live.held().empty()); break;
     }
+}
+
+namespace
+{
+// A plug-in that tells its calls apart (UNFREEZE's handover): each render's context and the notes it got before it,
+// and 1.0 out while a note it got is held.
+class Calls final : public engine::sources::InstrumentSource
+{
+public:
+    struct Call
+    {
+        int frames = 0, offset = 0;
+        bool playing = false, started = false;
+        double ppq = 0.0;
+        std::vector<engine::notes::NoteEvent> notes;
+    };
+    void push(const engine::notes::NoteEvent& e) noexcept override { pending_.push_back(e); }
+    void allNotesOff(int) noexcept override { held_ = 0; }
+    bool render(const engine::BlockContext& ctx, float* l, float* r) noexcept override
+    {
+        using engine::notes::NoteKind;
+        calls.push_back({ctx.frames, ctx.offset, ctx.playing, ctx.startedThisBlock, ctx.ppqStart, pending_});
+        for (const auto& e : pending_)
+            held_ += e.kind == NoteKind::On ? 1 : (e.kind == NoteKind::Off ? -1 : 0);
+        pending_.clear();
+        if (held_ <= 0)
+            return false;
+        std::fill_n(l, ctx.frames, 1.0f);
+        std::fill_n(r, ctx.frames, 1.0f);
+        return true;
+    }
+    bool sounding() const noexcept override { return held_ > 0; }
+    std::vector<Call> calls;
+
+private:
+    std::vector<engine::notes::NoteEvent> pending_;
+    int held_ = 0;
+};
+} // namespace
+
+TEST_CASE("instrument: UNFREEZE while playing, the print plays to the pattern's top and the plug-in starts there",
+          "[engine][plugin][pluginfreeze]")
+{
+    using engine::notes::NoteEvent;
+    using engine::notes::NoteKind;
+    using engine::notes::NoteSource;
+    using engine::notes::TrackType;
+    constexpr int kTrack = 5, kOtherTrack = 2;
+    constexpr double kRate = 48000.0;
+    constexpr double kBlockPpq = engine::kBlockFrames * 120.0 / (60.0 * kRate);
+    constexpr std::uint64_t kSynth = 1, kOther = 2;
+    enum class Case
+    {
+        Top,
+        Stop,
+        Locate,
+        Frozen,
+        Another,
+        NotThaw,
+        Gate,
+        Chain,
+        Saved,
+        Exchanged,
+        Pad,
+        Mounting,
+        Switch,
+        Continue,
+        ChokeOnTop,
+        TopGate,
+        Tempo,
+        TempoEnded,
+        TempoAtTop,
+        TempoAtLocate
+    };
+    std::optional<Case> c;
+    SECTION("at the top: the print to its frame, the plug-in from it, its transport starting there") { c = Case::Top; }
+    SECTION("STOP: the print fades, the plug-in is the track's at once") { c = Case::Stop; }
+    SECTION("a locate: the plug-in from the block's start") { c = Case::Locate; }
+    SECTION("frozen again: the print fades, the plug-in goes") { c = Case::Frozen; }
+    SECTION("onto another plug-in (pasted): no carry") { c = Case::Another; }
+    SECTION("a type change alone (no scene image with it): no carry") { c = Case::NotThaw; }
+    SECTION("the track's steps (STOP STEPS) and a choke gate the print as a frozen track's") { c = Case::Gate; }
+    SECTION("through MIDI FX: a chain's note kept from the plug-in is not ended on it") { c = Case::Chain; }
+    SECTION("a SAVE or a preset (the plug-in's key changes) keeps it; another instance ends it") { c = Case::Saved; }
+    SECTION("exchanged with another track: the carry goes with it") { c = Case::Exchanged; }
+    SECTION("a pad's one-shot of the print playing (no print loop): carried all the same") { c = Case::Pad; }
+    SECTION("another plug-in's key before it is there (a paste as it loads): no carry") { c = Case::Mounting; }
+    SECTION("a RESTART switch before the plug-in is there: the print ends") { c = Case::Switch; }
+    SECTION("a CONTINUE switch: the print ends, the plug-in on the next pass's start") { c = Case::Continue; }
+    SECTION("a choke on the top's frame: the held notes do not start there") { c = Case::ChokeOnTop; }
+    SECTION("the top's own step is the plug-in's: a choked print stays silent as it fades") { c = Case::TopGate; }
+    SECTION("a tempo change before the top: the print goes on stretched from where it is") { c = Case::Tempo; }
+    SECTION("a tempo change after the print has ended: nothing starts before the top") { c = Case::TempoEnded; }
+    SECTION("a tempo change in the top's block: the print plays to the top, nothing starts") { c = Case::TempoAtTop; }
+    SECTION("a tempo change in a locate's block: nothing of the print starts") { c = Case::TempoAtLocate; }
+    REQUIRE(c.has_value()); // a section name that matches nothing runs none
+    // The print: 0.25 for 1044 frames; the track's own sample (both declared before the bank: freed after it).
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> print(dsp::allocateSampleBuffer(4096, 1, kRate));
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> own(dsp::allocateSampleBuffer(512, 1, kRate));
+    REQUIRE(print);
+    REQUIRE(own);
+    std::fill_n(dsp::writableChannel(print.get(), 0), 4096, 0.25f);
+    auto banked = std::make_unique<engine::sources::SourceBank>();
+    auto& bank = *banked;
+    bank.prepare(kRate, engine::kBlockFrames);
+    engine::BlockContext ctx;
+    ctx.sampleRate = kRate;
+    ctx.playing = true;
+    ctx.ppqEnd = kBlockPpq;
+    bank.setContext(&ctx);
+    int track = kTrack; // (Exchanged moves it)
+    const auto sample = [&]() -> engine::sources::SampleInstrument& { return bank.sample(track); };
+    sample().setSample(print.get());
+    engine::voice::PlaybackParams printed;
+    printed.printed = true;
+    sample().setPlayback(printed);
+    bank.freezeState(0, kTrack, true, false, kSynth); // (the scene image: a frozen PLUGIN track)
+    constexpr int kLength = 1044;
+    sample().startPrint(0, kLength, 0, 0, false, 120.0f, 120.0, false);
+    std::array<float, engine::kBlockFrames> l {}, r {};
+    std::int32_t id = 100;
+    // A note of the track's: the id given (a Choke's 0: all of it), else an On's a new one, the others the last.
+    const auto note = [&](int frame, NoteKind kind, NoteSource source = NoteSource::Sequencer, std::int32_t of = -1)
+    {
+        NoteEvent e {};
+        e.kind = kind;
+        e.track = static_cast<std::uint8_t>(track);
+        e.frame = static_cast<std::uint8_t>(frame);
+        e.noteId = of >= 0 ? of : (kind == NoteKind::On ? ++id : id);
+        e.velocity = kind == NoteKind::On ? 90 : 0;
+        e.source = source;
+        return e;
+    };
+    const auto step = [&](int frame, NoteKind kind = NoteKind::On, NoteSource source = NoteSource::Sequencer,
+                          std::int32_t of = -1) { bank.push(note(frame, kind, source, of)); };
+    // One block, as the engine runs it: the tempo, the chase, the top (frame −1: none; a pass's, else a switch
+    // landing, midPass: CONTINUE's), the notes, `before` the render, the render.
+    int block = 0;
+    const auto run = [&](int top = -1, const std::function<void()>& notes = {}, bool wrap = true, bool midPass = false,
+                         const std::function<void()>& before = {})
+    {
+        if (ctx.playing)
+            sample().chaseCarryTempo(ctx.bpm);
+        bank.chaseThaws(ctx.playing);
+        bank.handOver(top, (block * engine::kBlockFrames + top) * kBlockPpq / engine::kBlockFrames, wrap, midPass, ctx);
+        if (notes)
+            notes();
+        bank.finishHandovers();
+        if (before)
+            before();
+        l.fill(0.0f); // (render leaves a silent block's buffers as they are)
+        r.fill(0.0f);
+        sample().voice().setTempo(ctx.bpm, sample().playbackTempo(120.0f)); // (as the engine does each block)
+        bank.render(track, nullptr, 0, l.data(), r.data());
+        ++block;
+        ctx.blockIndex = static_cast<std::uint64_t>(block);
+        ctx.ppqStart = block * kBlockPpq;
+        ctx.ppqEnd = ctx.ppqStart + kBlockPpq;
+        ctx.startedThisBlock = ctx.stoppedThisBlock = ctx.locatedThisBlock = false;
+    };
+    for (int b = 0; b < 4; ++b)
+        run();
+    REQUIRE(l[10] == Catch::Approx(0.25f));
+    if (*c == Case::Pad)
+        run(-1, [&] { bank.push(note(0, NoteKind::On, NoteSource::Pad)); }); // (it leaves the print)
+    // UNFREEZE, in the engine's order: the scene image's track type, its playback and sample, the freeze state; then
+    // the plug-in, once loaded.
+    Calls calls;
+    engine::voice::PlaybackParams live;
+    live.pitchCents = 300.0f;
+    bank.setType(kTrack, TrackType::Plugin);
+    if (*c != Case::NotThaw)
+    {
+        sample().setPlayback(live);
+        sample().setSample(own.get());
+        bank.freezeState(0, kTrack, false, true, *c == Case::Another ? kOther : kSynth);
+    }
+    if (*c == Case::Another || *c == Case::NotThaw)
+    {
+        run();
+        CHECK_FALSE(bank.carrying(track));
+        CHECK_FALSE(sample().carrying());
+        run();
+        run();
+        CHECK(l[10] == 0.0f); // the print stopped at once (2 ms)
+        return;
+    }
+    REQUIRE(bank.carrying(track));
+    CHECK(sample().storedPitchCents() == 0.0f); // the print's playback still
+    CHECK(own->refs.load() == 1u);              // the track's own sample waits with it
+    // The print plays on; a step goes to it (held for the plug-in, not played by it).
+    run(-1, [&] { step(5); });
+    if (*c != Case::Pad)
+        CHECK(l[10] == Catch::Approx(0.25f));
+    CHECK(bank.heldNotes(track) == 1);
+    switch (*c)
+    {
+        case Case::Stop:
+        {
+            bank.setInstrument(track, &calls, false);
+            ctx.playing = false;
+            ctx.stoppedThisBlock = true;
+            ctx.ppqEnd = ctx.ppqStart;
+            run();
+            CHECK_FALSE(bank.carrying(track));
+            CHECK(bank.heldNotes(track) == 0);
+            REQUIRE(calls.calls.size() == 1);
+            CHECK_FALSE(calls.calls[0].playing);
+            CHECK(calls.calls[0].frames == engine::kBlockFrames);
+            CHECK(calls.calls[0].notes.empty());        // nothing chased onto a stopped transport
+            CHECK(sample().storedPitchCents() == 0.0f); // its own playback waits for the print's fade
+            run();
+            run();
+            CHECK(l[10] == 0.0f);
+            CHECK(sample().storedPitchCents() == 300.0f);
+            return;
+        }
+        case Case::Locate:
+        {
+            bank.setInstrument(track, &calls, false);
+            ctx.locatedThisBlock = true;
+            run();
+            CHECK_FALSE(bank.carrying(track));
+            REQUIRE(calls.calls.size() == 1);
+            CHECK(calls.calls[0].playing);
+            CHECK(calls.calls[0].started);
+            CHECK(calls.calls[0].frames == engine::kBlockFrames);
+            CHECK(calls.calls[0].offset == 0);
+            REQUIRE(calls.calls[0].notes.size() == 1); // the held step, from the block's start
+            CHECK(calls.calls[0].notes[0].frame == 0);
+            return;
+        }
+        case Case::Frozen:
+        {
+            bank.setInstrument(track, &calls, false);
+            bank.setType(track, TrackType::Sample);
+            bank.freezeState(0, track, true, false, kSynth);
+            CHECK_FALSE(bank.carrying(track));
+            CHECK_FALSE(sample().carrying());
+            CHECK(sample().storedPitchCents() == 0.0f); // what waited, once the print is silent
+            run();
+            run();
+            run();
+            CHECK(sample().storedPitchCents() == 300.0f); // (the scene image brings the new print's after it)
+            return;
+        }
+        case Case::Gate:
+        {
+            // A choke fades it out over the choke fade (2 ms) and keeps it silent; a step opens it at once.
+            run(-1, [&] { bank.push(note(0, NoteKind::Choke, NoteSource::Pad, engine::notes::kNoNote)); });
+            run();
+            run();
+            CHECK(l[10] == 0.0f);
+            CHECK(bank.carrying(track));
+            run(-1, [&] { step(0); });
+            CHECK(l[10] == Catch::Approx(0.25f));
+            // A step a STOP STEPS mute holds back (the router sends its locks alone) mutes it as the track's own does.
+            run(-1,
+                [&]
+                {
+                    auto muted = note(0, NoteKind::LockOnly);
+                    muted.stepSuppressed = true;
+                    bank.push(muted);
+                });
+            run();
+            run();
+            CHECK(l[10] == 0.0f);
+            CHECK(bank.carrying(track));
+            // In the top's block a step before the top still opens it: the print plays from it to the top.
+            bank.setInstrument(track, &calls, false);
+            run(60, [&] { step(5); });
+            CHECK_FALSE(bank.carrying(track));
+            CHECK(l[4] == 0.0f);
+            CHECK(l[30] == Catch::Approx(0.25f));
+            return;
+        }
+        case Case::Chain:
+        {
+            bank.setNoteDivert(static_cast<std::uint16_t>(1u << track));
+            bank.setInstrument(track, &calls, false);
+            run(-1, [&] { bank.pushGenerated(note(3, NoteKind::On, NoteSource::Sequencer, 500)); });
+            run(40, [&] { bank.pushGenerated(note(45, NoteKind::On, NoteSource::Sequencer, 501)); });
+            run(-1,
+                [&]
+                {
+                    bank.pushGenerated(note(2, NoteKind::Off, NoteSource::Pad, 500)); // its length's end
+                    bank.pushGenerated(note(3, NoteKind::Off, NoteSource::Pad, 501));
+                });
+            std::vector<std::pair<int, std::int32_t>> got; // kind, id
+            for (const auto& call : calls.calls)
+                for (const auto& e : call.notes)
+                    got.emplace_back(static_cast<int>(e.kind), e.noteId);
+            const std::vector<std::pair<int, std::int32_t>> expected {{static_cast<int>(NoteKind::On), 501},
+                                                                      {static_cast<int>(NoteKind::Off), 501}};
+            CHECK(got == expected);
+            return;
+        }
+        case Case::Saved:
+        {
+            bank.setInstrument(track, &calls, false);            // loaded: the one UNFREEZE brought back
+            bank.freezeState(0, track, false, true, kSynth + 7); // the plug-in's state, recorded in its key
+            CHECK(bank.carrying(track));
+            CHECK(bank.heldNotes(track) == 1);
+            Calls other;
+            bank.setInstrument(track, &other, false); // another instance (a paste of another plug-in)
+            CHECK_FALSE(bank.carrying(track));
+            CHECK_FALSE(sample().carrying());
+            CHECK(bank.heldNotes(track) == 0);
+            run();
+            run();
+            run();
+            CHECK(l[10] == 0.0f);
+            REQUIRE_FALSE(other.calls.empty());
+            CHECK(other.calls.back().playing);
+            for (const auto& call : other.calls)
+                CHECK(call.notes.empty()); // none of the notes held for the other one
+            return;
+        }
+        case Case::Exchanged:
+        {
+            bank.setInstrument(track, &calls, false);
+            bank.exchangeTracks(kTrack, kOtherTrack);
+            track = kOtherTrack;
+            CHECK_FALSE(bank.carrying(kTrack));
+            REQUIRE(bank.carrying(track));
+            CHECK(sample().carrying());
+            CHECK(own->refs.load() == 1u);
+            CHECK(bank.heldNotes(track) == 1);
+            run(40, [&] { step(45); });
+            CHECK_FALSE(bank.carrying(track));
+            REQUIRE(calls.calls.size() == 2);
+            CHECK(calls.calls[1].offset == 40);
+            CHECK(calls.calls[1].notes.size() == 2); // the held step, the top's
+            CHECK(l[39] == Catch::Approx(0.25f));
+            return;
+        }
+        case Case::Pad:
+        {
+            bank.setInstrument(track, &calls, false);
+            run(40);
+            CHECK_FALSE(bank.carrying(track));
+            REQUIRE(calls.calls.size() == 2);
+            CHECK(calls.calls[1].offset == 40);
+            CHECK(calls.calls[1].started);
+            return;
+        }
+        case Case::Mounting:
+        {
+            bank.freezeState(0, track, false, true, kOther); // another plug-in pasted before this one was there
+            CHECK_FALSE(bank.carrying(track));
+            CHECK(bank.heldNotes(track) == 0);
+            bank.setInstrument(track, &calls, false); // the other one's instance
+            run(40);
+            run();
+            run();
+            CHECK(l[10] == 0.0f); // the print ended
+            REQUIRE_FALSE(calls.calls.empty());
+            for (const auto& call : calls.calls)
+            {
+                CHECK(call.playing);
+                CHECK(call.notes.empty()); // none of the notes held for the first
+            }
+            return;
+        }
+        case Case::Switch:
+        case Case::Continue:
+        {
+            // CONTINUE: with the plug-in there; RESTART: before it is.
+            if (*c == Case::Continue)
+                bank.setInstrument(track, &calls, false);
+            run(30, {}, false, *c == Case::Continue);
+            CHECK(bank.carrying(track));
+            CHECK_FALSE(sample().carrying());
+            CHECK(l[29] == Catch::Approx(0.25f));
+            CHECK(l[63] < 0.25f); // its fade
+            run();
+            run();
+            CHECK(l[10] == 0.0f);
+            run(20); // a pass's top: no print starts again (it was the old pattern's)
+            CHECK(l[19] == 0.0f);
+            if (*c == Case::Switch)
+                CHECK(l[30] == 0.0f);
+            CHECK(bank.carrying(track) == (*c == Case::Switch)); // the plug-in takes over there once it is there
+            if (*c == Case::Switch)
+            {
+                bank.setInstrument(track, &calls, false);
+                run(20);
+                CHECK_FALSE(bank.carrying(track));
+            }
+            REQUIRE(calls.calls.size() >= 2);
+            const auto& from = calls.calls.back();
+            CHECK(from.offset == 20);
+            CHECK(from.started);
+            REQUIRE(from.notes.size() == 1); // the held step, on the pass's top
+            CHECK(from.notes[0].frame == 0);
+            for (std::size_t i = 0; i + 2 < calls.calls.size(); ++i)
+                CHECK_FALSE(calls.calls[i].playing); // stopped up to it (CONTINUE's landing included)
+            return;
+        }
+        case Case::ChokeOnTop:
+        {
+            bank.setInstrument(track, &calls, false);
+            run(40,
+                [&]
+                {
+                    step(10);
+                    bank.push(note(40, NoteKind::Choke, NoteSource::Pad, engine::notes::kNoNote));
+                });
+            CHECK_FALSE(bank.carrying(track));
+            REQUIRE(calls.calls.size() == 2);
+            const auto& from = calls.calls[1];
+            CHECK(std::none_of(from.notes.begin(), from.notes.end(),
+                               [](const NoteEvent& e) { return e.kind == NoteKind::On; }));
+            CHECK(std::any_of(from.notes.begin(), from.notes.end(),
+                              [](const NoteEvent& e) { return e.kind == NoteKind::Choke; }));
+            return;
+        }
+        case Case::Tempo:
+        {
+            // (No stretcher here: MASTER TEMPO plays as RESAMPLE, so the head moves 90/120 a frame either way.)
+            const auto at = sample().voice().position();
+            REQUIRE(at > 0);
+            ctx.bpm = 90.0;
+            REQUIRE(sample().needsPrintStretch(ctx.bpm));
+            run();
+            CHECK_FALSE(sample().needsPrintStretch(ctx.bpm)); // started again stretched
+            CHECK(bank.carrying(track));
+            CHECK(std::llabs(sample().voice().position() - (at + 48)) <= 1); // from its place
+            CHECK(l[63] == Catch::Approx(0.25f));
+            ctx.bpm = 120.0;
+            return;
+        }
+        case Case::TempoEnded:
+        {
+            for (int b = 0; b < 14; ++b) // past its 1044 frames: a raw read ends there
+                run();
+            CHECK(l[63] == 0.0f);
+            ctx.bpm = 90.0;
+            run();
+            CHECK(std::all_of(l.begin(), l.end(), [](float v) { return v == 0.0f; }));
+            CHECK(bank.carrying(track));
+            ctx.bpm = 120.0;
+            return;
+        }
+        case Case::TempoAtTop:
+        case Case::TempoAtLocate:
+        {
+            bank.setInstrument(track, &calls, false);
+            ctx.bpm = 90.0;
+            ctx.locatedThisBlock = *c == Case::TempoAtLocate;
+            run(*c == Case::TempoAtTop ? 30 : -1, {}, true, false,
+                [&] { CHECK(sample().masterTempoStarts() == 0); }); // the print ends: no start after it
+            CHECK_FALSE(bank.carrying(track));
+            if (*c == Case::TempoAtTop)
+                CHECK(l[10] == Catch::Approx(0.25f)); // what played goes on to the top
+            ctx.bpm = 120.0;
+            return;
+        }
+        case Case::TopGate:
+        {
+            run(-1, [&] { bank.push(note(0, NoteKind::Choke, NoteSource::Pad, engine::notes::kNoNote)); });
+            run();
+            run();
+            CHECK(l[10] == 0.0f);
+            bank.setInstrument(track, &calls, false);
+            run(30, [&] { step(30); });
+            CHECK_FALSE(bank.carrying(track));
+            CHECK(std::all_of(l.begin(), l.begin() + 30, [](float v) { return v == 0.0f; }));
+            CHECK(std::all_of(l.begin() + 30, l.end(), [](float v) { return v == 1.0f; })); // the plug-in's note alone
+            return;
+        }
+        default: break;
+    }
+    // A top before the plug-in is there: the print goes round again from it (it would end at its length).
+    while (block < 16)
+        run();
+    run(20);
+    CHECK(bank.carrying(track));
+    for (int b = 0; b < 10; ++b)
+        run();
+    CHECK(l[10] == Catch::Approx(0.25f));
+    // The plug-in comes; it plays as if stopped until the top: live notes yes, steps no.
+    bank.setInstrument(track, &calls, false);
+    run(-1, [&] { step(3, NoteKind::On, NoteSource::Pad); });
+    REQUIRE(calls.calls.size() == 1);
+    CHECK_FALSE(calls.calls[0].playing);
+    REQUIRE(calls.calls[0].notes.size() == 1);
+    CHECK(calls.calls[0].notes[0].source == NoteSource::Pad);
+    run(-1, [&] { step(4, NoteKind::Off, NoteSource::Pad); });
+    calls.calls.clear();
+    // The top at frame 40: a step at 10 (the print's, held across it) whose Off is on the top, after a step there (the
+    // plug-in's), and a step at 45.
+    std::int32_t endsOnTop = 0, onTop = 0;
+    run(40,
+        [&]
+        {
+            step(10);
+            endsOnTop = id;
+            step(40);
+            onTop = id;
+            step(40, NoteKind::Off, NoteSource::Sequencer, endsOnTop);
+            step(45);
+        });
+    CHECK_FALSE(bank.carrying(track));
+    REQUIRE(calls.calls.size() == 2);
+    const auto& before = calls.calls[0];
+    const auto& from = calls.calls[1];
+    CHECK(before.frames == 40);
+    CHECK(before.offset == 0);
+    CHECK_FALSE(before.playing);
+    CHECK(before.notes.empty());
+    CHECK(from.frames == engine::kBlockFrames - 40);
+    CHECK(from.offset == 40);
+    CHECK(from.playing);
+    CHECK(from.started);
+    CHECK(from.ppq == Catch::Approx((block - 1) * kBlockPpq + 40 * kBlockPpq / engine::kBlockFrames));
+    // The held step from before UNFREEZE first, at the top's frame; the top's own; the one at 45. The step ending on
+    // the top is not started there.
+    REQUIRE(from.notes.size() == 3);
+    CHECK(from.notes[0].noteId == 101);
+    CHECK(from.notes[0].frame == 0);
+    CHECK(from.notes[1].noteId == onTop);
+    CHECK(from.notes[1].frame == 0);
+    CHECK(from.notes[2].noteId == id);
+    CHECK(from.notes[2].frame == 5);
+    CHECK(l[39] == Catch::Approx(0.25f)); // the print to the top
+    CHECK(l[63] > 1.0f);                  // the plug-in from it, over the print's 2 ms fade
+    CHECK(l[63] < 1.25f);
+    CHECK(sample().storedPitchCents() == 0.0f); // its own playback waits for the print to end
+    for (int b = 0; b < 3; ++b)
+        run();
+    CHECK(l[10] == 1.0f);
+    CHECK(sample().storedPitchCents() == 300.0f);
+    CHECK(calls.calls.back().frames == engine::kBlockFrames);
+    CHECK(calls.calls.back().playing);
+    CHECK_FALSE(calls.calls.back().started);
+    // Each buffer's references go with the bank.
+    CHECK(own->refs.load() >= 1u);
+    banked.reset();
+    CHECK(own->refs.load() == 0u);
+    CHECK(print->refs.load() == 0u);
 }

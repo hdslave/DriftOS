@@ -56,6 +56,7 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -1816,7 +1817,8 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         Pitch,
         Seam,
         Paste,
-        Thaw
+        Thaw,
+        CarryPitch
     };
     auto scenario = Scenario::StopSteps;
     bool velocitySensitive = true;
@@ -1848,17 +1850,21 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
     {
         scenario = Scenario::Paste;
     }
-    SECTION("thawing mid-gate restores and releases the locked chord")
+    SECTION("thawing mid-gate: the print to the top, then the plug-in plays and releases the locked chord")
     {
         scenario = Scenario::Thaw;
         velocitySensitive = GENERATE(true, false);
         CAPTURE(velocitySensitive);
     }
+    SECTION("UNFREEZE while playing: a tempo change before the top keeps the print's pitch")
+    {
+        scenario = Scenario::CarryPitch;
+    }
     const bool mute = scenario == Scenario::StopSteps || scenario == Scenario::LocatedStopSteps;
     const bool locate = scenario == Scenario::Locate;
     const bool midi = scenario == Scenario::DinLocate, pitch = scenario == Scenario::Pitch;
-    const bool thaw = scenario == Scenario::Thaw;
-    const bool tonal = pitch;
+    const bool thaw = scenario == Scenario::Thaw, carry = scenario == Scenario::CarryPitch;
+    const bool tonal = pitch || carry;
     if (tonal)
         fs::copy_file(fs::path(CLAP_FIXTURE_DIR) / "sp16_example_synth.clap", rig.clapDir / "example.clap");
     auto project = song(tonal ? "org.freesp16.example-synth" : "test.synth.clap", "", "");
@@ -2125,6 +2131,47 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         REQUIRE(live >= 260);
         CHECK(std::abs(live - fr) <= 2);
     }
+    if (carry)
+    {
+        const auto hear = [&]
+        {
+            std::vector<float> x;
+            for (int i = 0; i < 70; ++i)
+            {
+                pump();
+                x.insert(x.end(), rig.bufs[port].begin(), rig.bufs[port].end());
+            }
+            int best = 0;
+            double amp = -1;
+            for (int hz = 175; hz < 285; ++hz)
+                if (const double a = powerAt(x, 0, hz); a > amp)
+                {
+                    amp = a;
+                    best = hz;
+                }
+            return best;
+        };
+        freeze();
+        stop();
+        cmd(engine::TransportCmd::SetTempo, 120);
+        cmd(engine::TransportCmd::Play);
+        run(200);
+        const int recorded = hear(); // the print at its own tempo
+        // UNFREEZE early in the pass: the print plays on to the top, the tempo changes meanwhile. Read raw, it would
+        // follow the tempo resampled, a fourth lower at 90.
+        REQUIRE(router.command({"plugin.freeze", 0, kSynth, 0}));
+        REQUIRE_FALSE(rig.bus.project().scenes[0].tracks[kSynth].isFrozen());
+        cmd(engine::TransportCmd::SetTempo, 90);
+        run(60);
+        REQUIRE(rig.engine.engine().sources().carrying(kSynth));
+        const int carried = hear();
+        CHECK(rig.engine.engine().sources().carrying(kSynth)); // the print still: the top is further on
+        REQUIRE(recorded >= 260);
+        CHECK(std::abs(carried - recorded) <= 2);
+        stop();
+        cmd(engine::TransportCmd::SetTempo, 120);
+        run(12);
+    }
     if (thaw)
     {
         auto probe = plugin::clap::Instance::create(rig.libraries, (rig.clapDir / "synth.clap").string(),
@@ -2149,12 +2196,22 @@ TEST_CASE("Frozen tracks follow live transport and note ownership", "[pluginfree
         run(90);
         const auto after = sample();
         CHECK(rig.host->tracks().live(0, kSynth));
+        // UNFREEZE mid-gate while playing: the print plays on to the pattern's top, the plug-in gets nothing before.
+        REQUIRE(rig.engine.engine().sources().carrying(kSynth));
         CHECK(after == Catch::Approx(before).margin(0.001));
+        CHECK(info.lastKey.load() == -1);
+        CHECK(rig.engine.engine().sources().pluginNotesHeld() == 0);
+        run(110);
+        CHECK(sample() == Catch::Approx(0).margin(0.001)); // the print's gate ended
+        for (int i = 0; i < 5000 && rig.engine.engine().sources().carrying(kSynth); ++i)
+            pump();
+        REQUIRE_FALSE(rig.engine.engine().sources().carrying(kSynth));
+        run(4);
+        // From the top the plug-in plays the step with its locks, TRANSPOSE and NOTE2, and releases it at its gate.
         CHECK(info.lastKey.load() == liveKey);
         CHECK(rig.engine.engine().sources().pluginNotesHeld() == 2);
-        run(110);
+        run(400); // its four steps' gate
         CHECK(rig.engine.engine().sources().pluginNotesHeld() == 0);
-        CHECK(sample() == Catch::Approx(0).margin(0.001));
     }
 }
 
@@ -2182,7 +2239,7 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
     {
         check = Case::BuildUp;
     }
-    SECTION("CONTINUE inside a held note plays the loop there; after Unfreeze it is silent until the next one, as live")
+    SECTION("CONTINUE inside a held note plays the loop there; after Unfreeze it plays on to the next pass, then live")
     {
         check = Case::LocatedThaw;
     }
@@ -2299,7 +2356,8 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
     {
         // From a stop, CONTINUE inside the note held from beat 1 to beat 3: the live instrument plays nothing until
         // the next pass's beat 1 (2 s on, about 1,206 blocks from 0.5). The print is one recording of the pattern
-        // looping: it plays that note where the transport is. Unfrozen there, the instrument holds no note of it.
+        // looping: it plays that note where the transport is. Unfrozen there, it plays on to that beat 1, where the
+        // instrument takes over.
         const auto listen = [&](bool thaw)
         {
             transport(TC::HardStop);
@@ -2330,7 +2388,7 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
         REQUIRE(live[1] > 0.4f);
         CHECK(frozen[0] > 0.4f);
         CHECK(frozen[1] == Catch::Approx(live[1]).margin(0.001));
-        CHECK(thawed[0] == Catch::Approx(0.0).margin(0.001));
+        CHECK(thawed[0] > 0.4f); // the print still
         CHECK(thawed[1] == Catch::Approx(live[1]).margin(0.001));
         break;
     }
@@ -2460,6 +2518,251 @@ TEST_CASE("A frozen print builds up, rings and stretches as the pattern does loo
             REQUIRE(std::abs(exact.at(88'200)) > 1.25f * steepest(exact, 0, exact.size()));
             CHECK(steepest(back, 0, back.size()) <= 1.25f * steepest(exact, 0, exact.size()));
         }
+        break;
+    }
+    }
+}
+
+// A PLUGIN track whose plug-in plays a sequencer of its own (the behaviour fixture's test.synth.sequencer: step k of
+// its 16 sixteenths at (k + 1) / 64 on the left, no note needed), and no steps of its own.
+TEST_CASE("A plug-in with its own sequencer freezes to its line, in step, while it reports values it chose",
+          "[pluginfreeze]")
+{
+    base::threads::ThreadMap threads;
+    app::SampleHost samples(threads, fs::path(base::os::tempDirectory()), [] { return fs::path{}; });
+    Rig rig;
+    samples.attach(rig.engine);
+    struct Detach
+    {
+        app::SampleHost& h;
+        ~Detach() { h.detach(); }
+    } detach{samples};
+    auto probe = plugin::clap::Instance::create(rig.libraries, (rig.clapDir / "synth.clap").string(),
+                                                "test.synth.sequencer", plugin::clap::Role::Instrument);
+    REQUIRE(probe);
+    auto& fx = plugintest::introspect(*probe.value());
+    struct Restore
+    {
+        FixtureIntrospect& fx;
+        ~Restore()
+        {
+            fx.sequenceCount = 0;
+            fx.seedEveryBar = false;
+            fx.seedDerived = true;
+        }
+    } restore{fx};
+    enum class Case
+    {
+        FromPlay,
+        FromSong,
+        TwoBars,
+        SeedDerived,
+        SeedEdited,
+        Thaw,
+        ThawFromPlay
+    };
+    auto check = Case::FromPlay;
+    SECTION("counting from PLAY: its print is its line from the pattern's top, and sounds as it does live")
+    {
+        check = Case::FromPlay;
+    }
+    SECTION("following the song position: the same")
+    {
+        check = Case::FromSong;
+    }
+    SECTION("a pattern of two bars prints its 16-step line twice")
+    {
+        check = Case::TwoBars;
+    }
+    SECTION("frozen while playing: a new seed it reports at a bar line as derived (DONT_RECORD) leaves the take")
+    {
+        check = Case::SeedDerived;
+    }
+    SECTION("the same seed reported as an edit (as from its own screen) drops it")
+    {
+        check = Case::SeedEdited;
+    }
+    SECTION("UNFREEZE while playing: one following the song position plays on in step")
+    {
+        check = Case::Thaw;
+    }
+    SECTION("UNFREEZE while playing: one counting from PLAY too (its print to the pattern's top, it from there)")
+    {
+        check = Case::ThawFromPlay;
+    }
+    fx.sequenceCount = check == Case::FromSong || check == Case::Thaw ? 1 : 0;
+    const int length = check == Case::TwoBars ? 32 : 16;
+    auto project = song("test.synth.sequencer", "", "");
+    auto& pattern = project->scenes[0].patterns[0];
+    pattern.cells[kSynth] = {}; // no steps: it plays on its own
+    pattern.length = length;
+    rig.open(std::move(project));
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    app::AppContext ctx;
+    ctx.bus = &rig.bus;
+    ctx.plugins = rig.host.get();
+    ctx.samples = &samples;
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    const gui::UiCommand toggle{"plugin.freeze", 0, kSynth, 0};
+    const auto track = [&]() -> const model::Track& { return rig.bus.project().scenes[0].tracks[kSynth]; };
+    const auto pump = [&]
+    {
+        router.frame(rig.now);
+        samples.workers().drain();
+        samples.frame();
+        rig.block();
+    };
+    const auto run = [&](int n)
+    {
+        for (int i = 0; i < n; ++i)
+            pump();
+    };
+    const auto settle = [&]
+    {
+        int n = 0;
+        while (n < 5000 && ! track().isFrozen())
+        {
+            pump();
+            ++n;
+        }
+        return n;
+    };
+    constexpr double kStep = 44100.0 * 15.0 / 120.0; // a sixteenth, in frames
+    const auto level = [](std::int64_t step) { return static_cast<float>(step % 16 + 1) / 64.0f; }; // its left
+    const auto audio = [&](int repeats)
+    {
+        auto p = std::make_unique<model::Project>(rig.bus.project());
+        auto host = rig.host->forRender(*p);
+        rd::Job job;
+        job.repeats = repeats;
+        return render(*p, job, host,
+                      [&](int s, int t) { return samples.tracks().current(base::SceneIndex{s}, base::TrackIndex{t}); });
+    };
+    auto& bridge = rig.engine.bridge();
+    switch (check)
+    {
+    case Case::FromPlay:
+    case Case::FromSong:
+    case Case::TwoBars:
+    {
+        const auto live = audio(2);
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        const auto& clip = *track().plugin.frozen;
+        CHECK(clip.length[0] == static_cast<int>(std::lround(length * kStep)));
+        run(8);
+        const auto* print = samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth});
+        REQUIRE(print);
+        for (int k = 0; k < length; ++k)
+        {
+            CAPTURE(k);
+            const int mid = clip.start[0] + static_cast<int>((k + 0.5) * kStep);
+            CHECK(dsp::sampleAt(*print, 0, mid) == Catch::Approx(level(k)));
+            CHECK(dsp::sampleAt(*print, 1, mid) == Catch::Approx(level(k) / 2));
+        }
+        const auto frozen = audio(2);
+        REQUIRE(live.left.size() == frozen.left.size());
+        REQUIRE(peak(live.left) > 0.05f);
+        float diff = 0;
+        for (std::size_t i = 0; i < live.left.size(); ++i)
+            diff = std::max(diff, std::abs(frozen.left[i] - live.left[i]));
+        CHECK(diff < 1e-4f);
+        break;
+    }
+    case Case::SeedDerived:
+    case Case::SeedEdited:
+    {
+        fx.seedEveryBar = true;
+        fx.seedDerived = check == Case::SeedDerived;
+        REQUIRE(bridge.transport(engine::TransportCmd::Play, 0.0));
+        // The take starts a block before the one holding the first bar line: the live plug-in takes its new seed while
+        // the take records (the case reported as an edit shows it: dropped).
+        run(static_cast<int>(16 * kStep) / engine::kBlockFrames - 1);
+        const int seeds = fx.liveSeeds;
+        REQUIRE(router.command(toggle));
+        pump();
+        const auto started = track().plugin.state; // the state its start saved
+        REQUIRE_FALSE(started.empty());
+        settle();
+        if (check == Case::SeedDerived)
+        {
+            REQUIRE(track().isFrozen());
+            CHECK(fx.liveSeeds > seeds); // a new seed while the take ran
+            // Its line, from the pattern's top.
+            const auto& clip = *track().plugin.frozen;
+            run(8);
+            const auto* print = samples.tracks().current(base::SceneIndex{0}, base::TrackIndex{kSynth});
+            REQUIRE(print);
+            for (int k = 0; k < length; ++k)
+            {
+                CAPTURE(k);
+                const int mid = clip.start[0] + static_cast<int>((k + 0.5) * kStep);
+                CHECK(dsp::sampleAt(*print, 0, mid) == Catch::Approx(level(k)));
+            }
+            // The track keeps the plug-in as it was when the print went in (the seed it chose since, too):
+            // UNFREEZE carries on from there.
+            CHECK(track().plugin.state != started);
+        }
+        else
+            CHECK_FALSE(track().isFrozen()); // the same seed as an edit: the control
+        REQUIRE(bridge.transport(engine::TransportCmd::HardStop, 0.0));
+        break;
+    }
+    case Case::Thaw:
+    case Case::ThawFromPlay:
+    {
+        REQUIRE(router.command(toggle));
+        settle();
+        REQUIRE(track().isFrozen());
+        run(8);
+        REQUIRE(bridge.transport(engine::TransportCmd::Play, 0.0));
+        const auto port = static_cast<std::size_t>(2 * static_cast<int>(engine::OutPort::Main));
+        // The step the song position puts at the last block's frame 10, and whether that frame is well inside it.
+        const auto stepAt10 = [&]
+        {
+            const double steps = rig.engine.engine().context().ppqStart * 4.0 + 10.0 / kStep;
+            const double inside = steps - std::floor(steps);
+            return std::pair {static_cast<std::int64_t>(std::floor(steps)), inside > 0.1 && inside < 0.9};
+        };
+        run(300);
+        float gain = 0.0f; // the channel strip's, the same live
+        while (gain <= 0.0f)
+        {
+            pump();
+            if (const auto [step, inside] = stepAt10(); inside)
+                gain = rig.bufs[port][10] / level(step);
+        }
+        fx.sequenceStart = -1.0;
+        const double unfrozen = rig.engine.engine().context().ppqEnd;
+        REQUIRE(router.command(toggle));
+        // From UNFREEZE on, a pattern and a half: the print until the top, the plug-in from there, in step and with no
+        // gap.
+        int checked = 0;
+        for (int b = 0; b < static_cast<int>(24 * kStep) / engine::kBlockFrames; ++b)
+        {
+            pump();
+            if (const auto [step, inside] = stepAt10(); inside)
+            {
+                CAPTURE(b, step);
+                CHECK(rig.bufs[port][10] == Catch::Approx(gain * level(step)).epsilon(1e-4));
+                ++checked;
+            }
+        }
+        CHECK(checked > 1500);
+        REQUIRE(rig.host->tracks().live(0, kSynth));
+        // Its own sequence started (PLAY, as it saw it) on the first pattern top after UNFREEZE, on that very frame:
+        // its first process call playing starts there.
+        const double start = fx.sequenceStart;
+        CAPTURE(unfrozen, start);
+        CHECK(start > unfrozen);
+        CHECK(start <= unfrozen + 4.0);
+        CHECK(std::fmod(start, 4.0) == Catch::Approx(0.0).margin(1e-9));
+        // (PLAY came at a block's start, at 0: a top's frame in its block is its frame from 0, past whole blocks.)
+        const auto frame = static_cast<int>(std::llround(start * 4.0 * kStep) % engine::kBlockFrames);
+        CHECK(fx.sequenceStartFrames.load() == static_cast<std::uint32_t>(engine::kBlockFrames - frame));
+        REQUIRE(bridge.transport(engine::TransportCmd::HardStop, 0.0));
         break;
     }
     }

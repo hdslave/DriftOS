@@ -51,7 +51,11 @@ void addSilentTail(float* l, float* r) noexcept
 } // namespace
 
 SampleInstrument::SampleInstrument() noexcept = default;
-SampleInstrument::~SampleInstrument() = default;
+SampleInstrument::~SampleInstrument()
+{
+    if (carrySample_ != nullptr)
+        dsp::release(carrySample_);
+}
 
 void SampleInstrument::prepare(double sampleRate, int maxBlock)
 {
@@ -60,6 +64,10 @@ void SampleInstrument::prepare(double sampleRate, int maxBlock)
     numStarts_ = 0;
     pending_.frame = -1;
     onsetFrames_ = static_cast<int>(std::lround((sampleRate > 0.0 ? sampleRate : base::kEngineRate) * 0.001));
+    if (carrySample_ != nullptr)
+        dsp::release(carrySample_);
+    carrySample_ = nullptr;
+    carrying_ = closing_ = carryHasSample_ = carryHasPlayback_ = false;
 }
 
 void SampleInstrument::attach(mod::AmpEnvelopeBank* bank, int lane) noexcept
@@ -89,6 +97,74 @@ void SampleInstrument::leavePrint() noexcept
     playingPrint_ = false;
 }
 
+bool SampleInstrument::beginCarry() noexcept
+{
+    // A frozen track's print, sounding or not (its loop ended; a pad's one-shot of it plays): the plug-in still takes
+    // over on the top.
+    if (! base_.printed || ! hasSample() || waits())
+        return false;
+    carrying_ = true;
+    return true;
+}
+
+void SampleInstrument::restartCarry(int frame, double bpm) noexcept
+{
+    // Its own playback waits (setPlayback), so it is still the print's: startPrint plays it from its top as a frozen
+    // track's downbeat of the same run does (a pass's: SourceBank::handOver ends it at a switch).
+    if (carrying_ && printLength_ > 0)
+        startPrint(printStart_, printLength_, 0, frame, false, printTempo_, bpm, true);
+}
+
+void SampleInstrument::chaseCarryTempo(double bpm) noexcept
+{
+    if (! carrying_ || ! needsPrintStretch(bpm))
+        return;
+    const std::int64_t at = voice_.position() - printStart_; // a raw read: one frame a frame
+    if (at < 0 || at >= printLength_)
+        return; // its loop has ended: the top starts it again (restartCarry), stretched
+    startPrint(printStart_, printLength_, static_cast<int>(at), 0, false, printTempo_, bpm, false);
+}
+
+void SampleInstrument::endCarry(int frame) noexcept
+{
+    if (! carrying_)
+        return;
+    carrying_ = false;
+    closing_ = true; // until it is silent (render)
+    numStarts_ = 0;  // a start queued this block (a tempo chase): it would start after the stop on its frame
+    voice_.stop(frame, kFadeMs);
+    leavePrint(); // at its own level as it fades (what plays before `frame` is the print still)
+}
+
+void SampleInstrument::cancelCarry() noexcept
+{
+    if (! carrying_)
+        return;
+    carrying_ = false;
+    stop();
+    closing_ = true; // what waited: once it is silent (render), or as the track plays again (startPrint, push)
+}
+
+void SampleInstrument::applyCarried() noexcept
+{
+    carrying_ = closing_ = false;
+    printMuteFrames_ = 0;
+    printClosing_ = 0;
+    if (carryHasSample_)
+    {
+        carryHasSample_ = false;
+        setSample(carrySample_, carryKeepVoice_);
+        if (carrySample_ != nullptr)
+            dsp::release(carrySample_);
+        carrySample_ = nullptr;
+    }
+    if (carryHasPlayback_)
+    {
+        carryHasPlayback_ = false;
+        setPlayback(carryPlayback_);
+    }
+}
+
 void SampleInstrument::stop() noexcept
 {
     // A print heard muted stops at once (its gate would open as it leaves the print); any other sounding note fades out
@@ -103,6 +179,20 @@ void SampleInstrument::stop() noexcept
 
 void SampleInstrument::setSample(const voice::SampleBuffer* sample, bool keepVoice) noexcept
 {
+    if (waits())
+    {
+        if (! carryHasSample_ || sample != carrySample_)
+        {
+            if (sample != nullptr)
+                dsp::retain(sample);
+            if (carrySample_ != nullptr)
+                dsp::release(carrySample_);
+            carrySample_ = sample;
+        }
+        carryHasSample_ = true;
+        carryKeepVoice_ = keepVoice;
+        return;
+    }
     if (sample != voice_.sample())
         pending_.frame = -1;
     voice_.setSample(sample, keepVoice);
@@ -139,11 +229,24 @@ void SampleInstrument::exchange(SampleInstrument& o) noexcept
     swap(heldSlice_, o.heldSlice_);
     swap(liveSlice_, o.liveSlice_);
     swap(noteSlice_, o.noteSlice_);
+    swap(carrying_, o.carrying_);
+    swap(closing_, o.closing_);
+    swap(carryHasSample_, o.carryHasSample_);
+    swap(carryKeepVoice_, o.carryKeepVoice_);
+    swap(carryHasPlayback_, o.carryHasPlayback_);
+    swap(carrySample_, o.carrySample_);
+    swap(carryPlayback_, o.carryPlayback_);
     // gain_, tailL_, tailR_: per-render scratch
 }
 
 void SampleInstrument::setPlayback(const voice::PlaybackParams& p) noexcept
 {
+    if (waits())
+    {
+        carryPlayback_ = p;
+        carryHasPlayback_ = true;
+        return;
+    }
     const bool keepHead = playingPrint_ && p.printed;
     if (base_.printed && ! p.printed)
     {
@@ -274,6 +377,8 @@ bool SampleInstrument::needsPrintStretch(double bpm) const noexcept
 void SampleInstrument::startPrint(int start, int length, int offset, int frame, bool stepsMuted, float recordedBpm,
                                   double transportBpm, bool wrap) noexcept
 {
+    if (closing_)
+        applyCarried(); // the track plays again: what waited for the carried print first
     if (! base_.printed || ! bank_ || ! hasSample())
         return;
     if (length <= 0)
@@ -327,6 +432,8 @@ void SampleInstrument::startPrint(int start, int length, int offset, int frame, 
 
 void SampleInstrument::push(const notes::NoteEvent& e) noexcept
 {
+    if (closing_)
+        applyCarried();
     if (bank_ == nullptr)
         return;
     const int frame = clampFrame(e.frame);
@@ -479,6 +586,8 @@ int SampleInstrument::masterTempoStarts() const noexcept
 
 bool SampleInstrument::render(float* l, float* r) noexcept
 {
+    if (closing_ && ! voice_.mainActive())
+        applyCarried(); // the carried print has faded out
     startPendingThrough(kBlockFrames - 1);
     if (pending_.frame >= 0)
         pending_.frame -= kBlockFrames;
