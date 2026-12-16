@@ -133,6 +133,20 @@ TEST_CASE("snapshot.track_sequence.roll: a tap selects the tapped note, again de
     CHECK(f.ringStrokes() == 0);
 }
 
+TEST_CASE("snapshot.track_sequence.roll: a tap that drifts on the resistive panel still selects where it went down",
+          "[snapshot][roll]")
+{
+    RollFixture f;
+    f.toRoll();
+    const float x = (tickX(120) + tickX(240)) / 2, y = noteY(64) + 1; // the step-2 bar of pitch 64
+    f.drag(x, y, x + 12, y + 30); // the unit's panel: the still finger reads 5–30 lpx away by the time it lifts
+    f.fx.settle();
+    CHECK(f.ringStrokes() == 1); // a tap, not a pan, and on the note under the down point (the up point is empty)
+    f.drag(500, 300, 500, 400); // a real drag still pans
+    f.fx.settle();
+    CHECK(! f.textPresent("C5"));
+}
+
 TEST_CASE("snapshot.track_sequence.roll: the step keys walk a step's chord, then nothing", "[snapshot][roll]")
 {
     using Kind = hal::ControlEvent::Kind;

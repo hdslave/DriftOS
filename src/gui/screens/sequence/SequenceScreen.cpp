@@ -96,7 +96,9 @@ constexpr std::string_view kShiftColumnIds[3] = {"seq.offset", "seq.condition", 
 constexpr int kTargetColumns = 3, kColCount = 1, kColShift = 3;
 constexpr double kLongPressMs = 500;
 constexpr double kRollDoubleTapMs = 400; // ROLL: two taps on one note remove it
-constexpr float kRollDragSlop = 6;       // lpx before a roll touch becomes a pan / zoom
+// lpx before a roll touch becomes a pan / zoom: the unit's resistive panel reports a still finger 5–30 lpx away
+// between down and up, so a smaller slop turns taps into pans; a tap acts where it went down (rollUp).
+constexpr float kRollDragSlop = 40;
 constexpr std::uint16_t kBarMask = 0xFFFFu; // lint-ok: one bar's step bits
 constexpr std::string_view kNoteLockKeys[] = {"midi.note", "midi.note2", "midi.note3", "midi.note4"};
 
@@ -902,9 +904,10 @@ private:
         m.topNote = std::clamp(zoomAnchor_ + (y - g.y) / m.rowH, lowestTop(m), 127.0f);
     }
 
-    void rollUp(float x, float y, double nowMs)
+    void rollUp(double nowMs) // a tap acts at its down point: the up point drifts on the resistive panel
     {
         rollDown_ = false;
+        const float x = rollDownX_, y = rollDownY_;
         if (rollMoved_)
             return;
         if (rollZoom_) // a tap on the keys refits the pitches
@@ -1289,7 +1292,7 @@ private:
         {
             if (roll && rollDown_)
             {
-                rollUp(x, y, ctx.nowMs);
+                rollUp(ctx.nowMs);
                 return true;
             }
             if (host_->state().sequenceStepTouched && touchStep_ > 0)
