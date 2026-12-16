@@ -693,6 +693,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             constexpr int maxMode = static_cast<int>(mod::RibbonMode::Scratch);
             const int clamped = v < 0 ? 0 : (v > maxMode ? maxMode : v);
             e.ribbon().setMode(static_cast<mod::RibbonMode>(clamped));
+            if (e.ribbon().user2Xy() && e.ribbon().mode() != mod::RibbonMode::User2)
+                e.xyFx().onStrip(0, false); // USER2 was playing XY FX: let it go
             break;
         }
         case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
@@ -703,7 +705,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::RibbonStrip:
             if (e.xfader().stripEnabled()) // XFADER plays the strip instead of the ribbon (freesp16)
                 e.xfader().onStrip(v, m.flag);
-            else if (e.xyFx().stripEnabled()) // XY FX plays the strip instead of the ribbon (freesp16)
+            else if (e.xyFx().stripEnabled() ||
+                     (e.ribbon().user2Xy() && e.ribbon().mode() == mod::RibbonMode::User2)) // USER2 XY FX: the current XY FX
                 e.xyFx().onStrip(v, m.flag);
             else
                 e.ribbon().onStrip(v, m.flag);
@@ -721,6 +724,11 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         }
         case ControlId::RibbonScratchLaw: e.ribbon().setScratchLaw(m.flag); break;
+        case ControlId::RibbonUser2Xy:
+            e.ribbon().setUser2Xy(m.flag);
+            if (! m.flag && e.ribbon().mode() == mod::RibbonMode::User2)
+                e.xyFx().onStrip(0, false); // the strip is the ribbon's again
+            break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
         case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
         case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;

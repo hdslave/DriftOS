@@ -215,6 +215,9 @@ public:
     std::uint16_t scratchTargets() const noexcept { return mode_ == Mode::Scratch ? targets_ : 0; }
     void setScratchLaw(bool direct) noexcept { scratchDirect_ = direct; }
     bool scratchDirect() const noexcept { return scratchDirect_; }
+    // USER2 XY FX: in USER2 the strip plays the current XY FX instead of the USER2 items (EngineBridge routes it).
+    void setUser2Xy(bool on) noexcept { user2Xy_ = on; }
+    bool user2Xy() const noexcept { return user2Xy_; }
 
 private:
     struct Out
@@ -242,7 +245,7 @@ private:
     PitchMode pitchMode_ = PitchMode::Bipolar;
     RepeatZones repeatZones_ = RepeatZones::Four;
     RepeatPriority repeatPriority_ = RepeatPriority::HeldFirst;
-    bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false;
+    bool hold_ = false, contact_ = false, latched_ = false, scratchDirect_ = false, user2Xy_ = false;
     int position_ = model::ribbon::kCentre, latchedPosition_ = model::ribbon::kCentre;
     int bottomCents_ = -200, topCents_ = 200;
     std::array<std::array<UserItem, model::ribbon::kUserItems>, model::ribbon::kUserSets + 1> items_ {};

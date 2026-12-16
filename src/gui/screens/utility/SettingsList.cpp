@@ -185,6 +185,7 @@ constexpr RowSpec kPadRows[] = {
 constexpr RowSpec kStripRows[] = {
     {kAction, "USER1 SETTING", {}, "utility.touchStrip.user1"},
     {kAction, "USER2 SETTING", {}, "utility.touchStrip.user2"},
+    {kValue, "USER2 XY FX", "ribbon.user2Xy"}, // own: USER2 plays the current XY FX
     {kValue, "PITCH RANGE", "settings.pitchRange"},
     {kValue, "PITCH MODE", "ribbon.pitchMode"},
     {kValue, "STRIP ACTS ON", "ribbon.applyTo"},

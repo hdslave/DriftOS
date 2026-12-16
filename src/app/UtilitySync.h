@@ -45,7 +45,7 @@ public:
         std::array<std::array<Place, model::kRibbonItems>, model::kRibbonUserSets + 1> user {};
         int applyTo = 1, metronomeVolume = 100;
         int repeatZones = 0, repeatPriority = 0, pitchMode = 0; // PITCH MODE: BIPOLAR / UP
-        bool restartLfos = true, scratchDirect = false;
+        bool restartLfos = true, scratchDirect = false, user2Xy = false;
         // AT ATTACK (machine) and AT RELEASE (the project's, each AFTERTOUCH SETTING place's) in ms: −1 = AUTO / the
         // project's (model/AftertouchLaw.h).
         int atAttackMs = 0, atReleaseMs = -1;

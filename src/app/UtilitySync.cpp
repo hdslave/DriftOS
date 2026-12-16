@@ -41,6 +41,7 @@ UtilitySync::Config UtilitySync::wanted() const
     c.repeatPriority = static_cast<int>(std::lround(settings_.get("ribbon.repeatPriority", 0)));
     c.pitchMode = static_cast<int>(std::lround(settings_.get("ribbon.pitchMode", model::ribbon::kDefaultPitchMode)));
     c.scratchDirect = settings_.get("ribbon.scratchLaw", 0) >= 0.5f;
+    c.user2Xy = settings_.get("ribbon.user2Xy", 0) >= 0.5f;
     c.metronomeVolume = static_cast<int>(std::lround(settings_.get("transport.metronomeVolume", 0)));
     c.restartLfos = settings_.get("fx.restartLfoOnPlay", 0) >= 0.5f;
     return c;
@@ -80,6 +81,8 @@ void UtilitySync::frame()
         post(ControlId::RibbonPitchMode, static_cast<float>(c.pitchMode));
     if (all || c.scratchDirect != old.scratchDirect)
         post(ControlId::RibbonScratchLaw, 0, c.scratchDirect);
+    if (all || c.user2Xy != old.user2Xy)
+        post(ControlId::RibbonUser2Xy, 0, c.user2Xy);
     if (all || c.metronomeVolume != old.metronomeVolume)
         post(ControlId::MetronomeVolume, static_cast<float>(c.metronomeVolume));
     if (all || c.restartLfos != old.restartLfos)

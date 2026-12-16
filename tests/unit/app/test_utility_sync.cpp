@@ -110,6 +110,53 @@ TEST_CASE("REPEAT targets a track selected in the same audio block as a pad pres
     })); // the note waits for its REPEAT grid line
 }
 
+TEST_CASE("UtilitySync: USER2 XY FX makes the strip play the current XY FX in USER2 mode", "[ribbon][xyfx]")
+{
+    app::EngineHost engine(2, 0, 44100.0);
+    app::SettingsValues settings;
+    app::UtilitySync sync(engine.bridge(), settings, nullptr);
+    using engine::bridge::ControlId;
+    using engine::fxbank::XyField;
+    auto& audio = engine.engine();
+    auto& bridge = engine.bridge();
+    REQUIRE(bridge.control(ControlId::Xy, 0.0f, false, static_cast<int>(XyField::Effect))); // FILTER
+    REQUIRE(bridge.control(ControlId::RibbonMode, static_cast<float>(engine::mod::RibbonMode::User2)));
+    const auto step = [&] {
+        sync.frame();
+        audio.processBlock();
+    };
+    step();
+    // Off (the default): USER2 on the strip stays the ribbon's.
+    REQUIRE(bridge.control(ControlId::RibbonStrip, 80.0f, true));
+    step();
+    CHECK(audio.ribbon().contact());
+    CHECK_FALSE(audio.xyFx().engaged());
+    REQUIRE(bridge.control(ControlId::RibbonStrip, 0.0f, false));
+    step();
+
+    settings.set("ribbon.user2Xy", 0, 1);
+    step();
+    CHECK(audio.ribbon().user2Xy());
+    REQUIRE(bridge.control(ControlId::RibbonStrip, 10.0f, true));
+    step();
+    CHECK_FALSE(audio.ribbon().contact()); // the ribbon is not touched
+    CHECK(audio.xyFx().x() == Catch::Approx(10.0f / 127.0f));
+    CHECK(audio.xyFx().y() == Catch::Approx(10.0f / 127.0f));
+    CHECK(audio.xyFx().engaged());
+    REQUIRE(bridge.control(ControlId::RibbonStrip, 0.0f, false));
+    step();
+    CHECK_FALSE(audio.xyFx().engaged());
+    // Another strip mode: the ribbon's again.
+    REQUIRE(bridge.control(ControlId::RibbonMode, static_cast<float>(engine::mod::RibbonMode::User1)));
+    step();
+    REQUIRE(bridge.control(ControlId::RibbonStrip, 40.0f, true));
+    step();
+    CHECK(audio.ribbon().contact());
+    CHECK_FALSE(audio.xyFx().engaged());
+    REQUIRE(bridge.control(ControlId::RibbonStrip, 0.0f, false));
+    step();
+}
+
 TEST_CASE("UtilitySync: AT ATTACK and the AT RELEASE times reach the engine's pressure follower", "[aftertouch]")
 {
     app::EngineHost engine(2, 0, 44100.0);
