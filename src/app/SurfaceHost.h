@@ -85,6 +85,7 @@ private:
     std::optional<domain::MotionClock> motionClock(const engine::UiFeed&) const;
     std::optional<domain::MotionClock> playClock(const engine::UiFeed&) const;
     int playheadStep(const engine::UiFeed* feed) const noexcept;
+    void noticeFrozenPitch(const engine::UiFeed* feed, const domain::StripTake& strip);
     void paintLamps(double nowMs, const engine::UiFeed* feed, int playStep);
     // The recorder's lane messages (MotionLive, MotionTakeOver) in order: one the bridge's queue had no room for waits
     // with those after it and is posted again each frame (a lost "ended" would leave a lane silent). `scene`: the
@@ -119,5 +120,6 @@ private:
     std::vector<Lane> lanes_;
     bool changed_ = true;
     bool lampsAnimating_ = false;
+    std::uint16_t frozenBent_ = 0; // the frozen tracks the strip's PITCH last acted on (noticeFrozenPitch)
 };
 } // namespace app

@@ -411,6 +411,7 @@ bool SurfaceHost::frame(double nowMs, const engine::UiFeed* feed)
         const domain::StripTake strip {perf_.stripMode(), perf_.stripPosition(),
                                        feed != nullptr ? feed->ribbonTargets : std::uint16_t {0}, pitchMode};
         recorder_.stripFrame(clock ? &*clock : nullptr, strip, nowMs_);
+        noticeFrozenPitch(feed, strip);
         recorder_.motionFrame(clock ? &*clock : nullptr, nowMs_);
         const auto playing = feed != nullptr ? playClock(*feed) : std::nullopt;
         recorder_.takeOverFrame(playing ? &*playing : nullptr);
@@ -462,6 +463,25 @@ std::optional<domain::MotionClock> SurfaceHost::playClock(const engine::UiFeed& 
 std::optional<domain::MotionClock> SurfaceHost::motionClock(const engine::UiFeed& feed) const
 {
     return perf_.recArmed() ? playClock(feed) : std::nullopt;
+}
+
+// The strip's PITCH bends a PLUGIN track's plug-in (Engine::stepStripBends), but a frozen one plays its print at the
+// pitch it was recorded at: the print is locked to the pattern, and resampling it would move it off the beat, while
+// at the recorded tempo it plays without a stretcher. Rather than leave the gesture silently without effect, the toast
+// says so when the strip starts acting on a frozen track; again only once it has let go of all of them.
+void SurfaceHost::noticeFrozenPitch(const engine::UiFeed* feed, const domain::StripTake& strip)
+{
+    std::uint16_t frozen = 0;
+    if (feed != nullptr && strip.mode == static_cast<int>(model::ribbon::Mode::Pitch) && strip.position >= 0)
+    {
+        const auto& scene = perf_.bus().project().scenes[static_cast<std::size_t>(feed->scene % base::kScenes)];
+        for (int t = 0; t < base::kTracks; ++t)
+            if ((strip.targets & (1u << t)) != 0 && scene.tracks[static_cast<std::size_t>(t)].isFrozen())
+                frozen = static_cast<std::uint16_t>(frozen | (1u << t));
+    }
+    if (frozen != 0 && frozenBent_ == 0)
+        shell_.showToast("FROZEN TRACK: PITCH NOT APPLIED");
+    frozenBent_ = frozen;
 }
 
 int SurfaceHost::playheadStep(const engine::UiFeed* feed) const noexcept

@@ -945,7 +945,8 @@ project. To include those steps in the recording, unfreeze the track, select 8 B
 A frozen track stays as it is until UNFREEZE. Edits to its notes or to SWING do not change what it plays, and the
 controls the recording replaces are greyed out: the PLUGIN card, PRESETS, SELECT PLUGIN, OPEN UI, NOTE, SEQUENCE and
 the MIDI FX tiles. DEVICE CHAIN, MIXER, LFO, AUTOMATION and MUTE MODE still work on the recording. MIDI IN and the
-touch strip's SCRATCH leave it alone until UNFREEZE. Copying or swapping patterns in a scene, or copying the track,
+touch strip's SCRATCH leave it alone until UNFREEZE. The strip's PITCH does not bend the recording either: it plays at
+the pitch it was recorded at, and FROZEN TRACK: PITCH NOT APPLIED shows when the strip acts on it. Copying or swapping patterns in a scene, or copying the track,
 moves their loops with them, and deleting a pattern silences its loop. A copied track, or a pattern copied from
 another frozen track, plays for each pattern the loop this recording made from the notes it lands on, where there is
 one, so the copy of a track whose notes were edited after FREEZE can play a different loop from its source.
