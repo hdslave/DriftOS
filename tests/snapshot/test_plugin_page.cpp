@@ -426,7 +426,7 @@ TEST_CASE("plugin page: no plug-in on the track: NO PLUGIN and SELECT PLUGIN; on
     CHECK(fx.list() != nullptr);
 }
 
-TEST_CASE("plugin page: keeps its instrument: another track's pad plays without selecting it; a PLUGIN pad moves it",
+TEST_CASE("plugin page: keeps its instrument: another kind of track's selection is refused; a PLUGIN track's moves it",
           "[snapshot][plugin]")
 {
     PageFixture fx;

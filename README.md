@@ -504,9 +504,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   - in TRACK mode a pad selects its track without a sound, and the screen stays. SHIFT + pad still pauses a track,
     and SAMPLING/EDIT still records from the pads;
   - hold TRACK and press a pad to select that track without a sound from any mode. The screen and the pad mode stay
-    as they are: on SAMPLING/EDIT nothing records, and a running take or a plug-in page keeps its track. TRACK on its
-    own still switches TRACK mode, when you let go of it or after the hold time with PAD MODE SELECT RESPONSE at
-    OVER 1sec;
+    as they are: on SAMPLING/EDIT nothing records, a running take and a track device's XY PAD keep their track, and a
+    plug-in page moves only to another PLUGIN track. TRACK on its own still switches TRACK mode, when you let go of it
+    or after the hold time with PAD MODE SELECT RESPONSE at OVER 1sec;
   - turning MUTE, SLICE or SCALE off takes you back to TRACK or PLAY, whichever you came from, instead of always to
     PLAY. Moving from one of them to another keeps that.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
@@ -1047,8 +1047,8 @@ Every build copies its programs (the app and `sixteen-dump`) to `deliverables/<b
 debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
-checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
-build, and the unit package. A version tag creates a draft release with the stick package, the executable,
+checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
+build, an SDK build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 **Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
 `DriftOS-Setup-Windows-x64.exe`, `DriftOS-Setup-Linux-x64.tar.gz`, and `driftos-setup.sha256`.

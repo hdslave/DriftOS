@@ -1,13 +1,21 @@
 // engine::mod::Ribbon (RIB-001…007/010; ported from v1 test_ribbon_engine): the laws, PITCH / USER through the
-// matrix's set / clear, HOLD, the pad rule, REPEAT on the transport grid and free-running, pressure, the LED mask.
+// matrix's set / clear, HOLD, the pad rule, REPEAT on the transport grid and free-running, pressure (through the
+// router and the whole engine too), the LED mask.
+#include "base/rt/RealtimeContract.h"
+#include "dsp/SampleBuffer.h"
+#include "engine/Engine.h"
+#include "engine/bridge/EngineBridge.h"
 #include "engine/mod/ModMatrix.h"
 #include "engine/mod/Ribbon.h"
 #include "engine/notes/NoteRouter.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -1543,4 +1551,248 @@ TEST_CASE("ribbon.repeat: a lift and fresh press in one block keep the new pad's
     kit.pad(2, 0);
     kit.step(87);
     CHECK(kit.ribbon.heldTracks() == 0);
+}
+
+namespace
+{
+// A track's REPEAT through a real NoteRouter (pad presses and pressure as the surface posts them), PLAY mode.
+struct TrackRoll
+{
+    engine::notes::NoteRouter router;
+    Ribbon ribbon = makeRibbon();
+
+    explicit TrackRoll(engine::notes::TrackType type = engine::notes::TrackType::Sample)
+    {
+        using namespace engine::notes;
+        router.prepare();
+        for (int t = 0; t < engine::kTracks; ++t)
+            router.setTrackParam(0, t, TrackField::Type, static_cast<float>(type));
+        ribbon.setMode(Mode::Repeat);
+    }
+
+    void pad(int index, int velocity, bool pressure = false)
+    {
+        engine::notes::LiveNote e;
+        e.pad = static_cast<std::int8_t>(index);
+        e.track = static_cast<std::uint8_t>(index);
+        e.velocity = static_cast<std::uint8_t>(velocity);
+        e.pressure = pressure;
+        REQUIRE(router.pushLive(e));
+    }
+
+    std::vector<NoteEvent> step(long n, bool playing)
+    {
+        const auto ctx = block(n, 120.0, playing);
+        ribbon.quantizePadHits(ctx, router);
+        ribbon.collect(ctx, router, router.pendingEvents());
+        router.process();
+        ribbon.observe(router.blockEvents(), router.padState());
+        std::vector<NoteEvent> repeats;
+        for (const auto& e : router.blockEvents())
+            if (e.source == NoteSource::Repeat && e.kind == NoteKind::On)
+                repeats.push_back(e);
+        return repeats;
+    }
+};
+} // namespace
+
+TEST_CASE("ribbon.repeat: each repeat of a held pad takes the pad's current pressure", "[ribbon][repeat-pressure]")
+{
+    using engine::notes::TrackType;
+    const auto type = GENERATE(TrackType::Sample, TrackType::Midi, TrackType::Plugin);
+    CAPTURE(static_cast<int>(type));
+    TrackRoll kit(type);
+    kit.pad(0, 100);
+    kit.ribbon.onStrip(127, true); // 1/32: one hit every 2756.25 frames (43 blocks), stopped transport
+    CHECK(kit.step(0, false).empty()); // the pad itself is the first note
+    std::vector<std::pair<long, int>> hits;
+    for (long n = 1; n < 800; ++n)
+    {
+        if (n == 200)
+            kit.pad(0, 30, true); // pressing softer
+        if (n == 400)
+            kit.pad(0, 120, true); // then harder
+        if (n == 600)
+            kit.pad(0, 64, true);
+        for (const auto& e : kit.step(n, false))
+        {
+            CHECK(e.track == 0);
+            hits.emplace_back(n, e.velocity);
+        }
+    }
+    REQUIRE(hits.size() >= 16);
+    int phases = 0;
+    for (const auto& [n, velocity] : hits)
+    {
+        // A pressure applies from the next block's hits (observe runs after collect).
+        const int want = n <= 200 ? 100 : n <= 400 ? 30 : n <= 600 ? 120 : 64;
+        CAPTURE(n);
+        CHECK(velocity == want);
+        phases |= 1 << (want == 100 ? 0 : want == 30 ? 1 : want == 120 ? 2 : 3);
+    }
+    CHECK(phases == 0xf); // every phase had repeats
+}
+
+TEST_CASE("ribbon.repeat: only the replayed press's pressure counts; a quantised first note keeps its strike",
+          "[ribbon][repeat-pressure]")
+{
+    SECTION("SLICE: two pads on the selected track, the last press is replayed")
+    {
+        TrackRoll kit;
+        kit.router.setSelected(2);
+        kit.router.setPadMode(engine::notes::PadMode::Slice);
+        kit.pad(3, 90);
+        kit.step(0, false);
+        kit.pad(5, 80);
+        kit.step(1, false);
+        kit.ribbon.onStrip(127, true);
+        kit.pad(3, 20, true); // the older pad: its pressure does not move the replayed press
+        int before = 0, after = 0;
+        for (long n = 2; n < 300; ++n)
+        {
+            if (n == 150)
+                kit.pad(5, 45, true);
+            for (const auto& e : kit.step(n, false))
+            {
+                CAPTURE(n);
+                CHECK(e.track == 2);
+                CHECK(e.velocity == (n <= 150 ? 80 : 45));
+                ++(n <= 150 ? before : after);
+            }
+        }
+        CHECK(before >= 2);
+        CHECK(after >= 2);
+    }
+    SECTION("running: the press waits for its line at the strike velocity, later repeats follow the pressure")
+    {
+        TrackRoll kit;
+        kit.ribbon.onStrip(10, true); // 1/4 = 22050 frames at 120 BPM
+        std::vector<std::pair<long, NoteEvent>> hits;
+        for (long n = 0; n < 1400; ++n)
+        {
+            if (n == 100)
+                kit.pad(4, 100);
+            if (n == 120)
+                kit.pad(4, 40, true); // before its first line (PPQ 1, block 344)
+            if (n == 700)
+                kit.pad(4, 110, true);
+            for (const auto& e : kit.step(n, true))
+                hits.emplace_back(n, e);
+        }
+        REQUIRE(hits.size() == 4); // PPQ 1, 2, 3, 4
+        CHECK(at(hits[0].first, hits[0].second) == 22050);
+        CHECK(hits[0].second.velocity == 100); // the strike
+        CHECK(hits[1].second.velocity == 40);
+        CHECK(hits[2].second.velocity == 110);
+        CHECK(hits[3].second.velocity == 110);
+    }
+}
+
+namespace
+{
+// The whole engine: a looping 441 Hz sine at 0.25 on track 1, the strip's REPEAT at 1/32, stopped transport.
+struct RepeatEngine
+{
+    dsp::SampleBuffer* buf = nullptr;
+    std::unique_ptr<engine::Engine> e;
+    std::unique_ptr<engine::bridge::EngineBridge> b;
+    std::vector<std::vector<float>> bufs =
+        std::vector<std::vector<float>>(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+
+    explicit RepeatEngine(bool velocitySensitive)
+    {
+        buf = dsp::allocateSampleBuffer(44100, 2, 44100.0);
+        for (int c = 0; c < 2; ++c)
+        {
+            float* x = dsp::writableChannel(buf, c);
+            for (int i = 0; i < 44100; ++i)
+                x[i] = 0.25f * std::sin(2.0f * 3.14159265f * 441.0f * static_cast<float>(i) / 44100.0f);
+        }
+        e = std::make_unique<engine::Engine>();
+        e->prepare(engine::EngineConfig {});
+        b = std::make_unique<engine::bridge::EngineBridge>(*e);
+        for (int c = 0; c < engine::Engine::kOutputs; ++c)
+            out[static_cast<std::size_t>(c)] = bufs[static_cast<std::size_t>(c)].data();
+        const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+        b->installSample(0, 0, buf);
+        REQUIRE(b->setParam(ParamId::PlaybackLoop, scope, 1.0f));
+        REQUIRE(b->setParam(ParamId::EnvVelocitySensitive, scope, velocitySensitive ? 1.0f : 0.0f));
+        REQUIRE(b->control(engine::bridge::ControlId::RibbonMode, 1));
+        REQUIRE(b->control(engine::bridge::ControlId::RibbonStrip, 127.0f, true));
+        run(4096);
+    }
+    ~RepeatEngine()
+    {
+        b.reset();
+        e.reset();
+        dsp::freeSampleBuffer(buf);
+    }
+    void pad(int velocity, bool pressure)
+    {
+        engine::notes::LiveNote n;
+        n.pad = 0;
+        n.track = 0;
+        n.velocity = static_cast<std::uint8_t>(velocity);
+        n.pressure = pressure;
+        REQUIRE(b->postNote(n));
+    }
+    // Runs `frames`; returns the output's peak and counts the REPEAT notes on track 1.
+    float run(int frames, int* repeats = nullptr)
+    {
+        float p = 0.0f;
+        for (int k = 0; k < frames / engine::kBlockFrames; ++k)
+        {
+            engine::AudioIO io;
+            io.out = out.data();
+            io.numOut = engine::Engine::kOutputs;
+            io.frames = engine::kBlockFrames;
+            {
+                base::rt::ScopedRealtimeThread rt;
+                e->process(io);
+            }
+            for (const auto& ev : e->router().blockEvents())
+                if (repeats != nullptr && ev.track == 0 && ev.source == NoteSource::Repeat && ev.kind == NoteKind::On)
+                    ++*repeats;
+            for (const float v : bufs[0])
+            {
+                REQUIRE(std::isfinite(v));
+                p = std::max(p, std::fabs(v));
+            }
+        }
+        return p;
+    }
+};
+} // namespace
+
+TEST_CASE("ribbon.repeat: in the engine, VELOCITY ON repeats follow the pad's pressure, OFF stays fixed",
+          "[ribbon][repeat-pressure]")
+{
+    const bool sensitive = GENERATE(true, false);
+    CAPTURE(sensitive);
+    RepeatEngine r(sensitive);
+    r.pad(100, false);
+    r.run(8192);
+    int repeats = 0;
+    const float strike = r.run(11025, &repeats); // four repeats at the strike's velocity
+    CHECK(repeats >= 3);
+    REQUIRE(strike > 0.01f);
+    r.pad(30, true); // pressing softer while REPEAT runs
+    r.run(8192);
+    repeats = 0;
+    const float soft = r.run(11025, &repeats);
+    CHECK(repeats >= 3);
+    r.pad(120, true); // then harder
+    r.run(8192);
+    const float hard = r.run(11025);
+    if (sensitive) // the ceiling scales by (vel/127)²: 0.09 of the strike at 30, 1.44 at 120
+    {
+        CHECK(soft / strike == Catch::Approx(0.09).epsilon(0.25));
+        CHECK(hard / strike > 1.2f);
+    }
+    else
+    {
+        CHECK(soft == Catch::Approx(strike).epsilon(0.02));
+        CHECK(hard == Catch::Approx(strike).epsilon(0.02));
+    }
 }

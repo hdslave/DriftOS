@@ -710,8 +710,8 @@ TEST_CASE("universal: LFO speed, envelope times and their locks", "[universal][l
     CHECK(s.tracks[0].motion[0].points[0].value == Catch::Approx(38.5));
     CHECK(s.tracks[1].lfo.speed == 64.0); // SYNC: the same divisions
     // ATTACK 111 played 4.0 s there (32 units of 125 ms); here, on the stock timing every converted scene gets, index
-    // 109 plays the nearest time (4.04 s; 108 plays 3.84 s). With SYNC both scale by 120 / BPM: their 98 (19 units,
-    // 2.375 s) is index 97 (2.36 s).
+    // 111 plays the same 4.0 s (stock's ATTACK tail: one 125 ms unit an index from 98 to 111). With SYNC both scale by
+    // 120 / BPM: their 98 (19 units, 2.375 s) is index 98 (2.375 s).
     const auto stockSeconds = [](int i)
     { return env::envSecondsExact(env::EnvStage::Attack, static_cast<std::uint8_t>(i), false, 120.0, true); };
     const auto nearest = [&](int i, double seconds)
@@ -719,11 +719,12 @@ TEST_CASE("universal: LFO speed, envelope times and their locks", "[universal][l
         const auto d = [&](int j) { return std::abs(std::log(stockSeconds(j) / seconds)); };
         return d(i) <= d(i - 1) && d(i) <= d(i + 1);
     };
-    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[0].ampEnv.attack) == 109);
-    CHECK(stockSeconds(109) == Catch::Approx(4.0).epsilon(0.02));
-    CHECK(nearest(109, 4.0));
-    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[1].ampEnv.attack) == 97);
-    CHECK(nearest(97, 2.375));
+    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[0].ampEnv.attack) == 111);
+    CHECK(stockSeconds(111) == Catch::Approx(4.0));
+    CHECK(nearest(111, 4.0));
+    CHECK(env::indexFromStored(env::EnvStage::Attack, s.tracks[1].ampEnv.attack) == 98);
+    CHECK(stockSeconds(98) == Catch::Approx(2.375));
+    CHECK(nearest(98, 2.375));
     CHECK(s.tracks[1].ampEnv.sync);
     CHECK(s.stockEnvelopeTiming == true);
     // Index 60 is 1.0 s in both.
@@ -734,7 +735,7 @@ TEST_CASE("universal: LFO speed, envelope times and their locks", "[universal][l
     for (const auto& l : locks)
     {
         if (l.slot == model::LockSlot::Attack)
-            CHECK(l.value == 109.0);
+            CHECK(l.value == 111.0);
         if (l.slot == model::LockSlot::LfoSpeed)
             CHECK(l.value == (l.track == 0 ? 38.5 : 64.0));
         seen += l.slot == model::LockSlot::Attack || l.slot == model::LockSlot::LfoSpeed;

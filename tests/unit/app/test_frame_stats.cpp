@@ -205,9 +205,9 @@ TEST_CASE("GuiHost: a frame sample per drawn frame, an interval only after a dra
 TEST_CASE("GuiHost: frame diagnostics on the GLES2 backend count its uploads", "[frame-stats]")
 {
     edit::CommandBus bus;
+    fakegles::Surface surface({800, 480}); // before the host: its renderer still uses the surface when the host goes
     app::GuiHost host {bus, nullptr, APP_SOURCE_DIR "/resources/atlas"};
     host.setFrameDiagnostics(true);
-    fakegles::Surface surface({800, 480});
     fakegles::record().reset();
     REQUIRE(host.frame(surface, 1000));
     REQUIRE(host.shell().open("mixer"));
