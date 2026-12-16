@@ -4,31 +4,36 @@
 // (MasterMeterView.h); while it is open it sends `meter.keepAlive` (the engine measures only then).
 //
 // Body (canvas lpx; content y 152–632), the big picture first, every reading to one decimal:
-//   HEADLINE y 152–272   five tiles: INTEGRATED (the largest; its distance to TARGET and ON / ABOVE / BELOW
+//   HEADLINE y 152–236   five compact tiles: INTEGRATED (the largest; its distance to TARGET and ON / ABOVE / BELOW
 //                        TARGET), SHORT TERM and MOMENTARY (each with its maximum; warn above TARGET + 1 LU), LOUDNESS
 //                        RANGE (with PLR) and TRUE PEAK MAX (its HEADROOM to TP CEILING, or how far OVER it)
-//   LEVELS   x 16–636    the signal chain left to right, vertical meters on one dBFS scale (+3 down to RANGE: −60 …
+//   LEVELS   x 16–676    the signal chain left to right, vertical meters on one dBFS scale (+3 down to RANGE: −60 …
 //                        −24 dB): PRE FILTER, what the analog filter does to the level, POST FILTER, what MAIN OUT's
-//                        stage does (output trim, MAIN OUT level, mute-all), OUTPUT. Each a stereo pair of bars (RMS
-//                        solid, peak lighter, the held peak a line) under L / R caps that are the clip lamps; below
-//                        them its highest sample since RESET (MAX) and its RMS; the TP CEILING as a line; OVERS; PHASE
-//                        (the output's correlation, +1 … −1) as a vertical meter on the right
-//   HISTORY  x 648–1264  SHORT TERM as an area and MOMENTARY as a line over HISTORY's width, on a LUFS scale around
-//                        TARGET (+9 … −27 LU) with TARGET ± 1 LU marked; SHORT TERM's distribution since RESET on the
-//                        left, MOMENTARY now as a bar on the right; the state and program time; RESET and PAUSE
+//                        stage does (output trim, MAIN OUT level, mute-all), OUTPUT. Each a stereo pair of bars in
+//                        MIXER's meter colours by dB (RMS solid, peak lighter, the held peak a line) under L / R caps
+//                        that are the clip lamps; below them its highest sample since RESET (MAX) and its RMS; the TP
+//                        CEILING as a line; OVERS; PHASE (the output's correlation, +1 … −1) as a vertical meter
+//   HISTORY  x 688–1264  SHORT TERM as an area and MOMENTARY as a line over HISTORY's width, on a LUFS scale around
+//                        TARGET (+9 … −27 LU): TARGET ± 1 LU in green, louder in orange; SHORT TERM's distribution
+//                        since RESET on the left, MOMENTARY now as a bar on the right; the state, the program time,
+//                        RESET and PAUSE
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/mixer/MasterMeterParams.h"
 #include "gui/screens/mixer/MasterMeterView.h"
+#include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/Meter.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <vector>
 
 namespace gui::screens
 {
@@ -38,21 +43,22 @@ using View = MasterMeterView;
 constexpr float kNone = View::kNone;
 
 // HEADLINE
-constexpr float kTileY = 152, kTileH = 120, kTileGap = 10;
-constexpr float kHeroW = 320, kTileW = (1248 - kHeroW - 4 * kTileGap) / 4;
+constexpr float kTileY = 152, kTileH = 84, kTileGap = 10;
+constexpr float kHeroW = 300, kTileW = (1248 - kHeroW - 4 * kTileGap) / 4;
 // LEVELS
-constexpr RectF kLevels {16, 284, 620, 348};
-constexpr float kScaleRight = 58;                                  // the dB labels' right edge
-constexpr float kGroupX0 = 66, kGroupW = 100, kStageW = 92;         // a pair of bars, then the stage before the next
-constexpr float kBarInset = 3, kBarW = 44, kBarGap = 6;             // the bars in a pair
-constexpr float kNameY = 324, kCapY = 338, kCapH = 18;              // the pair's name; L / R caps (the clip lamps)
-constexpr float kBarTop = 360, kBarBottom = 562, kMaxY = 584, kRmsY = 610;
+constexpr RectF kLevels {16, 246, 660, 386};
+constexpr float kHeadY = 264;                                      // the panels' first row
+constexpr float kScaleRight = 60;                                  // the dB labels' right edge
+constexpr float kGroupX0 = 70, kGroupW = 124, kStageW = 86;         // a pair of bars, then the stage before the next
+constexpr float kBarInset = 3, kBarW = 56, kBarGap = 6;             // the bars in a pair
+constexpr float kNameY = 288, kCapY = 300, kCapH = 16;              // the pair's name; L / R caps (the clip lamps)
+constexpr float kBarTop = 320, kBarBottom = 578, kMaxY = 598, kRmsY = 620;
 constexpr float kTopDb = 3.0f;                                      // the scale's top (+3 dBFS: overs show)
-constexpr float kCorrX = 580, kCorrW = 18;
+constexpr float kCorrX = 626, kCorrW = 20;
 // HISTORY
-constexpr RectF kHistory {648, 284, 616, 296};
-constexpr float kDistX0 = 656, kDistW = 32, kPlotX0 = 692, kPlotX1 = 1176, kNowX = 1186, kNowW = 22;
-constexpr float kPlotTop = 318, kPlotBottom = 538;
+constexpr RectF kHistory {688, 246, 576, 334};
+constexpr float kDistX0 = 696, kDistW = 40, kPlotX0 = 742, kPlotX1 = 1180, kNowX = 1190, kNowW = 16;
+constexpr float kPlotTop = 284, kPlotBottom = 540;
 constexpr float kAboveTargetLu = 9, kBelowTargetLu = 27; // the graph's span around TARGET (the EBU +9 scale's)
 constexpr float kColumnW = 2;
 constexpr RectF kReset {1016, 588, 118, 44}, kPause {1146, 588, 118, 44};
@@ -61,6 +67,44 @@ constexpr double kKeepAliveMs = 250;
 std::uint32_t withAlpha(std::uint32_t c, std::uint32_t a) noexcept
 {
     return (c & 0x00FFFFFFu) | (a << 24);
+}
+// The level bars' colours by dB, MIXER's zones blended: meterLow up to −12 dB, to meterMid at −6 dB (Meter::kOrangeDb),
+// to meterHigh at −1 dB (kRedDb). One ramp a scale (+3 dB at the top, −RANGE at the bottom), drawn as MIXER's meters
+// draw theirs: a one-pixel column of it stretched over the lit part of a bar, one draw a bar.
+struct LevelRamp
+{
+    std::uint32_t low = 0, mid = 0, high = 0;
+    float bottomDb = 0;
+    std::array<std::uint32_t, 256> colours {};
+    std::array<Image, 256> tails {};
+};
+const LevelRamp& levelRamp(const tokens::Palette& p, float bottomDb)
+{
+    // The meter colours MIXER uses for the skin (Meter.cpp's ramps come from the same palettes).
+    const auto& src = p.customTrackColours ? (p.driftos ? tokens::driftos : theme::classicMixer)
+                                           : (p.outlined ? tokens::lightContrast : tokens::dark);
+    static std::vector<std::unique_ptr<LevelRamp>> ramps; // kept: a frame's images point into them (skins × RANGEs)
+    for (const auto& r : ramps)
+        if (r->low == src.meterLow && r->mid == src.meterMid && r->high == src.meterHigh && r->bottomDb == bottomDb)
+            return *r;
+    auto r = std::make_unique<LevelRamp>();
+    r->low = src.meterLow;
+    r->mid = src.meterMid;
+    r->high = src.meterHigh;
+    r->bottomDb = bottomDb;
+    const auto n = r->colours.size();
+    for (std::size_t row = 0; row < n; ++row)
+    {
+        const float db = kTopDb - (kTopDb - bottomDb) * static_cast<float>(row) / static_cast<float>(n - 1);
+        constexpr float green = -12.0f, red = Meter::kRedDb, orange = Meter::kOrangeDb;
+        r->colours[row] = db >= red      ? r->high
+                          : db >= orange ? theme::mix(r->mid, r->high, (db - orange) / (red - orange))
+                          : db >= green  ? theme::mix(r->low, r->mid, (db - green) / (orange - green))
+                                           : r->low;
+        r->tails[row] = {r->colours.data() + row, 1, static_cast<std::uint16_t>(n - row), 1, 0, {}};
+    }
+    ramps.push_back(std::move(r));
+    return *ramps.back();
 }
 bool none(float v) noexcept
 {
@@ -103,6 +147,12 @@ struct Settings
     float target = -14, ceiling = -1, window = 60, bottomDb = -60;
     float signature = 0; // changes when any knob does
 };
+// A loudness against TARGET: green within ± 1 LU, orange above, the accent below.
+std::uint32_t zoneInk(const tokens::Palette& p, float lufs, const Settings& s) noexcept
+{
+    return lufs > s.target + 1.0f ? p.warn : lufs >= s.target - 1.0f ? p.play : p.accent;
+}
+
 Settings settingsOf(ScreenHost* host) noexcept
 {
     Settings s;
@@ -181,13 +231,14 @@ private:
         draw::plotPanel(dl, p, r, tokens::radiusM);
         if (hero)
             dl.fill(r, withAlpha(p.accent, 0x30u), tokens::radiusM);
-        dl.text(r.x + 16, CapMid {r.y + 20}, Align::Left, TextStyleId::Label, hero ? p.text1 : p.text2, t.caption);
+        dl.text(r.x + 16, CapMid {r.y + 16}, Align::Left, TextStyleId::Label, hero ? p.text1 : p.text2, t.caption);
         if (! t.aside.empty())
-            dl.text(r.right() - 16, CapMid {r.y + 20}, Align::Right, TextStyleId::Label, p.text3, t.aside);
-        valueUnit(dl, ctx, r.x + 16, r.y + (hero ? 60 : 58), hero ? TextStyleId::Display : TextStyleId::ValueL, t.ink,
+            dl.text(r.right() - 16, CapMid {r.y + 16}, Align::Right, TextStyleId::Label, p.text3, t.aside);
+        valueUnit(dl, ctx, r.x + 16, r.y + 45, hero ? TextStyleId::ValueL : TextStyleId::Value, t.ink,
                   t.value, t.unit, p.text2);
         if (t.status != nullptr && t.status[0] != '\0')
-            dl.text(r.x + 16, CapMid {r.y + 101}, Align::Left, TextStyleId::BodyStrong, t.statusInk, t.status);
+            dl.text(r.x + 16, CapMid {r.y + 70}, Align::Left, hero ? TextStyleId::BodyStrong : TextStyleId::Label,
+                    t.statusInk, t.status);
     }
 
     static void headline(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s)
@@ -304,12 +355,12 @@ private:
     {
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kLevels, tokens::radiusM);
-        dl.text(kLevels.x + 12, CapMid {302}, Align::Left, TextStyleId::Label, p.text2, "LEVELS");
-        dl.text(kLevels.x + 12 + ctx.measure(TextStyleId::Label, "LEVELS") + 10, CapMid {302}, Align::Left,
+        dl.text(kLevels.x + 12, CapMid {kHeadY}, Align::Left, TextStyleId::Label, p.text2, "LEVELS");
+        dl.text(kLevels.x + 12 + ctx.measure(TextStyleId::Label, "LEVELS") + 10, CapMid {kHeadY}, Align::Left,
                 TextStyleId::Label, p.text3, "dBFS");
         char t[40];
         std::snprintf(t, sizeof t, "OVERS %u", static_cast<unsigned>(v.overs));
-        dl.text(kLevels.right() - 10, CapMid {302}, Align::Right, TextStyleId::Label, v.overs != 0 ? p.rec : p.text2,
+        dl.text(kLevels.right() - 10, CapMid {kHeadY}, Align::Right, TextStyleId::Label, v.overs != 0 ? p.rec : p.text2,
                 t);
 
         // The scale: a line every 6 dB (3 dB at RANGE 24 dB) behind each pair of bars, a label every 12 dB at RANGE
@@ -344,36 +395,31 @@ private:
         correlation(dl, ctx, v);
     }
 
-    static void bar(DrawList& dl, const UiContext& ctx, RectF well, const Settings& s, float rmsDb, float peakDb,
+    static void bar(DrawList& dl, const UiContext& ctx, RectF lane, const Settings& s, float rmsDb, float peakDb,
                     float holdDb)
     {
         const auto& p = ctx.palette;
-        dl.fill(well, p.bg, 2);
-        const auto zones = [&](float fromDb, float toDb, std::uint32_t alpha) {
-            // MIXER's meter zones: low to −6 dB, mid to −1 dB, high above.
-            const struct
-            {
-                float lo, hi;
-                std::uint32_t c;
-            } zs[] = {{-200, Meter::kOrangeDb, p.meterLow},
-                      {Meter::kOrangeDb, Meter::kRedDb, p.meterMid},
-                      {Meter::kRedDb, 20, p.meterHigh}};
-            for (const auto& z : zs)
-            {
-                const float lo = std::max(fromDb, z.lo), hi = std::min(toDb, z.hi);
-                if (hi <= lo)
-                    continue;
-                const float y0 = yOf(hi, s.bottomDb), y1 = yOf(lo, s.bottomDb);
-                if (y1 - y0 > 0.1f)
-                    dl.fill({well.x, y0, well.w, y1 - y0}, withAlpha(z.c, alpha));
-            }
+        const auto& ramp = levelRamp(p, s.bottomDb);
+        dl.fill(lane, p.surface3, 2);
+        const auto row = [&](float y) noexcept {
+            const auto last = static_cast<float>(ramp.colours.size() - 1);
+            return static_cast<std::size_t>(std::clamp((y - kBarTop) / (kBarBottom - kBarTop) * last, 0.0f, last));
+        };
+        // The ramp from `db` down: the peak lighter, RMS over it solid.
+        const auto lit = [&](float db, std::uint32_t tint) {
+            const float y = yOf(db, s.bottomDb);
+            if (lane.bottom() - y > 0.5f)
+                dl.image({lane.x, y, lane.w, lane.bottom() - y}, ramp.tails[row(y)], tint);
         };
         if (! none(peakDb) && peakDb > s.bottomDb)
-            zones(none(rmsDb) ? s.bottomDb : std::max(rmsDb, s.bottomDb), peakDb, 0x70u);
+            lit(peakDb, 0x99FFFFFFu);
         if (! none(rmsDb) && rmsDb > s.bottomDb)
-            zones(s.bottomDb, rmsDb, 0xFFu);
+            lit(rmsDb, 0xFFFFFFFFu);
         if (! none(holdDb) && holdDb > s.bottomDb)
-            dl.fill({well.x, yOf(holdDb, s.bottomDb) - 1, well.w, 2}, p.text1);
+        {
+            const float y = yOf(holdDb, s.bottomDb);
+            dl.fill({lane.x, y - 1, lane.w, 2}, ramp.colours[row(y)] | 0xFF000000u);
+        }
     }
 
     static void tapGroup(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s, int i,
@@ -482,7 +528,7 @@ private:
         const auto& p = ctx.palette;
         const RectF well {kCorrX, kBarTop, kCorrW, kBarBottom - kBarTop};
         dl.text(well.x + well.w / 2 + 4, CapMid {kNameY}, Align::Centre, TextStyleId::Label, p.text1, "PHASE");
-        dl.fill(well, p.bg, 2);
+        dl.fill(well, p.surface3, 2);
         const float mid = well.y + well.h / 2;
         dl.fill({well.x, mid - 1, well.w, 2}, p.borderStrong);
         const float lx = well.right() + 6;
@@ -523,16 +569,16 @@ private:
         draw::plotPanel(dl, p, kHistory, tokens::radiusM);
         // The legend.
         float x = kHistory.x + 14;
-        const float ly = 300;
+        const float ly = kHeadY;
         dl.fill({x, ly - 5, 18, 10}, withAlpha(p.accent, 0xB0u), 2);
         x += 26;
         dl.text(x, CapMid {ly}, Align::Left, TextStyleId::Label, p.text2, "SHORT TERM");
         x += ctx.measure(TextStyleId::Label, "SHORT TERM") + 20;
-        dl.fill({x, ly - 1, 18, 2}, p.text1);
+        dl.fill({x, ly - 1, 18, 2}, withAlpha(p.text1, 0xB0u));
         x += 26;
         dl.text(x, CapMid {ly}, Align::Left, TextStyleId::Label, p.text2, "MOMENTARY");
         x += ctx.measure(TextStyleId::Label, "MOMENTARY") + 20;
-        dl.fill({x, ly - 5, 18, 10}, withAlpha(p.warn, 0x60u), 2);
+        dl.fill({x, ly - 5, 18, 10}, withAlpha(p.play, 0x70u), 2);
         x += 26;
         dl.text(x, CapMid {ly}, Align::Left, TextStyleId::Label, p.text2, "TARGET \xC2\xB1" "1 LU");
         dl.text(kHistory.right() - 10, CapMid {ly}, Align::Right, TextStyleId::Label, p.text3, "LUFS");
@@ -550,12 +596,12 @@ private:
             if (len > 2 && t[len - 2] == '.')
                 t[len - 2] = '\0'; // whole LU: no decimal
             dl.text(kHistory.right() - 10, CapMid {y}, Align::Right, TextStyleId::Label,
-                    isTarget ? p.warn : p.text3, t);
+                    isTarget ? p.play : p.text3, t);
         }
         const float bandTop = lufsY(s.target + 1, s), bandBottom = lufsY(s.target - 1, s);
-        dl.fill({kPlotX0, bandTop, kPlotX1 - kPlotX0, bandBottom - bandTop}, withAlpha(p.warn, 0x30u));
+        dl.fill({kPlotX0, bandTop, kPlotX1 - kPlotX0, bandBottom - bandTop}, withAlpha(p.play, 0x30u));
         const float targetY = lufsY(s.target, s);
-        dl.fill({kPlotX0, targetY - 1, kPlotX1 - kPlotX0, 2}, withAlpha(p.warn, 0xD0u));
+        dl.fill({kPlotX0, targetY - 1, kPlotX1 - kPlotX0, 2}, withAlpha(p.play, 0xC0u));
 
         distribution(dl, ctx, v, s);
         curves(dl, ctx, v, s, bandTop);
@@ -600,7 +646,8 @@ private:
                 continue;
             const float y0 = lufsY(lo + 1, s), y1 = lufsY(lo, s);
             const float w = std::max(2.0f, kDistW * static_cast<float>(n) / static_cast<float>(v.distributionMax));
-            dl.fill({kDistX0 + kDistW - w, y0, w, std::max(1.0f, y1 - y0 - 1)}, withAlpha(p.accent, 0xC0u));
+            dl.fill({kDistX0 + kDistW - w, y0, w, std::max(1.0f, y1 - y0 - 1)},
+                    withAlpha(zoneInk(p, lo + 0.5f, s), 0xC0u));
         }
     }
 
@@ -644,16 +691,16 @@ private:
             if (st > bottom)
             {
                 const float y = lufsY(st, s);
-                dl.fill({x, y, kColumnW, kPlotBottom - y}, withAlpha(p.accent, 0x60u));
+                dl.fill({x, y, kColumnW, kPlotBottom - y}, withAlpha(p.accent, 0x50u));
                 if (y < bandTop) // above TARGET + 1 LU
-                    dl.fill({x, y, kColumnW, bandTop - y}, withAlpha(p.warn, 0x90u));
-                dl.fill({x, y, kColumnW, 2}, p.accent);
+                    dl.fill({x, y, kColumnW, bandTop - y}, withAlpha(p.warn, 0x80u));
+                dl.fill({x, y, kColumnW, 2}, zoneInk(p, st, s));
             }
             if (m > bottom)
             {
                 const float y = lufsY(m, s);
                 const float y0 = prevY < 0 ? y : std::min(y, prevY), y1 = prevY < 0 ? y : std::max(y, prevY);
-                dl.fill({x, y0 - 1, kColumnW, y1 - y0 + 2}, withAlpha(p.text1, 0xE0u));
+                dl.fill({x, y0 - 0.8f, kColumnW, y1 - y0 + 1.6f}, withAlpha(p.text1, 0xB0u));
                 prevY = y;
             }
             else
@@ -666,18 +713,18 @@ private:
     {
         const auto& p = ctx.palette;
         const RectF well {kNowX, kPlotTop, kNowW, kPlotBottom - kPlotTop};
-        dl.fill(well, p.bg, 2);
+        dl.fill(well, p.surface3, 2);
         const float bottom = s.target - kBelowTargetLu;
         if (! none(v.momentary) && v.momentary > bottom)
         {
             const float y = lufsY(v.momentary, s);
-            dl.fill({well.x, y, well.w, well.bottom() - y}, v.momentary > s.target + 1.0f ? p.warn : p.accent);
+            dl.fill({well.x, y, well.w, well.bottom() - y}, zoneInk(p, v.momentary, s), 2);
         }
         if (! none(v.shortTerm) && v.shortTerm > bottom)
             dl.fill({well.x - 3, lufsY(v.shortTerm, s) - 1, well.w + 6, 2}, p.text1);
         const float ty = lufsY(s.target, s);
-        dl.fill({well.x - 3, ty - 1, 3, 2}, p.warn);
-        dl.fill({well.right(), ty - 1, 3, 2}, p.warn);
+        dl.fill({well.x - 3, ty - 1, 3, 2}, p.play);
+        dl.fill({well.right(), ty - 1, 3, 2}, p.play);
     }
 
     // ---- FOOTER: the state, RESET, PAUSE ----------------------------------------------------------------------
