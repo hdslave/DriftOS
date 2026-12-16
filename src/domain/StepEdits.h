@@ -79,7 +79,7 @@ bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 // addStepNote: pitch 0–127 sounds on the step (an empty or PARAM step gets a trigger of the entry type and a NOTE
 // lock, a silenced trigger the NOTE lock, and the step loses any NOTE2–4 lock and a MidiVelocity lock of 0; a sounding
 // step takes the pitch as a chord member when a slot is free — false when the step is full, the pitch already sounds
-// there, or the track is an AS-1 with a note already).
+// there, or the track plays the AS-1 profile with a note already).
 // removeStepNote: the slot's note stops sounding (a chord member takes a NOTE lock of 0 = OFF, the root of an
 // otherwise silent step clears the step's trigger and locks — false for the root of a sounding chord: clear the
 // step instead).

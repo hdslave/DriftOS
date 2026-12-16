@@ -264,3 +264,23 @@ TEST_CASE("domain: a PLUGIN step's velocity reads as the engine plays it", "[dom
     pat(bus).cells[5][1] = full(0); // the sequencer plays a stored 0 as 1
     CHECK(domain::stepNoteVelocity(pat(bus), trk(bus), 5, 1) == 1);
 }
+
+TEST_CASE("domain: an AS-1 track is mono only with the AS-1 synth preset", "[domain]")
+{
+    edit::CommandBus bus;
+    trk(bus).type = model::TrackType::As1;
+    trk(bus).midi.synthPreset = std::string(model::kGenericSynthPreset); // the engine sends the generic profile
+    pat(bus).cells[5][0] = full();
+    pat(bus).setLock({0, 5, model::LockSlot::Note2, 7.0, {}});
+    int n = 0;
+    sounding(bus, 0, n);
+    CHECK(n == 2); // the chord plays
+    REQUIRE(domain::addStepNote(bus, kAt, 0, 64, model::Trig::Full)); // a third note has room
+    sounding(bus, 0, n);
+    CHECK(n == 3);
+
+    trk(bus).midi.synthPreset = std::string(model::kAs1SynthPreset);
+    sounding(bus, 0, n);
+    CHECK(n == 1); // the AS-1 profile: the root only
+    CHECK_FALSE(domain::addStepNote(bus, kAt, 0, 67, model::Trig::Full));
+}

@@ -22,7 +22,7 @@ struct StepNote
 {
     int pitch = 60, slot = 0;
 };
-// The step's sounding keys in slot order (AS-1: the root only), empty when the step plays nothing (no FULL / HALF
+// The step's sounding keys in slot order (an AS-1 track with the AS-1 synth preset: the root only), empty when the step plays nothing (no FULL / HALF
 // trigger, a MidiVelocity lock of 0 on a MIDI / AS-1 track). `out` takes up to kMidiNotesPerStep; returns the count.
 int stepNotes(const model::Pattern&, const model::MidiTrack&, model::TrackType, int track, int step,
               std::array<StepNote, base::kMidiNotesPerStep>& out) noexcept;

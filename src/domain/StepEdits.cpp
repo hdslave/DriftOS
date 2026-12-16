@@ -393,7 +393,7 @@ bool addStepNote(edit::CommandBus& bus, TrackPattern at, int step, int pitch, mo
     }
     else
     {
-        const int max = trk.type == model::TrackType::As1 ? 1 : static_cast<int>(base::kMidiNotesPerStep);
+        const int max = trk.usesAs1() ? 1 : static_cast<int>(base::kMidiNotesPerStep);
         if (n >= max)
             return false;
         bool used[base::kMidiNotesPerStep] = {};
