@@ -77,7 +77,7 @@ inline constexpr Chord kChords[] = {
     {kHeldMute | kHeldShift, Target::AnyPad,  Control::Count,          When::Always,      ChordAction::MuteOthers,        "A p.89"},
     {kHeldMute,              Target::AnyPad,  Control::Count,          When::Always,      ChordAction::Solo,              "freesp16"},
     {kHeldPattern,           Target::AnyPad,  Control::Count,          When::Always,      ChordAction::ClearTriggers,     "A p.23"},
-    {kHeldTrack,             Target::AnyPad,  Control::Count,          When::Always,      ChordAction::SelectTrack,       "DriftOS"}, // SHIFT + TRACK + pad too
+    {kHeldTrack,             Target::AnyPad,  Control::Count,          When::Always,      ChordAction::SelectTrack,       "DriftOS"}, // SHIFT after TRACK too (SHIFT first: LIVE SAMPLING)
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::MuteMode,    ChordAction::MuteOthers,        "A p.89"},
     {kHeldShift,             Target::AnyPad,  Control::Count,          When::NotMuteMode, ChordAction::PauseTrack,        "A p.89"},
     {kHeldShift,             Target::AnyKnob, Control::Count,          When::Always,      ChordAction::Shell,             "A p.89"}, // fine adjust

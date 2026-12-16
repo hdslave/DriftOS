@@ -17,6 +17,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <csignal>
+#include <pthread.h>
 #include <sys/mman.h>
 
 #include <algorithm>
@@ -325,12 +327,68 @@ TEST_CASE("Process: spawn, exit status, output capture, kill")
     sleeper.value().kill();
     REQUIRE(sleeper.value().wait(5'000'000'000) == 128 + 9);
 
+    // A failed exec is reported by spawn on newer glibc and by exit status 127 on older (the SP-16's 2.13).
     auto missing = Child::spawn("/nonexistent/program", {});
-    REQUIRE(missing.ok()); // fork succeeds; exec fails in the child
-    REQUIRE(missing.value().wait(5'000'000'000) == 127);
+    if (missing.ok())
+        REQUIRE(missing.value().wait(5'000'000'000) == 127);
+    else
+        REQUIRE_THAT(missing.error().detail, Catch::Matchers::ContainsSubstring("/nonexistent/program"));
 
     REQUIRE(fs::path(executablePath()).is_absolute());
     REQUIRE(processId() > 0);
+}
+
+// The child starts with the caller's signal mask, as a forked child did: the app blocks the signals its signalfd
+// reads, and a helper keeps them blocked. spawn itself blocks every signal while it runs; that must not leak. grep
+// runs directly: a shell in between (dash) clears the mask it was given.
+TEST_CASE("Process: the child inherits the caller's signal mask, not spawn's own")
+{
+    sigset_t one, previous;
+    sigemptyset(&one);
+    sigaddset(&one, SIGUSR1);
+    REQUIRE(::pthread_sigmask(SIG_BLOCK, &one, &previous) == 0);
+    auto child = Child::spawn("/bin/grep", {"^Sig", "/proc/self/status"}, scratch("sigblk.txt").string());
+    REQUIRE(::pthread_sigmask(SIG_SETMASK, &previous, nullptr) == 0);
+    REQUIRE(child.ok());
+    REQUIRE(child.value().wait(5'000'000'000) == 0);
+    std::ifstream in(scratch("sigblk.txt"));
+    std::string label, hex;
+    while (in >> label >> hex && label != "SigBlk:")
+    {
+    }
+    REQUIRE(label == "SigBlk:");
+    const auto mask = std::stoull(hex, nullptr, 16);
+    CHECK((mask & (1ULL << (SIGUSR1 - 1))) != 0);
+    CHECK((mask & (1ULL << (SIGUSR2 - 1))) == 0);
+    CHECK((mask & (1ULL << (SIGTERM - 1))) == 0);
+}
+
+// Starting a helper must not write-protect our pages, as fork() does: after it, each private page the parent had
+// written faults again on its next write (the audio thread's xrun on the unit). qemu-arm turns a vfork into a fork, so
+// the check runs on a native host only (scripts/armel-check.sh sets FREESP16_QEMU).
+TEST_CASE("Process: starting a child leaves the parent's pages writable")
+{
+    if (const char* qemu = std::getenv("FREESP16_QEMU"); qemu != nullptr && *qemu != '\0')
+        SKIP("qemu-user starts every vfork as a fork");
+    constexpr std::size_t kPages = 1024;
+    const std::size_t bytes = kPages * pageSize();
+    void* region = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(region != MAP_FAILED);
+    (void) ::madvise(region, bytes, MADV_NOHUGEPAGE);
+    auto* p = static_cast<volatile unsigned char*>(region);
+    const auto writeAll = [&](unsigned char v) {
+        for (std::size_t i = 0; i < bytes; i += pageSize())
+            p[i] = v;
+    };
+    writeAll(1);
+    auto child = Child::spawn("/bin/true", {});
+    REQUIRE(child.ok());
+    REQUIRE(child.value().wait(5'000'000'000) == 0);
+    const auto before = threadPageFaults();
+    writeAll(2);
+    const auto after = threadPageFaults();
+    ::munmap(region, bytes);
+    CHECK(after.minor - before.minor < static_cast<std::int64_t>(kPages / 8));
 }
 
 TEST_CASE("DynLib: loads a system library and finds a symbol")

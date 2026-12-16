@@ -6,14 +6,18 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
+#include "gui/render/GlesRenderer.h"
 #include "gui/screens/utility/SettingsList.h"
 #include "gui/widgets/EnvelopeEditor.h"
 #include "gui/widgets/Meter.h"
+#include "unit/gui/FakeGles.h"
+#include "unit/gui/RenderFixtures.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <string>
 
 namespace
@@ -256,6 +260,63 @@ TEST_CASE("snapshot.theme: DRIFTOS draws the TRACK MENU in the track's ink on th
                                  d.image->height < 160;
                       }));
     CHECK(hasRoundedFace(dl, frame, gui::tokens::radiusL));
+}
+
+// What DRIFTOS's frames hand a GLES2 driver (the stub of unit/gui/FakeGles.h): its art (the flare, the knob wash, the
+// selection prints) is persistent and goes up once; a later full redraw (a meter moving while playing redraws HOME
+// whole) uploads none of it, only images that are not theme art, if any.
+TEST_CASE("snapshot.theme: DRIFTOS's art goes to the GPU once, not on every redraw", "[snapshot][theme][gles-uploads]")
+{
+    const std::string screen = GENERATE("home", "track.menu");
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = Skin::DriftOS;
+    fx.shell->selectTrack(1);
+    if (screen != "home")
+        REQUIRE(fx.shell->open(screen));
+    const auto& dl = fx.settle();
+    REQUIRE(fx.shell->current().id == screen);
+    std::set<const std::uint32_t*> art;
+    std::size_t artBytes = 0, otherBytes = 0;
+    int otherImages = 0;
+    for (const auto& c : dl.commands())
+        if (c.op == DrawCmd::Op::Image && c.image != nullptr)
+        {
+            const std::size_t bytes = std::size_t {c.image->width} * c.image->height * 4;
+            if (! c.image->persistent)
+            {
+                ++otherImages;
+                otherBytes += bytes;
+            }
+            else if (art.insert(c.image->pixels).second)
+                artBytes += bytes;
+        }
+    INFO(screen << ": " << art.size() << " art images, " << artBytes << " bytes; " << otherImages
+                << " other image draws, " << otherBytes << " bytes");
+    REQUIRE(art.size() >= 2); // the flare and the wash at least
+    REQUIRE(art.size() <= 8); // every one keeps its texture
+    CHECK(imageAt(dl, L::canvas)->persistent);
+    CHECK(imageAt(dl, L::knobStrip)->persistent);
+
+    fakegles::Surface surface({800, 480});
+    std::string error;
+    auto gles = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+    INFO(error);
+    REQUIRE(gles);
+    gui::FrameTiming first, again;
+    fakegles::record().reset();
+    REQUIRE(gles->render(dl, first));
+    CHECK(first.textureBytes >= artBytes);
+    CHECK(first.textureBytes <= artBytes + otherBytes);
+    gles->invalidate();
+    fakegles::record().reset();
+    REQUIRE(gles->render(dl, again));
+    INFO("first frame " << first.textureBytes << " bytes, " << first.textureAllocs << " allocations; full redraw "
+                        << again.textureBytes << " bytes, " << again.textureAllocs << " allocations");
+    CHECK(again.textureBytes <= otherBytes);
+    CHECK(again.textureAllocs <= otherImages);
+    CHECK(fakegles::record().texturesMade == 0);
+    if (otherImages == 0)
+        CHECK(again.textureBytes == 0);
 }
 
 TEST_CASE("snapshot.theme: DRIFTOS draws a modal popup with its title band and rounded rim over its scrim",

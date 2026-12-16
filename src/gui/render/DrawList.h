@@ -138,12 +138,16 @@ struct ImageRect
 
 // Pixels a frame shows: 0xAARRGGBB with straight alpha, rows `stride` pixels apart, owned by the producer. `serial`
 // changes whenever the pixels do; `dirty` lists what changed from serial − 1 to serial (empty = everything).
+// `persistent`: the pixels stay at this address for the life of the program and change only with the serial (static
+// theme art), so a renderer may keep a copy of its own between frames. An image whose buffer can be freed and reused
+// (a plug-in's screen) is not persistent: another image could take its address with the same size and serial.
 struct Image
 {
     const std::uint32_t* pixels = nullptr;
     std::uint16_t width = 0, height = 0, stride = 0;
     std::uint64_t serial = 0;
     std::span<const ImageRect> dirty {};
+    bool persistent = false;
 };
 
 struct DrawCmd

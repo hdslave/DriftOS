@@ -31,7 +31,9 @@ function(app_target_defaults target)
         APP_OS_${APP_OS}=1
         APP_RT_CHECKS=$<BOOL:${APP_RT_CHECKS}>)
     if(APP_SANITIZERS)
-        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+        # UBSan stops the program at its first report: otherwise it prints "runtime error" and the test still passes.
+        target_compile_options(${target} PRIVATE -fsanitize=address,undefined -fno-sanitize-recover=undefined
+                                                 -fno-omit-frame-pointer)
         target_link_options(${target} PRIVATE -fsanitize=address,undefined)
     endif()
 endfunction()

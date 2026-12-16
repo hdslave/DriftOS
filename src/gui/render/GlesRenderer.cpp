@@ -116,8 +116,11 @@ public:
         {
             if (atlasTex_ != 0)
                 api_->deleteTextures(1, &atlasTex_);
-            if (imageTex_ != 0)
-                api_->deleteTextures(1, &imageTex_);
+            if (shared_.tex != 0)
+                api_->deleteTextures(1, &shared_.tex);
+            for (auto& held : persistent_)
+                if (held.tex != 0)
+                    api_->deleteTextures(1, &held.tex);
             if (program_ != 0)
                 api_->deleteProgram(program_);
             if (copyProgram_ != 0)
@@ -154,14 +157,9 @@ public:
         g.pixelStorei(gl::kUnpackAlignment, 1);
         g.texImage2D(gl::kTexture2D, 0, static_cast<int>(gl::kAlpha), atlas_.width(), atlas_.height(), 0, gl::kAlpha,
                      gl::kUnsignedByte, atlas_.pixels());
-        // The image texture on unit 1: one opaque white pixel until a frame shows an image.
+        // The shared image texture on unit 1: one opaque white pixel until a frame shows an image.
         g.activeTexture(gl::kTexture0 + 1);
-        g.genTextures(1, &imageTex_);
-        g.bindTexture(gl::kTexture2D, imageTex_);
-        g.texParameteri(gl::kTexture2D, gl::kTextureMinFilter, static_cast<int>(gl::kNearest));
-        g.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, static_cast<int>(gl::kNearest));
-        g.texParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<int>(gl::kClampToEdge));
-        g.texParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<int>(gl::kClampToEdge));
+        shared_.tex = newImageTexture();
         constexpr std::uint32_t kWhite = 0xFFFFFFFFu;
         g.texImage2D(gl::kTexture2D, 0, static_cast<int>(gl::kRgba), 1, 1, 0, gl::kRgba, gl::kUnsignedByte, &kWhite);
         g.activeTexture(gl::kTexture0);
@@ -206,6 +204,7 @@ public:
     bool renderFrame(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>* capture)
     {
         const double a = nowMs();
+        ++frames_;
         uploads_ = {};
         t.textureBytes = 0;
         t.textureAllocs = 0;
@@ -543,7 +542,7 @@ private:
             if (b.count <= 0)
                 continue;
             if (b.image != nullptr)
-                upload(*b.image);
+                bindImage(*b.image);
             if (! indexed_)
             {
                 g.drawArrays(gl::kTriangles, b.first, b.count);
@@ -575,26 +574,92 @@ private:
             g.bindBuffer(gl::kArrayBuffer, 0); // the backing-copy triangle still uses a client pointer
     }
 
-    // Brings the image texture to `img`'s serial: nothing when it holds it, its dirty rectangles when it holds the
-    // serial before (same pixels, same size), else the whole image. GLES2 has no unpack row length: rows that are not
-    // contiguous go through a scratch copy.
-    void upload(const Image& img)
+    // What an image texture holds: an image's pixels at a serial, and the frame that last drew it.
+    struct Held
     {
-        const bool same = img.pixels == texPixels_ && img.width == texW_ && img.height == texH_;
-        if (same && img.serial == texSerial_)
-            return;
+        unsigned tex = 0;
+        const std::uint32_t* pixels = nullptr;
+        std::uint16_t width = 0, height = 0, stride = 0;
+        std::uint64_t serial = 0, drawn = 0;
+    };
+    static constexpr std::size_t kPersistentTextures = 8; // the theme art: DRIFTOS's flare, knob wash, print crops
+
+    // A texture for images, sampled nearest (as the soft path), clamped; bound on the active unit.
+    unsigned newImageTexture()
+    {
+        const auto& g = *api_;
+        unsigned tex = 0;
+        g.genTextures(1, &tex);
+        g.bindTexture(gl::kTexture2D, tex);
+        g.texParameteri(gl::kTexture2D, gl::kTextureMinFilter, static_cast<int>(gl::kNearest));
+        g.texParameteri(gl::kTexture2D, gl::kTextureMagFilter, static_cast<int>(gl::kNearest));
+        g.texParameteri(gl::kTexture2D, gl::kTextureWrapS, static_cast<int>(gl::kClampToEdge));
+        g.texParameteri(gl::kTexture2D, gl::kTextureWrapT, static_cast<int>(gl::kClampToEdge));
+        return tex;
+    }
+
+    // Binds the texture `img` is drawn from on unit 1, brought to its serial. A persistent image (static theme art)
+    // keeps a texture of its own, so the images a frame shows are not uploaded again each frame; every other image
+    // shares one texture, which a plug-in's screen then keeps to itself between its dirty-rectangle uploads.
+    void bindImage(const Image& img)
+    {
+        auto& held = img.persistent ? persistentTexture(img) : shared_;
+        held.drawn = frames_;
         const auto& g = *api_;
         g.activeTexture(gl::kTexture0 + 1);
-        g.bindTexture(gl::kTexture2D, imageTex_);
+        g.bindTexture(gl::kTexture2D, held.tex);
+        upload(img, held);
+        g.activeTexture(gl::kTexture0);
+    }
+
+    // The persistent texture that holds `img`, else a free one, else the one drawn longest ago, replaced whole. One
+    // this frame has drawn is never replaced: with more persistent images in a frame than textures, the ones past the
+    // last texture go through the shared texture each frame, and the others stay where they are (replacing the least
+    // recently drawn would replace, in a repeating frame, exactly the image drawn next, and upload every one again).
+    Held& persistentTexture(const Image& img)
+    {
+        Held* pick = &persistent_[0];
+        for (auto& held : persistent_)
+        {
+            if (held.tex != 0 && held.pixels == img.pixels && held.width == img.width && held.height == img.height &&
+                held.stride == img.stride)
+                return held;
+            const bool free = held.tex == 0 && pick->tex != 0;
+            const bool older = (held.tex == 0) == (pick->tex == 0) && held.drawn < pick->drawn;
+            if (free || older)
+                pick = &held;
+        }
+        if (pick->tex != 0 && pick->drawn == frames_)
+            return shared_;
+        if (pick->tex == 0)
+        {
+            api_->activeTexture(gl::kTexture0 + 1);
+            pick->tex = newImageTexture();
+            pick->width = pick->height = 0; // no storage yet: the upload allocates it
+        }
+        pick->pixels = nullptr; // what it held is replaced whole
+        return *pick;
+    }
+
+    // Brings the bound texture `held` to `img`'s serial: nothing when it holds it, its dirty rectangles when it holds
+    // the serial before (same pixels, same size), else the whole image. GLES2 has no unpack row length: rows that are
+    // not contiguous go through a scratch copy.
+    void upload(const Image& img, Held& held)
+    {
+        const bool same =
+            img.pixels == held.pixels && img.width == held.width && img.height == held.height && img.stride == held.stride;
+        if (same && img.serial == held.serial)
+            return;
+        const auto& g = *api_;
         g.pixelStorei(gl::kUnpackAlignment, 4);
-        if (img.width != texW_ || img.height != texH_)
+        if (img.width != held.width || img.height != held.height)
         {
             ++uploads_.textureAllocs;
             g.texImage2D(gl::kTexture2D, 0, static_cast<int>(gl::kRgba), img.width, img.height, 0, gl::kRgba,
                          gl::kUnsignedByte, nullptr);
         }
         const ImageRect whole {0, 0, img.width, img.height};
-        const bool partial = same && img.serial == texSerial_ + 1 && ! img.dirty.empty();
+        const bool partial = same && img.serial == held.serial + 1 && ! img.dirty.empty();
         const std::span<const ImageRect> rects = partial ? img.dirty : std::span<const ImageRect>(&whole, 1);
         for (const auto& r : rects)
         {
@@ -616,11 +681,11 @@ private:
             uploads_.textureBytes += static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * sizeof(std::uint32_t);
         }
         g.pixelStorei(gl::kUnpackAlignment, 1);
-        g.activeTexture(gl::kTexture0);
-        texPixels_ = img.pixels;
-        texW_ = img.width;
-        texH_ = img.height;
-        texSerial_ = img.serial;
+        held.pixels = img.pixels;
+        held.width = img.width;
+        held.height = img.height;
+        held.stride = img.stride;
+        held.serial = img.serial;
     }
 
     bool fail(std::string& error, const std::string& what)
@@ -877,7 +942,7 @@ private:
     const GlyphAtlas& atlas_;
     const hal::Gles2Api* api_ = nullptr;
     int w_ = 0, h_ = 0;
-    unsigned program_ = 0, atlasTex_ = 0, imageTex_ = 0;
+    unsigned program_ = 0, atlasTex_ = 0;
     std::array<unsigned, 3> vbos_ {};
     std::array<std::size_t, 3> vboCapacity_ {};
     std::size_t vboIndex_ = 0;
@@ -885,9 +950,9 @@ private:
     bool indexed_ = false, streamVertices_ = false;
     std::vector<Vertex> verts_;
     std::vector<Batch> batches_;
-    const std::uint32_t* texPixels_ = nullptr; // what the image texture holds
-    std::uint16_t texW_ = 1, texH_ = 1;
-    std::uint64_t texSerial_ = 0;
+    Held shared_ {0, nullptr, 1, 1, 0, 0, 0}; // starts as one white pixel
+    std::array<Held, kPersistentTextures> persistent_ {};
+    std::uint64_t frames_ = 0;
     std::vector<std::uint32_t> scratch_;
     std::uint32_t bg_ = 0;
     std::string info_;

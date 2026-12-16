@@ -118,6 +118,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **BROWSE starts at the track's sample**. From a SAMPLE track, by TRACK MENU › BROWSE, SHIFT + pushing the
+  selector on HOME or a BROWSE key, BROWSE opens the folder that holds the track's sample, on the library or a
+  stick, with the file focused. On an empty track, or when the sample's file was moved or deleted, it opens where
+  you last left it; the first time after power-on, at the locations. A TEXT search stays on its results until
+  FILTER TYPE goes back to FOLDER.
 - **MIDI mixer**. On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send over MIDI.
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
@@ -499,9 +504,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   - in TRACK mode a pad selects its track without a sound, and the screen stays. SHIFT + pad still pauses a track,
     and SAMPLING/EDIT still records from the pads;
   - hold TRACK and press a pad to select that track without a sound from any mode. The screen and the pad mode stay
-    as they are: on SAMPLING/EDIT nothing records, and a running take or a plug-in page keeps its track. TRACK on its
-    own still switches TRACK mode, when you let go of it or after the hold time with PAD MODE SELECT RESPONSE at
-    OVER 1sec;
+    as they are: on SAMPLING/EDIT nothing records, a running take and a track device's XY PAD keep their track, and a
+    plug-in page moves only to another PLUGIN track. TRACK on its own still switches TRACK mode, when you let go of it
+    or after the hold time with PAD MODE SELECT RESPONSE at OVER 1sec;
   - turning MUTE, SLICE or SCALE off takes you back to TRACK or PLAY, whichever you came from, instead of always to
     PLAY. Moving from one of them to another keeps that.
 - **CPU TEMP** (UTILITY › DISPLAY) shows the CPU temperature in the status row, where the platform has a sensor.
@@ -1042,8 +1047,8 @@ Every build copies its programs (the app and `sixteen-dump`) to `deliverables/<b
 debug info.
 
 The hardware build runs in a Docker cross toolchain (`toolchain/Dockerfile`: GCC 13, Debian wheezy armel sysroot) and
-checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, an SDK
-build, and the unit package. A version tag creates a draft release with the stick package, the executable,
+checks that the binary needs nothing newer than glibc 2.13. CI runs lint, Linux and headless tests, a Linux Release
+build, an SDK build, and the unit package. A version tag creates a draft release with the stick package, the executable,
 the boot menu's own ZIP and source archive, the exact tagged source archive, and SHA-256 checksums.
 **Every versioned release must include DriftOS Setup:** `DriftOS-Setup-macOS-universal.zip`,
 `DriftOS-Setup-Windows-x64.exe`, `DriftOS-Setup-Linux-x64.tar.gz`, and `driftos-setup.sha256`.
