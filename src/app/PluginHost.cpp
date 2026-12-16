@@ -406,6 +406,17 @@ bool PluginHost::currentFx(int scene, int slot, int track) const
     return m.matchesFx(domain::fxSlotOf(bus_.project(), slot, scene, track));
 }
 
+bool PluginHost::fxPresetSlotOpen(int scene, int slot, int track)
+{
+    if (project_ != bus_.generation() || scene < 0 || scene >= base::kScenes || ! base::validFxSlot(slot))
+        return false;
+    const int e = domain::fxEngineSlot(slot, track);
+    if (fx_.node(scene, e) == nullptr)
+        return false;
+    const auto& m = mountedFx_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(e)];
+    return m.matchesFx(domain::fxSlotOf(bus_.project(), slot, scene, track));
+}
+
 void PluginHost::keepFxState(int scene, int slot, int track)
 {
     if (currentFx(scene, slot, track))
@@ -532,9 +543,22 @@ public:
     TrackSlot(PluginHost& host, int scene, int track) : host_(host), scene_(scene), track_(track) {}
     plugin::clap::Instance* instance() override
     {
+        // The instance while the slot is live, and the one still coming down right after a preset load (a preset
+        // browser re-lists and reloads the slot at once): hasInstance covers both.
         auto& t = host_.tracks_;
-        auto* node = t.live(scene_, track_) ? t.node(scene_, track_) : nullptr;
+        auto* node = t.hasInstance(scene_, track_) ? t.node(scene_, track_) : nullptr;
         return node != nullptr ? &node->instance() : nullptr;
+    }
+    base::Result<std::vector<std::byte>> captureState() override
+    {
+        auto& t = host_.tracks_;
+        if (! t.live(scene_, track_))
+        {
+            if (! t.hasInstance(scene_, track_))
+                return base::Result<std::vector<std::byte>>::failure("No plug-in is loaded");
+            return t.state(scene_, track_); // the instance coming down is a preset's: its state is the slot's
+        }
+        return PresetSlot::captureState();
     }
     std::string presetRef() const override
     {
@@ -595,9 +619,10 @@ public:
     plugin::clap::Instance* instance() override
     {
         if (project_ != host_.bus_.generation() || mount_ != host_.fx_.generation(scene_, e_) ||
-            ! host_.currentFx(scene_, slot_, track_))
+            ! host_.fxPresetSlotOpen(scene_, slot_, track_))
             return nullptr;
-        return &host_.fx_.node(scene_, e_)->instance();
+        auto* node = host_.fx_.node(scene_, e_);
+        return node != nullptr ? &node->instance() : nullptr;
     }
     base::Result<std::vector<std::byte>> captureState() override
     {
@@ -649,7 +674,7 @@ private:
 
 std::unique_ptr<PresetSlot> PluginHost::presetFxSlot(int scene, int slot, int track)
 {
-    if (! currentFx(scene, slot, track))
+    if (! fxPresetSlotOpen(scene, slot, track))
         return nullptr;
     return std::make_unique<FxSlot>(*this, scene, domain::fxEngineSlot(slot, track));
 }
@@ -665,7 +690,7 @@ base::Result<void> PluginHost::commitFxPreset(int scene, int engineSlot, std::ve
     domain::fxSlotOfEngine(engineSlot, slot, track);
     const auto& fx = domain::fxSlotOf(bus_.project(), slot, scene, track);
     if (m.id.empty() || m.failed || fx.type != model::EffectType::Plugin || fx.plugin.id != m.id ||
-        ! fx_.live(scene, engineSlot) || fresh == nullptr || fresh->info().id != m.id)
+        fx_.node(scene, engineSlot) == nullptr || fresh == nullptr || fresh->info().id != m.id)
         return R::failure("The plug-in changed");
     const std::string beforeId = keep(before), afterId = keep(after);
     // The state from before, recorded first (no undo step): the preset's undo step brings it back.
@@ -683,7 +708,7 @@ base::Result<void> PluginHost::commitFxPreset(int scene, int engineSlot, std::ve
 
 std::unique_ptr<PresetSlot> PluginHost::presetSlot(int scene, int track)
 {
-    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || ! tracks_.live(scene, track))
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || ! tracks_.hasInstance(scene, track))
         return nullptr;
     return std::make_unique<TrackSlot>(*this, scene, track);
 }
@@ -709,7 +734,7 @@ base::Result<void> PluginHost::commitPreset(int scene, int track, std::vector<st
     auto& m = mounted_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(track)];
     const auto& plugin =
         bus_.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)].plugin;
-    if (m.id.empty() || m.failed || plugin.id != m.id || ! tracks_.live(scene, track) || fresh == nullptr ||
+    if (m.id.empty() || m.failed || plugin.id != m.id || ! tracks_.hasInstance(scene, track) || fresh == nullptr ||
         fresh->info().id != m.id)
         return R::failure("The plug-in changed");
     const std::string beforeId = keep(before), afterId = keep(after);

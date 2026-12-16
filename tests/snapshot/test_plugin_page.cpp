@@ -668,8 +668,8 @@ TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs lists the plug-i
     CHECK(fx.sentLast("plugin.select 0 0 0"));
 }
 
-TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; push loads; SAVE AS asks a name, an existing one "
-          "asks REPLACE PRESET; RENAME and DELETE act on user presets",
+TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; turning or push loads; SAVE AS asks a name, an "
+          "existing one asks REPLACE PRESET; RENAME and DELETE act on user presets",
           "[snapshot][plugin][presets]")
 {
     using Action = gui::PresetBrowser::Action;
@@ -694,10 +694,13 @@ TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; push loads;
     CHECK(fx.presets.calls.back() == "load 2 41");
     CHECK(fx.shell->popupDepth() == 1); // the browser stays: audition
 
-    // A preset that does not load says why.
+    // Turning the rotary to the next preset loads it at once, with no push: a preset that does not load says why.
     fx.send(hal::Control::Selector, Kind::Turn, -1);
-    fx.send(hal::Control::SelectorPush, Kind::Press);
     CHECK(fx.presets.calls.back() == "load 1 42");
+    CHECK(fx.drew("The plug-in could not load the preset"));
+    // A push still loads the selected preset (the list was made again after the turn's load: token 43).
+    fx.send(hal::Control::SelectorPush, Kind::Press);
+    CHECK(fx.presets.calls.back() == "load 1 43");
     CHECK(fx.drew("The plug-in could not load the preset"));
 
     // SAVE AS…: the name dialog; a new name is saved for the plug-in the list was made for.
@@ -711,7 +714,7 @@ TEST_CASE("plugin page: PRESETS opens the browser: USER and FACTORY; push loads;
     CHECK_FALSE(dialog->valid()); // the source's name rule
     fx.shell->textKey(gui::TextKey::Backspace);
     fx.shell->textKey(gui::TextKey::Return);
-    CHECK(fx.presets.calls.back() == "save Lead 43");
+    CHECK(fx.presets.calls.back() == "save Lead 44");
     fx.settle();
     CHECK(fx.drew("Saved Lead"));
     CHECK(fx.shell->popupDepth() == 1);
@@ -791,6 +794,7 @@ namespace
 // A long list: two user presets and 20 factory ones, none current.
 struct ManyPresets final : gui::PresetSource
 {
+    bool running = true;
     bool info(gui::PresetInfo& out) const override
     {
         out.target = "MANY";
@@ -800,6 +804,8 @@ struct ManyPresets final : gui::PresetSource
     }
     bool list(std::vector<gui::PresetItem>& out, std::uint64_t& token) override
     {
+        if (! running)
+            return false;
         out = {{"Mine A", gui::PresetKind::User, false}, {"Mine B", gui::PresetKind::User, false}};
         for (int i = 1; i <= 20; ++i)
             out.push_back({"Factory " + std::to_string(i), gui::PresetKind::Factory, false});
@@ -851,4 +857,27 @@ TEST_CASE("preset browser: the list scrolls by lpx, a row of context flush with 
     b.select(2);
     CHECK(b.rowRect(rowOf(b, 2) - 1).y == Catch::Approx(top));
     CHECK(b.rows()[static_cast<std::size_t>(rowOf(b, 2) - 1)].item < 0);
+}
+
+TEST_CASE("preset browser: a re-list that fails while the list is shown keeps its rows and actions",
+          "[snapshot][presets]")
+{
+    // Right after a preset load the slot is still replacing its instance and the source cannot list it for a frame
+    // or two: the browser must keep the list it has instead of emptying under the user.
+    ManyPresets source;
+    gui::PresetBrowser b(&source);
+    REQUIRE(b.items().size() == 22);
+    b.select(3);
+    REQUIRE(b.enabled(gui::PresetBrowser::Action::Load));
+    source.running = false;
+    b.refresh();
+    CHECK(b.items().size() == 22);
+    CHECK(b.rows().size() > 22);
+    CHECK(b.selectedItem() == 3);
+    CHECK(b.enabled(gui::PresetBrowser::Action::Load));
+    // Once the source answers again the list follows it (and keeps the selection by name).
+    source.running = true;
+    b.refresh();
+    CHECK(b.items().size() == 22);
+    CHECK(b.selectedItem() == 3);
 }

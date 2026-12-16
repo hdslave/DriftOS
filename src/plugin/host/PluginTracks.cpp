@@ -156,7 +156,9 @@ base::Result<void> PluginTracks::replace(int scene, int track, std::unique_ptr<c
                                          const std::string& presetRef)
 {
     using R = base::Result<void>;
-    if (! mounted(scene, track) || fresh == nullptr)
+    // A slot still taking the previous instance down (Detaching) is mounted for this purpose: a preset chosen
+    // before the audio thread let the old one go replaces it the same way, and the newest fresh instance wins.
+    if ((! mounted(scene, track) && at(scene, track).phase != Phase::Detaching) || fresh == nullptr)
         return R::failure("No plug-in on this track");
     if (fresh->info().id != at(scene, track).pluginId || fresh->active())
         return R::failure("The plug-in changed", fresh->info().id);

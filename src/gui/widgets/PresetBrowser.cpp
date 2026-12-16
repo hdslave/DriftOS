@@ -138,11 +138,23 @@ void PresetBrowser::refresh()
     std::string keep;
     if (const int it = selectedItem(); it >= 0)
         keep = items_[static_cast<std::size_t>(it)].name;
-    items_.clear();
+    std::vector<PresetItem> fresh;
+    std::uint64_t token = 0;
+    const bool listed = source_ != nullptr && source_->list(fresh, token);
+    if (listed)
+    {
+        items_ = std::move(fresh);
+        token_ = token;
+        listed_ = true;
+    }
+    else if (items_.empty())
+    {
+        listed_ = false; // nothing listed yet (or the slot holds no plug-in): the empty state
+    }
+    // else: a re-list that fails while the list is shown (the slot is mid-replacement after a load, or the source
+    // cannot answer this frame) keeps the rows and the token the browser already has: the browser never empties
+    // under the user, and the next refresh lists the slot again.
     rows_.clear();
-    listed_ = source_ != nullptr && source_->list(items_, token_);
-    if (! listed_)
-        items_.clear();
     std::string_view group;
     for (std::size_t i = 0; i < items_.size(); ++i)
     {
@@ -456,7 +468,13 @@ bool PresetBrowser::handle(const hal::ControlEvent& e, UiContext&)
         if (button_ >= 0) // the side panel: turn walks the buttons
             button_ = std::clamp(button_ + e.value, 0, kActions - 1);
         else
+        {
+            // Turning the rotary walks the list and loads each preset it lands on: no push needed to audition.
+            const int before = selectedItem();
             moveSelection(e.value, state != nullptr && state->shift);
+            if (selectedItem() != before)
+                loadSelected();
+        }
         return true;
     }
     if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -678,7 +696,7 @@ void PresetBrowser::build(DrawList& dl, const UiContext& ctx) const
         Button::draw(dl, ctx, buttonRect(act), bm);
     }
 
-    std::string footer = "Turn to browse \xC2\xB7 push or tap loads \xC2\xB7 SHIFT + push saves as";
+    std::string footer = "Turn loads \xC2\xB7 push or tap loads \xC2\xB7 SHIFT + push saves as";
     footer += kEllipsis;
     footer += " \xC2\xB7 BACK closes";
     dl.text(b.x + 24, b.y + 636, Align::Left, TextStyleId::Caption, p.text3, footer);

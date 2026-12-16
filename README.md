@@ -913,13 +913,14 @@ scene transitions, undo, presets, and offline renders use their saved plug-in as
 
 ## Plug-in presets
 
-Open **PRESETS** on a PLUGIN track or a PLUGIN FX slot. **SAVE PRESET…** saves the plug-in's sound under a name; it
-is listed under **USER** for the same plug-in in every project on the stick, and insert, send and master slots share
-one library. User presets are kept in `Presets/Plugins/` at the root of the stick, beside `Plugins/`. Neither folder
-is named after an app, so any app on the stick that hosts CLAP plug-ins the same way finds the same plug-ins and
-presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins, to take the library along. A project
-keeps its own copy of its plug-ins' settings when it is saved, so changing a preset later leaves saved projects as
-they were.
+Open **PRESETS** on a PLUGIN track or a PLUGIN FX slot. Turning the selector through the list loads each preset as
+it lands on it, so no push is needed to audition; push or a tap loads the selected one. **SAVE PRESET…** saves the
+plug-in's sound under a name; it is listed under **USER** for the same plug-in in every project on the stick, and
+insert, send and master slots share one library. User presets are kept in `Presets/Plugins/` at the root of the
+stick, beside `Plugins/`. Neither folder is named after an app, so any app on the stick that hosts CLAP plug-ins the
+same way finds the same plug-ins and presets; copy `Presets/Plugins/` to another stick, with the matching plug-ins,
+to take the library along. A project keeps its own copy of its plug-ins' settings when it is saved, so changing a
+preset later leaves saved projects as they were.
 
 ## Run on the Linux desktop
 

@@ -173,7 +173,9 @@ base::Result<void> PluginFxSlots::replace(int scene, int slot, std::unique_ptr<c
                                           const std::string& presetRef)
 {
     using R = base::Result<void>;
-    if (! mounted(scene, slot) || fresh == nullptr)
+    // A slot still waiting for the bridge to let the previous instance go (Down) is mounted for this purpose: a
+    // preset chosen before the audio thread let the old one go replaces it the same way.
+    if ((! mounted(scene, slot) && at(scene, slot).phase != Phase::Down) || fresh == nullptr)
         return R::failure("No plug-in in this FX slot");
     if (fresh->info().id != at(scene, slot).pluginId || fresh->active() || fresh->role() != clap::Role::Effect)
         return R::failure("The plug-in changed", fresh->info().id);
