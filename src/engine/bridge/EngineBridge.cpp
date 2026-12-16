@@ -749,6 +749,7 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (! m.flag && e.ribbon().mode() == mod::RibbonMode::User2)
                 e.xyFx().onStrip(0, false); // the strip is the ribbon's again
             break;
+        case ControlId::LiveQuant: e.liveQuant().set(m.flag, static_cast<int>(std::lround(v))); break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
         case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
         case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;

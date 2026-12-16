@@ -92,6 +92,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     touchArp_ = {};
     touchPlugin_ = {};
     ribbon_.prepare(fs);
+    liveQuant_.prepare();
     pluginBendInst_.fill(nullptr); // no lane bent yet
     pluginBend_.fill(0.0f);
     pluginBendMask_ = 0;
@@ -927,10 +928,12 @@ std::uint16_t Engine::stepProducers() noexcept
     const auto& pads = router_.padState();
     ribbon_.setSelectedTrack(pads.selected);
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
+    liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     // RESAMPLE records the master as it leaves the master path: a bar synced take starts that path's delay later (the
     // MASTER FX's look-ahead; the analog filter's loop on MASTER, not in 8CH, where it is on OUT 1-2 only).
     sampling_.setResampleLatency(fx_.masterLatency() + (afsOnMain12_ ? 0 : afs_.masterLatencyFrames()));
+    liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     if (ctx_.playing)
         for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
@@ -954,6 +957,7 @@ std::uint16_t Engine::stepProducers() noexcept
                             print.tempo, ctx_.bpm, print.wrap);
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
+    liveQuant_.collect(ctx_, router_, router_.pendingEvents());
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
                             ? &sources_.sample(pads.selected)
                             : nullptr;
@@ -963,6 +967,7 @@ std::uint16_t Engine::stepProducers() noexcept
     router_.process(touchArp_.enabled() ? &touchArp_ : nullptr);
     mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
     ribbon_.observe(router_.blockEvents(), pads);
+    liveQuant_.observe(router_.blockEvents());
     ribbon_.advanceUser();
     stepMidiFx();
     perf_.afterRouter(router_);
