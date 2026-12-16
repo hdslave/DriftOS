@@ -1066,6 +1066,34 @@ TEST_CASE("PATTERN mode selects patterns; PATTERN + pad clears a track and keeps
     CHECK(r.playedTracks().empty());
 }
 
+TEST_CASE("PATTERN + pad in SLICE or SCALE clears the selected track, not the pad's (stock); PLAY and TRACK the pad's")
+{
+    Rig r;
+    const auto mode = GENERATE(PadMode::Scale, PadMode::Slice, PadMode::Play, PadMode::Track);
+    const Control key = mode == PadMode::Scale   ? Control::PadModeScale
+                        : mode == PadMode::Slice ? Control::PadModeSlice
+                                                 : Control::PadModeTrack;
+    r.shell.selected = 2;
+    r.router.frame(r.now);
+    if (mode != PadMode::Play)
+        r.tap(key);
+    REQUIRE(r.router.pads().mode() == mode);
+    r.perf.toggleStep(0, 0, 0, 4); // the pad's track (pad 1)
+    r.perf.toggleStep(0, 0, 2, 7); // the selected track
+    REQUIRE(r.perf.stepTrig(0, 0, 0, 4) == 1);
+    REQUIRE(r.perf.stepTrig(0, 0, 2, 7) == 1);
+    r.press(Control::Pattern);
+    r.press(Control::Pad1);
+    r.release(Control::Pad1);
+    r.release(Control::Pattern);
+    const bool selectedCleared = mode == PadMode::Scale || mode == PadMode::Slice;
+    CHECK(r.perf.stepTrig(0, 0, 2, 7) == (selectedCleared ? 0 : 1));
+    CHECK(r.perf.stepTrig(0, 0, 0, 4) == (selectedCleared ? 1 : 0));
+    CHECK(r.router.pads().mode() == mode);                   // the pad mode stays
+    CHECK(r.router.steps().mode() == surface::KeyMode::Off); // a clear gesture, not PATTERN mode
+    CHECK(r.playedTracks().empty());
+}
+
 TEST_CASE("PATTERN mode CHAIN: hold a pattern key, press another; the patterns between play in turn and loop",
           "[chain]")
 {

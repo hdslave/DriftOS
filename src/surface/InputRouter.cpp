@@ -118,12 +118,19 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
                                                                                            : "off");
         return true;
     case ChordAction::ClearTriggers:
+    {
         if (padsCaptured)
             return false;
         steps_.padWhilePatternHeld();
-        perf_.clearTriggers(perf_.currentScene(), perf_.currentPattern(), pad);
-        trace("SURFACE chord pattern+pad%d -> clear triggers", pad + 1);
+        // Stock: PLAY / TRACK clear the pad's track; SLICE / SCALE, whose pads all play the selected track, clear the
+        // selected track whichever pad is hit. MUTE is the pad's track (the row matches before the pad mode).
+        const auto mode = pads_.mode();
+        const bool selectedTrack = mode == domain::PadMode::Slice || mode == domain::PadMode::Scale;
+        const int track = selectedTrack ? shell_.selectedTrack() : pad;
+        perf_.clearTriggers(perf_.currentScene(), perf_.currentPattern(), track);
+        trace("SURFACE chord pattern+pad%d -> clear triggers of track %d", pad + 1, track + 1);
         return true;
+    }
     case ChordAction::Solo:
         if (padsCaptured)
             return false;
