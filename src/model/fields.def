@@ -376,6 +376,7 @@ APP_FIELD(ProjectSettings, currentScene,     14, "")
 APP_FIELD(ProjectSettings, currentPattern,   15, "")
 APP_FIELD(ProjectSettings, masterKey, 16, "project.masterKey")
 APP_FIELD(ProjectSettings, sendIntoMaster, 17, "project.sendIntoMaster")
+APP_FIELD(ProjectSettings, mode2000,       18, "project.mode2000")
 APP_MODEL_END(ProjectSettings)
 
 APP_MODEL_STRUCT(Section)

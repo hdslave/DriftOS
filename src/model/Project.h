@@ -31,6 +31,10 @@ struct ProjectSettings // ProjectData
     int currentScene = 0, currentPattern = 0;
     int masterKey = 0; // OFF or the index of a Camelot key
     bool sendIntoMaster = false; // in BOTH mode, process the send return through MASTER FX
+    // 2000 MODE (UTILITY › PLAYBACK › SOUND, saved with the project): the SAMPLE tracks' voices play the way a
+    // late-1990s 16-bit sampler does (docs/2000-mode.md). So far: linear interpolation when a sample is repitched,
+    // an estimate until measured. Stock has no such field: the native sidecar carries it.
+    bool mode2000 = false;
     Unknown unknown {};
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;
 };

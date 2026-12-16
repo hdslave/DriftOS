@@ -45,6 +45,9 @@ public:
     int pluginNotesHeld() const noexcept { return numPluginNotes_; }
     void setType(int track, notes::TrackType) noexcept override;
     void setInput(int track, int inputCode) noexcept override;
+    // 2000 MODE (project.mode2000): every SAMPLE track's voice reads a repitched sample by linear interpolation
+    // instead of Hermite, from its next note (a sounding note keeps the reader it started with).
+    void setMode2000(bool on) noexcept;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
     // at once (it is being retired). The engine calls forget() for an object it no longer holds anywhere.

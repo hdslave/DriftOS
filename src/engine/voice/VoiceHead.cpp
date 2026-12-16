@@ -62,7 +62,12 @@ void interpolate(InterpolatorKind kind, const float* const* src, int ch, std::in
     switch (kind)
     {
         case InterpolatorKind::Sinc16: kernels::sinc16Checked(src, ch, srcFrames, pad, pos, step, d, m); break;
-        case InterpolatorKind::Linear: kernels::scalar::linear(src, ch, pos, step, d, m); break;
+        case InterpolatorKind::Linear:
+            if (unpitched)
+                kernels::copy(src, ch, kernels::indexOf(pos), dir, d, m); // x0 + 0·(x1 − x0) is x0
+            else
+                kernels::scalar::linear(src, ch, pos, step, d, m);
+            break;
         case InterpolatorKind::Hermite4:
             if (unpitched)
                 kernels::copy(src, ch, kernels::indexOf(pos), dir, d, m); // unpitched: the common drum case
@@ -82,7 +87,7 @@ TapSpan tapsOf(InterpolatorKind kind, bool unpitched) noexcept
     if (kind == InterpolatorKind::Sinc16)
         return {-(kernels::kSincTaps / 2 - 1), kernels::kSincTaps / 2};
     if (kind == InterpolatorKind::Linear)
-        return {0, 1};
+        return unpitched ? TapSpan {0, 0} : TapSpan {0, 1};
     return unpitched ? TapSpan {0, 0} : TapSpan {-1, 2};
 }
 
@@ -170,7 +175,8 @@ void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind
 {
     const int ch = buf->channels >= 2 ? 2 : 1;
     const int dir = step < 0 ? -1 : 1;
-    const bool unpitched = interp == InterpolatorKind::Hermite4 && (step == kOne || step == -kOne)
+    const bool unpitched = (interp == InterpolatorKind::Hermite4 || interp == InterpolatorKind::Linear)
+                           && (step == kOne || step == -kOne)
                            && static_cast<std::uint32_t>(pos) == 0; // a whole frame at rate ±1: the drum case
     if (buf->format != dsp::SampleFormat::Float32)
     {
@@ -237,7 +243,8 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     // Match readFrames' whole-frame copy path. Keep interpolation, reverse playback,
     // loop seams and zero padding in renderHead.
     if (h.dir != 1 || n <= 0 || ! h.active || h.finished || ! h.buf || h.step != kOne || cursor < 0 ||
-        static_cast<std::uint32_t>(cursor) != 0 || h.interp != InterpolatorKind::Hermite4)
+        static_cast<std::uint32_t>(cursor) != 0
+        || (h.interp != InterpolatorKind::Hermite4 && h.interp != InterpolatorKind::Linear))
         return false;
     // A one-frame loop wraps without a crossfade. Leave its wrap to renderHead too.
     if (h.loop && h.xfade == 0)

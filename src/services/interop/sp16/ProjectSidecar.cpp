@@ -393,6 +393,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         extras->ribbon.arpRoot = project.ribbon.arpRoot;
         extras->settings.masterKey = project.settings.masterKey;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
+        extras->settings.mode2000 = project.settings.mode2000;
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
@@ -544,6 +545,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     project.settings.masterKey = extras->settings.masterKey;
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
+    project.settings.mode2000 = extras->settings.mode2000; // a sidecar from before 2000 MODE leaves it OFF
     project.midi.output.programPerPattern = extras->midi.output.programPerPattern;
     // Sidecars written before the port do not override newly readable Tristan fields.
     if (flag("stripBanks"))

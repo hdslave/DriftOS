@@ -292,6 +292,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             e.sequencer().setRecordQuantize(static_cast<model::QuantizeUnit>(clampTo<int>(v, 0, 4)));
             return true;
         case ParamId::ProjectPadStartsSequence: e.sequencer().setPadStartsSequence(on(v)); return true;
+        case ParamId::ProjectMode2000: e.sources().setMode2000(on(v)); return true;
         case ParamId::ProjectPlayArrangement: e.arranger().setSongMode(on(v)); return true;
         case ParamId::RibbonPitchBottom: e.setRibbonPitch(false, roundi(v)); return true;
         case ParamId::RibbonPitchTop: e.setRibbonPitch(true, roundi(v)); return true;

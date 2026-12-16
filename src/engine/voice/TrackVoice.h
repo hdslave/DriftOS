@@ -96,7 +96,9 @@ public:
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
     // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.
     void update(const PlaybackParams&, bool changeDirection = false) noexcept;
-    void setQuality(InterpolatorKind) noexcept; // hermite4 (default) or sinc16 (render mode); from the next note
+    void setQuality(InterpolatorKind) noexcept; // hermite4 (default), sinc16 (render mode) or linear (2000 MODE);
+                                                // from the next note
+    InterpolatorKind quality() const noexcept { return quality_; }
     // The engine's stretcher bank and this voice's lane (message thread, before the device starts),
     // and every block the transport tempo and the sample's BPM (0 = unknown, PLY-031 estimate).
     void attachStretch(stretch::StretcherBank* bank, int lane) noexcept { stretch_.attach(bank, lane); }

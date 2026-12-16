@@ -3,9 +3,13 @@
 // over the 64-frame crossfade instead of a step), and the BROWSE preview voice (LIB-011).
 #include "VoiceHarness.h"
 
+#include "engine/voice/InterpKernels.h"
+
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 using namespace voicetest;
 using engine::voice::TrackVoice;
@@ -31,7 +35,8 @@ double db(double energyRatio) { return 10.0 * std::log10(energyRatio > 1e-30 ? e
 TEST_CASE("voice.pitch: a 440 Hz sine at +1200 cents measures 880 Hz ± 0.5 Hz", "[voice][pitch]")
 {
     TestBuffer b(sine(3 * 44100, 440.0));
-    for (const auto quality : {engine::voice::InterpolatorKind::Hermite4, engine::voice::InterpolatorKind::Sinc16})
+    for (const auto quality : {engine::voice::InterpolatorKind::Hermite4, engine::voice::InterpolatorKind::Sinc16,
+                               engine::voice::InterpolatorKind::Linear})
     {
         TrackVoice v;
         v.prepare(kRate, 64);
@@ -59,6 +64,45 @@ TEST_CASE("voice.pitch: a 440 Hz sine at +1200 cents measures 880 Hz ± 0.5 Hz",
         const double want = 440.0 * std::exp2(static_cast<double>(cents) / 1200.0);
         CHECK_THAT(static_cast<double>(frequency(out.mainL, 0, out.size())), WithinAbs(want, 0.5));
     }
+}
+
+TEST_CASE("voice.2000: a repitched note reads x0 + f·(x1 − x0), an unpitched one the sample itself", "[voice][mode2000]")
+{
+    using engine::voice::InterpolatorKind;
+    namespace k = engine::voice::kernels;
+    TestBuffer b(sine(8192, 3011.0)); // high enough that Hermite and linear readers differ audibly
+    const auto render = [&](InterpolatorKind quality, float cents) {
+        TrackVoice v;
+        v.prepare(kRate, 64);
+        v.setSample(b.get());
+        v.setQuality(quality);
+        return run(v, 16, [&](int block) {
+            if (block == 0)
+                v.start(playback(), cents, 0, 1.0f);
+        });
+    };
+    constexpr float kCents = 700.0f; // a fifth up: every fraction occurs
+    const k::Fixed step = k::toFixed(static_cast<double>(std::exp2(kCents * (1.0f / 1200.0f))));
+    const auto linear = render(InterpolatorKind::Linear, kCents);
+    const auto hermite = render(InterpolatorKind::Hermite4, kCents);
+    double linearErr = 0.0, hermiteErr = 0.0;
+    for (std::size_t i = 0; i < linear.size(); ++i)
+    {
+        const k::Fixed p = static_cast<k::Fixed>(i) * step;
+        const auto idx = k::indexOf(p);
+        const double f = static_cast<double>(static_cast<std::uint32_t>(p)) / 4294967296.0;
+        const double x0 = b.at(0, idx), x1 = b.at(0, idx + 1);
+        const double want = x0 + f * (x1 - x0);
+        linearErr = std::max(linearErr, std::abs(static_cast<double>(linear.mainL[i]) - want));
+        hermiteErr = std::max(hermiteErr, std::abs(static_cast<double>(hermite.mainL[i]) - want));
+    }
+    INFO("linear " << linearErr << ", hermite " << hermiteErr);
+    CHECK(linearErr < 1e-6);
+    CHECK(hermiteErr > 1e-3); // the default reader is measurably different, so this check can fail
+
+    const auto flat = render(InterpolatorKind::Linear, 0.0f); // the drum case: the sample frame for frame
+    for (std::size_t i = 0; i < flat.size(); ++i)
+        CHECK(flat.mainL[i] == b.at(0, static_cast<std::int64_t>(i)));
 }
 
 TEST_CASE("voice.pitch: a buffer at another rate plays at its own pitch", "[voice][pitch]")

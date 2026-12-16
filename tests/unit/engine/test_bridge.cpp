@@ -476,3 +476,20 @@ TEST_CASE("bridge.notes: live notes through the MPSC queue", "[engine][bridge]")
     runBlocks(*e, 1);
     CHECK(e->router().hits(3) != before);
 }
+
+TEST_CASE("bridge: 2000 MODE switches every SAMPLE track's voice to linear interpolation and back", "[bridge][mode2000]")
+{
+    using engine::voice::InterpolatorKind;
+    auto e = makeEngine();
+    const auto all = [&](InterpolatorKind kind) {
+        for (int t = 0; t < base::kTracks; ++t)
+            if (e->sources().sample(t).voice().quality() != kind)
+                return false;
+        return true;
+    };
+    CHECK(all(InterpolatorKind::Hermite4));
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::ProjectMode2000, base::Scope::project(), 1.0f));
+    CHECK(all(InterpolatorKind::Linear));
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::ProjectMode2000, base::Scope::project(), 0.0f));
+    CHECK(all(InterpolatorKind::Hermite4));
+}

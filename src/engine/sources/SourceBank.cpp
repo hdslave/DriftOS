@@ -195,6 +195,13 @@ void SourceBank::setType(int track, notes::TrackType type) noexcept
 
 void SourceBank::setInput(int track, int inputCode) noexcept { thru_[idx(track)].setInput(inputCode); }
 
+void SourceBank::setMode2000(bool on) noexcept
+{
+    const auto kind = on ? voice::InterpolatorKind::Linear : voice::InterpolatorKind::Hermite4;
+    for (auto& s : sample_)
+        s.voice().setQuality(kind);
+}
+
 void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept
 {
     auto& cur = instruments_[idx(track)];
