@@ -86,7 +86,7 @@ void TouchArp::render(const mfx::Ctx& c, const model::touch::Arp& settings, int 
             for (int i = 0; i < n_; ++i)
             {
                 auto k = keys_[static_cast<std::size_t>(i)];
-                add(k.absolute >= 0 ? k.absolute : notes[0] + k.offset);
+                add(k.absolute >= 0 ? k.absolute : notes[0] < 0 ? -1 : notes[0] + k.offset);
             }
         }
         else
