@@ -1104,6 +1104,117 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK_FALSE(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
 }
 
+TEST_CASE("track area: BROWSE opens at the track's sample, else the last folder, else the roots",
+          "[app][track][browse-start]")
+{
+    const auto dir = fs::path(APP_ARTIFACT_DIR) / "app" / "track-browse-start";
+    const auto lib = dir / "lib", usb = dir / "usb";
+    fs::remove_all(dir);
+    fs::create_directories(lib / "Samples" / "Drums" / "Kicks");
+    fs::create_directories(lib / "Samples" / "Loops");
+    fs::create_directories(usb / "Sounds" / "Pads");
+    writeWav(lib / "Samples" / "Drums" / "Kicks" / "kick.wav", 441);
+    writeWav(lib / "Samples" / "Loops" / "a.wav", 441);
+    writeWav(lib / "Samples" / "Loops" / "b.wav", 441);
+    writeWav(usb / "Sounds" / "Pads" / "pad.wav", 441);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    samples.library().addLocation({"$Ext:USB", usb, "USB", true, false});
+    Area a(&samples);
+    // Track 1: a file in a nested folder; 2: empty; 3: its folder is gone; 4: its file is gone; 5: an absolute path
+    // on the stick (an imported stock sample used where it is); 6: a bundle file with no project open.
+    const std::pair<int, std::string> refs[] = {{0, "$Lib/Samples/Drums/Kicks/kick.wav"},
+                                                {2, "$Lib/Samples/Gone/kick.wav"},
+                                                {3, "$Lib/Samples/Loops/missing.wav"},
+                                                {4, (usb / "Sounds" / "Pads" / "pad.wav").string()},
+                                                {5, "$Bundle/samples/kick.wav"}};
+    for (const auto& [track, path] : refs)
+    {
+        const std::string id = "sha256:test" + std::to_string(track);
+        a.edit().samples.push_back({id, path, "s"});
+        a.edit().scenes[0].tracks[static_cast<std::size_t>(track)].playback.sample = id;
+    }
+    auto rowOf = [&](std::string_view name) {
+        const auto* b = a.view<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < b->rows.size(); ++i)
+            if (b->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    auto focused = [&]() -> std::string {
+        const auto* b = a.view<gui::screens::BrowseView>("browse");
+        if (b->focusRow < 0 || b->focusRow >= static_cast<int>(b->rows.size()))
+            return "-";
+        return std::string(b->rows[static_cast<std::size_t>(b->focusRow)].name);
+    };
+    auto serial = [&] { return a.view<gui::screens::BrowseView>("browse")->focusSerial; };
+
+    SECTION("an empty track on the first entry: the roots")
+    {
+        REQUIRE(a.cmd("browse.resume", 1));
+        const auto* b = a.view<gui::screens::BrowseView>("browse");
+        REQUIRE(b->rows.size() == 2); // the library and the stick, closed
+        CHECK(b->rows[0].kind == gui::TreeRowModel::Kind::ClosedFolder);
+        CHECK(b->rows[1].kind == gui::TreeRowModel::Kind::ClosedFolder);
+    }
+    SECTION("a missing file on the first entry: the roots, nothing half-opened")
+    {
+        REQUIRE(a.cmd("browse.resume", 3));
+        CHECK(a.view<gui::screens::BrowseView>("browse")->rows.size() == 2);
+    }
+    SECTION("the track's file, else the last folder")
+    {
+        // The first entry on track 1 opens down to its file in a nested folder and focuses it.
+        auto s = serial();
+        REQUIRE(a.cmd("browse.resume", 0));
+        CHECK(serial() == s + 1);
+        CHECK(focused() == "kick.wav");
+        const int kick = rowOf("kick.wav");
+        CHECK(a.view<gui::screens::BrowseView>("browse")->rows[static_cast<std::size_t>(kick)].level == 4);
+        CHECK(a.view<gui::screens::BrowseView>("browse")->rows[static_cast<std::size_t>(kick)].assigned);
+
+        // The user browses to Loops and focuses b.wav, then leaves.
+        REQUIRE(a.cmd("browse.toggle", rowOf("Loops"), 0));
+        REQUIRE(a.cmd("browse.focus", rowOf("b.wav")));
+
+        // An empty track: the last folder, as left.
+        s = serial();
+        REQUIRE(a.cmd("browse.resume", 1));
+        CHECK(serial() == s + 1);
+        CHECK(focused() == "b.wav");
+
+        // Back to track 1: its file again, not the last folder.
+        REQUIRE(a.cmd("browse.resume", 0));
+        CHECK(focused() == "kick.wav");
+        CHECK(rowOf("b.wav") < 0); // the tree was opened afresh down to the file
+
+        REQUIRE(a.cmd("browse.toggle", rowOf("Loops"), 0));
+        REQUIRE(a.cmd("browse.focus", rowOf("b.wav")));
+        // A file whose folder is gone, a file that is gone, a bundle file with no bundle: the last folder.
+        for (const int track : {2, 3, 5})
+        {
+            CAPTURE(track);
+            s = serial();
+            REQUIRE(a.cmd("browse.resume", track));
+            CHECK(serial() == s + 1);
+            CHECK(focused() == "b.wav");
+            CHECK(rowOf("Gone") < 0);
+        }
+        // ASSIGNED SAMPLE (browse.open) on a missing file keeps the tree as it was.
+        REQUIRE(a.cmd("browse.open", 3));
+        CHECK(focused() == "b.wav");
+
+        // An absolute path inside a browsable location: opened on the stick, the file focused.
+        REQUIRE(a.cmd("browse.resume", 4));
+        CHECK(focused() == "pad.wav");
+        CHECK(rowOf("Pads") >= 0);
+
+        // The file deleted after it was assigned: the last folder (the stick's Pads), not a half-opened tree.
+        fs::remove(lib / "Samples" / "Drums" / "Kicks" / "kick.wav");
+        REQUIRE(a.cmd("browse.resume", 0));
+        CHECK(focused() == "pad.wav");
+    }
+}
+
 TEST_CASE("track area: MOTION lists the track's lanes and clears them", "[app][track]")
 {
     Area a;

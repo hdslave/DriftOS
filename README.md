@@ -118,6 +118,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **BROWSE starts at the track's sample**. From a SAMPLE track, by TRACK MENU › BROWSE, SHIFT + pushing the
+  selector on HOME or a BROWSE key, BROWSE opens the folder that holds the track's sample, on the library or a
+  stick, with the file focused. On an empty track, or when the sample's file was moved or deleted, it opens where
+  you last left it; the first time after power-on, at the locations. A TEXT search stays on its results until
+  FILTER TYPE goes back to FOLDER.
 - **MIDI mixer**. On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send over MIDI.
   They default to CC 7, 10 and 91. Hold SHIFT to reassign a CC or turn it OFF. Each scene recalls its own settings.
   A control showing `--` stays silent until its first edit. The TRACK MENU tile and MIXER strip show note velocity and
