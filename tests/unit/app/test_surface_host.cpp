@@ -5,6 +5,8 @@
 #include "app/EngineHost.h"
 #include "app/SurfaceHost.h"
 #include "app/UiSync.h"
+#include "app/SettingsValues.h"
+#include "app/UtilitySync.h"
 
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
@@ -194,10 +196,18 @@ TEST_CASE("surface in the app: SHIFT + BACK without a launcher keeps normal navi
     CHECK_FALSE(r.gui.shell().popupOpen());
 }
 
-TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach the status row")
+TEST_CASE("surface in the app: a PLAY pad keeps the selected track, TRACK mode's selects; pads mute, REC and the "
+          "MUTE key reach the status row",
+          "[play-keeps-track]")
 {
     Rig r;
     r.tap(Control::Pad4);
+    CHECK(r.gui.shell().state().selectedTrack == 1); // PLAY: the pad plays, the selection stays (as on the unit)
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad4);
+    CHECK(r.gui.shell().state().selectedTrack == 4);
+    r.tap(Control::PadModeTrack); // off: PLAY
+    r.tap(Control::Pad6);
     CHECK(r.gui.shell().state().selectedTrack == 4);
     r.tap(Control::PadModeMute);
     r.tap(Control::Pad2);
@@ -208,6 +218,28 @@ TEST_CASE("surface in the app: pads select and mute, REC and the MUTE key reach 
     r.tap(Control::Rec);
     r.frame();
     CHECK(r.gui.shell().state().recArmed);
+}
+
+TEST_CASE("surface in the app: SCENE MANAGER gets the pads but only TRACK mode's move the selection",
+          "[play-keeps-track]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("sceneManager"));
+    r.frame();
+    REQUIRE(r.screen() == "sceneManager");
+    auto& st = r.gui.shell().state();
+    const double before = st.tracks[5].lastHitMs;
+    r.now += 10;
+    r.tap(Control::Pad6);
+    r.frame();
+    CHECK(st.tracks[5].lastHitMs > before); // the screen had the pad (its SEQ. and TRACK tabs pick their track)
+    CHECK(st.selectedTrack == 1);           // PLAY: the selection stays
+    CHECK(r.screen() == "sceneManager");
+    r.tap(Control::PadModeTrack);
+    r.tap(Control::Pad6);
+    r.frame();
+    CHECK(st.selectedTrack == 6);
+    CHECK(r.screen() == "sceneManager");
 }
 
 // No engine here: the silence and the missing hit flash are test_input_router's ([track-select]), over a real engine.
@@ -406,9 +438,9 @@ TEST_CASE("surface in the app: MOTION STEP LEDS only switches the dim white step
     r.tap(Control::Bar2);
     CHECK(lamps()[Control::Step1].mode == LampMode::Off);
     CHECK(lamps()[Control::Step16].mode == LampMode::Dim);
-    r.tap(Control::Pad2); // the same bar on a track with no motion
+    r.gui.shell().selectTrack(2); // the same bar on a track with no motion (a PLAY pad keeps the selection)
     CHECK(lamps()[Control::Step16].mode == LampMode::Off);
-    r.tap(Control::Pad1);
+    r.gui.shell().selectTrack(1);
     REQUIRE(host.performer().setPatternLength(0, 0, 31));
     CHECK(lamps()[Control::Step16].mode == LampMode::Off);
     REQUIRE(r.bus.undo());
@@ -1567,4 +1599,120 @@ TEST_CASE("surface: AMP routes to filter cutoff and SHIFT edits a separate envel
     CHECK(track.lfo.envelopeDepth == -42);
     CHECK(r.bus.undo());
     CHECK(track.lfo.envelopeDestination == "fx1.p1");
+}
+
+TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the touch arp root", "[ribbon][scale]")
+{
+    namespace a = model::touch;
+    const bool direct = GENERATE(false, true);
+    CAPTURE(direct);
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[0];
+    track.type = model::TrackType::Midi;
+    track.midi.notes = {60, 0, 0, 0};
+    track.midiScale.type = 6;
+    project->ribbon.arp[0] = a::preset(0);
+    project->ribbon.arp[0][a::Source] = 1;
+    edit::CommandBus bus;
+    bus.replaceProject(std::move(project));
+    app::EngineHost engine(2, 0, 44100.0);
+    engine.sync().installProject(bus.project());
+    app::GuiHost gui(bus, &engine, {});
+    app::SettingsValues settings;
+    settings.attachProject(&bus);
+    app::UtilitySync sync(engine.bridge(), settings, &bus);
+    auto& audio = engine.engine();
+    auto& shell = gui.shell();
+    double now = 1000.0;
+    gui::DrawList dl;
+    const auto frame = [&]
+    {
+        sync.frame();
+        audio.process({.frames = engine::kBlockFrames});
+        engine.collect();
+        const auto feed = engine.feed();
+        gui.surface().frame(now += 20, &feed);
+        // SurfaceHost follows the attached panel each frame. This fixture supplies the fast path.
+        gui.surface().router().setDirectPads(direct);
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto send = [&](Kind kind, Control c, std::int16_t value = 0)
+    {
+        gui.control({.kind = kind, .control = c, .value = value, .source = hal::kSourcePanel}, now += 5);
+    };
+    const auto tap = [&](Control c)
+    {
+        send(Kind::Press, c, 100);
+        send(Kind::Release, c);
+    };
+    frame();
+    tap(Control::StripMode);
+    tap(Control::StripMode);
+    send(Kind::Press, Control::StripMode);
+    now += 500;
+    frame();
+    REQUIRE(shell.current().id == "utility.touchStrip.live");
+    send(Kind::Release, Control::StripMode);
+    frame();
+    REQUIRE(shell.current().id == "utility.touchStrip.live");
+    tap(Control::PadModeScale);
+    frame();
+    REQUIRE(gui.surface().router().pads().mode() == domain::PadMode::Scale);
+    REQUIRE(audio.touchArp().enabled());
+    if (direct)
+        engine.triggers().padHit(base::PadIndex::fromNumber(3), 110, 0);
+    send(Kind::Press, Control::Pad3, 110);
+    send(Kind::Touch, Control::Strip, 90);
+    frame();
+    REQUIRE(audio.touchArp().size() == 1);
+    const int before = audio.touchArp().hit().key;
+    CHECK(before == 63);
+    tap(Control::SelectorPush);
+    frame();
+    send(Kind::Turn, Control::Knob5, 2);
+    frame();
+    REQUIRE(bus.project().ribbon.arpRoot[0] == 3);
+    CHECK(audio.ribbon().arpRoot() == 3);
+    for (int b = 0; b < 86; ++b)
+        audio.processBlock();
+    CHECK(audio.touchArp().hit().key == before + 2);
+    CHECK(audio.touchArp().playhead() == 1);
+    // Pad 3 is still E-flat. Change D minor to D major without releasing the pad or strip.
+    send(Kind::Turn, Control::Knob6, -1);
+    frame();
+    REQUIRE(audio.ribbon().arp()[a::Scale] == a::Major);
+    for (int b = 0; b < 86; ++b)
+        audio.processBlock();
+    CHECK(audio.touchArp().chord()[0] == 63);
+    CHECK(audio.touchArp().hit().key == 66);
+    CHECK(audio.touchArp().playhead() == 2);
+    CHECK(bus.project().scenes[0].tracks[0].midiScale.type == 6);
+    CHECK(bus.project().scenes[0].tracks[0].midiScale.rootNote == 60);
+    CHECK(shell.current().id == "utility.touchStrip.live");
+    CHECK(shell.state().selectedTrack == 1);
+    CHECK(gui.surface().router().pads().mode() == domain::PadMode::Scale);
+    if (direct)
+        engine.triggers().padRelease(base::PadIndex::fromNumber(3), 0);
+    send(Kind::Release, Control::Pad3);
+    frame();
+    CHECK(audio.touchArp().size() == 0);
+    CHECK(audio.touchArp().playhead() == -1);
+    // Strike a new key with the grid still open and the strip still down.
+    if (direct)
+        engine.triggers().padHit(base::PadIndex::fromNumber(1), 110, 0);
+    send(Kind::Press, Control::Pad1, 110);
+    frame();
+    REQUIRE(audio.touchArp().size() == 1);
+    CHECK(audio.touchArp().hit().key == 62);
+    if (direct)
+        engine.triggers().padRelease(base::PadIndex::fromNumber(1), 0);
+    send(Kind::Release, Control::Pad1);
+    frame();
+    CHECK(audio.touchArp().size() == 0);
+    send(Kind::Release, Control::Strip);
+    tap(Control::PadModeScale);
+    frame();
+    CHECK(gui.surface().router().pads().mode() == domain::PadMode::Play);
+    CHECK(shell.current().id == "utility.touchStrip.live");
 }

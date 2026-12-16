@@ -2,7 +2,8 @@
 // filter is the unit's own analog Dave Smith board, or any filter wired to an interface's send / return):
 //
 // One instance, a member of engine::Engine, at one point of the signal path:
-//   Master       after the master (step 11: master fader, limiter, meter): MASTER → ANALOG FILTER → MAIN OUT
+//   Master       after the master (step 11: master fader, limiter, meter): MASTER → ANALOG FILTER → MAIN OUT; in 8CH,
+//                where OUT 1-2 carries its assigned tracks and not the master, on OUT 1-2 (step 12, masterInsert)
 //   TrackPreFx   track t: source → AFS → FX1 → FX2 → pan (INSERT ORDER PRE FX)
 //   TrackPostFx  track t: source → FX1 → FX2 → AFS → pan (INSERT ORDER POST FX: the return replaces the track's path)
 // Track points are reached through a wrapper around the mixer's insert hook of that track (wrapHooks): pre point → the
@@ -173,6 +174,9 @@ public:
     std::uint32_t wrapHooks(mix::Hooks& h, mix::Mixer& mixer) noexcept; // tracks using the shared analog filter this block
     void processAt(Route, int track, float* l, float* r) noexcept; // called at the matching point
     void processMaster(BlockBuffers& b) noexcept { processAt(Route::Master, -1, b.master.l, b.master.r); }
+    // The MASTER point as an insert, for OUT 1-2 in 8CH (OutputRouter::process main12): the same processAt, once a block
+    // in place of processMaster.
+    mix::BusInsert* masterInsert() noexcept { return &masterHook_; }
     void routeOutputs(BlockBuffers& b) const noexcept; // the FilterSend port while the loop runs
     void endBlock() noexcept;
 
@@ -242,6 +246,13 @@ private:
 
     ExternalLoop loop_;
     std::array<TrackHook, kTracks> hooks_ {};
+    class MasterHook final : public mix::BusInsert
+    {
+    public:
+        explicit MasterHook(AnalogFilterSlot& s) noexcept : slot(s) {}
+        void process(float* l, float* r) noexcept override { slot.processAt(Route::Master, -1, l, r); }
+        AnalogFilterSlot& slot;
+    } masterHook_ {*this};
     AfsConfig config_ {};
     bool sendPort_ = false, returnPort_ = false;
     std::atomic<bool> loopSeen_ {false};

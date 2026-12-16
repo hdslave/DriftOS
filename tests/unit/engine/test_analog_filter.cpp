@@ -180,6 +180,63 @@ TEST_CASE("afs.engine: without a loop (no send port, no return) ACTIVE passes th
     CHECK(e->analogFilter().active());
 }
 
+TEST_CASE("afs.engine: 8CH: MASTER filters OUT 1-2 (its tracks), not the master bus or another pair", "[engine][afs]")
+{
+    // In 8CH OUT 1-2 carries only the tracks assigned to it, never the master bus; the filter is wired to OUT 1-2, so
+    // its MASTER point is OUT 1-2 there (issue #26: the filter did nothing on OUT 1-2 in 8CH).
+    for (bool active : {true, false})
+    {
+        INFO("ACTIVE " << active);
+        auto e = std::make_unique<Engine>();
+        engine::EngineConfig cfg;
+        cfg.topology.outputs = static_cast<std::uint8_t>(cfg.topology.outputs | engine::bit(engine::OutPort::Out34));
+        e->prepare(cfg);
+        engine::scene::SceneImage im;
+        im.afs = {.active = active, .track = -1};
+        im.assignMode = model::AssignMode::EightChannel;
+        im.tracks[1].outAssign = 2; // TRACK 2 → OUT 3-4; TRACK 1 "--" = OUT 1-2
+        e->installScene(im);
+        thru(*e, 0);
+        thru(*e, 1);
+        constexpr int kN = kBlockFrames;
+        std::vector<float> inL(kN), ret(kN, kReturn);
+        std::array<std::vector<float>, Engine::kOutputs> o;
+        for (auto& c : o)
+            c.assign(kN, 0.0f);
+        std::array<const float*, 4> in {inL.data(), inL.data(), ret.data(), ret.data()};
+        std::array<float*, Engine::kOutputs> outs {};
+        constexpr int fs = 2 * static_cast<int>(engine::OutPort::FilterSend);
+        for (int c : {0, 1, 2, 3, fs, fs + 1})
+            outs[static_cast<std::size_t>(c)] = o[static_cast<std::size_t>(c)].data();
+        for (std::int64_t pos = 0; pos < 20000; pos += kN)
+        {
+            for (int i = 0; i < kN; ++i)
+                inL[static_cast<std::size_t>(i)] = inputAt(pos + i);
+            AudioIO io;
+            io.in = in.data();
+            io.numIn = 4;
+            io.out = outs.data();
+            io.numOut = Engine::kOutputs;
+            io.frames = kN;
+            {
+                base::rt::ScopedRealtimeThread rt;
+                e->process(io);
+            }
+            if (pos < 8192)
+                continue;
+            for (int i = 0; i < kN; ++i)
+            {
+                const float dry = inputAt(pos + i - kBlockFrames); // LINE IN, one block late
+                REQUIRE(o[0][static_cast<std::size_t>(i)] == (active ? kReturn : dry)); // OUT 1-2: the filter's
+                REQUIRE(o[2][static_cast<std::size_t>(i)] == dry);                      // OUT 3-4: dry
+                if (active)
+                    REQUIRE(o[fs][static_cast<std::size_t>(i)] == dry); // the send: OUT 1-2's track only
+            }
+        }
+        CHECK(e->uiFeed().afsLooping == active);
+    }
+}
+
 TEST_CASE("afs.engine: a track point (POST FX) renders the return while the track's source is silent", "[engine][afs]")
 {
     auto e = makeEngine({.active = true, .track = 2, .postFx = true}); // TRACK 3: a sample track without a sample

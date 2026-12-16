@@ -14,7 +14,7 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr std::string_view destinationName(Destination d) noexcept
 {
-    constexpr std::string_view names[] = {"sceneManager", "setScale", "setSlice", "liveSampling", "generate"};
+    constexpr std::string_view names[] = {"sceneManager", "setScale", "setSlice", "liveSampling", "generate", "touchStrip"};
     return names[static_cast<int>(d)];
 }
 
@@ -135,7 +135,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if (steps_.patternHeld())
             steps_.padWhilePatternHeld();
         if ((shell_.captures() & kSharePads) != 0)
-            shell_.forward(e, nowMs); // SCENE MANAGER's tabs follow the pad, as in PLAY (the shell notes the hit)
+            shell_.forward(e, nowMs); // SCENE MANAGER's track tabs follow the pad (the shell notes the hit)
         return true;
     case ChordAction::BootmenuBack:
         if (! shell_.canHoldBackToExit() || usbStopDownMs_ >= 0 || bootmenuExitDownMs_ >= 0)
@@ -370,10 +370,22 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     case Control::StripMode:
         if (press)
         {
+            // A press while another is still down means that one's release was lost (a MIDI port gone, a dropped
+            // event): the new press takes over and the old one neither cycles nor opens the editor.
+            stripModeSource_ = e.source;
+            stripModeDueMs_ = -1;
             if (shift_)
                 perf_.toggleScratchMode();
             else
+                stripModeDueMs_ = nowMs + kStripEditorHoldMs;
+        }
+        else if (release && stripModeSource_ == e.source)
+        {
+            checkStripMode(nowMs); // a long hold can end between UI frames
+            if (stripModeDueMs_ >= 0)
                 perf_.nextStripMode();
+            stripModeDueMs_ = -1;
+            stripModeSource_.reset();
             trace("RIBBON mode %d", perf_.stripMode());
         }
         return;
@@ -414,8 +426,18 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     shell_.forward(e, nowMs);
 }
 
+void InputRouter::checkStripMode(double nowMs)
+{
+    if (stripModeDueMs_ < 0 || nowMs < stripModeDueMs_)
+        return;
+    stripModeDueMs_ = -1;
+    if (! shell_.showing(Destination::TouchStrip))
+        shell_.open(Destination::TouchStrip);
+}
+
 void InputRouter::frame(double nowMs)
 {
+    checkStripMode(nowMs);
     pads_.tick(nowMs);
     updateSilence(); // the screen changed without a key (touch)
     if (pendingBack_ && ! shell_.canHoldBackToExit())

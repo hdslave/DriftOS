@@ -71,6 +71,22 @@ int randomizeSlices(edit::CommandBus&, TrackPattern, base::StepMask steps, int s
 // STEP entry (v1 StepController): true when a trigger was set, false when one was cleared.
 bool toggleStep(edit::CommandBus&, TrackPattern, int step, model::Trig entry);
 
+// ROLL (sequence/Commands.md; the piano roll's edits of a note track's steps, NoteSteps.h): each edit is one undo
+// step on the CommandBus. Steps are 0-based pattern steps; slots are chord slots (0 = the root).
+// moveStep: the trigger and its locks move from one step to another (false: the target holds a trigger already; the
+// target's own locks give way to the moved ones).
+// Consecutive moves of one pattern coalesce into one step, as SHIFT detents do.
+// addStepNote: pitch 0–127 sounds on the step (an empty or PARAM step gets a trigger of the entry type and a NOTE
+// lock, a silenced trigger the NOTE lock, and the step loses any NOTE2–4 lock and a MidiVelocity lock of 0; a sounding
+// step takes the pitch as a chord member when a slot is free — false when the step is full, the pitch already sounds
+// there, or the track plays the AS-1 profile with a note already).
+// removeStepNote: the slot's note stops sounding (a chord member takes a NOTE lock of 0 = OFF, the root of an
+// otherwise silent step clears the step's trigger and locks — false for the root of a sounding chord: clear the
+// step instead).
+bool moveStep(edit::CommandBus&, TrackPattern, int from, int to);
+bool addStepNote(edit::CommandBus&, TrackPattern, int step, int pitch, model::Trig entry);
+bool removeStepNote(edit::CommandBus&, TrackPattern, int step, int slot);
+
 // MOTION (motion/Commands.md): one step's lock of a slot, a slot's every lock, or every lock of the track (no slot)
 // in the pattern. The number of locks removed (0: no command).
 int clearLocks(edit::CommandBus&, TrackPattern, int slot, int step = -1);

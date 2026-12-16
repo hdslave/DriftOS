@@ -138,6 +138,61 @@ struct Rig
 };
 } // namespace
 
+TEST_CASE("surface: holding strip MODE opens the editor and preserves the current gesture", "[ribbon]")
+{
+    Rig r;
+    r.tap(Control::StripMode);
+    r.tap(Control::StripMode);
+    r.tap(Control::StripHold);
+    r.ev(Kind::Touch, Control::Strip, 83);
+    r.ev(Kind::Release, Control::Strip, 83);
+    r.press(Control::StripMode);
+    r.router.frame(r.now += 499);
+    CHECK(r.shell.opened.empty());
+    r.router.frame(r.now += 1);
+    CHECK(r.shell.opened == std::vector<Destination>{Destination::TouchStrip});
+    r.router.frame(r.now += 500);
+    r.release(Control::StripMode);
+    runBlocks(*r.engine, 1);
+    CHECK(r.shell.opened.size() == 1);
+    CHECK(r.engine->ribbon().effectivePosition() == 83);
+    CHECK(r.perf.stripHold());
+    CHECK(r.engine->ribbon().hold());
+    CHECK(r.engine->ribbon().mode() == engine::mod::RibbonMode::User1);
+}
+
+TEST_CASE("surface: strip MODE tap and hold work between frames and leave SHIFT + HOLD for GENERATE", "[ribbon]")
+{
+    Rig r;
+    r.press(Control::StripMode);
+    r.now += 499;
+    r.release(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
+    r.press(Control::StripMode);
+    r.now += 501;
+    r.release(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
+    CHECK(r.shell.showing(Destination::TouchStrip));
+    r.press(Control::Shift);
+    r.tap(Control::StripHold);
+    r.release(Control::Shift);
+    CHECK(r.shell.showing(Destination::Generate));
+    CHECK_FALSE(r.perf.stripHold());
+}
+
+TEST_CASE("surface: strip MODE recovers when a press loses its release", "[ribbon]")
+{
+    Rig r;
+    r.ev(Kind::Press, Control::StripMode, 100, hal::kSourceMidi); // its release never comes
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
+    r.press(Control::StripMode);
+    r.router.frame(r.now += 600);
+    CHECK(r.shell.showing(Destination::TouchStrip)); // a hold whose release is lost
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 2);
+}
+
 TEST_CASE("surface: SHIFT + strip MODE selects SCRATCH and plain MODE returns to PITCH", "[scratch]")
 {
     Rig r;
@@ -226,18 +281,61 @@ TEST_CASE("key chords: the first matching row in its context")
         CHECK_FALSE(ch.source.empty()); // every row names its source
 }
 
-TEST_CASE("PLAY mode: a pad plays and selects its track; releases always reach the engine")
+TEST_CASE("PLAY mode: a pad plays its track and the selection stays, as on the stock unit; releases always reach "
+          "the engine",
+          "[play-keeps-track]")
 {
     Rig r;
+    r.shell.selected = 2; // track 3, selected on the screen
+    r.router.frame(r.now);
     r.press(Control::Pad5, 90);
-    CHECK(r.shell.selected == 4);
+    CHECK(r.shell.selected == 2);
     CHECK(r.playedTracks() == std::vector<int> {4});
-    CHECK(r.shell.hits == std::vector<int> {4});
+    CHECK(r.shell.hits == std::vector<int> {4}); // the HOME flash still marks the pad's track
     r.release(Control::Pad5);
     CHECK(r.bridge.dropped() == 0);
     CHECK(r.shell.forwarded.empty()); // the pads are the surface's
+    r.ev(Kind::Press, Control::Pad9, 100, hal::kSourceMidi); // a MIDI controller's pad: the same
+    CHECK(r.playedTracks() == std::vector<int> {8});
+    r.ev(Kind::Release, Control::Pad9, 0, hal::kSourceMidi);
+    CHECK(r.shell.selected == 2);
     runBlocks(*r.engine, 1);
-    CHECK(r.engine->router().padState().selected == 4);
+    CHECK(r.engine->router().padState().selected == 2);
+}
+
+TEST_CASE("Only TRACK mode's pads select: PLAY, SCALE and MUTE keep the selected track, at either TRACK MODE",
+          "[play-keeps-track]")
+{
+    for (const bool silent : {false, true})
+    {
+        CAPTURE(silent);
+        Rig r;
+        r.silent(silent);
+        r.shell.selected = 5;
+        r.router.frame(r.now);
+        r.tap(Control::Pad2); // PLAY
+        CHECK(r.shell.selected == 5);
+        r.tap(Control::PadModeScale);
+        REQUIRE(r.router.pads().mode() == PadMode::Scale);
+        r.tap(Control::Pad11);
+        CHECK(r.shell.selected == 5);
+        r.tap(Control::PadModeScale); // off
+        r.tap(Control::PadModeMute);
+        REQUIRE(r.router.pads().mode() == PadMode::Mute);
+        r.tap(Control::Pad12);
+        CHECK(r.track(11).mute);
+        CHECK(r.shell.selected == 5);
+        r.tap(Control::PadModeMute); // off
+        r.tap(Control::PadModeTrack);
+        REQUIRE(r.router.pads().mode() == PadMode::Track);
+        r.tap(Control::Pad3);
+        CHECK(r.shell.selected == 2); // TRACK mode selects (and at SILENT makes no sound)
+        r.tap(Control::PadModeTrack); // off: PLAY
+        REQUIRE(r.router.pads().mode() == PadMode::Play);
+        r.tap(Control::Pad8);
+        CHECK(r.shell.selected == 2);
+        CHECK(r.shell.forwarded.empty());
+    }
 }
 
 TEST_CASE("TRACK mode plays and selects; MUTE toggles mutes; the lit key turns its mode off (UI-104)")
@@ -375,10 +473,9 @@ TEST_CASE("TRACK + pad selects that track silently and keeps the pad mode, in ev
     CHECK(r.engine->router().padState().selected == 10);
     CHECK(static_cast<int>(r.engine->router().padState().mode) == static_cast<int>(start));
 
-    // Let go: the pads are the mode's again.
+    // Let go: the pads are the mode's again (only TRACK mode's select; PLAY keeps the selection, as on the unit).
     r.press(Control::Pad3);
-    if (start == PadMode::Play || start == PadMode::Track)
-        CHECK(r.shell.selected == 2);
+    CHECK(r.shell.selected == (start == PadMode::Track ? 2 : 10));
     r.release(Control::Pad3);
 }
 

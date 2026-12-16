@@ -6,6 +6,8 @@ DriftOS, formerly hdslaveOS-SP16, is an open-source sampler and groovebox for th
 and Linux. The application and its artwork are AGPL-3.0-only. On the SP-16 it runs from a USB stick through
 the [boot menu](https://github.com/freesp16/bootmenu). It continues the v2 code from
 [hdslaveOS-16](https://github.com/hdslave/hdslaveOS-16) and [freesp16](https://github.com/freesp16/freesp16).
+[hdslave](https://github.com/hdslave) built and maintains DriftOS, porting and combining features from freesp16,
+LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 
 [Releases](https://github.com/hdslave/DriftOS/releases) ·
 [USB flash drive setup](#run-on-the-sp-16) ·
@@ -33,9 +35,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 
 ## Plug-in tracks, effects, and workflow
 
-- **PLUGIN tracks and PLUGIN FX** (hdslave's v2 port, on freesp16's `feat/plugin-tracks`): CLAP instruments on tracks
-  and CLAP effects in any rack device, SEND and MASTER, their parameters on the encoders, PRESETS with user presets, and
-  RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
+- **PLUGIN tracks and PLUGIN FX** (built by hdslave, who started freesp16's `feat/plugin-tracks`): CLAP instruments
+  on tracks and CLAP effects in any rack device, SEND and MASTER, their parameters on the encoders, PRESETS with user
+  presets, and RENDER AUDIO with the plug-ins as they play. Plug-ins and user presets live in folders named after no app
   ([below](#plug-in-presets)).
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
@@ -318,6 +320,27 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS & STRIP › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
   chooses held pads, the selected track or all tracks. XFADER and XY FX take priority when assigned to the strip.
+- **Touch strip and MIDI FX**. Hold strip **MODE** for half a second to open the editor. Tap USER 1 or USER 2,
+  select a MIDI, AS-1 or plug-in track, then choose **PRESETS › GATE ARP**. Set the track's NOTE and NOTE2–4
+  to a chord, or switch NOTES to HELD KEYS and hold scale pads or keys on the track's MIDI input. Touch the
+  strip to start. Slide up for longer notes, turn knob 1 to move the phrase in scale, and press HOLD to keep
+  it playing after lift. Tap STRIP to change between gate, rate and pitch. Touch Arp plays directly to the
+  selected track without using a chain slot. With HELD KEYS selected, live keys supply the chord while that
+  bank is armed. HOME shows **ARP KEYS** over the knobs while keys feed the arp. Switch Touch Arp off
+  to play those keys normally. Record captures the input notes. The generated phrase is live only.
+- **Live root and scale**. Tap **SCALES** on PLAY. Tap a root and one of 14 scales, or turn knob 5 for
+  root and knob 6 for scale. The next arp trigger uses the new key, even under HOLD. Each USER bank
+  remembers its own root. Tap **TRACK** to follow the track again. Tap **PIANO ROLL** or press BACK
+  to return to PLAY, where knob 5 controls octaves. You can press the hardware **SCALE** button and
+  play pads with either screen open. Choose **NOTES › HELD KEYS** to feed them to the arp.
+  [Scale order and controls](src/gui/screens/touchstrip/Commands.md#live-scales)
+- **ASSIGN** gives each USER bank eight simultaneous controls. Turn a parameter on its usual page, then use
+  hold strip MODE, choose a USER bank and tap **ASSIGN › ADD** with its name. Or tap an empty place, then
+  a group, slot and control. To sweep a running MIDI FX chain, leave Touch Arp off, set ACTS ON to the selected
+  track on PLAY and assign the chain's ARP rate or NOTE ECHO feedback. Check that CC rows are active. The six
+  ASSIGN knobs set bottom, top, curve, smoothing, direction and active state. Tap the selected place again
+  to replace it. With Touch Arp off, tap a meter on PLAY to edit that mapping with the same six knobs.
+  Presets leave mappings intact. The two banks are saved with the project.
 - **Touch-strip REPEAT layouts** from LiveSP16. In UTILITY › PADS & STRIP › TOUCH STRIP, REPEAT ZONES offers the
   original four rates, six rates with 1/8 and 1/16 triplets, or eight rates from 1/2 to 1/64. REPEAT PRIORITY defaults to
   HELD PADS. Choose STRIP ACTS ON to give the configured target precedence. HOLD keeps the rate for held pads.
@@ -467,6 +490,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.
+- **Pads keep the selected track** outside TRACK mode, as on the stock unit: in PLAY, MUTE, SLICE and SCALE a pad
+  never changes which track is selected. Select a track with TRACK mode's pads, the rotary selector or a tap on
+  HOME, or TRACK + pad with TRACK MODE at SILENT. SAMPLING/EDIT still records into the track of the pad you hit,
+  and SCENE MANAGER's SEQ. and TRACK tabs still pick their track with a pad.
 - **TRACK MODE** (UTILITY › PADS & STRIP): STANDARD, the default, keeps TRACK as it always was. At **SILENT**:
   - in TRACK mode a pad selects its track without a sound, and the screen stays. SHIFT + pad still pauses a track,
     and SAMPLING/EDIT still records from the pads;
@@ -868,7 +895,7 @@ Stick packages built from this revision install the six SP-16 CLAP plug-ins belo
 | Plug-in | SP-16 release | Type |
 |---|---|---|
 | Anvil | [0.11.5](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.5) | Percussion synth |
-| Cortex Filter | [0.3.10](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.10) | Stereo filter effect |
+| Cortex Filter | [0.4.0](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.4.0) | Stereo filter effect |
 | Kerf | [0.6.6](https://github.com/hdslave/kerf/releases/tag/v0.6.6) | Monophonic subtractive synth |
 | Machine | [0.2.1-sp16.4](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.1-sp16.4) | 18-engine synthesizer and drum kit |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
@@ -995,7 +1022,7 @@ connections that use the old client name.
 | `screenshot` | write the last frame (PPM) when the app quits |
 
 On the desktop, **Ctrl + mouse wheel** plays the touch strip (releasing Ctrl lifts the finger), **F11** is the strip's
-MODE and **F12** its HOLD.
+MODE and **F12** its HOLD. **Hold F11** for half a second to open the strip editor. **Shift + F12** opens GENERATE.
 
 ## Source layout
 
@@ -1026,10 +1053,19 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Contributors
 
+- [hdslave](https://github.com/hdslave) is the maintainer. hdslave built DriftOS, porting and combining the features
+  from freesp16, LiveSP16 and EMBER16 into one app, and created [DriftNet](https://github.com/hdslave/DriftNet) and
+  the [SPante](https://github.com/hdslave/SPante) network audio protocol, the bundled hdslave CLAP plug-ins, the DRIFTOS
+  theme and the original app artwork. hdslave also started freesp16's
+  [`feat/plugin-tracks`](https://github.com/freesp16/freesp16/tree/feat/plugin-tracks) branch, which the
+  [sp16plugins](https://github.com/hdslave/sp16plugins) plug-in standard was based on. It brought CLAP instrument
+  tracks, CLAP effects in FX slots, plug-in presets, the shared plug-in folder and the first `org.sixteen.screen`
+  plug-in screen extension to freesp16, which merged it into main on November 30, 2026. hdslave's other freesp16
+  work on main includes the delays' TAPE mode, live-take protection during track swaps, checked storage before
+  standby, lit pads with MUTE LED BRIGHTNESS and the Ducker source fix.
 - [technopop47](https://github.com/technopop47) wrote the [freesp16](https://github.com/freesp16/freesp16) v2 rewrite that this project builds on and the MIDI clock follower.
 - [labestiaroot](https://github.com/labestiaroot) developed the LiveSP16 audio and display fixes, LV2 hosting, and plug-in DSP budget checks adapted for DriftOS. See [LiveSP16 core tracking](UPSTREAM.md) for the individual changes.
 - [Tristantinus](https://github.com/Tristantinus) designed EMBER16, whose features were ported to DriftOS: its ten effects, including CHANNEL EQ, TRANSIENT, TAPE ECHO and PLATE REVERB; POLYMETER, FOLLOW ACTIONS, STEP PROBABILITY, lock end modes and MUTE / SOLO MEMORY; MIDI FX and MIDI IN on MIDI tracks; GRAIN, WAVE and TWO BAND time stretch; recorded motion; the aftertouch feel; and its waveform, icon and Trash ideas.
-- [hdslave](https://github.com/hdslave) created the DRIFTOS theme and original app artwork.
 
 ## License
 

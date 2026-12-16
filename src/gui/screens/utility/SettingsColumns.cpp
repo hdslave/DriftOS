@@ -268,9 +268,9 @@ constexpr Setting kSettings[] = {
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),
     choice("pads.modeSelectResponse", "PAD MODE SELECT RESPONSE", lResponse, 0),
-    // TRACK MODE (own, surface::PadModes::setSilentTrack): STANDARD, the pads play in TRACK mode as in PLAY; SILENT,
-    // they only select their track, TRACK + pad selects from any mode, and a temporary mode turned off returns to the
-    // TRACK or PLAY it was entered from.
+    // TRACK MODE (own, surface::PadModes::setSilentTrack): STANDARD, TRACK mode's pads play and select their track;
+    // SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off returns to the
+    // TRACK or PLAY it was entered from. In PLAY the pads never select (as on the stock unit).
     choice("pads.trackMode", "TRACK MODE", lTrackMode, 0),
     choice("transport.metronomeMonitor", "METRONOME MONITOR", lMonitor, 0),
     integer("transport.metronomeVolume", "METRONOME VOLUME", 0, 127, 100),

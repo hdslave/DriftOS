@@ -54,7 +54,7 @@ The common freesp16 v2 baseline is `af377017`.
 
 ### Optimization roadmap, PR-01 to PR-05
 
-The performance commits behind labestia's hardware optimization roadmap were reviewed up to
+The performance commits behind labestiaroot's hardware optimization roadmap were reviewed up to
 [LiveSP16 main at `a4189766`](https://github.com/labestiaroot/livesp16/commit/a4189766). The roadmap's feature items
 (PR-06 to PR-09) are not part of this review, and the general sync above stays at `9e6190e5`. Each port gives the same
 output bits as the code it replaces unless its row says otherwise. None has been measured on the unit yet.
@@ -82,7 +82,7 @@ output bits as the code it replaces unless its row says otherwise. None has been
 
 ### Comparison document: hardware, real-time and storage changes
 
-labestia's comparison of freesp16 and LiveSP16 was checked against this tree with LiveSP16 main at
+labestiaroot's comparison of freesp16 and LiveSP16 was checked against this tree with LiveSP16 main at
 [`21460690`](https://github.com/labestiaroot/livesp16/commit/21460690), which adds no performance code after
 `a4189766`. It names no further speed or memory change to port. What it lists beyond the table above is hardening:
 

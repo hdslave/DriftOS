@@ -73,6 +73,8 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     lfos_.prepare(fs);
     sequencer_.setStepLfos(&lfos_);
     modSink_.attach(&sources_, &mixer_);
+    touchArp_ = {};
+    touchPlugin_ = {};
     ribbon_.prepare(fs);
     pluginBendInst_.fill(nullptr); // no lane bent yet
     pluginBend_.fill(0.0f);
@@ -587,6 +589,17 @@ void Engine::publishFeed() noexcept
     for (int t = 0; t < kTracks; ++t)
         feedAcc_.xfadeGain[static_cast<std::size_t>(t)] = xfader_.gain(t);
     feedAcc_.ribbonTargets = ribbon_.targetTracks();
+    feedAcc_.stripArmed = touchArp_.enabled();
+    feedAcc_.stripTaken = xfader_.stripEnabled() || xyFx_.stripEnabled();
+    feedAcc_.stripNotes = touchArp_.size();
+    feedAcc_.stripChord = touchArp_.chord();
+    feedAcc_.stripStep = touchArp_.playhead();
+    feedAcc_.stripTrack = touchArp_.track();
+    feedAcc_.stripBank = ribbon_.userBank();
+    feedAcc_.stripMarks = feedAcc_.stripStep < 0 ? params::display::TouchArpMarks{} : touchArp_.marks();
+    feedAcc_.stripPosition = ribbon_.effectivePosition();
+    for (int i = 0; i < model::kRibbonItems; ++i)
+        feedAcc_.stripValues[static_cast<std::size_t>(i)] = ribbon_.mapped(i);
     feedAcc_.scratchStripLeds =
         ribbon_.scratchActive() && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() ? ribbon_.ledMask() : 0;
     feedAcc_.pendingScene = switcher_.state().pendingScene;
@@ -816,11 +829,13 @@ std::uint16_t Engine::stepProducers() noexcept
                             : nullptr;
     if (scaleSample != nullptr)
         scaleSample->beginScalePadHits(router_.settings(tm.scene, pads.selected).padSemitones);
-    router_.process();
+    beginTouchArp();
+    router_.process(touchArp_.enabled() ? &touchArp_ : nullptr);
     mixer_.flushRelease(); // a switch's LATCH release, when no lock application came after its frame
+    ribbon_.observe(router_.blockEvents(), pads);
+    ribbon_.advanceUser();
     stepMidiFx();
     perf_.afterRouter(router_);
-    ribbon_.observe(router_.blockEvents(), pads);
     return scaleSample != nullptr ? scaleSample->endScalePadHits() : 0;
 }
 
@@ -1036,7 +1051,11 @@ void Engine::stepMaster() noexcept
     }
     transport_.renderClick(ctx_, b);
     mixer_.processMaster(b, hooks_);
-    afs_.processMaster(b); // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off)
+    // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
+    // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
+    afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
+    if (! afsOnMain12_)
+        afs_.processMaster(b);
 }
 
 void Engine::stepOutputs() noexcept
@@ -1044,7 +1063,7 @@ void Engine::stepOutputs() noexcept
     const int xy = xyFx_.routedOutput();
     const int tracks = xyFx_.routedTracks();
     outputs_.process(*b_, mixer_, tracks != 0 ? &xyFx_ : nullptr, xy,
-                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0);
+                     tracks > 0 ? static_cast<std::uint16_t>(tracks) : 0, afsOnMain12_ ? afs_.masterInsert() : nullptr);
     if (tracks == 0 || xy < 0 || (xy > 0 && (outputs_.xyOutputs(outputs_.router().mode()) & (1u << xy)) == 0))
         xyFx_.skipOutputBlock();
 }

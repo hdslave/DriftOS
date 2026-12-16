@@ -79,6 +79,7 @@ struct LampFeed
 class InputRouter
 {
 public:
+    static constexpr double kStripEditorHoldMs = 500.0; // hold strip MODE without cycling the bank
     static constexpr double kSafeEjectHoldMs = 2000.0;    // USB STOP held (BM)
     static constexpr double kBootmenuExitHoldMs = 1500.0; // SHIFT + USB STOP held (livesp16)
     static constexpr double kBackExitHoldMs = 2000.0;     // SHIFT + BACK
@@ -107,6 +108,7 @@ public:
 private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
+    void checkStripMode(double nowMs);
     void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
@@ -122,6 +124,8 @@ private:
     std::uint32_t shellStepKeys_ = 0; // deliver releases to the shell for the step presses it received
     bool shift_ = false;
     bool direct_ = false;
+    std::optional<std::uint8_t> stripModeSource_;
+    double stripModeDueMs_ = -1; // pending tap until the hold opens the editor
     double usbStopDownMs_ = -1; // USB STOP held since, −1 = up
     bool ejected_ = false;
     double bootmenuExitDownMs_ = -1; // SHIFT + USB STOP held since, −1 = up
