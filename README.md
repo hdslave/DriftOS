@@ -874,7 +874,7 @@ Stick packages built from this revision install the six SP-16 CLAP plug-ins belo
 | Plug-in | SP-16 release | Type |
 |---|---|---|
 | Anvil | [0.11.5](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.5) | Percussion synth |
-| Cortex Filter | [0.3.10](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.3.10) | Stereo filter effect |
+| Cortex Filter | [0.4.0](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.4.0) | Stereo filter effect |
 | Kerf | [0.6.6](https://github.com/hdslave/kerf/releases/tag/v0.6.6) | Monophonic subtractive synth |
 | Machine | [0.2.1-sp16.4](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.1-sp16.4) | 18-engine synthesizer and drum kit |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
