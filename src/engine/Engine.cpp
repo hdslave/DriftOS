@@ -900,6 +900,9 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setSelectedTrack(pads.selected);
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
+    // RESAMPLE records the master as it leaves the master path: a bar synced take starts that path's delay later (the
+    // MASTER FX's look-ahead; the analog filter's loop on MASTER, not in 8CH, where it is on OUT 1-2 only).
+    sampling_.setResampleLatency(fx_.masterLatency() + (afsOnMain12_ ? 0 : afs_.masterLatencyFrames()));
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     if (ctx_.playing)
         for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)

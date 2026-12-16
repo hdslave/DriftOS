@@ -177,6 +177,14 @@ public:
     // The MASTER point as an insert, for OUT 1-2 in 8CH (OutputRouter::process main12): the same processAt, once a block
     // in place of processMaster.
     mix::BusInsert* masterInsert() noexcept { return &masterHook_; }
+    // How late the master leaves the MASTER point: the loop's round trip while the master is its return (ACTIVE on
+    // MASTER, the loop running, no crossfade), when the lag is known (configured, or MEASURE on the internal loop;
+    // the engine's input block included); 0 otherwise, also with the lag unknown. Audio thread (SamplingStage's
+    // RESAMPLE latency).
+    int masterLatencyFrames() const noexcept
+    {
+        return cur_.route == Route::Master && looping() && xf_ == Xfade::None ? primeLatencyFrames() : 0;
+    }
     void routeOutputs(BlockBuffers& b) const noexcept; // the FilterSend port while the loop runs
     void endBlock() noexcept;
 
