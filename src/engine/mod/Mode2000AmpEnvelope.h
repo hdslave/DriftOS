@@ -6,7 +6,7 @@
 // Source: izzyreal/mpc at e1cb01f1b61730514da4286c516e71211e5ca313, src/main/engine/Mpc2000XlAmpEnvelope.{hpp,cpp}.
 // VMPC says it "models the MPC2000XL OS 1.20 envelope setup and firmware-side timing"; its commit 04796bb4 names
 // its author's recordings, the firmware and MAME as the sources. Copyright Izmar and the VMPC2000XL contributors.
-// This header and Mode2000AmpEnvelope.cpp are GPL-3.0 (licenses/VMPC2000XL-LICENSE.txt), combined with the
+// This header and Mode2000AmpEnvelope.cpp are GPL-3.0-only (licenses/VMPC2000XL-LICENSE.txt), combined with the
 // AGPL-3.0-only application under GPLv3 / AGPLv3 section 13 (THIRD_PARTY.md).
 //
 // The model, in VMPC's units (times in ms; levels in eighths of a 0x3fff full scale; a hardware frame is 1/44100 s):
@@ -79,8 +79,16 @@ public:
     float next(const float* curve, int curveFrames) noexcept;
     // `n` frames of next(), bit for bit. At the hardware's rate (DriftOS's engine rate) the level moves by whole
     // rates and the 10 ms checks fall on known frames, so the runs between them are filled at once (a constant, or
-    // an integer ramp with no 64-bit work); at other rates, and on the frames of the checks, frame by frame.
-    void render(float* out, int n, const float* curve, int curveFrames) noexcept;
+    // an integer ramp with no 64-bit work); the shutdown is one run of its table; at other rates, and on the frames
+    // of the checks, frame by frame.
+    void render(float* out, int n, const float* curve, int curveFrames) noexcept { run<true>(out, n, curve, curveFrames); }
+    // `n` frames of next() with nothing written (BYPASS: the envelope keeps time underneath).
+    void skip(int n, const float* curve, int curveFrames) noexcept { run<false>(nullptr, n, curve, curveFrames); }
+    // Whether the next `n` frames all return heldGain(): the level sits at its stage's end (an attack at its target,
+    // a decay at 0) and no 10 ms check falls in them, at the hardware's rate. holdFor(n) then stands for render(n).
+    bool holdsFor(int n) const noexcept;
+    float heldGain() const noexcept { return static_cast<float>(levelEighths_) / kScale; }
+    void holdFor(int n) noexcept { addElapsed(n); }
     void startRelease() noexcept; // the note's release (DriftOS: a GATE note's pad up)
 
     Stage stage() const noexcept { return stage_; }
@@ -102,9 +110,13 @@ public:
 
 private:
     static constexpr int kNoTick = model::ampenv2000::kNoTick;
-    // elapsedQ32_ stops here (2^30 hardware frames: a note held about 6.8 hours), far past the last tick (0xffff · 441
-    // frames, 655 s), so nothing changes after it.
+    static constexpr float kScale = kFullScaleTarget * 8; // the gain of a level in eighths, as next() divides
+    // elapsedQ32_ stops here (2^30 hardware frames: a note held about 6.8 hours), so a timer past it never fires
+    // (tickQ32 saturates for those).
     static constexpr std::int64_t kElapsedCap = std::int64_t {1} << 62;
+    static constexpr int kFirstUnreachableTick = (1 << 30) / 441 + 1; // its frame is past 2^30
+
+    template <bool Write> void run(float* out, int n, const float* curve, int curveFrames) noexcept;
 
     void beginDecay() noexcept;
     void beginShutdown() noexcept;
@@ -113,6 +125,8 @@ private:
     int framesToNextCheck() const noexcept; // render(): frames before a check can change the stage (0: this one)
     static std::int64_t tickQ32(int ticks) noexcept
     {
+        if (ticks >= kFirstUnreachableTick)
+            return INT64_MAX; // never reached (and ticks · 441 · 2^32 would overflow from about 4.87 million)
         return static_cast<std::int64_t>(ticks) * 441 * (std::int64_t {1} << 32); // 10 ms of hardware frames
     }
 

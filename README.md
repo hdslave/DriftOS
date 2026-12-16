@@ -518,6 +518,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   with one press. These settings are kept on the machine, not in the project. FIRST PRESS CUTS LOOPS and REPEAT also
   apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
   transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
+- **2000 MODE** (UTILITY › PLAYBACK › SOUND, saved with the project): SAMPLE tracks play the way a late-1990s 16-bit
+  sampling drum machine does. A repitched sample reads with linear interpolation, and each note plays that machine's
+  amp envelope, ported from VMPC2000XL: straight-line ATTACK and RELEASE ramps (0 to 5000 ms), HOLD INFINITY as its
+  END mode (the decay ends 30 ms before the sample does) and a finite HOLD as its START mode. AMP ENVELOPE and the
+  TRACK MENU thumbnail draw that envelope with its own times. The interpolation and the rest are estimates until a
+  real unit is measured; a 2000-style filter, tune grid, timing and time stretch are planned.
+  [Details](docs/2000-mode.md)
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.
@@ -1149,9 +1156,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## License
 
-The application is [AGPL-3.0-only](LICENSE) and the [plug-in SDK](sdk/sp16-clap) is MIT. On this branch, 2000 MODE's
-amp envelope is a GPL-3.0-only port of VMPC2000XL's, combined with the application under section 13 of both
-licenses. See [LICENSING.md](LICENSING.md) and [THIRD_PARTY.md](THIRD_PARTY.md) for source and dependency licenses.
+The application is [AGPL-3.0-only](LICENSE) and the [plug-in SDK](sdk/sp16-clap) is MIT. 2000 MODE's amp envelope
+is a GPL-3.0-only port of VMPC2000XL's, combined with the application under section 13 of both licenses. See [LICENSING.md](LICENSING.md) and [THIRD_PARTY.md](THIRD_PARTY.md) for source and dependency licenses.
 
 TORAIZ and SP-16 are Pioneer DJ / AlphaTheta trademarks and identify the compatible hardware. This project is
 independently maintained.

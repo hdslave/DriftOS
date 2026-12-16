@@ -155,26 +155,63 @@ int Mode2000AmpEnvelope::framesToNextCheck() const noexcept
     return k <= 0 ? 0 : static_cast<int>(k);
 }
 
-void Mode2000AmpEnvelope::render(float* out, int n, const float* curve, int curveFrames) noexcept
+bool Mode2000AmpEnvelope::holdsFor(int n) const noexcept
 {
-    constexpr float kScale = kFullScaleTarget * 8;
+    if (hardwarePerOutputQ32_ != kQ32One || remainderQ32_ != 0)
+        return false; // render()'s frame-by-frame fallback
+    if (stage_ == Stage::Attack ? levelEighths_ != std::int64_t {target_} * 8
+                                : (stage_ != Stage::Decay || levelEighths_ != 0))
+        return false;
+    return framesToNextCheck() >= n;
+}
+
+template <bool Write> void Mode2000AmpEnvelope::run(float* out, int n, const float* curve, int curveFrames) noexcept
+{
     int i = 0;
     while (i < n)
     {
         if (stage_ == Stage::Complete)
         {
-            std::fill(out + i, out + n, 0.0f);
+            if constexpr (Write)
+                std::fill(out + i, out + n, 0.0f);
             return;
         }
-        if (hardwarePerOutputQ32_ != kQ32One || remainderQ32_ != 0 || stage_ == Stage::Shutdown)
+        if (stage_ == Stage::Shutdown)
         {
-            out[i++] = next(curve, curveFrames); // the shutdown is 24 ms of table reads; other rates are tests only
+            // next()'s shutdown frames: the start level times the table, to its first 0 (then Complete).
+            const float from = static_cast<float>(shutdownStartEighths_) / kScale;
+            const int begin = i;
+            while (i < n)
+            {
+                const float m = shutdownFrame_ < curveFrames ? curve[shutdownFrame_] : 0.0f;
+                ++shutdownFrame_;
+                if constexpr (Write)
+                    out[i] = from * m;
+                ++i;
+                if (m == 0.0f)
+                {
+                    stage_ = Stage::Complete;
+                    break;
+                }
+            }
+            addElapsed(i - begin);
+            continue;
+        }
+        if (hardwarePerOutputQ32_ != kQ32One || remainderQ32_ != 0)
+        {
+            const float g = next(curve, curveFrames); // other rates are tests only
+            if constexpr (Write)
+                out[i] = g;
+            ++i;
             continue;
         }
         const int k = framesToNextCheck();
         if (k == 0)
         {
-            out[i++] = next(curve, curveFrames); // the check fires on this frame
+            const float g = next(curve, curveFrames); // the check fires on this frame
+            if constexpr (Write)
+                out[i] = g;
+            ++i;
             continue;
         }
         // A run of k frames or the block's rest: no check, so the stage holds and advance() is level += rate
@@ -183,20 +220,31 @@ void Mode2000AmpEnvelope::render(float* out, int n, const float* curve, int curv
         const int rate = currentRate_;
         const int end = stage_ == Stage::Attack ? target_ * 8 : 0;
         int level = static_cast<int>(levelEighths_); // 0 … 2 · 0x3fff · 8 (soundLevel ≤ 200): exact in a float too
-        float* dst = out + i;
-        int j = 0;
-        while (j < m && level != end)
+        if constexpr (Write)
         {
-            level = rate >= 0 ? std::min(level + rate, end) : std::max(level + rate, end);
-            dst[j++] = static_cast<float>(level) / kScale;
+            float* dst = out + i;
+            int j = 0;
+            while (j < m && level != end)
+            {
+                level = rate >= 0 ? std::min(level + rate, end) : std::max(level + rate, end);
+                dst[j++] = static_cast<float>(level) / kScale;
+            }
+            if (j < m)
+                std::fill(dst + j, dst + m, static_cast<float>(level) / kScale);
         }
-        if (j < m)
-            std::fill(dst + j, dst + m, static_cast<float>(level) / kScale);
+        else // the same clamped sum at once
+        {
+            const std::int64_t sum = level + std::int64_t {m} * rate;
+            level = static_cast<int>(rate >= 0 ? std::min<std::int64_t>(sum, end) : std::max<std::int64_t>(sum, end));
+        }
         levelEighths_ = level;
         addElapsed(m);
         i += m;
     }
 }
+
+template void Mode2000AmpEnvelope::run<true>(float*, int, const float*, int) noexcept;
+template void Mode2000AmpEnvelope::run<false>(float*, int, const float*, int) noexcept;
 
 void Mode2000AmpEnvelope::startRelease() noexcept
 {

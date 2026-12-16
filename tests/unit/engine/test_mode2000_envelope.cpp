@@ -305,7 +305,7 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
     std::mt19937 rng(20261216);
     const auto pick = [&rng](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
     std::array<int, 4> reached {}; // cases that reached Attack-at-target, Decay, Shutdown, Complete
-    int mismatches = 0;
+    int mismatches = 0, skipped = 0, held = 0;
     for (int c = 0; c < 400; ++c)
     {
         const double rate = c % 4 == 3 ? 48000.0 : kRate; // the engine's rate, and the frame-by-frame fallback
@@ -330,11 +330,27 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
         for (int f = 0; f < frames && mismatches < 5;)
         {
             const int n = std::min({pick(1, 64), frames - f, release > f ? release - f : 64});
-            b.render(block.data(), n, curve.data(), curveFrames);
+            // skip() (nothing written: the frames after it check its state) and, where holdsFor() says so, holdFor()
+            // with heldGain() stand for render() on some blocks.
+            const int way = pick(0, 3);
+            const bool skip = way == 0;
+            if (skip)
+            {
+                b.skip(n, curve.data(), curveFrames);
+                ++skipped;
+            }
+            else if (way == 1 && b.holdsFor(n))
+            {
+                std::fill(block.begin(), block.begin() + n, b.heldGain());
+                b.holdFor(n);
+                ++held;
+            }
+            else
+                b.render(block.data(), n, curve.data(), curveFrames);
             for (int k = 0; k < n; ++k, ++f)
             {
                 const float want = a.next(curve.data(), curveFrames);
-                if (block[static_cast<std::size_t>(k)] != want && ++mismatches <= 5)
+                if (! skip && block[static_cast<std::size_t>(k)] != want && ++mismatches <= 5)
                     UNSCOPED_INFO("case " << c << " frame " << f << ": " << block[static_cast<std::size_t>(k)]
                                           << " != " << want);
                 reached[0] += a.atTarget() ? 1 : 0;
@@ -354,6 +370,8 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
     CHECK(mismatches == 0);
     for (const int count : reached)
         CHECK(count > 100); // every stage was rendered
+    CHECK(skipped > 1000);
+    CHECK(held > 1000);
 }
 
 TEST_CASE("2000 envelope: the bank plays a SAMPLE note's 2000 envelope times VELOCITY, frame for frame",
@@ -737,4 +755,154 @@ TEST_CASE("2000 envelope: a restart never steps down; a HALF restart upward cont
         for (std::size_t i = 0; i < 64; ++i)
             CHECK(g[i] == knob * up.next());
     }
+}
+
+TEST_CASE("2000 envelope: with RETRIGGER off a ratchet's repeat goes on from its level; so does a live loop's pass",
+          "[mode2000][ampenv]")
+{
+    // A ratchet's repeat starts the sample again. With RETRIGGER off the 2000 envelope starts over from the level it
+    // has reached, without a new attack, and its END timers follow the repeat: the repeat plays to its own end. A live
+    // loop's pass (NoteEvent::loopRestart) does the same; an ordinary FULL restart starts a new attack from 0.
+    AmpEnvParams p;
+    p.attack = 60; // 93 ms
+    p.retrigger = false;
+    const Mode2000Note note {13230, 0x1000}; // a 300 ms one-shot, END, RELEASE 0: its stop on tick 27 (11907 frames)
+    const float knob = model::ampenv::velocityGain(p.velocity);
+    const auto play = [&](engine::notes::NoteEvent second)
+    {
+        auto env = envelope(p, true);
+        env.trigger(ampenv_test::hit(0, 127, NoteKind::On, NoteSource::Sequencer), false, &note);
+        std::vector<float> g;
+        ampenv_test::render(env, g, 150); // 9600 frames: past the attack, at the target
+        env.trigger(second, false, &note);
+        std::vector<float> after;
+        ampenv_test::render(env, after, 300);
+        return std::pair {g.back(), after};
+    };
+    auto q = fromDriftOs(p, 127, note);
+    q.startEighths = 0x3fff * 8; // the level it had: its target
+    const auto continues = [&](const std::vector<float>& g)
+    {
+        Ref ref(q);
+        int mismatches = 0;
+        for (std::size_t i = 0; i < g.size(); ++i)
+            if (g[i] != knob * ref.next() && ++mismatches < 5)
+                UNSCOPED_INFO("frame " << i << ": " << g[i]);
+        CHECK(mismatches == 0);
+        CHECK(g[11907 - 9600 + 100] == knob); // past the first hit's stop: still at its level
+        CHECK(ref.env.complete());
+    };
+
+    const auto [level, repeat] = play(ampenv_test::hit(0, 127, NoteKind::On, NoteSource::Retrigger));
+    CHECK(level == knob);
+    continues(repeat);
+
+    auto pass = ampenv_test::hit(0, 127, NoteKind::On, NoteSource::Sequencer);
+    pass.loopRestart = true;
+    continues(play(pass).second);
+
+    const auto full = play(ampenv_test::hit(0, 127, NoteKind::On, NoteSource::Sequencer)).second;
+    CHECK(*std::min_element(full.begin(), full.begin() + 64) < 0.05f * knob); // a new attack from 0
+
+    p.retrigger = true; // with RETRIGGER the repeat is a new note, as a FULL restart
+    const auto retriggered = play(ampenv_test::hit(0, 127, NoteKind::On, NoteSource::Retrigger)).second;
+    CHECK(*std::min_element(retriggered.begin(), retriggered.begin() + 64) < 0.05f * knob);
+}
+
+TEST_CASE("2000 envelope: a SAMPLE track's HALF restart runs at the note's pitch", "[mode2000][notes]")
+{
+    // START (HOLD 0) on a loop, RELEASE 90: after the HALF step (at its target: the decay starts 20 ms after the
+    // note) the note stops where a 2000 note at its pitch stops, which an octave up is sooner.
+    using notetest::Rig;
+    voicetest::TestBuffer buf(notetest::dc(44100));
+    AmpEnvParams p;
+    p.hold = 0;
+    p.release = 90;
+    p.retrigger = true; // HALF restarts the envelope only with RETRIGGER (ENV-007)
+    const auto law = [&](std::int32_t step) // the first silent frame of a 2000 note at that pitch
+    {
+        auto q = fromDriftOs(p, 127, {-1, step});
+        q.startEighths = 0x3fff * 8;
+        Ref ref(q);
+        int f = 0;
+        while (ref.next() != 0.0f && f < 1000000)
+            ++f;
+        return f;
+    };
+    const auto silentAfterHalf = [&](float cents, int frames)
+    {
+        auto r = notetest::makeRig();
+        r->sources.setMode2000(true);
+        r->src(0).setSample(buf.get());
+        r->env(0, p);
+        engine::voice::PlaybackParams pp;
+        pp.pitchCents = cents;
+        pp.region.loop = true;
+        r->src(0).setPlayback(pp);
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->blocks(1); // at its target
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::Half, 0)));
+        r->blocks(frames / 64 + 40);
+        const auto& h = r->history[0];
+        const auto from = h.begin() + 64;
+        const auto at = std::find(from, h.end(), 0.0f);
+        REQUIRE(at != h.end());
+        return static_cast<int>(at - from);
+    };
+    const int unity = law(0x1000), octave = law(0x2000);
+    CAPTURE(unity, octave);
+    REQUIRE(unity < 1000000);
+    CHECK(octave < unity * 7 / 10);
+    CHECK(silentAfterHalf(0.0f, unity) == unity);
+    CHECK(silentAfterHalf(1200.0f, unity) == octave);
+}
+
+TEST_CASE("2000 envelope: a SAMPLE note's pitch is bounded as the voice bounds it, ±48 semitones", "[mode2000][notes]")
+{
+    // PITCH −24 and a MIDI note 48 semitones down: the voice plays at −48 (16 times slower), so a 0.1 s one-shot lasts
+    // 1.6 s and its END stops on tick 112 (49392 frames), not where −72 semitones would put it, past the sample's end.
+    using notetest::Rig;
+    voicetest::TestBuffer buf(notetest::dc(4410));
+    auto r = notetest::makeRig();
+    r->sources.setMode2000(true);
+    r->src(0).setSample(buf.get());
+    engine::voice::PlaybackParams pp;
+    pp.pitchCents = -2400.0f;
+    r->src(0).setPlayback(pp);
+    auto e = Rig::event(0, NoteKind::On, 0);
+    e.semitones = -48;
+    REQUIRE(r->router.push(e));
+    r->blocks(1000);
+    const auto& h = r->history[0];
+    CHECK(h[40000] == 0.5f);
+    CHECK(h[49300] == 0.5f);
+    CHECK(h[51000] == 0.0f);
+}
+
+TEST_CASE("2000 envelope: a timer too far to reach never fires", "[mode2000][ampenv]")
+{
+    // pitch step 1 (the law's lowest): the playable time and its ticks are at their largest. The forced stop must not
+    // wrap round to frame 0: the note plays its attack and holds.
+    Mode2000AmpEnvelope::Parameters q;
+    q.note = {44100 * 60, 1};
+    auto e = configured(q);
+    REQUIRE(e.forcedStopTicks() > 2434789);
+    std::array<float, Mode2000AmpEnvelope::kShutdownCurveFrames> curve {};
+    const int curveFrames = Mode2000AmpEnvelope::shutdownCurve(kRate, curve);
+    std::vector<float> g(4096);
+    e.render(g.data(), static_cast<int>(g.size()), curve.data(), curveFrames);
+    CHECK(e.stage() == Stage::Attack);
+    CHECK(g.back() == 1.0f);
+    auto f = configured(q); // next(), frame by frame, checks the timers on every frame
+    for (auto& x : g)
+        x = f.next(curve.data(), curveFrames);
+    CHECK(f.stage() == Stage::Attack);
+    CHECK(g.back() == 1.0f);
+
+    // A one-shot of 655.38 s: its stop on tick 65535 would read as "no timer" (kNoTick); it fires a tick later.
+    q.note = {28902258, 0x1000};
+    e = configured(q);
+    CHECK(e.playableMs() == 655350);
+    CHECK(e.forcedStopTicks() == 65536);
+    CHECK(e.transitionTicks() == 65536);
 }

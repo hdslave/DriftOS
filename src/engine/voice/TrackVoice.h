@@ -58,6 +58,7 @@ class TrackVoice
 public:
     static constexpr int kMaxEventsPerBlock = 8; // further events of one block replace the last one
     static constexpr float kFadeMs = 2.0f;       // PLY-042
+    static constexpr float kMaxTotalCents = 4800.0f; // note pitch ±2400 + modulation, bounded so the step stays sane
 
     TrackVoice() = default;
     ~TrackVoice();

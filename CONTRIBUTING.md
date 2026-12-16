@@ -20,7 +20,8 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
 - **Commit messages:** an imperative subject of at most 72 characters; the body says why.
 - **No firmware:** never commit firmware, keys, update files, disk images, recordings of the instrument or anything
   derived from disassembly. Test data is generated. One exception, the owner's: 2000 MODE's amp envelope
-  (`src/model/Mode2000Envelope.*`, `src/engine/mod/Mode2000AmpEnvelope.*`) is ported from VMPC2000XL, which models
+  (`src/model/Mode2000Envelope.*`, `src/engine/mod/Mode2000AmpEnvelope.*` and
+  `tests/unit/engine/test_mode2000_envelope.cpp`) is ported from VMPC2000XL, which models
   the MPC2000XL firmware's envelope timing ([docs/2000-mode.md](docs/2000-mode.md), [THIRD_PARTY.md](THIRD_PARTY.md)).
   It covers that envelope only.
 

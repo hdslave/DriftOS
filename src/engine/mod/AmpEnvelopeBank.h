@@ -48,8 +48,12 @@
 // ATTACK and RELEASE give its attack and decay times, HOLD INFINITY its END decay mode and a finite HOLD its START
 // mode, VELOCITY the level it is scaled by, and the note's velocity its level by the 2000's linear law when VELOCITY
 // SENSITIVE is on. Its stages show as Attack, Hold (at its level), Release (decay and shutdown) and Idle. DECAY /
-// SUSTAIN, kill, bypass and Thru stay DriftOS's. A new note starts from 0 (the voice fades the old note's tail); a
-// HALF restart from its level. Other sources' notes, and every note with 2000 MODE OFF, play the AHR envelope above.
+// SUSTAIN, kill and Thru stay DriftOS's. BYPASS plays full level while the 2000 envelope keeps time underneath
+// (keepMode2000Time), and BYPASS off fades back into it where it is (enterMode2000). A new note starts from 0; a
+// restart of a sounding note fades from its level into the new envelope over kDeclickFrames, except a HALF restart to
+// a higher level, which continues from it, as do a ratchet's repeat with RETRIGGER off and a live loop's pass
+// (Event::fromLevel). A held note's blocks take the constant path (constantBlock). Other sources' notes, and every
+// note with 2000 MODE OFF, play the AHR envelope above.
 #pragma once
 
 #include "base/Compiler.h"
@@ -159,6 +163,7 @@ private:
         std::int16_t lockVelocity = -1, lockAttack = -1, lockHold = -1, lockRelease = -1; // −1 = not locked
         std::int16_t lockDecay = -1, lockSustain = -1;
         bool m2k = false; // a SAMPLE note with its Mode2000Note
+        bool fromLevel = false; // 2000 MODE: start its envelope from the lane's level (a ratchet, a live loop's pass)
         Mode2000Note note {};
     };
 

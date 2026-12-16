@@ -12,7 +12,6 @@ namespace engine::voice
 namespace
 {
 constexpr int kScratchFadeFrames = 32; // short de-click when switching between read heads
-constexpr float kMaxTotalCents = 4800.0f; // note pitch ±2400 + modulation, bounded so the step stays sane
 
 int msToFrames(float ms, double rate) noexcept
 {
@@ -384,7 +383,9 @@ void TrackVoice::apply(const Event& e) noexcept
         const auto at = r.initialOffset + std::llround(static_cast<double>(e.late) * inPerOut * ratio);
         r.initialOffset = static_cast<int>(r.loop ? at % r.length : std::min<std::int64_t>(at, r.length - 1));
     }
-    beginHead(main_, sample_, note_.region, step, quality_);
+    // 2000 MODE reads SAMPLE notes linearly; a frozen PLUGIN track's print reads as it does without it.
+    const auto kind = note_.printed && quality_ == InterpolatorKind::Linear ? InterpolatorKind::Hermite4 : quality_;
+    beginHead(main_, sample_, note_.region, step, kind);
     if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
         resynth_.begin(playMode_, main_);
     if (scratchInput_.active)

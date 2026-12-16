@@ -1256,6 +1256,18 @@ TEST_CASE("universal: another app's SWING shows as the unit's %", "[universal][s
                 "kept settings this app had saved before freesp16"));
 }
 
+TEST_CASE("universal: 2000 MODE in a project's settings says this app saved it", "[universal][mode2000]")
+{
+    // ProjectSettings::mode2000 is a member only this app writes, as masterKey is: freesp16 kept it unread.
+    const auto dir = scratch("mode2000");
+    writeBundle(dir / "M.sixteen",
+                map({{tag<&model::Project::settings>(), map({{tag<&model::ProjectSettings::mode2000>(), Value(true)}})}}),
+                {{0, Value(cbor::Map {})}});
+    const auto o = open(dir / "M.sixteen", u::App::Freesp16);
+    CHECK(noted(o.report, u::Severity::Info, "kept settings this app had saved before freesp16"));
+    CHECK(o.project->settings.mode2000);
+}
+
 TEST_CASE("universal: the report keeps the gravest notes and counts every note", "[universal][report]")
 {
     u::Report r;

@@ -227,7 +227,7 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
         const auto plan = m2k::plan(setup);
         gui::EnvelopeModel model;
         gui::screens::amp2000::traceOf(plan, model.trace);
-        const double window = gui::EnvelopeEditor::fitWindow(model);
+        const auto window = static_cast<double>(gui::EnvelopeEditor::fitWindow(model));
         const double tailFrom = plan.forcedStopTicks == m2k::kNoTick ? 1e18 : plan.forcedStopTicks * 441.0 + 4;
         CAPTURE(k.pitch, k.hold, k.release, k.frames, window);
         constexpr auto plot = gui::EnvelopeEditor::kPlot;
@@ -313,6 +313,18 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     touch(gui::touch::kUp, 441.44f, 542);
     CHECK(releaseStartsAt() == Catch::Approx(0.38).margin(1e-3));
     CHECK(fx.values.get("env.hold", scope) == 128);
+    // R past the plot's right end: the latest decay start (the shortest decay, ending at 0.97 s), never INFINITY,
+    // whose 5000 ms decay starts earliest.
+    const float before = fx.values.get("env.release", scope);
+    fx.settle();
+    const float r = find(texts(), "R");
+    touch(gui::touch::kDown, r, 542);
+    touch(gui::touch::kDrag, 1250, 542);
+    touch(gui::touch::kUp, 1250, 542);
+    CHECK(fx.values.get("env.release", scope) < 128);
+    CHECK(releaseStartsAt() > 0.9);
+    fx.values.set("env.release", scope, before);
+    fx.settle();
     // H left from END to 0.295 s (x 400): a finite HOLD (START) whose 10 ms timer is nearest there.
     touch(gui::touch::kDown, 1176, 202);
     touch(gui::touch::kDrag, 400, 202);

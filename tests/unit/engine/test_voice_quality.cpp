@@ -91,7 +91,7 @@ TEST_CASE("voice.2000: a repitched note reads x0 + f·(x1 − x0), an unpitched 
         const k::Fixed p = static_cast<k::Fixed>(i) * step;
         const auto idx = k::indexOf(p);
         const double f = static_cast<double>(static_cast<std::uint32_t>(p)) / 4294967296.0;
-        const double x0 = b.at(0, idx), x1 = b.at(0, idx + 1);
+        const auto x0 = static_cast<double>(b.at(0, idx)), x1 = static_cast<double>(b.at(0, idx + 1));
         const double want = x0 + f * (x1 - x0);
         linearErr = std::max(linearErr, std::abs(static_cast<double>(linear.mainL[i]) - want));
         hermiteErr = std::max(hermiteErr, std::abs(static_cast<double>(hermite.mainL[i]) - want));
@@ -226,4 +226,24 @@ TEST_CASE("voice.preview: a new preview fades the old one out over 2 ms", "[voic
     CHECK(l[256 + 88] == 0.0f); // install(nullptr): faded out
     CHECK(a.refs() == 0);
     CHECK(c.refs() == 0);
+}
+
+TEST_CASE("voice.2000: a frozen print reads as without 2000 MODE", "[voice][mode2000]")
+{
+    using engine::voice::InterpolatorKind;
+    TestBuffer b(sine(8192, 3011.0));
+    const auto render = [&](InterpolatorKind quality, bool printed) {
+        TrackVoice v;
+        v.prepare(kRate, 64);
+        v.setSample(b.get());
+        v.setQuality(quality);
+        auto pp = playback();
+        pp.printed = printed;
+        return run(v, 16, [&](int block) {
+            if (block == 0)
+                v.start(pp, 700.0f, 0, 1.0f);
+        }).mainL;
+    };
+    CHECK(render(InterpolatorKind::Linear, true) == render(InterpolatorKind::Hermite4, true));
+    CHECK(render(InterpolatorKind::Linear, false) != render(InterpolatorKind::Hermite4, false)); // a SAMPLE note's
 }

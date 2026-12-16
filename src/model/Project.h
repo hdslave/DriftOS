@@ -36,8 +36,8 @@ struct ProjectSettings // ProjectData
     // clears it).
     bool stockSwing = false;
     // 2000 MODE (UTILITY › PLAYBACK › SOUND, saved with the project): the SAMPLE tracks' voices play the way a
-    // late-1990s 16-bit sampler does (docs/2000-mode.md). So far: linear interpolation when a sample is repitched,
-    // an estimate until measured. Stock has no such field: the native sidecar carries it.
+    // late-1990s 16-bit sampler does (docs/2000-mode.md): linear interpolation when a sample is repitched (an estimate
+    // until measured) and that sampler's amp envelope. Stock has no such field: the native sidecar carries it.
     bool mode2000 = false;
     Unknown unknown {};
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;

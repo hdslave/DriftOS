@@ -86,6 +86,7 @@ struct NoteEvent
     bool dry = false;               // a step of a pattern whose MIDI FX are OFF for its track: the chain passes it by
     std::uint8_t ratchet = 0;       // step count 1–16, including GENERATE bursts, or 0 for the track default
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
+    bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.

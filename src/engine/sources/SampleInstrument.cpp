@@ -333,11 +333,21 @@ void SampleInstrument::recordScaleHit(const notes::NoteEvent& e, float relativeC
     }
 }
 
+namespace
+{
+// 2000 MODE: a note's pitch step (model/Mode2000Envelope.h), from its pitch bounded as the voice bounds it.
+std::int32_t pitchStep2000(float cents) noexcept
+{
+    constexpr float kMax = voice::TrackVoice::kMaxTotalCents;
+    return model::ampenv2000::pitchStep(std::clamp(cents, -kMax, kMax));
+}
+} // namespace
+
 mod::Mode2000Note SampleInstrument::mode2000Note(const Start& start) const noexcept
 {
     namespace m2k = model::ampenv2000; // the law the AMP ENVELOPE screen draws with: the same note, the same numbers
     mod::Mode2000Note note; // no end known: played as a loop (LOOP on, a stretch mode, no sample)
-    note.pitchStep = m2k::pitchStep(start.params.pitchCents + start.cents);
+    note.pitchStep = pitchStep2000(start.params.pitchCents + start.cents);
     const auto* sample = voice_.sample();
     if (sample == nullptr || start.params.stretch != voice::StretchMode::Off || start.params.region.loop)
         return note;
@@ -520,24 +530,27 @@ void SampleInstrument::push(const notes::NoteEvent& e) noexcept
         case NoteKind::Half: // SEQ-011: the envelope restarts on the sounding voice, the sample continues
             if (! voice_.mainActive() && numStarts_ == 0)
                 return;
-            if (bank_->mode2000()) // the sample goes on from where it is: its end is not known here, played as a loop
-            {
-                const mod::Mode2000Note note;
-                bank_->trigger(e, e.gate, &note);
-            }
-            else
-                bank_->trigger(e, e.gate);
             if ((mask | maskHi) != 0)
             {
                 const auto resolved = locks_.resolve(base_, mask, values, change, maskHi);
                 basePitch_ = resolved.pitchCents;
                 voice_.update(withNoteSlice(resolved));
             }
-            if (! scalePads_.empty())
             {
                 const float offset = numStarts_ > 0 ? starts_[static_cast<std::size_t>(numStarts_ - 1)].cents
                                                     : voice_.modCents(static_cast<int>(voice::ModSource::Note));
-                recordScaleHit(e, basePitch_ - base_.pitchCents + offset);
+                if (bank_->mode2000())
+                {
+                    // The sample goes on from where it is at the note's pitch (with this step's locks): its end is
+                    // not known here, so it plays as a loop.
+                    mod::Mode2000Note note;
+                    note.pitchStep = pitchStep2000(basePitch_ + offset);
+                    bank_->trigger(e, e.gate, &note);
+                }
+                else
+                    bank_->trigger(e, e.gate);
+                if (! scalePads_.empty())
+                    recordScaleHit(e, basePitch_ - base_.pitchCents + offset);
             }
             return;
         case NoteKind::LockOnly:

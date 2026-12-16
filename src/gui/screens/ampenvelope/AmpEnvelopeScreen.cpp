@@ -324,12 +324,13 @@ private:
     }
 
     // 2000 MODE: the value of the dragged handle's stage whose envelope puts that handle nearest `s` (every value's
-    // plan, as the graph draws it). Past the plot's right end: INFINITY (HOLD: END).
-    float index2000(int h, float s, bool pastEnd, const EnvelopeModel& m) const
+    // plan, as the graph draws it). `toInfinity` (dragTo: past the plot's right end, but for END's R): INFINITY
+    // (HOLD: END).
+    float index2000(int h, float s, bool toInfinity, const EnvelopeModel& m) const
     {
         const int t = host_->state().selectedTrack;
         const auto stage = h == 0 ? env::EnvStage::Attack : h == 1 ? env::EnvStage::Hold : env::EnvStage::Release;
-        if (pastEnd && env::hasInfinity(stage))
+        if (toInfinity && env::hasInfinity(stage))
             return env::kInfinityIndex;
         auto& sh = *host_;
         const auto get = [&](std::string_view id, float fallback) { return trackParam(sh, id, t, fallback); };
@@ -424,8 +425,11 @@ private:
         const bool stockTiming = host_->values().stockEnvelopeTiming(host_->state().trackScope(t));
         if (m.trace.n > 0) // 2000 MODE
         {
+            // R in END with the sample's end known sits at the decay's start, which a longer RELEASE moves left
+            // (INFINITY, 5000 ms, the furthest): past the right end it takes the latest start, as the search finds.
+            const bool toInfinity = pastEnd && (h == 1 || (h == 2 && m.releaseHandleS < 0));
             setTrackParam(*host_, h == 0 ? "env.attack" : kStageIds[static_cast<std::size_t>(h)], t,
-                          index2000(h, s, h != 0 && pastEnd, m));
+                          index2000(h, s, toInfinity, m));
             if (h == 0 && y < plot.y + plot.h * 0.9f)
                 setTrackParam(*host_, "env.velocity", t,
                               std::round(std::clamp((plot.bottom() - y) / plot.h, 0.0f, 1.0f) * 127));

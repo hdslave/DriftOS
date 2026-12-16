@@ -112,18 +112,25 @@ Plan plan(const Setup& raw) noexcept
         }
     }
 
+    // Ticks of 10 ms, rounded to the nearest (in 64 bits: playableMs can be INT_MAX). A timer that lands on kNoTick
+    // (655.35 s) fires one tick later rather than read as none.
+    const auto ticks = [](std::int64_t ms, int least)
+    {
+        const auto t = static_cast<int>(std::max<std::int64_t>(least, (ms + 5) / 10));
+        return t == kNoTick ? kNoTick + 1 : t;
+    };
     if (p.holdMs >= 0) // START (HOLD 0: VMPC's START exactly)
     {
         const int decayFrom = std::max(out.attackMs, p.holdMs);
-        out.transitionTicks = std::max(2, (decayFrom + 5) / 10);
-        out.forcedStopTicks = std::max(1, (decayFrom + out.decayMs + 5) / 10);
+        out.transitionTicks = ticks(decayFrom, 2);
+        out.forcedStopTicks = ticks(std::int64_t {decayFrom} + out.decayMs, 1);
     }
     else if (looping)
         out.transitionTicks = out.forcedStopTicks = kNoTick;
     else
     {
-        out.transitionTicks = std::max(2, (out.playableMs - out.decayMs + 5) / 10);
-        out.forcedStopTicks = std::max(1, (out.playableMs + 5) / 10);
+        out.transitionTicks = ticks(std::int64_t {out.playableMs} - out.decayMs, 2);
+        out.forcedStopTicks = ticks(out.playableMs, 1);
     }
     return out;
 }
