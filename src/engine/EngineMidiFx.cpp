@@ -294,6 +294,8 @@ void Engine::stepMidiFx() noexcept
             if (router_.settings(scene, ev.track).type == notes::TrackType::Plugin)
                 midiFxPluginOut(ev);
     }
+    // Before the note ends below, so a Touch Arp note that ends in the block it starts gets its Off in that block.
+    renderTouchArp();
     const std::int64_t t0 = static_cast<std::int64_t>(ctx_.blockIndex) * kBlockFrames;
     // The chain's PLUGIN notes whose length ends in this block.
     for (int i = mfxNumNotes_ - 1; i >= 0; --i)
@@ -310,7 +312,6 @@ void Engine::stepMidiFx() noexcept
         off.frame = static_cast<std::uint8_t>(std::clamp<std::int64_t>(n.at - t0, 0, kBlockFrames - 1));
         sources_.pushGenerated(off);
     }
-    renderTouchArp();
     mfx_.endBlock();
 }
 

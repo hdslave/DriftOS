@@ -1497,6 +1497,36 @@ TEST_CASE("Touch Arp: a plug-in gets one matched release when stopped", "[midifx
     CHECK(f.ons().empty());
     f.r.e->setInstrument(0, 0, nullptr);
 }
+TEST_CASE("Touch Arp: a plug-in note's Off lands exactly at its gate at the fastest settings", "[midifx][ribbon][plugin]")
+{
+    Fx f;
+    f.track().type = model::TrackType::Plugin;
+    Recorder rec(*f.r.e);
+    f.install();
+    f.r.e->setInstrument(0, 0, &rec);
+    engine::mod::RibbonBank bank;
+    namespace a = model::touch;
+    bank.arp = a::preset(1); // the strip plays RATE: the top is 1/32
+    bank.arp[a::Gate] = 10;
+    auto& ribbon = f.r.e->ribbon();
+    ribbon.setBank(0, bank);
+    ribbon.setMode(model::ribbon::Mode::User1);
+    f.r.play(300.0);
+    f.r.blocks(1);
+    ribbon.onStrip(127, true);
+    f.r.blocks(200);
+    const auto on = rec.of(NoteKind::On), off = rec.of(NoteKind::Off);
+    REQUIRE(on.size() >= 4);
+    REQUIRE(off.size() >= 4);
+    const double sps = 44100.0 * 60.0 / (300.0 * 4.0);
+    const auto len = static_cast<std::int64_t>(sps * .5 * 10 * .01);
+    for (std::size_t i = 0; i < 4; ++i)
+        CHECK(off[i].frame - on[i].frame == len);
+    ribbon.onStrip(0, false);
+    f.r.blocks(2);
+    f.r.e->setInstrument(0, 0, nullptr);
+}
+
 TEST_CASE("Touch Arp: an armed bank keeps its ASSIGN mappings on a track the arp does not play", "[midifx][ribbon]")
 {
     Fx f;
