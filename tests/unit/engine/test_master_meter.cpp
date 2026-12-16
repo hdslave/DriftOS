@@ -144,6 +144,37 @@ TEST_CASE("meter: 100 ms steps are cut at the exact frame, whatever the block", 
     CHECK(f.recentShortTerm[(f.steps - 1) % MasterMeterFeed::kRecent] == f.shortTerm);
 }
 
+TEST_CASE("meter: the feed says which SHORT TERM covers 3 s of the program", "[engine][meter]")
+{
+    Rig rig;
+    const auto last = [&rig]
+    {
+        const auto f = rig.feed();
+        return (f.recentWhole >> ((f.steps - 1) % MasterMeterFeed::kRecent) & 1u) != 0;
+    };
+    const auto to = [&rig](std::uint32_t steps)
+    {
+        while (rig.feed().steps < steps)
+            rig.sine(1, 0.1f);
+    };
+    to(29);
+    CHECK(rig.feed().recentWhole == 0);
+    to(30);
+    CHECK(last());
+    CHECK(rig.feed().shortTermMax == rig.feed().shortTerm); // the first one the maximum counts
+    to(60);
+    CHECK(rig.feed().recentWhole == 0xFFFF);
+    rig.m.setField(MasterMeterField::Pause, 1.0f);
+    rig.sine(blocksOf(0.5), 0.1f);
+    rig.m.setField(MasterMeterField::Pause, 0.0f);
+    to(62); // part of these 3 s was paused
+    CHECK_FALSE(last());
+    to(95);
+    CHECK(last());
+    rig.m.setField(MasterMeterField::Reset, 1.0f);
+    CHECK(rig.feed().recentWhole == 0);
+}
+
 TEST_CASE("meter: program values grow only while accumulating (PAUSE, PLAY ONLY), RESET clears them",
           "[engine][meter]")
 {

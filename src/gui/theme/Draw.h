@@ -72,6 +72,7 @@ void toggleLamp(DrawList&, const tk::Palette&, RectF slot, bool on, std::uint32_
 
 // The recessed surface behind a signal or a step grid (surface-1; DRIFTOS: darker, between bg and surface-1).
 void plotPanel(DrawList&, const tk::Palette&, RectF, float radius);
+std::uint32_t plotPanelInk(const tk::Palette&) noexcept; // plotPanel's face
 
 // A focused list row: the accent-weak wash; DRIFTOS prints it with the selection ink and rings it.
 void selectedRow(DrawList&, const tk::Palette&, RectF);

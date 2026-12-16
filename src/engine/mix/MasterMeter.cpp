@@ -113,6 +113,7 @@ void MasterMeter::clearProgram() noexcept
     s_.steps = 0;
     for (int i = 0; i < MasterMeterFeed::kRecent; ++i)
         s_.recentMomentary[i] = s_.recentShortTerm[i] = L::kSilenceLufs;
+    s_.recentWhole = 0;
 }
 
 void MasterMeter::setHold(double seconds) noexcept
@@ -256,7 +257,8 @@ void MasterMeter::closeStep() noexcept
         s_.momentaryMax = std::max(s_.momentaryMax, s_.momentary);
         s_.integrated = static_cast<float>(blocks_.gated(L::kIntegratedGateLu));
     }
-    if (accRun_ >= kShortTermSteps) // a whole 3 s short-term window
+    const bool whole = accRun_ >= kShortTermSteps; // a whole 3 s short-term window
+    if (whole)
     {
         shortTerms_.add(st);
         s_.shortTermMax = std::max(s_.shortTermMax, s_.shortTerm);
@@ -268,6 +270,8 @@ void MasterMeter::closeStep() noexcept
     const auto at = static_cast<std::size_t>((s_.steps - 1) % MasterMeterFeed::kRecent);
     s_.recentMomentary[at] = s_.momentary;
     s_.recentShortTerm[at] = s_.shortTerm;
+    const auto bit = static_cast<std::uint16_t>(1u << at);
+    s_.recentWhole = static_cast<std::uint16_t>(whole ? s_.recentWhole | bit : s_.recentWhole & ~bit);
 }
 
 void MasterMeter::publish(MasterMeterFeed& f) const noexcept

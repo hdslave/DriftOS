@@ -14,6 +14,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,7 @@ struct Rig
     std::vector<float> silence = std::vector<float>(engine::kBlockFrames);
     std::array<const float*, engine::Engine::kInputs> in {};
     double now = 0;
+    float level = 0.0f; // a square wave straight into the meter after every engine block
 
     Rig()
     {
@@ -71,6 +73,13 @@ struct Rig
                 io.frames = engine::kBlockFrames;
                 base::rt::ScopedRealtimeThread rt;
                 host.engine().process(io);
+                if (level > 0.0f)
+                {
+                    std::array<float, engine::kBlockFrames> x {};
+                    for (std::size_t i = 0; i < x.size(); ++i)
+                        x[i] = i / 16 % 2 == 0 ? level : -level;
+                    host.engine().masterMeter().output(x.data(), x.data(), engine::kBlockFrames, true);
+                }
             }
             if (open)
                 router.command({"meter.keepAlive", 0, 0, 0});
@@ -137,6 +146,8 @@ TEST_CASE("MASTER METER views: the engine measures while the page is open; MEASU
     CHECK(r.host.engine().masterMeter().active());
     CHECK(r.view().live);
     CHECK(r.view().accumulating); // ALWAYS: stopped counts
+    CHECK(r.view().historyTotal > 0); // the graph scrolls by it: one a 100 ms step
+    CHECK(std::lround(r.view().programSeconds * 10) == static_cast<long>(r.view().historyTotal));
 
     r.router.values().set("meter.measure", 0, 1.0f); // PLAYING
     r.run(4, true);
@@ -150,4 +161,29 @@ TEST_CASE("MASTER METER views: the engine measures while the page is open; MEASU
     r.run(80, false); // closed for 1.3 s: the engine stops
     CHECK_FALSE(r.host.engine().masterMeter().active());
     CHECK_FALSE(r.view().live);
+}
+
+TEST_CASE("MASTER METER views: the distribution counts SHORT TERM once it covers 3 s", "[meter]")
+{
+    Rig r;
+    r.level = 0.1f;
+    const auto counted = [&r]
+    {
+        std::uint32_t n = 0;
+        for (const auto b : r.view().distribution)
+            n += b;
+        return n;
+    };
+    while (r.view().historyTotal < 25)
+        r.run(1, true);
+    CHECK(r.view().shortTerm > -60.0f); // it reads, over what there is
+    CHECK(counted() == 0);
+    while (r.view().historyTotal < 45)
+        r.run(1, true);
+    CHECK(counted() == r.view().historyTotal - 29);
+    r.router.command({"meter.reset", 0, 0, 0});
+    r.run(4, true);
+    CHECK(r.view().historyTotal < 10);
+    CHECK(counted() == 0);
+    CHECK(r.view().distributionMax == 0);
 }

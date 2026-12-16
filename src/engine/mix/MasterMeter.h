@@ -83,6 +83,9 @@ struct MasterMeterFeed
     std::uint32_t resets = 0; // RESETs so far
     // Step s (1 … steps) is at [(s − 1) % kRecent] while steps − s < kRecent: MOMENTARY and SHORT TERM as shown then.
     float recentMomentary[kRecent] {}, recentShortTerm[kRecent] {};
+    // Bit (s − 1) % kRecent: that SHORT TERM covers 3 s that all accumulated. Only those are in SHORT TERM's maximum and
+    // LOUDNESS RANGE; in the first 3 s after RESET, PAUSE or a start the window is still filling.
+    std::uint16_t recentWhole = 0;
 };
 static_assert(std::is_trivially_copyable_v<MasterMeterFeed>);
 

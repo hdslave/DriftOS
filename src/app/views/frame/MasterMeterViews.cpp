@@ -40,7 +40,7 @@ using View = gui::screens::MasterMeterView;
 
 constexpr double kAliveMs = 1000;   // the engine stops this long after the page's last keepalive
 constexpr double kRepeatMs = 500;   // the engine's settings again this often while the page is open (a restart)
-constexpr int kHistorySteps = 3000; // 5 minutes of 100 ms steps
+constexpr int kHistorySteps = 3000 + 64; // 5 minutes of 100 ms steps, and what scrolls out at the graph's left edge
 constexpr double kStepSeconds = 0.1;
 
 float db(float linear) noexcept
@@ -174,6 +174,7 @@ struct MeterPart
             std::fill(momentary.begin(), momentary.end(), View::kNone);
             std::fill(shortTerm.begin(), shortTerm.end(), View::kNone);
             view.historyCount = view.historyHead = 0;
+            view.historyTotal = 0;
             view.distribution = {};
             view.distributionMax = 0;
             steps = 0;
@@ -186,19 +187,21 @@ struct MeterPart
         for (std::uint32_t s = from; s < m.steps; ++s)
         {
             const auto at = static_cast<std::size_t>(s % recent);
-            add(m.recentMomentary[at], m.recentShortTerm[at]);
+            add(m.recentMomentary[at], m.recentShortTerm[at], (m.recentWhole >> at & 1u) != 0);
         }
         steps = m.steps;
     }
 
-    void add(float mom, float st)
+    // `whole`: st covers 3 s of the program. The distribution counts those, the same readings LOUDNESS RANGE is from.
+    void add(float mom, float st, bool whole)
     {
         const auto i = static_cast<std::size_t>(view.historyHead);
         momentary[i] = mom;
         shortTerm[i] = st;
         view.historyHead = (view.historyHead + 1) % kHistorySteps;
         view.historyCount = std::min(view.historyCount + 1, kHistorySteps);
-        if (st > View::kDistributionLow && st < 0.0f)
+        ++view.historyTotal;
+        if (whole && st > View::kDistributionLow && st < 0.0f)
         {
             const auto b = static_cast<std::size_t>(
                 std::clamp(static_cast<int>(st - View::kDistributionLow), 0, View::kDistributionBins - 1));

@@ -55,7 +55,9 @@ struct MasterMeterView
     const float* historyMomentary = nullptr;
     const float* historyShortTerm = nullptr;
     int historyCapacity = 0, historyCount = 0, historyHead = 0;
-    // SHORT TERM's values since RESET, counted per 1 LU (the distribution beside the graph).
+    std::uint32_t historyTotal = 0; // steps added since RESET: the newest is step historyTotal − 1
+    // SHORT TERM's values since RESET over whole 3 s windows (as LOUDNESS RANGE counts them), per 1 LU: the distribution
+    // beside the graph.
     std::array<std::uint32_t, kDistributionBins> distribution {};
     std::uint32_t distributionMax = 0;
 
