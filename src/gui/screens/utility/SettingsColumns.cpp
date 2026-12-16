@@ -326,6 +326,9 @@ constexpr Setting kSettings[] = {
     // each later repeat the held pad's current pressure; FIXED plays every repeat at the press's strike velocity.
     choice("ribbon.repeatVelocity", "REPEAT VELOCITY", lRepeatVelocity, 0),
     choice("ribbon.scratchLaw", "SCRATCH LAW", lScratchLaw, 0),
+    // USER2 XY FX (own, EngineBridge RibbonStrip): with USER2 the touch strip plays the current XY FX (X and Y along
+    // the strip, like XY FX's own STRIP) instead of the USER2 items.
+    choice("ribbon.user2Xy", "USER2 XY FX", lOffOn, 0, Kind::Bool),
     choice("fx.restartLfoOnPlay", "RESTART FX LFOS ON PLAY", lOffOn, 1, Kind::Bool),
     // MUTE / SOLO MEMORY (after tristantinus's SP-16 APP; model/MuteLayers.h): mutes and solos kept per pattern or per
     // scene. Saved projects play the same either way.

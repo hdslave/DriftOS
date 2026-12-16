@@ -51,7 +51,7 @@ public:
         std::array<int, model::kRibbonUserSets> arpRoot{};
         int applyTo = 1, metronomeVolume = 100;
         int repeatZones = 0, repeatPriority = 0, pitchMode = 0; // PITCH MODE: BIPOLAR / UP
-        bool restartLfos = true, scratchDirect = false;
+        bool restartLfos = true, scratchDirect = false, user2Xy = false;
         bool stopCutsLoops = true, stopCutsRepeat = true; // FIRST PRESS CUTS LOOPS / REPEAT
         bool repeatFixedVelocity = false;                 // REPEAT VELOCITY: PRESSURE / FIXED
         // AT ATTACK (machine) and AT RELEASE (the project's, each AFTERTOUCH SETTING place's) in ms: −1 = AUTO / the

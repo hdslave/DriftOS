@@ -102,6 +102,7 @@ enum class ControlId : std::uint8_t
     RibbonItemTarget, // a = USER set, b = place, value = the target's ParamId (−1 = none)
     RibbonItemRange,  // a = USER set, b = place, flag = TOP (else BOTTOM), value 0–1
     RibbonScratchLaw, // flag = Direct (else Velocity)
+    RibbonUser2Xy,    // flag: USER2 on the strip plays the current XY FX (UTILITY › PADS & STRIP › USER2 XY FX)
     SamplingSource,   // value = input code
     SamplingThreshold,
     SamplingLength,   // bars

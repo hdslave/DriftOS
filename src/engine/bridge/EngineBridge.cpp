@@ -707,6 +707,8 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             constexpr int maxMode = static_cast<int>(mod::RibbonMode::Scratch);
             const int clamped = v < 0 ? 0 : (v > maxMode ? maxMode : v);
             e.ribbon().setMode(static_cast<mod::RibbonMode>(clamped));
+            if (e.ribbon().user2Xy() && e.ribbon().mode() != mod::RibbonMode::User2)
+                e.xyFx().onStrip(0, false); // USER2 was playing XY FX: let it go
             break;
         }
         case ControlId::RibbonHold: e.ribbon().setHold(m.flag); break;
@@ -715,15 +717,20 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::RibbonRepeatPriority: e.ribbon().setRepeatPriority(model::ribbon::repeatPriorityOf(v)); break;
         case ControlId::RibbonPitchMode: e.ribbon().setPitchMode(model::ribbon::pitchModeOf(v)); break;
         case ControlId::RibbonStrip:
-            if (! m.flag && (e.xfader().stripEnabled() || e.xyFx().stripEnabled()))
+        {
+            // XY FX plays the strip from its own STRIP (freesp16) or, with USER2 XY FX, from the strip's USER2 mode.
+            const bool xyStrip = e.xyFx().stripEnabled() ||
+                                 (e.ribbon().user2Xy() && e.ribbon().mode() == mod::RibbonMode::User2);
+            if (! m.flag && (e.xfader().stripEnabled() || xyStrip))
                 e.ribbon().onStrip(v, false); // a lift also clears a blocked gesture
             if (e.xfader().stripEnabled()) // XFADER plays the strip instead of the ribbon (freesp16)
                 e.xfader().onStrip(v, m.flag);
-            else if (e.xyFx().stripEnabled()) // XY FX plays the strip instead of the ribbon (freesp16)
+            else if (xyStrip)
                 e.xyFx().onStrip(v, m.flag);
             else
                 e.ribbon().onStrip(v, m.flag);
             break;
+        }
         case ControlId::RibbonItemTarget:
         case ControlId::RibbonItemRange:
         {
@@ -737,6 +744,11 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             break;
         }
         case ControlId::RibbonScratchLaw: e.ribbon().setScratchLaw(m.flag); break;
+        case ControlId::RibbonUser2Xy:
+            e.ribbon().setUser2Xy(m.flag);
+            if (! m.flag && e.ribbon().mode() == mod::RibbonMode::User2)
+                e.xyFx().onStrip(0, false); // the strip is the ribbon's again
+            break;
         case ControlId::AftertouchAttack: e.pressureFollow().setAttackMs(m.value); break;
         case ControlId::AftertouchRelease: e.pressureFollow().setReleaseMs(m.value); break;
         case ControlId::AftertouchPlaceRelease: e.pressureFollow().setPlaceReleaseMs(m.b, m.value); break;
