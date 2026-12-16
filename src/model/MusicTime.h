@@ -33,6 +33,17 @@ constexpr double offsetFrom24ths(double v) noexcept
     const double d = 2.0 * v;
     return d < -kMaxOffset ? -kMaxOffset : (d > kMaxOffset ? kMaxOffset : d);
 }
+// SWING (SEQ-004, ProjectSettings::swing) counts as the unit shows it: every second step is late by swing / 300 of a
+// step, so the unit's 100 %, its most, is a third of a step. Here it reaches 225 %, three quarters of a step.
+constexpr int kSwingPerStep = 300;
+constexpr int kStockMaxSwing = 100;
+constexpr int kMaxSwing = 225;
+// A SWING in % of a step (earlier DriftOS builds, freesp16 and LiveSP16 counted in it) as the unit's %, within
+// kMaxSwing: 75 % of a step, their most, becomes 225 %.
+constexpr int swingFromStepPercent(int v) noexcept
+{
+    return v <= 0 ? 0 : (v >= kMaxSwing / 3 ? kMaxSwing : 3 * v);
+}
 
 struct Position // 1-based, BAR:BEAT:STEP (SYN-006)
 {

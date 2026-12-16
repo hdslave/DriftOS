@@ -21,7 +21,7 @@ struct ProjectSettings // ProjectData
     AfsSettings afs {};
     bool softLimiter = false;
     bool playArrangement = false;
-    int swing = 0;        // the odd steps' delay in % of a step, 0–75 (as the stock screen shows it)
+    int swing = 0;        // SWING as the unit shows it, 0–225 %: every second step late by swing / 300 of a step
     double tempo = 120.0; // BPM
     QuantizeUnit patternQuantize = QuantizeUnit::Pattern;
     QuantizeUnit padQuantize = QuantizeUnit::Step; // record QUANTIZE 1/16*
@@ -30,6 +30,10 @@ struct ProjectSettings // ProjectData
     int currentScene = 0, currentPattern = 0;
     int masterKey = 0; // OFF or the index of a Camelot key
     bool sendIntoMaster = false; // in BOTH mode, process the send return through MASTER FX
+    // Only in a saved project whose SWING is not 0: it counts the unit's % (above). Earlier builds counted % of a step,
+    // and opening a project saved without it converts it (store::saveBundle writes it, store::openBundle reads it and
+    // clears it).
+    bool stockSwing = false;
     Unknown unknown {};
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;
 };

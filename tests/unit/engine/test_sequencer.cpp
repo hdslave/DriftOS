@@ -109,12 +109,12 @@ TEST_CASE("seq.stock zero lock: the upcoming pattern switch excludes the old pat
     CHECK(hits.back().e.locks == nullptr);
 }
 
-TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by three quarters; 0 is straight",
+TEST_CASE("seq.timing: swing 150 % delays the even steps by half a step, 225 % by three quarters; 0 is straight",
           "[seq]")
 {
     Rig r;
     r.setPattern(0, 0, pattern(16, 0, {0, 1, 2, 3})); // lint-ok: steps
-    r.seq.setSwing(50);
+    r.seq.setSwing(150); // the unit's %: swing / 300 of a step
     CHECK(r.seq.swing() == 0.5f);
     r.clock.play();
     r.runUntilPpq(1.1);
@@ -124,7 +124,9 @@ TEST_CASE("seq.timing: swing 50 % delays the even steps by half a step, 75 % by 
     CHECK(ons[1].frame == frameOf(0.25 + 0.125));
     CHECK(ons[2].frame == frameOf(0.5));
     CHECK(ons[3].frame == frameOf(0.75 + 0.125));
-    r.seq.setSwing(90); // clamped to 75 %
+    r.seq.setSwing(100); // the unit's most: a third of a step
+    CHECK(r.seq.swing() == Catch::Approx(1.0 / 3.0));
+    r.seq.setSwing(300); // clamped to 225 %
     CHECK(r.seq.swing() == 0.75f);
     r.seq.setSwing(-5);
     CHECK(r.seq.swing() == 0.0f);
@@ -346,13 +348,17 @@ TEST_CASE("seq.record: the grid of every PAD QUANTIZE unit", "[seq][record]")
     CHECK(gridIn48ths(QuantizeUnit::Beat, 16) == 192); // lint-ok: length
     CHECK(gridIn48ths(QuantizeUnit::Bar, 16) == 768);  // lint-ok: length
     CHECK(gridIn48ths(QuantizeUnit::Pattern, 12) == 576);
+    CHECK(gridIn48ths(QuantizeUnit::ThirtySecond, 16) == 24);     // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::SixteenthTriplet, 16) == 32); // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::EighthTriplet, 16) == 64);    // lint-ok: length
+    CHECK(gridIn48ths(QuantizeUnit::Eighth, 16) == 96);           // lint-ok: length
     auto q = quantizeHit(5.4, 16, 48, 0.0); // lint-ok: length
     CHECK((q.step == 5 && q.offset48 == 0 && ! q.wrapped));
     q = quantizeHit(5.4, 16, 192, 0.0); // BEAT: step 5 → step 4 (beat 2) // lint-ok: length
     CHECK((q.step == 4 && q.offset48 == 0));
     q = quantizeHit(15.7, 16, 48, 0.0); // the next pass's step 1 // lint-ok: length
     CHECK((q.step == 0 && q.wrapped));
-    q = quantizeHit(5.4, 16, 32, 0.0); // v1's 1/16T grid still works: 5.4 steps → 5 + 16/48 // lint-ok: length
+    q = quantizeHit(5.4, 16, 32, 0.0); // 1/16T: 5.4 steps → 5 + 16/48 // lint-ok: length
     CHECK((q.step == 5 && q.offset48 == 16));
     q = quantizeHit(3.3, 8, 1, 0.5); // OFF on a swung step: compensated
     CHECK((q.step == 3 && q.offset48 == static_cast<int>(std::lround((3.3 - 3 - 0.5) * 48))));
@@ -935,7 +941,7 @@ TEST_CASE("CONDITION 1ST excludes the count-in and keeps a late last step on its
     if (own)
         p.loops.length[0] = 4;
     r.seq.setTrackCondition(0, 0, 1);
-    r.seq.setSwing(50);
+    r.seq.setSwing(150);
     p.setLock({last, 0, model::LockSlot::Offset, 36}); // swing + offset delays the last hit by 1.25 steps
     r.setPattern(0, 0, p);
     r.clock.play(-4.0);

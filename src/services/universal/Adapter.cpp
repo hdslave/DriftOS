@@ -265,6 +265,15 @@ void OpenAdapter::finish(model::Project& project)
                         (wholeSteps == 1 ? " value of a whole step (±24 in 1/24 step) is"
                                          : " values of a whole step (±24 in 1/24 step) are") +
                         " ±47 in 1/48 step here, the most OFFSET reaches");
+
+    // SWING: the store reads a project saved without ProjectSettings::stockSwing as counting % of a step, as freesp16 and
+    // LiveSP16 count it at their pins (0–75), and shows it as the unit's % (openBundle, after this): three times the
+    // number, the same timing. A stock import of theirs holds the stock file's own number and keeps it.
+    if (! project.settings.stockSwing)
+        if (const int swing = store::swingFromEarlierBuild(project); swing != project.settings.swing)
+            report_.add(Severity::Info, "PROJECT",
+                        "SWING " + std::to_string(project.settings.swing) + " % of a step shows as " +
+                            std::to_string(swing) + " %, as the unit counts it (100 % = a third of a step)");
 }
 
 App OpenAdapter::chunkSource(int chunk) const noexcept

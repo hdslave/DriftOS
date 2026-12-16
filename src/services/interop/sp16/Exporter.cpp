@@ -1,6 +1,7 @@
 #include "services/interop/sp16/Exporter.h"
 
 #include "model/LfoLaw.h"
+#include "model/MusicTime.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/interop/sp16/StockIR.h"
 #include "services/interop/sp16/StockNames.h"
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <span>
 
 namespace services::interop::sp16
 {
@@ -710,27 +712,26 @@ Var flags(const std::array<bool, base::kTracks>& v, const ir::V& orig)
 }
 
 // ── the project ──────────────────────────────────────────────────────────────────────────────────────────────────
-Var quantizeVar(model::QuantizeUnit q, const ir::V& orig)
+// The unit's packed ratio of a beat (StockNames.h); a value it does not list as `nearest`, with a note. A file that
+// spells the units by name (the documented spelling) keeps names; the record grids finer than a step have none.
+Var quantizeVar(Ctx& c, model::QuantizeUnit q, const ir::V& orig, std::span<const BeatRatio> ratios,
+                const BeatRatio& nearest, const std::string& path)
 {
+    using Q = model::QuantizeUnit;
     if (orig && orig->t == Var::T::String)
     {
-        const char* n = q == model::QuantizeUnit::Off    ? "Off"
-                        : q == model::QuantizeUnit::Step ? "Step"
-                        : q == model::QuantizeUnit::Beat ? "Beat"
-                        : q == model::QuantizeUnit::Bar  ? "Bar"
-                                                         : "Pattern";
+        const char* n = q == Q::Off ? "Off" : q == Q::Beat ? "Beat" : q == Q::Bar ? "Bar" : q == Q::Pattern ? "Pattern" : "Step";
+        if (q != Q::Off && q != Q::Step && q != Q::Beat && q != Q::Bar && q != Q::Pattern)
+            c.approx(path, "a grid finer than a step", "Step", "the file spells the units by name; that grid has none", As);
         return Var::ofString(styled(n, "QuantizeUnit_", ir::S(orig->s), false));
     }
-    // A note length hi/lo bars (observed 1/16, 1/4, 1/1, 4/1; the reading is an assumption).
-    switch (q)
-    {
-        case model::QuantizeUnit::Off: return Var::ofInt(0);
-        case model::QuantizeUnit::Step: return Var::ofInt(static_cast<std::int32_t>(packed(1, 16))); // lint-ok: 1/16
-        case model::QuantizeUnit::Beat: return Var::ofInt(static_cast<std::int32_t>(packed(1, 4)));
-        case model::QuantizeUnit::Bar: return Var::ofInt(static_cast<std::int32_t>(packed(1, 1)));
-        case model::QuantizeUnit::Pattern: return Var::ofInt(static_cast<std::int32_t>(packed(4, 1)));
-    }
-    return Var::ofInt(0);
+    for (const auto& r : ratios)
+        if (r.unit == q)
+            return Var::ofInt(static_cast<std::int32_t>(packed(r.hi, r.lo)));
+    static constexpr const char* kNames[] = {"OFF", "STEP", "BEAT", "BAR", "PATTERN", "1/32", "1/16T", "1/8T", "1/8"};
+    const auto i = static_cast<std::size_t>(q);
+    c.approx(path, i < std::size(kNames) ? kNames[i] : "?", nearest.label, "the unit does not list it: its nearest", Ob);
+    return Var::ofInt(static_cast<std::int32_t>(packed(nearest.hi, nearest.lo)));
 }
 
 void afsToIr(const model::AfsSettings& a, ir::B& enabled, ir::S& route, ir::S& send, ir::I& track)
@@ -759,10 +760,15 @@ ir::Project toIr(Ctx& c, const model::Project& p, const model::Project* baseline
     afsToIr(s.afs, pp.afsEnabled, pp.afsRouteMode, pp.afsSendMode, pp.afsSendTrack);
     pp.softLimiter = s.softLimiter;
     pp.playArrangement = s.playArrangement;
-    pp.swingRate = std::clamp(s.swing, 0, 75); // the shown 0–75 (assumed)
+    pp.swingRate = std::clamp(s.swing, 0, model::musictime::kStockMaxSwing);
+    if (s.swing > model::musictime::kStockMaxSwing)
+        c.approx("Project.swingRate", std::to_string(s.swing) + " %", "100 %",
+                 "the unit's SWING reaches 100 % (a third of a step)", Ob);
     pp.bpm = s.tempo;
-    pp.patternQuantize = quantizeVar(s.patternQuantize, orig.props.patternQuantize);
-    pp.padQuantize = quantizeVar(s.padQuantize, orig.props.padQuantize);
+    pp.patternQuantize = quantizeVar(c, s.patternQuantize, orig.props.patternQuantize, kPatternQuantizeRatios,
+                                     kPatternQuantizeRatios[0], "Project.patternQuantizeUnit");
+    pp.padQuantize = quantizeVar(c, s.padQuantize, orig.props.padQuantize, kPadQuantizeRatios,
+                                 kPadQuantizeRatios[std::size(kPadQuantizeRatios) - 1], "Project.padQuantizeUnit");
     pp.padSequenceStart = s.padStartsSequence;
     pp.sceneIndex = s.currentScene;
     pp.patternIndex = s.currentPattern;
@@ -1046,8 +1052,12 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         orig = std::move(o.value());
         if (orig.props.versionNo && stepLayout(static_cast<int>(*orig.props.versionNo)) != nullptr)
             origVersion = static_cast<int>(*orig.props.versionNo);
-        // The reference: the original as the project's import saw it, in IR the same way.
-        auto again = importTree(*original, options.reimport);
+        // The reference: the original as the project's import saw it, in IR the same way. An importer before 14 read
+        // SWING and QUANTIZE its own way (StockTransportLayout::Legacy): what the user left alone goes back as it was.
+        auto reimport = options.reimport;
+        if (project.origin.format == "sp16-prj" && project.origin.importer < kStockTransportImporterVersion)
+            reimport.layout.transport = StockTransportLayout::Legacy;
+        auto again = importTree(*original, reimport);
         if (! again)
             return again.error();
         baseline = std::move(again.value().project);

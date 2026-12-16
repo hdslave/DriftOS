@@ -34,7 +34,10 @@ as this app's own older stock imports do (`store::openBundle`): freesp16 and Liv
 and 15 the other way round, as this app's importers before version 12 did. A VOLUME or SEND AMOUNT lock added by hand
 in the other app trades places too. The report says in how many scenes they traded places. OFFSET, which freesp16 and
 LiveSP16 count in 1/24 step, is doubled to this app's 1/48 by the same store rule as this app's own older projects; a
-whole step (±24) becomes ±47, the most OFFSET reaches here, with a note.
+whole step (±24) becomes ±47, the most OFFSET reaches here, with a note. SWING, which they count in % of a step, shows
+as the unit's % by the same store rule as this app's own older projects (three times the number, the same timing),
+with a note; a stock import of theirs keeps the stock file's number. Once this app saves a project, its mark
+(`ProjectSettings::stockSwing`) stays through their saves: a SWING changed there is read as the unit's %.
 
 EMBER16's extras add their notes to the stock import's report, from the `.prj` and from `<name>.prj.sp16x`. A note
 the second pass finds again is not repeated. The bundle keeps the original foreign sidecar in
@@ -120,7 +123,9 @@ For each app with changes:
    `Scene::stockMixerLocks` set on its imports' scenes in `OpenAdapter::finish`, so the store leaves them as they are.
    `origin.importer` alone cannot tell which app imported the file: this app stamped 3–11 too, and a project can pass
    from one app to another. Such a rule needs another sign of the importing app. Their OFFSET unit
-   (`kOffsetsPerStep` in `src/engine/seq/Quantize.h`, 24 at their pins) is what makes the store's doubling right.
+   (`kOffsetsPerStep` in `src/engine/seq/Quantize.h`, 24 at their pins) is what makes the store's doubling right, and
+   their SWING (`Sequencer::setSwing` in `src/engine/seq/Sequencer.cpp`, swing / 100 of a step at their pins) what
+   makes its tripling right.
 2. Update the app's rules file: its header comment first, then the code. Something this app cannot hold becomes a
    `Lost` note. Something it can only hold approximately becomes an `Approx` note.
 3. Add a test to `tests/unit/universal/` that writes the new shape by hand and checks the conversion. Make sure it

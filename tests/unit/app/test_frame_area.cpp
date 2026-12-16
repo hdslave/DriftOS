@@ -271,9 +271,12 @@ TEST_CASE("Frame area: MIXER, ANALOG FILTER and BPM/QUANTIZE")
     REQUIRE(r.cmd("seq.recordQuantize", 0));
     CHECK(r.p().settings.padQuantize == model::QuantizeUnit::Off);
     CHECK(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").recordQuantize == 0);
-    REQUIRE(r.cmd("seq.recordQuantize", 4)); // 1/8T: recorded on the 1/16 grid, shown as chosen
-    CHECK(r.p().settings.padQuantize == model::QuantizeUnit::Step);
+    REQUIRE(r.cmd("seq.recordQuantize", 4)); // 1/8T
+    CHECK(r.p().settings.padQuantize == model::QuantizeUnit::EighthTriplet);
     CHECK(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").recordQuantize == 4);
+    REQUIRE(r.cmd("seq.recordQuantize", 1)); // 1/32
+    CHECK(r.p().settings.padQuantize == model::QuantizeUnit::ThirtySecond);
+    CHECK(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").recordQuantize == 1);
     CHECK_FALSE(r.cmd("seq.recordQuantize", 9));
     REQUIRE(r.cmd("transport.metronome", 1));
     CHECK(r.view<gui::screens::BpmQuantizeView>("bpmQuantize").metronome);

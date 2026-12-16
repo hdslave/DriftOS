@@ -68,7 +68,20 @@ enum class Trig : std::uint8_t { Off, Full, Half, Param };
 // pattern or scene), Ring = RING (insert knobs only: the live input returns at the next note while the effect's tail
 // keeps ringing with the locked values; elsewhere it plays as STEP). Glide plays as Hold (no UI sets it).
 enum class LockChange : std::uint8_t { Revert, Hold, Glide, Ring };
-enum class QuantizeUnit : std::uint8_t { Off, Step, Beat, Bar, Pattern };
+// PAD QUANTIZE (the record QUANTIZE of BPM/QUANTIZE) also holds the sub-step grids it lists, appended: 1/32, 1/16T,
+// 1/8T and 1/8. PATTERN QUANTIZE and REC QUANTIZE use the first five.
+enum class QuantizeUnit : std::uint8_t
+{
+    Off,
+    Step,
+    Beat,
+    Bar,
+    Pattern,
+    ThirtySecond,
+    SixteenthTriplet,
+    EighthTriplet,
+    Eighth,
+};
 enum class FxMode : std::uint8_t { Both, Send, Master };
 enum class AssignMode : std::uint8_t { MasterPlus6, EightChannel }; // M + 6CH / 8CH
 enum class OutputAssign : std::uint8_t

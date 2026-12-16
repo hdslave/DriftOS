@@ -238,7 +238,8 @@ std::optional<std::pair<int, int>> packedRatio(std::int64_t v)
     return std::pair {hi, lo};
 }
 
-void quantize(Ctx& c, const ir::V& p, model::QuantizeUnit& out, const std::string& path)
+// Importers before 14 (StockTransportLayout::Legacy): the ratio read as a fraction of a whole note.
+void quantizeLegacy(Ctx& c, const ir::V& p, model::QuantizeUnit& out, const std::string& path)
 {
     if (! p)
         return;
@@ -278,6 +279,34 @@ void quantize(Ctx& c, const ir::V& p, model::QuantizeUnit& out, const std::strin
         return;
     }
     c.lost(path, describe(*p), "unknown value", As);
+}
+
+// A ratio the unit does not list (StockNames.h) shows there as `shown` (OFF, PATTERN).
+void quantize(Ctx& c, const ir::V& p, model::QuantizeUnit& out, const std::string& path,
+              std::span<const BeatRatio> ratios, const BeatRatio& shown)
+{
+    if (! p)
+        return;
+    if (c.layout.transport == StockTransportLayout::Legacy || p->t == Var::T::String)
+    {
+        quantizeLegacy(c, p, out, path);
+        return;
+    }
+    const auto i = asInt(*p);
+    if (! i)
+    {
+        c.lost(path, describe(*p), "expected a packed ratio of a beat", Ob);
+        return;
+    }
+    if (const auto r = packedRatio(*i))
+        for (const auto& known : ratios)
+            if (known.hi == r->first && known.lo == r->second)
+            {
+                out = known.unit;
+                return;
+            }
+    out = shown.unit;
+    c.approx(path, describe(*p), shown.label, "a ratio the unit does not list; it shows " + std::string(shown.label), Ob);
 }
 
 double envIndex(double n, bool infinite)
@@ -999,9 +1028,9 @@ void mapProjectProps(Ctx& c, const ir::ProjectProps& in, model::Project& p)
     c.integer(in.afsSendTrack, s.afs.sendTrack, -1, base::kTracks - 1, w + "daveSmithSendTrack", As);
     c.flag(in.softLimiter, s.softLimiter);
     c.flag(in.playArrangement, s.playArrangement);
-    if (in.swingRate)
+    if (in.swingRate && c.layout.transport == StockTransportLayout::Legacy)
     {
-        // Read as the shown 0–75 (%), the model's own unit (an assumption to confirm).
+        // Importers before 14: read as this app's own SWING (% of a step), as earlier releases' exports wrote it.
         const double x = *in.swingRate;
         if (x >= 0.0 && x <= 75.0)
         {
@@ -1012,10 +1041,24 @@ void mapProjectProps(Ctx& c, const ir::ProjectProps& in, model::Project& p)
         else
             c.lost(w + "swingRate", fmt(x), "outside 0–75", As);
     }
+    else if (in.swingRate)
+    {
+        // The unit's SWING, 0–100 % as shown (stock 1.60, observed): this app's own unit (model::musictime).
+        const double x = *in.swingRate;
+        if (x >= 0.0 && x <= model::musictime::kStockMaxSwing)
+        {
+            s.swing = static_cast<int>(std::lround(x));
+            if (s.swing != x)
+                c.approx(w + "swingRate", fmt(x) + " %", std::to_string(s.swing) + " %", "rounded to a whole %", Ob);
+        }
+        else
+            c.lost(w + "swingRate", fmt(x), "outside the unit's 0–100 %", Ob);
+    }
     const auto& tempo = params::spec(params::ParamId::ProjectTempo);
     c.number(in.bpm, s.tempo, tempo.minValue, tempo.maxValue, w + "projectBpm", Doc);
-    quantize(c, in.patternQuantize, s.patternQuantize, w + "patternQuantizeUnit");
-    quantize(c, in.padQuantize, s.padQuantize, w + "padQuantizeUnit");
+    quantize(c, in.patternQuantize, s.patternQuantize, w + "patternQuantizeUnit", kPatternQuantizeRatios,
+             kPatternQuantizeRatios[2]);
+    quantize(c, in.padQuantize, s.padQuantize, w + "padQuantizeUnit", kPadQuantizeRatios, kPadQuantizeRatios[0]);
     c.flag(in.padSequenceStart, s.padStartsSequence);
     c.integer(in.sceneIndex, s.currentScene, 0, base::kScenes - 1, w + "sceneIndex", Doc);
     c.integer(in.patternIndex, s.currentPattern, 0, base::kPatterns - 1, w + "patternIndex", Doc);

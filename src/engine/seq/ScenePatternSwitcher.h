@@ -76,13 +76,19 @@ static_assert(kScenes * kPatterns <= kQueueApplyBpm);
 constexpr int kMuteArmNone = 0, kMuteArmMute = 1, kMuteArmUnmute = 2, kMuteArmCancelAll = -1;
 
 // The grid of a PATTERN QUANTIZE unit in quarters (`lenQ` = the pass length). OFF switches at the next block start; its
-// grid here is a step (the pass-start tolerance of the boundary arithmetic only).
+// grid here is a step (the pass-start tolerance of the boundary arithmetic only). The record grids finer than a step
+// are PAD QUANTIZE's: engine/bridge/ParamApply.cpp clamps PATTERN QUANTIZE to its first five values (one of them in a
+// damaged file switches as PATTERN); the cases here only keep the switch complete.
 constexpr double unitQuarters(SwitchUnit u, double lenQ) noexcept
 {
     switch (u)
     {
         case SwitchUnit::Off:
-        case SwitchUnit::Step: return kQuartersPerStep;
+        case SwitchUnit::Step:
+        case SwitchUnit::ThirtySecond:
+        case SwitchUnit::SixteenthTriplet:
+        case SwitchUnit::EighthTriplet:
+        case SwitchUnit::Eighth: return kQuartersPerStep;
         case SwitchUnit::Beat: return kQuartersPerBeat;
         case SwitchUnit::Bar: return kQuartersPerBar;
         case SwitchUnit::Pattern: break;

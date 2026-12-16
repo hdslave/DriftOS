@@ -563,7 +563,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     track.name = "Drum Top";
     track.send.postFader = true;
     track.slices.gridStart = 120;
-    source->settings.swing = 63;
+    source->settings.swing = 150; // beyond the unit's 100 %
     source->scenes[0].patterns[0].xfadeB[0] = true;
     track.insertFx[2].type = model::EffectType::TapeEcho;
     track.lfo.destination = "fx3.p2";
@@ -608,7 +608,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     const auto* rounded = project->scenes[0].patterns[0].lock(2, 0, LockSlot::LfoSpeed);
     REQUIRE(rounded);
     CHECK(rounded->value == 26);
-    CHECK(project->settings.swing == 63);
+    CHECK(project->settings.swing == 100); // the file holds the unit's most
     CHECK(project->scenes[0].tracks[0].name.empty());
     CHECK_FALSE(project->scenes[0].patterns[0].xfadeB[0]);
     CHECK_FALSE(project->midi.output.programPerPattern);
@@ -634,6 +634,7 @@ TEST_CASE("stock project sidecar restores extra settings without changing stock 
     CHECK(project->scenes[0].tracks[0].insertFx[2] == track.insertFx[2]);
     CHECK(project->scenes[0].tracks[0].lfo.envelopeDepth == 31);
     CHECK(project->settings.masterKey == 9);
+    CHECK(project->settings.swing == 150); // past the unit's range: the sidecar's
     CHECK(project->settings.sendIntoMaster);
     CHECK(project->scenes[0].tracks[0].send.postFader);
     CHECK(project->scenes[0].tracks[0].slices.gridStart == 120);
@@ -900,7 +901,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 4);
 
     // This importer reads the unit's own values: an even one over an odd word is an edit, written as it is.
-    REQUIRE(project->origin.importer == kStockOffsetImporterVersion);
+    REQUIRE(project->origin.importer >= kStockOffsetImporterVersion);
     scene.tracks[0].seq.offset = -14;
     pattern.setLock({1, 0, LockSlot::Offset, -12});
     {

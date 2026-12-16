@@ -406,7 +406,7 @@ TEST_CASE("lock ends: a LATCH lock of the old pattern's last step, in the switch
         {
             base::rt::ScopedRealtimeThread rt;
             r.e->switcher().setPatternLength(0, 0, 14); // the scene image's length (not installed here)
-            r.e->sequencer().setSwing(70);
+            r.e->sequencer().setSwing(210);
         }
         r.transport(engine::TransportCmd::Play);
         r.run(1150); // step 12
@@ -464,7 +464,7 @@ TEST_CASE("lock ends: a switch in the block that CONTINUE starts ends the old pa
         {
             base::rt::ScopedRealtimeThread rt;
             r.e->switcher().setPatternLength(0, 0, 14);
-            r.e->sequencer().setSwing(70);
+            r.e->sequencer().setSwing(210);
         }
         r.transport(engine::TransportCmd::Play);
         r.run(1);
@@ -524,7 +524,7 @@ TEST_CASE("lock ends: the old pattern's ratchet repeats after a switch do not la
         {
             base::rt::ScopedRealtimeThread rt;
             r.e->switcher().setPatternLength(0, 0, 14);
-            r.e->sequencer().setSwing(70);
+            r.e->sequencer().setSwing(210);
             r.e->perf().setRetrig(0, track, 4, engine::seq::kDefaultRetrigSpeed);
         }
         r.transport(engine::TransportCmd::Play);

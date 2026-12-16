@@ -5,13 +5,15 @@
       "routeMode": 3
     },
     "swing": 20,
-    "tempo": 126
+    "tempo": 126,
+    "patternQuantize": 3,
+    "padQuantize": 5
   },
   "origin": {
     "format": "sp16-prj",
     "sourceVersion": 3,
     "sourceMinorVersion": 1,
-    "importer": 13
+    "importer": 14
   },
   "scenes": {
     "0": {

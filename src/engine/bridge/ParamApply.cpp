@@ -289,7 +289,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             e.switcher().setUnit(static_cast<seq::SwitchUnit>(clampTo<int>(v, 0, 4)));
             return true;
         case ParamId::ProjectPadQuantize: // the record QUANTIZE of live hits (SEQ-042)
-            e.sequencer().setRecordQuantize(static_cast<model::QuantizeUnit>(clampTo<int>(v, 0, 4)));
+            e.sequencer().setRecordQuantize(static_cast<model::QuantizeUnit>(
+                clampTo<int>(v, 0, static_cast<int>(model::QuantizeUnit::Eighth))));
             return true;
         case ParamId::ProjectPadStartsSequence: e.sequencer().setPadStartsSequence(on(v)); return true;
         case ParamId::ProjectPlayArrangement: e.arranger().setSongMode(on(v)); return true;

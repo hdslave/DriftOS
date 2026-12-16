@@ -3,7 +3,7 @@
 // live hits.
 //
 //   timing     step s of a pattern sits at patternStartPpq + s × 0.25 (SEQ-002/003); odd steps (2nd, 4th, …) are
-//              delayed by swing × 0.25 (SEQ-004: project.swing 0–75 % of a step); the step's offset — its own
+//              delayed by swing / 300 step (SEQ-004: project.swing 0–225 %, the unit's %); the step's offset — its own
 //              (PatternData: OFF SET lock or cell micro timing), else the track's OFF SET — moves it by offset48 / 48
 //              step (SEQ-005). collect() scans only the grid steps that can land in [p0, p1) (≤ 1 step early,
 //              ≤ swing + 1 step late) and emits those whose final time is in [p0, p1): half-open, so every step fires
@@ -105,7 +105,7 @@ public:
     static constexpr double kStepPpq = model::musictime::kQuartersPerStep;
     static constexpr int kMaxPendingOffs = kTracks * 16; // lint-ok: 16 overlapping notes per track
     static constexpr float kMaxGateSteps = 64.0f;        // MIDI LENGTH 0.25–64 steps
-    static constexpr int kMaxSwing = 75; // project.swing %
+    static constexpr int kMaxSwing = model::musictime::kMaxSwing; // project.swing %
 
     Sequencer() noexcept;
     Sequencer(const Sequencer&) = delete;
@@ -130,7 +130,7 @@ public:
     {
         return patterns_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(pattern & kPatternMask)];
     }
-    void setSwing(int percent) noexcept; // project.swing 0–75 % of a step (SEQ-004)
+    void setSwing(int percent) noexcept; // project.swing 0–225 %, the unit's: swing / 300 of a step (SEQ-004)
     void setTrackOffset(int scene, int track, int offset48) noexcept;
     void setGateSteps(int scene, int track, float steps) noexcept; // 0 = no Off (sample tracks); 0.25–64
     // MIDI FX (engine/notes/mfx): the tracks whose MIDI FX a pattern turns OFF (their steps leave as NoteEvent::dry),

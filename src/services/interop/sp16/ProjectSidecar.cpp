@@ -390,6 +390,9 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     {
         extras->settings.masterKey = project.settings.masterKey;
         extras->settings.sendIntoMaster = project.settings.sendIntoMaster;
+        // SWING past the unit's 100 % (a third of a step): the file holds 100 %, the sidecar this app's value.
+        if (project.settings.swing > model::musictime::kStockMaxSwing)
+            extras->settings.swing = project.settings.swing;
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
@@ -402,8 +405,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
 
     auto data = store::toCbor(*extras);
     if (! repacked && layout.lfo == StockLfoLayout::Stock && layout.sequencer == StockSequencerLayout::Stock &&
-        layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock && stockTiming &&
-        data.asMap().empty())
+        layout.mixer == StockMixerLockLayout::Stock && layout.offsets == StockOffsetLayout::Stock &&
+        layout.transport == StockTransportLayout::Stock && stockTiming && data.asMap().empty())
         return Bytes {};
     auto read = importTree(stock, {.layout = layout});
     if (! read)
@@ -434,6 +437,8 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         value.set("stockMixerLockLayout", cbor::Value(true));
     if (layout.offsets == StockOffsetLayout::Stock)
         value.set("stockOffsetUnits", cbor::Value(true));
+    if (layout.transport == StockTransportLayout::Stock)
+        value.set("stockTransportUnits", cbor::Value(true));
     auto bytes = cbor::encode(value);
     if (bytes.size() > kMaxProjectSidecarBytes)
         return Result<Bytes>::failure("The stock project sidecar exceeds its size limit");
@@ -482,6 +487,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         flag("stockSequencerLayout") ? StockSequencerLayout::Stock : StockSequencerLayout::Legacy,
         flag("stockMixerLockLayout") ? StockMixerLockLayout::Stock : StockMixerLockLayout::Legacy,
         flag("stockOffsetUnits") ? StockOffsetLayout::Stock : StockOffsetLayout::Halved,
+        flag("stockTransportUnits") ? StockTransportLayout::Stock : StockTransportLayout::Legacy,
     };
     // Some writers already followed LOOP before they marked that convention. Try the current reading first.
     // The older default is only for checking an unmarked file's hash, never for playback.
@@ -522,7 +528,8 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         std::unique_ptr<model::Project> reread; // the same reading with OFF SET in 1/48 step
         if (layout.offsets == StockOffsetLayout::Halved)
         {
-            auto r = importTree(stock, {.layout = {layout.lfo, layout.sequencer, layout.mixer}});
+            auto r = importTree(stock, {.layout = {layout.lfo, layout.sequencer, layout.mixer,
+                                                   StockOffsetLayout::Stock, layout.transport}});
             if (! r)
                 return r.error();
             reread = std::move(r.value().project);
@@ -537,7 +544,14 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         for (std::size_t i = 0; i < extras->scenes.size(); ++i)
             store::swapStockMixerLocks(extras->scenes[i], read.value().project->scenes[i]);
     layout.mixer = StockMixerLockLayout::Stock;
+    // A sidecar written before 14 is checked against that importer's SWING and QUANTIZE (StockTransportLayout::Legacy),
+    // but the project keeps the unit's reading of the file: without the mark, a sidecar cannot say whether its file
+    // holds the unit's values (an imported project's, written back unchanged) or this app's (a project made here), and
+    // the unit plays them as its own. A rebased sidecar says Stock.
+    layout.transport = StockTransportLayout::Stock;
     project.settings.masterKey = extras->settings.masterKey;
+    if (extras->settings.swing > model::musictime::kStockMaxSwing) // the file's 100 % stood for more here
+        project.settings.swing = std::min(extras->settings.swing, model::musictime::kMaxSwing);
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
     project.midi.output.programPerPattern = extras->midi.output.programPerPattern;

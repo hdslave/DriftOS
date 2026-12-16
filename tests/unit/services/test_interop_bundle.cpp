@@ -246,11 +246,67 @@ TEST_CASE("prj bundle: a stock swing edit invalidates modern sidecars", "[shared
     });
     CHECK_FALSE(restoreProjectSidecar(store::cbor::encode(unmarked.value()), stock, *changed->project));
 
-    // Sidecars predating the swing correction hashed a rate above 50 as zero.
+    // Sidecars predating the swing correction hashed a rate above 50 as zero. The project keeps the unit's reading of
+    // the file.
     std::erase_if(unmarked->map(), [](const auto& field) { return field.first.asText() == "midiMixer"; });
     REQUIRE(restoreProjectSidecar(store::cbor::encode(unmarked.value()), stock, *changed->project));
     CHECK(changed->project->settings.masterKey == 9);
     CHECK(changed->project->settings.swing == 63);
+}
+
+TEST_CASE("prj bundle: a sidecar from before 14 still verifies; SWING and QUANTIZE read as the unit plays them",
+          "[shared][sp16x][transport]")
+{
+    // An earlier release hashed its sidecar with that importer's reading of SWING and QUANTIZE (80 % lost: outside its
+    // 0–75; 1/16 = STEP, 4/1 = PATTERN) and wrote no stockTransportUnits mark: a stock 80 % its export wrote back as it
+    // was. The sidecar still verifies and restores its settings; the project keeps the unit's reading of the file (80 %,
+    // a ratio the unit shows as OFF, BAR), since a sidecar without the mark cannot say whose units the file holds.
+    using Q = model::QuantizeUnit;
+    const auto ratio = [](int hi, int lo) { return Var::ofInt((hi << 16) | lo); };
+    Node stock {"ProjectData",
+                {{"versionNo", Var::ofInt(3)},
+                 {"swingRate", Var::ofInt(80)},
+                 {"padQuantizeUnit", ratio(1, 16)},
+                 {"patternQuantizeUnit", ratio(4, 1)}},
+                {}};
+    auto source = model::newProject();
+    source->settings.masterKey = 9;
+    StockProjectLayout earlier;
+    earlier.transport = StockTransportLayout::Legacy;
+    auto old = makeProjectSidecar(*source, stock, -1, earlier);
+    REQUIRE(old);
+    auto decoded = store::cbor::decode(old.value());
+    REQUIRE(decoded);
+    CHECK(decoded->find("stockTransportUnits") == nullptr);
+    auto im = importTree(stock);
+    REQUIRE(im);
+    CHECK(im->project->settings.swing == 80);
+    CHECK(im->project->settings.padQuantize == Q::Off);
+    CHECK(im->project->settings.patternQuantize == Q::Bar);
+    const auto layout = restoreProjectSidecar(old.value(), stock, *im->project);
+    REQUIRE(layout);
+    CHECK(layout->transport == StockTransportLayout::Stock); // a rebased sidecar is hashed with the unit's reading
+    CHECK(im->project->settings.masterKey == 9);
+    CHECK(im->project->settings.swing == 80);
+    CHECK(im->project->settings.padQuantize == Q::Off);
+    CHECK(im->project->settings.patternQuantize == Q::Bar);
+    auto rebased = makeProjectSidecar(*im->project, stock, -1, layout.value());
+    REQUIRE(rebased);
+    auto again = importTree(stock);
+    REQUIRE(again);
+    REQUIRE(restoreProjectSidecar(rebased.value(), stock, *again->project));
+    CHECK(again->project->settings.masterKey == 9);
+
+    // This release's sidecar says the file holds the unit's units: the import's reading stands.
+    auto current = makeProjectSidecar(*source, stock);
+    REQUIRE(current);
+    auto fresh = importTree(stock);
+    REQUIRE(fresh);
+    REQUIRE(restoreProjectSidecar(current.value(), stock, *fresh->project));
+    CHECK(fresh->project->settings.masterKey == 9);
+    CHECK(fresh->project->settings.swing == 80);
+    CHECK(fresh->project->settings.padQuantize == Q::Off);
+    CHECK(fresh->project->settings.patternQuantize == Q::Bar);
 }
 
 TEST_CASE("prj bundle: refresh keeps the native save when its archived inputs cannot be trusted", "[shared][sp16x]")

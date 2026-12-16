@@ -50,7 +50,7 @@ TEST_CASE("poly: default loops play exactly as a pattern without them, whatever 
         Rig r;
         auto p = pattern(12, 2, {0, 3, 5, 11}); // lint-ok: steps
         p.loops.reset = reset;
-        r.seq.setSwing(30);
+        r.seq.setSwing(90);
         r.setPattern(0, 0, p);
         r.clock.play();
         r.runUntilPpq(13.0);
@@ -117,7 +117,7 @@ TEST_CASE("poly: a loop of steps 5–8 plays only those steps; swing and triplet
         auto t = pattern(16, 1, {0, 1, 2}); // lint-ok: steps
         p.cells[1] = t.cells[1];
         p.loops.rate[1] = model::TrackRate::SixteenthTriplet;
-        r.seq.setSwing(50);
+        r.seq.setSwing(150);
         r.setPattern(0, 0, p);
         r.clock.play();
         r.runUntilPpq(1.2);
@@ -227,7 +227,7 @@ TEST_CASE("poly: unquantized recording can pick a closer swung point across a re
     r.setPattern(0, 0, p);
     r.seq.setRecordArmed(true);
     r.seq.setRecordQuantize(model::QuantizeUnit::Off);
-    r.seq.setSwing(75);
+    r.seq.setSwing(225);
     r.clock.play();
     r.runUntilPpq(ppq);
     const double hit = r.clock.ppqAt(r.clock.block);
@@ -318,7 +318,7 @@ TEST_CASE("poly: two hits on one waiting point keep one place, so the earlier po
 
 TEST_CASE("poly: a 1-step pattern with RESET PATTERN plays a 1/4 track at every pass, whatever the SWING", "[seq][poly]")
 {
-    const int swing = GENERATE(0, 60, 75);
+    const int swing = GENERATE(0, 180, 225);
     CAPTURE(swing);
     Rig r;
     auto p = pattern(1, 0, {0}); // lint-ok: a pattern read from a file (the UI's shortest LENGTH is 4)

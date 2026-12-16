@@ -37,7 +37,7 @@ namespace services::store
 {
 inline constexpr std::string_view kBundleFormat = "freesp16-bundle";
 inline constexpr int kBundleSchema = 1;  // the manifest's layout
-inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING in % of a step, 0–75)
+inline constexpr int kProjectSchema = 2; // project.cbor (2: SWING 0–75 % of a step; stockSwing marks the unit's %)
 inline constexpr int kSceneSchema = 2;   // scene-NN.cbor with steps beyond bar 4
 // interop::sp16::kStockMixerLockImporterVersion: earlier importers read a SAMPLE track's slots 13 and 15 swapped.
 inline constexpr int kStockMixerLockImporter = 12;
@@ -128,6 +128,15 @@ bool swapStockMixerLocks(model::Scene& scene, const model::Scene& kinds);
 // changed.
 bool holdsOffsets(const model::Scene& scene) noexcept;
 bool convertOffsetsFrom24ths(model::Scene& scene) noexcept;
+
+// SWING counts the unit's % (model::musictime::kSwingPerStep); earlier builds counted % of a step. A project whose SWING
+// is not 0 is saved with ProjectSettings::stockSwing, and openBundle converts a project saved without it to what this
+// returns: three times its SWING, within 225 % (model::musictime::swingFromStepPercent), except in a project an
+// importer before kStockSwingImporter read from a stock file: that importer kept the stock file's number as it was, and
+// the number stays (one changed by hand in an earlier build stays too: nothing here can tell the two apart). Older
+// builds, freesp16 and LiveSP16 keep the field through their own saves, a SWING they change there included.
+inline constexpr int kStockSwingImporter = 14; // interop::sp16::kStockTransportImporterVersion
+int swingFromEarlierBuild(const model::Project& project) noexcept;
 
 // When requested, installed records whether the destination was published even if its final sync failed.
 base::Result<void> saveBundle(const model::Project& project, const std::filesystem::path& bundle,
