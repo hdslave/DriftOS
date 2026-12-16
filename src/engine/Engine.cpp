@@ -95,6 +95,7 @@ void Engine::prepare(const EngineConfig& config) // rt-ok: message thread (alloc
     outputs_.setTopology(config.topology);
     directPresent_ = config.topology.direct;
     afs_.prepare(fs);
+    masterMeter_.prepare(fs); // rt-ok: message thread (allocates its histograms once)
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
     afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames, config.topology.analogLoop);
     sampling_.prepare(fs);
@@ -618,6 +619,12 @@ void Engine::publishFeed() noexcept
     feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
     feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && xyFx_.engaged();
     fx_.publish(feedAcc_.fx);
+    masterMeter_.publish(feedAcc_.meter);
+    feedAcc_.meter.filterPoint = ! afs_.active()                       ? mix::MeterFilterPoint::Off
+                                 : afs_.route() != afs::Route::Master ? mix::MeterFilterPoint::Track
+                                 : afsOnMain12_                       ? mix::MeterFilterPoint::Out12
+                                                                      : mix::MeterFilterPoint::Master;
+    feedAcc_.meter.filterTrack = static_cast<std::int8_t>(afs_.track());
     fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
     mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
     feedAcc_.midiActivity = midi_.out().activity();
@@ -1051,11 +1058,13 @@ void Engine::stepMaster() noexcept
     }
     transport_.renderClick(ctx_, b);
     mixer_.processMaster(b, hooks_);
+    masterMeter_.tap(mix::MeterTap::PreFilter, b.master.l, b.master.r, kBlockFrames);
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
     // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
     afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
     if (! afsOnMain12_)
         afs_.processMaster(b);
+    masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
 }
 
 void Engine::stepOutputs() noexcept
@@ -1072,6 +1081,7 @@ void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
     outputs_.output(b);
+    masterMeter_.output(b.port[0], b.port[1], kBlockFrames, transport_.playing()); // MAIN OUT as the device gets it
     if (trackTap_ != nullptr)
     {
         bool silent = false;

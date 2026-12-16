@@ -149,6 +149,7 @@ enum class ControlId : std::uint8_t
     MotionLive,           // a = track, b = scene, value = the ParamId being recorded (its lane rests), flag = on
     MotionTakeOver,       // a = track, value = the ParamId taken over with REC off (its lane rests this pass), flag = on
     PatternMasks,         // a = scene, b = pattern, flag = the solo mask (else the mute mask), value = the mask
+    MasterMeter,          // MASTER METER: a = mix::MasterMeterField, value
     Count
 };
 

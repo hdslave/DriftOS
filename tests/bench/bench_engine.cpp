@@ -43,6 +43,10 @@
 //   mixer_partial_ramps        the second block of a 100-frame fader ramp on all 16 tracks
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
+//   engine_master_meter        engine_empty with MASTER METER measuring (its page open): the three taps' ballistics,
+//                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
+//   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
+//                              on a unit)
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
@@ -60,6 +64,7 @@
 #include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
+#include "engine/mix/MasterMeter.h"
 #include "engine/mix/Ramps.h"
 #include "engine/mix/StripKernels.h"
 #include "engine/mod/ModMatrix.h"
@@ -1139,6 +1144,37 @@ BENCH(engine_afs_master_loop, 18000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(engine_master_meter, 40000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->masterMeter().setField(engine::mix::MasterMeterField::Active, 1.0f);
+    Io io;
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(master_meter_block, 25000)
+{
+    engine::mix::MasterMeter m;
+    m.prepare(base::kEngineRate);
+    m.setField(engine::mix::MasterMeterField::Active, 1.0f);
+    std::array<float, engine::kBlockFrames> l {}, r {};
+    for (int i = 0; i < engine::kBlockFrames; ++i)
+    {
+        l[static_cast<std::size_t>(i)] = 0.5f * std::sin(0.07f * static_cast<float>(i));
+        r[static_cast<std::size_t>(i)] = 0.4f * std::sin(0.11f * static_cast<float>(i));
+    }
+    state.run([&] {
+        m.tap(engine::mix::MeterTap::PreFilter, l.data(), r.data(), engine::kBlockFrames);
+        m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
+        m.output(l.data(), r.data(), engine::kBlockFrames, true);
+        bench::clobberMemory();
     });
 }
 

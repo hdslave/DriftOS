@@ -1,0 +1,277 @@
+// MASTER METER (engine/mix/MasterMeter.h, gui/screens/mixer/MasterMeterScreen.cpp): the view "meter.master", the
+// meter.* knobs and the meter.* commands.
+//
+//   meter.target, meter.ceiling, meter.time, meter.range, meter.hold, meter.measure
+//                      the page's knobs (gui/screens/mixer/MasterMeterParams.h), kept in the settings file; PEAK HOLD
+//                      and MEASURE reach the engine (MasterMeterField::HoldSeconds, PlayingOnly)
+//   meter.keepAlive    (command) the page is open (it sends one every 250 ms): the engine measures while they keep
+//                      coming and stops a second after the last (MasterMeterField::Active; the program values stay)
+//   meter.reset        (command) RESET: the program values (INTEGRATED, LOUDNESS RANGE, the maxima, OVERS, held peaks)
+//                      and the history
+//   meter.pause        (command) PAUSE: the program values stop growing (the level meters keep moving)
+//
+// The engine sends its 100 ms loudness steps in a ring of the last 16 (MasterMeterFeed::recent*); this part keeps the
+// last 5 minutes of them for the graph and the SHORT TERM distribution since RESET.
+#include "app/EngineHost.h"
+#include "app/SettingsValues.h"
+#include "app/UiRouter.h"
+#include "app/views/frame/FrameParts.h"
+#include "engine/Engine.h"
+#include "engine/mix/MasterMeter.h"
+#include "gui/screens/mixer/MasterMeterParams.h"
+#include "gui/screens/mixer/MasterMeterView.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace app::frame
+{
+namespace
+{
+using engine::mix::MasterMeterFeed;
+using engine::mix::MasterMeterField;
+using View = gui::screens::MasterMeterView;
+
+constexpr double kAliveMs = 1000;   // the engine stops this long after the page's last keepalive
+constexpr double kRepeatMs = 500;   // the engine's settings again this often while the page is open (a restart)
+constexpr int kHistorySteps = 3000; // 5 minutes of 100 ms steps
+constexpr double kStepSeconds = 0.1;
+
+float db(float linear) noexcept
+{
+    return linear > 1e-6f ? 20.0f * std::log10(linear) : View::kNone;
+}
+
+// The meter.* knobs: the column specs are the GUI's; the values are preferences in the settings file.
+class MeterValues final : public gui::ParamSource
+{
+public:
+    explicit MeterValues(AppContext& ctx) : ctx_(ctx)
+    {
+        const auto params = gui::screens::meterParams();
+        for (std::size_t i = 0; i < params.size() && i < values_.size(); ++i)
+        {
+            values_[i] = params[i].defaultValue;
+            if (ctx_.settings == nullptr)
+                continue;
+            const auto t = ctx_.settings->text(params[i].key);
+            float v = 0;
+            if (! t.empty() && std::from_chars(t.data(), t.data() + t.size(), v).ec == std::errc {})
+                values_[i] = params[i].column.clamp(v);
+        }
+    }
+    const gui::ColumnSpec* spec(std::string_view key) const override { return gui::screens::meterColumn(key); }
+    float get(std::string_view key, std::uint16_t) const override
+    {
+        const int i = index(key);
+        return i < 0 ? 0.0f : values_[static_cast<std::size_t>(i)];
+    }
+    void set(std::string_view key, std::uint16_t, float value) override
+    {
+        const int i = index(key);
+        if (i < 0)
+            return;
+        const auto& p = gui::screens::meterParams()[static_cast<std::size_t>(i)];
+        const float v = p.column.clamp(std::round(value));
+        values_[static_cast<std::size_t>(i)] = v;
+        ++changes_;
+        if (ctx_.settings != nullptr)
+        {
+            char buf[24];
+            std::snprintf(buf, sizeof buf, "%g", static_cast<double>(v));
+            ctx_.settings->setText(p.key, buf);
+        }
+    }
+    std::uint64_t changes() const noexcept { return changes_; }
+
+private:
+    static int index(std::string_view key) noexcept
+    {
+        const auto params = gui::screens::meterParams();
+        for (std::size_t i = 0; i < params.size(); ++i)
+            if (params[i].key == key)
+                return static_cast<int>(i);
+        return -1;
+    }
+    AppContext& ctx_;
+    std::array<float, 8> values_ {};
+    std::uint64_t changes_ = 0;
+};
+
+struct MeterPart
+{
+    explicit MeterPart(AppContext& c) :
+        ctx(c), values(c), momentary(kHistorySteps, View::kNone), shortTerm(kHistorySteps, View::kNone)
+    {
+        view.historyMomentary = momentary.data();
+        view.historyShortTerm = shortTerm.data();
+        view.historyCapacity = kHistorySteps;
+    }
+
+    bool command(const gui::UiCommand& c)
+    {
+        if (c.id == "meter.keepAlive")
+            aliveAt = now;
+        else if (c.id == "meter.reset")
+            post(MasterMeterField::Reset, 1.0f);
+        else if (c.id == "meter.pause")
+            post(MasterMeterField::Pause, last.paused ? 0.0f : 1.0f);
+        else
+            return false;
+        return true;
+    }
+
+    void frame(double nowMs)
+    {
+        now = nowMs;
+        if (ctx.engine == nullptr)
+            return;
+        const bool open = nowMs - aliveAt < kAliveMs;
+        if (open && (! running || nowMs - postedAt >= kRepeatMs || values.changes() != postedChanges))
+        {
+            post(MasterMeterField::Active, 1.0f);
+            post(MasterMeterField::HoldSeconds, gui::screens::meterHoldSeconds(values.get("meter.hold", 0)));
+            post(MasterMeterField::PlayingOnly, values.get("meter.measure", 0) >= 0.5f ? 1.0f : 0.0f);
+            postedAt = nowMs;
+            postedChanges = values.changes();
+            running = true;
+        }
+        else if (! open && running)
+        {
+            post(MasterMeterField::Active, 0.0f);
+            running = false;
+        }
+        if (! open)
+        {
+            view.live = false;
+            return;
+        }
+        const auto f = ctx.engine->feed();
+        const auto& m = f.meter;
+        last = m;
+        follow(m);
+        fill(m);
+    }
+
+    void post(MasterMeterField field, float v)
+    {
+        if (ctx.engine != nullptr)
+            ctx.engine->bridge().control(engine::bridge::ControlId::MasterMeter, v, false, static_cast<int>(field));
+    }
+
+    // The engine's new steps into the history and the distribution (RESET clears both).
+    void follow(const MasterMeterFeed& m)
+    {
+        if (m.resets != resets)
+        {
+            resets = m.resets;
+            std::fill(momentary.begin(), momentary.end(), View::kNone);
+            std::fill(shortTerm.begin(), shortTerm.end(), View::kNone);
+            view.historyCount = view.historyHead = 0;
+            view.distribution = {};
+            view.distributionMax = 0;
+            steps = 0;
+        }
+        if (m.steps < steps) // a restarted engine
+            steps = 0;
+        // Only the last kRecent steps are in the feed; any older ones were missed (a stalled UI) and are skipped.
+        constexpr auto recent = static_cast<std::uint32_t>(MasterMeterFeed::kRecent);
+        const std::uint32_t from = std::max(steps, m.steps > recent ? m.steps - recent : 0u);
+        for (std::uint32_t s = from; s < m.steps; ++s)
+        {
+            const auto at = static_cast<std::size_t>(s % recent);
+            add(m.recentMomentary[at], m.recentShortTerm[at]);
+        }
+        steps = m.steps;
+    }
+
+    void add(float mom, float st)
+    {
+        const auto i = static_cast<std::size_t>(view.historyHead);
+        momentary[i] = mom;
+        shortTerm[i] = st;
+        view.historyHead = (view.historyHead + 1) % kHistorySteps;
+        view.historyCount = std::min(view.historyCount + 1, kHistorySteps);
+        if (st > View::kDistributionLow && st < 0.0f)
+        {
+            const auto b = static_cast<std::size_t>(
+                std::clamp(static_cast<int>(st - View::kDistributionLow), 0, View::kDistributionBins - 1));
+            view.distributionMax = std::max(view.distributionMax, ++view.distribution[b]);
+        }
+    }
+
+    void fill(const MasterMeterFeed& m)
+    {
+        view.live = m.active;
+        view.accumulating = m.accumulating;
+        view.paused = m.paused;
+        for (int t = 0; t < View::kTaps; ++t)
+        {
+            auto& tap = view.taps[static_cast<std::size_t>(t)];
+            for (int c = 0; c < 2; ++c)
+            {
+                tap.peakDb[c] = db(m.peak[t][c]);
+                tap.holdDb[c] = db(m.hold[t][c]);
+                tap.rmsDb[c] = db(m.rms[t][c]);
+                tap.maxDb[c] = db(m.max[t][c]);
+                tap.clip[c] = (m.clip >> (2 * t + c) & 1u) != 0;
+            }
+        }
+        view.truePeakDb[0] = db(m.truePeak[0]);
+        view.truePeakDb[1] = db(m.truePeak[1]);
+        view.truePeakMaxDb = db(m.truePeakMax);
+        view.overs = m.overs;
+        view.correlation = m.correlation;
+        view.correlationValid = m.correlationValid;
+        const auto lufs = [](float v) noexcept { return v <= -70.0f ? View::kNone : v; };
+        view.momentary = lufs(m.momentary);
+        view.shortTerm = lufs(m.shortTerm);
+        view.integrated = lufs(m.integrated);
+        view.momentaryMax = lufs(m.momentaryMax);
+        view.shortTermMax = lufs(m.shortTermMax);
+        view.range = m.range;
+        view.rangeValid = m.rangeValid;
+        view.filter = static_cast<View::Filter>(m.filterPoint);
+        view.filterTrack = m.filterTrack + 1;
+        // What a stage does to the level: the RMS of both channels after it against before it.
+        const auto both = [&m](int t) noexcept {
+            const float l = m.rms[t][0], r = m.rms[t][1];
+            return std::sqrt(0.5f * (l * l + r * r));
+        };
+        const float pre = both(0), post = both(1), out = both(2);
+        constexpr float kAudible = 1e-4f; // −80 dBFS: quieter, a difference means nothing
+        view.filterDeltaValid = view.filter == View::Filter::Master && pre > kAudible && post > 1e-6f;
+        view.filterDeltaDb = view.filterDeltaValid ? 20.0f * std::log10(post / pre) : 0.0f;
+        view.outputDeltaValid = post > kAudible && out > 1e-6f;
+        view.outputDeltaDb = view.outputDeltaValid ? 20.0f * std::log10(out / post) : 0.0f;
+        view.programSeconds = static_cast<double>(m.steps) * kStepSeconds;
+        ++view.serial; // the level meters move every frame
+    }
+
+    AppContext& ctx;
+    MeterValues values;
+    View view;
+    std::vector<float> momentary, shortTerm;
+    MasterMeterFeed last {};
+    std::uint32_t steps = 0, resets = 0;
+    double now = 0, aliveAt = -1e18, postedAt = -1e18;
+    std::uint64_t postedChanges = 0;
+    bool running = false;
+};
+} // namespace
+
+void registerMasterMeterViews(UiRouter& r, AppContext& context)
+{
+    auto part = std::make_shared<MeterPart>(context);
+    r.addValues("meter.", &part->values);
+    r.addCommand("meter.", [part](const gui::UiCommand& c) { return part->command(c); });
+    r.addView(gui::screens::kMasterMeterView, [part] { return static_cast<const void*>(&part->view); });
+    r.addFrame([part](double nowMs) { part->frame(nowMs); });
+}
+} // namespace app::frame

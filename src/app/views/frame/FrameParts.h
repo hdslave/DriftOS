@@ -13,5 +13,6 @@ void registerProjectViews(UiRouter&, AppContext&);
 void registerRenderViews(UiRouter&, AppContext&);
 void registerXyFxViews(UiRouter&, AppContext&); // XY FX (freesp16)
 void registerXfaderViews(UiRouter&, AppContext&); // XFADER (freesp16)
+void registerMasterMeterViews(UiRouter&, AppContext&); // MASTER METER: view meter.master, meter.* commands
 } // namespace frame
 } // namespace app

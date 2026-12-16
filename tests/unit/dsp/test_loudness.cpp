@@ -1,0 +1,187 @@
+// Loudness and true peak (dsp/Loudness.h) against ITU-R BS.1770-5's 48 kHz tables and the test signals of EBU Tech
+// 3341 (loudness) and Tech 3342 (loudness range), with their tolerances.
+#include "dsp/Loudness.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <cmath>
+#include <vector>
+
+namespace L = dsp::loudness;
+
+namespace
+{
+constexpr double kPi = 3.14159265358979323846;
+
+// A 1 kHz sine at `dbfs` peak on both channels, as K-weighted energy over `seconds` (the first half second skipped:
+// the filter's start).
+double sineLufs(double fs, double dbfs, double seconds)
+{
+    L::KFilter left, right;
+    left.setup(L::kWeighting(fs));
+    right.setup(L::kWeighting(fs));
+    const double amp = std::pow(10.0, dbfs / 20.0);
+    const int n = static_cast<int>(seconds * fs);
+    const int skip = static_cast<int>(0.5 * fs);
+    std::vector<float> x(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i)
+        x[static_cast<std::size_t>(i)] = static_cast<float>(amp * std::sin(2.0 * kPi * 1000.0 * i / fs));
+    left.sumSquares(x.data(), skip);
+    right.sumSquares(x.data(), skip);
+    const double e = left.sumSquares(x.data() + skip, n - skip) + right.sumSquares(x.data() + skip, n - skip);
+    return L::lufs(e / (n - skip));
+}
+
+// A program of (seconds, LUFS) segments as 100 ms steps; the 400 ms gating blocks (BS.1770: 75 % overlap) into
+// `blocks` and the 3 s short-term values (every 100 ms, Tech 3342) into `shortTerm`.
+using Parts = std::vector<std::pair<double, double>>;
+void program(const Parts& parts, L::LoudnessHistogram& blocks,
+             L::LoudnessHistogram& shortTerm)
+{
+    std::vector<double> steps;
+    for (const auto& [seconds, level] : parts)
+        for (int i = 0; i < static_cast<int>(std::lround(seconds * 10)); ++i)
+            steps.push_back(L::energyOf(level));
+    for (std::size_t i = 0; i < steps.size(); ++i)
+    {
+        const auto mean = [&](std::size_t n) {
+            double e = 0;
+            for (std::size_t k = i + 1 - n; k <= i; ++k)
+                e += steps[k];
+            return e / static_cast<double>(n);
+        };
+        if (i + 1 >= 4)
+            blocks.add(mean(4));
+        if (i + 1 >= 30)
+            shortTerm.add(mean(30));
+    }
+}
+} // namespace
+
+TEST_CASE("loudness: K-weighting at 48 kHz is BS.1770's Tables 1 and 2", "[loudness]")
+{
+    const auto k = L::kWeighting(48000.0);
+    CHECK(k.shelf.b0 == Catch::Approx(1.53512485958697).margin(1e-9));
+    CHECK(k.shelf.b1 == Catch::Approx(-2.69169618940638).margin(1e-9));
+    CHECK(k.shelf.b2 == Catch::Approx(1.19839281085285).margin(1e-9));
+    CHECK(k.shelf.a1 == Catch::Approx(-1.69065929318241).margin(1e-9));
+    CHECK(k.shelf.a2 == Catch::Approx(0.73248077421585).margin(1e-9));
+    CHECK(k.highpass.b0 == 1.0);
+    CHECK(k.highpass.b1 == -2.0);
+    CHECK(k.highpass.b2 == 1.0);
+    CHECK(k.highpass.a1 == Catch::Approx(-1.99004745483398).margin(1e-9));
+    CHECK(k.highpass.a2 == Catch::Approx(0.99007225036621).margin(1e-9));
+}
+
+TEST_CASE("loudness: a stereo 1 kHz sine reads its level in LUFS (Tech 3341 cases 1 and 2)", "[loudness]")
+{
+    for (const double fs : {44100.0, 48000.0})
+    {
+        CHECK(sineLufs(fs, -23.0, 5.0) == Catch::Approx(-23.0).margin(0.1));
+        CHECK(sineLufs(fs, -33.0, 5.0) == Catch::Approx(-33.0).margin(0.1));
+    }
+    CHECK(L::lufs(0.0) == static_cast<double>(L::kSilenceLufs));
+    CHECK(L::lufs(L::energyOf(-18.25)) == Catch::Approx(-18.25).margin(1e-9));
+}
+
+TEST_CASE("loudness: the gates of the integrated loudness (Tech 3341 cases 3 and 4)", "[loudness]")
+{
+    L::LoudnessHistogram blocks, st;
+    blocks.allocate();
+    st.allocate();
+    program({{10, -36}, {60, -23}, {10, -36}}, blocks, st);
+    CHECK(blocks.gated(L::kIntegratedGateLu) == Catch::Approx(-23.0).margin(0.1));
+    // Without the relative gate the quiet parts pull it down (the check above tests the gate, not the mean).
+    CHECK(blocks.gated(-200.0) < -23.5);
+
+    blocks.clear();
+    st.clear();
+    program({{10, -72}, {10, -36}, {60, -23}, {10, -36}, {10, -72}}, blocks, st);
+    CHECK(blocks.gated(L::kIntegratedGateLu) == Catch::Approx(-23.0).margin(0.1));
+    blocks.clear();
+    CHECK(blocks.count() == 0);
+    CHECK(blocks.gated(L::kIntegratedGateLu) == static_cast<double>(L::kSilenceLufs));
+    program({{5, -80}}, blocks, st); // below the absolute gate: nothing counts
+    CHECK(blocks.count() == 0);
+}
+
+TEST_CASE("loudness: the loudness range (Tech 3342 cases 1 to 4)", "[loudness]")
+{
+    struct Case
+    {
+        Parts parts;
+        double lra;
+    };
+    const Case cases[] = {{{{20, -20}, {20, -30}}, 10.0},
+                          {{{20, -20}, {20, -15}}, 5.0},
+                          {{{20, -40}, {20, -20}}, 20.0},
+                          {{{20, -50}, {20, -35}, {20, -20}, {20, -35}, {20, -50}}, 15.0}};
+    for (const auto& c : cases)
+    {
+        L::LoudnessHistogram blocks, st;
+        blocks.allocate();
+        st.allocate();
+        program(c.parts, blocks, st);
+        double low = 0, high = 0;
+        REQUIRE(st.percentiles(L::kRangeGateLu, low, high));
+        CHECK(high - low == Catch::Approx(c.lra).margin(1.0));
+    }
+    // A part 40 LU down is gated out; without the relative gate it would stretch the range (so the gate is what the
+    // cases above rely on).
+    L::LoudnessHistogram blocks, st;
+    blocks.allocate();
+    st.allocate();
+    program({{20, -60}, {20, -20}}, blocks, st);
+    double low = 0, high = 0;
+    REQUIRE(st.percentiles(L::kRangeGateLu, low, high));
+    CHECK(high - low < 3.0); // −60 is more than 20 LU below: gated out (the 3 s windows across the step remain)
+    REQUIRE(st.percentiles(-200.0, low, high));
+    CHECK(high - low > 30.0);
+}
+
+TEST_CASE("loudness: true peak finds the peak between the samples", "[loudness][truepeak]")
+{
+    // A sine at fs/4 sampled 45° off its peaks: every sample is ±0.7071 (−3.01 dBFS), the waveform reaches 1.0.
+    L::TruePeak tp;
+    std::vector<float> x(4096);
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(std::sin(2.0 * kPi * static_cast<double>(i) / 4.0 + kPi / 4.0));
+    tp.process(x.data(), 64); // the filter's start
+    const float peak = tp.process(x.data() + 64, static_cast<int>(x.size()) - 64);
+    const double db = 20.0 * std::log10(static_cast<double>(peak));
+    // Tech 3341's true-peak tolerance: +0.2 / −0.4 dB.
+    CHECK(db > -0.4);
+    CHECK(db < 0.2);
+    float samplePeak = 0;
+    for (const float v : x)
+        samplePeak = std::max(samplePeak, std::abs(v));
+    CHECK(20.0 * std::log10(static_cast<double>(samplePeak)) == Catch::Approx(-3.01).margin(0.01));
+
+    // The same sine through its own peaks (phase 0 of cos): the samples hold the peak, the estimate agrees.
+    tp.reset();
+    for (std::size_t i = 0; i < x.size(); ++i)
+        x[i] = static_cast<float>(0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / 4.0));
+    tp.process(x.data(), 64);
+    const float halfPeak = tp.process(x.data() + 64, static_cast<int>(x.size()) - 64);
+    const double half = 20.0 * std::log10(static_cast<double>(halfPeak));
+    CHECK(half > -6.02 - 0.4);
+    CHECK(half < -6.02 + 0.2);
+
+    tp.reset();
+    const std::vector<float> silence(256, 0.0f);
+    CHECK(tp.process(silence.data(), 256) == 0.0f);
+}
+
+TEST_CASE("loudness: the K-filter state does not decay into denormals", "[loudness]")
+{
+    L::KFilter f;
+    f.setup(L::kWeighting(44100.0));
+    std::vector<float> x(64, 0.0f);
+    x[0] = 1.0f;
+    f.sumSquares(x.data(), 64);
+    x[0] = 0.0f;
+    double last = 1.0;
+    for (int i = 0; i < 100000; ++i)
+        last = f.sumSquares(x.data(), 64);
+    CHECK(last == 0.0);
+}
