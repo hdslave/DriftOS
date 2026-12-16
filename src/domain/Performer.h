@@ -116,6 +116,12 @@ public:
     // Suppress new pad notes when the surface uses the pads for PATTERN or a screen captures them.
     void setPadsSilent(bool silent) noexcept;
     bool padsSilent() const noexcept { return silent_; }
+    // The engine takes the pad mode and the silence in one message. While a hold is open, setPadMode and setPadsSilent
+    // only note the change and the last release posts the pair once: the surface holds it while it works out both
+    // for one event, so the engine never applies a new mode with the old silence (a TRACK mode that sounds on its way
+    // to TRACK MODE SILENT, if the audio thread drained the queue between two messages or the second did not fit).
+    void holdPadState() noexcept { ++padStateHolds_; }
+    void releasePadState() noexcept;
     int selected() const noexcept { return selected_; }
 
     // ---- transport ----
@@ -240,6 +246,9 @@ private:
     static std::array<std::uint8_t, 128> identityPressure() noexcept;
     PadMode mode_ = PadMode::Play;
     bool direct_ = false, silent_ = false;
+    int padStateHolds_ = 0;
+    bool padStatePending_ = false; // a change made while held, posted by the last release
+    void postPadState() noexcept;
     int selected_ = 0;
     bool shift_ = false;
     TransportState state_ = TransportState::Stopped;

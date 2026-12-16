@@ -873,6 +873,107 @@ TEST_CASE("TRACK MODE SILENT: the fast path's pads are silent in TRACK mode but 
     pad(2, false);
 }
 
+TEST_CASE("TRACK MODE SILENT: a mode switch reaches the engine with its silence in one message", "[track-select]")
+{
+    // The engine can apply the messages of one event across two blocks; here the queue has room for one message
+    // only, so a mode posted with the old silence would be all the engine gets.
+    Rig r;
+    r.silent();
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(true);
+    const auto pad = [&](int n, bool down) {
+        if (down)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        else
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(down ? Kind::Press : Kind::Release, hal::pad(n), down ? 100 : 0, hal::kSourcePanel);
+    };
+    constexpr int kDrainBlocks = static_cast<int>(engine::bridge::EngineBridge::kMsgCapacity) /
+                                     engine::bridge::EngineBridge::kMaxPerBlock + 2;
+    const auto leaveOnePlace = [&] {
+        runBlocks(*r.engine, kDrainBlocks);
+        const auto again = [&] {
+            return r.bridge.control(engine::bridge::ControlId::PadMode, static_cast<float>(r.perf.padMode()),
+                                    r.perf.padsSilent()); // the state the engine has: no change
+        };
+        int places = 0;
+        while (again())
+            ++places;
+        runBlocks(*r.engine, kDrainBlocks);
+        for (int i = 1; i < places; ++i)
+            REQUIRE(again());
+        return r.bridge.dropped();
+    };
+    r.tap(Control::PadModeTrack);
+    REQUIRE(r.router.pads().mode() == PadMode::Track);
+    REQUIRE(r.perf.padsSilent());
+
+    SECTION("MUTE released after a solo returns to TRACK mode, silent")
+    {
+        r.press(Control::PadModeMute);
+        pad(6, true); // a solo: the release restores the mode the press found
+        pad(6, false);
+        CHECK_FALSE(r.perf.padsSilent());
+        const auto dropped = leaveOnePlace();
+        r.release(Control::PadModeMute);
+        CHECK(r.router.pads().mode() == PadMode::Track);
+        CHECK(r.perf.padsSilent());
+        CHECK(r.bridge.dropped() == dropped);
+        runBlocks(*r.engine, kDrainBlocks);
+        pad(4, true);
+        CHECK(padEvents(r) == 0);
+        pad(4, false);
+    }
+    SECTION("SCALE turned off returns to TRACK mode, silent")
+    {
+        r.tap(Control::PadModeScale);
+        CHECK_FALSE(r.perf.padsSilent());
+        const auto dropped = leaveOnePlace();
+        r.tap(Control::PadModeScale);
+        CHECK(r.router.pads().mode() == PadMode::Track);
+        CHECK(r.perf.padsSilent());
+        CHECK(r.bridge.dropped() == dropped);
+        runBlocks(*r.engine, kDrainBlocks);
+        pad(4, true);
+        CHECK(padEvents(r) == 0);
+        pad(4, false);
+    }
+    SECTION("OVER 1sec: SCALE held off returns to TRACK mode, silent, at the frame the hold time ends")
+    {
+        auto o = r.router.options();
+        o.modeHoldMs = 1000;
+        r.router.setOptions(o);
+        r.press(Control::PadModeScale);
+        r.router.frame(r.now += 1000);
+        r.release(Control::PadModeScale);
+        REQUIRE(r.router.pads().mode() == PadMode::Scale);
+        CHECK_FALSE(r.perf.padsSilent());
+        const auto dropped = leaveOnePlace();
+        r.press(Control::PadModeScale);
+        r.router.frame(r.now += 1000);
+        CHECK(r.router.pads().mode() == PadMode::Track);
+        CHECK(r.perf.padsSilent());
+        CHECK(r.bridge.dropped() == dropped);
+        r.release(Control::PadModeScale);
+        runBlocks(*r.engine, kDrainBlocks);
+        pad(4, true);
+        CHECK(padEvents(r) == 0);
+        pad(4, false);
+    }
+    SECTION("TRACK turned off: PLAY sounds")
+    {
+        const auto dropped = leaveOnePlace();
+        r.tap(Control::PadModeTrack);
+        CHECK(r.router.pads().mode() == PadMode::Play);
+        CHECK_FALSE(r.perf.padsSilent());
+        CHECK(r.bridge.dropped() == dropped);
+        runBlocks(*r.engine, kDrainBlocks);
+        pad(4, true);
+        CHECK(r.playedTracks() == std::vector<int> {3});
+        pad(4, false);
+    }
+}
+
 TEST_CASE("TRACK MODE back to STANDARD during a TRACK hold ends the hold", "[track-select]")
 {
     Rig r;

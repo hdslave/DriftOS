@@ -204,8 +204,7 @@ void Performer::padRelease(int pad) noexcept
 void Performer::setPadMode(PadMode m) noexcept
 {
     mode_ = m;
-    if (bridge_ != nullptr)
-        bridge_->control(ControlId::PadMode, static_cast<float>(m), silent_);
+    postPadState();
 }
 
 void Performer::setPadsSilent(bool silent) noexcept
@@ -213,7 +212,26 @@ void Performer::setPadsSilent(bool silent) noexcept
     if (silent == silent_)
         return;
     silent_ = silent;
-    setPadMode(mode_);
+    postPadState();
+}
+
+void Performer::postPadState() noexcept
+{
+    if (padStateHolds_ > 0)
+    {
+        padStatePending_ = true;
+        return;
+    }
+    if (bridge_ != nullptr)
+        bridge_->control(ControlId::PadMode, static_cast<float>(mode_), silent_);
+}
+
+void Performer::releasePadState() noexcept
+{
+    if (padStateHolds_ <= 0 || --padStateHolds_ > 0 || ! padStatePending_)
+        return;
+    padStatePending_ = false;
+    postPadState();
 }
 
 void Performer::setSelected(int track) noexcept
