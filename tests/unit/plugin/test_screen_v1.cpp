@@ -90,6 +90,22 @@ TEST_CASE("screen v1: the fixed canvas at v2's cadence, a changed render is the 
     CHECK(h.inst->hostThreadViolations() == 0);
 }
 
+TEST_CASE("plug-in canvas: at most one render every 33 ms on every platform", "[plugin][screen][cadence]")
+{
+    // The unit's CPU sets the cadence (about 30 frames a second); the desktop builds share it.
+    Hosted h(screen1Fixture(), "test.screen1");
+    auto& fx = info(*h.inst);
+    fx.reset();
+    PluginScreen screen(*h.inst);
+    REQUIRE(screen.open());
+    REQUIRE(screen.frame(1000).size() == 1);
+    CHECK(fx.renders == 1);
+    CHECK(screen.frame(1032).empty());
+    CHECK(fx.renders == 1);
+    CHECK(screen.frame(1033).empty());
+    CHECK(fx.renders == 2);
+}
+
 TEST_CASE("screen v1: input, and the values the plug-in changes on its own screen", "[plugin][screen][v1]")
 {
     Hosted h(screen1Fixture(), "test.screen1");

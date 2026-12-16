@@ -23,7 +23,7 @@ namespace plugin::clap
 class PluginScreen
 {
 public:
-    static constexpr std::uint32_t kMinFrameMs = 16;
+    static constexpr std::uint32_t kMinFrameMs = 33;
     static constexpr std::uint32_t kLoadedFrameMs = 100;
     static constexpr std::uint16_t kMinSide = 32;
 
