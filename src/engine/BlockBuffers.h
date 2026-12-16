@@ -43,8 +43,10 @@ struct BlockBuffers
             bool has = false;                // a queued switch lands inside this block
             std::uint8_t frame = 0;          // 0 … kBlockFrames − 1
             double ppq = 0.0;
+            double barBpm = 0.0; // the bars' tempo from it (SCENE BPM, an arrangement row's; Engine); 0 = none
         } boundary;
         double nextSwitchPpq = std::numeric_limits<double>::infinity(); // a queued switch beyond this block
+        double nextSwitchBarBpm = 0.0; // the bars' tempo that switch sets (its SCENE BPM; Engine); 0 = unchanged
         bool preCount = false;               // recording pre-count running (the transport plays no pattern)
         bool sceneChanged = false;           // the scene changed at the start or at the boundary of this block
     } timing;

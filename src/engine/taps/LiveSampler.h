@@ -16,6 +16,9 @@
 //                              LoopPending + a boundary → one On of the track at that frame with the locks START = LOOP
 //                              START = margin + nudge, LENGTH = the take, LOOP on, PITCH 0, STRETCH off, REVERSE off
 //                              (the take buffer starts one beat — `margin` — before the window) → Looping.
+//                              PLAY (a restart, a MIDI Continue) while Looping → LoopPending: a loop that played
+//                              on through a STOP that cut no loops or a pause starts again on the first boundary, in
+//                              time with the bars. A STOP that cuts loops sends it there at once (stopPlayback).
 //   afterWrite(head)           after the ring write: Recording and head ≥ end → Done (the window is complete) and
 //                              its FinishedTake record in the status, from which the services build the take buffer a
 //                              beat later (its trailing margin). arm() in that beat (REC again) leaves the record, so
@@ -107,7 +110,9 @@ public:
     // id: the app's number for this REC, echoed in CaptureStatus liveArmAck whether the arm is taken or refused.
     void arm(int scene, int track, std::uint32_t id = 0) noexcept;
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
-    void stopPlayback() noexcept; // restart a playing take on the next boundary
+    // The engine on a STOP that cuts loops, and schedule() on PLAY while Looping: Looping → LoopPending (the loop
+    // starts again on the first boundary once playing); an overdub still capturing is cancelled, a finished one kept.
+    void stopPlayback() noexcept;
     void setNudge(std::int32_t frames) noexcept;
     void setOverdub(bool on, int scene, int track) noexcept;
     bool capturingOverdub() const noexcept
@@ -121,12 +126,15 @@ public:
     // ---- before the PerfStage and the router ----
     // frame = boundaryFrame() of this block (−1 none); head = ring head at the block start; latency = frames the source
     // lags the transport (SMP-027). router null = no loop trigger (tests).
+    // forwardBpm: the bars' tempo a forward take starting in this block lasts at (> 0 when a switch here sets one:
+    // BlockBuffers::Timing::Boundary::barBpm); 0 = ctx.barTempo(). RETRO's window is history: ctx's.
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
-                  CaptureStatus* status, double gridPpq = -1.0) noexcept;
+                  CaptureStatus* status, double gridPpq = -1.0, double forwardBpm = 0.0) noexcept;
     // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength /
     // liveNextBars). frame = scheduled frame this block, or -1 to predict from boundaryPpq.
+    // nextBpm: the bars' tempo from that boundary on (> 0 when a switch there sets one); 0 = ctx.barTempo().
     void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                     CaptureStatus* status, int frame = -1) const noexcept;
+                     CaptureStatus* status, int frame = -1, double nextBpm = 0.0) const noexcept;
     // ---- after the ring write ----
     void afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept;
 

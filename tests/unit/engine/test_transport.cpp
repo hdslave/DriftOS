@@ -361,12 +361,15 @@ TEST_CASE("transport.sync: a bar lasts at the followed tempo the hook names, wit
     CHECK(c.barBpm == 100.0);
     t.setNudge(0, 0.03f);
     t.setCorrection(&Hook::fn, &hook);
+    CHECK(t.barBpmAt(90.0) == 90.0); // nothing followed yet: a SCENE BPM would set the bars' tempo
+    CHECK(t.barBpmAt(1000.0) == model::musictime::kMaxBpm); // as SetTempo clamps it
     hook.bpm = 122.4; // 120 steered 2 % ahead to catch up with the clock
     hook.tempo = 120.0;
     c = block(t);
     CHECK(c.bpm == 122.4);
     CHECK(c.barBpm == 120.0);
     CHECK(t.barBpm() == 120.0);
+    CHECK(t.barBpmAt(90.0) == 120.0); // the followed clock's bars win
     hook.bpm = 117.6; // a block that names no tempo (a lost clock keeps its rate): the last one stays
     hook.tempo = 0.0;
     c = block(t);

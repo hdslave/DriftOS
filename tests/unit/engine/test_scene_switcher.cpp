@@ -172,8 +172,11 @@ TEST_CASE("scene.switch.bpm: a scene with BPM 90 sets the tempo at the boundary 
     r.sw.setSceneBpm(1, 90.0f);
     r.clock.play();
     r.runUntilPpq(1.0);
+    CHECK(r.sw.queuedSceneBpm() == 0.0f); // nothing queued
     r.sw.request(1, 0);
+    CHECK(r.sw.queuedSceneBpm() == 90.0f); // what the switch will send (a take armed for it lasts its bars at it)
     REQUIRE(r.runUntilSwitch());
+    CHECK(r.sw.queuedSceneBpm() == 0.0f);
     CHECK(r.lastSwitchFrame == frameOf(4.0, 120.0));
     CHECK(r.timing.sceneChanged);
     REQUIRE(r.transport.commands.size() == 1);
@@ -185,17 +188,20 @@ TEST_CASE("scene.switch.bpm: a scene with BPM 90 sets the tempo at the boundary 
 
     // Back to scene 1 (no BPM): the running tempo stays.
     r.sw.request(0, 0);
+    CHECK(r.sw.queuedSceneBpm() == 0.0f);
     REQUIRE(r.runUntilSwitch());
     CHECK(r.transport.commands.size() == 1);
 
     // IGNORE / ASK (follow off): no tempo, unless the request carries "apply" (the ASK popup answered yes).
     r.sw.setFollowSceneBpm(false);
     r.sw.request(1, 0);
+    CHECK(r.sw.queuedSceneBpm() == 0.0f);
     REQUIRE(r.runUntilSwitch());
     CHECK(r.transport.commands.size() == 1);
     r.sw.request(0, 0);
     REQUIRE(r.runUntilSwitch());
     r.sw.applyQueue(static_cast<float>(1 * engine::seq::kPatterns + 0 + engine::seq::kQueueApplyBpm));
+    CHECK(r.sw.queuedSceneBpm() == 90.0f);
     REQUIRE(r.runUntilSwitch());
     REQUIRE(r.transport.commands.size() == 2);
     CHECK(r.transport.commands[1].value == Catch::Approx(90.0));

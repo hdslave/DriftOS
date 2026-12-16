@@ -276,8 +276,18 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                              .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
         return tr.playback.sample == id;
     }
-    // Not saved yet, and still on its track (or on its way there).
-    bool unsaved(const Take& t) const { return t.sample.empty() || plays(t.scene, t.track, t.sample); }
+    // Not saved yet: still on its track, or on its way there (its file loading onto the track). A load that another
+    // choice of the track superseded never arrives, so that take no longer holds the slot or the project.
+    bool unsaved(const Take& t) const { return t.sample.empty() ? loadingOnto(t) : plays(t.scene, t.track, t.sample); }
+    bool loadingOnto(const Take& t) const
+    {
+        if (sh.ctx.samples == nullptr)
+            return true;
+        auto& tracks = sh.ctx.samples->tracks();
+        const base::SceneIndex scene {t.scene};
+        const base::TrackIndex track {t.track};
+        return tracks.loading(scene, track) && tracks.path(scene, track) == tracks.refFor(t.file, {}).path;
+    }
     bool unsavedAt(int scene, int track) const
     {
         const auto* t = takeOf(scene, track);

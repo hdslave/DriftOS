@@ -283,6 +283,56 @@ TEST_CASE("live take: takes that finish between two frames are all built, oldest
     CHECK(second->channels == 2);
 }
 
+TEST_CASE("live take: with the sample host on an engine, takes built in one frame all land on their tracks, though "
+          "each assignment re-syncs every track from the model; a take whose load a new choice of its track "
+          "superseded no longer holds the project")
+{
+    const auto lib = scratch("resync");
+    Rig r(lib);
+    app::EngineHost host {2, 0, 44100.0};
+    r.samples.attach(host);
+    r.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    struct Detach // before the engine goes, also when a check stops the test
+    {
+        Rig& rig;
+        ~Detach()
+        {
+            rig.bus().setApplyHook({});
+            rig.samples.detach();
+        }
+    } detach {r};
+    host.sync().installProject(r.bus().project());
+    r.arm(0, 3); // the ring: 16,384 frames
+    r.finished(2000, 4000, 3, 1);
+    r.finished(8000, 4000, 4, 2);
+    r.settle();
+    for (const int t : {3, 4})
+    {
+        CAPTURE(t);
+        const auto& id = r.track(0, t).playback.sample;
+        REQUIRE_FALSE(id.empty());
+        const auto* ref = r.bus().project().sample(id);
+        REQUIRE(ref != nullptr);
+        CHECK(fs::path(ref->path).filename().string() == "REC S01 T0" + std::to_string(t + 1) + " 001.wav");
+        const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {t});
+        REQUIRE(buffer != nullptr);
+        CHECK(buffer->frames == 4000 + 2 * 500);
+    }
+    // Track 6's take is built and decoding when a BROWSE load lands there: its load never arrives.
+    r.finished(12000, 2000, 5, 2);
+    r.router.frame(0);
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5}));
+    CHECK((r.view().unsaved >> 5 & 1u) == 1u); // on its way
+    REQUIRE(r.load(0, 5, "other"));
+    REQUIRE(r.samples.tracks().loading(base::SceneIndex {0}, base::TrackIndex {5})); // other.wav now
+    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    r.settle();
+    CHECK(r.track(0, 5).playback.sample == "other");
+    CHECK((r.view().unsaved >> 5 & 1u) == 0u);
+    REQUIRE(r.cmd("live.saveAll")); // the two takes that landed
+    CHECK(r.ctx.projectChangeBlocked().empty());
+}
+
 TEST_CASE("live take: four takes that finish between two frames, the record slots wrapped, are built oldest first")
 {
     const auto lib = scratch("four-finished");
@@ -1126,6 +1176,50 @@ TEST_CASE("live take: following AUDIO IN, a take lasts its bar at the followed t
     CHECK(st.liveBpm.load() == 90.0f);
     REQUIRE_FALSE(predictedLength.empty());
     CHECK(std::ranges::all_of(predictedLength, [](std::int64_t n) { return n == kBar; }));
+    REQUIRE(rig.cmd("live.disarm"));
+    REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: a take that starts at a scene switch with a SCENE BPM lasts its bar at that BPM, as the ring "
+          "view's window showed while it was armed")
+{
+    Rig rig(scratch("scene-bpm"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    rig.bus().setApplyHook([&host](const edit::ChangeSet& c, const model::Project& p) { host.sync().apply(c, p); });
+    host.sync().installProject(rig.bus().project());
+    rig.bus().execute( // PATTERN QUANTIZE BEAT: the switch and the take both land on the next beat
+        std::make_unique<edit::SetParam>(params::ParamId::ProjectPatternQuantize, base::Scope::project(), 2));
+    rig.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::SceneBpm,
+                                                       base::Scope::ofScene(base::SceneIndex {1}), 90));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
+    REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
+    REQUIRE(rig.cmd("live.screen", 1));
+    std::int64_t frame = 0;
+    while (frame < kBarFrames + kBeatFrames / 2)
+        runMarked(host, frame);
+    namespace br = engine::bridge;
+    REQUIRE(host.bridge().post(br::SwitchMsg {br::SwitchOp::Request, 1, 0, true, 0.0f})); // scene 2, its BPM applied
+    REQUIRE(rig.cmd("live.arm", 0, 3));                                                    // 1 BAR on track 4
+    const auto state = [&] { return static_cast<cap::LiveState>(rig.status().liveState.load()); };
+    std::vector<std::int64_t> predictedLength;
+    while (frame < 3 * kBarFrames && state() != cap::LiveState::Recording)
+    {
+        if (state() == cap::LiveState::Armed)
+            predictedLength.push_back(rig.status().liveNextLength.load());
+        runMarked(host, frame);
+        rig.settle();
+    }
+    REQUIRE(state() == cap::LiveState::Recording);
+    CHECK(host.engine().switcher().state().scene == 1);
+    CHECK(host.engine().transport().bpm() == 90.0);
+    constexpr std::int64_t kBar90 = 117600; // 4 × 60 / 90 × 44,100 frames
+    const auto& st = rig.status();
+    CHECK(st.liveLength.load() == kBar90);
+    CHECK(st.liveBpm.load() == 90.0f);
+    CHECK(st.liveMargin.load() == 29400);
+    REQUIRE_FALSE(predictedLength.empty());
+    CHECK(std::ranges::all_of(predictedLength, [](std::int64_t n) { return n == kBar90; }));
     REQUIRE(rig.cmd("live.disarm"));
     REQUIRE(rig.cmd("live.screen", 0));
 }

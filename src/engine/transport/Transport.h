@@ -90,6 +90,7 @@ public:
     // that holds its phase (the steered one until it names one); else the stored tempo. No nudge (it moves the
     // phase). What a take of bars is sized at.
     double barBpm() const noexcept { return syncBpm_ > 0.0 ? (syncTempo_ > 0.0 ? syncTempo_ : syncBpm_) : bpm_; }
+    double barBpmAt(double bpm) const noexcept; // barBpm() once SetTempo(bpm) is in (a followed clock's wins)
     double ppqPerFrame() const noexcept { return ppf_; }    // effective, quarters per frame
     double sampleRate() const noexcept { return sampleRate_; }
     int nudge() const noexcept { return nudgeDir_; }

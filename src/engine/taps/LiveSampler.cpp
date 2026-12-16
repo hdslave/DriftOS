@@ -193,7 +193,8 @@ void LiveSampler::disarm() noexcept
 
 void LiveSampler::stopPlayback() noexcept
 {
-    setOverdub(false, scene_, take_.track);
+    if (capturingOverdub()) // a finished one is still built
+        setOverdub(false, scene_, take_.track);
     replaceOnWrap_ = false;
     replaceAt_ = -1;
     if (state_ == LiveState::Looping)
@@ -254,9 +255,13 @@ void LiveSampler::unload(int track) noexcept
 }
 
 void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency,
-                           notes::NoteRouter* router, CaptureStatus* status, double gridPpq) noexcept
+                           notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm) noexcept
 {
     rememberTempo(ctx, head);
+    // PLAY ends the place in the bars of a loop that played on (a STOP that cut no loops, a pause, a restart: Stop then
+    // Start in one block): it starts again on the first boundary. A STOP that cuts loops sent it to wait already.
+    if (ctx.startedThisBlock && state_ == LiveState::Looping)
+        stopPlayback();
     if (capturingOverdub() && (! ctx.playing || ctx.stoppedThisBlock))
         setOverdub(false, scene_, take_.track);
     if (overdub_ == OverdubState::Armed)
@@ -296,7 +301,9 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
     }
     if (frame >= 0 && state_ == LiveState::Armed && mode_)
     {
-        bpm_ = ctx.barTempo() > 0.0 ? ctx.barTempo() : kFallbackBpm; // a followed clock's without its steer
+        // A followed clock's without its steer; a forward take from a switch that sets a tempo, that one.
+        const double bars = ! retro_ && forwardBpm > 0.0 ? forwardBpm : ctx.barTempo();
+        bpm_ = bars > 0.0 ? bars : kFallbackBpm;
         double beats = takeBeats(bpm_);
         manual_ = beats <= 0.0;
         const std::int64_t at = head + frame + latency;
@@ -426,12 +433,13 @@ double LiveSampler::takeBeats(double bpm) const noexcept
 }
 
 void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                              CaptureStatus* status, int frame) const noexcept
+                              CaptureStatus* status, int frame, double nextBpm) const noexcept
 {
     if (status == nullptr)
         return;
     const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;                    // this block's rate
-    const double barBpm = ctx.barTempo() > 0.0 ? ctx.barTempo() : kFallbackBpm; // the take's (schedule())
+    const double bars = ! retro_ && nextBpm > 0.0 ? nextBpm : ctx.barTempo(); // the take's (schedule())
+    const double barBpm = bars > 0.0 ? bars : kFallbackBpm;
     double beats = takeBeats(barBpm);
     // Use the scheduled frame verbatim (including a queued switch). Ahead of playback the transport rounds
     // the start up. During playback the preview predicts the sequencer's containing frame instead.

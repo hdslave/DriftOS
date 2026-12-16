@@ -55,6 +55,9 @@ struct Rig
     double bpm = kBpm;
     double barBpm = 0.0; // the bars' tempo (BlockContext::barBpm; 0 = bpm)
     bool playing = false, wasPlaying = false;
+    bool restart = false; // the next block is a restart while playing (Stop then Start in it)
+    // This block's switch fields (a boundary here, a queued switch beyond), set before the stage reads them.
+    std::function<void(engine::BlockBuffers::Timing&)> switchHook;
     alignas(16) std::array<float, kBlockFrames> inL {}, inR {}, tapL {}, tapR {};
     InputFn input;
     const float* tap = nullptr;
@@ -93,12 +96,19 @@ struct Rig
         ctx.bpm = bpm;
         ctx.barBpm = barBpm;
         ctx.playing = playing;
-        ctx.startedThisBlock = playing && ! wasPlaying;
+        ctx.startedThisBlock = playing && (! wasPlaying || restart);
+        restart = false;
         ctx.stoppedThisBlock = ! playing && wasPlaying;
         ctx.ppqStart = static_cast<double>(playFrames) * ppf;
         ctx.ppqEnd = playing ? ctx.ppqStart + kBlockFrames * ppf : ctx.ppqStart;
         const double passQ = sw.currentLength() * 0.25;
         timing.patternStartPpq = static_cast<double>(static_cast<std::int64_t>(ctx.ppqStart / passQ)) * passQ;
+        timing.boundary = {};
+        timing.nextSwitchPpq = std::numeric_limits<double>::infinity();
+        timing.nextSwitchBarBpm = 0.0;
+        if (switchHook)
+            switchHook(timing);
+        b->timing = timing; // capture() reads the block's, as the engine passes it
         st->input(*b);
         st->schedule(ctx, timing, sw, &notes->router);
         st->capture(ctx, *b, tap, tap, 0);
@@ -446,6 +456,107 @@ TEST_CASE("taps.live: a STOP that cut the loop (stopPlayback) starts it again on
     REQUIRE(pending.size() == 1);
     CHECK(pending[0].track == 6);
     CHECK(pending[0].kind == engine::notes::NoteKind::On);
+}
+
+TEST_CASE("taps.live: a loop that played on through a STOP or a pause starts again on PLAY's first boundary with its "
+          "locks, as after a STOP that cut it, and so on a restart; STOP cancels an overdub still capturing, not a "
+          "finished one", "[engine][taps]")
+{
+    namespace ls = engine::voice::lockslot;
+    Rig rig;
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(2); // 1 beat
+    live.setLoopAfterRec(true);
+    live.arm(0, 6);
+    rig.playing = true;
+    while (live.state() != LiveState::Done)
+        rig.step();
+    live.takeReady(6, live.seq());
+    while (live.state() != LiveState::Looping)
+    {
+        rig.notes->router.process();
+        rig.step();
+    }
+    rig.notes->router.process();
+    const auto loopsOnce = [&](int frame) {
+        const auto pending = rig.notes->router.pendingEvents();
+        REQUIRE(pending.size() == 1);
+        CHECK(pending[0].track == 6);
+        CHECK(pending[0].kind == engine::notes::NoteKind::On);
+        CHECK(pending[0].frame == frame);
+        REQUIRE(pending[0].locks != nullptr);
+        float v = 0.0f;
+        REQUIRE(pending[0].locks->get(ls::Start, v));
+        CHECK(v == static_cast<float>(kBeat));
+        REQUIRE(pending[0].locks->get(ls::Loop, v));
+        CHECK(v == 1.0f);
+    };
+
+    rig.playing = false; // a STOP that cuts no loops (FIRST PRESS CUTS LOOPS off), or a pause: the loop plays on
+    rig.step();
+    CHECK(live.state() == LiveState::Looping);
+    rig.run(20); // stopped: no new loop note
+    CHECK(rig.notes->router.pendingEvents().empty());
+    CHECK(live.state() == LiveState::Looping);
+    rig.playFrames = 0; // PLAY from the top: the loop starts again on playback's first frame, in time with the bars
+    rig.playing = true;
+    rig.step();
+    CHECK(live.state() == LiveState::Looping);
+    loopsOnce(0);
+
+    rig.notes->router.process();
+    rig.run(5);
+    rig.notes->router.process();
+    rig.playing = false; // a STOP that cuts loops: the engine sends the loop to wait
+    live.stopPlayback();
+    rig.step();
+    CHECK(live.state() == LiveState::LoopPending);
+    CHECK(rig.hub->status.liveState.load() == static_cast<int>(LiveState::LoopPending));
+    rig.run(20); // stopped: no loop note
+    CHECK(rig.notes->router.pendingEvents().empty());
+    CHECK(live.state() == LiveState::LoopPending);
+    rig.playFrames = 0;
+    rig.playing = true;
+    rig.step();
+    CHECK(live.state() == LiveState::Looping);
+    loopsOnce(0);
+
+    rig.notes->router.process();
+    rig.run(5);
+    rig.notes->router.process();
+    rig.playFrames = 0; // a restart (a MIDI Start while playing): Stop then Start in one block
+    rig.restart = true;
+    rig.step();
+    CHECK(live.state() == LiveState::Looping);
+    loopsOnce(0);
+
+    rig.notes->router.process();
+    rig.run(2);
+    using base::capture::OverdubState;
+    const auto overdubState = [&] { return static_cast<OverdubState>(rig.hub->status.overdubState.load()); };
+    live.setOverdub(true, 0, 6); // one loop from its next wrap, then Done: STOP leaves that for the app to build
+    for (int b = 0; b < 1000 && overdubState() != OverdubState::Done; ++b)
+        rig.step();
+    REQUIRE(overdubState() == OverdubState::Done);
+    rig.playing = false; // a STOP that cuts loops
+    live.stopPlayback();
+    rig.step();
+    CHECK(overdubState() == OverdubState::Done);
+    CHECK(live.state() == LiveState::LoopPending);
+    rig.playFrames = 0;
+    rig.playing = true;
+    rig.step();
+    REQUIRE(live.state() == LiveState::Looping);
+
+    live.setOverdub(true, 0, 6); // armed (capturing): STOP cancels it
+    rig.step(); // published
+    REQUIRE(live.capturingOverdub());
+    REQUIRE(rig.hub->status.overdubState.load() != static_cast<int>(base::capture::OverdubState::Idle));
+    rig.playing = false; // a STOP that cuts no loops: the loop plays on, the overdub ends
+    rig.step();
+    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
+    CHECK(live.state() == LiveState::Looping);
 }
 
 TEST_CASE("taps.live: RETRO takes the window that ends at the boundary; MANUAL runs until disarm", "[engine][taps]")
@@ -928,6 +1039,67 @@ TEST_CASE("taps.live: a take lasts its bars at the bars' tempo, a followed clock
     CHECK(std::ranges::all_of(predictedLength, [&](std::int64_t n) { return n == bar; }));
     CHECK(st.liveMargin.load() == kBeat);
     CHECK(st.liveBpm.load() == 120.0f);
+}
+
+TEST_CASE("taps.live: a forward take that starts at a switch setting a tempo (SCENE BPM) lasts its bars at that tempo, "
+          "as the window published before the switch showed; a RETRO window keeps the tempo it was played at; so does "
+          "SAMPLING's REC LENGTH take from that block", "[engine][taps]")
+{
+    const bool retro = GENERATE(false, true);
+    CAPTURE(retro);
+    // A switch queued for PPQ 6 (bar 2, beat 3), to a scene of 90 BPM: transport frame 132,300, block 2067's frame 12.
+    constexpr double kAt = 6.0;
+    constexpr std::int64_t kFrame = 6 * kBeat;
+    const auto hook = [](Rig& rig) {
+        return [&rig](engine::BlockBuffers::Timing& t) {
+            const std::int64_t first = rig.playFrames;
+            if (first + kBlockFrames <= kFrame)
+            {
+                t.nextSwitchPpq = kAt;
+                t.nextSwitchBarBpm = 90.0;
+            }
+            else if (first <= kFrame)
+                t.boundary = {true, static_cast<std::uint8_t>(kFrame - first), kAt, 90.0};
+        };
+    };
+    Rig rig(20.0);
+    rig.switchHook = hook(rig);
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(4); // 1 bar
+    live.setRetro(retro);
+    rig.playing = true;
+    rig.run(static_cast<std::int64_t>(4.5 * kBeat) / kBlockFrames); // bar 2: the pass end (PPQ 8) is after the switch
+    live.arm(0, 1);
+    std::vector<std::int64_t> predicted;
+    while (live.state() == LiveState::Armed)
+    {
+        predicted.push_back(rig.hub->status.liveNextLength.load());
+        rig.step();
+    }
+    REQUIRE(live.state() != LiveState::Armed);
+    const std::int64_t at = kFrame + kBlockFrames; // + LINE IN's latency
+    const std::int64_t length = retro ? 4 * kBeat : 117600; // 4 beats at 120 (the window's), or at 90 (60 × 4 / 90 s)
+    CHECK(live.take().length == length);
+    CHECK((retro ? live.take().start + live.take().length : live.take().start) == at);
+    REQUIRE_FALSE(predicted.empty());
+    CHECK(std::ranges::all_of(predicted, [&](std::int64_t n) { return n == length; }));
+    CHECK(rig.hub->status.liveBpm.load() == (retro ? 120.0f : 90.0f));
+    CHECK(rig.hub->status.liveMargin.load() == (retro ? kBeat : 29400));
+
+    if (! retro)
+    {
+        Rig smp;
+        smp.switchHook = hook(smp);
+        smp.playing = true;
+        smp.run(kFrame / kBlockFrames); // the switch's block next
+        smp.st->setLengthBars(1);
+        smp.st->rec(true, 1, 5); // threshold OFF: from that block's first frame
+        smp.step();
+        REQUIRE(smp.st->state() == RecState::Recording);
+        CHECK(smp.st->takeEnd() - smp.st->takeStart() == 117600);
+        CHECK(smp.hub->status.takeBpm.load() == 90.0f);
+    }
 }
 
 TEST_CASE("taps.live: 8 BARS is 32 beats; a take that would pass 64 s is halved until it fits (8 bars below 30 BPM: "

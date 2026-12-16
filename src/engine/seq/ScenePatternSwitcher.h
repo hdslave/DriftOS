@@ -203,6 +203,14 @@ public:
     std::uint16_t patternMute(int scene, int pattern) const noexcept { return mute_[scene & kSceneMask][pattern & kPatternMask]; }
     std::uint16_t patternSolo(int scene, int pattern) const noexcept { return solo_[scene & kSceneMask][pattern & kPatternMask]; }
     float sceneBpm(int scene) const noexcept { return sceneBpm_[static_cast<std::size_t>(scene & kSceneMask)]; }
+    // The SCENE BPM the queued switch sends as SetTempo when it lands (0 = none, or no switch queued).
+    float queuedSceneBpm() const noexcept
+    {
+        if (state_.pendingScene < 0)
+            return 0.0f;
+        const float bpm = sceneBpm(state_.pendingScene);
+        return bpm > 0.0f && (followBpm_ || applyBpm_) ? bpm : 0.0f;
+    }
     bool continues() const noexcept { return continue_; }
     bool followsSceneBpm() const noexcept { return followBpm_; }
     SwitchUnit unit() const noexcept { return unit_; }

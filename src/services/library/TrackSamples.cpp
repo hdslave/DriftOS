@@ -73,14 +73,18 @@ void TrackSamples::sync(const model::Project& project, SceneIndex s, TrackIndex 
     if (id.empty() || track.type != model::TrackType::Sample) // only SAMPLE tracks play a sample
     {
         const Slot& sl = slot(s, t);
+        if (keepsFileLoad(sl, {}))
+            return;
         if (sl.buffer || sl.request != 0 || ! sl.path.empty())
             clear(s, t);
         return;
     }
     const model::SampleRef* ref = project.sample(id);
     const std::string& wanted = ref != nullptr ? ref->path : id;
-    auto file = ref != nullptr ? resolveSamplePath(ref->path, roots_).value_or(fs::path {}) : fs::path {};
     const Slot& sl = slot(s, t);
+    if (keepsFileLoad(sl, wanted))
+        return;
+    auto file = ref != nullptr ? resolveSamplePath(ref->path, roots_).value_or(fs::path {}) : fs::path {};
     if (sl.request != 0 ? (sl.pending == wanted && sl.pendingFile == file && sameRate(sl.pendingRate, engineRate))
                         : (sl.path == wanted && sl.file == file && sameRate(sl.rate, engineRate)))
         return;
@@ -130,6 +134,9 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     if (! s.valid() || ! t.valid())
         return;
     Slot& sl = slot(s, t);
+    // What the model names while a loadFile decodes: what the slot held, or was loading for the model, before it.
+    std::string replaces = needContentId ? (sl.request == 0 ? sl.path : (sl.fileLoad ? sl.replaces : sl.pending))
+                                         : std::string {};
     if (sl.request != 0)
     {
         ++sl.generation; // the superseded load's done (Cancelled, delivered inside cancel()) is ignored
@@ -138,6 +145,8 @@ void TrackSamples::start(SceneIndex s, TrackIndex t, std::string modelPath, fs::
     const std::uint64_t generation = ++sl.generation;
     sl.pending = std::move(modelPath);
     sl.pendingFile = file;
+    sl.replaces = std::move(replaces);
+    sl.fileLoad = needContentId; // only loadFile hashes the file
     sl.pendingRate = engineRate;
     std::weak_ptr<bool> alive = alive_;
     const std::size_t at = slotOf_[static_cast<std::size_t>(index(s, t))];
