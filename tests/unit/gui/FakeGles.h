@@ -7,9 +7,11 @@
 #include "hal/Display.h"
 #include "hal/Gles2.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <vector>
 
 namespace fakegles
 {
@@ -20,13 +22,29 @@ struct Record
     int texImageCalls = 0;          // texImage2D calls, data or not
     std::size_t texSubImageBytes = 0;
     std::size_t bufferBytes = 0;    // bufferSubData, plus bufferData with data
-    void reset() noexcept { *this = {}; }
+    int texturesMade = 0;           // names genTextures handed out
+    int texturesDeleted = 0;        // names given to deleteTextures
+    std::vector<unsigned> imageAtDraw; // the texture bound on unit 1 (the image unit) at each draw call
+    void reset() { *this = {}; }
 };
 
 inline Record& record() noexcept
 {
     static Record r;
     return r;
+}
+
+// The active texture unit and each unit's bound texture: GL state, so record().reset() leaves it.
+struct Bindings
+{
+    unsigned unit = 0;
+    std::array<unsigned, 8> bound {};
+};
+
+inline Bindings& bindings() noexcept
+{
+    static Bindings b;
+    return b;
 }
 
 template <class R>
@@ -50,7 +68,18 @@ inline hal::Gles2Api api()
         for (int i = 0; i < n; ++i)
             names[i] = nextName++;
     };
-    table.genTextures = gen;
+    table.genTextures = [](int n, unsigned* names)
+    {
+        for (int i = 0; i < n; ++i)
+            names[i] = nextName++;
+        record().texturesMade += n;
+    };
+    table.deleteTextures = [](int n, const unsigned*) { record().texturesDeleted += n; };
+    table.activeTexture = [](unsigned unit) { bindings().unit = (unit - 0x84C0u) % 8u; }; // GL_TEXTURE0
+    table.bindTexture = [](unsigned, unsigned texture) { bindings().bound[bindings().unit] = texture; };
+    table.drawArrays = [](unsigned, int, int) { record().imageAtDraw.push_back(bindings().bound[1]); };
+    table.drawElements = [](unsigned, int, unsigned, const void*)
+    { record().imageAtDraw.push_back(bindings().bound[1]); };
     table.genBuffers = gen;
     table.genFramebuffers = gen;
     table.createShader = [](unsigned) -> unsigned { return nextName++; };
