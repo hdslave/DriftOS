@@ -23,6 +23,8 @@ app_module(engine
         midi_rt/TxTrack.cpp
         mix/HeadphoneRouter.cpp
         mix/InputMonitor.cpp
+        mix/MasterMeter.cpp
+        mix/StereoImage.cpp
         mix/Metronome.cpp
         mix/Mixer.cpp
         mix/Xfader.cpp

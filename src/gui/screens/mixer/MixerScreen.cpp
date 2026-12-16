@@ -13,6 +13,7 @@
 // routing.fxMode; the bus effects' names come from the "mixer" view.
 // Peak readouts (freesp16): above every strip's meter and under the SEND / MASTER captions, the recent peak in dB —
 // held 2 s, then falling 20 dB/s (in the engine, over every period: engine::UiFeed::peakHold).
+// A touch on the MASTER meter (its caption, readout and bars: kMasterMeterHit) opens MASTER METER (`mixer.meter`).
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
@@ -74,6 +75,9 @@ enum Zone : int
 };
 constexpr int kRailAnalog = 0, kRailMode = 1, kRailType = 2, kRailXfader = 3, kRailOutput = 4;
 constexpr int kBusSend = 0, kBusMaster = 1; // the "mixer.busPage" command's slot
+// The MASTER bus meter's column with its caption and readout (Meter::drawClassicBusPair's master well at x 1219.2;
+// SEND's ends at 1180.8): a touch here opens MASTER METER.
+constexpr RectF kMasterMeterHit {1196, L::contentTop, 68, L::contentH};
 
 constexpr float stockFxTop = 286.4f;
 constexpr RectF stockOutput{28.8f, L::stripY - 60.8f, 179.2f, 48.0f},
@@ -720,6 +724,11 @@ private:
             return false;
         pressedChip_ = 0;
         dragTrack_ = 0;
+        if (contains(kMasterMeterHit, x, y))
+        {
+            host_->open("mixer.meter");
+            return true;
+        }
         const bool wide = wideMixer();
         for (int t = 1; t <= kTracks; ++t)
         {

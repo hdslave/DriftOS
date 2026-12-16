@@ -422,6 +422,116 @@ TEST_CASE("gles2 retained scrolling names match full frames through scene change
     }
 }
 
+// Screens without scrolling names repair the stored screen too, and every frame must equal a whole redraw of the same
+// stored screen, pixel for pixel: a box that changes (one), nothing changed (two), an image's dirty rectangle
+// (three), a label (four), an overlay put up and taken down (five, six), an image's new serial (seven), three whole
+// frames in a row (eight to ten), a repair after them (eleven, twelve), a new background (thirteen), a repair
+// (fourteen), then a scrolling name that comes, is stored under and goes (fifteen to twenty), and a repair after it
+// (twenty-one). Each frame is read as the window gets it, before the swap. The whole redraws are made through the
+// stored screen as well: Mesa samples the scaled image here a texel row apart in its window and in a texture, which
+// is not what this compares.
+TEST_CASE("gles2 partial redraws without scrolling names match full frames")
+{
+    const float scale = GENERATE(0.625f, 1.0f);
+    const hal::Size size = scale == 1.0f ? hal::Size{1280, 768} : hal::Size{800, 480};
+    auto window = openTestWindow(size.width, size.height);
+    if (! window)
+        SKIP("no X window");
+    auto surface = linux_gl::makeEglSurface(*window, linux_gl::kMesa);
+    if (! surface)
+        SKIP("no GLES2 driver: " + surface.error().detail);
+    auto& s = *surface.value();
+    if (s.size() != size)
+        SKIP("display did not provide the requested canvas size");
+    const auto& atlas = rendertest::atlas(scale);
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(s, atlas, error);
+    INFO(error);
+    REQUIRE(renderer);
+    REQUIRE(renderer->describe().find(" stored-copy rgba8888") != std::string::npos);
+
+    constexpr int imageW = 120, imageH = 80;
+    std::vector<std::uint32_t> px(static_cast<std::size_t>(imageW) * imageH);
+    std::vector<gui::ImageRect> dirty;
+    gui::Image canvas {px.data(), imageW, imageH, imageW, 1, {}};
+    int shown = -1;
+    const auto showImage = [&](int version) // 0, then a patch (its dirty rectangle), then new pixels (a new serial)
+    {
+        if (version == shown)
+            return;
+        for (std::size_t i = 0; i < px.size(); ++i)
+            px[i] = 0xFF000000u | static_cast<std::uint32_t>(i * 2654435761u >> 8 & 0xFFFFFFu);
+        if (version >= 1)
+            for (int y = 20; y < 30; ++y)
+                for (int x = 10; x < 30; ++x)
+                    px[static_cast<std::size_t>(y * imageW + x)] = 0xFFE0C040u;
+        if (version >= 2)
+            for (auto& p : px)
+                p ^= 0x00303030u;
+        if (version == 1 && shown == 0)
+            dirty.assign(1, {10, 20, 20, 10});
+        else
+            dirty.clear();
+        canvas.dirty = dirty;
+        ++canvas.serial;
+        shown = version;
+    };
+
+    constexpr std::size_t frames = 22;
+    std::vector<std::vector<std::uint32_t>> full(frames);
+    gui::DrawList dl;
+    const auto build = [&](std::size_t f)
+    {
+        showImage(f >= 7 ? 2 : f >= 3 ? 1 : 0);
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, f >= 13 ? 0xff101820u : 0xff182327u);
+        const std::uint32_t panel[] {0xff20303cu, 0xff2c2440u, 0xff40302cu, 0xff283c30u};
+        dl.fill({0, 60, 1280, 640}, panel[f < 8 ? 0 : f > 10 ? 3 : f - 7], 12);
+        const bool lit = f == 1 || f == 2 || f == 11 || f == 14 || f == 21;
+        dl.fill({30, 105, 220, 31}, lit ? 0xff9b6621u : f == 12 || f == 20 ? 0xff3b8f5au : 0xff624133u);
+        dl.image({300, 200, 240, 160}, canvas);
+        dl.text(640, 600, gui::Align::Centre, gui::TextStyleId::Label, 0xffe8edf7u, f >= 4 ? "PATTERN 2" : "PATTERN 1");
+        if (f == 5)
+            dl.fill({500, 300, 400, 200}, 0xaa2040ffu, 8); // an overlay over the image and the label
+        if (f >= 15 && f < 20)
+            dl.text(30, 480, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                    "An Analog Percussion rehearsal take.wav", 0, {30, 250}, static_cast<int>(f - 15), true);
+    };
+    for (std::size_t f = 0; f < frames; ++f)
+    {
+        gui::FrameTiming timing;
+        build(f);
+        renderer->invalidate();
+        REQUIRE(renderer->renderAndRead(dl, timing, full[f])); // the frame as presented
+        REQUIRE(timing.damagedPixels == static_cast<long>(size.width) * size.height);
+    }
+
+    renderer->invalidate();
+    shown = -1; // the image starts over at a new serial
+    const long screen = static_cast<long>(size.width) * size.height;
+    for (std::size_t f = 0; f < frames; ++f)
+    {
+        CAPTURE(f, scale);
+        gui::FrameTiming timing;
+        build(f);
+        std::vector<std::uint32_t> retained;
+        REQUIRE(renderer->renderAndRead(dl, timing, retained)); // what goes to the window, not the stored copy
+        REQUIRE(retained.size() == full[f].size());
+        long differing = 0; // exact: the same commands on the same pixels
+        for (std::size_t i = 0; i < retained.size(); ++i)
+            differing += retained[i] != full[f][i] ? 1 : 0;
+        CHECK(differing == 0);
+        if (f == 1 || f == 3 || f == 4 || f == 7 || f == 11 || f == 12 || f == 14 || f == 21)
+            CHECK(timing.damagedPixels > 0);
+        if (f == 1 || f == 3 || f == 11 || f == 12 || f == 14 || f == 21)
+            CHECK(timing.damagedPixels < screen / 40);
+        if (f == 2)
+            CHECK(timing.damagedPixels == 0);
+        if (f == 0 || (f >= 8 && f <= 10) || f == 13)
+            CHECK(timing.damagedPixels == screen);
+    }
+}
+
 // A selected tile's outline is drawn after the tile's name and around it. The renderer must still keep the name on
 // top of its stored screen and redraw the name alone while it scrolls (gui::marqueesOnTop), pixel for pixel as a
 // full redraw. The stored screen is repaired when the tile's face changes under the name (frame nine) and when the

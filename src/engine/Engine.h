@@ -40,6 +40,7 @@
 #include "engine/fx/FxSlotBank.h"
 #include "engine/fx/XyFx.h"
 #include "engine/midi_rt/MidiStage.h"
+#include "engine/mix/MasterMeter.h"
 #include "engine/mix/Mixer.h"
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/mix/PeakHold.h"
@@ -198,6 +199,7 @@ struct UiFeed
     bool stripTaken = false;
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
     std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
+    mix::MasterMeterFeed meter {};          // MASTER METER (mix::MasterMeter; all zero while it does not run)
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 
@@ -269,6 +271,7 @@ public:
     const fxbank::FxSlotBank& fx() const noexcept { return fx_; }
     fxbank::XyFx& xyFx() noexcept { return xyFx_; }
     mix::Xfader& xfader() noexcept { return xfader_; }
+    mix::MasterMeter& masterMeter() noexcept { return masterMeter_; } // MASTER METER
     voice::stretch::StretcherBank& stretchBank() noexcept { return stretch_; }
     mix::Mixer& mixer() noexcept { return mixer_; }
     mix::TrackSlots& tracks() noexcept { return slots_; }
@@ -483,6 +486,7 @@ private:
     fxbank::FxSlotBank fx_;
     fxbank::XyFx xyFx_; // XY FX (freesp16)
     mix::Xfader xfader_; // XFADER (freesp16)
+    mix::MasterMeter masterMeter_; // MASTER METER: taps in steps 11 and 13 while its page is open
     mix::Hooks hooks_ {};
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};
