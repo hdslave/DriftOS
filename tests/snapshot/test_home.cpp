@@ -148,3 +148,16 @@ TEST_CASE("snapshot.home: plug-in tracks show their instruments and scroll long 
     CHECK(text(longTrack.pluginName) == nullptr);
     CHECK_FALSE(fx.dl.scrollingText());
 }
+
+TEST_CASE("snapshot.home: a PLUGIN track's first TRANSPOSE turn after selection lands before the next frame",
+          "[snapshot][plugin]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    const auto plugin = state.trackScope(5);
+    fx.values.set("track.type", plugin, 4);
+    fx.shell->selectTrack(5);
+    fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob3, .value = 1}, fx.now);
+    CHECK(fx.values.get("seq.transpose", plugin) == 1); // knob 3 is TRANSPOSE on a PLUGIN track
+    CHECK(fx.values.get("playback.pitch", plugin) == 0); // not the sample track's PITCH
+}
