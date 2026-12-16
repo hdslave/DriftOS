@@ -30,7 +30,8 @@
 // shutdownCurve()). The times arrive in ms from DriftOS's own ATTACK, RELEASE and HOLD (clamped to the 2000's
 // 0–5000 ms) in place of the 0–100 user curve (userCurveMs keeps VMPC's law). HOLD finite is START with the decay
 // from the later of the attack's end and HOLD. VELO>ATTACK and VELO>START are 0 (DriftOS has neither). A restart on
-// the sounding sample (HALF) continues from its level instead of 0.
+// the sounding sample (HALF, a ratchet's repeat with RETRIGGER off, a live loop's pass) continues from its level
+// instead of 0. A timer on tick 0xffff (VMPC's "no timer") fires a tick later; one past 2^30 frames never fires.
 #pragma once
 
 #include "model/Mode2000Envelope.h"
