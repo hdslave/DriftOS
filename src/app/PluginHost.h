@@ -167,6 +167,9 @@ public:
     {
         return opt_.autosaveCopy ? opt_.autosaveCopy() : std::filesystem::path{};
     }
+    // True while the effect's slot still holds an instance of the plug-in the document names: live, or taking the
+    // previous instance down / bringing a preset's fresh one up (a preset browser re-lists it right after a load).
+    bool fxPresetSlotOpen(int scene, int slot, int track);
     void keepFxState(int scene, int slot, int track); // FxSlot order: FX1, FX2, SEND, MASTER
     // Tracks `a` and `b` of `scene` exchanged lanes (EngineSync's exchange hook): their mounted plug-ins, instrument and
     // FX1 / FX2 effects, move with them (PluginTracks::exchange, PluginFxSlots::exchange), so the next reconcile finds

@@ -212,6 +212,41 @@ TEST_CASE("fx presets: a user preset saved from FX1 loads into FX2 as one undo s
     CHECK(rig.source(kFx2).save(token, "Other", false, why) == Saved::Failed);
 }
 
+TEST_CASE("fx presets: the list can be made again right after a load and loads another preset before settling",
+          "[app][plugin][presets][fx]")
+{
+    Rig rig;
+    REQUIRE(domain::selectFxPlugin(rig.bus, kFx1, 0, 0, "test.stereo", "Stereo gain", ""));
+    rig.settle();
+    REQUIRE(rig.live(kEngineFx1).setValue(kGain, 60.0));
+    std::string why;
+    std::uint64_t token = 0;
+    auto items = listOf(rig.source(kFx1), token);
+    REQUIRE(rig.source(kFx1).save(token, "Loud", false, why) == Saved::Done);
+    REQUIRE(rig.live(kEngineFx1).setValue(kGain, 30.0)); // a turn not saved with Loud
+    items = listOf(rig.source(kFx1), token);
+    const int loud = indexOf(items, "Loud");
+    REQUIRE(loud >= 0);
+    REQUIRE(rig.source(kFx1).load(token, static_cast<std::size_t>(loud), why));
+    CHECK(rig.live(kEngineFx1).value(kGain) == 60.0);
+    // The browser re-lists the slot at once: the same plug-in's presets, Loud current.
+    std::uint64_t again = 0;
+    items = listOf(rig.source(kFx1), again);
+    const int listed = indexOf(items, "Loud");
+    REQUIRE(listed >= 0);
+    CHECK(items[static_cast<std::size_t>(listed)].current);
+    // A second preset chosen before the slot settles replaces the fresh instance in turn.
+    const int init = indexOf(items, "INIT (parameter defaults)");
+    REQUIRE(init >= 0);
+    REQUIRE(rig.source(kFx1).load(again, static_cast<std::size_t>(init), why));
+    rig.settle();
+    CHECK(rig.live(kEngineFx1).value(kGain) == 25.0);
+    CHECK(rig.fx(kFx1).plugin.preset.empty());
+    std::uint64_t settled = 0;
+    items = listOf(rig.source(kFx1), settled);
+    CHECK(items[static_cast<std::size_t>(indexOf(items, "INIT (parameter defaults)"))].current);
+}
+
 TEST_CASE("rack preset lists stay bound to their effect and instance", "[device-rack][presets]")
 {
     Rig rig;
