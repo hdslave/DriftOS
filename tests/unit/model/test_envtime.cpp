@@ -96,3 +96,38 @@ TEST_CASE("ampenv.format: captions of the stage values", "[ampenv]")
     CHECK(f(EnvStage::Release, 127) == "20.0 s");
     CHECK(f(EnvStage::Release, 72, true) == "1/4");
 }
+
+TEST_CASE("ampenv.format: a stock-timing SYNC length in 1/16 steps, as stock 1.60 shows it", "[ampenv]")
+{
+    // Read off stock 1.60's AMP ENVELOPE strip (emulator, 120 BPM, SYNC on, 2026-12-15).
+    struct Seen
+    {
+        EnvStage stage;
+        int index;
+        const char* text;
+    };
+    constexpr Seen kSeen[] = {
+        {EnvStage::Attack, 2, "0.1"},   {EnvStage::Attack, 20, "1"},    {EnvStage::Attack, 25, "1.5"},
+        {EnvStage::Attack, 92, "16"},   {EnvStage::Attack, 96, "18"},   {EnvStage::Attack, 97, "18.5"},
+        {EnvStage::Attack, 98, "19"},   {EnvStage::Attack, 100, "21"},  {EnvStage::Attack, 105, "26"},
+        {EnvStage::Attack, 111, "32"},  {EnvStage::Attack, 112, "34"},  {EnvStage::Attack, 119, "48"},
+        {EnvStage::Attack, 126, "62"},  {EnvStage::Attack, 127, "64"},  {EnvStage::Hold, 3, "0.15"},
+        {EnvStage::Hold, 5, "0.25"},    {EnvStage::Hold, 30, "2"},      {EnvStage::Hold, 45, "5"},
+        {EnvStage::Hold, 93, "16.5"},   {EnvStage::Hold, 95, "17.5"},   {EnvStage::Hold, 110, "32"},
+        {EnvStage::Release, 1, "0.05"}, {EnvStage::Release, 10, "0.5"}, {EnvStage::Release, 33, "2.6"},
+        {EnvStage::Release, 60, "8"},   {EnvStage::Release, 75, "11.75"}, {EnvStage::Release, 111, "34"},
+        {EnvStage::Release, 112, "36"}, {EnvStage::Release, 126, "64"},
+    };
+    char buf[16];
+    for (const double bpm : {120.0, 87.0}) // steps: the same at any tempo
+        for (const auto& s : kSeen)
+        {
+            INFO("stage " << static_cast<int>(s.stage) << " index " << s.index << " bpm " << bpm);
+            const int n = formatEnvTime(s.stage, static_cast<std::uint8_t>(s.index), true, buf, sizeof buf, true, bpm);
+            CHECK(std::string(buf, static_cast<std::size_t>(n)) == s.text);
+        }
+    CHECK(formatEnvTime(EnvStage::Hold, 128, true, buf, sizeof buf, true, 120.0) == 3); // INF
+    // The attack lengths those steps stand for: 125 ms a step at 120 BPM, twice as long at 60.
+    CHECK(envSecondsExact(EnvStage::Attack, 112, true, 120.0, true) == Catch::Approx(4.25));
+    CHECK(envSecondsExact(EnvStage::Attack, 97, true, 60.0, true) == Catch::Approx(4.625));
+}
