@@ -50,7 +50,6 @@ public:
     void releaseTouch(); // an interrupted contact ends at its last delivered pixel
     bool selectorTurn(std::int32_t delta);
     bool selectorPush();
-    bool selectorPushAt(std::int32_t x, std::int32_t y);
 
     const std::uint32_t* pixels() const noexcept { return pixels_.data(); }
     std::uint16_t width() const noexcept { return surface_.width; }

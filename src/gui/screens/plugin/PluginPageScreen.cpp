@@ -137,15 +137,7 @@ public:
             else if (shift)
                 menu();
             else if (canvas(*v))
-            {
-                const auto r = pluginCanvas::rect(v->screen.width, v->screen.height);
-                const auto x = touch::x(e), y = touch::y(e);
-                if (contains(r, x, y))
-                    host_->command({"plugin.push", 1, pluginCanvas::pixel(x, r.x, v->screen.width),
-                                    pluginCanvas::pixel(y, r.y, v->screen.height)});
-                else
-                    host_->command({"plugin.push", 0, 0, 0});
-            }
+                host_->command({"plugin.push", 0, 0, 0});
             return true;
         }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
