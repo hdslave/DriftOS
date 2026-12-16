@@ -527,7 +527,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return begin == end || hub->ring.read(pos + begin, end - begin, l + begin, r + begin);
         });
         if (ok && live != nullptr)
-            writeTempo(file, live->bpm, frames, hub->sampleRate);
+            writeTempo(file, static_cast<double>(live->bpm), frames, hub->sampleRate);
         return ok ? file : fs::path {};
     }
 
@@ -1444,7 +1444,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 liveUnsaved = true;
                 liveLength = f.length;
                 liveMargin = margin;
-                liveBpm = f.bpm;
+                liveBpm = static_cast<double>(f.bpm);
                 liveSample.clear();
                 loadTake(scene, track, file, &f);
             }

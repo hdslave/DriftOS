@@ -846,8 +846,8 @@ void Engine::stepTransport() noexcept
     // A take of bars that starts at this switch, or at the queued one, lasts them at the tempo set there (SCENE BPM, an
     // arrangement row's: the transport runs at it from the next block start; ctx_ keeps this block's).
     b.timing.boundary.barBpm = b.timing.boundary.has ? transport_.transport().barBpm() : 0.0;
-    const float queuedBpm = switcher_.queuedSceneBpm();
-    b.timing.nextSwitchBarBpm = queuedBpm > 0.0f ? transport_.transport().barBpmAt(queuedBpm) : 0.0;
+    const auto queuedBpm = static_cast<double>(switcher_.queuedSceneBpm());
+    b.timing.nextSwitchBarBpm = queuedBpm > 0.0 ? transport_.transport().barBpmAt(queuedBpm) : 0.0;
     if (r.sceneChanged)
     {
         activateScene(b.timing.scene);
