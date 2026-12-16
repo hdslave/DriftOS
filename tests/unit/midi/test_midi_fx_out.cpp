@@ -1943,3 +1943,39 @@ TEST_CASE("Touch Arp: root changes move the phrase on the next trigger without l
     CHECK(a::playKey(-1, 0, 12, 0, a::Chromatic) == -1);
     CHECK(a::playKey(127, 0, 12, 0, a::Chromatic) > 127);
 }
+
+TEST_CASE("MIDI IN on a MIDI track is polyphonic: held keys each sound and each end on their own Off",
+          "[midi][midi-in-tracks][poly-in]")
+{
+    const bool chain = GENERATE(false, true);
+    CAPTURE(chain);
+    Fx f;
+    f.track().midi.notes[0] = 48; // key 60 plays 48: each key at the track's NOTE plus its distance from 60
+    if (chain)
+        f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 0}});
+    f.install();
+    f.r.blocks(1);
+    f.r.clear();
+    const auto key = [&f](int k, int vel) {
+        f.r.in(f.r.frame() + 1, {static_cast<std::uint8_t>(vel > 0 ? 0x90 : 0x80), static_cast<std::uint8_t>(k),
+                                 static_cast<std::uint8_t>(vel)});
+    };
+    for (int k : {60, 64, 67, 71, 74}) // five keys at once: more than a step's four, all live
+        key(k, 100);
+    f.r.blocks(2);
+    std::vector<int> on;
+    for (const auto& m : f.ons())
+        on.push_back(m.bytes[1]);
+    std::sort(on.begin(), on.end());
+    CHECK(on == std::vector<int> {48, 52, 55, 59, 62});
+    key(64, 0); // one key up: only its note ends
+    f.r.blocks(2);
+    auto off = f.r.sent(0x80);
+    REQUIRE(off.size() == 1);
+    CHECK(static_cast<int>(off[0].bytes[1]) == 52);
+    for (int k : {60, 67, 71, 74})
+        key(k, 0);
+    f.r.blocks(2);
+    CHECK(f.r.sent(0x80).size() == 5);
+    CHECK(f.r.e->midi().out().soundingCount() == 0);
+}
