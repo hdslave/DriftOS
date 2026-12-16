@@ -321,7 +321,8 @@ void SurfaceHost::readSettings()
     o.feel.curve = static_cast<domain::VelocityCurve>(std::clamp(get("pads.velocityCurve"), 0,
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
-    o.silentTrack = get("pads.trackMode") != 0;                         // TRACK MODE SILENT
+    o.silentTrack = get("pads.trackMode") == 1;                         // TRACK MODE SILENT
+    o.shiftPick = get("pads.trackMode") == 2;                           // TRACK MODE SHIFT+PAD
     o.preCountBars = get("transport.preCount");
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
     o.stripRepeatZones = get("ribbon.repeatZones");

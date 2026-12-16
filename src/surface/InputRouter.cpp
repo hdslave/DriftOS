@@ -125,6 +125,12 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     case ChordAction::PauseTrack:
         if (padsCaptured)
             return false;
+        if (options_.shiftPick && pads_.mode() == domain::PadMode::Track)
+        {
+            pads_.selectSilent(pad); // TRACK MODE SHIFT+PAD: SHIFT + pad picks the track and stays on the screen
+            trace("SURFACE chord shift+pad%d -> select", pad + 1);
+            return true;
+        }
         pads_.pause(pad, e.value, nowMs);
         return true;
     case ChordAction::SelectTrack:

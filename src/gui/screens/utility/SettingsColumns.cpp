@@ -99,7 +99,7 @@ constexpr std::string_view kPortMode[] = {"OUT", "OUT+MERGE A", "OUT+MERGE B", "
 constexpr std::string_view kLink[] = {"START/STOP SYNC OFF", "START/STOP SYNC ON"};             // SYN-014
 constexpr std::string_view kCurve[] = {"HARD 3", "HARD 2", "HARD 1", "LINEAR", "SOFT 1", "SOFT 2", "SOFT 3", "FIXED"};
 constexpr std::string_view kResponse[] = {"IMMEDIATELY", "OVER 1sec"};                          // SET-016
-constexpr std::string_view kTrackMode[] = {"STANDARD", "SILENT"};                              // own: PadModes
+constexpr std::string_view kTrackMode[] = {"STANDARD", "SILENT", "SHIFT+PAD"};                 // own: PadModes
 constexpr std::string_view kMonitor[] = {"Master + Headphones", "Master", "Headphones"};        // SEQ-045
 constexpr std::string_view kPreCount[] = {"OFF", "1 BAR", "2 BARS"};                            // SEQ-044
 constexpr std::string_view kBrightness[] = {"NORMAL", "DIMMED 1", "DIMMED 2", "DIMMED 3"};      // UI-159
@@ -268,9 +268,11 @@ constexpr Setting kSettings[] = {
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),
     choice("pads.modeSelectResponse", "PAD MODE SELECT RESPONSE", lResponse, 0),
-    // TRACK MODE (own, surface::PadModes::setSilentTrack): STANDARD, TRACK mode's pads play and select their track;
-    // SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off returns to the
-    // TRACK or PLAY it was entered from. In PLAY the pads never select (as on the stock unit).
+    // TRACK MODE (own, surface::PadModes::setSilentTrack / InputRouter): STANDARD, TRACK mode's pads play and select
+    // their track; SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off
+    // returns to the TRACK or PLAY it was entered from; SHIFT+PAD, TRACK mode's SHIFT + pad selects that track
+    // without a sound and stays on the screen (instead of pausing the track). In PLAY the pads never select (as on the
+    // stock unit).
     choice("pads.trackMode", "TRACK MODE", lTrackMode, 0),
     choice("transport.metronomeMonitor", "METRONOME MONITOR", lMonitor, 0),
     integer("transport.metronomeVolume", "METRONOME VOLUME", 0, 127, 100),
