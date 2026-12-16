@@ -219,7 +219,7 @@ TEST_CASE("document: resume=0 starts a new project, frame() settles the resume w
     app::Document d(config(dir, false));
     d.start(0);
     CHECK(d.bundle().empty());
-    CHECK(tempo(d) == model::Project {}.settings.tempo);
+    CHECK(tempo(d) == model::ProjectSettings {}.tempo); // not a whole Project (4 MB) on the stack
 }
 
 TEST_CASE("document: SAVE AS preserves bundled samples and stock import files", "[app][document]")

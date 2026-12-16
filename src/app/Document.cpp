@@ -285,10 +285,12 @@ std::vector<std::string> Document::start(double nowMs)
                 const auto& saved = bus_.project();
                 for (std::size_t s = 0; s < changed.scenes.size(); ++s)
                     changed.scenes.set(s, scenes[s] != saved.scenes[s]);
-                auto own = std::move(scenes); // the rest, as the project chunk holds it
+                // The rest, as the project chunk holds it. The copy's scenes wait on the heap: all 16 are 4 MB, too
+                // much for this frame, which every start reserves.
+                auto own = std::make_unique<decltype(model::Project::scenes)>(std::move(scenes));
                 scenes = saved.scenes;
                 changed.project = *copy.value().project != saved;
-                scenes = std::move(own);
+                scenes = std::move(*own);
             }
             bus_.replaceProject(std::move(copy.value().project));
             bus_.markModified(changed);
