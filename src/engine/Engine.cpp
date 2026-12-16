@@ -714,7 +714,13 @@ void Engine::processBlock() noexcept
     {
         const auto drainStart = base::os::monotonicNs();
         stepDrain();                               // 1
-        dspTiming_.drain.add(base::os::monotonicNs() - drainStart);
+        const auto drainNs = base::os::monotonicNs() - drainStart;
+        dspTiming_.drain.add(drainNs);
+        if (drainNs > dspTiming_.slowestDrainNs) // the run's longest drain, and its block
+        {
+            dspTiming_.slowestDrainNs = drainNs;
+            dspTiming_.slowestDrainAtBlock = ctx_.blockIndex;
+        }
     }
     else
         stepDrain();                               // 1

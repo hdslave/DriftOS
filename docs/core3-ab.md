@@ -115,7 +115,8 @@ that group by the time core 1 ran out of other work, so core 1 rendered it itsel
   unit an effect slot keeps only the types it is using or preparing, so a switch that needs a type a slot does not
   hold has that instance installed through the queue in the blocks that follow, and `drain` and the bridge line
   count it. The drain includes the first blocks, which apply the project loaded at start-up, so its maximum can
-  be the start-up's.
+  be the start-up's: the `bridge` line's `slowest_drain_at_block` is the engine block of the longest drain, and the
+  start-up's project is applied in the first few blocks.
 - The `bridge` line gives `most_in_one_block`, the most messages applied in one block, `most_at_block`, the
   engine block of the last block that applied that many, and `blocks_at_limit`, how many blocks applied `limit`
   of them, so more may have waited. Engine blocks are 64 frames, about 689 a second, counted from the first
