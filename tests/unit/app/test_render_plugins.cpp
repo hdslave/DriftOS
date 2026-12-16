@@ -1433,9 +1433,9 @@ TEST_CASE("Freeze finishes across a scene change and a recording pass; Unfreeze 
                     if (f.is_regular_file())
                         removed += fs::remove(f.path()) ? 1 : 0;
         REQUIRE(removed > 0);
-        // The live host also adopted the bundle state into its session on open.
+        // The live host also adopted the bundle state into its session on open: that copy went too.
         const plugin::clap::StateStore session((rig.dir / "session").string());
-        REQUIRE(fs::remove(session.pathOf(track().plugin.state)));
+        REQUIRE_FALSE(fs::exists(session.pathOf(track().plugin.state)));
         std::vector<std::string> said;
         rig.host->setNotice([&](const std::string& text) { said.push_back(text); });
         REQUIRE(router.command(toggle));

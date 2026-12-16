@@ -309,7 +309,7 @@ void PluginHost::reconcile()
                     m = {};
                 }
                 if (track.isFrozen() && scanner_ == nullptr)
-                    startScan(); // in the background, for an Unfreeze (its instrument check needs the scan)
+                    requestScan(); // in the background, for an Unfreeze (its instrument check needs the scan)
                 continue;
             }
             const bool same =

@@ -422,7 +422,7 @@ TEST_CASE("document: a recording frozen since the last SAVE and restored without
     }
 }
 
-TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the recordings that scene names",
+TEST_CASE("document: a SAVE refused for a damaged scene chunk keeps the recordings that scene names",
           "[app][document]")
 {
     const auto dir = scratch("frozen-unread");
@@ -463,41 +463,18 @@ TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the
         d.bus().execute(std::make_unique<edit::SetParam>(
             ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {3}), 50.0));
     };
-    // An edit of scene 1 alone: the SAVE carries scene 2's chunk as it is, and the recording it names.
+    // A damaged chunk protects the bundle (SAVE AS with a new name keeps the original): the SAVE writes nothing, so
+    // the chunk and both recordings stay as they are.
     volume(0);
-    REQUIRE(d.save().ok());
+    const auto saved = d.save();
+    REQUIRE_FALSE(saved.ok());
+    CHECK(saved.error().message == "Use SAVE AS with a new name to keep the original project.");
     CHECK(fs::file_size(chunk) == size);
     CHECK(fs::is_regular_file(wav(0)));
     CHECK(fs::is_regular_file(wav(1)));
-    // Not a recording the bundle did not hold when it opened, once nothing names it.
-    d.bus().setInstrumentCheck([](const edit::InstrumentTracks&) { return true; });
-    const auto freezeAnother = [&](std::byte fill)
-    {
-        auto audio = services::store::freeze::create(std::vector<std::byte>(4096, fill));
-        REQUIRE(audio);
-        model::FrozenLoop loop;
-        loop.audio = audio.value();
-        REQUIRE(d.bus().execute(domain::plugins::setFrozenLoop(0, 1, loop)));
-        return bundle / "frozen" / (audio.value().id + ".wav");
-    };
-    const auto since = freezeAnother(std::byte {7});
-    REQUIRE(d.save().ok());
-    CHECK(fs::is_regular_file(since));
-    const auto replaced = freezeAnother(std::byte {8});
-    REQUIRE(d.save().ok());
-    CHECK(fs::file_size(chunk) == size);
-    CHECK_FALSE(fs::exists(since));
-    CHECK(fs::is_regular_file(replaced));
-    CHECK(fs::is_regular_file(wav(1)));
-    // An edit of scene 2 writes it from the project: what the old chunk named goes.
-    volume(1);
-    REQUIRE(d.save().ok());
-    CHECK(fs::file_size(chunk) != size);
-    CHECK(fs::is_regular_file(wav(0)));
-    CHECK_FALSE(fs::exists(wav(1)));
 }
 
-TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the plug-in states that scene names",
+TEST_CASE("document: a SAVE refused for a damaged scene chunk keeps the plug-in states that scene names",
           "[app][document]")
 {
     const auto dir = scratch("plugins-unread");
@@ -549,22 +526,16 @@ TEST_CASE("document: a SAVE that carries a scene chunk it did not read keeps the
         d.bus().execute(std::make_unique<edit::SetParam>(
             ParamId::TrackVolume, base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {3}), 50.0));
     };
-    // An edit of scene 1 alone: the SAVE carries scene 2's chunk as it is, and the state it names.
+    // A damaged chunk protects the bundle: the SAVE writes nothing, so the chunk and both states stay.
     volume(0);
-    REQUIRE(d.save().ok());
+    REQUIRE_FALSE(d.save().ok());
     CHECK(fs::file_size(chunk) == size);
     CHECK(fs::is_regular_file(state(0)));
     CHECK(fs::is_regular_file(state(1)));
-    // An edit of scene 2 writes it from the project: what the old chunk named goes.
-    volume(1);
-    REQUIRE(d.save().ok());
-    CHECK(fs::file_size(chunk) != size);
-    CHECK(fs::is_regular_file(state(0)));
-    CHECK_FALSE(fs::exists(state(1)));
     d.setCompanions({});
 }
 
-TEST_CASE("document: an unread scene keeps the plug-in states its bundle held when it opened, until a save writes it",
+TEST_CASE("document: a damaged scene, in the bundle or its autosave copy, keeps the plug-in states the bundle holds",
           "[app][document]")
 {
     enum class Case
@@ -575,10 +546,12 @@ TEST_CASE("document: an unread scene keeps the plug-in states its bundle held wh
         Copy
     };
     std::optional<Case> c;
-    SECTION("a state saved since the open and named no more goes") { c = Case::Since; }
-    SECTION("once a save writes the scene from the project, nothing unnamed stays") { c = Case::Written; }
-    SECTION("unsaved changes restored from the autosave copy carry the unread scene as it is") { c = Case::Restored; }
-    SECTION("a scene the autosave copy cannot give whole is the bundle's") { c = Case::Copy; }
+    // A damaged chunk in the bundle protects it (SAVE AS with a new name keeps the original): no SAVE writes it.
+    SECTION("a damaged chunk at its manifest size: the SAVE is refused, nothing goes") { c = Case::Since; }
+    SECTION("a damaged chunk cut short: the same") { c = Case::Written; }
+    SECTION("unsaved changes restored from the autosave copy: the same") { c = Case::Restored; }
+    // The copy's damage protects the bundle too, though the scene it could not give whole is the bundle's.
+    SECTION("a scene the autosave copy cannot give whole: the same") { c = Case::Copy; }
     REQUIRE(c.has_value()); // a section name that matches nothing runs none
     const auto dir = scratch("plugins-unread-kept");
     const auto session = dir / "session";
@@ -644,16 +617,11 @@ TEST_CASE("document: an unread scene keeps the plug-in states its bundle held wh
         d.setCompanions(companions);
         REQUIRE(d.bus().project().scenes[0].tracks[3].volume != model::Track {}.volume); // restored
         CHECK(d.bus().project().scenes[1].tracks[0].plugin.state == (*c == Case::Copy ? "two.clapstate" : ""));
-        fs::create_hard_link(bundle / "project.cbor", dir / "project.cbor"); // the copy changed no project setting
-        REQUIRE(d.save().ok());
-        CHECK(fs::file_size(chunk) == size); // carried
-        CHECK(fs::equivalent(bundle / "project.cbor", dir / "project.cbor"));
+        REQUIRE_FALSE(d.save().ok());
+        CHECK(fs::file_size(chunk) == size);
         CHECK(kept("one.clapstate"));
         CHECK(kept("two.clapstate"));
         d.setCompanions({});
-        auto saved = services::store::openBundle(bundle); // the restored edit of scene 1 is in it
-        REQUIRE(saved);
-        CHECK(saved.value().project->scenes[0].tracks[3].volume != model::Track {}.volume);
         return;
     }
     app::Document d(config(dir, false));
@@ -662,30 +630,13 @@ TEST_CASE("document: an unread scene keeps the plug-in states its bundle held wh
     REQUIRE(d.open(bundle).ok());
     REQUIRE(d.bus().project().scenes[1].tracks[0].plugin.state.empty());
     if (*c == Case::Since)
-    {
         state(d, "three.clapstate");
-        REQUIRE(d.save().ok());
-        CHECK(fs::file_size(chunk) == size);
-        CHECK(kept("three.clapstate"));
-        state(d, "four.clapstate");
-        REQUIRE(d.save().ok());
-        CHECK(fs::file_size(chunk) == size);
-        CHECK_FALSE(kept("three.clapstate")); // the bundle did not hold it when it opened
-        CHECK(kept("four.clapstate"));
-        CHECK(kept("one.clapstate")); // it did: scene 2's chunk may name it
-        CHECK(kept("two.clapstate"));
-    }
     else
-    {
-        volume(d); // scene 1 alone: the save writes scene 2's chunk too, not there as the manifest lists it
-        REQUIRE(d.save().ok());
-        CHECK(fs::file_size(chunk) != damaged);
-        CHECK_FALSE(kept("two.clapstate"));
-        state(d, "three.clapstate");
-        REQUIRE(d.save().ok());
-        CHECK_FALSE(kept("one.clapstate"));
-        CHECK(kept("three.clapstate"));
-    }
+        volume(d);
+    REQUIRE_FALSE(d.save().ok());
+    CHECK(fs::file_size(chunk) == damaged);
+    CHECK(kept("one.clapstate"));
+    CHECK(kept("two.clapstate"));
     d.setCompanions({});
 }
 
