@@ -315,8 +315,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   input from when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC; the
   part of a take from before that is silent. The ring view draws every pending take where PATTERN QUANTIZE will put
   it, with a RETRO tag while RETRO is on. Quantized RETRO follows both ends of the phrase across internal tempo
-  changes. A loop keeps the recorded duration. With quantization OFF, a steering clock, or missing timing history,
-  the length uses the tempo at the end of the take. A length over 64 seconds is halved until it fits.
+  changes. A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER
+  TEMPO, as the stock unit gives a LOOP sample), its BPM in a `.wav.dat` beside the WAV. LOOP AFTER REC plays it as
+  recorded at its own tempo. When the tempo moves away (or back), the loop plays on until its next pass in the bars,
+  then starts again there, stretched (or as recorded), so its phrase stays where it was. A stretched loop follows
+  later tempo changes through TIME STRETCH, and OVERDUB waits until the tempo is the take's again. A followed clock's
+  tempo moves all the time, so there the loop plays stretched. With quantization OFF, a steering clock, or missing
+  timing history, the length uses the tempo at the end of the take. A length over 64 seconds is halved until it fits.
   Changing SOURCE, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.

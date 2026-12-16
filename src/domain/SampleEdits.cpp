@@ -22,6 +22,10 @@ model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
 {
     model::Playback next = now.playback;
     next.sample = load.ref.id;
+    if (load.loop)
+        next.loop = *load.loop;
+    if (load.stretch)
+        next.stretch = *load.stretch;
     const std::int64_t frames = std::max<std::int64_t>(0, load.frames);
     if (load.region)
     {

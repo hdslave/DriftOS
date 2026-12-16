@@ -14,11 +14,18 @@
 //                              start < 0, and the services fill those frames with silence, so the take still ends on
 //                              the boundary.
 //                              LoopPending + a boundary → one On of the track at that frame with the locks START = LOOP
-//                              START = margin + nudge, LENGTH = the take, LOOP on, PITCH 0, STRETCH off, REVERSE off
+//                              START = margin + nudge, LENGTH = the take, LOOP on, PITCH 0, REVERSE off, and STRETCH
+//                              off while the bars' tempo is the take's; at another tempo no STRETCH lock, so the
+//                              track's TIME STRETCH plays it (the take lands with one on and its BPM in a sidecar)
 //                              (the take buffer starts one beat — `margin` — before the window) → Looping.
 //                              PLAY (a restart, a MIDI Continue) while Looping → LoopPending: a loop that played
 //                              on through a STOP that cut no loops or a pause starts again on the first boundary, in
 //                              time with the bars. A STOP that cuts loops sends it there at once (stopPlayback).
+//                              Looping, the bars' tempo moved to or from the take's → the same note again at the
+//                              loop's next pass in the bars (where it started plus whole loops, so its phrase stays
+//                              put; not mid-loop), with or without the STRETCH lock; a stretched loop follows later
+//                              changes through the track's TIME STRETCH, with no new note. It takes no OVERDUB
+//                              (CaptureStatus::liveStretched), and its replacement waits for that pass.
 //   afterWrite(head)           after the ring write: Recording and head ≥ end → Done (the window is complete) and
 //                              its FinishedTake record in the status, from which the services build the take buffer a
 //                              beat later (its trailing margin). arm() in that beat (REC again) leaves the record, so
@@ -149,6 +156,8 @@ private:
     void publish(CaptureStatus* s) const noexcept;
     // The REC LENGTH in beats at `bpm`, halved while it would pass kMaxLiveSeconds; 0 = MANUAL (not RETRO).
     double takeBeats(double bpm) const noexcept;
+    void startLoop(const BlockContext& ctx, int frame, std::int64_t head, notes::NoteRouter* router) noexcept;
+    int nextPassFrame(const BlockContext& ctx) const noexcept;
     // One anchor per tempo change in a continuous run. No per-sample storage or unbounded search.
     struct TempoPoint
     {
@@ -173,6 +182,9 @@ private:
     std::int32_t margin_ = 0;       // one beat at the take's tempo
     std::int32_t pendingNudge_ = 0; // the last setNudge (applies to the next or running take)
     double bpm_ = 120.0;            // the take's tempo: ctx.barTempo() at its start
+    bool stretched_ = false;        // the loop started at another tempo than the take's: the track's TIME STRETCH
+    double loopPpq_ = 0.0;          // the song position the loop started at
+    double loopBeats_ = 0.0;        // the loop's length in the bars (the take's beats)
     float bars_ = 1.0f;
     std::uint32_t seq_ = 0;
     std::uint32_t armAck_ = 0; // the last arm()'s id

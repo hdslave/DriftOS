@@ -31,6 +31,8 @@ struct SampleLoad
     bool keepRegion = false;               // an edit of the same sample (NORMALIZE, FADE): START / LOOP START /
                                            // LENGTH stay (clamped to the new length)
     std::optional<model::playback::RegionFrames> region {}; // audible selection inside a padded file
+    std::optional<bool> loop {};                            // LOOP for the track (a live take lands looped)
+    std::optional<model::StretchMode> stretch {};           // TIME STRETCH for the track (a live take's)
 };
 
 // False: nothing to do (an empty id, or the track already plays exactly this).

@@ -54,6 +54,9 @@ struct Rig
     std::int64_t playFrames = 0; // transport frames since PLAY
     double bpm = kBpm;
     double barBpm = 0.0; // the bars' tempo (BlockContext::barBpm; 0 = bpm)
+    // setBpm(): the transport's position at its last tempo change (0 and 0: none, ppq = playFrames at `bpm`).
+    double ppqBase = 0.0;
+    std::int64_t framesBase = 0;
     bool playing = false, wasPlaying = false;
     bool restart = false; // the next block is a restart while playing (Stop then Start in it)
     // This block's switch fields (a boundary here, a queued switch beyond), set before the stage reads them.
@@ -99,7 +102,7 @@ struct Rig
         ctx.startedThisBlock = playing && (! wasPlaying || restart);
         restart = false;
         ctx.stoppedThisBlock = ! playing && wasPlaying;
-        ctx.ppqStart = static_cast<double>(playFrames) * ppf;
+        ctx.ppqStart = ppqBase + static_cast<double>(playFrames - framesBase) * ppf;
         ctx.ppqEnd = playing ? ctx.ppqStart + kBlockFrames * ppf : ctx.ppqStart;
         const double passQ = sw.currentLength() * 0.25;
         timing.patternStartPpq = static_cast<double>(static_cast<std::int64_t>(ctx.ppqStart / passQ)) * passQ;
@@ -123,6 +126,18 @@ struct Rig
             step();
     }
     std::int64_t head() const { return hub->ring.head(); }
+    // A tempo change while playing: the position runs on from where it is, at `to` (setting `bpm` alone rescales it).
+    void setBpm(double to)
+    {
+        ppqBase = ppqAt(playFrames);
+        framesBase = playFrames;
+        bpm = to;
+    }
+    // The transport's position at transport frame `frame` (at or after the last setBpm()).
+    double ppqAt(std::int64_t frame) const
+    {
+        return ppqBase + static_cast<double>(frame - framesBase) * (bpm / 60.0 / kFs);
+    }
 };
 
 // The finished-take record of take `seq` in the status's slots (false: none holds it).
@@ -557,6 +572,159 @@ TEST_CASE("taps.live: a loop that played on through a STOP or a pause starts aga
     rig.step();
     CHECK(rig.hub->status.overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
     CHECK(live.state() == LiveState::Looping);
+}
+
+namespace
+{
+// Steps the rig until the router holds the live loop's next note (at most `blocks` blocks): that note, and its
+// transport frame in `at`. False when none came.
+bool nextLoopNote(Rig& rig, std::int64_t blocks, engine::notes::NoteEvent& out, std::int64_t& at)
+{
+    for (std::int64_t n = 0; n < blocks; ++n)
+    {
+        rig.notes->router.process();
+        rig.step();
+        const auto pending = rig.notes->router.pendingEvents();
+        if (! pending.empty())
+        {
+            REQUIRE(pending.size() == 1);
+            REQUIRE(pending[0].locks != nullptr);
+            out = pending[0];
+            at = rig.playFrames - kBlockFrames + out.frame;
+            return true;
+        }
+    }
+    return false;
+}
+// `at` is whole `unit`s from `from` (± a frame of rounding).
+bool wholeFrom(std::int64_t at, std::int64_t from, std::int64_t unit)
+{
+    const auto r = ((at - from) % unit + unit) % unit;
+    return r <= 1 || r >= unit - 1;
+}
+} // namespace
+
+TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another bars' tempo its note comes again at the "
+          "loop's next pass without the STRETCH lock, none for a later change, and one with it back at the take's "
+          "tempo; OVERDUB waits while it is stretched; the take's record carries its tempo",
+          "[engine][taps]")
+{
+    namespace ls = engine::voice::lockslot;
+    Rig rig;
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(2); // 1 beat
+    live.setLoopAfterRec(true);
+    live.arm(0, 6);
+    rig.playing = true;
+    while (live.state() != LiveState::Done)
+        rig.step();
+    base::capture::FinishedTake f;
+    REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+    CHECK(f.bpm == 120.0f); // the take's tempo: its sidecar's BPM
+    live.takeReady(6, live.seq());
+    engine::notes::NoteEvent e;
+    std::int64_t first = 0, at = 0;
+    REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
+    CHECK(wholeFrom(first, 0, kPassFrames)); // LoopPending: on a pass start
+    float v = -1.0f;
+    REQUIRE(e.locks->get(ls::TimeStretch, v)); // at the take's tempo: STRETCH off, the take as recorded
+    CHECK(v == 0.0f);
+    rig.notes->router.process();
+    rig.step(); // published
+    CHECK(rig.hub->status.liveStretched.load() == 0);
+
+    // Half a beat on, the bars' tempo moves (TAP TEMPO, the TEMPO knob): no note until the loop's next pass.
+    rig.run(kBeat / 2 / kBlockFrames);
+    rig.barBpm = 90.0;
+    REQUIRE(nextLoopNote(rig, 2 * kBeat / kBlockFrames, e, at));
+    CHECK(live.state() == LiveState::Looping); // it played on: never LoopPending
+    CHECK(wholeFrom(at, first, kBeat));        // the loop's next pass, a beat on: not the pass end
+    CHECK(at - first < 2 * kBeat);
+    CHECK_FALSE(e.locks->get(ls::TimeStretch, v)); // the track's TIME STRETCH plays it
+    rig.notes->router.process();
+    rig.step();
+    CHECK(rig.hub->status.liveStretched.load() == 1);
+    live.setOverdub(true, 0, 6);
+    CHECK_FALSE(live.capturingOverdub()); // the take buffer's frames are not what plays
+
+    // Another tempo again: the voice's TIME STRETCH follows it, with no new note.
+    rig.barBpm = 100.0;
+    CHECK_FALSE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, at));
+
+    // Back at the take's tempo (BlockContext::barBpm 0 = the block's 120): as recorded again, at the next pass.
+    rig.barBpm = 0.0;
+    const auto back = rig.playFrames;
+    REQUIRE(nextLoopNote(rig, 2 * kBeat / kBlockFrames, e, at));
+    CHECK(wholeFrom(at, first, kBeat));
+    CHECK(at - back <= kBeat);
+    REQUIRE(e.locks->get(ls::TimeStretch, v));
+    CHECK(v == 0.0f);
+    rig.notes->router.process();
+    rig.step();
+    CHECK(rig.hub->status.liveStretched.load() == 0);
+    live.setOverdub(true, 0, 6);
+    CHECK(live.capturingOverdub());
+
+    // A followed clock's estimate a hundredth of a BPM off the take's is another tempo: stretched from the next pass.
+    live.setOverdub(false, 0, 6);
+    rig.barBpm = 120.01;
+    REQUIRE(nextLoopNote(rig, 2 * kBeat / kBlockFrames, e, at));
+    CHECK(wholeFrom(at, first, kBeat));
+    CHECK_FALSE(e.locks->get(ls::TimeStretch, v));
+}
+
+TEST_CASE("taps.live: a loop of two bars in one-bar patterns starts again for a tempo change at its own next pass in "
+          "the bars, not the next pattern's, ending an OVERDUB it was capturing; a replacement while it is stretched "
+          "waits for its next pass in the bars too, not take-length frames on",
+          "[engine][taps]")
+{
+    namespace ls = engine::voice::lockslot;
+    Rig rig;
+    auto& live = rig.st->live();
+    live.setMode(true);
+    live.setLengthIndex(5); // 8 beats: two passes of the 16-step pattern
+    live.setLoopAfterRec(true);
+    live.arm(0, 6);
+    rig.playing = true;
+    while (live.state() != LiveState::Done)
+        rig.step();
+    live.takeReady(6, live.seq());
+    engine::notes::NoteEvent e;
+    std::int64_t first = 0, at = 0;
+    REQUIRE(nextLoopNote(rig, 2 * kPassFrames / kBlockFrames, e, first));
+    CHECK(wholeFrom(first, 0, kPassFrames));
+    const double loopPpq = rig.ppqAt(first);
+    const auto passesFrom = [&](std::int64_t frame, double beats) {
+        const double q = (rig.ppqAt(frame) - loopPpq) / beats;
+        return std::abs(q - std::round(q)) < 1e-3 ? std::lround(q) : -1L;
+    };
+    rig.notes->router.process();
+    rig.step();
+    live.setOverdub(true, 0, 6); // from the loop's wrap
+    REQUIRE(live.capturingOverdub());
+
+    // In the loop's first bar the tempo goes to 90 (the transport too): the next pattern starts in a bar, the loop's
+    // next pass in the bars in two.
+    rig.setBpm(90.0);
+    rig.barBpm = 90.0;
+    constexpr std::int64_t kBeat90 = 29400;
+    REQUIRE(nextLoopNote(rig, 8 * kBeat90 / kBlockFrames + 4, e, at));
+    CHECK(passesFrom(at, 8.0) == 1); // its phrase stays where it was
+    float v = -1.0f;
+    CHECK_FALSE(e.locks->get(ls::TimeStretch, v));
+    CHECK_FALSE(live.capturingOverdub()); // timed to the loop it ended
+    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
+
+    // NORMALIZE's copy at the wrap: the loop's next pass in the bars (8 beats at 90), not the next pattern and not the
+    // take's 8 beats at 120.
+    rig.notes->router.process();
+    rig.step();
+    live.takeReady(6, live.seq(), true);
+    REQUIRE(live.state() == LiveState::LoopPending);
+    REQUIRE(nextLoopNote(rig, 8 * kBeat90 / kBlockFrames + 4, e, at));
+    CHECK(passesFrom(at, 8.0) == 2);
+    CHECK_FALSE(e.locks->get(ls::TimeStretch, v)); // still another tempo: stretched
 }
 
 TEST_CASE("taps.live: RETRO takes the window that ends at the boundary; MANUAL runs until disarm", "[engine][taps]")

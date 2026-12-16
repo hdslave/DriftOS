@@ -2,6 +2,7 @@
 // parameter; an edit through the CommandBus reaches the engine as a parameter message or a rebuilt image; undo takes
 // the same path back.
 #include "domain/EngineSync.h"
+#include "domain/SampleEdits.h"
 #include "domain/FxEdits.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -324,6 +325,29 @@ TEST_CASE("domain.sync: an edit and its undo reach the engine as parameter messa
     REQUIRE(r.bus.undo());
     r.settle();
     CHECK(r.engine->mixer().strip(0, 7).volume == 100);
+}
+
+TEST_CASE("domain.sync: a sample assignment sends the track's region, LOOP and TIME STRETCH (a live take lands looped "
+          "and stretched), and so does putting the old sample back", "[domain]")
+{
+    Rig r;
+    r.bus.replaceProject(model::newProject());
+    r.settle(16);
+    domain::SampleLoad l;
+    l.ref = {"sha256:take", "$Lib/Recordings/take.wav", "take", {}};
+    l.frames = 44100;
+    l.loop = true;
+    l.stretch = model::StretchMode::MasterTempo;
+    const auto before = r.sync.stats().params;
+    REQUIRE(domain::assignSample(r.bus, 0, 3, l));
+    CHECK(r.sync.stats().params == before + 5); // START, LOOP START, LENGTH, LOOP, TIME STRETCH
+    const auto& p = r.bus.project().scenes[0].tracks[3].playback;
+    CHECK(p.loop);
+    CHECK(p.stretch == model::StretchMode::MasterTempo);
+    REQUIRE(r.bus.undo());
+    CHECK(r.sync.stats().params == before + 10);
+    CHECK_FALSE(r.bus.project().scenes[0].tracks[3].playback.loop);
+    CHECK(r.bus.project().scenes[0].tracks[3].playback.stretch == model::StretchMode::Off);
 }
 
 TEST_CASE("domain.sync: a step edit rebuilds only its pattern", "[domain]")

@@ -148,6 +148,7 @@ struct FinishedTake
     std::int32_t channels = 2;           // the ring's source when the take finished: 1 = mono on both sides
     std::int64_t sourceStart = 0;        // first frame of the current uninterrupted SOURCE
     std::int32_t nudge = 0;              // audible window at completion, even if another take is armed
+    float bpm = 0.0f;                    // the take's tempo (its bars' at the start): the sample's BPM
 };
 inline constexpr int kFinishedSlots = 4;
 
@@ -176,6 +177,8 @@ struct CaptureStatus
     std::atomic<std::int32_t> liveNudge {0};         // frames, clamped to ±liveMargin (SMP-024)
     std::atomic<std::int32_t> liveMargin {0};        // one beat at the take's tempo (frames)
     std::atomic<float> liveBpm {120.0f};
+    std::atomic<std::int32_t> liveStretched {0}; // 1: the loop plays at another tempo than the take's (TIME
+                                                 // STRETCH); OVERDUB waits until it is back
     std::atomic<float> liveBars {1.0f};              // the record length in bars (1/4 … 8, or MANUAL's measure)
     std::atomic<std::int64_t> liveNextAt {-1};       // every block: ring frame of the next PATTERN QUANTIZE boundary
                                                      // (latency compensated; −1 = no block yet)
@@ -235,6 +238,7 @@ struct CaptureStatus
         std::atomic<std::int64_t> start {-1}, length {0};
         std::atomic<std::int32_t> margin {0}, track {0}, scene {0}, channels {2}, nudge {0};
         std::atomic<std::int64_t> sourceStart {0};
+        std::atomic<float> bpm {0.0f};
     };
     std::array<FinishedSlot, kFinishedSlots> finished {};
     std::atomic<std::uint32_t> finishedCount {0}; // records written; the next goes to slot finishedCount % slots
@@ -257,6 +261,7 @@ struct CaptureStatus
         f.channels.store(t.channels, rx);
         f.sourceStart.store(t.sourceStart, rx);
         f.nudge.store(t.nudge, rx);
+        f.bpm.store(t.bpm, rx);
         f.writes.store(w + 2, std::memory_order_release);
         finishedCount.store(n + 1, std::memory_order_release);
     }
@@ -278,6 +283,7 @@ struct CaptureStatus
         t.channels = f.channels.load(rx);
         t.sourceStart = f.sourceStart.load(rx);
         t.nudge = f.nudge.load(rx);
+        t.bpm = f.bpm.load(rx);
         std::atomic_thread_fence(std::memory_order_acquire);
         return f.writes.load(rx) == w;
     }
