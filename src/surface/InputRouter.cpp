@@ -363,12 +363,29 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.patternKey(press, false);
         return;
     case Control::Play:
+        // GATE PLAY: PLAY pressed while the same device holds STOP plays from step 1 until this PLAY is let go.
         if (press)
-            perf_.play();
+        {
+            gateSource_.reset();
+            if (stopHeld_.test(e.source) && perf_.gateStart())
+                gateSource_ = e.source;
+            else
+                perf_.play();
+        }
+        else if (release && gateSource_ == e.source)
+        {
+            gateSource_.reset();
+            perf_.gateEnd();
+        }
         return;
     case Control::Stop:
         if (press)
+        {
             perf_.stop();
+            stopHeld_.set(e.source);
+        }
+        else if (release)
+            stopHeld_.reset(e.source);
         return;
     case Control::Rec:
         if ((cap & kCaptureRec) != 0)

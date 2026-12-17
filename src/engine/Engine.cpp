@@ -810,6 +810,14 @@ void Engine::stepInputs() noexcept
 
 void Engine::stepMidiIn() noexcept { midi_.processIn(ctx_); }
 
+void Engine::fadeLoops() noexcept
+{
+    for (int t = 0; t < kTracks; ++t)
+        if (sources_.sample(t).stopPlayback(true))
+            router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
+    sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next boundary once playing
+}
+
 void Engine::stepTransport() noexcept
 {
     auto& b = *b_;
@@ -840,15 +848,13 @@ void Engine::stepTransport() noexcept
         // The first STOP, before this block's notes are routed. A restart leaves loops and REPEAT going: a Stop(1)
         // and a PLAY in one drain, or a MIDI Start while playing (following a clock, it waits stopped for a tick).
         if (stopCutsLoops_) // FIRST PRESS CUTS LOOPS: only the looping voices fade
-        {
-            for (int t = 0; t < kTracks; ++t)
-                if (sources_.sample(t).stopPlayback(true))
-                    router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
-            sampling_.live().stopPlayback();
-        }
+            fadeLoops();
         if (stopCutsRepeat_) // FIRST PRESS CUTS REPEAT: the strip's REPEAT stops until a new hit
             ribbon_.stopRepeats();
     }
+    else if (! ctx_.playing && ! midi_.startPending() &&
+             transport_.transport().stopAction() == transport::StopAction::PauseLoops)
+        fadeLoops(); // the PLAY key's pause, as on the stock unit: CONTINUE leaves them silent until a new hit
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());

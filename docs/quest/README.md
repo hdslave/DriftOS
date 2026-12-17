@@ -523,11 +523,11 @@ Once slices are on the steps, one button deals them again.
 
 ## Smaller changes
 
-> Twenty-eight small things DriftOS adds, in four groups.
+> Twenty-nine small things DriftOS adds, in four groups.
 
 <img src="img/small-changes.svg" alt="Twelve small animated tiles: several held steps taking one knob's lock, a soloed pad, a motion lane being drawn, a slow LFO wave beside 256 and 512, a start marker moving past silence, tape reels with fading echoes, an EQ curve dragged by a handle, a touch strip with four, six and eight zones, headphones beside a crossed-out speaker, a file going to a bin and coming back, a two-tone waveform, and a temperature meter." width="100%">
 
-*Illustration.* Twelve of the twenty-eight, drawn small.
+*Illustration.* Twelve of the twenty-nine, drawn small.
 
 **Sequence and play**
 
@@ -539,6 +539,7 @@ Once slices are on the steps, one button deals them again.
 - **Six or eight REPEAT rates.** REPEAT ZONES gives the touch strip the original four rates, six with triplets, or eight from 1/2 to 1/64.
 - **Pick a track without a sound.** With TRACK MODE at SILENT (UTILITY › PADS & STRIP), a pad in TRACK mode selects its track silently, and holding TRACK while you press a pad does the same from any pad mode.
 - **STOP BUTTON.** In UTILITY › PLAYBACK, choose what the first STOP press cuts. By default it stops the sequence, looping samples and the touch strip's REPEAT, while one-shots and effect tails ring on until the second press. Turn FIRST PRESS CUTS LOOPS or FIRST PRESS CUTS REPEAT off to keep either going, or FIRST PRESS CUTS ALL on to cut everything with one press.
+- **GATE PLAY and PAUSE.** Hold STOP and press PLAY to play from step 1 only while you hold PLAY, like a CDJ's CUE. Letting go stops and returns to step 1. PLAY during playback pauses as on the stock unit: looping samples stop and wait for their next step or pad hit.
 
 **Samples and files**
 

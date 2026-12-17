@@ -9,7 +9,8 @@
 //                   takes the BAR keys.
 //   4. surface      pads and pad-mode keys → PadModes; SCENE / PATTERN / step / BAR keys → StepKeys; PLAY / STOP /
 //                   REC, TAP, NUDGE, ERASE, UNDO / REDO, the touch strip (MODE, HOLD, the strip), MAIN VOLUME →
-//                   domain::Performer; the ANALOG FILTER section (ACTIVE and its pots) → analogFilter;
+//                   domain::Performer (PLAY pressed while the same device holds STOP: GATE PLAY until that PLAY's
+//                   release); the ANALOG FILTER section (ACTIVE and its pots) → analogFilter;
 //                   the knob encoders are accelerated
 //                   (Encoders, the hardware panel's only) and passed on with the scaled detents
 //   5. shell        everything else (navigation, BACK / HOME, the rotary, touch, jump keys) → ShellPort::forward
@@ -33,6 +34,7 @@
 #include "surface/StepKeys.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -127,6 +129,9 @@ private:
     bool shift_ = false;
     bool direct_ = false;
     std::optional<std::uint8_t> stripModeSource_;
+    // GATE PLAY: the devices holding STOP, and the one whose PLAY press started the gate (its release ends it).
+    std::bitset<256> stopHeld_;
+    std::optional<std::uint8_t> gateSource_;
     double stripModeDueMs_ = -1; // pending tap until the hold opens the editor
     double usbStopDownMs_ = -1; // USB STOP held since, −1 = up
     bool ejected_ = false;

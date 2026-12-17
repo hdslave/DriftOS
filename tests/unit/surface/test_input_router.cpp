@@ -1096,6 +1096,65 @@ TEST_CASE("transport keys drive the performer; a screen that takes REC gets it")
     CHECK_FALSE(r.shell.forwardedControl(Control::Play));
 }
 
+TEST_CASE("GATE PLAY: PLAY pressed while the same device holds STOP plays until that PLAY is let go")
+{
+    Rig r;
+    using domain::TransportState;
+    r.press(Control::Stop);
+    r.press(Control::Play);
+    CHECK(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.release(Control::Stop); // STOP may go first: PLAY holds the gate
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.release(Control::Play);
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Stopped);
+
+    r.press(Control::Stop); // again, PLAY let go while STOP is still held
+    r.press(Control::Play);
+    REQUIRE(r.perf.gating());
+    r.release(Control::Play);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.press(Control::Play); // STOP still held: another gate
+    CHECK(r.perf.gating());
+    r.release(Control::Play);
+    r.release(Control::Stop);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+
+    r.tap(Control::Play); // without STOP, PLAY latches as ever
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.press(Control::Stop); // STOP held while playing stops; a PLAY then is a gate from step 1
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.press(Control::Play);
+    CHECK(r.perf.gating());
+    r.release(Control::Play);
+    r.release(Control::Stop);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+
+    // STOP held on one device, PLAY from another: an ordinary PLAY.
+    r.ev(Kind::Press, Control::Stop, 100, hal::kSourceMidi);
+    r.tap(Control::Play);
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.ev(Kind::Release, Control::Stop, 0, hal::kSourceMidi);
+    CHECK(r.perf.transport() == TransportState::Playing);
+
+    // Two devices hold STOP; one lets go, the other's PLAY still gates. Only the gate's own PLAY release ends it.
+    r.press(Control::Stop);
+    r.ev(Kind::Press, Control::Stop, 100, hal::kSourceMidi);
+    r.ev(Kind::Release, Control::Stop, 0, hal::kSourceMidi);
+    REQUIRE(r.perf.transport() == TransportState::Stopped);
+    r.press(Control::Play);
+    REQUIRE(r.perf.gating());
+    r.ev(Kind::Release, Control::Play, 0, hal::kSourceMidi);
+    CHECK(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.release(Control::Play);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.release(Control::Stop);
+}
+
 TEST_CASE("SHIFT chords open screens; SHIFT + SCENE again closes SCENE MANAGER")
 {
     Rig r;

@@ -261,6 +261,7 @@ void Performer::transportCmd(int kind, double value) noexcept
 
 void Performer::play()
 {
+    gating_ = false;
     switch (state_)
     {
     case TransportState::Stopped:
@@ -271,7 +272,7 @@ void Performer::play()
         break;
     }
     case TransportState::Playing:
-        transportCmd(TransportCmd::Pause, 0.0); // PLAY while playing pauses (SEQ-006)
+        transportCmd(TransportCmd::Pause, 1.0); // PLAY while playing pauses (SEQ-006); loops fade, as on stock
         state_ = TransportState::Paused;
         break;
     case TransportState::Paused:
@@ -285,8 +286,32 @@ void Performer::play()
     }
 }
 
+bool Performer::gateStart()
+{
+    if (state_ != TransportState::Stopped)
+        return false;
+    transportCmd(TransportCmd::Play, 0.0); // a cue plays at once: no count-in
+    state_ = TransportState::Playing;
+    gating_ = true;
+    return true;
+}
+
+void Performer::gateEnd()
+{
+    if (! gating_)
+        return;
+    gating_ = false;
+    if (state_ == TransportState::Stopped)
+        return;
+    // STOP during playback, but Stop(3): if the engine stopped by itself (a FOLLOW ACTION's STOP, the song's end, a
+    // clock's stop) before the feed showed it, Stop(1) would be the second STOP's hard stop; Stop(3) does nothing then.
+    transportCmd(stopCutsAll_ ? TransportCmd::HardStop : TransportCmd::Stop, stopCutsAll_ ? 0.0 : 3.0);
+    state_ = TransportState::Stopped;
+}
+
 void Performer::stop()
 {
+    gating_ = false;
     // STOP returns to step 1 and cuts loops (the engine's FIRST PRESS CUTS LOOPS); pressed again while stopped it cuts
     // the remaining voices and FX tails. FIRST PRESS CUTS ALL makes every press that hard stop.
     if (state_ == TransportState::Stopped || stopCutsAll_)
@@ -350,7 +375,10 @@ void Performer::observe(bool playing, int scene, int pattern, std::uint64_t bloc
     else if (playing && state_ == TransportState::PreCount)
         state_ = TransportState::Playing;
     else if (! playing && state_ == TransportState::Playing)
+    {
         state_ = TransportState::Stopped; // stopped elsewhere
+        gating_ = false;
+    }
 }
 
 void Performer::observeQueued(int scene, int pattern) noexcept

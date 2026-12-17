@@ -9,8 +9,9 @@
 namespace engine
 {
 // A transport command (applied by the bridge drain at the next block start; engine/transport/Transport.h lists the
-// meanings). value: Play = pre-count bars (0–2), Stop = 0 pause / 1 stop / 2 hard stop, SetTempo = BPM,
-// Locate = PPQ.
+// meanings). value: Play = pre-count bars (0–2), Stop = 0 pause / 1 stop / 2 hard stop / 3 stop
+// only while running, Pause = 1 the PLAY key's
+// (loops fade) / 0 a plain pause, SetTempo = BPM, Locate = PPQ.
 struct TransportCmd
 {
     enum Kind : std::uint8_t

@@ -130,6 +130,109 @@ TEST_CASE("transport.pause: Stop(0) keeps the position, Continue resumes on exac
     CHECK(t.state() == State::Paused);
 }
 
+TEST_CASE("transport.pause: Pause(1) from Playing flags PauseLoops for one block; Pause(0), Stop(0) flag nothing",
+          "[transport]")
+{
+    using engine::transport::StopAction;
+    Transport t;
+    t.prepare(44100.0);
+    t.command({TransportCmd::Play, 0});
+    for (int i = 0; i < 20; ++i)
+        block(t);
+    const double before = t.ppq();
+    t.command({TransportCmd::Pause, 1});
+    CHECK(t.state() == State::Paused);
+    CHECK(t.ppq() == before); // a pause: the position is kept
+    auto c = block(t);
+    CHECK(c.stoppedThisBlock);
+    CHECK_FALSE(c.hardStopThisBlock);
+    CHECK(t.stopAction() == StopAction::PauseLoops);
+    block(t);
+    CHECK(t.stopAction() == StopAction::None); // one block
+
+    t.command({TransportCmd::Pause, 1}); // already paused: nothing
+    block(t);
+    CHECK(t.stopAction() == StopAction::None);
+    t.command({TransportCmd::Continue, 0});
+    block(t);
+    for (double v : {0.0, 0.4}) // a plain pause (an offline render's end; a MIDI Stop is Stop(0))
+    {
+        t.command({TransportCmd::Pause, v});
+        REQUIRE(t.state() == State::Paused);
+        block(t);
+        CHECK(t.stopAction() == StopAction::None);
+        t.command({TransportCmd::Continue, 0});
+        block(t);
+    }
+    t.command({TransportCmd::Stop, 0});
+    block(t);
+    CHECK(t.stopAction() == StopAction::None);
+    t.command({TransportCmd::Continue, 0});
+    block(t);
+
+    // Pause(1) and Continue in one drain: playing on, nothing flagged for the engine to act on (it acts only stopped).
+    t.command({TransportCmd::Pause, 1});
+    t.command({TransportCmd::Continue, 0});
+    c = block(t);
+    CHECK(c.playing);
+    // Pause(1) then Stop(1) in one drain is the first STOP; Stop(1) then Pause(1) leaves the STOP.
+    t.command({TransportCmd::Pause, 1});
+    t.command({TransportCmd::Stop, 1});
+    c = block(t);
+    CHECK(t.state() == State::Stopped);
+    CHECK(t.stopAction() == StopAction::Loops);
+    CHECK_FALSE(c.hardStopThisBlock);
+    t.command({TransportCmd::Play, 0});
+    block(t);
+    t.command({TransportCmd::Stop, 1});
+    t.command({TransportCmd::Pause, 1});
+    block(t);
+    CHECK(t.stopAction() == StopAction::Loops);
+    // From the count-in a Pause(1) is Stop(0): back to step 1, no loop fade.
+    t.command({TransportCmd::Play, 1});
+    block(t);
+    REQUIRE(t.state() == State::PreCount);
+    t.command({TransportCmd::Pause, 1});
+    block(t);
+    CHECK(t.state() == State::Stopped);
+    CHECK(t.stopAction() == StopAction::None);
+}
+
+TEST_CASE("transport.stop: Stop(3) is Stop(1) while running and nothing once stopped (GATE PLAY's end)",
+          "[transport]")
+{
+    using engine::transport::StopAction;
+    Transport t;
+    t.prepare(44100.0);
+    t.command({TransportCmd::Stop, 3});
+    auto c = block(t);
+    CHECK(t.state() == State::Stopped);
+    CHECK_FALSE(c.hardStopThisBlock); // stopped: not the second STOP
+    CHECK(t.stopAction() == StopAction::None);
+    for (const bool paused : {false, true})
+    {
+        CAPTURE(paused);
+        t.command({TransportCmd::Play, 0});
+        for (int i = 0; i < 20; ++i)
+            block(t);
+        if (paused)
+        {
+            t.command({TransportCmd::Stop, 0});
+            block(t);
+        }
+        t.command({TransportCmd::Stop, 3});
+        CHECK(t.state() == State::Stopped);
+        CHECK(t.ppq() == 0.0); // back to step 1
+        c = block(t);
+        CHECK_FALSE(c.hardStopThisBlock);
+        CHECK(t.stopAction() == StopAction::Loops); // the first STOP
+        t.command({TransportCmd::Stop, 3}); // again, stopped: nothing
+        c = block(t);
+        CHECK_FALSE(c.hardStopThisBlock);
+        CHECK(t.stopAction() == StopAction::None);
+    }
+}
+
 TEST_CASE("transport.stop: STOP returns to step 1 with tails; STOP twice raises hardStop once", "[transport]")
 {
     Transport t;

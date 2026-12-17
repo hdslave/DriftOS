@@ -12,11 +12,16 @@
 //               ctx.playing false, BlockBuffers::timing.preCount true, the metronome clicks); playing / pre-count:
 //               no-op
 //   Continue    Stopped/Paused → Playing from the current position (a pause or a Locate); otherwise no-op
-//   Stop(0)     pause: Playing → Paused, the position is kept; PreCount → Stopped at 0; otherwise no-op   (= Pause)
+//   Stop(0)     pause: Playing → Paused, the position is kept; PreCount → Stopped at 0; otherwise no-op
+//   Pause(v)    Stop(0); v ≥ 0.5 (the PLAY key's pause) from Playing also fades the looping voices, as on the stock
+//               unit (StopAction::PauseLoops, whatever FIRST PRESS CUTS LOOPS says; REPEAT is left alone): they stay
+//               silent after Continue until a new hit. v 0 (an offline render's end) leaves them playing
 //   Stop(1)     Playing/Paused/PreCount → Stopped, back to step 1, looping voices fade (StopAction::Loops; the engine
 //               skips the fade while FIRST PRESS CUTS LOOPS is off); when already Stopped it is the spec's second STOP
 //               and acts as Stop(2) (SYN-001; the FX-036 rule)
 //   Stop(2)     hard stop: Stopped at 0 and hardStop for one block (voices fade, FX tails are cut)       (= HardStop)
+//   Stop(3)     GATE PLAY's end: Stop(1) while Playing/Paused/PreCount; Stopped: nothing (a run the engine ended
+//               itself before the UI saw it must not become the second STOP)
 //   SetTempo    40.0–300.0 BPM on the 0.1 grid (project.tempo); takes effect at the block start, the position is kept
 //   Locate(ppq) jumps to ppq ≥ 0 in any state but PreCount (ignored there)
 //   startAt     (not a command: the MIDI stage under external sync, plan §9.3) Playing from `ppq` on frame `frame` of
@@ -40,8 +45,9 @@ namespace engine::transport
 enum class StopAction : std::uint8_t
 {
     None,
-    Loops,
-    All
+    Loops,      // Stop(1) that left it stopped: the first STOP
+    All,        // the hard stop
+    PauseLoops  // Pause(1): the PLAY key's pause
 };
 
 enum class State : std::uint8_t

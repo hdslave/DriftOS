@@ -521,6 +521,13 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   with one press. These settings are kept on the machine, not in the project. FIRST PRESS CUTS LOOPS and REPEAT also
   apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
   transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
+- **PLAY pauses as on the stock unit**: PLAY during playback fades looping samples, whatever FIRST PRESS CUTS LOOPS
+  says, and after the next PLAY they stay silent until their next step or pad hit; a LOOP AFTER REC take starts again
+  at the next boundary. One-shots, effect tails and the touch strip's REPEAT go on as before.
+- **GATE PLAY**, the DJS-1000's STOP/GATE played like a CDJ's CUE: from stop, hold STOP and press PLAY to play from
+  step 1 at once, without the count-in, for as long as PLAY stays down. Letting go of PLAY stops and returns to step 1
+  as a STOP press would. STOP can be let go first; PLAY and STOP must come from the same device. The STOP press
+  itself still does what it always does: from stop it is the second press, which cuts every tail before the cue plays.
 - **2000 MODE** (UTILITY › PLAYBACK › SOUND, saved with the project): SAMPLE tracks play the way a late-1990s 16-bit
   sampling drum machine does. A repitched sample reads with linear interpolation, and each note plays that machine's
   amp envelope, ported from VMPC2000XL: straight-line ATTACK and RELEASE ramps (0 to 5000 ms), HOLD INFINITY as its

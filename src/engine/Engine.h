@@ -292,7 +292,9 @@ public:
     // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
     // restarts with the next PLAY; false = they loop on until the second STOP. A pause (MIDI Stop, Stop(0)), PLAY
     // during the count-in and a restart (a Stop(1) and a PLAY in one block, a MIDI Start while playing) leave them
-    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop).
+    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop). The PLAY
+    // key's pause (Pause(1), StopAction::PauseLoops) fades the looping voices whatever this says, as the stock unit's
+    // PLAY does: after CONTINUE they stay silent until a new hit.
     void setStopCutsLoops(bool on) noexcept { stopCutsLoops_ = on; }
     bool stopCutsLoops() const noexcept { return stopCutsLoops_; }
     // FIRST PRESS CUTS REPEAT (STOP BUTTON; ControlId::StopCutsRepeat): true (the default) = the first STOP (the same
@@ -446,6 +448,9 @@ private:
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
+    // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
+    // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
+    void fadeLoops() noexcept;
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
