@@ -130,15 +130,24 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.route = std::min<std::uint8_t>(g.route, 2);
     g.seed = std::min<std::uint8_t>(g.seed, 16);
     g.cell = std::min<std::uint8_t>(g.cell, static_cast<std::uint8_t>(model::kGenCells - 1));
+    g.dest = static_cast<std::uint8_t>(g.dest & (kGenToHits | kGenToRotate | kGenToSlide));
+    g.input = std::min<std::uint8_t>(g.input, 1);
+    g.slide = std::min<std::uint8_t>(g.slide, 1);
     const auto s = static_cast<std::size_t>(scene & kSceneMask);
     const int t = track & kTrackMask;
     gen_[s][static_cast<std::size_t>(t)] = g;
     const auto bit = static_cast<std::uint16_t>(1u << t);
+    const auto other = static_cast<std::uint16_t>(~bit);
     // GATE only opens stored steps, so an empty pattern stays quiet. PLAY and ADD can sound on their own.
     if (g.enabled && g.route != 1)
         genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] | bit);
     else
-        genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] & static_cast<std::uint16_t>(~bit));
+        genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] & other);
+    // FREE SLIDE times notes off the grid, like an OFF SET: the step loop must look around the block for them.
+    if (g.enabled && slides(g) && g.slide == static_cast<std::uint8_t>(model::GenSlide::Free))
+        genOffGrid_[s] = static_cast<std::uint16_t>(genOffGrid_[s] | bit);
+    else
+        genOffGrid_[s] = static_cast<std::uint16_t>(genOffGrid_[s] & other);
 }
 
 bool Sequencer::generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
@@ -146,6 +155,28 @@ bool Sequencer::generateStep(StepCell& cell, const GenSpec& spec, bool stored, i
 {
     const auto d =
         decide(spec, stored, phase, span, clock, seed_, starts_, &randomHalf_[static_cast<std::size_t>(track)]);
+    dressStep(cell, spec, d);
+    return d.play;
+}
+
+bool Sequencer::slideStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
+                          int track, int& offset) noexcept
+{
+    const auto t = static_cast<std::size_t>(track & kTrackMask);
+    const auto point = base::floorDivNear(clock.tick, static_cast<std::int64_t>(std::max(1, clock.stride)));
+    auto& m = slideMemo_[t][static_cast<std::size_t>(point & (kSlideMemos - 1))];
+    if (m.phase != phase || m.span != span || m.stored != stored || m.clock.tick != clock.tick ||
+        m.clock.stride != clock.stride || m.seed != seed_ || m.starts != starts_ || ! (m.spec == spec))
+        m = {spec, clock, seed_, starts_, phase, span, stored,
+             decide(spec, stored, phase, span, clock, seed_, starts_, &randomHalf_[t])};
+    dressStep(cell, spec, m.decision);
+    offset = m.decision.offset;
+    return m.decision.play;
+}
+
+// The cell's own hit sounds as a note: on an empty step, or (PLAY, ADD) a PARAM step dressed in its locks.
+void Sequencer::dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept
+{
     if (d.bare || (d.hit && spec.route != 1 && cell.kind == notes::NoteKind::LockOnly))
     {
         cell.kind = notes::NoteKind::On;
@@ -154,7 +185,6 @@ bool Sequencer::generateStep(StepCell& cell, const GenSpec& spec, bool stored, i
         if (cell.retrigCount == 0)
             cell.retrigCount = static_cast<std::uint8_t>(d.burst);
     }
-    return d.play;
 }
 
 void Sequencer::clearSuppress() noexcept
@@ -686,7 +716,9 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
     const auto& offsets = trackOffset_[static_cast<std::size_t>(w.scene)];
     const auto& gates = gate_[static_cast<std::size_t>(w.scene)];
 
-    const unsigned displaced = pd->stepOffsetTracks | offsetTracks_[static_cast<std::size_t>(w.scene)] | movedTracks;
+    const unsigned offGrid = genOffGrid_[static_cast<std::size_t>(w.scene)];
+    const unsigned displaced =
+        pd->stepOffsetTracks | offsetTracks_[static_cast<std::size_t>(w.scene)] | movedTracks | offGrid;
     for (int n = nLo; (mainTracks != 0 || pd->frozenTracks != 0) && n < nHi; ++n)
     {
         const int s = wrapStep(n, len);
@@ -720,7 +752,15 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const int t = std::countr_zero(tracks);
             const bool stored = (pd->stepTracks[static_cast<std::size_t>(s)] >> t & 1u) != 0;
             StepCell c = row[static_cast<std::size_t>(t)];
-            const int off = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
+            const auto& spec = generative(w.scene, t);
+            const bool generate = spec.enabled && (pd->frozenGenerators & (1u << t)) == 0;
+            const auto clock = GenClock::at(gridAt - w.runStart);
+            // FREE SLIDE times the note off its step, so its rhythm is decided before the step is placed.
+            const bool slides = generate && (offGrid >> t & 1u) != 0;
+            int slide = 0;
+            const bool slid = slides && slideStep(c, spec, stored, s, len, clock, t, slide);
+            const int own = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
+            const int off = std::clamp(own + slide, -kMaxOffset, kMaxOffset);
             const bool dry = (dryTracks >> t & 1u) != 0;
             const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
@@ -736,11 +776,8 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
-            // Only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
-            const auto& spec = generative(w.scene, t);
-            const bool generate = spec.enabled && (pd->frozenGenerators & (1u << t)) == 0;
-            const bool play =
-                generate ? generateStep(c, spec, stored, s, len, GenClock::at(gridAt - w.runStart), t) : stored;
+            // Otherwise only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
+            const bool play = slides ? slid : generate ? generateStep(c, spec, stored, s, len, clock, t) : stored;
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
                 continue;
@@ -986,6 +1023,7 @@ void Sequencer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     std::swap(prob_[s][i], prob_[s][j]);
     std::swap(gen_[s][i], gen_[s][j]);
     genVoice_[s] = exchangeBits(genVoice_[s], a, b);
+    genOffGrid_[s] = exchangeBits(genOffGrid_[s], a, b);
     if (! live)
         return;
     std::swap(suppress_[i], suppress_[j]);

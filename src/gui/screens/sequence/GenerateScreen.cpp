@@ -71,11 +71,23 @@ constexpr RectF partRowRect(int i) noexcept
     return {kPartMatrix.x, kPartMatrix.y + 66.0f * static_cast<float>(i), kPartMatrix.w, 60.0f};
 }
 
-constexpr RectF kScope{668, 276, 576, 152};
+constexpr RectF kScope{668, 276, 400, 152};
 constexpr RectF telemetryRect(int i) noexcept
 {
     return {668.0f + 146.0f * static_cast<float>(i), 440.0f, 138.0f, 88.0f};
 }
+// WOGGLE's patch: a jack per destination beside the scope (HITS, ROTATE, SLIDE), and SLIDE's GRID / FREE switch.
+// The cables run from the scope into the patched jacks. Tile 1 picks the INPUT that feeds them.
+constexpr int kJacks = 3;
+constexpr RectF jackRect(int i) noexcept
+{
+    return {1080.0f, 276.0f + 54.0f * static_cast<float>(i), i == 2 ? 92.0f : 164.0f, 44.0f};
+}
+constexpr RectF kSlideModeBtn{1178, 384, 66, 44};
+constexpr std::string_view kJackKeys[kJacks] = {"seq.gen.toHits", "seq.gen.toRotate", "seq.gen.toSlide"};
+constexpr std::string_view kJackNames[kJacks] = {"HITS", "ROTATE", "SLIDE"};
+constexpr std::string_view kInputNames[2] = {"WOGGLED", "STEPPED"};
+constexpr std::string_view kSlideNames[2] = {"GRID", "FREE"};
 
 // Bottom 16-step interaction strip (y 552..632, h 80)
 constexpr RectF kStepPanel {16, 552, 1248, 80};
@@ -99,7 +111,17 @@ enum Focus
     Write,
     Step
 };
-constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13;
+constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13, kPressedInput = 14,
+              kPressedSlideMode = 15, kPressedJack = 16; // + the jack's index
+
+// A slide in steps: whole on GRID, to a tenth of a step on FREE (its 1/48 step units).
+void slideText(char* out, std::size_t size, const char* prefix, int slide48, int mode) noexcept
+{
+    if (mode == 1)
+        std::snprintf(out, size, "%s%+.1f", prefix, static_cast<double>(slide48) / 48.0);
+    else
+        std::snprintf(out, size, "%s%+d", prefix, slide48 / 48);
+}
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
 {
@@ -369,6 +391,11 @@ private:
             v.route = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.route", t, 0))), 0, 2);
             v.seed = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.seed", t, 0)));
             v.cell = static_cast<int>(std::lround(trackParam(*host_, "seq.gen.cell", t, 0)));
+            v.toHits = std::lround(trackParam(*host_, "seq.gen.toHits", t, 1)) != 0;
+            v.toRotate = std::lround(trackParam(*host_, "seq.gen.toRotate", t, 1)) != 0;
+            v.toSlide = std::lround(trackParam(*host_, "seq.gen.toSlide", t, 0)) != 0;
+            v.input = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.input", t, 0))), 0, 1);
+            v.slide = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.slide", t, 0))), 0, 1);
             if (const auto* spec = params::find("seq.gen.cell");
                 spec != nullptr && v.cell >= 0 && static_cast<std::size_t>(v.cell) < spec->enumLabels.size())
                 v.cellName = spec->enumLabels[static_cast<std::size_t>(v.cell)];
@@ -789,6 +816,48 @@ private:
         dl.fill({631, y - 2.5f, 2, 5}, ink);
     }
 
+    // WOGGLE's destinations as jacks: a cable from the scope lights each one patched, with what it carries now.
+    void buildPatch(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t liveInk) const
+    {
+        const auto& p = ctx.palette;
+        const bool patched[kJacks] = {v.toHits, v.toRotate, v.toSlide};
+        const int moves[kJacks] = {v.hitDelta, v.rotDelta, v.liveSlide};
+        const float alpha = v.enabled ? (0.35f + 0.65f * static_cast<float>(v.woggle) / 100.0f) : 0.20f;
+        const std::uint32_t cable = theme::withOpacity(v.woggle > 0 ? p.mod : liveInk, alpha);
+        for (int i = 0; i < kJacks; ++i)
+        {
+            const RectF r = jackRect(i);
+            const bool on = patched[i];
+            draw::controlFace(dl, p, r, pressed_ == kPressedJack + i ? p.surface3 : (on ? p.accentWeak : p.surface2),
+                              tk::radiusS, on);
+            const float cy = r.y + r.h * 0.5f, jx = r.x + 20.0f;
+            if (on)
+            {
+                dl.fill({kScope.right(), cy - 1.5f, jx - kScope.right(), 3}, cable);
+                drawCircleFill(dl, jx, cy, 6.0f, liveInk);
+            }
+            drawCircleStroke(dl, jx, cy, 9.0f, 2.0f, on ? liveInk : p.borderStrong);
+            const float room = r.right() - (r.x + 36) - (i < 2 ? 40.0f : 6.0f); // HITS, ROTATE keep room for the amount
+            dl.text(r.x + 36, CapMid {cy}, Align::Left,
+                    fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, kJackNames[i], room),
+                    on ? p.text1 : p.text3, kJackNames[i]);
+            if (on && i < 2)
+            {
+                char amount[12];
+                std::snprintf(amount, sizeof amount, "%+d", moves[i]);
+                dl.text(r.right() - 10, CapMid {cy}, Align::Right, TextStyleId::Caption,
+                        moves[i] != 0 ? p.mod : p.text3, amount);
+            }
+        }
+        // SLIDE lands on the grid or off it.
+        draw::controlFace(dl, p, kSlideModeBtn, pressed_ == kPressedSlideMode ? p.surface3 : p.surface2, tk::radiusS);
+        const auto mode = kSlideNames[v.slide == 1 ? 1 : 0];
+        const auto modeStyle =
+            fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, mode, kSlideModeBtn.w - 8);
+        dl.text(kSlideModeBtn.x + kSlideModeBtn.w * 0.5f, CapMid {kSlideModeBtn.y + kSlideModeBtn.h * 0.5f},
+                Align::Centre, modeStyle, v.toSlide ? p.text1 : p.text3, mode);
+    }
+
     void buildWoggleModule(DrawList& dl, const UiContext& ctx, const GenerateView& v, std::uint32_t trackInk,
                            std::uint32_t liveInk) const
     {
@@ -869,11 +938,13 @@ private:
             drawCircleFill(dl, px, py, 5.0f, p.playhead);
         }
 
-        // Scope legend with color swatches
+        // Scope legend with color swatches. The trace patched as INPUT is underlined.
+        const bool stepped = v.input == 1;
         dl.fill({kScope.x + 10, kScope.y + 18, 6, 6}, rawInk, 3);
         dl.text(kScope.x + 22, CapMid{kScope.y + 21}, Align::Left, TextStyleId::Caption, rawInk, "STEPPED");
         dl.fill({kScope.x + 102, kScope.y + 18, 6, 6}, liveInk, 3);
         dl.text(kScope.x + 114, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, liveInk, "WOGGLED");
+        dl.fill({kScope.x + (stepped ? 10.0f : 102.0f), kScope.y + 30, 76, 2}, stepped ? rawInk : liveInk, 1);
         char winLbl[20];
         if (v.traceWindowSteps >= base::kStepsPerBar && v.traceWindowSteps % base::kStepsPerBar == 0)
             std::snprintf(winLbl, sizeof winLbl, "%d BAR%s", v.traceWindowSteps / base::kStepsPerBar,
@@ -883,8 +954,10 @@ private:
         dl.text(kScope.right() - 10, CapMid {kScope.bottom() - 14}, Align::Right, TextStyleId::Caption, p.text3,
                 winLbl);
 
+        buildPatch(dl, ctx, v, liveInk);
+
         // 4 Telemetry Tiles
-        // Tile 0: WOGGLE depth + live hit/rot delta
+        // Tile 0: WOGGLE depth + the velocity it gives now (and the slide, when patched)
         {
             const RectF r = telemetryRect(0);
             draw::controlFace(dl, p, r, p.surface2, tk::radiusS);
@@ -897,27 +970,28 @@ private:
             dl.fill(bar, p.bg, 2);
             if (v.woggle > 0)
                 dl.fill({bar.x, bar.y, bar.w * static_cast<float>(v.woggle) / 100.0f, bar.h}, liveInk, 2);
-            char delta[32];
-            std::snprintf(delta, sizeof delta, "H %+d  R %+d", v.hitDelta, v.rotDelta);
+            char live[32];
+            const int n = std::snprintf(live, sizeof live, "VEL %d", v.woggle > 0 ? v.liveVelocity : 100);
+            if (v.toSlide && n > 0)
+                slideText(live + n, sizeof live - static_cast<std::size_t>(n), "  S ", v.liveSlide, v.slide);
             dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption,
-                    (v.hitDelta != 0 || v.rotDelta != 0) ? p.mod : p.text3, delta);
+                    v.woggle > 0 ? p.mod : p.text3, live);
         }
-        // Tile 1: SMOOTH & DISTURB
+        // Tile 1: INPUT, tap to feed the destinations the woggled or the stepped trace. SMOOTH and DISTURB shape the
+        // woggled one.
         {
             const RectF r = telemetryRect(1);
-            draw::controlFace(dl, p, r, p.surface2, tk::radiusS);
-            char sm[24], ds[24];
-            std::snprintf(sm, sizeof sm, "%d%%", v.smooth);
-            std::snprintf(ds, sizeof ds, "%d%%", v.disturb);
-            dl.text(r.x + 10, CapMid {r.y + 16}, Align::Left, TextStyleId::Caption, p.text2, "SMOOTH");
-            dl.text(r.right() - 10, CapMid {r.y + 16}, Align::Right, TextStyleId::Caption, p.text1, sm);
-            dl.fill({r.x + 10, r.y + 28, r.w - 20, 8}, p.bg, 2);
-            dl.fill({r.x + 10, r.y + 28, (r.w - 20) * static_cast<float>(v.smooth) / 100.0f, 8}, liveInk, 2);
-
-            dl.text(r.x + 10, CapMid {r.y + 54}, Align::Left, TextStyleId::Caption, p.text2, "DISTURB");
-            dl.text(r.right() - 10, CapMid {r.y + 54}, Align::Right, TextStyleId::Caption, p.text1, ds);
-            dl.fill({r.x + 10, r.y + 66, r.w - 20, 8}, p.bg, 2);
-            dl.fill({r.x + 10, r.y + 66, (r.w - 20) * static_cast<float>(v.disturb) / 100.0f, 8}, p.mod, 2);
+            draw::controlFace(dl, p, r, pressed_ == kPressedInput ? p.surface3 : p.surface2, tk::radiusS);
+            dl.text(r.x + 10, CapMid {r.y + 16}, Align::Left, TextStyleId::Caption, p.text2, "INPUT");
+            dl.text(r.right() - 10, CapMid {r.y + 16}, Align::Right, TextStyleId::Caption, p.text3, "TAP");
+            const auto name = kInputNames[stepped ? 1 : 0];
+            dl.text(r.x + 10, CapMid {r.y + 44}, Align::Left,
+                    fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Label}, name, r.w - 20),
+                    stepped ? rawInk : liveInk, name);
+            char shape[32];
+            std::snprintf(shape, sizeof shape, "SM %d%%  DS %d%%", v.smooth, v.disturb);
+            dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption,
+                    stepped ? p.text3 : p.text2, shape);
         }
         // Tile 2: BURST
         {
@@ -1224,6 +1298,30 @@ private:
             pressed_ = kPressedSeed;
             setParam("seq.gen.seed", static_cast<float>((v.seed + 1) % 17));
             return true;
+        }
+        // WOGGLE's patch: a jack toggles its destination, the switch beside SLIDE its GRID / FREE, tile 1 the INPUT.
+        if (open.woggle)
+        {
+            const bool patched[kJacks] = {v.toHits, v.toRotate, v.toSlide};
+            for (int i = 0; i < kJacks; ++i)
+                if (contains(jackRect(i), x, y))
+                {
+                    pressed_ = kPressedJack + i;
+                    setParam(kJackKeys[i], patched[i] ? 0.0f : 1.0f);
+                    return true;
+                }
+            if (contains(kSlideModeBtn, x, y))
+            {
+                pressed_ = kPressedSlideMode;
+                setParam("seq.gen.slide", v.slide == 1 ? 0.0f : 1.0f);
+                return true;
+            }
+            if (contains(telemetryRect(1), x, y))
+            {
+                pressed_ = kPressedInput;
+                setParam("seq.gen.input", v.input == 1 ? 0.0f : 1.0f);
+                return true;
+            }
         }
 
         // Bottom strip: BAR tag cycles bars

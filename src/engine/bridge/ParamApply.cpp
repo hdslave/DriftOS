@@ -189,6 +189,11 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenRoute:
         case ParamId::SeqGenSeed:
         case ParamId::SeqGenCell:
+        case ParamId::SeqGenToHits:
+        case ParamId::SeqGenToRotate:
+        case ParamId::SeqGenToSlide:
+        case ParamId::SeqGenInput:
+        case ParamId::SeqGenSlide:
         {
             if (! t.ok)
                 return false;
@@ -207,6 +212,15 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenCell) g.cell = static_cast<std::uint8_t>(std::clamp(n, 0, model::kGenCells - 1));
+            else if (id == ParamId::SeqGenInput) g.input = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else if (id == ParamId::SeqGenSlide) g.slide = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else
+            {
+                const auto bit = id == ParamId::SeqGenToHits     ? engine::seq::kGenToHits
+                                 : id == ParamId::SeqGenToRotate ? engine::seq::kGenToRotate
+                                                                 : engine::seq::kGenToSlide;
+                g.dest = static_cast<std::uint8_t>(on(v) ? g.dest | bit : g.dest & ~bit);
+            }
             e.sequencer().setGenerative(t.scene, t.track, g);
             return true;
         }

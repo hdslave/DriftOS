@@ -510,6 +510,8 @@ footer p + p{margin-top:8px}
 .gl-seg button{all:unset;cursor:pointer;text-align:center;padding:8px 2px 7px;border-radius:8px;font:400 10px var(--label);letter-spacing:.1em;color:var(--muted);transition:background .2s,color .2s}
 .gl-seg button[aria-pressed="true"]{background:var(--aqua);color:#04161c}
 .gl-seg button:focus-visible{outline:2px solid var(--lime);outline-offset:1px}
+.gl-seg.gl-half{grid-column:auto}
+.gl-jacks button[aria-pressed="true"],.gl-half button[aria-pressed="true"]{background:var(--iris)}
 .gl-sep{grid-column:1/-1;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)}
 .gl-sep .lab{font-size:10px;color:var(--iris)}
 #gl-woggle,#gl-smooth,#gl-disturb,#gl-burst{accent-color:var(--iris)}
@@ -522,7 +524,7 @@ footer p + p{margin-top:8px}
 .gl-strip button:nth-child(4n+1){border-color:#245866}
 .gl-strip button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .gl-strip button[aria-pressed="true"]::before{content:"";position:absolute;left:50%;top:6px;width:7px;height:7px;margin-left:-3.5px;border-radius:2px;border:1.5px solid var(--lime)}
-.gl-strip .v{position:absolute;left:3px;right:3px;bottom:3px;height:var(--h,0%);border-radius:4px;background:linear-gradient(180deg,var(--aqua),rgba(116,220,240,.35));transition:height .15s}
+.gl-strip .v{position:absolute;left:3px;right:3px;bottom:3px;height:var(--h,0%);border-radius:4px;background:linear-gradient(180deg,var(--aqua),rgba(116,220,240,.35));transform:translateX(var(--x,0%));transition:height .15s}
 .gl-strip .v.bare{background:linear-gradient(180deg,var(--mint),rgba(63,224,176,.3))}
 .gl-strip .r{position:absolute;left:4px;right:4px;bottom:calc(var(--h,0%) + 6px);height:2px;
   background:repeating-linear-gradient(90deg,#fff 0 3px,transparent 3px 6px);opacity:.85}
@@ -895,6 +897,9 @@ footer p + p{margin-top:8px}
         <label class="gl-ctl"><span class="gl-k">DISTURB</span><output id="gl-disturb-v">30</output><input type="range" id="gl-disturb" min="0" max="100" value="30"></label>
         <label class="gl-ctl"><span class="gl-k">BURST</span><output id="gl-burst-v">0</output><input type="range" id="gl-burst" min="0" max="100" value="0"></label>
         <label class="gl-ctl gl-sel"><span class="gl-k">SEED</span><select id="gl-seed"><option value="0">LINK</option><option value="1">01</option><option value="2">02</option><option value="3">03</option><option value="4">04</option><option value="5">05</option><option value="6">06</option><option value="7">07</option><option value="8">08</option><option value="9">09</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option></select></label>
+        <div class="gl-seg gl-jacks" role="group" aria-label="WOGGLE patched to" id="gl-dest"><span class="gl-k">PATCH TO</span><div><button type="button" data-v="1" aria-pressed="true">HITS</button><button type="button" data-v="2" aria-pressed="true">ROTATE</button><button type="button" data-v="4" aria-pressed="false">SLIDE</button></div></div>
+        <div class="gl-seg gl-half" role="group" aria-label="INPUT" id="gl-input"><span class="gl-k">INPUT</span><div><button type="button" data-v="0" aria-pressed="true">WOGGLED</button><button type="button" data-v="1" aria-pressed="false">STEPPED</button></div></div>
+        <div class="gl-seg gl-half" role="group" aria-label="SLIDE" id="gl-slide"><span class="gl-k">SLIDE</span><div><button type="button" data-v="0" aria-pressed="true">GRID</button><button type="button" data-v="1" aria-pressed="false">FREE</button></div></div>
       </div>
     </div>
     <div class="gl-scope"><canvas id="gl-scope" width="1000" height="150" role="img" aria-label="The Woggle clock: the stepped random value and the smoothed value that moves the cell, over 32 steps."></canvas>
@@ -932,6 +937,7 @@ footer p + p{margin-top:8px}
       <span class="lab">5 · WOGGLE CLOCK MOD</span>
       <h4>A clocked random voltage moves the cell</h4>
       <p>Every RATE, from 1/16 to 4 BARS, a new random value is drawn. SMOOTH glides from the last value to the new one (0 jumps straight there), and DISTURB mixes in a second random kick. WOGGLE sets how far the result reaches: at 100, the hit count moves by up to a quarter of the cell and the rotation by up to half of it, and the hits GENERATE adds swing in velocity from 40 to 127. At 0 the cell stands still and its added hits play at 100.</p>
+      <p>The jacks beside the scope patch WOGGLE to HITS, ROTATE and SLIDE, in any mix; a new GENERATE starts with HITS and ROTATE. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at, the one WRITE STEPS saves.</p>
     </div>
     <div class="gen-card">
       <span class="lab">6 · BURST</span>
@@ -1729,7 +1735,13 @@ var Gen = (function () {
   function clock(tick, stride) { return { tick: tick, stride: stride === undefined ? 24 : stride }; }
   function adv(c, n) { return clock(c.tick + n * c.stride, c.stride); }
   function sixteenth(c) { return tr((c.tick + (c.tick < 0 ? -12 : 12)) / 24); }
-  var CALM = { stepped: 0, woggled: 0, hitDelta: 0, rotDelta: 0, velocity: 100, burstRatchet: 0, clockEdge: false };
+  var CALM = { stepped: 0, woggled: 0, hitDelta: 0, rotDelta: 0, slide: 0, velocity: 100, burstRatchet: 0, clockEdge: false };
+  // WOGGLE's patch (dest bits): HITS 1, ROTATE 2, SLIDE 4. A spec without one has the starting patch, HITS and ROTATE.
+  // INPUT 0 feeds them the woggled value, 1 the stepped one. SLIDE 0 moves hits by whole steps (GRID), 1 by 1/48 (FREE).
+  var TO_HITS = 1, TO_ROTATE = 2, TO_SLIDE = 4, UNITS = 48;
+  function destOf(s) { return s.dest === undefined ? TO_HITS | TO_ROTATE : s.dest; }
+  function slideReach(steps) { return clamp(tr(steps / 4), 1, 8); }
+  function slides(s) { return s.woggle !== 0 && (destOf(s) & TO_SLIDE) !== 0; }
 
   function woggleAt(s, steps, clk, seed, starts) {
     var n = clamp(steps, 1, 128), period = RATES[s.rate < 6 ? s.rate : 5];
@@ -1745,9 +1757,14 @@ var Gen = (function () {
     if (s.disturb !== 0) w += tr((sample(bucket, 0xD15B0Bn) - w) * s.disturb / 100);
     var hitSwing = Math.max(1, tr(n / 4)), rotSwing = Math.max(1, tr(n / 2));
     var scaled = function (v, a, sw) { var num = v * a * sw; return num >= 0 ? tr((num + 50000) / 100000) : tr((num - 50000) / 100000); };
-    var c = { stepped: next, woggled: w, hitDelta: scaled(w, s.woggle, hitSwing), rotDelta: scaled(w, s.woggle, rotSwing),
-      velocity: 100, burstRatchet: 0, clockEdge: pos === 0 };
-    if (s.woggle > 0) c.velocity = clamp(40 + tr(tr((w + 1000) / 2) * 87 / 1000), 1, 127);
+    var inp = s.input === 1 ? next : w, dest = destOf(s);
+    var c = { stepped: next, woggled: w, hitDelta: dest & TO_HITS ? scaled(inp, s.woggle, hitSwing) : 0,
+      rotDelta: dest & TO_ROTATE ? scaled(inp, s.woggle, rotSwing) : 0, slide: 0, velocity: 100, burstRatchet: 0, clockEdge: pos === 0 };
+    if (dest & TO_SLIDE) {
+      var reach = slideReach(n);
+      c.slide = s.slide === 1 ? scaled(inp, s.woggle, reach * UNITS) : scaled(inp, s.woggle, reach) * UNITS;
+    }
+    if (s.woggle > 0) c.velocity = clamp(40 + tr(tr((inp + 1000) / 2) * 87 / 1000), 1, 127);
     if (s.burst > 0) {
       var hot = tr((next + 1000) / 2);
       if (hot * 100 > (100 - s.burst) * 1000) c.burstRatchet = clamp(2 + tr((s.burst * hot * 6 + 50000) / 100000), 2, 8);
@@ -1808,23 +1825,47 @@ var Gen = (function () {
       default: return b;
     }
   }
-  function decide(s, stored, phase, span, c, seed, starts, half) {
-    var d = { play: false, bare: false, hit: false, velocity: 100, ratchet: 0, burst: 0 };
-    if (!s.enabled) { d.play = stored; return d; }
+  // The cell's `part` at `phase` once WOGGLE has moved it. SLIDE pushes every hit from its own step by the slide drawn
+  // there; a hit keeps its chaos wherever it lands. A FREE landing belongs to the nearest step; on a tie the earliest.
+  function landAt(s, part, phase, span, c, seed, starts, half) {
     var n = cellSteps(s, span);
-    var w = s.woggle === 0 && s.burst === 0 ? CALM : woggleAt(s, n, sixteenth(c), seed, starts);
-    var hits = clamp(s.hits + w.hitDelta, 0, n), rot = s.rotate + w.rotDelta;
-    var hit = cellHit(s, hits, n, rot, s.part, phase, c, seed, starts, half);
+    var hitFrom = function (w, at, from) {
+      return cellHit(s, clamp(s.hits + w.hitDelta, 0, n), n, s.rotate + w.rotDelta, part, at, from, seed, starts, half);
+    };
+    var l = { hit: false, offset: 0, chaos: CALM };
+    if (!slides(s)) {
+      if (s.woggle !== 0 || s.burst !== 0) l.chaos = woggleAt(s, n, sixteenth(c), seed, starts);
+      l.hit = hitFrom(l.chaos, phase, c);
+      return l;
+    }
+    var nearest = UNITS / 2, reach = slideReach(n), loop = Math.max(1, span), here = CALM;
+    for (var o = -reach; o <= reach; ++o) {
+      var from = adv(c, o), w = woggleAt(s, n, sixteenth(from), seed, starts);
+      if (o === 0) here = w;
+      var land = o * UNITS + w.slide; // where the hit from `o` steps away lands, from this step
+      if (land < -nearest || land >= nearest || (l.hit && Math.abs(land) >= Math.abs(l.offset))) continue;
+      if (hitFrom(w, wrap(phase + o, loop), from)) l = { hit: true, offset: land, chaos: w };
+    }
+    if (!l.hit) l.chaos = here;
+    return l;
+  }
+  function decide(s, stored, phase, span, c, seed, starts, half) {
+    var d = { play: false, bare: false, hit: false, velocity: 100, ratchet: 0, burst: 0, offset: 0 };
+    if (!s.enabled) { d.play = stored; return d; }
+    var l = landAt(s, s.part, phase, span, c, seed, starts, half), w = l.chaos, hit = l.hit;
     d.hit = hit; d.velocity = w.velocity;
     if (hit && w.burstRatchet >= 2) d.burst = w.burstRatchet;
     if (s.route === 1) d.play = stored && hit;
     else if (s.route === 2) { d.play = stored || hit; d.bare = hit && !stored; }
     else { d.play = hit; d.bare = hit && !stored; }
     if (d.bare && w.burstRatchet >= 2) d.ratchet = w.burstRatchet;
+    // A FREE hit carries its timing (1/48 step) to the note it plays. Under ADD a programmed step keeps its own.
+    if (hit && d.play && (s.route !== 2 || d.bare)) d.offset = l.offset;
     return d;
   }
   return { RATES: RATES, RHYTHMS: RHYTHMS, RANDOM: RANDOM, woggleAt: woggleAt, cellSteps: cellSteps, cellHit: cellHit,
-    decide: decide, clock: clock, sixteenth: sixteenth, rhythm: rhythm };
+    landAt: landAt, decide: decide, clock: clock, sixteenth: sixteenth, rhythm: rhythm, slideReach: slideReach,
+    slides: slides, UNITS: UNITS };
 })();
 /*GEN-ENGINE-END*/
 /* GENERATE lab: runs the Gen engine above one step at a time, draws the wheel, the Woggle scope and the strip. */
@@ -1834,7 +1875,8 @@ var Gen = (function () {
   var $ = function (id) { return document.getElementById(id); };
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var STEP_MS = 125, BAR = 16, HIST = 32;
-  var spec = { enabled: true, cell: 0, hits: 5, length: 16, rotate: 0, part: 0, woggle: 0, rate: 3, smooth: 35, disturb: 30, burst: 0, route: 0, seed: 1 };
+  var spec = { enabled: true, cell: 0, hits: 5, length: 16, rotate: 0, part: 0, woggle: 0, rate: 3, smooth: 35, disturb: 30, burst: 0, route: 0, seed: 1,
+    dest: 3, input: 0, slide: 0 };
   var stored = []; for (var i = 0; i < BAR; i++) stored.push(i % 4 === 0);
   var session = 0x1234567890ABCDEFn, starts = 3n, half = {};
   var k = -1, playing = false, wanted = !reduce, visible = false, last = 0, acc = 0, frac = 0;
@@ -1888,10 +1930,19 @@ var Gen = (function () {
     say(r);
   }
   function sign(v) { return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v); }
+  // A slide in steps: whole on GRID, to a tenth on FREE (it counts 1/48 step).
+  function slideText(v) { return spec.slide === 1 ? (v > 0 ? "+" : v < 0 ? "−" : "±") + (Math.abs(v) / Gen.UNITS).toFixed(1) : sign(v / Gen.UNITS); }
   function say(r) {
-    var w = spec.woggle > 0 ? " · H" + sign(r.w.hitDelta) + " R" + sign(r.w.rotDelta) : "";
+    var w = "";
+    if (spec.woggle > 0) {
+      if (spec.dest & 1) w += " H" + sign(r.w.hitDelta);
+      if (spec.dest & 2) w += " R" + sign(r.w.rotDelta);
+      if (spec.dest & 4) w += " S" + slideText(r.w.slide);
+      if (w) w = " ·" + w;
+    }
     var d = r.d, rep = d.ratchet || 0;
-    readout.textContent = "STEP " + ("0" + (r.step % BAR + 1)).slice(-2) + w + (d.play ? " · VEL " + velOf(d) : " · REST") + (rep ? " · ×" + rep : "");
+    readout.textContent = "STEP " + ("0" + (r.step % BAR + 1)).slice(-2) + w + (d.play ? " · VEL " + velOf(d) : " · REST") +
+      (d.play && d.offset ? " · OFF SET " + sign(d.offset) : "") + (rep ? " · ×" + rep : "");
   }
   var padWas = [];
   function drawStrip() {
@@ -1899,11 +1950,12 @@ var Gen = (function () {
       var r = outs[i], el = pads[i], v = el.firstChild, t = el.lastChild;
       var on = r && r.d.play, vel = on ? velOf(r.d) : 0;
       var h = on ? Math.round(vel / 127 * 78) + "%" : "0%", cls = "v" + (on && r.d.bare ? " bare" : "");
+      var off = on && r.d.offset ? (r.d.offset / Gen.UNITS * 100).toFixed(1) + "%" : "0%"; // FREE: off its step
       var rep = !(on && r.d.ratchet), now = playing && k >= 0 && k % BAR === i;
-      var key = h + cls + rep + now;
+      var key = h + cls + off + rep + now;
       if (padWas[i] === key) continue; // writing the same values again still costs the browser a style pass
       padWas[i] = key;
-      v.style.setProperty("--h", h); el.style.setProperty("--h", h);
+      v.style.setProperty("--h", h); el.style.setProperty("--h", h); v.style.setProperty("--x", off);
       v.className = cls; t.hidden = rep;
       el.classList.toggle("now", now);
     }
@@ -1913,23 +1965,33 @@ var Gen = (function () {
     cellVer = ver; cellMemo = cellCalc(); return cellMemo;
   }
   function cellCalc() {
-    var steps = n(), latest = hist.length ? hist[hist.length - 1] : null;
+    var steps = n(), latest = hist.length ? hist[hist.length - 1] : null, i;
+    // SLIDE moves each hit on its own: show where this pass of the cell lands, FREE hits between the steps.
+    if (Gen.slides(spec) && spec.cell !== Gen.RANDOM) {
+      var at = k >= 0 ? k : 0, first = at - (at % BAR) % steps, out = [], shift = [], h = {}, count = 0;
+      for (i = 0; i < steps; i++) {
+        var l = Gen.landAt(spec, spec.part, (first + i) % BAR, BAR, clockAt(first + i), session, starts, h);
+        out.push(l.hit); shift.push(l.hit ? l.offset : 0); count += l.hit ? 1 : 0;
+      }
+      return { steps: steps, hits: count, out: out, shift: shift };
+    }
     var w = latest && (spec.woggle > 0 || spec.burst > 0) ? latest.w : { hitDelta: 0, rotDelta: 0 };
-    var hits = Math.max(0, Math.min(steps, spec.hits + w.hitDelta)), rot = spec.rotate + w.rotDelta, out = [];
-    for (var i = 0; i < steps; i++) out.push(spec.cell === Gen.RANDOM ? null : Gen.cellHit(spec, hits, steps, rot, spec.part, i, clockAt(0), session, starts, null));
-    return { steps: steps, hits: hits, out: out };
+    var hits = Math.max(0, Math.min(steps, spec.hits + w.hitDelta)), rot = spec.rotate + w.rotDelta, cells = [];
+    for (i = 0; i < steps; i++) cells.push(spec.cell === Gen.RANDOM ? null : Gen.cellHit(spec, hits, steps, rot, spec.part, i, clockAt(0), session, starts, null));
+    return { steps: steps, hits: hits, out: cells, shift: null };
   }
   function drawWheel(dt) {
     var x = wx, W = x.W, H = x.H, cx = W / 2, cy = H / 2, R = W * 0.4;
     x.clearRect(0, 0, W, H);
     var c = cellNow(), steps = c.steps, pts = [];
     var ang = function (i) { return -Math.PI / 2 + i / steps * Math.PI * 2; };
+    var hitAng = function (i) { return ang(i + (c.shift ? c.shift[i] / Gen.UNITS : 0)); }; // a FREE hit sits off its step
     x.lineWidth = 1; x.strokeStyle = C.line; x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2); x.stroke();
     x.beginPath(); x.arc(cx, cy, R * 0.62, 0, Math.PI * 2); x.stroke();
     for (var i = 0; i < steps; i++) if (c.out[i]) pts.push(i);
     if (pts.length > 1) {
       x.beginPath();
-      pts.forEach(function (p, j) { var a = ang(p); x[j ? "lineTo" : "moveTo"](cx + Math.cos(a) * R, cy + Math.sin(a) * R); });
+      pts.forEach(function (p, j) { var a = hitAng(p); x[j ? "lineTo" : "moveTo"](cx + Math.cos(a) * R, cy + Math.sin(a) * R); });
       x.closePath(); x.fillStyle = "rgba(116,220,240,.09)"; x.fill(); x.strokeStyle = "rgba(116,220,240,.55)"; x.lineWidth = 1.5; x.stroke();
     }
     var pos = k >= 0 ? (k % BAR) % steps : -1;
@@ -1944,7 +2006,13 @@ var Gen = (function () {
       x.beginPath(); x.arc(px, py, dot, 0, Math.PI * 2);
       if (spec.cell === Gen.RANDOM) {
         x.fillStyle = "rgba(168,146,255," + (0.12 + odds * 0.7).toFixed(3) + ")"; x.fill();
-      } else if (c.out[i]) { x.fillStyle = C.aqua; x.fill(); }
+      } else if (c.out[i]) {
+        if (c.shift && c.shift[i]) { // the empty step, then its hit where FREE lands it
+          x.fillStyle = "#03161c"; x.fill(); x.strokeStyle = C.line; x.lineWidth = 1.5; x.stroke();
+          var ha = hitAng(i); x.beginPath(); x.arc(cx + Math.cos(ha) * R, cy + Math.sin(ha) * R, dot * 0.8, 0, Math.PI * 2);
+        }
+        x.fillStyle = C.aqua; x.fill();
+      }
       else { x.fillStyle = "#03161c"; x.fill(); x.strokeStyle = C.line; x.lineWidth = 1.5; x.stroke(); }
       if (i === pos && playing) { x.lineWidth = 2.5; x.strokeStyle = C.lime; x.beginPath(); x.arc(px, py, dot + 4, 0, Math.PI * 2); x.stroke(); }
     }
@@ -1979,7 +2047,7 @@ var Gen = (function () {
     x.strokeStyle = faint ? "rgba(168,146,255,.4)" : C.iris; x.lineWidth = 2.5; x.beginPath();
     hist.forEach(function (r, i) { var y = yOf(r.w.woggled); x[i ? "lineTo" : "moveTo"](pad + (i + 0.5) * colW, y); }); x.stroke();
     hist.forEach(function (r, i) {
-      var cx0 = pad + i * colW + colW * 0.2, w = colW * 0.6;
+      var cx0 = pad + (i + (r.d.offset || 0) / Gen.UNITS) * colW + colW * 0.2, w = colW * 0.6; // FREE plays off its step
       if (r.d.play) { x.fillStyle = r.d.bare ? C.mint : C.aqua; x.fillRect(cx0, bot + 8, w, 4 + velOf(r.d) / 127 * 8); }
       if (r.d.ratchet) { x.fillStyle = "#fff"; for (var q = 0; q < r.d.ratchet; q++) x.fillRect(cx0 + q * w / r.d.ratchet, bot + 2, Math.max(1, w / r.d.ratchet - 1.5), 3); }
     });
@@ -2025,8 +2093,8 @@ var Gen = (function () {
     $("gl-hits").disabled = $("gl-length").disabled = fixed;
     $("gl-hits").closest(".gl-ctl").style.opacity = $("gl-length").closest(".gl-ctl").style.opacity = fixed ? ".45" : "";
   }
-  ["gl-part", "gl-route"].forEach(function (id) {
-    var g = $(id), key = id === "gl-part" ? "part" : "route";
+  [["gl-part", "part"], ["gl-route", "route"], ["gl-input", "input"], ["gl-slide", "slide"]].forEach(function (p) {
+    var g = $(p[0]), key = p[1];
     g.addEventListener("click", function (e) {
       var b = e.target.closest("button"); if (!b) return;
       spec[key] = +b.getAttribute("data-v");
@@ -2034,6 +2102,15 @@ var Gen = (function () {
       refresh();
     });
   });
+  // WOGGLE's patch: each jack on its own, in any mix. GRID / FREE only matters with SLIDE patched.
+  $("gl-dest").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    var bit = +b.getAttribute("data-v");
+    spec.dest ^= bit; b.setAttribute("aria-pressed", String((spec.dest & bit) !== 0));
+    syncPatch(); refresh();
+  });
+  function syncPatch() { $("gl-slide").style.opacity = spec.dest & 4 ? "" : ".45"; }
+  syncPatch();
   // The ring: tap to turn the cell one step, drag to turn it by hand, as on the SP-16.
   var drag = null;
   function angleOf(e) { var r = wheel.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2); }

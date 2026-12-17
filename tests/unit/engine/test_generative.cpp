@@ -7,6 +7,10 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <cstdlib>
+#include <vector>
+
 using namespace seqtest;
 using engine::seq::GenSpec;
 using engine::seq::decide;
@@ -554,4 +558,88 @@ TEST_CASE("GENERATE SEED 1–16 plays the same on every PLAY and in another sess
             CHECK(other == first);
         }
     }
+}
+
+TEST_CASE("GENERATE FREE SLIDE plays each hit off its step, on the pattern's grid and a track's own",
+          "[seq][generative][slide]")
+{
+    for (const bool own : {false, true})
+    {
+        CAPTURE(own);
+        Rig r;
+        auto p = pattern(16, 0, {});
+        if (own)
+        {
+            p.loops.length[0] = 8;
+            p.loops.rate[0] = model::TrackRate::Eighth; // a FREE slide counts 1/48 of the track's own step
+        }
+        r.setPattern(0, 0, p);
+        auto g = still(4, 8);
+        g.woggle = 100;
+        g.rate = 0;
+        g.seed = 3; // a stream of its own: the same chaos in every session
+        g.dest = engine::seq::kGenToSlide;
+        g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+        r.seq.setGenerative(0, 0, g);
+        r.clock.play();
+        r.runUntilPpq(3.5);
+
+        const double step = own ? 0.5 : 0.25;
+        const int span = own ? 8 : 16;
+        std::vector<std::int64_t> expected;
+        int offGrid = 0;
+        for (int k = 0; k < 24; ++k)
+        {
+            const auto d = decide(g, false, k % span, span, engine::seq::GenClock::at(k * step, step), 0, 0);
+            const double q = (k + d.offset / 48.0) * step;
+            if (d.play && q >= 0.0 && q < 3.0)
+            {
+                expected.push_back(frameOf(q));
+                offGrid += d.offset != 0 ? 1 : 0;
+            }
+        }
+        CHECK(offGrid > 0);
+        std::vector<std::int64_t> played;
+        for (const auto& h : r.of(NoteKind::On, 0))
+            if (h.frame < frameOf(3.0))
+                played.push_back(h.frame);
+        std::sort(expected.begin(), expected.end());
+        std::sort(played.begin(), played.end());
+        REQUIRE(played.size() == expected.size());
+        for (std::size_t i = 0; i < played.size(); ++i)
+            CHECK(std::llabs(played[i] - expected[i]) <= 1);
+    }
+}
+
+TEST_CASE("GENERATE FREE SLIDE adds to a track's OFF SET within its range", "[seq][generative][slide]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    auto g = still(16, 16); // every step a hit, so each step's note is the one that slid nearest to it
+    g.woggle = 100;
+    g.rate = 0;
+    g.seed = 5;
+    g.dest = engine::seq::kGenToSlide;
+    g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+    r.seq.setGenerative(0, 0, g);
+    r.seq.setTrackOffset(0, 0, 40);
+    r.clock.play();
+    r.runUntilPpq(3.5);
+    std::vector<std::int64_t> expected;
+    for (int k = 0; k < 16; ++k)
+    {
+        const auto d = decide(g, false, k, 16, engine::seq::GenClock::at(k * 0.25), 0, 0);
+        const int off = std::clamp(40 + d.offset, -47, 47);
+        if (const double q = (k + off / 48.0) * 0.25; d.play && q < 3.0)
+            expected.push_back(frameOf(q));
+    }
+    std::vector<std::int64_t> played;
+    for (const auto& h : r.of(NoteKind::On, 0))
+        if (h.frame < frameOf(3.0))
+            played.push_back(h.frame);
+    std::sort(expected.begin(), expected.end());
+    std::sort(played.begin(), played.end());
+    REQUIRE(played.size() == expected.size());
+    for (std::size_t i = 0; i < played.size(); ++i)
+        CHECK(std::llabs(played[i] - expected[i]) <= 1);
 }

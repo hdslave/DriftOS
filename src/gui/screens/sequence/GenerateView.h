@@ -35,6 +35,12 @@ struct GenerateControls
     int seed = 0;  // 0 = LINK, 1..16
     int cell = 0;  // 0 EUCLID, then the rhythms, then RANDOM (seq.gen.cell)
     std::string_view cellName = "EUCLID"; // static text
+    // WOGGLE's patch: its destinations, the value that feeds them, and how SLIDE lands
+    bool toHits = true;
+    bool toRotate = true;
+    bool toSlide = false;
+    int input = 0; // 0 WOGGLED, 1 STEPPED (seq.gen.input)
+    int slide = 0; // 0 GRID, 1 FREE (seq.gen.slide)
 
     bool hasZularic() const noexcept { return cell != 0 || part != 0; }
     bool hasWoggle() const noexcept { return woggle != 0 || burst != 0; }
@@ -59,6 +65,7 @@ struct GenerateView : GenerateControls
     int liveRotate = 0;
     int hitDelta = 0;
     int rotDelta = 0;
+    int liveSlide = 0; // 1/48 step a hit starting now would slide (whole steps on GRID)
     int liveVelocity = 100;
     int liveStepped = 0; // -1000..1000
     int liveWoggled = 0; // -1000..1000

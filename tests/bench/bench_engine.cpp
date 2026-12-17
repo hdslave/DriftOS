@@ -16,6 +16,8 @@
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
 //   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
+//   sequencer_generate_slide   the same with WOGGLE patched to SLIDE FREE as well: every step looks 8 steps either way
+//                              for the hits that land on it, and is decided before the block places it
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
 //   sequencer_shift_all        EUCLID with MIDI FX SHIFT on every track
 //   sequencer_conditions       the same grids with different pass conditions on all tracks
@@ -164,7 +166,8 @@ constexpr int N = engine::kBlockFrames;
 enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
-                    Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false)
+                    Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
+                    int slide = -1) // −1 WOGGLE moves HITS and ROTATE only; else SLIDE too, model::GenSlide
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -235,6 +238,11 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         g.length = 0; // follow the full eight-bar pattern
         g.rate = 0;
         g.woggle = 80;
+        if (slide >= 0)
+        {
+            g.dest = engine::seq::kGenToHits | engine::seq::kGenToRotate | engine::seq::kGenToSlide;
+            g.slide = static_cast<std::uint8_t>(slide);
+        }
         for (int t = 0; t < base::kTracks; ++t)
         {
             g.seed = static_cast<std::uint8_t>(t + 1);
@@ -449,6 +457,12 @@ BENCH(sequencer_generate_main, 18000)
 BENCH(sequencer_generate_euclid, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid);
+}
+
+BENCH(sequencer_generate_slide, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false,
+                   static_cast<int>(model::GenSlide::Free));
 }
 
 BENCH(sequencer_shift_one, 18000)
