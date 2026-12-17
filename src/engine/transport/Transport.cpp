@@ -138,13 +138,7 @@ void Transport::command(const TransportCmd& c) noexcept
         case TransportCmd::HardStop: command({TransportCmd::Stop, 2.0}); break;
         case TransportCmd::Stop:
         {
-            int kind = v < 0.5 ? 0 : (v < 1.5 ? 1 : (v < 2.5 ? 2 : 3));
-            if (kind == 3) // GATE PLAY's end: the first STOP while running; once stopped nothing, never the second
-            {
-                if (state_ == State::Stopped)
-                    break;
-                kind = 1;
-            }
+            const int kind = v < 0.5 ? 0 : (v < 1.5 ? 1 : 2);
             if (kind == 0)
             {
                 if (state_ == State::Playing)

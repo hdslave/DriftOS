@@ -198,41 +198,6 @@ TEST_CASE("transport.pause: Pause(1) from Playing flags PauseLoops for one block
     CHECK(t.stopAction() == StopAction::None);
 }
 
-TEST_CASE("transport.stop: Stop(3) is Stop(1) while running and nothing once stopped (GATE PLAY's end)",
-          "[transport]")
-{
-    using engine::transport::StopAction;
-    Transport t;
-    t.prepare(44100.0);
-    t.command({TransportCmd::Stop, 3});
-    auto c = block(t);
-    CHECK(t.state() == State::Stopped);
-    CHECK_FALSE(c.hardStopThisBlock); // stopped: not the second STOP
-    CHECK(t.stopAction() == StopAction::None);
-    for (const bool paused : {false, true})
-    {
-        CAPTURE(paused);
-        t.command({TransportCmd::Play, 0});
-        for (int i = 0; i < 20; ++i)
-            block(t);
-        if (paused)
-        {
-            t.command({TransportCmd::Stop, 0});
-            block(t);
-        }
-        t.command({TransportCmd::Stop, 3});
-        CHECK(t.state() == State::Stopped);
-        CHECK(t.ppq() == 0.0); // back to step 1
-        c = block(t);
-        CHECK_FALSE(c.hardStopThisBlock);
-        CHECK(t.stopAction() == StopAction::Loops); // the first STOP
-        t.command({TransportCmd::Stop, 3}); // again, stopped: nothing
-        c = block(t);
-        CHECK_FALSE(c.hardStopThisBlock);
-        CHECK(t.stopAction() == StopAction::None);
-    }
-}
-
 TEST_CASE("transport.stop: STOP returns to step 1 with tails; STOP twice raises hardStop once", "[transport]")
 {
     Transport t;

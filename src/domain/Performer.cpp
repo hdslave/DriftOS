@@ -301,11 +301,10 @@ void Performer::gateEnd()
     if (! gating_)
         return;
     gating_ = false;
-    if (state_ == TransportState::Stopped)
-        return;
-    // STOP during playback, but Stop(3): if the engine stopped by itself (a FOLLOW ACTION's STOP, the song's end, a
-    // clock's stop) before the feed showed it, Stop(1) would be the second STOP's hard stop; Stop(3) does nothing then.
-    transportCmd(stopCutsAll_ ? TransportCmd::HardStop : TransportCmd::Stop, stopCutsAll_ ? 0.0 : 3.0);
+    // A cue ends sharply: the hard stop (the second STOP's) cuts every voice, FX tail, REPEAT and plug-in note at once
+    // and goes back to step 1, whatever FIRST PRESS CUTS ALL says. Also when the run already stopped by itself while
+    // PLAY was held (a FOLLOW ACTION's STOP, the song's end, a MIDI Stop's pause): what that stop left ringing is cut.
+    transportCmd(TransportCmd::HardStop, 0.0);
     state_ = TransportState::Stopped;
 }
 
@@ -371,14 +370,14 @@ void Performer::observe(bool playing, int scene, int pattern, std::uint64_t bloc
     if (blocks < postedAt_ + kSettleBlocks)
         return; // the engine may not have seen our last command yet
     if (playing && (state_ == TransportState::Stopped || state_ == TransportState::Paused))
+    {
         state_ = TransportState::Playing; // started elsewhere (MIDI START, a project open)
+        gating_ = false;                  // not the cue's run: letting go of its PLAY leaves it playing
+    }
     else if (playing && state_ == TransportState::PreCount)
         state_ = TransportState::Playing;
     else if (! playing && state_ == TransportState::Playing)
-    {
-        state_ = TransportState::Stopped; // stopped elsewhere
-        gating_ = false;
-    }
+        state_ = TransportState::Stopped; // stopped elsewhere (a GATE PLAY run stays gated: its end cuts the tails)
 }
 
 void Performer::observeQueued(int scene, int pattern) noexcept
