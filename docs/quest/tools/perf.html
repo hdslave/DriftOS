@@ -11,7 +11,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
-<pre id="out">Quest smoothness check. Parameters: ?a=COMMIT&amp;b=COMMIT (pages to compare), runs=2, secs=16, only=scroll,lab,figs,svg, x=nowater,noblur,noanim,noimg (also time page a with that part switched off)</pre>
+<pre id="out">Quest smoothness check. Parameters: ?a=COMMIT&amp;b=COMMIT (pages to compare), runs=2, secs=16, only=scroll,lab,figs,svg, x=nowater,noblur,noanim,noimg (also time page a with that part switched off), css=nowater (switch a part off on every page), same=1 (check that the alpha mask draws the same pixels)</pre>
 <script>
 /* A rough smoothness check for docs/quest/index.html, for comparing two commits in the same browser.
    It is not part of the page, and the site does not copy it. Open it from a commit on raw.githack.com:
@@ -35,7 +35,8 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
     noanim: "*,*::before,*::after{animation-play-state:paused!important}",
     noimg: "main img{visibility:hidden!important}"
   };
-  var vs = B ? [["a", A], ["b", B]] : [["a", A]];
+  var base = (q.get("css") || "").split(",").map(function (k) { return OFF[k] || ""; }).join("");
+  var vs = B ? [["a", A, base], ["b", B, base]] : [["a", A, base]];
   (q.get("x") || "").split(",").filter(function (k) { return OFF[k]; }).forEach(function (k) { vs.push(["a+" + k, A, OFF[k]]); });
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function pct(arr, p) { if (!arr.length) return 0; var s = arr.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }
@@ -133,10 +134,31 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
     for (var k in sum) add("svg draw ms, " + k, v, sum[k]);
     log(v + " svg ms (all 15 at 1920x1080): " + Object.keys(sum).map(function (k) { return k + " " + f1(sum[k]); }).join(", "));
   }
+  // same=1: draw each picture with its luminance mask and with the alpha mask, and compare every pixel
+  if (q.get("same")) {
+    var cv = document.createElement("canvas"); cv.width = 960; cv.height = 540; var cx = cv.getContext("2d", { willReadFrequently: true });
+    var names = ["boot-stick", "sequencer-bars", "polymeter", "probability", "device-rack", "fx-wall", "plugins", "grain-wave", "chop", "slice-randomize", "midi-fx", "modulation", "link-sync", "round-trip", "small-changes"];
+    async function px(txt) { var u = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); var im = new Image(); im.src = u; await im.decode(); cx.clearRect(0, 0, 960, 540); cx.drawImage(im, 0, 0); return cx.getImageData(0, 0, 960, 540).data; }
+    var worst = 0;
+    for (var s = 0; s < names.length; s++) {
+      var t0 = await (await fetch(repo + "/" + (B || A) + "/docs/quest/img/" + names[s] + ".svg")).text();
+      var lum = t0.indexOf('mask-type="alpha"') >= 0 ? null : t0;
+      var alt = lum ? lum.replace('<mask id="pool" maskUnits="userSpaceOnUse"', '<mask id="pool" mask-type="alpha" style="mask-type:alpha" maskUnits="userSpaceOnUse"')
+          .replace(/(id="poolfade"[^>]*>\s*)<stop offset="0" stop-color="#000000"\/><stop offset="1" stop-color="#ffffff"\/>/, '$1<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>') : null;
+      if (!lum) { // this commit already has the alpha mask: compare it with the luminance mask of commit a
+        alt = t0; lum = await (await fetch(repo + "/" + A + "/docs/quest/img/" + names[s] + ".svg")).text();
+      }
+      var p1 = await px(lum), p2 = await px(alt), mx = 0, sum = 0, nd = 0;
+      for (var j = 0; j < p1.length; j++) { var dd = Math.abs(p1[j] - p2[j]); if (dd > mx) mx = dd; sum += dd; if (dd) nd++; }
+      worst = Math.max(worst, mx);
+      log("same " + names[s] + ": largest difference " + mx + "/255, " + (nd / p1.length * 100).toFixed(3) + "% of values differ, mean " + (sum / p1.length).toFixed(4));
+    }
+    log("same: largest difference in any picture " + worst + "/255");
+  }
   for (var r = 1; r <= runs; r++) for (var i = 0; i < vs.length; i++) {
     var v = vs[(i + r) % vs.length]; // alternate which goes first
     if (only.some(function (o) { return o !== "svg"; })) await page(v[0], v[1], r, v[2]);
-    if (only.indexOf("svg") >= 0 && !v[2]) await svgs(v[0], v[1]);
+    if (only.indexOf("svg") >= 0 && v[0].length === 1) await svgs(v[0], v[1]);
   }
   var f = document.querySelector("iframe"); if (f) f.remove();
   function mid(arr) { var s = arr.slice().sort(function (x, y) { return x - y; }), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }
