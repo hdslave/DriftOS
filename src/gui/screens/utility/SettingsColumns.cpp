@@ -157,6 +157,10 @@ constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
 constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
 APP_LABELS(lDriftNet, kDriftNet)
+constexpr std::string_view kNetworkBuses[] = {"AUTO", "OFF", "ON"};
+APP_LABELS(lNetworkBuses, kNetworkBuses)
+constexpr std::string_view kNetworkMaster[] = {"POST DSI", "PRE DSI"};
+APP_LABELS(lNetworkMaster, kNetworkMaster)
 APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
@@ -343,6 +347,9 @@ constexpr Setting kSettings[] = {
     choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("driftnet.mode", "DriftNet 16 TRACKS", lDriftNet, 3),
+    choice("driftnet.buses", "STEREO BUSES", lNetworkBuses, 0),
+    choice("driftnet.stereo", "STEREO TRACKS", lNetworkBuses, 0),
+    choice("driftnet.master", "NETWORK MASTER", lNetworkMaster, 0),
     integer("driftnet.ip1", "MAC IP 1", 0, 223, 0, &formatInteger),
     integer("driftnet.ip2", "MAC IP 2", 0, 255, 0, &formatInteger),
     integer("driftnet.ip3", "MAC IP 3", 0, 255, 0, &formatInteger),

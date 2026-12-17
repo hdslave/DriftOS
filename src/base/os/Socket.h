@@ -35,6 +35,13 @@ struct NetInterface
 
 std::vector<NetInterface> networkInterfaces();
 
+// One datagram of a batch for a single destination address.
+struct Outgoing
+{
+    std::uint16_t port = 0;
+    std::span<const std::byte> payload;
+};
+
 struct Datagram
 {
     Ipv4 from;
@@ -57,9 +64,17 @@ public:
 
     bool valid() const noexcept { return handle_ >= 0; }
     std::uint16_t localPort() const noexcept;
-    // Outgoing RTP. Disable broadcast, set expedited forwarding and limit multicast to one hop.
+    // Outgoing RTP. Disable broadcast, set expedited forwarding and limit multicast to one hop. Where the system has
+    // them, also put the socket in the first queueing band and keep at least kAudioSendBuffer of send buffer.
     bool configureAudio(Ipv4 destination, Ipv4 interfaceAddress) noexcept;
+    static constexpr int kAudioPriority = 6;            // the highest priority an unprivileged socket can set
+    static constexpr int kAudioSendBuffer = 128 * 1024; // bytes the system reports; never lowered
     bool sendTo(Ipv4 to, std::uint16_t port, std::span<const std::byte> payload) noexcept;
+    // Sends up to kMaxBatch datagrams to `to`, in order, and returns how many left. ok[i] says what sendTo would
+    // have said for datagram i: a failed datagram does not stop the ones after it. Where the system can, the batch
+    // takes one call (one more after each failure); otherwise, or with `oneByOne`, it is sent one datagram at a time.
+    static constexpr std::size_t kMaxBatch = 8;
+    std::size_t sendBatch(Ipv4 to, std::span<const Outgoing> batch, std::span<bool> ok, bool oneByOne = false) noexcept;
     // Non-blocking receive: false when nothing is waiting. Use a Poller to wait.
     bool receive(std::span<std::byte> buffer, Datagram& info) noexcept;
     int nativeHandle() const noexcept { return handle_; }

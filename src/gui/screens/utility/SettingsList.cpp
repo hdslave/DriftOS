@@ -291,6 +291,9 @@ constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInterna
 constexpr RowSpec kDriftNet[] = {
     {kValue, "DriftNet 16 TRACKS", "driftnet.mode"},
     {kInfo, "DESTINATION", {}, {}, "driftnet.status"},
+    {kValue, "STEREO BUSES", "driftnet.buses"},
+    {kValue, "STEREO TRACKS", "driftnet.stereo"},
+    {kValue, "NETWORK MASTER", "driftnet.master"},
     {kValue, "MAC IP 1", "driftnet.ip1"},
     {kValue, "MAC IP 2", "driftnet.ip2"},
     {kValue, "MAC IP 3", "driftnet.ip3"},

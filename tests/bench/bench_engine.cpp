@@ -687,12 +687,15 @@ BENCH(engine_16_voices_2000, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
-BENCH(engine_16_voices_tap, 123000)
+static void networkTapBench(bench::State& state, bool buses)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     auto* buf = stereoSine();
     engine::TrackTap tap;
+    tap.setPeriod(base::kBlockFrames);
+    tap.activate(buses);
+    tap.setPreFilter(buses);
     e->setTrackTap(&tap);
     Io io;
     {
@@ -707,6 +710,18 @@ BENCH(engine_16_voices_tap, 123000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_voices_tap, 123000)
+{
+    networkTapBench(state, false);
+}
+
+// Keep the same callback budget when the worker requests all three stereo
+// buses. PRE DSI also exercises the optional master snapshot.
+BENCH(engine_16_voices_tap_buses, 123000)
+{
+    networkTapBench(state, true);
 }
 
 // A pattern playing 16 tracks of 16-bit samples: the sequencer's steps, the notes they start and the pitched reads
