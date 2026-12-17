@@ -250,6 +250,8 @@ def add_plugins(files: dict[str, tuple[bytes, int]], pins: list[dict[str, str]])
                     license_path = path
                 elif not licenses_sha and parts[-1] == "LICENSE-hdslave-plugin.txt" and body == license_text:
                     license_path = path
+                elif not licenses_sha and license_path is None and parts[-1] == "LICENSE.txt" and body == license_text:
+                    license_path = path
                 files[path] = (body, 0o755 if path == clap else 0o644)
         if clap is None or license_path is None:
             raise Refused(f"{name}: release must contain a CLAP binary and {required}")

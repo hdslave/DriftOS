@@ -23,7 +23,7 @@ source revision for an older release.
   GPL-3.0-only ([license](licenses/VMPC2000XL-LICENSE.txt); VMPC ships the GPLv3 text and names no version, and the
   port takes version 3), combined with the application under section 13 of both
   licenses.
-- The bundled CLAP plug-ins are separate programs. Anvil, Cortex Filter, Machine, Reverie and Slink use the
+- The bundled CLAP plug-ins are separate programs. Anvil, Cortex Filter, Foundry, Machine, Reverie and Slink use the
   [hdslave Plug-in License](LICENSE-hdslave-plugins.txt). Kerf's code is MIT licensed. Its
   [license file](https://github.com/hdslave/kerf/blob/v0.6.6/release-docs/LICENSES.txt) also covers the Inter font.
 

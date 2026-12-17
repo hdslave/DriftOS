@@ -406,6 +406,33 @@ class PackageTest(unittest.TestCase):
         self.assertIn("release ZIP does not match its SHA-256 pin", result.stderr)
         self.assertFalse(self.output.exists())
 
+    def test_accepts_root_license_txt_matching_hdslave_license(self):
+        root_license = "PluginDocs/Test-docs/LICENSE.txt"
+        named_license = "PluginDocs/Test-docs/licenses/LICENSE-hdslave-plugin.txt"
+        self.set_release(extra=[(root_license, b"other license")], license=False,
+                         docs_folder="Test-docs", docs_root="PluginDocs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("hdslave Plug-in License", result.stderr)
+        self.assertFalse(self.output.exists())
+
+        self.set_release(extra=[(root_license, self.license_text)], license=False,
+                         docs_folder="Test-docs", docs_root="PluginDocs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            self.assertEqual(archive.read(root_license), self.license_text)
+            self.assertIn(root_license, archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines())
+
+        self.set_release(extra=[(root_license, self.license_text), (named_license, self.license_text)],
+                         license=False, docs_folder="Test-docs", docs_root="PluginDocs")
+        result = self.package(app_elf())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.output / ZIP_NAME) as archive:
+            plugins_txt = archive.read(f"{DOCS}/PLUGINS.txt").decode().splitlines()
+            self.assertIn(named_license, plugins_txt)
+            self.assertNotIn(root_license, plugins_txt)
+
 
 if __name__ == "__main__":
     unittest.main()
