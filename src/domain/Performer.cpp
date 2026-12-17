@@ -305,10 +305,11 @@ void Performer::gateEnd()
     if (! gating_)
         return;
     gating_ = false;
-    // A cue ends sharply: the hard stop (the second STOP's) cuts every voice, FX tail, REPEAT and plug-in note at once
-    // and goes back to step 1, whatever FIRST PRESS CUTS ALL says. Also when the run already stopped by itself while
-    // PLAY was held (a FOLLOW ACTION's STOP, the song's end, a MIDI Stop's pause): what that stop left ringing is cut.
-    transportCmd(TransportCmd::HardStop, 0.0);
+    // A cue ends sharply: the hard stop cuts every voice, FX tail, REPEAT and plug-in note at once, as the second STOP
+    // does, and goes back to step 1, whatever FIRST PRESS CUTS ALL says. Also when the run already stopped by itself
+    // while PLAY was held (a FOLLOW ACTION's STOP, the song's end, a MIDI Stop's pause): what that left ringing is cut.
+    // HardStop(1) rather than the second STOP's HardStop(0): a held XY effect stays on.
+    transportCmd(TransportCmd::HardStop, 1.0);
     state_ = TransportState::Stopped;
 }
 

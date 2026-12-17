@@ -1394,7 +1394,8 @@ TEST_CASE("GATE PLAY: PLAY pressed while the same device holds STOP plays until 
     CHECK(r.perf.transport() == TransportState::Stopped);
     runBlocks(*r.engine, 1);
     CHECK_FALSE(r.engine->transport().playing());
-    CHECK(r.engine->transport().hardStopThisBlock()); // the cue ends sharply: the second STOP's hard stop
+    CHECK(r.engine->transport().hardStopThisBlock()); // the cue ends sharply: the second STOP's hard stop...
+    CHECK(r.engine->transport().transport().cueStopThisBlock()); // ...that leaves a held XY FX on
 
     r.press(Control::Stop); // again, PLAY let go while STOP is still held
     r.press(Control::Play);

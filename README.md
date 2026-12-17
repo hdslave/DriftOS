@@ -730,10 +730,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   says. After the next PLAY they stay silent until their next step or pad hit, while a LOOP AFTER REC take resumes
   its position in the phrase. One-shots, effect tails and the touch strip's REPEAT go on as before.
 - **GATE PLAY**, the DJS-1000's STOP/GATE played like a CDJ's CUE: from stop, hold STOP and press PLAY to play from
-  step 1 at once, without the count-in, for as long as PLAY stays down. Letting go of PLAY cuts all the audio at once,
-  as the second STOP press does (voices, effect tails, REPEAT and plug-in notes), and returns to step 1, so the cue
-  ends sharply. STOP can be let go first; PLAY and STOP must come from the same device. The STOP press itself still
-  does what it always does: from stop it is the second press, which cuts every tail before the cue plays.
+  step 1 at once, without the count-in, for as long as PLAY stays down. STOP can be let go first. PLAY and STOP must
+  come from the same device. Releasing PLAY cuts voices, ordinary effect tails, REPEAT and plug-in notes and returns
+  to step 1. XY FX stays active while HOLD is latched or a finger is on the XY pad or touch strip in XY mode. A
+  second STOP still clears held XY FX. To keep a held effect between cues, keep STOP held and tap PLAY again.
 - **2000** in UTILITY › AUDIO › Sound Mode gives SAMPLE tracks linear repitching and the VMPC2000XL amp
   envelope. LEVEL, ATTACK and DECAY run from 0 to 100. DECAY MODE selects START or END. ATTACK and DECAY
   show the ramp time beside the number. AMP ENVELOPE › SETTING adjusts how velocity changes attack and level.
