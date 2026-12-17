@@ -10,6 +10,7 @@
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
 #include "dsp/SampleBuffer.h"
@@ -36,8 +37,11 @@
 #include "gui/widgets/SettingPopup.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/SoftwareKeyboard.h"
+#include "gui/widgets/WaveNav.h"
+#include "gui/widgets/WaveTouch.h"
 #include "model/Project.h"
 #include "params/Params.h"
+#include "services/interop/sp16/StockDisk.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1290,19 +1294,21 @@ TEST_CASE("track area: SET SLICE over the loaded sample, the samples view and SE
     CHECK_FALSE(v->customPoints);
     CHECK(v->canAdd);
 
-    CHECK(a.cmd("slice.add", 0, 0, -1)); // the mid-point of slice 1
+    CHECK(a.cmd("slice.cut", 0, static_cast<int>(frames / 16 / 2))); // the middle of slice 1
     v = a.view<gui::screens::SliceView>("slices");
     REQUIRE(v->starts.size() == 17);
     CHECK(v->starts[1] == (frames / 16) / 2);
     CHECK(v->customPoints);
-    CHECK((v->deletable >> 1 & 1u) == 1u);
-    CHECK(a.cmd("slice.moveFine", 0, 1, static_cast<int>(v->starts[1] + 3)));
+    CHECK(a.cmd("slice.move", 0, 1, static_cast<int>(v->starts[1] + 3)));
     CHECK(a.view<gui::screens::SliceView>("slices")->starts[1] == (frames / 16) / 2 + 3);
-    CHECK(a.cmd("slice.move", 0, 2, static_cast<int>(frames / 16 + 100))); // a grid point, snapped near its target
+    CHECK(a.cmd("slice.move", 0, 2, static_cast<int>(frames / 16 + 100))); // a grid point
     CHECK((a.view<gui::screens::SliceView>("slices")->edited >> 2 & 1u) == 1u);
     CHECK(a.cmd("slice.delete", 0, 1));
     CHECK(a.view<gui::screens::SliceView>("slices")->starts.size() == 16);
-    CHECK_FALSE(a.cmd("slice.delete", 0, 3)); // a grid point
+    CHECK_FALSE(a.cmd("slice.delete", 0, 0)); // slice 1 has none before it
+    CHECK(a.cmd("slice.delete", 0, 3)); // a grid point: its slice joins the one before
+    CHECK(a.view<gui::screens::SliceView>("slices")->starts.size() == 15);
+    REQUIRE(a.bus.undo());
     CHECK(a.cmd("slice.setCount", 0, 32));
     CHECK(a.view<gui::screens::SliceView>("slices")->starts.size() == 32);
     CHECK(a.cmd("slice.area", 0, 1));
@@ -1502,6 +1508,23 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.view<gui::screens::SamplingView>("sampling")->unsaved == 0);
     CHECK_FALSE(a.cmd("sampling.discard", 1, 0));
 
+    // A take whose selection went to another pad: DISCARD leaves the file that pad plays.
+    st.state = static_cast<std::int32_t>(base::capture::RecState::Idle);
+    a.router.frame(0);
+    st.takeStart = 200;
+    st.takeEnd = 8200;
+    st.takeSeq = 2;
+    st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
+    a.router.frame(0);
+    samples.workers().drain();
+    samples.frame();
+    REQUIRE(fs::exists(file)); // the freed name again
+    REQUIRE(a.cmd("sampling.toPad", 1, 0, 6));
+    REQUIRE(a.cmd("sampling.discard", 1, 0));
+    CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
+    CHECK_FALSE(a.bus.project().scenes[0].tracks[6].playback.sample.empty());
+    CHECK(fs::exists(file));
+
     // LIVE SAMPLING: a complete window (with its one-beat margins) becomes the live take of track 4.
     CHECK(a.cmd("live.screen", 1));
     REQUIRE(a.cmd("live.arm", 0, 3));
@@ -1629,6 +1652,16 @@ TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lis
     CHECK(v->rows.size() == 1); // the library location
 }
 
+TEST_CASE("track area: ZERO SNAP is one switch for every track, ON at start", "[app][track]")
+{
+    Area a;
+    auto& values = a.router.values();
+    REQUIRE(values.spec("wave.zeroSnap") != nullptr);
+    CHECK(values.get("wave.zeroSnap", 0x12) == 1.0f);
+    values.set("wave.zeroSnap", 0x12, 0.0f);
+    CHECK(values.get("wave.zeroSnap", 0x03) == 0.0f);
+}
+
 TEST_CASE("track area: PLAYBACK's GRID SNAP is a per-track session value", "[app][track]")
 {
     Area a;
@@ -1660,28 +1693,35 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     REQUIRE(a.cmd("browse.open", 0));
     REQUIRE(a.cmd("browse.toggle", 0, 0));
     REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
-    REQUIRE(a.cmd("browse.load", 1, rowOf("tone.wav"), 0));
+    REQUIRE(a.cmd("browse.load", 0, rowOf("tone.wav"), 0));
     samples.workers().drain();
     samples.frame();
-    const auto frames = a.bus.project().scenes[0].tracks[1].playback.length;
+    const auto frames = a.bus.project().scenes[0].tracks[0].playback.length;
     REQUIRE(frames > 4000);
-    auto& pb = a.edit().scenes[0].tracks[1].playback; // the selection (SELECTION START / END write these)
-    pb.start = 1000;
-    pb.length = 2000;
-    const auto before = pb.sample;
-    const auto* original = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    const auto selection = [&] { return a.view<gui::screens::SamplingView>("sampling")->selection; };
+    CHECK(selection().start == 0); // all of it at first
+    CHECK(selection().end == frames);
+    CHECK_FALSE(a.cmd("sampling.select", 0, 3000, 3000));
+    CHECK_FALSE(a.cmd("sampling.select", 0, 0, static_cast<int>(frames) + 1));
+    const auto steps = a.bus.history().state();
+    REQUIRE(a.cmd("sampling.select", 0, 1000, 3000));
+    CHECK(a.bus.history().state() == steps); // the screen's own, no edit of the project
+    const auto before = a.bus.project().scenes[0].tracks[0].playback.sample;
+    const auto* original = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
     REQUIRE(original);
     const float first = dsp::sampleAt(*original, 0, 1000), last = dsp::sampleAt(*original, 0, 2999);
 
-    REQUIRE(a.cmd("sampling.normalize", 1, 0));
+    REQUIRE(a.cmd("sampling.normalize", 0, 0));
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "tone NORM.wav"));
-    const auto& tr = a.bus.project().scenes[0].tracks[1];
+    const auto& tr = a.bus.project().scenes[0].tracks[0];
     CHECK(tr.playback.sample != before);
-    CHECK(tr.playback.start == 1000);
-    CHECK(tr.playback.length == 2000);
-    const auto* buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    CHECK(tr.playback.start == 0); // what the pad plays stays PLAYBACK's, as on the stock unit
+    CHECK(tr.playback.length == frames);
+    CHECK(selection().start == 1000); // and the next edit acts on the same stretch
+    CHECK(selection().end == 3000);
+    const auto* buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
     REQUIRE(buf != nullptr);
     float peak = 0;
     for (std::int64_t i = 1000; i < 3000; ++i)
@@ -1691,20 +1731,21 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(dsp::sampleAt(*buf, 0, 2999) == Catch::Approx(last).margin(0.0001));
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 3100)) < 0.3f); // outside the selection: untouched (tone peak 8000 / 32768)
 
-    REQUIRE(a.cmd("sampling.fadeIn", 1, 0));
+    REQUIRE(a.cmd("sampling.fadeIn", 0, 0));
     samples.workers().drain();
     samples.frame();
-    buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+    buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
     REQUIRE(buf != nullptr);
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 1000)) < 1e-3f);
 
-    REQUIRE(a.cmd("sampling.saveSelection.my take", 1, 0, 1)); // SAVE & REPLACE
+    REQUIRE(a.cmd("sampling.saveSelection.my take", 0, 0, 1)); // SAVE & REPLACE
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "my take.wav"));
-    CHECK(a.bus.project().scenes[0].tracks[1].playback.length == 2000);
-    CHECK(a.bus.project().scenes[0].tracks[1].playback.start == 0);
-    CHECK_FALSE(a.cmd("sampling.saveSelection.", 1, 0, 0)); // no name
+    CHECK(a.bus.project().scenes[0].tracks[0].playback.length == 2000);
+    CHECK(a.bus.project().scenes[0].tracks[0].playback.start == 0);
+    CHECK(selection().end == 2000); // another sound: all of it again
+    CHECK_FALSE(a.cmd("sampling.saveSelection.", 0, 0, 0)); // no name
     CHECK_FALSE(a.cmd("sampling.normalize", 5, 0));         // no sample there
 }
 
@@ -2111,16 +2152,553 @@ TEST_CASE("track area: SET SLICE's knob 3 START moves slice 1's start; GRID SLIC
     CHECK(a.view<gui::screens::SliceView>("slices")->colourOverrides == 0);
     CHECK_FALSE(a.cmd("slice.selectPad", 8)); // unassigned pad
 
-    // Zoomed (issue #26), a coarse detent is 1/128 of the window shown, not of the sample, and is not snapped to a
-    // zero crossing ±5 ms away: past the four rail buttons, eight zoom detents are × 16, 16000 / (128 × 16) ≈ 8 frames.
-    for (int i = 0; i < 4 + 8; ++i)
+    // Zoomed (issue #26), a coarse detent is 1/128 of the window shown, not of the sample: six zoom detents are × 8,
+    // 16000 / (128 × 8) ≈ 16 frames, with ZERO SNAP off.
+    a.router.values().set("wave.zeroSnap", 0, 0.0f);
+    for (int i = 0; i < 6; ++i)
         shell.dispatch({Turn, Selector, 1}, 1020 + i);
     draw.clear();
     shell.frame(draw, 1040);
     const auto slice2 = [&] { return a.view<gui::screens::SliceView>("slices")->starts[2]; };
     const std::int64_t from = slice2();
-    shell.dispatch({Turn, Knob2, 3}, 1041); // POSITION, three coarse detents
-    CHECK(slice2() == from + 3 * 8);
+    shell.dispatch({Turn, Knob3, 3}, 1041); // START, three coarse detents
+    CHECK(slice2() == from + 3 * 16);
+    a.router.values().set("wave.zeroSnap", 0, 1.0f); // on: the next zero crossing (one every 63 frames), never back
+    const auto* sample = a.view<gui::screens::SampleViews>("samples")->tracks[0].overview;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto at = slice2();
+        shell.dispatch({Turn, Knob3, 1}, 1042 + i);
+        CHECK(slice2() > at);
+        CHECK(slice2() <= at + 16 + 63);
+        CHECK(gui::onZero(sample, slice2()));
+    }
+}
+
+TEST_CASE("track area: CHOP cuts a track's sample by touch and drops slices on pads", "[app][track][chop]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-chop";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "loop.wav", 16000); // a sine with a zero crossing every 62.8 frames
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    const auto rowOf = [&](std::string_view name) {
+        const auto* b = a.view<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < b->rows.size(); ++i)
+            if (b->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(a.cmd("browse.toggle", 0, 0));
+    REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    REQUIRE(a.cmd("browse.load", 0, rowOf("loop.wav"), 0));
+    samples.workers().drain();
+    samples.frame();
+    samples.workers().drain();
+    samples.frame();
+    gui::ScreenRegistry screens;
+    gui::BodyRegistry bodies;
+    gui::PopupRegistry popups;
+    gui::screens::registerAll(screens, bodies);
+    gui::screens::registerPopups(popups);
+    gui::Shell shell({.screens = &screens, .bodies = &bodies, .popups = &popups, .values = &a.router.values(),
+                      .commands = [&](const gui::UiCommand& c) { return a.router.command(c); },
+                      .views = [&](std::string_view key) { return a.router.view(key); }});
+    a.ctx.host = &shell;
+    REQUIRE(shell.open("track.playback.setSlice"));
+    double now = 1000;
+    const auto frame = [&] {
+        gui::DrawList draw;
+        shell.frame(draw, now);
+    };
+    frame();
+    const auto touch = [&](std::int16_t phase, float x, float y) {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.value = phase;
+        e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+        e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+        shell.dispatch(e, now += 10);
+    };
+    const auto tap = [&](float x, float y) {
+        touch(gui::touch::kDown, x, y);
+        touch(gui::touch::kUp, x, y);
+        now += 1000;
+        frame();
+    };
+    // TAP CUTS, ADD, DELETE | GRID, AUTO | ZERO SNAP, LISTEN | TO PAD, MORE
+    const auto tool = [&](int n) {
+        const auto r = gui::waveKeyCell({16, 476, 1248, 72}, n, 9, 1u << 3 | 1u << 5 | 1u << 7);
+        tap(r.x + r.w / 2, r.y + r.h / 2);
+    };
+    const auto xOf = [](std::int64_t f) { return 24.0f + static_cast<float>(f) * 1232.0f / 16000.0f; };
+    const auto starts = [&] {
+        const auto v = a.view<gui::screens::SliceView>("slices")->starts;
+        return std::vector<std::int64_t>(v.begin(), v.end());
+    };
+    const auto* overview = a.view<gui::screens::SampleViews>("samples")->tracks[0].overview;
+    std::int64_t heard = 0; // the length of the stretch the preview voice was last given
+    samples.preview().onAudition = [&](const dsp::SampleBuffer* b, std::int64_t first, std::int64_t last, bool loop, bool restart) {
+        CHECK(b == samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0})); // the sample itself, no copy
+        CHECK_FALSE(loop);
+        CHECK(restart);
+        heard = last - first;
+        return true;
+    };
+    const auto grid = starts();
+    REQUIRE(grid.size() == 16);
+
+    // A drifting tap on slice 2's line leaves it; a rested finger drags it onto a zero crossing, one undo step.
+    touch(gui::touch::kDown, xOf(1000) + 6, 280);
+    touch(gui::touch::kDrag, xOf(1000) + 34, 270);
+    touch(gui::touch::kUp, xOf(1000) + 34, 270);
+    CHECK(starts() == grid);
+    now += 1000;
+    touch(gui::touch::kDown, xOf(1000), 280);
+    now += 200;
+    frame(); // the hold completes
+    CHECK(starts() == grid);
+    for (int i = 1; i <= 5; ++i)
+        touch(gui::touch::kDrag, xOf(1000) + 8 * static_cast<float>(i), 280);
+    CHECK(starts() == grid); // committed when it is let go
+    touch(gui::touch::kUp, xOf(1000) + 40, 280);
+    CHECK(std::abs(starts()[1] - 1363) <= 60); // 28 of the 40 lpx: a rested finger settles for 12 first
+    CHECK(gui::onZero(overview, starts()[1]));
+    REQUIRE(a.bus.undo());
+    CHECK(starts() == grid);
+
+    // A slow tap beside a cut, drifting: it picks the slice under the finger, and the cut stays.
+    now += 1000;
+    touch(gui::touch::kDown, xOf(1000) - 12, 280);
+    now += 300;
+    frame();
+    touch(gui::touch::kDrag, xOf(1000) - 3, 280);
+    frame();
+    touch(gui::touch::kUp, xOf(1000) - 3, 280);
+    CHECK(starts() == grid);
+    CHECK(heard == 1000);
+    frame();
+    CHECK(shell.strip().model().columns[0].valueText == "1");
+
+    // A popup opening under the finger takes the lift: the line goes back.
+    now += 1000;
+    touch(gui::touch::kDown, xOf(1000), 280);
+    touch(gui::touch::kDrag, xOf(1600), 280);
+    REQUIRE(shell.open("slice.grid"));
+    frame();
+    touch(gui::touch::kUp, xOf(1600), 280);
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    frame();
+    touch(gui::touch::kUp, xOf(1600), 280); // the lift of the tap that closed it
+    CHECK(starts() == grid);
+    now += 1000;
+
+    // TAP CUTS: a tap cuts there, on a crossing; DELETE SLICE takes the cut out again.
+    tool(0);
+    tap(xOf(5500), 280);
+    REQUIRE(starts().size() == 17);
+    CHECK(std::abs(starts()[6] - 5500) <= 60);
+    CHECK(gui::onZero(overview, starts()[6]));
+    now += 1000;
+    tap(xOf(5500), 280); // again on the same spot: no sliver beside it
+    CHECK(starts().size() == 17);
+    tool(0);
+    tool(2);
+    CHECK(starts() == grid);
+
+    // LISTEN: a tap on a slice plays it.
+    tap(xOf(2500), 280);
+    CHECK(heard == 1000); // at once: nothing to decode or copy
+
+    // A slice dragged down onto pad 7's cell plays from the same sample in memory.
+    const auto& tracks = a.bus.project().scenes[0].tracks;
+    touch(gui::touch::kDown, xOf(2500), 250);
+    touch(gui::touch::kDrag, xOf(2520), 320);
+    touch(gui::touch::kDrag, 500, 500);
+    frame();
+    touch(gui::touch::kDrag, 16 + 78.25f * 6 + 37, 590);
+    touch(gui::touch::kUp, 16 + 78.25f * 6 + 37, 590);
+    CHECK(tracks[6].playback.sample == tracks[0].playback.sample);
+    CHECK(tracks[6].playback.start == 2000);
+    CHECK(tracks[6].playback.length == 1000);
+    touch(gui::touch::kDown, xOf(2500), 250); // dropped back on the waveform: nothing
+    touch(gui::touch::kDrag, xOf(2520), 320);
+    touch(gui::touch::kUp, xOf(2520), 320);
+    CHECK(tracks[7].playback.sample.empty());
+
+    // Zoomed in, the slice under the touch is the one that goes, though its start is off the screen.
+    a.router.values().set("wave.zeroSnap", 0, 0.0f);
+    const auto wheel = [&](int detents) {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(detents)}, ++now);
+        frame();
+    };
+    const auto look = [&](std::int64_t centre) { // a tap on the overview, off its window: the view goes there
+        tap(40 + static_cast<float>(centre) * 960.0f / 16000.0f, 442);
+    };
+    tap(xOf(500), 280); // slice 1 selected
+    wheel(6);           // × 8: 2000 frames over the 1232 lpx of the plot
+    look(6500);
+    const auto zoomX = [&](std::int64_t f, std::int64_t from) { return 24.0f + static_cast<float>(f - from) * 1232.0f / 2000.0f; };
+    touch(gui::touch::kDown, zoomX(5750, 5500), 250); // in slice 6, its start off the left end
+    for (int y = 300; y <= 590; y += 30)
+    {
+        touch(gui::touch::kDrag, zoomX(5750, 5500), static_cast<float>(y));
+        frame();
+    }
+    touch(gui::touch::kDrag, 16 + 78.25f * 13 + 37, 590);
+    touch(gui::touch::kUp, 16 + 78.25f * 13 + 37, 590);
+    CHECK(tracks[13].playback.start == 5000);
+    now += 1000;
+
+    // A cut in the last 32 lpx of the zoomed view: resting on it leaves it alone; carrying it on brings more in.
+    look(1000); // a tap inside the window would only take hold of it
+    look(6030);
+    const auto near7000 = zoomX(7000, 5030);
+    REQUIRE(near7000 > 1256 - gui::WaveTouch::kEdge);
+    const auto atEdge = [&](float carry) {
+        touch(gui::touch::kDown, near7000, 280);
+        now += 200;
+        for (int i = 0; i < 20; ++i)
+            frame();
+        if (carry > 0)
+        {
+            touch(gui::touch::kDrag, near7000 + carry, 280);
+            for (int i = 0; i < 20; ++i)
+                frame();
+        }
+        touch(gui::touch::kUp, near7000 + carry, 280);
+        now += 1000;
+        frame();
+    };
+    atEdge(0);
+    CHECK(starts() == grid);
+    atEdge(30);
+    CHECK(starts()[7] > 7200); // past the 7030 the view ended at
+    REQUIRE(a.bus.undo());
+    CHECK(starts() == grid);
+
+    // UNDO under the finger: the line in hand is another cut's number now, so letting go moves nothing.
+    wheel(-8);
+    tool(0);
+    tap(xOf(500), 280);
+    tool(0);
+    REQUIRE(starts().size() == 17);
+    touch(gui::touch::kDown, xOf(3000), 280); // cut 5 of 17
+    now += 200;
+    frame();
+    touch(gui::touch::kDrag, xOf(3200), 280);
+    REQUIRE(a.bus.undo());
+    touch(gui::touch::kUp, xOf(3200), 280);
+    CHECK(starts() == grid);
+    now += 1000;
+
+    // At 64 slices CUT can still be put out, and a tap selects while it is lit.
+    tool(0);
+    REQUIRE(a.cmd("slice.setCount", 0, 64));
+    frame();
+    tap(xOf(8000) + 8, 280);
+    CHECK(starts().size() == 64);
+    CHECK(shell.strip().model().columns[0].valueText == "33");
+    tool(0);
+    REQUIRE(a.bus.undo());
+    tap(xOf(2500), 280); // not a cut any more
+    CHECK(starts() == grid);
+
+    // A turn that reaches past the next cut stops at the last crossing before it.
+    a.router.values().set("wave.zeroSnap", 0, 1.0f);
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 100}, ++now);
+    CHECK(starts()[2] > 2900);
+    CHECK(starts()[2] < 3000);
+    CHECK(gui::onZero(overview, starts()[2]));
+    REQUIRE(a.bus.undo());
+    CHECK(starts() == grid);
+
+    // POSITION moves the bar only, and the slice it stands in becomes the current one; ADD SLICE cuts there.
+    const auto turn = [&](hal::Control knob, int detents) {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, knob, static_cast<std::int16_t>(detents)}, ++now);
+        frame();
+    };
+    const auto slice = [&] { return std::string(shell.strip().model().columns[0].valueText); };
+    a.router.values().set("wave.zeroSnap", 0, 0.0f);
+    turn(hal::Control::Knob1, -20); // slice 1
+    CHECK(slice() == "1");
+    turn(hal::Control::Knob2, 20); // 16000 / 128 = 125 a detent
+    CHECK(starts() == grid);
+    CHECK(slice() == "3");
+    tool(1);
+    REQUIRE(starts().size() == 17);
+    CHECK(starts()[3] == 2500);
+    CHECK(slice() == "4");
+    tool(2); // DELETE SLICE
+    CHECK(starts() == grid);
+    tool(1); // the bar stands on slice 3's start: in half
+    REQUIRE(starts().size() == 17);
+    CHECK(starts()[3] == 2500);
+    tool(2);
+    tap(xOf(2200), 280); // a tap leaves the bar where the finger was
+    tool(1);
+    REQUIRE(starts().size() == 17);
+    CHECK(std::abs(starts()[3] - 2200) <= 13); // a panel pixel is 20 frames here
+    tool(2);
+    CHECK(starts() == grid);
+
+    // END moves the current slice's end; the last one ends with the sample.
+    turn(hal::Control::Knob4, 2);
+    CHECK(slice() == "3");
+    CHECK(starts()[2] == 2000);
+    CHECK(starts()[3] == 3250);
+    REQUIRE(a.bus.undo());
+    CHECK(starts() == grid);
+    turn(hal::Control::Knob1, 20);
+    CHECK(slice() == "16");
+    CHECK(shell.strip().model().columns[3].readOnly);
+    turn(hal::Control::Knob4, -2);
+    CHECK(starts() == grid);
+    turn(hal::Control::Knob1, -13); // slice 3 again
+    a.router.values().set("wave.zeroSnap", 0, 1.0f);
+    now += 1000;
+
+    // TO PAD, then the pad itself.
+    tool(7);
+    REQUIRE(shell.popupOpen());
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Pad1, 100}, ++now); // its own pad refuses
+    CHECK(shell.popupOpen());
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Pad9, 100}, ++now);
+    CHECK_FALSE(shell.popupOpen());
+    CHECK(tracks[8].playback.start == 2000);
+    CHECK(shell.state().selectedTrack == 1);
+
+    // Every slice across the pads, asked first, in one undo step.
+    REQUIRE(a.cmd("slice.toPads", 0, 14, 10));
+    REQUIRE(shell.popupOpen());
+    shell.textKey(gui::TextKey::Return); // SEND is the default
+    CHECK(tracks[10].playback.start == 14000);
+    CHECK(tracks[11].playback.start == 15000);
+    CHECK(tracks[12].playback.sample.empty());
+    REQUIRE(a.bus.undo());
+    CHECK(tracks[10].playback.sample.empty());
+    CHECK(tracks[11].playback.sample.empty());
+
+    // PROCESS OR EXPORT: CHOP's file editor gets the file itself, not its library alias, with the track's cuts.
+    fs::path opened;
+    std::vector<double> cuts;
+    a.ctx.openChopAt = [&](const fs::path& file, std::vector<double> at) {
+        opened = file;
+        cuts = std::move(at);
+        return true;
+    };
+    REQUIRE(a.cmd("slice.process", 0));
+    CHECK(fs::exists(opened));
+    CHECK(opened.filename() == "loop.wav");
+    REQUIRE(cuts.size() == 16);
+    CHECK(cuts[4] == Catch::Approx(0.25));
+
+    // Every cut on a crossing, in one undo step.
+    REQUIRE(a.cmd("slice.snapAll", 0));
+    for (const auto f : starts())
+        CHECK(gui::onZero(overview, f));
+    REQUIRE(a.bus.undo());
+    CHECK(starts() == grid);
+    samples.preview().onAudition = {};
+}
+
+TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pad", "[app][track][chop]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-silence";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "tone.wav", 8000);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    const auto rowOf = [&](std::string_view name) {
+        const auto* b = a.view<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < b->rows.size(); ++i)
+            if (b->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(a.cmd("browse.toggle", 0, 0));
+    REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    REQUIRE(a.cmd("browse.load", 0, rowOf("tone.wav"), 0));
+    samples.workers().drain();
+    samples.frame();
+    auto& tracks = a.edit().scenes[0].tracks;
+    const auto whole = tracks[0].playback.length;
+    REQUIRE(a.cmd("sampling.select", 0, 1000, 3000));
+    REQUIRE(a.cmd("sampling.toPad", 0, 0, 4));
+    CHECK(tracks[4].playback.sample == tracks[0].playback.sample);
+    CHECK(tracks[4].playback.start == 1000);
+    CHECK(tracks[4].playback.length == 2000);
+    CHECK_FALSE(a.cmd("sampling.toPad", 0, 0, 0));
+    const auto kept = tracks[4].playback.sample;
+    REQUIRE(a.cmd("sampling.silence", 0, 0));
+    samples.workers().drain();
+    samples.frame();
+    const auto* b = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(b != nullptr);
+    CHECK(tracks[0].playback.start == 0); // its own pad plays what it played
+    CHECK(tracks[0].playback.length == whole);
+    float inside = 0, outside = 0;
+    for (std::int64_t i = 1100; i < 2900; ++i)
+        inside = std::max(inside, std::abs(dsp::sampleAt(*b, 0, i)));
+    for (std::int64_t i = 3000; i < 3200; ++i)
+        outside = std::max(outside, std::abs(dsp::sampleAt(*b, 0, i)));
+    CHECK(inside == 0);
+    CHECK(outside > 0.2f);
+    CHECK(tracks[4].playback.sample == kept); // the pad keeps the untouched sample
+
+    // PAD PLAYS SELECTION: only now, in one undo step of its own.
+    REQUIRE(a.cmd("sampling.usePlayback", 0, 0));
+    CHECK(tracks[0].playback.start == 1000);
+    CHECK(tracks[0].playback.loopStart == 1000);
+    CHECK(tracks[0].playback.length == 2000);
+    CHECK_FALSE(a.cmd("sampling.usePlayback", 0, 0)); // it does already
+    REQUIRE(a.cmd("wave.undo"));
+    CHECK(tracks[0].playback.start == 0);
+    REQUIRE(a.cmd("wave.redo"));
+    CHECK(tracks[0].playback.start == 1000);
+
+    // REC silences the audition: it would sound through the take, and into it with RESAMPLE.
+    int stops = 0;
+    samples.preview().onAudition = [](const dsp::SampleBuffer*, std::int64_t, std::int64_t, bool, bool) { return true; };
+    samples.preview().onPlay = [&](const dsp::SampleBuffer* played) {
+        stops += played == nullptr;
+        return true;
+    };
+    REQUIRE(a.cmd("wave.loop", 0, 0, 2000));
+    CHECK(a.view<gui::screens::SampleViews>("samples")->auditionTrack == 1);
+    CHECK(a.view<gui::screens::SampleViews>("samples")->auditionLoop);
+    CHECK_FALSE(a.cmd("wave.region", 1, 0, 1000)); // another track's ends
+    CHECK(a.cmd("wave.region", 0, 0, 1000));
+    CHECK(stops == 0);
+    a.cmd("sampling.record", 0, 0);
+    CHECK(stops == 1);
+    CHECK(a.view<gui::screens::SampleViews>("samples")->auditionTrack == 0);
+    samples.preview().onAudition = {};
+    samples.preview().onPlay = {};
+}
+
+TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are saved with the file", "[app][track][chop]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-tempo";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "loop.wav", 88200); // 2 s: a bar at 120 BPM
+    writeWav(lib / "Samples" / "other.wav", 88200);
+    {
+        std::ofstream other(lib / "Samples" / "other.wav", std::ios::binary | std::ios::in);
+        other.seekp(1000);
+        put16(other, 12345); // as long, but another sound (a sample's id is its content)
+    }
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    const auto rowOf = [&](std::string_view name) {
+        const auto* b = a.view<gui::screens::BrowseView>("browse");
+        for (std::size_t i = 0; i < b->rows.size(); ++i)
+            if (b->rows[i].name == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    const auto load = [&](std::string_view name) {
+        REQUIRE(a.cmd("browse.load", 0, rowOf(name), 0));
+        samples.workers().drain();
+        samples.frame();
+    };
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(a.cmd("browse.toggle", 0, 0));
+    REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+    load("loop.wav");
+    const auto sel = [&] { return a.view<gui::screens::SamplingView>("sampling")->selection; };
+    const auto dat = [&](std::string_view name) {
+        const auto bytes = base::os::readFile((lib / "Recordings" / name).string() + ".dat", 65536);
+        return bytes ? services::interop::sp16::parseWavDat(bytes.value()).value() : services::interop::sp16::WavDat {};
+    };
+
+    // A file without a tempo: one bar is the guess, held while the selection moves, as on the stock unit.
+    CHECK(sel().bars == Catch::Approx(1.0));
+    CHECK(sel().bpm == Catch::Approx(120.0));
+    CHECK_FALSE(sel().holdBpm);
+    REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
+    CHECK(sel().bars == Catch::Approx(1.0));
+    CHECK(sel().bpm == Catch::Approx(240.0));
+    REQUIRE(a.cmd("sampling.fadeOut", 0, 0)); // … and a guess is not written as if it were known
+    samples.workers().drain();
+    samples.frame();
+    CHECK(dat("loop FADE OUT.wav") == services::interop::sp16::WavDat {});
+
+    // The one set last is held; the other follows the length.
+    REQUIRE(a.cmd("sampling.bars", 0, 500)); // half a bar in 1 s
+    CHECK(sel().bpm == Catch::Approx(120.0));
+    REQUIRE(a.cmd("sampling.bpm", 0, 10000)); // 100.00
+    CHECK(sel().holdBpm);
+    CHECK(sel().bars == Catch::Approx(100.0 / 240.0));
+    REQUIRE(a.cmd("sampling.select", 0, 0, 88200));
+    CHECK(sel().bpm == Catch::Approx(100.0));
+    CHECK(sel().bars == Catch::Approx(200.0 / 240.0));
+    CHECK_FALSE(a.cmd("sampling.bpm", 0, 0));
+    CHECK_FALSE(a.cmd("sampling.bars", 5, 1000)); // no sample there
+
+    // BAR held on all of it says 120 BPM. A short selection then shows more, but the whole file's tempo is still 120.
+    REQUIRE(a.cmd("sampling.bars", 0, 1000));
+    REQUIRE(a.cmd("sampling.select", 0, 66150, 88200));
+    CHECK(sel().bpm == Catch::Approx(480.0));
+    REQUIRE(a.cmd("sampling.fadeOut", 0, 0));
+    CHECK_FALSE(a.cmd("sampling.fadeIn", 0, 0)); // refused while that one loads: it would start from the audio before it
+    samples.workers().drain();
+    samples.frame();
+    const auto faded = a.bus.project().scenes[0].tracks[0].playback.sample;
+    CHECK(dat("loop FADE OUT FADE OUT.wav").bpm == Catch::Approx(120.0));
+    CHECK(sel().start == 66150); // the same stretch, for the next edit
+    REQUIRE(a.bus.undo());
+    CHECK(a.bus.project().scenes[0].tracks[0].playback.sample != faded);
+    CHECK(sel().start == 66150);
+    REQUIRE(a.cmd("sampling.bpm", 0, 10000));
+
+    // Another sound of the same length is another sound: all of it, and its own tempo.
+    load("other.wav");
+    CHECK(sel().start == 0);
+    CHECK(sel().end == 88200);
+    CHECK_FALSE(sel().known);
+    REQUIRE(a.cmd("sampling.bpm", 0, 10000));
+    CHECK(sel().known);
+
+    // SAVE & REPLACE keeps it beside the file, as the stock unit does, and the engine's host reads it back.
+    REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
+    REQUIRE(a.cmd("sampling.saveSelection.cut", 0, 0, 1));
+    samples.workers().drain();
+    samples.frame();
+    CHECK(dat("cut.wav").bpm == Catch::Approx(100.0));
+    CHECK(dat("cut.wav").bar == Catch::Approx(100.0 / 240.0));
+    CHECK(dat("cut.wav").sampleNum == 44100);
+    CHECK(samples.sourceBpm(base::SceneIndex {0}, base::TrackIndex {0}) == Catch::Approx(100.0f));
+    CHECK(sel().end == 44100);
+    CHECK(sel().holdBpm); // the file says so now
+
+    // Every edit that writes a new file carries it on: TRIM to half keeps the tempo.
+    REQUIRE(a.cmd("sampling.select", 0, 0, 22050));
+    REQUIRE(a.cmd("sampling.trim", 0, 0));
+    for (int i = 0; i < 4; ++i)
+    {
+        samples.workers().drain();
+        samples.frame();
+    }
+    CHECK(a.bus.project().scenes[0].tracks[0].playback.length == 22050);
+    CHECK(dat("cut TRIM.wav").bpm == Catch::Approx(100.0));
+    CHECK(dat("cut TRIM.wav").bar == Catch::Approx(50.0 / 240.0));
+
+    // The screen opens on all of the sample, but for BACK from CHOP.
+    REQUIRE(a.cmd("sampling.select", 0, 100, 200));
+    a.cmd("sampling.screen", 0, 1);
+    a.cmd("sampling.screen", 1);
+    CHECK(sel().start == 100);
+    a.cmd("sampling.screen", 0, 0);
+    a.cmd("sampling.screen", 1);
+    CHECK(sel().start == 0);
+    CHECK(sel().end == samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0})->frames);
 }
 
 TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LENGTH", "[app][track][polymeter]")

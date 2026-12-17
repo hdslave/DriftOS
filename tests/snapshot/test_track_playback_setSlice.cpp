@@ -2,7 +2,7 @@
 
 #include "gui/widgets/WaveformEditor.h"
 
-TEST_CASE("snapshot.track_playback_setSlice: SET SLICE includes the disabled PAD COLOR readout", "[snapshot]")
+TEST_CASE("snapshot.track_playback_setSlice: CHOP includes the disabled PAD COLOR readout", "[snapshot]")
 {
     snapshot::ShellFixture fx;
     snapshot::v1PlaybackDefaults(fx);
@@ -13,7 +13,7 @@ TEST_CASE("snapshot.track_playback_setSlice: SET SLICE includes the disabled PAD
     CHECK(knob.disabled);
 }
 
-TEST_CASE("SET SLICE: a zoomed window keeps a frame in view only when it is off screen", "[snapshot][slice]")
+TEST_CASE("CHOP: a zoomed window keeps a frame in view only when it is off screen", "[snapshot][slice]")
 {
     gui::WaveformModel m;
     m.frames = 100000;

@@ -140,6 +140,35 @@ public:
         return true;
     }
 
+    // The slice editor on a file that a track plays, with the track's cuts (`at`: fractions of its length).
+    bool openChopAt(const fs::path& file, const std::vector<double>& at)
+    {
+        if (busy_ || at.empty() || ctx_.document == nullptr || ctx_.host == nullptr ||
+            ! lib::isAudioFileName(file.filename().string()))
+            return false;
+        auto options = chopDefaults();
+        options.parts = 1; // the file whole: the cuts are where the track has them
+        options.zeroSnap = false;
+        job<chop::SlicePlan>("PREPARE SLICES", [file, options](chop::Progress& progress) {
+            return chop::planSlices(file, options, progress, true);
+        }, [this, options, at](auto& result) {
+            if (! result)
+                return ctx_.host->showToast(result.error().message);
+            auto plan = std::make_shared<chop::SlicePlan>(std::move(result.value()));
+            plan->slices.clear();
+            for (const double f : at)
+            {
+                const auto start = std::clamp<std::int64_t>(std::llround(f * static_cast<double>(plan->frames)), 0, plan->frames - 1);
+                if (plan->slices.empty() || start > plan->slices.back().start)
+                    plan->slices.push_back({start});
+            }
+            auto again = options; // AUTO SLICE in the editor: by transients
+            again.mode = chop::Mode::Transient;
+            sliceList(std::make_shared<ChopSession>(ChopSession {again, std::move(plan)}));
+        });
+        return true;
+    }
+
 private:
     lib::Workers& workers()
     {
@@ -431,6 +460,16 @@ private:
         list("FILE ACTIONS", std::move(actions), false, [this, path, root, readOnly] { folder(path, root, readOnly); });
     }
 
+    chop::Options chopDefaults() const
+    {
+        chop::Options options;
+        if (const auto* state = ctx_.state())
+            options.destinationTrack = state->selectedTrack - 1;
+        options.bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
+        options.zeroSnap = ctx_.host->values().get("wave.zeroSnap", 0) >= 0.5f;
+        return options;
+    }
+
     void chopSettings(const fs::path& file)
     {
         if (busy_)
@@ -447,10 +486,7 @@ private:
             .minValue = 1, .maxValue = 100};
         static constexpr gui::ColumnSpec track {.label = "DESTINATION TRACK", .kind = Kind::Integer,
             .minValue = 1, .maxValue = base::kTracks};
-        auto options = std::make_shared<chop::Options>();
-        if (const auto* state = ctx_.state())
-            options->destinationTrack = state->selectedTrack - 1;
-        options->bpm = std::clamp(ctx_.bus->project().settings.tempo, 20.0, 300.0);
+        auto options = std::make_shared<chop::Options>(chopDefaults());
         gui::SettingRequest request;
         request.title = "CHOP";
         request.rows = {{"CUT MODE", {"EQUAL", "BPM GRID", "TRANSIENT", "MANUAL"}},
@@ -460,12 +496,13 @@ private:
                         {first.label, {}, 0, &first, static_cast<float>(options->firstSeconds)},
                         {sensitivity.label, {}, 0, &sensitivity, static_cast<float>(options->sensitivity)},
                         {"MANUAL CUT TIMES", {}, 0, nullptr, 0, false, true},
-                        {"ZERO SNAP", {"OFF", "ON"}},
+                        {"ZERO SNAP", {"OFF", "ON"}, options->zeroSnap ? 1 : 0},
                         {"NORMALIZE EACH SLICE", {"OFF", "ON"}},
                         {"EXPORT TO SAMPLES", {}, 0, nullptr, 0, false, true},
                         {"EDIT SLICES", {}, 0, nullptr, 0, false, true},
                         {"AFTER EXPORT", {"FILES ONLY", "LOAD TO TRACK", "MAKE KIT"}},
-                        {track.label, {}, 0, &track, static_cast<float>(options->destinationTrack + 1)}};
+                        {track.label, {}, 0, &track, static_cast<float>(options->destinationTrack + 1)},
+                        {"CHOP IN PLACE ON TRACK", {}, 0, nullptr, 0, false, true}};
         request.onCommit = [this, file, options](int row, int selected, float value) {
             switch (row)
             {
@@ -476,12 +513,16 @@ private:
                 case 4: options->firstSeconds = static_cast<double>(value); break;
                 case 5: options->sensitivity = static_cast<int>(std::lround(value)); break;
                 case 6: manualCuts(options); break;
-                case 7: options->zeroSnap = selected != 0; break;
+                case 7: // the wave screens' one switch
+                    options->zeroSnap = selected != 0;
+                    ctx_.host->values().set("wave.zeroSnap", 0, options->zeroSnap ? 1.0f : 0.0f);
+                    break;
                 case 8: options->normalize = selected != 0; break;
                 case 9: exportChop(file, *options); break;
                 case 10: editChop(file, *options); break;
                 case 11: options->after = static_cast<chop::AfterExport>(selected); break;
                 case 12: options->destinationTrack = std::clamp(static_cast<int>(std::lround(value)) - 1, 0, base::kTracks - 1); break;
+                case 13: chopInPlace(file, *options); break;
                 default: break;
             }
         };
@@ -493,6 +534,9 @@ private:
         chop::Options options;
         std::shared_ptr<chop::SlicePlan> plan;
         enum class Target { Selected, Marked, All } target = Target::Selected;
+        bool snapping = false;                // a worker looks for a zero crossing …
+        struct Snap { std::size_t line; int direction; };
+        std::optional<Snap> snapNext {};      // … and this line came to rest since
 
         template <class Change> void process(std::size_t selected, Change change)
         {
@@ -535,12 +579,7 @@ private:
         const auto progress = std::make_shared<chop::Progress>();
         audition_ = progress;
         // Edits on the UI thread can continue while the worker prepares this audition.
-        auto plan = std::make_shared<chop::SlicePlan>();
-        plan->source = session->plan->source;
-        plan->rate = session->plan->rate;
-        plan->frames = session->plan->frames;
-        plan->modified = session->plan->modified;
-        plan->bytes = session->plan->bytes;
+        auto plan = std::make_shared<chop::SlicePlan>(session->plan->sourceOnly());
         plan->slices.push_back(session->plan->slices[i]);
         plan->end = session->plan->boundary(i + 1);
         using Clip = base::Result<lib::SampleBufferPtr>;
@@ -558,6 +597,40 @@ private:
         });
     }
 
+    // ZERO SNAP for a line that came to rest. One read at a time: a knob's detents only ever leave the last one waiting.
+    void snapLine(const Session& session, ChopSession::Snap snap)
+    {
+        auto& plan = *session->plan;
+        const auto line = snap.line;
+        if (line > plan.slices.size())
+            return;
+        if (session->snapping)
+        {
+            session->snapNext = snap;
+            return;
+        }
+        session->snapping = true;
+        const auto frame = plan.boundary(line);
+        const auto lo = line > 0 ? plan.boundary(line - 1) + 1 : 0;
+        const auto hi = line < plan.slices.size() ? plan.boundary(line + 1) - 1 : plan.frames;
+        auto found = std::make_shared<std::int64_t>(frame);
+        workers().run([found, source = plan.sourceOnly(), frame, lo, hi, direction = snap.direction] {
+            chop::Progress progress;
+            if (auto zero = chop::zeroFrame(source, frame, direction, lo, hi, progress))
+                *found = zero.value();
+        }, [weak = weak_from_this(), session, found, line, frame] {
+            const auto self = weak.lock();
+            if (! self)
+                return;
+            session->snapping = false;
+            auto& now = *session->plan;
+            if (line <= now.slices.size() && now.boundary(line) == frame && now.move(line, *found))
+                self->ctx_.host->requestRedraw();
+            if (const auto next = std::exchange(session->snapNext, std::nullopt))
+                self->snapLine(session, *next);
+        });
+    }
+
     void exportEdited(const Session& session, int only = -1, bool marked = false)
     {
         auto options = session->options;
@@ -572,14 +645,20 @@ private:
         std::vector<Entry> entries;
         const auto& plan = *session->plan;
         entries.push_back({"WAVEFORM", [this, session] {
-            std::function<void(std::size_t)> listen;
+            chop::WaveformActions actions;
+            actions.back = [this, session] { sliceList(session); };
+            actions.edit = [this, session](std::size_t i) { sliceMenu(session, i); };
+            actions.stop = [this] { stopAudition(); };
+            actions.snap = [this, session](std::size_t line, int direction) { snapLine(session, {line, direction}); };
             if (ctx_.samples)
-                listen = [this, session](std::size_t i) { auditionSlice(session, i); };
-            ctx_.host->showPopup(chop::waveformPopup(session->plan,
-                [this, session] { sliceList(session); },
-                [this, session](std::size_t i) { sliceMenu(session, i); },
-                std::move(listen), [this] { stopAudition(); }));
+            {
+                actions.audition = [this, session](std::size_t i) { auditionSlice(session, i); };
+                actions.toPad = [this, session](std::size_t i, int pad) { sliceToPad(session, i, pad); };
+            }
+            ctx_.host->showPopup(chop::waveformPopup(session->plan, std::move(actions)));
         }});
+        entries.push_back({"CHOP IN PLACE ON TRACK " + std::to_string(session->options.destinationTrack + 1),
+                           [this, session] { loadInPlace(session->plan, session->options); }});
         entries.push_back({"EXPORT ALL", [this, session] { exportEdited(session); }});
         if (std::any_of(plan.slices.begin(), plan.slices.end(), [](const auto& slice) { return slice.marked; }))
             entries.push_back({"EXPORT MARKED", [this, session] { exportEdited(session, -1, true); }});
@@ -617,6 +696,7 @@ private:
         options.edited.reset();
         options.firstFrame = session->plan->boundary(0);
         options.endFrame = session->plan->end;
+        options.zeroSnap = ctx_.host->values().get("wave.zeroSnap", 0) >= 0.5f; // as the WAVEFORM page shows it now
         const auto file = session->plan->source;
         job<chop::SlicePlan>("AUTO SLICE", [file, options](chop::Progress& progress) {
             return chop::planSlices(file, options, progress, true);
@@ -763,6 +843,9 @@ private:
         lib::SamplePool::RequestId request = 0;
         gui::Progress* popup = nullptr; // null when the host shows no progress popup
         bool cancelled = false;
+        std::string_view label = "LOAD CHOP CHAIN"; // the undo step's name (a literal)
+        std::string finished {};                    // the closing toast, when it is not the default one
+        bool stay = false;                          // the slice editor stays open instead of the exported folder
     };
     using Load = std::shared_ptr<ChopLoad>;
 
@@ -773,17 +856,10 @@ private:
         const auto* state = ctx_.state();
         if (! state || ! ctx_.samples)
             return ctx_.host->showToast("Sample loading is unavailable");
-        auto batch = std::make_shared<ChopLoad>();
-        batch->generation = ctx_.bus->generation();
-        batch->scene = state->scene - 1;
         const bool kit = options.after == chop::AfterExport::MakeKit;
-        batch->first = kit ? 0 : options.destinationTrack;
-        const auto& scene = ctx_.bus->project().scenes[static_cast<std::size_t>(batch->scene)];
-        for (int i = batch->first; i < (kit ? base::kTracks : batch->first + 1); ++i)
-        {
-            const auto& t = scene.tracks[static_cast<std::size_t>(i)];
-            batch->original.push_back({t.type, t.playback, t.slices});
-        }
+        auto batch = kit ? loadOnto(0, base::kTracks) : loadOnto(options.destinationTrack, 1);
+        if (kit)
+            batch->label = "MAKE KIT";
         if (! kit && batch->original.front().type != model::TrackType::Sample)
             return ctx_.host->showToast("Choose a SAMPLE track for the chain");
         const auto title = kit ? "MAKE KIT" : "LOAD TO TRACK";
@@ -796,6 +872,102 @@ private:
         });
     }
 
+    // What tracks first … first + count − 1 of the current scene play now, to be replaced together or not at all.
+    Load loadOnto(int first, int count) const
+    {
+        auto batch = std::make_shared<ChopLoad>();
+        batch->generation = ctx_.bus->generation();
+        batch->scene = ctx_.state()->scene - 1;
+        batch->first = first;
+        const auto& scene = ctx_.bus->project().scenes[static_cast<std::size_t>(batch->scene)];
+        for (int i = first; i < first + count; ++i)
+        {
+            const auto& t = scene.tracks[static_cast<std::size_t>(i)];
+            batch->original.push_back({t.type, t.playback, t.slices});
+        }
+        return batch;
+    }
+
+    // TO PAD: the slice, with its edits, as a file of its own on that track; the editor stays open.
+    void sliceToPad(const Session& session, std::size_t slice, int pad)
+    {
+        if (! ctx_.samples || ctx_.state() == nullptr)
+            return;
+        stopAudition();
+        auto batch = loadOnto(pad, 1);
+        if (batch->original.front().type != model::TrackType::Sample)
+            return ctx_.host->showToast("Choose a SAMPLE track's pad");
+        batch->label = "SLICE TO PAD";
+        batch->finished = "Slice " + std::to_string(slice + 1) + " is on pad " + std::to_string(pad + 1);
+        batch->stay = true;
+        auto options = session->options;
+        options.edited = std::make_shared<const chop::SlicePlan>(*session->plan);
+        options.after = chop::AfterExport::MakeKit; // one file for one track, no chain
+        options.onlySlice = static_cast<int>(slice);
+        options.markedOnly = false;
+        renderChop(session->plan->source, std::move(options), batch);
+    }
+
+    void chopInPlace(const fs::path& file, const chop::Options& options)
+    {
+        job<chop::SlicePlan>("CHOP IN PLACE", [file, options](chop::Progress& progress) {
+            return chop::planSlices(file, options, progress);
+        }, [this, options](auto& result) {
+            if (! result)
+                return ctx_.host->showToast(result.error().message);
+            loadInPlace(std::make_shared<chop::SlicePlan>(std::move(result.value())), options);
+        });
+    }
+
+    // CHOP IN PLACE: the file itself on a track with the plan's cuts as its slices. Nothing is rendered or copied.
+    void loadInPlace(const std::shared_ptr<const chop::SlicePlan>& plan, const chop::Options& options)
+    {
+        const int track = options.destinationTrack;
+        if (! ctx_.samples || ctx_.state() == nullptr)
+            return ctx_.host->showToast("Sample loading is unavailable");
+        if (plan->processed() || options.normalize)
+            return ctx_.host->showToast("Edited or normalized slices need an export: use LOAD TO TRACK");
+        auto batch = loadOnto(track, 1);
+        if (batch->original.front().type != model::TrackType::Sample)
+            return ctx_.host->showToast("Choose a SAMPLE track");
+        auto& out = batch->output;
+        out.files = 1;
+        out.rate = plan->rate;
+        out.trackFiles.push_back({0, plan->source});
+        for (const auto& slice : plan->slices)
+            out.chainStarts.push_back(slice.start);
+        if (plan->end < plan->frames) // what follows the last slice's end is a slice of its own
+            out.chainStarts.push_back(plan->end);
+        if (out.chainStarts.size() > model::slice::kTableSlices)
+            return ctx_.host->showToast("A track plays up to 64 slices. Make fewer, or export them");
+        batch->label = "CHOP IN PLACE";
+        confirm("CHOP IN PLACE", {"Scene " + std::to_string(batch->scene + 1),
+                                  "Play this file on track " + std::to_string(track + 1) + " in " +
+                                      std::to_string(out.chainStarts.size()) + " slices? It replaces the track's sample."},
+                "CHOP IN PLACE", [this, batch] {
+            if (ctx_.bus->generation() != batch->generation)
+                return ctx_.host->showToast("Project changed. Reopen CHOP.");
+            startLoad(batch);
+        });
+    }
+
+    void startLoad(const Load& batch)
+    {
+        busy_ = true;
+        gui::ProgressRequest loading {"LOAD CHOPS", {}, true, [weak = weak_from_this(), batch] {
+            if (auto self = weak.lock())
+            {
+                batch->cancelled = true;
+                batch->popup = nullptr;
+                self->busy_ = false;
+                if (batch->request)
+                    self->ctx_.samples->pool().cancel(batch->request);
+            }
+        }};
+        batch->popup = ctx_.host->showProgress(std::move(loading));
+        loadNextChop(batch);
+    }
+
     void renderChop(const fs::path& file, chop::Options options, const Load& batch)
     {
         const auto root = ctx_.document->projectsDir().parent_path();
@@ -804,7 +976,8 @@ private:
         }, [this, root, batch](auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
-            folder(result->folder, root, false);
+            if (! batch || ! batch->stay)
+                folder(result->folder, root, false);
             const auto status = std::to_string(result->files) + " slices exported";
             if (! batch || result->trackFiles.empty())
             {
@@ -813,20 +986,14 @@ private:
                 return ctx_.host->showToast(status + (detail.empty() ? "" : ". " + detail));
             }
             batch->output = std::move(result.value());
-            busy_ = true;
-            gui::ProgressRequest loading {"LOAD CHOPS", {}, true, [weak = weak_from_this(), batch] {
-                if (auto self = weak.lock())
-                {
-                    batch->cancelled = true;
-                    batch->popup = nullptr;
-                    self->busy_ = false;
-                    if (batch->request)
-                        self->ctx_.samples->pool().cancel(batch->request);
-                }
-            }};
-            batch->popup = ctx_.host->showProgress(std::move(loading));
-            loadNextChop(batch);
+            startLoad(batch);
         }, true);
+    }
+
+    // Nothing was put on a track. An export's files are there all the same; CHOP IN PLACE made none.
+    void failChopLoad(const Load& batch, const std::string& reason)
+    {
+        finishChopLoad(batch, batch->output.folder.empty() ? reason : "Slices exported. " + reason);
     }
 
     void finishChopLoad(const Load& batch, const std::string& message)
@@ -841,7 +1008,7 @@ private:
     void loadNextChop(const Load& batch)
     {
         if (ctx_.bus->generation() != batch->generation)
-            return finishChopLoad(batch, "Slices exported. Project changed before loading.");
+            return failChopLoad(batch, "Project changed before loading.");
         const auto& files = batch->output.trackFiles;
         while (batch->cursor < files.size() &&
                batch->original[static_cast<std::size_t>(files[batch->cursor].offset)].type != model::TrackType::Sample)
@@ -853,16 +1020,16 @@ private:
                 const auto& t = ctx_.bus->project().scenes[static_cast<std::size_t>(batch->scene)].tracks[static_cast<std::size_t>(item.track)];
                 const auto& old = batch->original[static_cast<std::size_t>(item.track - batch->first)];
                 if (t.type != old.type || t.playback != old.playback || t.slices != old.slices)
-                    return finishChopLoad(batch, "Slices exported. Destination changed before loading.");
+                    return failChopLoad(batch, "Destination changed before loading.");
             }
             if (batch->loads.empty())
-                return finishChopLoad(batch, "Slices exported. No eligible sample tracks.");
+                return failChopLoad(batch, "No eligible sample tracks.");
             const bool kit = batch->output.chainStarts.empty();
-            if (! domain::assignTrackSamples(*ctx_.bus, batch->scene, batch->loads, kit ? "MAKE KIT" : "LOAD CHOP CHAIN"))
-                return finishChopLoad(batch, "Slices exported. No track changes applied.");
+            if (! domain::assignTrackSamples(*ctx_.bus, batch->scene, batch->loads, batch->label))
+                return failChopLoad(batch, "No track changes applied.");
             ctx_.bus->flush();
             const auto skipped = std::min(batch->output.files, base::kTracks) - static_cast<int>(batch->loads.size());
-            const auto message = kit ? std::to_string(batch->loads.size()) + " kit tracks loaded" +
+            const auto message = ! batch->finished.empty() ? batch->finished : kit ? std::to_string(batch->loads.size()) + " kit tracks loaded" +
                 (skipped ? ", " + std::to_string(skipped) + " skipped" : "") :
                 std::to_string(batch->output.chainStarts.size()) + " slices loaded on track " + std::to_string(batch->first + 1);
             return finishChopLoad(batch, message);
@@ -891,7 +1058,7 @@ private:
                     // engine frame so every slice keeps at least one. Only a chain with fewer frames than slices fails.
                     const auto count = static_cast<std::int64_t>(starts.size());
                     if (count > load.frames)
-                        return self->finishChopLoad(batch, "Slices exported. A slice is shorter than one engine frame.");
+                        return self->failChopLoad(batch, "A slice is shorter than one engine frame.");
                     std::vector<std::int64_t> at(starts.size());
                     for (std::size_t i = 0; i < starts.size(); ++i)
                     {
@@ -1364,6 +1531,10 @@ void registerFilesApp(UiRouter& router, AppContext& context)
     context.openChop = [weak = std::weak_ptr<Files>(files)](const fs::path& file) {
         const auto service = weak.lock();
         return service && service->openChop(file);
+    };
+    context.openChopAt = [weak = std::weak_ptr<Files>(files)](const fs::path& file, const std::vector<double>& at) {
+        const auto service = weak.lock();
+        return service && service->openChopAt(file, at);
     };
     router.addCommand("system.files", [files](const gui::UiCommand&) { return files->open(); });
 }

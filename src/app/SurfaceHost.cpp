@@ -36,7 +36,7 @@ struct ScreenCapture
     std::uint32_t mask;
 };
 constexpr ScreenCapture kCaptures[] = {
-    {"sampling.edit", surface::kCapturePads | surface::kCaptureRec}, // pads audition / mark, REC records
+    {"sampling.edit", surface::kCaptureRec | surface::kNoTrackMode}, // REC records; the pads play, as anywhere
     {"sampling.live", surface::kCaptureRec},
     {"track.sequence", surface::kCaptureSteps},                       // its step editor
     {"sceneManager", surface::kSharePads},                             // the track tab follows the pads
@@ -98,7 +98,8 @@ public:
                                         : d == Destination::LiveSampling || (d == Destination::SetScale && noteTrack())
                                             ? std::string_view("track.menu")
                                             : std::string_view("track.playback");
-        if (! parent.empty() && shell_.current().id != parent)
+        const bool chopHere = d == Destination::SetSlice && shell_.current().id == "sampling.edit"; // BACK returns there
+        if (! parent.empty() && shell_.current().id != parent && ! chopHere)
             shell_.open(parent);
         shell_.open(target(d));
     }
@@ -106,13 +107,14 @@ public:
     bool blocksNavigation() const override { return shell_.blocksNavigation(); }
     std::uint32_t captures() const override
     {
-        if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
-            return surface::kCapturePads;
         const auto id = shell_.current().id;
+        std::uint32_t mask = surface::kCaptureNone;
         for (const auto& c : kCaptures)
             if (c.screen == id)
-                return c.mask;
-        return surface::kCaptureNone;
+                mask = c.mask;
+        if (const auto* popup = shell_.topPopup(); popup && popup->capturesPads())
+            return surface::kCapturePads | (mask & (surface::kNoTrackMode | surface::kCaptureRec)); // TRACK mode and REC stay the screen's
+        return mask;
     }
     long long knobSteps(int knob0) const override
     {

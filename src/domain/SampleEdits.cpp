@@ -196,6 +196,35 @@ bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const Samp
     return bus.execute(std::move(group));
 }
 
+bool sendRegions(edit::CommandBus& bus, int scene, int from, std::span<const RegionSend> sends, std::string_view label)
+{
+    if (scene < 0 || scene >= base::kScenes || from < 0 || from >= base::kTracks)
+        return false;
+    const auto& source = trackOf(bus.project(), scene, from);
+    if (source.type != model::TrackType::Sample || source.playback.sample.empty())
+        return false;
+    auto group = std::make_unique<edit::CommandGroup>(std::string(label));
+    for (const auto& send : sends)
+    {
+        if (send.track < 0 || send.track >= base::kTracks || send.track == from || send.start < 0 || send.length < 1)
+            return false;
+        const auto& now = trackOf(bus.project(), scene, send.track);
+        if (now.type != model::TrackType::Sample)
+            return false;
+        auto next = source.playback;
+        next.start = next.loopStart = send.start;
+        next.length = send.length;
+        next.loop = false;
+        next.bypass = now.playback.bypass;
+        next.unknown = now.playback.unknown;
+        if (now.slices != model::SliceSettings {})
+            group->add(edit::makeSetValue(label, sliceValue(scene, send.track), model::SliceSettings {}, edit::Coalesce::No));
+        if (next != now.playback)
+            group->add(edit::makeSetValue(label, playbackValue(scene, send.track), std::move(next), edit::Coalesce::No));
+    }
+    return ! group->empty() && bus.execute(std::move(group));
+}
+
 bool unloadSample(edit::CommandBus& bus, int scene, int track)
 {
     const auto& now = trackOf(bus.project(), scene, track).playback;

@@ -9,6 +9,7 @@
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
+#include "gui/popups/SampleEditPanel.h"
 #include "gui/popups/Popups.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/lfo/LfoView.h"
@@ -173,8 +174,8 @@ std::unique_ptr<PopupWidget> makeSliceGrid(const PopupSpec& s, ScreenHost& h)
     const int t = track0(h);
     req.onChoose = [&h, now, edited, t](int, const ListItem& it)
     {
-        if (it.value == now)
-            return;
+        if (it.value == now && edited == 0)
+            return; // with moved points the same count puts them back on its grid
         if (edited == 0)
         {
             h.command({"slice.setCount", t, it.value});
@@ -395,36 +396,7 @@ std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h
     return std::make_unique<Dialog>(std::move(d));
 }
 
-constexpr std::string_view kEditRows[] = {"SAVE SELECTION", "NORMALIZE SELECTION", "NORMALIZE WHOLE SAMPLE",
-                                         "FADE IN", "FADE OUT", "ZERO SNAP", "TRIM TO SELECTION", "AUTO TRIM",
-                                         "REVERSE SELECTION"};
-constexpr std::string_view kEditCommands[] = {"", "sampling.normalize", "sampling.normalizeWhole", "sampling.fadeIn",
-                                             "sampling.fadeOut", "sampling.zeroSnap", "sampling.trim",
-                                             "sampling.autoTrim", "sampling.reverse"};
-
-std::unique_ptr<PopupWidget> makeEditList(const PopupSpec& s, ScreenHost& h)
-{
-    SettingRequest req;
-    req.title = s.title;
-    const bool empty = screens::sampleOf(h, h.state().selectedTrack).empty();
-    for (const auto label : kEditRows)
-    {
-        SettingRow row;
-        row.label = label;
-        row.action = true;
-        row.disabled = empty;
-        req.rows.push_back(std::move(row));
-    }
-    const int t = track0(h), sc = scene0(h);
-    req.onCommit = [&h, t, sc](int row, int, float)
-    {
-        if (row == 0)
-            h.open("sampling.saveSelection");
-        else if (row > 0 && row < static_cast<int>(std::size(kEditCommands)))
-            h.command({kEditCommands[static_cast<std::size_t>(row)], t, sc});
-    };
-    return std::make_unique<SettingPopup>(std::move(req));
-}
+std::unique_ptr<PopupWidget> makeEditList(const PopupSpec&, ScreenHost& h) { return sampleEditPanel(h); }
 } // namespace
 
 void registerTrackScreenPopups(PopupRegistry& r)

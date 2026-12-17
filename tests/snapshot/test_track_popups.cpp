@@ -7,7 +7,9 @@
 #include "gui/widgets/ModuleCard.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/screens/sampling/SamplingView.h"
 #include "gui/screens/setslice/SliceView.h"
 #include "gui/widgets/ListPopup.h"
 
@@ -331,53 +333,101 @@ TEST_CASE("track popups: MIDI modulation settings offer live poly pressure", "[p
     CHECK(fx.values.get("midi.padAftertouchMode", fx.shell->state().trackScope()) == 2.0f);
 }
 
-TEST_CASE("track popups: EDIT is a list of actions, each label whole across the row", "[popups]")
+TEST_CASE("track popups: EDIT shows BAR and BPM and runs each edit with one tap, every label whole", "[popups][sampling]")
 {
-    // Drawn with a value column it never fills, the label had half the row: "NORMALIZE …OLE SAMPLE".
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Dark})
     {
         CAPTURE(static_cast<int>(skin));
         PopupFixture fx;
         fx.shell->state().skin = skin;
         const gui::WaveOverview overview {.levels = {}, .frames = 44100};
-        gui::screens::SampleViews samples; // a sample on the selected track, so the actions are live
+        gui::screens::SampleViews samples; // a sample on the selected track, so the edits are live
         samples.tracks[static_cast<std::size_t>(fx.shell->state().selectedTrack - 1)] = {&overview, overview.frames};
+        gui::screens::SamplingView session;
+        session.selection = {0, 0, 44100, 2.18, 111.8, false, true};
         fx.views["samples"] = &samples;
-        REQUIRE(fx.shell->open("sampling.editList"));
-        fx.settle();
-        fx.selector(hal::ControlEvent::Kind::Turn, 2); // NORMALIZE WHOLE SAMPLE, the longest label
-        fx.settle();
-        const auto b = fx.shell->topPopup()->bounds();
-        if (skin == gui::theme::Skin::Classic) // the cursor still lights the whole focused label, inverted
-        {
-            const auto& p = gui::theme::palette(skin);
-            const gui::DrawCmd* label = nullptr;
-            for (const auto& c : fx.dl.commands())
-                if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "NORMALIZE WHOLE SAMPLE")
-                    label = &c;
-            REQUIRE(label != nullptr);
-            CHECK(label->argb == p.onAccent);
-            const float end = label->rect.x + snapshot::measure(label->style, "NORMALIZE WHOLE SAMPLE");
-            bool lit = false;
-            for (const auto& c : fx.dl.commands())
-                lit |= c.op == gui::DrawCmd::Op::Fill && c.argb == p.text1 && c.rect.x <= label->rect.x &&
-                       c.rect.right() >= end + 8 && c.rect.y <= label->rect.y && c.rect.bottom() >= label->rect.y;
-            CHECK(lit);
-        }
-        for (const std::string_view label : {"SAVE SELECTION", "NORMALIZE WHOLE SAMPLE", "REVERSE SELECTION"})
+        fx.views["sampling"] = &session;
+        const auto drawn = [&](std::string_view text) {
+            return std::count_if(fx.dl.commands().begin(), fx.dl.commands().end(), [&](const auto& c) {
+                return c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == text;
+            });
+        };
+        const auto open = [&] {
+            REQUIRE(fx.shell->open("sampling.editList"));
+            fx.settle();
+            fx.sent.clear();
+        };
+        const auto tap = [&](float x, float y) {
+            for (const auto phase : {gui::touch::kDown, gui::touch::kUp})
+                fx.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0,
+                                    static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas)),
+                                    static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas))}, fx.now);
+            fx.settle();
+        };
+        open();
+        CHECK(drawn("2.18") == 1);
+        CHECK(drawn("111.8") == 1);
+        CHECK(drawn("BAR  FIXED") == 1); // the one set last
+        for (const std::string_view label : {"TRIM TO", "AUTO TRIM", "WHOLE SAMPLE", "FADE IN", "FADE OUT", "SILENCE", "REVERSE",
+                                             "SNAP ENDS", "TO ZERO", "CHOP", "TO PAD", "SAVE"})
         {
             CAPTURE(label);
-            int drawn = 0;
-            for (const auto& c : fx.dl.commands())
-                if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == label)
-                {
-                    ++drawn;
-                    CHECK(c.rect.x + snapshot::measure(c.style, label) <= b.right() - 48); // clear of the ›
-                }
-            CHECK(drawn == 1);
+            CHECK(drawn(label) == 1);
         }
-        for (const auto& c : fx.dl.commands()) // no column divider
-            CHECK_FALSE((c.op == gui::DrawCmd::Op::Fill && c.rect.w == 1 && c.rect.x == b.x + b.w / 2 - 0.5f));
+
+        // The rotary starts on BAR, as on the stock unit: push takes hold of it, a turn is a quarter, SHIFT a hundredth.
+        fx.selector(hal::ControlEvent::Kind::Press);
+        fx.selector(hal::ControlEvent::Kind::Turn, 1);
+        fx.selector(hal::ControlEvent::Kind::Turn, -1);
+        fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Shift}, fx.now);
+        fx.selector(hal::ControlEvent::Kind::Turn, 2);
+        fx.shell->dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift}, fx.now);
+        fx.selector(hal::ControlEvent::Kind::Press);
+        fx.selector(hal::ControlEvent::Kind::Turn, 1); // BPM
+        fx.selector(hal::ControlEvent::Kind::Press);
+        fx.selector(hal::ControlEvent::Kind::Turn, 3);
+        CHECK(fx.sent == std::vector<std::string> {"sampling.bars 0 2250 0", "sampling.bars 0 2000 0", "sampling.bars 0 2200 0",
+                                                   "sampling.bpm 0 11480 0"});
+        fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, fx.now); // lets go of BPM
+        fx.settle();
+        CHECK(fx.shell->popupOpen());
+        fx.sent.clear();
+        tap(172, 176);  // BAR ÷2
+        tap(492, 176);  // BAR +
+        tap(1108, 176); // BPM ×2
+        CHECK(fx.sent == std::vector<std::string> {"sampling.bars 0 1090 0", "sampling.bars 0 2250 0", "sampling.bpm 0 22360 0"});
+
+        session.selection = {0, 0, 44100, 0.2, 111.8, false, false}; // a guess is not called fixed; − makes nothing longer
+        fx.sent.clear();
+        fx.settle();
+        CHECK(drawn("BAR  FIXED") == 0);
+        CHECK(drawn("BAR and BPM are a guess until you set one of them") == 1);
+        tap(252, 176); // BAR −
+        CHECK(fx.sent.empty());
+
+        // One tap, and the panel is out of the way of the result.
+        const std::string_view edits[] = {"sampling.trim", "sampling.autoTrim", "sampling.normalize", "sampling.normalizeWhole",
+                                          "sampling.fadeIn", "sampling.fadeOut", "sampling.silence", "sampling.reverse",
+                                          "sampling.zeroSnap"};
+        for (int i = 0; i < static_cast<int>(std::size(edits)); ++i)
+        {
+            CAPTURE(i);
+            if (! fx.shell->popupOpen())
+                open();
+            fx.sent.clear();
+            tap(258 + 255 * static_cast<float>(i % 4), 286 + 112 * static_cast<float>(i / 4));
+            CHECK(fx.sent == std::vector<std::string> {std::string(edits[i]) + " 0 0 0"});
+            CHECK_FALSE(fx.shell->popupOpen());
+        }
+
+        samples.tracks[0] = {}; // with no sample nothing runs
+        open();
+        tap(258, 286);
+        tap(492, 176);
+        fx.selector(hal::ControlEvent::Kind::Turn, 5);
+        fx.selector(hal::ControlEvent::Kind::Press);
+        CHECK(fx.sent.empty());
+        CHECK(fx.shell->popupOpen());
     }
 }
 

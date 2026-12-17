@@ -6,20 +6,31 @@
 //     (project.softLimiter, LED warn), EDIT (popup `sampling.editList`), SAVE CHANGES (popup `sampling.saveSelection`)
 //     — EDIT and SAVE CHANGES are disabled with no sample and while recording (UID-782). The REC key does what the
 //     REC item does while the screen is open.
+//   - Header: the SELECTION chip (its length, BAR and BPM; a tap opens EDIT) and the SOURCE chip (the side, INT / USB, the
+//     device and the channel; a tap opens SAMPLING SOURCE, not while recording), off the waveform.
 //   - Editor: recording — the take grows left to right in the track colour (only the ring frames written since the
-//     last frame are folded into the 280 column buckets), a 2 lpx `rec` write head, the elapsed chip; standby — the
-//     chip WAITING FOR THRESHOLD / WAITING FOR PLAY / STARTS IN n BEATS; afterwards the track's take in the PLAYBACK
-//     editor with the S / E flags (SELECTION START / END); empty — `Press REC or hit a pad to record` (UID-783).
-//   - SOURCE chip at the editor's top right: the side (INT / USB), the device (LINE IN, RESAMPLE or the USB
-//     interface's name) and the channel; a tap opens SAMPLING SOURCE (popup `sampling.source`), not while recording.
-//   - Knobs SOURCE (its device under the value), REC THRESHOLD (a warn line on the INPUT meter; inactive while REC QUANTIZE is on), REC LENGTH,
-//     REC QUANTIZE, SELECTION START, SELECTION END (the take's playback.start / start + length). Every column is
-//     disabled while recording (UI-320).
-//   - Pads (PLAY / TRACK pad mode, no SHIFT): a hit records into that pad's track like REC does; the same pad again
-//     during its take drops it; other pads keep the take's track selected. TRACK + pad selects a track without
-//     recording (surface/PadModes); while a take runs the screen keeps its track (SelectionKeeper).
-//   - Leaving with an unsaved take asks `Discard the recording?` (popup `sampling.discard`, UID-784, LeaveGuard).
-//   - Rotary: the rail; SHIFT + rotary zooms about the last-touched flag.
+//     last frame are folded into the column buckets), a 2 lpx `rec` write head, the elapsed chip; standby — the
+//     chip WAITING FOR THRESHOLD / WAITING FOR PLAY / STARTS IN n BEATS; afterwards the track's take with the S / E
+//     flags (SELECTION START / END); empty — `Press REC to record` (UID-783). Under it WaveNav's row: overview, − / +, UNDO.
+//   - The selection is the stretch the edits act on. It is the screen's own, as on the stock unit: the whole sample when
+//     the screen opens, and no pad plays it until PAD PLAYS SELECTION, TRIM or SAVE & REPLACE makes it so.
+//   - Actions under the overview: PLAY (STOP) · LOOP · CHOP · TO PAD · TRIM · PAD PLAYS SELECTION; while a take runs
+//     STOP AND KEEP · DROP THE TAKE. With LOOP lit PLAY repeats the selection, and its ends can be moved while it sounds.
+//   - Knobs, as on the stock unit: SOURCE (its device under the value) · REC THRESHOLD (a warn line on the INPUT meter;
+//     inactive while REC QUANTIZE is on) · REC LENGTH (SHIFT: REC QUANTIZE) · SELECTION START · SELECTION END · MONITOR
+//     LEVEL. Every column but MONITOR LEVEL is disabled while recording (UI-320).
+//   - Pads: as on the stock unit the screen leaves them to the pad mode. PLAY plays the pad's own track, MUTE mutes,
+//     SLICE and SCALE play this track; none records or selects. TRACK mode ends when the screen opens and the TRACK key
+//     does nothing here (surface::kNoTrackMode). While a take runs the screen keeps its track (SelectionKeeper).
+//   - Leaving with an unsaved take asks `Discard the recording?` (popup `sampling.discard`, UID-784, LeaveGuard), but not
+//     for CHOP, whose BACK returns here.
+//   - Rotary, as on the stock unit: zooms about the chosen flag (a tap on S or E chooses it, filled; another lets go), with
+//     none about the middle of the screen; SHIFT + rotary zooms the height. Its push plays and stops the selection;
+//     SHIFT + push gives it to the rail.
+//   - Touch (gui/widgets/WaveTouch.h): S / E are held by their flag or along their line, a drag across the waveform
+//     marks a new selection, a tap plays the selection, a double tap shows the selection or everything. ZERO SNAP
+//     ("wave.zeroSnap", shared by every wave screen) puts each end on a zero crossing; with SHIFT a knob moves one frame
+//     a detent and a drag an eighth of the finger's travel, both free of it.
 // v1 drove the sampler itself (m5::SamplingHost); here the app's sampling session publishes the capture hub and the
 // take's document side in the "sampling" view (SamplingView.h) and takes UiCommands (sampling/Commands.md).
 #include "gui/screens/sampling/SamplingParts.h"
@@ -27,17 +38,20 @@
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
+#include "gui/popups/PadPicker.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
-#include "gui/widgets/WaveformEditor.h"
+#include "gui/widgets/WaveNav.h"
+#include "gui/widgets/WaveTouch.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 namespace gui::screens
 {
@@ -49,11 +63,16 @@ namespace smp = sampling;
 using Kind = hal::ControlEvent::Kind;
 using smp::RecState;
 
-constexpr RectF kEditor {328, 152, 856, 360}, kOverview {328, 528, 856, 64};
+constexpr RectF kHeader {328, 152, 936, 36}, kEditor {328, 196, 936, 276};
+constexpr RectF kNavRow {328, 480, 936, 60}, kActions {328, 548, 936, 84};
 constexpr int kRailRec = 0, kRailEdit = 2, kRailSave = 3;
-constexpr int kColSource = 0, kColThreshold = 1, kColQuantize = 3, kColSelStart = 4, kColSelEnd = 5; // the strip
-constexpr int kColumns = 280; // 840 lpx at a 3 lpx pitch
-constexpr float kPlotX = 336, kPlotW = 840;
+constexpr int kStartCursor = 0, kEndCursor = 2; // SELECTION START's and END's flags (WaveformModel::activeCursor)
+constexpr int kColSelStart = 3, kColSelEnd = 4, kColMonitor = 5; // the strip
+constexpr int kColumns = 306; // 918 lpx at a 3 lpx pitch
+constexpr float kPlotX = 336, kPlotW = 920;
+constexpr RectF kPlot {kPlotX, kEditor.y, kPlotW, kEditor.h};
+enum Action : int { Play, Loop, Chop, ToPad, Trim, PadPlays, kActionCount };
+constexpr std::uint32_t kActionGroups = 1u << Chop | 1u << Trim;
 
 int asInt(float v) noexcept
 {
@@ -72,9 +91,10 @@ public:
     {
         if (host_ == nullptr)
             return;
+        host_->command({"wave.stop"});
         if (recording()) // leaving stops a take in progress
             host_->command({"sampling.stop", track(), scene(), 0});
-        host_->command({"sampling.screen", 0, 0, 0});
+        host_->command({"sampling.screen", 0, host_->current().id == "track.playback.setSlice" ? 1 : 0, 0}); // 1: back soon
     }
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
 
@@ -119,36 +139,110 @@ public:
         {
             grow(rs);
             drawRecording(dl, ctx, rs);
-            WaveformEditor::drawOverview(dl, ctx, kOverview, WaveformModel {});
-            WaveformEditor::drawZoomGauge(dl, ctx, WaveformEditor::kGaugeX, WaveformEditor::kGaugeY, 0);
+            nav_.draw(dl, ctx, WaveformModel {}, kPlotW, st.shift, false);
             sourceChip(dl, ctx);
+            if (rs == RecState::Recording)
+            {
+                drawWaveKey(dl, ctx, waveKeyCell(kActions, 0, 2, 0), {.label = "STOP AND KEEP", .primary = true});
+                drawWaveKey(dl, ctx, waveKeyCell(kActions, 1, 2, 0), {.label = "DROP THE TAKE", .destructive = true});
+            }
+            else
+                drawWaveKey(dl, ctx, kActions, {.label = "CANCEL"});
             return;
         }
+        if (host_->popupOpen()) // the lift goes to the popup: the selection stays as it was
+        {
+            touch_.cancel();
+            overview_.up();
+            nav_.up();
+        }
+        touch_.tick(ctx.nowMs);
+        if (const auto key = nav_.tick(ctx.nowMs); key != WaveNav::Key::None)
+            zoomKey(key);
+        followSample();
         const auto m = editorModel();
+        if (std::exchange(moved_, false) && auditioning()) // the edges follow while it sounds, once a frame
+            host_->command({"wave.region", track(), static_cast<int>(m.start), static_cast<int>(m.end)});
         WaveformEditor::drawEditor(dl, ctx, kEditor, m);
-        WaveformEditor::drawOverview(dl, ctx, kOverview, m);
-        WaveformEditor::drawZoomGauge(dl, ctx, WaveformEditor::kGaugeX, WaveformEditor::kGaugeY, zoomLevel(m));
+        nav_.draw(dl, ctx, m, kPlotW, st.shift);
         if (m.overview == nullptr)
             dl.text(kEditor.x + kEditor.w / 2, kEditor.y + kEditor.h / 2, Align::Centre, TextStyleId::Body,
-                    ctx.palette.text2, "Press REC or hit a pad to record");
+                    ctx.palette.text2, "Press REC to record, or load a sample in BROWSE");
+        else
+            selectionChip(dl, ctx);
         sourceChip(dl, ctx);
+        for (int i = 0; i < kActionCount; ++i)
+            drawWaveKey(dl, ctx, actionRect(i), action(i, m));
+        if (const int k = touch_.held(); k >= 0)
+        {
+            const auto f = k == kEndCursor ? m.end : m.start;
+            drawLoupe(dl, ctx, kEditor, m, f, WaveformEditor::xOf(m, kPlot, f));
+        }
+    }
+    static constexpr RectF actionRect(int i) noexcept { return waveKeyCell(kActions, i, kActionCount, kActionGroups); }
+    WaveKey action(int i, const WaveformModel& m) const
+    {
+        const bool empty = m.overview == nullptr;
+        switch (i)
+        {
+        case Play: return {.label = auditioning() ? "STOP" : "PLAY", .disabled = empty, .primary = auditioning()};
+        case Loop: return {.label = "LOOP", .toggle = true, .on = loop_, .disabled = empty};
+        case Chop: return {.label = "CHOP", .disabled = empty};
+        case ToPad: return {.label = "TO PAD", .disabled = empty};
+        case Trim: return {.label = "TRIM", .disabled = empty || (m.start == 0 && m.end == m.frames)};
+        default: return {.label = "PAD PLAYS", .line2 = "SELECTION", .disabled = empty || padPlays(m)};
+        }
+    }
+    // PLAYBACK already says what the selection says.
+    bool padPlays(const WaveformModel& m) const
+    {
+        const float length = param("playback.length"); // the values are floats: compared as such, long samples round
+        return param("playback.start") == static_cast<float>(m.start) &&
+               (length > 0 ? std::min(length, static_cast<float>(m.frames - m.start)) : static_cast<float>(m.frames - m.start)) ==
+                   static_cast<float>(m.end - m.start);
+    }
+    // How long the selection is, in time, BAR and BPM: what EDIT opens on.
+    void selectionChip(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto& p = ctx.palette;
+        const auto sel = chosen();
+        const auto rate = std::max(1.0, sample().sampleRate);
+        char text[96];
+        std::snprintf(text, sizeof text, "%.3f s  \xC2\xB7  %.2f BAR%s  \xC2\xB7  %.1f BPM",
+                      static_cast<double>(sel.end - sel.start) / rate, sel.bars, sel.bars > 0.995 && sel.bars < 1.005 ? "" : "S",
+                      sel.bpm);
+        const auto measure = [&](TextStyleId st, std::string_view t) {
+            return ctx.measure ? ctx.measure(st, t) : 8.0f * static_cast<float>(t.size());
+        };
+        const float captionW = measure(TextStyleId::Caption, "SELECTION"), textW = measure(TextStyleId::BodyStrong, text);
+        selRect_ = {kHeader.x, kHeader.y + 2, 12 + captionW + 10 + textW + 34, 32};
+        const float cy = selRect_.y + 16;
+        dl.fill(selRect_, p.surface2, tk::radiusS);
+        dl.stroke(selRect_, p.borderStrong, 1, tk::radiusS);
+        dl.text(selRect_.x + 12, CapMid {cy}, Align::Left, TextStyleId::Caption, p.text3, "SELECTION");
+        dl.text(selRect_.x + 22 + captionW, CapMid {cy}, Align::Left, TextStyleId::BodyStrong, p.text1, text);
+        glyph::draw(dl, glyph::Kind::ChevronDown, selRect_.right() - 26, cy - 8, tk::sizeIconS, p.text2);
     }
     void sourceChip(DrawList& dl, const UiContext& ctx) const
     {
-        chipRect_ = smp::drawSourceChip(dl, ctx, *host_, kEditor.right() - 24, kEditor.y + 16,
-                                        asInt(settings_.get(kSmpSource)), ! recording());
+        chipRect_ = smp::drawSourceChip(dl, ctx, *host_, kHeader.right(), kHeader.y + 2, asInt(settings_.get(kSmpSource)),
+                                        ! recording());
     }
-    bool dirty(double) const override { return hub() != nullptr; }
+    bool dirty(double) const override
+    {
+        return hub() != nullptr || host_->feeds().auditionFrame() >= 0 || touch_.waiting() || nav_.held();
+    }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
+            return ! recording() && zoom(e.value, host_->state().shift); // with no sample the rail takes the rotary
+        if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            if (! host_->state().shift)
-                return false; // the rail takes the rotary
-            zoom(e.value);
+            if (! recording() && hasSample())
+                use(Play);
             return true;
         }
         if (e.control == hal::Control::Rec && e.kind == Kind::Press)
@@ -156,10 +250,8 @@ public:
             toggleRec();
             return true;
         }
-        if (hal::isPad(e.control) && e.kind == Kind::Press)
-            return padHit(hal::indexOf(e.control) - 1);
         if (touch::isTouch(e))
-            return touchAt(e);
+            return touchAt(e, ctx.nowMs);
         return false;
     }
 
@@ -173,7 +265,7 @@ public:
         case kRailRec:
             toggleRec();
             return true;
-        case kRailEdit: // BAR, BPM, SAVE SELECTION ›, NORMALIZE ›, FADE IN ›, FADE OUT › (UID-781)
+        case kRailEdit: // the EDIT panel: BAR, BPM and the edits (UID-781)
             if (! recording() && hasSample())
                 host_->open("sampling.editList");
             return true;
@@ -194,13 +286,14 @@ public:
         else if (index == kRailEdit || index == kRailSave)
             st.disabled = recording() || ! hasSample();
     }
+    bool railFocusEnter(int) override { return hasSample(); } // past the last item the rotary zooms again
     bool railDraw(int index, const RailItemSpec&, const RailItemState& st, DrawList& dl,
                   const UiContext& ctx) const override
     {
         if (index != kRailRec)
             return false;
         const auto rs = recState();
-        smp::drawRecItem(dl, ctx, L::railItem(0),
+        smp::drawRecItem(dl, ctx, L::railItem(0, true),
                          rs == RecState::Recording ? smp::RecLed::Recording
                          : rs == RecState::Standby ? smp::RecLed::Standby
                                                    : smp::RecLed::Off,
@@ -220,21 +313,27 @@ public:
         if (c.spec == nullptr || host_ == nullptr)
             return;
         const bool rec = recording();
-        if (const int k = smp::Settings::indexOf(c.spec); k >= 0)
+        const int k = smp::Settings::indexOf(c.spec);
+        if (k >= 0)
         {
             c.value = settings_.get(k);
             auto& t = text_[static_cast<std::size_t>(column0)];
             const int len = c.spec->formatValue(c.value, t.data(), static_cast<int>(t.size()));
             c.valueText = {t.data(), static_cast<std::size_t>(std::max(0, len))};
         }
-        if (rec)
+        if (rec && column0 != kColMonitor)
             c.disabled = true; // UI-320
-        if (column0 == kColThreshold && quantized())
+        static constexpr std::string_view kQuantize[] = {"AT ONCE", "", "", "= 1 BAR", "= 2 BARS", "= 4 BARS"};
+        switch (k)
         {
-            c.inactive = true; // REC QUANTIZE starts the take, not the level
-            c.subReadout = "QUANTIZE ON";
-        }
-        if (column0 == kColSource) // the device; an input the running devices lack records silence
+        case kSmpThreshold:
+            if (quantized())
+            {
+                c.inactive = true; // REC QUANTIZE starts the take, not the level
+                c.subReadout = "QUANTIZE ON";
+            }
+            break;
+        case kSmpSource: // the device; an input the running devices lack records silence
         {
             const auto device = smp::sourceDeviceName(*host_, asInt(c.value)); // copied: the view refills
             const int n = smp::sourcePresent(*host_, asInt(c.value))
@@ -242,11 +341,11 @@ public:
                                               device.data())
                               : std::snprintf(device_.data(), device_.size(), "/!\\ NOT CONNECTED");
             c.subReadout = {device_.data(), static_cast<std::size_t>(std::clamp(n, 0, static_cast<int>(device_.size()) - 1))};
+            break;
         }
-        if (column0 == kColQuantize)
-        {
-            static constexpr std::string_view kBars[] = {"AT ONCE", "", "", "= 1 BAR", "= 2 BARS", "= 4 BARS"};
-            c.subReadout = kBars[std::clamp(asInt(c.value), 0, 5)];
+        case kSmpLength: c.subReadout = quantized() ? "QUANTIZE ON" : "SHIFT: QUANTIZE"; break;
+        case kSmpQuantize: c.subReadout = kQuantize[std::clamp(asInt(c.value), 0, 5)]; break;
+        default: break;
         }
         if (column0 == kColSelStart || column0 == kColSelEnd)
         {
@@ -272,7 +371,7 @@ public:
             return -1;
         if (fine)
             return 0;
-        return static_cast<long long>(zoomX_ * kColumns); // one editor column per detent across the whole sample
+        return static_cast<long long>(zoom_.zoomX * kColumns); // one editor column per detent across the whole sample
     }
     bool stripTurn(int column0, const ColumnSpec& spec, int detents, bool fine) override
     {
@@ -294,20 +393,33 @@ public:
         // One editor column per detent (zoom-aware), one frame with SHIFT.
         const auto step = fine ? std::int64_t {1}
                                : std::max<std::int64_t>(1, static_cast<std::int64_t>(
-                                                               static_cast<double>(s.frames) / zoomX_ / kColumns));
+                                                               static_cast<double>(s.frames) / zoom_.zoomX / kColumns));
+        // The end's new place between lo and hi: on ZERO SNAP's next crossing that way, or on the last one before the
+        // limit; where it is when there is none.
+        const auto moved = [&](std::int64_t from, std::int64_t lo, std::int64_t hi) {
+            const auto to = std::clamp<std::int64_t>(from + detents * step, lo, hi);
+            if (fine || ! zeroSnap())
+                return to;
+            auto zero = zeroNext(s.overview, s.sampleRate, to, detents > 0);
+            if (zero < lo || zero > hi)
+                zero = zeroNext(s.overview, s.sampleRate, to, detents < 0);
+            return zero < lo || zero > hi || (detents > 0 ? zero < from : zero > from) ? from : zero;
+        };
         if (column0 == kColSelStart)
-            start = std::clamp<std::int64_t>(start + detents * step, 0, end - 1);
+            start = moved(start, 0, end - 1);
         else
-            end = std::clamp<std::int64_t>(end + detents * step, start + 1, s.frames);
-        active_ = column0 == kColSelStart ? 0 : 2;
+            end = moved(end, start + 1, s.frames);
+        active_ = column0 == kColSelStart ? kStartCursor : kEndCursor;
         setSelection(start, end);
         return true;
     }
 
     // --- LeaveGuard (UID-784) ----------------------------------------------------------------------------------------
-    bool mayLeave(std::string_view) override
+    bool mayLeave(std::string_view target) override
     {
         const auto* v = settings_.view();
+        if (target == "track.playback.setSlice") // CHOP works on the take where it is, and BACK comes back here
+            return true;
         if (host_ == nullptr || v == nullptr || recording() || ((v->unsaved >> track()) & 1U) == 0)
             return true;
         // `Unsaved recording` — Discard the recording? CANCEL / DISCARD / SAVE…: the popup's DISCARD sends
@@ -317,8 +429,7 @@ public:
     }
 
     // --- SelectionKeeper ---------------------------------------------------------------------------------------------
-    // A take in standby or recording keeps its track on screen (as its pads do): TRACK + pad selects another track
-    // only when no take runs.
+    // A take in standby or recording keeps its track on screen, whatever would select another.
     bool keepsSelection(int track1) const override
     {
         const int busy = host_ != nullptr ? busyTrack() : -1;
@@ -331,27 +442,84 @@ private:
         auto& values = host_->values();
         return values.spec(key) != nullptr ? values.get(key, host_->state().trackScope()) : 0.0f;
     }
-    void setParam(std::string_view key, float v) const
+    // The session's selection of this track; without a session (a host with no sampler) all of the sample.
+    SamplingSelection chosen() const
     {
-        auto& values = host_->values();
-        if (values.spec(key) != nullptr)
-            values.set(key, host_->state().trackScope(), v);
+        const auto s = sample();
+        if (const auto* v = settings_.view(); v != nullptr && v->selection.track == track() && v->selection.end <= s.frames &&
+                                              v->selection.end > v->selection.start)
+            return v->selection;
+        return {track(), 0, s.frames, 0, 0, false};
     }
     void selection(std::int64_t& start, std::int64_t& end) const
     {
-        const auto s = sample();
-        start = std::clamp<std::int64_t>(static_cast<std::int64_t>(param("playback.start")), 0,
-                                         std::max<std::int64_t>(0, s.frames - 1));
-        const auto len = static_cast<std::int64_t>(param("playback.length"));
-        end = len > 0 ? std::min<std::int64_t>(s.frames, start + len) : s.frames;
-        if (end <= start)
-            end = s.frames;
+        const auto s = chosen();
+        start = s.start;
+        end = s.end;
     }
     void setSelection(std::int64_t start, std::int64_t end)
     {
-        setParam("playback.start", static_cast<float>(start));
-        setParam("playback.loopStart", static_cast<float>(start));
-        setParam("playback.length", static_cast<float>(end - start));
+        if (host_->command({"sampling.select", track(), static_cast<int>(start), static_cast<int>(end)}))
+            moved_ = true;
+    }
+    bool auditioning() const { return auditionFrame(*host_, track() + 1) >= 0; }
+    // The track's sound changed (an edit, UNDO, another track): a loop that plays goes on with the new one, anything else
+    // falls silent, and a zoom made for another length is dropped.
+    void followSample() const
+    {
+        const auto s = sample();
+        const void* const* audio = s.overview != nullptr ? s.overview->data : nullptr;
+        const void* const first = audio != nullptr ? audio[0] : nullptr;
+        if (s.frames != shownFrames_)
+            zoom_ = {1, zoom_.zoomY, 0.5};
+        if (first != shownAudio_ && host_->feeds().auditionFrame() >= 0)
+        {
+            if (loop_ && first != nullptr && track() == shownTrack_)
+                hear();
+            else
+                host_->command({"wave.stop"});
+        }
+        shownFrames_ = s.frames;
+        shownAudio_ = first;
+        shownTrack_ = track();
+    }
+    void hear() const
+    {
+        const auto s = chosen();
+        host_->command({loop_ ? "wave.loop" : "wave.audition", track(), static_cast<int>(s.start), static_cast<int>(s.end)});
+    }
+    void use(int i)
+    {
+        const auto m = editorModel();
+        if (action(i, m).disabled)
+            return;
+        switch (i)
+        {
+        case Play:
+            if (auditioning())
+                host_->command({"wave.stop"});
+            else
+                hear();
+            break;
+        case Loop:
+            loop_ = ! loop_;
+            if (auditioning())
+                hear();
+            break;
+        case Chop: host_->open("track.playback.setSlice"); break;
+        case ToPad:
+        {
+            popups::PadPickRequest pick;
+            pick.title = "SELECTION TO PAD";
+            pick.source = track() + 1;
+            pick.onPick = [h = host_, t = track(), sc = scene()](int pad) { h->command({"sampling.toPad", t, sc, pad}); };
+            host_->showPopup(popups::padPicker(std::move(pick)));
+            break;
+        }
+        case Trim: host_->command({"sampling.trim", track(), scene()}); break;
+        case PadPlays: host_->command({"sampling.usePlayback", track(), scene()}); break;
+        default: break;
+        }
     }
     WaveformModel editorModel() const
     {
@@ -366,25 +534,32 @@ private:
             selection(start, end);
         m.start = m.loopStart = start;
         m.end = end;
-        m.activeCursor = -1;
-        m.zoomX = zoomX_;
-        m.zoomCentre = centre_;
+        m.activeCursor = active_;
+        m.play = auditionFrame(*host_, track() + 1);
+        zoom_.apply(m);
         return m;
     }
-    float zoomLevel(const WaveformModel& m) const noexcept
+    std::int64_t anchor(const WaveformModel& m) const noexcept
     {
-        const double maxZoom = std::max(2.0, static_cast<double>(m.frames) / 840.0);
-        return static_cast<float>(std::log2(zoomX_) / std::log2(maxZoom));
+        return active_ == kStartCursor ? m.start : active_ == kEndCursor ? m.end : -1;
     }
-    void zoom(int detents)
+    bool zoom(int detents, bool vertical)
     {
         const auto m = editorModel();
         if (m.frames <= 0)
-            return;
-        const double maxZoom = std::max(1.0, static_cast<double>(m.frames) / 840.0);
-        zoomX_ = std::clamp(zoomX_ * std::pow(2.0, detents / 2.0), 1.0, maxZoom);
-        centre_ = static_cast<double>(active_ == 2 ? m.end : m.start) / static_cast<double>(m.frames);
+            return false;
+        if (vertical)
+            zoom_.zoomY = std::clamp(zoom_.zoomY * std::pow(2.0, detents / 4.0), 1.0, 8.0);
+        else
+            zoom_.zoomOn(std::pow(2.0, detents / 2.0), anchor(m), m.frames, kPlotW);
+        return true;
     }
+    void zoomKey(WaveNav::Key key) const
+    {
+        const auto m = editorModel();
+        zoom_.zoomOn(key == WaveNav::Key::ZoomIn ? 2.0 : 0.5, anchor(m), m.frames, kPlotW);
+    }
+    bool zeroSnap() const { return trackFlag(*host_, "wave.zeroSnap", track() + 1); }
     bool quantized() const { return asInt(settings_.get(kSmpQuantize)) > 0; }
 
     // The take in standby or recording, whatever track is selected (−1 = none).
@@ -399,29 +574,6 @@ private:
             s.takeScene.load(std::memory_order_relaxed) != scene())
             return -1;
         return s.takeTrack.load(std::memory_order_relaxed) & (base::kTracks - 1);
-    }
-    // A pad hit (the screen takes the pads, so the pad modes never see them: it selects the pad's track itself).
-    // SHIFT + pad only selects (the shell does, on false).
-    bool padHit(int pad)
-    {
-        if (host_->state().shift)
-            return false;
-        const int busy = busyTrack();
-        if (busy == pad)
-        {
-            host_->command({"sampling.drop", pad, scene(), 0});
-            host_->showToast("Take dropped");
-            return true;
-        }
-        if (busy >= 0)
-        {
-            host_->selectTrack(busy + 1); // a take keeps its track on screen; REC or its own pad ends it
-            return true;
-        }
-        if (track() != pad)
-            host_->selectTrack(pad + 1);
-        host_->command({"sampling.record", pad, scene(), 0}); // a refusal is the session's toast
-        return true;
     }
     void toggleRec()
     {
@@ -550,8 +702,7 @@ private:
         else
             std::snprintf(chip_.data(), chip_.size(), "%s",
                           asInt(settings_.get(kSmpThreshold)) >= 42 ? "WAITING FOR PLAY" : "WAITING FOR THRESHOLD");
-        std::snprintf(hint_.data(), hint_.size(), "PAD %d AGAIN DROPS THE TAKE \xC2\xB7 REC STOPS IT", track() + 1);
-        dl.text(x + 16, y + h - 20, Align::Left, TextStyleId::Caption, p.text2, hint_.data());
+        dl.text(x + 16, y + h - 20, Align::Left, TextStyleId::Caption, p.text2, "REC STOPS THE TAKE AND KEEPS IT");
         if (bars > 0)
         {
             dl.fill({x + w - 12, y + 8, 4, h - 16}, theme::withOpacity(p.rec, 0.6f));
@@ -562,57 +713,155 @@ private:
         dl.text(x + 32, y + 32, Align::Left, TextStyleId::Label, p.rec, chip_.data());
     }
 
-    bool touchAt(const hal::ControlEvent& e)
+    bool touchAt(const hal::ControlEvent& e, double nowMs)
     {
         const float x = touch::x(e), y = touch::y(e);
-        if (e.value == touch::kUp)
-        {
-            drag_ = -1;
-            return true;
-        }
-        if (e.value == touch::kDown && contains(chipRect_, x, y)) // SOURCE: fixed while a take records (SMP-001)
-        {
-            if (! recording())
-                host_->open(popups::kSamplingSourcePopup);
-            return true;
-        }
         const auto m = editorModel();
-        const RectF plot {kPlotX, kEditor.y, kPlotW, kEditor.h};
-        if (e.value == touch::kDrag && drag_ >= 0 && m.frames > 0 && ! recording())
+        if (e.value == touch::kDown)
         {
-            std::int64_t start = 0, end = 0;
-            selection(start, end);
-            const auto f = WaveformEditor::frameAt(m, plot, x);
-            if (drag_ == 0)
-                start = std::clamp<std::int64_t>(f, 0, end - 1);
-            else
-                end = std::clamp<std::int64_t>(f, start + 1, m.frames);
-            setSelection(start, end);
+            overview_.up();
+            touch_.cancel();
+            if (recording())
+            {
+                takeKeys(x, y);
+                return true;
+            }
+            if (const auto key = nav_.down(x, y, nowMs); key != WaveNav::Key::None)
+            {
+                if (key == WaveNav::Key::Undo)
+                    host_->command({host_->state().shift ? "wave.redo" : "wave.undo"});
+                else
+                    zoomKey(key);
+                return true;
+            }
+            for (int i = 0; i < kActionCount; ++i)
+                if (contains(actionRect(i), x, y))
+                {
+                    use(i);
+                    return true;
+                }
+            if (contains(hitArea(chipRect_), x, y)) // SOURCE: fixed while a take records (SMP-001)
+            {
+                host_->open(popups::kSamplingSourcePopup);
+                return true;
+            }
+            if (m.frames <= 0)
+                return contains(kEditor, x, y);
+            if (contains(hitArea(selRect_), x, y))
+            {
+                host_->open("sampling.editList");
+                return true;
+            }
+            if (overview_.down(nav_.overview(), x, y, zoom_))
+                return true;
+            if (! contains(kEditor, x, y))
+                return false;
+            const float xs = WaveformEditor::xOf(m, kPlot, m.start), xe = WaveformEditor::xOf(m, kPlot, m.end);
+            const bool top = y < kEditor.y + kEditor.h / 2; // START's flag stands at the top, END's at the bottom
+            const WaveTouch::Line s {kStartCursor, xs, top && x >= xs ? WaveTouch::kFlag : WaveTouch::kReach};
+            const WaveTouch::Line en {kEndCursor, xe, ! top && x <= xe ? WaveTouch::kFlag : WaveTouch::kReach};
+            const WaveTouch::Line lines[] = {(top ? s.takes(x) : ! en.takes(x)) ? s : en};
+            touchTrack_ = track();
+            touchAudio_ = m.overview != nullptr ? m.overview->data : nullptr;
+            touch_.down(x, y, nowMs, lines, true, false);
             return true;
         }
-        if (e.value != touch::kDown || ! contains(kEditor, x, y) || m.frames <= 0 || recording())
-            return contains(kEditor, x, y);
-        const float xs = WaveformEditor::xOf(m, plot, m.start), xe = WaveformEditor::xOf(m, plot, m.end);
-        const bool top = y < kEditor.y + kEditor.h / 2;
-        if (top && std::fabs(x - (xs + 12)) < 28)
-            drag_ = active_ = 0;
-        else if (! top && std::fabs(x - (xe - 12)) < 28)
+        if (nav_.held())
         {
-            drag_ = 1;
-            active_ = 2;
+            if (e.value == touch::kUp)
+                nav_.up();
+            return true;
+        }
+        if (overview_.held())
+        {
+            if (e.value == touch::kDrag)
+                overview_.drag(x, zoom_, m.frames, kPlotW);
+            else
+                overview_.up();
+            return true;
+        }
+        if (touch_.idle())
+            return e.value == touch::kUp;
+        if (recording() || m.frames <= 0 || ! ownDrag()) // a take started, or another sample came under the finger
+        {
+            touch_.cancel();
+            return true;
+        }
+        const auto out = e.value == touch::kDrag ? touch_.drag(x, y, nowMs, host_->state().shift) : touch_.up(nowMs);
+        const auto at = [&](float px) {
+            const auto f = WaveformEditor::frameAt(m, kPlot, px);
+            return zeroSnap() && ! host_->state().shift ? zeroNear(m.overview, sample().sampleRate, f) : f;
+        };
+        switch (out.act)
+        {
+        case WaveTouch::Act::Move:
+            active_ = out.line;
+            if (out.line == kEndCursor)
+                setSelection(m.start, std::clamp<std::int64_t>(at(out.x), m.start + 1, m.frames));
+            else
+                setSelection(std::clamp<std::int64_t>(at(out.x), 0, m.end - 1), m.end);
+            break;
+        case WaveTouch::Act::Pan: // across the waveform: a new selection from the touch point to the finger
+        {
+            const auto a = at(touch_.downX()), b = at(out.x);
+            if (a != b)
+                setSelection(std::min(a, b), std::max(a, b));
+            active_ = b > a ? kEndCursor : 0;
+            break;
+        }
+        case WaveTouch::Act::DoubleTap:
+            if (zoom_.zoomed())
+                zoom_ = {};
+            else
+                zoom_.show(static_cast<double>(m.start), static_cast<double>(m.end), m.frames, kPlotW);
+            break;
+        case WaveTouch::Act::Tap:
+            if (out.line >= 0 && WaveformEditor::onFlagRow(kEditor, out.line, out.y))
+                active_ = active_ == out.line ? -1 : out.line;
+            else
+                hear();
+            break;
+        default: break;
         }
         return true;
     }
-
+    void takeKeys(float x, float y)
+    {
+        if (! contains(kActions, x, y))
+            return;
+        const bool keep = recState() == RecState::Standby || contains(waveKeyCell(kActions, 0, 2, 0), x, y);
+        if (keep)
+            host_->command({"sampling.stop", track(), scene(), 0});
+        else if (contains(waveKeyCell(kActions, 1, 2, 0), x, y))
+        {
+            host_->command({"sampling.drop", track(), scene(), 0});
+            host_->showToast("Take dropped");
+        }
+    }
+    bool ownDrag() const
+    {
+        const auto s = sample();
+        return touchTrack_ == track() && s.overview != nullptr && s.overview->data == touchAudio_;
+    }
     ScreenHost* host_;
     smp::Settings settings_;
-    double zoomX_ = 1, centre_ = 0.5;
-    int drag_ = -1, active_ = 0;
+    mutable WaveView zoom_;
+    mutable WaveTouch touch_;
+    mutable OverviewTouch overview_;
+    mutable WaveNav nav_ {kNavRow};
+    bool loop_ = false;
+    mutable bool moved_ = false; // the selection changed since the last frame
+    mutable std::int64_t shownFrames_ = 0;
+    mutable const void* shownAudio_ = nullptr; // the samples shown last (compared, never read)
+    mutable int shownTrack_ = -1;
+    int touchTrack_ = -1;
+    const void* const* touchAudio_ = nullptr; // the samples the touch began on (compared, never read)
+    mutable int active_ = -1; // the chosen flag: kStartCursor, kEndCursor, −1 none
     mutable smp::InputLevel input_ {};
-    mutable RectF chipRect_ {};
+    mutable RectF chipRect_ {}, selRect_ {};
     mutable std::array<char, 48> device_ {};
     mutable std::array<std::array<char, 32>, 6> text_ {}; // lint-ok: one per strip column
-    mutable std::array<char, 48> chip_ {}, end_ {}, hint_ {};
+    mutable std::array<char, 48> chip_ {}, end_ {};
     // the growing take
     mutable std::array<float, kColumns> lo_ {}, hi_ {};
     mutable std::array<float, 1024> l_ {}, r_ {};
@@ -630,7 +879,8 @@ std::unique_ptr<Widget> makeSamplingEdit(const ScreenSpec&, const BodyArgs& a)
 constexpr RailItemSpec kRail[] = {{RailItemSpec::Kind::Toggle, "REC"},
                                   {RailItemSpec::Kind::Toggle, "SOFT LIMITER", {}, "project.softLimiter"},
                                   {RailItemSpec::Kind::Button, "EDIT"},
-                                  {RailItemSpec::Kind::Button, "SAVE CHANGES"}};
+                                  {RailItemSpec::Kind::Button, "SAVE CHANGES"},
+                                  {RailItemSpec::Kind::Toggle, "ZERO SNAP", {}, "wave.zeroSnap"}};
 } // namespace
 
 void registerSamplingEdit(ScreenRegistry& screens, BodyRegistry& bodies)
@@ -644,7 +894,12 @@ void registerSamplingEdit(ScreenRegistry& screens, BodyRegistry& bodies)
                             .rail = kRail,
                             .bodyComponent = "SamplingEditor",
                             .strip = {"SAMPLING/EDIT",
-                                      {"sampling.source", "sampling.threshold", "sampling.length", "sampling.quantize",
-                                       "sampling.selStart", "sampling.selEnd"}}});
+                                      {"sampling.source", "sampling.threshold", "sampling.length", "sampling.selStart",
+                                       "sampling.selEnd", "project.monitorVolume"},
+                                      0,
+                                      {"sampling.source", "sampling.threshold", "sampling.quantize", "sampling.selStart",
+                                       "sampling.selEnd", "project.monitorVolume"},
+                                      "SAMPLING/EDIT",
+                                      1u << kColSelStart | 1u << kColSelEnd | 1u << kColMonitor}});
 }
 } // namespace gui::screens

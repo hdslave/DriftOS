@@ -44,6 +44,93 @@ float run(Engine& e, int blocks)
 }
 } // namespace
 
+TEST_CASE("engine: an audition loops a stretch of a loaded sample, its ends move while it sounds", "[engine][preview][audition]")
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto* buf = dsp::allocateSampleBuffer(44100, 1, 44100.0);
+    REQUIRE(buf != nullptr);
+    float* ch = dsp::writableChannel(buf, 0);
+    for (int i = 0; i < 44100; ++i) // loud from 10000 to 20000 only
+        ch[i] = i >= 10000 && i < 20000 ? 0.25f * static_cast<float>(std::sin(i * 0.05)) : 0.0f;
+    const auto frame = [&] { return e->preview().auditionFrame(); };
+    const auto audition = [&](std::int64_t from, std::int64_t to, bool loop, bool restart) {
+        REQUIRE(bridge->installAudition({buf, from, to, loop, restart}));
+        run(*e, 1);
+        bridge->collect();
+    };
+    constexpr int kBlock = engine::kBlockFrames;
+    CHECK(frame() == -1);
+
+    audition(10000, 12000, false, false); // edges alone start nothing
+    CHECK(frame() == -1);
+    CHECK(run(*e, 4) < 1e-6f);
+
+    audition(10000, 12000, false, true); // once
+    CHECK(frame() == 10000 + kBlock);
+    CHECK(run(*e, 8) > 0.05f);
+    run(*e, 40);
+    CHECK(frame() == -1);
+
+    audition(10000, 12000, true, true); // looped: it stays inside
+    for (int i = 0; i < 100; ++i)
+    {
+        run(*e, 1);
+        REQUIRE(frame() >= 10000);
+        REQUIRE(frame() < 12000);
+    }
+    CHECK(run(*e, 8) > 0.05f);
+
+    // The end moves on while it sounds: it plays into the new stretch without starting again.
+    const auto before = frame();
+    audition(10000, 18000, true, false);
+    CHECK(frame() == before + kBlock);
+    std::int64_t furthest = 0;
+    for (int i = 0; i < 130; ++i)
+    {
+        run(*e, 1);
+        furthest = std::max(furthest, frame());
+    }
+    CHECK(furthest > 17000);
+    CHECK(furthest < 18000);
+
+    // Both ends leave the playing frame behind: it starts again at the new start.
+    audition(19000, 19500, true, false);
+    CHECK(frame() >= 19000);
+    CHECK(frame() < 19500);
+
+    // Ends past the sample are taken to its own.
+    audition(44000, 90000, true, true);
+    for (int i = 0; i < 10; ++i)
+    {
+        run(*e, 1);
+        REQUIRE(frame() >= 44000);
+        REQUIRE(frame() < 44100);
+    }
+
+    audition(10000, 12000, true, true);
+    REQUIRE(bridge->installPreview(nullptr)); // wave.stop
+    run(*e, 4);
+    CHECK(frame() == -1);
+    CHECK(run(*e, 4) < 1e-6f);
+
+    audition(10000, 12000, true, true);
+    REQUIRE(bridge->installPreview(buf)); // a BROWSE preview of the same sample takes over, whole
+    run(*e, 4);
+    CHECK(frame() == -1);
+    CHECK(e->preview().active());
+    REQUIRE(bridge->installPreview(nullptr));
+    run(*e, 4);
+    bridge->collect();
+    run(*e, 4);
+    bridge->collect();
+    CHECK(buf->refs.load() == 0);
+    bridge.reset();
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 TEST_CASE("engine: a preview buffer plays through the bridge into MAIN, stops on null, gives its reference back",
           "[engine][preview]")
 {

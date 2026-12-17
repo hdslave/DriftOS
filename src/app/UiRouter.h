@@ -93,6 +93,8 @@ struct AppContext
     void rememberStrip(std::string key);
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
     std::function<bool(const std::filesystem::path&)> openChop;
+    // CHOP's slice editor on a file already cut, each slice starting at a fraction (0 … 1) of its length.
+    std::function<bool(const std::filesystem::path&, std::vector<double>)> openChopAt;
     std::function<void(std::string_view, base::Scope, double)> motionGesture;
     // MOTION RECORD: a move of (scene, pattern, track 0-based, lane key) records now (RECORDED MOTION's RECORDING).
     std::function<bool(int, int, int, std::string_view)> motionMoving;

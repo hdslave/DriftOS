@@ -211,7 +211,7 @@ inline int formatThreshold(const void*, float v, char* buf, int n) noexcept
 }
 inline int formatRecLength(const void*, float v, char* buf, int n) noexcept // SMP-005
 {
-    static constexpr std::string_view kLabels[] = {"OFF", "1 BAR", "2 BAR", "3 BAR", "4 BAR"};
+    static constexpr std::string_view kLabels[] = {"OFF", "1 BAR", "2 BAR", "3 BAR", "4 BAR", "5 BAR", "6 BAR", "7 BAR", "8 BAR"};
     return formatLabel(kLabels, v, buf, n);
 }
 inline int formatQuantize(const void*, float v, char* buf, int n) noexcept // ours: the take waits for the boundary
@@ -259,7 +259,7 @@ inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
     static const std::array<ColumnSpec, kSamplingSettings> columns = {{ // rt-ok: message thread, built once
         makeColumn("SOURCE", K::Enum, 0, kSourceMax, &formatSource),
         makeColumn("REC THRESHOLD", K::Integer, 0, 42, &formatThreshold),
-        makeColumn("REC LENGTH", K::Enum, 0, 4, &formatRecLength),
+        makeColumn("REC LENGTH", K::Enum, 0, 8, &formatRecLength),
         makeColumn("REC QUANTIZE", K::Enum, 0, 5, &formatQuantize),
         makeColumn("TRACK", K::Integer, 0, base::kTracks - 1, &formatTrack),
         makeColumn("REC LENGTH", K::Enum, 0, 5, &formatLiveLength),

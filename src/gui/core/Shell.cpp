@@ -273,7 +273,8 @@ bool Shell::open(std::string_view id)
         return true;
     nav_.rememberFocus(focus_.focused);
     const bool fromTrack = id == "mixer" && nav_.current().id == "track.menu";
-    const bool returnToCaller = fromTrack || (id == "track.generate" && nav_.current().id != "track.sequence");
+    const bool returnToCaller = fromTrack || (id == "track.generate" && nav_.current().id != "track.sequence") ||
+                                (id == "track.playback.setSlice" && nav_.current().id == "sampling.edit");
     if (! nav_.open(id, returnToCaller))
     {
         log("NAV %.*s not registered", static_cast<int>(id.size()), id.data());
@@ -1355,8 +1356,8 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
             state_.tracks[static_cast<std::size_t>((n - 1) & (base::kTracks - 1))].lastHitMs = nowMs_;
             log("INPUT pad%d down velocity=%d", n, e.value);
             if (! (body_ && body_->handle(e, ctx)))
-                selectTrack(n); // a pad its screen left selects its track (SAMPLING/EDIT's SHIFT + pad); on the
-                                // other screens the surface's pad mode decides (surface/PadModes: TRACK mode only)
+                selectTrack(n); // a pad its screen left selects its track; the app's surface sends none of those
+                                // (its pad mode decides: surface/PadModes, TRACK mode only)
             return;
         }
         if (e.control == Control::Back && state_.shift && cautionCount_ > 0)

@@ -39,6 +39,10 @@ namespace engine
 class Engine;
 }
 
+namespace engine::voice
+{
+struct Audition;
+}
 namespace engine::bridge
 {
 struct TrackExchange;
@@ -92,6 +96,8 @@ public:
     bool installTrackExchange(std::unique_ptr<TrackExchange> exchange) noexcept;
     // The BROWSE preview (LIB-011): plays `buffer` once from its start (retained here; null = fade out and stop).
     bool installPreview(const dsp::SampleBuffer* buffer) noexcept;
+    // A stretch of a loaded sample through the preview voice (the buffer is retained here until the engine is done).
+    bool installAudition(const voice::Audition& audition);
     // Frees what the engine retired ≥ 2 blocks ago (and services the FX instances, D7). Returns the number freed.
     std::size_t collect();
     // D7: an instance of `type` for FX `slot` unless the slot holds one or one is on its way. False = not sent.

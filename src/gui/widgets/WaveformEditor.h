@@ -1,11 +1,11 @@
 // WaveformEditor (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…710): the PLAYBACK / SET SLICE editor
-// 224, 152, 960 × 360 — min/max columns every 3 lpx (exact per column when the overview carries its samples, see
+// 224, 152, 1040 × 360 — min/max columns every 3 lpx (exact per column when the overview carries its samples, see
 // WaveOverview::data; otherwise from the pyramid level whose bin is ≤ one column), the START / LOOP START / END flags
-// (24 × 28 touch objects) with their lines, the loop band (track colour 12 %), the slice grid (play 18 %, with GRID
+// (48 × 44 touch objects) with their lines, the loop band (track colour 12 %), the slice grid (play 18 %, with GRID
 // SNAP beats 35 % / bars 70 %), slice boxes (SET SLICE), the 2 lpx playhead, `mod` ghost flags for locked positions
-// while a step is held, and the accent ring on the active cursor. Plus the OverviewStrip (224, 528, 960 × 64: whole
-// sample, zoom window frame, loop band) and the ZoomGauge (1200, 268, 48 × 128).
-// Budget: ≤ 315 editor + 456 overview column rects per redraw (≤ 960), no allocation; the exact columns read
+// while a step is held, and the chosen flag (the one the rotary zooms on) filled in text-1. Plus the OverviewStrip (the
+// whole sample, the part outside START … END dimmed, zoom window frame, loop band) and the ZoomGauge (LIVE SAMPLING).
+// Budget: ≤ 341 editor + 456 overview column rects per redraw (≤ 960), no allocation; the exact columns read
 // < 2 finest bins of raw samples each (< 128 frames × channels with the pool's 64-frame bins).
 #pragma once
 
@@ -90,7 +90,8 @@ struct WaveformModel
     bool loop = false, reverse = false, gridSnap = false;
     int gridCount = 16;
     double zoomCentre = 0.5, zoomX = 1, zoomY = 1; // window = centre ± 0.5 / zoomX of the sample
-    int activeCursor = 0;                          // 0 S, 1 L, 2 E, −1 none
+    int activeCursor = -1;                         // the chosen flag: 0 S, 1 L, 2 E, −1 none
+    std::int64_t positionBar = -1;                 // CHOP: the POSITION bar's frame, −1 none
     std::array<std::int64_t, 3> lockGhosts{};      // S, L, E positions locked on the held step
     std::uint8_t ghostMask = 0;                    // bit k = ghost k shown
     int slices = 0, currentSlice = 0;              // SET SLICE: slice boxes instead of flags
@@ -115,7 +116,13 @@ struct WaveformModel
 class WaveformEditor
 {
 public:
-    static constexpr RectF kEditor{224, 152, 960, 360}, kOverview{224, 528, 960, 64};
+    static constexpr RectF kEditor{224, 152, 1040, 360}, kOverview{224, 528, 1040, 64}; // the row of a WaveNav
+    static constexpr float kFlagW = 48, kFlagH = 44;
+    // Height y is on the row where flag k (0 S, 1 L, 2 E) stands: S's at the top of the editor, L's and E's at the bottom.
+    static bool onFlagRow(RectF editor, int k, float y) noexcept
+    {
+        return k == 0 ? y < editor.y + kFlagH + 12 : y > editor.bottom() - kFlagH - 12;
+    }
     static constexpr float kGaugeX = 1200, kGaugeY = 268;
 
     static void drawEditor(DrawList&, const UiContext&, RectF r, const WaveformModel&);
@@ -133,7 +140,7 @@ public:
     static double windowLength(const WaveformModel&) noexcept;
     // The zoomCentre that keeps frame f on screen: the model's own while f is in its window, else centred on f.
     static double keepInView(const WaveformModel&, std::int64_t f) noexcept;
-    // A marker flag 24 × 28 with its pointer (right or left), top-left at (x, y).
+    // A marker flag kFlagW × kFlagH with its pointer (right or left), top-left at (x, y).
     static void flag(DrawList&, const UiContext&, float x, float y, std::string_view letter, std::uint32_t fill,
                      std::uint32_t ink, bool pointRight, bool outlineOnly = false);
 };

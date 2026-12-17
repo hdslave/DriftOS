@@ -1,5 +1,6 @@
 #include "engine/voice/PreviewVoice.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::voice
@@ -18,14 +19,48 @@ void PreviewVoice::prepare(double sampleRate)
     endHead(head_);
     endHead(fading_);
     installed_ = nullptr;
+    auditioning_ = false;
     gain_ = target_;
 }
 
 void PreviewVoice::install(const SampleBuffer* buffer) noexcept
 {
-    if (buffer == installed_)
+    if (buffer == installed_ && ! auditioning_)
         return;
     installed_ = buffer;
+    auditioning_ = false;
+    begin(buffer, buffer != nullptr ? Region {0, 0, buffer->frames, false, false} : Region {});
+}
+
+void PreviewVoice::audition(const Audition& a) noexcept
+{
+    if (a.buffer == nullptr || a.buffer->frames <= 0)
+        return;
+    const auto from = std::clamp<std::int64_t>(a.from, 0, a.buffer->frames - 1);
+    const auto to = std::clamp<std::int64_t>(a.to, from + 1, a.buffer->frames);
+    const Region region {from, from, to - from, a.loop, false};
+    if (! a.restart)
+    {
+        if (! auditioning_ || ! head_.active || head_.buf != a.buffer)
+            return;
+        if (const auto at = head_.position(); at >= from && at < to)
+        {
+            setHeadRegion(head_, region);
+            return;
+        }
+        if (! a.loop) // what was left of it is cut away
+        {
+            stop();
+            return;
+        }
+    }
+    installed_ = a.buffer;
+    auditioning_ = true;
+    begin(a.buffer, region);
+}
+
+void PreviewVoice::begin(const SampleBuffer* buffer, const Region& region) noexcept
+{
     if (head_.active)
     {
         endHead(fading_);
@@ -38,7 +73,7 @@ void PreviewVoice::install(const SampleBuffer* buffer) noexcept
     const double rate = buffer->sampleRate > 0.0 ? buffer->sampleRate / engineRate_ : 1.0; // 1 after LIB resampled
     Fixed step = kernels::toFixed(rate);
     step = step < 1 ? 1 : step;
-    beginHead(head_, buffer, Region {0, 0, buffer->frames, false, false}, step, InterpolatorKind::Hermite4);
+    beginHead(head_, buffer, region, step, InterpolatorKind::Hermite4);
 }
 
 void PreviewVoice::setGain(float g) noexcept { target_ = g < 0.0f ? 0.0f : g; }

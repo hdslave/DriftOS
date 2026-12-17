@@ -2,7 +2,8 @@
 // current scene the buffer it plays with the pool's overview pyramid (PLAYBACK, SET SLICE, the thumbnails), its
 // length, rate and name — and SELECT CH: view "midi.outChannels" with the command midi.outChannel (a = track 0–15,
 // b = channel 1–16) over the model's MIDI OUT channel mapping (one undo step). Also the per-track session values the
-// screens bind that have no catalogue row: PLAYBACK's GRID SNAP ("playback.gridSnap", v1 kept it unsaved too).
+// screens bind that have no catalogue row: PLAYBACK's GRID SNAP ("playback.gridSnap", v1 kept it unsaved too) and the
+// wave screens' ZERO SNAP ("wave.zeroSnap", one switch for every track and screen, ON at start, not saved).
 #include "app/SampleHost.h"
 #include "app/views/track/TrackShared.h"
 
@@ -42,19 +43,25 @@ public:
         gridSnap_.label = "GRID SNAP";
         gridSnap_.kind = gui::ColumnSpec::Kind::Bool;
         gridSnap_.format = &formatOffOn;
+        zeroSnap_ = gridSnap_;
+        zeroSnap_.label = "ZERO SNAP";
     }
     const gui::ColumnSpec* spec(std::string_view key) const override
     {
-        return key == "playback.gridSnap" ? &gridSnap_ : nullptr;
+        return key == "playback.gridSnap" ? &gridSnap_ : key == kZeroSnap ? &zeroSnap_ : nullptr;
     }
     float get(std::string_view key, std::uint16_t scope) const override
     {
+        if (key == kZeroSnap)
+            return zero_ ? 1.0f : 0.0f;
         return key == "playback.gridSnap" && (snap_[scope >> 4 & (base::kScenes - 1)] >> (scope & (base::kTracks - 1)) & 1u)
                    ? 1.0f
                    : 0.0f;
     }
     void set(std::string_view key, std::uint16_t scope, float value) override
     {
+        if (key == kZeroSnap)
+            zero_ = value >= 0.5f;
         if (key != "playback.gridSnap")
             return;
         auto& bits = snap_[scope >> 4 & (base::kScenes - 1)];
@@ -63,7 +70,9 @@ public:
     }
 
 private:
-    gui::ColumnSpec gridSnap_;
+    static constexpr std::string_view kZeroSnap = "wave.zeroSnap";
+    gui::ColumnSpec gridSnap_, zeroSnap_;
+    bool zero_ = true;
     std::array<std::uint16_t, base::kScenes> snap_ {};
 };
 
@@ -114,6 +123,9 @@ struct MiscPart
                 names[i] = ! ref->name.empty() ? ref->name : std::filesystem::path(ref->path).filename().string();
             v.name = names[i];
         }
+        const bool same = sh.auditionTrack >= 0 && sh.buffer(sh.auditionTrack) == sh.auditionBuffer;
+        samples.auditionTrack = same ? sh.auditionTrack + 1 : 0;
+        samples.auditionLoop = sh.auditionLoop;
         return &samples;
     }
 };

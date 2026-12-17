@@ -11,6 +11,8 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
+
 using model::EffectType;
 
 TEST_CASE("domain: FX type changes keep per-type memory, defaults and the slot kind's rules", "[domain]")
@@ -204,4 +206,43 @@ TEST_CASE("domain: an edited sample keeps the region; DISCARD restores playback 
     CHECK_FALSE(domain::restoreSample(bus, 2, 4, playback, slices, "DISCARD RECORDING"));
     REQUIRE(bus.undo());
     CHECK(tr.playback.sample == "take");
+}
+
+TEST_CASE("domain: a region goes to other tracks without copying the sample, in one undo step", "[domain][sample][chop]")
+{
+    edit::CommandBus bus;
+    domain::SampleLoad load;
+    load.ref = {.id = "loop", .path = "$Lib/loop.wav", .name = "loop"};
+    load.frames = 48000;
+    REQUIRE(domain::assignSample(bus, 0, 0, load));
+    auto& tracks = const_cast<model::Project&>(bus.project()).scenes[0].tracks;
+    tracks[0].playback.pitchCents = 300;
+    tracks[0].playback.reverse = true;
+    tracks[0].playback.loop = true;
+    tracks[4].slices.gridCount = 8;
+    tracks[5].type = model::TrackType::Midi;
+    const auto before = tracks[4];
+
+    const domain::RegionSend send {4, 1000, 2500};
+    REQUIRE(domain::sendRegions(bus, 0, 0, {&send, 1}, "SLICE TO PAD"));
+    const auto& got = tracks[4].playback;
+    CHECK(got.sample == "loop");
+    CHECK(got.start == 1000);
+    CHECK(got.length == 2500);
+    CHECK(got.pitchCents == 300);
+    CHECK(got.reverse);
+    CHECK_FALSE(got.loop); // a slice is a one-shot
+    CHECK(tracks[4].slices.gridCount == 16);
+    CHECK(bus.project().samples.size() == 1); // the same pool sample
+    REQUIRE(bus.undo());
+    CHECK(tracks[4].playback == before.playback);
+    CHECK(tracks[4].slices == before.slices);
+
+    const domain::RegionSend onMidi {5, 0, 100}, onItself {0, 0, 100};
+    CHECK_FALSE(domain::sendRegions(bus, 0, 0, {&onMidi, 1}, "SLICE TO PAD"));
+    CHECK_FALSE(domain::sendRegions(bus, 0, 0, {&onItself, 1}, "SLICE TO PAD"));
+    const std::array<domain::RegionSend, 2> partly {{{6, 0, 100}, {5, 100, 100}}};
+    CHECK_FALSE(domain::sendRegions(bus, 0, 0, partly, "SLICES TO PADS")); // all of them or none
+    CHECK(tracks[6].playback.sample.empty());
+    CHECK_FALSE(domain::sendRegions(bus, 0, 9, {&send, 1}, "SLICE TO PAD")); // no sample there to send
 }

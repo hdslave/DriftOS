@@ -1,5 +1,6 @@
 #include "domain/SliceEdits.h"
 
+#include "base/ZeroCrossing.h"
 #include "domain/ModelSlots.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
@@ -10,6 +11,10 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace domain::slice
 {
@@ -69,6 +74,107 @@ std::int64_t frameOnGrid(const model::SliceSettings& s, int g, int count, std::i
 {
     const auto origin = std::clamp<std::int64_t>(s.gridStart, 0, frames - 1);
     return origin + gridFrame(g, count, frames - origin);
+}
+
+// Which new slice an old one is, for its step locks and its colour. Without a rule it is the slice its start falls in.
+struct Follow
+{
+    std::int64_t reach = 0; // a cut found again up to this many frames away is the same cut (AUTO on ZERO SNAP)
+    bool byNumber = false;  // the same cuts, each moved a little (SNAP SLICES)
+};
+int follow(const SlicePoints& old, std::span<const std::int64_t> starts, int slice, Follow how)
+{
+    if (how.byNumber)
+        return std::min(slice, static_cast<int>(starts.size()) - 1);
+    const auto frame = old.start(slice);
+    const auto after = std::upper_bound(starts.begin(), starts.end(), frame);
+    const auto next = static_cast<int>(after - starts.begin()), in = std::max(0, next - 1);
+    const bool later = after != starts.end() && *after - frame <= how.reach &&
+                       (next == 0 || *after - frame < frame - starts[static_cast<std::size_t>(in)]);
+    return later ? next : in;
+}
+
+template <class Changed>
+void remappedLocks(const model::Project& project, int scene, int track, const SlicePoints& old,
+                   std::span<const std::int64_t> starts, Follow how, Changed changed)
+{
+    if (starts.empty() || old.count == 0)
+        return;
+    const auto& patterns = project.scenes[static_cast<std::size_t>(scene)].patterns;
+    for (int pattern = 0; pattern < base::kPatterns; ++pattern)
+        for (const auto& lock : patterns[static_cast<std::size_t>(pattern)].locks)
+        {
+            if (lock.track != track || lock.slot != model::LockSlot::Slice || ! std::isfinite(lock.value) ||
+                lock.value < 0 || lock.value >= old.count)
+                continue;
+            const int slice = static_cast<int>(lock.value), next = follow(old, starts, slice, how);
+            if (static_cast<double>(next) != lock.value || starts[static_cast<std::size_t>(next)] != old.start(slice))
+                changed(pattern, lock, static_cast<double>(next));
+        }
+}
+
+bool validStarts(std::span<const std::int64_t> starts, std::int64_t frames)
+{
+    return ! starts.empty() && starts.size() <= static_cast<std::size_t>(kMaxSlices) && starts.front() >= 0 &&
+           starts.back() < frames &&
+           std::adjacent_find(starts.begin(), starts.end(), std::greater_equal<>{}) == starts.end();
+}
+
+// `before` with its slices starting at `starts`: a grid of that many with moved points; colours stay on their cuts.
+model::SliceSettings settingsFor(const model::SliceSettings& before, std::span<const std::int64_t> starts,
+                                 std::int64_t frames, Follow how = {})
+{
+    const auto old = slicePoints(before, frames);
+    auto next = before;
+    next.gridStart = starts.front();
+    next.gridCount = static_cast<int>(starts.size());
+    next.grids.clear();
+    next.colours.assign(starts.size(), -1);
+    for (int i = 0; i < next.gridCount; ++i)
+    {
+        const auto frame = starts[static_cast<std::size_t>(i)];
+        if (frameOnGrid(next, i, next.gridCount, frames) != frame)
+            next.grids.insert(next.grids.end(), {static_cast<std::int64_t>(i), frame});
+    }
+    for (int i = 0; i < old.count; ++i)
+        if (const int colour = colourOverride(before, i); colour >= 0)
+        {
+            const auto at = static_cast<std::size_t>(follow(old, starts, i, how));
+            if (how.byNumber || std::abs(starts[at] - old.start(i)) <= how.reach) // a cut that is gone takes its colour along
+                next.colours[at] = colour;
+        }
+    trimColours(next);
+    updateArea(next, next.padOffset.value_or(next.windowOffset), next.gridCount);
+    return next;
+}
+
+// The settings and the slice step locks that follow their cuts to the new numbers, as one undo step.
+bool commitStarts(edit::CommandBus& bus, int scene, int track, model::SliceSettings next,
+                  std::span<const std::int64_t> starts, std::int64_t frames, std::string_view label, Follow how = {})
+{
+    const auto old = slicePoints(settingsOf(bus.project(), scene, track), frames);
+    auto group = std::make_unique<edit::CommandGroup>(std::string(label));
+    group->add(edit::makeSetValue(label, sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1)),
+                                  std::move(next), edit::Coalesce::No));
+    remappedLocks(bus.project(), scene & (base::kScenes - 1), track & (base::kTracks - 1), old, starts, how,
+                  [&](int pattern, const model::StepLock& lock, double mapped) {
+        if (mapped != lock.value)
+        {
+            const edit::StepAt at {base::SceneIndex {scene & (base::kScenes - 1)}, base::PatternIndex {pattern},
+                                   base::TrackIndex {track & (base::kTracks - 1)}, lock.step};
+            group->add(std::make_unique<edit::SetStepLock>(at, lock.slot, edit::SetStepLock::Lock {mapped, lock.change},
+                                                           edit::Coalesce::No));
+        }
+    });
+    return bus.execute(std::move(group));
+}
+
+std::vector<std::int64_t> startsOf(const SlicePoints& pts)
+{
+    std::vector<std::int64_t> starts;
+    for (int i = 0; i < pts.count; ++i)
+        starts.push_back(pts.start(i));
+    return starts;
 }
 } // namespace
 
@@ -173,20 +279,7 @@ bool canAdd(const model::SliceSettings& s, std::int64_t frames) noexcept
 
 bool canDelete(const model::SliceSettings& s, int slice, std::int64_t frames) noexcept
 {
-    const SlicePoints pts = slicePoints(s, frames);
-    return slice > 0 && slice < pts.count && pts.point[static_cast<std::size_t>(slice)].grid < 0;
-}
-
-std::int64_t addFrame(const model::SliceSettings& s, int slice, std::int64_t playhead, std::int64_t frames) noexcept
-{
-    const SlicePoints pts = slicePoints(s, frames);
-    if (pts.count == 0)
-        return 0;
-    slice = std::clamp(slice, 0, pts.count - 1);
-    const std::int64_t a = pts.start(slice), b = pts.end(slice);
-    if (playhead > a && playhead < b)
-        return playhead;
-    return a + (b - a) / 2;
+    return slice > 0 && slice < slicePoints(s, frames).count;
 }
 
 int windowFrames(const dsp::SampleBuffer& b, double ms) noexcept
@@ -197,18 +290,9 @@ int windowFrames(const dsp::SampleBuffer& b, double ms) noexcept
 
 std::int64_t nearestZeroCrossing(const dsp::SampleBuffer& b, std::int64_t frame, int window) noexcept
 {
-    if (b.frames < 2 || b.data[0] == nullptr)
+    if (b.data[0] == nullptr)
         return std::max<std::int64_t>(frame, 0);
-    const std::int64_t last = b.frames - 1;
-    const std::int64_t at = std::clamp<std::int64_t>(frame, 0, last);
-    const std::int64_t w = std::max(window, 0);
-    const std::int64_t lo = std::max<std::int64_t>(at - w, 1), hi = std::min(at + w, last);
-    std::int64_t best = at, bestDist = INT64_MAX;
-    for (std::int64_t f = lo; f <= hi; ++f)
-        if (std::signbit(valueAt(b, f - 1)) != std::signbit(valueAt(b, f)))
-            if (const std::int64_t d = f > at ? f - at : at - f; d < bestDist)
-                best = f, bestDist = d;
-    return best;
+    return base::zero::nearest(b.frames, frame, std::max(window, 0), [&b](std::int64_t i) { return valueAt(b, i); });
 }
 
 bool setCount(edit::CommandBus& bus, int scene, int track, int count, std::int64_t frames)
@@ -231,16 +315,12 @@ bool setCount(edit::CommandBus& bus, int scene, int track, int count, std::int64
     return true;
 }
 
-bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frame, std::int64_t frames,
-               const dsp::SampleBuffer* buffer)
+bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frame, std::int64_t frames)
 {
     const auto& cur = settingsOf(bus.project(), scene, track);
     const SlicePoints pts = slicePoints(cur, frames);
     if (slice < 0 || slice >= pts.count)
         return false;
-    if (buffer != nullptr && buffer->frames == frames)
-        if (const auto z = nearestZeroCrossing(*buffer, frame, windowFrames(*buffer)); z != pts.start(slice))
-            frame = z;
     const std::int64_t lo = slice > 0 ? pts.start(slice - 1) + 1 : 0;
     const std::int64_t hi = pts.end(slice) - 1;
     if (hi < lo)
@@ -259,7 +339,7 @@ bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int6
     }
     else
         s.grids.insert(s.grids.end(), {kAddedTag, frame});
-    commit(bus, scene, track, std::move(s), "POSITION", edit::Coalesce::Yes);
+    commit(bus, scene, track, std::move(s), "MOVE CUT", edit::Coalesce::Yes);
     return true;
 }
 
@@ -278,8 +358,9 @@ bool addPoint(edit::CommandBus& bus, int scene, int track, std::int64_t frame, s
     if (static_cast<std::size_t>(index) < s.colours.size())
         s.colours.insert(s.colours.begin() + index, -1);
     s.grids.insert(s.grids.end(), {kAddedTag, frame});
-    commit(bus, scene, track, std::move(s), "ADD SLICE", edit::Coalesce::No);
-    return true;
+    auto starts = startsOf(pts);
+    starts.insert(starts.begin() + index, frame);
+    return commitStarts(bus, scene, track, std::move(s), starts, frames, "ADD SLICE");
 }
 
 bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int64_t frames)
@@ -288,8 +369,13 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
     if (! canDelete(cur, slice, frames))
         return false;
     const SlicePoints pts = slicePoints(cur, frames);
+    auto starts = startsOf(pts);
+    starts.erase(starts.begin() + slice);
+    const auto& point = pts.point[static_cast<std::size_t>(slice)];
+    if (point.grid >= 0) // a grid of one fewer, its other cuts where they are
+        return commitStarts(bus, scene, track, settingsFor(cur, starts, frames), starts, frames, "MERGE SLICES");
     model::SliceSettings s = cur;
-    const int pair = storedPair(s, pts.point[static_cast<std::size_t>(slice)]);
+    const int pair = storedPair(s, point);
     if (pair < 0)
         return false;
     erasePair(s, pair);
@@ -299,8 +385,7 @@ bool deletePoint(edit::CommandBus& bus, int scene, int track, int slice, std::in
         trimColours(s);
     }
     updateArea(s, s.padOffset.value_or(s.windowOffset), pts.count - 1);
-    commit(bus, scene, track, std::move(s), "DELETE SLICE", edit::Coalesce::No);
-    return true;
+    return commitStarts(bus, scene, track, std::move(s), starts, frames, "MERGE SLICES");
 }
 
 bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t frames)
@@ -343,80 +428,42 @@ bool setSliceColour(edit::CommandBus& bus, int scene, int track, int slice, int 
     return commit(bus, scene, track, std::move(next), "SLICE COLOR", edit::Coalesce::No);
 }
 
-namespace
-{
-template <class Changed>
-void remappedLocks(const model::Project& project, int scene, int track, const SlicePoints& old,
-                   std::span<const std::int64_t> starts, Changed changed)
-{
-    if (starts.empty() || old.count == 0)
-        return;
-    const auto& patterns = project.scenes[static_cast<std::size_t>(scene)].patterns;
-    for (int pattern = 0; pattern < base::kPatterns; ++pattern)
-        for (const auto& lock : patterns[static_cast<std::size_t>(pattern)].locks)
-        {
-            if (lock.track != track || lock.slot != model::LockSlot::Slice || ! std::isfinite(lock.value) ||
-                lock.value < 0 || lock.value >= old.count)
-                continue;
-            const auto frame = old.start(static_cast<int>(lock.value));
-            const auto after = std::upper_bound(starts.begin(), starts.end(), frame);
-            const auto next = std::max<std::ptrdiff_t>(0, after - starts.begin() - 1);
-            if (static_cast<double>(next) != lock.value || starts[static_cast<std::size_t>(next)] != frame)
-                changed(pattern, lock, static_cast<double>(next));
-        }
-}
-} // namespace
-
 int changedSliceLocks(const model::Project& project, int scene, int track, std::span<const std::int64_t> starts,
-                      std::int64_t frames)
+                      std::int64_t frames, std::int64_t reach)
 {
     int count = 0;
-    remappedLocks(project, scene, track, slicePoints(settingsOf(project, scene, track), frames), starts,
+    remappedLocks(project, scene, track, slicePoints(settingsOf(project, scene, track), frames), starts, {.reach = reach},
                   [&](int, const model::StepLock&, double) { ++count; });
     return count;
 }
 
-bool applyGrid(edit::CommandBus& bus, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames)
+bool applyGrid(edit::CommandBus& bus, int scene, int track, std::span<const std::int64_t> starts, std::int64_t frames,
+               std::int64_t reach)
 {
-    if (starts.empty() || starts.size() > static_cast<std::size_t>(kMaxSlices) || starts.front() < 0 ||
-        starts.back() >= frames || std::adjacent_find(starts.begin(), starts.end(), std::greater_equal<>{}) != starts.end())
+    if (! validStarts(starts, frames))
         return false;
     const auto& before = settingsOf(bus.project(), scene, track);
-    const auto old = slicePoints(before, frames);
-    auto next = before;
-    next.gridStart = starts.front();
-    next.gridCount = static_cast<int>(starts.size());
-    next.grids.clear();
-    next.colours.assign(starts.size(), -1);
-    for (int i = 0; i < next.gridCount; ++i)
+    auto next = settingsFor(before, starts, frames, {.reach = reach});
+    return next != before && commitStarts(bus, scene, track, std::move(next), starts, frames, "AUTO SLICE", {.reach = reach});
+}
+
+bool snapToZero(edit::CommandBus& bus, int scene, int track, const dsp::SampleBuffer& buffer)
+{
+    const auto& before = settingsOf(bus.project(), scene, track);
+    const auto pts = slicePoints(before, buffer.frames);
+    const int window = windowFrames(buffer, base::zero::kNearMs);
+    std::vector<std::int64_t> starts;
+    for (int i = 0; i < pts.count; ++i)
     {
-        const auto frame = starts[static_cast<std::size_t>(i)];
-        if (frameOnGrid(next, i, next.gridCount, frames) != frame)
-        {
-            next.grids.push_back(i);
-            next.grids.push_back(frame);
-        }
+        const auto at = pts.start(i);
+        const auto snapped = at > 0 ? nearestZeroCrossing(buffer, at, window) : at;
+        const bool free = (starts.empty() || snapped > starts.back()) && snapped < pts.end(i);
+        starts.push_back(free ? snapped : at); // two cuts never meet on one crossing
     }
-    for (int i = 0; i < old.count; ++i)
-    {
-        const auto at = std::lower_bound(starts.begin(), starts.end(), old.start(i));
-        if (at != starts.end() && *at == old.start(i))
-            next.colours[static_cast<std::size_t>(at - starts.begin())] = colourOverride(before, i);
-    }
-    trimColours(next);
-    updateArea(next, next.padOffset.value_or(next.windowOffset), next.gridCount);
-    if (next == before)
+    if (! validStarts(starts, buffer.frames))
         return false;
-    auto group = std::make_unique<edit::CommandGroup>("AUTO SLICE");
-    group->add(edit::makeSetValue("AUTO SLICE", sliceValue(scene, track), std::move(next), edit::Coalesce::No));
-    remappedLocks(bus.project(), scene, track, old, starts, [&](int pattern, const model::StepLock& lock, double mapped) {
-        if (mapped != lock.value)
-        {
-            const edit::StepAt at {base::SceneIndex{scene}, base::PatternIndex{pattern}, base::TrackIndex{track}, lock.step};
-            group->add(std::make_unique<edit::SetStepLock>(at, lock.slot, edit::SetStepLock::Lock{mapped, lock.change},
-                                                           edit::Coalesce::No));
-        }
-    });
-    return bus.execute(std::move(group));
+    auto next = settingsFor(before, starts, buffer.frames, {.byNumber = true});
+    return next != before &&
+           commitStarts(bus, scene, track, std::move(next), starts, buffer.frames, "SNAP SLICES", {.byNumber = true});
 }
 } // namespace domain::slice

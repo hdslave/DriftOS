@@ -41,6 +41,8 @@ struct SlicePlan
     bool move(std::size_t boundaryIndex, std::int64_t frame);
     bool split(std::size_t slice, std::int64_t frame);
     bool mergePrevious(std::size_t slice);
+    SlicePlan sourceOnly() const; // the file's identity without slices or overview: what a worker needs to read it
+    bool processed() const;       // a slice has an edit that only an export carries out
 };
 
 enum class AfterExport { Files, LoadTrack, MakeKit };
@@ -93,6 +95,10 @@ base::Result<Output> exportSlices(const std::filesystem::path& input, const std:
                                   const Options&, Progress&);
 base::Result<services::library::SampleBufferPtr> auditionSlice(const SlicePlan&, std::size_t slice, bool normalize,
                                                                Progress&);
+// Worker thread: ZERO SNAP in a file (base/ZeroCrossing.h). The zero crossing nearest to `frame` (`direction` 0) or the
+// first at or past it that way (−1, 1), inside [lo, hi]; `frame` itself when there is none. The plan names the file.
+base::Result<std::int64_t> zeroFrame(const SlicePlan&, std::int64_t frame, int direction, std::int64_t lo, std::int64_t hi,
+                                     Progress&);
 base::Result<std::filesystem::path> normalizeCopy(const std::filesystem::path& input, Progress&);
 base::Result<std::vector<double>> parseCuts(std::string_view text);
 } // namespace app::chop
