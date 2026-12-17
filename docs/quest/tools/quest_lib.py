@@ -268,9 +268,9 @@ def frame(w: int, h: int, chapter: str, title: str, caption: str, body: str, css
 <defs>{DEFS}{defs}
 <clipPath id="card"><rect x="1" y="1" width="{w - 2}" height="{h - 2}" rx="26"/></clipPath>
 <linearGradient id="poolfade" gradientUnits="userSpaceOnUse" x1="{n(w * .2)}" y1="0" x2="{w}" y2="{h}">
-  <stop offset="0" stop-color="#000000"/><stop offset="1" stop-color="#ffffff"/>
+  <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>
 </linearGradient>
-<mask id="pool" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="url(#poolfade)"/></mask>
+<mask id="pool" mask-type="alpha" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="{w}" height="{h}"><rect width="{w}" height="{h}" fill="url(#poolfade)"/></mask>
 <clipPath id="inglass"><path d="{sheet}"/></clipPath>
 </defs>
 <style>{BASE_CSS}{css}</style>
