@@ -104,11 +104,11 @@ kbd{font:400 10.5px/1 var(--label);text-transform:uppercase;letter-spacing:.08em
 /* the bar names each chapter by its topic; hovering it (or the arrow button, on any screen) opens
    an index of every chapter with the words to look for. Only opacity and transform animate. */
 .topics{flex:1 1 auto;min-width:0;align-self:stretch;display:flex;align-items:center;gap:4px}
-.chapters{display:flex;gap:1px;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none;min-width:0;overscroll-behavior-x:contain}
+.chapters{display:flex;gap:0;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none;min-width:0;overscroll-behavior-x:contain}
 .chapters::-webkit-scrollbar{display:none}
 .chapters.over{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:22px}
-.chapters a{display:block;padding:8px 10px 7px;border-radius:999px;text-decoration:none;white-space:nowrap;
-  font:600 13.5px/1 var(--body);letter-spacing:.015em;color:var(--muted);transition:color .2s,background-color .2s}
+.chapters a{display:block;padding:8px 7px 7px;border-radius:999px;text-decoration:none;white-space:nowrap;
+  font:600 13px/1 var(--body);letter-spacing:.01em;color:var(--muted);transition:color .2s,background-color .2s}
 .chapters a:hover{color:#fff}
 .chapters a.here{color:var(--void);background:var(--lime)}
 .idx-btn{flex:none;margin-right:auto;display:grid;place-items:center;width:30px;height:30px;padding:0;border-radius:50%;cursor:pointer;color:var(--muted);
@@ -448,7 +448,7 @@ footer p + p{margin-top:8px}
   .side p,.sub-lead,.next{font-size:17px}
   .brand span{display:none}
   .bar > .wrap{gap:10px}
-  .chapters a{padding-inline:8px;font-size:13px}
+  .chapters a{padding-inline:8px}
   .index .wrap{grid-template-columns:1fr;gap:12px}
   .poster{width:min(78%,300px)}
   .stats{grid-template-columns:repeat(2,1fr)}
