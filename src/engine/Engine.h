@@ -468,6 +468,11 @@ private:
 
     EngineConfig config_ {};
     TrackTap* trackTap_ = nullptr;
+    // The unit's LINE IN as the device delivered it (one block late, like every engine input), kept before the
+    // input stage can swap in its limited copy: the network tap's dry INPUT L / R. Null = absent.
+    std::array<const float*, 2> dryLineIn_ {}; // L, R (TrackTap::InputSources)
+    StereoBlock preFilterMaster_ {};
+    bool capturedPreFilter_ = false;
     DrainHook drain_ = nullptr;
     void* drainUser_ = nullptr;
 

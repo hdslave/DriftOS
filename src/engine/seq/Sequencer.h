@@ -340,6 +340,10 @@ private:
 
     bool generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
                       int track) noexcept;
+    // generateStep for a FREE SLIDE track, before the block places the note: `offset` receives its slide (1/48 step).
+    bool slideStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track,
+                   int& offset) noexcept;
+    static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
     bool stepWins(int scene, int track, const PatternData& pattern, const notes::LockSet* locks,
@@ -361,6 +365,7 @@ private:
     std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};
     std::array<std::uint16_t, kScenes> offsetTracks_ {}; // tracks with a nonzero track OFF SET
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
+    std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: GENERATE's FREE SLIDE can time a note off its step
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
@@ -446,5 +451,19 @@ private:
 
     // Keep the optional RANDOM history out of the data used on every block.
     std::array<RandomHalf, kTracks> randomHalf_{};
+    // FREE SLIDE decides a grid point before the block places its note, so every block the note could reach asks for
+    // it again, and a slide looks up to 8 steps either way. A decision is a function of these inputs: keep the last
+    // few per track, one per grid point (more than a block's window holds), so each point is decided once.
+    struct SlideMemo
+    {
+        GenSpec spec {};
+        GenClock clock {};
+        std::uint64_t seed = 0, starts = 0;
+        int phase = -1, span = 0; // phase −1: empty
+        bool stored = false;
+        GenDecision decision {};
+    };
+    static constexpr int kSlideMemos = 8; // a power of two
+    std::array<std::array<SlideMemo, kSlideMemos>, kTracks> slideMemo_ {};
 };
 } // namespace engine::seq

@@ -293,6 +293,11 @@ struct SequencePart
         v.seed = spec.seed;
         v.cell = spec.cell;
         v.cellName = cellName(spec);
+        v.toHits = (spec.dest & engine::seq::kGenToHits) != 0;
+        v.toRotate = (spec.dest & engine::seq::kGenToRotate) != 0;
+        v.toSlide = (spec.dest & engine::seq::kGenToSlide) != 0;
+        v.input = spec.input;
+        v.slide = spec.slide;
 
         v.liveHits = cellHits(spec, effLen, 0);
         return spec;
@@ -342,6 +347,7 @@ struct SequencePart
         genView.liveWoggled = live.woggled;
         genView.hitDelta = model::genRhythm(spec.cell) ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
+        genView.liveSlide = live.slide;
         genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
@@ -401,11 +407,9 @@ struct SequencePart
         {
             const int phase = wheelStart + i;
             const auto clock = cycle.advance(phase);
-            const auto c = spec.woggle == 0 ? engine::seq::GenChaos{}
-                                            : engine::seq::woggleAt(spec, effLen, clock.sixteenth(), seed, starts);
+            // Where each part's hits land once WOGGLE has moved them, SLIDE included.
             for (int part = 0; part < 4; ++part)
-                if (engine::seq::cellHit(spec, cellHits(spec, effLen, c.hitDelta), effLen, spec.rotate + c.rotDelta,
-                                         part, phase, clock, seed, starts, &wheelHalf))
+                if (engine::seq::landAt(spec, part, phase, span, clock, seed, starts, &wheelHalf).hit)
                     genView.partMasks[static_cast<std::size_t>(part)] |= std::uint32_t{1} << i;
             if (engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase, clock, seed, starts,
                                      &baseHalf))

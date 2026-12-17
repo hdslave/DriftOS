@@ -98,8 +98,11 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
     const bool moved = (segMoved_ & track) != 0;
     const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
+    // GENERATE's FREE SLIDE moves a note up to half of the track's own step either way, on top of any OFF SET.
+    const bool offGrid = (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
+    const double slideRoom = offGrid ? 0.5 * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
-    const double early = offset - shift, late = swingRoom + offset;
+    const double early = offset + slideRoom - shift, late = swingRoom + offset + slideRoom;
     long long jLo = 0, jHi = 0;
     if (period > 0.0)
     {
@@ -128,8 +131,16 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const double gridAt = origin + static_cast<double>(k) * g.step;
             const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
+            const auto& spec = generative(w.scene, t);
+            const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
+            const auto clock = GenClock::at(gridAt - w.runStart, g.step);
+            // FREE SLIDE times the note off its step (in 1/48 of the track's own step), so decide the rhythm first.
+            const bool slides = generate && offGrid;
+            int slide = 0;
+            const bool slid = slides && slideStep(c, spec, stored, s - g.start, g.length, clock, t, slide);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
-            const double u = swung + off * kOffsetPpq; // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
+            // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
+            const double u = swung + off * kOffsetPpq + slide * g.step / kOffsetsPerStep;
             double at = u + shift;
             const bool future = at >= hi;
             if (future && (! c.zeroVelocity() || at >= scanHi))
@@ -143,12 +154,9 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             else
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
-            // Only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
-            const auto& spec = generative(w.scene, t);
-            const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
-            const bool play = generate ? generateStep(c, spec, stored, s - g.start, g.length,
-                                                      GenClock::at(gridAt - w.runStart, g.step), t)
-                                       : stored;
+            // Otherwise only evaluate the rhythm for a point in this block or an upcoming zero-velocity fade.
+            const bool play = slides ? slid : generate ? generateStep(c, spec, stored, s - g.start, g.length, clock, t)
+                                                       : stored;
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
                 continue;

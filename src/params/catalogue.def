@@ -619,3 +619,21 @@ APP_PARAM(EnvelopeModAttack, APP_ON(Track, Lfo, envelopeAttack, lfo.envelopeAtta
 APP_PARAM(EnvelopeModHold, APP_ON(Track, Lfo, envelopeHold, lfo.envelopeHold),
     .key = "lfo.envelopeHold", .label = "ENV HOLD", .shortLabel = "HOLD", .group = "MODULATION",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+
+// WOGGLE's patch (appended): the destinations it moves, the value that feeds them, and how SLIDE lands.
+APP_PARAM(SeqGenToHits, APP_ON(Track, GenerativeSettings, toHits, seq.gen.toHits),
+    .key = "seq.gen.toHits", .label = "TO HITS", .shortLabel = "HITS", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenToRotate, APP_ON(Track, GenerativeSettings, toRotate, seq.gen.toRotate),
+    .key = "seq.gen.toRotate", .label = "TO ROTATE", .shortLabel = "ROTATE", .group = "GENERATE",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn,
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenToSlide, APP_ON(Track, GenerativeSettings, toSlide, seq.gen.toSlide),
+    .key = "seq.gen.toSlide", .label = "TO SLIDE", .shortLabel = "SLIDE", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenInput, APP_ON(Track, GenerativeSettings, input, seq.gen.input),
+    .key = "seq.gen.input", .label = "INPUT", .shortLabel = "INPUT", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 1, .enumLabels = kGenInputLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenSlide, APP_ON(Track, GenerativeSettings, slide, seq.gen.slide),
+    .key = "seq.gen.slide", .label = "SLIDE ON", .shortLabel = "SLIDE ON", .group = "GENERATE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 1, .enumLabels = kGenSlideLabels, .scope = ParamScope::Track)

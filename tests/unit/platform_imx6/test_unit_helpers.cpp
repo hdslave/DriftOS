@@ -1,5 +1,6 @@
 // The unit's codec map and conversions, the analog loop's DAC law, the MIDI hardware helpers, the USB-B gadget switch
 // and the IRQ / kthread placement parsers.
+#include "base/threads/ThreadMap.h"
 #include "platform/imx6/io/CodecMap.h"
 #include "platform/imx6/io/IrqPlan.h"
 #include "platform/imx6/io/UnitMidi.h"
@@ -313,11 +314,12 @@ TEST_CASE("imx6 tuning: interrupts are placed by name and number, driver kthread
                        " 63:        700          0          0          0       GIC  spi_imx\n"
                        " 72:        800          0          0          0       GIC  ehci_hcd:usb1\n"
                        " 71:        900          0          0          0       GIC  galcore interrupt service\n"
+                       "150:     322987          0          0          0       GIC  enet\n"
                        "IPI:          0          0          0          0  Timer broadcast interrupts\n"
                        "LOC:     123456     234567     345678     456789  Local timer interrupts\n"
                        "Err:          0\n";
     const auto lines = parseInterrupts(text);
-    REQUIRE(lines.size() == 6);
+    REQUIRE(lines.size() == 7);
     CHECK(lines[0].irq == 34);
     CHECK(lines[0].name == "sdma");
     CHECK(irqCore(lines[0]) == 1);
@@ -327,6 +329,11 @@ TEST_CASE("imx6 tuning: interrupts are placed by name and number, driver kthread
     CHECK(irqCore(lines[4]) == 2);
     CHECK(lines[5].name == "service");
     CHECK(irqCore(lines[5]) == 0);
+    CHECK(lines[6].irq == 150); // as the unit lists it (stock 1.60, 2026-11-19)
+    CHECK(lines[6].name == "enet");
+    CHECK(irqCore(lines[6]) == 2);
+    // The Ethernet interrupt belongs beside the network sender.
+    CHECK(base::threads::unitThreadMap()[base::threads::Role::DriftNet].cores == 1u << kEthernetCore);
 
     // /proc/<pid>/stat: 52 fields on 3.0; rt_priority is field 40, policy 41.
     std::string stat = "812 (subucom_spi0.1) S 2 0 0 0 -1 2216722496";

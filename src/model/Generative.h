@@ -1,7 +1,9 @@
 // Clocked Euclidean rhythm for one track (SEQUENCE's GENERATE mode). The pattern is a Euclidean cell — hits spread
 // across a span, then turned — and one of four related parts of that cell. A second clock, divided from the same
-// transport, samples a chaos value (stepped, slewed, or kicked) that moves the hit count, the rotation and the
-// velocity. Saved with the track. Defaults leave GENERATE off, so a project plays its steps as before.
+// transport, samples a chaos value (stepped, slewed, or kicked). Its destinations are patched one by one: the hit
+// count, the rotation, and SLIDE, which moves each hit from its own step, on the grid or off it. INPUT picks the
+// stepped or the unstepped (woggled) value to feed them; velocity always follows it. Saved with the track. Defaults
+// leave GENERATE off, so a project plays its steps as before, and patch HITS and ROTATE from the woggled value.
 #pragma once
 
 #include "model/Unknown.h"
@@ -25,6 +27,19 @@ enum class GenRoute : std::uint8_t
     Play, // the cell is the rhythm; a programmed step dresses the hit that lands on it
     Gate, // a programmed step plays only when the cell also hits it
     Add   // programmed steps always play; the cell fills the empty ones
+};
+// What feeds WOGGLE's destinations: the slewed and disturbed value (the scope's WOGGLED trace, unstepped) or the raw
+// sample held for each RATE (STEPPED).
+enum class GenInput : std::uint8_t
+{
+    Woggled,
+    Stepped
+};
+// How SLIDE moves a hit: by whole steps (GRID, gridded) or by 1/48 step off the grid (FREE, ungridded).
+enum class GenSlide : std::uint8_t
+{
+    Grid,
+    Free
 };
 
 // What the cell is made of (CELL). EUCLID spreads HITS over LENGTH. The rhythms are traditional timelines, kept as
@@ -91,6 +106,12 @@ struct GenerativeSettings
     GenRoute route = GenRoute::Play;
     int seed = 0; // 0 = one chaos stream shared by every track, new each PLAY; 1–16 = a private stream that repeats
     int cell = kGenCellEuclid; // 0 EUCLID, 1… a rhythm of kGenRhythms, kGenCellRandom = RANDOM
+    // WOGGLE's patch: each destination on its own. Older projects read HITS and ROTATE from the woggled value.
+    bool toHits = true;   // moves HITS
+    bool toRotate = true; // turns the cell (ROTATE)
+    bool toSlide = false; // slides each hit from its own step
+    GenInput input = GenInput::Woggled;
+    GenSlide slide = GenSlide::Grid;
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };

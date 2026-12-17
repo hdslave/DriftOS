@@ -1,5 +1,6 @@
 #include "dsp/Asrc.h"
 
+#include "base/Compiler.h"
 #include "base/simd/F32x4.h"
 #include "dsp/Interp.h"
 
@@ -37,6 +38,63 @@ constexpr Design designOf(AsrcQuality q) noexcept
     case AsrcQuality::LowCpu: break;
     }
     return {4, 0, 0.0};
+}
+
+constexpr int kStandardTaps = designOf(AsrcQuality::Standard).taps;
+constexpr int kHighTaps = designOf(AsrcQuality::High).taps;
+static_assert(kHighTaps <= Asrc::kMaxTaps && kHighTaps % 4 == 0 && kStandardTaps % 4 == 0);
+
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+// ARMv7 NEON always rounds to nearest and flushes denormals to zero; VFP follows the FPSCR. In that mode (FZ set,
+// round to nearest: every DSP thread) a NEON pairwise add gives the bits of the scalar ((l0 + l1) + (l2 + l3)).
+APP_ALWAYS_INLINE bool neonMatchesVfp() noexcept
+{
+    unsigned fpscr;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+    constexpr unsigned kFlushToZero = 1u << 24, kRoundingMode = 3u << 22;
+    return (fpscr & (kFlushToZero | kRoundingMode)) == kFlushToZero;
+}
+#endif
+
+// One output frame of the polyphase path with the tap count known at compile time: the interpolated taps stay in
+// registers across every channel instead of a stack copy re-read per channel. Each lane does the same operations in
+// the same order as the generic loop (interpolate, then from zero add tap × input four lanes at a time, then
+// ((l0 + l1) + (l2 + l3))), so the output is bit-identical to it. `paired`: that last sum as two NEON pairwise adds
+// on ARMv7 (only where neonMatchesVfp(), so the bits stay those of the scalar sum).
+template <int kTaps>
+APP_ALWAYS_INLINE void polyphaseFrame(const float* h0, float a, const float* const* in, float* const* out, int channels,
+                                      std::ptrdiff_t at, int i, [[maybe_unused]] bool paired) noexcept
+{
+    using base::simd::F32x4;
+    constexpr int kVectors = kTaps / 4;
+    const F32x4 va = F32x4::splat(a);
+    F32x4 h[kVectors];
+#pragma GCC unroll 8
+    for (int j = 0; j < kVectors; ++j)
+    {
+        const F32x4 c0 = F32x4::load(h0 + 4 * j);
+        h[j] = c0 + va * (F32x4::load(h0 + kTaps + 4 * j) - c0);
+    }
+    for (int c = 0; c < channels; ++c)
+    {
+        float* const o = out[c];
+        if (o == nullptr)
+            continue;
+        const float* x = in[c] + at;
+        F32x4 acc = F32x4::zero();
+#pragma GCC unroll 8
+        for (int j = 0; j < kVectors; ++j, x += 4) // a walking pointer: post-increment loads on NEON
+            acc = acc + h[j] * F32x4::load(x);
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        if (paired)
+        {
+            const float32x2_t p = vpadd_f32(vget_low_f32(acc.v), vget_high_f32(acc.v)); // l0 + l1, l2 + l3
+            vst1_lane_f32(o + i, vpadd_f32(p, p), 0);
+            continue;
+        }
+#endif
+        o[i] = horizontalSum(acc);
+    }
 }
 } // namespace
 
@@ -154,6 +212,11 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
     else
     {
         const int phaseBits = t.phaseBits();
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        const bool paired = neonMatchesVfp();
+#else
+        constexpr bool paired = false;
+#endif
         alignas(16) float h[kMaxTaps];
         for (int i = 0; i < n; ++i)
         {
@@ -162,6 +225,16 @@ int Asrc::process(const float* const* in, float* const* out, int channels, int n
             const auto p = static_cast<int>(frac >> (32 - phaseBits));
             const float a = static_cast<float>(frac << phaseBits) * (1.0f / 4294967296.0f);
             const float* h0 = t.phase(p);
+            if (taps == kHighTaps || taps == kStandardTaps)
+            {
+                if (taps == kHighTaps)
+                    polyphaseFrame<kHighTaps>(h0, a, in, out, channels, k - centre, i, paired);
+                else
+                    polyphaseFrame<kStandardTaps>(h0, a, in, out, channels, k - centre, i, paired);
+                s += delta;
+                pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
+                continue;
+            }
             const float* h1 = h0 + taps;
             const F32x4 va = F32x4::splat(a);
             for (int j = 0; j < taps; j += 4)

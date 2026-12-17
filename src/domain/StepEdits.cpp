@@ -127,6 +127,32 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
     return n;
 }
 
+namespace
+{
+// FREE SLIDE: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own timing,
+// else the track's) plus `slide` (1/48 of a 1/16), within ±47. A lock keeps the result; so does a zero that must
+// stand in for a track OFF SET. True when the step changed.
+bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slide)
+{
+    constexpr int kMaxOffset = model::musictime::kMaxOffset;
+    auto& c = p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(s)];
+    const auto* lock = p.lock(s, track, model::LockSlot::Offset);
+    const int own = lock != nullptr ? static_cast<int>(std::lround(lock->value))
+                    : c.offset != 0 ? c.offset
+                                    : trackOffset;
+    const int at = std::clamp(own + static_cast<int>(std::lround(slide)), -kMaxOffset, kMaxOffset);
+    if (at == own)
+        return false;
+    if (lock != nullptr || (at == 0 && trackOffset != 0))
+        p.setLock(model::StepLock {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(track),
+                                   model::LockSlot::Offset, static_cast<double>(at),
+                                   lock != nullptr ? lock->change : model::LockChange::Revert});
+    else
+        c.offset = static_cast<std::int8_t>(at);
+    return true;
+}
+} // namespace
+
 int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps)
 {
     const int scene = at.scene & (base::kScenes - 1);
@@ -139,6 +165,13 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
     const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset);
+    const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
+    // A FREE SLIDE counts 1/48 of the track's own step. A step's OFF SET counts 1/48 of a 1/16.
+    const double slideScale =
+        model::trackloop::ownGrid(length, loop, now.loops.rate[track])
+            ? model::trackloop::gridOf(length, loop.start, loop.length, now.loops.rate[track], now.loops.reset).step /
+                  model::musictime::kQuartersPerStep
+            : 1.0;
     model::Pattern next = now;
     base::StepMask clear;
     int changed = 0;
@@ -172,7 +205,10 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                               model::LockSlot::RetriggerCount, static_cast<double>(d.burst),
                                               model::LockChange::Revert});
             ++changed;
+            bakeSlide(next, s, static_cast<int>(track), trackOffset, d.offset * slideScale);
         }
+        else if (d.offset != 0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, d.offset * slideScale))
+            ++changed;
     }
     if (clear.any())
         std::erase_if(next.locks, [&](const model::StepLock& l) {

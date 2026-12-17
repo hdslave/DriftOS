@@ -296,6 +296,66 @@ TEST_CASE("GENERATE accepts touches at the enlarged edges and leaves gaps inacti
     CHECK(sh.current().id == "track.sequence");
 }
 
+TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT and SLIDE grid",
+          "[snapshot][generative]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    const auto scope = sh.state().trackScope();
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    auto shows = [&](std::string_view label)
+    {
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == label)
+                return true;
+        return false;
+    };
+    auto touch = [&](float x, float y)
+    {
+        tap(sh, x, y, fx.now + 100);
+        fx.settle();
+    };
+    auto get = [&](const char* key) { return fx.values.get(key, scope); };
+
+    touch(840, 460); // add Woggle alone
+    REQUIRE(shows("BURST"));
+    CHECK(shows("SLIDE"));
+    CHECK(shows("GRID"));
+    CHECK(shows("WOGGLED"));
+    CHECK(get("seq.gen.toHits") == 1);
+    CHECK(get("seq.gen.toRotate") == 1);
+    CHECK(get("seq.gen.toSlide") == 0);
+
+    touch(1120, 406); // SLIDE jack
+    CHECK(get("seq.gen.toSlide") == 1);
+    touch(1120, 298); // HITS jack
+    CHECK(get("seq.gen.toHits") == 0);
+    touch(1120, 352); // ROTATE jack
+    CHECK(get("seq.gen.toRotate") == 0);
+    touch(1210, 406); // GRID / FREE switch
+    CHECK(get("seq.gen.slide") == 1);
+    CHECK(shows("FREE"));
+    touch(880, 484); // INPUT tile
+    CHECK(get("seq.gen.input") == 1);
+    CHECK(get("seq.gen.seed") == 0);
+    snapshot::writePpm(snapshot::render(fx.dl), APP_ARTIFACT_DIR "/generate-screen-woggle-patch.ppm");
+
+    touch(1120, 272); // gap between CLOSE and the HITS jack
+    touch(1120, 328); // gap between the HITS and ROTATE jacks
+    touch(1176, 406); // gap between the SLIDE jack and its switch
+    CHECK(get("seq.gen.toHits") == 0);
+    CHECK(get("seq.gen.toRotate") == 0);
+    CHECK(get("seq.gen.toSlide") == 1);
+    CHECK(get("seq.gen.slide") == 1);
+    touch(1210, 406);
+    touch(880, 484);
+    CHECK(get("seq.gen.slide") == 0);
+    CHECK(get("seq.gen.input") == 0);
+}
+
 TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive controls", "[snapshot][generative]")
 {
     snapshot::ShellFixture fx(false);

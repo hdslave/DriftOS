@@ -3,6 +3,7 @@
 
 #include "base/simd/F32x4.h"
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -24,12 +25,20 @@ APP_ALWAYS_INLINE void storeS24BETransposed(std::byte* dst, std::size_t stride, 
             const uint8x8_t second = {6, 5, 4, 14, 13, 12, 22, 21};
             const uint8x8_t tails = {16, 26, 25, 24, 20, 30, 29, 28};
             const auto ends = vreinterpret_u32_u8(vtbl4_u8(table, tails));
-            const auto a = vget_lane_u32(ends, 0);
-            const auto b = vget_lane_u32(ends, 1);
             vst1_u8(reinterpret_cast<std::uint8_t*>(out), vtbl4_u8(table, first));
             vst1_u8(reinterpret_cast<std::uint8_t*>(out + stride), vtbl4_u8(table, second));
+#if defined(__arm__)
+            // Straight from the vector register, at any address. Through a
+            // core register the Cortex-A9 waits for its vector unit each time.
+            asm("vst1.32 {%P1[0]}, [%2]" : "=m"(*reinterpret_cast<std::array<std::byte, 4>*>(out + 8)) : "w"(ends), "r"(out + 8));
+            asm("vst1.32 {%P1[1]}, [%2]" : "=m"(*reinterpret_cast<std::array<std::byte, 4>*>(out + stride + 8))
+                : "w"(ends), "r"(out + stride + 8));
+#else
+            const auto a = vget_lane_u32(ends, 0);
+            const auto b = vget_lane_u32(ends, 1);
             std::memcpy(out + 8, &a, 4);
             std::memcpy(out + stride + 8, &b, 4);
+#endif
         };
         uint8x8x4_t lo, hi;
         for (int c = 0; c < 4; ++c)

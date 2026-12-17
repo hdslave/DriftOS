@@ -790,6 +790,8 @@ void Engine::stepInputs() noexcept
     for (int c = 0; c < kInputs; ++c)
         b.inputs[static_cast<std::size_t>(c)] =
             inPresentReady_[static_cast<std::size_t>(c)] ? (*inReady_)[static_cast<std::size_t>(c)].data() : nullptr;
+    // Before SamplingStage::input: its limiter replaces a shaped channel's pointer with a processed copy.
+    dryLineIn_ = {b.inputs[model::input::kInLineL], b.inputs[model::input::kInLineR]};
     sampling_.input(b);
     if (inputTapUsers_.load(std::memory_order_relaxed) > 0) // AUDIO INPUT BPM, AUDIO IN sync
     {
@@ -1203,6 +1205,10 @@ void Engine::stepMaster() noexcept
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
     // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
     afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
+    // Snapshot before the in-place analog insert only when the network needs it. In 8CH the master is never filtered.
+    capturedPreFilter_ = ! afsOnMain12_ && trackTap_ && trackTap_->wantsPreFilter();
+    if (capturedPreFilter_)
+        preFilterMaster_ = b.master;
     if (! afsOnMain12_)
         afs_.processMaster(b);
     masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
@@ -1227,7 +1233,14 @@ void Engine::stepTaps() noexcept
     {
         bool silent = false;
         const float* gain = outputs_.router().muteAllGains(silent);
-        trackTap_->capture(b.track, silent ? 0 : mixer_.stripOutputMask(), gain);
+        const auto& master = capturedPreFilter_ ? preFilterMaster_ : b.master;
+        const auto& wet = mixer_.sendReturn();
+        const TrackTap::BusSources buses = silent ? TrackTap::BusSources{} : TrackTap::BusSources{
+            master.l, master.r, mixer_.sendReturnActive() ? wet.l : nullptr, mixer_.sendReturnActive() ? wet.r : nullptr,
+            outputs_.phonesTap(0), outputs_.phonesTap(1)};
+        // INPUT L / R: dry and never muted (an input, not an output). Read in stepInputs, one engine block late.
+        static_assert(std::tuple_size_v<decltype(dryLineIn_)> == TrackTap::kInputChannels);
+        trackTap_->capture(b.track, silent ? 0 : mixer_.stripOutputMask(), gain, buses, dryLineIn_);
     }
     afs_.routeOutputs(b);
     afs_.endBlock();

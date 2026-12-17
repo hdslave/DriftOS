@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstring>
+#include <utility>
 
 namespace app::driftnet
 {
@@ -42,10 +43,10 @@ std::optional<base::os::Ipv4> destination(std::string_view text) noexcept
     return ip;
 }
 
-Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first) noexcept
+namespace
 {
-    Packet pkt;
+void header(Packet& pkt, unsigned type, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc, bool first) noexcept
+{
     std::size_t pos = 0;
     const auto put = [&](std::uint32_t value, int bytes)
     {
@@ -53,12 +54,17 @@ Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_
             pkt[pos++] = static_cast<std::byte>((value >> (8 * --bytes)) & 255u);
     };
     put(0x80, 1);
-    put(first ? 0xe0 : 0x60, 1);
+    put((first ? 0x80u : 0u) | type, 1);
     put(seq, 2);
     put(timestamp, 4);
     put(ssrc, 4);
+}
+
+// `frames` (a multiple of four) of `channels` rows as interleaved L24.
+void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows, int channels, int frames) noexcept
+{
     using namespace base::simd;
-    static_assert(kFrames % 4 == 0 && kChannels % 4 == 0);
+    static_assert(kFrames % 4 == 0 && base::kBlockFrames % 16 == 0 && kChannels % 4 == 0);
     const auto one = F32x4::splat(1.0f);
     const auto zero = I32x4::splat(0);
     const auto lo = F32x4::splat(-1.0f);
@@ -69,42 +75,132 @@ Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_
     // Keep the sign separate so that -1 maps to -8388608 exactly.
     // Finish four strips before loading the next four. This keeps the
     // transpose in registers on the unit's 32-bit NEON backend.
-    for (int c = 0; c < kChannels; c += 4)
-        for (int i = 0; i < kFrames; i += 4)
+    // The six-channel packet uses two overlapping four-column stores.
+    // The second writes the same middle two channels and ends at byte 876.
+    for (int c : {0, channels - 4})
+        for (int i = 0; i < frames; i += 4)
         {
             I32x4 cols[4];
             for (int k = 0; k < 4; ++k)
             {
-                const auto x = F32x4::load(audio[flow * kChannels + c + k].data() + i);
+                const auto x = F32x4::load(rows[static_cast<std::size_t>(c + k)] + i);
                 const auto finite = lessThan(bitsOf(abs(x)), I32x4::splat(0x7f800000));
                 const auto safe = select(finite, clamp(x, lo, hi), F32x4::zero());
                 const auto magnitude = bitsOf(abs(safe) + one) - bitsOf(one);
                 cols[k] = select(lessThan(bitsOf(safe), zero), zero - magnitude, magnitude);
             }
-            storeS24BETransposed(pkt.data() + pos + (i * kChannels + c) * 3, kChannels * 3, cols);
+            storeS24BETransposed(out + (i * channels + c) * 3, channels * 3, cols);
         }
+}
+} // namespace
+
+Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
+              bool first, Layout layout) noexcept
+{
+    const bool stereo = layout != Layout::Mono;
+    Packet pkt;
+    header(pkt, payloadType(layout), seq, timestamp, ssrc, first);
+    const int channels = width(flow, stereo);
+    std::array<const float*, kChannels> rows {};
+    for (int c = 0; c < channels; ++c)
+        rows[static_cast<std::size_t>(c)] = audio[static_cast<std::size_t>(firstChannel(flow) + c)].data();
+    encodeRows(pkt.data() + 12, rows, channels, kFrames);
+    if (channels < kChannels)
+        std::fill(pkt.begin() + packetBytes(flow, stereo), pkt.end(), std::byte{});
     return pkt;
 }
 
-Converter::Converter(int period)
+Packet encode(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
+              bool first) noexcept
 {
-    table_.build(dsp::AsrcQuality::Standard);
+    Packet pkt;
+    header(pkt, payloadType(Layout::Native), seq, timestamp, ssrc, first);
+    const int row = firstChannel(flow);
+    auto* out = pkt.data() + 12;
+    for (const auto& part : audio)
+    {
+        if (part.frames == 0)
+            continue;
+        constexpr std::uint64_t kAll = (1u << kChannels) - 1;
+        const auto bytes = static_cast<std::size_t>(part.frames) * kChannels * 3;
+        if (((part.block->present >> row) & kAll) == 0)
+            std::fill_n(out, bytes, std::byte{}); // four silent tracks
+        else
+        {
+            std::array<const float*, kChannels> rows;
+            for (int c = 0; c < kChannels; ++c)
+                rows[static_cast<std::size_t>(c)] = part.block->row(row + c) + part.offset;
+            encodeRows(out, rows, kChannels, part.frames);
+        }
+        out += bytes;
+    }
+    return pkt;
+}
+
+RepairPacket repairPacket(std::span<const Packet> tick, const SendOrder& order) noexcept
+{
+    constexpr std::size_t kWords = (std::tuple_size_v<RepairPacket> - kRepairHeader) / sizeof(std::uint32_t);
+    static_assert(std::tuple_size_v<Packet> == 12 + kWords * sizeof(std::uint32_t));
+    RepairPacket out {};
+    std::array<std::uint32_t, kWords> sum {};
+    unsigned covers = 0;
+    for (std::size_t p = 0; p < tick.size(); ++p)
+    {
+        const auto* from = tick[p].data() + 12;
+        for (std::size_t w = 0; w < kWords; ++w)
+        {
+            std::uint32_t word;
+            std::memcpy(&word, from + w * sizeof word, sizeof word);
+            sum[w] ^= word;
+        }
+        covers |= 1u << order.flow[p];
+        if (order.flow[p] == 0) // its marker, sequence number, timestamp and SSRC
+            std::copy_n(tick[p].begin(), 12, out.begin());
+    }
+    out[1] = (out[1] & std::byte {0x80}) | static_cast<std::byte>(kRepairPayloadType);
+    out[8] ^= static_cast<std::byte>(kRepairSsrcTag >> 24);
+    out[12] = static_cast<std::byte>(covers);
+    std::memcpy(out.data() + kRepairHeader, sum.data(), sizeof sum);
+    return out;
+}
+
+Converter::Converter(int period, bool buses, bool stereo)
+{
+    // Only the session's rows: 16 + 6 mono, 32 + 8 stereo.
+    const auto use = [this](int first, int count)
+    {
+        for (int c = first; c < first + count; ++c)
+            used_[channels_++] = static_cast<std::uint8_t>(c);
+    };
+    use(0, stereo ? engine::TrackTap::kTrackRows : base::kTracks);
+    if (buses)
+        use(engine::TrackTap::kBusBase, kBusChannels + (stereo ? engine::TrackTap::kInputChannels : 0));
+    table_.build(kQuality, kCutoff); // see kQuality
     asrc_.prepare(table_, kStep);
-    // One device burst plus a block of scheduling margin. The mean
-    // pre-read depth is half a burst below the high-water mark.
+    // One device burst plus a block of scheduling margin. SourceClock
+    // counts the audio made since the last arrival, so the loop holds the
+    // queue at its high-water mark and needs no allowance for bursts. The margin
+    // was set with the 16-tap table, which reads 9 frames ahead. A longer
+    // filter keeps that margin and adds its extra lookahead as delay
+    // (32 taps: 8 frames, 0.18 ms).
+    constexpr int kTunedLookahead = 9;
     const int burst = std::clamp(period, base::kBlockFrames, base::kMaxDevicePeriod);
-    prime_ = burst + base::kBlockFrames;
+    prime_ = burst + base::kBlockFrames + table_.lookahead() - kTunedLookahead;
     audio::bridge::DriftTuning tuning;
-    tuning.minBurst = (prime_ - burst * 0.5) / kStep - kFrames;
+    // The line ignores how late blocks arrive and are seen. Leave room for it.
+    target_ = (prime_ + kArrivalSlack) / kStep;
+    tuning.minBurst = target_ - kFrames;
     tuning.jitterSeconds = 0;
+    tuning.alpha = 1.0 / 256.0; // the line moves in small steps, a few times a second
     drift_.reset(kFrames, kRate, false, 0.0, tuning);
 }
 
 void Converter::reset() noexcept
 {
     asrc_.reset(kStep);
-    drift_.rearm();
-    observation_ = -1.0;
+    drift_.rearm(); // keeps the clock offset it has found
+    source_.reset();
+    placed_ = false;
     begin_ = fill_ = 0;
     started_ = haveBlock_ = false;
     ++resets_;
@@ -118,21 +214,32 @@ void Converter::append(const engine::TrackTap::Block& block) noexcept
         reset(); // never splice opposite sides of an overrun through the filter
     haveBlock_ = true;
     next_ = block.index + 1;
+    appended_ += base::kBlockFrames;
     // Slide the window only when the next append reaches the physical end.
     // Keep the filter history contiguous with the remaining unread frames.
     const int live = table_.history() + fill_;
     if (begin_ + live + base::kBlockFrames > kCapacity)
     {
-        for (auto& channel : fifo_)
-            std::memmove(channel.data(), channel.data() + begin_, static_cast<std::size_t>(live) * sizeof(float));
+        for (int i = 0; i < channels_; ++i)
+        {
+            auto& row = fifo_[used_[i]];
+            std::memmove(row.data(), row.data() + begin_, static_cast<std::size_t>(live) * sizeof(float));
+        }
         begin_ = 0;
     }
-    for (std::size_t c = 0; c < fifo_.size(); ++c)
-        std::copy_n(block.samples[c].data(), base::kBlockFrames, fifo_[c].data() + begin_ + live);
+    for (int i = 0; i < channels_; ++i)
+        std::copy_n(block.row(used_[i]), base::kBlockFrames, fifo_[used_[i]].data() + begin_ + live);
     fill_ += base::kBlockFrames;
 }
 
-bool Converter::render(Audio& out, int aheadNs) noexcept
+void Converter::observe(std::int64_t nowNs) noexcept
+{
+    if (appended_ != observed_)
+        source_.arrived(appended_, nowNs);
+    observed_ = appended_;
+}
+
+bool Converter::render(Audio& out, std::int64_t tickNs) noexcept
 {
     if (! started_ && fill_ < prime_)
         return false;
@@ -145,27 +252,121 @@ bool Converter::render(Audio& out, int aheadNs) noexcept
         fill_ -= excess * base::kBlockFrames;
         trimmed_ += static_cast<unsigned>(excess);
     }
-    // Project an early observation to the usual preparation time. Keep
-    // the first observation across retries. Measuring only after a new
-    // block arrives hides low fills and drives the converter too fast.
-    if (observation_ < 0.0)
-        observation_ = fill_ / kStep + aheadNs * (kRate * 1e-9);
-    if (fill_ < asrc_.framesNeeded(kFrames, kStep * 1.001))
+    if (fill_ < asrc_.framesNeeded(kFrames, kStep * kFastest))
         return false;
-    const double step = kStep * (1.0 + drift_.update(observation_));
-    observation_ = -1.0;
-    started_ = true;
-    std::array<const float*, base::kTracks> in;
-    std::array<float*, base::kTracks> dst;
-    for (std::size_t c = 0; c < fifo_.size(); ++c)
+    // Play at the last known rate until the source's timeline is settled.
+    // The queue then starts up to a millisecond or a block over its target.
+    // Let that go at 100 ppm, far too slowly to hear, instead of handing the
+    // loop an error it would answer with a pitch bend.
+    double glide = 0.0;
+    if (source_.settled())
     {
-        in[c] = fifo_[c].data() + begin_ + table_.history();
-        dst[c] = out[c].data();
+        const double queued = source_.ahead(appended_ - fill_, tickNs) / kStep;
+        if (! placed_)
+            offset_ = queued - target_;
+        placed_ = true;
+        // Take the same step in the rate and in the expected queue, so the
+        // loop sees no error and does not mistake the glide for clock drift.
+        glide = std::clamp(offset_, -kGlide, kGlide);
+        offset_ -= glide;
+        (void) drift_.update(queued - offset_);
     }
-    const int used = asrc_.process(in.data(), dst.data(), base::kTracks, kFrames, step);
+    const double step = kStep * (1.0 + drift_.correction() + glide / kFrames);
+    started_ = true;
+    std::array<const float*, kTotal> in;
+    std::array<float*, kTotal> dst;
+    for (int i = 0; i < channels_; ++i)
+    {
+        in[i] = fifo_[used_[i]].data() + begin_ + table_.history();
+        dst[i] = out[used_[i]].data();
+    }
+    const int used = asrc_.process(in.data(), dst.data(), channels_, kFrames, step);
     begin_ += used;
     fill_ -= used;
     return true;
+}
+
+Packer::Packer(int period) noexcept
+    : spread_(std::clamp(period, base::kBlockFrames, base::kMaxDevicePeriod) - base::kBlockFrames)
+{
+}
+
+void Packer::reset() noexcept
+{
+    source_.reset();
+    done_ += std::exchange(count_, 0u);
+    begin_ = fill_ = 0;
+    haveBlock_ = false;
+    ++resets_;
+}
+
+void Packer::append(const engine::TrackTap::Block& block) noexcept
+{
+    if ((haveBlock_ && next_ != block.index) || count_ == kHeld)
+        reset(); // never join the two sides of a lost block
+    haveBlock_ = true;
+    next_ = block.index + 1;
+    if (count_ == 0)
+        oldest_ = 0;
+    held_[(oldest_ + count_++) % kHeld] = &block;
+    fill_ += base::kBlockFrames;
+    appended_ += base::kBlockFrames;
+}
+
+void Packer::observe(std::int64_t nowNs) noexcept
+{
+    if (appended_ != observed_)
+    {
+        source_.arrived(appended_, nowNs);
+        arrivedNs_ = nowNs;
+    }
+    observed_ = appended_;
+}
+
+bool Packer::next(Slices& out, std::int64_t nowNs) noexcept
+{
+    if (fill_ < kFrames)
+        return false;
+    if (spread_ > 0 && source_.settled() && source_.ahead(appended_ - fill_ + kFrames, nowNs) < spread_)
+        return false;
+    static_assert(kFrames <= base::kBlockFrames);
+    int left = kFrames;
+    for (auto& part : out)
+    {
+        part = {left > 0 ? held_[oldest_] : nullptr, begin_, std::min(left, base::kBlockFrames - begin_)};
+        if (left == 0)
+            break;
+        left -= part.frames;
+        begin_ += part.frames;
+        if (begin_ == base::kBlockFrames)
+        {
+            begin_ = 0;
+            oldest_ = (oldest_ + 1) % kHeld;
+            --count_;
+            ++done_;
+        }
+    }
+    fill_ -= kFrames;
+    return true;
+}
+
+std::int64_t Packer::wakeAt(std::int64_t nowNs) const noexcept
+{
+    // A 64-frame block every 1.45 ms needs one wake, not two.
+    constexpr std::int64_t kPoll = 150'000, kLongest = 2'000'000, kIdle = 1'000'000;
+    // The engine has stopped. Do not poll fast for a block that may never come.
+    const auto overdue = static_cast<std::int64_t>(SourceClock::nsFor(2.0 * (spread_ + base::kBlockFrames)));
+    if (nowNs - arrivedNs_ > 20'000'000 + overdue)
+        return nowNs + kIdle;
+    if (! source_.settled())
+        return nowNs + kPoll;
+    // Either the next packet is waiting for its turn, or for the next device
+    // period. Both lie on the engine's timeline. A late block is polled for.
+    const double frames = fill_ >= kFrames
+                              ? spread_ - source_.ahead(appended_ - fill_ + kFrames, nowNs)
+                              : spread_ + base::kBlockFrames - source_.ahead(appended_, nowNs);
+    const auto ns = static_cast<std::int64_t>(SourceClock::nsFor(std::clamp(frames, 0.0, 1000.0))) + 30'000;
+    return nowNs + std::clamp(ns, kPoll, kLongest);
 }
 
 base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::string_view to,
@@ -199,9 +400,9 @@ base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::strin
     socket_ = std::move(socket.value());
     // Trim the tap only after the route is usable, before the sole
     // consumer starts. Failed address/port checks cost no audio copies.
-    tap.activate();
+    tap.activate(buses_, layout_ != Layout::Mono);
     auto thread = base::threads::spawn(
-        map, base::threads::Role::DriftNet, [this] { run(); }, "driftnet",
+        map, base::threads::Role::DriftNet, [this] { layout_ == Layout::Native ? runNative() : run(); }, "driftnet",
         [this](const base::os::Applied& applied) { applied_ = applied; });
     if (! thread)
     {
@@ -209,8 +410,12 @@ base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::strin
         return thread.error();
     }
     thread_ = std::move(thread.value());
-    APP_LOG_INFO("driftnet", "%s:5004/5006, L24/48000/8 x 2, %s", dest_.text().c_str(),
-                 taiOffset_ ? "requires externally PTP-disciplined UTC" : "local clock");
+    const bool stereo = layout_ != Layout::Mono, native = layout_ == Layout::Native;
+    APP_LOG_INFO("driftnet", "%s:5004/5006%s%s, L24/%d, %s tracks (PT %u), %s", dest_.text().c_str(),
+                 stereo ? "/5010/5012" : "", buses_ ? "/5008" : "", native ? static_cast<int>(base::kEngineRate) : kRate,
+                 stereo ? "stereo" : "mono", payloadType(layout_),
+                 native       ? "engine clock"
+                 : taiOffset_ ? "requires externally PTP-disciplined UTC" : "local clock");
     return {};
 }
 
@@ -221,22 +426,114 @@ Sender::~Sender()
         return;
     thread_.join();
     APP_LOG_INFO("driftnet", "clock=%s prepared_early=%llu",
-                 taiOffset_ ? "external UTC" : rawClock_ ? "raw" : "monotonic fallback",
+                 packer_ ? "audio engine" : taiOffset_ ? "external UTC" : rawClock_ ? "raw" : "monotonic fallback",
                  static_cast<unsigned long long>(preparedEarly_));
     APP_LOG_INFO("driftnet", "realtime=%d priority=%d pinned=%d send_late_us p99=%llu p999=%llu max=%llu",
                  applied_.realtime, applied_.priority, applied_.pinned,
                  static_cast<unsigned long long>(lateness_.percentileUs(990)),
                  static_cast<unsigned long long>(lateness_.percentileUs(999)),
                  static_cast<unsigned long long>(lateness_.maxUs()));
-    APP_LOG_INFO("driftnet", "packet pairs=%llu send errors=%llu dropped blocks=%u resets=%u trimmed=%llu rebases=%llu",
-                 static_cast<unsigned long long>(pairs_), static_cast<unsigned long long>(errors_),
+    APP_LOG_INFO("driftnet", "payload type=%u buses=%s repair=%s ticks=%llu packets=%llu sends=%llu send errors=%llu",
+                 payloadType(layout_), buses_ ? "on" : "off", repair_.load(std::memory_order_relaxed) ? "on" : "off", static_cast<unsigned long long>(pairs_),
+                 static_cast<unsigned long long>(packets_), static_cast<unsigned long long>(batches_),
+                 static_cast<unsigned long long>(errors_));
+    APP_LOG_INFO("driftnet", "dropped blocks=%u resets=%u trimmed=%llu rebases=%llu",
                  tap.dropped() - droppedAtStart_,
-                 converter_.resets(), static_cast<unsigned long long>(trimmed_ + converter_.trimmed()),
+                 converter_ ? converter_->resets() : packer_->resets(),
+                 static_cast<unsigned long long>(trimmed_ + (converter_ ? converter_->trimmed() : 0)),
                  static_cast<unsigned long long>(rebases_));
+}
+
+unsigned Sender::send(std::span<const base::os::Outgoing> batch) noexcept
+{
+    std::array<bool, kFlows + 1> ok {};
+    socket_.sendBatch(dest_, batch, std::span(ok).first(batch.size()));
+    unsigned failed = 0;
+    for (std::size_t i = 0; i < batch.size(); ++i)
+    {
+        health_.observe(ok[i]);
+        failed += ok[i] ? 0 : 1;
+    }
+    errors_ += failed;
+    packets_ += batch.size();
+    ++batches_;
+    return failed;
+}
+
+// No clock of its own: a block leaves as soon as it is seen.
+void Sender::runNative() noexcept
+{
+    const auto order = sendOrder(buses_, true);
+    auto ssrc = static_cast<std::uint32_t>(base::os::monotonicNs()) ^ (socket_.localPort() * 65537u);
+    auto seq = static_cast<std::uint16_t>(ssrc);
+    std::uint32_t timestamp = 0;
+    bool first = true;
+    unsigned resets = 0;
+    std::uint32_t held = 0; // blocks the packer reads in place
+    while (! stop_.load(std::memory_order_acquire))
+    {
+        while (const auto* block = tap.peek(held))
+        {
+            packer_->append(*block);
+            ++held;
+        }
+        auto now = base::os::monotonicNs();
+        packer_->observe(now);
+        if (packer_->stale())
+        {
+            packer_->reset();
+            ++trimmed_;
+        }
+        if (resets != packer_->resets())
+        {
+            // Audio was lost. A new session restarts the Mac cleanly.
+            resets = packer_->resets();
+            ++ssrc;
+            first = true;
+        }
+        const auto handBack = [&]
+        {
+            const auto done = packer_->release();
+            held -= done;
+            tap.release(done);
+        };
+        Slices audio;
+        while (packer_->next(audio, now))
+        {
+            std::array<Packet, kFlows> packets;
+            RepairPacket repair;
+            std::array<base::os::Outgoing, kFlows + 1> batch;
+            for (unsigned i = 0; i < order.count; ++i)
+            {
+                const auto f = order.flow[i];
+                packets[i] = encode(audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
+                batch[i] = {static_cast<std::uint16_t>(kPort + 2 * f),
+                            std::span<const std::byte>(packets[i]).first(packetBytes(f, true))};
+            }
+            handBack(); // before the network: the engine may need the slot
+            const bool covered = repair_.load(std::memory_order_relaxed);
+            if (covered)
+            {
+                repair = repairPacket(std::span(packets).first(order.count), order);
+                batch[order.count] = {static_cast<std::uint16_t>(kPort + 2 * kRepairFlow), repair};
+            }
+            send(std::span(batch).first(order.count + (covered ? 1 : 0)));
+            const auto sent = base::os::monotonicNs();
+            lateness_.add(sent - now); // from seeing the block to handing its packet over
+            first = false;
+            timestamp += kFrames;
+            ++seq;
+            ++pairs_;
+        }
+        handBack(); // after a reset
+        now = base::os::monotonicNs();
+        base::os::sleepUntilNs(packer_->wakeAt(now));
+    }
 }
 
 void Sender::run() noexcept
 {
+    const bool stereo = layout_ != Layout::Mono;
     constexpr auto ms = PacketClock::kPeriod;
     // A direct link follows the local oscillator. Linux may slew its
     // monotonic timer along with UTC, but the codec keeps sampling.
@@ -280,13 +577,15 @@ void Sender::run() noexcept
     {
         // A stale backlog would take seconds to drain through a ppm servo.
         lateness_.add(-remaining);
-        trimmed_ += tap.trim(converter_.primeBlocks());
-        converter_.reset();
+        trimmed_ += tap.trim(converter_->primeBlocks());
+        converter_->reset();
         schedule.anchor(clock());
         ++ssrc;
         first = true;
     };
-    const auto append = [this](const auto& b) { converter_.append(b); };
+    const auto append = [this](const auto& b) { converter_->append(b); };
+    const auto order = sendOrder(buses_, stereo);
+    static_assert(kFlows <= base::os::UdpSocket::kMaxBatch);
     while (! stop_.load(std::memory_order_acquire))
     {
         const auto deadline = schedule.deadline();
@@ -299,32 +598,33 @@ void Sender::run() noexcept
             restart(wait > ms ? wait : remainingAudio);
             continue;
         }
-        const auto ahead = schedule.prepareAt() - now;
+        const auto tick = schedule.prepareAt();
+        const auto ahead = tick - now;
         if (first && ahead > 0)
         {
             sleepUntil(schedule.prepareAt());
             continue;
         }
-        const auto resets = converter_.resets();
+        const auto resets = converter_->resets();
         // One bounded snapshot at startup so the converter can trim the full
         // backlog before the first send. Normal iterations service smaller bursts.
-        const auto limit = first ? engine::TrackTap::kCapacity : 8u;
-        for (unsigned n = 0; n < limit; ++n)
+        for (unsigned n = 0; n < engine::TrackTap::kCapacity; ++n)
             if (! tap.consume(append))
                 break;
-        if (resets != converter_.resets())
+        converter_->observe(clock()); // after the last block was seen
+        if (resets != converter_->resets())
         {
             ++ssrc;
             first = true;
         }
         Audio audio;
-        if (! converter_.render(audio, ahead > 0 ? static_cast<int>(ahead) : 0))
+        if (! converter_->render(audio, tick))
         {
             // A block can become ready during the preparation window. If a
             // running producer is late, retry the same timestamp without spinning.
             // With no source block at all we cannot prime this tick.
             // Check once per millisecond until the producer returns.
-            if (first && ! converter_.hasBlock())
+            if (first && ! converter_->hasBlock())
             {
                 schedule.empty(now, true);
                 sleepUntil(schedule.prepareAt());
@@ -345,31 +645,55 @@ void Sender::run() noexcept
             ++preparedEarly_;
         const auto ts = schedule.timestamp(first);
         std::array<Packet, kFlows> packets;
-        for (unsigned f = 0; f < kFlows; ++f)
-            packets[f] = encode(audio, f, seq, ts, ssrc ^ (f << 31), first);
-        // The Mac needs both halves. Reuse the first send's clock reading
-        // for the second when they share a slot, including the stall check.
-        bool interrupted = false;
-        auto remaining = sleepUntil(firstSend);
-        for (unsigned f = 0; f < kFlows; ++f)
+        for (unsigned i = 0; i < order.count; ++i)
         {
-            const auto slot = f == 0 ? firstSend : deadline;
-            if (f != 0 && firstSend != deadline)
-                remaining = sleepUntil(slot);
+            const auto f = order.flow[i];
+            packets[f] = encode(audio, f, seq, ts, ssrc ^ kSsrcTag[f], first, layout_);
+        }
+        // The Mac needs both halves. Everything that shares a slot leaves in
+        // one batch, with one clock reading for its stall check and lateness.
+        // The optional flows share the first wake, including in staggered mode.
+        std::array<base::os::Outgoing, kFlows> batch;
+        std::array<bool, kFlows> ok {};
+        unsigned queued = 0;
+        auto remaining = sleepUntil(firstSend);
+        const auto flush = [&](std::int64_t slot)
+        {
             if (remaining > 0 || remaining <= -PacketClock::kStale)
             {
                 restart(remaining);
-                interrupted = true;
-                break;
+                return false;
             }
-            const bool sent = socket_.sendTo(dest_, static_cast<std::uint16_t>(kPort + 2 * f), packets[f]);
-            health_.observe(sent);
-            if (! sent)
-                ++errors_;
+            socket_.sendBatch(dest_, std::span(batch).first(queued), std::span(ok).first(queued));
             remaining = slot - clock();
-            lateness_.add(-remaining);
+            for (unsigned i = 0; i < queued; ++i)
+            {
+                health_.observe(ok[i]);
+                errors_ += ok[i] ? 0 : 1;
+                lateness_.add(-remaining); // per packet: each had left by this reading
+            }
+            packets_ += queued;
+            ++batches_;
+            queued = 0;
+            return true;
+        };
+        bool interrupted = false;
+        for (unsigned i = 0; i < order.count; ++i)
+        {
+            const auto f = order.flow[i];
+            if (f == 1 && firstSend != deadline)
+            {
+                if (! flush(firstSend))
+                {
+                    interrupted = true;
+                    break;
+                }
+                remaining = sleepUntil(deadline);
+            }
+            batch[queued++] = {static_cast<std::uint16_t>(kPort + 2 * f),
+                               std::span<const std::byte>(packets[f]).first(packetBytes(f, stereo))};
         }
-        if (interrupted)
+        if (interrupted || ! flush(deadline))
             continue;
         ++seq;
         ++pairs_;

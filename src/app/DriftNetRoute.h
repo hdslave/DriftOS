@@ -28,10 +28,11 @@ private:
     base::threads::ThreadMap map_;
     std::string nic_, tai_;
     bool unit_;
-    int mode_ = -2;
+    int mode_ = -2, buses_ = 0, stereo_ = 0;
     std::optional<std::string> launch_;
     std::uint64_t revision_ = ~std::uint64_t{0};
     mutable std::mutex mutex_; // never held over a network call or join
+    int requestedBuses_ = 0, requestedStereo_ = 0;
     std::string request_, state_ = "OFF";
     std::int64_t startAfter_ = 0;
     std::atomic<bool> quit_{false};

@@ -58,6 +58,7 @@ Route::Route(int period, const base::threads::ThreadMap& map, std::string nic, s
     : period_(period), map_(map), nic_(std::move(nic)), tai_(std::move(tai)), unit_(unit)
 {
     tap.deactivate();
+    tap.setPeriod(period);
 }
 
 Route::~Route()
@@ -74,10 +75,15 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
         return;
     revision_ = prefs.revision();
     const int mode = launch ? -1 : static_cast<int>(prefs.get("driftnet.mode", 0));
-    if (mode_ == mode && launch == launch_)
+    tap.setPreFilter(prefs.get("driftnet.master", 0) >= 0.5f);
+    const int buses = static_cast<int>(prefs.get("driftnet.buses", 0));
+    const int stereo = static_cast<int>(prefs.get("driftnet.stereo", 0));
+    if (mode_ == mode && buses_ == buses && stereo_ == stereo && launch == launch_)
         return;
     const bool settle = mode_ != -2 && (mode == 1 || mode == 2);
     mode_ = mode;
+    buses_ = buses;
+    stereo_ = stereo;
     launch_ = launch;
     std::string target;
     if (launch)
@@ -105,6 +111,8 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
     {
         const std::lock_guard lock(mutex_);
         request_ = std::move(target);
+        requestedBuses_ = buses;
+        requestedStereo_ = stereo;
         // Do not briefly stream to an intermediate destination when the
         // encoder moves between Auto and Off. Stopping is always immediate.
         startAfter_ = settle ? base::os::monotonicNs() + 350'000'000 : 0;
@@ -167,23 +175,36 @@ void Route::run()
         local = {};
     };
     std::int64_t next = 0, retry = 0, blocked = 0;
-    bool watching = false;
+    bool watching = false, activeBuses = false;
+    Layout activeLayout = Layout::Mono;
+    int busMode = 0, stereoMode = 0;
     while (! quit_.load(std::memory_order_acquire))
     {
         const auto now = monotonicNs();
         if (event_.consume())
         {
+            bool moved = false;
             {
                 const std::lock_guard lock(mutex_);
+                moved = mode != request_;
                 mode = request_;
-                retry = startAfter_;
+                busMode = requestedBuses_;
+                stereoMode = requestedStereo_;
+                if (moved)
+                    retry = startAfter_;
             }
-            stop();
-            close();
-            lease.stop();
-            next = blocked = 0;
-            watching = false;
-            report(mode.empty() ? "OFF" : "STARTING");
+            // STEREO BUSES and STEREO TRACKS alone keep the route: the Mac's
+            // lease, its key and the network address. The check below starts
+            // a new session with the new layout.
+            if (moved)
+            {
+                stop();
+                close();
+                lease.stop();
+                next = blocked = 0;
+                watching = false;
+                report(mode.empty() ? "OFF" : "STARTING");
+            }
         }
         const bool automatic = mode == "auto";
         std::string target = mode;
@@ -217,7 +238,12 @@ void Route::run()
                 if (! subscription)
                     report(local.address == Ipv4::any() ? "WAITING FOR IP" : "CHECK NETWORK");
                 else if (! subscription->target())
-                    report(send(socket, local.broadcastAddress, subscription->hello()) ? "DISCOVERABLE" : "CHECK LINK");
+                {
+                    bool sent = true; // in both words, for current and earlier Macs
+                    for (const auto& hello : subscription->hellos())
+                        sent = send(socket, local.broadcastAddress, hello) && sent;
+                    report(sent ? "DISCOVERABLE" : "CHECK LINK");
+                }
             }
             target.clear();
             if (subscription)
@@ -250,6 +276,22 @@ void Route::run()
                     target = peer->text();
             }
         }
+        // AUTO adds the bus flow and the stereo layout only for a client that
+        // requested them. Manual IP and multicast require an explicit ON. A
+        // layout never changes inside a session: a request that arrives on a
+        // renewal restarts the sender, so the Mac sees new SSRCs and markers.
+        const bool buses = optionalFlow(busMode, subscription && subscription->buses());
+        const auto layout = trackLayout(stereoMode, subscription && subscription->stereo(),
+                                        subscription && subscription->native(), ! tai_.empty());
+        // Repair packets change nothing for the other flows. Add them in place.
+        const bool repair = repairFlow(layout, subscription && subscription->repair());
+        if (sender && target == active)
+            sender->setRepair(repair);
+        if (sender && target == active && (buses != activeBuses || layout != activeLayout))
+        {
+            stop();
+            retry = 0;
+        }
         if (sender && (target != active || sender->sendFailed()))
         {
             stop();
@@ -263,12 +305,14 @@ void Route::run()
                 report("CHECK IP");
             else
             {
-                auto candidate = std::make_unique<Sender>(period_, tap);
+                auto candidate = std::make_unique<Sender>(period_, tap, buses, layout, repair);
                 const auto nic = automatic ? local.name : unit_ && ip->octets[0] == 239 ? wiredName : nic_;
                 if (auto result = candidate->start(map_, target, nic, tai_))
                 {
                     sender = std::move(candidate);
                     active = target;
+                    activeBuses = buses;
+                    activeLayout = layout;
                     report(target);
                 }
                 else

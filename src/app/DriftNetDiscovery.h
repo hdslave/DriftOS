@@ -1,6 +1,7 @@
 // Small control datagrams only. The audio sockets never parse these.
 #pragma once
 
+#include "app/DriftNet.h"
 #include "base/os/Socket.h"
 #include "base/os/WiredLease.h"
 
@@ -30,6 +31,35 @@ inline std::string cookie()
     return id;
 }
 
+// The first word of every control message. DriftNet releases before 0.5.1 and DriftOS builds before this one used the
+// older word: a unit announces itself in both and answers each Mac in the word that Mac used.
+constexpr std::string_view kWord = "DRIFTNET1";
+constexpr std::string_view kOlderWord = "SPANTE1";
+
+// UTILITY's AUTO (0), OFF (1) and ON (2) for an optional flow. AUTO sends it
+// only to a selected peer that asked for it. Manual routes need ON.
+constexpr bool optionalFlow(int setting, bool requested) noexcept
+{
+    return setting == 2 || (setting == 0 && requested);
+}
+
+// STEREO TRACKS sends the engine's own samples. A peer that asks only for
+// STEREO (DriftNet 0.4.0) and an external 48 kHz clock get the converted layout.
+constexpr Layout trackLayout(int setting, bool stereo, bool native, bool externalClock) noexcept
+{
+    if (! optionalFlow(setting, stereo || native))
+        return Layout::Mono;
+    if (externalClock || (stereo && ! native))
+        return Layout::Stereo;
+    return Layout::Native;
+}
+
+// Only beside the native layout, and only for a peer that asked.
+constexpr bool repairFlow(Layout layout, bool requested) noexcept
+{
+    return layout == Layout::Native && requested;
+}
+
 inline bool sameLan(const base::os::NetInterface& nic, Ipv4 from) noexcept
 {
     if (from == nic.address || from == nic.broadcastAddress || nic.netmask == Ipv4::any() ||
@@ -55,7 +85,10 @@ class Subscription
 {
 public:
     explicit Subscription(std::string id) : id_(std::move(id)) {}
-    std::string hello() const { return "SPANTE1 SP16 " + id_; }
+    std::array<std::string, 2> hellos() const
+    {
+        return {std::string(kWord) + " SP16 " + id_, std::string(kOlderWord) + " SP16 " + id_};
+    }
 
     void expire(std::int64_t now)
     {
@@ -63,6 +96,7 @@ public:
         {
             peer_.reset();
             live_ = false;
+            buses_ = stereo_ = native_ = repair_ = false;
             key_.clear();
         }
     }
@@ -71,10 +105,34 @@ public:
         expire(now);
         if (id_.empty())
             return {};
-        if (message == "SPANTE1 SELECT " + id_)
+        std::string_view word;
+        for (const auto w : {kWord, kOlderWord})
+            if (message.size() > w.size() && message.starts_with(w) && message[w.size()] == ' ')
+            {
+                word = w;
+                message.remove_prefix(w.size() + 1);
+                break;
+            }
+        if (word.empty())
+            return {};
+        if (message == "SELECT " + id_)
         {
             if (peer_ && *peer_ != from)
-                return "SPANTE1 BUSY " + id_;
+                return std::string(word) + " BUSY " + id_;
+            // A peer that holds the key does not ask again. This is a new
+            // DriftNet on the same Mac, perhaps with other capabilities: the
+            // old lease must not pass its own on. It repeats its request, so
+            // a stray copy just behind a PLAY can be ignored.
+            if (live_)
+            {
+                if (now < until_ - 3 * kSecond)
+                    return {};
+                expire(until_);
+            }
+            // Before PLAY too: a DriftNet that has already asked for something
+            // and selects again is a new one. Its PLAY must not inherit those.
+            else if (buses_ || stereo_ || native_ || repair_)
+                expire(until_);
             if (! peer_)
             {
                 key_ = cookie();
@@ -83,20 +141,34 @@ public:
                 peer_ = from;
                 until_ = now + 2 * kSecond;
             }
-            return "SPANTE1 OFFER " + id_ + " " + key_;
+            return std::string(word) + " OFFER " + id_ + " " + key_;
         }
         if (peer_ && *peer_ == from)
         {
-            if (message == "SPANTE1 PLAY " + key_)
+            // Optional capabilities, sent before PLAY and on renewal. They
+            // cannot start or renew a lease by themselves. Older peers ignore them.
+            if (message == "BUSES " + key_)
+                buses_ = true;
+            else if (message == "STEREO " + key_)
+                stereo_ = true;
+            else if (message == "NATIVE " + key_)
+                native_ = true;
+            else if (message == "REPAIR " + key_)
+                repair_ = true;
+            else if (message == "PLAY " + key_)
             {
                 live_ = true;
                 until_ = now + 4 * kSecond;
             }
-            else if (message == "SPANTE1 STOP " + key_)
+            else if (message == "STOP " + key_)
                 expire(until_);
         }
         return {};
     }
+    bool buses() const noexcept { return live_ && buses_; }
+    bool stereo() const noexcept { return live_ && stereo_; }
+    bool native() const noexcept { return live_ && native_; }
+    bool repair() const noexcept { return live_ && repair_; }
     std::int64_t expiry() const noexcept { return until_; }
     std::optional<Ipv4> target() const { return live_ ? peer_ : std::nullopt; }
 
@@ -104,6 +176,6 @@ private:
     std::string id_, key_;
     std::optional<Ipv4> peer_;
     std::int64_t until_ = 0;
-    bool live_ = false;
+    bool live_ = false, buses_ = false, stereo_ = false, native_ = false, repair_ = false;
 };
 } // namespace app::driftnet
