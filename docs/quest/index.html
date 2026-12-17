@@ -432,11 +432,13 @@ footer p + p{margin-top:8px}
   .roster .role{margin-top:7px}
 }
 
-/* live water: a WebGL pool floor (refraction caustics with a rainbow edge, light shafts, drifting motes)
-   drawn behind everything at reduced resolution; the drifting tiles above stay as the fallback */
+/* live water: a WebGL pool floor with soft caustics, drawn behind everything at reduced resolution;
+   the drifting tiles above stay as the fallback. While it runs it is the only moving water behind the text,
+   so the hero's glass sheet drops its own still caustics */
 .water canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 2.4s ease}
 .water.gl canvas{opacity:1}
 .water.gl i,.water.gl b{display:none}
+.live-water .sheet .pool{display:none}
 .water.gl{--pools:radial-gradient(92vw 90vh at 96% 76%,#000,transparent 76%),radial-gradient(70vw 64vh at -4% 102%,rgba(0,0,0,.9),transparent 72%),radial-gradient(62vw 50vh at 102% -2%,rgba(0,0,0,.75),transparent 72%),linear-gradient(rgba(0,0,0,.3),rgba(0,0,0,.3))}
 /* GENERATE, in depth: a live panel that runs the generator, then cards with small animated rows */
 .genlab{margin-top:22px;padding:clamp(12px,2.2vw,22px);border-radius:clamp(16px,2.6vw,28px);border:1px solid transparent;
@@ -1498,6 +1500,8 @@ footer p + p{margin-top:8px}
   bDrift.addEventListener("click", function () { setMode("driftos"); });
 
   // ── the water: a pool floor drawn live (skipped with reduced motion or without WebGL) ──────────────────────────
+  // One effect, kept calm: soft caustics from a rippled surface, brighter low on the right where the pools are.
+  // The surface is a sum of seven swells, so its curvature is worked out exactly in one pass per pixel.
   (function water() {
     var host = document.querySelector(".water");
     if (!host || reduce) return;
@@ -1507,66 +1511,65 @@ footer p + p{margin-top:8px}
     if (!gl) return;
     var VS = "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}";
     var FS = "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
-      "uniform vec2 R;uniform float T,S;" +
+      "uniform vec2 R;uniform float T;" +
       "float h1(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}" +
-      "float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}" +
-      // the water surface: crossing swells plus a little noise
-      "float H(vec2 p,float t){p+=.35*vec2(sin(p.y*.7+t*.21),sin(p.x*.6-t*.17));float s=0.;" + /* seven swells from spread-out directions */
-      "for(int i=0;i<7;i++){float fi=float(i),a=.4+fi*2.39996;s+=sin(dot(p,vec2(cos(a),sin(a)))*(1.+.13*fi)+t*(.6+.11*fi)*(mod(fi,2.)*2.-1.))/(1.+.25*fi);}return s;}" +
-      "void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;float t=T;vec2 p=uv*22.+vec2(0.,S*7.);" +
-      "float e=.03,c=H(p,t),hx1=H(p+vec2(e,0.),t),hx0=H(p-vec2(e,0.),t),hy1=H(p+vec2(0.,e),t),hy0=H(p-vec2(0.,e),t);" +
-      "float hxy=(H(p+vec2(e,e),t)-H(p+vec2(e,-e),t)-H(p+vec2(-e,e),t)+H(p-vec2(e,e),t))/(4.*e*e);" +
-      "float hxx=(hx1+hx0-2.*c)/(e*e),hyy=(hy1+hy0-2.*c)/(e*e);" +
-      // light refracted to the floor gathers where the surface focuses it; each colour bends a little differently
-      "vec3 k=vec3(.56,.6,.64);vec3 J=1.+k*(hxx+hyy)+k*k*(hxx*hyy-hxy*hxy);vec3 I=1./max(abs(J),vec3(.035));" +
-      "I=pow(I,vec3(1.3))*.018+.011;" +
-      "vec3 pool=vec3(I.r*.5,I.g*.9,I.b);pool+=vec3(.77,.93,.13)*smoothstep(.5,1.2,I.g)*.18;" +
-      // light shafts from the surface, fading with depth
-      "float y=gl_FragCoord.y/R.y;float sx=(uv.x+uv.y*.42)*4.2;float sh=n(vec2(sx,t*.06))*n(vec2(sx*2.3+3.,t*.09));" +
-      "vec3 shafts=vec3(.45,.86,.95)*pow(sh,2.2)*.5*smoothstep(.05,1.,y);" +
-      // motes drifting up through the water, two depths
-      "vec3 motes=vec3(0.);for(int L=0;L<2;L++){float sc=7.+float(L)*6.;vec2 g=uv*sc+vec2(0.,t*(.05+.04*float(L))+S*sc*.12);vec2 id=floor(g),f=fract(g)-.5;" +
-      "float r=h1(id+float(L)*17.);vec2 o=vec2(h1(id+3.1),h1(id+7.7))-.5;float d=length(f-o*.7);" +
-      "motes+=vec3(.7,1.,.95)*step(.82,r)*(1.-smoothstep(.0,.06-.02*float(L),d))*(.35+.65*sin(t*1.3+r*40.));}" +
-      "vec3 col=pool*(.55+.45*y)+shafts+max(motes,0.)*.5;" +
-      "col*=vec3(.62,.92,1.);" +
+      "void main(){vec2 uv=(gl_FragCoord.xy-.5*R)/R.y;float t=T;vec2 p=uv*16.;" +
+      // a slow bend of the whole surface, and how it stretches the swells (its first derivatives)
+      "vec2 w=vec2(p.y*.7+t*.21,p.x*.6-t*.17);vec2 q=p+.35*sin(w);vec2 g=vec2(.245,.21)*cos(w);" +
+      // seven swells from spread-out directions; each adds its share of the surface's curvature
+      "float xx=0.,yy=0.,xy=0.;vec2 d=vec2(.92106,.38942);mat2 rot=mat2(-.73739,.67546,-.67546,-.73739);" +
+      "for(int i=0;i<7;i++){float fi=float(i),f=1.+.13*fi;" +
+      "float s=sin(dot(q,d)*f+t*(.6+.11*fi)*(mod(fi,2.)*2.-1.))*f*f/(1.+.25*fi);" +
+      "xx-=s*d.x*d.x;yy-=s*d.y*d.y;xy-=s*d.x*d.y;d=rot*d;}" +
+      "float a=g.x,b=g.y;" +
+      "float hxx=xx+2.*b*xy+b*b*yy,hyy=a*a*xx+2.*a*xy+yy,hxy=a*xx+xy*(1.+a*b)+b*yy;" +
+      // light focused onto the floor: soft bands where the surface gathers it, never a hard one-pixel line
+      "float J=1.+.55*(hxx+hyy)+.3025*(hxx*hyy-hxy*hxy);float c=.046*inversesqrt(J*J+.0121);" +
+      "float y=gl_FragCoord.y/R.y;" +
+      "vec3 col=(vec3(.36,.82,1.)*c+vec3(.5,.95,1.)*(c*c*.9))*(.5+.5*y)+vec3(.004,.009,.011);" +
       "col+=(h1(gl_FragCoord.xy+fract(t))-.5)/255.;" +
-      "float a=clamp(max(col.r,max(col.g,col.b)),0.,1.);gl_FragColor=vec4(min(col,vec3(a)),a);}";
+      "float al=clamp(max(col.r,max(col.g,col.b)),0.,1.);gl_FragColor=vec4(min(col,vec3(al)),al);}";
     function sh(type, src) { var o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw 0; return o; }
     var pr;
     try {
       pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
       gl.bindAttribLocation(pr, 0, "a"); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw 0;
     } catch (e) { return; }
-    var uR = gl.getUniformLocation(pr, "R"), uT = gl.getUniformLocation(pr, "T"), uS = gl.getUniformLocation(pr, "S");
+    var uR = gl.getUniformLocation(pr, "R"), uT = gl.getUniformLocation(pr, "T");
     var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.useProgram(pr); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    var narrow = window.matchMedia("(max-width: 640px)").matches || (navigator.hardwareConcurrency || 8) <= 4;
-    var scale = narrow ? 0.38 : 0.5, fps = narrow ? 24 : 30, w = 0, h = 0, t0 = performance.now(), last = 0, raf = 0, slow = 0;
+    // Size: the water is soft, so it is drawn below full resolution, but at a steady size tied to the screen's real
+    // pixels (at most 4 screen pixels per drawn pixel on a phone), within a fixed pixel budget. It never shrinks while running.
+    var low = window.matchMedia("(max-width: 640px)").matches || (navigator.hardwareConcurrency || 8) <= 4;
+    var dpr = Math.min(window.devicePixelRatio || 1, 3), budget = low ? 150000 : 900000;
+    var fps = low ? 24 : 30, w = 0, h = 0, t0 = performance.now(), last = 0, raf = 0, late = 0;
     function size(force) {
-      var W = Math.round(innerWidth * scale), H = Math.round(innerHeight * scale);
+      var cw = innerWidth, ch = innerHeight;
+      var s = Math.min(Math.max(dpr * 0.5, 0.5), 0.75, Math.sqrt(budget / (cw * ch)));
+      var W = Math.max(1, Math.round(cw * s)), H = Math.max(1, Math.round(ch * s));
       if (!force && W === w && Math.abs(H - h) < h * 0.2) return false; // the address bar sliding on phones only stretches it
       w = cv.width = W; h = cv.height = H; gl.viewport(0, 0, w, h); return true;
     }
     function draw(now) {
-      gl.uniform2f(uR, w, h); gl.uniform1f(uT, ((now - t0) / 1000) * 0.55 % 2000); gl.uniform1f(uS, (window.scrollY || 0) * 0.0006);
+      gl.uniform2f(uR, w, h); gl.uniform1f(uT, ((now - t0) / 1000) * 0.45 % 600);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     function loop(now) {
       raf = requestAnimationFrame(loop);
-      if (now - last < 1000 / fps - 2) return;
-      last = now;
-      var a = performance.now(); draw(now);
-      if (performance.now() - a > 12 && ++slow > 20 && scale > 0.25) { scale -= 0.08; slow = 0; size(true); } // a slow device draws fewer pixels
+      var gap = now - last, step = 1000 / fps;
+      if (gap < step - 2) return;
+      // a device that can't keep up shows it in late frames; then the water moves less often, never at lower resolution
+      if (last && gap < 1000) { if (gap > step * 1.7) { if (++late > 40 && fps > 15) { fps = fps > 20 ? 20 : 15; late = 0; } } else if (late) late--; }
+      last = now; draw(now);
     }
     host.insertBefore(cv, host.firstChild);
-    size(true); draw(performance.now()); host.classList.add("gl");
+    size(true); draw(performance.now()); host.classList.add("gl"); document.documentElement.classList.add("live-water");
     var rt;
     addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(function () { if (size(false)) draw(performance.now()); }, 150); }, { passive: true });
-    function run() { cancelAnimationFrame(raf); raf = 0; if (!document.hidden) raf = requestAnimationFrame(loop); }
+    function run() { cancelAnimationFrame(raf); raf = 0; last = 0; if (!document.hidden) raf = requestAnimationFrame(loop); }
     document.addEventListener("visibilitychange", run);
-    cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); cancelAnimationFrame(raf); host.classList.remove("gl"); });
+    cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); cancelAnimationFrame(raf); host.classList.remove("gl"); document.documentElement.classList.remove("live-water"); });
     run();
   })();
 })();
