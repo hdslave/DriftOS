@@ -11,7 +11,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
 </style>
 </head>
 <body>
-<pre id="out">Quest smoothness check. Parameters: ?a=COMMIT&amp;b=COMMIT (pages to compare), runs=2, secs=16, only=scroll,lab,figs,svg</pre>
+<pre id="out">Quest smoothness check. Parameters: ?a=COMMIT&amp;b=COMMIT (pages to compare), runs=2, secs=16, only=scroll,lab,figs,svg, x=nowater,noblur,noanim,noimg (also time page a with that part switched off)</pre>
 <script>
 /* A rough smoothness check for docs/quest/index.html, for comparing two commits in the same browser.
    It is not part of the page, and the site does not copy it. Open it from a commit on raw.githack.com:
@@ -19,7 +19,8 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
    scroll: scrolls the page top to bottom at an even speed and times every frame.
    lab:    parks on the GENERATE panel while it plays and measures how much of the main thread is left over.
    figs:   parks on chapter 06's pictures and measures the same.
-   svg:    times how long each illustration takes to draw, whole and without its moving caustics. */
+   svg:    times how long each illustration takes to draw, whole, without its moving caustics, and with parts of the caustics left out.
+   x:      repeats page a with one part switched off by injected CSS, to see what that part costs. */
 (async function () {
   var out = document.getElementById("out");
   function log(s) { out.textContent += "\n" + s; }
@@ -28,12 +29,20 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
   var A = q.get("a"), B = q.get("b"), runs = +(q.get("runs") || 2), secs = +(q.get("secs") || 16);
   var only = (q.get("only") || "scroll,lab,figs,svg").split(",");
   if (!A) { log("Give ?a=COMMIT (and optionally b=COMMIT)."); return; }
+  var OFF = {
+    nowater: ".water{display:none!important}",
+    noblur: ".bar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}",
+    noanim: "*,*::before,*::after{animation-play-state:paused!important}",
+    noimg: "main img{visibility:hidden!important}"
+  };
   var vs = B ? [["a", A], ["b", B]] : [["a", A]];
+  (q.get("x") || "").split(",").filter(function (k) { return OFF[k]; }).forEach(function (k) { vs.push(["a+" + k, A, OFF[k]]); });
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function pct(arr, p) { if (!arr.length) return 0; var s = arr.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }
   function f1(x) { return (Math.round(x * 10) / 10).toFixed(1); }
   var res = {};
-  function add(key, v, val) { (res[key] = res[key] || { a: [], b: [] })[v].push(val); }
+  var labels = [];
+  function add(key, v, val) { var m = res[key] = res[key] || {}; (m[v] = m[v] || []).push(val); if (labels.indexOf(v) < 0) labels.push(v); }
 
   function load(sha) {
     return new Promise(function (ok) {
@@ -67,8 +76,9 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
       ch.port2.postMessage(0);
     });
   }
-  async function page(v, sha, r) {
+  async function page(v, sha, r, css) {
     var f = await load(sha), w = f.contentWindow, d = w.document;
+    if (css) { var st = d.createElement("style"); st.textContent = css; d.head.appendChild(st); }
     await sleep(3500);
     var se = d.scrollingElement, max = se.scrollHeight - w.innerHeight;
     if (only.indexOf("scroll") >= 0) {
@@ -103,25 +113,30 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
     var cv = document.createElement("canvas"); cv.width = 1920; cv.height = 1080; var x = cv.getContext("2d", { willReadFrequently: true });
     async function img(txt) { var u = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); var im = new Image(); im.src = u; await im.decode(); return im; }
     async function time(im) { var t = []; for (var i = 0; i < 12; i++) { var s = performance.now(); x.clearRect(0, 0, 1920, 1080); x.drawImage(im, 0, 0, 1920 - i * 3, 1080 - i * 2); x.getImageData(0, 0, 1, 1); t.push(performance.now() - s); } return pct(t.slice(2), .5); }
-    var whole = 0, bare = 0;
+    var kinds = {
+      "whole": function (s) { return s; },
+      "without caustics": function (s) { return s.replace(/<g mask="url\(#pool\)">[\s\S]*?<\/g><\/g>/, ""); },
+      "caustics without mask": function (s) { return s.replace('<g mask="url(#pool)">', "<g>"); },
+      "caustics without clip": function (s) { return s.replace(/(<g mask="url\(#pool\)">)<g clip-path="url\(#inglass\)">/, "$1<g>"); },
+      "one caustic layer": function (s) { return s.replace(/<g class="cb">[\s\S]*?<\/g>/, ""); }
+    };
+    var sum = {};
     for (var i = 0; i < names.length; i++) {
       var txt = await (await fetch(base + names[i] + ".svg")).text();
-      var a = await time(await img(txt));
-      var cut = txt.replace(/<g mask="url\(#pool\)">[\s\S]*?<\/g><\/g>/, "");
-      var b = cut === txt ? a : await time(await img(cut));
-      whole += a; bare += b;
+      for (var k in kinds) { var s = kinds[k](txt); sum[k] = (sum[k] || 0) + await time(await img(s)); }
     }
-    add("svg draw ms (all 15, 1920x1080)", v, whole); add("svg draw ms without caustics", v, bare);
-    log(v + " svg: all 15 pictures " + f1(whole) + " ms, without their moving caustics " + f1(bare) + " ms");
+    for (var k in sum) add("svg draw ms, " + k, v, sum[k]);
+    log(v + " svg ms (all 15 at 1920x1080): " + Object.keys(sum).map(function (k) { return k + " " + f1(sum[k]); }).join(", "));
   }
   for (var r = 1; r <= runs; r++) for (var i = 0; i < vs.length; i++) {
     var v = vs[(i + r) % vs.length]; // alternate which goes first
-    if (only.some(function (o) { return o !== "svg"; })) await page(v[0], v[1], r);
-    if (only.indexOf("svg") >= 0) await svgs(v[0], v[1]);
+    if (only.some(function (o) { return o !== "svg"; })) await page(v[0], v[1], r, v[2]);
+    if (only.indexOf("svg") >= 0 && !v[2]) await svgs(v[0], v[1]);
   }
   var f = document.querySelector("iframe"); if (f) f.remove();
+  function mid(arr) { var s = arr.slice().sort(function (x, y) { return x - y; }), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }
   log("\nRESULTS (median of runs)  a=" + A.slice(0, 8) + (B ? "  b=" + B.slice(0, 8) : ""));
-  Object.keys(res).forEach(function (k) { var m = res[k]; log(k + ": a " + f1(pct(m.a, .5)) + (B ? "   b " + f1(pct(m.b, .5)) : "")); });
+  Object.keys(res).forEach(function (k) { var m = res[k]; log(k + ": " + labels.filter(function (l) { return m[l]; }).map(function (l) { return l + " " + f1(mid(m[l])); }).join("   ")); });
   log("DONE");
 })();
 </script>
