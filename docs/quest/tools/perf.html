@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest smoothness check</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#e8f6f9;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+#out{position:fixed;right:0;top:0;z-index:2;max-width:min(720px,70vw);max-height:100%;overflow:auto;margin:0;padding:10px 12px;background:rgba(0,0,0,.86);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<pre id="out">Quest smoothness check. Parameters: ?a=COMMIT&amp;b=COMMIT (pages to compare), runs=2, secs=16, only=scroll,lab,figs,svg</pre>
+<script>
+/* A rough smoothness check for docs/quest/index.html, for comparing two commits in the same browser.
+   It is not part of the page, and the site does not copy it. Open it from a commit on raw.githack.com:
+   https://raw.githack.com/hdslave/DriftOS/<commit>/docs/quest/tools/perf.html?a=<before>&b=<after>
+   scroll: scrolls the page top to bottom at an even speed and times every frame.
+   lab:    parks on the GENERATE panel while it plays and measures how much of the main thread is left over.
+   figs:   parks on chapter 06's pictures and measures the same.
+   svg:    times how long each illustration takes to draw, whole and without its moving caustics. */
+(async function () {
+  var out = document.getElementById("out");
+  function log(s) { out.textContent += "\n" + s; }
+  var q = new URLSearchParams(location.search);
+  var repo = location.pathname.split("/docs/quest/")[0].split("/").slice(0, 3).join("/"); // /hdslave/DriftOS
+  var A = q.get("a"), B = q.get("b"), runs = +(q.get("runs") || 2), secs = +(q.get("secs") || 16);
+  var only = (q.get("only") || "scroll,lab,figs,svg").split(",");
+  if (!A) { log("Give ?a=COMMIT (and optionally b=COMMIT)."); return; }
+  var vs = B ? [["a", A], ["b", B]] : [["a", A]];
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function pct(arr, p) { if (!arr.length) return 0; var s = arr.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }
+  function f1(x) { return (Math.round(x * 10) / 10).toFixed(1); }
+  var res = {};
+  function add(key, v, val) { (res[key] = res[key] || { a: [], b: [] })[v].push(val); }
+
+  function load(sha) {
+    return new Promise(function (ok) {
+      var old = document.querySelector("iframe"); if (old) old.remove();
+      var f = document.createElement("iframe");
+      f.src = repo + "/" + sha + "/docs/quest/index.html";
+      f.onload = function () { ok(f); };
+      document.body.insertBefore(f, out);
+    });
+  }
+  function watch(w) {
+    var t = [], loaf = 0, n = 0, on = true;
+    (function tick(now) { if (!on) return; t.push(now); w.requestAnimationFrame(tick); })(w.performance.now());
+    var po = null;
+    try { po = new w.PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { loaf += e.duration; n++; }); }); po.observe({ type: "long-animation-frame" }); } catch (e) {}
+    return function () {
+      on = false; if (po) po.disconnect();
+      var d = []; for (var i = 1; i < t.length; i++) d.push(t[i] - t[i - 1]);
+      var span = (t[t.length - 1] - t[0]) / 1000;
+      return { fps: d.length / span, p50: pct(d, .5), p95: pct(d, .95), p99: pct(d, .99), slow: d.filter(function (x) { return x > 25; }).length / Math.max(1, d.length) * 100, loaf: loaf / span, n: n };
+    };
+  }
+  // main-thread headroom: small 1 ms slices of work, queued back to back; the share that runs is what's left over
+  function spare(w, ms) {
+    return new Promise(function (ok) {
+      var ch = new w.MessageChannel(), done = 0, t0 = w.performance.now(), end = t0 + ms;
+      ch.port1.onmessage = function () {
+        var s = w.performance.now(); while (w.performance.now() - s < 1) {} done++;
+        if (w.performance.now() < end) ch.port2.postMessage(0); else ok(done / (w.performance.now() - t0) * 100);
+      };
+      ch.port2.postMessage(0);
+    });
+  }
+  async function page(v, sha, r) {
+    var f = await load(sha), w = f.contentWindow, d = w.document;
+    await sleep(3500);
+    var se = d.scrollingElement, max = se.scrollHeight - w.innerHeight;
+    if (only.indexOf("scroll") >= 0) {
+      w.scrollTo({ top: 0, behavior: "instant" }); await sleep(600);
+      var stop = watch(w), t0 = w.performance.now(), dur = secs * 1000;
+      await new Promise(function (ok) {
+        (function step(now) {
+          var k = Math.min(1, (now - t0) / dur);
+          w.scrollTo({ top: Math.round(max * k), behavior: "instant" });
+          if (k < 1) w.requestAnimationFrame(step); else ok();
+        })(t0);
+      });
+      var s = stop();
+      add("scroll fps", v, s.fps); add("scroll p95 ms", v, s.p95); add("scroll p99 ms", v, s.p99); add("scroll frames >25ms %", v, s.slow); add("scroll long-frame ms/s", v, s.loaf);
+      log(v + " run " + r + " scroll: " + f1(s.fps) + " fps, p50 " + f1(s.p50) + " p95 " + f1(s.p95) + " p99 " + f1(s.p99) + " ms, >25ms " + f1(s.slow) + "%, long frames " + f1(s.loaf) + " ms/s (" + s.n + ")");
+    }
+    async function park(sel, name) {
+      var el = d.querySelector(sel); if (!el) { log("no " + sel); return; }
+      w.scrollTo({ top: el.getBoundingClientRect().top + w.scrollY - 80, behavior: "instant" });
+      await sleep(2500);
+      var stop = watch(w); await sleep(4000); var s = stop();
+      var free = await spare(w, 4000);
+      add(name + " fps", v, s.fps); add(name + " p95 ms", v, s.p95); add(name + " spare main thread %", v, free);
+      log(v + " run " + r + " " + name + ": " + f1(s.fps) + " fps, p95 " + f1(s.p95) + " ms, long frames " + f1(s.loaf) + " ms/s, spare main thread " + f1(free) + "%");
+    }
+    if (only.indexOf("lab") >= 0) await park("#genlab", "lab");
+    if (only.indexOf("figs") >= 0) await park("#ch-06 figure", "figs");
+  }
+  async function svgs(v, sha) {
+    var base = repo + "/" + sha + "/docs/quest/img/";
+    var names = ["boot-stick", "sequencer-bars", "polymeter", "probability", "device-rack", "fx-wall", "plugins", "grain-wave", "chop", "slice-randomize", "midi-fx", "modulation", "link-sync", "round-trip", "small-changes"];
+    var cv = document.createElement("canvas"); cv.width = 1920; cv.height = 1080; var x = cv.getContext("2d", { willReadFrequently: true });
+    async function img(txt) { var u = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); var im = new Image(); im.src = u; await im.decode(); return im; }
+    async function time(im) { var t = []; for (var i = 0; i < 12; i++) { var s = performance.now(); x.clearRect(0, 0, 1920, 1080); x.drawImage(im, 0, 0, 1920 - i * 3, 1080 - i * 2); x.getImageData(0, 0, 1, 1); t.push(performance.now() - s); } return pct(t.slice(2), .5); }
+    var whole = 0, bare = 0;
+    for (var i = 0; i < names.length; i++) {
+      var txt = await (await fetch(base + names[i] + ".svg")).text();
+      var a = await time(await img(txt));
+      var cut = txt.replace(/<g mask="url\(#pool\)">[\s\S]*?<\/g><\/g>/, "");
+      var b = cut === txt ? a : await time(await img(cut));
+      whole += a; bare += b;
+    }
+    add("svg draw ms (all 15, 1920x1080)", v, whole); add("svg draw ms without caustics", v, bare);
+    log(v + " svg: all 15 pictures " + f1(whole) + " ms, without their moving caustics " + f1(bare) + " ms");
+  }
+  for (var r = 1; r <= runs; r++) for (var i = 0; i < vs.length; i++) {
+    var v = vs[(i + r) % vs.length]; // alternate which goes first
+    if (only.some(function (o) { return o !== "svg"; })) await page(v[0], v[1], r);
+    if (only.indexOf("svg") >= 0) await svgs(v[0], v[1]);
+  }
+  var f = document.querySelector("iframe"); if (f) f.remove();
+  log("\nRESULTS (median of runs)  a=" + A.slice(0, 8) + (B ? "  b=" + B.slice(0, 8) : ""));
+  Object.keys(res).forEach(function (k) { var m = res[k]; log(k + ": a " + f1(pct(m.a, .5)) + (B ? "   b " + f1(pct(m.b, .5)) : "")); });
+  log("DONE");
+})();
+</script>
+</body>
+</html>
