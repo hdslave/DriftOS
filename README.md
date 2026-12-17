@@ -211,7 +211,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **+ WOGGLE CLOCK MOD** moves the hit count, rotation
   and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Tap the jacks beside
   its scope to patch WOGGLE to HITS, ROTATE and SLIDE in any mix. ROTATE turns the whole cell; SLIDE moves each hit
-  from its own step, by whole steps (GRID) or off the grid in 1/48 steps (FREE). Tap INPUT to feed them the WOGGLED
+  from its own step, by whole steps (GRID) or freely off the grid (FREE, to 1/960 of a step, keeping its own swing). Tap INPUT to feed them the WOGGLED
   (unstepped) value or the STEPPED one; velocity follows the same input. Hold SHIFT for
   SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 5 sets SEED.
   At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own

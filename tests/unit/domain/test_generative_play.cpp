@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -553,7 +555,18 @@ TEST_CASE("GENERATE TO STEPS bakes SLIDE where the engine plays it, FREE as each
             const auto live = heard(p, spec, end);
             REQUIRE(! live.empty());
             REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
-            CHECK(heard(p, GenSpec {}, end) == live);
+            const auto baked = heard(p, GenSpec {}, end);
+            REQUIRE(baked.size() == live.size());
+            // GRID bakes exactly. FREE plays finer than a step's OFF SET (1/48 step) can store, so a baked note is the
+            // live one rounded to the nearest 1/48: within 1/96 step (a 1/16 is 5512.5 frames here).
+            const std::int64_t near = free ? 58 : 0;
+            for (std::size_t i = 0; i < live.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= near);
+                CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
+                CHECK(std::get<2>(baked[i]) == std::get<2>(live[i]));
+            }
             const bool offGrid = std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) {
                 return c.offset != 0;
             });

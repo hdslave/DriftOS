@@ -1,9 +1,10 @@
 // GENERATE: WOGGLE's patch. Each destination (HITS, ROTATE, SLIDE) on its own, the INPUT that feeds them (the woggled
-// or the stepped value), and SLIDE moving every hit from its own step, by whole steps (GRID) or 1/48 step (FREE).
+// or the stepped value), and SLIDE moving every hit from its own step, by whole steps (GRID) or 1/960 step (FREE).
 #include "engine/seq/Generative.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <map>
@@ -204,7 +205,7 @@ TEST_CASE("generative patch: SLIDE FREE lands between steps, on the nearest one"
     auto g = moving(kGenToSlide);
     g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
     constexpr long long kFrom = 0, kTo = 160;
-    std::map<long long, int> nearest; // owning step → the landing nearest to it, in 1/48 step from the step
+    std::map<long long, int> nearest; // owning step → the landing nearest to it, in kGenSlideUnits from the step
     int offGrid = 0;
     for (const auto home : homes(g, kFrom - 8, kTo + 8))
     {
@@ -306,4 +307,56 @@ TEST_CASE("generative patch: SLIDE carries a hit across the loop and leaves a st
         CHECK(decide(unpatched, false, phaseOf(k, kSpan), kSpan, at(k), kSeed, kStarts).play == home);
         CHECK(decide(unpatched, false, phaseOf(k, kSpan), kSpan, at(k), kSeed, kStarts).offset == 0);
     }
+}
+
+TEST_CASE("generative patch: SMOOTH glides the woggled value across every clock edge", "[seq][generative][woggle]")
+{
+    // A clocked value that jumps once a period moves every hit in a block on the clock edge. SMOOTH glides from the
+    // last period's value to the next, so with SMOOTH above 0 a step never moves further than the glide allows.
+    for (int rate : {1, 2, 3})
+        for (int smooth : {10, 35, 50, 100})
+            for (int disturb : {0, 30, 100})
+            {
+                CAPTURE(rate, smooth, disturb);
+                auto g = moving(kGenToSlide);
+                g.rate = static_cast<std::uint8_t>(rate);
+                g.smooth = static_cast<std::uint8_t>(smooth);
+                g.disturb = static_cast<std::uint8_t>(disturb);
+                const int period = engine::seq::kGenRateSteps[rate];
+                // Full scale is ±1000; a glide over smooth % of the period moves at most 2000 a glide, per sixteenth.
+                const int glideSteps = std::max(1, smooth * period / 100);
+                const int most = (2000 + glideSteps - 1) / glideSteps + 2;
+                int prev = woggleAt(g, 16, -1, kSeed, kStarts).woggled;
+                int biggest = 0;
+                for (long long clock = 0; clock < 256; ++clock)
+                {
+                    const int w = woggleAt(g, 16, clock, kSeed, kStarts).woggled;
+                    biggest = std::max(biggest, std::abs(w - prev));
+                    prev = w;
+                }
+                CHECK(biggest <= most);
+            }
+}
+
+TEST_CASE("generative patch: SMOOTH 0 still steps on the clock edge", "[seq][generative][woggle]")
+{
+    auto g = moving(kGenToSlide);
+    g.rate = 3;
+    g.smooth = 0;
+    g.disturb = 0;
+    for (long long clock = 0; clock < 256; ++clock)
+        if (! woggleAt(g, 16, clock, kSeed, kStarts).clockEdge)
+            CHECK(woggleAt(g, 16, clock, kSeed, kStarts).woggled == woggleAt(g, 16, clock - 1, kSeed, kStarts).woggled);
+}
+
+TEST_CASE("generative patch: SLIDE FREE is finer than OFF SET", "[seq][generative][slide]")
+{
+    auto g = moving(kGenToSlide);
+    g.slide = static_cast<std::uint8_t>(model::GenSlide::Free);
+    g.rate = 3;
+    g.smooth = 100;
+    int finer = 0;
+    for (long long clock = 0; clock < 256; ++clock)
+        finer += woggleAt(g, 16, clock, kSeed, kStarts).slide % engine::seq::kGenSlidePerOffset != 0 ? 1 : 0;
+    CHECK(finer > 0);
 }
