@@ -117,7 +117,7 @@ kbd{font:400 10.5px/1 var(--label);text-transform:uppercase;letter-spacing:.08em
 .idx-btn svg{width:12px;height:12px;transition:transform .32s cubic-bezier(.2,.8,.2,1)}
 .bar.open .idx-btn svg{transform:rotate(180deg)}
 .index{position:absolute;left:0;right:0;top:100%;z-index:1;visibility:hidden;opacity:0;transform:translate3d(0,-10px,0);
-  background:linear-gradient(180deg,rgba(5,24,30,.975),rgba(1,9,12,.975));border-bottom:1px solid rgba(116,220,240,.2);
+  background:linear-gradient(180deg,#05181e,#020a0d);border-bottom:1px solid rgba(116,220,240,.2);
   box-shadow:0 34px 60px -26px rgba(0,0,0,.85);contain:layout paint;
   transition:opacity .2s ease .22s,transform .24s ease .22s,visibility 0s linear .46s}
 .index .wrap{display:grid;align-items:start;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 22px;padding:18px 0 22px}
@@ -127,6 +127,7 @@ kbd{font:400 10.5px/1 var(--label);text-transform:uppercase;letter-spacing:.08em
   transition:background-color .18s}
 .index a:hover,.index a:focus-visible{background:rgba(116,220,240,.09)}
 .index a b{grid-column:2;font:600 15px/1.25 var(--body);color:#fff}
+.index a em{margin-left:8px;font:italic 400 14px/1.25 var(--display);color:var(--aqua);letter-spacing:.01em}
 .index a i{grid-column:1;grid-row:1/span 2;align-self:start;margin-top:3px;font:400 9px/1.6 var(--label);font-style:normal;letter-spacing:.1em;color:var(--muted)}
 .index a small{grid-column:2;font:400 13px/1.35 var(--body);color:var(--muted)}
 .index a.here b{color:var(--lime)}
@@ -589,24 +590,24 @@ footer p + p{margin-top:8px}
     <div class="index" id="topic-index">
       <div class="wrap">
         <div class="col"><h3>Boot up</h3><ol>
-          <li><a href="#ch-01" data-n="01"><i aria-hidden="true">01</i><b>Install</b><small>Start from a stick. Launch DriftOS from a USB stick</small></a></li>
-          <li><a href="#ch-02" data-n="02"><i aria-hidden="true">02</i><b>Themes</b><small>Pick a theme. Four screen themes</small></a></li>
+          <li><a href="#ch-01" data-n="01"><i aria-hidden="true">01</i><b>Install<em>Start from a stick</em></b><small>Launch DriftOS from a USB stick</small></a></li>
+          <li><a href="#ch-02" data-n="02"><i aria-hidden="true">02</i><b>Themes<em>Pick a theme</em></b><small>Four screen themes</small></a></li>
         </ol></div>
         <div class="col"><h3>Build the beat</h3><ol>
-          <li><a href="#ch-03" data-n="03"><i aria-hidden="true">03</i><b>Sequencer</b><small>Longer patterns. 128 steps, polymeter, probability, GENERATE</small></a></li>
-          <li><a href="#ch-04" data-n="04"><i aria-hidden="true">04</i><b>Effects</b><small>Build the rack. Six devices, seventeen more effects</small></a></li>
-          <li><a href="#ch-05" data-n="05"><i aria-hidden="true">05</i><b>Plug-ins</b><small>Add instruments. CLAP and LV2 plug-ins</small></a></li>
-          <li><a href="#ch-06" data-n="06"><i aria-hidden="true">06</i><b>Sampling</b><small>Bend the sample. GRAIN, WAVE, CHOP, RANDOMIZE SLICES</small></a></li>
+          <li><a href="#ch-03" data-n="03"><i aria-hidden="true">03</i><b>Sequencer<em>Longer patterns</em></b><small>128 steps, polymeter, probability, GENERATE</small></a></li>
+          <li><a href="#ch-04" data-n="04"><i aria-hidden="true">04</i><b>Effects<em>Build the rack</em></b><small>Six devices, seventeen more effects</small></a></li>
+          <li><a href="#ch-05" data-n="05"><i aria-hidden="true">05</i><b>Plug-ins<em>Add instruments</em></b><small>CLAP and LV2 plug-ins</small></a></li>
+          <li><a href="#ch-06" data-n="06"><i aria-hidden="true">06</i><b>Sampling<em>Bend the sample</em></b><small>GRAIN, WAVE, CHOP, RANDOMIZE SLICES</small></a></li>
         </ol></div>
         <div class="col"><h3>Move and connect</h3><ol>
-          <li><a href="#ch-07" data-n="07"><i aria-hidden="true">07</i><b>MIDI</b><small>Speak MIDI. External Synth tracks, eight MIDI FX</small></a></li>
-          <li><a href="#ch-08" data-n="08"><i aria-hidden="true">08</i><b>Modulation</b><small>Move everything. A second LFO destination, motion lanes</small></a></li>
-          <li><a href="#ch-09" data-n="09"><i aria-hidden="true">09</i><b>Sync</b><small>Leave the box. Ableton Link, a Linux desktop build</small></a></li>
-          <li><a href="#ch-10" data-n="10"><i aria-hidden="true">10</i><b>Import</b><small>The way back. Stock projects in, stock packages out</small></a></li>
+          <li><a href="#ch-07" data-n="07"><i aria-hidden="true">07</i><b>MIDI<em>Speak MIDI</em></b><small>External Synth tracks, eight MIDI FX</small></a></li>
+          <li><a href="#ch-08" data-n="08"><i aria-hidden="true">08</i><b>Modulation<em>Move everything</em></b><small>A second LFO destination, motion lanes</small></a></li>
+          <li><a href="#ch-09" data-n="09"><i aria-hidden="true">09</i><b>Sync<em>Leave the box</em></b><small>Ableton Link, a Linux desktop build</small></a></li>
+          <li><a href="#ch-10" data-n="10"><i aria-hidden="true">10</i><b>Import<em>The way back</em></b><small>Stock projects in, stock packages out</small></a></li>
         </ol></div>
         <div class="col"><h3>Everything else</h3><ol>
-          <li><a href="#more" data-n="more"><i aria-hidden="true">+</i><b>Extras</b><small>Smaller changes. Twenty-nine small extras, in four groups</small></a></li>
-          <li><a href="#summary" data-n="sum"><i aria-hidden="true">&#8801;</i><b>Summary</b><small>Stock vs DriftOS. Everything in one table</small></a></li>
+          <li><a href="#more" data-n="more"><i aria-hidden="true">+</i><b>Extras<em>Smaller changes</em></b><small>Twenty-nine small extras, in four groups</small></a></li>
+          <li><a href="#summary" data-n="sum"><i aria-hidden="true">&#8801;</i><b>Summary<em>Stock vs DriftOS</em></b><small>Everything in one table</small></a></li>
         </ol></div>
       </div>
     </div>
