@@ -1104,11 +1104,17 @@ TEST_CASE("GATE PLAY: PLAY pressed while the same device holds STOP plays until 
     r.press(Control::Play);
     CHECK(r.perf.gating());
     CHECK(r.perf.transport() == TransportState::Playing);
+    runBlocks(*r.engine, 2);
+    REQUIRE(r.engine->transport().playing());
+    CHECK_FALSE(r.engine->transport().hardStopThisBlock());
     r.release(Control::Stop); // STOP may go first: PLAY holds the gate
     CHECK(r.perf.transport() == TransportState::Playing);
     r.release(Control::Play);
     CHECK_FALSE(r.perf.gating());
     CHECK(r.perf.transport() == TransportState::Stopped);
+    runBlocks(*r.engine, 1);
+    CHECK_FALSE(r.engine->transport().playing());
+    CHECK(r.engine->transport().hardStopThisBlock()); // the cue ends sharply: the second STOP's hard stop
 
     r.press(Control::Stop); // again, PLAY let go while STOP is still held
     r.press(Control::Play);

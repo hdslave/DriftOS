@@ -20,8 +20,6 @@
 //               skips the fade while FIRST PRESS CUTS LOOPS is off); when already Stopped it is the spec's second STOP
 //               and acts as Stop(2) (SYN-001; the FX-036 rule)
 //   Stop(2)     hard stop: Stopped at 0 and hardStop for one block (voices fade, FX tails are cut)       (= HardStop)
-//   Stop(3)     GATE PLAY's end: Stop(1) while Playing/Paused/PreCount; Stopped: nothing (a run the engine ended
-//               itself before the UI saw it must not become the second STOP)
 //   SetTempo    40.0–300.0 BPM on the 0.1 grid (project.tempo); takes effect at the block start, the position is kept
 //   Locate(ppq) jumps to ppq ≥ 0 in any state but PreCount (ignored there)
 //   startAt     (not a command: the MIDI stage under external sync, plan §9.3) Playing from `ppq` on frame `frame` of
