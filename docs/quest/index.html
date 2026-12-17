@@ -106,9 +106,17 @@ kbd{font:400 10.5px/1 var(--label);text-transform:uppercase;letter-spacing:.08em
 /* the bar names each chapter by its topic; hovering it (or the arrow button, on any screen) opens
    an index of every chapter with the words to look for. Only opacity and transform animate. */
 .topics{flex:1 1 auto;min-width:0;align-self:stretch;display:flex;align-items:center;gap:4px}
-.chapters{display:flex;gap:0;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none;min-width:0;overscroll-behavior-x:contain}
+/* when the names do not all fit, each edge fades only while there are more names past it (.fl left, .fr right);
+   the two fade widths ease in and out, and the strip slides on its own to keep the lit topic in view (see the script) */
+@property --fl{syntax:"<length>";inherits:false;initial-value:0px}
+@property --fr{syntax:"<length>";inherits:false;initial-value:0px}
+.chapters{display:flex;gap:0;list-style:none;margin:0 0 0 auto;padding:0;overflow-x:auto;scrollbar-width:none;min-width:0;overscroll-behavior-x:contain;
+  transition:--fl .28s ease,--fr .28s ease}
 .chapters::-webkit-scrollbar{display:none}
-.chapters.over{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);padding-right:22px}
+.chapters.over{-webkit-mask-image:linear-gradient(90deg,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent);
+  mask-image:linear-gradient(90deg,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent);padding-right:22px}
+.chapters.fl{--fl:28px}
+.chapters.fr{--fr:28px}
 .chapters a{display:block;padding:8px 7px 7px;border-radius:999px;text-decoration:none;white-space:nowrap;
   font:600 13px/1 var(--body);letter-spacing:.01em;color:var(--muted);transition:color .2s,background-color .2s}
 .chapters a:hover{color:#fff}
@@ -654,7 +662,7 @@ footer p + p{margin-top:8px}
   <div class="glance-top">
     <div>
       <h3 id="glance-h">At a glance</h3>
-      <p>Flip the switch to compare the two at a glance.</p>
+      <p>Flip the switch to compare stock and DriftOS.</p>
     </div>
     <div class="flip" role="group" aria-label="Show numbers for">
       <button type="button" id="mode-stock" aria-pressed="false">Stock</button>
@@ -664,7 +672,7 @@ footer p + p{margin-top:8px}
   <ul class="stats">
     <li><span class="num" data-stock="64" data-driftos="128">128</span><span class="lab2">steps in a pattern</span><span class="was">stock: 64</span></li>
     <li><span class="num" data-stock="2" data-driftos="6">6</span><span class="lab2">effect devices on a track</span><span class="was">stock: 2</span></li>
-    <li><span class="num" data-stock="3" data-driftos="6">6</span><span class="lab2">time stretch modes</span><span class="was">stock: 3</span></li>
+    <li><span class="num" data-stock="3" data-driftos="6">6</span><span class="lab2">TIME STRETCH modes</span><span class="was">stock: 3</span></li>
     <li><span class="num" data-stock="4" data-driftos="5">5</span><span class="lab2">track types</span><span class="was">stock: 4</span></li>
     <li><span class="num" data-stock="0" data-driftos="2">2</span><span class="lab2">plug-in formats</span><span class="was">stock: 0</span></li>
     <li><span class="num" data-stock="1" data-driftos="4">4</span><span class="lab2">screen themes</span><span class="was">stock: 1</span></li>
@@ -747,7 +755,7 @@ footer p + p{margin-top:8px}
       <li>Insert the stick. When the boot menu appears, turn <kbd>SELECT</kbd> to DriftOS and press it. The first start makes your library folders on the stick.</li>
       <li>To finish, hold the rear <kbd>POWER</kbd> button until the unit switches off. Leave the stick in while DriftOS writes and the boot menu unmounts it.</li>
     </ol>
-    <p><b>Offline or manual setup:</b> choose <b>Use a downloaded ZIP</b> with the official stick ZIP and matching <code>.sha256</code> file. For manual copies, follow the <a href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">installation and upgrade guide</a>. Never replace whole folders on an existing stick, especially with Finder on Mac. Keep a separate backup of your music; Setup backs up overwritten files, not the entire library.</p>
+    <p><b>Offline or manual setup:</b> in Setup, choose <b>Use a downloaded ZIP</b> and pick the official stick ZIP and its matching <code>.sha256</code> file. For manual copies, follow the <a href="https://github.com/hdslave/DriftOS#run-on-the-sp-16">installation and upgrade guide</a>. Never replace whole folders on an existing stick, especially with Finder on Mac. Keep a separate backup of your music; Setup backs up overwritten files, not the entire library.</p>
   </div>
   <div class="tree">
     <span class="lab">The stick, folder by folder</span>
@@ -774,9 +782,9 @@ footer p + p{margin-top:8px}
     <h3>Also new</h3>
     <ul>
       <li><b>VHS launch.</b> <small>The bundled boot menu plays rolling VHS tracking and static, then fades into HOME.</small></li>
-      <li><b>POWER keeps your session.</b> <small>Rear POWER shutdown needs boot menu 1.3.0 or later. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. Releasing POWER early with the panel-v2 menu can cancel shutdown.</small></li>
+      <li><b>POWER keeps your session.</b> <small>Rear POWER shutdown needs boot menu 1.3.0 or later. DriftOS first writes unsaved changes to its recovery copy and notes the open project, so with RESUME on, the default, the next start reopens it as you left it. SAVE still updates the project file. If that write fails, CANCEL keeps the unit on and SWITCH OFF shuts down without the unsaved changes. With the bundled boot menu, releasing POWER early can cancel shutdown.</small></li>
       <li><b>A way back to the menu.</b> <small>Hold <kbd>SHIFT</kbd> + <kbd>BACK</kbd> for 2 seconds, choose UTILITY › SYSTEM › EXIT TO BOOTMENU, or hold <kbd>SHIFT</kbd> + <kbd>USB STOP</kbd> for 1.5 seconds. With unsaved changes, choose OK to return with a recovery copy or CANCEL to stay.</small></li>
-      <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one.</small></li>
+      <li><b>Apps side by side.</b> <small>Each app on a stick keeps its own projects and settings, so DriftOS and freesp16 can share one stick.</small></li>
       <li><b>Coming from hdslaveOS-SP16.</b> <small>Back up the stick before updating. The bundled boot menu can reuse your old library and settings; Setup keeps unrecognized boot menus by default. See the <a href="https://github.com/hdslave/DriftOS#upgrade-an-hdslaveos-sp16-stick">upgrade guide</a>.</small></li>
       <li><b>Updates.</b> <small>If your release includes Setup, open it with the stick connected and review the changes. Setup skips files that already match and keeps conflicting custom files by default.</small></li>
       <li><b>Plug-ins on the stick.</b> <small>The 0.0.6-alpha stick ZIP bundles six plug-ins, listed in chapter 05. Put additional ARM builds in <code>Plugins/</code> as <code>.clap</code> files or whole <code>.lv2</code> bundles. DriftOS builds the list before audio starts. Restart DriftOS to refresh it.</small></li>
@@ -814,7 +822,7 @@ footer p + p{margin-top:8px}
     <h3>Also new</h3>
     <ul>
       <li><b>Touch that answers at once.</b> <small>TOUCH BUTTON RESPONSE is ON TOUCH by default for header, side and dialog buttons. ON RELEASE waits until you lift your finger on the same button. Lists, tiles and drags still respond on touch.</small></li>
-      <li><b>Mute and solo from the Mixer.</b> <small>Tap a track number to mute it. Hold it, or tap it with SHIFT, to solo it.</small></li>
+      <li><b>Mute and solo from the MIXER.</b> <small>Tap a track number to mute it. Hold it, or tap it with SHIFT, to solo it.</small></li>
       <li><b>Icons that move.</b> <small>ANIMATED FX ICONS makes a track's effect icons on TRACK MENU move with the effect while it plays.</small></li>
       <li><b>Names that scroll.</b> <small>SCROLL NAMES scrolls a sample or plug-in name that is too long for its place.</small></li>
       <li><b>One colour, every theme.</b> <small>Each PAD COLOR, RED to ROSE, is the same named colour in all four themes. Only its shade changes.</small></li>
@@ -846,7 +854,7 @@ footer p + p{margin-top:8px}
     <span class="lab">Try it · From five bars back to four</span>
     <p>Use <kbd>BAR 1–4</kbd> to select bars 1 to 4 for editing, or <kbd>SHIFT</kbd> + <kbd>BAR 1–4</kbd> for bars 5 to 8. In LENGTH mode, the same buttons set the pattern length.</p>
     <ol>
-      <li>If you’re still in LENGTH mode after setting five bars with <kbd>SHIFT</kbd> + <kbd>BAR 1</kbd>, go straight to step 2. Otherwise, press <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> once to enter LENGTH mode.</li>
+      <li>If you're still in LENGTH mode after setting five bars with <kbd>SHIFT</kbd> + <kbd>BAR 1</kbd>, go straight to step 2. Otherwise, press <kbd>SHIFT</kbd> + <kbd>PATTERN</kbd> once to enter LENGTH mode.</li>
       <li><b>Release <kbd>SHIFT</kbd></b>, then press the <kbd>BAR 4</kbd> button on the panel. The pattern now loops after four bars (64 steps).</li>
       <li>Press <kbd>BACK</kbd> to exit LENGTH mode.</li>
     </ol>
@@ -865,7 +873,7 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it</span>
-    <p>In TRACK MENU › SEQUENCE, hold a step and <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set RESET, RATE and LENGTH.</p>
+    <p>In TRACK MENU › SEQUENCE, hold a step and <kbd>SHIFT</kbd>. Turn knob 2 to 4:4 and knob 3 to 50%. The step now has a 50% chance of playing on every fourth pass. You can also select several steps first. With no held or selected steps, the knobs set the track defaults. Knobs 4–6 set POLYMETER's RESET, RATE and LENGTH.</p>
   </div>
   <figure class="shot screen">
     <div class="screen-frame"><img src="img/shot-sequence.webp" width="1280" height="768" loading="lazy" alt="The DriftOS SEQUENCE screen with SHIFT held, on an eight-bar pattern. Eight of the sixteen steps hold triggers, each showing a slice number. The bar buttons read BAR5, BAR6, BAR7 and BAR8. The six knobs read OFFSET 0, RETRIGGER CNT 1, PROBABILITY 100, RESET FREE, RATE 1/16 and LENGTH 128."></div>
@@ -878,7 +886,7 @@ footer p + p{margin-top:8px}
   <figure class="genlab" id="genlab" aria-labelledby="genlab-cap">
     <div class="gl-top">
       <button type="button" class="gl-play" id="gl-play" aria-pressed="false"><i aria-hidden="true"></i><span>Play</span></button>
-      <button type="button" class="gl-btn" id="gl-again" title="Start again from step 1, like pressing PLAY">Press PLAY again</button>
+      <button type="button" class="gl-btn" id="gl-again" title="Start over from step 1, like a fresh PLAY">Restart</button>
       <span class="gl-readout" id="gl-readout" aria-live="off">STOPPED</span>
     </div>
     <div class="gl-body">
@@ -905,14 +913,14 @@ footer p + p{margin-top:8px}
     <div class="gl-scope"><canvas id="gl-scope" width="1000" height="150" role="img" aria-label="The Woggle clock: the stepped random value and the smoothed value that moves the cell, over 32 steps."></canvas>
       <span class="gl-legend"><b class="st">STEPPED</b><b class="wg">WOGGLED</b></span></div>
     <div class="gl-strip" id="gl-strip" role="group" aria-label="Sixteen programmed steps. Tap a step to add or remove it."></div>
-    <figcaption id="genlab-cap"><span class="lab">Try it here</span>This panel runs DriftOS’s own GENERATE arithmetic in your browser. With the same settings on a one-bar pattern and SEED 1 to 16, it lands the same hits, velocities and repeats as DriftOS does from PLAY. It was checked step by step against DriftOS’s C++ code. It makes no sound. The strip is one bar of programmed steps: tap a step to add or remove it; programmed steps play at velocity 100 here. Bars show what plays, their height is velocity, and the small ticks are BURST repeats.</figcaption>
+    <figcaption id="genlab-cap"><span class="lab">Try it here</span>This panel runs DriftOS's own GENERATE arithmetic in your browser. With the same settings on a one-bar pattern and SEED 1 to 16, it lands the same hits, velocities and repeats as DriftOS does from PLAY. It was checked step by step against DriftOS's C++ code. It makes no sound. The strip is one bar of programmed steps: tap a step to add or remove it; programmed steps play at velocity 100 here. Bars show what plays and their height shows velocity; the small ticks are BURST repeats.</figcaption>
   </figure>
 
   <div class="gen-grid">
     <div class="gen-card">
       <span class="lab">1 · The cell</span>
       <h4>EUCLID spreads HITS over LENGTH</h4>
-      <p>The hits fall as evenly as the pair allows, and the first always lands on step 1: five in 16 gives steps 1, 5, 8, 11 and 14. LENGTH 0 reads LOOP and follows the track’s own loop. ROTATE turns the cell; tap or drag the ring to turn it by hand. A cell shorter than the loop simply repeats.</p>
+      <p>The hits fall as evenly as the pair allows, and the first always lands on step 1: five in 16 gives steps 1, 5, 8, 11 and 14. LENGTH 0 reads LOOP and follows the track's own loop. ROTATE turns the cell; tap or drag the ring to turn it by hand. A cell shorter than the loop simply repeats.</p>
     </div>
     <div class="gen-card">
       <span class="lab">2 · ZULARIC</span>
@@ -922,7 +930,7 @@ footer p + p{margin-top:8px}
     <div class="gen-card wide">
       <span class="lab">3 · Four parts</span>
       <h4>One cell, four related rhythms</h4>
-      <p>BODY is the cell. ECHO is the same cell half a cycle later. GHOST plays BODY’s rests, and stays silent when BODY is empty or full. HALF keeps the downbeat with half the hits: for EUCLID a cell of half the hits, for a rhythm or RANDOM every other BODY hit, starting with the first. Give two tracks the same cell with BODY on one and GHOST on the other, and they never collide.</p>
+      <p>BODY is the cell. ECHO is the same cell half a cycle later. GHOST plays BODY's rests, and stays silent when BODY is empty or full. HALF keeps the downbeat with half the hits: for EUCLID a cell of half the hits, for a rhythm or RANDOM every other BODY hit, starting with the first. Give two tracks the same cell with BODY on one and GHOST on the other, and they never collide.</p>
       <div class="gd" aria-hidden="true"><div class="gd-row lead"><span class="gd-lab">BODY</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i class="on" style="--i:4"></i><i></i><i></i><i class="on" style="--i:7"></i><i></i><i></i><i class="on" style="--i:10"></i><i></i><i></i><i class="on" style="--i:13"></i><i></i><i></i></span></div><div class="gd-row "><span class="gd-lab">ECHO</span><span class="gd-cells"><i></i><i></i><i class="on" style="--i:2"></i><i></i><i></i><i class="on" style="--i:5"></i><i></i><i></i><i class="on" style="--i:8"></i><i></i><i></i><i></i><i class="on" style="--i:12"></i><i></i><i></i><i class="on" style="--i:15"></i></span></div><div class="gd-row "><span class="gd-lab">GHOST</span><span class="gd-cells"><i></i><i class="on" style="--i:1"></i><i class="on" style="--i:2"></i><i class="on" style="--i:3"></i><i></i><i class="on" style="--i:5"></i><i class="on" style="--i:6"></i><i></i><i class="on" style="--i:8"></i><i class="on" style="--i:9"></i><i></i><i class="on" style="--i:11"></i><i class="on" style="--i:12"></i><i></i><i class="on" style="--i:14"></i><i class="on" style="--i:15"></i></span></div><div class="gd-row "><span class="gd-lab">HALF</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on" style="--i:8"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><b class="gd-head"></b></div>
       <p class="gd-cap">EUCLID, five hits in 16, as each part plays it.</p>
     </div>
@@ -942,12 +950,12 @@ footer p + p{margin-top:8px}
     <div class="gen-card">
       <span class="lab">6 · BURST</span>
       <h4>Repeats when the clock runs hot</h4>
-      <p>When the stepped value runs high, BURST turns a hit GENERATE adds itself into 2 to 8 repeats; higher BURST means more often and more repeats. It works with WOGGLE at 0. Your programmed triggers keep their own repeats, and a step with a RETRIGGER CNT lock or a saved count keeps that count. To change a generated burst in STEP, hold the step and turn knob 2 (count) or knob 3 (speed).</p>
+      <p>When the stepped value runs high, BURST turns one of GENERATE's own hits into 2 to 8 repeats; a higher BURST bursts more often, with more repeats. It works even with WOGGLE at 0. Your programmed triggers keep their own repeats, and a step with a RETRIGGER CNT lock or a saved count keeps that count. To change a generated burst in STEP, hold the step and turn knob 2 (count) or knob 3 (speed).</p>
     </div>
     <div class="gen-card">
       <span class="lab">7 · SEED</span>
       <h4>Linked chaos or a fixed stream</h4>
-      <p>At LINK (0), every linked track shares one random stream, drawn again on every PLAY and in every session, so two RANDOM tracks at LINK with the same settings hit together. SEED 1 to 16 gives a track its own stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO. Tap the SEED tile to step through, or turn <kbd>SHIFT</kbd> + knob 5. Try both in the panel above with Press PLAY again.</p>
+      <p>At LINK (0), every linked track shares one random stream, drawn again on every PLAY and in every session, so two RANDOM tracks at LINK with the same settings hit together. SEED 1 to 16 gives a track its own stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO. Tap the SEED tile to step through the values, or hold <kbd>SHIFT</kbd> and turn knob 5. Try both in the panel above: Restart starts it over like a fresh PLAY.</p>
     </div>
     <div class="gen-card">
       <span class="lab">8 · WRITE STEPS</span>
@@ -969,7 +977,7 @@ footer p + p{margin-top:8px}
 
   <div class="gen-keys">
     <table class="plug">
-      <caption>GENERATE’s knobs</caption>
+      <caption>GENERATE's knobs</caption>
       <thead><tr><th scope="col">Knob</th><th scope="col">Turn</th><th scope="col">With <kbd>SHIFT</kbd></th></tr></thead>
       <tbody>
         <tr><th scope="row">1</th><td>HITS</td><td>SMOOTH <small>(Woggle open)</small></td></tr>
@@ -986,7 +994,7 @@ footer p + p{margin-top:8px}
     <ul>
       <li><b>POLYMETER rates.</b> <small>A track's own rate runs from 1/32 to 1/4, with triplets.</small></li>
       <li><b>CONDITION.</b> <small>Choose 1ST for the first pass after pressing PLAY or starting a new pattern, !1ST for later passes, or A:B for pass A of every B passes (2–8). ALWAYS lets a step ignore the track condition. A short track loop still counts passes of the whole pattern.</small></li>
-      <li><b>STEP PROBABILITY.</b> <small>From 0 to 100 % for each step, plus a default for the track. A step that loses plays nothing. RENDER AUDIO rolls the same way on every render, so stems match the mix.</small></li>
+      <li><b>STEP PROBABILITY.</b> <small>From 0 to 100% for each step, plus a default for the track. A step that loses its roll plays nothing. RENDER AUDIO rolls the same way on every render, so stems match the mix.</small></li>
       <li><b>PATTERN CHAIN.</b> <small>In PATTERN mode, hold one pattern key and press another. Those two and the patterns between them play in turn and loop.</small></li>
       <li><b>FOLLOW ACTIONS.</b> <small>After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.</small></li>
       <li><b>Lock end modes.</b> <small>Hold a step and tap its locked mixer or insert knob column. STEP returns to the normal value at the next step without that lock. LATCH holds until another lock for the same control, a pattern or scene change, or a transport start or stop. Insert knobs cycle through STEP, LATCH and RING. RING returns the live input to its normal settings while the tail keeps the locked settings.</small></li>
@@ -1013,7 +1021,7 @@ footer p + p{margin-top:8px}
     <figcaption><span class="lab">Illustration</span>The Device Rack takes the place of the insert cards on TRACK MENU.</figcaption>
   </figure>
   <div class="compare">
-    <div class="side stock"><span class="lab">Stock</span><p>Two insert effects on SAMPLE and THRU tracks, FX1 and FX2.</p></div>
+    <div class="side stock"><span class="lab">Stock</span><p>Two insert effects, FX1 and FX2, on SAMPLE and THRU tracks.</p></div>
     <div class="side drift"><span class="lab">DriftOS</span><p>A Device Rack of six devices on SAMPLE, THRU and PLUGIN tracks. Reorder them by dragging. Each device keeps its step locks, motion and modulation when it moves.</p></div>
   </div>
   <div class="try">
@@ -1054,7 +1062,7 @@ footer p + p{margin-top:8px}
       <li><b>XY FX on chosen tracks.</b> <small>In XY FX › TRACKS, tap pads to put a group of tracks through the effect, then press DONE. LIMIT, ON by default, keeps the effect's wet signal under −0.3 dBFS.</small></li>
       <li><b>ANALOG FILTER CTRL.</b> <small>Puts the SP-16's analog filter on a track's LFO and step locks: HP CUTOFF, DRIVE and ACTIVE.</small></li>
       <li><b>An XY pad for plug-ins.</b> <small>On a plug-in device, XY PAD opens a touch pad. Assign one control to X and one to Y.</small></li>
-      <li><b>Racks for Send and Master too.</b> <small>The rack editor switches between Track, Send and Master. Send has four slots and a fader for the track's send amount. Master has six slots.</small></li>
+      <li><b>Racks for Send and Master too.</b> <small>The rack editor switches between TRACK, SEND and MASTER. The Send rack has four slots and a fader for the track's send amount. The Master rack has six.</small></li>
       <li><b>ADD EFFECT or ADD PLUG-IN.</b> <small>In the rack editor an empty device offers ADD EFFECT and, where the track can take one, ADD PLUG-IN.</small></li>
       <li><b>Knobs over their encoders.</b> <small>In the SP-16 CLASSIC theme, an effect's knobs sit above the encoders that turn them.</small></li>
     </ul>
@@ -1089,7 +1097,7 @@ footer p + p{margin-top:8px}
   </div>
   <figure class="shot screen">
     <div class="screen-frame"><img src="img/shot-track-type.webp" width="1280" height="768" loading="lazy" alt="The TRACK TYPE list open over TRACK MENU. It offers SAMPLE, THRU, MIDI, EXTERNAL SYNTH and PLUGIN. SAMPLE is ticked."></div>
-    <figcaption><span class="lab">Screenshot</span>The TRACK TYPE list, with PLUGIN and EXTERNAL SYNTH after the three types DriftOS shares with stock.</figcaption>
+    <figcaption><span class="lab">Screenshot</span>The TRACK TYPE list, with EXTERNAL SYNTH and PLUGIN after the three types DriftOS shares with stock.</figcaption>
   </figure>
   <div class="also">
     <h3>Six plug-ins bundled with 0.0.6-alpha</h3>
@@ -1107,13 +1115,13 @@ footer p + p{margin-top:8px}
     </table>
     <ul>
       <li><b>Knobs just work.</b> <small>A plug-in's parameters land on the six encoders. Some plug-ins also draw their own touch panel.</small></li>
-      <li><b>Presets travel.</b> <small>SAVE PRESET puts the sound under USER for that plug-in in any project on the stick.</small></li>
+      <li><b>Presets travel.</b> <small>SAVE PRESET stores the sound under USER for that plug-in, ready in every project on the stick.</small></li>
       <li><b>Notes like a MIDI track.</b> <small>Steps on a PLUGIN track play NOTE plus up to three more notes, with a LENGTH.</small></li>
       <li><b>PLUGIN velocity.</b> <small>VELOCITY starts ON. Turn knob 2 on the NOTE card to switch it OFF for full velocity before MIDI FX. REC keeps your dynamics either way.</small></li>
       <li><b>Play it from a keyboard.</b> <small>Enable the keyboard's input in MIDI PORTS and give it the INSTRUMENT role under CONTROLLERS. In UTILITY › MIDI › PROJECT SETTING (MIDI IN), keep NOTE/CC at ENABLE and set the track's CHANNEL MAPPING to the keyboard's channel.</small></li>
       <li><b>Strip PITCH on plug-ins.</b> <small>The touch strip's PITCH bends PLUGIN tracks too, over ±2 semitones. PITCH MODE in UTILITY › PADS &amp; STRIP chooses BIPOLAR or UP.</small></li>
-      <li><b>Add your own.</b> <small>Put a SP-16-compatible CLAP plug-in (32-bit ARM Linux, armel), or a whole <code>.lv2</code> bundle built for the unit, in <code>Plugins/</code> at the root of the stick.</small></li>
-      <li><b>A DSP budget.</b> <small>On the SP-16, new assignments are checked against the DSP budget and active plug-in limit. The defaults are 80% audio load and eight active plug-ins.</small></li>
+      <li><b>Add your own.</b> <small>Put an SP-16-compatible CLAP plug-in (32-bit ARM Linux, armel), or a whole <code>.lv2</code> bundle built for the unit, in <code>Plugins/</code> at the root of the stick.</small></li>
+      <li><b>A DSP budget.</b> <small>On the SP-16, new assignments are checked against the DSP budget and the active plug-in limit. The defaults are 80% audio load and eight active plug-ins.</small></li>
     </ul>
   </div>
   <div class="chapter-end">
@@ -1126,7 +1134,7 @@ footer p + p{margin-top:8px}
   <header>
     <span class="tag">Chapter 06</span>
     <h2><span class="cr">Bend the sample</span></h2>
-    <p class="standfirst">Turn one recording into a cloud, an oscillator and a drum kit. Then give a bar new slices with one press.</p>
+    <p class="standfirst">Turn one recording into a grain cloud, an oscillator or a drum kit. Then give a bar new slices with one press.</p>
   </header>
   <figure class="shot">
     <img src="img/grain-wave.svg" width="960" height="540" loading="lazy" alt="Left, coloured grains pop across a waveform. Right, a stack of single-cycle waves morphs from sine towards square while a highlight scans through the frames.">
@@ -1138,8 +1146,8 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it</span>
-    <p>On HOME, turn <kbd>TIME STRETCH</kbd> past WAVE to <kbd>TWO BAND</kbd>. Change the tempo on a loop with drums and bass. The two bands use different grain lengths and line up at each detected hit. Adjust pitch up or down by up to an octave. The project remembers this choice for the track.</p>
-    <p>To use it for all <kbd>MASTER TEMPO</kbd> tracks, set <kbd>UTILITY</kbd> → <kbd>AUDIO</kbd> → <kbd>STRETCH ENGINE</kbd> to <kbd>TWO BAND</kbd>. That setting lives on the machine and applies to RENDER AUDIO too. The default is WSOLA.</p>
+    <p>On HOME, turn <kbd>TIME STRETCH</kbd> past WAVE to <kbd>TWO BAND</kbd>. Change the tempo on a loop with drums and bass. The two bands use different grain lengths and line up at each detected hit. Pitch can move up to an octave either way without changing the tempo.  The project remembers this choice for the track.</p>
+    <p>To use it for all <kbd>MASTER TEMPO</kbd> tracks, set <kbd>UTILITY</kbd> › <kbd>AUDIO</kbd> › <kbd>STRETCH ENGINE</kbd> to <kbd>TWO BAND</kbd>. That setting lives on the machine and applies to RENDER AUDIO too. The default is WSOLA.</p>
     <p>Set a sample track's <kbd>TIME STRETCH</kbd> to <kbd>GRAIN</kbd> or <kbd>WAVE</kbd>. On PLAYBACK, hold <kbd>SHIFT</kbd> for that mode's six knobs.</p>
   </div>
   <figure class="shot screen">
@@ -1198,7 +1206,7 @@ footer p + p{margin-top:8px}
       <li><b>OVERDUB.</b> <small>Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.</small></li>
       <li><b>SAMPLE velocity.</b> <small>Turning LOOP on sets VELOCITY to OFF for a fixed level. Turning LOOP off restores velocity response. You can override either choice in TRACK SETTING.</small></li>
       <li><b>SCRATCH on the touch strip.</b> <small><kbd>SHIFT</kbd> + touch-strip <kbd>MODE</kbd> turns the strip into a platter for the playing sample.</small></li>
-      <li><b>More samples in memory.</b> <small>Mono and stereo WAV, AIFF and FLAC at the engine’s sample rate can stay 16-bit or 24-bit in memory. That is half or three quarters of the RAM, with the same sound.</small></li>
+      <li><b>More samples in memory.</b> <small>Mono and stereo WAV, AIFF and FLAC files at the engine's sample rate stay 16-bit or 24-bit in memory, so they take half or three quarters of the RAM with the same sound.</small></li>
     </ul>
   </div>
   <div class="chapter-end">
@@ -1221,7 +1229,7 @@ footer p + p{margin-top:8px}
   </figure>
   <div class="compare">
     <div class="side stock"><span class="lab">Stock</span><p>MIDI tracks, plus a track type made for one synth, the TORAIZ AS-1. Two CC pages: CC1 and CC2.</p></div>
-    <div class="side drift"><span class="lab">DriftOS</span><p>External Synth tracks with more than 470 device profiles, three MIDI FX slots, and two more CC pages that also speak 14-bit CC and NRPN.</p></div>
+    <div class="side drift"><span class="lab">DriftOS</span><p>External Synth tracks with more than 470 device profiles, three MIDI FX slots and two more CC pages that also speak 14-bit CC and NRPN.</p></div>
   </div>
   <div class="try">
     <span class="lab">Try it</span>
@@ -1235,8 +1243,8 @@ footer p + p{margin-top:8px}
     <h3>Also new</h3>
     <ul>
       <li><b>Eight MIDI FX.</b> <small>GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH, in three slots on MIDI, External Synth and PLUGIN tracks. On MIDI and External Synth tracks, FREEZE TO PATTERN writes what they play into the next empty pattern. If none is free, or you hold SHIFT, it asks before replacing the current pattern. The report shows notes that had to be moved or dropped to fit the step grid. Freeze keeps 1ST and !1ST notes on their intended passes. A 4:4 fill still plays on the fourth pass. Other tracks keep counting their original passes. Freeze leaves the pattern unchanged if the loop, conditions or first-pass echoes need more bars than BAR MODE allows, or if first and later chords conflict on one step. When Freeze captures GENERATE, the frozen track plays the written rhythm until you tap PATTERN OFF again.</small></li>
-      <li><b>Play it from a keyboard.</b> <small>In UTILITY › MIDI › PROJECT SETTING (MIDI IN), use CHANNEL MAPPING to set the track’s input channel. Send notes on that channel. For MIDI and External Synth tracks, MIDI IN TO MIDI TRACKS under MACHINE SETTING must be on. It is on by default. Arm REC to record the notes.</small></li>
-      <li><b>MIDI and External Synth velocity.</b> <small>Pads and steps default to 100. Set the track’s NOTE velocity to OFF to use the played velocity. An OFF lock on a step silences its notes.</small></li>
+      <li><b>Play it from a keyboard.</b> <small>In UTILITY › MIDI › PROJECT SETTING (MIDI IN), use CHANNEL MAPPING to set the track's input channel. Send notes on that channel. For MIDI and External Synth tracks, MIDI IN TO MIDI TRACKS under MACHINE SETTING must be on. It is on by default. Arm REC to record the notes.</small></li>
+      <li><b>MIDI and External Synth velocity.</b> <small>Pads and steps default to 100. Set the track's NOTE velocity to OFF to use the played velocity. An OFF lock on a step silences its notes.</small></li>
       <li><b>A MIDI mixer.</b> <small>On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send as CC 7, 10 and 91 by default.</small></li>
       <li><b>Program changes per pattern.</b> <small>Under UTILITY › MIDI › PROJECT SETTING (MIDI OUT), set PROGRAM CHANGE to PATTERN. BANK SELECT and PROG CHANGE in TRACK MENU then set a MIDI or External Synth track's patch for each pattern.</small></li>
       <li><b>Drum Maps.</b> <small>Give each pad a MIDI note and a sound name from a GM or device map.</small></li>
@@ -1275,9 +1283,9 @@ footer p + p{margin-top:8px}
   <div class="also">
     <h3>Also new</h3>
     <ul>
-      <li><b>LFO rhythm.</b> <small>Both LFO destinations offer STEP PROB and STEP MUTE under SEQUENCE. Try a full pattern with STEP MUTE, FREE mode, SQUARE, SYNC, SPEED 2 steps and DEPTH 127. With phase at zero, even steps play and odd steps rest. A negative DEPTH 2 flips the rhythm. STEP PROB moves the chance around the step lock or track default. On GENERATE, PRE LFO shows the rhythm before live step modulation.</small></li>
-      <li><b>Recorded motion.</b> <small>VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs record as lanes, and so do touch-strip moves. On MIDI and External Synth tracks, the PITCH BEND, AFTER TOUCH and CC1–CC4 rows record while ACTIVE. An M badge marks anything that has one.</small></li>
-      <li><b>Modulation envelope.</b> <small>On a sample track, add a filter, open AMP ENVELOPE and select its CUT OFF with ENV DEST or knob 6. Hold <kbd>SHIFT</kbd> to see the second envelope. Use knobs 1, 2 and 5 or drag A, H and D to shape its attack, hold and decay. Turn knob 6 right for positive depth or left for negative depth. At zero the filter stays put. Set ENV DECAY to AMP to follow the volume envelope.</small></li>
+      <li><b>LFO rhythm.</b> <small>Both LFO destinations offer STEP PROB and STEP MUTE under SEQUENCE. Fill every step, then try STEP MUTE with FREE mode, SQUARE, SYNC, SPEED 2 steps and DEPTH 127. With phase at zero, even steps play and odd steps rest. A negative DEPTH 2 flips the rhythm. STEP PROB moves the chance around the step lock or track default. On GENERATE, PRE LFO shows the rhythm before live step modulation.</small></li>
+      <li><b>Recorded motion.</b> <small>VOLUME, PAN, SEND, PITCH, AMP ENVELOPE, GRAIN and WAVE controls and the insert FX knobs record as lanes, and so do touch-strip moves. On MIDI and External Synth tracks, the PITCH BEND, AFTER TOUCH and CC1–CC4 rows record while ACTIVE. An M badge marks anything that has a lane.</small></li>
+      <li><b>Modulation envelope.</b> <small>On a sample track, add a filter, open AMP ENVELOPE and select the filter's CUT OFF with ENV DEST or knob 6. Hold <kbd>SHIFT</kbd> to see the second envelope. Use knobs 1, 2 and 5 or drag A, H and D to shape its attack, hold and decay. Turn knob 6 right for positive depth or left for negative depth. At zero the filter stays put. Set ENV DECAY to AMP to follow the volume envelope.</small></li>
       <li><b>Envelope and aftertouch routes.</b> <small>On audio tracks, ENV DEST and AT DEST live under LFO › SETTING, each with its own depth.</small></li>
       <li><b>See what you hear.</b> <small>When something modulates a knob, a dot or tick marks the value in use right now.</small></li>
       <li><b>Master Key.</b> <small>One key change on BPM/QUANTIZE moves the scale root of every track set to follow it.</small></li>
@@ -1294,7 +1302,7 @@ footer p + p{margin-top:8px}
   <header>
     <span class="tag">Chapter 09</span>
     <h2><span class="cr">Leave the box</span></h2>
-    <p class="standfirst">Jam in time with a laptop, then open the same app on one.</p>
+    <p class="standfirst">Jam in time with a laptop, then run the same app on a Linux computer.</p>
   </header>
   <figure class="shot">
     <img src="img/link-sync.svg" width="960" height="540" loading="lazy" alt="An SP-16 running DriftOS, a laptop and a phone blink together around a four-beat ring. A row of six sync sources has Ableton Link highlighted.">
@@ -1319,8 +1327,8 @@ footer p + p{margin-top:8px}
       <li><b>SAVE TO USB.</b> <small>In PROJECT › SAVE AS, enter a name and choose SAVE TO USB to write to a stick in the background. OPEN lists those projects with the stick's label.</small></li>
       <li><b>RENDER AUDIO.</b> <small>PROJECT › RENDER AUDIO exports selected stereo outputs, OUT1-2 to OUT7-8, and individual tracks. Output pairs use the scene routing, and individual tracks include their own inserts.</small></li>
       <li><b>A desktop build.</b> <small>On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Your keyboard is the panel and your mouse is the touch screen.</small></li>
-      <li><b>Yours to read and change.</b> <small>The app is AGPL-3.0-only. DriftOS’s SP-16 CLAP SDK is MIT.</small></li>
-      <li><b>Web Display.</b> <small>UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it, after you enter the eight-digit code from the sampler. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off every launch, and it works while DriftNet sends all 16 tracks.</small></li>
+      <li><b>Yours to read and change.</b> <small>The app is AGPL-3.0-only. DriftOS's SP-16 CLAP SDK is MIT.</small></li>
+      <li><b>Web Display.</b> <small>UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it, after you enter the eight-digit code from the sampler. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.</small></li>
       <li><b>DriftNet.</b> <small>Send 16 post-fader mono tracks over Ethernet to a Mac running DriftNet for Mac, as separate DAW inputs. UTILITY › AUDIO › NETWORK AUDIO › DriftNet 16 TRACKS starts at AUTO. See the <a href="https://github.com/hdslave/DriftOS#driftnet-network-audio-to-a-mac">README</a>.</small></li>
       <li><b>Link over a cable.</b> <small>Ableton Link works over the SP-16's Ethernet port, through a switch or straight to the computer. With <code>log_file=1</code> the log lists Link's peers and interfaces.</small></li>
     </ul>
@@ -1347,16 +1355,16 @@ footer p + p{margin-top:8px}
   </div>
   <div class="try">
     <span class="lab">Try it</span>
-    <p><kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects and supported freesp16 v2 and LiveSP16 projects. OPEN makes a converted copy in DriftOS’s Projects folder and leaves the source project in place. For freesp16 v1, use the original stock project or export a stock .prj from v1. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold. If a sample a track plays has gone from its folder, OPEN names it under MISSING SAMPLES. Samples the project no longer plays are left out of that list.</p>
+    <p><kbd>PROJECT</kbd> › <kbd>OPEN</kbd> lists stock projects and supported freesp16 v2 and LiveSP16 projects. OPEN makes a converted copy in DriftOS's Projects folder and leaves the source project in place. For freesp16 v1, use the original stock project or export a stock .prj from v1. <kbd>PROJECT</kbd> › <kbd>SAVE AS PACKAGE</kbd> writes a package the stock software can open, and reports what the stock format could not hold. If a sample that a track plays is missing from its folder, OPEN lists it under MISSING SAMPLES. Samples the project no longer plays are left out of that list.</p>
   </div>
   <div class="also">
     <h3>Know before you export to stock</h3>
     <ul>
       <li><b>Stock plays the first four bars.</b> <small>DriftOS keeps bars 5 to 8 in the package, including their steps and locks.</small></li>
-      <li><b>TWO BAND becomes MASTER TEMPO.</b> <small>Builds with TWO BAND can restore it when reopening a matching package.</small></li>
+      <li><b>TWO BAND becomes MASTER TEMPO.</b> <small>DriftOS builds with TWO BAND can restore it when they reopen a matching package.</small></li>
       <li><b>GRAIN and WAVE switch off.</b> <small>The stock software plays those tracks as TIME STRETCH OFF.</small></li>
       <li><b>FLAC and MP3 become 16-bit WAV.</b> <small>The export converts them.</small></li>
-      <li><b>Stock has two insert slots.</b> <small>Stock skips the other four inserts. Unsupported effects in stock slots are written as Off, and a PLUGIN track is written as a Sample track.</small></li>
+      <li><b>Stock has two insert slots.</b> <small>Stock skips the other four inserts. Unsupported effects in stock slots are written as Off, and a PLUGIN track is written as a SAMPLE track.</small></li>
       <li><b>Keep a native copy.</b> <small>The package stores supported DriftOS extras inside the project and, when available, in a matching sidecar. If another app owns the sidecar, DriftOS preserves it and keeps its own extras inside the project only. Stock can strip those extras on save. Keep a native .sixteen project for plug-in instruments and plug-in state. Re-saving a package in DriftOS 0.0.5-alpha also drops per-pattern MIDI programs, and re-saving it in a build that predates GENERATE drops its generator settings.</small></li>
       <li><b>Opening a newer DriftOS project.</b> <small>In supported file formats, unrecognized settings use defaults and unrecognized step locks are skipped. SAVE reports replacements in the parts it rewrites. Use SAVE AS with a new name to keep the original.</small></li>
     </ul>
@@ -1414,14 +1422,14 @@ footer p + p{margin-top:8px}
         <li><b>Drag the EQ curve.</b> <small>Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.</small></li>
         <li><b>Pre or post sends.</b> <small>Press the selector on an audio track in MIXER to choose a pre- or post-fader send. FX MODE sets where the send return enters.</small></li>
         <li><b>Longer LFO SYNC.</b> <small>Two more synced lengths: 256 and 512 steps.</small></li>
-        <li><b>2000 MODE.</b> <small>In UTILITY › PLAYBACK › SOUND, saved with the project. SAMPLE tracks play like a late-1990s sampling drum machine: repitched samples read with linear interpolation, and notes take that machine's straight-line amp envelope, which AMP ENVELOPE draws with its own times.</small></li>
+        <li><b>2000 MODE.</b> <small>Set it in UTILITY › PLAYBACK › SOUND; it is saved with the project. SAMPLE tracks play like a late-1990s sampling drum machine: repitched samples read with linear interpolation, and notes take that machine's straight-line amp envelope, which AMP ENVELOPE draws with its own times.</small></li>
       </ul>
     </div>
     <div class="grp">
       <h3>Screen and system</h3>
       <ul>
         <li><b>TWO TONE waveforms.</b> <small>WAVEFORM STYLE draws peaks in a muted tone and loudness in a strong one.</small></li>
-        <li><b>Draw motion with a finger.</b> <small>On AUTOMATION, turn the rotary to scroll through four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the rotary to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.</small></li>
+        <li><b>Draw motion with a finger.</b> <small>On AUTOMATION, turn the selector to scroll through the four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the selector to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.</small></li>
         <li><b>CPU TEMP and DSP USAGE.</b> <small>Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.</small></li>
         <li><b>MUTE LED BRIGHTNESS.</b> <small>A muted track's pad can stay lit, at a level you choose.</small></li>
         <li><b>MOTION STEP LEDS.</b> <small>Turn this on in UTILITY › PADS &amp; STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.</small></li>
@@ -1453,7 +1461,7 @@ footer p + p{margin-top:8px}
         <tr><th scope="row">Insert effects on a track</th><td>2 (FX1, FX2)</td><td><b>6</b> devices in a rack</td></tr>
         <tr><th scope="row">Effect types</th><td>The stock set</td><td>The stock set <b>plus 17 more</b></td></tr>
         <tr><th scope="row">Plug-ins</th><td>None</td><td><b>CLAP and LV2</b> instruments and effects</td></tr>
-        <tr><th scope="row">Track types</th><td>Sample, Thru, MIDI, TORAIZ AS-1</td><td>Sample, Thru, MIDI, <b>External Synth</b>, <b>PLUGIN</b></td></tr>
+        <tr><th scope="row">Track types</th><td>SAMPLE, THRU, MIDI, TORAIZ AS-1</td><td>SAMPLE, THRU, MIDI, <b>External Synth</b>, <b>PLUGIN</b></td></tr>
         <tr><th scope="row">TIME STRETCH modes</th><td>OFF, RESAMPLE, MASTER TEMPO</td><td>Those plus <b>GRAIN</b>, <b>WAVE</b> and <b>TWO BAND</b></td></tr>
         <tr><th scope="row">Sample files</th><td>WAV, AIFF</td><td>Those plus <b>FLAC</b> and <b>MP3</b></td></tr>
         <tr><th scope="row">Randomize sequenced slices</th><td>Not available</td><td><b>RANDOMIZE SLICES</b>: one press, new slices, same triggers</td></tr>
@@ -1496,7 +1504,7 @@ footer p + p{margin-top:8px}
     <h3>Where these facts come from</h3>
     <ul>
       <li>DriftOS side: the <a href="https://github.com/hdslave/DriftOS/tree/79163cce68d1a0815bbae32a6471b5b6b7c8c0aa">source at <code>79163cc</code></a> and the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.5-alpha">0.0.5-alpha release assets</a>, checked 14 December 2026.</li>
-      <li>GENERATE, in depth: the <a href="https://github.com/hdslave/DriftOS/tree/051174a7">source at <code>051174a</code></a> (Generative.h, model/Generative.h, GenerateScreen.cpp and <code>Sequencer::generateStep</code>), checked 16 December 2026. That code is unchanged since 0.0.6-alpha. The panel’s arithmetic was compared step by step with the C++ on eleven settings, LINK included.</li>
+      <li>GENERATE, in depth: the <a href="https://github.com/hdslave/DriftOS/tree/051174a7">source at <code>051174a</code></a> (Generative.h, model/Generative.h, GenerateScreen.cpp and <code>Sequencer::generateStep</code>), checked 16 December 2026. That code is unchanged since 0.0.6-alpha. The panel's arithmetic was compared step by step with the C++ on eleven settings, LINK included.</li>
       <li>Stock side: DriftOS's stock import and export code, Pioneer DJ's operating instructions and <a href="https://www.pioneerdj.com/-/media/pioneerdj/downloads/firmwares/productions/toraiz-sp-16/tsp-16_addendum_ver160_en.pdf">firmware 1.60 operating instructions addendum</a>.</li>
       <li>Smaller changes: the same source code, and freesp16's list of what is <a href="https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx">new compared to the stock software</a>.</li>
       <li>Chapter 02 uses images from the DriftOS repository. The TRACK MENU screenshot in chapter 04 comes from the DriftOS software renderer at <code>5d607b45</code> with a test project. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.</li>
@@ -1508,7 +1516,7 @@ footer p + p{margin-top:8px}
 <div class="shore" aria-hidden="true"><i></i><i aria-hidden="true"></i><b></b><b></b><b></b></div>
 <footer>
   <p>TORAIZ and SP-16 are Pioneer DJ / AlphaTheta trademarks and identify the compatible hardware. DriftOS is independently maintained.</p>
-  <p>This manual and the drawings its tools generate are part of DriftOS and share its licence, AGPL-3.0-only. Lettering inside the drawings is set in DM Serif Display, Michroma and Titillium Web, each under the SIL Open Font License.</p>
+  <p>This guide and the drawings its tools generate are part of DriftOS and share its licence, AGPL-3.0-only. Lettering inside the drawings is set in DM Serif Display, Michroma and Titillium Web, each under the SIL Open Font License.</p>
 </footer>
 
 </div>
@@ -1524,19 +1532,80 @@ footer p + p{margin-top:8px}
   var links = {};
   var strip = document.querySelector(".chapters");
   each(document.querySelectorAll(".topics a[data-n]"), function (a) { (links[a.dataset.n] = links[a.dataset.n] || []).push(a); });
-  function follow(a) {   // keep the lit topic in view when the bar is narrower than its names
-    if (!strip || strip.scrollWidth <= strip.clientWidth + 1) return;
-    var x = a.offsetLeft - (strip.clientWidth - a.offsetWidth) / 2;
-    strip.scrollTo({ left: Math.max(0, x), behavior: reduce ? "auto" : "smooth" });
-  }
+
+  // ── the topic strip: fades at whichever edge has more names, and follows the reader ──────────────────────────
+  // Sizes and positions are measured only when the strip changes size. While anything scrolls, the only thing read
+  // is scrollLeft, and the slide is a short eased tween of scrollLeft, so nothing on the page lays out again.
+  // The strip waits while the reader scrolls it, drags it or points at it, then catches up to the lit topic.
+  var follow = function () {};
+  if (strip) (function () {
+    var items = Array.prototype.slice.call(strip.querySelectorAll("a[data-n]"));
+    var at = [], room = 0, span = 0, over = false, lit = null;
+    var tw = 0, edgeRaf = 0, hold = 0, wake = 0, hover = false;
+    function edges() {
+      edgeRaf = 0;
+      var x = strip.scrollLeft;
+      strip.classList.toggle("fl", over && x > 1);
+      strip.classList.toggle("fr", over && x < span - room - 1);
+    }
+    function measure() {
+      strip.classList.toggle("over", strip.scrollWidth > strip.clientWidth + 1);
+      over = strip.classList.contains("over");
+      room = strip.clientWidth; span = strip.scrollWidth;
+      var r = strip.getBoundingClientRect(), x0 = r.left + strip.clientLeft - strip.scrollLeft;
+      at = items.map(function (a) { var b = a.getBoundingClientRect(); return [b.left - x0, b.width]; });
+      edges();
+      aim(true);
+    }
+    function stop() { if (tw) { cancelAnimationFrame(tw); tw = 0; } }
+    function slide(to, now) {
+      stop();
+      var from = strip.scrollLeft, d = to - from;
+      if (Math.abs(d) < 1) return;
+      if (now || reduce) { strip.scrollLeft = to; return; }
+      var t0 = 0, dur = Math.min(640, 320 + Math.abs(d) * 0.5);
+      tw = requestAnimationFrame(function step(t) {
+        if (!t0) t0 = t;
+        var k = Math.min((t - t0) / dur, 1);
+        strip.scrollLeft = from + d * (1 - Math.pow(1 - k, 3));
+        tw = k < 1 ? requestAnimationFrame(step) : 0;
+      });
+    }
+    function aim(now) {   // centre the lit topic, unless the reader has the strip in hand
+      if (!lit || !over || hover || performance.now() < hold) return;
+      var p = at[items.indexOf(lit)];
+      if (p) slide(Math.max(0, Math.min(p[0] - (room - p[1]) / 2, span - room)), now);
+    }
+    follow = function (a) { lit = a; aim(false); };
+    function mine() {     // the reader is moving the strip: stop, wait a moment, then catch up
+      stop();
+      hold = performance.now() + 1600;
+      clearTimeout(wake);
+      wake = setTimeout(function () { aim(false); }, 1650);
+    }
+    strip.addEventListener("scroll", function () { if (!edgeRaf) edgeRaf = requestAnimationFrame(edges); }, { passive: true });
+    strip.addEventListener("wheel", function (e) { if (e.deltaX || e.shiftKey) mine(); }, { passive: true });
+    strip.addEventListener("touchstart", mine, { passive: true });
+    strip.addEventListener("pointerdown", mine);
+    strip.addEventListener("focusin", mine);
+    strip.addEventListener("pointerenter", function (e) { if (e.pointerType === "mouse") { hover = true; stop(); } });
+    strip.addEventListener("pointerleave", function (e) { if (e.pointerType === "mouse") { hover = false; aim(false); } });
+    measure();
+    if ("ResizeObserver" in window) new ResizeObserver(measure).observe(strip);
+    else window.addEventListener("resize", measure);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(measure);
+  })();
+
   if ("IntersectionObserver" in window) {
     var io = new IntersectionObserver(function (entries) {
+      var lit = null;
       entries.forEach(function (en) {
         (links[en.target.dataset.n] || []).forEach(function (a) {
           a.classList.toggle("here", en.isIntersecting);
-          if (en.isIntersecting && a.parentNode.parentNode === strip) follow(a);
+          if (en.isIntersecting && a.parentNode.parentNode === strip) lit = a;
         });
       });
+      if (lit) follow(lit);
     }, { rootMargin: "-45% 0px -50% 0px" });
     each(document.querySelectorAll(".chapter, .more, .summary"), function (sec) { io.observe(sec); });
 
@@ -1594,13 +1663,6 @@ footer p + p{margin-top:8px}
         set(false); bar.classList.add("shut"); btn.focus();
       }
     });
-    // a soft fade at the right edge only when the names do not all fit
-    var strip = topics.querySelector(".chapters");
-    function fit() { strip.classList.toggle("over", strip.scrollWidth > strip.clientWidth + 1); }
-    fit();
-    if ("ResizeObserver" in window) new ResizeObserver(fit).observe(strip);
-    else window.addEventListener("resize", fit);
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
   })();
 
   // ── the stock / DriftOS switch ────────────────────────────────────────────────────────────────────────────────
@@ -1914,17 +1976,24 @@ var Gen = (function () {
     if (spec.seed === 0) session = BigInt.asUintN(64, BigInt(Math.floor(Math.random() * 4294967296)) << 32n | BigInt(Math.floor(Math.random() * 4294967296)));
     half = {}; k = -1; acc = 0; hist = []; outs = []; ripples = []; ver++; dirty = true;
   }
-  // With the transport stopped, show the first bar and the scope's first 32 steps without moving.
+  // The strip always shows the whole bar being played, worked out with the current settings and steps, so the steps
+  // ahead of the playhead are never blank or left over from an earlier bar, an earlier setting or an earlier tap.
+  function fillBar(from) { var h = {}; for (var i = 0; i < BAR; i++) outs[i] = stepOnce(from + i, h); }
+  // With the transport stopped, show the first bar and the scope's first 32 steps without moving. Paused mid-run, show
+  // the bar it stopped in and the 32 steps up to the step it stopped on, so PLAY carries on from there.
   function preview() {
-    var h = {}; hist = []; outs = [];
-    for (var s = 0; s < HIST; s++) { var r = stepOnce(s, h); hist.push(r); if (s < BAR) outs[s] = r; }
+    var h = {}, from = k < 0 ? 0 : Math.max(0, k - HIST + 1), to = k < 0 ? HIST - 1 : k;
+    hist = [];
+    for (var s = from; s <= to; s++) hist.push(stepOnce(s, h));
+    fillBar(k < 0 ? 0 : k - k % BAR);
     ver++; dirty = true;
   }
-  function refresh() { ver++; dirty = true; if (!playing) { preview(); draw(); } }
+  function refresh() { ver++; dirty = true; if (playing) fillBar(k - k % BAR); else { preview(); draw(); } }
   function advance() {
     k++;
     var r = stepOnce(k, half);
     hist.push(r); if (hist.length > HIST) hist.shift();
+    if (k % BAR === 0) fillBar(k);
     outs[k % BAR] = r; ver++; dirty = true;
     if (r.d.play && !reduce) ripples.push({ t: 0, idx: k % BAR, burst: r.d.ratchet, vel: velOf(r.d) });
     say(r);
@@ -2071,7 +2140,12 @@ var Gen = (function () {
   }
   function sync() { setPlaying(wanted && visible && !document.hidden); }
   playBtn.addEventListener("click", function () { wanted = !playing; userPaused = !wanted; if (wanted && k < 0) restart(); sync(); if (!wanted) readout.textContent = "PAUSED"; });
-  $("gl-again").addEventListener("click", function () { restart(); wanted = true; userPaused = false; if (playing) { advance(); } sync(); });
+  $("gl-again").addEventListener("click", function () {
+    restart(); wanted = true; userPaused = false;
+    if (playing) advance();
+    sync();
+    if (!playing) { readout.textContent = "STOPPED"; preview(); draw(); } // can't play yet (off screen or hidden): show step 1's bar
+  });
   document.addEventListener("visibilitychange", sync);
   if ("IntersectionObserver" in window) new IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible && !reduce && !userPaused) wanted = true; sync(); }, { threshold: 0.25 }).observe(lab);
   else visible = true;
