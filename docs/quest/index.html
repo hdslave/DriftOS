@@ -92,6 +92,8 @@ kbd{font:400 10.5px/1 var(--label);text-transform:uppercase;letter-spacing:.08em
   -webkit-mask-image:linear-gradient(125deg,transparent 35%,#000);mask-image:linear-gradient(125deg,transparent 35%,#000)}
 .glass::before{animation:shimmer 9s ease-in-out infinite alternate}
 @keyframes shimmer{from{opacity:.03}to{opacity:.08}}
+/* a looping effect that is off screen holds still until it comes back, so the browser has no work for it meanwhile */
+.off,.off *,.off::before,.off::after,.off *::before,.off *::after{animation-play-state:paused!important}
 .glass > *{position:relative}
 
 /* top bar */
@@ -1469,6 +1471,12 @@ footer p + p{margin-top:8px}
         el.classList.add("rise");
         rise.observe(el);
       });
+
+      // ── looping effects pause while they are off screen (a little before they show, so none is caught still) ──
+      var hold = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) { en.target.classList.toggle("off", !en.isIntersecting); });
+      }, { rootMargin: "200px 0px" });
+      each(document.querySelectorAll(".hero, .ticker, .glance, p.part, .gen-grid, .side.drift, .glass, .shore"), function (el) { hold.observe(el); });
     }
   }
 
@@ -1714,6 +1722,8 @@ var Gen = (function () {
   var session = 0x1234567890ABCDEFn, starts = 3n, half = {};
   var k = -1, playing = false, wanted = !reduce, visible = false, last = 0, acc = 0, frac = 0;
   var hist = [], outs = [], ripples = [], userPaused = false;
+  // Redraw only what changed: ver moves on with every step, restart or change of settings; dirty marks the scope and strip.
+  var ver = 0, cellVer = -1, cellMemo = null, dirty = true;
   var css = getComputedStyle(document.documentElement);
   var C = { aqua: css.getPropertyValue("--aqua").trim() || "#74dcf0", lime: css.getPropertyValue("--lime").trim() || "#c5ee22",
     mint: css.getPropertyValue("--mint").trim() || "#3fe0b0", iris: css.getPropertyValue("--iris").trim() || "#a892ff",
@@ -1743,19 +1753,20 @@ var Gen = (function () {
   function restart() {
     starts += 1n;
     if (spec.seed === 0) session = BigInt.asUintN(64, BigInt(Math.floor(Math.random() * 4294967296)) << 32n | BigInt(Math.floor(Math.random() * 4294967296)));
-    half = {}; k = -1; acc = 0; hist = []; outs = []; ripples = [];
+    half = {}; k = -1; acc = 0; hist = []; outs = []; ripples = []; ver++; dirty = true;
   }
   // With the transport stopped, show the first bar and the scope's first 32 steps without moving.
   function preview() {
     var h = {}; hist = []; outs = [];
     for (var s = 0; s < HIST; s++) { var r = stepOnce(s, h); hist.push(r); if (s < BAR) outs[s] = r; }
+    ver++; dirty = true;
   }
-  function refresh() { if (!playing) { preview(); draw(); } }
+  function refresh() { ver++; dirty = true; if (!playing) { preview(); draw(); } }
   function advance() {
     k++;
     var r = stepOnce(k, half);
     hist.push(r); if (hist.length > HIST) hist.shift();
-    outs[k % BAR] = r;
+    outs[k % BAR] = r; ver++; dirty = true;
     if (r.d.play && !reduce) ripples.push({ t: 0, idx: k % BAR, burst: r.d.ratchet, vel: velOf(r.d) });
     say(r);
   }
@@ -1765,18 +1776,26 @@ var Gen = (function () {
     var d = r.d, rep = d.ratchet || 0;
     readout.textContent = "STEP " + ("0" + (r.step % BAR + 1)).slice(-2) + w + (d.play ? " · VEL " + velOf(d) : " · REST") + (rep ? " · ×" + rep : "");
   }
+  var padWas = [];
   function drawStrip() {
     for (var i = 0; i < BAR; i++) {
       var r = outs[i], el = pads[i], v = el.firstChild, t = el.lastChild;
       var on = r && r.d.play, vel = on ? velOf(r.d) : 0;
-      v.style.setProperty("--h", on ? Math.round(vel / 127 * 78) + "%" : "0%");
-      el.style.setProperty("--h", on ? Math.round(vel / 127 * 78) + "%" : "0%");
-      v.className = "v" + (on && r.d.bare ? " bare" : "");
-      t.hidden = !(on && r.d.ratchet);
-      el.classList.toggle("now", playing && k >= 0 && k % BAR === i);
+      var h = on ? Math.round(vel / 127 * 78) + "%" : "0%", cls = "v" + (on && r.d.bare ? " bare" : "");
+      var rep = !(on && r.d.ratchet), now = playing && k >= 0 && k % BAR === i;
+      var key = h + cls + rep + now;
+      if (padWas[i] === key) continue; // writing the same values again still costs the browser a style pass
+      padWas[i] = key;
+      v.style.setProperty("--h", h); el.style.setProperty("--h", h);
+      v.className = cls; t.hidden = rep;
+      el.classList.toggle("now", now);
     }
   }
   function cellNow() {
+    if (cellVer === ver) return cellMemo; // the cell only changes with a step or a setting, not every frame
+    cellVer = ver; cellMemo = cellCalc(); return cellMemo;
+  }
+  function cellCalc() {
     var steps = n(), latest = hist.length ? hist[hist.length - 1] : null;
     var w = latest && (spec.woggle > 0 || spec.burst > 0) ? latest.w : { hitDelta: 0, rotDelta: 0 };
     var hits = Math.max(0, Math.min(steps, spec.hits + w.hitDelta)), rot = spec.rotate + w.rotDelta, out = [];
@@ -1849,13 +1868,14 @@ var Gen = (function () {
     });
     if (playing) { x.fillStyle = "rgba(197,238,34,.18)"; x.fillRect(pad + (hist.length - 1) * colW, top - 6, colW, bot - top + 24); }
   }
-  function draw(dt) { drawWheel(dt || 0); drawScope(); drawStrip(); }
+  function draw(dt) { drawWheel(dt || 0); drawScope(); drawStrip(); dirty = false; }
   function frame(t) {
     if (!playing) return;
     var dt = last ? Math.min(100, t - last) : 0; last = t; acc += dt;
     while (acc >= STEP_MS) { acc -= STEP_MS; advance(); }
     frac = acc / STEP_MS;
-    draw(dt);
+    // Between steps only the ripples on the ring move, so the scope and strip are left as they are.
+    if (dirty) draw(dt); else if (ripples.length) drawWheel(dt);
     requestAnimationFrame(frame);
   }
   function setPlaying(on) {

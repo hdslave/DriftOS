@@ -80,6 +80,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
     var f = await load(sha), w = f.contentWindow, d = w.document;
     if (css) { var st = d.createElement("style"); st.textContent = css; d.head.appendChild(st); }
     await sleep(3500);
+    if (r === 1) log(v + ": this browser " + (document.createElement("canvas").getContext("webgl") ? "has" : "has no") + " WebGL; the page shows " + (d.querySelector(".water.gl") ? "the live water" : "the backup water (no live water)"));
     var se = d.scrollingElement, max = se.scrollHeight - w.innerHeight;
     if (only.indexOf("scroll") >= 0) {
       w.scrollTo({ top: 0, behavior: "instant" }); await sleep(600);
@@ -118,7 +119,11 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
       "without caustics": function (s) { return s.replace(/<g mask="url\(#pool\)">[\s\S]*?<\/g><\/g>/, ""); },
       "caustics without mask": function (s) { return s.replace('<g mask="url(#pool)">', "<g>"); },
       "caustics without clip": function (s) { return s.replace(/(<g mask="url\(#pool\)">)<g clip-path="url\(#inglass\)">/, "$1<g>"); },
-      "one caustic layer": function (s) { return s.replace(/<g class="cb">[\s\S]*?<\/g>/, ""); }
+      "one caustic layer": function (s) { return s.replace(/<g class="cb">[\s\S]*?<\/g>/, ""); },
+      "caustics with an alpha mask": function (s) {
+        return s.replace('<mask id="pool" maskUnits="userSpaceOnUse"', '<mask id="pool" mask-type="alpha" style="mask-type:alpha" maskUnits="userSpaceOnUse"')
+          .replace(/(id="poolfade"[^>]*>\s*)<stop offset="0" stop-color="#000000"\/><stop offset="1" stop-color="#ffffff"\/>/, '$1<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>');
+      }
     };
     var sum = {};
     for (var i = 0; i < names.length; i++) {
