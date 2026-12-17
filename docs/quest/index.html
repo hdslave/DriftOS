@@ -1592,13 +1592,14 @@ footer p + p{margin-top:8px}
 
   if ("IntersectionObserver" in window) {
     var io = new IntersectionObserver(function (entries) {
+      var lit = null;
       entries.forEach(function (en) {
         (links[en.target.dataset.n] || []).forEach(function (a) {
           a.classList.toggle("here", en.isIntersecting);
           if (en.isIntersecting && a.parentNode.parentNode === strip) lit = a;
         });
       });
-      if (lit) { follow(lit); lit = null; }
+      if (lit) follow(lit);
     }, { rootMargin: "-45% 0px -50% 0px" });
     each(document.querySelectorAll(".chapter, .more, .summary"), function (sec) { io.observe(sec); });
 
