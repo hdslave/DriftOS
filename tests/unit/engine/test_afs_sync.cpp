@@ -56,7 +56,7 @@ struct LoopRig
     std::array<float, kRing> ringL {}, ringR {};
     std::int64_t frame = 0; // the next period's first frame
     int deviceLag;
-    std::vector<float> main;
+    std::vector<float> main, send;
     std::vector<Tick> ticks; // F8 on port 0
 
     LoopRig(int configuredLag, int lag) : deviceLag(lag)
@@ -122,6 +122,7 @@ struct LoopRig
                 ringR[w] = sR[static_cast<std::size_t>(i)];
             }
             main.insert(main.end(), oL.begin(), oL.end());
+            send.insert(send.end(), sL.begin(), sL.end());
             const auto& a = e->midi().clock().anchor();
             engine::midi_rt::MidiOutEvent m;
             for (int port = 0; port < engine::midi_rt::kMaxPorts; ++port)
@@ -281,15 +282,38 @@ TEST_CASE("afs.sync: the quiet calibration sends only its click, never while ACT
           "[engine][afs][afs-sync]")
 {
     LoopRig rig(0, 300);
+    // A pad plays all along with ACTIVE off: MAIN carries it and never the click; FILTER SEND carries the click and
+    // never the program.
+    REQUIRE(rig.bridge->postNote({.pad = 1, .track = 1, .velocity = 127}));
     // Before it settles: nothing on the send.
     rig.periods(600);
     CHECK(rig.e->analogFilter().loop().lastGoodLatency() == 0);
     CHECK_FALSE(rig.e->analogFilter().loop().pinging());
+    CHECK(std::all_of(rig.send.begin(), rig.send.end(), [](float x) { return x == 0.0f; }));
     rig.periods(600);
     CHECK(rig.e->analogFilter().loop().lastGoodLatency() == roundTrip(300));
     CHECK(rig.e->analogFilter().measuredLatency() == 0);
-    // MAIN never carried the click (ACTIVE off: the master passes, here silence).
-    CHECK(std::all_of(rig.main.begin(), rig.main.end(), [](float x) { return x == 0.0f; }));
+    const auto* click = engine::afs::ExternalLoop::click();
+    int clickFrames = 0;
+    for (std::size_t i = 0; i < rig.send.size(); ++i)
+        if (rig.send[i] != 0.0f)
+        {
+            ++clickFrames;
+            const std::size_t at = i % kBlockFrames;
+            REQUIRE(at < static_cast<std::size_t>(engine::afs::ExternalLoop::kClickLength));
+            CHECK(rig.send[i] == click[at]);
+        }
+    CHECK(clickFrames > 0);
+    CHECK(clickFrames <= engine::afs::ExternalLoop::kClickLength); // one try, one click
+    // MAIN is the pad, bit for bit as on an engine that does not calibrate (a configured lag): the click and its
+    // return never reach it.
+    LoopRig reference(300, 300);
+    REQUIRE(reference.bridge->postNote({.pad = 1, .track = 1, .velocity = 127}));
+    reference.periods(1200);
+    CHECK(std::all_of(reference.send.begin(), reference.send.end(), [](float x) { return x == 0.0f; }));
+    REQUIRE(reference.main.size() == rig.main.size());
+    CHECK(std::any_of(rig.main.begin(), rig.main.end(), [](float x) { return std::fabs(x) > 0.01f; }));
+    CHECK(rig.main == reference.main);
 
     // A new connection forgets it; ACTIVE on before the next try: no calibration while the loop is in use.
     LoopRig busy(0, 300);
