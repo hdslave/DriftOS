@@ -637,3 +637,7 @@ APP_PARAM(SeqGenInput, APP_ON(Track, GenerativeSettings, input, seq.gen.input),
 APP_PARAM(SeqGenSlide, APP_ON(Track, GenerativeSettings, slide, seq.gen.slide),
     .key = "seq.gen.slide", .label = "SLIDE ON", .shortLabel = "SLIDE ON", .group = "GENERATE",
     .type = ParamType::Enum, .minValue = 0, .maxValue = 1, .enumLabels = kGenSlideLabels, .scope = ParamScope::Track)
+// DRIFT (appended): how far the woggled value times each step that plays, apart from WOGGLE.
+APP_PARAM(SeqGenDrift, APP_ON(Track, GenerativeSettings, drift, seq.gen.drift),
+    .key = "seq.gen.drift", .label = "DRIFT", .shortLabel = "DRIFT", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)

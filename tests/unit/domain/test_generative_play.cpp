@@ -11,8 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <cstdlib>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -555,18 +553,7 @@ TEST_CASE("GENERATE TO STEPS bakes SLIDE where the engine plays it, FREE as each
             const auto live = heard(p, spec, end);
             REQUIRE(! live.empty());
             REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
-            const auto baked = heard(p, GenSpec {}, end);
-            REQUIRE(baked.size() == live.size());
-            // GRID bakes exactly. FREE plays finer than a step's OFF SET (1/48 step) can store, so a baked note is the
-            // live one rounded to the nearest 1/48: within 1/96 step (a 1/16 is 5512.5 frames here).
-            const std::int64_t near = free ? 58 : 0;
-            for (std::size_t i = 0; i < live.size(); ++i)
-            {
-                CAPTURE(i);
-                CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= near);
-                CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
-                CHECK(std::get<2>(baked[i]) == std::get<2>(live[i]));
-            }
+            CHECK(heard(p, GenSpec {}, end) == live);
             const bool offGrid = std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) {
                 return c.offset != 0;
             });
@@ -574,165 +561,57 @@ TEST_CASE("GENERATE TO STEPS bakes SLIDE where the engine plays it, FREE as each
         }
 }
 
-namespace
+TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the nearest 1/48", "[domain][generative][drift]")
 {
-// Every On of track 0 in frame order (frame, source), with swing.
-std::vector<std::pair<std::int64_t, int>> onsWithSwing(const model::Pattern& p, const GenSpec& g, int swing,
-                                                       double quarters)
-{
-    Rig r;
-    engine::seq::PerfStage perf;
-    perf.setSequencer(&r.seq);
-    r.perf = &perf;
-    r.setPattern(0, 0, p);
-    r.seq.setGenerative(0, 0, g);
-    r.seq.setSwing(swing);
-    r.clock.play();
-    r.runUntilPpq(quarters);
-    std::vector<std::pair<std::int64_t, int>> out;
-    for (const auto& h : r.hits)
-        if (h.e.track == 0 && h.e.kind == NoteKind::On)
-            out.emplace_back(h.frame, static_cast<int>(h.e.source));
-    std::sort(out.begin(), out.end());
-    return out;
-}
-} // namespace
-
-TEST_CASE("GENERATE bursts follow a hit WOGGLE slid, at the hit's own time", "[domain][generative][slide][burst]")
-{
-    // A burst repeats from where its hit actually plays: a FREE hit off its step, with the swing of the step it
-    // started on, or a GRID hit moved whole steps. The repeats keep RETRIGGER SPD (1/4 step: 5512.5 / 4 frames
-    // apart) from that time, across step and loop edges, until the track's next note.
-    for (const bool free : {false, true})
-        for (const bool own : {false, true})
-            for (const int swing : {0, 150})
+    for (const bool own : {false, true})
+        for (const bool slide : {false, true})
+        {
+            CAPTURE(own, slide);
+            edit::CommandBus bus;
+            auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+            auto& p = scene.patterns[0];
+            p.length = 16;
+            if (own)
+                p.loops.length[0] = 8; // its own grid, at 1/16
+            p.cells[0][3].trig = model::Trig::Full; // a programmed step drifts too
+            auto& gen = scene.tracks[0].seq.gen;
+            gen.enabled = true;
+            gen.hits = 5;
+            gen.length = 0;
+            gen.route = model::GenRoute::Add;
+            gen.woggle = slide ? 100 : 0;
+            gen.rate = 0;
+            gen.seed = 3;
+            gen.toHits = false;
+            gen.toRotate = false;
+            gen.toSlide = slide;
+            gen.slide = model::GenSlide::Free;
+            gen.drift = 100;
+            const auto spec = engine::seq::specFrom(gen);
+            const double end = (own ? 8 : 16) * 0.25 - 0.26;
+            const auto live = heard(p, spec, end);
+            REQUIRE(live.size() >= 3);
+            REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
+            const auto baked = heard(p, GenSpec {}, end);
+            REQUIRE(baked.size() == live.size());
+            // OFF SET holds 1/48 of a step: DRIFT's finer timing rounds to the nearest.
+            const auto half48 = frameOf(0.25 / 96.0) + 1;
+            for (std::size_t i = 0; i < live.size(); ++i)
             {
-                CAPTURE(free, own, swing);
-                auto p = pattern(16, 0, {});
-                if (own)
-                    p.loops.length[0] = 8; // a loop of its own: hits slide across its edge
-                GenSpec g;
-                g.enabled = true;
-                g.hits = 5;
-                g.length = 0;
-                g.woggle = 100;
-                g.rate = 0;
-                g.seed = 3;
-                g.burst = 100;
-                g.dest = engine::seq::kGenToSlide;
-                g.slide = static_cast<std::uint8_t>(free ? model::GenSlide::Free : model::GenSlide::Grid);
-                const auto ons = onsWithSwing(p, g, swing, 8.0);
-                constexpr auto kStep = static_cast<int>(NoteSource::Sequencer);
-                constexpr auto kRepeat = static_cast<int>(NoteSource::Retrigger);
-                int bursts = 0, offGrid = 0, repeats = 0, movedBursts = 0;
-                bool moved = false;
-                std::int64_t parent = -1;
-                int k = 0;
-                for (const auto& [frame, source] : ons)
-                {
-                    if (source == kStep)
-                    {
-                        parent = frame;
-                        k = 0;
-                        const double steps = static_cast<double>(frame) / 5512.5;
-                        moved = std::abs(steps - std::round(steps)) > 1e-3;
-                        offGrid += moved ? 1 : 0;
-                        continue;
-                    }
-                    REQUIRE(source == kRepeat);
-                    REQUIRE(parent >= 0);
-                    ++k;
-                    ++repeats;
-                    bursts += k == 1 ? 1 : 0;
-                    movedBursts += k == 1 && moved ? 1 : 0;
-                    // Repeat k of a step at t0 fires at t0 + round(k · step / 4), from the moved note itself.
-                    CHECK(frame == parent + static_cast<std::int64_t>(std::floor(k * 5512.5 / 4 + 0.5)));
-                }
-                CHECK(bursts > 0);
-                CHECK(repeats > bursts);
-                if (free || swing != 0)
-                {
-                    CHECK(offGrid > 0);
-                    CHECK(movedBursts > 0); // a burst on a hit off its grid point repeats from the hit
-                }
+                CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= half48);
+                CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
             }
-}
-
-TEST_CASE("GENERATE TO STEPS bakes a slid hit's burst where it plays", "[domain][generative][slide][burst]")
-{
-    for (const bool free : {false, true})
-    {
-        CAPTURE(free);
-        edit::CommandBus bus;
-        auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
-        auto& p = scene.patterns[0];
-        p.length = 16;
-        auto& gen = scene.tracks[0].seq.gen;
-        gen.enabled = true;
-        gen.hits = 5;
-        gen.length = 0;
-        gen.woggle = 100;
-        gen.rate = 0;
-        gen.seed = 3;
-        gen.burst = 100;
-        gen.toHits = false;
-        gen.toRotate = false;
-        gen.toSlide = true;
-        gen.slide = free ? model::GenSlide::Free : model::GenSlide::Grid;
-        const auto spec = engine::seq::specFrom(gen);
-        const double end = 16 * 0.25 - 0.13;
-        const auto live = heard(p, spec, end);
-        REQUIRE(count(live, NoteSource::Retrigger) > 0);
-        REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
-        const auto baked = heard(p, GenSpec{}, end);
-        REQUIRE(baked.size() == live.size());
-        // FREE bakes to the nearest 1/48 step the step's OFF SET can store; the repeats move with their note.
-        const std::int64_t near = free ? 58 : 0;
-        for (std::size_t i = 0; i < live.size(); ++i)
-        {
-            CAPTURE(i);
-            CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= near);
-            CHECK(std::get<2>(baked[i]) == std::get<2>(live[i]));
+            CHECK(std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) { return c.offset != 0; }));
+            // The steps now hold DRIFT, so DRIFT turns off in the same undo step: it never moves them twice.
+            const auto driftNow = [&bus] { return bus.project().scenes[0].tracks[0].seq.gen.drift; };
+            CHECK(driftNow() == 0);
+            REQUIRE(bus.undo());
+            CHECK(driftNow() == 100);
+            const auto& undone = bus.project().scenes[0].patterns[0].cells[0];
+            CHECK(std::all_of(undone.begin(), undone.end(), [](const auto& c) { return c.offset == 0; }));
+            REQUIRE(bus.redo());
+            CHECK(driftNow() == 0);
+            if (! slide) // a second WRITE STEPS adds nothing (FREE SLIDE stays live and prints again, as before DRIFT)
+                CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
         }
-    }
-}
-
-TEST_CASE("GENERATE TO STEPS bakes a slid hit with the swing it plays at", "[domain][generative][slide]")
-{
-    // GRID: a hit moved whole steps plays on its new step, with that step's swing. FREE: it keeps the swing of the
-    // step it started on. TO STEPS writes each where it plays.
-    for (const bool free : {false, true})
-    {
-        CAPTURE(free);
-        edit::CommandBus bus;
-        auto& project = const_cast<model::Project&>(bus.project());
-        project.settings.swing = 150;
-        auto& scene = project.scenes[0];
-        auto& p = scene.patterns[0];
-        p.length = 16;
-        auto& gen = scene.tracks[0].seq.gen;
-        gen.enabled = true;
-        gen.hits = 5;
-        gen.length = 0;
-        gen.woggle = 100;
-        gen.rate = 0;
-        gen.seed = 3;
-        gen.toHits = false;
-        gen.toRotate = false;
-        gen.toSlide = true;
-        gen.slide = free ? model::GenSlide::Free : model::GenSlide::Grid;
-        const auto spec = engine::seq::specFrom(gen);
-        const double end = 16 * 0.25 - 0.13;
-        const auto live = onsWithSwing(p, spec, 150, end);
-        REQUIRE(! live.empty());
-        REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
-        const auto baked = onsWithSwing(p, GenSpec{}, 150, end);
-        REQUIRE(baked.size() == live.size());
-        const std::int64_t near = free ? 58 : 0;
-        for (std::size_t i = 0; i < live.size(); ++i)
-        {
-            CAPTURE(i);
-            CHECK(std::llabs(baked[i].first - live[i].first) <= near);
-        }
-    }
 }

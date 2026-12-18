@@ -133,6 +133,7 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.dest = static_cast<std::uint8_t>(g.dest & (kGenToHits | kGenToRotate | kGenToSlide));
     g.input = std::min<std::uint8_t>(g.input, 1);
     g.slide = std::min<std::uint8_t>(g.slide, 1);
+    g.drift = std::min<std::uint8_t>(g.drift, 100);
     const auto s = static_cast<std::size_t>(scene & kSceneMask);
     const int t = track & kTrackMask;
     gen_[s][static_cast<std::size_t>(t)] = g;
@@ -143,8 +144,8 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
         genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] | bit);
     else
         genVoice_[s] = static_cast<std::uint16_t>(genVoice_[s] & other);
-    // FREE SLIDE times notes off the grid, like an OFF SET: the step loop must look around the block for them.
-    if (g.enabled && slides(g) && g.slide == static_cast<std::uint8_t>(model::GenSlide::Free))
+    // FREE SLIDE and DRIFT time notes off the grid, like an OFF SET: the step loop must look around the block for them.
+    if (timesOffGrid(g))
         genOffGrid_[s] = static_cast<std::uint16_t>(genOffGrid_[s] | bit);
     else
         genOffGrid_[s] = static_cast<std::uint16_t>(genOffGrid_[s] & other);
@@ -160,7 +161,7 @@ bool Sequencer::generateStep(StepCell& cell, const GenSpec& spec, bool stored, i
 }
 
 bool Sequencer::slideStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
-                          int track, int& offset, int& from) noexcept
+                          int track, int& offset, int& drift) noexcept
 {
     const auto t = static_cast<std::size_t>(track & kTrackMask);
     const auto point = base::floorDivNear(clock.tick, static_cast<std::int64_t>(std::max(1, clock.stride)));
@@ -171,7 +172,7 @@ bool Sequencer::slideStep(StepCell& cell, const GenSpec& spec, bool stored, int 
              decide(spec, stored, phase, span, clock, seed_, starts_, &randomHalf_[t])};
     dressStep(cell, spec, m.decision);
     offset = m.decision.offset;
-    from = m.decision.from;
+    drift = m.decision.drift;
     return m.decision.play;
 }
 
@@ -756,19 +757,17 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const auto& spec = generative(w.scene, t);
             const bool generate = spec.enabled && (pd->frozenGenerators & (1u << t)) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart);
-            // FREE SLIDE times the note off its step, so its rhythm is decided before the step is placed.
+            // FREE SLIDE and DRIFT time the note off its step, so its rhythm is decided before the step is placed.
             const bool slides = generate && (offGrid >> t & 1u) != 0;
-            int slide = 0, from = 0;
-            const bool slid = slides && slideStep(c, spec, stored, s, len, clock, t, slide, from);
+            int slide = 0, drift = 0;
+            const bool slid = slides && slideStep(c, spec, stored, s, len, clock, t, slide, drift);
             const int own = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
-            // A FREE slide is finer than OFF SET (kGenSlideUnits): keep its fraction, so the note moves smoothly.
-            const double off = std::clamp(own + static_cast<double>(slide) / kGenSlidePerOffset,
-                                          static_cast<double>(-kMaxOffset), static_cast<double>(kMaxOffset));
-            // A FREE hit keeps the swing of the step it started on, so it glides past a neighbour without jumping.
-            const bool swung = (wrapStep(n + from, len) & 1) != 0;
-            const double timed = from == 0 ? grid : gridAt + (swung ? swing_ : 0.0);
+            // DRIFT is finer than OFF SET (kGenDriftUnits): keep its fraction, so the note follows the woggle smoothly.
+            const double off = drift == 0 ? static_cast<double>(std::clamp(own + slide, -kMaxOffset, kMaxOffset))
+                                          : std::clamp(own + slide + static_cast<double>(drift) / kGenDriftPerOffset,
+                                                       static_cast<double>(-kMaxOffset), static_cast<double>(kMaxOffset));
             const bool dry = (dryTracks >> t & 1u) != 0;
-            const double u = timed + off * offsetPpq; // the step without SHIFT
+            const double u = grid + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
             const bool future = at >= hi;
             if (future && (! c.zeroVelocity() || at >= scanHi))
@@ -1002,7 +1001,12 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
     const int off = offsetLocked ? q.offset48 : offsets[static_cast<std::size_t>(track)];
     const double plays = (q.wrapped ? len : 0) + q.step + ((q.step & 1) != 0 ? swingSteps : 0.0) +
                          static_cast<double>(off) / kOffsetsPerStep;
-    if (current && plays > pos + 1e-9 && ! (early && plays < len)) // (early: a negative offset never plays in pass 0)
+    // FREE SLIDE and DRIFT can play it up to a step later than that (half a step each): treat it as still to come.
+    const auto& gen = generative(w.scene, track);
+    const double moves = (genOffGrid_[static_cast<std::size_t>(w.scene)] >> track & 1u) == 0 ? 0.0
+                         : (offGridSlide(gen) ? 0.5 : 0.0) + (gen.drift != 0 ? 0.5 : 0.0);
+    // (early: a negative offset never plays in pass 0)
+    if (current && plays + moves > pos + 1e-9 && ! (early && plays < len))
     {
         const long long n = static_cast<long long>(passBase) + q.step + (q.wrapped ? len : 0); // its grid index
         const long long pass = w.pass + floorDiv(n, len);

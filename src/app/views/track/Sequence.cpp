@@ -31,8 +31,6 @@
 #include <memory>
 #include <vector>
 
-static_assert(gui::screens::GenerateView::kSlideUnits == engine::seq::kGenSlideUnits);
-
 namespace app::track
 {
 namespace
@@ -300,6 +298,7 @@ struct SequencePart
         v.toSlide = (spec.dest & engine::seq::kGenToSlide) != 0;
         v.input = spec.input;
         v.slide = spec.slide;
+        v.drift = spec.drift;
 
         v.liveHits = cellHits(spec, effLen, 0);
         return spec;
@@ -350,6 +349,8 @@ struct SequencePart
         genView.hitDelta = model::genRhythm(spec.cell) ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
         genView.liveSlide = live.slide;
+        genView.liveDrift = live.drift;
+        static_assert(gui::screens::GenerateView::kDriftUnits == engine::seq::kGenDriftUnits);
         genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
@@ -489,9 +490,6 @@ struct SequencePart
                 genView.wheelOut |= bit;
                 genView.wheelVel[static_cast<std::size_t>(index)] = genView.stepVel[su];
                 genView.wheelBurst[static_cast<std::size_t>(index)] = genView.stepBurst[su];
-                // A FREE hit sits between the steps on the wheel, where it plays.
-                genView.wheelShift[static_cast<std::size_t>(index)] =
-                    genView.frozen ? 0.0f : static_cast<float>(d.offset) / engine::seq::kGenSlideUnits;
             }
         }
         return &genView;
@@ -646,6 +644,9 @@ void registerSequence(UiRouter& r, Shared& sh)
                      for (const auto id : {zularic ? params::ParamId::SeqGenCell : params::ParamId::SeqGenWoggle,
                                            zularic ? params::ParamId::SeqGenPart : params::ParamId::SeqGenBurst})
                          change->add(std::make_unique<edit::SetParam>(id, scope, 0.0, edit::Coalesce::No));
+                     if (! zularic) // DRIFT belongs to the woggle module too
+                         change->add(std::make_unique<edit::SetParam>(params::ParamId::SeqGenDrift, scope, 0.0,
+                                                                      edit::Coalesce::No));
                      return part->sh.bus().execute(std::move(change));
                  });
     r.addCommand("seq.gen.print", [part](const gui::UiCommand& c) {

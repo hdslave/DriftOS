@@ -3,7 +3,8 @@
 // transport, samples a chaos value (stepped, slewed, or kicked). Its destinations are patched one by one: the hit
 // count, the rotation, and SLIDE, which moves each hit from its own step, on the grid or off it. INPUT picks the
 // stepped or the unstepped (woggled) value to feed them; velocity always follows it. Saved with the track. Defaults
-// leave GENERATE off, so a project plays its steps as before, and patch HITS and ROTATE from the woggled value.
+// leave GENERATE off, so a project plays its steps as before, and patch HITS and ROTATE from the woggled value. DRIFT
+// times every step that plays by that value, on its own depth.
 #pragma once
 
 #include "model/Unknown.h"
@@ -35,7 +36,7 @@ enum class GenInput : std::uint8_t
     Woggled,
     Stepped
 };
-// How SLIDE moves a hit: by whole steps (GRID, gridded) or off the grid to 1/960 step (FREE, ungridded).
+// How SLIDE moves a hit: by whole steps (GRID, gridded) or by 1/48 step off the grid (FREE, ungridded).
 enum class GenSlide : std::uint8_t
 {
     Grid,
@@ -112,6 +113,9 @@ struct GenerativeSettings
     bool toSlide = false; // slides each hit from its own step
     GenInput input = GenInput::Woggled;
     GenSlide slide = GenSlide::Grid;
+    // DRIFT: how far the same INPUT value moves each step that plays off its time, live, apart from WOGGLE. 0 (and
+    // every project saved before it) plays on time; 100 reaches half a step early or late.
+    int drift = 0; // 0–100
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };

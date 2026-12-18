@@ -340,10 +340,10 @@ private:
 
     bool generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
                       int track) noexcept;
-    // generateStep for a FREE SLIDE track, before the block places the note: `offset` receives its slide
-    // (kGenSlideUnits) and `from` the step its hit started on, counted from this one.
+    // generateStep for a FREE SLIDE or DRIFT track, before the block places the note: `offset` receives its slide (1/48
+    // step), `drift` its DRIFT (kGenDriftUnits).
     bool slideStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track,
-                   int& offset, int& from) noexcept;
+                   int& offset, int& drift) noexcept;
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;
@@ -366,7 +366,7 @@ private:
     std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};
     std::array<std::uint16_t, kScenes> offsetTracks_ {}; // tracks with a nonzero track OFF SET
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
-    std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: GENERATE's FREE SLIDE can time a note off its step
+    std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: FREE SLIDE or DRIFT can time a note off its step
     std::uint64_t seed_ = 0, starts_ = 0, chanceSkipped_ = 0;
     double swing_ = 0.0; // in PPQ
     std::array<std::array<std::uint16_t, base::kPatterns>, kScenes> midiFxOff_ {}; // MIDI FX OFF per pattern
