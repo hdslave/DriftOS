@@ -309,7 +309,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   and the end.
 - **Slice pad colors** from LiveSP16. In SLICE mode each pad shows its slice color. On SET SLICE, select a slice
   with knob 1 or hit its pad, then turn knob 6 for PAD COLOR. AUTO cycles the palette in slice order.
-  Colors are saved in the project and follow the slice when cuts are moved.
+  Colors are saved in the project and follow the slice when cuts are moved. To light every SLICE pad in the track's
+  color instead, set **SLICE PAD COLOR** in UTILITY › PADS & STRIP to TRACK COLOR. The default is PER SLICE. The
+  setting is kept on the machine, and the slices' saved colors stay in the project.
 - **AUTO SLICE** in SET SLICE detects transients from the current first slice to the end. Confirm the proposed grid
   to replace it and remap slice step locks as one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
   selection and **REVERSE SELECTION** renders it backwards to a new file.
@@ -541,6 +543,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TRACK MENU thumbnail draw that envelope with its own times. The interpolation and the rest are estimates until a
   real unit is measured; a 2000-style filter, tune grid, timing and time stretch are planned.
   [Details](docs/2000-mode.md)
+- **Pad colors match the screen**: PAD COLOR n has one hue on the pads' LEDs and in all four themes. SP-16
+  CLASSIC's track strips and the LED colors are made from the shared palette by `tools/gen/gen_track_palette.py`,
+  and the LEDs show CLASSIC's strip colors as light. Before, ORANGE to VIOLET lit 20° to 45° toward the next color
+  on the pads.
 - **MOTION STEP LEDS** in UTILITY › PADS & STRIP defaults to OFF. Turn it ON to light steps dim white for
   recorded points on enabled lanes, PARAM steps and parameter locks. FULL and HALF triggers keep their track
   colour, and the playhead stays bright white. This setting only changes the step lights.

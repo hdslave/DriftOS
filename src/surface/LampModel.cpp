@@ -88,7 +88,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         {
             const auto colour = feed.sliceColours[static_cast<std::size_t>(pad)];
             p.inSlices = colour.has_value();
-            if (colour)
+            if (colour && ! options_.sliceTrackColour) // SLICE PAD COLOR TRACK COLOR keeps the track's colour
                 p.rgb = ledColour(*colour);
         }
         f[hal::pad(pad + 1)] = padLamp(mode, p);

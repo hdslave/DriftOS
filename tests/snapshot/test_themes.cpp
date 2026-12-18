@@ -427,8 +427,8 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws TRACK SETTING with saturated trac
     CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
                       { return d.op == DrawCmd::Op::Fill && same(d.rect, pad) && d.radius == 2; }));
     // Track 1's number strip in the saturated red; track 2's colour strip in its orange.
-    CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 36, 28}, 0xFFF04A3Au));
-    CHECK(hasFillColour(dl, 0xFFF2672Bu));
+    CHECK(hasFill(dl, {pad.x + 12, pad.y + 14, 36, 28}, 0xFFF04942u));
+    CHECK(hasFillColour(dl, 0xFFF26630u));
     // The selected pad carries a two-pixel frame, with the lower right cut at an angle.
     const auto img = snapshot::render(dl, 800, 480);
     const auto pixel = [&](int x, int y) { return img.px[static_cast<std::size_t>(y * img.w + x)]; };
@@ -738,7 +738,7 @@ TEST_CASE("snapshot.theme: SP-16 CLASSIC draws the TRACK MENU and a popup with i
             cmds.begin(), cmds.end(), [&](const DrawCmd& d)
             { return d.op == DrawCmd::Op::Fill && same(d.rect, frame) && d.argb == p.bg && d.radius == 2; }));
         CHECK(std::any_of(cmds.begin(), cmds.end(), [&](const DrawCmd& d)
-                          { return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) && d.argb == 0xFFF04A3Au; }));
+                          { return d.op == DrawCmd::Op::Stroke && same(d.rect, frame) && d.argb == 0xFFF04942u; }));
         CHECK(images(dl) == 0);
     }
     snapshot::ShellFixture fx;
