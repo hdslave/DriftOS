@@ -196,7 +196,8 @@ TEST_CASE("voice.preview: plays once into aux, mono to both sides, with its gain
     for (int block = 0; block < 20; ++block)
     {
         base::rt::ScopedRealtimeThread realtime;
-        pv.install(b.get()); // the slot content every block: the same pointer does not restart
+        if (block == 0)
+            pv.install(b.get()); // one request, as the bridge posts it
         pv.render(&l[static_cast<std::size_t>(block * 64)], &r[static_cast<std::size_t>(block * 64)]);
     }
     // Block 0 ramps the gain from 1 to 0.5, then 0.8 × 0.5 is added to the 0.25 already there.
@@ -217,7 +218,8 @@ TEST_CASE("voice.preview: a new preview fades the old one out over 2 ms", "[voic
     for (int block = 0; block < 6; ++block)
     {
         base::rt::ScopedRealtimeThread realtime;
-        pv.install(block < 2 ? a.get() : (block < 4 ? c.get() : nullptr));
+        if (block % 2 == 0) // a, then c, then none: one request each
+            pv.install(block == 0 ? a.get() : (block == 2 ? c.get() : nullptr));
         pv.render(&l[static_cast<std::size_t>(block * 64)], &r[static_cast<std::size_t>(block * 64)]);
     }
     CHECK(l[127] == 1.0f);

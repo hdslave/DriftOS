@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace gui::screens
 {
@@ -372,13 +373,22 @@ private:
         host_->command({"browse.focus", focus_, 0, 0}); // the free space of its location (LIB-004)
         previewNow();
     }
-    // PREVIEW on: the focused file plays; moving away (or a folder) stops it (UI-313).
+    // PREVIEW on: the focused file plays; moving away (or a folder) stops it (UI-313). The row is compared by what it
+    // shows, not only its index: after a TEXT search, a SORT change or ASSIGNED SAMPLE the focus can land on the
+    // index that was previewed with another file there, and that file must play too.
     void previewNow()
     {
         const int next = setting(kPreview) >= 0.5f && loadable(focus_) ? focus_ : -1;
-        if (next != previewRow_)
+        std::string key;
+        if (next >= 0)
+        {
+            const auto& row = view()->rows[static_cast<std::size_t>(next)];
+            key.append(row.name).append(1, '\x1f').append(row.value).append(1, '\x1f').append(std::to_string(row.level));
+        }
+        if (next != previewRow_ || key != previewKey_)
         {
             previewRow_ = next;
+            previewKey_ = std::move(key);
             host_->command({"browse.preview", next, 0, 0});
         }
     }
@@ -444,6 +454,7 @@ private:
 
     ScreenHost* host_;
     int focus_ = 0, first_ = 0, previewRow_ = -1;
+    std::string previewKey_; // name, folder path (TEXT) and level of the previewed row
     std::uint32_t focusSerial_ = 0;
     std::array<float, kSettings> settings_ {};
     mutable std::array<std::array<char, 32>, kSettings> columnText_ {};
