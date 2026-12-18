@@ -356,33 +356,29 @@ template <bool Vec> void VintagePitch::run(float* left, float* right) noexcept
     applyParams();
     control();
     auto& c = chain<Vec>();
-    // S1: trim, feedback (the previous block's output, ramped to the knob)
-    copy<Vec>(xL_, left, n);
-    copy<Vec>(xR_, right, n);
-    mul<Vec>(xL_, kTrim, n);
-    mul<Vec>(xR_, kTrim, n);
-    if (fbCur_ != 0.0f || fbTarget_ != 0.0f)
+    // S1+S2: the compressor (pre-emphasis, 2:1), 4-pole anti-alias filter. The input trim and the feedback ramp
+    // (the previous block's output, ramped to the knob) are applied per sample here — the same operations in the
+    // same order the former separate copy/mul passes ran — so no intermediate pass over the buffers is needed.
+    const bool fbOn = fbCur_ != 0.0f || fbTarget_ != 0.0f;
+    alignas(16) float g[n];
+    if (fbOn)
     {
-        alignas(16) float g[n];
         const float step = (fbTarget_ - fbCur_) * (1.0f / n);
         for (int i = 0; i < n; ++i)
             g[i] = fbCur_ + step * static_cast<float>(i + 1);
-        mulv<Vec>(fbL_, g, n);
-        mulv<Vec>(fbR_, g, n);
-        add<Vec>(xL_, fbL_, n);
-        add<Vec>(xR_, fbR_, n);
     }
-    fbCur_ = fbTarget_;
-
-    // S2: compressor (pre-emphasis, 2:1), 4-pole anti-alias filter
     for (int i = 0; i < n; ++i)
     {
         if (i % kGainQuad == 0)
             c.comp.quad();
-        V y = c.comp.process(V::load(xL_, xR_, i), comp_);
+        V x = V::load(left, right, i) * kTrim;
+        if (fbOn)
+            x = x + V::load(fbL_, fbR_, i) * g[i];
+        V y = c.comp.process(x, comp_);
         y = c.aa2.process(c.aa1.process(y, aa1_), aa2_);
         y.store(xL_, xR_, i);
     }
+    fbCur_ = fbTarget_;
 
     // S3: the digital board, events in time order inside each host sample
     blockLimits_ = 0;
@@ -415,7 +411,8 @@ template <bool Vec> void VintagePitch::run(float* left, float* right) noexcept
     limitHits_ += blockLimits_;
     limitHold_ = blockLimits_ > 0 ? 1.0f : limitHold_ * limitDecay_;
 
-    // S4: reconstruction filter, expander (1:2, de-emphasis), output buffer → the next block's feedback
+    // S4: reconstruction filter, expander (1:2, de-emphasis), output buffer → the next block's feedback. The S5
+    // make-up gain rides the same loop in the same per-sample order (the former copy/mul passes are fused here).
     for (int i = 0; i < n; ++i)
     {
         if (i % kGainQuad == 0)
@@ -423,13 +420,8 @@ template <bool Vec> void VintagePitch::run(float* left, float* right) noexcept
         const V r = c.recon.process(V::load(dL_, dR_, i), recon_);
         const V o = c.out.process(c.expand.process(r, comp_), outCouplingR_, outMaxStep_);
         o.store(fbL_, fbR_, i);
+        (o * kMakeup).store(left, right, i);
     }
-
-    // S5: make-up gain → wet
-    copy<Vec>(left, fbL_, n);
-    copy<Vec>(right, fbR_, n);
-    mul<Vec>(left, kMakeup, n);
-    mul<Vec>(right, kMakeup, n);
 }
 
 void VintagePitch::processScalar(float* left, float* right) noexcept

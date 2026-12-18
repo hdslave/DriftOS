@@ -5,14 +5,16 @@
 //
 // Signal flow, per 64-frame block (stereo = two identical units in the two lanes of a NEON float32x2_t):
 //   S1  in·kTrim + g·fb        fb = the previous block's output (feedback enters before the compressor, as on the
-//                               hardware; one block of loop delay — 1.45 ms — next to a loop of ≥ 15 ms)
+//                               hardware; one block of loop delay — 1.45 ms — next to a loop of ≥ 15 ms).
+//                               Fused into S2's sample loop (same per-sample operations, no separate passes).
 //   S2  compressor → AA filter  pre-emphasis, 2:1 about a full-scale sine, 4-pole peaked low-pass at 12 kHz
 //   S3  the digital board       event-driven: FREF events sample (Hermite at the instant), convert (bow, acquisition,
 //                               gating noise, hard clip = LIMIT, dead LSBs) and write the RAM; FIN events (the pitch
 //                               clock, ratio × FREF) read tap A, swap it through the 1K echo region into tap B, step
 //                               the crossfade and update the D/As (zero-order hold, polyBLEP at the host rate)
-//   S4  reconstruction → expander → output buffer (coupling, slew, knee to the rails)
-//   S5  × kMakeup → wet (the shell mixes dry/wet: CrossfadeK5)
+//   S4  reconstruction → expander → output buffer (coupling, slew, knee to the rails); the S5 make-up gain rides
+//                               the same sample loop (same per-sample order, no separate passes) → wet (the shell
+//                               mixes dry/wet: CrossfadeK5)
 //
 // Pointer law: the read tap runs at FIN, the write tap at FREF; when the read tap catches up (pitch up) or falls a
 // window behind (pitch down) it jumps one window (a SPLICE) and the crossfade starts; 512 read events later the
