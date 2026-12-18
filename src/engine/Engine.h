@@ -182,7 +182,8 @@ struct UiFeed
     float syncBpm = 0.0f;                   // the followed tempo shown (0 = INTERNAL, or none yet)
     bool syncLost = false;                  // the followed source is lost now (the transport keeps its tempo)
     std::int32_t periodFrames = 0;          // the device's period (the audio input's latency estimate)
-    std::int32_t leadFrames = 0;            // frames from render to heard (the output latency; 0 = unknown)
+    std::int32_t leadFrames = 0;            // frames from render to heard (the output latency, without the analog
+                                            // filter loop on MASTER; 0 = unknown)
     // XFADER (freesp16): the fader 0 = A … 1 = B, AUTO running and its progress 0–1, each track's crossfade gain.
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
@@ -508,6 +509,8 @@ private:
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     std::uint8_t directPresent_ = 0;
     bool filterTransportHealthy_ = true;
+    double syncLead_ = 0.0; // frames: the master's delay after the render the MIDI out leads by (nextSyncLead)
+    double nextSyncLead(int frames) const noexcept;
     bool afsOnMain12_ = false; // this block: the analog filter's MASTER point is OUT 1-2 (8CH, step 12), not step 11
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;
