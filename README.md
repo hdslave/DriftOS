@@ -483,6 +483,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   these compressed samples to WAV.
 - **Ableton Link** is in UTILITY → SYNC. Select it for network tempo and phase, then enable start/stop sync if wanted.
   See [Ableton Link over Ethernet and USB](#ableton-link-over-ethernet-and-usb) for cabling and the status line.
+- **External Synth audio**. To hear the synth through the SP-16, plug its output into INPUT 1-2 and set AUDIO in
+  the External Synth's TRACK MENU (under MUTE MODE): IN 1-2 for stereo, IN 1 or IN 2 for a mono synth (played on
+  both sides), OFF by default. The input then plays through the track like a THRU track: its MUTE, SOLO, level, pan,
+  send and OUT ASSIGN, which the AUDIO knobs set. The MIXER screen still shows the synth's MIDI MIXER.
 - **External Synth presets**. Set TRACK TYPE to EXTERNAL SYNTH, then choose SYNTH PRESET in TRACK MENU. The offline
   catalog includes 473 device profiles sourced from MIDI Guide and Access Virus controller tables. New External
   Synth tracks start with the dedicated TORAIZ AS-1 profile. Search for `Access Virus` to find the A, B, Classic,

@@ -708,3 +708,47 @@ TEST_CASE("snapshot.track_menu: the chain's cursor in every skin", "[.][chain-ga
         snapshot::writePpm(snapshot::render(c.fx.settle(), 800, 480), file);
     }
 }
+
+TEST_CASE("snapshot.track_menu: an External Synth track's AUDIO chip cycles OFF, IN 1-2, IN 1, IN 2",
+          "[snapshot][synthInput]")
+{
+    snapshot::ShellFixture fx;
+    const auto scope = fx.shell->state().trackScope();
+    const gui::RectF chip {456, 210, 112, 28};
+    const auto drawn = [&](std::string_view label, bool inChip) {
+        const auto& frame = fx.settle();
+        return std::any_of(frame.commands().begin(), frame.commands().end(), [&](const auto& c) {
+            return c.op == gui::DrawCmd::Op::Text && frame.textOf(c) == label &&
+                   (! inChip || (c.rect.x >= chip.x && c.rect.x <= chip.right() && c.rect.y >= chip.y - 8 &&
+                                 c.rect.y <= chip.bottom()));
+        });
+    };
+
+    REQUIRE(fx.shell->open("track.menu"));
+    CHECK_FALSE(drawn("AUDIO", false)); // a SAMPLE track has no AUDIO IN
+    fx.shell->open("home");
+    fx.values.set("track.type", scope, 3.0f); // EXTERNAL SYNTH
+    REQUIRE(fx.shell->open("track.menu"));
+    CHECK(drawn("AUDIO", true));
+    CHECK(drawn("OFF", true)); // a new or old project: OFF
+    snapshot::writePpm(snapshot::render(fx.settle()),
+                       std::string(APP_ARTIFACT_DIR) + "/track-menu-synth-audio-off.ppm");
+
+    tapAt(fx, chip.x + chip.w / 2, chip.y + chip.h / 2); // the first tap focuses it and binds its knobs
+    CHECK(fx.values.get("track.synthInput", scope) == 0.0f);
+    CHECK(drawn("AUDIO IN", false)); // the knob strip's title
+    const char* shown[] = {"IN 1-2", "IN 1", "IN 2", "OFF"};
+    for (int k = 0; k < 4; ++k)
+    {
+        CAPTURE(k);
+        tapAt(fx, chip.x + chip.w / 2, chip.y + chip.h / 2);
+        CHECK(fx.values.get("track.synthInput", scope) == static_cast<float>((k + 1) % 4));
+        CHECK(drawn(shown[k], true));
+        if (k == 0)
+            snapshot::writePpm(snapshot::render(fx.settle()),
+                               std::string(APP_ARTIFACT_DIR) + "/track-menu-synth-audio-stereo.ppm");
+    }
+    // The name row still opens TRACK NAME left of the chip.
+    tapAt(fx, 400, 224);
+    CHECK(dynamic_cast<gui::Dialog*>(fx.shell->topPopup()) != nullptr);
+}

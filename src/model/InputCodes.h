@@ -65,6 +65,23 @@ constexpr InputChoice decode(int code) noexcept
     return c;
 }
 
+// External Synth AUDIO IN (track.synthInput): the unit's INPUT 1-2 played through the track, as THRU plays them.
+//   0 OFF, 1 IN 1-2 (stereo: LINE IN L/R), 2 IN 1 (mono: LINE IN L on both sides), 3 IN 2 (mono: LINE IN R)
+inline constexpr int kSynthInputOff = 0, kSynthInputStereo = 1, kSynthInputIn1 = 2, kSynthInputIn2 = 3;
+inline constexpr int kSynthInputMax = kSynthInputIn2;
+
+// The input code (above) an AUDIO IN setting plays; -1 = OFF (and any value out of range).
+constexpr int synthInputCode(int mode) noexcept
+{
+    switch (mode)
+    {
+        case kSynthInputStereo: return kCodeLine;
+        case kSynthInputIn1: return kCodeLineL;
+        case kSynthInputIn2: return kCodeLineR;
+        default: return -1;
+    }
+}
+
 static_assert(decode(kCodeLine).left == kInLineL && decode(kCodeLine).right == kInLineR);
 static_assert(decode(kCodeUsbFirst).left == kInUsbFirst && decode(kCodeUsbFirst).right == kInUsbFirst + 1);
 static_assert(decode(kCodeMax).usbFirst == kMaxUsbInputs && decode(kCodeMax).left == kMaxInputs - 1);

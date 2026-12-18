@@ -145,6 +145,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         router_.setTrackParam(s, t, F::TriggerMode, static_cast<float>(tr.triggerMode));
         router_.setTrackParam(s, t, F::ChokeGroup, tr.chokeGroup);
         router_.setTrackParam(s, t, F::Input, tr.input);
+        router_.setTrackParam(s, t, F::SynthInput, tr.synthInput);
         router_.setTrackParam(s, t, F::ScaleType, tr.scaleType);
         router_.setTrackParam(s, t, F::KeyShift, tr.keyShift);
         router_.setTrackParam(s, t, F::ScaleArea, tr.scaleArea);

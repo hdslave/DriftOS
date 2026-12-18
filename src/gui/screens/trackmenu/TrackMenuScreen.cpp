@@ -116,6 +116,9 @@ constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
 // the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
 constexpr RectF kNameRow {28, 208, 544, 32}, kNameHit {24, 206, 552, 48};
+// External Synth: AUDIO IN (track.synthInput) under MUTE MODE at the name row's right end; the row ends before it.
+constexpr RectF kAudioIn {456, 210, 112, 28}, kAudioInHit {448, 208, 128, 44};
+constexpr RectF kNameRowSynth {28, 208, 412, 32}, kNameHitSynth {24, 206, 420, 48};
 constexpr RectF actionRect(int slot) noexcept
 {
     return {kActionX[slot], 168, 160, 72};
@@ -139,6 +142,9 @@ constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}
     // The plug-in's encoders' page (PluginKnobs::strip, bound in its place).
     kPluginStrip {"PLUGIN", {}}, kSelectPluginStrip {"SELECT PLUGIN", {}}, kPresetsStrip {"PRESETS", {}},
     kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}}, kNameStrip {"TRACK NAME", {}},
+    // External Synth AUDIO IN: OFF, IN 1-2 (stereo), IN 1 or IN 2 (mono) played through the track, and that audio's
+    // level, pan, send and output (the MIXER screen shows an External Synth's MIDI MIXER, CC7 / CC10 / CC91, instead).
+    kAudioInStrip {"AUDIO IN", {"track.synthInput", "track.volume", "track.pan", "send.amount", "track.output", ""}},
     // THRU SOURCE: LINE IN (stereo, L, R, L+R) or a USB interface's pair / channel.
     kSourceStrip {"SOURCE", {"track.input", "", "", "", "", ""}};
 
@@ -250,9 +256,9 @@ constexpr int kAs1Programs = 99;
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
-              kMidiFx0 = kFreezeItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
-constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
-                               kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+              kAudioInItem = kFreezeItem + 1, kMidiFx0 = kAudioInItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8,
+                               9, 10, kSeqItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
@@ -475,7 +481,8 @@ private:
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
                : i == kFreezeItem ? kFreeze
-               : i == kNameItem   ? kNameHit
+               : i == kNameItem   ? (mode_ == 3 ? kNameHitSynth : kNameHit)
+               : i == kAudioInItem ? kAudioInHit
                : i == kSynthItem  ? kSynthPreset
                                   : ModuleCard::rect(i - kCard0, compactCards());
     }
@@ -488,7 +495,7 @@ private:
             return mode_ == kPluginMode && freezeState() != PluginFreezeState::Empty;
         if (i == kMuteItem || i == kNameItem)
             return true;
-        if (i == kSynthItem)
+        if (i == kSynthItem || i == kAudioInItem)
             return mode_ == 3;
         if (i >= kMidiFx0)
             return midiFx() != nullptr;
@@ -562,6 +569,8 @@ private:
             return &kNameStrip;
         if (i == kSynthItem)
             return nullptr;
+        if (i == kAudioInItem)
+            return &kAudioInStrip;
         if (i >= kMidiFx0)
             return midiFxKnobs_.strip(i - kMidiFx0);
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
@@ -672,6 +681,11 @@ private:
         if (i == kSynthItem)
         {
             host_->command({kSynthPresetCommand});
+            return;
+        }
+        if (i == kAudioInItem) // AUDIO IN: OFF → IN 1-2 → IN 1 → IN 2 → OFF
+        {
+            setTrackParam(*host_, "track.synthInput", t, static_cast<float>((audioIn(t) + 1) % (kAudioInMax + 1)));
             return;
         }
         if (i >= kMidiFx0) // the MIDI FX page on this slot
@@ -1311,6 +1325,8 @@ private:
                 {label, ButtonStyle::Plain, drawnFreeze_ == PluginFreezeState::Empty, false, focus_ == kFreezeItem});
         }
         muteModeButton(dl, ctx, t);
+        if (mode_ == 3)
+            audioInButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
         {
             dl.fill({32, 222, 536, 4}, p.surface3, 2);
@@ -1326,7 +1342,8 @@ private:
     {
         const auto& p = ctx.palette;
         const bool focused = focus_ == kNameItem;
-        constexpr float kPencil = 24, kPencilX = 540, kGap = 12;
+        constexpr float kPencil = 24, kGap = 12;
+        const float kPencilX = mode_ == 3 ? kNameRowSynth.right() - 32 : 540.0f; // before AUDIO IN on an External Synth
         const float room = kPencilX - kGap - 32; // the name and the sample's name end before the pencil
         const auto measure = [&ctx](TextStyleId st, std::string_view x)
         { return ctx.measure ? ctx.measure(st, x) : 9.0f * static_cast<float>(x.size()); };
@@ -1347,7 +1364,7 @@ private:
         }
         glyph::draw(dl, glyph::Kind::Edit, kPencilX, 224 - kPencil / 2, kPencil, focused ? p.accent : p.text2);
         if (focused)
-            draw::focusRing(dl, p, kNameRow, tk::radiusS);
+            draw::focusRing(dl, p, mode_ == 3 ? kNameRowSynth : kNameRow, tk::radiusS);
     }
 
     // MUTE MODE: "MUTE" and the mode, SOUND (default) in text-1, STEPS in accent (the MIXER's MUTE colour); the focus
@@ -1374,6 +1391,39 @@ private:
         else
             dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         if (focus_ == kMuteItem)
+            draw::focusRing(dl, p, r, tk::radiusS);
+    }
+
+    // AUDIO IN (External Synth): the unit's INPUT 1-2 played through the track. "AUDIO" and the choice, OFF in text-1,
+    // an input in accent (it sounds); drawn like MUTE MODE above it.
+    static constexpr int kAudioInMax = 3; // params catalogue track.synthInput (model/InputCodes.h kSynthInputMax)
+    int audioIn(int t) const noexcept
+    {
+        return std::clamp(static_cast<int>(std::lround(trackParam(*host_, "track.synthInput", t))), 0, kAudioInMax);
+    }
+    void audioInButton(DrawList& dl, const UiContext& ctx, int t) const
+    {
+        static constexpr std::string_view kChoices[] = {"OFF", "IN 1-2", "IN 1", "IN 2"};
+        const auto& p = ctx.palette;
+        const int mode = audioIn(t);
+        const auto& r = kAudioIn;
+        dl.fill(r, p.surface2, tk::radiusS);
+        if (p.driftos && focus_ == kAudioInItem)
+            theme::drawSelectionInk(dl, r, p.bg);
+        if (mode != 0)
+            dl.stroke(r, p.accent, 1, tk::radiusS);
+        const float cy = r.y + r.h / 2;
+        const auto value = kChoices[static_cast<std::size_t>(mode)];
+        const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
+        const auto ink = mode != 0 ? p.accent : p.text1;
+        if (w("AUDIO") + w(value) + 20 <= r.w)
+        {
+            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, "AUDIO");
+            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, ink, value);
+        }
+        else
+            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, value);
+        if (focus_ == kAudioInItem)
             draw::focusRing(dl, p, r, tk::radiusS);
     }
 

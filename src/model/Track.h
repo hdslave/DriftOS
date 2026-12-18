@@ -356,6 +356,10 @@ struct Track
     std::string name {};
     int inputSource = 0; // THRU input code (LINE IN, L, R, MONO, USB pairs and channels)
     bool thruBypass = false;
+    // External Synth AUDIO IN (model/InputCodes.h kSynthInput*): 0 OFF, 1 IN 1-2, 2 IN 1, 3 IN 2. The synth's audio
+    // from the unit's INPUT plays through the track (its mixer strip, inserts and output) while it is an External
+    // Synth track; other track types ignore it. Older projects have none: OFF.
+    int synthInput = 0;
     bool motionRec = false;
     OutputAssign output = OutputAssign::Master; // TrackRoutingData.assignableOutCh
     DirectOut directOut = DirectOut::Off;       // USB OUT: a direct output instead (falls back to `output`)

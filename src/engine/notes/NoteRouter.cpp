@@ -461,6 +461,8 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
     }
     else if (field == TrackField::Input)
         sinks_->setInput(t, ts.input);
+    else if (field == TrackField::SynthInput)
+        sinks_->setSynthInput(t, ts.synthInput);
 }
 
 void NoteRouter::setPadMode(PadMode m, bool suppressPresses) noexcept
@@ -492,6 +494,7 @@ void NoteRouter::setScene(int scene) noexcept
     {
         sinks_->setType(t, settings_[scene_][t].type);
         sinks_->setInput(t, settings_[scene_][t].input);
+        sinks_->setSynthInput(t, settings_[scene_][t].synthInput);
     }
 }
 
