@@ -211,7 +211,7 @@ Stock has no rhythm generator. GENERATE builds a rhythm for one track from three
 
 - **POLYMETER rates.** A track's own rate runs from 1/32 to 1/4, with triplets.
 - **CONDITION.** Choose 1ST for the first pass after pressing PLAY or starting a new pattern, !1ST for later passes, or A:B for pass A of every B passes (2–8). ALWAYS lets a step ignore the track condition. A short track loop still counts passes of the whole pattern.
-- **STEP PROBABILITY.** From 0 to 100% for each step, plus a default for the track. A step that loses its roll plays nothing. RENDER AUDIO rolls the same way on every render, so stems match the mix.
+- **STEP PROBABILITY.** From 0 to 100% for each step, plus a default for the track. TRACK MENU shows the track's default as PROB on the SEQUENCE card. Focus the card and turn knob 6 to change it, or hold a step to set that step's chance. A step that loses its roll plays nothing. RENDER AUDIO rolls the same way on every render, so stems match the mix.
 - **PATTERN CHAIN.** In PATTERN mode, hold one pattern key and press another. Those two and the patterns between them play in turn and loop.
 - **FOLLOW ACTIONS.** After COUNT plays, and with CHANCE, a scene, pattern or track moves on: NEXT, PREV, FIRST, LAST, RANDOM, OTHER or GOTO. Scenes and patterns can also STOP.
 - **Lock end modes.** Hold a step and tap its locked mixer or insert knob column. STEP returns to the normal value at the next step without that lock. LATCH holds until another lock for the same control, a pattern or scene change, or a transport start or stop. Insert knobs cycle through STEP, LATCH and RING. RING returns the live input to its normal settings while the tail keeps the locked settings.
