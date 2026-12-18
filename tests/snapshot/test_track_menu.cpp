@@ -131,11 +131,18 @@ TEST_CASE("snapshot.track_menu: the cards' thumbnails and the device chain's dev
         });
     };
     // PLAYBACK, AMP ENVELOPE, MIXER and LFO: the thumbnail's well 8 lpx inside the card's sides, from 42 lpx under its
-    // top to 10 lpx above its foot.
+    // top to 10 lpx above its foot. MIXER is 112 wide (its meters stand upright); LFO takes the 48 lpx it gave up.
     for (const int slot : {0, 1, 5, 6})
     {
         CAPTURE(slot);
-        const auto card = gui::ModuleCard::rect(slot, true);
+        auto card = gui::ModuleCard::rect(slot, true);
+        if (slot == 5)
+            card.w = 112;
+        if (slot == 6)
+        {
+            card.x -= 48;
+            card.w += 48;
+        }
         const gui::RectF well {card.x + 8, card.y + 42, card.w - 16, card.h - 52};
         CHECK(filled(well));
     }
@@ -760,8 +767,21 @@ TEST_CASE("snapshot.track_menu: an External Synth track's AUDIO chip cycles OFF,
 
 namespace
 {
-// The External Synth row: NOTE, CC1–CC4 as 2 × 2 tiles in one place, DEVICE CHAIN over three places, MIDI MIXER, LFO.
-constexpr gui::RectF kCcTiles[] = {{208, 268, 76, 80}, {292, 268, 76, 80}, {208, 356, 76, 80}, {292, 356, 76, 80}};
+// The External Synth row: NOTE, CC1–CC4 as 2 × 2 tiles, a DEVICE CHAIN of three devices, MIDI MIXER (112 wide), LFO.
+constexpr gui::RectF kCcTiles[] = {{208, 268, 139, 80}, {355, 268, 139, 80}, {208, 356, 139, 80}, {355, 356, 139, 80}};
+constexpr gui::RectF kMixerCard {912, 268, 112, 168};
+constexpr gui::RectF kLfoCard {1040, 268, 208, 168};
+// The MIXER card's L and R meters stand upright: two 10 lpx wide wells, taller than wide, side by side in the card.
+bool uprightMeters(const gui::DrawList& dl, gui::RectF card)
+{
+    std::vector<float> xs;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Fill && c.rect.w == 10 && c.rect.h > 60 && c.rect.x >= card.x &&
+            c.rect.right() <= card.right() && c.rect.y >= card.y && c.rect.bottom() <= card.bottom() &&
+            std::find(xs.begin(), xs.end(), c.rect.x) == xs.end())
+            xs.push_back(c.rect.x);
+    return xs.size() == 2;
+}
 bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
 {
     return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
@@ -771,7 +791,7 @@ bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
 }
 } // namespace
 
-TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 in one place and a DEVICE CHAIN",
+TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 as 2 x 2 tiles and a DEVICE CHAIN",
           "[snapshot][synthInput][device-rack]")
 {
     ChainFixture c(3.0f);
@@ -781,8 +801,8 @@ TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 in one pla
     for (int k = 0; k < 4; ++k)
         CHECK(textAt(dl, ccs[k], kCcTiles[k]));
     CHECK(textAt(dl, "DEVICE CHAIN", c.panel()));
-    CHECK(textAt(dl, "MIDI MIXER", gui::ModuleCard::rect(5, true)));
-    CHECK(textAt(dl, "LFO", gui::ModuleCard::rect(6, true)));
+    CHECK(textAt(dl, "MIDI MIXER", kMixerCard));
+    CHECK(textAt(dl, "LFO", kLfoCard));
 
     // A CC tile takes the focus on the first tap (its page's knobs), and opens its page on the second.
     for (int k = 0; k < 4; ++k)
@@ -798,8 +818,7 @@ TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 in one pla
         REQUIRE(c.fx.shell->current().id == "track.menu");
         CHECK(c.tab() == ccs[k]); // BACK lands on the tile
     }
-    const auto mixer = gui::ModuleCard::rect(5, true);
-    tapAt(c.fx, mixer.x + mixer.w / 2, mixer.y + mixer.h / 2);
+    tapAt(c.fx, kMixerCard.x + kMixerCard.w / 2, kMixerCard.y + kMixerCard.h / 2);
     CHECK(c.tab() == "MIDI MIXER");
 }
 
@@ -865,6 +884,58 @@ TEST_CASE("snapshot.track_menu: BACK finds its card by name when the track's typ
     }
 }
 
+
+TEST_CASE("snapshot.track_menu: the MIXER card is 112 wide with upright meters in every theme, LFO taking the room",
+          "[snapshot][device-rack]")
+{
+    using gui::theme::Skin;
+    for (const Skin skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    {
+        CAPTURE(static_cast<int>(skin));
+        ChainFixture c;
+        c.fx.shell->state().skin = skin;
+        const auto& dl = c.fx.settle();
+        const auto slot5 = gui::ModuleCard::rect(5, true), slot6 = gui::ModuleCard::rect(6, true);
+        const gui::RectF mixer {slot5.x, slot5.y, 112, slot5.h};
+        const gui::RectF lfo {slot6.x - 48, slot6.y, slot6.w + 48, slot6.h};
+        CHECK(textAt(dl, "MIXER", mixer));
+        CHECK(uprightMeters(dl, mixer));
+        CHECK(textAt(dl, "LFO", lfo));
+        CHECK(mixer.right() + 16 == lfo.x);
+    }
+}
+
+TEST_CASE("snapshot.track_menu: an External Synth track with AUDIO IN on shows the regular MIXER in place of MIDI MIXER",
+          "[snapshot][synthInput][device-rack]")
+{
+    ChainFixture c(3.0f);
+    const auto scope = c.fx.shell->state().trackScope();
+    CHECK(textAt(c.fx.settle(), "MIDI MIXER", kMixerCard));
+    tapAt(c.fx, kMixerCard.x + kMixerCard.w / 2, kMixerCard.y + kMixerCard.h / 2);
+    REQUIRE(c.tab() == "MIDI MIXER");
+
+    // AUDIO IN on (IN 1-2, IN 1 or IN 2): the card and the knobs are the regular MIXER's, with the focus kept on it.
+    for (const float in : {1.0f, 2.0f, 3.0f})
+    {
+        CAPTURE(in);
+        c.fx.values.set("track.synthInput", scope, in);
+        const auto& dl = c.fx.settle();
+        CHECK(textAt(dl, "MIXER", kMixerCard));
+        CHECK_FALSE(textAt(dl, "MIDI MIXER", kMixerCard));
+        CHECK(uprightMeters(dl, kMixerCard)); // the track's L and R meters, not the MIDI activity
+        CHECK(c.tab() == "MIXER");
+    }
+    // AUDIO IN OFF: MIDI MIXER again.
+    c.fx.values.set("track.synthInput", scope, 0.0f);
+    CHECK(textAt(c.fx.settle(), "MIDI MIXER", kMixerCard));
+    CHECK_FALSE(uprightMeters(c.fx.settle(), kMixerCard));
+    CHECK(c.tab() == "MIDI MIXER");
+    // The rest of the row does not move.
+    CHECK(textAt(c.fx.settle(), "LFO", kLfoCard));
+    for (int k = 0; k < 4; ++k)
+        CHECK(textAt(c.fx.settle(), std::string("CC") + std::to_string(k + 1), kCcTiles[k]));
+}
+
 // For a person to judge (hidden: `tests_snapshot '[synth-chain-gallery]'`): an External Synth track's TRACK MENU with
 // the selector on the chain's second device, in each skin, written as <artifacts>/synth-chain-<skin>.ppm.
 TEST_CASE("snapshot.track_menu: the External Synth row in every skin", "[.][synth-chain-gallery]")
@@ -881,6 +952,19 @@ TEST_CASE("snapshot.track_menu: the External Synth row in every skin", "[.][synt
         c.turn(1);
         const auto file = std::string(APP_ARTIFACT_DIR) + "/synth-chain-" + std::string(name) + ".ppm";
         snapshot::writePpm(snapshot::render(c.fx.settle(), 800, 480), file);
+        // AUDIO IN on, the synth playing: the regular MIXER with its meters (synth-audio-<skin>.ppm), then a Sample
+        // track's row with the same level (sample-mixer-<skin>.ppm).
+        gui::MeterSnapshot meters;
+        meters.trackPeak[0] = {0.5f, 0.35f};
+        c.fx.values.set("track.synthInput", c.fx.shell->state().trackScope(), 1.0f);
+        c.fx.shell->feeds().supply(meters, {});
+        snapshot::writePpm(snapshot::render(c.fx.settle(), 800, 480),
+                           std::string(APP_ARTIFACT_DIR) + "/synth-audio-" + std::string(name) + ".ppm");
+        ChainFixture sample;
+        sample.fx.shell->state().skin = skin;
+        sample.fx.shell->feeds().supply(meters, {});
+        snapshot::writePpm(snapshot::render(sample.fx.settle(), 800, 480),
+                           std::string(APP_ARTIFACT_DIR) + "/sample-mixer-" + std::string(name) + ".ppm");
     }
     // Full size, dark: CC2 focused, CC3 bypassed (synth-chain-tiles.ppm).
     ChainFixture c(3.0f);

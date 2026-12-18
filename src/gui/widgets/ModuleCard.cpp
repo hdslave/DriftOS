@@ -195,29 +195,33 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
         case ModuleCardModel::Thumb::Instrument:
             instrumentThumb(dl, p, t, m.colour, m.vacant);
             break;
-        case ModuleCardModel::Thumb::Mixer:
+        case ModuleCardModel::Thumb::Mixer: // upright: L and R (or MIDI velocity and notes), bottom to top
+        {
+            const RectF bars {t.x + t.w / 2 - 13, t.y + 12, 26, t.h - 24};
             if (m.midiMixer)
             {
-                Meter::drawMidiActivity(dl, ctx, {t.x + 12, t.y + t.h / 2 - 13, t.w - 24, 26}, m.activity, false);
+                Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
                 break;
             }
+            constexpr float barW = 10;
+            const float h = bars.h;
+            const auto height = [h](float db) { return std::clamp(h * (db + 60.0f) / 60.0f, 0.0f, h); };
+            const float orange = height(Meter::kOrangeDb), red = height(Meter::kRedDb);
             for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
             {
-                const float y = t.y + t.h / 2 - 13 + 18.0f * static_cast<float>(channel);
-                const float w = t.w - 24;
-                dl.fill({t.x + 12, y, w, 8}, p.surface3, 2);
-                const auto width = [w](float db) { return w * (db + 60.0f) / 60.0f; };
-                const float fill = width(0.5f * static_cast<float>(m.meterHalfDb[channel]));
-                const float orange = width(Meter::kOrangeDb), red = width(Meter::kRedDb);
-                if (fill > 0)
-                    dl.fill({t.x + 12, y, std::min(fill, orange), 8}, Meter::trackLevelColour(p, -18.0f), 2);
-                if (fill > orange)
-                    dl.fill({t.x + 12 + orange, y, std::min(fill, red) - orange, 8},
-                            Meter::trackLevelColour(p, Meter::kOrangeDb));
-                if (fill > red)
-                    dl.fill({t.x + 12 + red, y, fill - red, 8}, Meter::trackLevelColour(p, Meter::kRedDb));
+                const float x = bars.x + static_cast<float>(channel) * (bars.w - barW);
+                const float fill = height(0.5f * static_cast<float>(m.meterHalfDb[channel]));
+                const auto seg = [&](float from, float to, std::uint32_t ink, float radius) {
+                    if (to > from)
+                        dl.fill({x, bars.bottom() - to, barW, to - from}, ink, radius);
+                };
+                seg(0, h, p.surface3, 2);
+                seg(0, std::min(fill, orange), Meter::trackLevelColour(p, -18.0f), 2);
+                seg(orange, std::min(fill, red), Meter::trackLevelColour(p, Meter::kOrangeDb), 0);
+                seg(red, fill, Meter::trackLevelColour(p, Meter::kRedDb), 0);
             }
             break;
+        }
         case ModuleCardModel::Thumb::None:
         case ModuleCardModel::Thumb::Wave:
             break;

@@ -889,7 +889,7 @@ TEST_CASE("an External Synth track's DEVICE CHAIN opens its own inserts", "[app]
         });
     };
     CHECK(drew("DEVICE CHAIN"));
-    tap(543, 382); // the second device, in the same places as on a Sample track
+    tap(703, 382); // the second device: the chain holds three, beside the CC1-CC4 tiles
     REQUIRE(shell.current().id == "track.rack");
     CHECK(shell.state().rackSlot == FxSlot::Fx2);
     CHECK(drew("TRACK 01  \xC2\xB7  DEVICE 2"));

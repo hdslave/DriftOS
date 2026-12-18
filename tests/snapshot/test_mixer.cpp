@@ -173,6 +173,31 @@ TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range",
     }
 }
 
+TEST_CASE("snapshot.mixer: an External Synth track's fader is the MIDI mixer's, or the track's own while AUDIO IN is on",
+          "[snapshot][synthInput]")
+{
+    snapshot::ShellFixture fx;
+    const int t = 3;
+    const auto scope = fx.shell->state().trackScope(t);
+    fx.values.set("track.type", scope, 3.0f); // EXTERNAL SYNTH
+    fx.shell->state().tracks[static_cast<std::size_t>(t - 1)].typeBadge = "SYNTH";
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    const auto r = gui::ChannelStrip::mixerLayout(t, true, true).meter;
+    const float cx = r.x + r.w / 2;
+    const float mid = r.y + r.h / 2;
+    const float volume = fx.values.get("track.volume", scope);
+    // AUDIO IN OFF: the fader sends the synth's MIDI volume; the track's own level stays.
+    dragVolume(fx, t, cx, mid, r.y + r.h + 20);
+    CHECK(fx.values.get("midi.mix.volume", scope) == 0);
+    CHECK(fx.values.get("track.volume", scope) == volume);
+    // AUDIO IN on: the synth's audio plays through the track, so the fader is the track's level.
+    fx.values.set("track.synthInput", scope, 1.0f);
+    fx.settle();
+    CHECK(dragVolume(fx, t, cx, mid, r.y - 20) == 127);
+    CHECK(fx.values.get("midi.mix.volume", scope) == 0);
+}
+
 TEST_CASE("snapshot.mixer: a tap on FX SETTING › TYPE opens the MASTER/SEND FX page", "[snapshot]")
 {
     for (const float y : {400.0f, 450.0f}) // the SEND row, the MASTER row (FX MODE BOTH)

@@ -67,8 +67,8 @@ struct ModuleCardModel
     bool midiMixer = false;
     MidiMeter activity {};
     int port = 0;             // Port: CC page number
-    // Where the card is drawn when not at its slot (w > 0): TRACK MENU's External Synth row puts CC1–CC4 in one slot,
-    // 2 × 2, so its DEVICE CHAIN fits. A card shorter than kH is a tile: its title at y + 16 and a smaller thumbnail.
+    // Where the card is drawn when not at its slot (w > 0): TRACK MENU's External Synth row puts CC1–CC4 in 2 × 2
+    // tiles beside its DEVICE CHAIN. A card shorter than kH is a tile: its title at y + 16 and a smaller thumbnail.
     RectF at {};
 };
 
