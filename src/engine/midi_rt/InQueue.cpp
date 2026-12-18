@@ -14,13 +14,15 @@ void AudioClock::prepare(double sampleRate) noexcept
     periodFrames_ = kBlockFrames;
 }
 
-void AudioClock::period(std::int64_t frame, std::int64_t timeNs, int frames, int outputLatencyFrames) noexcept
+void AudioClock::period(std::int64_t frame, std::int64_t timeNs, int frames, int outputLatencyFrames,
+                        double extraLeadFrames) noexcept
 {
     if (frames > 0)
         periodFrames_ = frames;
-    const int leadFrames = outputLatencyFrames > periodFrames_ ? outputLatencyFrames
-                           : outputLatencyFrames > 0          ? periodFrames_
-                                                              : 2 * periodFrames_;
+    const double leadFrames = (outputLatencyFrames > periodFrames_ ? outputLatencyFrames
+                               : outputLatencyFrames > 0          ? periodFrames_
+                                                                  : 2 * periodFrames_) +
+                              (extraLeadFrames > 0.0 ? extraLeadFrames : 0.0);
     if (timeNs == 0)
     {
         // No device clock: synthetic time, frame · nsPerFrame (deterministic for tests and offline renders).

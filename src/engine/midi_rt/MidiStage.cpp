@@ -174,9 +174,11 @@ const TxTrack& MidiStage::track(int scene, int t) const noexcept
     return tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(t & kTracksMask)];
 }
 
-void MidiStage::beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames) noexcept
+void MidiStage::beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames,
+                            double syncLeadFrames) noexcept
 {
-    clock_.period(frame, timeNs, frames, leadFrames);
+    syncLead_ = syncLeadFrames > 0.0 ? syncLeadFrames : 0.0;
+    clock_.period(frame, timeNs, frames, leadFrames, syncLead_);
     hub_.publishAnchor(clock_.anchor());
 }
 
@@ -231,9 +233,10 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
         if (grid.mode != BeatGrid::Bpm)
         {
             // The master's beat in our quarters: beat phase from its time; BAR also places the beat in the bar.
-            // The frame heard at beatNs is rendered `lead` earlier; the audio input's grid names that frame itself.
+            // The frame heard at beatNs is rendered `lead` earlier (the sync lead included); the audio input's grid
+            // names that frame itself, without the sync lead (AudioBeatSync maps its input to the render).
             const double beatFrame = grid.beatFrame >= 0.0
-                                         ? grid.beatFrame
+                                         ? grid.beatFrame - syncLead_
                                          : clock_.frameOf(grid.beatNs) -
                                                static_cast<double>(clock_.anchor().leadNs) / clock_.anchor().nsPerFrame;
             const double qpf = tempo / (60.0 * sampleRate_);
@@ -264,7 +267,9 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
         }
         if (follower_.hasPosition())
         {
-            target = follower_.ppqAt(static_cast<double>(blockStart_)) + nudgeOffset_;
+            // The sync lead: the master leaves later than it is rendered (the analog filter loop on MASTER), so the
+            // render runs that far ahead of the clock and is heard where it would be heard without the loop.
+            target = follower_.ppqAt(static_cast<double>(blockStart_) + syncLead_) + nudgeOffset_;
             hasPhase = true;
         }
     }

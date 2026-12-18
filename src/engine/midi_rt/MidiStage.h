@@ -160,8 +160,12 @@ public:
 
     // ---- audio thread ----
     // Once per device period (Engine::process): the engine frame of the period's first frame, its monotonic time
-    // (0 = synthetic), its frames and the frames until it is heard (0 = unknown).
-    void beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames) noexcept;
+    // (0 = synthetic), its frames and the frames until it is heard (0 = unknown). `syncLeadFrames`: how much later the
+    // master is heard than that, after the render (the analog filter loop on MASTER, Engine::syncLeadFrames). It is
+    // added to the anchor's lead, so clock, notes and the other MIDI out go out with the audio they belong to, and a
+    // followed clock or grid is followed that far ahead, so the unit's audio is heard on the master's beat.
+    void beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames,
+                     double syncLeadFrames = 0.0) noexcept;
     void processIn(const BlockContext& ctx) noexcept; // step 3 (before the transport advances)
     // Steps 4–5, before a scene switch replaces the track's instrument by another: the sustain pedal a keyboard holds
     // down on `old` is lifted on it (MidiInApply.cpp).
@@ -195,6 +199,7 @@ public:
     const OutScheduler& out() const noexcept { return outSched_; }
     const AudioClock& clock() const noexcept { return clock_; }
     int inputLatency() const noexcept { return InQueue::latencyFor(clock_.periodFrames()); }
+    double syncLead() const noexcept { return syncLead_; } // frames, this period's (beginPeriod)
     int syncPort() const noexcept { return sync_ == SyncSource::UsbMidi ? usbPort_ : dinPort_; }
     MidiStats stats() const noexcept;
     // Track exchange (Engine::exchangeTracks): the scene's MIDI track settings of tracks a and b, and, when `live`,
@@ -272,6 +277,7 @@ private:
     enum class Master : std::uint8_t { Unknown, Playing, Stopped } master_ = Master::Unknown;
     bool lostHandled_ = false, bankPending_ = true, startedOnce_ = false;
     double nudgeOffset_ = 0.0;
+    double syncLead_ = 0.0; // frames: the master's delay after the render (beginPeriod)
     const BeatGrid& activeGrid() const noexcept;
     BeatGrid grid_ {}, audioGrid_ {}, linkGrid_ {};
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;
