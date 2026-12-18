@@ -20,6 +20,7 @@
 // Device-independent and allocation-free; resolve() is a few multiplies per lamp. Message thread.
 #pragma once
 
+#include "base/Limits.h"
 #include "base/TrackPalette.h"
 #include "hal/Controls.h"
 
@@ -137,6 +138,23 @@ struct PadLamp
     std::uint8_t mutedLevel = 0; // a muted pad's level (mutedPadLevel of MUTE LED BRIGHTNESS); 0 = off
 };
 LampState padLamp(LampPadMode, const PadLamp&) noexcept;
+
+// PAD TRIG FLASH: when each track was last triggered, from the engine's per-track hit counters (NoteRouter::hits: On /
+// Half from steps, MIDI, REPEAT and pads; they wrap). observe() once per lamp frame: a counter that moved since the last
+// call was hit about now. The first call, and a call whose block count went back (a new engine counts from 0), only
+// set the baseline, so neither flashes. trigMs(t) is that time while the flash runs (kFlashMs), else ≤ −1e11.
+class TrigFlashes
+{
+public:
+    void observe(std::span<const std::uint16_t, base::kTracks> hits, std::uint64_t blocks, double nowMs) noexcept;
+    double trigMs(int track, double nowMs) const noexcept;
+
+private:
+    std::array<std::uint16_t, base::kTracks> hits_ {};
+    std::array<double, base::kTracks> atMs_ {};
+    std::uint64_t blocks_ = 0;
+    bool seen_ = false;
+};
 
 // UI-153: the step keys of the shown bar on the selected track (step entry). trig per step: 0 none, 1 FULL (on),
 // 2 HALF (dim), 3 PARAM. A locked trigger breathes in the track colour. On steps without a note, motion bit k

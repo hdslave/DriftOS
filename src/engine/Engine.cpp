@@ -698,6 +698,8 @@ void Engine::publishFeed() noexcept
     mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
     feedAcc_.midiActivity = midi_.out().activity();
     feedAcc_.scalePads = midi_.scalePadHits();
+    for (int t = 0; t < kTracks; ++t)
+        feedAcc_.trackHits[static_cast<std::size_t>(t)] = router_.hits(t);
     feedAcc_.syncSource = static_cast<std::uint8_t>(midi_.syncSource());
     feedAcc_.syncBpm = midi_.syncTempo();
     feedAcc_.syncLost = midi_.syncLost();

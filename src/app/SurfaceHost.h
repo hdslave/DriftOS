@@ -121,5 +121,6 @@ private:
     bool changed_ = true;
     bool lampsAnimating_ = false;
     std::uint16_t frozenBent_ = 0; // the frozen tracks the strip's PITCH last acted on (noticeFrozenPitch)
+    surface::TrigFlashes trigFlashes_; // PAD TRIG FLASH: when the engine last triggered each track (paintLamps)
 };
 } // namespace app

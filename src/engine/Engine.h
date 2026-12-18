@@ -178,6 +178,8 @@ struct UiFeed
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
     std::array<base::MidiActivity, kTracks> midiActivity {};
+    // Each track's NoteRouter::hits (On / Half from every source, wrapping): PAD TRIG FLASH lights a pad when it moves.
+    std::array<std::uint16_t, kTracks> trackHits {};
     midi_rt::ScalePadHits scalePads {};     // sequenced pitches visible on the current SCALE pads
     std::uint8_t syncSource = 0;            // midi_rt::SyncSource
     float syncBpm = 0.0f;                   // the followed tempo shown (0 = INTERNAL, or none yet)

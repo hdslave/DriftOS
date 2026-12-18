@@ -334,6 +334,7 @@ void SurfaceHost::readSettings()
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     o.motionStepLeds = get("lamps.motionSteps") != 0;
     o.sliceTrackColour = get("lamps.slicePadColour") == 1; // SLICE PAD COLOR: TRACK COLOR
+    o.trigFlash = get("lamps.trigFlash") != 0;             // PAD TRIG FLASH
     o.sequenceFollow = static_cast<base::SequenceFollow>(get(base::BarSelection::kFollowSetting));
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
     o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
@@ -527,6 +528,11 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
             lampFeedBlock_ = feed->blocks;
             lampFeedAtMs_ = nowMs;
         }
+        // PAD TRIG FLASH: the counters are read on every lamp frame, the setting on or off, so turning it on flashes
+        // only the triggers after it.
+        trigFlashes_.observe(feed->trackHits, feed->blocks, nowMs);
+        for (int t = 0; t < base::kTracks; ++t)
+            lf.trackTrigMs[static_cast<std::size_t>(t)] = trigFlashes_.trigMs(t, nowMs);
         if (engine_ != nullptr && feed->scalePads.track >= 0)
         {
             lf.scaleScene = feed->scalePads.scene;

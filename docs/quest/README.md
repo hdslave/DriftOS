@@ -570,6 +570,8 @@ Once slices are on the steps, one button deals them again.
 - **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
 - **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights every SLICE pad in the track's colour. PER SLICE, the default, shows each slice's own colour.
+- **PAD TRIG FLASH.** In UTILITY › PADS & STRIP, ON flashes a track's pad each time it plays, from a step or a MIDI note as well as a press. It starts OFF.
+- **TRACK TRIG FLASH.** In UTILITY › DISPLAY, OFF keeps the track tiles on HOME and TRACK SETTING still when a track plays. It starts ON.
 - **MOTION STEP LEDS.** Turn this on in UTILITY › PADS & STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.
 - **Send hint.** When something modulates SEND AMOUNT but the send cannot be heard, a toast names the reason.
 - **Aftertouch, tuned.** AFTERTOUCH FEEL sets sensitivity, curve, threshold and attack for pad pressure. AT RELEASE, saved with the project, sets how a pressed sound settles back after a lift. Aftertouch mappings add up to eight destinations.

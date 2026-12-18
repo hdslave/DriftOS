@@ -523,7 +523,8 @@ void NoteRouter::exchangeTracks(int scene, int a, int b, bool live) noexcept
     for (int k = 0; k < numApplied_; ++k)
         applied_[static_cast<std::size_t>(k)].track = track(applied_[static_cast<std::size_t>(k)].track);
     std::swap(latch_[i], latch_[j]);
-    std::swap(hits_[i], hits_[j]);
+    // hits_ stays with the track slot: the panel compares each slot's counter frame to frame (PAD TRIG FLASH), and a
+    // swap would read as a trigger on both pads.
     std::swap(chokedAt_[i], chokedAt_[j]);
     std::swap(startedAt_[i], startedAt_[j]);
     std::swap(duckFrame_[i], duckFrame_[j]);

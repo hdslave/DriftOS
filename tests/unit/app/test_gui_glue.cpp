@@ -50,6 +50,8 @@ TEST_CASE("SettingsValues: defaults, clamping, persistence")
         s.set("lamps.motionSteps", 0, 1);
         CHECK(s.get("sequence.follow", 0) == 0); // AUTO on older settings files
         CHECK(s.get("lamps.slicePadColour", 0) == 0); // SLICE PAD COLOR: PER SLICE on older settings files
+        CHECK(s.get("lamps.trigFlash", 0) == 0);      // PAD TRIG FLASH: OFF on older settings files
+        CHECK(s.get("ui.trackTrigFlash", 0) == 1);    // TRACK TRIG FLASH: ON on older settings files
         s.set("sequence.follow", 0, 2); // ON
     }
     REQUIRE(fs::exists(file));

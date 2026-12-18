@@ -27,11 +27,14 @@ public:
 
 private:
     void swapSelection(int picked);
+    void readTrigFlash(double nowMs) const; // TRACK TRIG FLASH (UTILITY › DISPLAY) into trigFlash_
     int sourceScene_ = -1;
     int sourceTrack_ = 0;
     ScreenHost* host_;
     TrackTileModel::Variant variant_;
     mutable std::array<char[12], base::kTracks> vel_ {}, choke_ {};
+    mutable bool trigFlash_ = true;           // TRACK TRIG FLASH: ON unless set OFF (readTrigFlash)
+    mutable double trigFlashReadMs_ = -1e12; // when readTrigFlash last read the setting
 };
 
 std::unique_ptr<Widget> makeTrackTileGrid(const ScreenSpec&, const BodyArgs&);

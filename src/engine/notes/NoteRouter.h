@@ -144,7 +144,7 @@ public:
     void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
     // Track exchange (Engine::exchangeTracks): the scene's settings and choke groups of tracks a and b, and, when
     // `live`, what is held or pending on them: held pads and MIDI notes release the track they started, TOGGLE latches,
-    // this block's queued events and per-track marks follow their tracks.
+    // this block's queued events and per-track marks follow their tracks (the hit counters stay with the slot).
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void trackSilent(int track) noexcept; // the track's sound ended (sample end, choke): its TOGGLE latch clears
     void process(class TouchArp* arp = nullptr) noexcept; // sort by frame, apply the rules, drive the sinks
