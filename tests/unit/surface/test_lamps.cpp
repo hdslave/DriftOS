@@ -423,6 +423,90 @@ TEST_CASE("lamp frame: MIDI SCALE flashes the matching pads on the selected layo
     CHECK(f[Control::Pad5].mode == LampMode::Dim);
 }
 
+// PAD TRIG FLASH (requested: "toggle to have pad led flash when triggered like on stock"): the engine's per-track hit
+// counters become flash starts. Nothing flashes from the first reading or after a new engine starts counting; a moved
+// counter (wrapping too) flashes from now for kFlashMs.
+TEST_CASE("PAD TRIG FLASH: a moved hit counter starts a flash; the baseline and a restart do not", "[trig-flash]")
+{
+    TrigFlashes t;
+    std::array<std::uint16_t, base::kTracks> hits {};
+    hits[2] = 7;
+    hits[5] = 0xFFFF;
+    CHECK(t.trigMs(2, 0.0) < -1e11); // nothing observed yet
+    t.observe(hits, 100, 1000.0);
+    for (int k = 0; k < base::kTracks; ++k)
+        CHECK(t.trigMs(k, 1000.0) < -1e11); // the first reading is the baseline
+    hits[2] = 8;
+    hits[5] = 0; // wrapped
+    t.observe(hits, 200, 1100.0);
+    CHECK(t.trigMs(2, 1100.0) == 1100.0);
+    CHECK(t.trigMs(5, 1100.0) == 1100.0);
+    CHECK(t.trigMs(3, 1100.0) < -1e11);
+    t.observe(hits, 300, 1500.0); // unchanged: the flash runs on from its start
+    CHECK(t.trigMs(2, 1500.0) == 1100.0);
+    CHECK(t.trigMs(2, 1100.0 + kFlashMs) < -1e11); // over
+    hits[2] = 40;
+    t.observe(hits, 10, 3000.0); // the block count went back: a new engine
+    CHECK(t.trigMs(2, 3000.0) < -1e11);
+    hits[2] = 41;
+    t.observe(hits, 20, 3050.0);
+    CHECK(t.trigMs(2, 3050.0) == 3050.0);
+}
+
+// PAD TRIG FLASH OFF (the default): an engine trigger leaves the pads as they were, only a press flashes. ON: the track's
+// pad flashes as for a press in PLAY, TRACK and MUTE modes; a muted or empty track's pad still never flashes, and SLICE
+// and SCALE pads (one track's slices or notes, not tracks) keep their own lights and colours.
+TEST_CASE("lamp frame: PAD TRIG FLASH flashes a triggered track's pad", "[trig-flash]")
+{
+    Rig r;
+    for (int t : {0, 1, 2}) // tracks without a sample are empty: a type that needs none (THRU)
+        r.bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackType, base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {t}), 1.0));
+    r.perf.toggleMute(0, 1);
+    LampFeed feed;
+    for (int t : {0, 1, 2, 3}) // 1 selected, 2 muted, 3 dim, 4 empty
+        feed.trackTrigMs[static_cast<std::size_t>(t)] = 100.0;
+    const auto lamps = [&](bool on) {
+        auto o = r.router.options();
+        o.trigFlash = on;
+        r.router.setOptions(o);
+        LampFrame f;
+        r.router.lamps(f, feed, 100.0);
+        return f;
+    };
+    CHECK_FALSE(r.router.options().trigFlash);
+    auto f = lamps(false);
+    CHECK(f[Control::Pad1].mode == LampMode::On);
+    CHECK(f[Control::Pad3].mode == LampMode::Dim);
+    f = lamps(true);
+    CHECK(f[Control::Pad1].mode == LampMode::Flash);
+    CHECK(f[Control::Pad1].settle == LampMode::On);
+    CHECK(f[Control::Pad3].mode == LampMode::Flash);
+    CHECK(f[Control::Pad3].settle == LampMode::Dim);
+    CHECK(resolve(f[Control::Pad3], 100.0).rgb == lampcolour::white);
+    CHECK(resolve(f[Control::Pad3], 100.0 + kFlashMs).rgb == ledColour(2)); // back to its own colour
+    CHECK(f[Control::Pad2].mode == LampMode::Off); // muted
+    CHECK(f[Control::Pad4].mode == LampMode::Dim); // empty: plays nothing, no flash
+    CHECK(f[Control::Pad5].mode == LampMode::Dim); // not triggered
+
+    r.tap(Control::PadModeMute);
+    CHECK(lamps(true)[Control::Pad3].mode == LampMode::Flash);
+    r.tap(Control::PadModeMute);
+    r.tap(Control::PadModeTrack);
+    CHECK(lamps(true)[Control::Pad3].mode == LampMode::Flash);
+    CHECK(lamps(false)[Control::Pad3].mode != LampMode::Flash);
+    r.tap(Control::PadModeTrack);
+
+    r.tap(Control::PadModeSlice);
+    feed.sliceColours[0] = 7;
+    feed.sliceColours[2] = 3;
+    f = lamps(true);
+    CHECK(f[Control::Pad1].mode == LampMode::Dim);
+    CHECK(f[Control::Pad1].rgb == ledColour(7));
+    CHECK(f[Control::Pad3].mode == LampMode::Dim);
+    CHECK(f[Control::Pad3].rgb == ledColour(3));
+}
+
 TEST_CASE("apply stages every lamp control on the panel and commits once")
 {
     Rig r;

@@ -193,6 +193,30 @@ LampState padLamp(LampPadMode mode, const PadLamp& p) noexcept
     return base;
 }
 
+void TrigFlashes::observe(std::span<const std::uint16_t, base::kTracks> hits, std::uint64_t blocks,
+                          double nowMs) noexcept
+{
+    if (! seen_ || blocks < blocks_)
+    {
+        std::copy(hits.begin(), hits.end(), hits_.begin());
+        atMs_.fill(-1e12);
+        seen_ = true;
+    }
+    blocks_ = blocks;
+    for (std::size_t t = 0; t < hits_.size(); ++t)
+        if (hits[t] != hits_[t])
+        {
+            hits_[t] = hits[t];
+            atMs_[t] = nowMs;
+        }
+}
+
+double TrigFlashes::trigMs(int track, double nowMs) const noexcept
+{
+    const double at = seen_ ? atMs_[static_cast<std::size_t>(track & (base::kTracks - 1))] : -1e12;
+    return nowMs - at < kFlashMs ? at : -1e12;
+}
+
 void sequenceStepLamps(std::span<const std::uint8_t, 16> trig, std::uint16_t locked, std::uint16_t motion,
                        std::uint32_t trackRgb, int playStep, LampFrame& f) noexcept
 {

@@ -276,8 +276,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "MIDI IN TO MIDI TRACKS"}},
         {"utility.pads",
          {"CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
-          "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "SLICE PAD COLOR", "AFTERTOUCH SETTING",
-          "USER1 SETTING", "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
+          "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "SLICE PAD COLOR", "PAD TRIG FLASH",
+          "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
           "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
@@ -287,7 +287,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "WAVEFORM STYLE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE", "TOUCH PANEL CALIBRATION"}},
+          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE",
+          "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
          {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
@@ -306,7 +307,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
           List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
-                "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
+                "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
 }
 
 namespace
@@ -374,7 +375,8 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
           std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
-                                    "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
+                                    "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES",
+                                    "TOUCH BUTTON RESPONSE"});
 }
 
 TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")

@@ -521,6 +521,28 @@ TEST_CASE("bridge.notes: live notes through the MPSC queue", "[engine][bridge]")
     CHECK(e->router().hits(3) != before);
 }
 
+// PAD TRIG FLASH: the UI feed carries every track's hit counter, so the panel can flash a track's pad for a step or a
+// MIDI note as well as a press.
+TEST_CASE("bridge.notes: the UI feed publishes each track's hit counter", "[engine][bridge][trig-flash]")
+{
+    auto e = makeEngine();
+    EngineBridge b(*e);
+    runBlocks(*e, 8);
+    const auto before = e->uiFeed().trackHits;
+    engine::notes::LiveNote n;
+    n.pad = 5;
+    n.track = 5;
+    n.velocity = 100;
+    REQUIRE(b.postNote(n));
+    runBlocks(*e, 8);
+    const auto after = e->uiFeed().trackHits;
+    CHECK(after[5] == e->router().hits(5));
+    CHECK(after[5] != before[5]);
+    for (int t = 0; t < base::kTracks; ++t)
+        if (t != 5)
+            CHECK(after[static_cast<std::size_t>(t)] == before[static_cast<std::size_t>(t)]);
+}
+
 TEST_CASE("bridge: 2000 MODE switches every SAMPLE track to linear interpolation and the 2000 envelope, and back",
           "[bridge][mode2000]")
 {

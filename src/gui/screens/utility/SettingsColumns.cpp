@@ -302,6 +302,10 @@ constexpr Setting kSettings[] = {
     // its slice's colour (PER SLICE, the default and what older settings files get) or all in the track's colour
     // (TRACK COLOR). The slices' saved colours stay in the project either way (surface::LampModel; app/SurfaceHost).
     choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 0),
+    // PAD TRIG FLASH (own, requested: "pad led flash when triggered like on stock"): ON, a track's pad flashes on every
+    // trigger, the sequencer's steps and MIDI notes too, as a press does; OFF (the default, and what older settings files
+    // get), only a press flashes it. PLAY, TRACK and MUTE modes, where a pad is a track (surface::LampModel).
+    choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 0, Kind::Bool),
     // ---- the display and power (manual p.43–44; app/PowerHost, domain/PowerPolicy)
     integer("system.lcdBrightness", "LCD BRIGHTNESS", 1, 5, 3),
     choice("system.screenSaver", "SCREEN SAVER", lOffOn, 1, Kind::Bool),
@@ -320,6 +324,10 @@ constexpr Setting kSettings[] = {
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
     // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
     choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
+    // TRACK TRIG FLASH (own, requested: "toggle to disable on screen track flash on trig"): ON (the default, and what
+    // older settings files get), HOME's and TRACK SETTING's track tiles flash in the track colour on a trigger; OFF, they
+    // stay still (gui::TrackGrid).
+    choice("ui.trackTrigFlash", "TRACK TRIG FLASH", lOffOn, 1, Kind::Bool),
     // Names wider than their room (track and sample names, TRACK MENU's FX and PLUGIN cards) scroll, in every theme:
     // ON. OFF shortens them in the middle (gui::UiContext::scrollNames).
     choice("ui.scrollNames", "SCROLL NAMES", lOffOn, 1),

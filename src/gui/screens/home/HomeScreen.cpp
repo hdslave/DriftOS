@@ -65,7 +65,7 @@ TrackTileModel TrackGrid::model(int t, const UiContext& ctx) const noexcept
     m.selected = t == state.selectedTrack;
     m.focused = m.selected && ctx.focus.focused < 0;
     const double since = ctx.nowMs - std::max(s.lastHitMs, feeds.lastHitMs(t));
-    if (since >= 0 && since < tk::motionPadFlashMs)
+    if (since >= 0 && since < tk::motionPadFlashMs && trigFlash_)
         m.flash = static_cast<float>(1.0 - since / tk::motionPadFlashMs);
     m.levelDb = feeds.live() ? std::max(feeds.track(t).db[0], feeds.track(t).db[1]) : s.levelDb;
     m.loading = s.loading;
@@ -115,6 +115,7 @@ const StripSpec* TrackGrid::contextualStrip() const
 
 void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
+    readTrigFlash(ctx.nowMs);
     for (int t = 1; t <= kTracks; ++t)
         TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
 }
@@ -125,15 +126,29 @@ bool TrackGrid::dirty(double nowMs) const
         return false;
     const auto& state = host_->state();
     const auto& feeds = host_->feeds();
+    readTrigFlash(nowMs);
+    const bool flashes = trigFlash_; // OFF: a trigger redraws nothing (the level bar still does)
     for (int t = 1; t <= kTracks; ++t)
     {
         const auto& s = state.tracks[static_cast<std::size_t>(t - 1)];
-        if (nowMs - std::max(s.lastHitMs, feeds.lastHitMs(t)) < tk::motionPadFlashMs + 20)
+        if (flashes && nowMs - std::max(s.lastHitMs, feeds.lastHitMs(t)) < tk::motionPadFlashMs + 20)
             return true;
         if (feeds.track(t).levelNeedsRedraw() || s.loading >= 0)
             return true;
     }
     return false;
+}
+
+// TRACK TRIG FLASH OFF: the tiles keep still on a pad press, a step or a MIDI note. A host without the setting (a
+// preview) flashes, as before the setting existed. Read at most every 250 ms (as the panel reads its settings), not
+// once a tile: a settings lookup scans the table and builds a key.
+void TrackGrid::readTrigFlash(double nowMs) const
+{
+    if (host_ == nullptr || (nowMs >= trigFlashReadMs_ && nowMs - trigFlashReadMs_ < 250))
+        return;
+    trigFlashReadMs_ = nowMs;
+    const auto& values = host_->values();
+    trigFlash_ = values.spec("ui.trackTrigFlash") == nullptr || values.get("ui.trackTrigFlash", 0) >= 0.5f;
 }
 
 void TrackGrid::swapSelection(int picked)
