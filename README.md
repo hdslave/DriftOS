@@ -1139,6 +1139,12 @@ for the current audio session. Route changes use the short fade and let the new 
 its return is heard. Other mixer paths stay at their usual latency.
 Very short ACTIVE pulses can end before the loop finishes priming.
 
+The loop makes the master late by its round trip while ACTIVE is on. So that the MIDI clock out, notes out and a
+followed MIDI clock stay with what you hear, DriftOS moves them by the loop's lag while ACTIVE is on at MASTER. With no
+`afs_loop_latency_frames` set and no MEASURE yet, it finds the lag itself about a second after start while ACTIVE is
+off, by sending a short click on the filter send only; MAIN OUT does not carry it and the MEASURE readout is left as
+it was. ACTIVE on a track or on OUT 1-2 in 8CH mode is not compensated.
+
 For a fixed external loop or to override the session measurement, set `afs_loop_latency_frames` to the device's
 round-trip lag in 44.1 kHz frames. If using the mixer's MEASURE readout for this setting, subtract 64 frames for
 the input block the engine adds itself.

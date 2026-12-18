@@ -501,9 +501,23 @@ int Engine::heardOffset(std::int64_t timeNs) const noexcept
 
 // ---- the period adapter ----
 
+// The master's delay after the render: the analog filter's loop while ACTIVE on MASTER (step 11; not OUT 1-2 in 8CH,
+// where MAIN does not pass the loop), its lag configured or measured (AnalogFilterSlot::masterLatencyFrames). The
+// MIDI out and the followed clock lead by it, so they stay with what is heard. It moves by 1% of the period per period
+// while playing (a clock tick's interval changes by < 1%), at once while stopped.
+double Engine::nextSyncLead(int frames) const noexcept
+{
+    const double target = afsOnMain12_ ? 0.0 : static_cast<double>(afs_.masterLatencyFrames());
+    if (! transport_.playing() || frames <= 0)
+        return target;
+    const double step = 0.01 * static_cast<double>(frames);
+    return syncLead_ + std::clamp(target - syncLead_, -step, step);
+}
+
 void Engine::process(const AudioIO& io) noexcept
 {
-    midi_.beginPeriod(framesOut_, io.timeNs, io.frames, io.outputLatencyFrames);
+    syncLead_ = nextSyncLead(io.frames);
+    midi_.beginPeriod(framesOut_, io.timeNs, io.frames, io.outputLatencyFrames, syncLead_);
     framesOut_ += io.frames > 0 ? io.frames : 0;
     const int numIn = std::min(io.numIn, kInputs);
     const int numOut = std::min(io.numOut, kOutputs);
@@ -691,8 +705,8 @@ void Engine::publishFeed() noexcept
         const auto& a = midi_.clock().anchor();
         const double lead = midi_.clock().synthetic() || a.nsPerFrame <= 0.0
                                 ? 0.0
-                                : static_cast<double>(a.leadNs) / a.nsPerFrame;
-        feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead));
+                                : static_cast<double>(a.leadNs) / a.nsPerFrame - midi_.syncLead();
+        feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead)); // the device's: AudioBeatSync adds the loop's
     }
     peakHold_.period(feedAcc_.peak, feedFrames_);
     feedFrames_ = 0;

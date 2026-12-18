@@ -107,9 +107,12 @@ public:
     const float* sendR() const noexcept { return send_.r; }
     void scaleSend(const float* gain) noexcept; // this block's send *= gain[i] (the slot's crossfade send ramp)
     void transportHealth(bool healthy, int loopDelayFrames) noexcept;
-    void startPing() noexcept;
+    // `quiet`: the slot's own calibration (AnalogFilterSlot::calibrate): its result is only the lag the slot primes
+    // and leads by (lastGoodLatency); it leaves MEASURE's readout and count alone, and a failure is not reported.
+    void startPing(bool quiet = false) noexcept;
     void failPing() noexcept;
     bool pinging() const noexcept { return ping_ != Ping::Idle; }
+    bool quietPinging() const noexcept { return quiet_ && pinging(); }
     void advance() noexcept; // once per block (process() calls it): the measurement keeps time / captures / analyses
     int measuredLatency() const noexcept { return latency_.load(std::memory_order_acquire); } // −1 failed, 0 none
     std::uint32_t pingCount() const noexcept { return pings_.load(std::memory_order_acquire); }
@@ -134,7 +137,7 @@ private:
     bool healthy_ = true;
     float best_ = 0.0f;
     int lastGoodLatency_ = 0;
-    bool clickSent_ = false, ticked_ = false, invertReturn_ = false;
+    bool clickSent_ = false, ticked_ = false, invertReturn_ = false, quiet_ = false;
     alignas(16) float capture_[kPingFrames] {};
     std::atomic<int> latency_ {0};
     std::atomic<std::uint32_t> pings_ {0};
@@ -236,7 +239,8 @@ private:
     bool crossfades(const Point& w) const noexcept; // a same-point ACTIVE toggle with a live loop and a known lag
     void steer(bool on) noexcept;                   // start or reverse the primed crossfade toward ACTIVE `on`
     void cancelCrossfade() noexcept;
-    void crossfadeCurves() noexcept;                // beginBlock: this block's send and wet ramps
+    void crossfadeCurves() noexcept;
+    void calibrate() noexcept;                      // beginBlock: the quiet calibration of the internal loop's lag                // beginBlock: this block's send and wet ramps
     void crossfade(float* l, float* r) noexcept;    // at the point while xfBlock_
     bool sounds() const noexcept { return cur_.active || xf_ != Xfade::None; } // the slot changes the current point
     static int pathIndex(const Point& p) noexcept
@@ -287,6 +291,12 @@ private:
     alignas(16) float mixGain_[kBlockFrames] {};
     StereoBlock dry_ {};     // the dry signal of the crossfade at the point
     StereoBlock pointIn_ {}; // a PRE FX point's input under a dip, blended with its output (processAt)
+    // The quiet calibration (calibrate): blocks until the next try, tries left on this connection, its silent input.
+    static constexpr int kCalibrateDelayBlocks = 690;   // ≈ 1 s with the loop's ports there before the first try
+    static constexpr int kCalibrateRetryBlocks = 3445;  // ≈ 5 s between tries
+    static constexpr int kCalibrateTries = 5;
+    int calibrateWait_ = kCalibrateDelayBlocks, calibrateTries_ = 0;
+    StereoBlock calibrateIn_ {};
 
     float driveCur_ = 1.0f, driveStep_ = 0.0f, driveTarget_ = 1.0f;
     int drive_ = 0, driveLeft_ = 0;
