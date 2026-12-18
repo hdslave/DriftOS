@@ -410,6 +410,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   just sounded, its FX cards in TRACK MENU move with their effect at the rate and depth set on the effect's page.
   Modulation effects sweep, TREMOLO swells, delays and reverbs echo, and dynamics move with the level. Bypassed
   effects stay still; choose OFF for still icons.
+- **PAD TRIG FLASH** (UTILITY › PADS & STRIP, OFF by default): ON flashes a track's pad white each time the track
+  plays, from a step, a MIDI note or a retrigger as well as a pad press, in PLAY, TRACK and MUTE modes. It is the same
+  flash as a press. Muted and empty tracks, and SLICE and SCALE pads, keep their own lamps. The setting is kept on
+  the machine.
+- **TRACK TRIG FLASH** (UTILITY › DISPLAY, ON by default): OFF keeps the track tiles on HOME and TRACK SETTING still
+  when a track plays or its pad is pressed. The level bars still move.
 - **SCROLL NAMES** (UTILITY › DISPLAY, ON by default, in every theme): a name too long for its place, such as a
   track's sample or plug-in name, scrolls after a short hold. The PLUGIN card keeps its caption in place.
   Long encoder values, including plug-in filter names, scroll within their own column. OFF shortens long names
@@ -621,6 +627,11 @@ DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DR
 
 In all four themes, tap a Mixer track number to mute it. Hold the number or tap it with
 **SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
+
+A Mixer fader takes two touches. The first touch on a track's fader only selects the track. Once it is selected,
+touch and drag its fader to change the volume. The fader moves by how far you drag, from where it was, so a tap
+never changes the level. On MIXER the selected track's fader has an accent line and pointer. OUTPUT SETTING's faders
+take touches the same way, and its selected strip keeps its usual outline. The VOLUME encoder is unchanged.
 
 The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 

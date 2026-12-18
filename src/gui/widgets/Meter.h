@@ -37,6 +37,7 @@ struct MeterModel
     bool trackColours = false; // track signal zones use restrained green, orange, and red
     bool showHold = false;     // drawBusPair: the peak readout under the caption (holdDb; freesp16, MIXER)
     float holdDb = -120.0f;    // the recent held peak (EngineFeeds::Level::holdDb)
+    bool armed = false;        // drawClassicMixerBars: the selected strip, whose fader a touch and drag moves (MIXER)
 };
 
 class MeterRedraw

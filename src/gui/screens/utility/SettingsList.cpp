@@ -192,6 +192,7 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
     {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: PER SLICE or every SLICE pad in the track colour
+    {kValue, "PAD TRIG FLASH", "lamps.trigFlash"}, // own: steps and MIDI notes flash a track's pad too
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
 constexpr RowSpec kStripRows[] = {
@@ -229,6 +230,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
+    {kValue, "TRACK TRIG FLASH", "ui.trackTrigFlash"}, // own: OFF keeps the track tiles still on a trigger
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},

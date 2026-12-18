@@ -3,10 +3,12 @@
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Layout.h"
+#include "gui/screens/utility/SettingsColumns.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <vector>
 
 TEST_CASE("snapshot.home: HOME is v1's frame pixel for pixel", "[snapshot]")
 {
@@ -160,4 +162,71 @@ TEST_CASE("snapshot.home: a PLUGIN track's first TRANSPOSE turn after selection 
     fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob3, .value = 1}, fx.now);
     CHECK(fx.values.get("seq.transpose", plugin) == 1); // knob 3 is TRANSPOSE on a PLUGIN track
     CHECK(fx.values.get("playback.pitch", plugin) == 0); // not the sample track's PITCH
+}
+
+namespace
+{
+// HOME's frame at nowMs, as a comparable copy of its draw commands.
+std::vector<gui::DrawCmd> homeFrame(snapshot::ShellFixture& fx, double nowMs)
+{
+    fx.dl.clear();
+    fx.shell->frame(fx.dl, nowMs);
+    return {fx.dl.commands().begin(), fx.dl.commands().end()};
+}
+
+bool sameFrame(const std::vector<gui::DrawCmd>& a, const std::vector<gui::DrawCmd>& b)
+{
+    return std::ranges::equal(a, b, [](const gui::DrawCmd& x, const gui::DrawCmd& y) {
+        return x.op == y.op && x.rect.x == y.rect.x && x.rect.y == y.rect.y && x.rect.w == y.rect.w &&
+               x.rect.h == y.rect.h && x.radius == y.radius && x.strokeWidth == y.strokeWidth && x.argb == y.argb;
+    });
+}
+} // namespace
+
+// TRACK TRIG FLASH (UTILITY › DISPLAY, ON by default, as before the setting existed): a pad press, or a step or MIDI
+// note the engine's meters report, flashes the track's tile; OFF keeps the tiles still and wakes no frame for it.
+TEST_CASE("snapshot.home: TRACK TRIG FLASH OFF keeps the track tiles still on a trigger", "[snapshot][trig-flash]")
+{
+    const auto* s = gui::screens::utility::findSetting("ui.trackTrigFlash");
+    REQUIRE(s != nullptr);
+    CHECK(s->column.label == "TRACK TRIG FLASH");
+    CHECK(s->defaultValue == 1.0f);
+
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->current().id == "home");
+    auto& state = fx.shell->state();
+    const double t0 = fx.now + 1000;
+    const auto still = homeFrame(fx, t0);
+    CHECK_FALSE(fx.shell->dirty(t0 + 5));
+
+    state.tracks[0].lastHitMs = t0 + 10; // ON: a pad press flashes the tile
+    CHECK(fx.shell->dirty(t0 + 20));
+    CHECK_FALSE(sameFrame(homeFrame(fx, t0 + 20), still));
+    CHECK(sameFrame(homeFrame(fx, t0 + 2000), still)); // the flash is over
+
+    fx.values.set("ui.trackTrigFlash", 0, 0); // OFF
+    const double t1 = t0 + 3000;
+    CHECK(sameFrame(homeFrame(fx, t1), still));
+    state.tracks[0].lastHitMs = t1 + 10; // a pad press
+    CHECK_FALSE(fx.shell->dirty(t1 + 20));
+    CHECK(sameFrame(homeFrame(fx, t1 + 20), still));
+}
+
+TEST_CASE("snapshot.home: TRACK TRIG FLASH OFF also keeps still for a step or note the engine reports",
+          "[snapshot][trig-flash]")
+{
+    snapshot::ShellFixture on, off;
+    off.values.set("ui.trackTrigFlash", 0, 0);
+    const double t0 = std::max(on.now, off.now) + 1000;
+    CHECK(sameFrame(homeFrame(on, t0), homeFrame(off, t0)));
+    gui::MeterSnapshot m;
+    m.trackPeak[1] = {1.0f, 1.0f}; // track 2 sounds from a step, no pad pressed: its meter rises
+    on.shell->feeds().supply(m, {});
+    off.shell->feeds().supply(m, {});
+    const auto flashing = homeFrame(on, t0 + 20);
+    const auto still = homeFrame(off, t0 + 20);
+    REQUIRE(on.shell->feeds().lastHitMs(2) > 0);
+    REQUIRE(off.shell->feeds().lastHitMs(2) > 0);
+    CHECK_FALSE(sameFrame(flashing, still)); // the same frame but the tile's flash
+    CHECK(sameFrame(homeFrame(on, t0 + 3000), homeFrame(off, t0 + 3000)));
 }

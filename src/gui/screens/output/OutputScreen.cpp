@@ -9,12 +9,15 @@
 //   - Knobs VOLUME · PAN · OUT ASSIGN | HEADPHONES · — · MASTER (UID-558). OUT ASSIGN walks the mode's list (UI-277).
 //     On a THRU track knob 5 binds THRU BYPASS (MIX-051).
 //   - While a step is held, columns 4–6 are disabled (UID-563).
+//   - The touch faders work as MIXER's: a touch on a strip's meter selects its track, and on the selected track a touch
+//     and drag moves its VOLUME from where it was (gui/screens/mixer/FaderTouch.h).
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/popups/OutputButton.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/mixer/FaderTouch.h"
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/LiveStrip.h"
 #include "gui/theme/Draw.h"
@@ -372,34 +375,42 @@ private:
         const float x = touch::x(e), y = touch::y(e);
         if (e.value == touch::kUp)
         {
-            dragTrack_ = 0;
+            fader_.end();
             return true;
         }
-        if (e.value == touch::kDrag && dragTrack_ > 0)
+        if (e.value == touch::kDrag && fader_.track() > 0)
         {
-            setFaderFromY(dragTrack_, y);
+            if (const auto fy = fader_.drag(y, markerY(127), markerY(0)))
+                setFaderFromY(fader_.track(), *fy);
             return true;
         }
         if (e.value != touch::kDown)
             return false;
+        fader_.end();
         for (int t = 1; t <= kTracks; ++t)
         {
             const auto r = ChannelStrip::rect(t);
             if (! contains({r.x - 2, r.y, ChannelStrip::kPitch, r.h}, x, y))
                 continue;
+            const bool wasSelected = host_->state().selectedTrack == t;
             host_->selectTrack(t);
             std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
             if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan"}, mark);
                 lane >= 0 && contains(ChannelStrip::motionBadge(t, false, false), x, y))
                 host_->command({"motion.open", t - 1, lane, host_->state().shift ? 1 : 0});
-            else if (contains(ChannelStrip::meterRect(t), x, y))
+            else if (contains(ChannelStrip::meterRect(t), x, y) && wasSelected)
             {
-                dragTrack_ = t; // the fader follows the finger (UID-561)
-                setFaderFromY(t, y);
+                // The selected track's fader: a drag moves it from its marker (UID-561). Another track's only selects.
+                fader_.begin(t, y, markerY(trackParam(*host_, "track.volume", t, 100)));
             }
             return true;
         }
         return false;
+    }
+    // The y of the fader marker for a 0–127 volume (volumeIndexAtY reads it back).
+    static float markerY(float volume) noexcept
+    {
+        return meterY(volumeDb(volume), ChannelStrip::kMeterTop, ChannelStrip::kMeterBottom, ChannelStrip::kMeterTopDb);
     }
     void setFaderFromY(int t, float y)
     {
@@ -407,7 +418,7 @@ private:
     }
 
     ScreenHost* host_;
-    int dragTrack_ = 0;
+    FaderTouch fader_;
     mutable bool thruBound_ = false, bound_ = false;
     mutable std::array<std::array<char, 24>, 3> railText_{};
     std::array<char, 24> titleText_{};
