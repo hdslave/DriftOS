@@ -1,8 +1,9 @@
-// The BROWSE preview voice (LIB-011): plays the SampleBuffer of the preview swap slot
-// once, from its first frame, added into BlockContext's aux pair (BlockBuffers::aux, post-master). A different
-// buffer (or none) fades the current preview out over 2 ms and starts the new one; installing the same pointer again
-// changes nothing, so a finished preview stays silent until the next one is posted. Gain changes ramp over one
-// block. Real-time: noexcept, no allocation.
+// The BROWSE preview voice (LIB-011): plays each SampleBuffer it is given once, from its first frame, added into
+// BlockContext's aux pair (BlockBuffers::aux, post-master). Every install() is a new audition: it fades the current
+// preview out over 2 ms and starts the buffer, even one with the address of the buffer it played last (a pool-resident
+// file selected again, or a new decode placed where the last, freed, preview was: the address is no identity). The
+// bridge calls it once per request (EngineBridge::installPreview); install(nullptr) fades out and stops. Gain changes
+// ramp over one block. Real-time: noexcept, no allocation.
 #pragma once
 
 #include "engine/Block.h"
@@ -22,21 +23,15 @@ public:
 
     // ---- audio thread, block start ----
     void install(const SampleBuffer*) noexcept;
-    void stop() noexcept
-    {
-        installed_ = nullptr; // another audition of the same file can start again
-        fadeHead(head_, fadeFrames_);
-    }
+    void stop() noexcept { fadeHead(head_, fadeFrames_); }
     void setGain(float) noexcept; // linear, ramped over the next block
     float gain() const noexcept { return target_; } // the gain setGain last asked for
     void render(float* auxL, float* auxR) noexcept; // adds 64 frames
     bool active() const noexcept { return head_.active || fading_.active; }
-    const SampleBuffer* installed() const noexcept { return installed_; }
 
 private:
     double engineRate_ = 44100.0;
     int fadeFrames_ = 88;
-    const SampleBuffer* installed_ = nullptr; // identity only (the heads hold the references)
     Head head_, fading_;
     float gain_ = 1.0f, target_ = 1.0f;
     alignas(16) float scratch_[2][kBlockFrames] {};

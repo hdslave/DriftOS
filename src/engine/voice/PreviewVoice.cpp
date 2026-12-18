@@ -17,15 +17,11 @@ void PreviewVoice::prepare(double sampleRate)
     fadeFrames_ = n < 1 ? 1 : static_cast<int>(n);
     endHead(head_);
     endHead(fading_);
-    installed_ = nullptr;
     gain_ = target_;
 }
 
 void PreviewVoice::install(const SampleBuffer* buffer) noexcept
 {
-    if (buffer == installed_)
-        return;
-    installed_ = buffer;
     if (head_.active)
     {
         endHead(fading_);

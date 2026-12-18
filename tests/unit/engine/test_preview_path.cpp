@@ -72,6 +72,50 @@ TEST_CASE("engine: a preview buffer plays through the bridge into MAIN, stops on
     dsp::freeSampleBuffer(buf);
 }
 
+// A BROWSE selection always posts a new request, but the buffer it carries can be the very pointer the voice played
+// last: a pool-resident file selected again, or a fresh decode that the allocator placed where the previous preview's
+// freed buffer was. The voice keyed "already playing" on that address, so such a request stayed silent.
+TEST_CASE("engine: every preview request plays, also one whose buffer is the one that played last", "[engine][preview]")
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto* buf = dsp::allocateSampleBuffer(4410, 1, 44100.0); // 0.1 s: a one-shot that ends before the next selection
+    REQUIRE(buf != nullptr);
+    float* ch = dsp::writableChannel(buf, 0);
+    for (int i = 0; i < 4410; ++i)
+        ch[i] = 0.25f * static_cast<float>(std::sin(i * 0.05));
+
+    REQUIRE(bridge->installPreview(buf));
+    CHECK(run(*e, 8) > 0.05f);
+    run(*e, 64); // played to its end
+    CHECK(run(*e, 4) < 1e-6f);
+    bridge->collect();
+    CHECK(buf->refs.load() == 0); // what lets the service free it, and the allocator hand the address out again
+
+    SECTION("after it finished")
+    {
+        REQUIRE(bridge->installPreview(buf));
+        CHECK(run(*e, 8) > 0.05f);
+    }
+    SECTION("while it still plays: it starts again from its first frame")
+    {
+        REQUIRE(bridge->installPreview(buf));
+        run(*e, 40); // 40 of its 69 blocks
+        REQUIRE(bridge->installPreview(buf));
+        run(*e, 40);
+        CHECK(run(*e, 20) > 0.05f); // blocks 40 to 60 of the new start: the first one would have ended at 29
+    }
+    REQUIRE(bridge->installPreview(nullptr));
+    run(*e, 4);
+    CHECK(run(*e, 4) < 1e-6f);
+    bridge->collect();
+    CHECK(buf->refs.load() == 0);
+    bridge.reset();
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 namespace
 {
 // Peaks of MAIN L and PHONES L over `blocks` blocks.
