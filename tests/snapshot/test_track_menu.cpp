@@ -578,8 +578,13 @@ struct ChainFixture
     gui::screens::FxSlotsView slots;
     std::array<std::array<std::string, 6>, 5> keys;
 
-    ChainFixture()
+    // `type`: the track's TRACK TYPE (3: EXTERNAL SYNTH).
+    explicit ChainFixture(float type = 0)
     {
+        if (type != 0)
+            fx.values.set("track.type", fx.shell->state().trackScope(), type);
+        if (type == 3) // the header's TRACK TYPE reads the track's badge
+            fx.shell->state().tracks[static_cast<std::size_t>(fx.shell->state().selectedTrack - 1)].typeBadge = "SYNTH";
         static constexpr std::string_view names[] = {"DELAY", "REVERB", "CHORUS", "FILTER", "LO-FI"};
         for (int i = 0; i < 5; ++i)
         {
@@ -751,4 +756,135 @@ TEST_CASE("snapshot.track_menu: an External Synth track's AUDIO chip cycles OFF,
     // The name row still opens TRACK NAME left of the chip.
     tapAt(fx, 400, 224);
     CHECK(dynamic_cast<gui::Dialog*>(fx.shell->topPopup()) != nullptr);
+}
+
+namespace
+{
+// The External Synth row: NOTE, CC1–CC4 as 2 × 2 tiles in one place, DEVICE CHAIN over three places, MIDI MIXER, LFO.
+constexpr gui::RectF kCcTiles[] = {{208, 268, 76, 80}, {292, 268, 76, 80}, {208, 356, 76, 80}, {292, 356, 76, 80}};
+bool textAt(const gui::DrawList& dl, std::string_view text, gui::RectF r)
+{
+    return std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& c) {
+        return c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text && c.rect.x >= r.x && c.rect.x <= r.right() &&
+               c.rect.y >= r.y - 8 && c.rect.y <= r.bottom();
+    });
+}
+} // namespace
+
+TEST_CASE("snapshot.track_menu: an External Synth track shows CC1-CC4 in one place and a DEVICE CHAIN",
+          "[snapshot][synthInput][device-rack]")
+{
+    ChainFixture c(3.0f);
+    const auto& dl = c.fx.settle();
+    CHECK(textAt(dl, "NOTE", gui::ModuleCard::rect(0, true)));
+    const char* ccs[] = {"CC1", "CC2", "CC3", "CC4"};
+    for (int k = 0; k < 4; ++k)
+        CHECK(textAt(dl, ccs[k], kCcTiles[k]));
+    CHECK(textAt(dl, "DEVICE CHAIN", c.panel()));
+    CHECK(textAt(dl, "MIDI MIXER", gui::ModuleCard::rect(5, true)));
+    CHECK(textAt(dl, "LFO", gui::ModuleCard::rect(6, true)));
+
+    // A CC tile takes the focus on the first tap (its page's knobs), and opens its page on the second.
+    for (int k = 0; k < 4; ++k)
+    {
+        CAPTURE(k);
+        const auto r = kCcTiles[k];
+        tapAt(c.fx, r.x + r.w / 2, r.y + r.h / 2);
+        CHECK(c.tab() == ccs[k]);
+        tapAt(c.fx, r.x + r.w / 2, r.y + r.h / 2);
+        CHECK(c.fx.shell->current().id == "track.cc" + std::to_string(k + 1));
+        c.fx.shell->back();
+        c.fx.settle();
+        REQUIRE(c.fx.shell->current().id == "track.menu");
+        CHECK(c.tab() == ccs[k]); // BACK lands on the tile
+    }
+    const auto mixer = gui::ModuleCard::rect(5, true);
+    tapAt(c.fx, mixer.x + mixer.w / 2, mixer.y + mixer.h / 2);
+    CHECK(c.tab() == "MIDI MIXER");
+}
+
+TEST_CASE("snapshot.track_menu: on an External Synth track the selector steps NOTE, CC1-CC4, the chain, MIDI MIXER",
+          "[snapshot][synthInput][device-rack]")
+{
+    ChainFixture c(3.0f);
+    // SELECT CH holds the focus on opening; the header, then the row.
+    std::vector<std::string> tabs;
+    for (int k = 0; k < 16; ++k)
+    {
+        c.turn(1);
+        tabs.push_back(c.tab());
+    }
+    const auto at = [&](std::string_view t) { return std::find(tabs.begin(), tabs.end(), t) - tabs.begin(); };
+    const auto note = at("NOTE"), cc1 = at("CC1"), cc4 = at("CC4"), d1 = at("DEVICE 1 \xC2\xB7 DELAY"),
+               d5 = at("DEVICE 5 \xC2\xB7 LO-FI"), mixer = at("MIDI MIXER"), lfo = at("LFO");
+    REQUIRE(lfo < static_cast<long>(tabs.size()));
+    CHECK(cc1 == note + 1);
+    CHECK(at("CC2") == cc1 + 1);
+    CHECK(at("CC3") == cc1 + 2);
+    CHECK(cc4 == cc1 + 3);
+    CHECK(d1 == cc4 + 1);
+    CHECK(d5 == d1 + 4);
+    CHECK(tabs[static_cast<std::size_t>(d5 + 1)] == "DEVICE CHAIN"); // the place to add one
+    CHECK(mixer == d5 + 2);
+    CHECK(lfo == mixer + 1);
+
+    // A push on a device opens it in the rack, and BACK lands on it again.
+    c.turn(static_cast<int>(d1 - static_cast<long>(tabs.size()) + 1));
+    REQUIRE(c.tab() == "DEVICE 1 \xC2\xB7 DELAY");
+    c.send(hal::ControlEvent::Kind::Press, hal::Control::SelectorPush);
+    REQUIRE(c.fx.shell->current().id == "track.rack");
+    c.fx.shell->back();
+    c.fx.settle();
+    REQUIRE(c.fx.shell->current().id == "track.menu");
+    CHECK(c.tab() == "DEVICE 1 \xC2\xB7 DELAY");
+}
+
+TEST_CASE("snapshot.track_menu: BACK finds its card by name when the track's type changed on the page",
+          "[snapshot][synthInput][device-rack]")
+{
+    // LFO is the 8th card on an External Synth track, the 7th on a Sample track; the DEVICE CHAIN the 6th and 3rd.
+    for (const auto& [from, to] : {std::pair {3.0f, 0.0f}, std::pair {0.0f, 3.0f}})
+    {
+        CAPTURE(from, to);
+        ChainFixture c(from);
+        bool found = false;
+        for (int k = 0; k < 24 && ! found; ++k)
+        {
+            c.turn(1);
+            found = c.tab() == "LFO";
+        }
+        REQUIRE(found);
+        const auto menu = c.fx.shell->current().id;
+        c.send(hal::ControlEvent::Kind::Press, hal::Control::SelectorPush);
+        REQUIRE(c.fx.shell->current().id != menu);
+        c.fx.values.set("track.type", c.fx.shell->state().trackScope(), to);
+        c.fx.shell->back();
+        c.fx.settle();
+        REQUIRE(c.fx.shell->current().id == "track.menu");
+        CHECK(c.tab() == "LFO");
+    }
+}
+
+// For a person to judge (hidden: `tests_snapshot '[synth-chain-gallery]'`): an External Synth track's TRACK MENU with
+// the selector on the chain's second device, in each skin, written as <artifacts>/synth-chain-<skin>.ppm.
+TEST_CASE("snapshot.track_menu: the External Synth row in every skin", "[.][synth-chain-gallery]")
+{
+    using gui::theme::Skin;
+    const std::pair<Skin, std::string_view> skins[] = {
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+    for (const auto& [skin, name] : skins)
+    {
+        CAPTURE(name);
+        ChainFixture c(3.0f);
+        c.fx.shell->state().skin = skin;
+        REQUIRE(c.toFirstDevice());
+        c.turn(1);
+        const auto file = std::string(APP_ARTIFACT_DIR) + "/synth-chain-" + std::string(name) + ".ppm";
+        snapshot::writePpm(snapshot::render(c.fx.settle(), 800, 480), file);
+    }
+    // Full size, dark: CC2 focused, CC3 bypassed (synth-chain-tiles.ppm).
+    ChainFixture c(3.0f);
+    c.fx.values.set("midi.cc3Bypass", c.fx.shell->state().trackScope(), 1.0f);
+    tapAt(c.fx, kCcTiles[1].x + 38, kCcTiles[1].y + 40);
+    snapshot::writePpm(snapshot::render(c.fx.settle()), std::string(APP_ARTIFACT_DIR) + "/synth-chain-tiles.ppm");
 }
