@@ -81,8 +81,11 @@ void OutScheduler::message(int port, std::uint8_t b0, std::uint8_t b1, std::uint
     e.port = u8(port);
     e.size = u8(size);
     e.bytes = {b0, b1, b2};
-    e.frame = frame < blockStart_ ? blockStart_ : frame;
-    e.frac = frame < blockStart_ ? std::int16_t {0} : frac;
+    // Never before the block, but a followed master's Stop: it goes where the render heard on it was (ClockOut),
+    // so the port drops the ticks rendered past it (midi/Writer).
+    const bool early = frame < blockStart_ && b0 != 0xFC;
+    e.frame = early ? blockStart_ : frame;
+    e.frac = early ? std::int16_t{0} : frac;
     push(e);
 }
 

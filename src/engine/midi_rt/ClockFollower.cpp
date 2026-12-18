@@ -217,6 +217,52 @@ void ClockFollower::fit() noexcept
         last_ = mt + period_ * (static_cast<double>(index_ - origin_) - mx);
     else
         last_ = lastRaw_;
+    if (priorWeight_ <= 0.0 && count_ >= kBreakTicks && period_ > 0.0)
+        bend(mx, mt, sxx, sxt);
+}
+
+void ClockFollower::bend(double mx, double mt, double sxx, double sxt) noexcept
+{
+    // A tempo ramp: a straight line through 2 s of ticks lags it (its slope is the window's mean tempo, its end the
+    // window's middle bent forward). A curvature the ticks show clearly (kBendSe standard errors, so a steady clock's
+    // jitter almost never does) is fitted too: the period and the newest tick are then the curve's at its end.
+    double m2 = 0.0;
+    for (int i = 0; i < count_; ++i)
+    {
+        const double dx = x_[slot(i)] - mx;
+        m2 += dx * dx;
+    }
+    m2 /= count_;
+    double sxu = 0.0, suu = 0.0, sut = 0.0;
+    for (int i = 0; i < count_; ++i)
+    {
+        const double dx = x_[slot(i)] - mx, u = dx * dx - m2;
+        sxu += dx * u;
+        suu += u * u;
+        sut += u * (t_[slot(i)] - mt);
+    }
+    const double det = sxx * suu - sxu * sxu;
+    if (! (det > 0.0))
+        return;
+    const double b = (sxt * suu - sut * sxu) / det, c = (sut * sxx - sxt * sxu) / det;
+    double see = 0.0;
+    for (int i = 0; i < count_; ++i)
+    {
+        const double dx = x_[slot(i)] - mx;
+        const double e = t_[slot(i)] - mt - b * dx - c * (dx * dx - m2);
+        see += e * e;
+    }
+    const double s = std::sqrt(see / static_cast<double>(count_ - 3));
+    const double seC = s * std::sqrt(sxx / det);
+    if (! (std::fabs(c) > kBendSe * seC))
+        return;
+    const double xn = static_cast<double>(index_ - origin_) - mx;
+    const double p = b + 2.0 * c * xn;
+    const double minPeriod = 60.0 * sampleRate_ / (24.0 * kMaxBpm), maxPeriod = 60.0 * sampleRate_ / (24.0 * kMinBpm);
+    if (! (p >= minPeriod && p <= maxPeriod) || std::fabs(p - period_) > kMaxBend * period_)
+        return;
+    period_ = p;
+    last_ = mt + b * xn + c * (xn * xn - m2);
 }
 
 int ClockFollower::settles(int n, double lo, double hi) const noexcept
@@ -535,6 +581,23 @@ void ClockFollower::onTick(double t) noexcept
 double ClockFollower::tempo() const noexcept
 {
     return locked() ? 60.0 * sampleRate_ / (24.0 * period_) : 0.0;
+}
+
+double ClockFollower::earlyTempo() const noexcept
+{
+    if (locked() || run_ < 3 || count_ < 3 || holding_ || lossHold_ || provisional_ > 0.0 || ! (period_ > 0.0))
+        return 0.0;
+    const int n = count_ < run_ ? count_ : run_;
+    double lo = 0.0, hi = 0.0;
+    for (int i = count_ - n + 1; i < count_; ++i)
+    {
+        const double g = t_[slot(i)] - t_[slot(i - 1)];
+        lo = i == count_ - n + 1 ? g : std::fmin(lo, g);
+        hi = i == count_ - n + 1 ? g : std::fmax(hi, g);
+    }
+    if (! (lo > 0.0) || hi > lo * (1.0 + kEarlyAgree) || period_ < lo || period_ > hi)
+        return 0.0;
+    return 60.0 * sampleRate_ / (24.0 * period_);
 }
 
 double ClockFollower::jitterFrames() const noexcept { return std::sqrt(residualVar_); }

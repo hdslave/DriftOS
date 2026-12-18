@@ -132,9 +132,16 @@ public:
 
     // ---- reads ----
     double tempo() const noexcept;        // BPM of the estimate, 0 = none yet
+    // Before the lock: the tempo of a run's first ticks (3 at least) when they agree, every gap within kEarlyAgree of
+    // the others (a clean clock, DIN). 0 when they do not (a jittery clock waits for the lock), and once locked.
+    double earlyTempo() const noexcept;
+    static constexpr double kEarlyAgree = 0.06;
     double displayTempo() const noexcept { return display_; } // 0.1 BPM grid, 0 = nothing to show yet
     bool lost(std::int64_t now) const noexcept;               // > 500 ms without a tick (or never a tick)
     bool locked() const noexcept { return run_ >= kLockTicks && period_ > 0.0 && ! lossHold_; }
+    // The line still rests mostly on the previous run's tempo: a fresh line after a restart, until its own ticks show
+    // another tempo (the prior is dropped) or outweigh it (within kPriorSeconds of ticks).
+    bool onPrior() const noexcept { return priorWeight_ > 0.0 && sxx_ < priorWeight_; }
     double framesPerTick() const noexcept { return period_; }
     double lastTickTime() const noexcept { return last_; }    // fitted
     std::int64_t ticks() const noexcept { return ticks_; }
@@ -176,6 +183,9 @@ private:
     void keepPrior(double weight, bool lock) noexcept; // the period so far is the fresh line's prior (above)
     double breakGap() const noexcept;                  // frames: a gap longer than this is a break (above)
     double limit() const noexcept;                     // frames: the deviation limit (above)
+    void bend(double mx, double mt, double sxx, double sxt) noexcept; // a ramp's curvature, when clear (fit())
+    static constexpr double kBendSe = 5.0;  // standard errors: a curvature this clear is a ramp, not jitter
+    static constexpr double kMaxBend = 0.1; // × the period: the most a ramp's end may differ from the window's mean
     bool mature(double t) const noexcept;              // the jitter is measured and the line predicts (above)
     bool hold(double t, double spacing, bool first, bool settled, bool loss) noexcept; // false: back on the line
     void learn(double r, double rate = 1.0 / 32.0) noexcept;                           // the jitter estimate

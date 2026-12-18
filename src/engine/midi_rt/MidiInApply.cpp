@@ -96,6 +96,16 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         engine_->router().setMidiRecordFrames(
             static_cast<std::int32_t>(-std::min<long long>(back, engine::Engine::kMaxHeardLag)));
     }
+    {
+        // A followed clock's tick is placed at its arrival + the input latency, and what is rendered is heard the
+        // device's output lead later (the anchor's lead less the analog filter loop's syncLead_, applied on its own):
+        // correct() reads the clock that far ahead. No device clock (tests, offline renders): none, as for pads.
+        // Only a followed MIDI clock (DIN / USB): the grids (PRO DJ LINK, Link, audio input) place their beat in heard
+        // time already, and INTERNAL follows nothing.
+        const bool real = following_ && ! clock_.synthetic() && anchor.valid && anchor.nsPerFrame > 0.0;
+        const double device = real ? static_cast<double>(anchor.leadNs) / anchor.nsPerFrame - syncLead_ : 0.0;
+        followLead_ = real ? std::clamp(device + inputLatency(), 0.0, static_cast<double>(Engine::kMaxHeardLag)) : 0.0;
+    }
     // Release only the old input's keys, including notes mirrored to other outputs. A new reader may
     // already have supplied events in this block. Their generation distinguishes them from the old ones.
     for (int p = 0; p < kMaxPorts; ++p)
@@ -109,6 +119,7 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
             if (following_ && p == syncPort())
             {
                 pendingStart_ = Pending::None;
+                earlyStart_ = positionJump_ = catchUp_ = false;
                 resumePpq_ = -1.0;
                 master_ = Master::Unknown;
                 follower_.clearPosition(); // keep the tempo and normal clock-loss policy
@@ -128,6 +139,7 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         }
         handle(*d);
     }
+    startEarly();
     if (following_)
     {
         follower_.updateDisplay(blockStart_);
@@ -186,6 +198,22 @@ void MidiStage::realtime(const DueEvent& d) noexcept
         case 0xF8: // timing clock: only from the SYNC SOURCE port, with IN CLOCK
             if (! following_ || e.port != syncPort())
                 return;
+            if (earlyStart_)
+                earlyStart_ = false; // the tick a Start / Continue began ahead of: it places the clock, nothing more
+            else if (follower_.positionPending() && pendingStart_ == Pending::None && tr.playing())
+            {
+                // An SPP while playing. To where the clock is anyway (a DAW's loop or punch point on the running
+                // position): nothing changes. Elsewhere the jump lands on its position (its step plays) and the
+                // device's lead and the NUDGE offset are then steered in, as after a start.
+                const bool same =
+                    follower_.positionKnown() &&
+                    std::fabs(follower_.pendingPosition() - (follower_.lastTickPpq() + 1.0 / base::kPpqn)) < 1e-9;
+                if (! same)
+                {
+                    followLeadOn_ = nudgeOn_ = 0.0;
+                    positionJump_ = true;
+                }
+            }
             follower_.onTick(d.exactFrame);
             ++ticksIn_;
             lostHandled_ = false;
@@ -193,17 +221,15 @@ void MidiStage::realtime(const DueEvent& d) noexcept
             {
                 // Start / Continue: the transport is at the start position on this tick — on the fitted line's time of
                 // it once locked (where correct() measures the phase from: no steering transient), else its own frame.
-                double at = d.exactFrame - static_cast<double>(blockStart_), q = startPpq_;
+                // A line that puts the tick before this block (a jittery clock) starts it at the block's start: never
+                // past the start position, so step 1 plays and the clock out sends Start; correct() steers out the
+                // rest (under a period of the jitter).
+                double at = d.exactFrame - static_cast<double>(blockStart_);
                 if (follower_.locked())
-                {
                     at = follower_.lastTickTime() - static_cast<double>(blockStart_);
-                    if (at < 0.0) // the line puts it in the previous block: where the clock is at this block's start
-                    {
-                        q = follower_.ppqAt(static_cast<double>(blockStart_));
-                        at = 0.0;
-                    }
-                }
-                tr.transport().startAt(q + nudgeOffset_, at, follower_.tempo());
+                tr.transport().startAt(startPpq_, at < 0.0 ? 0.0 : at, follower_.tempo());
+                followLeadOn_ = nudgeOn_ = 0.0; // the device's lead and the NUDGE offset are then steered in
+                catchUp_ = true;
                 pendingStart_ = Pending::None;
                 resumePpq_ = -1.0;
             }
@@ -215,6 +241,7 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 tr.command(TransportCmd {TransportCmd::Stop, 1.0});
             resumePpq_ = -1.0;
             master_ = Master::Playing;
+            earlyStart_ = positionJump_ = catchUp_ = false;
             if (following_)
             {
                 follower_.setNextTickPosition(0.0); // the next tick is beat 0
@@ -238,6 +265,7 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 resumePpq_ = -1.0;
                 follower_.setNextTickPosition(startPpq_);
                 pendingStart_ = Pending::Continue;
+                earlyStart_ = positionJump_ = catchUp_ = false;
             }
             else
                 tr.command(TransportCmd {TransportCmd::Continue, 0.0});
@@ -257,7 +285,16 @@ void MidiStage::realtime(const DueEvent& d) noexcept
             else if (following_ && follower_.positionKnown() && ! (master_ == Master::Stopped && resumePpq_ >= 0.0))
                 resumePpq_ = follower_.lastTickPpq() + 1.0 / base::kPpqn;
             master_ = Master::Stopped;
+            if (following_ && tr.playing() && pendingStart_ == Pending::None)
+            {
+                // The render heard on the master's Stop was the device's lead before it: the clock out's Stop goes
+                // there, and the port drops the ticks rendered past it (the master never sent them).
+                const double heard = d.exactFrame - syncLead_ - followLeadOn_;
+                stopBack_ = static_cast<int>(std::clamp(std::floor(static_cast<double>(blockStart_) - heard), 0.0,
+                                                        static_cast<double>(Engine::kMaxHeardLag)));
+            }
             pendingStart_ = Pending::None;
+            earlyStart_ = positionJump_ = catchUp_ = false;
             follower_.clearPosition();
             tr.command(TransportCmd {TransportCmd::Stop, 0.0});
             return;
@@ -295,6 +332,27 @@ void MidiStage::realtime(const DueEvent& d) noexcept
         }
         default: return; // FE active sensing, FF reset, F1 / F3 / F6: not received
     }
+}
+
+void MidiStage::startEarly() noexcept
+{
+    // A Start / Continue on a running, locked clock: its tick is due on the fitted line, and the render heard on it is
+    // the device's lead (and the sync lead) before. Started there, step 1 is heard on the master's beat instead of
+    // being steered onto it. Too late for that (the Start came less than the lead before its tick): on the tick, as
+    // before. The tick itself then only places the clock (earlyStart_).
+    if (pendingStart_ == Pending::None || engine_ == nullptr || ! following_ || ! follower_.locked() ||
+        follower_.lost(blockStart_) || ! (follower_.framesPerTick() > 0.0))
+        return;
+    const double at = follower_.lastTickTime() + follower_.framesPerTick() - syncLead_ - followLead_ -
+                      static_cast<double>(blockStart_);
+    if (at < 0.0 || at >= static_cast<double>(kBlockFrames))
+        return;
+    engine_->transport().transport().startAt(startPpq_, at, follower_.tempo());
+    followLeadOn_ = followLead_;
+    nudgeOn_ = 0.0;
+    earlyStart_ = true;
+    pendingStart_ = Pending::None;
+    resumePpq_ = -1.0;
 }
 
 void MidiStage::liftPluginPedal(int track, int channel, int port) noexcept

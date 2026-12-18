@@ -1,7 +1,7 @@
 // One output port's writer (plan §9.2): every message for the port — the engine's notes, CCs, bank / program and
 // clock (FA / FB / FC / F2 / F8), and the input merged into it (midi/Merge) — goes through one deadline min-heap keyed
-// (deadline, order: transport / clock before channel, arrival), so nothing overtakes what was due first. The port thread
-// (PortManager) calls service(now) when the next message is due; service never blocks:
+// (deadline, order: transport / clock before channel, arrival), so nothing overtakes what was due first. The port
+// thread (PortManager) calls service(now) when the next message is due; service never blocks:
 //
 //   deadline     engine messages: TimeAnchor::deadlineNs(frame) (+ lead, the master device's measured delay) + the
 //                port's offset; merged input: its arrival time (as soon as possible)
@@ -23,6 +23,8 @@
 //                realtime bytes may cut in (MIDI allows that); an aborted SysEx is closed with F7
 //   running      optional running status for channel messages (system common and SysEx cancel it)
 //   realtime     single realtime bytes use the port's realtime queue where it has one (the unit's DIN driver)
+//   stop         the engine's Stop (FC) drops the engine's ticks still waiting at or after its deadline: a followed
+//                master's Stop is stamped where it was heard, and the ticks rendered past it were never sent by it
 //
 // No allocation after construction; one writer per port, used by its thread only (push from the same thread).
 #pragma once

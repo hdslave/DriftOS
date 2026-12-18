@@ -61,6 +61,7 @@ private:
     base::os::Thread thread_;
     std::atomic<bool> quit_ {false}, lost_ {false};
     std::atomic<std::uint64_t> periods_ {0}, xruns_ {0};
+    bool discontinuity_ = false; // an xrun was recovered: the next period's frames lost time (period thread only)
     hal::LoadMeter load_;
     std::int64_t latencyFrames_ = 0;
 };
