@@ -206,6 +206,7 @@ void InputRouter::updateSilence()
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 {
+    nowMs_ = nowMs;
     steps_.syncBars();
     if (hal::isPad(e.control))
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
@@ -421,20 +422,29 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             // A press while another is still down means that one's release was lost (a MIDI port gone, a dropped
             // event): the new press takes over and the old one neither cycles nor opens the editor.
             stripModeSource_ = e.source;
-            stripModeDueMs_ = -1;
+            ++stripModeHold_;
+            stripModeLong_ = stripModeMapped_ = false;
+            stripModeShift_ = shift_;
+            stripModeDueMs_ = shift_ ? -1 : nowMs + kStripEditorHoldMs;
+            stripModeIdleMs_ = shift_ ? -1 : nowMs + kStripMapIdleMs;
             if (shift_)
                 perf_.toggleScratchMode();
-            else
-                stripModeDueMs_ = nowMs + kStripEditorHoldMs;
         }
         else if (release && stripModeSource_ == e.source)
         {
             checkStripMode(nowMs); // a long hold can end between UI frames
-            if (stripModeDueMs_ >= 0)
-                perf_.nextStripMode();
-            stripModeDueMs_ = -1;
-            stripModeSource_.reset();
-            trace("RIBBON mode %d", perf_.stripMode());
+            if (! stripModeShift_ && ! stripModeMapped_)
+            {
+                if (stripModeLong_)
+                {
+                    if (! shell_.showing(Destination::TouchStrip))
+                        shell_.open(Destination::TouchStrip);
+                }
+                else
+                    perf_.nextStripMode();
+            }
+            trace("RIBBON mode %d%s", perf_.stripMode(), stripModeMapped_ ? " (quick map)" : "");
+            endStripMode();
         }
         return;
     case Control::StripHold:
@@ -476,11 +486,38 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
 
 void InputRouter::checkStripMode(double nowMs)
 {
-    if (stripModeDueMs_ < 0 || nowMs < stripModeDueMs_)
+    nowMs_ = nowMs;
+    if (! stripModeSource_ || stripModeShift_)
         return;
-    stripModeDueMs_ = -1;
-    if (! shell_.showing(Destination::TouchStrip))
-        shell_.open(Destination::TouchStrip);
+    if (! stripModeLong_ && stripModeDueMs_ >= 0 && nowMs >= stripModeDueMs_)
+    {
+        stripModeLong_ = true;
+        if (! stripModeMapped_ && stripMapHint)
+            stripMapHint();
+    }
+    if (stripModeIdleMs_ >= 0 && nowMs >= stripModeIdleMs_)
+    {
+        // Held this long with nothing moved: its release was most likely lost. Finish it as a hold would have.
+        if (! stripModeMapped_ && ! shell_.showing(Destination::TouchStrip))
+            shell_.open(Destination::TouchStrip);
+        trace("RIBBON mode hold ended by itself");
+        endStripMode();
+    }
+}
+
+void InputRouter::endStripMode()
+{
+    stripModeSource_.reset();
+    stripModeDueMs_ = stripModeIdleMs_ = -1;
+    stripModeLong_ = stripModeMapped_ = stripModeShift_ = false;
+}
+
+void InputRouter::stripMapUsed() noexcept
+{
+    if (! stripMapArmed())
+        return;
+    stripModeMapped_ = true;
+    stripModeIdleMs_ = nowMs_ + kStripMapIdleMs;
 }
 
 void InputRouter::frame(double nowMs)

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "gui/core/Touch.h"
@@ -310,4 +311,46 @@ TEST_CASE("snapshot.touchstrip: AFTERTOUCH SETTING lists each place's RELEASE; e
     CHECK(fx.values.get("ribbon.atRelease", 0) == 3.0f);
     CHECK(has(shown, "PROJECT"));
     CHECK(has(shown, "25 ms")); // the knob strip's AT RELEASE column
+}
+
+TEST_CASE("snapshot.touchstrip: STRIP QUICK MAP's toast over ASSIGN in all four themes", "[snapshot][ribbon]")
+{
+    namespace ts = gui::screens::touchstrip;
+    using gui::theme::Skin;
+    const std::string toast = "PLAYBACK \xE2\x80\xBA PITCH mapped to USER 1";
+    for (const auto& [skin, value, name] : {std::tuple {Skin::DriftOS, 2, "driftos"}, {Skin::Dark, 0, "dark"},
+                                            {Skin::Classic, 3, "classic"}, {Skin::Light, 1, "light"}})
+    {
+        CAPTURE(name);
+        ts::TouchStripView v;
+        snapshot::ShellFixture fx(false);
+        auto& shell = *fx.shell;
+        shell.state().reduceMotion = true;
+        shell.state().skin = skin;
+        fx.values.set("ui.theme", 0, static_cast<float>(value));
+        shell.state().selectedTrack = v.track = 1;
+        shell.state().stripMode = v.mode = 2;
+        v.user[0][0] = {"track.volume", "MIXER \xE2\x80\xBA VOLUME", 0, 1};
+        v.user[0][1] = {"playback.pitch", "PLAYBACK \xE2\x80\xBA PITCH", 0, 1};
+        fx.views[std::string(ts::kTouchStripView)] = &v;
+        REQUIRE(shell.open("utility.touchStrip.live"));
+        fx.settle();
+        for (auto touch : {gui::touch::kDown, gui::touch::kUp})
+        {
+            hal::ControlEvent e {hal::ControlEvent::Kind::Touch, hal::Control::Screen, touch};
+            e.x = 335; // ASSIGN
+            e.y = 110;
+            shell.dispatch(e, ++fx.now);
+        }
+        shell.showToast(toast);
+        const auto& dl = fx.settle(1);
+        CHECK(std::ranges::any_of(dl.commands(), [&](const auto& cmd)
+                                  { return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == toast; }));
+        CHECK(std::ranges::any_of(dl.commands(), [&](const auto& cmd)
+                                  { return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == "PLAYBACK \xE2\x80\xBA PITCH"; }));
+        const auto image = snapshot::render(dl, 800, 480);
+        CHECK(image.px.size() == 800 * 480);
+        if (std::getenv("DRIFTOS_STRIP_PREVIEWS"))
+            snapshot::writePpm(image, std::string(APP_ARTIFACT_DIR) + "/strip-quickmap-" + name + ".ppm");
+    }
 }

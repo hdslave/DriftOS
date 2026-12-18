@@ -88,6 +88,17 @@ struct AppContext
     WebDisplay* webDisplay = nullptr;
     std::function<void()> exitToBootmenu;
     std::function<void(int)> stripMode;
+    // STRIP QUICK MAP: while strip MODE is held, a control the user moves joins the strip's USER bank (SystemArea).
+    // The surface fills these (GuiHost): armed while a plain MODE press is down, `hold` tells presses apart, `used`
+    // keeps the release from cycling the mode or opening the editor, `mode` is the strip's model::ribbon::Mode.
+    struct StripQuickMap
+    {
+        std::function<bool()> armed;
+        std::function<std::uint32_t()> hold;
+        std::function<void()> used;
+        std::function<int()> mode;
+        std::function<void(const std::string&)> map; // SystemArea's; rememberStrip calls it
+    } stripQuickMap;
     std::vector<std::string> stripRecent;
     std::uint64_t stripGeneration = 0;
     void rememberStrip(std::string key);

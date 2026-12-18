@@ -5,6 +5,9 @@
 #include "edit/CommandBus.h"
 #include "model/Project.h"
 
+#include "params/MidiFxTarget.h"
+#include "params/Params.h"
+
 #include <catch_amalgamated.hpp>
 
 namespace sys = domain::system;
@@ -106,6 +109,64 @@ TEST_CASE("system settings: touch strip user sets")
     CHECK(bus.undo());
     CHECK(p.ribbon.pitchTopCents == 200);
     CHECK(p.ribbon.pitchBottomCents == -200);
+}
+
+TEST_CASE("system settings: STRIP QUICK MAP adds to the end, removes on a second time, and stops at 8", "[ribbon]")
+{
+    using What = sys::QuickMap::What;
+    edit::CommandBus bus;
+    const auto& p = bus.project();
+    std::vector<std::string> keys;
+    for (const auto& s : params::catalogue())
+        if (s.has(params::kStripTarget) && keys.size() < 9)
+            keys.emplace_back(s.key);
+    REQUIRE(keys.size() == 9);
+
+    // Not a strip target, or a set that is not a USER bank: nothing changes.
+    CHECK(sys::quickMapRibbon(bus, 0, "no.such.key").what == What::Refused);
+    CHECK(sys::quickMapRibbon(bus, 0, "").what == What::Refused);
+    CHECK(sys::quickMapRibbon(bus, model::kAftertouchMappings, keys[0]).what == What::Refused);
+    CHECK(sys::quickMapRibbon(bus, -1, keys[0]).what == What::Refused);
+    CHECK_FALSE(bus.canUndo());
+
+    // Each one joins the end of the bank, one undo step each.
+    auto r = sys::quickMapRibbon(bus, 1, keys[0]);
+    CHECK(r.what == What::Added);
+    CHECK(r.place == 0);
+    CHECK(p.ribbon.user[1][0].target == keys[0]);
+    CHECK(sys::ribbonItems(p, 0) == 0);
+    r = sys::quickMapRibbon(bus, 1, keys[1]);
+    CHECK(r.what == What::Added);
+    CHECK(r.place == 1);
+    CHECK(bus.undo());
+    CHECK(sys::ribbonItems(p, 1) == 1);
+    CHECK(bus.redo());
+    CHECK(sys::ribbonItems(p, 1) == 2);
+
+    // A second time removes it and the later places move up.
+    r = sys::quickMapRibbon(bus, 1, keys[0]);
+    CHECK(r.what == What::Removed);
+    CHECK(r.place == 0);
+    CHECK(sys::ribbonItems(p, 1) == 1);
+    CHECK(p.ribbon.user[1][0].target == keys[1]);
+    CHECK(bus.undo());
+    CHECK(p.ribbon.user[1][0].target == keys[0]);
+    CHECK(p.ribbon.user[1][1].target == keys[1]);
+
+    // Full at 8.
+    for (int i = 2; i < 8; ++i)
+        CHECK(sys::quickMapRibbon(bus, 1, keys[static_cast<std::size_t>(i)]).what == What::Added);
+    CHECK(sys::ribbonItems(p, 1) == model::kRibbonItems);
+    r = sys::quickMapRibbon(bus, 1, keys[8]);
+    CHECK(r.what == What::Full);
+    CHECK(sys::ribbonItems(p, 1) == model::kRibbonItems);
+    CHECK(sys::quickMapRibbon(bus, 1, keys[3]).what == What::Removed); // full, but removing still works
+
+    // A MIDI FX knob address is a strip target too.
+    const auto knob = params::midifx::keyOf({2, params::midifx::Type::Arp, params::midifx::arp::Rate});
+    r = sys::quickMapRibbon(bus, 0, knob);
+    CHECK(r.what == What::Added);
+    CHECK(p.ribbon.user[0][0].target == knob);
 }
 
 TEST_CASE("system settings: AT RELEASE of the project and of an AFTERTOUCH SETTING place", "[aftertouch]")

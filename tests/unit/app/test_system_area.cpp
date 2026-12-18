@@ -17,6 +17,7 @@
 #include "gui/screens/utility/UtilityView.h"
 #include "hal/Input.h"
 #include "model/Project.h"
+#include "model/RibbonLaw.h"
 #include "params/MidiFxTarget.h"
 #include "params/Params.h"
 #include "services/store/ModelCodec.h"
@@ -505,6 +506,59 @@ TEST_CASE("SystemArea: Touch Arp, MIDI FX and strip response survive save, undo 
     f.bus.replaceProject(model::newProject());
     CHECK_FALSE(f.router.command({"ribbon.assignFx", 0, 0, code}));
     CHECK(f.strip().recent.empty());
+}
+
+TEST_CASE("SystemArea: STRIP QUICK MAP maps a control moved while strip MODE is held, once per hold", "[ribbon]")
+{
+    Fixture f;
+    bool armed = false;
+    std::uint32_t hold = 1;
+    int used = 0;
+    int mode = static_cast<int>(model::ribbon::Mode::Pitch);
+    std::vector<int> switched;
+    f.context.stripQuickMap.armed = [&] { return armed; };
+    f.context.stripQuickMap.hold = [&] { return hold; };
+    f.context.stripQuickMap.used = [&] { ++used; };
+    f.context.stripQuickMap.mode = [&] { return mode; };
+    f.context.stripMode = [&](int m) { switched.push_back(m); mode = m; };
+    const auto& user = f.bus.project().ribbon.user;
+    const std::string pitch = "playback.pitch";
+    REQUIRE(params::find(pitch) != nullptr);
+    REQUIRE(params::find(pitch)->has(params::kStripTarget));
+
+    // MODE not held: the control is only remembered for ASSIGN › ADD.
+    f.context.rememberStrip(pitch);
+    CHECK(user[0][0].target.empty());
+    CHECK(f.strip().recent == std::vector<std::string>{pitch});
+
+    // Held, strip on PITCH: USER 1 takes it and the strip moves to USER 1. Turning it on does not map it twice.
+    armed = true;
+    f.context.rememberStrip(pitch);
+    f.context.rememberStrip(pitch);
+    CHECK(user[0][0].target == pitch);
+    CHECK(domain::system::ribbonItems(f.bus.project(), 0) == 1);
+    CHECK(used == 1);
+    CHECK(switched == std::vector<int>{static_cast<int>(model::ribbon::Mode::User1)});
+
+    // A second hold on USER 1 removes it; the strip stays where it is.
+    ++hold;
+    f.context.rememberStrip(pitch);
+    CHECK(domain::system::ribbonItems(f.bus.project(), 0) == 0);
+    CHECK(used == 2);
+    CHECK(switched.size() == 1);
+
+    // On USER 2 it goes to USER 2.
+    ++hold;
+    mode = static_cast<int>(model::ribbon::Mode::User2);
+    f.context.rememberStrip(pitch);
+    CHECK(user[1][0].target == pitch);
+    CHECK(domain::system::ribbonItems(f.bus.project(), 0) == 0);
+    CHECK(switched.size() == 1);
+
+    // A key that is not a strip target is never mapped (rememberStrip only gets strip targets, but the check holds).
+    ++hold;
+    f.context.stripQuickMap.map("no.such.key");
+    CHECK(used == 3);
 }
 
 TEST_CASE("SystemArea: touch-strip tiles, knob bindings, preset and duplicate focus", "[ribbon]")

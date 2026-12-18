@@ -432,6 +432,24 @@ bool deleteRibbonItem(edit::CommandBus& bus, int set, int place)
     return true;
 }
 
+QuickMap quickMapRibbon(edit::CommandBus& bus, int set, const std::string& target)
+{
+    using What = QuickMap::What;
+    if (set < 0 || set >= model::kRibbonUserSets || target.empty())
+        return {};
+    const auto* spec = params::find(target);
+    if (! (spec != nullptr && spec->has(params::kStripTarget)) && ! params::midifx::target(target))
+        return {};
+    const auto& items = bus.project().ribbon.mappings(set);
+    const int count = ribbonItems(bus.project(), set);
+    for (int i = 0; i < count; ++i)
+        if (items[static_cast<std::size_t>(i)].target == target)
+            return deleteRibbonItem(bus, set, i) ? QuickMap {What::Removed, i} : QuickMap {};
+    if (count >= model::kRibbonItems)
+        return {What::Full, -1};
+    return assignRibbonItem(bus, set, count, target) ? QuickMap {What::Added, count} : QuickMap {};
+}
+
 bool setPitchRange(edit::CommandBus& bus, int bottomCents, int topCents)
 {
     const auto* top = params::find("ribbon.pitchTop");
