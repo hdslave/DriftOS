@@ -102,6 +102,8 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, base:
                                 const ColumnSpec& spec, int detents, bool fine)
 {
     const float trackValue = get(key, scope);
+    std::array<LockEdit, base::kStepsPerPattern> edits {};
+    std::size_t count = 0;
     for (int s = 0; s < base::kStepsPerPattern; ++s)
     {
         if (! heldSteps[s])
@@ -109,8 +111,10 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, base:
         const int step = s + 1;
         float value = trackValue;
         lockOf(key, scope, step, value);
-        setLock(key, scope, step, spec.step(value, detents, fine));
+        edits[count++] = {key, step, spec.step(value, detents, fine)};
     }
+    if (count > 0)
+        setLocks(scope, {edits.data(), count}, 0);
 }
 
 bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, base::StepMask heldSteps)
@@ -274,14 +278,12 @@ bool Shell::open(std::string_view id)
         return true;
     nav_.rememberFocus(focus_.focused);
     const bool fromTrack = id == "mixer" && nav_.current().id == "track.menu";
-    const bool returnToCaller = fromTrack || (id == "track.generate" && nav_.current().id != "track.sequence");
-    if (! nav_.open(id, returnToCaller))
+    const int returnTrack = fromTrack ? state_.selectedTrack : 0;
+    if (! nav_.open(id, returnTrack))
     {
         log("NAV %.*s not registered", static_cast<int>(id.size()), id.data());
         return false;
     }
-    if (fromTrack)
-        mixerReturnTrack_ = state_.selectedTrack;
     return true;
 }
 
@@ -291,10 +293,25 @@ void Shell::back()
         return;
     if (! popupOpen())
         nav_.rememberFocus(focus_.focused);
-    const bool leavingMixer = ! popupOpen() && nav_.current().id == "mixer";
     nav_.back();
-    if (leavingMixer && nav_.current().id == "track.menu")
-        selectTrack(mixerReturnTrack_);
+    if (nav_.lastReturnTrack() > 0)
+        selectTrack(nav_.lastReturnTrack());
+}
+
+void Shell::closeCurrent()
+{
+    if (! popupOpen() && leaveGuard_ != nullptr)
+    {
+        const auto* t = nav_.backTarget();
+        const std::string_view dest = t != nullptr ? t->id : Navigator::kRoot;
+        if (! leaveGuard_->mayLeave(dest))
+            return;
+    }
+    if (! popupOpen())
+        nav_.rememberFocus(focus_.focused);
+    nav_.back();
+    if (nav_.lastReturnTrack() > 0)
+        selectTrack(nav_.lastReturnTrack());
 }
 
 void Shell::home()
@@ -306,6 +323,20 @@ void Shell::home()
         return;
     nav_.rememberFocus(focus_.focused);
     nav_.home();
+}
+
+bool Shell::undoRedo(bool undo)
+{
+    if (popupOpen() || blocksNavigation())
+        return false;
+    if (leaveGuard_ != nullptr)
+        leaveGuard_->cancelInlineEdit();
+    log("INPUT %s", undo ? "undo" : "redo");
+    const bool ok = command({undo ? "edit.undo" : "edit.redo", 1});
+    if (ok)
+        resolveStrip();
+    changedSinceFrame_ = true;
+    return ok;
 }
 
 void Shell::selectTrack(int t)
@@ -651,8 +682,9 @@ void Shell::updateFrameModels(double nowMs)
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
+    const bool childPage = nav_.path().size() > 2;
     cb.back = s.contextBar == ContextBarKind::TrackContext || s.contextBar == ContextBarKind::TrackTypeBypass ||
-              projectPage || nav_.hasCaller();
+              projectPage || childPage || (s.id != Navigator::kRoot && nav_.hasNonHomeBack());
     cb.bpm = state_.bpm.view();
     cb.quantize = state_.quantize.view();
     sceneText_.format("%02d", state_.scene);
@@ -1090,7 +1122,7 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Scene:
     case ContextBar::Pattern:
         if (current == kSceneManager)
-            back(); // a tap on the lit SCENE | PATTERN closes SCENE MANAGER (UI-408)
+            closeCurrent(); // a tap on the lit SCENE | PATTERN closes SCENE MANAGER (UI-408)
         else
             open(kSceneManager);
         break;
@@ -1356,7 +1388,7 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
     {
         if (state_.shift)
         {
-            open(kUtility); // SHIFT + HOME = UTILITY (UI-120)
+            undoRedo(false);
             return;
         }
         log("INPUT home");
@@ -1399,9 +1431,9 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
                                 // other screens the surface's pad mode decides (surface/PadModes: TRACK mode only)
             return;
         }
-        if (e.control == Control::Back && state_.shift && cautionCount_ > 0)
+        if (e.control == Control::Back && state_.shift)
         {
-            showCautions(); // SHIFT + BACK opens the CAUTIONS list (popups-and-feedback.md)
+            undoRedo(true);
             return;
         }
         if (e.control == Control::Back)

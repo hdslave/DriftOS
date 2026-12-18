@@ -235,6 +235,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
 {
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("utility"));
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
     shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
@@ -249,6 +250,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
     back(fx);
     CHECK(fx.shell->current().id == "utility");
 
+    REQUIRE(fx.shell->open("utility.midi"));
     REQUIRE(fx.shell->open("utility.channelMapIn"));
     fx.settle();
     back(fx);

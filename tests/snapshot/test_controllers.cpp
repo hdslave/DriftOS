@@ -67,3 +67,43 @@ TEST_CASE("snapshot.controllers: KEYBOARD MAP is v1's frame below the breadcrumb
     INFO("differing " << d.differing << " in [" << d.x0 << "," << d.y0 << " – " << d.x1 << "," << d.y1 << "]");
     CHECK(d.sameBelowStatusRow()); // the breadcrumb names the UTILITY category
 }
+
+TEST_CASE("snapshot.controllers: BACK exits PAD TRIM, MIDI LEARN, and inline edit before leaving the screen",
+          "[snapshot]")
+{
+    sc::ControllersView view;
+    view.connected = 1;
+    sc::ControllerPort port;
+    port.name = "Launchpad";
+    port.connected = true;
+    port.controller = true;
+    port.role = sc::ControllerPort::Role::Controller;
+    port.profileName = "Generic";
+    view.ports.push_back(port);
+
+    snapshot::ShellFixture fx;
+    fx.views[std::string(sc::kControllersView)] = &view;
+    REQUIRE(fx.shell->open("utility.midi"));
+    REQUIRE(fx.shell->open("utility.controllers"));
+    fx.settle();
+
+    // Row 0: header (skipped), 1: ROLE, 2: PROFILE, 3: PAD CURVE (editable), ..., 8: PAD TRIM, 9: MIDI LEARN.
+    // 1. Inline edit on PAD CURVE: BACK cancels editing without leaving utility.controllers.
+    fx.shell->dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 2}, ++fx.now);
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++fx.now);
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++fx.now);
+    CHECK(fx.shell->current().id == "utility.controllers");
+
+    // 2. PAD TRIM sub-mode: BACK returns to the CONTROLLERS list instead of leaving to utility.midi.
+    fx.shell->dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 5}, ++fx.now);
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++fx.now);
+    fx.settle();
+    CHECK(fx.shell->current().id == "utility.controllers");
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++fx.now);
+    fx.settle();
+    CHECK(fx.shell->current().id == "utility.controllers");
+
+    // 3. Once back on the port list, BACK returns to utility.midi.
+    fx.shell->dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++fx.now);
+    CHECK(fx.shell->current().id == "utility.midi");
+}

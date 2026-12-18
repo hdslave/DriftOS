@@ -562,3 +562,61 @@ TEST_CASE("edit: closing a recorded pass keeps its saved state", "[edit]")
     REQUIRE(f.bus.redo());
     CHECK_FALSE(f.bus.dirty());
 }
+
+TEST_CASE("edit: UndoStack setMaxEntries(4) bounds undo and redo depth and keeps dirty() accurate", "[edit]")
+{
+    Fixture f;
+    f.bus.history().setMaxEntries(4);
+    f.bus.checkpoint();
+    for (int i = 1; i <= 6; ++i)
+    {
+        f.now += 2000;
+        REQUIRE(f.bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackVolume, at(0, 0), static_cast<double>(i * 10), edit::Coalesce::No)));
+    }
+    CHECK(f.bus.history().undoDepth() == 4);
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 60);
+
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(f.bus.undo());
+    CHECK_FALSE(f.bus.undo());
+    CHECK(f.bus.history().undoDepth() == 0);
+    CHECK(f.bus.history().redoDepth() == 4);
+    // The 1st and 2nd edits (10, 20) were evicted, so undoing 4 steps stops at 20.
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 20);
+    CHECK(f.bus.dirty());
+
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(f.bus.redo());
+    CHECK_FALSE(f.bus.redo());
+    CHECK(f.bus.history().undoDepth() == 4);
+    CHECK(f.bus.history().redoDepth() == 0);
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 60);
+
+    // Lowering setMaxEntries evicts oldest entries immediately.
+    f.bus.history().setMaxEntries(2);
+    CHECK(f.bus.history().undoDepth() == 2);
+    REQUIRE(f.bus.undo());
+    REQUIRE(f.bus.undo());
+    CHECK_FALSE(f.bus.undo());
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 40);
+}
+
+TEST_CASE("edit: markModified keeps dirty() true across undo of earlier edits", "[edit]")
+{
+    Fixture f;
+    f.bus.checkpoint();
+    REQUIRE_FALSE(f.bus.dirty());
+    REQUIRE(f.bus.execute(
+        std::make_unique<edit::SetParam>(params::ParamId::TrackVolume, at(0, 0), 80.0, edit::Coalesce::No)));
+    CHECK(f.bus.dirty());
+    // Simulate an out-of-band non-undoable change (e.g. live plug-in state autosave).
+    f.bus.markModified({});
+    CHECK(f.bus.dirty());
+    REQUIRE(f.bus.undo());
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 100);
+    // Undoing the volume edit must not report the project clean while markModified() is unsaved.
+    CHECK(f.bus.dirty());
+    f.bus.checkpoint();
+    CHECK_FALSE(f.bus.dirty());
+}

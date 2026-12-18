@@ -96,7 +96,9 @@ public:
     // ScreenHost
     bool open(std::string_view id) override;
     void back() override;
+    void closeCurrent();
     void home() override;
+    bool undoRedo(bool undo);
     void selectTrack(int track1Based) override;
     void bindStrip(const StripSpec*) override;
     void showToast(std::string_view text) override;
@@ -168,7 +170,6 @@ private:
     std::function<bool(const UiCommand&)> commands_;
     std::function<const void*(std::string_view)> views_;
     Navigator nav_;
-    int mixerReturnTrack_ = 0;
     UiState state_{};
     EngineFeeds feeds_{};
     FocusState focus_{};

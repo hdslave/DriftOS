@@ -102,11 +102,22 @@ public:
 
     RectF bounds() const noexcept override { return {16, L::contentTop, 1144, L::contentH}; }
 
-    bool mayLeave(std::string_view) override
+    bool mayLeave(std::string_view target) override
     {
         releasePad();
+        if (editing_)
+        {
+            editing_ = false;
+            return ! target.empty();
+        }
+        if (target.empty() && assigning_)
+        {
+            assigning_ = false;
+            return false;
+        }
         return true;
     }
+    void cancelInlineEdit() override { editing_ = false; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {

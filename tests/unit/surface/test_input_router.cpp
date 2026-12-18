@@ -1266,7 +1266,7 @@ TEST_CASE("SHIFT chords open screens; SHIFT + SCENE again closes SCENE MANAGER")
     CHECK(r.shell.opened.back() == Destination::LiveSampling);
     CHECK(r.router.pads().mode() == PadMode::Play); // the chord is not a mode key press
     r.tap(Control::Home);
-    CHECK(r.shell.forwardedControl(Control::Home)); // SHIFT + HOME: the shell's UTILITY
+    CHECK(r.shell.forwardedControl(Control::Home)); // SHIFT + HOME: the shell's REDO
     r.release(Control::Shift);
     r.tap(Control::PadModeScale);
     r.press(Control::Shift);

@@ -94,7 +94,7 @@ public:
     // dirty, with these chunks to write.
     void markModified(const DirtyChunks& chunks) noexcept
     {
-        history_.touch();
+        history_.markModified();
         recordDirty(chunks);
     }
     bool dirty() const noexcept { return history_.dirty(); }

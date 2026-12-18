@@ -343,7 +343,7 @@ private:
     mutable FixedText<12> text_;
 };
 
-class SceneManagerBody final : public Widget, public RailOwner, public StripOwner
+class SceneManagerBody final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
 {
 public:
     explicit SceneManagerBody(const BodyArgs& a)
@@ -360,6 +360,23 @@ public:
         seqOpened_ = memory().tab == 1;
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
+
+    bool mayLeave(std::string_view target) override
+    {
+        if (! target.empty())
+            return true;
+        if (memory().tab == 0 && level_ == 1)
+        {
+            level_ = 0;
+            return false;
+        }
+        if (memory().tab == 2 && trackFocus_)
+        {
+            trackFocus_ = false;
+            return false;
+        }
+        return true;
+    }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {

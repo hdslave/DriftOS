@@ -108,6 +108,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
 {
     context_.bus = &bus;
     context_.engine = engine;
+    bus.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
     if (const auto* display = context_.platform != nullptr ? context_.platform->display() : nullptr)
     {
         refreshHz_ = display->mode().refreshHz;

@@ -73,6 +73,7 @@ TEST_CASE("snapshot.stereo_image: LEVELS | STEREO and PHASE lead from page to pa
           "[snapshot][meter][image]")
 {
     ImageRig rig;
+    REQUIRE(rig.shell->open("mixer"));
     REQUIRE(rig.shell->open("mixer.meter"));
     rig.settle();
     CHECK(rig.count("meter.keepImage") == 0); // MASTER METER does not measure the image

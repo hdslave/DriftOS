@@ -883,6 +883,11 @@ public:
         editCancel();
         return ! target.empty();
     }
+    void cancelInlineEdit() override
+    {
+        if (editing_)
+            editCancel();
+    }
 
 private:
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }

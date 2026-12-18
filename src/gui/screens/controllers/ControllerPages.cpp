@@ -15,6 +15,7 @@
 #include "gui/screens/controllers/ControllersView.h"
 
 #include "gui/core/Layout.h"
+#include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
@@ -48,11 +49,24 @@ struct Row
 };
 
 // The UTILITY list layout shared by both pages: title band, rows, scrollbar, focus, editing, touch.
-class ListPage : public Widget
+class ListPage : public Widget, public LeaveGuard
 {
 public:
     ListPage(const BodyArgs& a, std::string title) : host_(a.host), title_(std::move(title)) {}
     RectF bounds() const noexcept override { return {kX, L::contentTop, kW, L::contentH}; }
+
+    bool mayLeave(std::string_view target) override
+    {
+        if (editing_)
+        {
+            editing_ = false;
+            return ! target.empty();
+        }
+        if (target.empty() && cancelSubMode())
+            return false;
+        return true;
+    }
+    void cancelInlineEdit() override { editing_ = false; }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
@@ -136,6 +150,7 @@ protected:
     virtual void activate(Row& row, bool shift) = 0; // push on a non-value row (or a value row when no editing)
     virtual bool editable(const Row&) const { return false; }
     virtual void step(Row&, int) {}
+    virtual bool cancelSubMode() { return false; }
     void fixFocus() const
     {
         if (rows_.empty())
@@ -399,6 +414,8 @@ protected:
         }
     }
 
+    bool cancelSubMode() override { return back(); }
+
     bool back()
     {
         if (mode_ == Mode::List)
@@ -433,6 +450,21 @@ public:
     {
         if (const auto* v = view(); v != nullptr && v->capturing >= 0)
             command("keyboard.cancel"); // leaving the page ends the capture
+    }
+    bool mayLeave(std::string_view target) override
+    {
+        if (const auto* v = view(); v != nullptr && v->capturing >= 0)
+        {
+            command("keyboard.cancel");
+            return ! target.empty();
+        }
+        return ListPage::mayLeave(target);
+    }
+    void cancelInlineEdit() override
+    {
+        if (const auto* v = view(); v != nullptr && v->capturing >= 0)
+            command("keyboard.cancel");
+        ListPage::cancelInlineEdit();
     }
 
 protected:

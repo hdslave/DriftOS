@@ -85,7 +85,7 @@ inline constexpr Chord kChords[] = {
     {kHeldShift,             Target::Control, Control::SelectorPush,   When::Always,      ChordAction::Shell,             "A p.89"}, // ARRANGER start from
     {kHeldShift,             Target::Control, Control::Rec,            When::RecFree,     ChordAction::UndoRecordingPass, "A p.23, p.89"},
     {kHeldShift,             Target::Control, Control::Pattern,        When::Always,      ChordAction::PatternLength,     "A p.89"},
-    {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "A p.89"}, // UTILITY
+    {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "DriftOS"}, // REDO
     {kHeldShift,             Target::Control, Control::PadModeTrack,   When::Always,      ChordAction::LiveSampling,      "A p.89"},
     {kHeldShift,             Target::Control, Control::Scene,          When::Always,      ChordAction::SceneManager,      "freesp16"},
     {kHeldShift,             Target::Control, Control::StripHold,      When::Always,      ChordAction::Generate,          "freesp16"},

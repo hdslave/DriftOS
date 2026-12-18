@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,7 +28,9 @@ class UndoStack
 {
 public:
     static constexpr std::size_t kDefaultCapBytes = std::size_t {256} << 20;
+    static constexpr std::size_t kAppMaxEntries = 4;
     static constexpr double kCoalesceWindowMs = 1000.0;
+    static constexpr std::uint64_t kUnclean = std::numeric_limits<std::uint64_t>::max();
 
     // Applies the command and returns its inverse (nullptr: the entry is consumed without a counterpart).
     using Runner = std::function<std::unique_ptr<Command>(Command&)>;
@@ -65,6 +68,15 @@ public:
     void clearRedo(); // a new edit that bypasses push() (an open group)
     // Marks an edit that bypasses push() (recorded into an open group): the state changed.
     void touch() noexcept { state_ = nextState_++; }
+    // Non-undoable document modification (e.g. autosaved plug-in state, restored autosave):
+    // advances state, seals the top entry, and invalidates clean_ so undoing an older entry
+    // can never falsely report dirty() == false.
+    void markModified() noexcept
+    {
+        state_ = nextState_++;
+        clean_ = kUnclean;
+        seal();
+    }
     std::uint64_t state() const noexcept { return state_; }
     void checkpoint() noexcept; // on save: the current state is clean; seals the top entry
     void markClean() noexcept { clean_ = state_; }
@@ -78,6 +90,8 @@ public:
     std::size_t bytes() const noexcept { return bytes_ + fileBytes(); }
     std::size_t capBytes() const noexcept { return cap_; }
     void setCapBytes(std::size_t cap); // evicts at once when lowered
+    std::size_t maxEntries() const noexcept { return maxEntries_; }
+    void setMaxEntries(std::size_t maxEntries); // 0 = unlimited; evicts oldest beyond maxEntries
     std::uint64_t evicted() const noexcept { return evicted_; }
 
 private:
@@ -110,6 +124,7 @@ private:
 
     std::deque<Entry> undo_, redo_; // back() = next to undo / redo
     std::size_t cap_;
+    std::size_t maxEntries_ = 0; // 0 = unlimited
     std::size_t bytes_ = 0;  // the entries' memory
     std::vector<Held> held_; // the working files the entries hold
     std::uint64_t state_ = 0, clean_ = 0, nextState_ = 1;

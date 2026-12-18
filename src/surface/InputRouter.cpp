@@ -90,7 +90,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if (shell_.showing(d))
         {
             if (toggle)
-                shell_.back(); // SHIFT + SCENE again closes it (as a tap on the lit SCENE | PATTERN item, UI-408)
+                shell_.closeOverlay(); // SHIFT + SCENE again closes it (as a tap on the lit SCENE | PATTERN item, UI-408)
         }
         else
             shell_.open(d);
@@ -217,8 +217,8 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 
 void InputRouter::finishBack(double nowMs)
 {
-    // Deliver a tap while SHIFT is still visible to the shell (CAUTIONS).
-    if (shell_.canHoldBackToExit() && ! steps_.back())
+    // Deliver a tap while SHIFT is still visible to the shell (UNDO).
+    if (shell_.canHoldBackToExit() && (shift_ || ! steps_.back()))
         shell_.forward(*pendingBack_, nowMs);
     pendingBack_.reset();
 }
@@ -342,7 +342,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.barKey(barOf(c) + (shift_ && steps_.maxBars() > base::kStockBarsPerPattern ? 4 : 0));
         return;
     }
-    if (c == Control::Back && press && steps_.back())
+    if (c == Control::Back && ! shift_ && press && steps_.back())
     {
         trace("SURFACE back -> length mode off");
         return; // BACK leaves LENGTH / TRACK LENGTH (the screen stays)
@@ -399,8 +399,11 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         if (press)
         {
             const bool undo = c == Control::ExtUndo;
-            const bool ok = undo ? perf_.undo() : perf_.redo();
-            trace("EDIT %s %s", undo ? "undo" : "redo", ok ? "ok" : "refused");
+            if (! shell_.handleEditHistory(undo))
+            {
+                const bool ok = undo ? perf_.undo() : perf_.redo();
+                trace("EDIT %s %s", undo ? "undo" : "redo", ok ? "ok" : "refused");
+            }
         }
         return;
     case Control::ExtTap:

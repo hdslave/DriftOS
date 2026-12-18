@@ -537,8 +537,30 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
         m.flag = true; // The panel shortcut starts playback as well as selecting the row.
         return s->ctx.engine->bridge().post(m);
     });
-    r.addCommand("edit.undo", [s](const UiCommand&) { return s->ctx.bus->undo(); });
-    r.addCommand("edit.redo", [s](const UiCommand&) { return s->ctx.bus->redo(); });
+    const auto runEditHistory = [s](bool undo, bool toastFeedback) -> bool {
+        auto* bus = s->ctx.bus;
+        if (bus == nullptr)
+            return false;
+        const bool wantToast = toastFeedback && s->ctx.host != nullptr;
+        const bool hadEntry = wantToast && (undo ? bus->canUndo() : bus->canRedo());
+        std::string label;
+        if (wantToast)
+            label.assign(undo ? bus->undoLabel() : bus->redoLabel());
+        const bool ok = ! bus->inGroup() && (undo ? bus->undo() : bus->redo());
+        if (wantToast)
+        {
+            if (ok)
+                s->ctx.host->showToast(label.empty() ? std::string(undo ? "UNDO" : "REDO")
+                                                     : std::string(undo ? "UNDO: " : "REDO: ") + label);
+            else if (hadEntry)
+                s->ctx.host->showToast(undo ? "UNDO UNAVAILABLE" : "REDO UNAVAILABLE");
+            else
+                s->ctx.host->showToast(undo ? "NOTHING TO UNDO" : "NOTHING TO REDO");
+        }
+        return ok;
+    };
+    r.addCommand("edit.undo", [runEditHistory](const UiCommand& c) { return runEditHistory(true, c.a != 0); });
+    r.addCommand("edit.redo", [runEditHistory](const UiCommand& c) { return runEditHistory(false, c.a != 0); });
 }
 
 void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)

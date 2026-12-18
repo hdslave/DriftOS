@@ -118,6 +118,12 @@ void UndoStack::setCapBytes(std::size_t cap)
     enforceCap(! undo_.empty());
 }
 
+void UndoStack::setMaxEntries(std::size_t maxEntries)
+{
+    maxEntries_ = maxEntries;
+    enforceCap(! undo_.empty());
+}
+
 void UndoStack::pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd, std::uint64_t restores,
                           double nowMs, bool sealed)
 {
@@ -182,6 +188,17 @@ void UndoStack::dropAll(std::deque<Entry>& stack) noexcept
 // Oldest history first (the bottom of the undo stack), then the farthest redo; the entry just recorded stays.
 void UndoStack::enforceCap(bool newestOnUndo) noexcept
 {
+    if (maxEntries_ > 0)
+    {
+        for (auto* stack : {&undo_, &redo_})
+            while (stack->size() > maxEntries_)
+            {
+                bytes_ -= stack->front().bytes;
+                forget(stack->front());
+                stack->pop_front();
+                ++evicted_;
+            }
+    }
     const std::size_t keepUndo = newestOnUndo ? 1 : 0, keepRedo = newestOnUndo ? 0 : 1;
     for (auto* stack : {&undo_, &redo_})
         while (bytes() > cap_ && stack->size() > (stack == &undo_ ? keepUndo : keepRedo))

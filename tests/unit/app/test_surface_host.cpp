@@ -82,7 +82,7 @@ struct Rig
 };
 } // namespace
 
-TEST_CASE("surface in the app: chords open the screens, BACK returns to their parent")
+TEST_CASE("surface in the app: chords open the screens, BACK returns where the user came from while breadcrumbs keep structure")
 {
     Rig r;
     r.frame();
@@ -93,18 +93,22 @@ TEST_CASE("surface in the app: chords open the screens, BACK returns to their pa
     CHECK(r.screen() == "home");
     r.shiftTap(Control::PadModeTrack);
     CHECK(r.screen() == "sampling.live");
+    REQUIRE(r.gui.shell().navigator().breadcrumb().size() == 3);
+    CHECK(r.gui.shell().navigator().breadcrumb()[1] == "TRACK MENU");
     r.tap(Control::Back);
-    CHECK(r.screen() == "track.menu");
-    r.tap(Control::Home);
+    CHECK(r.screen() == "home");
+    REQUIRE(r.gui.shell().open("mixer"));
     r.tap(Control::PadModeScale);
     r.shiftTap(Control::PadModeScale);
     CHECK(r.screen() == "track.playback.setScale");
+    REQUIRE(r.gui.shell().navigator().breadcrumb().size() == 4);
+    CHECK(r.gui.shell().navigator().breadcrumb()[2] == "PLAYBACK");
     r.tap(Control::Back);
-    CHECK(r.screen() == "track.playback");
+    CHECK(r.screen() == "mixer");
     r.shiftTap(Control::StripHold); // SHIFT + HOLD toggles GENERATE from any screen
     CHECK(r.screen() == "track.generate");
     r.shiftTap(Control::StripHold);
-    CHECK(r.screen() == "track.playback");
+    CHECK(r.screen() == "mixer");
 }
 
 TEST_CASE("surface in the app: SHIFT + BACK leaves a clean project and confirms unsaved edits")
@@ -123,7 +127,7 @@ TEST_CASE("surface in the app: SHIFT + BACK leaves a clean project and confirms 
         r.ev(Kind::Release, Control::Shift, 0);
     };
     r.gui.shell().setCaution("test", "Caution");
-    r.shiftTap(Control::Back);
+    r.touch((gui::layout::notifyX0 + gui::layout::notifyX1) / 2, gui::layout::statusH / 2);
     REQUIRE(r.gui.shell().popupOpen());
     r.tap(Control::Back);
     REQUIRE_FALSE(r.gui.shell().popupOpen());
@@ -183,17 +187,23 @@ TEST_CASE("surface in the app: SHIFT + BACK rechecks recording after the last in
     CHECK_FALSE(r.gui.allowBootmenuExit());
 }
 
-TEST_CASE("surface in the app: SHIFT + BACK without a launcher keeps normal navigation")
+TEST_CASE("surface in the app: SHIFT + BACK without a launcher triggers undo instead of navigating")
 {
     Rig r;
     r.frame();
     CHECK_FALSE(r.gui.allowBootmenuExit());
+    r.tap(Control::Step1);
+    REQUIRE(r.bus.project().scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
     r.shiftTap(Control::Scene);
+    CHECK(r.screen() == "sceneManager");
     r.ev(Kind::Press, Control::Shift);
     r.ev(Kind::Press, Control::Back);
-    CHECK(r.screen() == "home");
     r.now += 2500;
     r.frame();
+    r.ev(Kind::Release, Control::Back, 0);
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK(r.screen() == "sceneManager");
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][0].trig == model::Trig::Off);
     CHECK_FALSE(r.gui.shell().popupOpen());
 }
 
@@ -1819,4 +1829,290 @@ TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the t
     frame();
     CHECK(gui.surface().router().pads().mode() == domain::PadMode::Play);
     CHECK(shell.current().id == "utility.touchStrip.live");
+}
+
+TEST_CASE("surface in the app: BACK history, cycle collapse, peer tabs, HOME toggle, and Slot A", "[nav][back]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto renderFrame = [&] {
+        gui::DrawList dl;
+        shell.frame(dl, r.now);
+    };
+    const auto tapSlotA = [&] {
+        renderFrame();
+        r.touch(gui::layout::slotA.x + 40, gui::layout::slotA.y + 30);
+    };
+    const auto tapMenu = [&](int i) {
+        renderFrame();
+        const auto m = gui::layout::menuButton(i);
+        r.touch(m.x + m.w / 2, m.y + m.h / 2);
+    };
+    r.frame();
+    renderFrame();
+    CHECK(r.screen() == "home");
+
+    // 1. Slot A on HOME opens PROJECT.
+    tapSlotA();
+    CHECK(r.screen() == "project");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 2. Top-level hub entered from HOME keeps PROJECT on Slot A; lateral jump shows BACK on Slot A.
+    tapMenu(1); // MIXER
+    CHECK(r.screen() == "mixer");
+    tapSlotA();
+    CHECK(r.screen() == "project");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "mixer");
+    tapMenu(4); // UTILITY (lateral jump MIXER -> UTILITY)
+    CHECK(r.screen() == "utility");
+    r.frame();
+    tapSlotA(); // Slot A shows BACK here and returns to MIXER
+    CHECK(r.screen() == "mixer");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 3. Cycle collapse: HOME -> MIXER -> XY FX -> MIXER -> BACK -> HOME.
+    tapMenu(1);
+    tapMenu(2);
+    tapMenu(1);
+    CHECK(r.screen() == "mixer");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 4. Peer-tab replacement: MIXER -> mixer.meter -> mixer.image -> BACK -> MIXER.
+    REQUIRE(shell.open("mixer"));
+    REQUIRE(shell.open("mixer.meter"));
+    REQUIRE(shell.open("mixer.image"));
+    r.frame();
+    tapSlotA(); // child page shows BACK on Slot A
+    CHECK(r.screen() == "mixer");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 5. Child page utility.audio shows BACK on Slot A.
+    REQUIRE(shell.open("utility"));
+    REQUIRE(shell.open("utility.audio"));
+    r.frame();
+    tapSlotA();
+    CHECK(r.screen() == "utility");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 6. HOME <-> BACK quick-return toggle, and mashing BACK dead-stops at HOME.
+    REQUIRE(shell.open("track.menu"));
+    REQUIRE(shell.open("track.sequence"));
+    r.tap(Control::Home);
+    CHECK(r.screen() == "home");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "track.sequence");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+    r.tap(Control::Back); // dead-stop after arriving at HOME via BACK
+    CHECK(r.screen() == "home");
+
+    // Pressing HOME while already on HOME clears quick-return bookmark.
+    REQUIRE(shell.open("mixer"));
+    r.tap(Control::Home);
+    r.tap(Control::Home);
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 7. track.menu -> mixer restores return track on BACK.
+    r.gui.shell().selectTrack(4);
+    REQUIRE(shell.open("track.menu"));
+    REQUIRE(shell.open("mixer"));
+    r.gui.shell().selectTrack(7);
+    CHECK(shell.state().selectedTrack == 7);
+    r.tap(Control::Back);
+    CHECK(r.screen() == "track.menu");
+    CHECK(shell.state().selectedTrack == 4);
+}
+
+TEST_CASE("surface in the app: BACK exits XY FX assigning and SceneManager pattern drill-down", "[nav][back]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    r.frame();
+
+    // 1. XY FX track assignment overlay and inline editing exit on BACK without leaving XY FX.
+    REQUIRE(shell.open("xyfx"));
+    r.frame();
+    r.touch(1020, 222); // kTracksRow
+    r.tap(Control::Back);
+    CHECK(r.screen() == "xyfx");
+    r.ev(Kind::Turn, Control::Selector, 1); // RowKind::Mix
+    r.tap(Control::SelectorPush);           // editing_ = true
+    r.tap(Control::Back);
+    CHECK(r.screen() == "xyfx");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    // 2. SceneManager PATTERN tab level 1 steps back to level 0 on BACK, while SHIFT + SCENE closes directly.
+    r.shiftTap(Control::Scene);
+    REQUIRE(r.screen() == "sceneManager");
+    r.tap(Control::SelectorPush); // level 0 -> level 1 (patterns of focused scene)
+    r.tap(Control::Back);
+    CHECK(r.screen() == "sceneManager");
+    r.tap(Control::Back);
+    CHECK(r.screen() == "home");
+
+    r.shiftTap(Control::Scene);
+    REQUIRE(r.screen() == "sceneManager");
+    r.tap(Control::SelectorPush); // level 1 again
+    r.shiftTap(Control::Scene);   // toggle closes SceneManager directly
+    CHECK(r.screen() == "home");
+}
+
+TEST_CASE("surface in the app: SHIFT + BACK/HOME undo and redo 4 steps across edits with toast feedback", "[undo][redo]")
+{
+    int exits = 0;
+    app::AppContext ctx;
+    ctx.exitToBootmenu = [&] { ++exits; };
+    Rig r(ctx);
+    auto& shell = r.gui.shell();
+    const auto drewToast = [&](std::string_view text) {
+        gui::DrawList dl;
+        shell.frame(dl, r.now);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    r.frame();
+
+    // Make 5 distinct project edits (> 4-step cap, so edit 1 is evicted).
+    // 1: Step 1 trigger (evicted)
+    r.tap(Control::Step1);
+    REQUIRE(r.bus.project().scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
+    // 2: Track 1 volume turn
+    const int volBefore = r.bus.project().scenes[0].tracks[0].volume;
+    r.ev(Kind::Turn, Control::Knob1, -5);
+    REQUIRE(r.bus.project().scenes[0].tracks[0].volume != volBefore);
+    const int volAfter = r.bus.project().scenes[0].tracks[0].volume;
+    // 3: Mute track 2 via MUTE mode + Pad 2 (PATTERN mute memory is default after frame())
+    r.tap(Control::PadModeMute);
+    r.tap(Control::Pad2);
+    r.tap(Control::PadModeMute);
+    REQUIRE(r.bus.project().scenes[0].patterns[0].trackMutes[1]);
+    // 4: Toggle project MIDI OUT clock setting
+    REQUIRE(shell.values().get("midi.out.clock", 0) == 1.0f);
+    shell.values().set("midi.out.clock", 0, 0.0f);
+    REQUIRE_FALSE(r.bus.project().midi.output.clock);
+    // 5: Step 5 trigger
+    r.tap(Control::Step5);
+    REQUIRE(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full);
+
+    CHECK(r.bus.history().undoDepth() == 4);
+
+    // Undo 4 steps with SHIFT + BACK (including while Length mode is active).
+    r.shiftTap(Control::Pattern);
+    r.shiftTap(Control::Back);
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Off);
+    r.tap(Control::Back); // bare BACK exits Length mode cleanly
+    r.shiftTap(Control::Back);
+    CHECK(r.bus.project().midi.output.clock);
+    r.shiftTap(Control::Back);
+    CHECK_FALSE(r.bus.project().scenes[0].patterns[0].trackMutes[1]);
+    r.shiftTap(Control::Back);
+    CHECK(r.bus.project().scenes[0].tracks[0].volume == volBefore);
+
+    // 5th SHIFT + BACK cannot undo evicted edit 1 and shows NOTHING TO UNDO.
+    r.shiftTap(Control::Back);
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][0].trig == model::Trig::Full);
+    CHECK(drewToast("NOTHING TO UNDO"));
+
+    // Redo all 4 steps with SHIFT + HOME.
+    r.shiftTap(Control::Home);
+    CHECK(r.bus.project().scenes[0].tracks[0].volume == volAfter);
+    r.shiftTap(Control::Home);
+    CHECK(r.bus.project().scenes[0].patterns[0].trackMutes[1]);
+    r.shiftTap(Control::Home);
+    CHECK_FALSE(r.bus.project().midi.output.clock);
+    r.shiftTap(Control::Home);
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full);
+    r.shiftTap(Control::Home);
+    CHECK(drewToast("NOTHING TO REDO"));
+
+    // Open modal popup blocks SHIFT + BACK undo and SHIFT + HOME redo.
+    REQUIRE(shell.open("track.type"));
+    REQUIRE(shell.popupOpen());
+    r.shiftTap(Control::Back);
+    r.shiftTap(Control::Home);
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full);
+    r.tap(Control::Back);
+    REQUIRE_FALSE(shell.popupOpen());
+
+    // 2 s SHIFT + BACK hold still triggers exitToBootmenu without undoing.
+    r.bus.checkpoint();
+    r.ev(Kind::Press, Control::Shift);
+    r.ev(Kind::Press, Control::Back);
+    r.now += 2000;
+    r.frame();
+    r.ev(Kind::Release, Control::Back, 0);
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK(exits == 1);
+    CHECK(r.bus.project().scenes[0].patterns[0].cells[0][4].trig == model::Trig::Full);
+}
+
+TEST_CASE("surface in the app: multi-step lock turns coalesce into 1 undo step, ExtUndo/ExtRedo match, and inline edit cancels",
+          "[undo][redo]")
+{
+    Rig r;
+    auto& shell = r.gui.shell();
+    const auto drewToast = [&](std::string_view text) {
+        gui::DrawList dl;
+        shell.frame(dl, r.now);
+        for (const auto& c : dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && dl.textOf(c) == text)
+                return true;
+        return false;
+    };
+    r.frame();
+
+    // 1. Holding Step 1 + Step 5 (with existing triggers) while turning Knob 1 across multiple detents creates 1 undo step.
+    r.tap(Control::Step1);
+    r.tap(Control::Step5);
+    const auto depthBeforeLocks = r.bus.history().undoDepth();
+    REQUIRE(depthBeforeLocks == 2);
+    r.ev(Kind::Press, Control::Step1);
+    r.ev(Kind::Press, Control::Step5);
+    r.ev(Kind::Turn, Control::Knob1, -3);
+    r.ev(Kind::Turn, Control::Knob1, -2);
+    r.ev(Kind::Release, Control::Step1, 0);
+    r.ev(Kind::Release, Control::Step5, 0);
+    const auto& pat = r.bus.project().scenes[0].patterns[0];
+    REQUIRE(pat.lock(0, 0, model::LockSlot::Volume) != nullptr);
+    REQUIRE(pat.lock(4, 0, model::LockSlot::Volume) != nullptr);
+    CHECK(r.bus.history().undoDepth() == depthBeforeLocks + 1);
+    r.shiftTap(Control::Back);
+    CHECK(pat.lock(0, 0, model::LockSlot::Volume) == nullptr);
+    CHECK(pat.lock(4, 0, model::LockSlot::Volume) == nullptr);
+
+    // 2. ExtUndo / ExtRedo respect modal popups and show toast feedback when closed.
+    r.tap(Control::Step2);
+    REQUIRE(pat.cells[0][1].trig == model::Trig::Full);
+    REQUIRE(shell.open("track.type"));
+    REQUIRE(shell.popupOpen());
+    r.tap(Control::ExtUndo);
+    CHECK(pat.cells[0][1].trig == model::Trig::Full);
+    r.tap(Control::Back);
+    REQUIRE_FALSE(shell.popupOpen());
+    r.tap(Control::ExtUndo);
+    CHECK(pat.cells[0][1].trig == model::Trig::Off);
+    r.tap(Control::ExtRedo);
+    CHECK(pat.cells[0][1].trig == model::Trig::Full);
+    CHECK(drewToast("REDO: STEP"));
+
+    // 3. Inline edit in UTILITY cancels cleanly when SHIFT + BACK runs undo.
+    REQUIRE(shell.open("utility.channelMapIn"));
+    r.frame();
+    r.tap(Control::SelectorPush);           // enter inline editing on TRACK 1
+    r.ev(Kind::Turn, Control::Selector, 1); // preview CH 2 (not committed)
+    r.shiftTap(Control::Back);
+    CHECK(pat.cells[0][1].trig == model::Trig::Off);
+    CHECK(r.bus.project().midi.input.channels[0] == 1);
+    r.tap(Control::Back); // inline editing was already cancelled, so BACK leaves at once
+    CHECK(r.screen() == "home");
 }

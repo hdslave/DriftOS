@@ -91,18 +91,15 @@ public:
     }
     void open(Destination d) override
     {
-        // The breadcrumb's parent first, so BACK returns there (UI-403).
-        const std::string_view parent = (d == Destination::SceneManager || d == Destination::Generate ||
-                                         d == Destination::TouchStrip)
-                                            ? std::string_view {}
-                                        : d == Destination::LiveSampling || (d == Destination::SetScale && noteTrack())
-                                            ? std::string_view("track.menu")
-                                            : std::string_view("track.playback");
-        if (! parent.empty() && shell_.current().id != parent)
-            shell_.open(parent);
         shell_.open(target(d));
     }
     void back() override { shell_.back(); }
+    void closeOverlay() override { shell_.closeCurrent(); }
+    bool handleEditHistory(bool undo) override
+    {
+        shell_.undoRedo(undo);
+        return true;
+    }
     bool blocksNavigation() const override { return shell_.blocksNavigation(); }
     std::uint32_t captures() const override
     {
