@@ -602,5 +602,16 @@ TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the neares
                 CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
             }
             CHECK(std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) { return c.offset != 0; }));
+            // The steps now hold DRIFT, so DRIFT turns off in the same undo step: it never moves them twice.
+            const auto driftNow = [&bus] { return bus.project().scenes[0].tracks[0].seq.gen.drift; };
+            CHECK(driftNow() == 0);
+            REQUIRE(bus.undo());
+            CHECK(driftNow() == 100);
+            const auto& undone = bus.project().scenes[0].patterns[0].cells[0];
+            CHECK(std::all_of(undone.begin(), undone.end(), [](const auto& c) { return c.offset == 0; }));
+            REQUIRE(bus.redo());
+            CHECK(driftNow() == 0);
+            if (! slide) // a second WRITE STEPS adds nothing (FREE SLIDE stays live and prints again, as before DRIFT)
+                CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
         }
 }

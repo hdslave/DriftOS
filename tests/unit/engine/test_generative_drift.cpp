@@ -12,6 +12,7 @@
 #include <vector>
 
 using namespace seqtest;
+using engine::EngineEvent;
 using engine::seq::decide;
 using engine::seq::GenClock;
 using engine::seq::GenSpec;
@@ -278,4 +279,53 @@ TEST_CASE("GENERATE DRIFT carries a burst with the note it moves", "[seq][genera
     }
     CHECK(repeats > 0);
     CHECK(shifted > 0);
+}
+
+TEST_CASE("GENERATE DRIFT: a hit recorded before its drifted step plays sounds once in that pass",
+          "[seq][generative][drift][record]")
+{
+    for (const bool own : {false, true})
+    {
+        CAPTURE(own);
+        const int span = own ? 8 : 16;
+        const double step = own ? 0.5 : 0.25; // a track's own grid at 1/8: DRIFT counts its step
+        auto g = drifting(0, span, 100);
+        g.route = static_cast<std::uint8_t>(model::GenRoute::Add); // the programmed steps play, drifted
+        // A step that DRIFT plays well after its grid time in the first pass.
+        int k = -1;
+        for (int s = 2; s < span - 2 && k < 0; ++s)
+            if (decide(g, true, s, span, GenClock::at(s * step, step), 0, 0).drift > kGenDriftUnits / 8)
+                k = s;
+        REQUIRE(k >= 0);
+        CAPTURE(k);
+        Rig r;
+        auto p = pattern(16, 0, {});
+        if (own)
+        {
+            p.loops.length[0] = 8;
+            p.loops.rate[0] = model::TrackRate::Eighth;
+        }
+        r.setPattern(0, 0, p);
+        r.seq.setGenerative(0, 0, g);
+        r.seq.setRecordArmed(true);
+        r.seq.setRecordQuantize(model::QuantizeUnit::Step);
+        r.clock.play();
+        r.runUntilPpq(k * step + 0.01); // just after the grid point, before DRIFT plays it
+        r.step({{.pad = 0, .track = 0, .velocity = 90}});
+        r.step({{.pad = 0, .track = 0, .velocity = 0}});
+        const auto rec = r.events.of(EngineEvent::Kind::RecordedHit);
+        REQUIRE(rec.size() == 1);
+        REQUIRE(rec[0].step == k);
+        p.cells[0][static_cast<std::size_t>(k)].trig = model::Trig::Full; // the message thread writes it straight away
+        r.setPattern(0, 0, p);
+        r.runUntilPpq(span * step * 2 - 0.1);
+        std::vector<std::int64_t> seqOns;
+        for (const auto& h : r.of(NoteKind::On, 0))
+            if (h.e.source == NoteSource::Sequencer)
+                seqOns.push_back(h.frame);
+        const auto d = decide(g, true, k, span, GenClock::at((k + span) * step, step), 0, 0);
+        // Not again in the pass it was played live in; from the next pass on, at its drifted time.
+        REQUIRE(seqOns.size() == 1);
+        CHECK(std::llabs(seqOns[0] - frameOf((k + span + static_cast<double>(d.drift) / kGenDriftUnits) * step)) <= 1);
+    }
 }

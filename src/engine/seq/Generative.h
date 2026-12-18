@@ -45,7 +45,7 @@ inline constexpr std::uint8_t kGenToHits = 1, kGenToRotate = 2, kGenToSlide = 4;
 // SLIDE counts in the sequencer's OFF SET unit, so a FREE slide is a step offset the engine already plays.
 inline constexpr int kGenSlideUnits = model::musictime::kOffsetsPerStep;
 // DRIFT counts 1/960 of a step (about 0.13 ms at 120 BPM on 1/16), so a step follows the woggled value with no audible
-// grid. At DRIFT 100 a step moves up to half a step either way, so it never passes its neighbour's place.
+// grid. At DRIFT 100 a step moves up to half a step either way, so DRIFT alone never moves it past its neighbour.
 inline constexpr int kGenDriftUnits = 960;
 inline constexpr int kGenDriftReach = kGenDriftUnits / 2;
 inline constexpr int kGenDriftPerOffset = kGenDriftUnits / model::musictime::kOffsetsPerStep; // per OFF SET unit

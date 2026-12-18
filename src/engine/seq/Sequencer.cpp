@@ -1001,7 +1001,12 @@ int Sequencer::record(int track, int velocity, double hitPpq, const Where& w, bo
     const int off = offsetLocked ? q.offset48 : offsets[static_cast<std::size_t>(track)];
     const double plays = (q.wrapped ? len : 0) + q.step + ((q.step & 1) != 0 ? swingSteps : 0.0) +
                          static_cast<double>(off) / kOffsetsPerStep;
-    if (current && plays > pos + 1e-9 && ! (early && plays < len)) // (early: a negative offset never plays in pass 0)
+    // FREE SLIDE and DRIFT can play it up to a step later than that (half a step each): treat it as still to come.
+    const auto& gen = generative(w.scene, track);
+    const double moves = (genOffGrid_[static_cast<std::size_t>(w.scene)] >> track & 1u) == 0 ? 0.0
+                         : (offGridSlide(gen) ? 0.5 : 0.0) + (gen.drift != 0 ? 0.5 : 0.0);
+    // (early: a negative offset never plays in pass 0)
+    if (current && plays + moves > pos + 1e-9 && ! (early && plays < len))
     {
         const long long n = static_cast<long long>(passBase) + q.step + (q.wrapped ? len : 0); // its grid index
         const long long pass = w.pass + floorDiv(n, len);

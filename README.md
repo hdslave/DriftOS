@@ -217,8 +217,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   (unstepped) value or the STEPPED one; velocity follows the same input. Hold SHIFT for
   SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 4 sets DRIFT,
   which moves every step that plays off its time by the same input as it changes, up to half a step early or late at
-  100%, even with WOGGLE at zero. It leaves the rhythm alone, and repeats from BURST move with their note. SMOOTH
-  near 100% makes the drift glide; at 0 it jumps on each clock. SHIFT + knob 5 sets SEED.
+  100%, even with WOGGLE at zero. It leaves the rhythm alone, and repeats from BURST move with their note. On
+  WOGGLED, SMOOTH near 100% makes the drift glide between clocks; STEPPED holds it from clock to clock. WRITE STEPS
+  prints the drift into the steps' OFFSET (within its range) and sets DRIFT to 0, so it is not heard twice.
+  SHIFT + knob 5 sets SEED.
   At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own
   stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO.
   **WRITE STEPS** prints the current cycle into the pattern as one undo step, within the loop and BAR MODE.

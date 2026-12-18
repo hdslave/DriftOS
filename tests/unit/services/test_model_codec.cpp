@@ -232,7 +232,7 @@ TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[ser
 TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it loads at 0", "[services][codec][generative]")
 {
     DecodeReport report;
-    // A GENERATE track saved before DRIFT existed, with WOGGLE patched to a FREE SLIDE: no tag 19.
+    // A GENERATE track saved before DRIFT existed, with WOGGLE at 70%: no tag 19.
     cbor::Value old(cbor::Map{});
     old.map().emplace_back(1, cbor::Value(true));
     old.map().emplace_back(6, cbor::Value(70));

@@ -219,7 +219,20 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         });
     if (next == now)
         return 0;
+    // The written steps now hold DRIFT's moves, so DRIFT turns off in the same undo step: left on, it would move the
+    // written notes a second time (and a second WRITE STEPS would add it again).
+    const bool drifts = settings.drift != 0;
+    const bool group = drifts && ! bus.inGroup();
+    if (group)
+        bus.beginGroup("GENERATE TO STEPS");
     commit(bus, at, std::move(next), "GENERATE TO STEPS", edit::Coalesce::No);
+    if (drifts)
+        bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::SeqGenDrift,
+            base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {static_cast<int>(track)}), 0.0,
+            edit::Coalesce::No));
+    if (group)
+        bus.endGroup();
     return changed;
 }
 
