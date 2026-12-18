@@ -57,6 +57,7 @@ private:
     bool dirty_ = true;
     float in_ = 1.0f, inCur_ = 1.0f, ceil_ = 0.966f, rel_ = 0.99f;
     std::vector<float> lineL_, lineR_; // power-of-two rings, allocated in prepare()
+    std::vector<float> invHold_;       // 1/h for h = 1 … la_ (built in prepare(); the fall path divides by hold)
     int mask_ = 0, w_ = 0, la_ = 66, hold_ = 0, zeroRun_ = 0;
     float g_ = 1.0f, holdGain_ = 1.0f, grDb_ = 0.0f;
 };

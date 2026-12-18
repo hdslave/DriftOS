@@ -31,6 +31,9 @@ void Limiter::prepare(double sampleRate, int)
         n <<= 1;
     lineL_.assign(static_cast<std::size_t>(n), 0.0f); // rt-ok: prepare(), message thread
     lineR_.assign(static_cast<std::size_t>(n), 0.0f); // rt-ok: prepare(), message thread
+    invHold_.assign(static_cast<std::size_t>(la_) + 1, 1.0f); // rt-ok: prepare(), message thread
+    for (int h = 1; h <= la_; ++h)
+        invHold_[static_cast<std::size_t>(h)] = 1.0f / static_cast<float>(h); // index 0 unused (hold 0 clamps to 1)
     mask_ = n - 1;
     dirty_ = true;
     clearState();
@@ -122,7 +125,13 @@ void Limiter::process(float* left, float* right, const ProcessContext&) noexcept
         else
             holdGain = need;
         if (holdGain < g) // fall: reach the held gain before the peak leaves the look-ahead
-            g -= std::max((g - holdGain) / static_cast<float>(std::max(1, hold)), atkStep * (g - holdGain));
+        {
+            // The reciprocal table replaces the per-sample division on this (hot) path; the difference is
+            // at most an ulp of the gain step — the trajectory still lands exactly on holdGain via the
+            // release branch, and the output still cannot exceed the ceiling.
+            const float dh = (g - holdGain) * invHold_[static_cast<std::size_t>(std::max(1, hold))];
+            g -= std::max< float>(dh, atkStep * (g - holdGain));
+        }
         else
         {
             // rise: the exponential release; once a step no longer moves the gain (float rounding near the target),
