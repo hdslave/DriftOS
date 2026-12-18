@@ -33,6 +33,7 @@ TrackField trackFieldOf(params::ParamId id) noexcept
         case ParamId::TrackTriggerMode: return TrackField::TriggerMode;
         case ParamId::TrackChoke: return TrackField::ChokeGroup;
         case ParamId::TrackInput: return TrackField::Input;
+        case ParamId::TrackSynthInput: return TrackField::SynthInput;
         case ParamId::ScaleType: return TrackField::ScaleType;
         case ParamId::ScaleKey: return TrackField::KeyShift;
         case ParamId::ScaleWindow: return TrackField::ScaleArea;
@@ -56,6 +57,8 @@ bool applyTrackParam(TrackSettings& s, TrackField field, float value) noexcept
             return store(s.triggerMode, roundIndex(value, 0, static_cast<int>(TriggerMode::Toggle)));
         case TrackField::ChokeGroup: return store(s.chokeGroup, roundIndex(value, 0, kChokeGroups));
         case TrackField::Input: return store(s.input, roundIndex(value, 0, model::input::kCodeMax));
+        case TrackField::SynthInput:
+            return store(s.synthInput, roundIndex(value, 0, model::input::kSynthInputMax));
         case TrackField::ScaleType: scale = store(s.scaleType, roundIndex(value, 0, sc::kScales - 1)); break;
         case TrackField::KeyShift: scale = store(s.keyShift, roundIndex(value, sc::kMinKeyShift, sc::kMaxKeyShift)); break;
         case TrackField::ScaleArea: scale = store(s.window, roundIndex(value, sc::kMinWindow, sc::kMaxWindow)); break;

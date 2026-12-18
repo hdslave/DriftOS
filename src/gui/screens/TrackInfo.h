@@ -71,6 +71,14 @@ inline int trackMode(ScreenHost& host, int track) noexcept
     return badge == "MIDI" ? 1 : badge == "THRU" ? 2 : (badge == "SYNTH" || badge == "AS-1") ? 3 : badge == "PLUG" ? 4 : 0;
 }
 
+// The MIDI mixer (midi.mix.*) rather than the track's own audio mixer: a MIDI track, and an External Synth while its
+// AUDIO IN is OFF (with an input on, the synth's audio plays through the track: its level and meters are the mixer).
+inline bool midiMixed(ScreenHost& host, int track) noexcept
+{
+    const int mode = trackMode(host, track);
+    return mode == 1 || (mode == 3 && std::lround(trackParam(host, "track.synthInput", track)) == 0);
+}
+
 // MOTION RECORD's M badge over several of a track's parameters (a mixer strip's VOLUME / PAN / SEND): the first
 // recorded lane among `keys` in the current pattern (-1 = none) and the mark of them all (MotionMark: recording beats
 // taken over beats ON beats OFF).

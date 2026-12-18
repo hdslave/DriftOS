@@ -9,6 +9,7 @@
 //   track.triggerMode  0 ONE SHOT, 1 GATE, 2 TOGGLE (model::TriggerMode)
 //   track.choke        0 = none ("--"), 1–8
 //   track.input        THRU SOURCE, a model/InputCodes.h code 0–51
+//   track.synthInput   External Synth AUDIO IN 0 OFF, 1 IN 1-2, 2 IN 1, 3 IN 2 (model/InputCodes.h kSynthInput*)
 //   scale.type 0–21, scale.key −12…+12, scale.window −2…+2       SET SCALE (sample tracks)
 //   midi.scale.type 0–21, midi.scale.root 0–119, midi.scale.area −2…+2, midi.note (NOTE 1) 0–119
 //                      SET SCALE (MIDI) of the note tracks (MIDI, AS-1, plugin): a SCALE pad moves NOTE 1 to its
@@ -46,6 +47,7 @@ struct TrackSettings // per [scene][track]
     TriggerMode triggerMode = TriggerMode::OneShot;
     std::uint8_t chokeGroup = 0; // 0 none, 1–8
     std::uint8_t input = 0;      // THRU SOURCE code, 0 = LINE IN
+    std::uint8_t synthInput = 0; // External Synth AUDIO IN, 0 = OFF
     std::uint8_t scaleType = 0;
     std::int8_t keyShift = 0, window = 0;
     std::array<std::int8_t, model::scales::kPads> padSemitones = kChromaticPads; // derived from the three above
@@ -83,7 +85,7 @@ struct PadState // the surface (one for all scenes)
 
 enum class TrackField : std::uint8_t
 {
-    Type, TriggerMode, ChokeGroup, Input, ScaleType, KeyShift, ScaleArea, MidiScaleType, MidiScaleRoot,
+    Type, TriggerMode, ChokeGroup, Input, SynthInput, ScaleType, KeyShift, ScaleArea, MidiScaleType, MidiScaleRoot,
     MidiScaleArea, MidiScaleDegreeOffset, MidiNote1, Transpose, Count
 };
 

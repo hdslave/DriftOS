@@ -200,6 +200,29 @@ TEST_CASE("model codec: a new project is almost empty on disk", "[services][code
     CHECK(*back == *p);
 }
 
+TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[services][codec][synthInput]")
+{
+    DecodeReport report;
+    model::Track off;
+    off.type = model::TrackType::As1;
+    CHECK(toCbor(off).find(33) == nullptr); // an old project's bytes stay the same
+    model::Track loaded; // a project saved before AUDIO IN (no tag 33) loads as OFF
+    fromCbor(toCbor(off), loaded, report);
+    CHECK(loaded.synthInput == 0);
+    for (int mode : {1, 2, 3})
+    {
+        model::Track t = off;
+        t.synthInput = mode;
+        const auto saved = toCbor(t);
+        REQUIRE(saved.find(33) != nullptr);
+        CHECK(saved.find(33)->asInt() == mode);
+        model::Track back;
+        fromCbor(saved, back, report);
+        CHECK(back == t);
+    }
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[services][codec][generative]")
 {
     DecodeReport report;

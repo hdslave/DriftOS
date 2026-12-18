@@ -26,6 +26,7 @@ constexpr std::string_view kMasterKeyFollowLabels[] = {"AUTO", "FOLLOW", "OFF"};
 constexpr std::string_view kTrackTypeLabels[] = {"SAMPLE", "THRU", "MIDI", "EXTERNAL SYNTH", "PLUGIN"};
 constexpr std::string_view kTriggerModeLabels[] = {"ONE SHOT", "GATE", "TOGGLE"};
 constexpr std::string_view kMuteModeLabels[] = {"SOUND", "STEPS"};
+constexpr std::string_view kSynthInputLabels[] = {"OFF", "IN 1-2", "IN 1", "IN 2"}; // model/InputCodes.h kSynthInput*
 constexpr std::string_view kOutputLabels[] = {"--", "OUT1-2", "OUT3-4", "OUT5-6", "OUT7-8", "1", "2",
                                               "3",  "4",      "5",      "6",      "7",      "8"};
 constexpr std::string_view kDirectOutLabels[] = {"OFF",   "USB1-2", "USB3-4", "USB5-6", "USB7-8", "USB 1", "USB 2",

@@ -144,8 +144,7 @@ public:
         m.mute = trackFlag(h, "track.mute", t) || (! wideMixer() && s.muted);
         m.solo = trackFlag(h, "track.solo", t) || s.soloed;
         m.otherSolo = anySolo && ! m.solo;
-        const int mode = trackMode(h, t);
-        m.midi = mode == 1 || mode == 3;
+        m.midi = midiMixed(h, t);
         drawnMidi_[static_cast<std::size_t>(t - 1)] = m.activity = h.feeds().midi(t);
         if (m.midi)
         {
@@ -217,8 +216,7 @@ public:
     {
         if (host_ == nullptr)
             return nullptr;
-        const int mode = trackMode(*host_, host_->state().selectedTrack);
-        return mode == 1 || mode == 3 ? &kMidiMixStrip : nullptr;
+        return midiMixed(*host_, host_->state().selectedTrack) ? &kMidiMixStrip : nullptr;
     }
 
     void stripColumn(int column, ParamColumnModel& c) const override
@@ -766,8 +764,7 @@ private:
     {
         if (! host_)
             return;
-        const int mode = trackMode(*host_, t);
-        const auto key = mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
+        const auto key = midiMixed(*host_, t) ? "midi.mix.volume" : "track.volume";
         // Every attached mixer uses the wide strip, in every theme.
         const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
         const float inset = Meter::kClassicFaderInset;

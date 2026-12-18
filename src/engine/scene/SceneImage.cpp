@@ -58,6 +58,8 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.triggerMode = t.triggerMode;
     im.chokeGroup = clampTo<std::uint8_t>(t.chokeGroup, 0, notes::kChokeGroups);
     im.input = clampTo<std::uint8_t>(t.inputSource, 0, model::input::kCodeMax);
+    // A damaged value is OFF, as SourceBank::setSynthInput takes it.
+    im.synthInput = static_cast<std::uint8_t>(model::input::synthInputCode(t.synthInput) < 0 ? 0 : t.synthInput);
     im.scaleType = clampTo<std::uint8_t>(t.padScale.type, 0, UINT8_MAX);
     im.keyShift = clampTo<std::int8_t>(t.padScale.keyShift, INT8_MIN, INT8_MAX);
     im.scaleArea = clampTo<std::int8_t>(t.padScale.windowOffset, model::scales::kMinWindow, model::scales::kMaxWindow);

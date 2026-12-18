@@ -54,6 +54,9 @@ APP_PARAM(TrackMotionRec, APP_ON(Track, Track, motionRec, motionRec),
 APP_PARAM(TrackOutput, APP_ON(Track, Track, output, output),
     .key = "track.output", .label = "OUT ASSIGN", .shortLabel = "OUT", .group = "ROUTING", .type = ParamType::Enum,
     .minValue = 0, .maxValue = 12, .enumLabels = kOutputLabels, .scope = ParamScope::Track)
+APP_PARAM(TrackSynthInput, APP_ON(Track, Track, synthInput, synthInput),
+    .key = "track.synthInput", .label = "AUDIO IN", .shortLabel = "AUDIO IN", .group = "SYNTH", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 3, .enumLabels = kSynthInputLabels, .scope = ParamScope::Track)
 
 // ---- PLAYBACK
 APP_PARAM(PlaybackStart, APP_ON(Track, Playback, start, playback.start),
