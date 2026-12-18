@@ -7,6 +7,11 @@
 // The cards, SEQUENCE and AUTOMATION span x 32…1248, the width of the header's actions. The cards
 // are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
 // thumbnail line. Drag the grip to move a device. Tap anywhere on it to open it or, in BYPASS mode, toggle bypass.
+// The rotary stops on each of the chain's places in turn (an accent outline and corner, the chain scrolled to show
+// it): on a device the six knobs edit that device, as the rack page binds them (tab "DEVICE n · NAME", its SHIFT page
+// where it has one; bypassed devices too); on the place to add one they stay the chain's. A push opens the device
+// (adds one on an empty place; BYPASS mode toggles its bypass). Past the first or last place it goes on to AMP /
+// MIXER. BACK from the rack returns to the device it opened. A held step hides the cursor (the knobs lock the step).
 // The place to add a device is an outline in border-strong (ModuleCard::emptyPlace), no fill, no dashes.
 //   - First tap / rotary focus binds the strip to the focused item (UI-223, UID-155), the second tap or a push opens
 //     it; BACK from a module page returns with the focus on that module (UI-009).
@@ -260,6 +265,8 @@ public:
             as1_ = mode_ == 3 && usesAs1(*host_);
             focus_ = s_returnFocus >= 0 && focusable(s_returnFocus) ? s_returnFocus : chain().openFocus;
             settleFocus();
+            if (rackFocused()) // BACK from the rack: the selector resumes on the device it opened
+                rackCursor_ = rackPosition(state().rackSlot);
             s_returnFocus = -1;
             boundFocus_ = -2;
         }
@@ -492,9 +499,12 @@ private:
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
         return ! cd.id.empty() && ! cd.disabled;
     }
+    // The rotary visits the items in kFocusOrder. On the DEVICE CHAIN it stops on each place of the chain first (every
+    // device, then the place to add one) and only past its first or last place goes on to the item beside it.
     void moveFocus(int d)
     {
         constexpr int n = static_cast<int>(std::size(kFocusOrder));
+        const int dir = d > 0 ? 1 : -1;
         int at = 0; // focus_'s place in kFocusOrder
         while (at < n && kFocusOrder[at] != focus_)
             ++at;
@@ -502,13 +512,30 @@ private:
             at = 0;
         for (int k = 0; k < std::abs(d); ++k)
         {
+            if (rackFocused())
+            {
+                const int stops = rackStops();
+                rackCursor_ = std::clamp(rackCursor_, 0, stops - 1);
+                if (rackCursor_ + dir >= 0 && rackCursor_ + dir < stops)
+                {
+                    rackCursor_ += dir;
+                    revealRackCursor();
+                    continue;
+                }
+            }
             int next = at;
             do
-                next += d > 0 ? 1 : -1;
+                next += dir;
             while (next >= 0 && next < n && ! focusable(kFocusOrder[next]));
             if (next < 0 || next >= n)
                 break;
             at = next;
+            focus_ = kFocusOrder[at];
+            if (rackFocused()) // entering the chain: its first place from before it, its last from after it
+            {
+                rackCursor_ = dir > 0 ? 0 : rackStops() - 1;
+                revealRackCursor();
+            }
         }
         focus_ = kFocusOrder[at];
     }
@@ -554,12 +581,16 @@ private:
         const StripSpec* plugin = pluginFocused() ? knobs_.strip() : nullptr;
         // A MIDI FX tile follows its slot (a new effect, SYNC / MODE): a new strip object (MidiFxKnobs).
         const StripSpec* midi = focus_ >= kMidiFx0 && midiFx() != nullptr ? midiFxKnobs_.strip(focus_ - kMidiFx0) : nullptr;
-        if (focus_ == boundFocus_ && plugin == boundPlugin_ && midi == boundMidiFx_)
+        // The chain's device under the rotary: its six knobs, as the rack page binds them (a new strip object when
+        // the device, its effect or its keys change).
+        const StripSpec* device = deviceStrip();
+        if (focus_ == boundFocus_ && plugin == boundPlugin_ && midi == boundMidiFx_ && device == boundDevice_)
             return;
         boundFocus_ = focus_;
         boundPlugin_ = plugin;
         boundMidiFx_ = midi;
-        boundStrip_ = plugin != nullptr ? plugin : (midi != nullptr ? midi : stripOf(focus_));
+        boundDevice_ = device;
+        boundStrip_ = plugin != nullptr ? plugin : (midi != nullptr ? midi : (device != nullptr ? device : stripOf(focus_)));
         host_->bindStrip(boundStrip_);
     }
     // UI-221: the bypass of a card (a parameter or an FX slot); empty = not bypassable. A MIDI / AS-1 track bypasses
@@ -668,10 +699,17 @@ private:
                                         : c.cards[static_cast<std::size_t>(i - kCard0)].opens;
         if (opens == "track.plugin" && ! holdsPlugin())
             opens = "plugin.select"; // nothing to show yet: the list
-        if (opens == "track.rack")
+        if (opens == "track.rack") // the place under the rotary, as a tap on it: open the device, or add one
         {
-            const auto slots = deviceChain(rackView(), base::FxScope::Track);
-            openRack(slots.front(), false);
+            const auto* v = rackView();
+            const auto slots = deviceChain(v, base::FxScope::Track);
+            rackCursor_ = std::clamp(rackCursor_, 0, rackStops() - 1);
+            const auto slot = slots[static_cast<std::size_t>(rackCursor_)];
+            const bool empty = fxIsNone(fxSlotOf(v, slot).effect);
+            if (! empty && state().bypassMode)
+                host_->command({"fx.toggleBypass", static_cast<int>(slot), state().scene - 1, state().selectedTrack - 1});
+            else
+                openRack(slot, empty);
             return;
         }
         if (! opens.empty() && host_->open(opens))
@@ -679,6 +717,81 @@ private:
     }
 
     const FxSlotsView* rackView() const { return host_->viewAs<FxSlotsView>("fx.slots"); }
+
+    // --- The rotary on the DEVICE CHAIN: a cursor on one of its places ----------------------------------------------
+    bool rackFocused() const noexcept { return hasRack() && focus_ == kCard0 + rackCard(); }
+    int rackStops() const
+    {
+        const auto* v = rackView();
+        return rackLayout(v, deviceChain(v, base::FxScope::Track)).count;
+    }
+    // The place of a slot in the chain's order (0 when it is not one of the places shown).
+    int rackPosition(FxSlot slot) const
+    {
+        const auto* v = rackView();
+        const auto slots = deviceChain(v, base::FxScope::Track);
+        const int stops = rackLayout(v, slots).count;
+        for (int i = 0; i < stops; ++i)
+            if (slots[static_cast<std::size_t>(i)] == slot)
+                return i;
+        return 0;
+    }
+    // The cursor's place in the clamped range, or -1 while the chain does not hold the focus.
+    int rackCursor() const
+    {
+        return rackFocused() ? std::clamp(rackCursor_, 0, rackStops() - 1) : -1;
+    }
+    // Scrolls the chain the least that shows the whole of the cursor's place.
+    void revealRackCursor()
+    {
+        const auto* v = rackView();
+        const auto layout = rackLayout(v, deviceChain(v, base::FxScope::Track));
+        const float from = kChipPitch * static_cast<float>(rackCursor_), to = from + kChipWidth;
+        const float width = layout.right() - layout.left();
+        float scroll = layout.scroll;
+        if (from < scroll)
+            scroll = from;
+        else if (to > scroll + width)
+            scroll = to - width;
+        rackScroll_ = std::clamp(scroll, 0.0f, layout.limit());
+    }
+    // The strip of the device under the cursor (null: the chain is not focused, or the cursor is on a place to add a
+    // device). Double-buffered: a device, effect, SYNC or plug-in page that changes the keys is a new strip object, so
+    // the shell rebinds; the same keys keep the same object, so a turn never rebinds the knob it turns.
+    const StripSpec* deviceStrip() const
+    {
+        const int at = rackCursor();
+        if (at < 0)
+            return nullptr;
+        const auto* v = rackView();
+        const auto slot = deviceChain(v, base::FxScope::Track)[static_cast<std::size_t>(at)];
+        const auto& sv = fxSlotOf(v, slot);
+        if (fxIsNone(sv.effect))
+            return nullptr;
+        const auto name = sv.name.empty() ? sv.effect : sv.name;
+        FixedText<64> tab, shiftTab; // lint-ok: text size. "DEVICE 2 · NAME"
+        tab.format("DEVICE %d \xC2\xB7 %.*s", at + 1, static_cast<int>(name.size()), name.data());
+        const bool hasShift = std::any_of(sv.shiftColumns.begin(), sv.shiftColumns.end(),
+                                          [](std::string_view k) { return ! k.empty(); });
+        if (hasShift)
+            shiftTab.format("DEVICE %d \xC2\xB7 SHIFT", at + 1);
+        const auto shiftFine = hasShift ? sv.shiftFine : std::uint8_t {0};
+        const auto& cur = deviceStrips_[deviceStripIndex_];
+        if (deviceTabs_[deviceStripIndex_].view() == tab.view() && deviceShiftTabs_[deviceStripIndex_].view() == shiftTab.view() &&
+            cur.columns == sv.columns && cur.shiftColumns == sv.shiftColumns && cur.shiftFine == shiftFine)
+            return &cur;
+        deviceStripIndex_ ^= 1;
+        auto& next = deviceStrips_[deviceStripIndex_];
+        deviceTabs_[deviceStripIndex_] = tab;
+        deviceShiftTabs_[deviceStripIndex_] = shiftTab;
+        next.tab = deviceTabs_[deviceStripIndex_].view();
+        next.columns = sv.columns;
+        next.groupMask = 0;
+        next.shiftColumns = sv.shiftColumns;
+        next.shiftTab = hasShift ? deviceShiftTabs_[deviceStripIndex_].view() : std::string_view {};
+        next.shiftFine = shiftFine;
+        return &next;
+    }
 
     void openRack(FxSlot slot, bool add)
     {
@@ -810,6 +923,7 @@ private:
         const auto slots = deviceChain(v, base::FxScope::Track);
         const auto layout = rackLayout(v, slots);
         const auto panel = layout.panel;
+        const int cursor = state().stepHeld == 0 ? rackCursor() : -1;
         draw::controlFace(dl, p, panel, p.surface2, tk::radiusM);
         if (focus_ == kCard0 + rackCard())
             draw::focusRing(dl, p, panel, tk::radiusM);
@@ -836,6 +950,11 @@ private:
             }
             if (rackTouch_.active && rackTouch_.grip && rackTouch_.dragged && i == rackTouch_.target)
                 dl.stroke(face, p.accent, 3, tk::radiusS);
+            else if (i == cursor && face.w == r.w) // the rotary's place: a push opens it (or adds a device there)
+            {
+                dl.stroke(face, p.accent, 2, tk::radiusS);
+                ModuleCard::cornerTriangle(dl, face, p.accent);
+            }
             const float centre = r.x + r.w / 2;
             if (empty)
             {
@@ -1599,6 +1718,11 @@ private:
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
     mutable const StripSpec* boundPlugin_ = nullptr;
     mutable const StripSpec* boundMidiFx_ = nullptr;
+    mutable const StripSpec* boundDevice_ = nullptr;
+    mutable int rackCursor_ = 0; // the DEVICE CHAIN place the rotary is on, while the chain holds the focus
+    mutable std::array<StripSpec, 2> deviceStrips_ {};
+    mutable std::array<FixedText<64>, 2> deviceTabs_ {}, deviceShiftTabs_ {}; // lint-ok: text size. Device strip tabs
+    mutable int deviceStripIndex_ = 0;
     mutable std::uint32_t drawnMidiFx_ = 0;
     mutable std::array<std::array<char, 40>, kMidiFxSlots> midiFxSummary_ {};
     mutable const StripSpec* boundStrip_ = nullptr;
