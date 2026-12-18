@@ -88,7 +88,9 @@ namespace L = layout;
 namespace env = ::params::display::ampenv;
 using Kind = hal::ControlEvent::Kind;
 using Thumb = ModuleCardModel::Thumb;
-constexpr int kCards = base::kKnobs + 1; // the longest module chain
+constexpr int kCardSlots = base::kKnobs + 1; // the places across the row
+// The cards of a chain: one per place, and one more for the External Synth row, whose CC1–CC4 share a place (2 × 2).
+constexpr int kCards = kCardSlots + 1;
 constexpr float kMixerFloorDb = -60.0f;
 
 constexpr float kActionX[] = {584, 752, 920, 1088};
@@ -101,7 +103,7 @@ constexpr RectF midiFxTile(int slot) noexcept
     return {608 + 216 * static_cast<float>(slot), 448, 208, 88};
 }
 constexpr RectF kSynthPreset {156, 168, 284, 32};
-// Four devices fit the card (8 lpx inside its edges). Only the top-left grip starts a reorder.
+// Four devices fit the card (8 lpx inside its edges; three on the External Synth row, synthCardRect). Only the top-left grip starts a reorder.
 constexpr float kChipWidth = 118, kChipHeight = ModuleCard::kThumbH, kChipGap = 8, kChipPitch = kChipWidth + kChipGap;
 constexpr float kChipGripWidth = 74, kChipGripHeight = 44;
 // A finger on the SP-16's resistive panel wanders while it rests and as it lifts, and the unit reports every move of
@@ -116,6 +118,9 @@ constexpr RectF kMuteModeHit {448, 160, 128, 48};
 // The name row (freesp16): the item under the badges, the pencil at its right end; the focus ring is 4 lpx outside it,
 // the hit area reaches down to the separator (the MUTE MODE button's hit area, checked first, keeps its overlap).
 constexpr RectF kNameRow {28, 208, 544, 32}, kNameHit {24, 206, 552, 48};
+// External Synth: AUDIO IN (track.synthInput) under MUTE MODE at the name row's right end; the row ends before it.
+constexpr RectF kAudioIn {456, 210, 112, 28}, kAudioInHit {448, 208, 128, 44};
+constexpr RectF kNameRowSynth {28, 208, 412, 32}, kNameHitSynth {24, 206, 420, 48};
 constexpr RectF actionRect(int slot) noexcept
 {
     return {kActionX[slot], 168, 160, 72};
@@ -139,6 +144,9 @@ constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}
     // The plug-in's encoders' page (PluginKnobs::strip, bound in its place).
     kPluginStrip {"PLUGIN", {}}, kSelectPluginStrip {"SELECT PLUGIN", {}}, kPresetsStrip {"PRESETS", {}},
     kMuteModeStrip {"MUTE MODE", {"track.muteMode", "", "", "", "", ""}}, kNameStrip {"TRACK NAME", {}},
+    // External Synth AUDIO IN: OFF, IN 1-2 (stereo), IN 1 or IN 2 (mono) played through the track, and that audio's
+    // level, pan, send and output (the MIXER screen shows an External Synth's MIDI MIXER, CC7 / CC10 / CC91, instead).
+    kAudioInStrip {"AUDIO IN", {"track.synthInput", "track.volume", "track.pan", "send.amount", "track.output", ""}},
     // THRU SOURCE: LINE IN (stereo, L, R, L+R) or a USB interface's pair / channel.
     kSourceStrip {"SOURCE", {"track.input", "", "", "", "", ""}};
 
@@ -188,11 +196,49 @@ constexpr Card kCc3 {"cc3", "CC3", Thumb::Port, "track.cc3", &MidiCcStrip::page(
 constexpr Card kCc4 {"cc4", "CC4", Thumb::Port, "track.cc4", &MidiCcStrip::page(4), false, 4};
 constexpr Card kPlugin {"plugin", "PLUGIN : NONE", Thumb::Instrument, "track.plugin", &kPluginStrip};
 
-// By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4).
-constexpr int kModes = 5;
-constexpr Chain kChains[kModes] = {
+// The MIXER / MIDI MIXER card is narrower than a place (its meters stand upright); the card after it, LFO on every
+// row, starts that much earlier and is that much wider.
+constexpr float kMixerW = 112, kMixerFreed = 160 - kMixerW;
+
+// An External Synth track's cards: NOTE, CC1–CC4 (2 × 2 in one block), DEVICE CHAIN (three devices wide), MIDI MIXER,
+// LFO. While AUDIO IN plays, the regular MIXER (the track's own level and meters) takes MIDI MIXER's place.
+constexpr std::array<Card, kCards> kSynthCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMidiMixer, kLfo};
+constexpr std::array<Card, kCards> kSynthAudioCards {kNote, kCc1, kCc2, kCc3, kCc4, kDeviceRack, kMixer, kLfo};
+constexpr int kSynthRackCard = 5;
+// Where each of kSynthCards is drawn. NOTE keeps place 0, MIXER starts at place 5 and LFO fills the rest of the row;
+// between them the DEVICE CHAIN shows three devices (kChipPitch) and CC1–CC4 take the room left, 2 × 2 tiles 8 lpx apart.
+constexpr float kSynthChainW = 2 * ModuleCard::kInset + 2 * kChipPitch + kChipWidth;
+inline RectF synthCardRect(int card) noexcept
+{
+    constexpr float gap = ModuleCard::gap(true);
+    const auto note = ModuleCard::rect(0, true), mixer = ModuleCard::rect(5, true), last = ModuleCard::rect(6, true);
+    const float ccX = note.right() + gap, chainX = mixer.x - gap - kSynthChainW, ccW = chainX - gap - ccX;
+    switch (card)
+    {
+    case 0:
+        return note;
+    case kSynthRackCard:
+        return {chainX, note.y, kSynthChainW, note.h};
+    case 6:
+        return {mixer.x, mixer.y, kMixerW, mixer.h};
+    case 7:
+        return {mixer.x + kMixerW + gap, mixer.y, last.right() - (mixer.x + kMixerW + gap), mixer.h};
+    default:
+    {
+        const int k = card - 1;
+        constexpr float h = 80;
+        const float w = (ccW - 8) / 2;
+        return {ccX + static_cast<float>(k % 2) * (w + 8), note.y + static_cast<float>(k / 2) * (note.h - h), w, h};
+    }
+    }
+}
+
+// By v1's track mode (TrackInfo trackMode: Sample 0, Midi 1, Thru 2, Instrument 3, Plugin 4), then an External Synth
+// on another synth preset (the MIDI track's header, the External Synth's cards).
+constexpr int kModes = 5, kSynthMidiChain = kModes, kAs1AudioChain = kModes + 1, kSynthMidiAudioChain = kModes + 2;
+constexpr Chain kChains[kModes + 3] = {
     // Sample
-    {{kPlayback, kAmp, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo},
+    {{kPlayback, kAmp, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNoCard},
      0b10011,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
@@ -201,7 +247,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      2},
     // Midi
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
+    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo, kNoCard},
      0b011111,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
@@ -210,16 +256,17 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
     // Thru
-    {{kNoCard, kNoCard, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo},
+    {{kNoCard, kNoCard, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNoCard},
      0b10000,
      false,
      {Action {AK::Value, "SOURCE", popups::kSourcePopup, "LINE IN", &kSourceStrip, "track.input"}, Action {},
       Action {AK::Toggle, "SOFT LIMITER", {}, {}, &kLimiterStrip, "project.softLimiter"},
       Action {AK::Button, "SAMPLING/EDIT", "sampling.edit", {}, &kEditStrip}},
      3},
-    // Instrument (AS-1 profile, MID-060)
-    {{kNote, kCc1, kCc2, kCc3, kCc4, kMidiMixer, kLfo},
-     0b011111,
+    // Instrument (AS-1 profile, MID-060). CC1–CC4 are 2 × 2 tiles beside a three-device DEVICE CHAIN: it holds the
+    // inserts AUDIO IN plays through (synthCardRect).
+    {kSynthCards,
+     0,
      true,
      {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
       Action {AK::Value, "BANK SELECT", "as1.bankSelect", "U1", &kAs1BankStrip},
@@ -227,7 +274,7 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
      0},
     // The instrument feeds the device chain and mixer. LFO and NOTE keep their own cards.
-    {{kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNote},
+    {{kPlugin, kDeviceRack, kNoCard, kNoCard, kMixer, kLfo, kNote, kNoCard},
      0b1001,
      true,
      {Action {AK::Toggle, "MOTION RECORD", {}, {}, &kMotionRecStrip, "track.motionRec"},
@@ -235,6 +282,33 @@ constexpr Chain kChains[kModes] = {
       Action {AK::Button, "SELECT PLUGIN", "plugin.select", {}, &kSelectPluginStrip},
       Action {AK::Button, "OPEN UI", "track.plugin", {}, &kPluginStrip}},
      2},
+    // External Synth, another synth preset: the MIDI track's header
+    {kSynthCards,
+     0,
+     true,
+     {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
+      Action {AK::Value, "BANK SELECT", "midi.bankSelect", "M000 L000", &kBankStrip},
+      Action {AK::Value, "PROG CHANGE", "midi.progChange", "000", &kProgStrip},
+      Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
+     0},
+    // External Synth (AS-1 profile) while AUDIO IN plays: the regular MIXER in MIDI MIXER's place.
+    {kSynthAudioCards,
+     0,
+     true,
+     {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
+      Action {AK::Value, "BANK SELECT", "as1.bankSelect", "U1", &kAs1BankStrip},
+      Action {AK::Value, "PROG CHANGE", "as1.progChange", "P01", &kAs1ProgStrip},
+      Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
+     0},
+    // External Synth, another synth preset, while AUDIO IN plays.
+    {kSynthAudioCards,
+     0,
+     true,
+     {Action {AK::Button, "SELECT CH", "track.midiChannel", {}, &kSelectChStrip},
+      Action {AK::Value, "BANK SELECT", "midi.bankSelect", "M000 L000", &kBankStrip},
+      Action {AK::Value, "PROG CHANGE", "midi.progChange", "000", &kProgStrip},
+      Action {AK::Button, "SET SCALE", "track.setScaleMidi", {}, &kScaleStrip}},
+     0},
 };
 constexpr std::string_view kTypeBadges[kModes] = {"SMPL", "MIDI", "THRU", "SYNTH", "PLUG"};
 constexpr int modeIndex(int mode) noexcept
@@ -250,9 +324,9 @@ constexpr int kAs1Programs = 99;
 // The rotary visits the available header controls, actions, cards and sequence controls in screen order.
 constexpr int kCard0 = 4, kSeqItem = kCard0 + kCards, kMotionItem = kSeqItem + 1, kMuteItem = kMotionItem + 1,
               kNameItem = kMuteItem + 1, kSynthItem = kNameItem + 1, kFreezeItem = kSynthItem + 1,
-              kMidiFx0 = kFreezeItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
-constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, kSeqItem,
-                               kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
+              kAudioInItem = kFreezeItem + 1, kMidiFx0 = kAudioInItem + 1, kLastItem = kMidiFx0 + kMidiFxSlots - 1;
+constexpr int kFocusOrder[] = {kFreezeItem, kMuteItem, kNameItem, kAudioInItem, kSynthItem, 0, 1, 2, 3, 4, 5, 6, 7, 8,
+                               9, 10, 11, kSeqItem, kMidiFx0, kMidiFx0 + 1, kMidiFx0 + 2, kMotionItem};
 
 class TrackPanel final : public Widget, public StripOwner
 {
@@ -263,11 +337,13 @@ public:
         {
             mode_ = trackMode(*host_, host_->state().selectedTrack);
             as1_ = mode_ == 3 && usesAs1(*host_);
-            focus_ = s_returnFocus >= 0 && focusable(s_returnFocus) ? s_returnFocus : chain().openFocus;
+            audio_ = mode_ == 3 && audioIn(host_->state().selectedTrack) != 0;
+            focus_ = returnFocus();
             settleFocus();
             if (rackFocused()) // BACK from the rack: the selector resumes on the device it opened
                 rackCursor_ = rackPosition(state().rackSlot);
             s_returnFocus = -1;
+            s_returnCard = {};
             boundFocus_ = -2;
         }
     }
@@ -282,11 +358,13 @@ public:
         const int t = h.state().selectedTrack;
         const int mode = trackMode(h, t);
         const bool as1 = mode == 3 && usesAs1(h);
-        if (mode != mode_ || as1 != as1_)
+        const bool audio = mode == 3 && audioIn(t) != 0; // AUDIO IN swaps MIDI MIXER for the regular MIXER
+        if (mode != mode_ || as1 != as1_ || audio != audio_)
         {
             const bool modeChanged = mode != mode_;
             mode_ = mode;
             as1_ = as1;
+            audio_ = audio;
             if (modeChanged)
                 focus_ = chain().openFocus;
             boundFocus_ = -2;
@@ -311,9 +389,9 @@ public:
         if (hasRack())
             fxFrame(ctx.nowMs); // ANIMATED FX ICONS: this frame's poses of the FX cards' icons
         for (int s = 0; s < kCards; ++s)
-            if (! hasRack() || s < rackCard() || s >= rackCard() + 3)
+            if (drawsCard(s))
                 ModuleCard::draw(dl, ctx, card(s, colour, lockMask));
-        for (int s = 0; s < kCards - 1; ++s)
+        for (int s = 0; s < kCardSlots - 1; ++s)
             if (c.links & (1u << s))
                 ModuleCard::connector(dl, ctx, s, compactCards());
         if (hasRack())
@@ -335,9 +413,11 @@ public:
         if (hasRack() && fxDirty(nowMs))
             return true;
         const auto& st = host_->state();
+        if (mode_ == 3 && (audioIn(st.selectedTrack) != 0) != audio_)
+            return true; // AUDIO IN turned on or off: MIXER and MIDI MIXER swap
         const auto& feeds = host_->feeds();
         const auto& level = feeds.track(st.selectedTrack);
-        const bool audioMeterMoving = mode_ != 1 && mode_ != 3 && level.levelNeedsRedraw(kMixerFloorDb);
+        const bool audioMeterMoving = ! midiMix() && level.levelNeedsRedraw(kMixerFloorDb);
         if (feeds.position(st.selectedTrack) >= 0 || st.selected().loading >= 0 || st.stepHeld > 0 ||
             audioMeterMoving || mixerLevel() != drawnMixerLevel_ || feeds.midi(st.selectedTrack) != drawnMidi_)
             return true;
@@ -430,6 +510,27 @@ public:
 
 private:
     static inline int s_returnFocus = -1; // rt-ok: message thread; the module page opened last (BACK lands on it)
+    // rt-ok: message thread. That item's card id when it is a card: a track picked on the page may lay its cards out
+    // differently (an External Synth's MIDI MIXER and DEVICE CHAIN sit at other indexes), so BACK finds the card by id.
+    static inline std::string_view s_returnCard {};
+
+    static void rememberReturn(int item, std::string_view card = {}) noexcept
+    {
+        s_returnFocus = item;
+        s_returnCard = card;
+    }
+    int returnFocus() const noexcept
+    {
+        if (! s_returnCard.empty())
+        {
+            const auto& cards = chain().cards;
+            for (int s = 0; s < kCards; ++s)
+                if (cards[static_cast<std::size_t>(s)].id == s_returnCard && focusable(kCard0 + s))
+                    return kCard0 + s;
+            return chain().openFocus;
+        }
+        return s_returnFocus >= 0 && focusable(s_returnFocus) ? s_returnFocus : chain().openFocus;
+    }
     static constexpr int kPluginMode = 4; // TrackInfo trackMode: PLUGIN
 
     std::string_view boundKey(int column0) const noexcept
@@ -446,16 +547,62 @@ private:
                    : 0;
     }
 
-    const Chain& chain() const noexcept { return kChains[mode_ == 3 && ! as1_ ? 1 : modeIndex(mode_)]; }
+    const Chain& chain() const noexcept
+    {
+        if (mode_ != 3)
+            return kChains[modeIndex(mode_)];
+        if (host_ != nullptr && audioIn(state().selectedTrack) != 0) // AUDIO IN plays: the regular MIXER
+            return kChains[as1_ ? kAs1AudioChain : kSynthMidiAudioChain];
+        return kChains[as1_ ? modeIndex(mode_) : kSynthMidiChain];
+    }
+    // The MIXER card shows the MIDI mixer (a MIDI track, an External Synth without AUDIO IN), else the track's meters.
+    bool midiMix() const noexcept
+    {
+        const auto& cards = chain().cards;
+        return mode_ == 1 ||
+               std::any_of(cards.begin(), cards.end(), [](const Card& cd) { return cd.strip == &kMidiMixStrip; });
+    }
     UiState& state() const noexcept { return host_->state(); }
-    bool compactCards() const noexcept { return ! chain().cards.back().id.empty(); }
-    bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == kPluginMode; }
-    int rackCard() const noexcept { return mode_ == kPluginMode ? 1 : 2; }
+    bool compactCards() const noexcept { return ! chain().cards[kCardSlots - 1].id.empty(); }
+    bool hasRack() const noexcept { return mode_ == 0 || mode_ == 2 || mode_ == 3 || mode_ == kPluginMode; }
+    // The DEVICE CHAIN: its card (kCard0 + rackCard() is its item) and the first of the three places it spans.
+    int rackCard() const noexcept { return mode_ == 3 ? kSynthRackCard : mode_ == kPluginMode ? 1 : 2; }
+    int rackPlace() const noexcept { return mode_ == kPluginMode ? 1 : 2; }
     RectF rackRect() const noexcept
     {
-        const auto first = ModuleCard::rect(rackCard(), compactCards());
-        const auto last = ModuleCard::rect(rackCard() + 2, compactCards());
+        if (mode_ == 3)
+            return synthCardRect(kSynthRackCard);
+        const auto first = ModuleCard::rect(rackPlace(), compactCards());
+        const auto last = ModuleCard::rect(rackPlace() + 2, compactCards());
         return {first.x, first.y, last.right() - first.x, first.h};
+    }
+    // Where card `s` is drawn and touched (w 0: nowhere, a place past the row).
+    RectF cardRect(int s) const noexcept
+    {
+        if (mode_ == 3)
+            return synthCardRect(s);
+        if (s >= kCardSlots)
+            return {};
+        auto r = ModuleCard::rect(s, compactCards());
+        const auto& cards = chain().cards;
+        if (cards[static_cast<std::size_t>(s)].thumb == Thumb::Mixer)
+            r.w = kMixerW;
+        else if (s > 0 && cards[static_cast<std::size_t>(s - 1)].thumb == Thumb::Mixer)
+        {
+            r.x -= kMixerFreed;
+            r.w += kMixerFreed;
+        }
+        return r;
+    }
+    // Every card but the DEVICE CHAIN (drawRack) and the empty places under it.
+    bool drawsCard(int s) const noexcept
+    {
+        const auto r = cardRect(s);
+        if (r.w <= 0 || (hasRack() && s == rackCard()))
+            return false;
+        const auto rack = rackRect();
+        return ! hasRack() || ! chain().cards[static_cast<std::size_t>(s)].id.empty() || r.right() <= rack.x ||
+               r.x >= rack.right();
     }
 
     std::array<int, 2> mixerLevel() const noexcept
@@ -475,9 +622,10 @@ private:
                : i == kMotionItem ? kMotion
                : i == kMuteItem   ? kMuteModeHit
                : i == kFreezeItem ? kFreeze
-               : i == kNameItem   ? kNameHit
+               : i == kNameItem   ? (mode_ == 3 ? kNameHitSynth : kNameHit)
+               : i == kAudioInItem ? kAudioInHit
                : i == kSynthItem  ? kSynthPreset
-                                  : ModuleCard::rect(i - kCard0, compactCards());
+                                  : cardRect(i - kCard0);
     }
     bool focusable(int i) const noexcept
     {
@@ -488,7 +636,7 @@ private:
             return mode_ == kPluginMode && freezeState() != PluginFreezeState::Empty;
         if (i == kMuteItem || i == kNameItem)
             return true;
-        if (i == kSynthItem)
+        if (i == kSynthItem || i == kAudioInItem)
             return mode_ == 3;
         if (i >= kMidiFx0)
             return midiFx() != nullptr;
@@ -562,6 +710,8 @@ private:
             return &kNameStrip;
         if (i == kSynthItem)
             return nullptr;
+        if (i == kAudioInItem)
+            return &kAudioInStrip;
         if (i >= kMidiFx0)
             return midiFxKnobs_.strip(i - kMidiFx0);
         const auto& cd = c.cards[static_cast<std::size_t>(i - kCard0)];
@@ -674,11 +824,16 @@ private:
             host_->command({kSynthPresetCommand});
             return;
         }
+        if (i == kAudioInItem) // AUDIO IN: OFF → IN 1-2 → IN 1 → IN 2 → OFF
+        {
+            setTrackParam(*host_, "track.synthInput", t, static_cast<float>((audioIn(t) + 1) % (kAudioInMax + 1)));
+            return;
+        }
         if (i >= kMidiFx0) // the MIDI FX page on this slot
         {
             host_->command({"midiFx.select", i - kMidiFx0});
             if (host_->open("track.midiFx"))
-                s_returnFocus = i;
+                rememberReturn(i);
             return;
         }
         if (i < kCard0)
@@ -713,7 +868,8 @@ private:
             return;
         }
         if (! opens.empty() && host_->open(opens))
-            s_returnFocus = i; // BACK returns with the focus on this module
+            rememberReturn(i, i >= kCard0 && i < kCard0 + kCards ? chain().cards[static_cast<std::size_t>(i - kCard0)].id
+                                                                  : std::string_view {}); // BACK lands on this module
     }
 
     const FxSlotsView* rackView() const { return host_->viewAs<FxSlotsView>("fx.slots"); }
@@ -797,7 +953,7 @@ private:
     {
         auto* host = host_;
         state().rackSlot = slot;
-        s_returnFocus = kCard0 + rackCard();
+        rememberReturn(kCard0 + rackCard(), kDeviceRack.id);
         if (host->open("track.rack") && add)
             host->open("fx.select");
     }
@@ -1158,11 +1314,12 @@ private:
         ModuleCardModel m;
         m.slot = s;
         m.compact = compactCards();
+        m.at = cardRect(s);
         m.colour = colour;
         if (cd.thumb == Thumb::Mixer)
         {
             m.meterHalfDb = drawnMixerLevel_;
-            m.midiMixer = mode_ == 1 || mode_ == 3;
+            m.midiMixer = cd.strip == &kMidiMixStrip;
             m.activity = drawnMidi_;
         }
         if (cd.id.empty())
@@ -1311,6 +1468,8 @@ private:
                 {label, ButtonStyle::Plain, drawnFreeze_ == PluginFreezeState::Empty, false, focus_ == kFreezeItem});
         }
         muteModeButton(dl, ctx, t);
+        if (mode_ == 3)
+            audioInButton(dl, ctx, t);
         if (s.loading >= 0) // UI-410: a 4 lpx accent bar 536 wide instead of the name
         {
             dl.fill({32, 222, 536, 4}, p.surface3, 2);
@@ -1326,7 +1485,8 @@ private:
     {
         const auto& p = ctx.palette;
         const bool focused = focus_ == kNameItem;
-        constexpr float kPencil = 24, kPencilX = 540, kGap = 12;
+        constexpr float kPencil = 24, kGap = 12;
+        const float kPencilX = mode_ == 3 ? kNameRowSynth.right() - 32 : 540.0f; // before AUDIO IN on an External Synth
         const float room = kPencilX - kGap - 32; // the name and the sample's name end before the pencil
         const auto measure = [&ctx](TextStyleId st, std::string_view x)
         { return ctx.measure ? ctx.measure(st, x) : 9.0f * static_cast<float>(x.size()); };
@@ -1347,7 +1507,7 @@ private:
         }
         glyph::draw(dl, glyph::Kind::Edit, kPencilX, 224 - kPencil / 2, kPencil, focused ? p.accent : p.text2);
         if (focused)
-            draw::focusRing(dl, p, kNameRow, tk::radiusS);
+            draw::focusRing(dl, p, mode_ == 3 ? kNameRowSynth : kNameRow, tk::radiusS);
     }
 
     // MUTE MODE: "MUTE" and the mode, SOUND (default) in text-1, STEPS in accent (the MIXER's MUTE colour); the focus
@@ -1374,6 +1534,39 @@ private:
         else
             dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, steps ? p.accent : p.text1, mode);
         if (focus_ == kMuteItem)
+            draw::focusRing(dl, p, r, tk::radiusS);
+    }
+
+    // AUDIO IN (External Synth): the unit's INPUT 1-2 played through the track. "AUDIO" and the choice, OFF in text-1,
+    // an input in accent (it sounds); drawn like MUTE MODE above it.
+    static constexpr int kAudioInMax = 3; // params catalogue track.synthInput (model/InputCodes.h kSynthInputMax)
+    int audioIn(int t) const noexcept
+    {
+        return std::clamp(static_cast<int>(std::lround(trackParam(*host_, "track.synthInput", t))), 0, kAudioInMax);
+    }
+    void audioInButton(DrawList& dl, const UiContext& ctx, int t) const
+    {
+        static constexpr std::string_view kChoices[] = {"OFF", "IN 1-2", "IN 1", "IN 2"};
+        const auto& p = ctx.palette;
+        const int mode = audioIn(t);
+        const auto& r = kAudioIn;
+        dl.fill(r, p.surface2, tk::radiusS);
+        if (p.driftos && focus_ == kAudioInItem)
+            theme::drawSelectionInk(dl, r, p.bg);
+        if (mode != 0)
+            dl.stroke(r, p.accent, 1, tk::radiusS);
+        const float cy = r.y + r.h / 2;
+        const auto value = kChoices[static_cast<std::size_t>(mode)];
+        const auto w = [&ctx](std::string_view s) { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 0.0f; };
+        const auto ink = mode != 0 ? p.accent : p.text1;
+        if (w("AUDIO") + w(value) + 20 <= r.w)
+        {
+            dl.text(r.x + 8, CapMid{cy}, Align::Left, TextStyleId::Caption, p.text3, "AUDIO");
+            dl.text(r.x + r.w - 8, CapMid{cy}, Align::Right, TextStyleId::Caption, ink, value);
+        }
+        else
+            dl.text(r.x + r.w / 2, CapMid{cy}, Align::Centre, TextStyleId::Caption, ink, value);
+        if (focus_ == kAudioInItem)
             draw::focusRing(dl, p, r, tk::radiusS);
     }
 
@@ -1714,7 +1907,7 @@ private:
     MidiFxKnobs midiFxKnobs_;
     MidiCcStrip ccStrip_;
     mutable const SynthCcNames* ccNames_ = nullptr;
-    mutable bool as1_ = false;
+    mutable bool as1_ = false, audio_ = false;
     mutable int mode_ = 0, focus_ = 2, boundFocus_ = -2;
     mutable const StripSpec* boundPlugin_ = nullptr;
     mutable const StripSpec* boundMidiFx_ = nullptr;

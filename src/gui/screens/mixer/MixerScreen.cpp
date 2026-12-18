@@ -147,8 +147,7 @@ public:
         m.mute = trackFlag(h, "track.mute", t) || (! wideMixer() && s.muted);
         m.solo = trackFlag(h, "track.solo", t) || s.soloed;
         m.otherSolo = anySolo && ! m.solo;
-        const int mode = trackMode(h, t);
-        m.midi = mode == 1 || mode == 3;
+        m.midi = midiMixed(h, t);
         drawnMidi_[static_cast<std::size_t>(t - 1)] = m.activity = h.feeds().midi(t);
         if (m.midi)
         {
@@ -220,8 +219,7 @@ public:
     {
         if (host_ == nullptr)
             return nullptr;
-        const int mode = trackMode(*host_, host_->state().selectedTrack);
-        return mode == 1 || mode == 3 ? &kMidiMixStrip : nullptr;
+        return midiMixed(*host_, host_->state().selectedTrack) ? &kMidiMixStrip : nullptr;
     }
 
     void stripColumn(int column, ParamColumnModel& c) const override
@@ -769,8 +767,7 @@ private:
 
     const char* volumeKey(int t) const
     {
-        const int mode = trackMode(*host_, t);
-        return mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
+        return midiMixed(*host_, t) ? "midi.mix.volume" : "track.volume";
     }
     // The y of track t's fader marker now (the inverse of setFaderFromY). An unset MIDI MIXER volume reads 100, as drawn.
     float faderY(int t) const

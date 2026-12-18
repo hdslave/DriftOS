@@ -43,21 +43,23 @@ void keyboardThumb(DrawList& dl, const tk::Palette& p, float x, float y, float w
         dl.fill({x + static_cast<float>(i + 1) * kw - kw * 0.3f, y, kw * 0.6f, h * 0.6f}, p.surface3, 2);
 }
 
-void midiPort(DrawList& dl, const tk::Palette& p, float cx, float cy, int n)
+// A 5-pin DIN socket centred on (cx, cy), `k` times the card's 30 lpx radius (a tile's is smaller), and its page.
+void midiPort(DrawList& dl, const tk::Palette& p, float cx, float cy, int n, float k = 1)
 {
-    draw::arc(dl, cx, cy, 30, 0, 2 * kPi, 2, p.text2);
-    for (int k = 0; k < 5; ++k)
+    draw::arc(dl, cx, cy, 30 * k, 0, 2 * kPi, 2, p.text2);
+    const float pin = std::max(4.0f, std::round(6 * k));
+    for (int i = 0; i < 5; ++i)
     {
-        const float a = kPi * (0.75f + static_cast<float>(k) * 0.375f);
-        dl.fill({cx + 19 * std::cos(a) - 3, cy + 19 * std::sin(a) - 3, 6, 6}, p.text2, 3);
+        const float a = kPi * (0.75f + static_cast<float>(i) * 0.375f);
+        dl.fill({cx + 19 * k * std::cos(a) - pin / 2, cy + 19 * k * std::sin(a) - pin / 2, pin, pin}, p.text2, pin / 2);
     }
-    dl.fill({cx - 6, cy - 34, 12, 8}, p.surface1);
-    dl.fill({cx - 6, cy - 31, 12, 2}, p.text2, 1);
+    dl.fill({cx - 6 * k, cy - 34 * k, 12 * k, 8 * k}, p.surface1);
+    dl.fill({cx - 6 * k, cy - 31 * k, 12 * k, 2}, p.text2, 1);
     if (n > 0)
     {
         char t[12];
         std::snprintf(t, sizeof t, "%d", n);
-        dl.text(cx, cy + 6, Align::Centre, TextStyleId::ValueS, p.text1, t);
+        dl.text(cx, cy + 6 * k, Align::Centre, k < 1 ? TextStyleId::Caption : TextStyleId::ValueS, p.text1, t);
     }
 }
 // A PLUGIN card's instrument (the NOTE card keeps the keyboard), in its thumbnail `t` (drawn on a 92-unit-high grid
@@ -139,7 +141,8 @@ void ModuleCard::connector(DrawList& dl, const UiContext& ctx, int slot, bool co
 void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel& m)
 {
     const auto& p = ctx.palette;
-    const auto r = rect(m.slot, m.compact);
+    const auto r = m.at.w > 0 ? m.at : rect(m.slot, m.compact);
+    const bool tile = r.h < kH;
     if (m.state == ModuleCardModel::State::Empty)
     {
         emptyPlace(dl, ctx, r, tk::radiusM);
@@ -147,7 +150,10 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     }
     const bool dis = m.state == ModuleCardModel::State::Disabled;
     draw::controlFace(dl, p, r, dis ? p.surface1 : p.surface2, tk::radiusM, m.state == ModuleCardModel::State::Focused);
-    drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
+    if (tile)
+        dl.text(r.x + r.w / 2, r.y + 16, Align::Centre, TextStyleId::Label, dis ? p.text3 : p.text1, m.title);
+    else
+        drawTitle(dl, ctx, r, m.title, m.nameAt, dis ? p.text3 : p.text1);
     // The thumbnail's well: bg in the Classic geometry (DRIFTOS keeps surface-1 on its darker panel).
     const RectF t = thumb(r);
     dl.fill(t, dis || (p.classic && ! p.driftos) ? p.bg : p.surface1, p.classic && ! p.driftos ? 2 : tk::radiusS);
@@ -184,34 +190,38 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
             keyboardThumb(dl, p, t.x + 12, t.y + 14, t.w - 24, t.h - 28);
             break;
         case ModuleCardModel::Thumb::Port:
-            midiPort(dl, p, t.x + t.w / 2, t.y + t.h / 2, m.port);
+            midiPort(dl, p, t.x + t.w / 2, t.y + t.h / 2, m.port, tile ? std::min(1.0f, (t.h - 6) / 68) : 1.0f);
             break;
         case ModuleCardModel::Thumb::Instrument:
             instrumentThumb(dl, p, t, m.colour, m.vacant);
             break;
-        case ModuleCardModel::Thumb::Mixer:
+        case ModuleCardModel::Thumb::Mixer: // upright: L and R (or MIDI velocity and notes), bottom to top
+        {
+            const RectF bars {t.x + t.w / 2 - 13, t.y + 12, 26, t.h - 24};
             if (m.midiMixer)
             {
-                Meter::drawMidiActivity(dl, ctx, {t.x + 12, t.y + t.h / 2 - 13, t.w - 24, 26}, m.activity, false);
+                Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
                 break;
             }
+            constexpr float barW = 10;
+            const float h = bars.h;
+            const auto height = [h](float db) { return std::clamp(h * (db + 60.0f) / 60.0f, 0.0f, h); };
+            const float orange = height(Meter::kOrangeDb), red = height(Meter::kRedDb);
             for (std::size_t channel = 0; channel < m.meterHalfDb.size(); ++channel)
             {
-                const float y = t.y + t.h / 2 - 13 + 18.0f * static_cast<float>(channel);
-                const float w = t.w - 24;
-                dl.fill({t.x + 12, y, w, 8}, p.surface3, 2);
-                const auto width = [w](float db) { return w * (db + 60.0f) / 60.0f; };
-                const float fill = width(0.5f * static_cast<float>(m.meterHalfDb[channel]));
-                const float orange = width(Meter::kOrangeDb), red = width(Meter::kRedDb);
-                if (fill > 0)
-                    dl.fill({t.x + 12, y, std::min(fill, orange), 8}, Meter::trackLevelColour(p, -18.0f), 2);
-                if (fill > orange)
-                    dl.fill({t.x + 12 + orange, y, std::min(fill, red) - orange, 8},
-                            Meter::trackLevelColour(p, Meter::kOrangeDb));
-                if (fill > red)
-                    dl.fill({t.x + 12 + red, y, fill - red, 8}, Meter::trackLevelColour(p, Meter::kRedDb));
+                const float x = bars.x + static_cast<float>(channel) * (bars.w - barW);
+                const float fill = height(0.5f * static_cast<float>(m.meterHalfDb[channel]));
+                const auto seg = [&](float from, float to, std::uint32_t ink, float radius) {
+                    if (to > from)
+                        dl.fill({x, bars.bottom() - to, barW, to - from}, ink, radius);
+                };
+                seg(0, h, p.surface3, 2);
+                seg(0, std::min(fill, orange), Meter::trackLevelColour(p, -18.0f), 2);
+                seg(orange, std::min(fill, red), Meter::trackLevelColour(p, Meter::kOrangeDb), 0);
+                seg(red, fill, Meter::trackLevelColour(p, Meter::kRedDb), 0);
             }
             break;
+        }
         case ModuleCardModel::Thumb::None:
         case ModuleCardModel::Thumb::Wave:
             break;
@@ -231,9 +241,12 @@ void ModuleCard::draw(DrawList& dl, const UiContext& ctx, const ModuleCardModel&
     if (m.bypassed)
     {
         dl.fill(t, theme::withOpacity(p.bg, 0.6f), tk::radiusS);
-        const RectF badge{t.right() - 74, t.bottom() - 28, 68, 22}; // 6 lpx inside the thumbnail's corner
+        // 6 lpx inside the thumbnail's corner; a tile's spans its thumbnail.
+        const float bw = std::min(68.0f, t.w - 12);
+        const RectF badge{t.right() - 6 - bw, t.bottom() - 28, bw, 22};
         dl.fill(badge, p.warn, tk::radiusXs);
-        dl.text(badge.x + 34, CapMid{badge.y + 11}, Align::Centre, TextStyleId::Caption, p.onAccent, "BYPASS");
+        dl.text(badge.x + bw / 2, CapMid{badge.y + 11}, Align::Centre, TextStyleId::Caption, p.onAccent,
+                tile ? std::string_view("BYP") : std::string_view("BYPASS"));
     }
     if (m.bypassable)
         outline(dl, p, {r.x - 4, r.y - 4, r.w + 8, r.h + 8}, p.warn, tk::radiusM + 4);

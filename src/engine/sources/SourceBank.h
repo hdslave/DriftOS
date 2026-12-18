@@ -1,7 +1,9 @@
 // The 16 tracks' audio sources and the note sinks the NoteRouter drives (plan §5.2–5.3): per track a SampleInstrument
 // (on the shared AmpEnvelopeBank lane of the track) and a ThruSource, and the track type that picks which one takes
 // the notes. A type change fades the old source out and the new one in over 2 ms (TRK-002); note tracks (MIDI, AS-1,
-// plugin) send their notes to the sink set with setNoteSink (none: dropped) and render no audio here.
+// plugin) send their notes to the sink set with setNoteSink (none: dropped) and render no audio here, except an
+// External Synth (AS-1) track with AUDIO IN on: its ThruSource plays that input (the synth's audio) as a THRU track's
+// plays its SOURCE, while its notes go to the sink.
 #pragma once
 
 #include "engine/Block.h"
@@ -70,6 +72,9 @@ public:
     void forgetHeld(int track) noexcept { heldPrints_[idx(track)].clear(); }
     int heldNotes(int track) const noexcept { return heldPrints_[idx(track)].count; } // what UNFREEZE would play on
     void setInput(int track, int inputCode) noexcept override;
+    // External Synth AUDIO IN (model/InputCodes.h kSynthInput*): on an AS-1 track, OFF is silent, else the input
+    // plays (a 2 ms fade in or out, a crossfade between inputs, as THRU SOURCE changes).
+    void setSynthInput(int track, int mode) noexcept override;
     // 2000 MODE (project.mode2000): every SAMPLE track's voice reads a repitched sample by linear interpolation
     // instead of Hermite, from its next note (a sounding note keeps the reader it started with), and its notes play
     // the 2000 amp envelope (AmpEnvelopeBank.h) from the next one on.
@@ -113,6 +118,7 @@ private:
     // for its frame and velocity), each on its own id, key and channel. False = none.
     bool endPluginNotes(int track, std::int32_t owner, notes::NoteEvent end, InstrumentSource& inst) noexcept;
     void forgetPluginNotes(int track) noexcept;
+    void routeThru(int track) noexcept; // the ThruSource's input and whether it plays, from the type and inputs
     void toInstrument(int track, InstrumentSource& inst, const notes::NoteEvent& e) noexcept; // or held back (handOver)
     void chase(int track) noexcept; // the notes held for UNFREEZE onto the track's plug-in, at the handover's frame
     void handOverNow(int track) noexcept; // the top's first note, or finishHandovers: the held notes first
@@ -185,6 +191,8 @@ private:
     mod::AmpEnvelopeBank envelopes_;
     std::array<SampleInstrument, kTracks> sample_;
     std::array<ThruSource, kTracks> thru_ {};
+    std::array<std::uint8_t, kTracks> thruCode_ {};  // THRU SOURCE (model/InputCodes.h code)
+    std::array<std::uint8_t, kTracks> synthInput_ {}; // External Synth AUDIO IN (kSynthInput*)
     std::array<notes::TrackType, kTracks> types_ {};
     std::array<notes::NoteSink*, kTracks> noteSinks_ {};
     std::array<InstrumentSource*, kTracks> instruments_ {};

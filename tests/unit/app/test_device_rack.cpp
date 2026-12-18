@@ -16,6 +16,7 @@
 #include <cmath>
 #include <filesystem>
 #include <initializer_list>
+#include <memory>
 #include <utility>
 
 TEST_CASE("stock inserts open directly as ordered track devices", "[app][device-rack]")
@@ -852,4 +853,47 @@ TEST_CASE("TRACK MENU's chain follows a swipe from where it became one, and a dr
         CHECK(view()->trackOrder[0] == FxSlot::Fx3);
         CHECK(view()->trackOrder[1] == FxSlot::Fx1);
     }
+}
+
+TEST_CASE("an External Synth track's DEVICE CHAIN opens its own inserts", "[app][device-rack][synthInput]")
+{
+    using base::FxSlot;
+    using model::EffectType;
+    auto project = std::make_unique<model::Project>(edit::CommandBus {}.project());
+    auto& synth = project->scenes[0].tracks[0];
+    synth.type = model::TrackType::As1;
+    synth.insertFx[0].type = EffectType::PlateReverb;
+    synth.insertFx[1].type = EffectType::Chorus;
+    edit::CommandBus bus(std::move(project));
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    double now = 1000;
+    gui::DrawList dl;
+    const auto draw = [&] {
+        now += 300;
+        dl.clear();
+        shell.frame(dl, now);
+    };
+    const auto tap = [&](float x, float y) {
+        const int px = static_cast<int>(std::lround(x / gui::touch::kToCanvas));
+        const int py = static_cast<int>(std::lround(y / gui::touch::kToCanvas));
+        host.touch({hal::TouchEvent::Kind::Down, px, py}, ++now);
+        host.touch({hal::TouchEvent::Kind::Up, px, py}, ++now);
+        draw();
+    };
+    REQUIRE(shell.open("track.menu"));
+    draw();
+    const auto drew = [&](std::string_view label) {
+        return std::ranges::any_of(dl.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && dl.textOf(cmd) == label;
+        });
+    };
+    CHECK(drew("DEVICE CHAIN"));
+    tap(703, 382); // the second device: the chain holds three, beside the CC1-CC4 tiles
+    REQUIRE(shell.current().id == "track.rack");
+    CHECK(shell.state().rackSlot == FxSlot::Fx2);
+    CHECK(drew("TRACK 01  \xC2\xB7  DEVICE 2"));
+    shell.back(); // BACK lands on the chain (and leaves no focus behind for the next Track Menu)
+    draw();
+    CHECK(shell.current().id == "track.menu");
 }
