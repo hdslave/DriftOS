@@ -887,10 +887,11 @@ footer p + p{margin-top:8px}
     <div class="gl-top">
       <button type="button" class="gl-play" id="gl-play" aria-pressed="false"><i aria-hidden="true"></i><span>Play</span></button>
       <button type="button" class="gl-btn" id="gl-again" title="Start over from step 1, like a fresh PLAY">Restart</button>
+      <button type="button" class="gl-btn" id="gl-gen" aria-pressed="true" title="GENERATE on or off, like tapping the centre of the wheel">GEN ON</button>
       <span class="gl-readout" id="gl-readout" aria-live="off">STOPPED</span>
     </div>
     <div class="gl-body">
-      <div class="gl-wheel"><canvas id="gl-wheel" width="440" height="440" role="img" aria-label="The cell as a ring of steps. Filled dots are hits; the lime dot is the step playing now."></canvas></div>
+      <div class="gl-wheel"><canvas id="gl-wheel" width="440" height="440" role="img" aria-label="The cell as a ring of steps. Filled dots are hits; the lime dot is the step playing now. Tap or drag the ring to set ROTATE; tap the centre to turn GENERATE on or off."></canvas></div>
       <div class="gl-ctls">
         <label class="gl-ctl gl-sel"><span class="gl-k">CELL</span><select id="gl-cell"><option value="0">EUCLID</option><option value="1">SON</option><option value="2">RUMBA</option><option value="3">BOSSA</option><option value="4">GAHU</option><option value="5">SHIKO</option><option value="6">SOUKOUS</option><option value="7">BEMBE</option><option value="8">FUME-FUME</option><option value="9">TRESILLO</option><option value="10">CINQUILLO</option><option value="11">FOUR FLOOR</option><option value="12">BACKBEAT</option><option value="13">OFFBEAT</option><option value="14">3-3-3-3-4</option><option value="15">RANDOM</option></select></label>
         <label class="gl-ctl"><span class="gl-k">HITS</span><output id="gl-hits-v">5</output><input type="range" id="gl-hits" min="0" max="32" value="5"></label>
@@ -913,14 +914,14 @@ footer p + p{margin-top:8px}
     <div class="gl-scope"><canvas id="gl-scope" width="1000" height="150" role="img" aria-label="The Woggle clock: the stepped random value and the smoothed value that moves the cell, over 32 steps."></canvas>
       <span class="gl-legend"><b class="st">STEPPED</b><b class="wg">WOGGLED</b></span></div>
     <div class="gl-strip" id="gl-strip" role="group" aria-label="Sixteen programmed steps. Tap a step to add or remove it."></div>
-    <figcaption id="genlab-cap"><span class="lab">Try it here</span>This panel runs DriftOS's own GENERATE arithmetic in your browser. With the same settings on a one-bar pattern and SEED 1 to 16, it lands the same hits, velocities and repeats as DriftOS does from PLAY. It was checked step by step against DriftOS's C++ code. It makes no sound. The strip is one bar of programmed steps: tap a step to add or remove it; programmed steps play at velocity 100 here. Bars show what plays and their height shows velocity; the small ticks are BURST repeats.</figcaption>
+    <figcaption id="genlab-cap"><span class="lab">Try it here</span>This panel runs DriftOS's own GENERATE arithmetic in your browser, as it is on main, newer than 0.0.6-alpha. With the same settings on a one-bar pattern with no swing and SEED 1 to 16, it lands the same hits, velocities, repeats and FREE timing as DriftOS does from PLAY. It was checked against DriftOS's C++ code on 2.7 million steps. It makes no sound. As on the SP-16, tap or drag the ring to set ROTATE, and tap the centre or GEN ON to turn GENERATE off and hear the programmed steps alone. The strip is one bar of programmed steps: tap a step to add or remove it; programmed steps play at velocity 100 here. Bars show what plays and their height shows velocity; the small ticks are BURST repeats.</figcaption>
   </figure>
 
   <div class="gen-grid">
     <div class="gen-card">
       <span class="lab">1 · The cell</span>
       <h4>EUCLID spreads HITS over LENGTH</h4>
-      <p>The hits fall as evenly as the pair allows, and the first always lands on step 1: five in 16 gives steps 1, 5, 8, 11 and 14. LENGTH 0 reads LOOP and follows the track's own loop. ROTATE turns the cell; tap or drag the ring to turn it by hand. A cell shorter than the loop simply repeats.</p>
+      <p>The hits fall as evenly as the pair allows, and the first always lands on step 1: five in 16 gives steps 1, 5, 8, 11 and 14. LENGTH 0 reads LOOP and follows the track's own loop. ROTATE turns the cell; tap or drag the ring to set it by hand, and tap the centre to turn GENERATE on or off. A cell shorter than the loop simply repeats.</p>
     </div>
     <div class="gen-card">
       <span class="lab">2 · ZULARIC</span>
@@ -945,7 +946,7 @@ footer p + p{margin-top:8px}
       <span class="lab">5 · WOGGLE CLOCK MOD</span>
       <h4>A clocked random voltage moves the cell</h4>
       <p>Every RATE, from 1/16 to 4 BARS, a new random value is drawn. SMOOTH glides from the last value to the new one over that share of the clock (0 jumps straight there, 100 glides the whole way), and DISTURB mixes in a second random kick that glides the same way. Above SMOOTH 0 the value never jumps: it moves a little on every step. WOGGLE sets how far the result reaches: at 100, the hit count moves by up to a quarter of the cell and the rotation by up to half of it, and the hits GENERATE adds swing in velocity from 40 to 127. At 0 the cell stands still and its added hits play at 100.</p>
-      <p>The jacks beside the scope patch WOGGLE to HITS, ROTATE and SLIDE, in any mix; a new GENERATE starts with HITS and ROTATE. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at. A FREE hit plays to 1/960 of a step and keeps the swing of the step it left, so it glides past its neighbours; WRITE STEPS saves it to the nearest 1/48, the finest a step stores.</p>
+      <p>The jacks beside the scope patch WOGGLE to HITS, ROTATE and SLIDE, in any mix; a new GENERATE starts with HITS and ROTATE. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at. A FREE hit plays to 1/960 of a step and keeps the swing of the step it left, so it glides past its neighbours; WRITE STEPS saves it to the nearest 1/48, the finest a step stores. The jacks, INPUT, SLIDE and this glide are in builds from main, after 0.0.6-alpha; in 0.0.6-alpha WOGGLE always moves HITS and ROTATE.</p>
     </div>
     <div class="gen-card">
       <span class="lab">6 · BURST</span>
@@ -1506,7 +1507,7 @@ footer p + p{margin-top:8px}
     <h3>Where these facts come from</h3>
     <ul>
       <li>DriftOS side: the <a href="https://github.com/hdslave/DriftOS/tree/79163cce68d1a0815bbae32a6471b5b6b7c8c0aa">source at <code>79163cc</code></a> and the <a href="https://github.com/hdslave/DriftOS/releases/tag/v0.0.5-alpha">0.0.5-alpha release assets</a>, checked 14 December 2026.</li>
-      <li>GENERATE, in depth: the <a href="https://github.com/hdslave/DriftOS/tree/051174a7">source at <code>051174a</code></a> (Generative.h, model/Generative.h, GenerateScreen.cpp and <code>Sequencer::generateStep</code>), checked 16 December 2026. That code is unchanged since 0.0.6-alpha. The panel's arithmetic was compared step by step with the C++ on eleven settings, LINK included.</li>
+      <li>GENERATE, in depth: the <a href="https://github.com/hdslave/DriftOS/tree/995c45d0">source at <code>995c45d</code></a> (Generative.h, model/Generative.h, GenerateScreen.cpp and <code>Sequencer::generateStep</code>), checked 18 December 2026. It includes the WOGGLE patch, INPUT, SLIDE, SMOOTH's glide and FREE SLIDE in 1/960 step, which came after 0.0.6-alpha. The panel's arithmetic was compared with the C++ on 2.7 million steps across random settings, every CELL, PART, ROUTE, RATE, patch and SEED, LINK included, and matched on every hit, velocity, burst, FREE offset and swing source.</li>
       <li>Stock side: DriftOS's stock import and export code, Pioneer DJ's operating instructions and <a href="https://www.pioneerdj.com/-/media/pioneerdj/downloads/firmwares/productions/toraiz-sp-16/tsp-16_addendum_ver160_en.pdf">firmware 1.60 operating instructions addendum</a>.</li>
       <li>Smaller changes: the same source code, and freesp16's list of what is <a href="https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx">new compared to the stock software</a>.</li>
       <li>Chapter 02 uses images from the DriftOS repository. The TRACK MENU screenshot in chapter 04 comes from the DriftOS software renderer at <code>5d607b45</code> with a test project. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.</li>
@@ -1912,7 +1913,7 @@ var Gen = (function () {
     return l;
   }
   function decide(s, stored, phase, span, c, seed, starts, half) {
-    var d = { play: false, bare: false, hit: false, velocity: 100, ratchet: 0, burst: 0, offset: 0 };
+    var d = { play: false, bare: false, hit: false, velocity: 100, ratchet: 0, burst: 0, offset: 0, from: 0 };
     if (!s.enabled) { d.play = stored; return d; }
     var l = landAt(s, s.part, phase, span, c, seed, starts, half), w = l.chaos, hit = l.hit;
     d.hit = hit; d.velocity = w.velocity;
@@ -1922,7 +1923,8 @@ var Gen = (function () {
     else { d.play = hit; d.bare = hit && !stored; }
     if (d.bare && w.burstRatchet >= 2) d.ratchet = w.burstRatchet;
     // A FREE hit carries its timing (1/960 step) to the note it plays. Under ADD a programmed step keeps its own.
-    if (hit && d.play && (s.route !== 2 || d.bare)) d.offset = l.offset;
+    // Only a FREE hit keeps the swing of the step it started on (from, in steps); a GRID hit plays as its new step.
+    if (hit && d.play && (s.route !== 2 || d.bare)) { d.offset = l.offset; if (s.slide === 1) d.from = l.from; }
     return d;
   }
   return { RATES: RATES, RHYTHMS: RHYTHMS, RANDOM: RANDOM, woggleAt: woggleAt, cellSteps: cellSteps, cellHit: cellHit,
@@ -2001,6 +2003,8 @@ var Gen = (function () {
   function sign(v) { return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v); }
   // A slide in steps: whole on GRID, to a hundredth on FREE (it counts 1/960 step).
   function slideText(v) { return spec.slide === 1 ? (v > 0 ? "+" : v < 0 ? "−" : "±") + (Math.abs(v) / Gen.UNITS).toFixed(2) : sign(v / Gen.UNITS); }
+  // A FREE hit's timing in the unit's OFF SET (1/48 step), to the 1/960 step it plays at; WRITE STEPS rounds it.
+  function offsetText(v) { var a = +(Math.abs(v) / (Gen.UNITS / 48)).toFixed(2); return (v > 0 ? "+" : v < 0 ? "−" : "±") + a; }
   function say(r) {
     var w = "";
     if (spec.woggle > 0) {
@@ -2010,8 +2014,8 @@ var Gen = (function () {
       if (w) w = " ·" + w;
     }
     var d = r.d, rep = d.ratchet || 0;
-    readout.textContent = "STEP " + ("0" + (r.step % BAR + 1)).slice(-2) + w + (d.play ? " · VEL " + velOf(d) : " · REST") +
-      (d.play && d.offset ? " · OFF SET " + sign(d.offset) : "") + (rep ? " · ×" + rep : "");
+    readout.textContent = (spec.enabled ? "" : "GEN OFF · ") + "STEP " + ("0" + (r.step % BAR + 1)).slice(-2) + (spec.enabled ? w : "") + (d.play ? " · VEL " + velOf(d) : " · REST") +
+      (d.play && d.offset ? " · OFF SET " + offsetText(d.offset) : "") + (rep ? " · ×" + rep : "");
   }
   var padWas = [];
   function drawStrip() {
@@ -2101,6 +2105,7 @@ var Gen = (function () {
     x.fillText(name, cx, cy - 10);
     x.fillStyle = C.muted; x.font = "400 11px " + (css.getPropertyValue("--label").trim() || "monospace");
     x.fillText(spec.cell === Gen.RANDOM ? c.hits + " IN " + steps + " ODDS" : (pts.length + " / " + steps) + " · " + ["BODY", "ECHO", "GHOST", "HALF"][spec.part], cx, cy + 12);
+    if (!spec.enabled) { x.fillStyle = C.lime; x.fillText("GEN OFF · TAP", cx, cy + 30); }
   }
   function drawScope() {
     var x = sx, W = x.W, H = x.H, pad = 14, top = 28, bot = H - 26, mid = (top + bot) / 2, amp = (bot - top) / 2;
@@ -2158,7 +2163,8 @@ var Gen = (function () {
   bindRange("gl-hits", "hits"); bindRange("gl-length", "length"); bindRange("gl-rotate", "rotate");
   bindRange("gl-woggle", "woggle"); bindRange("gl-smooth", "smooth"); bindRange("gl-disturb", "disturb"); bindRange("gl-burst", "burst");
   [["gl-cell", "cell"], ["gl-rate", "rate"], ["gl-seed", "seed"]].forEach(function (p) {
-    var el = $(p[0]); el.addEventListener("change", function () { spec[p[1]] = +el.value; if (p[1] === "seed") restart(); syncCell(); refresh(); });
+    // As on the SP-16, a new SEED takes over where the playhead is; Restart hears it from the top, like a fresh PLAY.
+    var el = $(p[0]); el.addEventListener("change", function () { spec[p[1]] = +el.value; syncCell(); refresh(); });
   });
   // The lab starts on SEED 01 so the first look repeats exactly; LINK draws anew on every start.
   $("gl-seed").value = "1";
@@ -2185,19 +2191,32 @@ var Gen = (function () {
   });
   function syncPatch() { $("gl-slide").style.opacity = spec.dest & 4 ? "" : ".45"; }
   syncPatch();
-  // The ring: tap to turn the cell one step, drag to turn it by hand, as on the SP-16.
+  // GEN ON / OFF: off, the steps play as programmed and the wheel keeps showing the cell, as on the SP-16.
+  var genBtn = $("gl-gen");
+  function setGen(on) { spec.enabled = on; genBtn.setAttribute("aria-pressed", String(on)); genBtn.textContent = on ? "GEN ON" : "GEN OFF"; refresh(); }
+  genBtn.addEventListener("click", function () { setGen(!spec.enabled); });
+  // The ring, as on the SP-16: a touch on the ring sets ROTATE to the step under it and a drag keeps following the
+  // finger; a tap in the centre turns GENERATE on or off. The cell's step count is kept for the whole gesture.
   var drag = null;
-  function angleOf(e) { var r = wheel.getBoundingClientRect(); return Math.atan2(e.clientY - r.top - r.height / 2, e.clientX - r.left - r.width / 2); }
-  function setRotate(v) { var max = 31; v = ((v % (max + 1)) + max + 1) % (max + 1); spec.rotate = v; $("gl-rotate").value = v; $("gl-rotate-v").textContent = v; refresh(); }
-  wheel.addEventListener("pointerdown", function (e) { drag = { a: angleOf(e), rot: spec.rotate, moved: false }; wheel.setPointerCapture(e.pointerId); });
-  wheel.addEventListener("pointermove", function (e) {
-    if (!drag) return;
-    var d = angleOf(e) - drag.a; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
-    var s = Math.round(d / (2 * Math.PI) * n());
-    if (s !== 0) drag.moved = true;
-    if (drag.moved) setRotate(drag.rot + s);
+  function polar(e) {
+    var r = wheel.getBoundingClientRect(), dx = (e.clientX - r.left) / r.width - 0.5, dy = (e.clientY - r.top) / r.height - 0.5;
+    var a = Math.atan2(dy, dx) + Math.PI / 2; if (a < 0) a += 2 * Math.PI;
+    return { dist: Math.sqrt(dx * dx + dy * dy) / 0.4, a: a }; // dist in ring radii
+  }
+  function setRotate(v) { spec.rotate = v; $("gl-rotate").value = v; $("gl-rotate-v").textContent = v; refresh(); }
+  function rotateTo(e) {
+    var q = polar(e); if (q.dist <= 0.5 || q.dist > 1.25) return;
+    var step = Math.round(q.a / (2 * Math.PI) * drag) % drag;
+    if (step !== spec.rotate) setRotate(Math.min(31, step));
+  }
+  wheel.addEventListener("pointerdown", function (e) {
+    var q = polar(e);
+    if (q.dist <= 0.5) { setGen(!spec.enabled); return; }
+    if (q.dist > 1.25) return;
+    drag = Math.max(1, Math.min(32, n())); wheel.setPointerCapture(e.pointerId); rotateTo(e);
   });
-  wheel.addEventListener("pointerup", function () { if (drag && !drag.moved) setRotate(spec.rotate + 1); drag = null; });
+  wheel.addEventListener("pointermove", function (e) { if (drag) rotateTo(e); });
+  wheel.addEventListener("pointerup", function () { drag = null; });
   wheel.addEventListener("pointercancel", function () { drag = null; });
   syncCell(); preview(); draw();
 })();
