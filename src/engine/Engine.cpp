@@ -517,7 +517,7 @@ double Engine::nextSyncLead(int frames) const noexcept
 void Engine::process(const AudioIO& io) noexcept
 {
     syncLead_ = nextSyncLead(io.frames);
-    midi_.beginPeriod(framesOut_, io.timeNs, io.frames, io.outputLatencyFrames, syncLead_);
+    midi_.beginPeriod(framesOut_, io.timeNs, io.frames, io.outputLatencyFrames, syncLead_, io.discontinuity);
     framesOut_ += io.frames > 0 ? io.frames : 0;
     const int numIn = std::min(io.numIn, kInputs);
     const int numOut = std::min(io.numOut, kOutputs);

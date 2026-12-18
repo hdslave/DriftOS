@@ -94,6 +94,8 @@ struct AudioIO
     std::uint64_t periodIndex = 0;         // periods since start
     std::int64_t wakeNs = 0;               // monotonic time the period thread woke for this period (DLL input)
     bool filterTransportHealthy = true;    // internal codec send and return completed their I/O
+    bool discontinuity = false;            // the device lost time before this period (an xrun recovered): the
+                                           // frame ↔ time mapping (MIDI timing) re-anchors on it
 };
 
 class AudioCallback

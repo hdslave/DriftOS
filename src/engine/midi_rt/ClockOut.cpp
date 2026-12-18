@@ -26,7 +26,7 @@ void ClockOut::process(const BlockContext& ctx, const ClockOutSettings& s, std::
         sendAll(ports, 0xF2, static_cast<std::uint8_t>(v & 127), static_cast<std::uint8_t>(v >> 7), 3, t, out);
     };
     if ((ctx.stoppedThisBlock || edges.restarted) && s.startStop)
-        sendAll(ports, 0xFC, 0, 0, 1, blockStart, out);
+        sendAll(ports, 0xFC, 0, 0, 1, blockStart - (edges.restarted ? 0 : edges.stopBack), out);
     if (ctx.playing)
     {
         const double p0 = ctx.ppqStart, p1 = ctx.ppqEnd;

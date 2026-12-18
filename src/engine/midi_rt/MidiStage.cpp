@@ -175,11 +175,11 @@ const TxTrack& MidiStage::track(int scene, int t) const noexcept
     return tracks_[static_cast<std::size_t>(scene & (base::kScenes - 1))][static_cast<std::size_t>(t & kTracksMask)];
 }
 
-void MidiStage::beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames,
-                            double syncLeadFrames) noexcept
+void MidiStage::beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames, double syncLeadFrames,
+                            bool discontinuity) noexcept
 {
     syncLead_ = syncLeadFrames > 0.0 ? syncLeadFrames : 0.0;
-    clock_.period(frame, timeNs, frames, leadFrames, syncLead_);
+    clock_.period(frame, timeNs, frames, leadFrames, syncLead_, discontinuity);
     hub_.publishAnchor(clock_.anchor());
 }
 
@@ -217,10 +217,16 @@ void MidiStage::correction(void* self, double ppq, double& bpm, double& phase, d
 void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed) noexcept
 {
     auto& tr = engine_->transport().transport();
-    // NUDGE while following (FW setMidiNudgeOnUp/Down): a persistent offset of the phase, cleared by RESET.
+    // NUDGE while following (FW setMidiNudgeOnUp/Down): a persistent offset of the phase, cleared by RESET. While held,
+    // its rate goes straight to the transport (fed forward, whatever the amount: the steer only takes out the rest).
     const double qpfNow = bpm / (60.0 * sampleRate_);
+    const double feed = tr.nudge() != 0 ? tr.nudge() * static_cast<double>(tr.nudgeAmount()) : 0.0;
     if (tr.nudge() != 0)
-        nudgeOffset_ += tr.nudge() * static_cast<double>(tr.nudgeAmount()) * qpfNow * kBlockFrames;
+    {
+        const double step = feed * qpfNow * kBlockFrames;
+        nudgeOffset_ += step;
+        nudgeOn_ += step;
+    }
 
     double target = 0.0, tempo = 0.0;
     bool hasPhase = false;
@@ -253,12 +259,31 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
     }
     else
     {
-        if (! following_ || ! follower_.locked() || follower_.lost(blockStart_))
-            return; // SYN-013: the last tempo is kept (the transport keeps its corrected rate)
-        tempo = follower_.tempo();
+        if (! following_ || follower_.lost(blockStart_))
+        {
+            catchUp_ = false; // the clock that comes back is placed afresh (an adopted tick, or a new start)
+            return;           // SYN-013: the last tempo is kept (the transport keeps its corrected rate)
+        }
+        // Before the lock (6 ticks): a run counted from a Start / Continue / SPP whose first ticks agree (a clean
+        // clock that begins with the Start) is followed on them already, so a project tempo far from the master's
+        // does not run ahead or behind until the lock. Ticks that disagree (a jittery clock) wait for the lock, on
+        // the tempo those gave, unsteered (else the project tempo).
+        const bool locked = follower_.locked();
+        const double early = locked || ! follower_.positionKnown() ? 0.0 : follower_.earlyTempo();
+        if (! locked && ! (early > 0.0))
+        {
+            if (earlyBpm_ > 0.0)
+            {
+                bpm = earlyBpm_ * (1.0 + feed);
+                followed = earlyBpm_;
+            }
+            return;
+        }
+        tempo = locked ? follower_.tempo() : early;
+        earlyBpm_ = locked ? 0.0 : early;
         if (! (tempo > 0.0))
             return;
-        if (! follower_.hasPosition() && ! follower_.positionPending() && pendingStart_ == Pending::None)
+        if (locked && ! follower_.hasPosition() && ! follower_.positionPending() && pendingStart_ == Pending::None)
         {
             // No Start / SPP placed the clock (sync switched on while playing, the clock back after a loss): the
             // transport keeps its bars and locks onto the nearest tick.
@@ -267,39 +292,62 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
             // tick off when the lead is over half a tick).
             const double ppf = tempo / (60.0 * sampleRate_);
             followLeadOn_ = followLead_;
-            follower_.adoptPosition(ppq - nudgeOffset_ + (follower_.lastTickTime() - static_cast<double>(blockStart_) -
-                                                          syncLead_ - followLeadOn_) *
-                                                             ppf);
+            nudgeOn_ = nudgeOffset_;
+            follower_.adoptPosition(
+                ppq - nudgeOn_ +
+                (follower_.lastTickTime() - static_cast<double>(blockStart_) - syncLead_ - followLeadOn_) * ppf);
         }
-        if (follower_.hasPosition())
+        // A Start / Continue that began ahead of its tick (startEarly) waits for it: the position is the tick's.
+        if (! earlyStart_ && (locked ? follower_.hasPosition() : follower_.positionKnown()))
         {
             // The sync lead: the master leaves later than it is rendered (the analog filter loop on MASTER), so the
             // render runs that far ahead of the clock and is heard where it would be heard without the loop.
             // The device's lead too (followLead_): the ticks sit at arrival + input latency, the render is heard the
-            // output lead later. Brought in gradually after a start (followLeadOn_), so it is steered, never jumped.
+            // output lead later. Brought in gradually after a start (followLeadOn_), so it is steered, never jumped;
+            // the NUDGE offset likewise (nudgeOn_; while the button is held it moves with it).
             const double slew = kFollowLeadSlew * kBlockFrames;
             followLeadOn_ += std::clamp(followLead_ - followLeadOn_, -slew, slew);
-            target = follower_.ppqAt(static_cast<double>(blockStart_) + syncLead_ + followLeadOn_) + nudgeOffset_;
+            if (tr.nudge() == 0)
+            {
+                const double qslew = slew * tempo / (60.0 * sampleRate_);
+                nudgeOn_ += std::clamp(nudgeOffset_ - nudgeOn_, -qslew, qslew);
+            }
+            target = follower_.ppqAt(static_cast<double>(blockStart_) + syncLead_ + followLeadOn_) + nudgeOn_;
             hasPhase = true;
         }
     }
-    double b = tempo;
+    double b = tempo * (1.0 + feed);
     if (hasPhase)
     {
         const double err = target - ppq; // quarters
-        if (std::fabs(err) > (audio ? kAudioJump : 0.5 / 24.0))
-            phase = err; // far off (SPP, a lost stretch of clock): jump onto the clock
+        const double tick = 1.0 / base::kPpqn;
+        const double qpf = tempo / (60.0 * sampleRate_);
+        double maxSteer = audio ? kAudioMaxSteer : kMaxSteer;
+        bool jump = false;
+        if (audio)
+            jump = std::fabs(err) > kAudioJump;
+        else if (std::fabs(err) > 0.5 * tick)
+        {
+            // Far off: an SPP's new position, a lost tick or stretch of clock, is jumped onto. The few ticks a start
+            // before the lock left are steered at up to kCatchUpSteer: no step skipped or played twice, no clock-out
+            // tick doubled or dropped.
+            jump = positionJump_ || ! catchUp_ || std::fabs(err) > kCatchUpTicks * tick;
+            maxSteer = kCatchUpSteer;
+        }
+        else if (follower_.locked())
+            catchUp_ = false; // on the locked clock: from here on, it is followed as it counts
+        positionJump_ = false;
+        if (jump)
+            phase = err; // jump onto the clock
         else
         {
-            const double qpf = tempo / (60.0 * sampleRate_);
-            const double maxSteer = audio ? kAudioMaxSteer : kMaxSteer;
             double steer = err / (qpf * (audio ? kAudioSteerFrames : kSteerFrames));
             steer = steer > maxSteer ? maxSteer : (steer < -maxSteer ? -maxSteer : steer);
-            b = tempo * (1.0 + steer);
+            b = tempo * (1.0 + feed + steer);
         }
     }
     bpm = b;
-    followed = tempo; // the bars' tempo (Transport::barBpm): the steer is left out
+    followed = tempo; // the bars' tempo (Transport::barBpm): the steer and the NUDGE are left out
 }
 
 const BeatGrid& MidiStage::activeGrid() const noexcept

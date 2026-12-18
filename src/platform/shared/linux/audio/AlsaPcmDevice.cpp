@@ -398,6 +398,7 @@ bool AlsaPcmDevice::writePeriod(const void* data) noexcept
         if (n == -EPIPE || n == -ESTRPIPE)
         {
             xruns_.fetch_add(1, std::memory_order_relaxed);
+            discontinuity_ = true;
             if (snd_pcm_recover(playback_->pcm, static_cast<int>(n), 1) < 0)
                 return false;
             prefill();
@@ -429,6 +430,7 @@ bool AlsaPcmDevice::readPeriod() noexcept
         if (n == -EPIPE || n == -ESTRPIPE)
         {
             xruns_.fetch_add(1, std::memory_order_relaxed);
+            discontinuity_ = true;
             if (snd_pcm_recover(capture_->pcm, static_cast<int>(n), 1) < 0)
                 return false;
             snd_pcm_start(capture_->pcm);
@@ -456,7 +458,10 @@ void AlsaPcmDevice::run() noexcept
             fromInterleaved(inBytes_.data(), capture_->format, capture_->channels, buffers_);
         }
         const auto woke = base::os::monotonicNs();
-        callback_->process(buffers_.io(index++, woke));
+        auto io = buffers_.io(index++, woke);
+        io.discontinuity = discontinuity_;
+        discontinuity_ = false;
+        callback_->process(io);
         toInterleaved(buffers_, playback_->format, playback_->channels, outBytes_.data());
         const auto spent = base::os::monotonicNs() - woke;
         load_.record(spent, periodNs);

@@ -98,6 +98,7 @@ struct AudioIO
     std::int64_t timeNs = 0;
     int outputLatencyFrames = 0;
     bool filterTransportHealthy = true;
+    bool discontinuity = false; // the device lost time before this period (an xrun): the time anchor re-anchors
 };
 
 // The engine's events to the message thread (lossless as long as the UI drains them; a full queue counts drops).

@@ -1,5 +1,7 @@
 #include "midi/Writer.h"
 
+#include <algorithm>
+
 namespace midi
 {
 using engine::midi_rt::OutClass;
@@ -140,8 +142,27 @@ bool Writer::push(const engine::midi_rt::MidiOutEvent& e, const engine::midi_rt:
 {
     if (e.size < 1 || e.size > 3)
         return false;
-    return insert({a.deadlineNs(e) + config_.offsetNs, seq_++, static_cast<std::uint8_t>(e.cls()), e.order(), e.size,
-                   e.bytes});
+    const Entry en{
+        a.deadlineNs(e) + config_.offsetNs, seq_++, static_cast<std::uint8_t>(e.cls()), e.order(), e.size, e.bytes};
+    if (e.bytes[0] == 0xFC)
+    {
+        // A Stop drops the unit's own ticks still waiting at or after it: a followed master's Stop is stamped where
+        // it was heard, and what the unit rendered past it (up to the device's lead) the master never sent.
+        int kept = 0;
+        for (int i = 0; i < size_; ++i)
+        {
+            const Entry& w = heap_[static_cast<std::size_t>(i)];
+            if (! (w.bytes[0] == 0xF8 && w.order != kMergedOrder && w.deadline >= en.deadline))
+                heap_[static_cast<std::size_t>(kept++)] = w;
+        }
+        if (kept != size_)
+        {
+            size_ = kept;
+            const auto later = [](const Entry& x, const Entry& y) { return before(y, x); }; // the earliest on top
+            std::make_heap(heap_.begin(), heap_.begin() + size_, later);
+        }
+    }
+    return insert(en);
 }
 
 bool Writer::pushAt(std::int64_t deadlineNs, std::span<const std::uint8_t> bytes) noexcept
