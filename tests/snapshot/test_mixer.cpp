@@ -585,3 +585,62 @@ TEST_CASE("snapshot.mixer: only the selected strip's fader is drawn armed, in ev
     snapshot::writePpm(snapshot::render(fx.settle()),
                        std::string(APP_ARTIFACT_DIR) + "/" + theme + "-mixer-armed-fader.ppm");
 }
+
+TEST_CASE("snapshot.mixer_output: the fader moves by the finger's travel past the slop, from where it was", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("mixer.output"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    const auto scope = state.trackScope(2);
+    fx.values.set("track.volume", scope, 64);
+    fx.shell->selectTrack(2);
+    const auto marker = [](int v)
+    {
+        return gui::meterY(gui::screens::volumeDb(static_cast<float>(v)), gui::ChannelStrip::kMeterTop,
+                           gui::ChannelStrip::kMeterBottom, gui::ChannelStrip::kMeterTopDb);
+    };
+    const auto r = gui::ChannelStrip::meterRect(2);
+    const float cx = r.x + r.w / 2, y0 = r.bottom() - 4; // far below the marker: it does not jump there
+    const float y1 = y0 - gui::screens::FaderTouch::kSlop - (marker(64) - marker(80));
+    touch(cx, y0, gui::touch::kDown);
+    touch(cx, y1, gui::touch::kDrag);
+    touch(cx, 0, gui::touch::kUp);
+    // The touchscreen's pixels are 1.6 canvas units, and near 80 a step is about one: read the travel as it arrived.
+    const auto q = [](float y) { return std::round(y / gui::touch::kToCanvas) * gui::touch::kToCanvas; };
+    const int expected = gui::screens::volumeIndexAtY(marker(64) + q(y1) - q(y0) + gui::screens::FaderTouch::kSlop);
+    CHECK(expected >= 78);
+    CHECK(expected <= 82);
+    CHECK(fx.values.get("track.volume", scope) == expected);
+}
+
+TEST_CASE("snapshot.mixer: past a fader's end, turning back moves it at once", "[snapshot]")
+{
+    const char* screen = GENERATE("mixer", "mixer.output");
+    CAPTURE(screen);
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open(screen));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    const auto scope = state.trackScope(4);
+    fx.values.set("track.volume", scope, 120);
+    fx.shell->selectTrack(4);
+    const bool wide = std::string_view(screen) == "mixer";
+    const auto r = gui::ChannelStrip::mixerLayout(4, wide, wide).meter;
+    const float cx = r.x + r.w / 2, mid = r.y + r.h / 2;
+    touch(cx, mid, gui::touch::kDown);
+    touch(cx, mid - r.h, gui::touch::kDrag); // far past the top
+    CHECK(fx.values.get("track.volume", scope) == 127);
+    touch(cx, mid - r.h + 20, gui::touch::kDrag); // 20 back down comes off the top straight away
+    touch(cx, mid - r.h + 20, gui::touch::kUp);
+    CHECK(fx.values.get("track.volume", scope) < 127);
+    // The same at the bottom.
+    touch(cx, mid, gui::touch::kDown);
+    touch(cx, mid + 2 * r.h, gui::touch::kDrag);
+    CHECK(fx.values.get("track.volume", scope) == 0);
+    touch(cx, mid + 2 * r.h - 40, gui::touch::kDrag);
+    touch(cx, mid + 2 * r.h - 40, gui::touch::kUp);
+    CHECK(fx.values.get("track.volume", scope) > 0);
+}

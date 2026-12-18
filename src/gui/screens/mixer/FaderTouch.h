@@ -5,6 +5,7 @@
 // finger, and a tap or a resting finger changes nothing. This keeps a stray touch from changing the mix.
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -26,8 +27,10 @@ public:
         faderY_ = faderY;
     }
     // The y to set the fader from for a drag to y, or none while the finger is still within kSlop of where it went
-    // down (or no fader is held). Once past kSlop the fader follows every move, back through the start too.
-    std::optional<float> drag(float y) noexcept
+    // down (or no fader is held). Once past kSlop the fader follows every move, back through the start too. top and
+    // bottom are the y of the fader's ends: a finger dragged past an end holds the fader there, and turning back moves
+    // it at once (no dead travel to come back through).
+    std::optional<float> drag(float y, float top, float bottom) noexcept
     {
         if (track_ == 0)
             return std::nullopt;
@@ -39,7 +42,10 @@ public:
             moving_ = true;
             downY_ += dy > 0 ? kSlop : -kSlop; // the travel counts from the edge of the slop
         }
-        return faderY_ + (y - downY_);
+        const float target = faderY_ + (y - downY_);
+        const float held = std::clamp(target, std::min(top, bottom), std::max(top, bottom));
+        downY_ += target - held; // re-anchor at the end the finger went past
+        return held;
     }
     void end() noexcept { track_ = 0; }
     int track() const noexcept { return track_; }

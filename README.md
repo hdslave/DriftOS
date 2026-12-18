@@ -611,8 +611,8 @@ In all four themes, tap a Mixer track number to mute it. Hold the number or tap 
 
 A Mixer fader takes two touches. The first touch on a track's fader only selects the track. Once it is selected,
 touch and drag its fader to change the volume. The fader moves by how far you drag, from where it was, so a tap
-never changes the level. The selected track's fader has an accent line and pointer. OUTPUT SETTING's faders work the
-same way. The VOLUME encoder is unchanged.
+never changes the level. On MIXER the selected track's fader has an accent line and pointer. OUTPUT SETTING's faders
+take touches the same way, and its selected strip keeps its usual outline. The VOLUME encoder is unchanged.
 
 The DRIFTOS backdrop and app icon are licensed under AGPL-3.0-only. See [LICENSING.md](LICENSING.md).
 

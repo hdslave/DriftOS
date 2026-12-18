@@ -720,7 +720,9 @@ private:
         }
         if (e.value == touch::kDrag && fader_.track() > 0)
         {
-            if (const auto fy = fader_.drag(y))
+            const auto meter = ChannelStrip::mixerLayout(fader_.track(), true, true).meter;
+            const float inset = Meter::kClassicFaderInset;
+            if (const auto fy = fader_.drag(y, meter.y + inset, meter.bottom() - inset))
                 setFaderFromY(fader_.track(), *fy);
             return true;
         }

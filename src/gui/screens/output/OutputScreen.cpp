@@ -381,7 +381,7 @@ private:
         }
         if (e.value == touch::kDrag && fader_.track() > 0)
         {
-            if (const auto fy = fader_.drag(y))
+            if (const auto fy = fader_.drag(y, markerY(127), markerY(0)))
                 setFaderFromY(fader_.track(), *fy);
             return true;
         }
@@ -402,13 +402,16 @@ private:
             else if (contains(ChannelStrip::meterRect(t), x, y) && wasSelected)
             {
                 // The selected track's fader: a drag moves it from its marker (UID-561). Another track's only selects.
-                const float volume = trackParam(*host_, "track.volume", t, 100);
-                fader_.begin(t, y, meterY(volumeDb(volume), ChannelStrip::kMeterTop, ChannelStrip::kMeterBottom,
-                                          ChannelStrip::kMeterTopDb));
+                fader_.begin(t, y, markerY(trackParam(*host_, "track.volume", t, 100)));
             }
             return true;
         }
         return false;
+    }
+    // The y of the fader marker for a 0–127 volume (volumeIndexAtY reads it back).
+    static float markerY(float volume) noexcept
+    {
+        return meterY(volumeDb(volume), ChannelStrip::kMeterTop, ChannelStrip::kMeterBottom, ChannelStrip::kMeterTopDb);
     }
     void setFaderFromY(int t, float y)
     {
