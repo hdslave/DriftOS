@@ -111,6 +111,11 @@ public:
     // live share is full (the note is not played).
     bool pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port, std::uint8_t velocity,
                   int semitones) noexcept;
+    // Where a recording places this block's MIDI IN keys and key-ups, in frames back from their frame (≤ 0): the MIDI
+    // stage sets it every block to its input latency plus the output lead, so a key is recorded where the player heard
+    // the pattern when they pressed it, as a pad is (Engine::heardOffset). 0 = no device clock (tests, offline).
+    void setMidiRecordFrames(std::int32_t frames) noexcept { midiRecordFrames_ = frames < 0 ? frames : 0; }
+    std::int32_t midiRecordFrames() const noexcept { return midiRecordFrames_; }
     // `velocity` is the key-up's release velocity. A PLUGIN track that holds the same key more than once (overlapping
     // strikes) gets one Off per key-up, the oldest strike first; other tracks release every strike of the key. An Off
     // the full block refuses is sent in the next block (the slot stays held until then).
@@ -233,6 +238,7 @@ private:
     static_assert(kMaxHeldMidi <= 64);
     std::uint64_t pressuredMidi_ = 0; // bit per held MIDI note with nonzero pressure
     bool retryMidiOffs_ = false;
+    std::int32_t midiRecordFrames_ = 0; // setMidiRecordFrames
     std::array<std::int32_t, kTracks> latch_ {}; // TOGGLE: the latched note per track
     std::array<NoteEvent, kMaxEvents> events_, applied_;
     int numEvents_ = 0, numApplied_ = 0;

@@ -3,6 +3,7 @@
 #include "engine/bridge/ParamApply.h"
 #include "engine/midi_rt/MidiStage.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace engine::midi_rt
@@ -84,6 +85,17 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
     const TimeAnchor& anchor = clock_.anchor(); // an echo of what we sent: due the output lead + input latency later
     echo_.beginBlock(std::llround(static_cast<double>(anchor.leadNs) / anchor.nsPerFrame) + inputLatency());
     queue_.collect(hub_, clock_, blockStart_, inputLatency());
+    if (engine_ != nullptr)
+    {
+        // A key plays at its arrival + the input latency (rendered), and the player pressed it while hearing the frame
+        // the output lead before its arrival: a recording places it that far back, as Engine::heardOffset places a
+        // pad. No device clock (tests, offline renders): no compensation, as for pads.
+        const bool real = ! clock_.synthetic() && anchor.valid && anchor.nsPerFrame > 0.0;
+        const long long lead = real ? std::llround(static_cast<double>(anchor.leadNs) / anchor.nsPerFrame) : 0;
+        const long long back = real ? inputLatency() + lead : 0;
+        engine_->router().setMidiRecordFrames(
+            static_cast<std::int32_t>(-std::min<long long>(back, engine::Engine::kMaxHeardLag)));
+    }
     // Release only the old input's keys, including notes mirrored to other outputs. A new reader may
     // already have supplied events in this block. Their generation distinguishes them from the old ones.
     for (int p = 0; p < kMaxPorts; ++p)

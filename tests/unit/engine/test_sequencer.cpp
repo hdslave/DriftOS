@@ -202,6 +202,27 @@ TEST_CASE("seq.timing: swing 150 % delays the even steps by half a step, 225 % b
     CHECK(r.seq.swing() == 0.0f);
 }
 
+TEST_CASE("seq.timing: a stock project's SWING 52 % plays the even steps 52/300 of a step late, not 0.52 of a step",
+          "[seq]")
+{
+    // The bug report's groove: an offbeat pattern at the stock unit's SWING 52 %. Release 0.0.6 counted SWING in % of
+    // a step and played it 0.52 step late; the unit plays it 52 / 300 = 0.173 step late (stock 1.60, observed).
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {1, 3, 5, 7})); // lint-ok: steps (the offbeat 16ths)
+    r.seq.setSwing(52);
+    r.clock.play();
+    r.runUntilPpq(2.1);
+    const auto ons = r.of(NoteKind::On, 0);
+    REQUIRE(ons.size() == 4);
+    for (int i = 0; i < 4; ++i)
+    {
+        const double step = 1 + 2 * i; // lint-ok: steps
+        CAPTURE(i);
+        CHECK(ons[static_cast<std::size_t>(i)].frame == frameOf((step + 52.0 / 300.0) * 0.25));
+        CHECK(ons[static_cast<std::size_t>(i)].frame != frameOf((step + 0.52) * 0.25));
+    }
+}
+
 TEST_CASE("seq.timing: OFF SET −47/48 on step 1 fires at the end of the previous pass, never before the first",
           "[seq]")
 {

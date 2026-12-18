@@ -338,6 +338,7 @@ bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t c
     e.channel = channel;
     e.port = port;
     e.semitones = clampSemis(semitones);
+    e.recordFrames = midiRecordFrames_; // recorded where it was heard (setMidiRecordFrames)
     return pushLiveNote(e, -1);
 }
 
@@ -388,6 +389,7 @@ void NoteRouter::releaseMidiNote(HeldMidi& h, int frame, std::uint8_t velocity) 
     e.port = h.port;
     e.semitones = h.semitones;
     e.noteId = h.noteId;
+    e.recordFrames = midiRecordFrames_; // the key-up as heard, as its key was: the recorded length is what was held
     pressuredMidi_ &= ~(std::uint64_t {1} << (&h - heldMidi_.data()));
     if (push(e))
         h = HeldMidi {};
