@@ -428,7 +428,7 @@ private:
             v.drift = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.drift", t, 0))), 0, 100);
             v.clock = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.clock", t, 0))), 0, 1);
             v.freeRate = std::clamp(
-                static_cast<int>(std::lround(trackParam(*host_, "seq.gen.freeRate", t, 10))), 0, 23); // 0.05–20 Hz, 1 Hz
+                static_cast<int>(std::lround(trackParam(*host_, "seq.gen.freeRate", t, 10))), 0, 23); // 1 Hz
             if (const auto* spec = params::find("seq.gen.cell");
                 spec != nullptr && v.cell >= 0 && static_cast<std::size_t>(v.cell) < spec->enumLabels.size())
                 v.cellName = spec->enumLabels[static_cast<std::size_t>(v.cell)];
@@ -967,13 +967,16 @@ private:
         if (v.drift > 0)
         {
             const float driftScale = static_cast<float>(v.drift) / 100.0f;
-            const std::uint32_t driftInk = theme::withOpacity(p.mod, v.enabled ? 0.95f : 0.45f);
+            const std::uint32_t driftInk = theme::withOpacity(p.text1, v.enabled ? 0.85f : 0.40f);
             for (int i = 0; i + 1 < N; ++i)
             {
                 const float xa = x0 + dx * static_cast<float>(i);
                 const float xb = x0 + dx * static_cast<float>(i + 1);
-                const float ya = midY - ampY * driftScale * static_cast<float>(v.traceDrift[static_cast<std::size_t>(i)]) / 1000.0f;
-                const float yb = midY - ampY * driftScale * static_cast<float>(v.traceDrift[static_cast<std::size_t>(i + 1)]) / 1000.0f;
+                const auto yOfDrift = [&](int at) {
+                    const auto val = static_cast<float>(v.traceDrift[static_cast<std::size_t>(at)]);
+                    return midY - ampY * driftScale * val / 1000.0f;
+                };
+                const float ya = yOfDrift(i), yb = yOfDrift(i + 1);
                 drawLine(dl, xa, ya, xb, yb, 1.6f, driftInk);
             }
         }
@@ -996,8 +999,8 @@ private:
         dl.fill({kScope.x + (stepped ? 10.0f : 102.0f), kScope.y + 30, 76, 2}, stepped ? rawInk : liveInk, 1);
         if (v.drift > 0)
         {
-            dl.fill({kScope.x + 202, kScope.y + 18, 6, 6}, p.mod, 3);
-            dl.text(kScope.x + 214, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, p.mod, "DRIFT");
+            dl.fill({kScope.x + 202, kScope.y + 18, 6, 6}, p.text1, 3);
+            dl.text(kScope.x + 214, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, p.text1, "DRIFT");
         }
         char winLbl[20];
         if (v.traceWindowSteps >= base::kStepsPerBar && v.traceWindowSteps % base::kStepsPerBar == 0)
@@ -1101,7 +1104,7 @@ private:
             else
                 std::snprintf(clk, sizeof clk, "CLK %s", kRateNames[std::clamp(v.rate, 0, 5)]);
             dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption,
-                    v.clock == 1 ? p.mod : p.text2, clk);
+                    v.clock == 1 ? p.text1 : p.text2, clk);
         }
     }
 

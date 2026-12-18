@@ -363,7 +363,8 @@ struct SequencePart
         genView.liveSlide = live.slide;
         // DRIFT's voltage now, between steps too: what a step sounding at this moment is timed by.
         const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
-        genView.liveDrift = engine::seq::driftAt(spec, engine::seq::GenClock::at(pos.heard - pos.runStart), seed, starts);
+        const auto heardAt = engine::seq::GenClock::at(pos.heard - pos.runStart);
+        genView.liveDrift = engine::seq::driftAt(spec, heardAt, seed, starts);
         static_assert(gui::screens::GenerateView::kDriftUnits == engine::seq::kGenDriftUnits);
         genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;

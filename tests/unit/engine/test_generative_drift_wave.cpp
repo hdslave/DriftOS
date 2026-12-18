@@ -169,7 +169,8 @@ TEST_CASE("GENERATE CLOCK SYNC ignores FREE RATE and the tempo", "[seq][generati
         }
 }
 
-TEST_CASE("GENERATE CLOCK FREE follows the transport's tempo, a SYNC track keeps its decisions", "[seq][generative][wave]")
+TEST_CASE("GENERATE CLOCK FREE follows the transport's tempo, a SYNC track keeps its decisions",
+          "[seq][generative][wave]")
 {
     Rig r;
     r.setPattern(0, 0, pattern(16, 0, {}));

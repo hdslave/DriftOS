@@ -10,18 +10,19 @@
 //   parts    BODY is that cell turned by ROTATE. ECHO is the same cell half a cycle later. GHOST is BODY's rests
 //            (silent when the body is empty or full). HALF keeps BODY's downbeat with half the hits: for EUCLID the
 //            Euclidean cell of half the hits, for a rhythm or RANDOM every other hit of BODY.
-//   chaos    every RATE steps (CLOCK SYNC), or FREE RATE times a second at the tempo (CLOCK FREE), a new sample is drawn. SMOOTH glides from the previous sample to it (0 = hold the new
-//            sample). DISTURB mixes in a second sample, the kick. INPUT feeds the destinations that woggled value
-//            (unstepped) or the stepped sample itself, and WOGGLE scales how far it moves each one patched: HITS,
-//            ROTATE (the cell turns under the playhead) and SLIDE (each hit moves from its own step, by whole steps
-//            on GRID or by 1/48 step on FREE). Velocity always follows INPUT. At WOGGLE 0 the cell is still and bare
-//            hits use velocity 100. BURST retriggers (2–8) the hits the generator sounds itself (on an empty or PARAM
-//            step), when the stepped sample is hot.
-//   drift    DRIFT times every step that plays by the woggle's voltage at that moment (driftWave): a wave that heads for
-//            each new sample as a struck spring does and never sits still, so the timing keeps moving between clock
-//            edges too. DRIFT is how far: up to half a step early or late at DRIFT 100, in 1/960 step. It moves no hit
-//            to another step and changes nothing in the rhythm, so DRIFT 0 plays exactly what GENERATE played without
-//            it. It is its own depth, apart from WOGGLE and INPUT.
+//   chaos    every RATE steps (CLOCK SYNC), or FREE RATE times a second at the tempo (CLOCK FREE), a new sample is
+//            drawn. SMOOTH glides from the previous sample to it (0 = hold the new sample). DISTURB mixes in a second
+//            sample, the kick. INPUT feeds the destinations that woggled value (unstepped) or the stepped sample
+//            itself, and WOGGLE scales how far it moves each one patched: HITS, ROTATE (the cell turns under the
+//            playhead) and SLIDE (each hit moves from its own step, by whole steps on GRID or by 1/48 step on FREE).
+//            Velocity always follows INPUT. At WOGGLE 0 the cell is still and bare hits use velocity 100. BURST
+//            retriggers (2–8) the hits the generator sounds itself (on an empty or PARAM step), when the stepped
+//            sample is hot.
+//   drift    DRIFT times every step that plays by the woggle's voltage at that moment (driftWave): a wave that heads
+//            for each new sample as a struck spring does and never sits still, so the timing keeps moving between
+//            clock edges too. DRIFT is how far: up to half a step early or late at DRIFT 100, in 1/960 step. It
+//            moves no hit to another step and changes nothing in the rhythm, so DRIFT 0 plays exactly what GENERATE
+//            played without it. It is its own depth, apart from WOGGLE and INPUT.
 //   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
 //   seed     SEED LINK (0) is one stream for every linked track, drawn anew on every PLAY and in every session.
@@ -72,11 +73,11 @@ struct GenSpec
     std::uint8_t dest = kGenToHits | kGenToRotate; // what WOGGLE moves (kGenTo… bits)
     std::uint8_t input = 0; // model::GenInput: 0 the woggled value, 1 the stepped sample
     std::uint8_t slide = 0; // model::GenSlide: 0 whole steps (GRID), 1 1/48 step (FREE)
-    std::uint8_t drift = 0; // 0–100: how far the woggle's voltage (driftWave) times each step that plays (100 = half a step)
+    std::uint8_t drift = 0; // 0–100: how far the woggle's voltage (driftWave) times each step (100 = half a step)
     std::uint8_t clock = 0; // model::GenClockMode: 0 RATE (SYNC), 1 FREE RATE (FREE)
     std::uint8_t freeRate = static_cast<std::uint8_t>(model::kGenFreeRateDefault); // index of model::kGenFreeHz
-    // FREE: the woggle's period in sixteenths at the tempo it plays at (freePeriod). Whoever plays the spec sets it from
-    // its tempo: the sequencer every block, the screen from the project's tempo.
+    // FREE: the woggle's period in sixteenths at the tempo it plays at (freePeriod). Whoever plays the spec sets it
+    // from its tempo: the sequencer from the transport's, the screen from the engine's or the project's.
     float freeSteps = 8.0f;
     friend bool operator==(const GenSpec&, const GenSpec&) = default;
 };
@@ -109,7 +110,8 @@ struct GenChaos
 // FREE RATE's period in sixteenths at `bpm`: a woggle at `hz` changes that often, whatever the tempo.
 inline float freePeriod(int freeRate, double bpm) noexcept
 {
-    const float hz = model::kGenFreeHz[static_cast<std::size_t>(std::clamp(freeRate, 0, static_cast<int>(model::kGenFreeHz.size()) - 1))];
+    const int last = static_cast<int>(model::kGenFreeHz.size()) - 1;
+    const float hz = model::kGenFreeHz[static_cast<std::size_t>(std::clamp(freeRate, 0, last))];
     const double sixteenthsPerSecond = std::clamp(bpm, 20.0, 999.0) / 15.0;
     return static_cast<float>(sixteenthsPerSecond / static_cast<double>(hz));
 }
@@ -414,9 +416,9 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
 
 // DRIFT's woggle: a voltage that never stops moving, like the Wogglebug's woggle output. At each clock edge (RATE, or
 // FREE RATE) it heads for a new level, the stepped sample pulled toward DISTURB's kick as on the woggled trace, and
-// gets there as a struck spring does: it overshoots by about a quarter, rings and settles. SMOOTH sets how fast: at 0 it
-// lands within a few hundredths of a period (close to the stepped trace); at 100 it is still on its way when the next
-// edge comes, so it wanders and never sits still. Read at any time since the run began, between steps too:
+// gets there as a struck spring does: it overshoots by about a quarter, rings and settles. SMOOTH sets how fast: at 0
+// it lands within a few hundredths of a period (close to the stepped trace); at 100 it is still on its way when the
+// next edge comes, so it wanders and never sits still. Read at any time since the run began, between steps too:
 // −1000…1000.
 inline int driftWave(const GenSpec& spec, double sixteenths, std::uint64_t seed, std::uint64_t starts) noexcept
 {
@@ -440,7 +442,8 @@ inline int driftWave(const GenSpec& spec, double sixteenths, std::uint64_t seed,
     // y = L(j) − Σ (L(k) − L(k − 1)) e^(−t/τ) (cos ωt + lean · sin ωt), t the time since edge k: each edge's step
     // response, walked back one period at a time by turning and shrinking one phasor.
     double decay = std::exp(-since / tau), cs = std::cos(omega * since), sn = std::sin(omega * since);
-    const double shrink = std::exp(-period / tau), turnCos = std::cos(omega * period), turnSin = std::sin(omega * period);
+    const double shrink = std::exp(-period / tau);
+    const double turnCos = std::cos(omega * period), turnSin = std::sin(omega * period);
     int upper = level(j);
     double y = upper;
     for (int e = 0; e < edges; ++e)

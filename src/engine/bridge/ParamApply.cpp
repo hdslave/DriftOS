@@ -220,7 +220,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenDrift) g.drift = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenClock) g.clock = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
             else if (id == ParamId::SeqGenFreeRate)
-                g.freeRate = static_cast<std::uint8_t>(std::clamp(n, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));
+                g.freeRate = static_cast<std::uint8_t>(
+                    std::clamp(n, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));
             else
             {
                 const auto bit = id == ParamId::SeqGenToHits     ? engine::seq::kGenToHits
