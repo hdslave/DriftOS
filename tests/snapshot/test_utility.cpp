@@ -289,7 +289,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
           "WAVEFORM STYLE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE", "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
-         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
+         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
     };
     for (const auto& [page, labels] : pages)
@@ -557,7 +557,7 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
           std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "FILES",
-                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"});
+                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP"});
     const auto* s = u::findSetting("files.trashAutoEmpty");
     REQUIRE(s != nullptr);
     CHECK(s->defaultValue == 0.0f);

@@ -243,7 +243,6 @@ constexpr RowSpec kSystemRows[] = {
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
-    {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
 };
 constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
@@ -252,8 +251,6 @@ constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
 constexpr RowSpec kInformation[] = {{kInfo, "Version No.", {}, {}, "version"},
                                    {kInfo, "DISK SPACE", {}, {}, "diskSpace"}};
 constexpr SectionSpec kInfoPage[] = {{{}, kInformation}};
-// The extension sections (EXTENSIONS, MIDI LEARN, v1 ext/ExtSettings.cpp) carry the feature flag ext.enabled, off by
-// default: with SIXTEEN EXTENSIONS off they are empty and not shown (v1's plain UTILITY), so they are not listed here.
 
 constexpr RowSpec kAllPorts[] = {
     {kValue, "CLOCK LOSS", "midi.clockLoss"},

@@ -350,7 +350,6 @@ constexpr Setting kSettings[] = {
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
-    choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("driftnet.mode", "DriftNet 16 TRACKS", lDriftNet, 3),
     choice("driftnet.buses", "STEREO BUSES", lNetworkBuses, 0),
