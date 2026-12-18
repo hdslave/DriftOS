@@ -134,6 +134,9 @@ void Sequencer::setGenerative(int scene, int track, const GenSpec& spec) noexcep
     g.input = std::min<std::uint8_t>(g.input, 1);
     g.slide = std::min<std::uint8_t>(g.slide, 1);
     g.drift = std::min<std::uint8_t>(g.drift, 100);
+    g.clock = std::min<std::uint8_t>(g.clock, 1);
+    g.freeRate = std::min<std::uint8_t>(g.freeRate, static_cast<std::uint8_t>(model::kGenFreeHz.size() - 1));
+    g.freeSteps = freePeriod(g.freeRate, genBpm_);
     const auto s = static_cast<std::size_t>(scene & kSceneMask);
     const int t = track & kTrackMask;
     gen_[s][static_cast<std::size_t>(t)] = g;
@@ -184,6 +187,15 @@ Sequencer::GenStep& Sequencer::genStep(const GenSpec& spec, bool stored, int pha
         }
     }
     return m;
+}
+
+void Sequencer::retimeFree(double bpm) noexcept
+{
+    genBpm_ = bpm;
+    for (auto& scene : gen_)
+        for (auto& g : scene)
+            if (freeClock(g))
+                g.freeSteps = freePeriod(g.freeRate, bpm); // a SYNC track's keeps its decisions (setGenerative)
 }
 
 GenDecision Sequencer::heardDecision(const GenStep& m, const GenSpec& spec, bool stored, int track) const noexcept
@@ -543,6 +555,8 @@ void Sequencer::collect(const BlockContext& ctx, const BlockBuffers::Timing& tim
     // Include the start PPQ exactly once. Keep p0_ as the origin for timing subsequent steps.
     const double from = playbackBegin(ctx);
     ppf_ = playing_ ? (p1 - p0) / frames : ctx.bpm / (60.0 * sampleRate_);
+    if (ctx.bpm > 0.0 && std::abs(ctx.bpm - genBpm_) > genBpm_ * 0.002)
+        retimeFree(ctx.bpm);
     boundary_ = false;
     for (auto& k : heldKeys_)
         if (ctx.stoppedThisBlock)

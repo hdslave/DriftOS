@@ -160,7 +160,7 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     const auto& settings = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.gen;
     if (! settings.enabled)
         return 0;
-    const auto spec = engine::seq::specFrom(settings);
+    const auto spec = engine::seq::specFrom(settings, bus.project().settings.tempo);
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);

@@ -43,6 +43,13 @@ constexpr std::string_view kGenRateLabels[] = {"1/16", "1/8", "1/4", "1 BAR", "2
 constexpr std::string_view kGenRouteLabels[] = {"PLAY", "GATE", "ADD"};
 constexpr std::string_view kGenInputLabels[] = {"WOGGLED", "STEPPED"};
 constexpr std::string_view kGenSlideLabels[] = {"GRID", "FREE"};
+constexpr std::string_view kGenClockLabels[] = {"SYNC", "FREE"};
+// model::kGenFreeHz, as the screen shows them.
+constexpr std::string_view kGenFreeRateLabels[] = {
+    "0.05 Hz", "0.07 Hz", "0.10 Hz", "0.13 Hz", "0.17 Hz", "0.25 Hz", "0.33 Hz", "0.50 Hz",
+    "0.67 Hz", "0.80 Hz", "1.00 Hz", "1.25 Hz", "1.50 Hz", "2.00 Hz", "2.50 Hz", "3.00 Hz",
+    "4.00 Hz", "5.00 Hz", "6.00 Hz", "8.00 Hz", "10.0 Hz", "12.0 Hz", "16.0 Hz", "20.0 Hz"};
+static_assert(std::size(kGenFreeRateLabels) == model::kGenFreeHz.size());
 constexpr auto kGenCellLabels = [] {
     std::array<std::string_view, model::kGenCells> labels {};
     labels.front() = "EUCLID";

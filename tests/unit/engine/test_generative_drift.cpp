@@ -122,7 +122,7 @@ TEST_CASE("GENERATE at DRIFT 0 decides every step as it did before the woggle gl
     CHECK(sweepHash(true) == 0xc29fc88ba47c2023ull);
 }
 
-TEST_CASE("GENERATE DRIFT moves only the timing, by the INPUT value, up to half a step", "[seq][generative][drift]")
+TEST_CASE("GENERATE DRIFT moves only the timing, by its woggle voltage, up to half a step", "[seq][generative][drift]")
 {
     int moved = 0, full = 0;
     for (const int input : {0, 1})
@@ -136,7 +136,6 @@ TEST_CASE("GENERATE DRIFT moves only the timing, by the INPUT value, up to half 
                 g.rate = 2;
                 g.input = static_cast<std::uint8_t>(input);
                 const auto still = decide(g, clock % 3 == 0, static_cast<int>(clock % 16), 16, clock, 11, 2);
-                const auto chaos = engine::seq::woggleAt(g, 16, clock, 11, 2);
                 CHECK(still.drift == 0);
                 for (const int drift : {1, 50, 100})
                 {
@@ -149,14 +148,16 @@ TEST_CASE("GENERATE DRIFT moves only the timing, by the INPUT value, up to half 
                     CHECK(d.burst == still.burst);
                     CHECK(d.ratchet == still.ratchet);
                     CHECK(std::abs(d.drift) <= kGenDriftUnits / 2);
-                    if (! d.play)
+                    // DRIFT's own voltage at the step's time, whatever WOGGLE and INPUT are
+                    const int wave = engine::seq::driftWave(g, static_cast<double>(clock), 11, 2);
+                    const int at = engine::seq::driftAt(g, GenClock {clock * GenClock::kTicks}, 11, 2);
+                    CHECK(std::abs(at - wave * drift * (kGenDriftUnits / 2) / 100000) <= 1);
+                    if (d.play)
+                        CHECK(d.drift == at);
+                    else
                         CHECK(d.drift == 0);
-                    // The same value the destinations read: the woggled trace, or the stepped one on STEPPED.
-                    const int in = input == 1 ? chaos.stepped : chaos.woggled;
-                    const auto c = engine::seq::woggleAt(g, 16, clock, 11, 2);
-                    CHECK(std::abs(c.drift - in * drift * (kGenDriftUnits / 2) / 100000) <= 1);
                     moved += d.play && d.drift != 0 ? 1 : 0;
-                    full += drift == 100 && std::abs(c.drift) > kGenDriftUnits / 4 ? 1 : 0;
+                    full += drift == 100 && std::abs(at) > kGenDriftUnits / 4 ? 1 : 0;
                 }
             }
     CHECK(moved > 0);
@@ -183,26 +184,26 @@ TEST_CASE("GENERATE DRIFT plays each note off its step, programmed steps too, on
             g.route = static_cast<std::uint8_t>(route);
             r.seq.setGenerative(0, 0, g);
             r.clock.play();
-            r.runUntilPpq(3.5);
+            r.runUntilPpq(7.5);
 
             const double step = own ? 0.5 : 0.25;
             const int span = own ? 8 : 16;
             std::vector<std::int64_t> expected;
             int offGrid = 0;
-            for (int k = 0; k < 24; ++k)
+            for (int k = 0; k < 48; ++k)
             {
                 const int s = k % span;
                 const bool stored = std::find(steps.begin(), steps.end(), s) != steps.end();
                 const auto d = decide(g, stored, s, span, GenClock::at(k * step, step), 0, 0);
                 const double q = (k + static_cast<double>(d.drift) / kGenDriftUnits) * step;
-                if (d.play && q >= 0.0 && q < 3.0)
+                if (d.play && q >= 0.0 && q < 7.0)
                 {
                     expected.push_back(frameOf(q));
                     offGrid += d.drift != 0 ? 1 : 0;
                 }
             }
             CHECK(offGrid > 0);
-            sameWithin(onsBefore(r, 3.0), expected, 1);
+            sameWithin(onsBefore(r, 7.0), expected, 1);
         }
 }
 
@@ -291,11 +292,15 @@ TEST_CASE("GENERATE DRIFT: a hit recorded before its drifted step plays sounds o
         const double step = own ? 0.5 : 0.25; // a track's own grid at 1/8: DRIFT counts its step
         auto g = drifting(0, span, 100);
         g.route = static_cast<std::uint8_t>(model::GenRoute::Add); // the programmed steps play, drifted
-        // A step that DRIFT plays well after its grid time in the first pass.
+        // A step that DRIFT plays well after its grid time in the first pass (on the first SEED that has one).
         int k = -1;
-        for (int s = 2; s < span - 2 && k < 0; ++s)
-            if (decide(g, true, s, span, GenClock::at(s * step, step), 0, 0).drift > kGenDriftUnits / 8)
-                k = s;
+        for (int seed = 1; seed <= 16 && k < 0; ++seed)
+        {
+            g.seed = static_cast<std::uint8_t>(seed);
+            for (int s = 2; s < span - 2 && k < 0; ++s)
+                if (decide(g, true, s, span, GenClock::at(s * step, step), 0, 0).drift > kGenDriftUnits / 8)
+                    k = s;
+        }
         REQUIRE(k >= 0);
         CAPTURE(k);
         Rig r;

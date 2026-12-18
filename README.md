@@ -212,14 +212,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   (SON, RUMBA, BOSSA, BEMBE and more) and dance figures (TRESILLO, FOUR FLOOR, BACKBEAT and more), or RANDOM, which
   gives each step a chance of HITS in LENGTH. Change CELL with the arrows or SHIFT + knob 6, and turn knob 4 for
   BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **+ WOGGLE CLOCK MOD** moves the hit count, rotation
-  and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Tap the jacks beside
+  and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Tap the clock line
+  under SEED to switch it from SYNC to FREE: knob 6 then sets FREE RATE, 0.05 to 20 Hz, which runs against the bar
+  and keeps its speed in seconds when the tempo changes; the line reads FREE 1.00 Hz. Tap the jacks beside
   its scope to patch WOGGLE to HITS, ROTATE and SLIDE in any mix. ROTATE turns the whole cell; SLIDE moves each hit
   from its own step, by whole steps (GRID) or off the grid in 1/48 steps (FREE). Tap INPUT to feed them the WOGGLED
   (unstepped) value or the STEPPED one; velocity follows the same input. Hold SHIFT for
   SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 4 sets DRIFT,
-  which moves every step that plays off its time by the same input as it changes, up to half a step early or late at
-  100%, even with WOGGLE at zero. It leaves the rhythm alone, and repeats from BURST move with their note. On
-  WOGGLED, SMOOTH near 100% makes the drift glide between clocks; STEPPED holds it from clock to clock. WRITE STEPS
+  which times every step that plays by the woggle's voltage at that moment, up to half a step early or late at 100%,
+  even with WOGGLE at zero. The voltage never sits still: at each clock it heads for the new sample, overshoots a
+  little and settles, so the timing keeps moving between clocks. SMOOTH sets how fast it settles (near 0 it jumps
+  almost straight to each sample; near 100 it is still moving when the next clock comes), and the scope draws it as
+  the DRIFT trace. It leaves the rhythm alone, and repeats from BURST move with their note. WRITE STEPS
   prints the drift into the steps' OFFSET (within its range) and sets DRIFT to 0, so it is not heard twice.
   SHIFT + knob 5 sets SEED.
   At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own

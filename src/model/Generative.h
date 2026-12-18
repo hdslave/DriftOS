@@ -36,6 +36,17 @@ enum class GenInput : std::uint8_t
     Woggled,
     Stepped
 };
+// What clocks the woggle (CLOCK): RATE's note values, locked to the tempo (SYNC), or FREE RATE in Hz, free of it.
+enum class GenClockMode : std::uint8_t
+{
+    Sync,
+    Free
+};
+// FREE RATE's speeds in Hz (seq.gen.freeRate indexes it). Saved as the index: append, never reorder.
+inline constexpr std::array<float, 24> kGenFreeHz {0.05f, 0.07f, 0.1f, 0.13f, 0.17f, 0.25f, 0.33f, 0.5f,
+                                                   0.67f, 0.8f,  1.0f, 1.25f, 1.5f,  2.0f,  2.5f,  3.0f,
+                                                   4.0f,  5.0f,  6.0f, 8.0f,  10.0f, 12.0f, 16.0f, 20.0f};
+inline constexpr int kGenFreeRateDefault = 10; // 1 Hz
 // How SLIDE moves a hit: by whole steps (GRID, gridded) or by 1/48 step off the grid (FREE, ungridded).
 enum class GenSlide : std::uint8_t
 {
@@ -113,9 +124,12 @@ struct GenerativeSettings
     bool toSlide = false; // slides each hit from its own step
     GenInput input = GenInput::Woggled;
     GenSlide slide = GenSlide::Grid;
-    // DRIFT: how far the same INPUT value moves each step that plays off its time, live, apart from WOGGLE. 0 (and
-    // every project saved before it) plays on time; 100 reaches half a step early or late.
+    // DRIFT: how far the woggle's moving voltage times each step that plays, apart from WOGGLE. 0 (and every project
+    // saved before it) plays on time; 100 reaches half a step early or late.
     int drift = 0; // 0–100
+    // CLOCK: SYNC (every project saved before it) clocks the woggle at RATE; FREE at FREE RATE, in Hz.
+    GenClockMode clock = GenClockMode::Sync;
+    int freeRate = kGenFreeRateDefault; // index of kGenFreeHz
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };
