@@ -163,16 +163,32 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
     float* rl = ringL_.data();
     float* rr = ringR_.data();
     const std::uint32_t full = mask_ + 1u;
-    for (int i = 0; i < base::kBlockFrames; ++i)
+    // One sample. Steady (the ring fully written since the last reset): the taps' age check can never fire,
+    // so the loop reads the rings directly — the same values tap() returns there.
+    const auto step = [&](int i, auto steadyT) noexcept
     {
+        constexpr bool steady = decltype(steadyT)::value;
         d_ += (dTarget_ - d_) * glide_;
         g_ += (gTarget_ - g_) * smooth_;
         wid_ += (widTarget_ - wid_) * smooth_;
 
         const auto whole = static_cast<std::uint32_t>(d_);
         const float frac = d_ - static_cast<float>(whole);
-        const float aL = tap(ringL_, whole), bL = tap(ringL_, whole + 1u);
-        const float aR = tap(ringR_, whole), bR = tap(ringR_, whole + 1u);
+        float aL, bL, aR, bR;
+        if constexpr (steady)
+        {
+            aL = ringL_[(w_ - whole) & mask_];
+            bL = ringL_[(w_ - whole - 1u) & mask_];
+            aR = ringR_[(w_ - whole) & mask_];
+            bR = ringR_[(w_ - whole - 1u) & mask_];
+        }
+        else
+        {
+            aL = tap(ringL_, whole);
+            bL = tap(ringL_, whole + 1u);
+            aR = tap(ringR_, whole);
+            bR = tap(ringR_, whole + 1u);
+        }
         float yL = aL + frac * (bL - aL);
         float yR = aR + frac * (bR - aR);
 
@@ -185,24 +201,31 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
 
         const float fbL = saturate(g_ * yL), fbR = saturate(g_ * yR);
         const float inL = left[i], inR = right[i];
+        const std::uint32_t wi = w_ & mask_;
         if (cross_)
         {
-            rl[w_ & mask_] = inL + fbR;
-            rr[w_ & mask_] = inR + fbL;
+            rl[wi] = inL + fbR;
+            rr[wi] = inR + fbL;
         }
         else
         {
-            rl[w_ & mask_] = 0.5f * (inL + inR) + fbR;
-            rr[w_ & mask_] = fbL;
+            rl[wi] = 0.5f * (inL + inR) + fbR;
+            rr[wi] = fbL;
         }
         ++w_;
-        if (written_ < full)
-            ++written_;
 
         const float m = 0.5f * (yL + yR), s = 0.5f * (yL - yR) * wid_;
         left[i] = m + s;
         right[i] = m - s;
+    };
+    int i = 0;
+    for (; i < base::kBlockFrames && written_ < full; ++i)
+    {
+        step(i, std::false_type{});
+        ++written_;
     }
+    for (; i < base::kBlockFrames; ++i)
+        step(i, std::true_type{});
 }
 } // namespace fx
 
