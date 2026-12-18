@@ -18,7 +18,7 @@
 //                 the latest one. VELOCITY = the loudest key (cell and lock). RecordedLength sets LENGTH to the
 //                 longest key's hold, in quarter steps (0.25–64); a key held past the pass's end keeps the track's
 //                 LENGTH.
-//   SCALE pads    (origin kOriginLive, pitched) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
+//   SCALE pads    (pitched; a pad or the strip's REPEAT) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
 //                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
 //                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when
 //                 that is OFF, as the step does), the step's LENGTH stays, and a pad alone on its step leaves NOTE2–4
