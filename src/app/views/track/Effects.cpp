@@ -65,7 +65,6 @@ struct EffectsPart
     // effect marked for SELECT FX's STOCK or NEW group in that slot kind.
     std::array<std::vector<const fx::EffectDescriptor*>, 3> lists;
     std::array<std::vector<gui::popups::FxChoice>, 3> choices;
-    gui::popups::FxSlot busPage = gui::popups::FxSlot::Send;
     gui::screens::FxLiveView live;
     // PRESETS of the FX slots (FxPresetSource; a PLUGIN slot's through the plug-in's source).
     std::array<std::unique_ptr<FxPresetSource>, kSlots> presetSources;
@@ -346,7 +345,6 @@ struct EffectsPart
             const auto it = std::find(l.begin(), l.end(), d);
             select.current[static_cast<std::size_t>(s)] = it == l.end() ? -1 : static_cast<int>(it - l.begin());
         }
-        select.busPage = busPage;
         return &select;
     }
 
@@ -433,12 +431,5 @@ void registerEffects(UiRouter& r, Shared& sh)
             std::make_unique<edit::SetParam>(params::ParamId::RoutingFxMode, scope, target, edit::Coalesce::No));
         return true;
     });
-    if (! r.hasCommand("mixer.busPage")) // the MIXER part may own it: SELECT FX then lists SEND unless told
-        r.addCommand("mixer.busPage",
-                     [part](const gui::UiCommand& c)
-                     {
-                         part->busPage = c.a == 1 ? gui::popups::FxSlot::Master : gui::popups::FxSlot::Send;
-                         return true;
-                     });
 }
 } // namespace app::track

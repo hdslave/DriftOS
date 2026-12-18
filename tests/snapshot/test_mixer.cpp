@@ -201,7 +201,7 @@ TEST_CASE("snapshot.mixer: an External Synth track's fader is the MIDI mixer's, 
     CHECK(fx.values.get("midi.mix.volume", scope) == 0);
 }
 
-TEST_CASE("snapshot.mixer: a tap on FX SETTING › TYPE opens the MASTER/SEND FX page", "[snapshot]")
+TEST_CASE("snapshot.mixer: a tap on FX SETTING › TYPE opens the mixer's DEVICE CHAIN", "[snapshot]")
 {
     for (const float y : {400.0f, 450.0f}) // the SEND row, the MASTER row (FX MODE BOTH)
     {
@@ -223,13 +223,11 @@ TEST_CASE("snapshot.mixer: a tap on FX SETTING › TYPE opens the MASTER/SEND FX
     }
 }
 
-TEST_CASE("snapshot.mixer.busFx: the MASTER/SEND FX page", "[snapshot]")
+TEST_CASE("snapshot.mixer.busFx: the mixer's DEVICE CHAIN on SEND", "[snapshot]")
 {
-    // The page opens on MIXER's bus page, as in the app (SEND by default); without a view it opens on the page last shown
-    // in this process, which an earlier test may have left on MASTER. Declared first: the shell's teardown may read it.
-    const gui::screens::MixerView mixer{};
+    // MIXER's SEND row opens the DEVICE CHAIN on the send chain's first device (rackSlot), as in the app.
     snapshot::ShellFixture fx;
-    fx.views["mixer"] = &mixer;
+    fx.shell->state().rackSlot = base::FxSlot::Send;
     REQUIRE(fx.shell->open("mixer"));
     REQUIRE(fx.shell->open("mixer.busFx"));
     const auto d = fx.against("mixer_busFx");

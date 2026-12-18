@@ -474,8 +474,21 @@ struct FrameState
     const gui::screens::MixerView* mixerView()
     {
         const auto& scene = project().scenes[at(current().first)];
-        mixer.sendFx = domain::frame::effectName(scene.sendFx.type);
-        mixer.masterFx = domain::frame::effectName(scene.masterFx.type);
+        // Each bus chain by its first device, wherever it sits, and how many it holds (DEVICE CHAIN's SEND and
+        // MASTER places).
+        const auto chain = [](const model::EffectSlot& first, const auto& rest, std::string_view& name, int& devices) {
+            name = "NONE";
+            devices = 0;
+            const auto count = [&](const model::EffectSlot& slot) {
+                if (slot.type != model::EffectType::Off && devices++ == 0)
+                    name = domain::frame::effectName(slot.type);
+            };
+            count(first);
+            for (const auto& slot : rest)
+                count(slot);
+        };
+        chain(scene.sendFx, scene.sendFxExtra, mixer.sendFx, mixer.sendDevices);
+        chain(scene.masterFx, scene.masterFxExtra, mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
         return &mixer;
     }

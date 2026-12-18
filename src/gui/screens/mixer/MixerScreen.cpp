@@ -12,7 +12,8 @@
 // ANALOG FILTER SETTING (UID-556/557): a SettingPopup over the afs.* values (gui/screens/mixer/Afs.h) — INSERT
 // TRACK, INSERT ORDER (disabled while INSERT TRACK = MASTER), ACTIVE, PROCESSOR (EXTERNAL, the analog filter: opens
 // `mixer.afs`), DRIVE, HP CUTOFF (LP CUTOFF and RESONANCE are the analog board's own pots). FX MODE is
-// routing.fxMode; the bus effects' names come from the "mixer" view.
+// routing.fxMode; the bus chains' names come from the "mixer" view, and a tap on a TYPE row opens DEVICE CHAIN on that
+// bus (ChainScreens.h).
 // Peak readouts (freesp16): above every strip's meter and under the SEND / MASTER captions, the recent peak in dB —
 // held 2 s, then falling 20 dB/s (in the engine, over every period: engine::UiFeed::peakHold).
 // A touch on the MASTER meter (its caption, readout and bars: kMasterMeterHit) opens MASTER METER (`mixer.meter`).
@@ -22,6 +23,7 @@
 #include "gui/popups/OutputButton.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/mixer/MidiMix.h"
 #include "gui/screens/mixer/Afs.h"
 #include "gui/screens/mixer/FaderTouch.h"
@@ -404,11 +406,17 @@ private:
         return std::clamp(static_cast<int>(std::lround(host_->values().get("routing.fxMode", host_->state().trackScope()))),
                           0, 2);
     }
+    // A bus chain's TYPE: its first device, and "+n" for the n devices after it.
     std::string_view busEffectName(int bus) const noexcept
     {
         const auto* v = host_ != nullptr ? host_->viewAs<MixerView>("mixer") : nullptr;
         const auto name = v == nullptr ? std::string_view {} : (bus == kBusSend ? v->sendFx : v->masterFx);
-        return name.empty() ? std::string_view("NONE") : name;
+        const int more = v == nullptr ? 0 : (bus == kBusSend ? v->sendDevices : v->masterDevices) - 1;
+        if (name.empty() || more <= 0)
+            return name.empty() ? std::string_view("NONE") : name;
+        auto& text = busNames_[static_cast<std::size_t>(bus)];
+        text.format("%.*s +%d", static_cast<int>(name.size()), name.data(), more);
+        return text.view();
     }
     // The bus a TYPE row stands for: SEND / MASTER in mode BOTH (top / bottom row), the running one otherwise.
     int busRowAt(float y) const noexcept
@@ -421,11 +429,14 @@ private:
         const float split = wideMixer() ? stockTypeY + stockFxType.h / 2 : kFxCard.y + 172;
         return y < split ? kBusSend : kBusMaster;
     }
+    // DEVICE CHAIN on the row's bus (a parity mode's running bus), the same chain TRACK MENU's DEVICE CHAIN shows
+    // under its SEND and MASTER keys; BACK returns here.
     void openBusPage(int bus)
     {
-        const int mode = fxMode(); // a parity mode shows its running bus (the page's segment switches both)
-        host_->command({"mixer.busPage", mode == 1 ? kBusSend : mode == 2 ? kBusMaster : bus});
-        host_->open("mixer.busFx");
+        const int mode = fxMode();
+        const int shown = mode == 1 ? kBusSend : mode == 2 ? kBusMaster : bus;
+        host_->command({"mixer.busPage", shown});
+        openBusChain(*host_, shown == kBusMaster ? base::FxScope::Master : base::FxScope::Send);
     }
 
     void drawStockRail(int index, const RailItemState& st, DrawList& dl, const UiContext& ctx) const
@@ -796,6 +807,7 @@ private:
     double chipDownMs_ = 0;
     mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
+    mutable std::array<FixedText<32>, 2> busNames_ {}; // TYPE rows with more than one device
     mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable MeterRedraw sendRedraw_, masterRedraw_;

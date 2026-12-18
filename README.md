@@ -98,6 +98,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   or **Y PARAMETER** to assign a control. Each device saves its own assignments with the project. BACK returns from the full-size panel to the same device.
   In SP-16 CLASSIC an effect's knobs sit above the encoders that turn them, on the editor and the effect pages.
   The rack editor offers Track, Send and Master. To adjust the selected track’s send, drag the fader beside the four Send slots or tap the amount for precise entry. Master has six slots.
+  On **MIXER**, tap the **SEND** or **MASTER** row under **FX SETTING › TYPE** to open the same DEVICE CHAIN on that bus,
+  at its first device; BACK returns to MIXER. The row names the bus's first device, wherever it sits, and **+1**, **+2**…
+  for the devices after it.
   Older projects retain their separate scene rack settings when saved. Those devices are inactive during playback.
   Incoming channel and
   poly pressure on held MIDI notes feed the track's aftertouch routes.

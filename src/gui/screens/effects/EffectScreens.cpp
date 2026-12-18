@@ -2,13 +2,12 @@
 // ui/widgets/EffectPanel): FX1 / FX2 insert pages under TRACK MENU, each a full-width EffectPanel body. The strip
 // descriptor carries only the tab: the panel binds the six columns to the slot's current effect (UID-125, UID-826).
 //   track.fx1 / track.fx2: Full template, track context bar, breadcrumb HOME › TRACK MENU › FX1.
-//   mixer.busFx: MIXER's MASTER/SEND FX page (FX SETTING › TYPE): Full template, menu context bar, breadcrumb
-//     HOME › MIXER › MASTER/SEND FX; BACK returns to MIXER. The body factory picks the bus page for it.
+//   track.rack / mixer.busFx: DEVICE CHAIN, the one rack every device of every chain is edited on, opened from
+//     TRACK MENU and from MIXER's FX SETTING › TYPE rows (ChainScreens.h); BACK returns to where it was opened.
 //
 // EffectPanel (components/visuals.md "EffectPanel"; UID-825…842): the one panel every effect in every slot is edited
 // on, generated from what the "fx.slots" view says of the slot's effect — no effect has a bespoke screen (UID-217).
-// Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, MASTER | SEND on the bus page,
-// BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; visual zone 32,336,1216×152; six knob glyphs
+// Geometry: panel 16,152,1248×456; header (40 lpx icon, slot caption, name, MIX hint, BYPASS, SELECT FX); option cells x = 24 + 208·(n−1), y 240, 192 × 80; visual zone 32,336,1216×152; six knob glyphs
 // at (92 + 219·(n−1), 548), Ø 72. Nothing re-flows between effects (UID-003). The rack (track.rack) uses the
 // full body height for two 35-pixel touch rows above the effect controls or the embedded plug-in editor.
 // The rack groups the available options beside the effect name. Effects without a graph use the space for dials.
@@ -20,18 +19,19 @@
 //   - knob n = the view's columns[n−1]; "" = empty column and glyph; the strip is rebound to them (tab FX1 / FX2 /
 //     SEND FX / MASTER FX);
 //   - options: Toggle, Segmented (caption on a hairline) or OptionSelector (the parameter's custom picker or enum list);
-//   - SELECT FX: popup `fx.select` (the grid of the slot shown); BYPASS: command `fx.toggleBypass`; MASTER | SEND and
-//     the bus banner's USE …: command `fx.setMode`. effects/Commands.md.
+//   - SELECT FX: popup `fx.select` (the grid of the slot shown); BYPASS: command `fx.toggleBypass`; the bus banner's
+//     USE …: command `fx.setMode`. effects/Commands.md.
 //   - the visual zone (UID-834/835): the slot's visual kind (lfoCurve, eqCurve, filterCurve, delayTaps, decayCurve,
 //     meters, duckEnvelope, pitchSplice; effects/visuals/) drawn from the knob values through the kind's adapter;
 //     its live parts (IN/OUT/GR, the duck dot and SOURCE flash, the LIMIT LED) read view "fx.live" of the slot the
 //     panel asks the engine to meter (command `fx.meter` on every rebind).
-// Rotary focus order: SELECT FX → BYPASS → MASTER | SEND → option cells left to right; push activates.
+// Rotary focus order: SELECT FX → BYPASS → option cells left to right; push activates.
 //
 // The device chain fits the selected plug-in's screen alongside its controls. The corner arrows expand it to
 // native size. The plug key opens the effect picker and the cross empties the slot. In the expanded view the
 // context bar has SELECT FX and the strip's FX MENU holds the other slot actions.
 // Screenless effects use parameter cards. The app supplies each encoder binding in fx.slots.
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/effects/FxPluginView.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/effects/PluginXy.h"
@@ -44,7 +44,6 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
-#include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/theme/Theme.h"
@@ -69,6 +68,7 @@
 #include <cstdlib>
 #include <initializer_list>
 #include <optional>
+#include <tuple>
 
 namespace gui::screens
 {
@@ -93,7 +93,7 @@ constexpr RectF kSendRail{kRackSendAmount.x + 156, kRackSendAmount.y + kRackSend
 
 constexpr RectF kBanner {24, 240, 1216, 80};
 constexpr RectF kBannerButton {1032, 252, 192, 56};
-constexpr RectF kSelectFx {1056, 160, 192, 56}, kBypass {896, 160, 144, 56}, kBusPage {640, 160, 240, 56};
+constexpr RectF kSelectFx {1056, 160, 192, 56}, kBypass {896, 160, 144, 56};
 constexpr RectF kMixHint {400, 172, 224, 32};
 constexpr RectF kPresets{312, 160, 144, 56};
 constexpr RectF kAssignPlugin{600, 412, 80, 80};
@@ -140,7 +140,6 @@ RectF panelRect(const FxPluginView* pv, bool inChain) noexcept
 }
 
 constexpr float kOptionY = 240, kOptionH = 80, kKnobY = 548, kKnobR = 36;
-constexpr std::string_view kBusItems[] = {"MASTER", "SEND"};
 constexpr RectF cell(int c0, int span = 1) noexcept
 {
     return {24 + 208 * static_cast<float>(c0), kOptionY, 192 + 208 * static_cast<float>(span - 1), kOptionH};
@@ -234,13 +233,6 @@ void liveDot(DrawList& dl, const tk::Palette& p, Dial dial, float pos, float liv
     live::dot(dl, p, dial.x + dial.radius() * t.c[i], dial.y + dial.radius() * t.s[i]);
 }
 
-// The bus page MASTER/SEND FX opens on: the page last shown (SEND first).
-FxSlot& busPage() noexcept
-{
-    static FxSlot page = FxSlot::Send; // rt-ok: message-thread UI memory (v1 fx::busPage)
-    return page;
-}
-
 class EffectPanel final : public Widget, public PresetOwner, public StripOwner
 {
 public:
@@ -248,7 +240,6 @@ public:
     {
         SelectFx,
         Bypass,
-        BusPage,
         OptionCell,
         Banner,
         Presets,   // PLUGIN: PRESETS
@@ -393,8 +384,6 @@ public:
             return activate(0), true;
         if (! rack_ && contains(hitArea(kBypass), x, y))
             return activate(1), true;
-        if (legacyBusPage() && contains(hitArea(kBusPage), x, y))
-            return activate(2, x), true;
         if (addsEffect())
         {
             if (contains(addEffectRect(), x, y))
@@ -557,7 +546,6 @@ public:
     }
 
 private:
-    bool legacyBusPage() const noexcept { return host_->current().id == "mixer.busFx"; }
     const FxPluginView* pluginView() const noexcept
     {
         if (! holdViews_)
@@ -581,9 +569,9 @@ private:
     {
         return isPlugin() && ! editing() && plugin().pageCount > 0 && (fxIsInsert(slot_) || fxActive(slot_, mode()));
     }
-    int headerCount() const noexcept // SELECT FX, BYPASS, MASTER | SEND, then the external plug-in's controls
+    int headerCount() const noexcept // SELECT FX, BYPASS, then the external plug-in's controls
     {
-        int n = legacyBusPage() ? 3 : 2;
+        int n = 2;
         if (hasPresetsKey())
             ++n;
         if (showsPage())
@@ -744,13 +732,11 @@ private:
     }
     Target focusTarget() const noexcept
     {
-        const int header = legacyBusPage() ? 3 : 2;
+        constexpr int header = 2;
         if (focus_ <= 0)
             return Target::SelectFx;
         if (focus_ == 1)
             return Target::Bypass;
-        if (focus_ == 2 && header == 3)
-            return Target::BusPage;
         int i = focus_ - header;
         if (hasPresetsKey() && i-- == 0)
             return Target::Presets;
@@ -1101,25 +1087,6 @@ private:
             dl.fill(kMixHint, p.surface2, 16);
             glyph::draw(dl, glyph::Kind::Info, 408, 180, 16, p.text2);
             dl.text(440, 189, Align::Left, TextStyleId::Body, p.text2, mixText_.view());
-        }
-        if (legacyBusPage())
-        {
-            SegmentedModel seg;
-            seg.items = kBusItems;
-            seg.selected = slot_ == FxSlot::Send ? 1 : 0;
-            seg.focused = focus_ >= 0 && target == Target::BusPage;
-            Segmented::draw(dl, ctx, kBusPage, seg);
-            const auto m = mode();
-            for (int i = 0; i < 2; ++i) // a disabled slot's segment carries a 12 lpx ⊘
-            {
-                const auto bs = i == 0 ? FxSlot::Master : FxSlot::Send;
-                if (! fxActive(bs, m))
-                {
-                    const float w = ctx.measure ? ctx.measure(TextStyleId::Label, kBusItems[i]) : 48;
-                    EffectIcon::draw(dl, "none", kBusPage.x + 60 + 120 * static_cast<float>(i) + w / 2 + 6, 182, 12,
-                                     p.text2);
-                }
-            }
         }
         ToggleModel bypass;
         bypass.label = "BYPASS";
@@ -1788,19 +1755,6 @@ private:
         return true;
     }
 
-    void selectBusPage(FxSlot page)
-    {
-        endEqDrag();
-        if (mode() != FxMode::Both) // parity modes: the segment also sets the mode (UID-839)
-            host_->command({"fx.setMode", scene() - 1, page == FxSlot::Send ? 1 : 2, 0});
-        if (editing() && page != slot_)
-            host_->command({"fx.plugin.editor", static_cast<int>(slot_), host_->state().trackScope(), 0});
-        slot_ = page;
-        busPage() = page;
-        host_->command({"mixer.busPage", page == FxSlot::Master ? 1 : 0}); // MIXER's view follows the page
-        bound_ = false;
-        refresh();
-    }
     void activateOption(int oi, float x)
     {
         const auto& o = slot().options[static_cast<std::size_t>(oi)];
@@ -1832,7 +1786,7 @@ private:
     }
     void activateTarget(Target t)
     {
-        const int base = legacyBusPage() ? 3 : 2; // then PRESETS and PAGE
+        constexpr int base = 2; // SELECT FX and BYPASS, then PRESETS and PAGE
         if (t == Target::Presets)
             focus_ = base;
         else if (t == Target::PluginPage)
@@ -1864,8 +1818,6 @@ private:
             item("NEXT PARAMETER PAGE", Target::PluginPage);
         if (! fxActive(slot_, mode()))
             item(base::isFxSend(slot_) ? "USE SEND FX" : "USE MASTER FX", Target::Banner);
-        if (legacyBusPage())
-            item(slot_ == FxSlot::Send ? "EDIT MASTER FX" : "EDIT SEND FX", Target::BusPage);
         item("REMOVE PLUGIN", Target::RemovePlugin); // last: it empties the slot
         menu.onChoose = [this, sceneAtOpen = scene(), trackAtOpen = track(),
                          scope = host_->state().trackScope()](int, const ListItem& entry)
@@ -1955,10 +1907,10 @@ private:
             host_->command({"fx.plugin.page", static_cast<int>(slot_), host_->state().trackScope(), 1});
             return;
         case Target::PluginXy:
-            host_->open("track.rack.xy");
+            host_->open(deviceXyOf(host_->current().id));
             return;
         case Target::DeviceEditor:
-            host_->open("track.rack.editor");
+            host_->open(deviceEditorOf(host_->current().id));
             return;
         case Target::SelectPlugin:
             host_->open("fx.pluginSelect");
@@ -1972,12 +1924,6 @@ private:
             return;
         case Target::Bypass:
             host_->command({"fx.toggleBypass", static_cast<int>(slot_), scene() - 1, track() - 1});
-            return;
-        case Target::BusPage:
-            if (x >= 0)
-                selectBusPage(x < kBusPage.x + kBusPage.w / 2 ? FxSlot::Master : FxSlot::Send);
-            else
-                selectBusPage(slot_ == FxSlot::Send ? FxSlot::Master : FxSlot::Send);
             return;
         case Target::Banner:
             host_->command({"fx.setMode", scene() - 1, base::isFxSend(slot_) ? 1 : 2, 0});
@@ -2042,13 +1988,9 @@ private:
 
 std::unique_ptr<Widget> makeEffectPanel(const ScreenSpec& s, const BodyArgs& a)
 {
-    if (s.id == "track.rack" || s.id == "track.rack.editor")
-        return std::make_unique<EffectPanel>(a, a.host ? a.host->state().rackSlot : FxSlot::Fx1, s.id == "track.rack");
-    if (s.id == "mixer.busFx" && a.host != nullptr) // the page MIXER asked for ("mixer.busPage"), else the last shown
-        if (const auto* v = a.host->viewAs<MixerView>("mixer"))
-            busPage() = v->busPage != 0 ? FxSlot::Master : FxSlot::Send;
-    if (s.id == "mixer.busFx")
-        return std::make_unique<EffectPanel>(a, busPage());
+    // Every DEVICE CHAIN and DEVICE PANEL shows the device at rackSlot; its opener (TRACK MENU, MIXER) sets it.
+    if (isDeviceChain(s.id) || isDeviceEditor(s.id))
+        return std::make_unique<EffectPanel>(a, a.host ? a.host->state().rackSlot : FxSlot::Fx1, isDeviceChain(s.id));
     for (int address = 0; address < base::kFxSlotCount; ++address)
     {
         const auto slot = static_cast<FxSlot>(address);
@@ -2063,12 +2005,18 @@ void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     registerPluginXy(screens, bodies);
     bodies.add("EffectPanel", &makeEffectPanel);
-    screens.add(ScreenSpec {.id = "track.rack", .title = "DEVICE CHAIN", .parent = "track.menu",
-                            .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
-                            .rail = {}, .bodyComponent = "EffectPanel", .strip = {"DEVICE", {}}});
-    screens.add(ScreenSpec {.id = "track.rack.editor", .title = "DEVICE PANEL", .parent = "track.rack",
-                            .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
-                            .rail = {}, .bodyComponent = "EffectPanel", .strip = {"DEVICE", {}}});
+    // DEVICE CHAIN and its DEVICE PANEL, once under TRACK MENU and once under MIXER (ChainScreens.h): one body, one
+    // look, and BACK returns to where the chain was opened.
+    for (const auto& [chainId, editorId, parent] : {std::tuple{chain::kTrack, chain::kTrackEditor, "track.menu"},
+                                                    std::tuple{chain::kMixer, chain::kMixerEditor, "mixer"}})
+    {
+        screens.add(ScreenSpec {.id = chainId, .title = "DEVICE CHAIN", .parent = parent,
+                                .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
+                                .rail = {}, .bodyComponent = "EffectPanel", .strip = {"DEVICE", {}}});
+        screens.add(ScreenSpec {.id = editorId, .title = "DEVICE PANEL", .parent = chainId,
+                                .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
+                                .rail = {}, .bodyComponent = "EffectPanel", .strip = {"DEVICE", {}}});
+    }
     for (int address = 0; address < base::kFxSlotCount; ++address)
     {
         const auto slot = static_cast<FxSlot>(address);
@@ -2083,13 +2031,5 @@ void registerEffects(ScreenRegistry& screens, BodyRegistry& bodies)
                                 .bodyComponent = "EffectPanel",
                                 .strip = {base::effectSlotTab(slot), {}}});
     }
-    screens.add(ScreenSpec {.id = "mixer.busFx",
-                            .title = "MASTER/SEND FX",
-                            .parent = "mixer",
-                            .body = BodyTemplate::Full,
-                            .contextBar = ContextBarKind::Menu,
-                            .rail = {},
-                            .bodyComponent = "EffectPanel",
-                            .strip = {"SEND FX", {}}});
 }
 } // namespace gui::screens
