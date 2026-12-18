@@ -739,6 +739,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
 {
     nowMs_ = nowMs;
     textScale_ = textScale;
+    unseenScreen_ = false; // this frame draws the screen: the next touch is aimed at it
     eraseClosedPopups();
     if (nav_.changes() != seenChanges_)
         enterScreen(nowMs);
@@ -1151,6 +1152,21 @@ void Shell::releaseButton(float x, float y)
 void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
 {
     const float x = touch::x(e), y = touch::y(e);
+    if (e.value == touch::kDown && unseenScreen_)
+    {
+        log("INPUT touch %.0f,%.0f ignored: the screen behind the closed popup is not drawn yet",
+            static_cast<double>(x), static_cast<double>(y));
+        heldButton_ = {};
+        swallowingTouch_ = true; // its drags and lift too
+        return;
+    }
+    if (swallowingTouch_ && e.value != touch::kDown)
+    {
+        if (e.value == touch::kUp)
+            swallowingTouch_ = false;
+        return;
+    }
+    swallowingTouch_ = false; // a new touch (its lift went to a popup)
     if (e.value == touch::kDrag)
     {
         ++touchDrags_;
@@ -1358,10 +1374,15 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         }
         return; // SHIFT + TAP never taps
     }
+    const auto changesBefore = nav_.changes();
     if (popupHandle(e, ctx))
     {
         if (touch::isTouch(e))
             heldButton_ = {}; // a popup took the finger: the button held behind it does not act on a later lift
+        // A popup that changed the screen on this touch (CREATE NEW's CREATE goes HOME) leaves a screen the finger has
+        // not seen yet: touches before its first frame were aimed at the popup, not at what is now under them.
+        if (touch::isTouch(e) && e.value == touch::kDown && nav_.changes() != changesBefore)
+            unseenScreen_ = true;
         return;
     }
 

@@ -224,9 +224,11 @@ void createNew(ScreenHost& shell)
                                                        [&shell](bool ok, std::string why)
                                                        {
                                                            if (! ok)
-                                                               error(shell, std::move(why));
-                                                           else
-                                                               shell.home(); // after CREATE NEW: HOME
+                                                               return error(shell, std::move(why));
+                                                           // A new project starts on track 1: the selection is the
+                                                           // UI's and would otherwise stay on the old project's track.
+                                                           shell.selectTrack(1);
+                                                           shell.home(); // after CREATE NEW: HOME
                                                        });
                    });
     };
