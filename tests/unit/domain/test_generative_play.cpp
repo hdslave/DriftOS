@@ -696,3 +696,43 @@ TEST_CASE("GENERATE TO STEPS bakes a slid hit's burst where it plays", "[domain]
         }
     }
 }
+
+TEST_CASE("GENERATE TO STEPS bakes a slid hit with the swing it plays at", "[domain][generative][slide]")
+{
+    // GRID: a hit moved whole steps plays on its new step, with that step's swing. FREE: it keeps the swing of the
+    // step it started on. TO STEPS writes each where it plays.
+    for (const bool free : {false, true})
+    {
+        CAPTURE(free);
+        edit::CommandBus bus;
+        auto& project = const_cast<model::Project&>(bus.project());
+        project.settings.swing = 150;
+        auto& scene = project.scenes[0];
+        auto& p = scene.patterns[0];
+        p.length = 16;
+        auto& gen = scene.tracks[0].seq.gen;
+        gen.enabled = true;
+        gen.hits = 5;
+        gen.length = 0;
+        gen.woggle = 100;
+        gen.rate = 0;
+        gen.seed = 3;
+        gen.toHits = false;
+        gen.toRotate = false;
+        gen.toSlide = true;
+        gen.slide = free ? model::GenSlide::Free : model::GenSlide::Grid;
+        const auto spec = engine::seq::specFrom(gen);
+        const double end = 16 * 0.25 - 0.13;
+        const auto live = onsWithSwing(p, spec, 150, end);
+        REQUIRE(! live.empty());
+        REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
+        const auto baked = onsWithSwing(p, GenSpec{}, 150, end);
+        REQUIRE(baked.size() == live.size());
+        const std::int64_t near = free ? 58 : 0;
+        for (std::size_t i = 0; i < live.size(); ++i)
+        {
+            CAPTURE(i);
+            CHECK(std::llabs(baked[i].first - live[i].first) <= near);
+        }
+    }
+}

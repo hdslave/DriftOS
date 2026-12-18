@@ -78,7 +78,7 @@ struct GenDecision
     int ratchet = 0; // 0 = the track's retrigger; 2–8 = a burst on a bare hit
     int burst = 0;   // 2–8 when the chaos bursts this hit (bare or not); the caller decides who plays it
     int offset = 0;  // FREE SLIDE: the note plays this far from its step, in kGenSlideUnits (−480…479)
-    int from = 0;    // SLIDE: the step the hit started on, counted from this one (its swing goes with it on FREE)
+    int from = 0;    // FREE SLIDE: the step the hit started on, counted from this one (its swing goes with it)
 };
 
 struct GenChaos
@@ -262,19 +262,20 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
     };
     // SMOOTH glides from where the last period ended (its sample) to this one's over SMOOTH % of the period, then
     // holds: the value is continuous across every clock edge, and at 100 it is the linear slew of the whole period.
-    const bool glides = period > 1 && spec.smooth != 0;
     const int span = static_cast<int>(spec.smooth) * period; // the glide, in 1/100 of a step
-    const auto glide = [&](int from, int to) noexcept {
-        const int at = pos * 100;
-        return ! glides || at >= span ? to : from + static_cast<int>(static_cast<long long>(to - from) * at / span);
+    const int at = pos * 100;
+    const bool gliding = period > 1 && at < span; // SMOOTH 0 never glides; otherwise only until the glide ends
+    // Sample `to` of a stream, glided from the sample before it while the glide lasts (drawn only then).
+    const auto glide = [&](int to, long long index, std::uint64_t salt) noexcept {
+        if (! gliding)
+            return to;
+        const int from = sample(index - 1, salt);
+        return from + static_cast<int>(static_cast<long long>(to - from) * at / span);
     };
     const int next = sample(bucket + 1, 0);
-    int w = glide(sample(bucket, 0), next);
+    int w = glide(next, bucket + 1, 0);
     if (spec.disturb != 0)
-    {
-        const int kick = glide(sample(bucket - 1, 0xD15B0B), sample(bucket, 0xD15B0B));
-        w += (kick - w) * static_cast<int>(spec.disturb) / 100;
-    }
+        w += (glide(sample(bucket, 0xD15B0B), bucket, 0xD15B0B) - w) * static_cast<int>(spec.disturb) / 100;
     const int depth = spec.woggle;
     const int in = spec.input == static_cast<std::uint8_t>(model::GenInput::Stepped) ? next : w; // INPUT
     const int hitSwing = std::max(1, n / 4);
@@ -518,7 +519,9 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     if (hit && d.play && (spec.route != 2 || d.bare))
     {
         d.offset = l.offset;
-        d.from = l.from;
+        // Only a FREE hit keeps its source step's swing. A GRID hit plays on its new step, as that step.
+        if (spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free))
+            d.from = l.from;
     }
     return d;
 }
