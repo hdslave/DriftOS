@@ -82,6 +82,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Swipe the chain to see more devices. A touch becomes a swipe or a drag only after it moves 25 pixels, so a tap
   that wanders a little on the SP-16's screen still reaches its device. Drag a device by its grip to reorder it
   in one undo step. Tap anywhere on a device to edit it, or tap **+ ADD** to choose an effect.
+  Turn the selector onto the chain to step through its devices: the six knobs edit the device it is on, without
+  opening it, and a push opens it (or adds one on the empty place). Past the first or last device it moves on.
   To bypass a device, turn on **BYPASS** at the top of TRACK MENU and tap the device. Tap **BYPASS** again
   to return to editing. In the rack editor an empty device offers **ADD EFFECT**
   and, where the track can take one, **ADD PLUG-IN**. A track holds six devices. The move arrows change

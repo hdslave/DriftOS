@@ -7,11 +7,13 @@
 #include "gui/widgets/Meter.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/ModuleCard.h"
+#include "gui/screens/effects/FxView.h"
 #include "params/Display.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -564,4 +566,145 @@ TEST_CASE("snapshot.track_menu: in 2000 MODE the AMP ENVELOPE thumbnail shows th
     f.set("project.mode2000", 0); // OFF again: DriftOS's time
     e = f.frame();
     CHECK(e.xa == Catch::Approx(at(e, env::envSecondsExact(env::EnvStage::Attack, 110, false, 120))).margin(0.05));
+}
+
+// ---- The selector on the DEVICE CHAIN: a cursor through its places, the device under it on the six knobs ----------
+namespace
+{
+// Five devices in the chain (FX1-FX5), FX3 bypassed: six places with the place to add one, more than the panel shows.
+struct ChainFixture
+{
+    snapshot::ShellFixture fx;
+    gui::screens::FxSlotsView slots;
+    std::array<std::array<std::string, 6>, 5> keys;
+
+    ChainFixture()
+    {
+        static constexpr std::string_view names[] = {"DELAY", "REVERB", "CHORUS", "FILTER", "LO-FI"};
+        for (int i = 0; i < 5; ++i)
+        {
+            auto& s = slots.slots[static_cast<std::size_t>(base::kInsertFxSlots[static_cast<std::size_t>(i)])];
+            s.effect = "delay";
+            s.name = names[i];
+            s.bypass = i == 2;
+            for (int k = 0; k < 6; ++k)
+            {
+                keys[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] =
+                    "fx" + std::to_string(i + 1) + ".p" + std::to_string(k + 1);
+                s.columns[static_cast<std::size_t>(k)] = keys[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)];
+            }
+        }
+        slots.changes = 1;
+        fx.views["fx.slots"] = &slots;
+        REQUIRE(fx.shell->open("track.menu"));
+        fx.settle();
+    }
+    void send(hal::ControlEvent::Kind kind, hal::Control c, int value = 0)
+    {
+        hal::ControlEvent e;
+        e.kind = kind;
+        e.control = c;
+        e.value = static_cast<std::int16_t>(value);
+        fx.shell->dispatch(e, fx.now);
+        fx.settle();
+    }
+    void turn(int detents) { send(hal::ControlEvent::Kind::Turn, hal::Control::Selector, detents); }
+    std::string tab() const { return std::string(fx.shell->strip().model().tab); }
+    // Turns forward one detent at a time until the strip names device 1 (at most 12 detents).
+    bool toFirstDevice()
+    {
+        for (int k = 0; k < 12; ++k)
+        {
+            turn(1);
+            if (tab().rfind("DEVICE 1 ", 0) == 0)
+                return true;
+        }
+        return false;
+    }
+    gui::RectF panel() const
+    {
+        const auto a = gui::ModuleCard::rect(2, true), b = gui::ModuleCard::rect(4, true);
+        return {a.x, a.y, b.right() - a.x, a.h};
+    }
+    // The 2 lpx accent outlines on the chain's places (the rotary's place); their x, left to right.
+    std::vector<float> cursors()
+    {
+        std::vector<float> xs;
+        const auto pr = panel();
+        for (const auto& c : fx.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Stroke && c.strokeWidth == 2 && c.argb == gui::tokens::dark.accent &&
+                c.rect.y > pr.y && c.rect.bottom() < pr.bottom() && c.rect.x > pr.x && c.rect.right() < pr.right())
+                xs.push_back(c.rect.x);
+        std::sort(xs.begin(), xs.end());
+        return xs;
+    }
+};
+} // namespace
+
+TEST_CASE("snapshot.track_menu: the selector steps through the device chain's places, one outlined at a time",
+          "[snapshot][device-rack]")
+{
+    ChainFixture c;
+    CHECK(c.cursors().empty()); // BROWSE focused: no place is outlined
+    REQUIRE(c.toFirstDevice());
+    CHECK(c.tab() == "DEVICE 1 \xC2\xB7 DELAY");
+    REQUIRE(c.cursors().size() == 1);
+    const float first = c.cursors().front();
+    CHECK(first < c.panel().x + 20);
+
+    // Each detent is the next place; the knobs follow its device, bypassed or not.
+    c.turn(1);
+    CHECK(c.tab() == "DEVICE 2 \xC2\xB7 REVERB");
+    REQUIRE(c.cursors().size() == 1);
+    CHECK(c.cursors().front() == Catch::Approx(first + 126));
+    c.turn(1);
+    CHECK(c.tab() == "DEVICE 3 \xC2\xB7 CHORUS");
+    for (const auto& col : c.fx.shell->strip().model().columns)
+        CHECK(col.spec != nullptr);
+
+    // Past the panel's right edge the chain scrolls so the whole place shows.
+    c.turn(2);
+    CHECK(c.tab() == "DEVICE 5 \xC2\xB7 LO-FI");
+    REQUIRE(c.cursors().size() == 1);
+    CHECK(c.cursors().front() + 118 <= c.panel().right());
+
+    // The place to add a device: outlined, no device's knobs.
+    c.turn(1);
+    CHECK(c.tab() == "DEVICE CHAIN");
+    CHECK(c.cursors().size() == 1);
+
+    // One more leaves the chain for MIXER; back in from the right lands on the place to add one.
+    c.turn(1);
+    CHECK(c.cursors().empty());
+    c.turn(-2);
+    CHECK(c.tab() == "DEVICE 5 \xC2\xB7 LO-FI");
+}
+
+TEST_CASE("snapshot.track_menu: a held step hides the chain's cursor", "[snapshot][device-rack]")
+{
+    ChainFixture c;
+    REQUIRE(c.toFirstDevice());
+    REQUIRE(c.cursors().size() == 1);
+    c.fx.shell->state().stepHeld = 1;
+    c.fx.settle();
+    CHECK(c.cursors().empty());
+}
+
+// For a person to judge (hidden: `tests_snapshot '[chain-gallery]'`): TRACK MENU with the selector on the chain's
+// second device, in each skin, written as <artifacts>/chain-<skin>.ppm.
+TEST_CASE("snapshot.track_menu: the chain's cursor in every skin", "[.][chain-gallery]")
+{
+    using gui::theme::Skin;
+    const std::pair<Skin, std::string_view> skins[] = {
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+    for (const auto& [skin, name] : skins)
+    {
+        CAPTURE(name);
+        ChainFixture c;
+        c.fx.shell->state().skin = skin;
+        REQUIRE(c.toFirstDevice());
+        c.turn(1);
+        const auto file = std::string(APP_ARTIFACT_DIR) + "/chain-" + std::string(name) + ".ppm";
+        snapshot::writePpm(snapshot::render(c.fx.settle(), 800, 480), file);
+    }
 }
