@@ -187,6 +187,7 @@ double masterOffset(Lag lag, int deviceLag)
 struct SlaveResult
 {
     double mean = 0, maxAbs = 0;
+    double syncLead = 0, followLead = 0; // the MIDI stage's leads at the end (frames)
 };
 SlaveResult slaveOffset(Lag lag, int deviceLag)
 {
@@ -238,6 +239,8 @@ SlaveResult slaveOffset(Lag lag, int deviceLag)
     }
     REQUIRE(count > 1000);
     res.mean /= count;
+    res.syncLead = rig.e->midi().syncLead();
+    res.followLead = rig.e->midi().followLead();
     return res;
 }
 } // namespace
@@ -275,6 +278,12 @@ TEST_CASE("afs.sync: ACTIVE on MASTER keeps the unit's audio on a followed clock
         CHECK(std::fabs(configured.mean - off.mean) <= 2.0);
         CHECK(std::fabs(calibrated.mean - off.mean) <= 2.0);
         CHECK(configured.maxAbs <= off.maxAbs + 4.0);
+        // The followed clock's device lead (input latency + the device's output lead) leaves the loop out: the loop's
+        // lead is applied once, on its own.
+        CHECK(off.syncLead == 0.0);
+        CHECK(configured.syncLead > 0.0);
+        CHECK(configured.followLead == Catch::Approx(off.followLead).margin(0.01));
+        CHECK(calibrated.followLead == Catch::Approx(off.followLead).margin(0.01));
     }
 }
 

@@ -96,6 +96,16 @@ void MidiStage::processIn(const BlockContext& ctx) noexcept
         engine_->router().setMidiRecordFrames(
             static_cast<std::int32_t>(-std::min<long long>(back, engine::Engine::kMaxHeardLag)));
     }
+    {
+        // A followed clock's tick is placed at its arrival + the input latency, and what is rendered is heard the
+        // device's output lead later (the anchor's lead less the analog filter loop's syncLead_, applied on its own):
+        // correct() reads the clock that far ahead. No device clock (tests, offline renders): none, as for pads.
+        // Only a followed MIDI clock (DIN / USB): the grids (PRO DJ LINK, Link, audio input) place their beat in heard
+        // time already, and INTERNAL follows nothing.
+        const bool real = following_ && ! clock_.synthetic() && anchor.valid && anchor.nsPerFrame > 0.0;
+        const double device = real ? static_cast<double>(anchor.leadNs) / anchor.nsPerFrame - syncLead_ : 0.0;
+        followLead_ = real ? std::clamp(device + inputLatency(), 0.0, static_cast<double>(Engine::kMaxHeardLag)) : 0.0;
+    }
     // Release only the old input's keys, including notes mirrored to other outputs. A new reader may
     // already have supplied events in this block. Their generation distinguishes them from the old ones.
     for (int p = 0; p < kMaxPorts; ++p)
@@ -186,6 +196,9 @@ void MidiStage::realtime(const DueEvent& d) noexcept
         case 0xF8: // timing clock: only from the SYNC SOURCE port, with IN CLOCK
             if (! following_ || e.port != syncPort())
                 return;
+            if (follower_.positionPending() && pendingStart_ == Pending::None && tr.playing())
+                followLeadOn_ = 0.0; // an SPP while playing: the jump lands on its position (its step plays), the
+                                     // device's lead is then steered in, as after a start
             follower_.onTick(d.exactFrame);
             ++ticksIn_;
             lostHandled_ = false;
@@ -204,6 +217,7 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                     }
                 }
                 tr.transport().startAt(q + nudgeOffset_, at, follower_.tempo());
+                followLeadOn_ = 0.0; // step 1 plays on this tick; the device's lead is then steered in (correct())
                 pendingStart_ = Pending::None;
                 resumePpq_ = -1.0;
             }

@@ -40,6 +40,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     pendingStart_ = Pending::None;
     resumePpq_ = -1.0;
     master_ = Master::Unknown;
+    followLead_ = followLeadOn_ = 0.0;
     lostHandled_ = false;
     bankPending_ = true;
     programPorts_ = 0;
@@ -261,15 +262,24 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
         {
             // No Start / SPP placed the clock (sync switched on while playing, the clock back after a loss): the
             // transport keeps its bars and locks onto the nearest tick.
+            // The tick is placed against what is heard: the render at the block start is heard the sync lead and the
+            // device's lead later, so a unit already in time with the master stays where it is (no wobble, never a
+            // tick off when the lead is over half a tick).
             const double ppf = tempo / (60.0 * sampleRate_);
-            follower_.adoptPosition(ppq - nudgeOffset_ +
-                                    (follower_.lastTickTime() - static_cast<double>(blockStart_)) * ppf);
+            followLeadOn_ = followLead_;
+            follower_.adoptPosition(ppq - nudgeOffset_ + (follower_.lastTickTime() - static_cast<double>(blockStart_) -
+                                                          syncLead_ - followLeadOn_) *
+                                                             ppf);
         }
         if (follower_.hasPosition())
         {
             // The sync lead: the master leaves later than it is rendered (the analog filter loop on MASTER), so the
             // render runs that far ahead of the clock and is heard where it would be heard without the loop.
-            target = follower_.ppqAt(static_cast<double>(blockStart_) + syncLead_) + nudgeOffset_;
+            // The device's lead too (followLead_): the ticks sit at arrival + input latency, the render is heard the
+            // output lead later. Brought in gradually after a start (followLeadOn_), so it is steered, never jumped.
+            const double slew = kFollowLeadSlew * kBlockFrames;
+            followLeadOn_ += std::clamp(followLead_ - followLeadOn_, -slew, slew);
+            target = follower_.ppqAt(static_cast<double>(blockStart_) + syncLead_ + followLeadOn_) + nudgeOffset_;
             hasPhase = true;
         }
     }

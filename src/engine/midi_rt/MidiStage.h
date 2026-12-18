@@ -200,6 +200,11 @@ public:
     const AudioClock& clock() const noexcept { return clock_; }
     int inputLatency() const noexcept { return InQueue::latencyFor(clock_.periodFrames()); }
     double syncLead() const noexcept { return syncLead_; } // frames, this period's (beginPeriod)
+    // Frames a followed MIDI clock is read ahead of the render (on top of syncLead): the device's input latency + its
+    // output lead, 0 with no device clock (tests, offline renders). followLeadApplied() is the part applied now.
+    double followLead() const noexcept { return followLead_; }
+    double followLeadApplied() const noexcept { return followLeadOn_; }
+    static constexpr double kFollowLeadSlew = 0.025; // of the frames rendered: half the steer's ±5 % range
     int syncPort() const noexcept { return sync_ == SyncSource::UsbMidi ? usbPort_ : dinPort_; }
     MidiStats stats() const noexcept;
     // Track exchange (Engine::exchangeTracks): the scene's MIDI track settings of tracks a and b, and, when `live`,
@@ -278,6 +283,13 @@ private:
     bool lostHandled_ = false, bankPending_ = true, startedOnce_ = false;
     double nudgeOffset_ = 0.0;
     double syncLead_ = 0.0; // frames: the master's delay after the render (beginPeriod)
+    // A followed MIDI clock's ticks sit at their arrival + the input latency; the unit's render is heard the device's
+    // output lead later. The followed position is read that far ahead (followLead_, set per block in processIn), so the
+    // unit is heard on the master's tick, not the input latency + output lead behind it. It is applied through
+    // followLeadOn_, which starts at 0 whenever the transport is put on a clock position (Start, Continue, SPP) and
+    // moves toward followLead_ by kFollowLeadSlew of the frames: the transport catches up by steering, never by a jump
+    // that could skip step 1's note. A transport adopted onto the ticks where it is takes the whole lead at once.
+    double followLead_ = 0.0, followLeadOn_ = 0.0;
     const BeatGrid& activeGrid() const noexcept;
     BeatGrid grid_ {}, audioGrid_ {}, linkGrid_ {};
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;
