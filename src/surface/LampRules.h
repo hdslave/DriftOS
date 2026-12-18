@@ -20,6 +20,7 @@
 // Device-independent and allocation-free; resolve() is a few multiplies per lamp. Message thread.
 #pragma once
 
+#include "base/TrackPalette.h"
 #include "hal/Controls.h"
 
 #include <array>
@@ -59,12 +60,10 @@ namespace lampcolour // UI-160 fixed signal colours (own values; the reference's
 inline constexpr std::uint32_t white = 0xFFFFFF, blue = 0x2050FF, red = 0xFF1E28, green = 0x28F03C, amber = 0xFFB020;
 }
 
-// The RGB LEDs of the 16 track colours (v1 ui/theme kLedColours): fully saturated and hand-spaced, in the track
-// colours' order (red → orange → yellow → green → cyan → blue → violet → pink); the screen's pastel track colours
-// wash out to near-white on the LEDs.
-inline constexpr std::array<std::uint32_t, 16> kLedColours = {
-    0xFF0000, 0xFF3000, 0xFF7000, 0xFFC000, 0x80FF00, 0x00FF00, 0x00FF50, 0x00FFB0,
-    0x00C0FF, 0x0070FF, 0x0000FF, 0x5000FF, 0xA000FF, 0xFF00FF, 0xFF0080, 0xFF80A0};
+// The RGB LEDs of the 16 PAD COLORs (base/TrackPalette.h, generated): each the hue every theme shows that colour in,
+// fully saturated (SP-16 CLASSIC's strip decoded to linear light, as the panel drives its LEDs); the screen's pastel
+// track colours would wash out to near-white on the LEDs.
+inline constexpr const auto& kLedColours = base::kTrackLedColours;
 constexpr std::uint32_t ledColour(int colourIndex) noexcept
 {
     return kLedColours[static_cast<std::size_t>(colourIndex) % kLedColours.size()];

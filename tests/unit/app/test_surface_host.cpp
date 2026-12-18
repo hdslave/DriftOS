@@ -386,6 +386,28 @@ TEST_CASE("surface in the app: UTILITY's MUTE LED BRIGHTNESS lights a muted pad 
     CHECK(pad2().mode == surface::LampMode::Off);
 }
 
+// SLICE PAD COLOR (UTILITY › PADS & STRIP): PER SLICE by default, as before the setting existed; TRACK COLOR reaches the
+// surface on the next settings read and changes no project data.
+TEST_CASE("surface in the app: UTILITY's SLICE PAD COLOR reaches the surface", "[slice][colour]")
+{
+    Rig r;
+    auto& values = r.gui.shell().values();
+    REQUIRE(values.spec("lamps.slicePadColour") != nullptr);
+    CHECK(values.get("lamps.slicePadColour", 0) == 0); // PER SLICE
+    r.frame();
+    CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
+    r.bus.checkpoint();
+    values.set("lamps.slicePadColour", 0, 1); // TRACK COLOR
+    r.now += 1000;                            // the settings are read every 250 ms
+    r.frame();
+    CHECK(r.gui.surface().router().options().sliceTrackColour);
+    CHECK_FALSE(r.bus.dirty());
+    values.set("lamps.slicePadColour", 0, 0);
+    r.now += 1000;
+    r.frame();
+    CHECK_FALSE(r.gui.surface().router().options().sliceTrackColour);
+}
+
 TEST_CASE("surface in the app: MOTION STEP LEDS only switches the dim white step markers", "[motion]")
 {
     Rig r;

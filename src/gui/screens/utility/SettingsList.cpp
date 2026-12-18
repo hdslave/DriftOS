@@ -191,6 +191,7 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
+    {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: PER SLICE or every SLICE pad in the track colour
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
 constexpr RowSpec kStripRows[] = {

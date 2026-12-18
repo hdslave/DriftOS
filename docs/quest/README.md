@@ -131,7 +131,7 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `driftos-data/
 - **Mute and solo from the Mixer.** Tap a track number to mute it. Hold it, or tap it with SHIFT, to solo it.
 - **Icons that move.** ANIMATED FX ICONS makes a track's effect icons on TRACK MENU move with the effect while it plays.
 - **Names that scroll.** SCROLL NAMES scrolls a sample or plug-in name that is too long for its place.
-- **One colour, every theme.** Each PAD COLOR, RED to ROSE, is the same named colour in all four themes. Only its shade changes.
+- **One colour, every theme.** Each PAD COLOR, RED to ROSE, is the same named colour in all four themes and on the pads. Only its shade changes.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -568,6 +568,7 @@ Once slices are on the steps, one button deals them again.
 - **Draw motion with a finger.** On AUTOMATION, turn the selector to scroll through the four visible lanes. Tap a name to select a lane or drag across its graph to draw step locks. Push the selector to zoom a lockable lane. ADD PARAMETER opens a lane for a parameter that has no motion yet.
 - **CPU TEMP and DSP USAGE.** Two optional readouts in the status row: processor temperature, where there is a sensor, and audio load.
 - **MUTE LED BRIGHTNESS.** A muted track's pad can stay lit, at a level you choose.
+- **SLICE PAD COLOR.** In UTILITY › PADS & STRIP, TRACK COLOR lights every SLICE pad in the track's colour. PER SLICE, the default, shows each slice's own colour.
 - **MOTION STEP LEDS.** Turn this on in UTILITY › PADS & STRIP to see dim white lights for recorded motion, PARAM steps and locks on steps without notes. It starts off. The playhead stays bright white either way.
 - **Send hint.** When something modulates SEND AMOUNT but the send cannot be heard, a toast names the reason.
 - **Aftertouch, tuned.** AFTERTOUCH FEEL sets sensitivity, curve, threshold and attack for pad pressure. AT RELEASE, saved with the project, sets how a pressed sound settles back after a lift. Aftertouch mappings add up to eight destinations.

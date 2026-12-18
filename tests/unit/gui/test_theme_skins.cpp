@@ -108,8 +108,8 @@ TEST_CASE("theme.skins: DRIFTOS and SP-16 CLASSIC have their own track inks; the
     CHECK(trackColour(tk::driftos, 1, true) == 0xFF7F453Fu);                    // dim: half brightness
     CHECK(trackColour(gui::theme::faded(tk::driftos, 0.5f), 1) >> 24 == 0x80u); // fades with the screen
     // SP-16 CLASSIC: saturated strips for the same pads; its markers keep the token colours.
-    CHECK(trackColour(tk::classic, 1) == 0xFFF04A3Au);
-    CHECK(trackColour(tk::classic, 16) == 0xFFF33E75u);
+    CHECK(trackColour(tk::classic, 1) == 0xFFF04942u);
+    CHECK(trackColour(tk::classic, 16) == 0xFFF43E70u);
     CHECK(trackIndicator(tk::classic, 1) == trackColour(1));
 }
 
@@ -117,7 +117,7 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
 {
     // PAD COLOR's names (RED, VERMILION, ORANGE … ROSE) and the LEDs keep one order; a skin changes only the shade.
     // Colour n's hue is the tokens' (tokens.json color.track.n.hue). The token colours' own hexes sit within 3° of it,
-    // DRIFTOS's inks within 1°, SP-16 CLASSIC's strips within 10°.
+    // DRIFTOS's inks within 1°, SP-16 CLASSIC's strips within 1° (its markers are the token colours, so 3°).
     using gui::theme::trackColour;
     struct Skinned
     {
@@ -127,8 +127,8 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
     const Skinned skins[] = {{&tk::dark, 3.0},
                              {&tk::lightContrast, 3.0},
                              {&tk::driftos, 1.0},
-                             {&tk::classic, 10.0},
-                             {&gui::theme::classicMixer, 10.0}};
+                             {&tk::classic, 3.0},
+                             {&gui::theme::classicMixer, 3.0}};
     for (const auto& s : skins)
         for (int t = 1; t <= 16; ++t)
         {

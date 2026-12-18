@@ -7,6 +7,7 @@
 #pragma once
 
 #include "base/Limits.h"
+#include "base/TrackPalette.h"
 #include "gui/ThemeTokens.h"
 #include "gui/render/DrawList.h"
 #include "gui/theme/Skin.h"
@@ -65,20 +66,19 @@ inline std::uint32_t trackColour(int track1Based, bool dim = false) noexcept
 // pad order, each dim variant at half brightness; the alpha follows the palette's (a faded screen).
 //
 // Every skin keeps PAD COLOR's order (RED, VERMILION, ORANGE … ROSE, Columns.cpp), which the pads' LEDs show too
-// (surface/LampRules.h): colour n is the same named colour in every theme, only its shade differs. DRIFTOS's inks
-// are the tokens' hues (tokens.json color.track.n.hue, within 0.5°) in its lighter pastel: OKLCH lightness 0.76–0.86,
-// near 0.80, with chroma up to 0.16 where sRGB allows.
+// (surface/LampRules.h): colour n is the same named colour in every theme and on the LEDs, at one shared hue
+// (base/TrackPalette.h kTrackHues, tokens.json color.track.n.hue), only its lightness and chroma differ. The tokens
+// are within 3° of it (sRGB's gamut), DRIFTOS's pastel inks (OKLCH lightness 0.76–0.86, near 0.80, chroma up to 0.16
+// where sRGB allows) within 0.5°, and CLASSIC's strips (generated, tools/gen/gen_track_palette.py) within 0.5°.
 inline std::uint32_t trackColour(const tk::Palette& p, int track1Based, bool dim = false) noexcept
 {
     if (! p.customTrackColours)
         return trackColour(track1Based, dim);
-    static constexpr std::uint32_t classicColours[] = {0xf04a3a, 0xf2672b, 0xf5822a, 0xf8a82c, 0xf6cd36, 0xe8e64b,
-                                                       0xaeed4a, 0x60e05a, 0x24db98, 0x22ced7, 0x329eef, 0x657bef,
-                                                       0x9365eb, 0xce52eb, 0xf14baf, 0xf33e75};
     static constexpr std::uint32_t driftosColours[] = {0xff8b7f, 0xff8d65, 0xff9440, 0xfea92f, 0xedb417, 0xd6bf1f,
                                                        0xa6cf51, 0x66da85, 0x04e1b1, 0x03edf7, 0x62b9fe, 0x96acff,
                                                        0xb89eff, 0xeb9afd, 0xfe8acf, 0xff869c};
-    const auto c = (p.driftos ? driftosColours : classicColours)[(track1Based - 1) & (base::kTracks - 1)];
+    const auto i = static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1));
+    const auto c = p.driftos ? driftosColours[i] : base::kClassicTrackColours[i];
     return (p.bg & 0xff000000u) | (dim ? ((c >> 1) & 0x007f7f7fu) : c);
 }
 
@@ -89,13 +89,11 @@ inline std::uint32_t trackIndicator(const tk::Palette& p, int track1Based, bool 
     return p.driftos ? trackColour(p, track1Based, dim) : trackColour(track1Based, dim);
 }
 
-// The panel's RGB LEDs (requested: "different colors for each pad"): the 16 pastel track colours are 6–40° apart
-// in hue and wash out to near-white on the LEDs, so tracks 1–6 looked alike. A lamp in track colour n (base or dim)
-// shows LED colour n instead: fully saturated, hand-spaced for RGB LEDs (green is the brightest die), in the track
-// colours' order (red → orange → yellow → green → cyan → blue → violet → pink). Any other colour passes unchanged.
-inline constexpr std::uint32_t kLedColours[base::kTracks] = {0xFF0000, 0xFF3000, 0xFF7000, 0xFFC000, 0x80FF00, 0x00FF00,
-                                                  0x00FF50, 0x00FFB0, 0x00C0FF, 0x0070FF, 0x0000FF, 0x5000FF,
-                                                  0xA000FF, 0xFF00FF, 0xFF0080, 0xFF80A0};
+// The panel's RGB LEDs (requested: "different colors for each pad"): the 16 pastel track colours wash out to
+// near-white on the LEDs, so a lamp in track colour n (base or dim) shows LED colour n instead: the same hue as every
+// theme's colour n, fully saturated (base/TrackPalette.h, made from SP-16 CLASSIC's strip as light). Any other colour
+// passes unchanged.
+inline constexpr const auto& kLedColours = base::kTrackLedColours;
 inline std::uint32_t ledColour(std::uint32_t rgb) noexcept
 {
     rgb &= 0x00FFFFFFu;
