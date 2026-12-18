@@ -300,10 +300,10 @@ void Compressor::updateConstants() noexcept // the parameter reads of gain_stage
     dirty_ = false;
 }
 
-void Compressor::detectRms(const float* l, const float* r) noexcept // slot 25 inline, LevelDetect == 1
+void Compressor::detectRms(const float* l, const float* r, float& inL, float& inR) noexcept // slot 25 inline, LevelDetect == 1
 {
     ramp_ = 1;
-    float mx = 0.0f;
+    float mx = 0.0f, mL = 0.0f, mR = 0.0f;
     double s = sum_;
     int pos = pos_;
     float* ring = ring_.data();
@@ -311,10 +311,17 @@ void Compressor::detectRms(const float* l, const float* r) noexcept // slot 25 i
     // refill so the full window needs no per-frame counter or gain.
     const int filling = std::min(win_ - cnt_, base::kBlockFrames);
     cnt_ += filling;
+    // The input meters (max |l|, max |r|) ride this pass; peakAbs over the same
+    // samples would give the same maxima, so no separate scan is needed.
     auto accumulate = [&](int start, int end, bool full) noexcept {
         for (int i = start; i < end; ++i)
         {
             const float a = l[i] * l[i], b = r[i] * r[i];
+            const float al = std::fabs(l[i]), ar = std::fabs(r[i]);
+            if (al > mL)
+                mL = al;
+            if (ar > mR)
+                mR = ar;
             const float x = a > b ? a : b;
             if (full)
                 s -= static_cast<double>(ring[pos]);
@@ -334,6 +341,8 @@ void Compressor::detectRms(const float* l, const float* r) noexcept // slot 25 i
     accumulate(filling, base::kBlockFrames, true);
     pos_ = pos;
     sum_ = s;
+    inL = mL;
+    inR = mR;
     const float lv = static_cast<float>(std::sqrt(static_cast<double>(mx)) * kSqrt2);
     peak_ = lv < ck::kLevelFloor ? ck::kLevelFloor : lv;
 }
@@ -566,15 +575,15 @@ template <bool Vec> void Compressor::run(float* left, float* right) noexcept
     const float* pl = delayed ? aL_ : left;
     const float* pr = delayed ? aR_ : right;
     float inL, inR;
-    if (! Vec || detect_ == 1)
-    {
-        inL = dsp::vec::peakAbs(left, base::kBlockFrames);
-        inR = dsp::vec::peakAbs(right, base::kBlockFrames);
-    }
     if (detect_ == 1)
-        detectRms(left, right);
+        detectRms(left, right, inL, inR); // the input meters ride the detector's pass
     else
     {
+        if (! Vec)
+        {
+            inL = dsp::vec::peakAbs(left, base::kBlockFrames);
+            inR = dsp::vec::peakAbs(right, base::kBlockFrames);
+        }
         // detect_peak: also clears the RMS sum and fill count (the reference shares the fields)
         sum_ = 0.0;
         cnt_ = 0;
