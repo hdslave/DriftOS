@@ -199,9 +199,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **STEP PROBABILITY** from tristantinus's EMBER16: each step can have a chance
   to play, from 0 to 100 %, and each track has a default (100 %, always). On SEQUENCE, hold SHIFT and turn knob 3.
   With a step held, it sets that step's PROBABILITY. With target steps it sets those steps; otherwise it sets the
-  track's default. A step that loses plays nothing: no note, locks or ratchets. This works on sample, THRU, MIDI, External Synth
-  and PLUGIN tracks, and on a POLYMETER track's own steps. Every start rolls again. RENDER AUDIO rolls the same way on
-  every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
+  track's default. TRACK MENU shows the track's default as PROB on the SEQUENCE card; with the card focused, knob 6
+  sets it, or with a step held, that step's PROBABILITY. A step that loses plays nothing: no note, locks or ratchets.
+  This works on sample, THRU, MIDI, External Synth and PLUGIN tracks, and on a POLYMETER track's own steps. Every
+  start rolls again. RENDER AUDIO rolls the same way on every render, so stems match the mix. Native projects and exported packages keep both values for DriftOS.
 - **GENERATE**, a rhythm generator for each track on SEQUENCE. Tap GENERATE on the STEP / GENERATE switch or the
   knob strip tab. SHIFT + strip HOLD opens and closes it from any screen, and STEP or BACK returns. It starts as a
   Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a

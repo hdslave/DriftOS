@@ -3,7 +3,8 @@
 // name — the HOME tile header; at its right end the small MUTE button toggling track.muteMode between SOUND = STOP
 // SOUND and STEPS = STOP STEPS), four header action slots, module cards and a device chain on audio tracks, with connectors
 // only between chain neighbours, the wide SEQUENCE card (a 2 lpx accent line under each step of the shown bar that holds
-// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps) and under it the AUTOMATION bar.
+// recorded movement: a point of an ON MOTION RECORD lane, MotionView::recordedSteps; PROB and the track's trig
+// PROBABILITY at its top left, on knob 6 while the card has the focus) and under it the AUTOMATION bar.
 // The cards, SEQUENCE and AUTOMATION span x 32…1248, the width of the header's actions. The cards
 // are 168 lpx tall (ModuleCard), 12 lpx above SEQUENCE. The device chain's devices are 118 × 116 lpx, on the cards'
 // thumbnail line. Drag the grip to move a device. Tap anywhere on it to open it or, in BYPASS mode, toggle bypass.
@@ -130,7 +131,10 @@ constexpr RectF actionRect(int slot) noexcept
 constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
-constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}}, kSeqStrip {"SEQUENCE", {}},
+// The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, the encoder the modded stock
+// firmware gives its trig chance; a held step locks that step's chance instead.
+constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
+    kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
     kNoteStrip {"NOTE", {}}, kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};
 constexpr StripSpec kBrowseStrip {"BROWSE", {}}, kLiveStrip {"LIVE SAMPLING", {}}, kEditStrip {"SAMPLING/EDIT", {}},
     kSelectChStrip {"SELECT CH", {}}, kAs1BankStrip {"BANK SELECT", {}}, kAs1ProgStrip {"PROG CHANGE", {}},
@@ -1703,6 +1707,13 @@ private:
         const bool held = frozenHeld(kSeqItem); // disabled: the print holds the notes
         draw::controlFace(dl, p, r, held ? p.surface1 : p.surface2, tk::radiusM, focus_ == kSeqItem);
         dl.text(r.x + r.w / 2, r.y + 14, Align::Centre, TextStyleId::Label, held ? p.text3 : p.text1, "SEQUENCE");
+        if (! held) // the track's trig PROBABILITY (knob 6 while the card has the focus)
+        {
+            char prob[16]; // lint-ok: text size. "PROB 100%"
+            std::snprintf(prob, sizeof prob, "PROB %d%%",
+                          static_cast<int>(std::lround(trackParam(*host_, "seq.probability", state().selectedTrack, 100))));
+            dl.text(r.x + 16, CapMid {r.y + 14}, Align::Left, TextStyleId::Caption, p.text2, prob);
+        }
         if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
         {
             const RectF badge {r.right() - 78, r.y + 5, 62, 18};
