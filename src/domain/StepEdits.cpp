@@ -129,8 +129,8 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
 
 namespace
 {
-// FREE SLIDE: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own timing,
-// else the track's) plus `slide` (1/48 of a 1/16), within ±47. A lock keeps the result; so does a zero that must
+// FREE SLIDE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
+// timing, else the track's) plus `slide` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero that must
 // stand in for a track OFF SET. True when the step changed.
 bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slide)
 {
@@ -185,6 +185,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         const bool stored = ! c.empty();
         const auto d =
             engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts, &half);
+        // FREE SLIDE and DRIFT both move the note: bake them together, to the nearest 1/48 the step can hold.
+        const double moved =
+            (d.offset + static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset) * slideScale;
         if (! d.play)
         {
             if (c.empty())
@@ -205,9 +208,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                               model::LockSlot::RetriggerCount, static_cast<double>(d.burst),
                                               model::LockChange::Revert});
             ++changed;
-            bakeSlide(next, s, static_cast<int>(track), trackOffset, d.offset * slideScale);
+            bakeSlide(next, s, static_cast<int>(track), trackOffset, moved);
         }
-        else if (d.offset != 0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, d.offset * slideScale))
+        else if (moved != 0.0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, moved))
             ++changed;
     }
     if (clear.any())

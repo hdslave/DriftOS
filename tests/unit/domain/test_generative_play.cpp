@@ -560,3 +560,47 @@ TEST_CASE("GENERATE TO STEPS bakes SLIDE where the engine plays it, FREE as each
             CHECK(offGrid == free);
         }
 }
+
+TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the nearest 1/48", "[domain][generative][drift]")
+{
+    for (const bool own : {false, true})
+        for (const bool slide : {false, true})
+        {
+            CAPTURE(own, slide);
+            edit::CommandBus bus;
+            auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+            auto& p = scene.patterns[0];
+            p.length = 16;
+            if (own)
+                p.loops.length[0] = 8; // its own grid, at 1/16
+            p.cells[0][3].trig = model::Trig::Full; // a programmed step drifts too
+            auto& gen = scene.tracks[0].seq.gen;
+            gen.enabled = true;
+            gen.hits = 5;
+            gen.length = 0;
+            gen.route = model::GenRoute::Add;
+            gen.woggle = slide ? 100 : 0;
+            gen.rate = 0;
+            gen.seed = 3;
+            gen.toHits = false;
+            gen.toRotate = false;
+            gen.toSlide = slide;
+            gen.slide = model::GenSlide::Free;
+            gen.drift = 100;
+            const auto spec = engine::seq::specFrom(gen);
+            const double end = (own ? 8 : 16) * 0.25 - 0.26;
+            const auto live = heard(p, spec, end);
+            REQUIRE(live.size() >= 3);
+            REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) > 0);
+            const auto baked = heard(p, GenSpec {}, end);
+            REQUIRE(baked.size() == live.size());
+            // OFF SET holds 1/48 of a step: DRIFT's finer timing rounds to the nearest.
+            const auto half48 = frameOf(0.25 / 96.0) + 1;
+            for (std::size_t i = 0; i < live.size(); ++i)
+            {
+                CHECK(std::llabs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= half48);
+                CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
+            }
+            CHECK(std::any_of(p.cells[0].begin(), p.cells[0].end(), [](const auto& c) { return c.offset != 0; }));
+        }
+}

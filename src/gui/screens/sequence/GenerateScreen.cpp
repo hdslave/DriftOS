@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace gui::screens
 {
@@ -219,7 +220,8 @@ constexpr StripSpec generateStrip(bool zularic, bool woggle, bool random = false
              woggle ? "seq.gen.woggle" : "", woggle ? "seq.gen.rate" : ""},
             static_cast<std::uint8_t>(woggle ? 1u << 4 : 0u),
             {woggle ? "seq.gen.smooth" : "", woggle ? "seq.gen.disturb" : "", woggle ? "seq.gen.burst" : "",
-             "seq.gen.route", woggle || random ? "seq.gen.seed" : "", zularic ? "seq.gen.cell" : ""},
+             woggle ? "seq.gen.drift" : "seq.gen.route", woggle || random ? "seq.gen.seed" : "",
+             zularic ? "seq.gen.cell" : ""},
             "GENERATE SHIFT"};
 }
 
@@ -396,6 +398,7 @@ private:
             v.toSlide = std::lround(trackParam(*host_, "seq.gen.toSlide", t, 0)) != 0;
             v.input = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.input", t, 0))), 0, 1);
             v.slide = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.slide", t, 0))), 0, 1);
+            v.drift = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.drift", t, 0))), 0, 100);
             if (const auto* spec = params::find("seq.gen.cell");
                 spec != nullptr && v.cell >= 0 && static_cast<std::size_t>(v.cell) < spec->enumLabels.size())
                 v.cellName = spec->enumLabels[static_cast<std::size_t>(v.cell)];
@@ -883,7 +886,8 @@ private:
         const float dx = (kScope.w - 16.0f) / static_cast<float>(N - 1);
         const float x0 = kScope.x + 8.0f;
         const auto rawInk = liveInk == p.accent ? p.text2 : p.accent;
-        const float depthScale = std::clamp(static_cast<float>(v.woggle) / 100.0f, 0.0f, 1.0f);
+        // DRIFT reads the same trace as WOGGLE, so the scope shows it at the larger of the two depths.
+        const float depthScale = std::clamp(static_cast<float>(std::max(v.woggle, v.drift)) / 100.0f, 0.0f, 1.0f);
         const auto yOf = [midY, ampY, depthScale](int val) noexcept {
             const float norm = std::clamp(static_cast<float>(val) / 1000.0f, -1.0f, 1.0f);
             return midY - norm * ampY * depthScale;
@@ -972,10 +976,17 @@ private:
                 dl.fill({bar.x, bar.y, bar.w * static_cast<float>(v.woggle) / 100.0f, bar.h}, liveInk, 2);
             char live[32];
             const int n = std::snprintf(live, sizeof live, "VEL %d", v.woggle > 0 ? v.liveVelocity : 100);
-            if (v.toSlide && n > 0)
-                slideText(live + n, sizeof live - static_cast<std::size_t>(n), "  S ", v.liveSlide, v.slide);
+            int used = n > 0 ? n : 0;
+            if (v.toSlide && used > 0)
+            {
+                slideText(live + used, sizeof live - static_cast<std::size_t>(used), "  S ", v.liveSlide, v.slide);
+                used = static_cast<int>(std::strlen(live));
+            }
+            if (v.drift > 0 && used > 0) // DRIFT now, in steps
+                std::snprintf(live + used, sizeof live - static_cast<std::size_t>(used), "  D %+.2f",
+                              static_cast<double>(v.liveDrift) / GenerateView::kDriftUnits);
             dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption,
-                    v.woggle > 0 ? p.mod : p.text3, live);
+                    v.woggle > 0 || v.drift > 0 ? p.mod : p.text3, live);
         }
         // Tile 1: INPUT, tap to feed the destinations the woggled or the stepped trace. SMOOTH and DISTURB shape the
         // woggled one.

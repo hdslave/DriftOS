@@ -41,9 +41,10 @@ struct GenerateControls
     bool toSlide = false;
     int input = 0; // 0 WOGGLED, 1 STEPPED (seq.gen.input)
     int slide = 0; // 0 GRID, 1 FREE (seq.gen.slide)
+    int drift = 0; // 0..100: how far the woggle moves each step's timing (seq.gen.drift)
 
     bool hasZularic() const noexcept { return cell != 0 || part != 0; }
-    bool hasWoggle() const noexcept { return woggle != 0 || burst != 0; }
+    bool hasWoggle() const noexcept { return woggle != 0 || burst != 0 || drift != 0; }
     bool fixedRhythm() const noexcept { return cell != 0 && cellName != "RANDOM"; }
 
     int liveHits = 4; // the fixed hit count for presets, modulated in the full preview
@@ -66,6 +67,8 @@ struct GenerateView : GenerateControls
     int hitDelta = 0;
     int rotDelta = 0;
     int liveSlide = 0; // 1/48 step a hit starting now would slide (whole steps on GRID)
+    static constexpr int kDriftUnits = 960; // engine::seq::kGenDriftUnits
+    int liveDrift = 0; // DRIFT of a step playing now, in 1/kDriftUnits step
     int liveVelocity = 100;
     int liveStepped = 0; // -1000..1000
     int liveWoggled = 0; // -1000..1000

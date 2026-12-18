@@ -298,6 +298,7 @@ struct SequencePart
         v.toSlide = (spec.dest & engine::seq::kGenToSlide) != 0;
         v.input = spec.input;
         v.slide = spec.slide;
+        v.drift = spec.drift;
 
         v.liveHits = cellHits(spec, effLen, 0);
         return spec;
@@ -348,6 +349,8 @@ struct SequencePart
         genView.hitDelta = model::genRhythm(spec.cell) ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
         genView.liveSlide = live.slide;
+        genView.liveDrift = live.drift;
+        static_assert(gui::screens::GenerateView::kDriftUnits == engine::seq::kGenDriftUnits);
         genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
@@ -641,6 +644,9 @@ void registerSequence(UiRouter& r, Shared& sh)
                      for (const auto id : {zularic ? params::ParamId::SeqGenCell : params::ParamId::SeqGenWoggle,
                                            zularic ? params::ParamId::SeqGenPart : params::ParamId::SeqGenBurst})
                          change->add(std::make_unique<edit::SetParam>(id, scope, 0.0, edit::Coalesce::No));
+                     if (! zularic) // DRIFT belongs to the woggle module too
+                         change->add(std::make_unique<edit::SetParam>(params::ParamId::SeqGenDrift, scope, 0.0,
+                                                                      edit::Coalesce::No));
                      return part->sh.bus().execute(std::move(change));
                  });
     r.addCommand("seq.gen.print", [part](const gui::UiCommand& c) {

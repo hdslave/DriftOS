@@ -356,6 +356,29 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
     CHECK(get("seq.gen.input") == 0);
 }
 
+TEST_CASE("GENERATE puts DRIFT on SHIFT knob 4 while WOGGLE is open, ROUTE otherwise", "[snapshot][generative][drift]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    const auto& cols = sh.strip().model().columns;
+    sh.state().shift = true;
+    fx.settle();
+    REQUIRE(cols[3].spec != nullptr);
+    CHECK(cols[3].spec->label == "ROUTE");
+    sh.state().shift = false;
+    tap(sh, 840, 460, fx.now + 100); // add Woggle alone
+    fx.settle();
+    sh.state().shift = true;
+    fx.settle();
+    REQUIRE(cols[3].spec != nullptr);
+    CHECK(cols[3].spec->label == "DRIFT");
+    CHECK(cols[2].spec->label == "BURST");
+}
+
 TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive controls", "[snapshot][generative]")
 {
     snapshot::ShellFixture fx(false);

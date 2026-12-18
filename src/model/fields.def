@@ -59,6 +59,7 @@ APP_FIELD(GenerativeSettings, toRotate, 15, "seq.gen.toRotate")
 APP_FIELD(GenerativeSettings, toSlide,  16, "seq.gen.toSlide")
 APP_FIELD(GenerativeSettings, input,    17, "seq.gen.input")
 APP_FIELD(GenerativeSettings, slide,    18, "seq.gen.slide")
+APP_FIELD(GenerativeSettings, drift,    19, "seq.gen.drift")
 APP_MODEL_END(GenerativeSettings)
 
 APP_MODEL_STRUCT(SequencerSettings)

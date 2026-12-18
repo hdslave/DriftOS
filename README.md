@@ -207,15 +207,18 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a
   LENGTH of 0 follows the track's loop, and tapping the ring sets the rotation. Tap GEN OFF or the ring's centre to
   hear it. PLAY uses the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between
-  them: change the route on screen or with SHIFT + knob 4. **+ ZULARIC** opens a library of traditional timelines
+  them: change the route on screen, or with SHIFT + knob 4 while WOGGLE is closed. **+ ZULARIC** opens a library of traditional timelines
   (SON, RUMBA, BOSSA, BEMBE and more) and dance figures (TRESILLO, FOUR FLOOR, BACKBEAT and more), or RANDOM, which
   gives each step a chance of HITS in LENGTH. Change CELL with the arrows or SHIFT + knob 6, and turn knob 4 for
   BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **+ WOGGLE CLOCK MOD** moves the hit count, rotation
   and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Tap the jacks beside
   its scope to patch WOGGLE to HITS, ROTATE and SLIDE in any mix. ROTATE turns the whole cell; SLIDE moves each hit
-  from its own step, by whole steps (GRID) or freely off the grid (FREE, to 1/960 of a step, keeping its own swing). Tap INPUT to feed them the WOGGLED
+  from its own step, by whole steps (GRID) or off the grid in 1/48 steps (FREE). Tap INPUT to feed them the WOGGLED
   (unstepped) value or the STEPPED one; velocity follows the same input. Hold SHIFT for
-  SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 5 sets SEED.
+  SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 4 sets DRIFT,
+  which moves every step that plays off its time by the same input as it changes, up to half a step early or late at
+  100%, even with WOGGLE at zero. It leaves the rhythm alone, and repeats from BURST move with their note. SMOOTH
+  near 100% makes the drift glide; at 0 it jumps on each clock. SHIFT + knob 5 sets SEED.
   At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own
   stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO.
   **WRITE STEPS** prints the current cycle into the pattern as one undo step, within the loop and BAR MODE.

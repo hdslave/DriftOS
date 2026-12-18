@@ -17,6 +17,9 @@
 //            on GRID or by 1/48 step on FREE). Velocity always follows INPUT. At WOGGLE 0 the cell is still and bare
 //            hits use velocity 100. BURST retriggers (2–8) the hits the generator sounds itself (on an empty or PARAM
 //            step), when the stepped sample is hot.
+//   drift    DRIFT times every step that plays off its place by the INPUT value at that step, live: up to half a step
+//            early or late at DRIFT 100, in 1/960 step. It moves no hit to another step and changes nothing in the
+//            rhythm, so DRIFT 0 plays exactly what GENERATE played without it. It is its own depth, apart from WOGGLE.
 //   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
 //   seed     SEED LINK (0) is one stream for every linked track, drawn anew on every PLAY and in every session.
@@ -41,6 +44,12 @@ namespace engine::seq
 inline constexpr std::uint8_t kGenToHits = 1, kGenToRotate = 2, kGenToSlide = 4;
 // SLIDE counts in the sequencer's OFF SET unit, so a FREE slide is a step offset the engine already plays.
 inline constexpr int kGenSlideUnits = model::musictime::kOffsetsPerStep;
+// DRIFT counts 1/960 of a step (about 0.13 ms at 120 BPM on 1/16), so a step follows the woggled value with no audible
+// grid. At DRIFT 100 a step moves up to half a step either way, so it never passes its neighbour's place.
+inline constexpr int kGenDriftUnits = 960;
+inline constexpr int kGenDriftReach = kGenDriftUnits / 2;
+inline constexpr int kGenDriftPerOffset = kGenDriftUnits / model::musictime::kOffsetsPerStep; // per OFF SET unit
+static_assert(kGenDriftUnits % model::musictime::kOffsetsPerStep == 0);
 
 struct GenSpec
 {
@@ -60,6 +69,7 @@ struct GenSpec
     std::uint8_t dest = kGenToHits | kGenToRotate; // what WOGGLE moves (kGenTo… bits)
     std::uint8_t input = 0; // model::GenInput: 0 the woggled value, 1 the stepped sample
     std::uint8_t slide = 0; // model::GenSlide: 0 whole steps (GRID), 1 1/48 step (FREE)
+    std::uint8_t drift = 0; // 0–100: how far the INPUT value times each step that plays (100 = half a step)
     friend bool operator==(const GenSpec&, const GenSpec&) = default;
 };
 
@@ -72,6 +82,7 @@ struct GenDecision
     int ratchet = 0; // 0 = the track's retrigger; 2–8 = a burst on a bare hit
     int burst = 0;   // 2–8 when the chaos bursts this hit (bare or not); the caller decides who plays it
     int offset = 0;  // FREE SLIDE: the note plays this far from its step, in 1/48 step (−24…23); added to OFF SET
+    int drift = 0;   // DRIFT: the note plays this much later (earlier when negative), in kGenDriftUnits (±480)
 };
 
 struct GenChaos
@@ -83,6 +94,7 @@ struct GenChaos
     int slide = 0;        // how far SLIDE moves a hit that starts here, in 1/48 step (whole steps on GRID)
     int velocity = 100;   // 1…127 velocity driven by INPUT
     int burstRatchet = 0; // 0 = no burst; 2–8 = burst count when stepped is hot
+    int drift = 0;        // how far DRIFT times a step that plays here, in kGenDriftUnits (±480 at DRIFT 100)
     bool clockEdge = false;
 };
 
@@ -118,6 +130,7 @@ inline GenSpec specFrom(const model::GenerativeSettings& s) noexcept
                                        (s.toSlide ? kGenToSlide : 0));
     g.input = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.input), 0, 1));
     g.slide = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.slide), 0, 1));
+    g.drift = static_cast<std::uint8_t>(std::clamp(s.drift, 0, 100));
     return g;
 }
 
@@ -131,6 +144,19 @@ constexpr int slideReach(int steps) noexcept
 constexpr bool slides(const GenSpec& spec) noexcept
 {
     return spec.woggle != 0 && (spec.dest & kGenToSlide) != 0;
+}
+
+// True when FREE SLIDE times hits off the grid (GRID moves them by whole steps).
+constexpr bool offGridSlide(const GenSpec& spec) noexcept
+{
+    return slides(spec) && spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free);
+}
+
+// True when GENERATE can time a track's notes off their steps: FREE SLIDE or DRIFT. The engine decides such a step
+// before it places the note.
+constexpr bool timesOffGrid(const GenSpec& spec) noexcept
+{
+    return spec.enabled && (offGridSlide(spec) || spec.drift != 0);
 }
 
 // The 16th sounding at `heardPpq` since the run began at `runStartPpq`.
@@ -285,6 +311,9 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
                       ? scaled(in, depth, reach * kGenSlideUnits)
                       : scaled(in, depth, reach) * kGenSlideUnits;
     }
+    // DRIFT is its own depth: the same INPUT value, scaled to half a step at 100, whatever WOGGLE is.
+    if (spec.drift != 0)
+        c.drift = scaled(in, spec.drift, kGenDriftReach);
     c.clockEdge = pos == 0;
     if (depth > 0)
     {
@@ -424,6 +453,7 @@ struct GenLanding
 {
     bool hit = false;
     int offset = 0;   // FREE SLIDE: how far from this step the hit plays, in 1/48 step (−24…23)
+    int drift = 0;    // DRIFT at this step, where the note plays (kGenDriftUnits)
     GenChaos chaos{}; // the chaos where the hit started (its velocity and burst), else at this step
 };
 
@@ -443,8 +473,10 @@ inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, Gen
     GenLanding l;
     if (! slides(spec))
     {
-        if (spec.woggle != 0 || spec.burst != 0)
+        // DRIFT alone reads the chaos for its timing only: at WOGGLE 0 its velocity and moves stay neutral.
+        if (spec.woggle != 0 || spec.burst != 0 || spec.drift != 0)
             l.chaos = woggleAt(spec, n, clock.sixteenth(), seed, starts);
+        l.drift = l.chaos.drift;
         l.hit = hitFrom(l.chaos, phase, clock);
         return l;
     }
@@ -462,10 +494,11 @@ inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, Gen
         if (land < -nearest || land >= nearest || (l.hit && std::abs(land) >= std::abs(l.offset)))
             continue;
         if (hitFrom(c, detail::wrap(phase + o, loop), from))
-            l = {true, land, c};
+            l = {true, land, 0, c};
     }
     if (! l.hit)
         l.chaos = here;
+    l.drift = here.drift; // a slid hit drifts with the step it plays on
     return l;
 }
 
@@ -504,6 +537,9 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     // A FREE hit carries its timing to the note it plays. Under ADD a programmed step keeps its own.
     if (hit && d.play && (spec.route != 2 || d.bare))
         d.offset = l.offset;
+    // DRIFT times every step that plays, programmed or generated, by the value where it plays.
+    if (d.play)
+        d.drift = l.drift;
     return d;
 }
 

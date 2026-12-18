@@ -229,6 +229,35 @@ TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[ser
     CHECK(report.warnings.empty());
 }
 
+TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it loads at 0", "[services][codec][generative]")
+{
+    DecodeReport report;
+    // A GENERATE track saved before DRIFT existed, with WOGGLE patched to a FREE SLIDE: no tag 19.
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    old.map().emplace_back(6, cbor::Value(70));
+    model::GenerativeSettings gen; // a load decodes into a fresh project
+    fromCbor(old, gen, report);
+    CHECK(gen.enabled);
+    CHECK(gen.woggle == 70);
+    CHECK(gen.drift == 0);
+
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(19) == nullptr); // DRIFT 0 writes nothing new
+    for (int drift : {1, 63, 100})
+    {
+        seq.gen.drift = drift;
+        const auto saved = toCbor(seq);
+        REQUIRE(saved.find(7)->find(19) != nullptr);
+        CHECK(saved.find(7)->find(19)->asInt() == drift);
+        model::SequencerSettings copy;
+        fromCbor(saved, copy, report);
+        CHECK(copy == seq);
+    }
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: random projects round-trip exactly and deterministically", "[services][codec]")
 {
     for (unsigned seed = 1; seed <= 6; ++seed)

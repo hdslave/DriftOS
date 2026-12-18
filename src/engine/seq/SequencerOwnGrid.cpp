@@ -98,9 +98,12 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
     const bool moved = (segMoved_ & track) != 0;
     const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
-    // GENERATE's FREE SLIDE moves a note up to half of the track's own step either way, on top of any OFF SET.
+    // GENERATE's FREE SLIDE moves a note up to half of the track's own step either way, on top of any OFF SET, and DRIFT
+    // up to half a step more.
     const bool offGrid = (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
-    const double slideRoom = offGrid ? 0.5 * g.step : 0.0;
+    const auto& timing = generative(w.scene, t);
+    const double slideRoom =
+        offGrid ? ((offGridSlide(timing) ? 0.5 : 0.0) + (timing.drift != 0 ? 0.5 : 0.0)) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
     const double early = offset + slideRoom - shift, late = swingRoom + offset + slideRoom;
     long long jLo = 0, jHi = 0;
@@ -136,11 +139,12 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
             // FREE SLIDE times the note off its step (in 1/48 of the track's own step), so decide the rhythm first.
             const bool slides = generate && offGrid;
-            int slide = 0;
-            const bool slid = slides && slideStep(c, spec, stored, s - g.start, g.length, clock, t, slide);
+            int slide = 0, drift = 0;
+            const bool slid = slides && slideStep(c, spec, stored, s - g.start, g.length, clock, t, slide, drift);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
             // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
-            const double u = swung + off * kOffsetPpq + slide * g.step / kOffsetsPerStep;
+            const double u = swung + off * kOffsetPpq + slide * g.step / kOffsetsPerStep +
+                             static_cast<double>(drift) * g.step / kGenDriftUnits;
             double at = u + shift;
             const bool future = at >= hi;
             if (future && (! c.zeroVelocity() || at >= scanHi))
