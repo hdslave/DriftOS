@@ -45,5 +45,6 @@ private:
     bool sync_ = false, dirty_ = true, retrig_ = false;
     float bpm_ = 120.0f;
     float ph_ = 0.25f, lph_ = 0.0f, f0_ = 316.2f, lfoHz_ = 0.55f;
+    float carrier_[2049]; // sin over 0…π in 2048 steps (only the first half, 0…π/2, is read); built by prepare() (see RingMod.cpp)
 };
 } // namespace fx
