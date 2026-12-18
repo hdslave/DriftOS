@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 
 namespace engine::seq
 {
@@ -83,6 +84,7 @@ struct GenDecision
     int burst = 0;   // 2–8 when the chaos bursts this hit (bare or not); the caller decides who plays it
     int offset = 0;  // FREE SLIDE: the note plays this far from its step, in 1/48 step (−24…23); added to OFF SET
     int drift = 0;   // DRIFT: the note plays this much later (earlier when negative), in kGenDriftUnits (±480)
+    int from = 0;    // SLIDE: the step the hit started on, counted from this one (0 when it did not slide)
 };
 
 struct GenChaos
@@ -265,9 +267,21 @@ inline bool genHit(int hits, int steps, int rotate, int part, int index) noexcep
     return mode == 2 ? ! hit : hit;
 }
 
-// Clocked Wogglebug sample at transport 16th `clock` for a cell of `steps` steps.
-inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::uint64_t seed,
-                         std::uint64_t starts) noexcept
+namespace detail
+{
+// The raw draws of one woggle bucket. Neighbouring steps share a bucket, so a caller that reads the woggle at many
+// steps of one spec, seed and run keeps one of these and draws each bucket once. The values are the same either way.
+struct WoggleDraws
+{
+    long long bucket = std::numeric_limits<long long>::min();
+    int next = 0, prev = 0, disturb = 0;
+};
+} // namespace detail
+
+// Clocked Wogglebug sample at transport 16th `clock` for a cell of `steps` steps. `draws`, when given, must only ever
+// see this spec, seed and starts.
+inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::uint64_t seed, std::uint64_t starts,
+                         detail::WoggleDraws* draws = nullptr) noexcept
 {
     GenChaos c;
     const int n = std::clamp(steps, 1, 128);
@@ -279,16 +293,30 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
         const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
         return detail::bipolar(detail::draw(spec.seed, seed, starts, key));
     };
-    const int next = sample(bucket + 1, 0);
-    int w = next;
-    if (period > 1 && spec.smooth != 0)
+    const bool slews = period > 1 && spec.smooth != 0;
+    detail::WoggleDraws local;
+    detail::WoggleDraws& b = draws != nullptr ? *draws : local;
+    if (b.bucket != bucket)
     {
-        const int prev = sample(bucket, 0);
+        // A step's next sample is the following bucket's previous one, so walking the clock reuses one draw.
+        const bool after = b.bucket != std::numeric_limits<long long>::min() && b.bucket == bucket - 1;
+        const bool before = b.bucket == bucket + 1;
+        const int known = after ? b.next : before && slews ? b.prev : 0;
+        b.next = before && slews ? known : sample(bucket + 1, 0);
+        b.prev = slews ? (after ? known : sample(bucket, 0)) : 0;
+        b.disturb = spec.disturb != 0 ? sample(bucket, 0xD15B0B) : 0;
+        b.bucket = bucket;
+    }
+    const int next = b.next;
+    int w = next;
+    if (slews)
+    {
+        const int prev = b.prev;
         const int slewed = prev + (next - prev) * pos / period;
         w = slewed + (next - slewed) * (100 - spec.smooth) / 100;
     }
     if (spec.disturb != 0)
-        w += (sample(bucket, 0xD15B0B) - w) * static_cast<int>(spec.disturb) / 100;
+        w += (b.disturb - w) * static_cast<int>(spec.disturb) / 100;
     const int depth = spec.woggle;
     const int in = spec.input == static_cast<std::uint8_t>(model::GenInput::Stepped) ? next : w; // INPUT
     const int hitSwing = std::max(1, n / 4);
@@ -415,10 +443,13 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
             first = 0;
             keep = true;
         }
+        // Only HITS and ROTATE change the earlier draws: skip the woggle when neither is patched.
+        const bool moves = spec.woggle != 0 && (spec.dest & (kGenToHits | kGenToRotate)) != 0;
+        detail::WoggleDraws draws;
         for (int i = std::min(first, phase); i < std::max(first, phase); ++i)
         {
             const auto prev = origin.advance(i);
-            const auto c = spec.woggle == 0 ? GenChaos {} : woggleAt(spec, steps, prev.sixteenth(), seed, starts);
+            const auto c = moves ? woggleAt(spec, steps, prev.sixteenth(), seed, starts, &draws) : GenChaos {};
             if (detail::chance(spec, spec.hits + c.hitDelta, steps, prev.advance(-spec.rotate - c.rotDelta), seed, starts))
                 keep = ! keep;
         }
@@ -455,6 +486,7 @@ struct GenLanding
     int offset = 0;   // FREE SLIDE: how far from this step the hit plays, in 1/48 step (−24…23)
     int drift = 0;    // DRIFT at this step, where the note plays (kGenDriftUnits)
     GenChaos chaos{}; // the chaos where the hit started (its velocity and burst), else at this step
+    int from = 0;     // the step the hit started on, counted from this one
 };
 
 // The cell's `part` at `phase` of a track loop of `span` steps once WOGGLE has moved it. HITS and ROTATE move the cell
@@ -484,17 +516,18 @@ inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, Gen
     const int reach = slideReach(n);
     const int loop = std::max(1, span);
     GenChaos here;
+    detail::WoggleDraws draws; // the 2 × reach + 1 neighbours mostly share a bucket
     for (int o = -reach; o <= reach; ++o)
     {
         const auto from = clock.advance(o);
-        const auto c = woggleAt(spec, n, from.sixteenth(), seed, starts);
+        const auto c = woggleAt(spec, n, from.sixteenth(), seed, starts, &draws);
         if (o == 0)
             here = c;
         const int land = o * kGenSlideUnits + c.slide; // where the hit from `o` steps away lands, from this step
         if (land < -nearest || land >= nearest || (l.hit && std::abs(land) >= std::abs(l.offset)))
             continue;
         if (hitFrom(c, detail::wrap(phase + o, loop), from))
-            l = {true, land, 0, c};
+            l = {true, land, 0, c, o};
     }
     if (! l.hit)
         l.chaos = here;
@@ -515,6 +548,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     const auto& c = l.chaos;
     const bool hit = l.hit;
     d.hit = hit;
+    d.from = hit ? l.from : 0;
     d.velocity = c.velocity;
     if (hit && c.burstRatchet >= 2)
         d.burst = c.burstRatchet;
