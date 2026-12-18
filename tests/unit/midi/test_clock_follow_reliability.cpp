@@ -470,3 +470,75 @@ TEST_CASE("midi.clock: ramp lag split between the steer and the follower", "[clo
     CHECK(std::fabs(steerSum / cnt) < 5.0);
     CHECK(std::fabs(biasSum / cnt) < 20.0);
 }
+
+// 9. NUDGE at the top of its range (the amount goes up to 50 %): its rate is fed forward at the master's tempo, so the
+//    transport never jumps and the offset is exactly the amount held (found by a second review: from about 22 % the
+//    offset grew at the nudged rate, feed² past the steer).
+TEST_CASE("midi.clock: NUDGE at 30-50 % while following steers, never jumps, and moves by its amount",
+          "[clock-reliability]")
+{
+    for (const float amount : {30.0f, 50.0f})
+        for (const int dir : {1, -1})
+        {
+            Live L(512);
+            const double P = 60.0 * kRate / (base::kPpqn * 120.0);
+            const double t0 = 3 * P + 100.0;
+            for (int i = -kTicksPerBar; i < 8 * kTicksPerBar; ++i)
+                L.add(t0 + i * P, 0xF8);
+            L.add(t0 - P / 2, 0xFA);
+            L.sort();
+            L.runUntil(t0 + 2 * kTicksPerBar * P);
+            const std::size_t from = L.blocks.size();
+            L.r.e->transport().setNudgeAmount(amount);
+            L.r.e->transport().setNudge(dir);
+            L.runUntil(t0 + 2 * kTicksPerBar * P + 0.5 * kRate); // held 0.5 s
+            L.r.e->transport().setNudge(0);
+            L.runUntil(t0 + 6 * kTicksPerBar * P);
+            const double expected = dir * static_cast<double>(amount) / 100.0 * 0.5 * 48.0; // ticks
+            const double got = L.r.midi().nudgeOffset() * base::kPpqn;
+            std::printf("NUDGE %+d × %.0f %% for 0.5 s: offset %+.2f ticks (expected %+.2f), %zu jump(s)\n", dir,
+                        static_cast<double>(amount), got, expected, L.jumps(from).size());
+            CHECK(L.jumps(from).empty());
+            CHECK(std::fabs(got - expected) < 0.05 * std::fabs(expected));
+        }
+}
+
+// 10. A master that sends its clock only while playing, stopped and started again at another tempo within 2 s: the
+//     follower's fresh line rests on the last run's tempo at first, then drops it. The error that leaves is steered
+//     out like a cold start's, not jumped (before: jumps of up to 1.6 ticks, 2 clock-out ticks doubled or lost).
+TEST_CASE("midi.clock: a master restarted at another tempo within 2 s is followed without a jump",
+          "[clock-reliability]")
+{
+    for (const double bpm1 : {170.0, 80.0})
+    {
+        Live L(128, 97.0);
+        const double P0 = 60.0 * kRate / (base::kPpqn * 120.0), P1 = 60.0 * kRate / (base::kPpqn * bpm1);
+        const double t0 = 20000.5;
+        const int n = 2 * kTicksPerBar;
+        L.add(t0 - P0 / 2, 0xFA); // clock only while playing: run 1 at 120
+        for (int i = 0; i < n; ++i)
+            L.add(t0 + i * P0, 0xF8);
+        L.add(t0 + (n - 0.5) * P0, 0xFC);
+        const double t1 = t0 + n * P0 + 1.0 * kRate; // 1 s later, Start at the new tempo
+        L.add(t1 - P1 / 2, 0xFA);
+        for (int i = 0; i < n; ++i)
+            L.add(t1 + i * P1, 0xF8);
+        L.add(t1 + (n - 0.5) * P1, 0xFC);
+        L.sort();
+        L.runUntil(t1 + (n + 4) * P1);
+        std::size_t from = 0;
+        while (from < L.blocks.size() && static_cast<double>(L.blocks[from].frame) < t1 - P1)
+            ++from;
+        const auto fa = L.r.sent(0xFA), fc = L.r.sent(0xFC);
+        REQUIRE(fa.size() == 2);
+        REQUIRE(fc.size() == 2);
+        std::size_t out = 0;
+        for (const auto& s : L.r.sent(0xF8))
+            out += s.at >= fa[1].at - 0.5 && s.at < fc[1].at ? 1 : 0;
+        char what[80];
+        std::snprintf(what, sizeof what, "restart 120 → %.0f BPM", bpm1);
+        printJumps(what, L.jumps(from));
+        CHECK(L.jumps(from).empty());
+        CHECK(static_cast<int>(out) == n);
+    }
+}

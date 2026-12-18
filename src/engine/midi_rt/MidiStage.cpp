@@ -219,8 +219,10 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
     auto& tr = engine_->transport().transport();
     // NUDGE while following (FW setMidiNudgeOnUp/Down): a persistent offset of the phase, cleared by RESET. While held,
     // its rate goes straight to the transport (fed forward, whatever the amount: the steer only takes out the rest).
-    const double qpfNow = bpm / (60.0 * sampleRate_);
     const double feed = tr.nudge() != 0 ? tr.nudge() * static_cast<double>(tr.nudgeAmount()) : 0.0;
+    // The master's rate: the transport's own already carries the NUDGE (an offset grown at that would gain feed² on
+    // the transport, past the steer from about 22 %).
+    const double qpfNow = bpm / (1.0 + feed) / (60.0 * sampleRate_);
     if (tr.nudge() != 0)
     {
         const double step = feed * qpfNow * kBlockFrames;
@@ -334,8 +336,8 @@ void MidiStage::correct(double ppq, double& bpm, double& phase, double& followed
             jump = positionJump_ || ! catchUp_ || std::fabs(err) > kCatchUpTicks * tick;
             maxSteer = kCatchUpSteer;
         }
-        else if (follower_.locked())
-            catchUp_ = false; // on the locked clock: from here on, it is followed as it counts
+        else if (follower_.locked() && ! follower_.onPrior())
+            catchUp_ = false; // on the locked clock (its own tempo, not the last run's): followed as it counts
         positionJump_ = false;
         if (jump)
             phase = err; // jump onto the clock

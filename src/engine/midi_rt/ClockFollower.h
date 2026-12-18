@@ -139,6 +139,9 @@ public:
     double displayTempo() const noexcept { return display_; } // 0.1 BPM grid, 0 = nothing to show yet
     bool lost(std::int64_t now) const noexcept;               // > 500 ms without a tick (or never a tick)
     bool locked() const noexcept { return run_ >= kLockTicks && period_ > 0.0 && ! lossHold_; }
+    // The line still rests mostly on the previous run's tempo: a fresh line after a restart, until its own ticks show
+    // another tempo (the prior is dropped) or outweigh it (within kPriorSeconds of ticks).
+    bool onPrior() const noexcept { return priorWeight_ > 0.0 && sxx_ < priorWeight_; }
     double framesPerTick() const noexcept { return period_; }
     double lastTickTime() const noexcept { return last_; }    // fitted
     std::int64_t ticks() const noexcept { return ticks_; }
