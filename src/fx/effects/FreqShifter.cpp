@@ -184,19 +184,17 @@ void FreqShifter::process(float* left, float* right, const ProcessContext&) noex
     }
     const F rc = F::load(rotC_), rs = F::load(rotS_);
 
-    // the input rows {L₋₁, L, R₋₁, R} (chain a one sample late), four samples per transpose
-    inL_[0] = prevIn_[0];
-    inR_[0] = prevIn_[1];
+    // the input rows {L₋₁, L, R₋₁, R} (chain a runs one sample late), four samples per transpose; the first
+    // group's older sample is the previous block's last (kept in prevIn_), the rest read the input directly
+    alignas(16) float hl[4] = {prevIn_[0], left[0], left[1], left[2]};
+    alignas(16) float hr[4] = {prevIn_[1], right[0], right[1], right[2]};
+    prevIn_[0] = left[kN - 1];
+    prevIn_[1] = right[kN - 1];
     for (int i = 0; i < kN; i += 4)
     {
-        F::load(left + i).store(inL_ + i + 1);
-        F::load(right + i).store(inR_ + i + 1);
-    }
-    prevIn_[0] = inL_[kN];
-    prevIn_[1] = inR_[kN];
-    for (int i = 0; i < kN; i += 4)
-    {
-        F a = F::load(inL_ + i), b = F::load(inL_ + i + 1), cc = F::load(inR_ + i), d = F::load(inR_ + i + 1);
+        const float* pl = i == 0 ? hl : left + i - 1;
+        const float* pr = i == 0 ? hr : right + i - 1;
+        F a = F::load(pl), b = F::load(left + i), cc = F::load(pr), d = F::load(right + i);
         s::transpose4(a, b, cc, d);
         a.store(rows_[i]);
         b.store(rows_[i + 1]);
