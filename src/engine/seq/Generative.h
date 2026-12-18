@@ -10,15 +10,13 @@
 //   parts    BODY is that cell turned by ROTATE. ECHO is the same cell half a cycle later. GHOST is BODY's rests
 //            (silent when the body is empty or full). HALF keeps BODY's downbeat with half the hits: for EUCLID the
 //            Euclidean cell of half the hits, for a rhythm or RANDOM every other hit of BODY.
-//   chaos    every RATE steps a new sample is drawn. SMOOTH glides from the previous sample to it over SMOOTH % of
-//            the clock period, then holds it (0 = jump to the new sample on the clock; 100 = glide the whole period).
-//            DISTURB mixes in a second sample, the kick, which glides the same way. So above SMOOTH 0 the woggled
-//            value never jumps: it moves a little every step. INPUT feeds the destinations that woggled value
+//   chaos    every RATE steps a new sample is drawn. SMOOTH glides from the previous sample to it (0 = hold the new
+//            sample). DISTURB mixes in a second sample, the kick. INPUT feeds the destinations that woggled value
 //            (unstepped) or the stepped sample itself, and WOGGLE scales how far it moves each one patched: HITS,
 //            ROTATE (the cell turns under the playhead) and SLIDE (each hit moves from its own step, by whole steps
-//            on GRID or by 1/960 step on FREE, as fine as the audio clock can tell). Velocity always follows INPUT. At
-//            WOGGLE 0 the cell is still and bare hits use velocity 100. BURST retriggers (2–8) the hits the generator
-//            sounds itself (on an empty or PARAM step), when the stepped sample is hot.
+//            on GRID or by 1/48 step on FREE). Velocity always follows INPUT. At WOGGLE 0 the cell is still and bare
+//            hits use velocity 100. BURST retriggers (2–8) the hits the generator sounds itself (on an empty or PARAM
+//            step), when the stepped sample is hot.
 //   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
 //   seed     SEED LINK (0) is one stream for every linked track, drawn anew on every PLAY and in every session.
@@ -41,12 +39,8 @@ namespace engine::seq
 {
 // WOGGLE's destinations (GenSpec::dest), patched one by one.
 inline constexpr std::uint8_t kGenToHits = 1, kGenToRotate = 2, kGenToSlide = 4;
-// SLIDE counts 1/960 of a step: fine enough that a FREE slide follows the woggled value with no audible grid (about
-// 0.13 ms a unit at 120 BPM on 1/16, 2 ms on a track stepping in whole bars). A whole number of OFF SET units (1/48),
-// so a slide adds to a step's OFF SET exactly and WRITE STEPS rounds it to the nearest one.
-inline constexpr int kGenSlideUnits = 960;
-inline constexpr int kGenSlidePerOffset = kGenSlideUnits / model::musictime::kOffsetsPerStep;
-static_assert(kGenSlideUnits % model::musictime::kOffsetsPerStep == 0);
+// SLIDE counts in the sequencer's OFF SET unit, so a FREE slide is a step offset the engine already plays.
+inline constexpr int kGenSlideUnits = model::musictime::kOffsetsPerStep;
 
 struct GenSpec
 {
@@ -65,7 +59,7 @@ struct GenSpec
     std::uint8_t cell = 0; // model::kGenCellEuclid, a rhythm, or model::kGenCellRandom
     std::uint8_t dest = kGenToHits | kGenToRotate; // what WOGGLE moves (kGenTo… bits)
     std::uint8_t input = 0; // model::GenInput: 0 the woggled value, 1 the stepped sample
-    std::uint8_t slide = 0; // model::GenSlide: 0 whole steps (GRID), 1 off the grid (FREE)
+    std::uint8_t slide = 0; // model::GenSlide: 0 whole steps (GRID), 1 1/48 step (FREE)
     friend bool operator==(const GenSpec&, const GenSpec&) = default;
 };
 
@@ -77,8 +71,7 @@ struct GenDecision
     int velocity = 100;
     int ratchet = 0; // 0 = the track's retrigger; 2–8 = a burst on a bare hit
     int burst = 0;   // 2–8 when the chaos bursts this hit (bare or not); the caller decides who plays it
-    int offset = 0;  // FREE SLIDE: the note plays this far from its step, in kGenSlideUnits (−480…479)
-    int from = 0;    // FREE SLIDE: the step the hit started on, counted from this one (its swing goes with it)
+    int offset = 0;  // FREE SLIDE: the note plays this far from its step, in 1/48 step (−24…23); added to OFF SET
 };
 
 struct GenChaos
@@ -87,7 +80,7 @@ struct GenChaos
     int woggled = 0;      // −1000…1000 slewed + disturbed sample
     int hitDelta = 0;     // signed shift applied to hits
     int rotDelta = 0;     // signed shift applied to rotate
-    int slide = 0;        // how far SLIDE moves a hit that starts here, in kGenSlideUnits (whole steps on GRID)
+    int slide = 0;        // how far SLIDE moves a hit that starts here, in 1/48 step (whole steps on GRID)
     int velocity = 100;   // 1…127 velocity driven by INPUT
     int burstRatchet = 0; // 0 = no burst; 2–8 = burst count when stepped is hot
     bool clockEdge = false;
@@ -260,22 +253,16 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
         const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
         return detail::bipolar(detail::draw(spec.seed, seed, starts, key));
     };
-    // SMOOTH glides from where the last period ended (its sample) to this one's over SMOOTH % of the period, then
-    // holds: the value is continuous across every clock edge, and at 100 it is the linear slew of the whole period.
-    const int span = static_cast<int>(spec.smooth) * period; // the glide, in 1/100 of a step
-    const int at = pos * 100;
-    const bool gliding = period > 1 && at < span; // SMOOTH 0 never glides; otherwise only until the glide ends
-    // Sample `to` of a stream, glided from the sample before it while the glide lasts (drawn only then).
-    const auto glide = [&](int to, long long index, std::uint64_t salt) noexcept {
-        if (! gliding)
-            return to;
-        const int from = sample(index - 1, salt);
-        return from + static_cast<int>(static_cast<long long>(to - from) * at / span);
-    };
     const int next = sample(bucket + 1, 0);
-    int w = glide(next, bucket + 1, 0);
+    int w = next;
+    if (period > 1 && spec.smooth != 0)
+    {
+        const int prev = sample(bucket, 0);
+        const int slewed = prev + (next - prev) * pos / period;
+        w = slewed + (next - slewed) * (100 - spec.smooth) / 100;
+    }
     if (spec.disturb != 0)
-        w += (glide(sample(bucket, 0xD15B0B), bucket, 0xD15B0B) - w) * static_cast<int>(spec.disturb) / 100;
+        w += (sample(bucket, 0xD15B0B) - w) * static_cast<int>(spec.disturb) / 100;
     const int depth = spec.woggle;
     const int in = spec.input == static_cast<std::uint8_t>(model::GenInput::Stepped) ? next : w; // INPUT
     const int hitSwing = std::max(1, n / 4);
@@ -436,8 +423,7 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
 struct GenLanding
 {
     bool hit = false;
-    int offset = 0;   // FREE SLIDE: how far from this step the hit plays, in kGenSlideUnits (−480…479)
-    int from = 0;     // the step the hit started on, counted from this one
+    int offset = 0;   // FREE SLIDE: how far from this step the hit plays, in 1/48 step (−24…23)
     GenChaos chaos{}; // the chaos where the hit started (its velocity and burst), else at this step
 };
 
@@ -476,7 +462,7 @@ inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, Gen
         if (land < -nearest || land >= nearest || (l.hit && std::abs(land) >= std::abs(l.offset)))
             continue;
         if (hitFrom(c, detail::wrap(phase + o, loop), from))
-            l = {true, land, o, c};
+            l = {true, land, c};
     }
     if (! l.hit)
         l.chaos = here;
@@ -517,12 +503,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         d.ratchet = c.burstRatchet;
     // A FREE hit carries its timing to the note it plays. Under ADD a programmed step keeps its own.
     if (hit && d.play && (spec.route != 2 || d.bare))
-    {
         d.offset = l.offset;
-        // Only a FREE hit keeps its source step's swing. A GRID hit plays on its new step, as that step.
-        if (spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free))
-            d.from = l.from;
-    }
     return d;
 }
 

@@ -340,10 +340,9 @@ private:
 
     bool generateStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
                       int track) noexcept;
-    // generateStep for a FREE SLIDE track, before the block places the note: `offset` receives its slide
-    // (kGenSlideUnits) and `from` the step its hit started on, counted from this one.
+    // generateStep for a FREE SLIDE track, before the block places the note: `offset` receives its slide (1/48 step).
     bool slideStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track,
-                   int& offset, int& from) noexcept;
+                   int& offset) noexcept;
     static void dressStep(StepCell& cell, const GenSpec& spec, const GenDecision& d) noexcept;
     static float gateOf(float trackGate, const notes::LockSet* locks) noexcept;
     bool conditionMet(const Where& w, int track, const notes::LockSet* locks, double gridPpq) const noexcept;

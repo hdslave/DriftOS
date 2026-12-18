@@ -35,7 +35,7 @@ enum class GenInput : std::uint8_t
     Woggled,
     Stepped
 };
-// How SLIDE moves a hit: by whole steps (GRID, gridded) or off the grid to 1/960 step (FREE, ungridded).
+// How SLIDE moves a hit: by whole steps (GRID, gridded) or by 1/48 step off the grid (FREE, ungridded).
 enum class GenSlide : std::uint8_t
 {
     Grid,

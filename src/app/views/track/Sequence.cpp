@@ -31,8 +31,6 @@
 #include <memory>
 #include <vector>
 
-static_assert(gui::screens::GenerateView::kSlideUnits == engine::seq::kGenSlideUnits);
-
 namespace app::track
 {
 namespace
@@ -489,9 +487,6 @@ struct SequencePart
                 genView.wheelOut |= bit;
                 genView.wheelVel[static_cast<std::size_t>(index)] = genView.stepVel[su];
                 genView.wheelBurst[static_cast<std::size_t>(index)] = genView.stepBurst[su];
-                // A FREE hit sits between the steps on the wheel, where it plays.
-                genView.wheelShift[static_cast<std::size_t>(index)] =
-                    genView.frozen ? 0.0f : static_cast<float>(d.offset) / engine::seq::kGenSlideUnits;
             }
         }
         return &genView;
