@@ -7,6 +7,7 @@
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -763,6 +764,68 @@ TEST_CASE("recording: MIDI IN keys on a MIDI track are recorded with their pitch
         CHECK(lengths[i].pattern == 0);
         CHECK(lengths[i].amount == Catch::Approx(held[i]).margin(0.05));
     }
+}
+
+TEST_CASE("recording: a MIDI IN key is recorded where it was heard, as a pad is (input latency + output lead back)",
+          "[midi-in-tracks][record]")
+{
+    // A device clock (not synthetic): 256-frame periods heard 1024 frames after they are rendered. A key arrives,
+    // plays one input latency (256) later, and was pressed while the player heard the frame the output lead (1024)
+    // before its arrival: 1280 frames before the frame it plays at. At 120 BPM that is 0.232 step (≈ 11/48).
+    constexpr int kPeriod = 256, kLead = 1024;
+    constexpr std::int64_t kStart = 5'000'000'000;
+    const double nsPerFrame = 1e9 / kRate;
+    Rig r;
+    midiTrack(r, 0);
+    auto& seq = r.e->sequencer();
+    seq.setRecordArmed(true);
+    seq.setRecordQuantize(model::QuantizeUnit::Off);
+    std::vector<float> left(kPeriod), right(kPeriod);
+    std::array<float*, engine::Engine::kOutputs> outs {};
+    outs[0] = left.data();
+    outs[1] = right.data();
+    std::int64_t periods = 0;
+    const auto period = [&] {
+        engine::AudioIO io;
+        io.out = outs.data();
+        io.numOut = engine::Engine::kOutputs;
+        io.frames = kPeriod;
+        io.timeNs = kStart + std::llround(static_cast<double>(periods++ * kPeriod) * nsPerFrame);
+        io.outputLatencyFrames = kLead;
+        r.e->process(io);
+    };
+    for (int i = 0; i < 8; ++i) // the clock settles before the transport runs
+        period();
+    REQUIRE_FALSE(r.midi().clock().synthetic());
+    const int back = r.midi().inputLatency() + kLead;
+    REQUIRE(back == 1280);
+    r.play(120.0);
+    while (r.e->transport().ppq() < 6.5 * 0.25) // past step 7's line
+        period();
+    r.events(EngineEvent::Kind::RecordedHit);
+    r.all.clear();
+    const double qpf = 120.0 / (60.0 * kRate);
+    const double plays = r.e->transport().ppq(); // the key plays at the next block's first frame
+    noteIn(r, 0, 60, 90, 0);
+    const int heldPeriods = static_cast<int>(std::ceil(2.0 * 0.25 / qpf / kPeriod)); // about two steps
+    for (int i = 0; i < heldPeriods; ++i)
+        period();
+    const double releasePlays = r.e->transport().ppq();
+    noteIn(r, 0, 60, 0, 0);
+    for (int i = 0; i < 2; ++i)
+        period();
+    const auto hits = r.events(EngineEvent::Kind::RecordedHit);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].origin == EngineEvent::kOriginMidi);
+    const double recorded = hits[0].step + hits[0].offset48 / 48.0; // steps
+    const double heard = (plays - back * qpf) / 0.25;
+    CAPTURE(plays / 0.25, heard, recorded);
+    CHECK(recorded == Catch::Approx(heard).margin(1.0 / 48.0));
+    CHECK(plays / 0.25 - recorded > 10.0 / 48.0); // not where it played
+    // The key-up is compensated the same way: the recorded length is what was held.
+    const auto lengths = r.events(EngineEvent::Kind::RecordedLength);
+    REQUIRE(lengths.size() == 1);
+    CHECK(lengths[0].amount == Catch::Approx((releasePlays - plays) / 0.25).margin(0.01));
 }
 
 TEST_CASE("recording: a key still held at STOP or REC off records no length; sample tracks get none",
