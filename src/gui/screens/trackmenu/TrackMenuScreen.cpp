@@ -131,8 +131,8 @@ constexpr RectF actionRect(int slot) noexcept
 constexpr StripSpec kPlaybackStrip {"PLAYBACK",
                                     {"playback.pitch", "playback.start", "playback.loopStart", "playback.length",
                                      "playback.loop", "track.triggerMode"}};
-// The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, the encoder the modded stock
-// firmware gives its trig chance; a held step locks that step's chance instead.
+// The SEQUENCE card puts the track's trig PROBABILITY (seq.probability) on knob 6, where users' notes on the custom
+// stock firmware place trig chance (its 6th encoder); a held step locks that step's chance instead.
 constexpr StripSpec kLfoStrip {"LFO", {"lfo.speed", "lfo.depth", "lfo.phase", "", "", ""}},
     kSeqStrip {"SEQUENCE", {"", "", "", "", "", "seq.probability"}},
     kNoteStrip {"NOTE", {}}, kChainStrip {"DEVICE CHAIN", {}}, kMixerStrip {"MIXER", {"track.volume", "track.pan", "send.amount"}};

@@ -76,14 +76,15 @@ TEST_CASE("TRACK MENU: the SEQUENCE card shows PROB and puts the track's trig PR
     CHECK(track().seq.probability == before);
     CHECK(drew("PROB 100%"));
 
-    // A held step: knob 6 locks that step's PROBABILITY and leaves the track default alone.
-    host.control({Kind::Press, Control::Step1}, ++now);
+    // A held step (step 3): knob 6 locks that step's PROBABILITY and leaves the track default alone.
+    host.control({Kind::Press, Control::Step3}, ++now);
     turn(Control::Knob6, -50);
-    host.control({Kind::Release, Control::Step1}, ++now);
+    host.control({Kind::Release, Control::Step3}, ++now);
     draw();
     CHECK(track().seq.probability == 100);
     const auto& pattern = bus.project().scenes[0].patterns[0];
-    const auto lock = pattern.lock(0, 0, model::LockSlot::Probability);
+    CHECK_FALSE(pattern.lock(0, 0, model::LockSlot::Probability)); // only the held step
+    const auto lock = pattern.lock(2, 0, model::LockSlot::Probability); // step 3, track 1
     REQUIRE(lock);
     CHECK(lock->value < 100);
     CHECK(drew("PROB 100%"));
