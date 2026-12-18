@@ -344,7 +344,14 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS & STRIP › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON
   chooses held pads, the selected track or all tracks. XFADER and XY FX take priority when assigned to the strip.
-- **Touch strip and MIDI FX**. Hold strip **MODE** for half a second to open the editor. Tap USER 1 or USER 2,
+- **Touch strip quick map**. Hold strip **MODE** and turn a control that ASSIGN offers, on its usual page: a
+  track's VOLUME, PAN, PITCH, VELOCITY or SEND AMOUNT, a MIDI track's CC1 and CC2 controls, or a MIDI FX knob.
+  It joins the next free place on USER 1, and the strip switches to USER 1 so you can play it right away. When
+  the strip is already on USER 2, it joins USER 2. Hold MODE and turn a mapped control again to remove it. Each
+  control maps once per hold, so you can map several in one hold. Let go of MODE without turning anything to open
+  the editor, or to clear a place when a bank already has all eight. MIDI-learned CCs coming in from outside do
+  not map. UNDO takes back each mapping.
+- **Touch strip and MIDI FX**. Hold strip **MODE** and let go to open the editor. Tap USER 1 or USER 2,
   select a MIDI, AS-1 or plug-in track, then choose **PRESETS › GATE ARP**. Set the track's NOTE and NOTE2–4
   to a chord, or switch NOTES to HELD KEYS and hold scale pads or keys on the track's MIDI input. Touch the
   strip to start. Slide up for longer notes, turn knob 1 to move the phrase in scale, and press HOLD to keep
@@ -358,8 +365,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   to return to PLAY, where knob 5 controls octaves. You can press the hardware **SCALE** button and
   play pads with either screen open. Choose **NOTES › HELD KEYS** to feed them to the arp.
   [Scale order and controls](src/gui/screens/touchstrip/Commands.md#live-scales)
-- **ASSIGN** gives each USER bank eight simultaneous controls. Turn a parameter on its usual page, then use
-  hold strip MODE, choose a USER bank and tap **ASSIGN › ADD** with its name. Or tap an empty place, then
+- **ASSIGN** gives each USER bank eight simultaneous controls. The quickest way is the quick map above. Or turn
+  a parameter on its usual page, open the editor, choose a USER bank and tap **ASSIGN › ADD** with its name. Or tap an empty place, then
   a group, slot and control. To sweep a running MIDI FX chain, leave Touch Arp off, set ACTS ON to the selected
   track on PLAY and assign the chain's ARP rate or NOTE ECHO feedback. Check that CC rows are active. The six
   ASSIGN knobs set bottom, top, curve, smoothing, direction and active state. Tap the selected place again

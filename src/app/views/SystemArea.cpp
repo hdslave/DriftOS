@@ -46,6 +46,7 @@
 #include "hal/Platform.h"
 #include "midi/Profiles.h"
 #include "model/Project.h"
+#include "model/RibbonLaw.h"
 #include "params/MidiFxTarget.h"
 #include "params/Params.h"
 
@@ -67,6 +68,8 @@ void AppContext::rememberStrip(std::string key)
 {
     if (! bus)
         return;
+    if (stripQuickMap.map)
+        stripQuickMap.map(key);
     if (stripGeneration != bus->generation())
         stripRecent.clear();
     stripGeneration = bus->generation();
@@ -229,6 +232,49 @@ public:
             if (tracks[t].type == model::TrackType::Midi || tracks[t].type == model::TrackType::As1)
                 bits = static_cast<std::uint16_t>(bits | 1u << t);
         return bits;
+    }
+
+    // STRIP QUICK MAP: hold strip MODE and move a control. The control joins the USER bank the strip is on (USER 1
+    // when the strip is on another mode, which then switches to USER 1 so it plays at once), or leaves the bank when
+    // it is on it already. Once per control per hold, so a long turn maps it once.
+    void quickMap(const std::string& key)
+    {
+        auto& q = ctx_.stripQuickMap;
+        if (! q.armed || ! q.armed() || ctx_.bus == nullptr)
+            return;
+        const std::uint32_t hold = q.hold ? q.hold() : 0;
+        if (hold != quickHold_)
+        {
+            quickHold_ = hold;
+            quickSeen_.clear();
+        }
+        if (std::find(quickSeen_.begin(), quickSeen_.end(), key) != quickSeen_.end())
+            return;
+        quickSeen_.push_back(key);
+        using Mode = model::ribbon::Mode;
+        const int mode = q.mode ? q.mode() : static_cast<int>(Mode::User1);
+        const int bank = mode == static_cast<int>(Mode::User2) ? 1 : 0;
+        const auto r = domain::system::quickMapRibbon(*ctx_.bus, bank, key);
+        using What = domain::system::QuickMap::What;
+        if (r.what == What::Refused)
+            return;
+        const std::string user = bank == 0 ? "USER 1" : "USER 2";
+        std::string text;
+        if (r.what == What::Full)
+            text = user + " is full. Let go of MODE to edit";
+        else
+        {
+            if (q.used)
+                q.used();
+            // A new mapping on PITCH, REPEAT or SCRATCH moves the strip to USER 1 (its lamp shows it).
+            if (r.what == What::Added && mode != static_cast<int>(Mode::User1) &&
+                mode != static_cast<int>(Mode::User2) && ctx_.stripMode)
+                ctx_.stripMode(static_cast<int>(Mode::User1));
+            text = quickName(key) + (r.what == What::Added ? " mapped to " : " removed from ") + user;
+        }
+        APP_LOG_INFO("strip", "quick map %s: %s", key.c_str(), text.c_str());
+        if (ctx_.host != nullptr)
+            ctx_.host->showToast(text);
     }
 
     // UTILITY › CPU TEMP (a preference: the settings layer's ui.showCpuTemp) into the status row, once per UI frame.
@@ -521,6 +567,31 @@ public:
     }
 
 private:
+    // GROUP › NAME for the selected track, as ASSIGN shows a place.
+    std::string quickName(const std::string& key) const
+    {
+        if (const auto x = mfx::target(key))
+        {
+            const auto* def = mfx::def(x.type);
+            if (def != nullptr && x.knob < def->count)
+                return "FX " + std::to_string(x.slot + 1) + " · " + std::string(def->name) + " › " +
+                       std::string(def->values[static_cast<std::size_t>(x.knob)].name);
+            return key;
+        }
+        const auto* p = params::find(key);
+        if (p == nullptr)
+            return key;
+        const track::Shared selection(ctx_);
+        const auto& selected = selection.project()
+                                   .scenes[static_cast<std::size_t>(selection.scene())]
+                                   .tracks[static_cast<std::size_t>(selection.track())];
+        const auto t = stripTarget(*p, selected, nullptr);
+        return std::string(t.group).append(" › ").append(t.label);
+    }
+
+    std::uint32_t quickHold_ = 0;
+    std::vector<std::string> quickSeen_;
+
     // TOUCH PANEL CALIBRATION: the correction of the three points, on top of the calibration in use.
     bool calibrate()
     {
@@ -673,6 +744,7 @@ private:
 void registerSystemArea(UiRouter& router, AppContext& context)
 {
     auto area = std::make_shared<SystemArea>(context);
+    context.stripQuickMap.map = [area](const std::string& key) { area->quickMap(key); };
     router.addView(utility::kUtilityView, [area] { return static_cast<const void*>(area->utilityView()); });
     router.addView(touchstrip::kArmedArpView, [area] { return static_cast<const void*>(area->armedArp()); });
     router.addView(touchstrip::kTouchStripView, [area] { return static_cast<const void*>(area->stripView()); });

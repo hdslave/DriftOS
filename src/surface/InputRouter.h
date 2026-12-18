@@ -85,6 +85,8 @@ class InputRouter
 {
 public:
     static constexpr double kStripEditorHoldMs = 500.0; // hold strip MODE without cycling the bank
+    // A MODE hold ends by itself this long after its press or its last quick mapping (a release lost with its port).
+    static constexpr double kStripMapIdleMs = 10000.0;
     static constexpr double kSafeEjectHoldMs = 2000.0;    // USB STOP held (BM)
     static constexpr double kBootmenuExitHoldMs = 1500.0; // SHIFT + USB STOP held (livesp16)
     static constexpr double kBackExitHoldMs = 2000.0;     // SHIFT + BACK
@@ -105,6 +107,16 @@ public:
     // The analog filter's controls (ACTIVE, DRIVE, LP CUTOFF, RESONANCE, HP CUTOFF): the app writes the afs.* values.
     std::function<void(const hal::ControlEvent&)> analogFilter;
 
+    // Hold strip MODE and move a control: the app maps that control to the strip (STRIP QUICK MAP). Armed while a
+    // plain MODE press is down (not SHIFT + MODE). stripMapHold() changes with every press, so the app can tell holds
+    // apart. stripMapUsed(): something was mapped or removed, so the release neither cycles the mode nor opens the
+    // editor, and the hold's idle time starts again.
+    bool stripMapArmed() const noexcept { return stripModeSource_.has_value() && ! stripModeShift_; }
+    std::uint32_t stripMapHold() const noexcept { return stripModeHold_; }
+    void stripMapUsed() noexcept;
+    // The hold passed kStripEditorHoldMs: the app shows how to map, and that letting go opens the editor.
+    std::function<void()> stripMapHint;
+
     bool shift() const noexcept { return shift_; }
     const PadModes& pads() const noexcept { return pads_; }
     const StepKeys& steps() const noexcept { return steps_; }
@@ -114,6 +126,7 @@ private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
     void checkStripMode(double nowMs);
+    void endStripMode();
     void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
@@ -133,7 +146,13 @@ private:
     // GATE PLAY: the devices holding STOP, and the one whose PLAY press started the gate (its release ends it).
     std::bitset<256> stopHeld_;
     std::optional<std::uint8_t> gateSource_;
-    double stripModeDueMs_ = -1; // pending tap until the hold opens the editor
+    double stripModeDueMs_ = -1;   // a release before this is a tap (cycles the mode); −1 = no plain press down
+    double stripModeIdleMs_ = -1;  // the hold ends by itself here (kStripMapIdleMs)
+    bool stripModeLong_ = false;   // the hold passed kStripEditorHoldMs: its release opens the editor
+    bool stripModeMapped_ = false; // a control was mapped during the hold: its release does nothing more
+    bool stripModeShift_ = false;  // SHIFT + MODE (SCRATCH): no quick map, no cycle, no editor
+    std::uint32_t stripModeHold_ = 0;
+    double nowMs_ = 0;
     double usbStopDownMs_ = -1; // USB STOP held since, −1 = up
     bool ejected_ = false;
     double bootmenuExitDownMs_ = -1; // SHIFT + USB STOP held since, −1 = up

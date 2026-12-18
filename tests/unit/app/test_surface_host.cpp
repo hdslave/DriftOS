@@ -1734,7 +1734,7 @@ TEST_CASE("surface in the app: SCALE and pad notes stay live while editing the t
     send(Kind::Press, Control::StripMode);
     now += 500;
     frame();
-    REQUIRE(shell.current().id == "utility.touchStrip.live");
+    REQUIRE(shell.current().id == "home"); // held: quick map is armed, the editor waits for the release
     send(Kind::Release, Control::StripMode);
     frame();
     REQUIRE(shell.current().id == "utility.touchStrip.live");

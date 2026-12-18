@@ -157,11 +157,11 @@ TEST_CASE("surface: holding strip MODE opens the editor and preserves the curren
     r.ev(Kind::Release, Control::Strip, 83);
     r.press(Control::StripMode);
     r.router.frame(r.now += 499);
-    CHECK(r.shell.opened.empty());
     r.router.frame(r.now += 1);
-    CHECK(r.shell.opened == std::vector<Destination>{Destination::TouchStrip});
     r.router.frame(r.now += 500);
+    CHECK(r.shell.opened.empty()); // held: quick map is armed, the editor waits for the release
     r.release(Control::StripMode);
+    CHECK(r.shell.opened == std::vector<Destination>{Destination::TouchStrip});
     runBlocks(*r.engine, 1);
     CHECK(r.shell.opened.size() == 1);
     CHECK(r.engine->ribbon().effectivePosition() == 83);
@@ -197,9 +197,73 @@ TEST_CASE("surface: strip MODE recovers when a press loses its release", "[ribbo
     CHECK(r.perf.stripMode() == 1);
     r.press(Control::StripMode);
     r.router.frame(r.now += 600);
-    CHECK(r.shell.showing(Destination::TouchStrip)); // a hold whose release is lost
+    CHECK_FALSE(r.shell.showing(Destination::TouchStrip));
+    r.router.frame(r.now += surface::InputRouter::kStripMapIdleMs);
+    CHECK(r.shell.showing(Destination::TouchStrip)); // a hold whose release is lost ends by itself
+    CHECK_FALSE(r.router.stripMapArmed());
     r.tap(Control::StripMode);
     CHECK(r.perf.stripMode() == 2);
+}
+
+TEST_CASE("surface: holding strip MODE arms quick map, hints at half a second, and a mapping ends the hold quietly",
+          "[ribbon]")
+{
+    Rig r;
+    int hints = 0;
+    r.router.stripMapHint = [&] { ++hints; };
+    CHECK_FALSE(r.router.stripMapArmed());
+    r.press(Control::StripMode);
+    const auto hold = r.router.stripMapHold();
+    CHECK(r.router.stripMapArmed());
+    r.router.frame(r.now += 499);
+    CHECK(hints == 0);
+    r.router.frame(r.now += 1);
+    r.router.frame(r.now += 16);
+    CHECK(hints == 1);
+    r.router.stripMapUsed(); // the app mapped a control
+    r.router.frame(r.now += surface::InputRouter::kStripMapIdleMs - 1);
+    CHECK(r.router.stripMapArmed()); // a mapping starts the idle time again
+    r.release(Control::StripMode);
+    CHECK_FALSE(r.router.stripMapArmed());
+    CHECK(r.shell.opened.empty());   // no editor
+    CHECK(r.perf.stripMode() == 0);  // no cycle
+    r.press(Control::StripMode);
+    CHECK(r.router.stripMapHold() != hold);
+    r.router.stripMapUsed(); // even a quick tap that maps does not cycle
+    r.release(Control::StripMode);
+    CHECK(r.perf.stripMode() == 0);
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
+    r.router.stripMapUsed(); // nothing held: ignored
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 2);
+}
+
+TEST_CASE("surface: SHIFT + strip MODE never arms quick map", "[ribbon][scratch]")
+{
+    Rig r;
+    int hints = 0;
+    r.router.stripMapHint = [&] { ++hints; };
+    r.press(Control::Shift);
+    r.press(Control::StripMode);
+    CHECK_FALSE(r.router.stripMapArmed());
+    r.router.frame(r.now += 1000);
+    r.release(Control::StripMode);
+    r.release(Control::Shift);
+    CHECK(hints == 0);
+    CHECK(r.shell.opened.empty());
+}
+
+TEST_CASE("surface: a quick-mapped hold that is never released ends without opening the editor", "[ribbon]")
+{
+    Rig r;
+    r.ev(Kind::Press, Control::StripMode, 100, hal::kSourceMidi);
+    r.router.stripMapUsed();
+    r.router.frame(r.now += surface::InputRouter::kStripMapIdleMs);
+    CHECK_FALSE(r.router.stripMapArmed());
+    CHECK(r.shell.opened.empty());
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
 }
 
 TEST_CASE("surface: SHIFT + strip MODE selects SCRATCH and plain MODE returns to PITCH", "[scratch]")
