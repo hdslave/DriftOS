@@ -160,7 +160,7 @@ bool Sequencer::generateStep(StepCell& cell, const GenSpec& spec, bool stored, i
 }
 
 bool Sequencer::slideStep(StepCell& cell, const GenSpec& spec, bool stored, int phase, int span, GenClock clock,
-                          int track, int& offset) noexcept
+                          int track, int& offset, int& from) noexcept
 {
     const auto t = static_cast<std::size_t>(track & kTrackMask);
     const auto point = base::floorDivNear(clock.tick, static_cast<std::int64_t>(std::max(1, clock.stride)));
@@ -171,6 +171,7 @@ bool Sequencer::slideStep(StepCell& cell, const GenSpec& spec, bool stored, int 
              decide(spec, stored, phase, span, clock, seed_, starts_, &randomHalf_[t])};
     dressStep(cell, spec, m.decision);
     offset = m.decision.offset;
+    from = m.decision.from;
     return m.decision.play;
 }
 
@@ -757,12 +758,17 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             const auto clock = GenClock::at(gridAt - w.runStart);
             // FREE SLIDE times the note off its step, so its rhythm is decided before the step is placed.
             const bool slides = generate && (offGrid >> t & 1u) != 0;
-            int slide = 0;
-            const bool slid = slides && slideStep(c, spec, stored, s, len, clock, t, slide);
+            int slide = 0, from = 0;
+            const bool slid = slides && slideStep(c, spec, stored, s, len, clock, t, slide, from);
             const int own = c.ownOffset() ? c.offset48 : offsets[static_cast<std::size_t>(t)];
-            const int off = std::clamp(own + slide, -kMaxOffset, kMaxOffset);
+            // A FREE slide is finer than OFF SET (kGenSlideUnits): keep its fraction, so the note moves smoothly.
+            const double off = std::clamp(own + static_cast<double>(slide) / kGenSlidePerOffset,
+                                          static_cast<double>(-kMaxOffset), static_cast<double>(kMaxOffset));
+            // A FREE hit keeps the swing of the step it started on, so it glides past a neighbour without jumping.
+            const bool swung = (wrapStep(n + from, len) & 1) != 0;
+            const double timed = from == 0 ? grid : gridAt + (swung ? swing_ : 0.0);
             const bool dry = (dryTracks >> t & 1u) != 0;
-            const double u = grid + off * offsetPpq; // the step without SHIFT
+            const double u = timed + off * offsetPpq; // the step without SHIFT
             double at = u + shift[static_cast<std::size_t>(t)];
             const bool future = at >= hi;
             if (future && (! c.zeroVelocity() || at >= scanHi))

@@ -944,8 +944,8 @@ footer p + p{margin-top:8px}
     <div class="gen-card">
       <span class="lab">5 · WOGGLE CLOCK MOD</span>
       <h4>A clocked random voltage moves the cell</h4>
-      <p>Every RATE, from 1/16 to 4 BARS, a new random value is drawn. SMOOTH glides from the last value to the new one (0 jumps straight there), and DISTURB mixes in a second random kick. WOGGLE sets how far the result reaches: at 100, the hit count moves by up to a quarter of the cell and the rotation by up to half of it, and the hits GENERATE adds swing in velocity from 40 to 127. At 0 the cell stands still and its added hits play at 100.</p>
-      <p>The jacks beside the scope patch WOGGLE to HITS, ROTATE and SLIDE, in any mix; a new GENERATE starts with HITS and ROTATE. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at, the one WRITE STEPS saves.</p>
+      <p>Every RATE, from 1/16 to 4 BARS, a new random value is drawn. SMOOTH glides from the last value to the new one over that share of the clock (0 jumps straight there, 100 glides the whole way), and DISTURB mixes in a second random kick that glides the same way. Above SMOOTH 0 the value never jumps: it moves a little on every step. WOGGLE sets how far the result reaches: at 100, the hit count moves by up to a quarter of the cell and the rotation by up to half of it, and the hits GENERATE adds swing in velocity from 40 to 127. At 0 the cell stands still and its added hits play at 100.</p>
+      <p>The jacks beside the scope patch WOGGLE to HITS, ROTATE and SLIDE, in any mix; a new GENERATE starts with HITS and ROTATE. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at. A FREE hit plays to 1/960 of a step and keeps the swing of the step it left, so it glides past its neighbours; WRITE STEPS saves it to the nearest 1/48, the finest a step stores.</p>
     </div>
     <div class="gen-card">
       <span class="lab">6 · BURST</span>
@@ -1799,8 +1799,8 @@ var Gen = (function () {
   function sixteenth(c) { return tr((c.tick + (c.tick < 0 ? -12 : 12)) / 24); }
   var CALM = { stepped: 0, woggled: 0, hitDelta: 0, rotDelta: 0, slide: 0, velocity: 100, burstRatchet: 0, clockEdge: false };
   // WOGGLE's patch (dest bits): HITS 1, ROTATE 2, SLIDE 4. A spec without one has the starting patch, HITS and ROTATE.
-  // INPUT 0 feeds them the woggled value, 1 the stepped one. SLIDE 0 moves hits by whole steps (GRID), 1 by 1/48 (FREE).
-  var TO_HITS = 1, TO_ROTATE = 2, TO_SLIDE = 4, UNITS = 48;
+  // INPUT 0 feeds them the woggled value, 1 the stepped one. SLIDE 0 moves hits by whole steps (GRID), 1 by 1/960 (FREE).
+  var TO_HITS = 1, TO_ROTATE = 2, TO_SLIDE = 4, UNITS = 960;
   function destOf(s) { return s.dest === undefined ? TO_HITS | TO_ROTATE : s.dest; }
   function slideReach(steps) { return clamp(tr(steps / 4), 1, 8); }
   function slides(s) { return s.woggle !== 0 && (destOf(s) & TO_SLIDE) !== 0; }
@@ -1810,13 +1810,11 @@ var Gen = (function () {
     var bucket = Math.floor(clk / period), pos = clk - bucket * period;
     var sb = BigInt(s.seed) << 48n;
     var sample = function (i, salt) { return bipolar(draw(s.seed, seed, starts, (u64(i) ^ sb ^ salt) & U)); };
-    var next = sample(bucket + 1, 0n), w = next;
-    if (period > 1 && s.smooth !== 0) {
-      var prev = sample(bucket, 0n);
-      var slewed = prev + tr((next - prev) * pos / period);
-      w = slewed + tr((next - slewed) * (100 - s.smooth) / 100);
-    }
-    if (s.disturb !== 0) w += tr((sample(bucket, 0xD15B0Bn) - w) * s.disturb / 100);
+    // SMOOTH glides from the last period's sample to this one's over SMOOTH % of the period, then holds: no jumps.
+    var glides = period > 1 && s.smooth !== 0, span = s.smooth * period;
+    var glide = function (a, b) { var at = pos * 100; return !glides || at >= span ? b : a + tr((b - a) * at / span); };
+    var next = sample(bucket + 1, 0n), w = glide(sample(bucket, 0n), next);
+    if (s.disturb !== 0) w += tr((glide(sample(bucket - 1, 0xD15B0Bn), sample(bucket, 0xD15B0Bn)) - w) * s.disturb / 100);
     var hitSwing = Math.max(1, tr(n / 4)), rotSwing = Math.max(1, tr(n / 2));
     var scaled = function (v, a, sw) { var num = v * a * sw; return num >= 0 ? tr((num + 50000) / 100000) : tr((num - 50000) / 100000); };
     var inp = s.input === 1 ? next : w, dest = destOf(s);
@@ -1894,7 +1892,7 @@ var Gen = (function () {
     var hitFrom = function (w, at, from) {
       return cellHit(s, clamp(s.hits + w.hitDelta, 0, n), n, s.rotate + w.rotDelta, part, at, from, seed, starts, half);
     };
-    var l = { hit: false, offset: 0, chaos: CALM };
+    var l = { hit: false, offset: 0, from: 0, chaos: CALM };
     if (!slides(s)) {
       if (s.woggle !== 0 || s.burst !== 0) l.chaos = woggleAt(s, n, sixteenth(c), seed, starts);
       l.hit = hitFrom(l.chaos, phase, c);
@@ -1906,7 +1904,7 @@ var Gen = (function () {
       if (o === 0) here = w;
       var land = o * UNITS + w.slide; // where the hit from `o` steps away lands, from this step
       if (land < -nearest || land >= nearest || (l.hit && Math.abs(land) >= Math.abs(l.offset))) continue;
-      if (hitFrom(w, wrap(phase + o, loop), from)) l = { hit: true, offset: land, chaos: w };
+      if (hitFrom(w, wrap(phase + o, loop), from)) l = { hit: true, offset: land, from: o, chaos: w };
     }
     if (!l.hit) l.chaos = here;
     return l;
@@ -1921,7 +1919,7 @@ var Gen = (function () {
     else if (s.route === 2) { d.play = stored || hit; d.bare = hit && !stored; }
     else { d.play = hit; d.bare = hit && !stored; }
     if (d.bare && w.burstRatchet >= 2) d.ratchet = w.burstRatchet;
-    // A FREE hit carries its timing (1/48 step) to the note it plays. Under ADD a programmed step keeps its own.
+    // A FREE hit carries its timing (1/960 step) to the note it plays. Under ADD a programmed step keeps its own.
     if (hit && d.play && (s.route !== 2 || d.bare)) d.offset = l.offset;
     return d;
   }
@@ -1999,8 +1997,8 @@ var Gen = (function () {
     say(r);
   }
   function sign(v) { return (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v); }
-  // A slide in steps: whole on GRID, to a tenth on FREE (it counts 1/48 step).
-  function slideText(v) { return spec.slide === 1 ? (v > 0 ? "+" : v < 0 ? "−" : "±") + (Math.abs(v) / Gen.UNITS).toFixed(1) : sign(v / Gen.UNITS); }
+  // A slide in steps: whole on GRID, to a hundredth on FREE (it counts 1/960 step).
+  function slideText(v) { return spec.slide === 1 ? (v > 0 ? "+" : v < 0 ? "−" : "±") + (Math.abs(v) / Gen.UNITS).toFixed(2) : sign(v / Gen.UNITS); }
   function say(r) {
     var w = "";
     if (spec.woggle > 0) {

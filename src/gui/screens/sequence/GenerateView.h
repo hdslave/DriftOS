@@ -65,7 +65,8 @@ struct GenerateView : GenerateControls
     int liveRotate = 0;
     int hitDelta = 0;
     int rotDelta = 0;
-    int liveSlide = 0; // 1/48 step a hit starting now would slide (whole steps on GRID)
+    static constexpr int kSlideUnits = 960; // engine::seq::kGenSlideUnits: SLIDE counts 1/960 of a step
+    int liveSlide = 0; // kSlideUnits a hit starting now would slide (whole steps on GRID)
     int liveVelocity = 100;
     int liveStepped = 0; // -1000..1000
     int liveWoggled = 0; // -1000..1000
@@ -89,6 +90,7 @@ struct GenerateView : GenerateControls
     std::uint32_t wheelGated = 0;              // bit i = stored trigger silenced by GATE
     std::array<std::uint8_t, kMaxWheelSteps> wheelVel {};
     std::array<std::uint8_t, kMaxWheelSteps> wheelBurst {};
+    std::array<float, kMaxWheelSteps> wheelShift {}; // FREE SLIDE: how far a wheelOut hit plays from its step, in steps
 
     // Pattern-wide step-sequencer interaction (for the bottom 16-step bar strip)
     int playStep = 0; // 1..128 while playing, 0 stopped

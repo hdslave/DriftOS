@@ -114,13 +114,14 @@ enum Focus
 constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13, kPressedInput = 14,
               kPressedSlideMode = 15, kPressedJack = 16; // + the jack's index
 
-// A slide in steps: whole on GRID, to a tenth of a step on FREE (its 1/48 step units).
-void slideText(char* out, std::size_t size, const char* prefix, int slide48, int mode) noexcept
+// A slide in steps: whole on GRID, to a hundredth on FREE (it counts GenerateView::kSlideUnits a step).
+void slideText(char* out, std::size_t size, const char* prefix, int slide, int mode) noexcept
 {
+    constexpr int units = GenerateView::kSlideUnits;
     if (mode == 1)
-        std::snprintf(out, size, "%s%+.1f", prefix, static_cast<double>(slide48) / 48.0);
+        std::snprintf(out, size, "%s%+.2f", prefix, static_cast<double>(slide) / units);
     else
-        std::snprintf(out, size, "%s%+d", prefix, slide48 / 48);
+        std::snprintf(out, size, "%s%+d", prefix, slide / units);
 }
 
 int segmentAt(RectF r, int count, float x, float y) noexcept
@@ -655,6 +656,18 @@ private:
             outX = kWheelCx + dir.x * radius;
             outY = kWheelCy + dir.y * radius;
         };
+        // An output hit sits where it plays: a FREE SLIDE puts it between the steps.
+        const auto hitPos = [&](int idx, float radius, float& outX, float& outY) noexcept {
+            const float shift = v.wheelShift[static_cast<std::size_t>(idx)];
+            if (shift == 0.0f || ((v.wheelOut >> idx) & 1u) == 0)
+            {
+                posOf(idx, radius, outX, outY);
+                return;
+            }
+            const float a = -kHalfPi + kTwoPi * (static_cast<float>(idx) + shift) / static_cast<float>(n);
+            outX = kWheelCx + std::cos(a) * radius;
+            outY = kWheelCy + std::sin(a) * radius;
+        };
 
         // Euclidean polygon connecting active hits of the current part (or routed output in GATE)
         const std::uint32_t polyMask = v.route == 1 ? v.wheelOut : v.partMasks[static_cast<std::size_t>(v.part & 3)];
@@ -663,7 +676,7 @@ private:
         for (int i = 0; i < n; ++i)
             if (((polyMask >> i) & 1u) != 0)
             {
-                posOf(i, kWheelOuterR, px[static_cast<std::size_t>(pCount)], py[static_cast<std::size_t>(pCount)]);
+                hitPos(i, kWheelOuterR, px[static_cast<std::size_t>(pCount)], py[static_cast<std::size_t>(pCount)]);
                 ++pCount;
             }
         const std::uint32_t polyInk = theme::withOpacity(liveInk, v.enabled ? 0.72f : 0.32f);
@@ -718,13 +731,21 @@ private:
                 drawCircleStroke(dl, nx, ny, 6.0f, 1.0f, theme::withOpacity(p.text3, 0.65f));
             if (hit)
             {
+                if (v.wheelShift[static_cast<std::size_t>(i)] != 0.0f)
+                {
+                    // The step it was moved to keeps its own mark; the hit plays off it.
+                    drawCircleFill(dl, nx, ny, 3.8f, p.surface2);
+                    drawCircleStroke(dl, nx, ny, 3.8f, 1.0f, p.borderStrong);
+                }
+                float hx = nx, hy = ny;
+                hitPos(i, kWheelOuterR, hx, hy);
                 const int vel = v.wheelVel[static_cast<std::size_t>(i)];
                 const float nr = 6.5f + 3.5f * (static_cast<float>(std::clamp(vel, 40, 127) - 40) / 87.0f);
-                drawCircleFill(dl, nx, ny, nr, liveInk);
+                drawCircleFill(dl, hx, hy, nr, liveInk);
                 if (burst)
                 {
-                    drawCircleStroke(dl, nx, ny, nr + 3.0f, 1.5f, p.mod);
-                    drawCircleFill(dl, nx, ny, 2.5f, p.onAccent);
+                    drawCircleStroke(dl, hx, hy, nr + 3.0f, 1.5f, p.mod);
+                    drawCircleFill(dl, hx, hy, 2.5f, p.onAccent);
                 }
             }
             else if (gated)

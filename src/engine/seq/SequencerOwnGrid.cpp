@@ -129,18 +129,21 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
         {
             const bool stored = (pd.stepTracks[static_cast<std::size_t>(s)] & track) != 0;
             const double gridAt = origin + static_cast<double>(k) * g.step;
-            const double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
+            double swung = gridAt + (g.swings && (k & 1) != 0 ? swingFraction * g.step : 0.0);
             StepCell c = pd.cells[static_cast<std::size_t>(s)][ti];
             const auto& spec = generative(w.scene, t);
             const bool generate = spec.enabled && (pd.frozenGenerators & track) == 0;
             const auto clock = GenClock::at(gridAt - w.runStart, g.step);
-            // FREE SLIDE times the note off its step (in 1/48 of the track's own step), so decide the rhythm first.
+            // FREE SLIDE times the note off its step (kGenSlideUnits a track step), so decide the rhythm first.
             const bool slides = generate && offGrid;
-            int slide = 0;
-            const bool slid = slides && slideStep(c, spec, stored, s - g.start, g.length, clock, t, slide);
+            int slide = 0, from = 0;
+            const bool slid = slides && slideStep(c, spec, stored, s - g.start, g.length, clock, t, slide, from);
+            // A FREE hit keeps the swing of the step it started on, so it glides past a neighbour without jumping.
+            if (from != 0)
+                swung = gridAt + (g.swings && ((k + from) & 1) != 0 ? swingFraction * g.step : 0.0);
             const int off = c.ownOffset() ? c.offset48 : offsets[ti];
-            // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_
-            const double u = swung + off * kOffsetPpq + slide * g.step / kOffsetsPerStep;
+            // without SHIFT; segFrom_, segMoved_: Sequencer.h decided_. The slide counts kGenSlideUnits of this step.
+            const double u = swung + off * kOffsetPpq + static_cast<double>(slide) * g.step / kGenSlideUnits;
             double at = u + shift;
             const bool future = at >= hi;
             if (future && (! c.zeroVelocity() || at >= scanHi))
