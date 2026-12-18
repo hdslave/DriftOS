@@ -6,7 +6,9 @@
 // their own rects, drawn by this body as one card (the last slot's two, too); the selectors run this screen's popups. The rotary walks the rail, then past its end the strips (railFocusEnter);
 // turning back from strip 1 returns to the rail's last item. Strip columns 1–3 (VOLUME, PAN, SEND AMOUNT) follow
 // the selected track, 4–6 (HEADPHONES, SEND, MASTER) are global (separator before column 4). MUTE/SOLO toggle per
-// strip; a drag on a strip's meter moves its fader (UID-561, UI-209).
+// strip. A touch on a strip's meter selects its track; on the selected track, a touch and drag moves its fader from
+// where it was (UID-561, UI-209; FaderTouch.h), so a stray touch never changes the mix. The selected strip's fader is
+// drawn armed (an accent line and pointer).
 // ANALOG FILTER SETTING (UID-556/557): a SettingPopup over the afs.* values (gui/screens/mixer/Afs.h) — INSERT
 // TRACK, INSERT ORDER (disabled while INSERT TRACK = MASTER), ACTIVE, PROCESSOR (EXTERNAL, the analog filter: opens
 // `mixer.afs`), DRIVE, HP CUTOFF (LP CUTOFF and RESONANCE are the analog board's own pots). FX MODE is
@@ -22,6 +24,7 @@
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/mixer/MidiMix.h"
 #include "gui/screens/mixer/Afs.h"
+#include "gui/screens/mixer/FaderTouch.h"
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -712,18 +715,19 @@ private:
         }
         if (e.value == touch::kUp)
         {
-            dragTrack_ = 0;
+            fader_.end();
             return true;
         }
-        if (e.value == touch::kDrag && dragTrack_ > 0)
+        if (e.value == touch::kDrag && fader_.track() > 0)
         {
-            setFaderFromY(dragTrack_, y);
+            if (const auto fy = fader_.drag(y))
+                setFaderFromY(fader_.track(), *fy);
             return true;
         }
         if (e.value != touch::kDown)
             return false;
         pressedChip_ = 0;
-        dragTrack_ = 0;
+        fader_.end();
         if (contains(kMasterMeterHit, x, y))
         {
             host_->open("mixer.meter");
@@ -737,6 +741,7 @@ private:
             const float gutter = wide ? 0.8f : 2;
             if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
                 continue;
+            const bool wasSelected = host_->state().selectedTrack == t;
             host_->selectTrack(t);
             std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
             if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan", "send.amount"}, mark);
@@ -752,31 +757,41 @@ private:
                 setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
             else if (contains(layout.solo, x, y))
                 setTrackParam(*host_, "track.solo", t, trackFlag(*host_, "track.solo", t) ? 0.0f : 1.0f);
-            else if (contains(layout.meter, x, y))
-            {
-                dragTrack_ = t; // the fader follows the finger (UID-561)
-                setFaderFromY(t, y);
-            }
+            else if (contains(layout.meter, x, y) && wasSelected)
+                fader_.begin(t, y, faderY(t)); // the selected track's fader: a drag moves it (UID-561)
+            // A touch on another track's meter only selected that track.
             return true;
         }
         return false;
     }
 
+    const char* volumeKey(int t) const
+    {
+        const int mode = trackMode(*host_, t);
+        return mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
+    }
+    // The y of track t's fader marker now (the inverse of setFaderFromY). An unset MIDI MIXER volume reads 100, as drawn.
+    float faderY(int t) const
+    {
+        const float raw = trackParam(*host_, volumeKey(t), t, 100);
+        const float volume = raw < 0 ? 100.0f : raw;
+        const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
+        const float inset = Meter::kClassicFaderInset;
+        return meter.bottom() - inset - std::clamp(volume / 127, 0.0f, 1.0f) * (meter.h - 2 * inset);
+    }
     void setFaderFromY(int t, float y)
     {
         if (! host_)
             return;
-        const int mode = trackMode(*host_, t);
-        const auto key = mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
         // Every attached mixer uses the wide strip, in every theme.
         const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
         const float inset = Meter::kClassicFaderInset;
         const auto volume = std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
-        setTrackParam(*host_, key, t, volume);
+        setTrackParam(*host_, volumeKey(t), t, volume);
     }
 
     ScreenHost* host_;
-    int dragTrack_ = 0;
+    FaderTouch fader_;
     int pressedChip_ = 0;
     bool chipShift_ = false;
     double chipDownMs_ = 0;

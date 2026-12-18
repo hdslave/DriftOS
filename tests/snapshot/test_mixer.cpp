@@ -3,6 +3,7 @@
 #include "snapshot/Fixture.h"
 
 #include "gui/core/Touch.h"
+#include "gui/screens/mixer/FaderTouch.h"
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/ClassicMixer.h"
@@ -160,8 +161,9 @@ TEST_CASE("snapshot.mixer: the touch fader covers the whole 0-127 volume range",
         const auto r = gui::ChannelStrip::mixerLayout(3, wide, wide).meter;
         const float cx = r.x + r.w / 2;
         const float mid = r.y + r.h / 2;
-        CHECK(dragVolume(fx, 3, cx, mid, r.y - 20) == 127); // the top was stuck at 113 (+3 dB, the bus meters' top)
-        CHECK(dragVolume(fx, 3, cx, mid, r.y + r.h + 20) == 0);
+        fx.shell->selectTrack(3); // a drag moves the selected track's fader, by the finger's travel
+        CHECK(dragVolume(fx, 3, cx, mid, mid - r.h - 20) == 127); // the top was stuck at 113 (+3 dB, the bus meters' top)
+        CHECK(dragVolume(fx, 3, cx, mid, mid + r.h + 20) == 0);
     }
     // Every step from 10 up has its own place on the strip: its marker's y reads back as itself.
     for (int i = 10; i <= 127; ++i)
@@ -252,8 +254,9 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
         touch(cx, chipY - 80, gui::touch::kDrag);
         touch(cx, chipY, gui::touch::kUp);
         CHECK(fx.values.get("track.mute", scope) == 1);
+        // Track 16 is selected: a touch at the top of its meter moves nothing, the drag down carries the fader to 0.
         touch(cx, layout.meter.y + 1, gui::touch::kDown);
-        CHECK(fx.values.get("track.volume", scope) == 127);
+        CHECK(fx.values.get("track.volume", scope) == volume);
         touch(cx, layout.meter.bottom() - 1, gui::touch::kDrag);
         touch(cx, layout.meter.bottom() - 1, gui::touch::kUp);
         CHECK(fx.values.get("track.volume", scope) == 0);
@@ -423,4 +426,162 @@ TEST_CASE("snapshot.mixer: the peak readouts show the engine's held peaks (frees
     CHECK(has("+1.6"));
     CHECK(has("-20.0"));
     CHECK(has("-\xE2\x88\x9E")); // the silent tracks and SEND
+}
+
+namespace
+{
+struct Toucher
+{
+    snapshot::ShellFixture& fx;
+    void operator()(float x, float y, int value) const
+    {
+        hal::ControlEvent e;
+        e.kind = hal::ControlEvent::Kind::Touch;
+        e.control = hal::Control::Screen;
+        e.x = static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas));
+        e.y = static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas));
+        e.value = static_cast<std::int16_t>(value);
+        fx.now += 10;
+        fx.shell->dispatch(e, fx.now);
+    }
+};
+} // namespace
+
+TEST_CASE("snapshot.mixer: the first touch on a fader selects its track, a second touch and drag moves it",
+          "[snapshot][wide-mixer]")
+{
+    const char* screen = GENERATE("mixer", "mixer.output");
+    CAPTURE(screen);
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open(screen));
+    fx.settle();
+    const bool wide = std::string_view(screen) == "mixer";
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    const auto scope = state.trackScope(3);
+    fx.values.set("track.volume", scope, 64);
+    fx.shell->selectTrack(1);
+    const auto r = gui::ChannelStrip::mixerLayout(3, wide, wide).meter;
+    const float cx = r.x + r.w / 2, mid = r.y + r.h / 2;
+
+    // First touch: down at the top of track 3's meter, dragged all the way down. It only selects track 3.
+    touch(cx, r.y + 2, gui::touch::kDown);
+    CHECK(state.selectedTrack == 3);
+    touch(cx, r.bottom() - 2, gui::touch::kDrag);
+    touch(cx, r.bottom() - 2, gui::touch::kUp);
+    CHECK(fx.values.get("track.volume", scope) == 64);
+
+    // Second touch: a tap, and a finger resting within the slop, change nothing; the fader never jumps to the finger.
+    touch(cx, r.y + 2, gui::touch::kDown);
+    touch(cx, r.y + 2, gui::touch::kUp);
+    CHECK(fx.values.get("track.volume", scope) == 64);
+    touch(cx, mid, gui::touch::kDown);
+    touch(cx, mid - (gui::screens::FaderTouch::kSlop - 1), gui::touch::kDrag);
+    CHECK(fx.values.get("track.volume", scope) == 64);
+    // Past the slop the fader moves up with the finger, by the travel past the slop.
+    touch(cx, mid - 40, gui::touch::kDrag);
+    const float up = fx.values.get("track.volume", scope);
+    CHECK(up > 64);
+    CHECK(up < 127);
+    // Back down through the start and below: the fader follows, below where it began.
+    touch(cx, mid + 40, gui::touch::kDrag);
+    touch(cx, mid + 40, gui::touch::kUp);
+    const float down = fx.values.get("track.volume", scope);
+    CHECK(down < 64);
+    CHECK(down > 0);
+    CHECK(state.selectedTrack == 3);
+
+    // A touch on another track's meter selects it and leaves both faders alone.
+    const auto other = gui::ChannelStrip::mixerLayout(5, wide, wide).meter;
+    const float before5 = fx.values.get("track.volume", state.trackScope(5));
+    touch(other.x + other.w / 2, other.y + 2, gui::touch::kDown);
+    touch(other.x + other.w / 2, other.bottom() - 2, gui::touch::kDrag);
+    touch(other.x + other.w / 2, other.bottom() - 2, gui::touch::kUp);
+    CHECK(state.selectedTrack == 5);
+    CHECK(fx.values.get("track.volume", state.trackScope(5)) == before5);
+    CHECK(fx.values.get("track.volume", scope) == down);
+}
+
+TEST_CASE("snapshot.mixer: the fader moves by the finger's travel past the slop, from where it was", "[snapshot]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    const auto scope = state.trackScope(2);
+    fx.values.set("track.volume", scope, 40);
+    fx.shell->selectTrack(2);
+    const auto r = gui::ChannelStrip::mixerLayout(2, true, true).meter;
+    const float cx = r.x + r.w / 2;
+    const float travel = r.h - 2 * gui::Meter::kClassicFaderInset; // 0 … 127 over the linear fader scale
+    // Down far from the marker, dragged up by the slop plus 20 volume steps' worth.
+    const float y0 = r.bottom() - 4;
+    touch(cx, y0, gui::touch::kDown);
+    touch(cx, y0 - gui::screens::FaderTouch::kSlop - 20 * travel / 127, gui::touch::kDrag);
+    touch(cx, 0, gui::touch::kUp);
+    CHECK(fx.values.get("track.volume", scope) == 60);
+}
+
+TEST_CASE("snapshot.mixer: a MIDI strip's second touch moves its MIDI MIXER volume", "[snapshot][wide-mixer]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("mixer"));
+    fx.settle();
+    auto& state = fx.shell->state();
+    const Toucher touch {fx};
+    const auto scope = state.trackScope(10); // the fixture's MIDI track
+    const float audio = fx.values.get("track.volume", scope);
+    fx.shell->selectTrack(1);
+    const auto r = gui::ChannelStrip::mixerLayout(10, true, true).meter;
+    const float cx = r.x + r.w / 2, mid = r.y + r.h / 2;
+    touch(cx, mid, gui::touch::kDown);
+    touch(cx, mid - 60, gui::touch::kDrag);
+    touch(cx, mid - 60, gui::touch::kUp);
+    CHECK(state.selectedTrack == 10);
+    CHECK(fx.values.get("midi.mix.volume", scope) < 0); // still unset: the first touch only selected
+    touch(cx, mid, gui::touch::kDown);
+    touch(cx, mid - 60, gui::touch::kDrag);
+    touch(cx, mid - 60, gui::touch::kUp);
+    CHECK(fx.values.get("midi.mix.volume", scope) > 100); // from the drawn 100, up
+    CHECK(fx.values.get("track.volume", scope) == audio);
+}
+
+TEST_CASE("snapshot.mixer: only the selected strip's fader is drawn armed, in every theme", "[snapshot][wide-mixer]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
+                          gui::theme::Skin::Dark);
+    REQUIRE(fx.shell->open("mixer"));
+    const auto& p = gui::theme::mixerPalette(state.skin);
+    constexpr float px = gui::touch::kToCanvas;
+    for (const int t : {1, 4, 10, 16})
+    {
+        CAPTURE(state.skin, t);
+        fx.shell->selectTrack(t);
+        int armedLines = 0;
+        for (const auto& c : fx.settle().commands())
+        {
+            if (c.op != gui::DrawCmd::Op::Fill || c.argb != p.accent)
+                continue;
+            const bool line = t == 10 ? std::abs(c.rect.w - 38.4f) < 0.01f && c.rect.h == 2
+                                      : std::abs(c.rect.h - px) < 0.01f && c.rect.w > 10 * px;
+            const auto meter = gui::ChannelStrip::mixerLayout(1, true, true).meter; // every strip's meter rows
+            if (! line || c.rect.y < meter.y || c.rect.bottom() > meter.bottom())
+                continue;
+            ++armedLines;
+            const auto strip = gui::ChannelStrip::mixerLayout(t, true, true).strip;
+            CHECK(c.rect.x >= strip.x);
+            CHECK(c.rect.right() <= strip.right());
+        }
+        CHECK(armedLines == 1);
+    }
+    // A picture of each theme with a silent track (4) selected, for a person to look at.
+    fx.shell->selectTrack(4);
+    const char* theme = state.skin == gui::theme::Skin::Light ? "light" :
+                        state.skin == gui::theme::Skin::Dark ? "dark" :
+                        state.skin == gui::theme::Skin::Classic ? "classic" : "driftos";
+    snapshot::writePpm(snapshot::render(fx.settle()),
+                       std::string(APP_ARTIFACT_DIR) + "/" + theme + "-mixer-armed-fader.ppm");
 }
