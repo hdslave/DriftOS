@@ -323,7 +323,25 @@ TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refu
     REQUIRE(entries.front().name == "Background");
     bool opened = false;
     src.open(entries.front(), {}, [&](bool success, std::string, std::vector<std::string>) { opened = success; });
+    CHECK_FALSE(opened);
+    CHECK(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 111.0);
+    samples.workers().drain();
     REQUIRE(opened);
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 99.0);
+
+    auto missingEntry = entries.front();
+    missingEntry.path = (dir / "Projects" / "missing.tpkg").string();
+    std::string error;
+    src.open(missingEntry, {}, [&](bool success, std::string message, std::vector<std::string>) {
+        CHECK_FALSE(success);
+        error = std::move(message);
+    });
+    CHECK(error.empty());
+    samples.workers().drain();
+    CHECK_FALSE(error.empty());
+    CHECK_FALSE(doc.fileEditInProgress());
     CHECK(doc.bus().project().settings.tempo == 99.0);
 }
 
