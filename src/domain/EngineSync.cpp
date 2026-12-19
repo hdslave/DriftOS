@@ -104,6 +104,8 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
             .tracks[static_cast<std::size_t>(c.scope.track.value())]
             .isFrozen())
         return; // the track's scene image plays its print with its own value; the model keeps this one for a thaw
+    if (c.id == params::ParamId::SeqGenKit && ! c.scope.isTrack())
+        return; // the kit belongs to a track, never a project or scene
     const auto value = c.id == params::ParamId::SeqGenKit ?
         static_cast<float>(model::kit::resolve(project, project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
                                                               .tracks[static_cast<std::size_t>(c.scope.track.value())]))
