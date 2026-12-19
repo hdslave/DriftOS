@@ -26,6 +26,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/widgets/Button.h"
 #include "gui/widgets/RingView.h"
 #include "gui/widgets/WaveformEditor.h"
 
@@ -149,7 +150,14 @@ public:
         if (v != nullptr && (v->overdubActive || v->overdubBuilding))
             dl.text(1036, CapMid{176}, Align::Right, TextStyleId::Caption, p.warn,
                     v->overdubBuilding ? "MIXING OVERDUB" : "OVERDUB");
-        TakeStrip::draw(dl, ctx, takeModel(f));
+        auto take = takeModel(f);
+        if (v && v->liveTrack >= 0 && ! v->liveName.empty())
+        {
+            take.name = v->liveName;
+            Button::draw(dl, ctx, TakeStrip::kRename, {.label = "RENAME", .style = ButtonStyle::Primary,
+                                                       .disabled = ! v->liveCanRename});
+        }
+        TakeStrip::draw(dl, ctx, take);
         WaveformEditor::drawZoomGauge(dl, ctx, WaveformEditor::kGaugeX, WaveformEditor::kGaugeY, 0);
     }
     bool dirty(double) const override { return hub() != nullptr; }
@@ -161,6 +169,13 @@ public:
         if (e.control == hal::Control::Rec && e.kind == Kind::Press)
         {
             toggleRec();
+            return true;
+        }
+        if (touch::isTouch(e) && e.value == touch::kDown &&
+            contains(TakeStrip::kRename, touch::x(e), touch::y(e)))
+        {
+            if (const auto* v = settings_.view(); v && v->liveCanRename)
+                host_->command({"live.rename"});
             return true;
         }
         return false; // the rotary walks the rail
@@ -206,10 +221,12 @@ public:
                                      {"UNDO LAYER", {}, {}, 3, view->liveCanUndoLayer}};
                 if (view->otherLiveUnsaved)
                     request.items.push_back({"SAVE ALL LIVE TAKES", {}, {}, 4});
+                if (! view->liveName.empty())
+                    request.items.push_back({"RENAME", {}, {}, 5, view->liveCanRename});
                 auto* host = host_;
                 request.onChoose = [host](int, const ListItem& item) {
                     constexpr std::string_view commands[] {"live.save", "live.normalize", "live.overdub",
-                                                            "live.undoLayer", "live.saveAll"};
+                                                            "live.undoLayer", "live.saveAll", "live.rename"};
                     if (item.value >= 0 && static_cast<std::size_t>(item.value) < std::size(commands))
                         host->command({commands[item.value], 0, 0, 0});
                 };

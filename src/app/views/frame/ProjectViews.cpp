@@ -18,6 +18,7 @@
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
 #include "domain/Projects.h"
+#include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
 #include "hal/Platform.h"
 #include "gui/screens/project/ProjectSource.h"
@@ -88,9 +89,49 @@ public:
 
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
+        return scanProjects(doc_.projectsDir(), stockVolumes(), sort);
+    }
+
+    void requestList(ProjectSort sort, bool scenes, Listed done) override
+    {
+        if (! samples_)
+            return ProjectSource::requestList(sort, scenes, std::move(done));
+        if (! samples_->workers().threads())
+        {
+            if (context_.host)
+                context_.host->showToast("No project worker available");
+            return done({});
+        }
+
+        // Snapshot the locations here. The worker owns its paths and never touches the document,
+        // the platform's volume list, or a screen that may have closed by the time it finishes.
+        auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
+        samples_->workers().run([rows, sort, scenes, folder = scenes ? scenesDir() : doc_.projectsDir(),
+                                 volumes = stockVolumes()] {
+            try
+            {
+                rows->emplace(scenes ? scanScenes(folder, volumes) : scanProjects(folder, volumes, sort));
+            }
+            catch (...)
+            {
+                APP_LOG_WARN("project", "Could not read the project list");
+            }
+        }, [weak = weak_from_this(), rows, done = std::move(done)] {
+            if (auto self = weak.lock())
+            {
+                if (! *rows && self->context_.host)
+                    self->context_.host->showToast("Could not read the project list. Check storage and refresh.");
+                done(*rows ? std::move(rows->value()) : std::vector<ProjectEntry> {});
+            }
+        });
+    }
+
+    static std::vector<ProjectEntry> scanProjects(const fs::path& folder, const std::vector<hal::Volume>& volumes,
+                                                  ProjectSort sort)
+    {
         std::vector<ProjectEntry> out;
         const auto now = nowSeconds();
-        for (auto& info : pj::list(doc_.projectsDir()))
+        for (auto& info : pj::list(folder))
         {
             ProjectEntry e;
             e.name = info.name;
@@ -105,20 +146,16 @@ public:
             }
             out.push_back(std::move(e));
         }
-        for (auto& usb : onUsb(now)) // SAVE TO USB's bundles: they open (and save) where they are
+        for (auto& usb : onUsb(now, volumes)) // SAVE TO USB's bundles: they open (and save) where they are
             out.push_back(std::move(usb));
-        for (auto& pkg : packages(now)) // SAVE AS PACKAGE files: OPEN imports one as a new project
+        for (auto& pkg : packages(now, folder)) // SAVE AS PACKAGE files: OPEN imports one as a new project
             out.push_back(std::move(pkg));
-        for (auto& stock : stockOnVolumes(now)) // the stock disk's and sticks' projects and packages (PRJ-060)
+        for (auto& stock : stockOnVolumes(now, volumes)) // the stock disk's and sticks' projects and packages (PRJ-060)
             out.push_back(std::move(stock));
-        for (auto& other : otherApps(now)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
+        for (auto& other : otherApps(now, volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
             out.push_back(std::move(other));
-        if (sort == ProjectSort::Modified)
-            std::stable_sort(out.begin(), out.end(),
-                             [](const auto& a, const auto& b) { return a.modifiedKey > b.modifiedKey; });
-        if (sort == ProjectSort::Name)
-            std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
-        return out; // pj::list: newest first
+        gui::screens::sortProjects(out, sort);
+        return out;
     }
     const std::string& currentName() const override { return doc_.name(); }
     std::string currentPath() const override { return doc_.bundle().string(); }
@@ -179,6 +216,8 @@ public:
         done(r.ok(), r ? std::string() : r.error().message);
     }
 
+    void cancel() override { openCancelled_ = true; }
+
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
               std::function<void(bool, std::string, std::vector<std::string>)> done) override
     {
@@ -188,6 +227,10 @@ public:
             return done(false, "Wait for SAVE to finish", {});
 
         const auto projectsDir = doc_.projectsDir();
+        if (auto why = unavailable(entry, false); ! why.empty())
+            return done(false, std::move(why), {});
+        if (samples_ && ! samples_->workers().threads())
+            return done(false, "No project worker available", {});
         const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
         auto load = [entry, projectsDir, volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
@@ -206,7 +249,7 @@ public:
             progress(0.0f);
         // OPEN confirms discarding only the edits present at the start. Recording or another callback can
         // still change the current project while the worker is reading.
-        auto finish = [generation = doc_.bus().generation(), state = doc_.bus().history().state(),
+        auto finish = [entry, generation = doc_.bus().generation(), state = doc_.bus().history().state(),
                        progress = std::move(progress), done = std::move(done)](
                           DocumentProjects& self, base::Result<LoadedProject> loaded) {
             ++self.revision_;
@@ -216,6 +259,8 @@ public:
                 return done(false, loaded.error().message, {});
             if (auto why = self.blocked(); ! why.empty())
                 return done(false, why, {});
+            if (auto why = self.unavailable(entry, false); ! why.empty())
+                return done(false, std::move(why), {});
             const auto& bus = self.doc_.bus();
             if (bus.generation() != generation || bus.history().state() != state)
                 return done(false, "The current project changed while loading. Open the project again.", {});
@@ -227,15 +272,27 @@ public:
             return finish(*this, load());
 
         doc_.setFileEditInProgress(true);
+        openCancelled_ = false;
         auto loaded = std::make_shared<std::optional<base::Result<LoadedProject>>>();
-        samples_->workers().run([load = std::move(load), loaded]() mutable { loaded->emplace(load()); },
-                                [weak = weak_from_this(), loaded, finish = std::move(finish)] {
-                                    if (auto self = weak.lock())
-                                    {
-                                        self->doc_.setFileEditInProgress(false);
-                                        finish(*self, std::move(loaded->value()));
-                                    }
-                                });
+        samples_->workers().run([load = std::move(load), loaded]() mutable {
+            try
+            {
+                loaded->emplace(load());
+            }
+            catch (...)
+            {
+                loaded->emplace(base::Result<LoadedProject>::failure("Could not open the project. Check storage."));
+            }
+        }, [weak = weak_from_this(), loaded, finish = std::move(finish)] {
+            if (auto self = weak.lock())
+            {
+                self->doc_.setFileEditInProgress(false);
+                // An import can still be finishing a write. Keep the edit lock until the worker returns,
+                // but never install its project or navigate away after the user cancelled.
+                if (! self->openCancelled_)
+                    finish(*self, std::move(loaded->value()));
+            }
+        });
     }
 
     // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
@@ -387,14 +444,15 @@ public:
             return done(false, r.error().message);
         done(true, stockSaveMessage(r.value()));
     }
-    std::vector<ProjectEntry> scenePacks() override
+    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
+    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes)
     {
         const auto now = nowSeconds();
-        auto out = filesIn(scenesDir(), sp::kScenePackExtension, now);
+        auto out = filesIn(local, sp::kScenePackExtension, now);
         for (auto& entry : out)
             entry.location = "LOCAL";
-        std::set<fs::path> listed {scenesDir()};
-        for (const auto& volume : stockVolumes())
+        std::set<fs::path> listed {local};
+        for (const auto& volume : volumes)
             for (const auto& root : sp::stockDiskRoots(volume.mountPoint))
             {
                 const auto folder = sp::stockChild(root / "Scenes");
@@ -439,8 +497,10 @@ public:
     {
         if (auto why = fileBusy(); ! why.empty())
             return fail(error, std::move(why));
+        if (auto why = unavailable(entry, true); ! why.empty())
+            return fail(error, std::move(why));
         const fs::path path = pathOf(entry);
-        if (! doc_.bundle().empty() && path == doc_.bundle())
+        if (path == doc_.bundle() || doc_.isCurrentBundle(path))
             return fail(error, "The open project cannot be deleted");
         const auto r = pj::remove(path, doc_.systemDir() / "trash");
         ++revision_;
@@ -450,11 +510,16 @@ public:
     {
         if (auto why = fileBusy(); ! why.empty())
             return fail(error, std::move(why));
+        if (auto why = unavailable(entry, true); ! why.empty())
+            return fail(error, std::move(why));
         const fs::path path = pathOf(entry);
+        const bool current = doc_.isCurrentBundle(path);
+        if (! current && path == doc_.bundle())
+            return fail(error, "The open project volume has changed");
         const auto r = pj::rename(path, name);
         if (! r)
             return fail(error, r.error().message);
-        if (! doc_.bundle().empty() && path == doc_.bundle())
+        if (current)
             doc_.moved(r.value());
         ++revision_;
         return true;
@@ -462,6 +527,8 @@ public:
     bool duplicate(const ProjectEntry& entry, std::string& error) override
     {
         if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
+        if (auto why = unavailable(entry, true); ! why.empty())
             return fail(error, std::move(why));
         const auto r = pj::duplicate(pathOf(entry));
         ++revision_;
@@ -472,10 +539,10 @@ public:
 private:
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.
-    std::vector<ProjectEntry> packages(std::int64_t now) const
+    static std::vector<ProjectEntry> packages(std::int64_t now, const fs::path& folder)
     {
-        auto out = filesIn(doc_.projectsDir(), sp::kPackageExtension, now);
-        for (auto& prj : filesIn(doc_.projectsDir(), ".prj", now))
+        auto out = filesIn(folder, sp::kPackageExtension, now);
+        for (auto& prj : filesIn(folder, ".prj", now))
             out.push_back(std::move(prj));
         return out;
     }
@@ -508,8 +575,8 @@ private:
                 continue;
             ProjectEntry e;
             e.name = p.stem().string();
-            const auto when = fs::last_write_time(p, ec);
-            e.modifiedKey = ec ? 0
+            const auto when = fs::last_write_time(p, typeError);
+            e.modifiedKey = typeError ? 0
                                : std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::file_clock::to_sys(when).time_since_epoch())
                                      .count();
@@ -536,10 +603,10 @@ private:
     }
 
     // The stock files on the stock disk and the removable volumes, as reference entries with the volume's badge.
-    std::vector<ProjectEntry> stockOnVolumes(std::int64_t now) const
+    static std::vector<ProjectEntry> stockOnVolumes(std::int64_t now, const std::vector<hal::Volume>& volumes)
     {
         std::vector<ProjectEntry> out;
-        for (const auto& v : stockVolumes())
+        for (const auto& v : volumes)
         {
             for (const auto& f : pj::stockFiles(v.mountPoint))
             {
@@ -565,22 +632,15 @@ private:
         base::os::OpenDirectory::Identity identity;
         bool readOnly = false;
     };
-    std::vector<hal::Volume> removableVolumes() const
-    {
-        std::vector<hal::Volume> out;
-        if (context_.platform == nullptr)
-            return out;
-        for (auto& v : context_.platform->storage().volumes())
-            if (v.removable && ! v.mountPoint.empty())
-                out.push_back(std::move(v));
-        return out;
-    }
-    std::vector<UsbProjects> usbVolumes() const
+    std::vector<UsbProjects> usbVolumes() const { return usbVolumes(stockVolumes()); }
+    static std::vector<UsbProjects> usbVolumes(const std::vector<hal::Volume>& volumes)
     {
         std::vector<UsbProjects> out;
         std::vector<std::uint64_t> seen;
-        for (const auto& v : removableVolumes())
+        for (const auto& v : volumes)
         {
+            if (! v.removable)
+                continue;
             const auto directory = base::os::OpenDirectory::open(v.mountPoint);
             if (! directory)
                 continue;
@@ -592,6 +652,22 @@ private:
                 {fs::path(v.mountPoint) / pj::kUsbProjectsFolder, v.label.empty() ? "USB" : v.label, identity, v.readOnly});
         }
         return out;
+    }
+    // A row may outlive its stick, even if a new one appears at the same path.
+    std::string unavailable(const ProjectEntry& entry, bool write) const
+    {
+        if (entry.foreign)
+            return write ? "This project is read-only" : "";
+        if (! entry.external)
+            return {};
+        const auto root = fs::path(entry.path).parent_path().parent_path();
+        for (const auto& usb : usbVolumes())
+        {
+            const auto& id = usb.identity;
+            if (usb.folder.parent_path() == root && entry.volumeId == std::array {id.device, id.inode, id.mount})
+                return write && usb.readOnly ? "The USB stick is read-only" : "";
+        }
+        return "The USB stick changed. Refresh the project list.";
     }
     std::optional<UsbProjects> usbTarget() const // the one chosen (chooseUsbTarget), else the first
     {
@@ -606,10 +682,10 @@ private:
         return match == all.end() ? std::nullopt : std::optional<UsbProjects>(*match);
     }
     // The bundles SAVE TO USB wrote, with their volume's badge.
-    std::vector<ProjectEntry> onUsb(std::int64_t now) const
+    static std::vector<ProjectEntry> onUsb(std::int64_t now, const std::vector<hal::Volume>& volumes)
     {
         std::vector<ProjectEntry> out;
-        for (const auto& usb : usbVolumes())
+        for (const auto& usb : usbVolumes(volumes))
             for (const auto& folder : {usb.folder, usb.folder.parent_path() / pj::kLegacyUsbProjectsFolder})
                 for (auto& info : pj::list(folder))
                 {
@@ -620,6 +696,7 @@ private:
                     e.scenes = info.scenesWithContent;
                     e.path = info.path.string();
                     e.external = true;
+                    e.volumeId = {usb.identity.device, usb.identity.inode, usb.identity.mount};
                     e.v1 = info.v1.has_value();
                     e.location = info.v1 ? std::string("V1") : usb.badge;
                     out.push_back(std::move(e));
@@ -630,14 +707,14 @@ private:
     // Where the other apps' data folders may be (services/universal knows their names under it): the boot menu's
     // stick, every volume of stockVolumes(), and the folders above this app's data folder (a desktop build keeps the
     // apps side by side). A folder found twice is listed once.
-    std::vector<fs::path> otherAppRoots() const
+    static std::vector<fs::path> otherAppRoots(const std::vector<hal::Volume>& volumes, const fs::path& projects)
     {
         std::vector<fs::path> roots;
         if (const auto stick = base::os::environment("BOOTMENU_STICK"); stick && ! stick->empty())
             roots.emplace_back(*stick);
-        for (const auto& v : stockVolumes())
+        for (const auto& v : volumes)
             roots.emplace_back(v.mountPoint);
-        auto up = doc_.projectsDir().parent_path(); // the data folder
+        auto up = projects.parent_path(); // the data folder
         for (int level = 0; level < kOtherAppLevels && up.has_relative_path(); ++level, up = up.parent_path())
             roots.push_back(up);
         return roots;
@@ -648,12 +725,13 @@ private:
 
     // The projects freesp16 and LiveSP16 saved, as reference entries with their app's badge: OPEN imports one as a new
     // project (openOther); the other app's bundle is never written.
-    std::vector<ProjectEntry> otherApps(std::int64_t now) const
+    static std::vector<ProjectEntry> otherApps(std::int64_t now, const std::vector<hal::Volume>& volumes,
+                                               const fs::path& projects)
     {
         namespace uni = services::universal;
         std::vector<ProjectEntry> out;
-        const auto roots = otherAppRoots();
-        for (const auto& o : uni::otherAppProjects(roots, doc_.projectsDir()))
+        const auto roots = otherAppRoots(volumes, projects);
+        for (const auto& o : uni::otherAppProjects(roots, projects))
         {
             ProjectEntry e;
             e.name = o.name;
@@ -818,6 +896,7 @@ private:
     Document& doc_;
     SampleHost* samples_;
     AppContext& context_;
+    bool openCancelled_ = false;
     std::uint32_t revision_ = 1;
     std::vector<UsbProjects> usbChoices_;
     std::optional<UsbProjects> usbChoice_;

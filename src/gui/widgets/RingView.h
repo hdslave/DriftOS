@@ -92,6 +92,7 @@ private:
 struct TakeStripModel
 {
     bool hasTake = false;
+    std::string_view name {};
     double take0 = 0, take1 = 0; // the take's window as fractions of the strip (0 = 8 bars before NOW, 1 = NOW)
     double nudge = 0;            // the nudge as a fraction of the strip
     std::string_view caption {}; // "NUDGE +12 ms"
@@ -101,6 +102,7 @@ class TakeStrip
 {
 public:
     static constexpr RectF kRect {328, 528, 856, 64};
+    static constexpr RectF kRename {1000, 528, 184, 64};
     static void draw(DrawList&, const UiContext&, const TakeStripModel&);
 };
 } // namespace gui

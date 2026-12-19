@@ -5,11 +5,14 @@
 // No engine: the tests publish the capture hub's status as the SamplingStage and the LiveSampler would.
 #include "app/Document.h"
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
+#include "services/store/Bundle.h"
 #include "app/SampleHost.h"
 #include "dsp/SampleBuffer.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "base/os/Process.h"
 #include "base/rt/RealtimeContract.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/SampleEdits.h"
@@ -25,7 +28,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <thread>
 #include <cstddef>
 #include <cstring>
 #include <filesystem>
@@ -380,14 +385,28 @@ TEST_CASE("live take: a take lands on its track looped, with TIME STRETCH on (th
     CHECK(fs::exists(lib / "Recordings" / "REC S01 T05 001.wav.dat"));
 }
 
-TEST_CASE("live take: a take whose tempo could not be written beside it lands looped with TIME STRETCH OFF, as "
-          "recorded, not at a tempo guessed from its length")
+TEST_CASE("live take: a blocked tempo path is preserved and the new pair uses the next free name")
 {
-    const auto lib = scratch("no-sidecar");
-    fs::create_directories(lib / "Recordings" / "REC S01 T04 001.wav.dat"); // in the sidecar's way
+    const auto lib = scratch("blocked-sidecar");
+    const auto reserved = lib / "Recordings" / "REC S01 T04 001.wav.dat";
+    fs::create_directories(reserved);
     Rig r(lib);
     r.arm(0, 3);
     r.finished(2000, 4000, 3, 2, 120.0f);
+    r.settle();
+    REQUIRE(fs::is_directory(reserved));
+    CHECK_FALSE(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav"));
+    CHECK(fs::is_regular_file(lib / "Recordings" / "REC S01 T04 002.wav"));
+    CHECK(fs::is_regular_file(lib / "Recordings" / "REC S01 T04 002.wav.dat"));
+    CHECK(r.samples.tracks().tempo(base::SceneIndex {0}, base::TrackIndex {3}).bpm == 120.0);
+}
+
+TEST_CASE("live take: a take without usable tempo lands looped with TIME STRETCH OFF, as recorded")
+{
+    const auto lib = scratch("no-sidecar");
+    Rig r(lib);
+    r.arm(0, 3);
+    r.finished(2000, 4000, 3, 2, 0.0f);
     r.settle();
     REQUIRE(fs::exists(lib / "Recordings" / "REC S01 T04 001.wav"));
     CHECK_FALSE(fs::is_regular_file(lib / "Recordings" / "REC S01 T04 001.wav.dat"));
@@ -1626,4 +1645,177 @@ TEST_CASE("live take: saving the last pad leaves earlier takes guarded until SAV
     CHECK_FALSE(r.cmd("live.saveAll"));
     src.create("Second", [&](bool k, std::string) { ok = k; });
     CHECK(ok);
+}
+
+TEST_CASE("Recordings can be named without breaking project links or interrupting live takes", "[file-workflows]")
+{
+    // Exercise immediate reuse on the host's native temporary filesystem. A shared
+    // artifact mount can cache .DAT aliases after the corresponding .dat is gone.
+    const auto dir = fs::absolute(fs::temp_directory_path()) /
+                     ("driftos-naming-" + std::to_string(base::os::processId()) + "-" +
+                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(fs::create_directory(dir));
+    struct Cleanup
+    {
+        const fs::path& root;
+        ~Cleanup()
+        {
+            std::error_code ignored;
+            fs::remove_all(root, ignored);
+        }
+    } cleanup {dir};
+    app::Document doc({.dataDir = dir, .resume = false, .autosave = false});
+    (void) doc.start(0);
+    doc.bus().flush(); // deliver the startup project replacement before recording, as on the first frame
+    edit::CommandBus uiBus;
+    app::GuiHost ui(uiBus, nullptr, "");
+    auto& shell = ui.shell();
+    shell.state().reduceMotion = true;
+    Rig r(dir, &doc.bus(), &doc);
+    r.ctx.host = &shell;
+    const auto pump = [&](auto ready) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (! ready() && std::chrono::steady_clock::now() < deadline)
+        {
+            r.router.frame(0);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        REQUIRE(ready());
+    };
+    const auto file = dir / "Recordings" / "REC S01 T01 001.wav";
+    SECTION("SAVE can be cancelled, refuses collisions and accepts the suggested name")
+    {
+        r.sampleTake(0, 0);
+        REQUIRE(fs::exists(file));
+        REQUIRE(r.cmd("sampling.keep"));
+        REQUIRE(shell.topPopup());
+        REQUIRE(shell.textKey(gui::TextKey::Escape));
+        CHECK(r.view().unsaved == 1);
+        std::ofstream(file.parent_path() / "Taken.wav") << "protected";
+        REQUIRE(r.cmd("sampling.keep"));
+        REQUIRE(shell.typeText("Taken.wav"));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        CHECK_FALSE(shell.topPopup());
+        CHECK(r.view().unsaved == 1);
+        CHECK(fs::file_size(file.parent_path() / "Taken.wav") == 9);
+        REQUIRE(r.cmd("sampling.keep"));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        CHECK_FALSE(shell.topPopup());
+        CHECK(r.view().unsaved == 0);
+        CHECK(fs::exists(file));
+    }
+    SECTION("Saving under a new name follows the take and clears its temporary status only on Apply")
+    {
+        r.sampleTake(0, 0);
+        const auto id = r.track(0, 0).playback.sample;
+        for (bool apply : {false, true})
+        {
+            REQUIRE(r.cmd("sampling.keep"));
+            REQUIRE(shell.typeText("Break 02"));
+            REQUIRE(shell.textKey(gui::TextKey::Return));
+            pump([&] { return ! shell.topPopup() || ! shell.topPopup()->blocksHome(); });
+            REQUIRE(shell.topPopup());
+            CHECK(r.view().unsaved == 1);
+            if (apply)
+                REQUIRE(shell.textKey(gui::TextKey::Right));
+            REQUIRE(shell.textKey(apply ? gui::TextKey::Return : gui::TextKey::Escape));
+            pump([&] { return ! doc.fileEditInProgress(); });
+            CHECK(fs::exists(file) == ! apply);
+            CHECK(fs::exists(file.parent_path() / "Break 02.wav") == apply);
+            CHECK(r.view().unsaved == (apply ? 0 : 1));
+        }
+        REQUIRE(r.bus().project().sample(id));
+        CHECK(r.bus().project().sample(id)->path == "$Lib/Recordings/Break 02.wav");
+        CHECK_FALSE(r.cmd("sampling.discard"));
+    }
+    SECTION("Discard restores a pad but keeps a recording referenced by a saved project")
+    {
+        r.sampleTake(0, 0);
+        const auto id = r.track(0, 0).playback.sample;
+        const auto saved = doc.projectsDir() / "Demo.sixteen";
+        REQUIRE(doc.saveAs(saved));
+        REQUIRE(r.cmd("sampling.discard"));
+        CHECK(r.track(0, 0).playback.sample.empty());
+        const auto reopened = services::store::openBundle(saved);
+        REQUIRE(reopened);
+        REQUIRE(reopened->project->sample(id));
+        CHECK(reopened->project->sample(id)->path == "$Lib/Recordings/REC S01 T01 001.wav");
+        CHECK(fs::exists(file));
+    }
+    SECTION("New takes avoid leftover mixed-case metadata and preserve unrelated partial files")
+    {
+        fs::create_directories(file.parent_path());
+        std::ofstream(file.string() + ".DaT") << "protected";
+        const auto next = file.parent_path() / "REC S01 T01 002.wav";
+        std::ofstream(next.string() + ".part") << "keep";
+        r.arm(0, 0);
+        r.finishLive();
+        CHECK_FALSE(fs::exists(file));
+        CHECK(fs::file_size(file.string() + ".DaT") == 9);
+        CHECK(fs::file_size(next.string() + ".part") == 4);
+        CHECK(fs::exists(next));
+        CHECK(fs::exists(next.string() + ".dat"));
+        CHECK_FALSE(shell.topPopup());
+    }
+    SECTION("Changing a recording during confirmation cannot move a different file")
+    {
+        r.sampleTake(0, 0);
+        REQUIRE(r.cmd("sampling.keep"));
+        REQUIRE(shell.typeText("Intro"));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        pump([&] { return ! shell.topPopup() || ! shell.topPopup()->blocksHome(); });
+        REQUIRE(shell.topPopup());
+        std::ofstream(file, std::ios::app) << "different";
+        REQUIRE(shell.textKey(gui::TextKey::Right));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        CHECK_FALSE(doc.fileEditInProgress());
+        CHECK(fs::exists(file));
+        CHECK_FALSE(fs::exists(file.parent_path() / "Intro.wav"));
+        CHECK(r.view().unsaved == 1);
+        REQUIRE(r.cmd("sampling.discard"));
+        CHECK(fs::exists(file)); // no longer the temporary recording DISCARD owns
+    }
+    SECTION("Live save is immediate. Rename carries the tempo, sample identity and saved project")
+    {
+        r.arm(0, 0);
+        r.finishLive();
+        REQUIRE(fs::exists(file));
+        REQUIRE(fs::exists(file.string() + ".dat"));
+        REQUIRE(r.cmd("live.save"));
+        CHECK_FALSE(shell.topPopup());
+        REQUIRE(r.view().liveCanRename);
+        const auto id = r.track(0, 0).playback.sample;
+        const auto saved = doc.projectsDir() / "Take.sixteen";
+        REQUIRE(doc.saveAs(saved));
+        REQUIRE(r.view().liveCanRename);
+        REQUIRE(r.cmd("live.rename"));
+        REQUIRE(shell.typeText("Intro.wav"));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        pump([&] { return ! shell.topPopup() || ! shell.topPopup()->blocksHome(); });
+        REQUIRE(shell.topPopup());
+        REQUIRE(shell.textKey(gui::TextKey::Right));
+        REQUIRE(shell.textKey(gui::TextKey::Return));
+        pump([&] { return ! doc.fileEditInProgress(); });
+        REQUIRE_FALSE(fs::exists(file));
+        CHECK_FALSE(fs::exists(file.string() + ".dat"));
+        CHECK(fs::exists(file.parent_path() / "Intro.wav"));
+        CHECK(fs::exists(file.parent_path() / "Intro.wav.dat"));
+        CHECK(r.track(0, 0).playback.sample == id);
+        REQUIRE(r.bus().project().sample(id));
+        CHECK(r.bus().project().sample(id)->path == "$Lib/Recordings/Intro.wav");
+        const auto reopened = services::store::openBundle(saved);
+        REQUIRE(reopened);
+        REQUIRE(reopened.value().project->sample(id));
+        CHECK(reopened.value().project->sample(id)->path == "$Lib/Recordings/Intro.wav");
+        CHECK_FALSE(r.cmd("sampling.discard"));
+        r.arm(0, 0);
+        r.finished(2000, 3000, 0, 1);
+        r.settle();
+        REQUIRE(fs::exists(file));
+        const auto* buffer = r.samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
+        REQUIRE(buffer);
+        CHECK(buffer->frames == 4000); // 3000 plus two 500-frame margins, not the first take's 5000
+        REQUIRE(r.cmd("live.saveAll"));
+        CHECK_FALSE(shell.topPopup());
+    }
 }

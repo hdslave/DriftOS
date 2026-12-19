@@ -1,4 +1,5 @@
 #include "services/store/AtomicWriter.h"
+#include "services/store/InstallFile.h"
 
 #include "base/os/File.h"
 #include "base/os/Process.h"
@@ -453,6 +454,28 @@ Result<void> AtomicWriter::commitNew()
     return base::os::syncDirectory(str(bundle_.parent_path()));
 }
 
+Result<void> installNewFile(const fs::path& file, const fs::path& target)
+{
+    std::error_code ec;
+    fs::create_hard_link(file, target, ec);
+    if (ec)
+    {
+        if (ec != std::errc::operation_not_permitted && ec != std::errc::not_supported)
+            return failure("publish", target, ec.message());
+        // FAT has no hard links. Claim a fresh name exclusively before installing the completed file.
+        auto* reserved = std::fopen(str(target).c_str(), "wbx");
+        if (reserved == nullptr)
+            return failure("reserve", target, std::generic_category().message(errno));
+        std::fclose(reserved);
+        if (auto moved = base::os::replaceFile(str(file), str(target)); ! moved)
+        {
+            fs::remove(target, ec);
+            return moved;
+        }
+    }
+    return {};
+}
+
 Result<void> AtomicWriter::commitNewFile(const Path& name)
 {
     if (! initError_.empty() || done_ || crashed_ || name.empty() || name != name.filename() ||
@@ -461,23 +484,8 @@ Result<void> AtomicWriter::commitNewFile(const Path& name)
     const auto file = staging_ / name;
     if (auto synced = base::os::syncFile(str(file)); ! synced)
         return synced;
-    std::error_code ec;
-    fs::create_hard_link(file, bundle_, ec);
-    if (ec)
-    {
-        if (ec != std::errc::operation_not_permitted && ec != std::errc::not_supported)
-            return failure("publish", bundle_, ec.message());
-        // FAT has no hard links. Claim a fresh name exclusively before installing the completed file.
-        auto* reserved = std::fopen(str(bundle_).c_str(), "wbx");
-        if (reserved == nullptr)
-            return failure("reserve", bundle_, std::generic_category().message(errno));
-        std::fclose(reserved);
-        if (auto moved = base::os::replaceFile(str(file), str(bundle_)); ! moved)
-        {
-            fs::remove(bundle_, ec);
-            return moved;
-        }
-    }
+    if (auto installed = installNewFile(file, bundle_); ! installed)
+        return installed;
     erase(staging_);
     done_ = true;
     return base::os::syncDirectory(str(bundle_.parent_path()));

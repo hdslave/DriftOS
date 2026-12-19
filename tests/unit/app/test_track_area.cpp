@@ -1178,6 +1178,46 @@ TEST_CASE("track area: stock loops with identical audio keep their own tempo thr
     CHECK(*a.view<std::string>("sampling.saveName") == "RE000001");
 }
 
+TEST_CASE("track area: BROWSE cancels, retries and drops scans from another project", "[file-workflows][browse]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "browse-async";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "kick.wav", 4410);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    app::GuiHost ui(a.bus, nullptr, "");
+    auto& shell = ui.shell();
+    a.ctx.host = &shell;
+    const auto browser = [&] { return a.view<gui::screens::BrowseView>("browse"); };
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(browser()->rows.size() == 1);
+    REQUIRE(a.cmd("browse.toggle", 0));
+    REQUIRE(shell.topPopup());
+    CHECK(browser()->rows.size() == 1);
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    CHECK_FALSE(shell.topPopup());
+    REQUIRE(a.cmd("browse.search.kick"));
+    REQUIRE(shell.topPopup());
+    samples.workers().drain();
+    REQUIRE_FALSE(shell.topPopup());
+    REQUIRE(browser()->rows.size() == 1);
+    CHECK(browser()->rows[0].name == "kick.wav");
+    REQUIRE(a.cmd("browse.search.missing"));
+    a.bus.replaceProject(model::newProject());
+    samples.workers().drain();
+    CHECK_FALSE(shell.topPopup());
+    CHECK(browser()->rows[0].name == "kick.wav");
+    a.router.values().set("browse.filterType", 0, 0);
+    samples.workers().drain();
+    REQUIRE(browser()->rows.size() == 1);
+    REQUIRE(a.cmd("browse.toggle", 0));
+    samples.workers().drain();
+    CHECK(browser()->rows.size() > 1);
+    CHECK_FALSE(shell.topPopup());
+    fs::remove_all(lib);
+}
+
 TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and unloads it", "[app][track]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-browse";
@@ -1185,6 +1225,8 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     fs::create_directories(lib / "Samples" / "Drums");
     writeWav(lib / "Samples" / "Drums" / "kick.wav", 4410);
     writeWav(lib / "Samples" / "Drums" / "snare.wav", 2205);
+    fs::last_write_time(lib / "Samples/Drums/snare.wav",
+                        fs::last_write_time(lib / "Samples/Drums/kick.wav") + std::chrono::hours(1));
     std::ofstream(lib / "Samples/Drums/kick.wav.dat") << "sidecar";
     std::ofstream(lib / "Samples/Drums/.hidden.wav") << "hidden";
     std::ofstream(lib / "Samples/Drums/notes.txt") << "notes";
@@ -1221,6 +1263,14 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK(v->info[static_cast<std::size_t>(kick)].seconds == Catch::Approx(0.1f).margin(1e-3));
 
     REQUIRE(a.cmd("browse.focus", kick));
+    for (const int order : {1, 2, 3, 0})
+    {
+        a.router.values().set("browse.sort", 0, static_cast<float>(order));
+        REQUIRE(rowOf("kick.wav") > rowOf("Drums"));
+        CHECK((rowOf("kick.wav") < rowOf("snare.wav")) == (order == 0 || order == 3));
+        CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == rowOf("kick.wav"));
+    }
+    REQUIRE(rowOf("kick.wav") == kick);
     REQUIRE(a.cmd("browse.resume", 5));
     CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
     REQUIRE(a.cmd("browse.search.snare"));
@@ -1228,9 +1278,18 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     REQUIRE(rowOf("kick.wav") == kick);
     CHECK(a.view<gui::screens::BrowseView>("browse")->focusRow == kick);
 
+    // A second tap can supersede the first decode before the worker is pumped.
+    a.ctx.nameSample = [](auto) { return true; };
+    a.ctx.trashSample = [](auto, auto) { return true; };
+    REQUIRE(a.cmd("browse.load", 2, rowOf("snare.wav"), 0));
     REQUIRE(a.cmd("browse.load", 2, kick, 0));
+    CHECK_FALSE(a.view<gui::screens::BrowseView>("browse")->canRename);
     samples.workers().drain();
     samples.frame();
+    v = a.view<gui::screens::BrowseView>("browse");
+    CHECK(v->canRename);
+    CHECK(v->canTrash);
+    CHECK(v->loadingRow == -1);
     const auto& tr = a.bus.project().scenes[0].tracks[2];
     REQUIRE_FALSE(tr.playback.sample.empty());
     CHECK(tr.playback.length == 4410);
@@ -1256,6 +1315,13 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
     REQUIRE(a.bus.undo());
     CHECK_FALSE(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
+
+    REQUIRE(a.cmd("browse.load", 2, rowOf("snare.wav"), 0));
+    (void) a.bus.replaceProject(model::newProject());
+    samples.workers().drain();
+    samples.frame();
+    CHECK(a.bus.project().scenes[0].tracks[2].playback.sample.empty());
+    CHECK(a.view<gui::screens::BrowseView>("browse")->canRename);
 }
 
 TEST_CASE("track area: BROWSE opens at the track's sample, else the last folder, else the roots",
@@ -1814,6 +1880,15 @@ TEST_CASE("track area: BROWSE preferences are a parameter layer; TEXT search lis
     CHECK(v->rows[0].name == "kick 01.wav");
     CHECK(v->title == "TEXT: \"kick\"");
     CHECK(values.get("browse.filterType", 0) == 1.0f);
+    fs::create_directories(lib / "Samples" / "Bass");
+    writeWav(lib / "Samples" / "Bass" / "kick 02.wav", 882);
+    REQUIRE(a.cmd("browse.search.kick"));
+    REQUIRE(a.view<gui::screens::BrowseView>("browse")->rows.size() == 2);
+    REQUIRE(a.cmd("browse.load", 0, 0, 2)); // FOLDER → TRACKS stays in the selected folder
+    samples.workers().drain();
+    samples.frame();
+    CHECK(a.bus.project().scenes[0].tracks[0].playback.length == 441);
+    CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
     REQUIRE(a.cmd("browse.search.zzz"));
     v = a.view<gui::screens::BrowseView>("browse");
     REQUIRE(v->rows.size() == 1);
@@ -1912,7 +1987,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     REQUIRE(buf != nullptr);
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 1000)) < 1e-3f);
 
-    REQUIRE(a.cmd("sampling.saveSelection.my take", 0, 0, 1)); // SAVE & REPLACE
+    REQUIRE(a.cmd("sampling.saveSelection.my take.WAV", 0, 0, 1)); // SAVE & REPLACE
     samples.edits().drain();
     samples.workers().drain();
     samples.frame();

@@ -330,9 +330,20 @@ TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refu
     REQUIRE(ok);
     CHECK_FALSE(doc.fileEditInProgress());
     CHECK(src.revision() > revision);
-    const auto entries = src.list(gui::screens::ProjectSort::Name);
+    std::vector<gui::screens::ProjectEntry> entries;
+    src.requestList(gui::screens::ProjectSort::Name, false, [&](auto rows) { entries = std::move(rows); });
+    CHECK(entries.empty());
+    CHECK_FALSE(doc.fileEditInProgress());
+    samples.workers().drain();
     REQUIRE(entries.size() == 1);
     REQUIRE(entries.front().name == "Background");
+    src.open(entries.front(), {}, [](bool, std::string, std::vector<std::string>) {
+        FAIL("Cancelled project was applied");
+    });
+    src.cancel();
+    samples.workers().drain();
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 111.0);
     bool opened = false;
     src.open(entries.front(), {}, [&](bool success, std::string, std::vector<std::string>) { opened = success; });
     CHECK_FALSE(opened);
@@ -741,6 +752,36 @@ TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB desti
         save(rig);
         CHECK(why == "The USB stick is read-only");
     }
+}
+
+TEST_CASE("Frame area: a stale USB row cannot open or change the replacement stick", "[file-workflows]")
+{
+    const auto root = scratch("usb-row");
+    const auto stick = root / "usb";
+    const auto bundle = stick / "driftos-projects" / "Set.sixteen";
+    fs::create_directories(bundle.parent_path());
+    REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
+    UsbRig rig("usb-list", {stick});
+    const auto listed = rig.src->list(gui::screens::ProjectSort::Name);
+    const auto row = std::find_if(listed.begin(), listed.end(), [](const auto& e) { return e.name == "Set"; });
+    REQUIRE(row != listed.end());
+    fs::rename(stick, root / "previous");
+    fs::create_directories(bundle.parent_path());
+    REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
+    std::string error;
+    CHECK_FALSE(rig.src->rename(*row, "Renamed", error));
+    CHECK_FALSE(rig.src->duplicate(*row, error));
+    CHECK_FALSE(rig.src->remove(*row, error));
+    bool rejected = false;
+    rig.src->open(*row, {}, [&](bool ok, std::string why, auto) { rejected = ! ok && ! why.empty(); });
+    CHECK(rejected);
+    CHECK(fs::is_regular_file(bundle / "manifest.cbor"));
+    const auto refreshed = rig.src->list(gui::screens::ProjectSort::Name);
+    const auto current = std::find_if(refreshed.begin(), refreshed.end(), [](const auto& e) { return e.name == "Set"; });
+    REQUIRE(current != refreshed.end());
+    CHECK(current->volumeId != row->volumeId);
+    CHECK(rig.src->rename(*current, "Renamed", error));
+    CHECK(fs::is_regular_file(bundle.parent_path() / "Renamed.sixteen" / "manifest.cbor"));
 }
 
 TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists with its badge")

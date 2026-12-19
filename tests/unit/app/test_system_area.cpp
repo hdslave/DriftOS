@@ -335,9 +335,22 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
             return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == text;
         });
     };
+    const auto waitForFolder = [&](std::string_view text) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! hasText(text) && std::chrono::steady_clock::now() < deadline)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            app.router().frame(++now);
+        }
+        REQUIRE(hasText(text));
+    };
     REQUIRE(app.router().command({"system.files"}));
     REQUIRE(hasText("LIBRARY"));
     REQUIRE(shell.textKey(gui::TextKey::Return));
+    REQUIRE(shell.textKey(gui::TextKey::Escape)); // cancel before pumping a completion, then retry
+    REQUIRE(app.router().command({"system.files"}));
+    REQUIRE(shell.textKey(gui::TextKey::Return));
+    waitForFolder("NEW FOLDER");
     REQUIRE(shell.textKey(gui::TextKey::End));
     REQUIRE(hasText("System/"));
     REQUIRE(hasText("SYSTEM"));
@@ -349,7 +362,7 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     }
     REQUIRE(hasText("SYSTEM  1"));
     REQUIRE(shell.textKey(gui::TextKey::Return)); // System
-    REQUIRE(hasText("PROTECTED: WHY?"));
+    waitForFolder("PROTECTED: WHY?");
     CHECK_FALSE(hasText("NEW FOLDER"));
     REQUIRE(shell.textKey(gui::TextKey::End));
     REQUIRE(shell.textKey(gui::TextKey::Return)); // protected.wav
@@ -359,9 +372,9 @@ TEST_CASE("FILES protects System through the UI and BACK walks up to locations",
     CHECK_FALSE(app.context().trashSample(sample, {})); // BROWSE shares the guard
     REQUIRE(fs::exists(sample));
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
-    REQUIRE(hasText("protected.wav"));
+    waitForFolder("protected.wav");
     REQUIRE(shell.textKey(gui::TextKey::Escape));
-    REQUIRE(hasText("NEW FOLDER"));
+    waitForFolder("NEW FOLDER");
     shell.back();
     REQUIRE(hasText("LIBRARY"));
     shell.home();
