@@ -345,6 +345,54 @@ TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refu
     CHECK(doc.bus().project().settings.tempo == 99.0);
 }
 
+TEST_CASE("Frame area: OPEN preserves new edits and recording guards while the worker reads")
+{
+    const auto dir = scratch("open-concurrent-edit");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    REQUIRE(doc.create(doc.projectsDir() / "Next.sixteen"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    doc.newProject();
+    std::string message;
+    bool called = false;
+    src.open(rows.front(), {}, [&](bool ok, std::string why, std::vector<std::string>) {
+        called = true;
+        CHECK_FALSE(ok);
+        message = std::move(why);
+    });
+    REQUIRE_FALSE(called);
+    SECTION("an edit after confirmation")
+    {
+        REQUIRE(doc.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo,
+                                                                   base::Scope::project(), 89.0)));
+        samples.workers().drain();
+        CHECK(message.find("changed while loading") != std::string::npos);
+        CHECK(doc.bus().dirty());
+        CHECK(doc.bus().project().settings.tempo == 89.0);
+    }
+    SECTION("a recording started after confirmation")
+    {
+        context.projectChangeBlocked = [] { return std::string("Recording"); };
+        samples.workers().drain();
+        CHECK(message == "Recording");
+    }
+    CHECK(called);
+    CHECK(doc.bundle().empty());
+    CHECK_FALSE(doc.fileEditInProgress());
+}
+
 TEST_CASE("Frame area: stock export warns about extended bars in the exported scenes")
 {
     const auto dir = scratch("extended-package");

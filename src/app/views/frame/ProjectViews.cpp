@@ -188,7 +188,9 @@ public:
             return done(false, "Wait for SAVE to finish", {});
 
         const auto projectsDir = doc_.projectsDir();
-        auto load = [entry, projectsDir, volumes = stockVolumes(), roots = sampleRoots()]() mutable
+        const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
+        auto load = [entry, projectsDir, volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
+                     roots = sampleRoots()]() mutable
             -> base::Result<LoadedProject> {
             auto path = projectToRead(entry, projectsDir, volumes, roots);
             if (! path)
@@ -202,13 +204,21 @@ public:
         };
         if (progress)
             progress(0.0f);
-        auto finish = [progress = std::move(progress), done = std::move(done)](
+        // OPEN confirms discarding only the edits present at the start. Recording or another callback can
+        // still change the current project while the worker is reading.
+        auto finish = [generation = doc_.bus().generation(), state = doc_.bus().history().state(),
+                       progress = std::move(progress), done = std::move(done)](
                           DocumentProjects& self, base::Result<LoadedProject> loaded) {
             ++self.revision_;
             if (progress)
                 progress(1.0f);
             if (! loaded)
                 return done(false, loaded.error().message, {});
+            if (auto why = self.blocked(); ! why.empty())
+                return done(false, why, {});
+            const auto& bus = self.doc_.bus();
+            if (bus.generation() != generation || bus.history().state() != state)
+                return done(false, "The current project changed while loading. Open the project again.", {});
             if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
                 return done(false, r.error().message, {});
             done(true, self.doc_.recoveryWarning(), std::move(loaded->missing));
