@@ -119,7 +119,7 @@ void StereoImage::clearProgram() noexcept
     monoWorstDb_ = 0.0f;
 }
 
-void StereoImage::process(const float* l, const float* r, int frames, bool counts) noexcept
+void StereoImage::process(const float* l, const float* r, int frames, bool counts, bool emitPoints) noexcept
 {
     if (! active_ || frames <= 0 || frames > base::kBlockFrames || l == nullptr || r == nullptr)
         return;
@@ -168,9 +168,11 @@ void StereoImage::process(const float* l, const float* r, int frames, bool count
         m.rr += alpha * (block[s].rr * scale - m.rr);
         m.lr += alpha * (block[s].lr * scale - m.lr);
     }
-    for (; phase_ < frames; phase_ += kPointFrames)
-        points_.push({packed(l[phase_]), packed(r[phase_])});
-    phase_ -= frames;
+    // PHASE needs only the measurements. Keep the same sampling grid even across omitted pictures.
+    if (emitPoints)
+        for (int i = phase_; i < frames; i += kPointFrames)
+            points_.push({packed(l[i]), packed(r[i])});
+    phase_ = (phase_ + kPointFrames - frames % kPointFrames) % kPointFrames;
     settled_ = counts ? std::min(settled_ + frames, settleFrames_) : 0;
     if (settled_ == settleFrames_)
         program();

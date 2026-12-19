@@ -75,7 +75,6 @@ private:
     bool active_ = false, lost_ = false;
     std::uint8_t first_ = 0, second_ = ScopeChunk::kOff, channel_ = 0;
     std::uint32_t take_ = 0;
-    ScopeChunk chunk_ {};
     Chunks chunks_;
 };
 } // namespace engine::mix

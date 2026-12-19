@@ -697,3 +697,71 @@ TEST_CASE("snapshot.oscilloscope: the page in every skin, in every view, and emp
             CHECK(rig.drewText("OSCILLOSCOPE"));
         }
 }
+
+TEST_CASE("snapshot.oscilloscope.trace: rolling peak survives wraps, dropouts and a new take", "[snapshot][scope]")
+{
+    Signal s;
+    s.a = [](double n) { return n == 4500.0 ? -1.25f : 0.125f; };
+    s.b = [](double n) { return n == 8500.0 ? 0.875f : 0.25f; };
+    ScopeTrace trace;
+    const auto compare = [&](int frames, double seconds, int columns) {
+        s.play(frames);
+        trace.step(s.view, {seconds, columns, -1});
+        float peak = 0.0f;
+        for (int c = trace.begin(); c < trace.end(); ++c)
+            for (int t = 0; t < ScopeView::kTraces; ++t)
+                peak = std::max({peak, trace.at(t, c).high, -trace.at(t, c).low});
+        REQUIRE(trace.peak() == peak);
+    };
+    compare(10000, 0.2, 400);
+    CHECK(trace.peak() == 1.25f);
+    compare(4000, 0.2, 400);
+    CHECK(trace.peak() == 0.875f);
+    compare(0, 0.2, 400);
+    compare(5500, 0.2, 400);
+    CHECK(trace.peak() == 0.25f);
+    compare(0, 0.5, 760);
+    CHECK(trace.peak() == 1.25f);
+    s.view.first = s.view.total;
+    compare(0, 0.5, 760);
+    compare(400, 0.5, 760);
+    compare(80000, 0.5, 760);
+    CHECK(trace.peak() == 0.25f);
+}
+
+TEST_CASE("snapshot.oscilloscope.glow: uniform beam matches per-pixel ink through fades and theme changes",
+          "[snapshot][scope]")
+{
+    gui::screens::GlowPicture beam, reference;
+    constexpr int side = 37;
+    beam.resize(side, true);
+    reference.resize(side);
+    for (bool light : {false, true})
+    {
+        const auto face = light ? 0xFFE7E8EDu : 0xFF112233u;
+        const auto ink = light ? 0xFF327276u : 0xFF51CFE3u;
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x)
+            {
+                beam.ground(x, y) = reference.ground(x, y) = x == y ? 0xFF898989u : face;
+                reference.ink(x, y) = ink;
+            }
+        beam.settle(light, face, ink);
+        reference.settle(light);
+        for (int frame = 0; frame < 35; ++frame)
+        {
+            for (auto* p : {&beam, &reference})
+            {
+                p->fade(1.0f / 30, 0.15f);
+                if (frame == 0)
+                    for (int g = 0; g < 256; ++g)
+                        p->add(static_cast<float>(g % 16), static_cast<float>(g / 16), static_cast<float>(g * 256));
+                if (frame < 4)
+                    p->add(31.5f, 31.75f, 38000.0f);
+                p->render();
+            }
+            REQUIRE(beam.glowing() == reference.glowing());
+            REQUIRE(std::equal(beam.image().pixels, beam.image().pixels + side * side, reference.image().pixels));
+        }
+    }
+}

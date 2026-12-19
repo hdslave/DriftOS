@@ -22,6 +22,33 @@ float flushed(float v) noexcept
 {
     return v < kFloor ? 0.0f : v;
 }
+
+// The output needs both peak/RMS pairs and the stereo product. Accumulate them together, with
+// exactly the same lane and tail order as peakSum() and dot().
+struct OutputStats
+{
+    dsp::PeakSum channel[2];
+    float product;
+};
+
+OutputStats analyse(const float* l, const float* r, int frames) noexcept
+{
+    using base::simd::F32x4;
+    if (frames != base::kBlockFrames)
+        return {{dsp::peakSum(l, frames), dsp::peakSum(r, frames)}, dsp::dot(l, r, frames)};
+    static_assert(base::kBlockFrames % 4 == 0);
+    auto lp = F32x4::zero(), rp = lp, ll = lp, rr = lp, lr = lp;
+    for (int i = 0; i < base::kBlockFrames; i += 4)
+    {
+        const auto a = F32x4::load(l + i), b = F32x4::load(r + i);
+        lp = max(lp, abs(a));
+        rp = max(rp, abs(b));
+        ll = ll + a * a;
+        rr = rr + b * b;
+        lr = lr + a * b;
+    }
+    return {{{horizontalMax(lp), horizontalSum(ll)}, {horizontalMax(rp), horizontalSum(rr)}}, horizontalSum(lr)};
+}
 } // namespace
 
 void MasterMeter::prepare(double sampleRate) // rt-ok: message thread (allocates the histograms)
@@ -210,12 +237,11 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
     if (image_.tap() == static_cast<int>(MeterTap::Output))
         image_.process(x[0], x[1], frames, accNow_);
     const float fall = fallOver(frames);
-    double squares[2] {};
+    const auto stats = analyse(x[0], x[1], frames);
     for (int c = 0; c < 2; ++c)
     {
-        const auto ps = dsp::peakSum(x[c], frames);
-        squares[c] = static_cast<double>(ps.sumSquares);
-        ballistics(tap[static_cast<std::size_t>(c)], frames, ps.peak, squares[c]);
+        const auto ps = stats.channel[c];
+        ballistics(tap[static_cast<std::size_t>(c)], frames, ps.peak, static_cast<double>(ps.sumSquares));
         // The filter gives up to half a dB away above 18 kHz; a true peak is never below the samples' own.
         auto& shown = tpShown_[static_cast<std::size_t>(c)];
         const float falling = shown * fall, floor = accNow_ ? std::min(falling, s_.truePeakMax) : falling;
@@ -229,7 +255,9 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
             for (int i = 0; i < frames; ++i)
                 s_.overs += (x[c][i] >= 1.0f || x[c][i] <= -1.0f) ? 1u : 0u;
     }
-    const double lr = static_cast<double>(dsp::dot(x[0], x[1], frames)), ll = squares[0], rr = squares[1];
+    const double lr = static_cast<double>(stats.product);
+    const double ll = static_cast<double>(stats.channel[0].sumSquares);
+    const double rr = static_cast<double>(stats.channel[1].sumSquares);
     const auto alpha = static_cast<double>(rmsAlpha(frames));
     corrLR_ += alpha * (lr / frames - corrLR_);
     corrLL_ += alpha * (ll / frames - corrLL_);

@@ -18,16 +18,37 @@ void correlate(const float* x, const float* y, int at, int n, int most, float* o
     double ey = 0.0; // of y under the window, carried along
     for (int i = 0; i < n; ++i)
         ey += static_cast<double>(y[at - most + i]) * static_cast<double>(y[at - most + i]);
-    for (int lag = -most; lag <= most; ++lag)
-    {
+    const auto record = [&](int lag, float xy) {
         const double all = ex * std::max(ey, 0.0);
-        out[lag + most] = all > 1e-20 ? static_cast<float>(static_cast<double>(dot(x + at, y + at + lag, n)) /
-                                                           std::sqrt(all))
-                                      : 0.0f;
-        const auto gone = static_cast<double>(y[at + lag]), come = static_cast<double>(y[at + lag + n]);
+        out[lag + most] = all > 1e-20 ? static_cast<float>(static_cast<double>(xy) / std::sqrt(all)) : 0.0f;
         if (lag < most)
+        {
+            const auto gone = static_cast<double>(y[at + lag]), come = static_cast<double>(y[at + lag + n]);
             ey += come * come - gone * gone;
+        }
+    };
+    // Four neighbouring lags share the reference window. Each sum has dot()'s four lanes and reduction order.
+    using base::simd::F32x4;
+    int lag = -most;
+    for (; lag + 3 <= most && n % 4 == 0; lag += 4)
+    {
+        auto a = F32x4::zero(), b = a, c = a, d = a;
+        for (int i = 0; i < n; i += 4)
+        {
+            const auto v = F32x4::load(x + at + i);
+            const auto* p = y + at + lag + i;
+            a = a + v * F32x4::load(p);
+            b = b + v * F32x4::load(p + 1);
+            c = c + v * F32x4::load(p + 2);
+            d = d + v * F32x4::load(p + 3);
+        }
+        record(lag, horizontalSum(a));
+        record(lag + 1, horizontalSum(b));
+        record(lag + 2, horizontalSum(c));
+        record(lag + 3, horizontalSum(d));
     }
+    for (; lag <= most; ++lag)
+        record(lag, dot(x + at, y + at + lag, n));
 }
 } // namespace
 
@@ -144,7 +165,9 @@ SignalOffset RelationFinder::offset(double sampleRate) noexcept
             const float v = sign * at(l);
             if ((d == 0 && l != 0) || v < 0.35f * coarse || v < sign * at(l - 1) || v < sign * at(l + 1))
                 continue;
-            const auto p = refine(l, sign, from, count);
+            // The strongest coarse candidate was already refined to choose the polarity.
+            const auto p = l == (r.inverted ? downLag : upLag) ? (r.inverted ? down : up)
+                                                               : refine(l, sign, from, count);
             ++tries;
             best = p.height > best.height ? p : best;
             if (p.height >= 0.97f * best.height && (! found || std::abs(p.samples) < std::abs(chosen.samples)))
