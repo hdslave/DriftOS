@@ -5,6 +5,7 @@
 //   engine_empty               16 silent tracks, every FX slot Off, transport stopped
 //   plugin_scale_roll          16 held plug-in SCALE pads at 1/64 and 300 BPM through the touch strip and router
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
+//   sampling_input_meter      stereo line input metering before the capture ring is allocated
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
@@ -418,6 +419,27 @@ BENCH(engine_empty, 15000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(sampling_input_meter, 1500)
+{
+    base::capture::CaptureHub hub;
+    engine::taps::SamplingStage stage;
+    stage.prepare(base::kEngineRate);
+    stage.install(&hub);
+    auto buffers = std::make_unique<engine::BlockBuffers>();
+    engine::BlockContext ctx;
+    std::array<float, engine::kBlockFrames> line {};
+    line.fill(0.25f);
+    buffers->inputs[model::input::kInLineL] = line.data();
+    buffers->inputs[model::input::kInLineR] = line.data();
+
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        stage.input(*buffers);
+        stage.capture(ctx, *buffers, nullptr, nullptr, 0);
+        bench::doNotOptimize(hub.status.peakL.load(std::memory_order_relaxed));
     });
 }
 
