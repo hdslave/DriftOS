@@ -146,6 +146,7 @@ void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>&
                 const Slices& audio, std::uint32_t frame) noexcept
 {
     static_assert(kFrames == 48 && kChannels == 8 && base::kEngineRate == 44100);
+    static constexpr std::array<std::uint8_t, kVbanStreams> widths {2, 8, 8, 8, 8, 6};
     static constexpr auto headers = [] {
         constexpr std::array<std::string_view, kVbanStreams> names {
             "SP16-MASTER", "SP16-T01-04", "SP16-T05-08", "SP16-T09-12", "SP16-T13-16", "SP16-BUSES"};
@@ -153,7 +154,7 @@ void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>&
         for (std::size_t i = 0; i < result.size(); ++i)
         {
             // 44.1 kHz, sample count and channel count minus one, signed PCM24.
-            const std::uint8_t count = i == 0 ? 1 : i == 5 ? 5 : 7;
+            const auto count = static_cast<std::uint8_t>(widths[i] - 1);
             result[i] = {'V', 'B', 'A', 'N', 16, kFrames - 1, count, 2};
             std::copy(names[i].begin(), names[i].end(), result[i].begin() + 8);
         }
@@ -168,7 +169,7 @@ void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>&
             p[24 + b] = static_cast<std::byte>(frame >> (8 * b));
         if (i > 0 && i <= std::size(tracks))
             encodeSlices<true>(p + kVbanHeader, audio, tracks[i - 1]);
-        const auto channels = headers[i][6] + 1;
+        const auto channels = widths[i];
         batch[i] = {kVbanPort, std::span(p, kVbanHeader + kFrames * channels * 3)};
     }
 
