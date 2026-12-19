@@ -260,8 +260,8 @@ public:
     void savePackage(const std::string& name, std::function<void(bool, std::string)> done,
                      PackageTarget target) override
     {
-        if (doc_.fileEditInProgress())
-            return done(false, "A file operation is still in progress");
+        if (auto why = fileBusy(); ! why.empty())
+            return done(false, std::move(why));
         if (auto why = validateName(name); ! why.empty())
             return done(false, why);
         std::optional<UsbProjects> usb;
@@ -405,8 +405,8 @@ public:
 
     bool remove(const ProjectEntry& entry, std::string& error) override
     {
-        if (doc_.saving())
-            return fail(error, "Wait for SAVE to finish");
+        if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
         const fs::path path = pathOf(entry);
         if (! doc_.bundle().empty() && path == doc_.bundle())
             return fail(error, "The open project cannot be deleted");
@@ -416,8 +416,8 @@ public:
     }
     bool rename(const ProjectEntry& entry, const std::string& name, std::string& error) override
     {
-        if (doc_.saving())
-            return fail(error, "Wait for SAVE to finish");
+        if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
         const fs::path path = pathOf(entry);
         const auto r = pj::rename(path, name);
         if (! r)
@@ -429,8 +429,8 @@ public:
     }
     bool duplicate(const ProjectEntry& entry, std::string& error) override
     {
-        if (doc_.saving())
-            return fail(error, "Wait for SAVE to finish");
+        if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
         const auto r = pj::duplicate(pathOf(entry));
         ++revision_;
         return r ? true : fail(error, r.error().message);
@@ -790,6 +790,15 @@ private:
             roots = samples_->tracks().roots();
         roots.bundle = doc_.bundle();
         return domain::libraryFiles::missingSamples(doc_.bus().project(), roots);
+    }
+
+    // A package worker can still be reading the bundle and its samples. Do not move them or wait on SAVE
+    // from the UI thread while the progress popup is opening.
+    std::string fileBusy() const
+    {
+        if (doc_.fileEditInProgress())
+            return "A file operation is still in progress";
+        return doc_.saving() ? "Wait for SAVE to finish" : "";
     }
 
     // Why the open project may not be replaced now ("" = it may; AppContext::projectChangeBlocked).
