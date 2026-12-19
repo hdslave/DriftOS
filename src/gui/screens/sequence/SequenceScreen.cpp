@@ -23,12 +23,12 @@
 //     opens the dedicated GENERATE screen (track.generate). When GENERATE is active on the track, the grid shows the
 //     rhythm that will play and the status line shows the active Euclidean / Wogglebug patch.
 //   - ROLL (note tracks only: MIDI / AS-1 / PLUGIN): the STEP | ROLL | GENERATE switcher shows the piano roll instead
-//     of the grid (PianoRoll.h): the whole pattern's sounding notes, one bar per step's trigger and chord locks. A tap
+//     of the grid (PianoRoll.h): the pattern or one bar of stored triggers and chords. A tap
 //     selects a note (an empty tap adds the step's note at that pitch), a double-tap removes it, a drag pans the
 //     pitches, a drag on the keys' strip zooms them, a tap there refits them. The SELECTOR push removes the selected
 //     note; the step keys select the notes of their bar's steps. SHIFT moves the selected note a step per detent
 //     (fine: its micro timing; no selection: the whole pattern, as in STEP mode), LENGTH its gate, NOTE its pitch;
-//     columns 1–3 act on the selected note's step. A tap on the velocity lane opens MOTION. Touch holds the step only
+//     columns 1–3 act on the selected note's step. A tap on the velocity lane opens AUTOMATION. Touch holds the step only
 //     in STEP mode. The roll shows the stored triggers; GENERATE paints the grid only.
 // The pattern's cells and the playing step come from the "sequence" view (SequenceView.h); commands in Commands.md.
 // seq.shift and seq.triggerType have no catalogue row (v1 kept them as parameters): screen-local columns / state.
@@ -74,6 +74,10 @@ struct BarButtons
 };
 constexpr RectF kModeSwitch{960, 304, 256, 56}; // in the open band between StepGrid (y 288) and StepRuler (y 376)
 constexpr RectF kRollPanel{16, 152, 1248, 300}; // ROLL: the piano roll's panel (the switch row below it)
+constexpr RectF kZoomOut{16, 456, 104, 56}, kFit{128, 456, 76, 56}, kZoomIn{212, 456, 104, 56};
+constexpr RectF kRollRange{328, 456, 192, 56}, kRollDone{776, 456, 88, 56};
+constexpr int kPressZoomOut = 5, kPressFit = 6, kPressZoomIn = 7;
+constexpr std::string_view kRanges[] = {"ALL", "1 BAR"};
 constexpr RectF kRollSwitch{880, 456, 384, 56}; // STEP | ROLL | GENERATE (a segment as wide as the STEP switch's)
 // ROLL's strip: the screen's own keys (registerSequence's strip, mirrored here so the source pointer flips the
 // shell's binding and LENGTH / NOTE take SHIFT AREA's / TRANSPOSE's place). Keep the keys in sync.
@@ -85,6 +89,8 @@ const StripSpec kRollStrip {"SEQUENCE",
                              "seq.loopLength"},
                             "SEQUENCE SHIFT"};
 constexpr BottomRow kBottomRow {{16, 512, 472, 88}, {504, 512, 488, 88}, {1008, 512, 120, 88}, {1144, 512, 120, 88}};
+// Leave room above the bottom row for its captions, clear of the ROLL controls.
+constexpr BottomRow kRollRow {{16, 540, 472, 88}, {504, 540, 488, 88}, {1008, 540, 120, 88}, {1144, 540, 120, 88}};
 constexpr BottomRow kSliceRow {{16, 512, 400, 88}, {432, 512, 376, 88}, {824, 512, 128, 88}, {968, 512, 128, 88}};
 constexpr RectF kRandomize {1112, 512, 152, 88};
 constexpr std::string_view kTypes[] = {"FULL", "HALF", "PARAM"};
@@ -110,12 +116,9 @@ int formatRollLength(const void*, float v, char* buf, int n) noexcept
 }
 int formatRollNote(const void*, float v, char* buf, int n) noexcept // catalogue convention: C0 = 0
 {
-    static constexpr std::string_view kNames[] = {"C",  "C#", "D",  "D#", "E",  "F",
-                                                  "F#", "G",  "G#", "A",  "A#", "B"};
-    const int note = std::clamp(static_cast<int>(std::lround(v)), 0, 127);
-    const auto name = kNames[static_cast<std::size_t>(note % 12)];
-    return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%.*s%d", static_cast<int>(name.size()),
-                         name.data(), note / 12);
+    const auto name = PianoRoll::noteName(static_cast<int>(std::lround(v)));
+    return std::snprintf(buf, static_cast<std::size_t>(std::max(n, 0)), "%.*s", static_cast<int>(name.size()),
+                         name.data());
 }
 const ColumnSpec kRollLengthColumn = [] {
     ColumnSpec c;
@@ -189,6 +192,13 @@ bool isLoopColumn(const ColumnSpec* spec) noexcept { return spec == &kLoopColumn
 constexpr const char* kGenPartNames[4] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr const char* kGenRouteNames[3] = {"PLAY", "GATE", "ADD"};
 
+constexpr RectF modeSwitch(bool roll, bool noteTrack)
+{
+    if (roll)
+        return kRollSwitch;
+    return noteTrack ? RectF {kRollSwitch.x, kModeSwitch.y, kRollSwitch.w, kModeSwitch.h} : kModeSwitch;
+}
+
 void drawModeSwitch(DrawList& dl, const UiContext& ctx, RectF r, bool genActive, std::uint32_t trackInk,
                     bool focused, bool threeWay = false, bool rollActive = false)
 {
@@ -241,7 +251,10 @@ public:
         const bool roll = rollShown(v);
         const auto& m = model(ctx.nowMs, v);
         if (roll)
+        {
             PianoRoll::draw(dl, ctx, rollModel(v));
+            drawRollTools(dl, ctx, v);
+        }
         else
         {
             StepGrid::draw(dl, ctx, m);
@@ -254,13 +267,14 @@ public:
         const auto slices = sliceSteps(v);
         drawnSliceCount_ = sliceGridSize();
         drewSliceRow_ = slices != 0;
-        const auto& row = slices != 0 ? kSliceRow : kBottomRow;
+        const auto& row = slices != 0 ? kSliceRow : roll ? kRollRow : kBottomRow;
         const bool canRandomize = v.sliceCount > 1 && (slices & barSteps()) != 0;
         const int genFocus = canRandomize ? 5 : 4;
         if (host_ == nullptr || ! host_->state().shift)
         {
-            const RectF sw = roll ? kRollSwitch : kModeSwitch;
-            drawStatus(dl, ctx, v, m, sw);
+            const RectF sw = modeSwitch(roll, v.noteTrack);
+            if (! roll)
+                drawStatus(dl, ctx, v, m, sw);
             drawModeSwitch(dl, ctx, sw, v.generative, m.colour, focus_ == genFocus, v.noteTrack, roll);
         }
 
@@ -531,46 +545,44 @@ private:
         const auto& st = h.state();
         const int t = st.selectedTrack;
         m.panel = kRollPanel;
-        m.lengthSteps = std::max(1, v.length);
+        const int length = std::max(1, v.length);
+        const bool single = oneBar_ && length > kStepsPerBar;
+        m.editBar = std::min(bar(), base::barCount(length) - 1);
+        m.firstStep = single ? m.editBar * kStepsPerBar : 0;
+        m.lengthSteps = single ? std::min(kStepsPerBar, length - m.firstStep) : length;
         m.notes = v.notes;
         m.colour = padInk(h, t);
         m.muted = st.tracks[static_cast<std::size_t>((t - 1) & (base::kTracks - 1))].muted;
-        if (st.playing && v.playStep > 0)
-        {
-            const int playTick = (v.playStep - 1) * 120 + static_cast<int>(v.playFraction * 120.0f);
-            m.playFraction = static_cast<float>(playTick) / (static_cast<float>(m.lengthSteps) * 120.0f);
-        }
-        else
-            m.playFraction = -1.0f;
-        // The fitted row height: the notes' range (two octaves from a C when they fit), two notes of margin.
+        m.playFraction = st.playing && v.playStep > 0
+                             ? (static_cast<float>(v.playStep - 1 - m.firstStep) + v.playFraction) / m.lengthSteps
+                             : -1.0f;
+        // Fit the entire phrase so a bar change never shifts the keys. Leave two rows of space either side
+        // and at least 16 rows even at MIDI 0 or 127.
         int lo = 127, hi = 0;
         for (const auto& n : v.notes)
         {
             lo = std::min(lo, static_cast<int>(n.note));
             hi = std::max(hi, static_cast<int>(n.note));
         }
-        const bool empty = lo > hi; // nothing yet: the roll's own default view, there is no range to fit
-        if (empty)
-            lo = 48, hi = 84; // C3–B5's neighbourhood
-        hi = std::min(127, std::max(hi + 2, lo + 23)); // at least two octaves, two notes of margin
-        lo = std::max(0, lo - 2);
+        const int rows = std::clamp(hi - lo + 5, 16, 128);
         const auto g = m.gridRect();
-        m.fitRowH = empty ? PianoRollModel::kDefaultRowH : g.h / static_cast<float>(hi - lo + 1);
-        // The screen's first frame shows the roll as it is fitted. Every later frame keeps the rows the user
-        // zoomed to, never below the fit nor above the zoom-in limit.
-        if (! rollSized_)
+        m.fitRowH = g.h / static_cast<float>(rows);
+        if (! rollUserView_)
         {
             m.rowH = m.fitRowH;
-            rollUserView_ = false;
+            m.topNote = v.notes.empty() ? PianoRollModel::kDefaultTop : static_cast<float>((hi + lo + rows) / 2);
         }
-        m.rowH = std::clamp(m.rowH, m.fitRowH, PianoRollModel::kMaxRowH);
-        rollSized_ = true;
-        // Fitted: the range's top row is the grid's top row, every note in view. The user's view stays where the
-        // pan or the zoom left it, always over the pitches.
-        if (! rollUserView_)
-            m.topNote = empty ? PianoRollModel::kDefaultTop : static_cast<float>(hi);
         m.topNote = std::clamp(m.topNote, lowestTop(m), 127.0f);
         m.selected = selectedIndex(v);
+        if (selValid_ && m.selected < 0)
+            clearRollSelection(); // the step was cleared, undone or shortened out of the pattern
+        if (revealPitch_ && m.selected >= 0)
+        {
+            const auto pitch = static_cast<float>(v.notes[static_cast<std::size_t>(m.selected)].note);
+            if (m.noteY(pitch) < g.y || m.noteY(pitch) + m.rowH > g.bottom())
+                m.topNote = std::clamp(pitch + lowestTop(m) / 2, lowestTop(m), 127.0f);
+        }
+        revealPitch_ = false;
         return m;
     }
 
@@ -586,14 +598,17 @@ private:
 
     void selectNote(int step, int slot) const // the selection mirrors into the targets (columns 1–3, CLEAR)
     {
+        lastTapMs_ = -10000;
         selStep_ = step;
         selSlot_ = slot;
         selValid_ = true;
+        revealPitch_ = true;
         targets_.reset();
         targets_.set(static_cast<std::size_t>(step));
     }
     void clearRollSelection() const
     {
+        lastTapMs_ = -10000;
         selValid_ = false;
         targets_.reset();
     }
@@ -684,6 +699,7 @@ private:
         }
         const auto note = v.notes[static_cast<std::size_t>(idx)];
         const auto scope = host_->state().trackScope();
+        revealPitch_ = true;
         int pitch = std::clamp(static_cast<int>(note.note) + detents * (fine ? 1 : 12), 0, 127);
         if (note.slot == 0)
         {
@@ -747,6 +763,8 @@ private:
             return;
         }
         selectNote(to, note.slot);
+        if (oneBar_ && to / kStepsPerBar != bar())
+            selectBar(to / kStepsPerBar);
     }
 
     void rollDeleteNote(int step, int slot, int idx) // the note, then its neighbour (repeated pushes clear a run)
@@ -830,6 +848,7 @@ private:
         for (const auto& n : view().notes)
             if (n.step == step && n.note == pitch)
             {
+                rollUserView_ = true; // keep the grid under the finger when adding a run of notes
                 selectNote(step, n.slot);
                 break;
             }
@@ -879,10 +898,90 @@ private:
         selectNote(step, slots[0]);
     }
 
+    void drawRollTools(DrawList& dl, const UiContext& ctx, const SequenceView& v) const
+    {
+        const auto& p = ctx.palette;
+        const auto& m = roll_;
+        Button::draw(dl, ctx, kZoomOut, {"ZOOM −", ButtonStyle::Plain, m.rowH <= m.fitRowH, pressed_ == kPressZoomOut});
+        Button::draw(dl, ctx, kFit, {"FIT", ButtonStyle::Plain, false, pressed_ == kPressFit});
+        Button::draw(dl, ctx, kZoomIn, {"ZOOM +", ButtonStyle::Plain, m.rowH >= PianoRollModel::kMaxRowH,
+                                        pressed_ == kPressZoomIn});
+        if (v.length > kStepsPerBar)
+            Segmented::draw(dl, ctx, kRollRange, {kRanges, oneBar_ ? 1 : 0});
+        const float left = v.length > kStepsPerBar ? kRollRange.right() + 12 : kZoomIn.right() + 24;
+        if (m.selected < 0)
+        {
+            dl.text(left, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1,
+                    v.notes.empty() ? "TAP GRID TO ADD A NOTE" : "TAP TO ADD OR SELECT");
+            dl.text(left, CapMid {495}, Align::Left, TextStyleId::Body, p.text2,
+                    v.generative ? "GEN ON  /  STORED NOTES" : "DRAG TO SCROLL PITCHES");
+            return;
+        }
+        const auto& n = m.notes[static_cast<std::size_t>(m.selected)];
+        // Keep the two columns aligned as pitch names, velocity and gate length change.
+        const RectF pitch {left, kRollDone.y + 6, 64, kRollDone.h - 12};
+        const auto name = PianoRoll::noteName(n.note);
+        const auto style = fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::BodyStrong}, name, pitch.w - 6);
+        dl.fill(pitch, p.accentWeak, tk::radiusS);
+        dl.text(pitch.x + pitch.w / 2, CapMid {484}, Align::Centre, style, p.text1, name);
+        const float col1 = pitch.right() + 10, col2 = col1 + 76;
+        char label[24];
+        std::snprintf(label, sizeof label, "BAR %d", n.step / kStepsPerBar + 1);
+        dl.text(col1, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
+        std::snprintf(label, sizeof label, "STEP %02d", n.step % kStepsPerBar + 1);
+        dl.text(col2, CapMid {473}, Align::Left, TextStyleId::BodyStrong, p.text1, label);
+        std::snprintf(label, sizeof label, "VEL %d", n.velocity);
+        dl.text(col1, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
+        std::snprintf(label, sizeof label, "LEN %.2f", n.length / 120.0);
+        dl.text(col2, CapMid {495}, Align::Left, TextStyleId::Body, p.text2, label);
+        Button::draw(dl, ctx, kRollDone, {"DONE"});
+    }
+
+    void zoomPitch(float factor)
+    {
+        auto& m = roll_;
+        const bool in = factor > 1;
+        if ((in && m.rowH >= PianoRollModel::kMaxRowH) || (! in && m.rowH <= m.fitRowH))
+            return;
+        const auto& v = view();
+        const int idx = selectedIndex(v);
+        const float centre = idx >= 0 ? v.notes[static_cast<std::size_t>(idx)].note : m.topNote - lowestTop(m) / 2;
+        m.rowH = in ? std::min(m.rowH * factor, PianoRollModel::kMaxRowH) : std::max(m.rowH * factor, m.fitRowH);
+        m.topNote = std::clamp(centre + lowestTop(m) / 2, lowestTop(m), 127.0f);
+        rollUserView_ = true;
+    }
+
     bool rollDown(float x, float y)
     {
         const auto& m = roll_;
-        if (contains(m.laneRect(), x, y)) // the velocity lane opens MOTION (BACK returns to the menu)
+        if (! contains(m.gridRect(), x, y))
+            lastTapMs_ = -10000;
+        if (contains(kZoomOut, x, y) || contains(kZoomIn, x, y))
+        {
+            const bool in = contains(kZoomIn, x, y);
+            pressed_ = in ? kPressZoomIn : kPressZoomOut;
+            zoomPitch(in ? 1.5f : 1.0f / 1.5f);
+            return true;
+        }
+        if (contains(kFit, x, y))
+        {
+            pressed_ = kPressFit;
+            rollUserView_ = false;
+            return true;
+        }
+        if (selValid_ && contains(kRollDone, x, y))
+        {
+            clearRollSelection();
+            return true;
+        }
+        if (const int range = segmentAt(kRollRange, 2, x, y); range >= 0 && controls().length > kStepsPerBar)
+        {
+            oneBar_ = range == 1;
+            if (oneBar_ && selValid_ && selStep_ / kStepsPerBar != bar())
+                selectBar(selStep_ / kStepsPerBar);
+            return true;
+        }
+        if (contains(m.inner(), x, y) && y >= m.laneRect().y) // VEL and its stems open automation
         {
             host_->open("track.motion");
             return true;
@@ -890,6 +989,8 @@ private:
         if (! contains(m.keysRect(), x, y) && ! contains(m.gridRect(), x, y))
             return false; // below the panel: the bottom row takes it
         rollDown_ = true;
+        downFirstStep_ = m.firstStep;
+        downLength_ = m.lengthSteps;
         rollMoved_ = false;
         rollZoom_ = contains(m.keysRect(), x, y);
         rollDownX_ = x;
@@ -906,6 +1007,7 @@ private:
         if (! rollMoved_ && std::hypot(x - rollDownX_, y - rollDownY_) < kRollDragSlop)
             return;
         rollMoved_ = true;
+        lastTapMs_ = -10000;
         auto& m = roll_;
         const auto g = m.gridRect();
         if (rollZoom_) // a drag of 87 lpx on the keys doubles a row's height
@@ -928,8 +1030,11 @@ private:
     {
         rollDown_ = false;
         const float x = rollDownX_, y = rollDownY_;
-        if (rollMoved_)
-            return;
+        if (rollMoved_ || downFirstStep_ != roll_.firstStep || downLength_ != roll_.lengthSteps)
+        {
+            lastTapMs_ = -10000;
+            return; // a following bar may have replaced the one under the finger
+        }
         if (rollZoom_) // a tap on the keys refits the pitches
         {
             rollUserView_ = false;
@@ -959,13 +1064,14 @@ private:
             rollDeleteNote(note.step, note.slot, idx);
             return;
         }
-        lastTapStep_ = note.step;
-        lastTapSlot_ = note.slot;
-        lastTapMs_ = nowMs;
         if (selValid_ && selStep_ == note.step && selSlot_ == note.slot)
             clearRollSelection();
         else
             selectNote(note.step, note.slot);
+        // Either toggle can begin a double tap. Selections made by other controls cancel it.
+        lastTapStep_ = note.step;
+        lastTapSlot_ = note.slot;
+        lastTapMs_ = nowMs;
     }
 
     const SequenceView& view() const noexcept
@@ -997,6 +1103,9 @@ private:
             targets_.reset();
             selValid_ = false;
             rollUserView_ = false;
+            oneBar_ = false;
+            rollDown_ = false;
+            lastTapMs_ = -10000;
         }
         else if (! rollMode_) // an edit: the grid's targets follow the cells; the roll's selection survives them
             targets_.reset();
@@ -1270,15 +1379,24 @@ private:
         return v.sliceCount > 1 && (sliceSteps(v) & barSteps()) != 0;
     }
 
+    // A note in the overview may belong to a different bar from the step keys. Never broaden its
+    // CLEAR / QUANTIZE to the entire bar under those keys.
+    int editBar() const noexcept { return rollArmed() && selValid_ ? selStep_ / kStepsPerBar : bar(); }
+    std::uint16_t editSteps() const noexcept
+    {
+        return rollArmed() && selValid_ ? static_cast<std::uint16_t>(1u << (selStep_ % kStepsPerBar)) : barSteps();
+    }
+
     void askClear()
     {
         const auto& v = view();
-        const auto mask = barSteps();
+        const auto mask = editSteps();
+        const int page = editBar();
         int triggers = 0;
         for (int n = 0; n < kStepsPerBar; ++n)
         {
-            const bool on = v.generative ? v.programmed[static_cast<std::size_t>(firstStep() + n)]
-                                         : v.cells[static_cast<std::size_t>(firstStep() + n)].kind != StepKind::Empty;
+            const auto step = static_cast<std::size_t>(page * kStepsPerBar + n);
+            const bool on = v.generative ? v.programmed[step] : v.cells[step].kind != StepKind::Empty;
             triggers += (mask >> n & 1u) != 0 && on ? 1 : 0;
         }
         if (triggers == 0)
@@ -1287,20 +1405,21 @@ private:
             return;
         }
         // The domain asks "Clear N triggers on track T, bar B?" (CANCEL / CLEAR) and clears on CLEAR.
-        host_->command({"seq.confirmClear", host_->state().selectedTrack - 1, bar(), mask});
+        host_->command({"seq.confirmClear", host_->state().selectedTrack - 1, page, mask});
     }
 
     void quantize()
     {
         const auto& v = view();
-        const auto mask = barSteps();
+        const auto mask = editSteps();
+        const int page = editBar();
         int moved = 0;
         for (int n = 0; n < kStepsPerBar; ++n)
         {
-            const auto step = static_cast<std::size_t>(firstStep() + n);
+            const auto step = static_cast<std::size_t>(page * kStepsPerBar + n);
             moved += (mask >> n & 1u) != 0 && v.stepOffsets[step] ? 1 : 0;
         }
-        host_->command({"seq.quantize", host_->state().selectedTrack - 1, bar(), mask});
+        host_->command({"seq.quantize", host_->state().selectedTrack - 1, page, mask});
         char text[48];
         std::snprintf(text, sizeof text, "Quantized %d trigger%s", moved, moved == 1 ? "" : "s");
         host_->showToast(text);
@@ -1342,17 +1461,20 @@ private:
         }
         if (e.value != touch::kDown)
             return false;
+        rollDown_ = false; // a popup may have taken the previous lift
         if (tv.noteTrack && ! host_->state().shift) // STEP | ROLL | GENERATE
         {
-            const RectF sw = roll ? kRollSwitch : kModeSwitch;
+            const RectF sw = modeSwitch(roll, tv.noteTrack);
             if (const int seg = segmentAt(sw, 3, x, y); seg >= 0)
             {
-                if (seg == 0)
-                    rollMode_ = false;
-                else if (seg == 1)
-                    rollMode_ = true;
-                else
+                lastTapMs_ = -10000;
+                if (seg == 2)
                     host_->open("track.generate");
+                else if (rollMode_ != (seg == 1))
+                {
+                    clearRollSelection(); // STEP's multi-selection and ROLL's single note have different targets
+                    rollMode_ = seg == 1;
+                }
                 return true;
             }
         }
@@ -1375,7 +1497,7 @@ private:
             heldByTouch_ = false;
             return true;
         }
-        const auto& row = drewSliceRow_ ? kSliceRow : kBottomRow;
+        const auto& row = drewSliceRow_ ? kSliceRow : roll ? kRollRow : kBottomRow;
         // SHIFT and sample loads can change the next frame's buttons before the current frame leaves the display.
         if (const int b = segmentAt(row.bar, drawnBars_.count, x, y); b >= 0)
         {
@@ -1444,13 +1566,16 @@ private:
     mutable bool shownNoteTrack_ = false; // the last frame's view().noteTrack (the strip reads no views)
     mutable PianoRollModel roll_ {};
     mutable bool rollUserView_ = false; // the pitch view is the user's (pan / zoom), not the fit
-    mutable bool rollSized_ = false;    // the first frame fitted the rows
+    mutable bool revealPitch_ = false; // bring the next step-key selection or NOTE edit into view once
+    mutable bool oneBar_ = false;
     mutable int selStep_ = 0, selSlot_ = 0; // ROLL: the selected note (0-based step, chord slot)
     mutable bool selValid_ = false;
-    bool rollDown_ = false, rollMoved_ = false, rollZoom_ = false;
+    mutable bool rollDown_ = false;
+    bool rollMoved_ = false, rollZoom_ = false;
+    int downFirstStep_ = 0, downLength_ = 0;
     float rollDownX_ = 0, rollDownY_ = 0;
     float zoomRowH_ = PianoRollModel::kDefaultRowH, zoomY_ = 0, zoomAnchor_ = 60;
-    double lastTapMs_ = -10000; // ROLL: the last note tap (a second one removes the note)
+    mutable double lastTapMs_ = -10000; // ROLL: the last note tap (a second one removes the note)
     int lastTapStep_ = -1, lastTapSlot_ = -1;
     int focus_ = 0;             // TRIGGER TYPE has the focus on entry (mockup)
     int pressed_ = -1;
