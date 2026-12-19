@@ -171,20 +171,26 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return static_cast<int>(std::lround(settings[static_cast<std::size_t>(s)]));
     }
 
-    // The hub, allocated and installed on first use. False = no memory for the ring (the toast says so).
-    bool ensureHub()
+    // Metering needs the status but no audio history. Allocate the full ring only for recording or RETRO.
+    bool ensureHub(bool record)
     {
-        if (hub != nullptr)
+        if (hub != nullptr && (! record || hub->ring.capacity() > 0))
             return true;
-        auto* h = new (std::nothrow) cap::CaptureHub;
-        if (h == nullptr || ! h->ring.allocate(static_cast<std::int64_t>(kRingSeconds * base::kEngineRate)))
+        auto* next = new (std::nothrow) cap::CaptureHub;
+        if (next == nullptr || (record && ! next->ring.allocate(static_cast<std::int64_t>(kRingSeconds * base::kEngineRate))))
         {
-            delete h;
-            sh.toast("Not enough memory to record");
+            delete next;
+            sh.toast(record ? "Not enough memory to record" : "Not enough memory for input metering");
             return false;
         }
-        h->sampleRate = base::kEngineRate;
-        hub = h;
+        next->sampleRate = base::kEngineRate;
+        if (hub != nullptr)
+        {
+            next->status.clips.store(hub->status.clips.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            hub->release();
+        }
+        hub = next;
+        installed = false;
         return true;
     }
     // The hub into the engine (once; again after a full queue refused it), then the session values.
@@ -208,10 +214,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     }
     bool ready()
     {
-        if (! ensureHub())
+        if (! ensureHub(true))
             return false;
         installHub();
         return (installed || bridge() == nullptr) && flushControls();
+    }
+    void enableMeter()
+    {
+        if (ensureHub(false))
+            installHub();
     }
     // RETRO takes bars that have already played, so the ring must be filling before REC: with RETRO on and LIVE
     // SAMPLING open the hub is allocated and installed now, not on the first arm.
@@ -1769,6 +1780,8 @@ void registerSampling(UiRouter& r, Shared& sh)
     };
     r.addCommand("sampling.screen", [part](const gui::UiCommand& c) {
         part->samplingOpen = c.a != 0;
+        if (part->samplingOpen)
+            part->enableMeter();
         if (! part->samplingOpen)
             part->keepSelection = c.b != 0;
         else if (! std::exchange(part->keepSelection, false))
@@ -1888,6 +1901,8 @@ void registerSampling(UiRouter& r, Shared& sh)
         part->monitorPending = true;
         part->flushControls();
         part->retroRing();
+        if (part->liveOpen)
+            part->enableMeter();
         return true;
     });
     r.addCommand("live.arm", [part](const gui::UiCommand& c) {
