@@ -618,8 +618,13 @@ int run(hal::PlatformSettings settings)
             web.localTouch(*gui, t);
             gui->touch(t, now());
         });
-        loop.setDrawHook([&gui, &web, now](hal::RenderSurface& s) {
+        loop.setDrawHook([&gui, &web, &audio, &ethernet, now](hal::RenderSurface& s) {
             web.pump(*gui);
+            if (audio && web.watching())
+            {
+                const auto stats = audio->stats(); // snapshot only: leave the DSP meter's averaging window intact
+                web.observeAudio(stats.load, stats.xruns, ethernet ? ethernet->tap.dropped() : 0);
+            }
             const bool drew = gui->frame(s, now());
             if (! drew)
                 web.capture(*gui); // a browser can join while the local screen is idle

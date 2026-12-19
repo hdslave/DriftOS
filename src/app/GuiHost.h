@@ -55,8 +55,8 @@ public:
     SurfaceHost& surface() noexcept { return *surface_; }
     AppContext& context() noexcept { return context_; }
     std::uint64_t framesDrawn() const noexcept { return drawn_; }
-    // The last rendered image in XRGB format. Only the UI thread may read back GLES.
-    bool readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const;
+    // The last rendered image, in the renderer's own capture layout. Only the UI thread may read back GLES.
+    bool captureFrame(gui::FrameCapture& out) const;
     // The last drawn canvas as a binary PPM (screenshot=<file> at quit; the console's "shot").
     bool writeScreenshot(const std::string& path) const;
     // Frame diagnostics (app/FrameStats.h; audio_diagnostics=1): on, each drawn frame is measured; off (the default),
@@ -98,7 +98,10 @@ private:
     std::uint64_t drawnPluginScan_ = 0;
     gui::TextScrollCadence textScrollCadence_;
     bool atlasFailed_ = false;
+    bool redrawPending_ = false;
     double refreshHz_ = 60.0;
+    static constexpr double kWatchedHz = 30.0; // frames a second at most while the Web Display has a viewer
+    double watchedGapMs_ = 25.0;               // the shortest gap between drawn frames then: 1000/30 less half a tick
     std::unique_ptr<FrameStats> frameStats_; // only while diagnostics are on
     bool lastTickDrew_ = false;              // the previous frame() call drew (its start is lastDrawnMs_)
     double lastDrawnMs_ = 0;

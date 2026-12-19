@@ -47,6 +47,52 @@ struct CanvasTransform
     }
 };
 
+// A frame captured for a remote viewer, in the layout the backend reads it in: the reader (another thread) converts
+// it, so the drawing thread does no per-pixel work. Rows are tightly packed, width x height.
+//
+// The buffer is kept between captures. A backend that knows what it drew (GLES2) re-reads only the bands it redrew
+// since it last filled this buffer, so the buffer always holds the whole frame and `changed` says which bands are new.
+struct FrameCapture
+{
+    enum class Layout : std::uint8_t
+    {
+        Xrgb8888,         // 0x00RRGGBB words, top row first (readPixels)
+        Rgba8888BottomUp, // R, G, B, A bytes, bottom row first (glReadPixels)
+        Rgb565BottomUp    // native-endian 5:6:5 halfwords, bottom row first (glReadPixels of a 16-bit window)
+    };
+    static constexpr int kBand = 16; // rows a band covers, counted from the top of the screen
+    std::vector<std::uint32_t> words; // the bytes, word-aligned; a 5:6:5 frame uses ceil(width * height / 2) words
+    int width = 0, height = 0;
+    Layout layout = Layout::Xrgb8888;
+    std::vector<std::uint8_t> changed; // per band: 1 when the last fill wrote it (all after a whole read, none when
+                                       // nothing changed)
+    std::uint64_t source = 0, serial = 0; // the backend that last filled it and its frame count then (0: unknown)
+
+    const unsigned char* bytes() const noexcept { return reinterpret_cast<const unsigned char*>(words.data()); }
+    int bands() const noexcept { return (height + kBand - 1) / kBand; }
+    // Room for width x height pixels of the layout. False when the buffer had another size or layout: what it held
+    // then means nothing, so read it whole.
+    bool prepare(int w, int h, Layout l)
+    {
+        const bool kept = w == width && h == height && l == layout && ! words.empty();
+        if (! kept)
+            source = serial = 0;
+        width = w;
+        height = h;
+        layout = l;
+        const auto pixels = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+        words.resize(l == Layout::Rgb565BottomUp ? (pixels + 1) / 2 : pixels);
+        changed.resize(static_cast<std::size_t>(bands()));
+        return kept;
+    }
+    // Every band new, from a backend that does not track what it drew.
+    void markWhole()
+    {
+        changed.assign(static_cast<std::size_t>(bands()), 1);
+        source = serial = 0;
+    }
+};
+
 class Renderer
 {
 public:
@@ -63,6 +109,24 @@ public:
     virtual bool renderAndRead(const DrawList& list, FrameTiming& timing, std::vector<std::uint32_t>& out)
     {
         return render(list, timing) && readPixels(out);
+    }
+    // For a viewer (app/WebDisplay): draw and capture the frame, or capture the last frame, in the backend's own
+    // layout.
+    // Software copies its canvas. GLES2 reads in the driver's native format, without converting, and only the bands it
+    // drew since it last filled `out`: from its stored copy after the frame is shown when that copy holds the whole
+    // frame, else from the window before the swap.
+    virtual bool renderAndCapture(const DrawList& list, FrameTiming& timing, FrameCapture& out)
+    {
+        return render(list, timing) && captureLast(out);
+    }
+    virtual bool captureLast(FrameCapture& out)
+    {
+        out.width = width();
+        out.height = height();
+        out.layout = FrameCapture::Layout::Xrgb8888;
+        out.markWhole();
+        return readPixels(out.words) &&
+               out.words.size() == static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height);
     }
     // One line for the log: driver, surface, pixel format.
     virtual std::string describe() const = 0;

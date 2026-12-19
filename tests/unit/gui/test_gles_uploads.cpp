@@ -254,6 +254,243 @@ TEST_CASE("GlesRenderer: the log says which stored copy the window gets, or why 
     CHECK(fakegles::record().texturesDeleted == fakegles::record().texturesMade); // the texture went back at once
 }
 
+TEST_CASE("GlesRenderer: a viewer's capture is one read, as 5:6:5 when that loses nothing", "[render][gles-uploads]")
+{
+    using Layout = gui::FrameCapture::Layout;
+    constexpr unsigned kRgb = 0x1907, kRgba = 0x1908, kShort565 = 0x8363, kByte = 0x1401;
+    gui::DrawList dl;
+    frame(dl, nullptr);
+    const auto check = [&](fakegles::Surface& surface, Layout layout, unsigned format, unsigned type, const char* log)
+    {
+        std::string error;
+        auto renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+        INFO(error);
+        REQUIRE(renderer);
+        CHECK(renderer->describe().find(log) != std::string::npos);
+        for (const bool drawn : {true, false}) // a drawn frame, then the same list: nothing to draw, the last frame
+        {
+            CAPTURE(drawn);
+            fakegles::record().reset();
+            gui::FrameTiming t;
+            gui::FrameCapture out;
+            REQUIRE(renderer->renderAndCapture(dl, t, out));
+            CHECK((t.damagedPixels != 0) == drawn);
+            CHECK(out.layout == layout);
+            CHECK(out.width == 800);
+            CHECK(out.height == 480);
+            CHECK(out.words.size() == (layout == Layout::Rgb565BottomUp ? 800u * 480u / 2u : 800u * 480u));
+            REQUIRE(fakegles::record().reads.size() == 1);
+            CHECK(fakegles::record().reads[0] == std::pair {format, type});
+        }
+        fakegles::record().reset();
+        gui::FrameCapture last;
+        REQUIRE(renderer->captureLast(last));
+        CHECK(last.layout == layout);
+        CHECK(fakegles::record().reads.size() == 1);
+    };
+    // The unit: a 16-bit window whose driver prefers RGB 5:6:5 reads.
+    fakegles::Surface unit({800, 480});
+    unit.table().getIntegerv = [](unsigned name, int* value)
+    { *value = name == 0x0D53u ? 6 : name == 0x8B9Bu ? 0x1907 : name == 0x8B9Au ? 0x8363 : 5; };
+    check(unit, Layout::Rgb565BottomUp, kRgb, kShort565, " capture rgb565");
+    // A 16-bit window whose driver prefers another format, and a 24-bit window offering 5:6:5 (it would lose colour).
+    fakegles::Surface other({800, 480});
+    other.table().getIntegerv = [](unsigned name, int* value) { *value = name == 0x0D53u ? 6 : 5; };
+    check(other, Layout::Rgba8888BottomUp, kRgba, kByte, " capture rgba8888");
+    fakegles::Surface wide({800, 480});
+    wide.table().getIntegerv = [](unsigned name, int* value)
+    { *value = name == 0x8B9Bu ? 0x1907 : name == 0x8B9Au ? 0x8363 : 8; };
+    check(wide, Layout::Rgba8888BottomUp, kRgba, kByte, " capture rgba8888");
+}
+
+TEST_CASE("GlesRenderer: a viewer's capture re-reads only the bands drawn since its last fill, after it is shown",
+          "[render][gles-uploads]")
+{
+    // The unit's driver: a 16-bit window and stored copy that both prefer 5:6:5 reads.
+    fakegles::Surface unit({800, 480});
+    unit.table().getIntegerv = [](unsigned name, int* value)
+    { *value = name == 0x0D53u ? 6 : name == 0x8B9Bu ? 0x1907 : name == 0x8B9Au ? 0x8363 : 5; };
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(unit, rendertest::atlas(0.625f), error);
+    INFO(error);
+    REQUIRE(renderer);
+    CHECK(renderer->describe().find(" capture rgb565 after-show") != std::string::npos);
+    constexpr int kBand = gui::FrameCapture::kBand, kBands = 480 / kBand;
+    gui::DrawList dl;
+    // Two boxes far apart: the top one in bands 2-4, the bottom one in bands 23-25 (canvas rows x 0.625, plus
+    // anti-aliasing).
+    const auto boxes = [&](std::uint32_t top, std::uint32_t bottom)
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+        dl.fill({100, 64, 200, 40}, top);
+        dl.fill({100, 600, 200, 40}, bottom);
+    };
+    const auto bandsOf = [](const gui::FrameCapture& c)
+    {
+        std::vector<int> bands;
+        for (std::size_t k = 0; k < c.changed.size(); ++k)
+            if (c.changed[k] != 0)
+                bands.push_back(static_cast<int>(k));
+        return bands;
+    };
+    // The reads match the bands marked new: one read per run of neighbouring bands, from the stored copy.
+    const auto checkReads = [&](const gui::FrameCapture& c, int presents)
+    {
+        const auto bands = bandsOf(c);
+        std::vector<fakegles::Record::Read> runs;
+        for (std::size_t i = 0; i < bands.size(); ++i)
+            if (i == 0 || bands[i] != bands[i - 1] + 1)
+                runs.push_back({1, 480 - (bands[i] + 1) * kBand, kBand, presents});
+            else
+            {
+                runs.back().y -= kBand;
+                runs.back().height += kBand;
+            }
+        const auto& reads = fakegles::record().readAt;
+        REQUIRE(reads.size() == runs.size());
+        for (std::size_t i = 0; i < runs.size(); ++i)
+        {
+            CAPTURE(i);
+            CHECK(reads[i].framebuffer != 0);
+            CHECK(reads[i].y == runs[i].y); // the top run first; GL counts rows from the bottom
+            CHECK(reads[i].height == runs[i].height);
+            CHECK(reads[i].presents == presents);
+        }
+    };
+    gui::FrameCapture out;
+    const auto capture = [&](std::uint32_t top, std::uint32_t bottom)
+    {
+        boxes(top, bottom);
+        fakegles::record().reset();
+        gui::FrameTiming t;
+        REQUIRE(renderer->renderAndCapture(dl, t, out));
+        CHECK(out.layout == gui::FrameCapture::Layout::Rgb565BottomUp);
+        checkReads(out, 1); // after the frame was presented
+    };
+    capture(0xFF262B33u, 0xFF262B33u);
+    CHECK(bandsOf(out).size() == kBands); // the first capture is whole: one read of all 480 rows
+    capture(0xFF262B33u, 0xFF262B33u);
+    CHECK(bandsOf(out).empty()); // nothing drawn, nothing read
+    capture(0xFF445566u, 0xFF262B33u);
+    const auto top = bandsOf(out);
+    CHECK(top == std::vector<int> {2, 3, 4});
+    capture(0xFF445566u, 0xFF445566u);
+    const auto bottom = bandsOf(out);
+    CHECK(bottom == std::vector<int> {23, 24, 25});
+
+    // Frames drawn while no one captured: the next capture reads what each of them drew, and nothing else.
+    for (const auto colour : {0xFF778899u, 0xFF262B33u})
+    {
+        boxes(colour, 0xFF445566u);
+        fakegles::record().reset();
+        gui::FrameTiming t;
+        REQUIRE(renderer->render(dl, t));
+    }
+    boxes(0xFF262B33u, 0xFF262B33u);
+    fakegles::record().reset();
+    gui::FrameTiming t;
+    REQUIRE(renderer->render(dl, t));
+    fakegles::record().reset();
+    REQUIRE(renderer->captureLast(out));
+    CHECK(bandsOf(out) == std::vector<int> {2, 3, 4, 23, 24, 25});
+    checkReads(out, 0);
+    fakegles::record().reset();
+    REQUIRE(renderer->captureLast(out));
+    CHECK(bandsOf(out).empty());
+    CHECK(fakegles::record().readAt.empty());
+
+    // Another buffer, or this one from another renderer, is read whole.
+    gui::FrameCapture other;
+    fakegles::record().reset();
+    REQUIRE(renderer->captureLast(other));
+    CHECK(bandsOf(other).size() == kBands);
+    checkReads(other, 0);
+    auto second = gui::makeGlesRenderer(unit, rendertest::atlas(0.625f), error);
+    REQUIRE(second);
+    REQUIRE(second->render(dl, t));
+    fakegles::record().reset();
+    REQUIRE(second->captureLast(out));
+    CHECK(bandsOf(out).size() == kBands);
+    checkReads(out, 0);
+
+    // The window is read before the swap. After the first backdrop, only the rows of the moving name are read.
+    gui::FrameCapture names;
+    bool window = false;
+    for (int step = 0; step <= 6; ++step)
+    {
+        CAPTURE(step);
+        frame(dl, nullptr);
+        dl.text(40, 150, gui::Align::Left, gui::TextStyleId::ClassicValue, 0xffe8edf7u,
+                "An Analog Percussion rehearsal take.wav", 0, gui::TextClip {40, 250}, step, true);
+        fakegles::record().reset();
+        REQUIRE(renderer->renderAndCapture(dl, t, names));
+        const auto& reads = fakegles::record().readAt;
+        REQUIRE(! reads.empty());
+        const bool reused = window;
+        window = reads[0].framebuffer == 0;
+        if (window)
+        {
+            REQUIRE(reads.size() == 1);
+            CHECK(reads[0].presents == 0);
+            if (reused)
+            {
+                CHECK(reads[0].y > 0);
+                CHECK(reads[0].height <= 4 * kBand);
+                CHECK(bandsOf(names).size() <= 4);
+            }
+            else
+                CHECK(bandsOf(names).size() == kBands);
+        }
+        else
+            CHECK(reads[0].presents == 1);
+    }
+    REQUIRE(window); // the names went over the stored copy within a few frames
+    CHECK(bandsOf(names).size() < kBands);
+    gui::FrameCapture late;
+    fakegles::record().reset();
+    REQUIRE(renderer->captureLast(late));
+    CHECK(bandsOf(late).size() == kBands);
+    REQUIRE(fakegles::record().readAt.size() == 1);
+    CHECK(fakegles::record().readAt.front().framebuffer == 0);
+    CHECK(fakegles::record().readAt.front().height == 480);
+}
+
+TEST_CASE("GlesRenderer: a 565 window can read changed bands when its stored copy cannot", "[render][gles-uploads]")
+{
+    fakegles::Surface unit({800, 480});
+    unit.table().getIntegerv = [](unsigned name, int* value)
+    {
+        const bool window = fakegles::bindings().framebuffer == 0;
+        if (name == 0x8B9Bu)
+            *value = window ? 0x1907 : 0x1908; // RGB window, RGBA stored copy
+        else if (name == 0x8B9Au)
+            *value = window ? 0x8363 : 0x1401;
+        else
+            *value = name == 0x0D53u ? 6 : 5;
+    };
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(unit, rendertest::atlas(0.625f), error);
+    REQUIRE(renderer);
+    REQUIRE(renderer->describe().find(" capture rgb565 before-swap") != std::string::npos);
+    gui::DrawList dl;
+    gui::FrameCapture out;
+    gui::FrameTiming timing;
+    for (const auto colour : {0xFF222222u, 0xFF334455u})
+    {
+        dl.clear();
+        dl.fill({0, 0, 1280, 768}, 0xFF0B0D10u);
+        dl.fill({100, 64, 200, 40}, colour);
+        fakegles::record().reset();
+        REQUIRE(renderer->renderAndCapture(dl, timing, out));
+        const auto& reads = fakegles::record().readAt;
+        REQUIRE(reads.size() == 1);
+        CHECK(reads[0].framebuffer == 0);
+        CHECK(reads[0].presents == 0);
+        CHECK(reads[0].height == (colour == 0xFF222222u ? 480 : 3 * gui::FrameCapture::kBand));
+    }
+}
+
 TEST_CASE("GlesRenderer: without a stored copy every drawn frame goes to the window whole", "[render][gles-uploads]")
 {
     fakegles::Surface surface({800, 480});

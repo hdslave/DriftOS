@@ -968,10 +968,22 @@ The code, display and input travel over plain HTTP. Use a trusted LAN and keep t
 off the internet.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
-action on a sleeping display wakes it. Capture is capped at 15 frames per second.
+action on a sleeping display wakes it. While a browser shows the screen, the sampler's
+screen and the browser both draw up to 30 frames per second. Switching to another
+tab pauses updates. After a short delay the sampler returns to its normal refresh
+rate and another viewer can connect. Returning to the tab refreshes the screen
+if the display is still available.
+
+When audio processing reaches 80% of its time budget, the audio device reports
+an underrun, or DriftNet drops audio blocks, the browser temporarily receives
+about 10 updates per second. If audio drops again within a second, the browser
+slows to about two updates per second. Normal capture resumes after one second
+without another warning. Local controls continue to respond at their usual rate.
+
 You can use Web Display while DriftNet receives all 16 tracks. Use wired
-Ethernet at 100 Mb/s or faster on both ends. DriftOS sends large display frames
-in small, paced writes to leave room for audio. A slow viewer can skip screen
+Ethernet at 100 Mb/s or faster on both ends. DriftOS sends only the parts of the
+screen that changed since the browser's last frame, and sends large updates in small,
+paced writes to leave room for audio. A slow viewer can skip screen
 updates without making the audio engine wait. Local audio routing stays unchanged.
 
 If the display says **WAITING FOR ETHERNET**,
