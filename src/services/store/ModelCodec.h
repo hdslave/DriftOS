@@ -267,6 +267,16 @@ void decodeStruct(const cbor::Value& in, S& out, Path& path, DecodeReport& repor
                         return;
                     known = true;
                     const auto scope = path.member(field.name);
+                    // Before eight-voice entry, tag 1 held four notes. Preserve their offsets
+                    // without treating the absent upper voices as damage to an old project.
+                    if constexpr (std::is_same_v<S, model::MidiTrack>)
+                        if (field.tag == 1 && value.isArray() && value.asArray().size() == 4)
+                        {
+                            auto extended = value;
+                            extended.array().resize(out.notes.size(), cbor::Value(std::int64_t{0}));
+                            decodeValue(extended, out.notes, path, report);
+                            return;
+                        }
                     decodeValue(value, out.*(field.member), path, report);
                 });
             if (! known)

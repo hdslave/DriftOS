@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <numbers>
 #include <thread>
 #include <vector>
 
@@ -316,4 +317,49 @@ TEST_CASE("engine feed: waveform marks appear, clear at voice end and stay clear
     CHECK(idle.publishes == cleared.publishes + 1);
     CHECK(idle.resynth[0].head < 0.0f);
     CHECK(idle.resynth[0].count == 0);
+}
+
+TEST_CASE("A pitched sample wakes from idle for all eight strummed pitches and releases them together",
+          "[engine][chord-mode][idle]")
+{
+    voicetest::TestBuffer buf(voicetest::sine(88200, 440.0, voicetest::kRate, 0.25f));
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    EngineBridge b(*e);
+    REQUIRE(b.installSample(0, 0, buf.get()));
+    REQUIRE(b.setParam(ParamId::PlaybackStretch, trackScope(0, 0), 0.0f));
+    render(*e, 4096, 256);
+    REQUIRE(e->sources().renderIdle());
+    const auto resting = buf.refs();
+    engine::notes::Preview p;
+    p.type = model::TrackType::Sample;
+    p.count = base::kMidiNotesPerStep;
+    p.pitches = {48, 52, 55, 59, 62, 65, 69, 72};
+    p.strum = -model::kMaxStrum;
+    REQUIRE(b.post(p));
+    const auto start = render(*e, 9216, 256);
+    REQUIRE(peak(start.l) > 0.001f);
+    CHECK_FALSE(e->sources().renderIdle());
+    CHECK(buf.refs() == resting + p.count);
+
+    // Measure the audio after the last onset, independently of the voice bookkeeping.
+    const auto chord = render(*e, 4096, 256);
+    for (int key : p.pitches)
+    {
+        const double hz = 440.0 * std::exp2((key - 60) / 12.0);
+        double x = 0.0, y = 0.0;
+        for (std::size_t i = 0; i < chord.l.size(); ++i)
+        {
+            const double phase = 2.0 * std::numbers::pi * hz * static_cast<double>(i) / voicetest::kRate;
+            x += static_cast<double>(chord.l[i]) * std::cos(phase);
+            y += static_cast<double>(chord.l[i]) * std::sin(phase);
+        }
+        CAPTURE(key);
+        CHECK(std::hypot(x, y) / static_cast<double>(chord.l.size()) > 0.001);
+    }
+    REQUIRE(b.post(engine::notes::Preview{}));
+    render(*e, 16384, 256);
+    CHECK(e->sources().renderIdle());
+    CHECK(buf.refs() == resting);
+    CHECK(peak(render(*e, 256, 256).l) == 0.0f);
 }

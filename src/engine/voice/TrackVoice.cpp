@@ -1,6 +1,7 @@
 #include "engine/voice/TrackVoice.h"
 
 #include "base/IntMath.h"
+#include "engine/notes/Strum.h"
 #include "model/Mode2000.h"
 
 #include <algorithm>
@@ -34,6 +35,7 @@ void zero(float* const out[2], int n) noexcept
 
 TrackVoice::~TrackVoice()
 {
+    endHarmony();
     endHead(main_);
     endHead(tail_.head);
     endHead(cut_.head);
@@ -46,6 +48,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     (void) maxBlock; // the engine block is fixed at 64 frames
     engineRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
     fadeFrames_ = msToFrames(kFadeMs, engineRate_);
+    endHarmony();
     endHead(main_);
     endHead(tail_.head);
     endHead(cut_.head);
@@ -90,6 +93,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(stockCarry_, o.stockCarry_);
     swap(sample_, o.sample_);
     swap(main_, o.main_);
+    swap(harmony_, o.harmony_);
     swap(tail_, o.tail_);
     swap(cut_, o.cut_);
     swap(note_, o.note_);
@@ -115,9 +119,10 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     // scratchA_ / scratchB_: per-render scratch, nothing carries over
 }
 
-void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain) noexcept
+void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain,
+                       std::int32_t noteId) noexcept
 {
-    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params, 0});
+    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params, 0, noteId});
 }
 
 void TrackVoice::stop(int frame, float fadeMs) noexcept
@@ -125,11 +130,17 @@ void TrackVoice::stop(int frame, float fadeMs) noexcept
     queue({Event::Stop, clampFrame(frame), msToFrames(fadeMs, engineRate_), 0.0f, 0.0f, {}, 0});
 }
 
+void TrackVoice::releaseChord(std::int32_t noteId, int frame) noexcept
+{
+    queue({Event::ReleaseChord, clampFrame(frame), 0, 0.0f, 0.0f, {}, 0, noteId});
+}
+
 bool TrackVoice::stopPlayback(bool loopsOnly) noexcept
 {
     bool stopped = false;
     if (main_.active && (! loopsOnly || main_.loop))
     {
+        cancelChordAttacks();
         fadeHead(main_, fadeFrames_);
         stopped = true;
     }
@@ -190,6 +201,7 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     if (switchLoop)
     {
         scratchFade_.start(lastMainSample_);
+        endHarmony();
         stretch_.end();
         resynth_.end();
         playMode_ = params.stretch;
@@ -222,6 +234,8 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     if (! changeDirection || model::usesMasterTempo(playMode_))
         note_.region.reverse = reverse;
     setHeadRegion(main_, note_.region);
+    for (std::size_t i = 0; i < harmony_.count; ++i)
+        setHeadRegion(harmony_.heads[i], note_.region);
     if (scrubber_.active())
     {
         const Region r = note_.region.clamp(main_.buf->frames);
@@ -313,6 +327,11 @@ void TrackVoice::updateRate() noexcept
             if (c != appliedCents_)
             {
                 appliedCents_ = c;
+                for (std::size_t i = 0; i < harmony_.count; ++i)
+                {
+                    const float pitch = c + kPitchCentsPerUnit * harmony_.intervals[i];
+                    harmony_.heads[i].step = stepFor(std::clamp(pitch, -kMaxPitchCents, kMaxPitchCents));
+                }
                 setHeadStep(stepFor(main_.stock ? std::clamp(c, -stretch::kOffMaxCents, stretch::kOffMaxCents) : c));
             }
             break;
@@ -385,8 +404,8 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
     else
         tail_.scrubber.deactivate();
     tail_.scratchFade.remaining = 0;
-    if (scratched || scratchFade_.remaining > 0)
-        tail_.scratchFade.start(lastMainSample_);
+    if (scratched || scratchFade_.remaining > 0 || harmony_.count)
+        tail_.scratchFade.start(lastMainSample_); // blend from the old summed chord to the fading root
     if (tail_.head.gain <= 0.0f)
     {
         endHead(tail_.head);
@@ -397,13 +416,21 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
 
 void TrackVoice::apply(const Event& e) noexcept
 {
+    if (e.kind == Event::ReleaseChord)
+    {
+        if (hasChord(e.noteId))
+            cancelChordAttacks();
+        return;
+    }
     if (e.kind == Event::Stop)
     {
+        cancelChordAttacks();
         fadeHead(main_, e.fadeFrames);
         deferred_ = false;
         return;
     }
     handOffToTail(e.tailGain);
+    endHarmony();
     resynth_.end();
     lastMainSample_ = {};
     scratchFade_ = {};
@@ -457,6 +484,26 @@ void TrackVoice::apply(const Event& e) noexcept
     // 2000 MODE reads SAMPLE notes linearly; a frozen PLUGIN track's print reads as it does without it.
     const auto kind = note_.printed && quality_ == InterpolatorKind::Linear ? InterpolatorKind::Hermite4 : quality_;
     beginHead(main_, sample_, note_.region, step, kind, stock ? &stockCarry_ : nullptr, stock && playMode_ == StretchMode::Off);
+    if (playMode_ == StretchMode::Off && main_.active && note_.chord.count)
+    {
+        auto& h = harmony_;
+        h.count = std::min(note_.chord.count, h.heads.size());
+        h.intervals = note_.chord.intervals;
+        h.owner = e.noteId;
+        h.gain = 1.0f / std::sqrt(static_cast<float>(h.count + 1));
+        for (std::size_t i = 0; i <= h.count; ++i)
+        {
+            const auto pos = note_.chord.strum < 0 ? h.count - i : i;
+            h.wait[i] = notes::attackDelay(note_.chord.strum, static_cast<int>(pos),
+                                            static_cast<int>(h.count + 1), engineRate_);
+            if (i)
+            {
+                const auto pitch = cents + kPitchCentsPerUnit * note_.chord.intervals[i - 1];
+                beginHead(h.heads[i - 1], sample_, note_.region,
+                          stepFor(std::clamp(pitch, -kMaxPitchCents, kMaxPitchCents)), kind);
+            }
+        }
+    }
     if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
         resynth_.begin(playMode_, main_);
     if (scratchInput_.active)
@@ -516,6 +563,47 @@ void TrackVoice::ScratchFade::apply(float* const out[2], int frames) noexcept
     }
 }
 
+void TrackVoice::endHarmony() noexcept
+{
+    for (std::size_t i = 0; i < harmony_.count; ++i)
+        endHead(harmony_.heads[i]);
+    harmony_.count = 0;
+}
+
+void TrackVoice::cancelChordAttacks() noexcept
+{
+    if (! harmony_.count)
+        return;
+    if (harmony_.wait[0] > 0)
+    {
+        main_.finished = true; // the low root of a descending strum may still be pending
+        harmony_.wait[0] = 0;
+    }
+    for (std::size_t i = 0; i < harmony_.count; ++i)
+        if (harmony_.wait[i + 1] > 0)
+            endHead(harmony_.heads[i]);
+}
+
+void TrackVoice::renderHarmony(float* const out[2], int frames, float* const scratch[2]) noexcept
+{
+    auto& h = harmony_;
+    for (int c = 0; c < 2; ++c)
+        std::fill_n(out[c], frames, 0.0f);
+    for (std::size_t i = 0; i <= h.count; ++i)
+    {
+        auto& head = i ? h.heads[i - 1] : main_;
+        const int skip = std::min(frames, h.wait[i]);
+        h.wait[i] -= skip;
+        if (skip == frames || ! head.active || head.finished)
+            continue;
+        float* tmp[2] = {scratchA_[0], scratchA_[1]};
+        renderHead(head, tmp, frames - skip, scratch);
+        for (int c = 0; c < 2; ++c)
+            for (int j = skip; j < frames; ++j)
+                out[c][j] += h.gain * tmp[c][j - skip];
+    }
+}
+
 void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept
 {
     const int n = to - from;
@@ -543,7 +631,10 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
             drained = resynth_.render(main_, note_, d, m);
         else
         {
-            renderHead(main_, d, m, scratchB, layer); // a fade ending inside the range: applyGain zeroes the rest
+            if (harmony_.count)
+                renderHarmony(d, m, scratchB);
+            else
+                renderHead(main_, d, m, scratchB, layer); // a fade ending inside the range: applyGain zeroes the rest
             if (main_.stock && main_.buf == sample_)
                 stockCarry_ = main_.stockState;
         }
@@ -556,11 +647,17 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
             stretch_.end();
             resynth_.end();
         }
-        if (main_.active && ! scratching && (stretched || resynth ? drained : main_.finished))
+        bool playingHarmony = false;
+        if (main_.finished)
+            for (std::size_t i = 0; i < harmony_.count; ++i)
+                playingHarmony |= harmony_.heads[i].active && ! harmony_.heads[i].finished;
+        if (main_.active && ! scratching && (stretched || resynth ? drained : main_.finished && ! playingHarmony))
         {
             ended_ = true;
             endHead(main_);
         }
+        if (! main_.active)
+            endHarmony();
         if (stretched && ! main_.active)
             stretch_.end();
         if (resynth && ! main_.active)

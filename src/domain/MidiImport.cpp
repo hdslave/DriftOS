@@ -219,7 +219,7 @@ void insertChord(model::Pattern& pattern, int track, int step, int absoluteStep,
                 *weakest = &note;
         }
     }
-    // At most four pointers. Insertion sort keeps this small and makes the bounds visible to the toolchain.
+    // At most eight pointers. Insertion sort keeps this small and makes the bounds visible to the toolchain.
     for (std::size_t i = 1; i < count; ++i)
     {
         const auto* note = chosen[i];
@@ -242,8 +242,9 @@ void insertChord(model::Pattern& pattern, int track, int step, int absoluteStep,
     if (midi)
     {
         using model::LockSlot;
-        constexpr LockSlot chordSlots[] {LockSlot::MidiNote, LockSlot::Note2, LockSlot::Note3, LockSlot::Note4};
+        constexpr auto& chordSlots = model::kNoteSlots;
         const double duration = static_cast<double>(root.end - root.start) * kMidiStepsPerBeat / static_cast<double>(ppqn);
+        pattern.setLock({s, t, LockSlot::Strum, 0.0});
         pattern.setLock({s, t, LockSlot::MidiLength, std::clamp(duration, 0.25, 64.0)});
         pattern.setLock({s, t, LockSlot::MidiVelocity, static_cast<double>(root.velocity)});
         pattern.setLock({s, t, chordSlots[0], static_cast<double>(root.key)});

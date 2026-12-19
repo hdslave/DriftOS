@@ -372,6 +372,10 @@ bool EngineBridge::apply(Engine& e, const EngineMsg& m) noexcept
     applied_.fetch_add(1, std::memory_order_relaxed);
     return std::visit(
         Overload {
+            [&](const notes::Preview& preview) noexcept {
+                e.router().preview(preview);
+                return true;
+            },
             [&](const ParamMsg& p) noexcept {
                 if (! applyParam(e, p.id, p.scope, p.value))
                     ignored_.fetch_add(1, std::memory_order_relaxed);

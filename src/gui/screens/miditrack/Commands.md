@@ -5,3 +5,10 @@ NOTE and CC edits write the selected track's parameters through the ParamSource.
 Popup ids opened: the CC NUMBER list over the card's number parameter — `midi.cc1.p3.cc` … `midi.cc1.p6.cc`, `midi.cc2.p1.cc` … `midi.cc2.p6.cc` (title CC NUMBER, rows "CC #n <name>" 0–127 with the names of `CcCard::nameOf`, current ✓). Pitch Bend and After Touch have no number and open nothing.
 
 The popups TRACK MENU's MIDI cards open (SELECT CH `track.midiChannel`, BANK SELECT `midi.bankSelect`, PROG CHANGE `midi.progChange`) are the popup stack's (v1 registered them in this file).
+
+## Chord Mode
+
+The `track.chords` screen reads `chords` (ChordView). The `chords.edit` command carries a ChordAction in a,
+a key, step, pad or column index in b and detents or pad velocity in c. Keys are absolute MIDI notes. Steps are
+zero-based within the pattern. The track area owns drafts, the clipboard and user banks. Write and Default go
+through the command bus. Previews travel through the engine bridge without recording or editing the document.

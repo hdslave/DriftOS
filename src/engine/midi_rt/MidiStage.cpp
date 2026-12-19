@@ -36,6 +36,8 @@ void MidiStage::prepare(double sampleRate) noexcept
     queue_.prepare();
     follower_.prepare(sampleRate_);
     outSched_.reset();
+    activeAudition_ = 0;
+    auditionTrack_ = -1;
     clockOut_.prepare(sampleRate_);
     pendingStart_ = Pending::None;
     resumePpq_ = -1.0;

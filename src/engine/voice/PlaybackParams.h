@@ -55,6 +55,12 @@ struct PlaybackParams // [scene][track] block, ParamChange target
     std::array<float, kGrainKnobs> grain {0.0f, 32.0f, 40.0f, 80.0f, 0.0f, 0.0f}; // GRAIN knobs (model::Playback)
     std::array<float, kWaveKnobs> wave {0.0f, 0.0f, 0.0f, 127.0f, 0.0f, 127.0f};   // WAVE knobs (model::Playback)
     bool printed = false;
+    struct Chord
+    {
+        std::array<std::int8_t, base::kMidiNotesPerStep - 1> intervals{};
+        std::size_t count = 0;
+        int strum = 0;
+    } chord{};
 };
 
 // The parameters the voice implements, as one enum for the engine's parameter switch.

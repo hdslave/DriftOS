@@ -30,6 +30,8 @@ TxTrack txTrackOf(const model::MidiTrack& m) noexcept
     t.notes[0] = clampTo<std::int16_t>(m.notes[0], 0, kNoteMax);
     for (std::size_t i = 1; i < t.notes.size(); ++i)
         t.notes[i] = clampTo<std::int16_t>(m.notes[i], -kValueMax, kValueMax);
+    t.sampleChord = m.sampleChord;
+    t.strum = clampTo<int>(m.strum, -model::kMaxStrum, model::kMaxStrum);
     t.velocity = clampTo<std::uint8_t>(m.velocity, 0, kValueMax);
     t.length = clampLength(m.length);
     t.pitchBend = clampTo<std::int16_t>(m.pitchBend, kBendMin, kBendMax);
@@ -117,6 +119,12 @@ bool applyTxParam(TxTrack& t, params::ParamId id, float value) noexcept
         case ParamId::MidiNote2: t.notes[1] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
         case ParamId::MidiNote3: t.notes[2] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
         case ParamId::MidiNote4: t.notes[3] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
+        case ParamId::MidiNote5: t.notes[4] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
+        case ParamId::MidiNote6: t.notes[5] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
+        case ParamId::MidiNote7: t.notes[6] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true; // lint-ok: NOTE7
+        case ParamId::MidiNote8: t.notes[7] = clampTo<std::int16_t>(v, -kValueMax, kValueMax); return true;
+        case ParamId::SampleChord: t.sampleChord = on; return true;
+        case ParamId::MidiStrum: t.strum = clampTo<int>(v, -model::kMaxStrum, model::kMaxStrum); return true;
         case ParamId::MidiVelocity: t.velocity = clampTo<std::uint8_t>(v, 0, kValueMax); return true;
         case ParamId::EnvVelocitySensitive: t.velocitySensitive = on; return true;
         case ParamId::MidiLength: t.length = clampLength(v); return true;
