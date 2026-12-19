@@ -2,6 +2,7 @@
 
 #include "app/views/system/Chop.h"
 #include "app/views/system/ChopWaveform.h"
+#include "app/views/FileOrder.h"
 #include "app/views/FolderCounts.h"
 #include "app/Document.h"
 #include "app/SampleHost.h"
@@ -117,6 +118,22 @@ public:
                 entries.push_back({label, [this, path, ro = volume.readOnly] { folder(path, path, ro); }});
             }
         list("FILES", std::move(entries));
+        return true;
+    }
+
+    bool nameSample(AppContext::SampleNameRequest action)
+    {
+        if (busy_ || ! ctx_.document || ! ctx_.host || ! ctx_.bus ||
+            ! lib::isAudioFileName(action.file.filename().string()))
+            return false;
+        const auto root = writableRoot(action.file);
+        if (root.empty() || (ctx_.samples && ctx_.samples->library().isReadOnly(action.file)))
+        {
+            ctx_.host->showToast("This sample is read-only or unavailable");
+            return false;
+        }
+        const auto file = action.file;
+        rename(file, file.parent_path(), root, std::move(action));
         return true;
     }
 
@@ -348,7 +365,53 @@ private:
             ctx_.samples->preview().focus(file);
     }
 
+    struct FileRow : FileOrderKey
+    {
+        bool protectedItem = false;
+    };
+    struct FolderListing
+    {
+        libfiles::Protection guard;
+        std::vector<FileRow> files;
+    };
+
     void folder(const fs::path& path, const fs::path& root, bool readOnly)
+    {
+        job<FolderListing>("READING FOLDER",
+            [path, root, kind = driveKind(root), order = order_](chop::Progress& progress) -> base::Result<FolderListing> {
+                FolderListing listing;
+                listing.guard = libfiles::driveProtection(root, kind, path);
+                std::error_code ec;
+                for (auto it = fs::directory_iterator(path, ec); ! ec && it != fs::directory_iterator(); it.increment(ec))
+                {
+                    if (progress.cancelled.load(std::memory_order_relaxed))
+                        return base::Result<FolderListing>::failure("Cancelled");
+                    if (! visibleFilesEntry(*it))
+                        continue;
+                    std::error_code typeError;
+                    FileRow key;
+                    key.name = it->path().filename().string();
+                    key.folder = it->is_directory(typeError);
+                    if (typeError)
+                        continue;
+                    key.prepare(it->path(), order);
+                    key.protectedItem = libfiles::driveProtection(root, kind, it->path()).lock != libfiles::WriteLock::None;
+                    listing.files.push_back(std::move(key));
+                }
+                if (ec)
+                    return base::Result<FolderListing>::failure("Could not read the folder. Check storage.");
+                std::sort(listing.files.begin(), listing.files.end(),
+                          [order](const auto& a, const auto& b) { return a.before(b, order); });
+                return listing;
+            },
+            [this, path, root, readOnly](const base::Result<FolderListing>& result) {
+                if (! result)
+                    return ctx_.host->showToast(result.error().message);
+                showFolder(path, root, readOnly, result.value());
+            });
+    }
+
+    void showFolder(const fs::path& path, const fs::path& root, bool readOnly, const FolderListing& listing)
     {
         std::vector<Entry> actions;
         const auto back = [this, path, root, readOnly] {
@@ -358,8 +421,21 @@ private:
                 folder(path.parent_path(), root, readOnly);
         };
         actions.push_back({path == root ? "LOCATIONS" : "PARENT FOLDER", back});
-        const auto kind = driveKind(root);
-        const auto guard = libfiles::driveProtection(root, kind, path);
+        actions.push_back({"SORT   " + std::string(base::kFileOrderLabels[static_cast<std::size_t>(order_)]),
+            [this, path, root, readOnly] {
+                gui::ListRequest sort;
+                sort.title = "SORT FILES";
+                sort.current = static_cast<int>(order_);
+                for (const auto label : base::kFileOrderChoices)
+                    sort.items.push_back({label, {}, {}, static_cast<int>(sort.items.size())});
+                sort.onChoose = [this, path, root, readOnly](int index, const gui::ListItem&) {
+                    order_ = base::fileOrder(index);
+                    folder(path, root, readOnly);
+                };
+                sort.onBack = [this, path, root, readOnly] { folder(path, root, readOnly); };
+                ctx_.host->showList(std::move(sort));
+            }});
+        const auto guard = listing.guard;
         addProtection(actions, guard, readOnly);
         if (ctx_.samples != nullptr)
         {
@@ -395,30 +471,15 @@ private:
             actions.push_back({"TRASH", [this, root] { showTrash(root); }});
         }
         actions.push_back({"FIND UNUSED SAMPLES", [this, path] { scanUnused(path); }});
-        std::error_code ec;
-        std::vector<fs::directory_entry> files;
-        for (auto it = fs::directory_iterator(path, fs::directory_options::skip_permission_denied, ec);
-             ! ec && it != fs::directory_iterator(); it.increment(ec))
+        for (const auto& entry : listing.files)
         {
-            if (visibleFilesEntry(*it))
-                files.push_back(*it);
-        }
-        if (ec)
-            ctx_.host->showToast("Could not read the folder");
-        std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
-            return a.path().filename() < b.path().filename();
-        });
-        for (const auto& entry : files)
-        {
-            auto child = entry.path();
-            const auto guardChild = libfiles::driveProtection(root, kind, child);
-            const auto detail = guardChild.lock == libfiles::WriteLock::None ? "" : "SYSTEM";
-            std::error_code typeError;
-            if (entry.is_directory(typeError))
+            auto child = path / entry.name;
+            const auto detail = entry.protectedItem ? "SYSTEM" : "";
+            if (entry.folder)
                 actions.push_back({child.filename().string() + "/", [this, child, root, readOnly] {
                     folder(child, root, readOnly);
                 }, {}, detail, child});
-            else if (! typeError)
+            else
                 actions.push_back({(marked_.contains(child) ? std::string("✓ ") : std::string{}) + child.filename().string(), [this, child, path, root, readOnly] {
                     chooseFile(child, path, root, readOnly);
                 }, lib::isAudioFileName(child.filename().string()) ? child : fs::path {}, detail});
@@ -1348,7 +1409,7 @@ private:
     void job(std::string title, Work work, Done done, bool editsFiles = false)
     {
         if (busy_)
-            return;
+            return ctx_.host->showToast("A file operation is still in progress");
         if (! workers().threads())
             return ctx_.host->showToast("No file worker available");
         busy_ = true;
@@ -1359,11 +1420,21 @@ private:
         auto run = std::make_shared<FileProgress>();
         gui::ProgressRequest request {std::move(title), {}, cancellable, {}};
         if constexpr (cancellable)
-            request.onCancel = [run] {
+            request.onCancel = [weak = weak_from_this(), run] {
                 run->popup = nullptr;
                 run->progress.cancelled.store(true, std::memory_order_relaxed);
+                // A folder scan owns no edits. Let the user retry immediately, even during slow USB I/O.
+                if constexpr (std::is_same_v<T, FolderListing>)
+                    if (const auto self = weak.lock(); self && self->progress_ == run)
+                    {
+                        self->busy_ = false;
+                        self->progress_.reset();
+                    }
             };
         run->popup = ctx_.host->showProgress(std::move(request));
+        if constexpr (! cancellable || std::is_same_v<T, FolderListing>)
+            if (run->popup)
+                run->popup->setIndeterminate();
         progress_ = run;
         workers().run([result, run, work = std::move(work)] {
             try
@@ -1379,7 +1450,7 @@ private:
                 result->emplace(base::Result<T>::failure("File operation failed"));
             }
         }, [weak = weak_from_this(), result, run, done = std::move(done), editsFiles] {
-            if (const auto self = weak.lock())
+            if (const auto self = weak.lock(); self && self->progress_ == run)
             {
                 if (editsFiles)
                     self->ctx_.document->setFileEditInProgress(false);
@@ -1407,26 +1478,53 @@ private:
         ctx_.host->showMessage(std::move(request));
     }
 
-    void rename(const fs::path& source, const fs::path& path, const fs::path& root)
+    void rename(const fs::path& source, const fs::path& path, const fs::path& root,
+                AppContext::SampleNameRequest action = {})
     {
-        gui::DialogRequest request;
-        request.title = "RENAME FILE";
+        const auto stamp = libfiles::inspectTrashSource(root, source);
+        if (! stamp)
+            return ctx_.host->showToast(stamp.error().message);
+        const auto title = action.save ? "SAVE RECORDING" : "RENAME FILE";
+        const auto stem = source.stem().string();
+        auto request = gui::popups::sampleName(title, stem);
+        if (gui::popups::sampleNameError(stem).empty())
+            request.text = stem;
         request.prompt = "File name";
-        request.text = source.stem().string();
-        request.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"NEXT", gui::ButtonStyle::Primary}};
-        request.validate = [](std::string_view name) {
-            const auto error = domain::projects::validateName(name);
-            return error ? std::string(*error) : std::string{};
+        request.hint = "The " + source.extension().string() + " extension is kept";
+        request.buttons[1].label = action.save ? "SAVE" : "NEXT";
+        auto current = [stamp = stamp.value(), valid = action.current] {
+            if (valid && ! valid())
+                return false;
+            const auto now = libfiles::inspectTrashSource(stamp.root, stamp.files.primary.path);
+            return now && now.value() == stamp;
         };
-        request.onResult = [this, source, path, root](int button, std::string_view stem) {
-            if (button != 1)
+        request.onResult = [this, source, path, root, title, action, current](int button, std::string_view name) {
+            if (button != 1 || ! gui::popups::sampleNameError(name).empty())
                 return;
-            const auto target = path / (std::string(stem) + source.extension().string());
+            if (! current() || ! canChange(root, source))
+                return ctx_.host->showToast("The source changed or is no longer available");
+            const auto extension = source.extension().string();
+            if (! extension.empty() && name.size() > extension.size() &&
+                domain::projects::extensionIs(fs::path(name), extension))
+                name.remove_suffix(extension.size());
+            if (const auto error = gui::popups::sampleNameError(name); ! error.empty())
+                return ctx_.host->showToast(error);
+            const auto target = path / (std::string(name) + extension);
             if (target == source)
-                return folder(path, root, false);
-            if (! canChange(root, source))
-                return ctx_.host->showToast("The source is protected or unavailable");
-            reviewMove({{source, target}}, path, root, "RENAME FILE");
+            {
+                if (action.kept)
+                {
+                    action.kept();
+                    ctx_.host->showToast("Saved " + source.filename().string());
+                }
+                if (action.file.empty())
+                    folder(path, root, false);
+                return;
+            }
+            std::error_code ec;
+            if (fs::exists(fs::symlink_status(target, ec)))
+                return ctx_.host->showToast("That file name is already in use");
+            reviewMove({{source, target}}, path, root, title, current, action.file.empty());
         };
         ctx_.host->showDialog(std::move(request));
     }
@@ -1465,8 +1563,11 @@ private:
         });
     }
 
-    void reviewMove(std::vector<libfiles::Change> changes, const fs::path& path, const fs::path& root, std::string title)
+    void reviewMove(std::vector<libfiles::Change> changes, const fs::path& path, const fs::path& root, std::string title,
+                    std::function<bool()> current = {}, bool returnToFiles = true)
     {
+        if (ctx_.document->fileEditInProgress() || ctx_.document->saving())
+            return ctx_.host->showToast("Wait for the current file operation to finish");
         const auto writable = [this, root](const libfiles::Change& change) {
             return ! writableRoot(change.source).empty() && canChange(root, change.target, change.source);
         };
@@ -1476,7 +1577,7 @@ private:
         auto saved = std::make_shared<std::vector<libfiles::Change>>(std::move(changes));
         job<libfiles::References>("CHECK PROJECT REFERENCES", [scan, saved] {
             return libfiles::references(scan, *saved);
-        }, [this, scan, saved, path, root, writable, title = std::move(title)](const auto& result) {
+        }, [this, scan, saved, path, root, writable, current, returnToFiles, title = std::move(title)](const auto& result) {
             if (! result)
                 return ctx_.host->showToast(result.error().message);
             if (! result.value().stock.empty())
@@ -1488,37 +1589,46 @@ private:
             const bool live = libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved);
             if (live && ctx_.document->readOnly())
                 return ctx_.host->showToast("The open project uses this file and is read-only");
-            std::vector<std::string> lines {std::to_string(saved->size()) + " file(s) to " + path.filename().string()};
-            for (const auto& bundle : result.value().native)
-                if (lines.size() < 4)
+            std::vector<std::string> lines {current ? "Use " + saved->front().target.filename().string() + "?"
+                                                    : std::to_string(saved->size()) + " file(s) to " + path.filename().string()};
+            if (live)
+                lines.push_back("Update the open project and clear its undo history");
+            else if (ctx_.bus->canRedo())
+                lines.push_back("Clear redo history to avoid restoring old file links");
+            const auto& linked = result.value().native;
+            if (linked.size() > 2)
+                lines.push_back("Update links in " + std::to_string(linked.size()) + " saved projects");
+            else
+                for (const auto& bundle : linked)
                     lines.push_back("Update " + bundle.stem().string());
-            if (result.value().native.size() > 3)
-                lines.push_back("and " + std::to_string(result.value().native.size() - 3) + " more");
             if (const int n = result.value().replaced; n == 1) // parameters a newer version wrote
                 lines.push_back("1 parameter this version does not know is replaced by its default");
             else if (n > 1)
                 lines.push_back(std::to_string(n) +
                                 " parameters this version does not know are replaced by their defaults");
-            if (live)
-                lines.push_back("Update the open project and clear its undo history");
-            confirm(title, std::move(lines), "APPLY", [this, scan, saved, refs = result.value(), path, root, live, writable] {
+            confirm(title, std::move(lines), "APPLY",
+                    [this, scan, saved, refs = result.value(), path, root, live, writable, current, returnToFiles] {
+                if (ctx_.document->fileEditInProgress() || ctx_.document->saving() || (current && ! current()))
+                    return ctx_.host->showToast("The file or take changed. Try again.");
                 if (! std::all_of(saved->begin(), saved->end(), writable))
                     return ctx_.host->showToast("A source or destination is no longer writable");
-                if (ctx_.document->bundle() != scan.roots.bundle ||
+                const auto mounted = catalog();
+                if (mounted.nativeRoots != scan.nativeRoots || mounted.stockRoots != scan.stockRoots ||
+                    mounted.roots.externals != scan.roots.externals)
+                    return ctx_.host->showToast("Storage changed. Review the move again.");
+                if (ctx_.document->bundle() != scan.roots.bundle || (live && ctx_.document->readOnly()) ||
                     libfiles::uses(ctx_.bus->project().samples, scan.roots, *saved) != live)
                     return ctx_.host->showToast("The open project changed. Review the move again.");
                 auto relinked = std::make_shared<libfiles::RelinkedProject>();
                 job<void>("UPDATE FILES AND PROJECT LINKS", [scan, saved, refs, relinked] {
                     return libfiles::relocate(scan, *saved, refs, relinked.get());
-                }, [this, scan, saved, path, root, relinked](const auto& moved) {
+                }, [this, scan, saved, path, root, relinked, returnToFiles, rename = bool(current)](const auto& moved) {
                     ctx_.document->sampleLinksUpdated(scan.roots.bundle, relinked->before, relinked->after);
                     // Earlier originals can already have moved if a later path fails during cleanup.
-                    auto completed = *saved;
-                    if (! moved)
-                        std::erase_if(completed, [](const auto& change) {
-                            std::error_code ec;
-                            return fs::exists(change.source, ec) || ! fs::is_regular_file(change.target, ec);
-                        });
+                    const auto completed = std::span(*saved).first(relinked->removed);
+                    for (const auto& change : completed)
+                        if (ctx_.samples)
+                            ctx_.samples->tracks().moved(change.source, change.target);
                     auto pool = ctx_.bus->project().samples;
                     if (libfiles::rebind(pool, scan.roots, completed))
                     {
@@ -1528,9 +1638,19 @@ private:
                             ctx_.bus->history().clear();
                     }
                     for (const auto& change : completed)
+                    {
                         marked_.erase(change.source);
-                    ctx_.host->showToast(moved ? "Files moved" : moved.error().message);
-                    folder(path, root, false);
+                        if (lib::isAudioFileName(change.source.filename().string()))
+                        {
+                            ctx_.bus->history().clearRedo();
+                            if (ctx_.sampleMoved)
+                                ctx_.sampleMoved(change.source, change.target);
+                        }
+                    }
+                    ctx_.host->showToast(! moved ? moved.error().message :
+                        rename ? "Saved " + saved->front().target.filename().string() : "Files moved");
+                    if (returnToFiles)
+                        folder(path, root, false);
                 }, true);
             });
         });
@@ -1627,6 +1747,7 @@ private:
 
     AppContext& ctx_;
     FolderCounts counts_;
+    base::FileOrder order_ = base::FileOrder::AToZ;
     std::map<fs::path, bool> marked_;
     bool busy_ = false;
     bool emptying_ = false; // a TRASH AUTO-EMPTY pass is queued or running
@@ -1640,6 +1761,10 @@ void registerFilesApp(UiRouter& router, AppContext& context)
 {
     auto files = std::make_shared<Files>(context);
     router.addFrame([files](double) { files->frame(); });
+    context.nameSample = [weak = std::weak_ptr<Files>(files)](AppContext::SampleNameRequest action) {
+        const auto service = weak.lock();
+        return service && service->nameSample(std::move(action));
+    };
     context.trashSample = [weak = std::weak_ptr<Files>(files)](const fs::path& file, std::function<void()> done) {
         const auto service = weak.lock();
         return service && service->trashSample(file, std::move(done));

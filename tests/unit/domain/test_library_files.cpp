@@ -16,6 +16,59 @@
 namespace files = domain::libraryFiles;
 namespace fs = std::filesystem;
 
+TEST_CASE("Files refuses stale moves and ambiguous metadata without claiming a successful rename",
+          "[library-files][file-workflows]")
+{
+    const auto path = fs::temp_directory_path() / ("file-review-" + std::to_string(base::os::processId()));
+    fs::remove_all(path);
+    fs::create_directories(path / "Samples");
+    files::Catalog catalog;
+    catalog.projects = path / "Projects";
+    catalog.roots.library = path;
+    const files::Change move {path / "Samples/old.wav", path / "Samples/new.wav"};
+    const auto metadata = move.source.string() + ".DAT";
+    constexpr std::string_view contents = "original";
+    const auto bytes = std::as_bytes(std::span(contents));
+    REQUIRE(base::os::writeFileSynced(move.source.string(), bytes));
+    REQUIRE(base::os::writeFileSynced(metadata, bytes));
+    const auto refs = files::references(catalog, {&move, 1});
+    REQUIRE(refs);
+    SECTION("source replaced") { REQUIRE(base::os::writeFileSynced(move.source.string(), bytes.first(3))); }
+    SECTION("metadata replaced") { REQUIRE(base::os::writeFileSynced(metadata, bytes.first(4))); }
+    SECTION("source is gone and an unrelated destination exists")
+    {
+        REQUIRE(fs::remove(move.source));
+        REQUIRE(base::os::writeFileSynced(move.target.string(), bytes));
+    }
+    SECTION("a sidecar directory cannot be copied or removed")
+    {
+        REQUIRE(fs::remove(metadata));
+        REQUIRE(fs::create_directory(metadata));
+        CHECK_FALSE(files::copy(move));
+    }
+    SECTION("two spellings must never lose one of the sidecars")
+    {
+        const auto lower = move.source.string() + ".dat";
+        if (! fs::exists(lower))
+        {
+            REQUIRE(base::os::writeFileSynced(lower, bytes));
+            CHECK_FALSE(files::copy(move));
+        }
+        else
+            REQUIRE(base::os::writeFileSynced(metadata, bytes.first(2)));
+    }
+    files::RelinkedProject progress;
+    progress.removed = 1;
+    CHECK_FALSE(files::relocate(catalog, {&move, 1}, refs.value(), &progress));
+    CHECK(progress.removed == 0);
+    CHECK(fs::exists(metadata));
+    if (fs::exists(move.source))
+        CHECK_FALSE(fs::exists(move.target));
+    else
+        CHECK(fs::file_size(move.target) == bytes.size());
+    fs::remove_all(path);
+}
+
 TEST_CASE("Files moves linked samples with sidecars and can restore an unused file", "[library-files]")
 {
     const auto path = fs::temp_directory_path() / ("hdslave-files-test-" + std::to_string(base::os::processId()));
@@ -29,7 +82,7 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
     constexpr std::string_view contents = "generated file";
     const auto bytes = std::as_bytes(std::span(contents));
     REQUIRE(base::os::writeFileSynced(source.string(), bytes));
-    REQUIRE(base::os::writeFileSynced(source.string() + ".dat", bytes));
+    REQUIRE(base::os::writeFileSynced(source.string() + ".DAT", bytes));
     REQUIRE(base::os::writeFileSynced(free.string(), bytes));
 
     files::Catalog catalog;
@@ -75,7 +128,15 @@ TEST_CASE("Files moves linked samples with sidecars and can restore an unused fi
     CHECK_FALSE(files::relocate(catalog, {&change, 1}, protectedRefs.value()));
     CHECK(fs::exists(source));
     fs::remove_all(recovery);
-    REQUIRE(files::relocate(catalog, {&change, 1}, refs.value()));
+    REQUIRE(base::os::writeFileSynced(target.string() + ".DaT", bytes));
+    CHECK_FALSE(files::relocate(catalog, {&change, 1}, refs.value()));
+    CHECK(fs::exists(source.string() + ".DAT"));
+    CHECK_FALSE(fs::exists(target));
+    fs::remove(target.string() + ".DaT");
+    files::RelinkedProject result;
+    REQUIRE(files::relocate(catalog, {&change, 1}, refs.value(), &result));
+    CHECK(result.removed == 1);
+    CHECK_FALSE(fs::exists(source.string() + ".DAT"));
     CHECK_FALSE(fs::exists(source));
     CHECK_FALSE(fs::exists(source.string() + ".dat"));
     CHECK(fs::exists(target));

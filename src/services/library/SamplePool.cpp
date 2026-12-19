@@ -26,6 +26,7 @@ struct SamplePool::Job
     std::int64_t previousSize = -1;
     std::atomic<float> fraction {0.0f};
     std::atomic<bool> cancel {false};
+    bool displaced = false; // message thread only
     // out
     bool unchanged = false;
     std::optional<base::Error> error;
@@ -319,6 +320,8 @@ void SamplePool::finish(const Key& key, Job& job)
     for (const auto& w : waiters)
         requests_.erase(w.id);
     const double rate = static_cast<double>(key.second) / 1000.0;
+    if (job.displaced)
+        return; // moved() has detached this job and cancelled its waiters
     if (job.unchanged) // a reload found the file as it was: whoever joined it gets the resident buffer
     {
         if (auto f = files_.find(key); f != files_.end() && ! waiters.empty())
@@ -418,6 +421,50 @@ void SamplePool::deliver(const dsp::SampleBuffer* buffer, const LoadInfo& info, 
             continue;
         }
         w.done(SampleHandle::retain(buffer), info);
+    }
+}
+
+void SamplePool::moved(const fs::path& source, const fs::path& target)
+{
+    const auto oldPath = source.lexically_normal().string();
+    const auto newPath = target.lexically_normal().string();
+    if (oldPath == newPath)
+        return;
+    // A recording can immediately reuse the old name. A cached or late decode must never supply
+    // the previous take under that name. Existing buffer handles stay valid.
+    for (auto it = inFlight_.begin(); it != inFlight_.end();)
+    {
+        if (it->first.first != oldPath && it->first.first != newPath)
+        {
+            ++it;
+            continue;
+        }
+        auto& flight = it->second;
+        if (flight.job)
+        {
+            flight.job->displaced = true;
+            flight.job->cancel.store(true, std::memory_order_relaxed);
+        }
+        for (const auto& w : flight.waiters)
+            requests_.erase(w.id);
+        later([file = it->first.first, waiters = std::move(flight.waiters)] {
+            LoadInfo info;
+            info.file = file;
+            for (const auto& w : waiters)
+                if (w.done)
+                    w.done(Result<SampleHandle>::failure(Decoder::kCancelled), info);
+        });
+        it = inFlight_.erase(it);
+    }
+    std::erase_if(files_, [&](const auto& item) { return item.first.first == newPath; });
+    for (auto it = files_.lower_bound({oldPath, 0}); it != files_.end() && it->first.first == oldPath;)
+    {
+        auto entry = files_.extract(it++);
+        if (target.empty())
+            continue;
+        entry.key().first = newPath;
+        entry.mapped().info.file = target;
+        files_.insert(std::move(entry));
     }
 }
 

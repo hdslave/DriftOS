@@ -95,8 +95,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Try Wide Pulse for deep accents or Soft Shimmer for a gentler rhythm.
 - **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
-- **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
-  projects with the stick’s label.
+- **PROJECT › OPEN** scans storage in the background. Tap NAME, MODIFIED, SCENES or LOCATION to sort and tap
+  again to reverse the order. Drag to scroll. Tap a project to select it, then tap it again to open it or use
+  **ACTIONS** to rename, duplicate or delete it. **REFRESH** picks up changes on a stick.
+- **SAVE TO USB** is available on the first SAVE and in SAVE AS. Choose a stick to write the project in the
+  background. OPEN lists it with the stick’s label. SAVE AS suggests the next available name.
 - **Device Rack** replaces the audio insert cards on TRACK MENU. It spans the former FX1–3 positions, with Mixer and LFO on its right.
   Swipe the chain to see more devices. A touch becomes a swipe or a drag only after it moves 25 pixels, so a tap
   that wanders a little on the SP-16's screen still reaches its device. Drag a device by its grip to reorder it
@@ -182,6 +185,20 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **FILES** opens the internal sampler folder or the whole USB stick. BACK returns to the parent folder or the list of
   locations. FILES and BROWSE count the visible contents of each folder in the background.
   SYSTEM marks protected entries. Open one for the reason or to copy a file into a writable folder.
+- **Loading**. A moving waveform shows when DriftOS is reading a folder, searching, or opening a project.
+  Tap **CANCEL** to stop waiting. **REFRESH** retries a project scan. If an import has already started writing,
+  it finishes in the background and your current project stays open. Sample loads leave BROWSE available.
+- **SORT** in BROWSE and FILES offers name or date in either direction, with folders first. Drag the BROWSE list
+  to scroll. Changing the order keeps the selected sample in view and preserves expanded folders.
+- **Naming recordings**. When leaving SAMPLING/EDIT with an unsaved take, choose SAVE… to name the recording
+  or accept the suggested name. Cancel to keep editing. LIVE SAMPLING keeps recording without a name prompt.
+  SAVE and SAVE ALL LIVE TAKES keep their automatic names. Tap **RENAME** beside the last take when ready,
+  or rename an earlier take in BROWSE under Recordings. DISCARD restores the previous pad and keeps the
+  audio if another pad, a project save or a recovery copy might need it.
+- **BROWSE › SAMPLE ACTIONS › RENAME FILE** keeps the audio and its tempo file together. Connect any sticks
+  containing projects that use the sample before renaming. Review the linked projects and tap APPLY to update
+  them. Updating the open project clears its undo history. A stock project or recovery copy using the file
+  blocks the rename.
 - **BROWSE starts at the track's sample**. From a SAMPLE track, by TRACK MENU › BROWSE, SHIFT + pushing the
   selector on HOME or a BROWSE key, BROWSE opens the folder that holds the track's sample, on the library or a
   stick, with the file focused. On an empty track, or when the sample's file was moved or deleted, it opens where

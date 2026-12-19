@@ -49,20 +49,84 @@ std::string_view sidecar(const fs::path& p)
 
 fs::path pairOf(const fs::path& p, std::string_view suffix) { return p.string() + std::string(suffix); }
 
-Result<void> removePair(const fs::path& p)
+// Resolve the metadata as one unambiguous, ordinary file. The same spelling
+// variants may all refer to one file on a case-insensitive USB stick.
+Result<fs::path> existingPair(const fs::path& file, std::string_view suffix, bool generated = false)
 {
+    using R = Result<fs::path>;
+    fs::path found;
+    if (suffix.empty())
+        return found;
+    constexpr std::string_view variants[] = {".dat", ".DAT", ".Dat", ".dAt", ".daT", ".DAt", ".DaT", ".dAT"};
+    for (auto spelling : variants)
+    {
+        const auto path = pairOf(file, suffix == ".dat" ? spelling : suffix);
+        std::error_code ec;
+        const auto status = fs::symlink_status(path, ec);
+        if (status.type() != fs::file_type::not_found)
+        {
+            if (generated && ! ec)
+                return path; // any existing entry reserves the recording name
+            if (ec || ! fs::is_regular_file(status))
+                return R::failure("The sidecar is unavailable or is not a regular file");
+            if (found.empty())
+                found = path;
+            else if (! fs::equivalent(found, path, ec) || ec)
+                return R::failure("Multiple sidecars match this sample");
+        }
+        if (suffix != ".dat")
+            break;
+    }
+    if (! generated && suffix == ".dat" && found.empty() && ! sp::sampleSidecar(file).empty())
+        return R::failure("A sample sidecar has an ambiguous name");
+    return found;
+}
+
+Result<FileStamp> stamp(const fs::path& file)
+{
+    if (file.empty())
+        return FileStamp {};
+    std::error_code ec;
+    if (! fs::is_regular_file(fs::symlink_status(file, ec)))
+        return Result<FileStamp>::failure("The file is unavailable");
+    const auto size = fs::file_size(file, ec);
+    if (ec)
+        return Result<FileStamp>::failure("Could not read the file size", ec.message());
+    const auto time = fs::last_write_time(file, ec);
+    if (ec)
+        return Result<FileStamp>::failure("Could not read the file timestamp", ec.message());
+    return FileStamp {file, size, time};
+}
+
+Result<FileSource> inspectSource(const fs::path& file, bool recording = false)
+{
+    const auto dir = base::os::OpenDirectory::open(file.parent_path().string());
+    if (! dir)
+        return dir.error();
+    const auto main = stamp(file);
+    if (! main)
+        return main.error();
+    const auto extra = existingPair(file, sidecar(file), recording);
+    if (! extra)
+        return extra.error();
+    const auto companion = stamp(extra.value());
+    if (! companion)
+        return companion.error();
+    return FileSource {dir->identity(), main.value(), companion.value()};
+}
+
+Result<void> removePair(const fs::path& p, RelinkedProject* progress = nullptr)
+{
+    const auto extra = existingPair(p, sidecar(p));
+    if (! extra)
+        return extra.error();
     std::error_code ec;
     if (! fs::remove(p, ec) || ec)
         return Result<void>::failure("Could not remove " + p.filename().string(), ec.message());
-    if (const auto suffix = sidecar(p); ! suffix.empty())
-    {
-        const auto extra = pairOf(p, suffix);
-        std::error_code statusError;
-        if (fs::is_regular_file(fs::symlink_status(extra, statusError)))
-            fs::remove(extra, ec);
-        if (ec)
-            return Result<void>::failure("The file moved but its old sidecar could not be removed", ec.message());
-    }
+    if (progress)
+        ++progress->removed;
+    if (! extra->empty() && ! fs::remove(extra.value(), ec))
+        return Result<void>::failure("The file moved but its old sidecar could not be removed", ec.message());
     return base::os::syncDirectory(p.parent_path().string());
 }
 
@@ -333,9 +397,39 @@ bool rebind(std::vector<model::SampleRef>& samples, const lib::SampleRoots& root
     return changed;
 }
 
+Result<FileSource> inspectRecording(const fs::path& file)
+{
+    return inspectSource(file, true);
+}
+
+Result<bool> recordingNameFree(const fs::path& file)
+{
+    std::error_code ec;
+    const auto status = fs::symlink_status(file, ec);
+    if (status.type() != fs::file_type::not_found)
+        return ec ? Result<bool>::failure("Could not check the recording name", ec.message()) : Result<bool>(false);
+    const auto extra = existingPair(file, ".dat", true);
+    if (! extra)
+        return extra.error();
+    return extra->empty();
+}
+
 Result<References> references(const Catalog& catalog, std::span<const Change> changes)
 {
     References found;
+    for (const auto& change : changes)
+    {
+        if (change.target.empty()) // Trash checks its own stamp.
+            continue;
+        auto source = inspectSource(change.source);
+        if (! source)
+            return source.error();
+        const auto destination = base::os::OpenDirectory::open(change.target.parent_path().string());
+        if (! destination)
+            return destination.error();
+        found.sources.push_back(std::move(source).value());
+        found.destinations.push_back(destination->identity());
+    }
     if (std::none_of(changes.begin(), changes.end(), [](const Change& c) {
             return lib::isAudioFileName(c.source.filename().string());
         }))
@@ -395,18 +489,21 @@ Result<void> copy(const Change& change)
     if (change.source == change.target)
         return Result<void>::failure("Choose a different destination");
     const auto suffix = sidecar(change.source);
-    const auto extra = pairOf(change.source, suffix);
-    const bool paired = ! suffix.empty() && fs::is_regular_file(fs::symlink_status(extra, ec));
-    ec.clear();
-    if (! suffix.empty() && fs::exists(fs::symlink_status(pairOf(change.target, suffix), ec)))
+    const auto extra = existingPair(change.source, suffix);
+    if (! extra)
+        return extra.error();
+    const auto other = existingPair(change.target, suffix);
+    if (! other)
+        return other.error();
+    if (! other->empty())
         return Result<void>::failure("A sidecar already exists at the destination");
     const lib::FileOps ops({});
     const auto main = ops.copyAs(change.source, change.target);
     if (! main)
         return main.error();
-    if (paired)
+    if (! extra->empty())
     {
-        auto result = ops.copyAs(extra, pairOf(change.target, suffix));
+        auto result = ops.copyAs(extra.value(), pairOf(change.target, suffix));
         if (! result)
         {
             fs::remove(change.target, ec);
@@ -425,17 +522,34 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
     if (! current)
         return current.error();
     if (current.value() != confirmed || ! current.value().stock.empty() || ! current.value().recovery.empty())
-        return Result<void>::failure("Project references changed. Review the move again.");
-    std::vector<Change> copied;
-    for (const auto& c : changes)
+        return Result<void>::failure("Files or project references changed. Review the move again.");
+    if (changes.size() != confirmed.sources.size())
+        return Result<void>::failure("Missing move destination");
+    std::vector<FileSource> copied;
+    const auto unchanged = [](const FileSource& expected) {
+        const auto actual = inspectSource(expected.primary.path);
+        return actual && actual.value() == expected;
+    };
+    for (std::size_t i = 0; i < changes.size(); ++i)
     {
+        const auto& c = changes[i];
+        const auto& original = confirmed.sources[i];
+        if (! unchanged(original))
+            return Result<void>::failure("The file changed during review. Originals kept.");
         if (auto result = copy(c); ! result)
         {
             for (const auto& done : copied)
-                (void) removePair(done.target);
+                if (unchanged(done))
+                    (void) removePair(done.primary.path);
             return result;
         }
-        copied.push_back(c);
+        auto target = inspectSource(c.target);
+        if (! target || target->directory != confirmed.destinations[i] ||
+            target->primary.size != original.primary.size ||
+            target->companion.path.empty() != original.companion.path.empty() ||
+            target->companion.size != original.companion.size || ! unchanged(original))
+            return Result<void>::failure("Files changed during copying. Originals kept.");
+        copied.push_back(std::move(target).value());
     }
     const auto open = catalog.roots.bundle.empty() ? fs::path {} : normalized(catalog.roots.bundle);
     for (const auto& path : confirmed.native)
@@ -458,9 +572,13 @@ Result<void> relocate(const Catalog& catalog, std::span<const Change> changes, c
         if (! saved)
             return Result<void>::failure("Both file copies were kept because a project could not be saved");
     }
-    for (const auto& c : changes)
-        if (auto removed = removePair(c.source); ! removed)
+    for (std::size_t i = 0; i < changes.size(); ++i)
+    {
+        if (! unchanged(confirmed.sources[i]) || ! unchanged(copied[i]))
+            return Result<void>::failure("Files changed during the move. Remaining originals kept.");
+        if (auto removed = removePair(changes[i].source, relinked); ! removed)
             return removed.error();
+    }
     return {};
 }
 
@@ -469,16 +587,10 @@ Result<TrashSource> inspectTrashSource(const fs::path& root, const fs::path& fil
     using R = Result<TrashSource>;
     if (! safeOrigin(root, file))
         return R::failure("This file is outside its library location");
-    std::error_code ec;
-    if (! fs::is_regular_file(fs::symlink_status(file, ec)))
-        return R::failure("The file is unavailable");
-    const auto size = fs::file_size(file, ec);
-    if (ec)
-        return R::failure("Could not read the file size", ec.message());
-    const auto time = fs::last_write_time(file, ec);
-    if (ec)
-        return R::failure("Could not read the file timestamp", ec.message());
-    return TrashSource {root, file, size, time};
+    auto inspected = inspectSource(file);
+    if (! inspected)
+        return inspected.error();
+    return TrashSource {root, std::move(inspected).value()};
 }
 
 Result<void> trash(const fs::path& root, const fs::path& file)
@@ -490,7 +602,7 @@ Result<void> trash(const fs::path& root, const fs::path& file)
 Result<void> trash(const TrashSource& source)
 {
     const auto& root = source.root;
-    const auto& file = source.file;
+    const auto& file = source.files.primary.path;
     const auto unchanged = [&] {
         const auto current = inspectTrashSource(root, file);
         return current && current.value() == source;
