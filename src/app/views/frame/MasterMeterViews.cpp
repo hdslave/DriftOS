@@ -4,6 +4,8 @@
 //   meter.target, meter.ceiling, meter.time, meter.range, meter.hold, meter.measure
 //                      the page's knobs (gui/screens/mixer/MasterMeterParams.h), kept in the settings file; PEAK HOLD
 //                      and MEASURE reach the engine (MasterMeterField::HoldSeconds, PlayingOnly)
+//   meter.output       the signal they measure (MasterMeterField::Source); DRIFTNET is taken where NETWORK MASTER
+//                      (driftnet.master, POST DSI or PRE DSI) takes it. Not kept: a start measures MAIN OUT
 //   meter.source, meter.field, meter.zoom, meter.trail
 //                      STEREO IMAGE's own; SOURCE reaches the engine (ImageSource)
 //   meter.keepAlive    (command) the page is open (it sends one every 250 ms): the engine measures while they keep
@@ -20,6 +22,7 @@
 #include "app/SettingsValues.h"
 #include "app/UiRouter.h"
 #include "app/views/frame/FrameParts.h"
+#include "app/views/frame/MeterSources.h"
 #include "engine/Engine.h"
 #include "engine/mix/MasterMeter.h"
 #include "gui/screens/mixer/MasterMeterParams.h"
@@ -42,7 +45,9 @@ namespace
 using engine::mix::MasterMeterFeed;
 using engine::mix::MasterMeterField;
 using View = gui::screens::MasterMeterView;
+using gui::screens::MeterSignal;
 using ImageView = gui::screens::StereoImageView;
+using engine::mix::MeterSource;
 using engine::mix::StereoImage;
 using engine::mix::StereoImageFeed;
 static_assert(ImageView::kSignals == StereoImageFeed::kSignals);
@@ -69,8 +74,8 @@ public:
         for (std::size_t i = 0; i < params.size(); ++i)
         {
             values_[i] = params[i].defaultValue;
-            if (ctx_.settings == nullptr)
-                continue;
+            if (ctx_.settings == nullptr || params[i].session)
+                continue; // (and a key with another's value has none of its own)
             const auto t = ctx_.settings->text(params[i].key);
             float v = 0;
             if (! t.empty() && std::from_chars(t.data(), t.data() + t.size(), v).ec == std::errc {})
@@ -92,7 +97,7 @@ public:
         const float v = p.column.clamp(std::round(value));
         values_[static_cast<std::size_t>(i)] = v;
         ++changes_;
-        if (ctx_.settings != nullptr)
+        if (ctx_.settings != nullptr && ! p.session)
         {
             char buf[24];
             std::snprintf(buf, sizeof buf, "%g", static_cast<double>(v));
@@ -107,7 +112,7 @@ private:
         const auto params = gui::screens::meterParams();
         for (std::size_t i = 0; i < params.size(); ++i)
             if (params[i].key == key)
-                return static_cast<int>(i);
+                return params[i].same.empty() ? static_cast<int>(i) : index(params[i].same);
         return -1;
     }
     AppContext& ctx_;
@@ -155,6 +160,8 @@ struct MeterPart
             post(MasterMeterField::Active, 1.0f);
             post(MasterMeterField::HoldSeconds, gui::screens::meterHoldSeconds(values.get("meter.hold", 0)));
             post(MasterMeterField::PlayingOnly, values.get("meter.measure", 0) >= 0.5f ? 1.0f : 0.0f);
+            const auto output = gui::screens::meterOutput(values.get("meter.output", 0));
+            post(MasterMeterField::Source, static_cast<float>(meterSourceOf(output, ctx.settings)));
             const float source = values.get("meter.source", 0);
             post(MasterMeterField::ImageSource, static_cast<float>(gui::screens::meterSourceTap(source)));
             post(MasterMeterField::Image, picture ? 1.0f : 0.0f);
@@ -163,9 +170,10 @@ struct MeterPart
             running = true;
             pictured = picture;
         }
-        else if (! open && running)
+        else if (! open && (running || (ctx.engine->shownFeed().meter.active && nowMs - postedAt >= kRepeatMs)))
         {
-            post(MasterMeterField::Active, 0.0f);
+            post(MasterMeterField::Active, 0.0f); // again while the engine measures on: the stop was not taken
+            postedAt = nowMs;
             running = false;
         }
         auto& engine = ctx.engine->engine();
@@ -285,8 +293,15 @@ struct MeterPart
         constexpr float kAudible = 1e-4f; // −80 dBFS: quieter, a difference means nothing
         view.filterDeltaValid = view.filter == View::Filter::Master && pre > kAudible && post > 1e-6f;
         view.filterDeltaDb = view.filterDeltaValid ? 20.0f * std::log10(post / pre) : 0.0f;
-        view.outputDeltaValid = post > kAudible && out > 1e-6f;
-        view.outputDeltaDb = view.outputDeltaValid ? 20.0f * std::log10(out / post) : 0.0f;
+        const auto source = static_cast<MeterSource>(m.source);
+        const auto named = meterSignalOf(source);
+        view.output = named.signal;
+        view.outputTrack = named.track;
+        view.outputPre = source == MeterSource::DriftNetPre;
+        // Against the point of the master it comes from or goes to; the inputs meet it nowhere.
+        const float beside = view.outputPre || view.output == MeterSignal::Track ? pre : post;
+        view.outputDeltaValid = view.output != MeterSignal::ExtIn && beside > kAudible && out > 1e-6f;
+        view.outputDeltaDb = view.outputDeltaValid ? 20.0f * std::log10(out / beside) : 0.0f;
         view.programSeconds = static_cast<double>(m.steps) * kStepSeconds;
         ++view.serial; // the level meters move every frame
     }
@@ -296,6 +311,8 @@ struct MeterPart
         image.live = m.active && i.active;
         image.accumulating = m.accumulating;
         image.paused = m.paused;
+        image.output = view.output;
+        image.outputTrack = view.outputTrack;
         image.tap = i.active ? i.tap : gui::screens::meterSourceTap(values.get("meter.source", 0));
         for (int s = 0; s < ImageView::kSignals; ++s)
         {

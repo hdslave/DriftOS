@@ -5,6 +5,8 @@
 
 #include "dsp/Vec.h"
 
+#include <algorithm>
+
 namespace fx
 {
 namespace mix
@@ -262,7 +264,7 @@ void FxShell::prepare(EffectBase* effect, const ShellPolicy& policy, double samp
                       float* scratchR, int paramCount) noexcept
 {
     effect_ = effect;
-    paramCount_ = paramCount;
+    paramCount_ = std::clamp(paramCount, 0, base::kEffectKnobs);
     policy_ = policy;
     law_ = mixLawFor(policy.mixLaw);
     kind_ = kind;
@@ -272,7 +274,7 @@ void FxShell::prepare(EffectBase* effect, const ShellPolicy& policy, double samp
     cr_ = scratchR;
     for (auto& p : params_)
         p = 0.0f;
-    static_assert(base::kEffectKnobs <= 32);
+    static_assert(base::kEffectKnobs <= 64);
     paramSet_ = optionSet_ = 0;
     clearPending_ = everActivated_ = false;
     dry_ = 1.0f;
@@ -356,8 +358,7 @@ void FxShell::updateMix() noexcept // slot 26
 
 void FxShell::sendState() noexcept // FX-056: the full current parameter set on every activation
 {
-    for (int k = 0; k < paramCount_; ++k)
-        effect_->setParam(k, params_[k]);
+    effect_->restoreParams({params_, static_cast<std::size_t>(paramCount_)});
     for (int i = 0; i < kMaxOptions; ++i)
         if ((optionSet_ >> i) & 1u)
             effect_->setOption(i, options_[i]);
@@ -390,7 +391,9 @@ void FxShell::activate(bool honourSkip) noexcept
     }
     hpfCur_ = hpfReq_;
     hpf_.zero();
-    hpf_.setCutoff(hpfFc_);
+    // Both gates start closed when disabled. post() sets the cutoff on any later opening.
+    if (hpfCur_)
+        hpf_.setCutoff(hpfFc_);
     gateA_.setNow(hpfCur_);
     gateB_.setNow(hpfCur_);
     effect_->reset(); // slot 27
@@ -434,7 +437,7 @@ void FxShell::setParam(int k, float v) noexcept
     if (k < 0 || k >= paramCount_)
         return;
     v = v >= 0.0f ? (v <= 1.0f ? v : 1.0f) : 0.0f; // FX-057; NaN → 0
-    const auto bit = std::uint32_t{1} << k;
+    const auto bit = std::uint64_t{1} << k;
     if ((paramSet_ & bit) != 0 && params_[k] == v)
         return; // same heard value: don't repeat effect-specific coefficient work
     params_[k] = v;
@@ -544,8 +547,14 @@ bool FxShell::process(float* left, float* right, const ProcessContext& ctx) noex
         gate_.c4 = wet_;
         return true;
     }
-    dsp::vec::copy(cl_, left, base::kBlockFrames);
-    dsp::vec::copy(cr_, right, base::kBlockFrames);
+    // The processor owns separate scratch. Copy both fixed-size blocks
+    // directly so the first insert fade also stays out of libc.
+    static_assert(base::kBlockFrames % 4 == 0);
+    for (int i = 0; i < base::kBlockFrames; i += 4)
+    {
+        base::simd::F32x4::load(left + i).store(cl_ + i);
+        base::simd::F32x4::load(right + i).store(cr_ + i);
+    }
     if (gate_.in.ramping() || gate_.in.current() != 1.0f)
         gate_.in.apply(cl_ + i0, cr_ + i0, n);
     effect_->process(cl_, cr_, ctx);       // slot 25: 64 frames, wet only

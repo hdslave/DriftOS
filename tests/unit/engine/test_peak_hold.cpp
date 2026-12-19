@@ -4,6 +4,7 @@
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/mix/PeakCarry.h"
 #include "engine/mix/PeakHold.h"
 
 #include "base/rt/RealtimeContract.h"
@@ -152,6 +153,97 @@ TEST_CASE("peak hold: the engine's UI feed holds a peak after the period's peak 
     CHECK(e->uiFeed().peakHold[0][0] == Catch::Approx(held).epsilon(0.05)); // … the readout holds it
     run(2.5); // 4 s after: 2 s held, then 2 s × 20 dB/s ≈ −40 dB
     CHECK(e->uiFeed().peakHold[0][0] < held * 0.02f);
+    b.reset();
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+TEST_CASE("peak carry: every peak is in the next snapshot the UI takes, and in no later one", "[peakhold]")
+{
+    engine::mix::PeakCarry<2> carry;
+    carry.setSampleRate(44100.0);
+    std::uint32_t seed = 4242u;
+    const auto random = [&seed]
+    {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
+    bool taken = false;
+    float highest = 0.0f;
+    int looks = 0;
+    for (int period = 0; period < 20000; ++period)
+    {
+        const float in = random() * random();
+        float peak[2][2] {{in, 0.5f * in}, {0.0f, 0.0f}};
+        carry.period(peak, taken, 64);
+        highest = taken ? in : std::max(highest, in);
+        REQUIRE(peak[0][0] == highest); // since the last look, the period after it first
+        REQUIRE(peak[0][1] == 0.5f * highest);
+        REQUIRE(peak[1][0] == 0.0f);
+        taken = period % 11 == 10; // 16 ms of 64-frame periods
+        looks += taken ? 1 : 0;
+    }
+    CHECK(looks > 1800);
+    // Nobody looks for longer than a quarter of a second: the sound of then is forgotten.
+    float loud[2][2] {{0.9f, 0.9f}, {0.9f, 0.9f}};
+    carry.period(loud, true, 64);
+    for (int i = 0; i < 11025 / 64 + 2; ++i)
+    {
+        float quiet[2][2] {{0.1f, 0.1f}, {0.1f, 0.1f}};
+        carry.period(quiet, false, 64);
+        loud[0][0] = quiet[0][0];
+    }
+    CHECK(loud[0][0] == 0.1f);
+}
+
+TEST_CASE("peak carry: the engine's bars miss no peak between two UI frames", "[peakhold]")
+{
+    auto e = std::make_unique<engine::Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto b = std::make_unique<engine::bridge::EngineBridge>(*e);
+    auto* buf = dsp::allocateSampleBuffer(44100, 2, 44100.0);
+    for (int c = 0; c < 2; ++c) // a click every 2000 frames, each its own height, silence between them
+        for (int i = 0; i < 44100; ++i)
+            dsp::writableChannel(buf, c)[i] = i % 2000 == 900 ? 0.2f + 0.03f * static_cast<float>(i / 2000) : 0.0f;
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    b->installSample(0, 0, buf);
+    b->setParam(params::ParamId::PlaybackLoop, scope, 1.0f);
+    std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
+    std::array<float*, engine::Engine::kOutputs> out {};
+    for (int c = 0; c < engine::Engine::kOutputs; ++c)
+        out[static_cast<std::size_t>(c)] = bufs[static_cast<std::size_t>(c)].data();
+    const auto block = [&]
+    {
+        engine::AudioIO io;
+        io.out = out.data();
+        io.numOut = engine::Engine::kOutputs;
+        io.frames = engine::kBlockFrames; // the unit's period
+        base::rt::ScopedRealtimeThread rt;
+        e->process(io);
+        float peak = 0.0f;
+        for (const float x : bufs[0])
+            peak = std::max(peak, std::abs(x));
+        return peak;
+    };
+    engine::notes::LiveNote n;
+    n.velocity = 127;
+    b->postNote(n);
+    float heard = 0.0f, missed = 0.0f;
+    int clicks = 0;
+    for (int period = 1; period <= 6000; ++period)
+    {
+        heard = std::max(heard, block());
+        if (period % 11 != 0)
+            continue;
+        const auto feed = e->uiFeed(); // a UI frame
+        e->peaksTaken(feed);
+        const float shown = feed.peak[engine::mix::kMeterMaster][0];
+        clicks += heard > 0.1f ? 1 : 0;
+        missed = std::max(missed, std::abs(shown - heard));
+        heard = 0.0f;
+    }
+    CHECK(clicks > 100);
+    CHECK(missed < 1e-4f);
     b.reset();
     e.reset();
     dsp::freeSampleBuffer(buf);

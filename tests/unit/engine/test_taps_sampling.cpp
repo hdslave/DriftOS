@@ -288,6 +288,37 @@ TEST_CASE("taps.sampling: SOURCE RESAMPLE captures the tap exactly; LINE IN L is
     CHECK(rig.st->source() == model::input::kCodeLineL);
 }
 
+TEST_CASE("taps.sampling: the input meter shows what is recorded, and loses no block", "[engine][taps]")
+{
+    Rig rig;
+    int block = 0;
+    rig.input = [&block](std::int64_t, float& l, float& r) // loud in one block of eleven
+    {
+        l = block == 3 ? 0.5f : 0.01f;
+        r = block == 7 ? -0.25f : 0.01f;
+    };
+    const auto& status = rig.hub->status;
+    for (block = 0; block < 11; ++block)
+        rig.step();
+    const auto shown = status.takePeaks();
+    CHECK(shown[0] == 0.5f);
+    CHECK(shown[1] == 0.25f);
+    CHECK(status.takePeaks() == std::array<float, 2> {}); // taken once
+    rig.step();
+    CHECK(status.takePeaks() == std::array {0.01f, 0.01f});
+    // RESAMPLE records the master's tap: the meter reads it, not LINE IN, and OVER is what a 16-bit take cuts off.
+    rig.st->setSource(kSourceResample);
+    rig.tap = rig.tapL.data();
+    rig.tapL.fill(0.7f);
+    rig.step();
+    CHECK(status.takePeaks() == std::array {0.7f, 0.7f});
+    const auto clips = status.clips.load();
+    rig.tapL[20] = 1.5f;
+    rig.step();
+    CHECK(status.takePeaks()[0] == 1.5f);
+    CHECK(status.clips.load() == clips + 1);
+}
+
 TEST_CASE("taps.sampling: a missing input records silence; the meters read the post-limiter input", "[engine][taps]")
 {
     Rig rig;

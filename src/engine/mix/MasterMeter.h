@@ -5,7 +5,11 @@
 //                meter shows the same point)
 //   PostFilter   after the analog filter's MASTER point (the return of the loop, or the driven signal without one); the
 //                same as PreFilter when the filter is off or used elsewhere (a track, or OUT 1-2 in 8CH)
-//   Output       MAIN OUT as it goes to the device (step 13: after the output trim, the MAIN OUT level and mute-all)
+//   Output       the signal METER picks (MeterSource), at step 13. MAIN OUT as it goes to the device (after the output
+//                trim, the MAIN OUT level and mute-all) unless the page asks for another: the master DriftNet sends (the
+//                master after the analog filter, or before it, with mute-all but without MAIN OUT's trim and level), a
+//                track after its fader, or the unit's external inputs as they come in. Another signal starts the
+//                measurement anew, as RESET does.
 //
 // Per tap and channel: a peak (instant rise, 20 dB/s fall: no transient is lost between two UI frames), a held peak
 // (2 s, then the same fall), the RMS (300 ms exponential), the highest sample since RESET and a 2 s clip latch (a sample
@@ -23,6 +27,7 @@
 // (setField from the bridge's ControlId::MasterMeter, the taps from Engine's steps 11 and 13, publish at the period).
 #pragma once
 
+#include "base/Limits.h"
 #include "dsp/Loudness.h"
 #include "engine/mix/StereoImage.h"
 
@@ -41,6 +46,17 @@ enum class MeterTap : std::uint8_t
 };
 inline constexpr int kMeterTaps = static_cast<int>(MeterTap::Count);
 
+// What the Output tap measures. Tracks: Track1 + t (t = 0 … 15).
+enum class MeterSource : std::uint8_t
+{
+    MainOut,
+    DriftNetPost, // DriftNet's master channel with NETWORK MASTER at POST DSI
+    DriftNetPre,  // … at PRE DSI
+    ExtIn,
+    Track1
+};
+inline constexpr int kMeterSources = static_cast<int>(MeterSource::Track1) + base::kTracks;
+
 enum class MasterMeterField : std::uint8_t
 {
     Active,      // value ≥ 0.5: measure (the page is open); a start clears the live windows, not the program values
@@ -51,6 +67,7 @@ enum class MasterMeterField : std::uint8_t
                  // at least 2 s
     Image,       // value ≥ 0.5: STEREO IMAGE is open (measured only while Active too)
     ImageSource, // value = the MeterTap it looks at
+    Source,      // value = the MeterSource of the Output tap
     Count
 };
 
@@ -69,6 +86,7 @@ struct MasterMeterFeed
     bool active = false, accumulating = false, paused = false, playingOnly = false;
     MeterFilterPoint filterPoint = MeterFilterPoint::Off;
     std::int8_t filterTrack = -1;
+    std::uint8_t source = 0; // MeterSource
     // Linear (1.0 = 0 dBFS).
     float peak[kMeterTaps][2] {}, hold[kMeterTaps][2] {}, rms[kMeterTaps][2] {}, max[kMeterTaps][2] {};
     std::uint8_t clip = 0; // bit 2 · tap + channel: a sample at or over full scale in the last 2 s
@@ -102,6 +120,7 @@ public:
     void prepare(double sampleRate); // message thread
     void setField(MasterMeterField f, float v) noexcept;
     bool active() const noexcept { return active_; }
+    MeterSource source() const noexcept { return static_cast<MeterSource>(s_.source); } // Engine feeds output() it
 
     // One engine block of `frames` frames at a tap (null = silence there). Output last: it closes the block
     // (`playing`: the transport plays, for PlayingOnly).
@@ -120,6 +139,7 @@ private:
         int holdAge = 0, clipLeft = 0;
     };
     void start() noexcept;   // Active on: live windows and filters from silence
+    void setSource(int source) noexcept;
     void clearProgram() noexcept;
     void ballistics(Ballistics& b, int frames, float blockPeak, double sumSq) noexcept;
     void setHold(double seconds) noexcept;

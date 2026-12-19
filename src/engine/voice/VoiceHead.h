@@ -16,6 +16,7 @@
 #pragma once
 
 #include "dsp/SampleBuffer.h"
+#include "engine/Block.h"
 #include "engine/voice/InterpKernels.h"
 #include "engine/voice/Interpolators.h"
 #include "engine/voice/PlaybackParams.h"
@@ -78,9 +79,22 @@ void fadeHead(Head& h, int frames) noexcept;
 // On failure leave the cursor unchanged for normal block rendering.
 bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, float* const converted[2]) noexcept;
 
+// One immutable sample read shared by layered tracks within a single render job.
+// Only full, contiguous reads qualify. The tone history, gain, envelopes and
+// fades always belong to the individual voice. Never retain this across jobs.
+struct LayerRead
+{
+    const SampleBuffer* buffer = nullptr;
+    Fixed pos = 0, step = 0;
+    bool stock = false;
+    InterpolatorKind interp = InterpolatorKind::Hermite4;
+    StereoBlock raw;
+};
+
 // Renders n ≤ 64 frames of `h` (pre-gain) into out[0], out[1] (mono buffers are copied to out[1]); frames after the
 // region end are zero. `scratch` (2 × 64 floats) holds the seam's second read. Does not apply the gain.
-void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) noexcept;
+void renderHead(Head& h, float* const out[2], int n, float* const scratch[2],
+                LayerRead* layer = nullptr) noexcept;
 
 // Moves `h` n frames on without reading (the GRAIN note's play position: loop wrap, region end): the frames played
 // before a non-looping region's end (n while it loops); `finished` as renderHead sets it.

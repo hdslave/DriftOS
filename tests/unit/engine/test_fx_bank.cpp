@@ -4,6 +4,7 @@
 // aborts the test (APP_RT_CHECKS).
 #include "unit/engine/FxBankTestUtil.h"
 
+#include "base/TranceGatePattern.h"
 #include "base/rt/RealtimeContract.h"
 #include "dsp/GainLaw.h"
 #include "engine/voice/stretch/StretchGovernor.h"
@@ -776,13 +777,32 @@ TEST_CASE("fx.bank: second STOP fades out, clears the effects and fades back in 
     FxMeterFeed feed;
     bank.setMeteredSlot(kMasterSlot);
     b = in;
+    for (float& x : b.r) // each channel has its own bar
+        x *= 0.5f;
     bank.processMaster(b.l, b.r);
     bank.publish(feed);
     CHECK(feed.meteredSlot == kMasterSlot);
-    CHECK(feed.outPeak > feed.inPeak);
+    const auto near = [](float x, float y) { return std::fabs(x - y) < 1e-3f; }; // the fade is landing still
+    CHECK(near(feed.inPeak[0], 0.5f));
+    CHECK(near(feed.inPeak[1], 0.25f));
+    CHECK(near(feed.outPeak[0], 1.0f));
+    CHECK(near(feed.outPeak[1], 0.5f));
     CHECK(feed.running[kMasterSlot]);
     CHECK(feed.current[kMasterSlot] == 0);
     CHECK(feed.current[kSendSlot] == -1);
+    // A period of several blocks shows the highest of them, and one in which the slot did not run nothing.
+    for (const float level : {0.1f, 0.4f, 0.2f})
+    {
+        b.fill(level, 0.5f * level);
+        bank.processMaster(b.l, b.r);
+    }
+    bank.publish(feed);
+    CHECK(near(feed.inPeak[0], 0.4f));
+    CHECK(near(feed.inPeak[1], 0.2f));
+    CHECK(near(feed.outPeak[0], 0.8f));
+    bank.publish(feed);
+    CHECK(feed.inPeak[0] == 0.0f);
+    CHECK(feed.outPeak[0] == 0.0f);
 }
 
 TEST_CASE("fx.bank: FX3, SEND and MASTER run the new effects on their own signals", "[fx][bank]")
@@ -869,4 +889,66 @@ TEST_CASE("fx.bank: publishInserts reports what a track's inserts hear: the knob
     bank.publishInserts(-1, live); // no track: nothing
     CHECK(live.track == -1);
     CHECK(live.moved[1] == 0);
+}
+
+TEST_CASE("TRANCE GATE returns straight to the stored clock and glides the depth", "[engine][fx][bank][trancegate]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const auto types = bank.types(SlotKind::Insert);
+    model::EffectSlot device;
+    device.type = model::EffectType::TranceGate;
+    device.params = {1, 1, 1, 0, 0, 1};
+    device.type1 = 1;
+    device.shiftParams = std::array<double, base::kKnobs>{0, 0, 0, 1, 0, 0};
+    const auto settings = settingsOf(device, SlotKind::Insert, types);
+    REQUIRE(settings.type >= 0);
+    FxSlotState scene;
+    const int index = insertSlot(0, 0);
+    scene.slot[index] = settings;
+    scene.slot[kSendSlot] = settingsOf(device, SlotKind::Send, bank.types(SlotKind::Send));
+    scene.slot[kMasterSlot] = settingsOf(device, SlotKind::Master, bank.types(SlotKind::Master));
+    bank.applyScene(scene);
+    Block in, out, send, master;
+    in.fill(0.5f, -0.5f);
+    for (int i = 0; i < 12; ++i)
+    {
+        bank.beginBlock(banktest::context(44100, 120, true), false);
+        out = in;
+        bank.processInsert(0, out.l, out.r);
+        send = in;
+        master = in;
+        REQUIRE(bank.processSend(send.l, send.r));
+        bank.processMaster(master.l, master.r);
+    }
+    CHECK(send.l[10] == 0);
+    CHECK(send.r[10] == in.r[10]);
+    CHECK(master.l[10] == 0);
+    CHECK(master.r[10] == in.r[10]);
+    CHECK(out.l[10] == 0); // step 1
+    CHECK(out.r[10] == in.r[10]); // R +1 reads step 16
+
+    // The display polls after several audio blocks. Both cursors must wrap
+    // together even when the first block showed the higher step number.
+    bank.setMeteredSlot(index);
+    for (double ppq : {15.0 / 16, 1.0})
+    {
+        auto ctx = banktest::context(44100, 120, true);
+        ctx.ppqStart = ppq;
+        bank.beginBlock(ctx, false);
+        out = in;
+        bank.processInsert(0, out.l, out.r);
+    }
+    FxMeterFeed feed;
+    bank.publish(feed);
+    const auto heads = base::trance::playheads(feed.telemetry[1]);
+    CHECK(heads.left == 0);
+    CHECK(heads.right == 15);
+    CHECK(base::trance::playheads(0).left == -1);
+    FxStepLocks locks;
+    locks.type[0] = settings.type;
+    locks.mask[0] = 0x23; // division, length, depth to zero
+    bank.applyStepLocks(0, locks);
+    bank.applyStepLocks(0, {});
+    CHECK(bank.glideMask(index) == 0x20);
 }

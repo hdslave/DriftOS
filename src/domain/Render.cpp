@@ -584,8 +584,8 @@ std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const fl
             put32(b, u);
             return;
         }
-        const double full = bytes == 2 ? 32767.0 : 8388607.0;
-        const auto q = static_cast<std::int32_t>(std::lround(std::clamp(x, -1.0, 1.0) * full));
+        const double full = bytes == 2 ? 32768.0 : 8388608.0; // as the readers divide: a sample at unity comes back
+        const auto q = static_cast<std::int32_t>(std::min(std::round(std::clamp(x, -1.0, 1.0) * full), full - 1));
         const auto u = static_cast<std::uint32_t>(q);
         b.push_back(static_cast<std::byte>(u & 0xFFu));
         b.push_back(static_cast<std::byte>((u >> 8) & 0xFFu));

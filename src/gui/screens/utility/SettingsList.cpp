@@ -286,7 +286,8 @@ constexpr RowSpec kInternalAudio[] = {
 };
 constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInternalAudio, true};
 constexpr RowSpec kDriftNet[] = {
-    {kValue, "DriftNet 16 TRACKS", "driftnet.mode"},
+    {kValue, "PROTOCOL", "driftnet.transport"},
+    {kValue, "SEND 16 TRACKS", "driftnet.mode"},
     {kInfo, "DESTINATION", {}, {}, "driftnet.status"},
     {kValue, "STEREO BUSES", "driftnet.buses"},
     {kValue, "STEREO TRACKS", "driftnet.stereo"},
@@ -510,6 +511,9 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
         std::vector<SettingsRow> rows;
         for (const auto& spec : s.rows)
         {
+            if ((spec.binds == "driftnet.buses" || spec.binds == "driftnet.stereo") &&
+                values.get("driftnet.transport", 0) >= 0.5f)
+                continue; // VBAN always carries stereo tracks, master and buses.
             if (startsWith(spec.binds, "driftnet.ip") && view != nullptr &&
                 (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 0.5f))
                 continue; // edit a complete destination only while the route is off

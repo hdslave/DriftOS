@@ -36,6 +36,10 @@
 #include <cstdint>
 #include <utility>
 
+namespace engine::voice
+{
+struct LayerRead;
+}
 namespace engine::sources
 {
 class SourceBank;
@@ -91,7 +95,7 @@ public:
     // One block of step 9 (b.inputs: the post-limiter input channels; the hooks: FxSlotBank::fillHooks).
     void process(BlockBuffers& b, const Hooks& hooks) noexcept;
     // One track (process() calls it; public for the benches).
-    void renderTrack(int track) noexcept;
+    void renderTrack(int track, voice::LayerRead* layer = nullptr) noexcept;
     // false = every track goes through the crossfader on its own (the reference a test compares the pairs with).
     void setPairTracks(bool on) noexcept { pairTracks_ = on; }
     static std::uint32_t helperPart(std::uint32_t busy, std::uint32_t allowed) noexcept;
@@ -131,7 +135,7 @@ private:
     static void job(void* self, std::uint32_t mask) noexcept;
     static void itemJob(void* self, std::uint32_t items) noexcept; // ForkJoin::share's bits: itemTrack_ positions
     void renderPaired(std::uint32_t mask) noexcept;
-    bool renderSource(std::size_t track) noexcept;
+    bool renderSource(std::size_t track, voice::LayerRead* layer) noexcept;
     // A hosted instrument (or the tail of one), a PLUGIN track or a hosted insert: such a track renders on the audio
     // thread in every partition, so a plug-in's process-wide state is never used from two cores at once.
     bool hostsPlugin(int track) noexcept;

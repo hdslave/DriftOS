@@ -32,7 +32,8 @@ struct RenderStatus
     bool failed = false;        // the last batch stopped on an error (error says why)
     std::uint32_t finished = 0; // +1 when a batch ends (any way)
     std::string error, lastFile;
-    double peakDb = -120;       // REN-020 analysis of the last file: its peak (after NORMALIZE)
+    double peakDb = -120;       // REN-020 analysis: the highest peak in the files (after NORMALIZE)
+    double clippedDb = 0;       // how far an integer file's signal went over 0 dBFS and was cut off (0 = not)
     double bars = 0, bpm = 0;   // REN-021: the last file's length in bars and its tempo
 };
 

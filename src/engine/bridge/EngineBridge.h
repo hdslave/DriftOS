@@ -28,6 +28,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace dsp
 {
@@ -101,7 +102,8 @@ public:
     // Frees what the engine retired ≥ 2 blocks ago (and services the FX instances, D7). Returns the number freed.
     std::size_t collect();
     // D7: an instance of `type` for FX `slot` unless the slot holds one or one is on its way. False = not sent.
-    bool prefetchFx(int slot, int type);
+    // Initial values, if available, are consumed here only. Activation still replays the live slot.
+    bool prefetchFx(int slot, int type, std::span<const float> initial = {});
     // D7: prefetchFx for every slot of a scene's FX (before its install or a switch to it). Returns the number sent.
     int prefetchFxScene(const fxbank::FxSlotState& scene);
     // D7: posts the instances the slots wait for, and the RING spares the insert slots ask for (fx/FxProcessor.h
@@ -185,7 +187,6 @@ private:
     std::array<FxSent, fxbank::kFxSlots> fxSent_ {};
     std::array<std::uint64_t, fxbank::kFxSlots> fxPosted_ {};               // message thread
     std::array<std::atomic<std::uint64_t>, fxbank::kFxSlots> fxHandled_ {}; // audio thread writes
-    bool sendFx(int slot, int type);
     // RING spares, as for the instances; resent sooner (a spare that a type change made useless is not adopted).
     static constexpr std::uint64_t kSpareResendBlocks = 64;
     std::array<FxSent, fxbank::kInsertSlots> spareSent_ {};

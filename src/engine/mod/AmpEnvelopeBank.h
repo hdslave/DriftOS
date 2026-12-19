@@ -147,6 +147,8 @@ public:
     // One block: writes the 64 gains (advancing the envelope), or multiplies l and r in place by them.
     void renderGain(int lane, float* gain) noexcept;
     void process(int lane, float* l, float* r) noexcept;
+    // Consume a held block for a caller that applies the gain itself. On failure nothing advances.
+    bool takeConstantGain(int lane, float& gain) noexcept;
     std::int32_t noteId(int lane) const noexcept { return lanes_[static_cast<std::size_t>(lane)].noteId; }
     // Track exchange (Engine::exchangeTracks): lanes a and b swap everything, segment state, parameters,
     // modulation and queued events, so each envelope goes on where it was on the other lane.

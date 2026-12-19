@@ -246,31 +246,32 @@ Stock has no rhythm generator. GENERATE builds a rhythm for one track from three
 
 *Screenshot.* The DEVICE CHAIN on TRACK MENU. The dimmed name and amber outline show that LO-FI is bypassed.
 
-### Seventeen more effects
+### Eighteen more effects
 
-Six places need something to fill them. DriftOS adds seventeen effects to the stock set.
+Six places need something to fill them. DriftOS adds eighteen effects to the stock set.
 
-<img src="img/fx-wall.svg" alt="A wall of seventeen effect icons that light in a wave: Channel EQ, Transient, Tape Echo, Limiter, Ring Mod, Tremolo, Auto Pan, Auto Wah, Param EQ, Plate Reverb, Stereo Imager, Freq Shifter, Resonator, Ping Pong Delay, Vintage Pitch, Reverse Reverb and Analog Filter Ctrl." width="100%">
+<img src="img/fx-wall.svg" alt="A wall of eighteen effect icons that light in a wave: Channel EQ, Transient, Tape Echo, Limiter, Ring Mod, Tremolo, Auto Pan, Auto Wah, Param EQ, Plate Reverb, Stereo Imager, Freq Shifter, Resonator, Ping Pong Delay, Vintage Pitch, Reverse Reverb, Trance Gate and Analog Filter Ctrl." width="100%">
 
 *Illustration.* Drawn with DriftOS's own effect icons.
 
 <img src="img/shot-select-fx-groups.webp" alt="The SELECT FX window for device 1 of track 1. Three cards read STOCK, 11 EFFECTS; NEW, 17 EFFECTS, ticked because the device holds one of them; and PLUGIN." width="100%">
 
-*Screenshot.* SELECT FX opens on its three groups. NEW holds 17 effects.
+*Screenshot.* SELECT FX opens on its three groups. Open NEW for the extra effects. This screenshot predates TRANCE GATE.
 
 <img src="img/shot-select-fx.webp" alt="The NEW group of SELECT FX, page 1 of 2: NONE, CHANNEL EQ, PARAM EQ, ANALOG FILTER CTRL, AUTO PAN, AUTO WAH, FREQ SHIFTER, LIMITER, PING PONG DELAY, PLATE REVERB, RESONATOR, REVERSE REVERB, RING MOD, STEREO IMAGER and TAPE ECHO, which is ticked. BACK and the page arrows sit at the foot." width="100%">
 
-*Screenshot.* Page 1 of NEW: the EQs first, then A to Z. TRANSIENT, TREMOLO and VINTAGE PITCH are on page 2.
+*Screenshot.* Page 1 of NEW: the EQs first, then A to Z. TRANCE GATE, TRANSIENT, TREMOLO and VINTAGE PITCH are on page 2.
 
 <img src="img/shot-device-chain.webp" alt="The DEVICE CHAIN editor for track 1. A row of buttons reads TRACK, SEND, MASTER, MOVE left, MOVE right, FX and DEL. The chain reads 1 TAPE ECHO, 2 LO-FI, 3 PLATE REVERB, 4 LIMITER, then + ADD. TAPE ECHO is selected. Below a SYNC button, a graph shows its echoes fading. Six drawn knobs sit under the graph, above six readouts: DIV 1/8D, FEEDBACK 44, TONE 60, DRIVE 30, FLUTTER 30 and MIX RATIO 30 %." width="100%">
 
-*Screenshot.* The rack editor with TAPE ECHO selected, one of the seventeen. TRACK, SEND and MASTER switch between the racks, and + ADD follows the last device. In SP-16 CLASSIC the six knobs are drawn above their readouts.
+*Screenshot.* The rack editor with TAPE ECHO selected, one of the eighteen. TRACK, SEND and MASTER switch between the racks, and + ADD follows the last device. In SP-16 CLASSIC the six knobs are drawn above their readouts.
 
 **Also new**
 
-- **Seventeen effects stock does not have.** From TAPE ECHO and PLATE REVERB to RING MOD and REVERSE REVERB. The stock effects are all still there.
+- **Eighteen effects stock does not have.** From TAPE ECHO and PLATE REVERB to RING MOD and REVERSE REVERB. The stock effects are all still there.
+- **TRANCE GATE.** Drag across the grid to set step levels. Tap the numbers to clear steps. Try Classic Sixteenths for a tight pulse, Stereo Switch for alternating channels or Sidechain Swell for a dip on every beat. For deeper accents, load Wide Pulse. Switch MODE to SOFT GATE to bring up the quieter steps.
 - **REVERSE REVERB.** Its reflections swell up to the set TIME, 80 to 1200 ms after the sound, then stop, like a reverb played backwards. Knobs: TIME, SHAPE, TONE, WIDTH and MIX RATIO.
-- **SELECT FX in three groups.** STOCK holds the eleven recreations of the SP-16's own effects, NEW holds the seventeen DriftOS adds, and PLUGIN opens the effect plug-in picker. Each card says how many it holds.
+- **SELECT FX in three groups.** STOCK holds the eleven recreations of the SP-16's own effects, NEW holds the eighteen DriftOS adds, and PLUGIN opens the effect plug-in picker. Each card says how many it holds.
 - **Two more for XY FX.** FREQ SHIFTER and RESONATOR are also in XY FX.
 - **XY FX on chosen tracks.** In XY FX › TRACKS, tap pads to put a group of tracks through the effect, then press DONE. LIMIT, ON by default, keeps the effect's wet signal under −0.3 dBFS.
 - **ANALOG FILTER CTRL.** Puts the SP-16's analog filter on a track's LFO and step locks: HP CUTOFF, DRIVE and ACTIVE.
@@ -352,19 +353,21 @@ To use it for all <kbd>MASTER TEMPO</kbd> tracks, set <kbd>UTILITY</kbd> › <kb
 
 ### Chop
 
-CHOP cuts a long recording into slices. Open it from FILES or BROWSE. LOAD TO TRACK joins the exported slices into one sample and replaces the sample on the chosen track. Play the slices in SLICE pad mode. MAKE KIT assigns the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
+**From a file.** Open <kbd>CHOP</kbd> from FILES or BROWSE and choose how to cut. <kbd>CHOP IN PLACE ON TRACK</kbd> loads the original file and adds its slices to the chosen SAMPLE track. For processed slices, use <kbd>EXPORT TO SAMPLES</kbd>. Set <kbd>AFTER EXPORT</kbd> to <kbd>LOAD TO TRACK</kbd> to join the exports into one sliced sample on the chosen track, or <kbd>MAKE KIT</kbd> to assign the first sixteen exports to tracks 1 to 16, skipping tracks that are set to anything other than SAMPLE.
 
 <img src="img/chop.svg" alt="A waveform is cut into sixteen coloured slices. Sixteen pads below carry the same colours and flash in order as each slice plays." width="100%">
 
 *Illustration.* The colours here are for show. On the instrument you choose each slice's PAD COLOR, or let AUTO cycle them.
 
-<img src="img/shot-chop.webp" alt="The CHOP list open over BROWSE. Its rows read CUT MODE EQUAL, EQUAL PARTS 16, SOURCE / GRID BPM 120, BEATS PER SLICE 1, FIRST CUT (SECONDS) 0, TRANSIENT SENSITIVITY 50, MANUAL CUT TIMES, ZERO SNAP OFF, NORMALIZE EACH SLICE OFF, EXPORT TO SAMPLES, EDIT SLICES, AFTER EXPORT FILES ONLY and DESTINATION TRACK 1." width="100%">
+<img src="img/shot-chop.webp" alt="The CHOP menu in BROWSE, set to 16 equal slices with ZERO SNAP on. CHOP IN PLACE ON TRACK is below DESTINATION TRACK 1." width="100%">
 
-*Screenshot.* CHOP, opened from BROWSE › SAMPLE ACTIONS › OPEN IN CHOP. CUT MODE chooses how to cut. AFTER EXPORT chooses FILES ONLY, LOAD TO TRACK or MAKE KIT.
+*Screenshot.* BROWSE › SAMPLE ACTIONS › OPEN IN CHOP, with 16 equal slices ready to put on a track or export.
 
-<img src="img/shot-set-slice.webp" alt="The DriftOS SET SLICE screen. The waveform of a two-bar drum break is divided into sixteen numbered slices, and slice 1 is selected. Four buttons on the left read ADD SLICE, DELETE SLICE, GRID SLICE and AUTO SLICE." width="100%">
+**On a track.** Hold <kbd>SHIFT</kbd> and press <kbd>SLICE</kbd> to open <kbd>CHOP</kbd> on the loaded sample. With <kbd>LISTEN</kbd> on, tap the waveform to hear a slice. Move the green POSITION bar with knob 2 and tap <kbd>ADD SLICE</kbd>, or turn on <kbd>TAP CUTS</kbd> to cut wherever you tap. Drag a cut line to move it. <kbd>ZERO SNAP</kbd> places cuts at nearby zero crossings. Hold <kbd>SHIFT</kbd> to place a cut freely. Use <kbd>TO PAD</kbd> to put the selected slice on another track. To play the slices on the original track, use <kbd>SLICE</kbd> pad mode.
 
-*Screenshot.* SET SLICE, with a two-bar break in sixteen slices. These are the numbers the steps show in the next section. AUTO SLICE is the fourth button on the left.
+<img src="img/shot-track-chop.webp" alt="A two-bar drum break in the full-width CHOP editor, split into sixteen numbered slices. Slice 1 is selected. The overview, cutting tools and destination pads sit under the waveform." width="100%">
+
+*Screenshot.* CHOP on a track. Slice numbers 1–16 match the numbers shown on sequenced steps.
 
 ### Randomize slices
 
@@ -397,7 +400,7 @@ Once slices are on the steps, one button deals them again.
 
 - **Four ways to CHOP.** Equal parts, a BPM grid, transients, or slices you place by hand.
 - **Edit each slice.** In CHOP's EDIT SLICES, apply reverse, pitch, gain, fades, mono or PAUL STRETCH to one slice, the marked ones, or all. PAUL STRETCH takes the place of reverse, pitch and tempo matching while enabled. Export lets you name the folder.
-- **AUTO SLICE.** Finds the transients for you in SET SLICE and proposes a grid to confirm.
+- **AUTO SLICE.** Detects transients in the track's sample. CHOP asks you to confirm the slice count before replacing the grid.
 - **RANDOMIZE SLICES.** Changes steps that have a FULL trigger and a slice. The sample needs at least two slices.
 - **RETRO sampling.** With RETRO ON in LIVE SAMPLING, REC keeps the selected REC LENGTH ending at the next PATTERN QUANTIZE boundary. With PATTERN QUANTIZE at OFF, a running transport captures up to the REC press. Only audio in the live sampler's history can be recovered.
 - **OVERDUB.** Layer new passes onto a looping take. UNDO LAYER steps back through up to eight versions.
@@ -497,7 +500,7 @@ Once slices are on the steps, one button deals them again.
 - **A desktop build.** On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Your keyboard is the panel and your mouse is the touch screen.
 - **Yours to read and change.** The app is AGPL-3.0-only. DriftOS's SP-16 CLAP SDK is MIT.
 - **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it, after you enter the eight-digit code from the sampler. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
-- **DriftNet.** Send 16 post-fader mono tracks over Ethernet to a Mac running DriftNet for Mac, as separate DAW inputs. UTILITY › AUDIO › NETWORK AUDIO › DriftNet 16 TRACKS starts at AUTO. See the [README](../../README.md#driftnet-network-audio-to-a-mac).
+- **DriftNet.** In UTILITY › AUDIO › NETWORK AUDIO, choose DriftNet or VBAN / EMBERLINE under PROTOCOL and match it on the Mac. SEND 16 TRACKS starts at AUTO. See the [README](../../README.md#driftnet-network-audio-to-a-mac).
 - **Link over a cable.** Ableton Link works over the SP-16's Ethernet port, through a switch or straight to the computer. With `log_file=1` the log lists Link's peers and interfaces.
 
 <img src="img/divider.svg" alt="" width="100%">
@@ -552,7 +555,7 @@ Once slices are on the steps, one button deals them again.
 
 **Samples and files**
 
-- **Slice 1 can start later.** In SET SLICE, move slice 1's START past silence or a count-in.
+- **Slice 1 can start later.** In CHOP on the track, move slice 1's START past silence or a count-in.
 - **AUTO TRIM and REVERSE SELECTION.** In SAMPLING/EDIT, cut the quiet ends off a selection or render it backwards to a new file.
 - **PAUL STRETCH.** In SAMPLING/EDIT, choose EDIT › PAUL STRETCH. Set a multiplier from 1× to 16× and choose a window. Larger windows soften attacks. RENDER shows the new length and size. Name the copy and save it to Recordings. Undo restores the track and keeps the file. Rename it later in FILES.
 - **Preview in the headphones only.** With PREVIEW MONITOR at HEADPHONES, a preview on the SP-16 never reaches MAIN or a resample.
@@ -597,7 +600,7 @@ The ten chapters and selected smaller changes in one table.
 | Source code | Closed | **Open**, AGPL-3.0-only |
 | Steps in a pattern | 64 (four bars) | **128** (eight bars) |
 | Insert effects on a track | 2 (FX1, FX2) | **6** devices in a rack |
-| Effect types | The stock set | The stock set **plus 17 more** |
+| Effect types | The stock set | The stock set **plus 18 more** |
 | Plug-ins | None | **CLAP and LV2** instruments and effects |
 | Track types | Sample, Thru, MIDI, TORAIZ AS-1 | Sample, Thru, MIDI, **External Synth**, **PLUGIN** |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
@@ -662,7 +665,8 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 `img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
 at 1280 × 768. TRACK MENU was captured with `GuiHost::writeScreenshot` on a Linux headless build at `5d607b45` with
 four effects on track 1 and LO-FI bypassed. Both SELECT FX screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come
-from the Linux desktop build at `8935218`. The other frames come from `9604b5a`. To take them again on the desktop,
+from the Linux desktop build at `8935218`. The two CHOP frames use the Linux desktop preview based on `3fdafc97`.
+The other frames come from `9604b5a`. To take them again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
 
 ```bash

@@ -190,8 +190,19 @@ struct CaptureStatus
     std::atomic<std::int64_t> overdubStart {-1};
     std::atomic<std::int32_t> overdubNudge {0};
     std::atomic<std::int32_t> overdubChannels {2};
-    // ---- input meter (SMP-003): post-limiter peak of the last block, clip = raw input ≥ full scale ----
-    std::atomic<float> peakL {0.0f}, peakR {0.0f};
+    // ---- input meter (SMP-003): what is recorded: the input after its limiter, clip = raw input ≥ full scale;
+    // RESAMPLE: the master's tap, clip = over what a 16-bit take holds ----
+    // The highest peak since the UI took it (takePeaks), so that no block between two UI frames is lost.
+    mutable std::atomic<float> peakL {0.0f}, peakR {0.0f};
+    void addPeaks(float l, float r) noexcept // audio thread
+    {
+        peakL.store(std::max(l, peakL.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+        peakR.store(std::max(r, peakR.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+    }
+    std::array<float, 2> takePeaks() const noexcept // UI thread; one taken while a block adds its own shows twice
+    {
+        return {peakL.exchange(0.0f, std::memory_order_relaxed), peakR.exchange(0.0f, std::memory_order_relaxed)};
+    }
     std::atomic<std::uint32_t> clips {0};            // blocks with a clipped input since the hub was installed
     std::atomic<std::int32_t> latency {0};           // what the ring's source lags the transport (frames)
     std::atomic<std::int32_t> ringChannels {2};      // 1 = the ring holds a mono source on both sides

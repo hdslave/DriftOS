@@ -33,6 +33,24 @@ std::unique_ptr<linux_x11::X11Window> openTestWindow(int width = 160, int height
     return w ? std::move(w.value()) : nullptr;
 }
 
+long captureDifferences(const gui::FrameCapture& raw, const std::vector<std::uint32_t>& pixels)
+{
+    REQUIRE(raw.layout == gui::FrameCapture::Layout::Rgba8888BottomUp);
+    const int w = raw.width, h = raw.height;
+    REQUIRE(pixels.size() == static_cast<std::size_t>(w) * static_cast<std::size_t>(h));
+    long count = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const auto* p = raw.bytes() + (static_cast<std::size_t>(h - 1 - y) * static_cast<std::size_t>(w) +
+                                           static_cast<std::size_t>(x)) * 4;
+            const auto rgb = static_cast<std::uint32_t>(p[0]) << 16 | static_cast<std::uint32_t>(p[1]) << 8 | p[2];
+            count += rgb != (pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                    static_cast<std::size_t>(x)] & 0xFFFFFFu);
+        }
+    return count;
+}
+
 class GeometrySurface final : public hal::RenderSurface
 {
 public:
@@ -157,6 +175,32 @@ TEST_CASE("gles2 renderer matches the soft rasteriser")
     REQUIRE(gles->renderAndRead(dl, t, captured));
     REQUIRE(t.damagedPixels == 0);
     CHECK(captured == a);
+
+    // A viewer's capture is the same image as the driver reads it: RGBA bytes, bottom row first, on this window.
+    gui::FrameCapture raw;
+    REQUIRE(gles->renderAndCapture(dl, t, raw));
+    REQUIRE(raw.width == w);
+    REQUIRE(raw.height == h);
+    REQUIRE(raw.layout == gui::FrameCapture::Layout::Rgba8888BottomUp);
+    CHECK(captureDifferences(raw, a) == 0);
+    CHECK(gles->describe().find(" capture rgba8888 after-show") != std::string::npos);
+
+    // A small change: the same capture is read again only in the bands the frame drew, from the stored copy after the
+    // frame was shown, and still holds the window's pixels.
+    dl.fill({100, 100, 60, 30}, 0xFF20C040u);
+    REQUIRE(gles->renderAndCapture(dl, t, raw));
+    REQUIRE(t.damagedPixels > 0);
+    REQUIRE(t.damagedPixels < static_cast<long>(w) * h);
+    const auto fresh = std::count(raw.changed.begin(), raw.changed.end(), std::uint8_t {1});
+    CHECK(fresh > 0);
+    CHECK(fresh < raw.bands());
+    REQUIRE(gles->readPixels(b));
+    CHECK(b != a);
+    CHECK(captureDifferences(raw, b) == 0);
+    // Nothing drawn since: nothing read, the same pixels.
+    REQUIRE(gles->captureLast(raw));
+    CHECK(std::count(raw.changed.begin(), raw.changed.end(), std::uint8_t {1}) == 0);
+    CHECK(captureDifferences(raw, b) == 0);
 }
 
 TEST_CASE("gles2 persistent images match the soft rasteriser across frames and texture reuse")
@@ -406,12 +450,14 @@ TEST_CASE("gles2 retained scrolling names match full frames through scene change
 
     renderer->setDamageTracking(true);
     renderer->invalidate();
+    gui::FrameCapture raw;
     for (std::size_t frame = 0; frame < frames; ++frame)
     {
         CAPTURE(frame, scale);
         gui::FrameTiming timing;
         build(frame);
-        REQUIRE(renderer->render(dl, timing));
+        REQUIRE(renderer->renderAndCapture(dl, timing, raw));
+        CHECK(captureDifferences(raw, full[frame]) == 0);
         std::vector<std::uint32_t> retained;
         REQUIRE(renderer->readPixels(retained));
         REQUIRE(retained == full[frame]);
@@ -590,12 +636,14 @@ TEST_CASE("gles2 a scrolling name inside an outline is redrawn alone over the st
 
     renderer->setDamageTracking(true);
     renderer->invalidate();
+    gui::FrameCapture raw;
     for (std::size_t frame = 0; frame < frames; ++frame)
     {
         CAPTURE(frame, scale);
         gui::FrameTiming timing;
         build(frame);
-        REQUIRE(renderer->render(dl, timing));
+        REQUIRE(renderer->renderAndCapture(dl, timing, raw));
+        CHECK(captureDifferences(raw, full[frame]) == 0);
         std::vector<std::uint32_t> retained;
         REQUIRE(renderer->readPixels(retained));
         REQUIRE(retained == full[frame]);

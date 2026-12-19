@@ -101,6 +101,12 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     case model::EffectType::Resonator:
         freesp16Effect = "RESONATOR";
         break;
+    case model::EffectType::TranceGate:
+        freesp16Effect = "TRANCE GATE";
+        break;
+    case model::EffectType::DynamicEq:
+        freesp16Effect = "DYNAMIC EQ";
+        break;
     case model::EffectType::ReverseReverb:
         freesp16Effect = "REVERSE REVERB";
         break;

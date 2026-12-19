@@ -36,6 +36,20 @@ inline PeakSum peakSum(const float* x, int n) noexcept
     return r;
 }
 
+// Σ x·y, summed as peakSum sums the squares: of a signal with itself (or its opposite) exactly that sum.
+inline float dot(const float* x, const float* y, int n) noexcept
+{
+    using base::simd::F32x4;
+    F32x4 s = F32x4::zero();
+    const int body = n - n % 4;
+    for (int i = 0; i < body; i += 4)
+        s = s + F32x4::load(x + i) * F32x4::load(y + i);
+    float r = horizontalSum(s);
+    for (int i = body; i < n; ++i)
+        r += x[i] * y[i];
+    return r;
+}
+
 inline float peakAbs(const float* x, int n) noexcept
 {
     using base::simd::F32x4;

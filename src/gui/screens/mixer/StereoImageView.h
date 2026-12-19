@@ -23,7 +23,9 @@ struct StereoImageView
     };
 
     bool live = false, accumulating = false, paused = false;
-    int tap = 2; // 0 = PRE FILTER, 1 = POST FILTER, 2 = OUTPUT
+    int tap = 2; // 0 = PRE FILTER, 1 = POST FILTER, 2 = the signal the METER knob picks:
+    MeterSignal output = MeterSignal::MainOut;
+    int outputTrack = 0;
     float correlation[kSignals] {};
     bool valid[kSignals] {}; // correlation[s] is shown
     float leftDb = kNone, rightDb = kNone, midDb = kNone, sideDb = kNone; // RMS; MID² + SIDE² = LEFT² + RIGHT²

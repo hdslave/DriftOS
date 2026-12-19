@@ -1,5 +1,6 @@
-// MASTER METER's knobs (screens `mixer.meter` and `mixer.image`): the meter.* preferences the GUI declares here
-// (labels, ranges, formats) and the app serves and keeps in the settings file (app/views/frame/MasterMeterViews.cpp):
+// MASTER METER's knobs (screens `mixer.meter`, `mixer.image` and `mixer.scope`): the meter.* preferences the GUI
+// declares here (labels, ranges, formats) and the app serves and keeps in the settings file
+// (app/views/frame/MasterMeterViews.cpp):
 //
 //   meter.target   TARGET      the loudness to aim for, −30 … −5 LUFS (1 LU steps; default −14)
 //   meter.ceiling  TP CEILING  the highest true peak allowed, −6.0 … 0.0 dBTP in tenths (value ×10; default −1.0)
@@ -7,15 +8,27 @@
 //   meter.range    RANGE       the level meters' span below 0 dBFS: 60, 48, 36, 24 dB (default 60; less is finer)
 //   meter.hold     PEAK HOLD   how long the held peak and the clip lamp stay: 1 S, 2 S, 5 S, 10 S, HOLD (until RESET)
 //   meter.measure  MEASURE     when INTEGRATED, the range and the maxima grow: ALWAYS or PLAYING (the sequencer runs)
+// On the SHIFT page of both pages:
+//   meter.output   METER       the signal measured: MAIN OUT, DRIFTNET (the master DriftNet sends), TRACK 1 … 16 (after the
+//                              fader), EXT IN 1-2 (the unit's inputs). A session value: a start measures MAIN OUT again
 // STEREO IMAGE's own (it shares PEAK HOLD, for the field's outline, and MEASURE):
 //   meter.source   SOURCE      the point of the master it looks at: OUTPUT, POST FILTER, PRE FILTER (default OUTPUT)
 //   meter.field    RANGE       the stereo field's span below its edge at −10 dBFS: 60, 48, 36, 24 dB (default 36)
 //   meter.zoom     ZOOM        the vectorscope's gain: AUTO (follows the peaks), 0, +6, +12, +18, +24 dB
 //   meter.trail    TRAIL       how long the vectorscope's points glow: 0.2 S, 0.5 S, 1 S, 2 S (default 0.5 S)
+// OSCILLOSCOPE's (its PHASE view shares TRAIL, for the beam):
+//   meter.scope1       INPUT 1  METER's own value (the pages look at the same signal)
+//   meter.scope2       INPUT 2  OFF, or one of the same signals. A session value
+//   meter.scopeView    VIEW     WAVE (a lane each), OVERLAY (one over the other), PHASE (how the two relate)
+//   meter.scopeTime    TIME     the width of the screen: 5 MS … 1 S (default 20 MS); from 200 MS on it rolls
+//   meter.scopeGain    GAIN     AUTO (follows the peaks), 0, +6, … +36 dB
+//   meter.scopeTrigger TRIGGER  the trace whose rise through zero the picture stands on: INPUT 1, INPUT 2, or FREE
+//   meter.scopeChannel CHANNEL  with both inputs set, what of each is shown: L + R, LEFT, RIGHT
 #pragma once
 
 #include "gui/core/ColumnSpec.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/screens/mixer/MasterMeterView.h"
 
 #include <span>
 #include <string_view>
@@ -27,6 +40,8 @@ struct MeterParam
     std::string_view key;
     ColumnSpec column;
     float defaultValue;
+    bool session = false; // not kept in the settings file
+    std::string_view same {}; // another key whose value this one is
 };
 std::span<const MeterParam> meterParams() noexcept;
 const MeterParam* meterParam(std::string_view key) noexcept;
@@ -51,7 +66,29 @@ float meterHoldSeconds(float index) noexcept; // PEAK HOLD; 0 = HOLD (until RESE
 float meterTrailSeconds(float index) noexcept; // TRAIL
 inline constexpr float kZoomAuto = -1.0f;
 float meterZoomDb(float index) noexcept;      // ZOOM; kZoomAuto = AUTO
+// METER: what it picks, and the track (1-based; 0 = none).
+struct MeterOutput
+{
+    MeterSignal signal = MeterSignal::MainOut;
+    int track = 0;
+};
+MeterOutput meterOutput(float index) noexcept;
 int meterSourceTap(float index) noexcept;     // SOURCE: the view's tap, 0 = PRE FILTER … 2 = OUTPUT
-std::string_view meterSourceName(int tap) noexcept;
+std::string_view meterSignalName(MeterSignal signal, int track) noexcept; // as the METER knob writes it
+// OSCILLOSCOPE.
+enum class ScopeMode
+{
+    Wave,
+    Overlay,
+    Phase
+};
+bool scopePaired(float index) noexcept;           // INPUT 2 is not OFF
+MeterOutput scopeSecond(float index) noexcept;    // what it picks then
+ScopeMode scopeMode(float index) noexcept;        // VIEW
+double scopeSeconds(float index) noexcept;        // TIME
+float scopeGainDb(float index) noexcept;          // GAIN; kZoomAuto = AUTO
+int scopeTrigger(float index) noexcept;           // TRIGGER: the trace, −1 = FREE
+// A tap's name on the pages: PRE FILTER, POST FILTER, and the measured signal's own (OUTPUT, DRIFTNET, TRACK 3, EXT IN).
+std::string_view meterSourceName(int tap, MeterSignal signal, int track) noexcept;
 inline float meterCeilingDb(float tenths) noexcept { return tenths * 0.1f; }
 } // namespace gui::screens

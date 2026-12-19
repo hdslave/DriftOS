@@ -121,6 +121,8 @@ void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
     m.xyOutputs = feed.xyOutputs;
     m.xyActive = feed.xyActive;
     m.xyPeak = feed.xyPeak;
+    m.phonesPeak = feed.phonesPeak;
+    m.phones = feed.phones;
     m.midi = feed.midiActivity;
     m.playing = feed.playing;
     for (int t = 0; t < base::kTracks; ++t)

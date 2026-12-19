@@ -9,6 +9,7 @@
 #include "app/EngineHost.h"
 #include "app/FxPresetSource.h"
 #include "app/PluginHost.h"
+#include "app/views/track/EqSpectrum.h"
 #include "app/views/track/FxKeys.h"
 #include "app/views/track/PluginFx.h"
 #include "app/views/track/TrackShared.h"
@@ -24,6 +25,7 @@
 #include "fx/effects/Plugin.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/FxSelectView.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/effects/FxView.h"
 #include "gui/widgets/EffectIcon.h"
 #include "model/Project.h"
@@ -66,6 +68,10 @@ struct EffectsPart
     std::array<std::vector<const fx::EffectDescriptor*>, 3> lists;
     std::array<std::vector<gui::popups::FxChoice>, 3> choices;
     gui::screens::FxLiveView live;
+    EqSpectrum analyzer;
+    double frameMs = 0;
+    int eqSlot = -1; // visible Dynamic EQ address, distinct from the engine slot index
+    std::array<int, kSlots> selectedBand{}; // editing focus, never a project edit
     // PRESETS of the FX slots (FxPresetSource; a PLUGIN slot's through the plug-in's source).
     std::array<std::unique_ptr<FxPresetSource>, kSlots> presetSources;
     gui::screens::FxPresetsView presetsView;
@@ -124,6 +130,7 @@ struct EffectsPart
         bool built = false, sync = false;
         model::EffectType type = model::EffectType::Off;
         const fx::EffectDescriptor* descriptor = nullptr;
+        std::array<std::string_view, base::kEffectKnobs> knobs{};
         FxSlotView view; // its bypass, sync, mixHint and status stay at their defaults
         bool mixDefaultZero = false; // knob 6 has a key and defaults to 0
     };
@@ -148,6 +155,8 @@ struct EffectsPart
         master.active = master.assigned && ! slot.bypass &&
                         fxActive(FxSlot::Master, static_cast<FxMode>(scene.routing.fxMode));
         master.mixKey = v.pluginMixKey.empty() ? v.columns.back() : v.pluginMixKey;
+        if (v.effect == "dynamiceq")
+            master.mixKey = v.allKnobs[base::deq::kMix];
         if (! master.mixKey.ends_with(".mix"))
             master.mixKey = {};
         return &master;
@@ -168,6 +177,17 @@ struct EffectsPart
             if (! s.plugin.name.empty())
                 v.name = s.plugin.name;
             v.shiftFine = plugins.columns(slot, v.pluginMixKey, v.columns, v.shiftColumns);
+            return;
+        }
+        if (s.type == model::EffectType::DynamicEq)
+        {
+            v.eqBand = selectedBand[static_cast<std::size_t>(slot)];
+            const auto page = base::deq::page(v.eqBand);
+            for (std::size_t n = 0; n < v.columns.size(); ++n)
+            {
+                v.columns[n] = v.allKnobs[page[n]];
+                v.shiftColumns[n] = v.allKnobs[page[n + base::kKnobs]];
+            }
             return;
         }
         // UID-837: knob 6 (MIX) defaults to 0 and is 0 now.
@@ -196,6 +216,12 @@ struct EffectsPart
             return;
         }
         v.visual = d->visual;
+        if (type == model::EffectType::DynamicEq)
+        {
+            for (std::size_t n = 0; n < c.knobs.size(); ++n)
+                c.knobs[n] = keys.knobKey(slot, *d, d->params[n], false);
+            v.allKnobs = c.knobs;
+        }
         for (std::size_t n = 0; n < v.columns.size(); ++n)
         {
             v.columns[n] = keys.knobKey(slot, *d, d->params[n], sync);
@@ -268,6 +294,8 @@ struct EffectsPart
             fillSlot(slots.slots[static_cast<std::size_t>(s)], s, scene, track);
             const auto& m = domain::fxSlotOf(sh.project(), s, scene, track);
             h = (h ^ (static_cast<std::uint32_t>(m.type) << 2 | (m.bypass ? 2u : 0u) | (m.sync ? 1u : 0u))) * 16777619u;
+            if (m.type == model::EffectType::DynamicEq)
+                h = (h ^ static_cast<std::uint32_t>(selectedBand[static_cast<std::size_t>(s)])) * 16777619u;
             if (m.type == model::EffectType::Plugin)
             {
                 h = (h ^ static_cast<std::uint32_t>(std::hash<std::string_view>{}(m.plugin.id))) * 16777619u;
@@ -285,15 +313,39 @@ struct EffectsPart
     // fx.meter: a = FxSlot, b = scene, c = track (0-based). The engine meters one slot; the panel asks on every rebind.
     bool meter(const gui::UiCommand& c)
     {
-        if (! base::validFxSlot(c.a))
+        if (! base::validFxSlot(c.a) || c.b < 0 || c.b >= base::kScenes || c.c < 0 || c.c >= base::kTracks)
             return false;
         const int index = domain::fxEngineSlot(c.a, c.c);
         if (sh.ctx.engine == nullptr)
             return false;
-        if (index != metered &&
-            sh.ctx.engine->bridge().control(engine::bridge::ControlId::FxMeteredSlot, static_cast<float>(index)))
-            metered = index;
+        const bool eq = domain::fxSlotOf(sh.project(), c.a, c.b, c.c).type == model::EffectType::DynamicEq;
+        if (index != metered && ! sh.ctx.engine->bridge().control(engine::bridge::ControlId::FxMeteredSlot,
+                                                                  static_cast<float>(index)))
+            return false;
+        if (eq && (eqSlot != c.a || index != metered))
+            analyzer.reset(sh.ctx.engine->engine().fx().eqInput());
+        eqSlot = eq ? c.a : -1;
+        metered = index;
         return true;
+    }
+
+    void frame(double nowMs)
+    {
+        frameMs = nowMs;
+        keys.frame(nowMs);
+        // Leaving the chain or selecting an empty device does not issue a new fx.meter.
+        // Stop copying audio into the spectrum ring. Retry next frame if the queue was full.
+        auto* host = sh.ctx.host;
+        if (eqSlot < 0 || ! host || ! sh.ctx.engine)
+            return;
+        const auto page = host->current().id;
+        const auto slot = static_cast<base::FxSlot>(eqSlot);
+        const bool visible = gui::screens::isDeviceChain(page) ? host->state().rackSlot == slot
+                                                               : page == base::effectSlotPage(slot);
+        if (visible && domain::fxSlotOf(sh.project(), eqSlot, sh.scene(), sh.track()).type == model::EffectType::DynamicEq)
+            return;
+        if (sh.ctx.engine->bridge().control(engine::bridge::ControlId::FxMeteredSlot, -1))
+            eqSlot = metered = -1;
     }
 
     const gui::screens::FxLiveView* fillLive()
@@ -301,13 +353,24 @@ struct EffectsPart
         live = {};
         if (sh.ctx.engine == nullptr || metered < 0)
             return nullptr;
-        const auto feed = sh.ctx.engine->feed();
+        const auto& feed = sh.ctx.engine->shownFeed(); // the one whose peaks the frame took
         if (feed.fx.meteredSlot != metered)
             return &live; // the engine has not switched yet
+        if (eqSlot >= 0)
+        {
+            const auto& bank = sh.ctx.engine->engine().fx();
+            const auto* d = bank.slot(metered).descriptor(feed.fx.current[static_cast<std::size_t>(metered)]);
+            if (! d || d->id != "dynamiceq")
+                return &live;
+            live.spectrum = analyzer.read(bank.eqInput(), frameMs);
+        }
         live.valid = true;
-        live.in = {feed.fx.inPeak, feed.fx.inPeak};
-        live.out = {feed.fx.outPeak, feed.fx.outPeak};
-        live.telemetry = {feed.fx.telemetry[0], feed.fx.telemetry[1]};
+        live.in = {feed.fx.inPeak[0], feed.fx.inPeak[1]};
+        live.out = {feed.fx.outPeak[0], feed.fx.outPeak[1]};
+        if (eqSlot >= 0)
+            live.telemetry = feed.fx.dynamicEq;
+        else
+            live.telemetry = {feed.fx.telemetry[0], feed.fx.telemetry[1]};
         live.triggerMask = feed.fx.triggerFlash;
         return &live;
     }
@@ -388,7 +451,7 @@ void registerEffects(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<EffectsPart>(sh);
     r.addValues(&part->keys);
-    r.addFrame([part](double nowMs) { part->keys.frame(nowMs); }); // the live knob values' poll clock
+    r.addFrame([part](double nowMs) { part->frame(nowMs); });
     part->plugins.registerWith(r);
     sh.fx = &part->keys;
     r.addView("fx.slots", [part] { return static_cast<const void*>(part->fillSlots()); });
@@ -396,6 +459,12 @@ void registerEffects(UiRouter& r, Shared& sh)
     r.addView("fx.select", [part] { return static_cast<const void*>(part->fillSelect()); });
     r.addView("fx.presets", [part] { return static_cast<const void*>(part->fillPresets()); });
     r.addView("fx.live", [part] { return static_cast<const void*>(part->fillLive()); });
+    r.addCommand("fx.eqBand", [part](const gui::UiCommand& c) {
+        if (! base::validFxSlot(c.a) || c.b < 0 || c.b >= base::deq::kBands)
+            return false;
+        part->selectedBand[static_cast<std::size_t>(c.a)] = c.b;
+        return true;
+    });
     r.addCommand("fx.meter", [part](const gui::UiCommand& c) { return part->meter(c); });
     r.addCommand("fx.select", [part](const gui::UiCommand& c) { return part->choose(c); });
     r.addCommand("fx.placeDevice", [part](const gui::UiCommand& c) {

@@ -9,6 +9,7 @@
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
+//   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or 2000 RESAMPLE)
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
@@ -54,6 +55,7 @@
 //                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
 //   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
 //                              on a unit)
+//   scope_capture_block       two stereo inputs folded to mono and delivered as one scope chunk
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
@@ -728,8 +730,8 @@ BENCH(engine_16_voices, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
-// 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation (the scalar kernel) instead of
-// Hermite (base::simd). The budget is engine_16_voices', until the unit measures this one.
+// 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation instead of Hermite.
+// The budget is engine_16_voices', until the unit measures this one.
 BENCH(engine_16_voices_2000, 111000)
 {
     auto e = std::make_unique<Engine>();
@@ -766,6 +768,58 @@ BENCH(engine_16_voices_stock, 350000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+// Separate samples and rates exercise every reader even when the voices start together.
+// Use the same 16-voice budgets as the layered cases above.
+static void mixedVoices(bench::State& state, bool stock, bool packed)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    std::array<dsp::SampleBuffer*, base::kTracks> samples {};
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        b.setParam(stock ? ParamId::ProjectStockPlayback : ParamId::ProjectMode2000, base::Scope::project(), 1.0f);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto index = static_cast<std::size_t>(t);
+            const float offset = static_cast<float>(t);
+            samples[index] = packed ? stereoSine16() : stereoSine(0.031f + offset * 0.0054f);
+            b.installSample(0, t, samples[index], false, 96.0f + offset * 4.0f);
+            b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
+            b.setParam(ParamId::PlaybackPitch, trackScope(t), -13.7f + offset * 0.82f);
+            b.setParam(ParamId::PlaybackStretch, trackScope(t), stock ? 0.0f : 1.0f);
+        }
+        b.setParam(ParamId::ProjectTempo, base::Scope::project(), 100.0f);
+        b.transport(engine::TransportCmd::Play);
+        e->process(io.io);
+        postPads(b);
+        for (int i = 0; i < 64; ++i)
+            e->process(io.io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    for (auto* sample : samples)
+        dsp::freeSampleBuffer(sample);
+}
+
+BENCH(engine_16_voices_2000_mixed, 111000)
+{
+    mixedVoices(state, false, false);
+}
+
+BENCH(engine_16_voices_2000_mixed_int16, 111000)
+{
+    mixedVoices(state, false, true);
+}
+
+BENCH(engine_16_voices_stock_mixed_int16, 350000)
+{
+    mixedVoices(state, true, true);
 }
 
 BENCH(engine_16_voices_stock_master_tempo, 350000)
@@ -1405,6 +1459,24 @@ BENCH(master_meter_block, 25000)
         m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
         m.output(l.data(), r.data(), engine::kBlockFrames, true);
         bench::clobberMemory();
+    });
+}
+
+// Budget for the capture alone. The UI runs the trace and phase analysis on its own thread.
+BENCH(scope_capture_block, 2500)
+{
+    auto scope = std::make_unique<engine::mix::SignalScope>();
+    scope->prepare();
+    scope->setField(engine::mix::ScopeField::Active, 1.0f);
+    scope->setField(engine::mix::ScopeField::Second, static_cast<float>(engine::mix::MeterSource::ExtIn));
+    std::array<float, engine::mix::ScopeChunk::kFrames> left, right;
+    left.fill(0.25f);
+    right.fill(0.125f);
+    engine::mix::ScopeChunk chunk;
+    state.run([&] {
+        scope->process({left.data(), right.data()}, {right.data(), left.data()});
+        if (scope->chunks().pop(chunk))
+            bench::doNotOptimize(chunk.a.front());
     });
 }
 
