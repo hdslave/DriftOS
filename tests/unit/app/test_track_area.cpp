@@ -95,6 +95,16 @@ void writeWav(const fs::path& file, int frames)
     for (int i = 0; i < frames; ++i)
         put16(f, static_cast<std::uint16_t>(static_cast<std::int16_t>(8000.0 * std::sin(i * 0.05))));
 }
+// The mixer's DEVICE CHAIN packs a device's options to the right of its title row: the panel point (800 x 480) of the
+// option whose caption reads `caption`, found where the frame drew it.
+std::pair<int, int> rackOption(const gui::DrawList& draw, std::string_view caption)
+{
+    for (const auto& c : draw.commands())
+        if (c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == caption && c.rect.y > 270 && c.rect.y < 370)
+            return {static_cast<int>((c.rect.x + 4) / gui::touch::kToCanvas),
+                    static_cast<int>((c.rect.y + 4) / gui::touch::kToCanvas)};
+    return {-1, -1};
+}
 } // namespace
 
 TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars and keeps the rest", "[app][track][bar-mode]")
@@ -760,16 +770,21 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
         const auto& effect = domain::fxSlotOf(bus.project(), index, scene, track);
         const int initial = effect.type1;
         shell.home();
+        if (slot == Master || slot == Send)
+            shell.state().rackSlot = slot; // the mixer's DEVICE CHAIN shows rackSlot's device
         REQUIRE(shell.open(screen));
         draw.clear();
         shell.frame(draw, ++now);
-        if (slot == Master || slot == Send)
-            tap(slot == Master ? 435 : 510, 118); // MASTER | SEND segment
 
         if (slot == Fx3)
         {
             host.control({Turn, Selector, 4}, ++now); // SELECT FX, BYPASS, SYNC, SOURCE
             host.control({Press, SelectorPush}, ++now);
+        }
+        else if (slot == Master || slot == Send)
+        {
+            const auto [x, y] = rackOption(draw, "SOURCE");
+            tap(x, y);
         }
         else
             tap(205, 175); // SOURCE option on the 800 x 480 panel
@@ -800,7 +815,15 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
         }
         REQUIRE(shell.popupDepth() == 0);
         CHECK(effect.type1 == base::kTracks - 1);
-        tap(205, 175);
+        if (slot == Master || slot == Send)
+        {
+            draw.clear();
+            shell.frame(draw, ++now);
+            const auto [x, y] = rackOption(draw, "SOURCE");
+            tap(x, y);
+        }
+        else
+            tap(205, 175);
         list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
         REQUIRE(list != nullptr);
         CHECK(list->focusedItem() == base::kTracks - 1);
@@ -834,11 +857,11 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
         host.touch({hal::TouchEvent::Kind::Down, x, y}, ++now);
         host.touch({hal::TouchEvent::Kind::Up, x, y}, ++now);
     };
+    if (! insert)
+        shell.state().rackSlot = slot; // the mixer's DEVICE CHAIN shows rackSlot's device
     REQUIRE(shell.open(slot == Fx1 ? "track.fx1" : slot == Fx2 ? "track.fx2" :
                        slot == Fx3 ? "track.fx3" : "mixer.busFx"));
     shell.frame(draw, ++now);
-    if (! insert)
-        tap(slot == Master ? 435 : 510, 118);
 
     int eqBands = 0;
     for (int choice = 0; choice < static_cast<int>(choices.size()); ++choice)
@@ -855,7 +878,16 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
             const auto* spec = shell.values().spec(option.key);
             REQUIRE(spec != nullptr);
             const int initial = static_cast<int>(shell.values().get(option.key, scope));
-            tap(75 + 130 * option.cell, 175); // centre of each option on the 800 x 480 screen
+            if (insert)
+                tap(75 + 130 * option.cell, 175); // centre of each option on the 800 x 480 screen
+            else
+            {
+                draw.clear();
+                shell.frame(draw, now += 250);
+                const auto [x, y] = rackOption(draw, spec->label);
+                REQUIRE(x >= 0);
+                tap(x, y);
+            }
             auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
             REQUIRE(list != nullptr);
             if (effect.effect == "eq2")
@@ -884,8 +916,12 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
 
             using enum hal::ControlEvent::Kind;
             using enum hal::Control;
-            host.control({Turn, Selector, -16}, ++now); // back to SELECT FX
-            host.control({Turn, Selector, static_cast<std::int16_t>((insert ? 2 : 3) + option.cell)}, ++now);
+            if (insert)
+            {
+                host.control({Turn, Selector, -16}, ++now); // back to SELECT FX
+                host.control({Turn, Selector, static_cast<std::int16_t>(2 + option.cell)}, ++now);
+            }
+            // In the DEVICE CHAIN the selector stays on the option the touch chose.
             host.control({Press, SelectorPush}, ++now);
             list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
             REQUIRE(list != nullptr);

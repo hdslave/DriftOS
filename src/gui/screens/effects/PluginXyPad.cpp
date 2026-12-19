@@ -4,12 +4,14 @@
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/OptionSelector.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace gui::screens
 {
@@ -159,8 +161,10 @@ void registerPluginXy(ScreenRegistry& screens, BodyRegistry& bodies)
     bodies.add("PluginXyPad", [](const ScreenSpec&, const BodyArgs& args) -> std::unique_ptr<Widget> {
         return std::make_unique<PluginXyPad>(args.host);
     });
-    screens.add(ScreenSpec{.id = "track.rack.xy", .title = "PLUGIN XY", .parent = "track.rack",
-                           .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
-                           .rail = {}, .bodyComponent = "PluginXyPad", .strip = {"XY PAD", {}}});
+    // One under each DEVICE CHAIN (ChainScreens.h), so BACK returns to the chain it was opened from.
+    for (const auto& [id, parent] : {std::pair{chain::kTrackXy, chain::kTrack}, std::pair{chain::kMixerXy, chain::kMixer}})
+        screens.add(ScreenSpec{.id = id, .title = "PLUGIN XY", .parent = parent,
+                               .body = BodyTemplate::Full, .contextBar = ContextBarKind::TrackContext,
+                               .rail = {}, .bodyComponent = "PluginXyPad", .strip = {"XY PAD", {}}});
 }
 } // namespace gui::screens

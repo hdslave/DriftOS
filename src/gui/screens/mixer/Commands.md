@@ -1,6 +1,7 @@
 # MIXER commands (UiCommand ids the domain implements)
 
-- `mixer.busPage` — a = the bus slot the BUS FX page (`mixer.busFx`) shows next: 0 SEND, 1 MASTER (v1 `fx::busPage()`).
+- `mixer.busPage` — a = the bus MIXER opens DEVICE CHAIN (`mixer.busFx`) on: 0 SEND, 1 MASTER (v1 `fx::busPage()`); the
+  "mixer" view's `busPage` reports it. The chain itself opens on `UiState::rackSlot`, which the opener sets.
 - `meter.keepAlive` — MASTER METER (`mixer.meter`) is open; the engine measures while these keep coming (the page sends
   one every 250 ms) and stops a second after the last.
 - `meter.keepImage` — the same from STEREO IMAGE (`mixer.image`): the engine measures the stereo image as well.

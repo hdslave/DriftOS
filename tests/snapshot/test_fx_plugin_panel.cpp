@@ -683,21 +683,19 @@ TEST_CASE("An empty Master slot opens the external picker directly and keeps its
           "[snapshot][fx][plugin][popup]")
 {
     Panel p;
-    gui::screens::MixerView mixer;
-    mixer.busPage = 1;
-    p.views["mixer"] = &mixer;
     gui::popups::FxSelectView grid{};
     p.views["fx.select"] = &grid;
     gui::popups::FxPluginSelectView list{};
     list.scanning = true;
     p.views["fx.pluginSelect"] = &list;
+    p.shell->state().rackSlot = base::FxSlot::Master; // MIXER's MASTER row opens the DEVICE CHAIN on MASTER
     REQUIRE(p.shell->open("mixer.busFx"));
     p.settle();
+    CHECK(p.drew("ADD PLUG-IN"));
     CHECK_FALSE(p.drew("SELECT PLUGIN"));
-    p.tap(640, 450);
+    p.tap(784, 450); // the empty device's ADD PLUG-IN
     CHECK(p.drew("SELECT EFFECT PLUGIN"));
     const auto scope = p.shell->state().trackScope();
-    mixer.busPage = 0;
     p.shell->state().selectedTrack = 4;
     static constexpr gui::popups::FxPluginChoice plugins[] = {{"lv2:gain", "LV2 Gain", "test"}};
     list.plugins = plugins;
