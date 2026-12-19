@@ -43,6 +43,7 @@
 #include "gui/screens/utility/UtilityView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/ListRow.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/Scrollbar.h"
 
 #include <algorithm>
@@ -735,12 +736,12 @@ public:
     }
 
     RectF bounds() const noexcept override { return {kX, L::contentTop, kTitleW, L::contentH}; }
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         const auto* v = view();
         // DISK SPACE arrives from a worker; the interface's LATENCY / DRIFT / DROPS change while it runs.
         return v != nullptr &&
-               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_);
+               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_ || (connectionShown_ && connectionWave_.dirty(nowMs)));
     }
     static std::string liveText(const UtilityView& v)
     {
@@ -751,7 +752,9 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const auto& p = ctx.palette;
-        if (const auto* v = view())
+        connectionShown_ = false;
+        const auto* live = view();
+        if (const auto* v = live)
         {
             drawnDisk_ = v->diskBytes;
             drawnLive_ = liveText(*v);
@@ -828,6 +831,12 @@ public:
                 ListRow::drawValue(dl, ctx, kValueX, r.right() - (m.opens ? 48 : 24) - m.trailingValueWidth, y + h / 2,
                                    TextStyleId::Value,
                                    m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value, m.focused);
+            if (row.info == "audio.usb.state" && live && live->interfaceConnecting)
+            {
+                connectionShown_ = true;
+                connectionWave_.draw(dl, p, ctx.nowMs, host_->state().reduceMotion,
+                                     {r.right() - 144, y + (h - 28) / 2, 108, 28});
+            }
             if (! warning.empty())
                 dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
                         p.warn, warning);
@@ -1572,6 +1581,8 @@ private:
     int settings_ = 0, focus_ = -1, first_ = 0;
     bool editing_ = false;
     float editValue_ = 0, savedValue_ = 0;
+    LoadingWave connectionWave_ {52, 24};
+    mutable bool connectionShown_ = false;
     mutable double drawnDisk_ = -1;
     mutable std::string drawnLive_;
     mutable std::uint16_t drawnNoteTracks_ = 0;

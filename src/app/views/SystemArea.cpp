@@ -635,6 +635,7 @@ private:
         v.filter.clear();
         v.interfaces.clear();
         v.interfaceKey.clear();
+        v.interfaceConnecting = false;
         v.interfaceState.clear();
         v.interfaceLatency.clear();
         v.interfaceDrift.clear();
@@ -663,6 +664,7 @@ private:
             return;
         }
         v.interfaceState = stateText(*st);
+        v.interfaceConnecting = st->state == audio::DeviceState::Opening;
         if (st->state != audio::DeviceState::Running)
             return;
         const auto& b = st->bridge;
