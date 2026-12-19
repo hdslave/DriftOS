@@ -119,3 +119,33 @@ TEST_CASE("domain: a preset keeps its steps across slot kinds; SEND stays wet; D
     CHECK(d.type1 == 6); // its own track, not the preset's
     CHECK(d.params[5] == Catch::Approx(0.4));
 }
+
+TEST_CASE("TRANCE GATE factory presets recall their whole pattern on inserts, send and master", "[domain][trancegate]")
+{
+    const auto family = domain::fxPresetFamily(EffectType::TranceGate);
+    const auto presets = domain::fxFactoryPresets(family);
+    REQUIRE(presets.size() == 16);
+    for (int slot : {0, 2, 3})
+    {
+        CAPTURE(slot);
+        edit::CommandBus bus;
+        REQUIRE(domain::selectFxType(bus, slot, 0, 0, EffectType::TranceGate));
+        for (const auto& preset : presets)
+        {
+            INFO(preset.name);
+            REQUIRE(domain::loadFxPreset(bus, slot, 0, 0, preset.payload, std::string(preset.name),
+                                         PresetOrigin::Factory));
+            const auto& loaded = domain::fxSlotOf(bus.project(), slot, 0, 0);
+            REQUIRE(loaded.shiftParams);
+            CHECK(preset.payload.ends_with("type2=" + std::to_string(loaded.type2)));
+            CHECK_FALSE(domain::fxPresetModified(loaded, slot));
+            if (slot == 2)
+                CHECK(loaded.params[5] == 1); // like other factory presets, SEND is fully wet
+            const auto saved = domain::fxPresetPayload(loaded, slot);
+            REQUIRE(domain::setFxKnob(bus, slot, 0, 0, base::kKnobs, (*loaded.shiftParams)[0] == 0 ? 1 : 0));
+            CHECK(domain::fxPresetModified(loaded, slot));
+            REQUIRE(bus.undo());
+            CHECK(domain::fxPresetPayload(loaded, slot) == saved);
+        }
+    }
+}

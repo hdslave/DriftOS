@@ -5,6 +5,7 @@
 // only when the model changes and append cached rectangles afterwards; live parts (meters, the duck dot) are cheap.
 #pragma once
 
+#include "base/TranceGatePattern.h"
 #include "gui/core/Widget.h"
 #include "gui/theme/Skin.h"
 
@@ -76,6 +77,9 @@ struct VisualModel
     bool sourceFlash = false;
     std::uint32_t sourceColour = 0; // the source track's colour (0 = the slot ink)
 
+    base::trance::Pattern gatePattern {};
+    int gateLength = 0, gateLeft = -1, gateRight = -1;
+
     // pitchSplice (VINTAGE PITCH): the read clock's ratio (0.5 … 2) and its knob values, the added read delay, the
     // feedback −1 … +1 (negative = inverted phase), AGE 0 … 1, and live: the A/D LIMIT activity 0 … 1
     float pitchRatio = 1.4983071f, pitchDelayMs = 0, pitchFeedback = 0, pitchAge = 0.35f, limit = 0;
@@ -129,6 +133,7 @@ VisualAdapter visualAdapter(std::string_view kind, std::string_view effect) noex
 
 // Per-kind factories (one file each, as v1's visuals/).
 std::unique_ptr<FxVisual> makeLfoCurve(RectF);
+std::unique_ptr<FxVisual> makeGateGrid(RectF);
 std::unique_ptr<FxVisual> makeEqCurve(RectF);
 std::unique_ptr<FxVisual> makeFilterCurve(RectF);
 std::unique_ptr<FxVisual> makeDelayTaps(RectF);

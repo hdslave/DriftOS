@@ -60,6 +60,7 @@ struct EffectParamDef
     float defInsert = 0.0f, defSend = 0.0f, defMaster = 0.0f; // step fractions (FX-092/093)
     bool bipolar = false;
     KnobFormatter format = nullptr; // null: the family's free-mode text (format())
+    bool discrete = false; // do not glide through unrelated choices when a step lock ends
 };
 
 struct EffectOptionDef // an enum/bool option row entry (type1/type2/sync/lookAhead or the effect's own)
@@ -85,7 +86,7 @@ extern const EffectParamSet kNoneParamSet, kGainTestParamSet, kChorusParamSet, k
     kPluginParamSet, kRingModParamSet, kTremoloParamSet, kAutoPanParamSet, kAutoWahParamSet, kLimiterParamSet,
     kChannelEqParamSet, kTransientParamSet, kTapeEchoParamSet, kParamEqParamSet, kAnalogFilterControlParamSet,
     kPlateReverbParamSet, kImagerParamSet, kFreqShifterParamSet, kResonatorParamSet, kPingpongParamSet,
-    kReverseReverbParamSet;
+    kReverseReverbParamSet, kTranceGateParamSet;
 
 // Every effect's knob sets, in the order above.
 std::span<const EffectParamSet* const> effectParamSets() noexcept;

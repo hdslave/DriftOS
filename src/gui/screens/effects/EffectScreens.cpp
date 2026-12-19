@@ -36,6 +36,7 @@
 #include "gui/screens/effects/FxView.h"
 #include "gui/screens/effects/PluginXy.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
+#include "gui/screens/effects/visuals/GateGrid.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/screens/plugin/PluginCanvas.h"
 
@@ -310,6 +311,20 @@ public:
         const auto* pv = pluginView();
         if (pv != nullptr && pv->slots[static_cast<std::size_t>(slot_)].editor && pv->serial != paintedSerial_)
             return true;
+        if (key_.effect == "trancegate" && visual_ && fxActive(slot_, mode()))
+        {
+            // Only redraw the sequencer when one of its two playheads moves.
+            const auto& shown = visual_->model();
+            if (shown.playing != host_->state().playing)
+                return true;
+            if (shown.playing)
+            {
+                const auto* live = host_->viewAs<FxLiveView>("fx.live");
+                const auto heads = base::trance::playheads(live && live->valid ? live->telemetry[1] : 0);
+                if (shown.gateLeft != heads.left || shown.gateRight != heads.right)
+                    return true;
+            }
+        }
         if (key_.effect == "ducker") // a pad can fire and the lamp can expire with transport stopped
         {
             const auto* live = host_->viewAs<FxLiveView>("fx.live");
@@ -345,8 +360,11 @@ public:
         if (hal::isStep(e.control) && (e.kind == Kind::Press || e.kind == Kind::Release))
         {
             endEqDrag();
+            gateDrag_ = {};
             return false;
         }
+        if (touch::isTouch(e) && e.value == touch::kDown)
+            gateDrag_ = {};
         if (rack_ && touch::isTouch(e) && sendFaderTouch(e))
             return true;
         if (rack_ && touch::isTouch(e) && isPlugin() && plugin().editor && fxActive(slot_, mode()) && editorInput(e))
@@ -373,6 +391,13 @@ public:
         if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
+        if (gateDrag_.gesture != 0)
+        {
+            if (e.value == touch::kDrag)
+                return paintGateSteps(x, y);
+            gateDrag_ = {};
+            return true;
+        }
         if (e.value == touch::kUp)
         {
             if (! eqDrag_.active())
@@ -451,6 +476,16 @@ public:
                 host_->dragColumn(n);
                 return true;
             }
+        if (slot().effect == "trancegate" && contains(zone(), x, y) && x >= fxvis::GateGrid{zone()}.start())
+        {
+            const auto& st = host_->state();
+            if (st.stepHeld == 0)
+            {
+                gateDrag_ = {ParamSource::nextGesture(), st.popupSerial, st.pattern};
+                return paintGateSteps(x, y);
+            }
+            return true; // pattern words are SHIFT controls, never step locks
+        }
         if (eqGrab(x, y, ctx))
             return true;
         return false;
@@ -513,6 +548,8 @@ public:
     // usable two-handed. Always returns false so Shell applies the turn normally.
     bool stripTurn(int column0, const ColumnSpec&, int detents, bool) override
     {
+        if (gateDrag_.gesture != 0 && shiftPage() && column0 < base::trance::kGroups)
+            gateDrag_ = {};
         if (host_ == nullptr || ! eqDrag_.active() || detents == 0 || column0 < 0 || column0 >= kKnobs)
             return false;
         refresh();
@@ -669,6 +706,7 @@ private:
     void rebind(const Key& k) const
     {
         endEqDrag();
+        gateDrag_ = {};
         const auto& s = slot();
         bound_ = true;
         for (std::size_t n = 0; n < columns_.size(); ++n)
@@ -1641,6 +1679,54 @@ private:
         else
             std::snprintf(m.dragReadout.data(), m.dragReadout.size(), "%.*s %.10s",
                           static_cast<int>(std::min<std::size_t>(pfx.size(), 3)), pfx.data(), fb);
+    }
+
+    // A rebind (including another slot, scene, track or effect) cancels the stroke.
+    struct GateDrag
+    {
+        std::uint64_t gesture = 0;
+        std::uint32_t popup = 0;
+        int pattern = 0, last = -1, level = -1;
+    };
+    mutable GateDrag gateDrag_ {};
+
+    bool paintGateSteps(float x, float y)
+    {
+        using namespace base::trance;
+        const auto& st = host_->state();
+        if (host_->popupOpen() || st.popupSerial != gateDrag_.popup || st.pattern != gateDrag_.pattern ||
+            st.stepHeld > 0 || ! fxActive(slot_, mode()) || slot().effect != "trancegate")
+        {
+            gateDrag_ = {};
+            return false;
+        }
+        const fxvis::GateGrid grid{zone()};
+        const int step = grid.stepAt(x), amount = grid.levelAt(y);
+        if (step == gateDrag_.last && amount == gateDrag_.level)
+            return true;
+        // Fill gaps when the panel skips columns during a quick swipe.
+        const int dir = step > gateDrag_.last ? 1 : -1;
+        const int first = gateDrag_.last < 0 || step == gateDrag_.last ? step : gateDrag_.last + dir;
+        Pattern before {};
+        const auto& keys = slot().shiftColumns;
+        for (int i = 0; i < kGroups; ++i)
+            before[i] = word(value(keys[i]));
+        auto after = before;
+        for (int i = first; i != step + dir; i += dir)
+        {
+            auto& group = after[i / kGroupSize];
+            group = withLevel(group, i, amount);
+        }
+        gateDrag_.last = step;
+        gateDrag_.level = amount;
+        std::array<ParamSource::ParamEdit, kGroups> edits {};
+        std::size_t n = 0;
+        for (int i = 0; i < kGroups; ++i)
+            if (before[i] != after[i] && ! keys[i].empty())
+                edits[n++] = {keys[i], fraction(after[i])};
+        if (n)
+            host_->values().setParams(st.trackScope(), {edits.data(), n}, gateDrag_.gesture);
+        return true;
     }
 
     bool eqGrab(float x, float y, const UiContext& ctx)

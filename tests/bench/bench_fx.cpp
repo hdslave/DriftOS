@@ -111,7 +111,7 @@ double effectBudget(std::string_view id)
             {"reverb", 19000},    {"compressor", 8000},    {"gainTest", 1500},     {"imager", 8000},
             {"freqshift", 12000}, {"resonator", 14000},    {"platereverb", 19000}, // REVERB's: the plate's per-sample
                                                                                    // work is of the FDN's order
-            {"pingpong", 6000},
+            {"pingpong", 6000}, {"trancegate", 4000},
         };
     for (const auto& r : kRows)
         if (r.id == id)
@@ -457,6 +457,37 @@ BENCH(fx_parameq_busy, 16000)
     eqBusy(state, "parameq", 12); // lint-ok: PARAM EQ's four bands of three
 }
 
+// Exercise actual step boundaries. The generic registry bench parks PPQ at zero.
+static void gateSequence(bench::State& state, bool stereo)
+{
+    auto effect = ::fx::EffectRegistry::builtin().find("trancegate")->create();
+    effect->prepare(44100.0, N);
+    auto ctx = context();
+    ctx.bpm = stereo ? 198 : 133;
+    if (stereo)
+    {
+        effect->setOption(0, 1); // R one step late
+        effect->setParam(0, 1);  // 1/64
+        effect->setParam(10, 0.88f); // 72% swing
+    }
+    effect->reset();
+    const Buffers input;
+    alignas(16) float l[N], r[N];
+    unsigned block = 0;
+    state.run([&] {
+        std::memcpy(l, input.l, sizeof l);
+        std::memcpy(r, input.r, sizeof r);
+        if (stereo)
+            effect->setParam(5, static_cast<float>(block++ & 255u) / 255.0f);
+        effect->process(l, r, ctx);
+        ctx.ppqStart += N * ctx.bpm / (60 * ctx.sampleRate);
+        bench::doNotOptimize(l[0]);
+        bench::doNotOptimize(r[0]);
+    });
+}
+BENCH(fx_trancegate_pattern, 4000) { gateSequence(state, false); }
+BENCH(fx_trancegate_stereo_edits, 6000) { gateSequence(state, true); }
+
 // Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
 BENCH(fx_reversereverb_sweep, 12000)
 {
@@ -653,7 +684,8 @@ BENCH(fx_bank_lock_ends, 60000)
         {
             std::uint8_t m = 0;
             for (const auto& def : set->params)
-                if (def.k >= 0 && def.k < base::kKnobs && ! ::fx::hasSync(def.family) && def.free.span() > 8)
+                if (def.k >= 0 && def.k < base::kKnobs && ! def.discrete &&
+                    ! ::fx::hasSync(def.family) && def.free.span() > 8)
                     m = static_cast<std::uint8_t>(m | 1u << def.k);
             if (std::popcount(m) > most)
             {

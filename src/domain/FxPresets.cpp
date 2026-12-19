@@ -115,6 +115,42 @@ constexpr FxFactoryPreset kPingpong[] = {
     {"Narrow Tail", "sync=0;type1=0;time=250;feedback=60;hiCut=60;loCut=35;width=45;mix=30"},
 };
 
+// TRANCE GATE: each of a..d is four levels in base 4, first step high.
+constexpr FxFactoryPreset kTranceGate[] = {
+    {"Classic Sixteenths", "division=10;length=16;width=54;attack=2;release=9;mix=100;"
+     "a=255;b=255;c=255;d=255;swing=50;rotate=0;type1=0;type2=0"},
+    {"Offbeat Lift", "division=7;length=8;width=79;attack=8;release=43;mix=100;"
+     "a=51;b=51;c=51;d=51;swing=50;rotate=0;type1=0;type2=0"},
+    {"Sidechain Swell", "division=4;length=4;width=12;attack=86;release=3;mix=100;"
+     "a=255;b=255;c=255;d=255;swing=50;rotate=0;type1=0;type2=1"},
+    {"Skipping Glass", "division=10;length=16;width=46;attack=2;release=19;mix=95;"
+     "a=201;b=140;c=228;d=142;swing=61;rotate=0;type1=1;type2=0"},
+    {"Triplet Rush", "division=9;length=12;width=62;attack=4;release=14;mix=100;"
+     "a=235;b=46;c=114;d=235;swing=50;rotate=0;type1=0;type2=0"},
+    {"Mirror Steps", "division=10;length=16;width=87;attack=6;release=12;mix=100;"
+     "a=224;b=204;c=99;d=36;swing=50;rotate=0;type1=4;type2=0"},
+    {"Seven Steps", "division=8;length=7;width=72;attack=4;release=21;mix=100;"
+     "a=203;b=99;c=39;d=35;swing=53;rotate=0;type1=2;type2=0"},
+    {"Stereo Switch", "division=7;length=8;width=100;attack=8;release=8;mix=100;"
+     "a=204;b=216;c=204;d=216;swing=50;rotate=0;type1=5;type2=0"},
+    {"Dotted Drift", "division=5;length=8;width=84;attack=59;release=119;mix=72;"
+     "a=201;b=228;c=201;d=228;swing=50;rotate=0;type1=3;type2=0"},
+    {"Fast Stutter", "division=13;length=16;width=39;attack=1;release=6;mix=100;"
+     "a=252;b=228;c=252;d=237;swing=52;rotate=0;type1=0;type2=0"},
+    {"Half Moon", "division=4;length=8;width=100;attack=84;release=153;mix=85;"
+     "a=27;b=228;c=27;d=228;swing=50;rotate=0;type1=0;type2=0"},
+    {"Ghost Notes", "division=10;length=16;width=68;attack=7;release=31;mix=78;"
+     "a=208;b=209;c=200;d=209;swing=57;rotate=2;type1=0;type2=1"},
+    {"Wide Pulse", "division=10;length=16;width=82;attack=3;release=16;mix=100;"
+     "a=217;b=201;c=217;d=198;swing=54;rotate=0;type1=0;type2=2"},
+    {"Deep Breaths", "division=7;length=8;width=42;attack=85;release=5;mix=100;"
+     "a=210;b=198;c=210;d=198;swing=50;rotate=0;type1=0;type2=3"},
+    {"Soft Shimmer", "division=9;length=12;width=100;attack=22;release=45;mix=100;"
+     "a=217;b=182;c=121;d=182;swing=50;rotate=0;type1=1;type2=4"},
+    {"Soft Dip", "division=10;length=8;width=37;attack=56;release=6;mix=82;"
+     "a=145;b=66;c=145;d=66;swing=58;rotate=0;type1=0;type2=5"},
+};
+
 struct Family
 {
     std::string_view id;
@@ -125,6 +161,7 @@ constexpr Family kFamilies[] = {
     {"filter", kFilter},         {"delay", kDelay},           {"reverb", kReverb},       {"lofi", kLofi},
     {"distortion", kDistortion}, {"compressor", kCompressor}, {"ducker", kDucker},       {"vpitch", kVpitch},
     {"imager", kImager},         {"freqshift", kFreqShift},   {"resonator", kResonator},     {"pingpong", kPingpong},
+    {"trancegate", kTranceGate},
 };
 
 // The options the model keeps (FxEdits fxOptionValue's keys).

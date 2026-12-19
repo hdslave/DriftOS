@@ -79,6 +79,8 @@ std::string_view effectIdOf(EffectType t) noexcept
             return "pingpong";
         case EffectType::ReverseReverb:
             return "reversereverb";
+        case EffectType::TranceGate:
+            return "trancegate";
         case EffectType::Off: break;
     }
     return {};
@@ -86,7 +88,7 @@ std::string_view effectIdOf(EffectType t) noexcept
 
 EffectType effectTypeOf(std::string_view id) noexcept
 {
-    for (int i = 1; i <= static_cast<int>(EffectType::ReverseReverb); ++i)
+    for (int i = 1; i <= static_cast<int>(EffectType::TranceGate); ++i)
         if (effectIdOf(static_cast<EffectType>(i)) == id)
             return static_cast<EffectType>(i);
     return EffectType::Off;

@@ -2181,3 +2181,27 @@ TEST_CASE("export: a step lock outside the scene is omitted and reported", "[ser
     REQUIRE(locks.size() == 1);
     CHECK(locks.front().track == 15);
 }
+
+TEST_CASE("stock export reports TRANCE GATE and the sidecar restores its pattern", "[services][interop][trancegate]")
+{
+    auto source = model::newProject();
+    auto& slot = source->scenes[0].tracks[0].insertFx[1];
+    slot.type = model::EffectType::TranceGate;
+    slot.params = {0.25, 1, 0.5, 0.2, 0.4, 0.75};
+    slot.type1 = 4;
+    slot.type2 = 3;
+    slot.shiftParams = std::array<double, base::kKnobs>{1, 0, 0.2, 0.6, 0.4, 0};
+    const auto stock = exportOf(*source, nullptr);
+    CHECK(stock.report.toText().find("TRANCE GATE") != std::string::npos);
+    auto imported = importOf(stock.tree);
+    const auto& restored = imported->scenes[0].tracks[0].insertFx[1];
+    CHECK(restored.type == model::EffectType::Off);
+    const auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *imported));
+    CHECK(restored.type == slot.type);
+    CHECK(restored.params == slot.params);
+    CHECK(restored.shiftParams == slot.shiftParams);
+    CHECK(restored.type1 == slot.type1);
+    CHECK(restored.type2 == slot.type2);
+}

@@ -74,6 +74,16 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **REVERSE REVERB** is available in any rack device, SEND and MASTER. Its reflections grow louder up to the set TIME,
   80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
   WIDTH and MIX RATIO.
+- **TRANCE GATE** is in SELECT FX › NEW for any rack device, SEND or MASTER. Start with one of 16 presets or
+  drag across the 16 steps to draw a rhythm. Tap a step number to silence it. Set LENGTH to loop just the first
+  1–16 steps. DIVISION follows the transport from 1/1 to 1/64 with dotted and triplet choices. The gate keeps
+  cycling when playback stops. WIDTH sets the pulse length, ATTACK and RELEASE soften the edges and DEPTH
+  sets how far the gate closes. Hold SHIFT for the four groups of step levels (0–3), SWING and ROTATE.
+  STEREO can link the channels, delay the right pattern by 1, 2 or 4 steps, read it backwards (MIRROR) or use
+  opposite levels (SPLIT). SPLIT matches the two fade times during a handoff to keep mono playback steady.
+  DUCK inverts the pattern for rhythmic dips without a sidechain input. At full depth, WIDE GATE puts the two
+  middle levels at −30 and −10 dB. SOFT GATE puts them at −6 and −2 dB. Each has a DUCK version too.
+  Try Wide Pulse for deep accents or Soft Shimmer for a gentler rhythm.
 - **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
 - **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
