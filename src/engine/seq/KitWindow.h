@@ -99,7 +99,7 @@ struct KitWindow
         const int stride = own ? static_cast<int>(std::lround(grid.step * GenClock::kTicks * 4)) : GenClock::kTicks;
         const auto period = own && grid.period > 0.0 ? GenClock::at(grid.period).tick : 0;
         const bool moving = g.enabled && (g.shaped() || (! g.kitHits && g.cell == model::kGenCellRandom) ||
-                                           (! g.groove && g.woggle && g.dest));
+                                          (! g.groove && g.woggle && g.dest));
         const int n = g.enabled ? cellSteps(g, grid.length) : 1;
         const auto role = model::kit::checked(g.role > model::kit::Auto ? g.role : g.sampleRole);
         const auto offset = clock.tick - originTick;
@@ -131,13 +131,13 @@ struct KitWindow
                     continue;
                 phase = grid.stepOf(tick / stride) - grid.start;
             }
-            const bool hit = g.enabled &&
-                (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, nullptr).hit
-                        : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
+            const bool hit =
+                g.enabled && (moving ? landAt<true>(g, g.part, phase, grid.length, point, seed, starts, nullptr).hit
+                                     : cellHit(g, g.hits, n, g.rotate, g.part, phase, point, seed, starts));
             const bool react = g.enabled && g.route != 1 && responds(g, phase);
             const bool direct = react && listens(g);
-            const auto option = react && !direct && !hit ? kitOption(g, phase, grid.length) : KitOption::None;
-            if (g.enabled && !hit && option == KitOption::None && g.route != 2 && !(direct && g.relation <= 2))
+            const auto option = react && ! direct && ! hit ? kitOption(g, phase, grid.length) : KitOption::None;
+            if (g.enabled && ! hit && option == KitOption::None && g.route != 2 && ! (direct && g.relation <= 2))
                 continue;
 
             KitStep step;
@@ -146,31 +146,31 @@ struct KitWindow
             auto& beat = delta == 0 ? now : delta < 0 ? previous : next;
             const bool stored = step.stored && (! g.enabled || hit || g.route == 2);
             const bool generated = hit && g.route != 1 && ! step.stored;
-            if (stored && !g.enabled)
+            if (stored && ! g.enabled)
             {
                 if (delta == 0)
                     programmed |= bit;
                 if (delta == -1)
                     lastProgrammed |= bit;
             }
-            if (delta == 0 && generated && !step.manual && g.roll && g.maxCount >= 2 &&
-                !(g.pins & stepBit(phase)) && (n == 1 || phase % n))
+            if (delta == 0 && generated && ! step.manual && g.roll && g.maxCount >= 2 && ! (g.pins & stepBit(phase)) &&
+                (n == 1 || phase % n))
                 rollers |= bit;
-            if (direct && !stored && !step.param && !step.manual)
+            if (direct && ! stored && ! step.param && ! step.manual)
             {
-                if (!delta)
+                if (! delta)
                 {
                     listeners |= bit;
                     if (generated)
                         directHits |= bit;
                 }
             }
-            else if (stored || (generated && (!react || step.param || step.manual)))
+            else if (stored || (generated && (! react || step.param || step.manual)))
             {
                 beat.fixed |= bit;
                 beat.fixedRoles |= 1u << role;
             }
-            else if (react && !stored && !step.param && !step.manual)
+            else if (react && ! stored && ! step.param && ! step.manual)
             {
                 if (generated)
                     beat.movable |= bit;
@@ -211,7 +211,7 @@ struct KitWindow
             const auto bit = 1u << i;
             const unsigned source = (1u << (g.listen - 1)) & ~bit;
             const bool lead = (programmed & source) != 0;
-            const bool reply = g.relation == 2 && (lastProgrammed & source) && !occupied;
+            const bool reply = g.relation == 2 && (lastProgrammed & source) && ! occupied;
             const bool play = lead ? g.relation == 1 : (directHits & bit) || reply;
             if (play)
                 now.sounding |= bit;

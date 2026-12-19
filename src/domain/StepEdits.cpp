@@ -176,11 +176,12 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
             g.role = model::kit::detect(project, tr);
         if (tr.isFrozen())
             g.enabled = false;
-        linked += g.enabled && g.reacts();
+        linked += g.enabled && g.linked();
+        responding = responding || (g.enabled && g.reacts());
     }
     engine::seq::arrangeKit(tracks);
     const auto& selectedTrack = selected();
-    if (!inspectSteps || (!selectedTrack.roll && !selectedTrack.reacts()))
+    if (! inspectSteps || (! selectedTrack.roll && ! selectedTrack.reacts()))
         return;
     for (std::size_t i = 0; i < tracks.size(); ++i)
     {
@@ -189,7 +190,7 @@ GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, do
             std::none_of(pat.cells[i].begin(), pat.cells[i].end(), [](const auto& cell) { return ! cell.empty(); }))
             continue;
         candidates |= 1u << i;
-        if ((linked || selectedTrack.reacts()) && ! g.role)
+        if ((responding || selectedTrack.reacts()) && ! g.role)
             g.sampleRole = model::kit::detect(project, scene.tracks[i]);
     }
 }
@@ -208,7 +209,7 @@ engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& 
     };
     const auto main = grid(t);
     const auto run = engine::seq::GenClock::at(pos.runStart);
-    const bool liveKit = linked || selected().reacts();
+    const bool liveKit = responding || selected().reacts();
     const auto pass = engine::seq::GenClock::at(pos.patternStart - pos.runStart).tick;
     const auto origin = engine::seq::GenClock::at(pos.phaseOrigin - pos.runStart).tick;
     engine::seq::RollRow row;
@@ -307,8 +308,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             continue;
         auto& c = next.cells[track][static_cast<std::size_t>(s)];
         const bool stored = ! c.empty();
-        const auto parts = (spec.roll || spec.reacts()) ? context.rolls(pos, cycle.advance(phase), length, phase, oddStart)
-                                     : engine::seq::RollContext{};
+        const auto parts = (spec.roll || spec.reacts())
+                               ? context.rolls(pos, cycle.advance(phase), length, phase, oddStart)
+                               : engine::seq::RollContext{};
         const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
                                            &half, parts);
         // Print GROOVE or FREE SLIDE together with DRIFT, to the nearest 1/48 the step can hold.

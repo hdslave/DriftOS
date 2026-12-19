@@ -256,7 +256,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             }
             ++pushed_;
-            if (genVoice_[static_cast<std::size_t>(w.scene)] && !zeroVelocity && router.stepAudible(t, e.locks))
+            if (genEnabled_[static_cast<std::size_t>(w.scene)] && ! zeroVelocity && router.stepAudible(t, e.locks))
                 performance_.remember(at - w.runStart, e, s, gate);
             if (zeroVelocity)
                 queueZeroLockFade(w.scene, t, at, a, locks);

@@ -615,9 +615,11 @@ TEST_CASE("Every Zularic cell keeps its period and four parts inside a linked ki
                 {
                     const int at = (s + rotate) % n;
                     const bool body = (rhythm->hits & (1u << s)) != 0;
-                    const bool echo = (rhythm->hits & (1u << ((s + n/2) % n))) != 0;
-                    const bool expected = part == 0 ? body : part == 1 ? echo :
-                                          part == 2 ? !body : body && rank % 2 == 0;
+                    const bool echo = (rhythm->hits & (1u << ((s + n / 2) % n))) != 0;
+                    const bool expected = part == 0   ? body
+                                          : part == 1 ? echo
+                                          : part == 2 ? ! body
+                                                      : body && rank % 2 == 0;
                     rank += body;
                     CHECK(decide(g, false, at, n, at, 5, 1).play == expected);
                 }
@@ -653,7 +655,8 @@ TEST_CASE("LISTEN reads the same programmed winner, leaves misses alone and neve
                 if (mode != 3)
                     CHECK(std::abs(plays[i].frame - leader[i].frame - (mode == 2 ? frameOf(0.25) : 0)) <= 1);
                 else
-                    CHECK(std::none_of(plays.begin(), plays.end(), [&](const Hit& h) { return h.frame == leader[i].frame; }));
+                    CHECK(std::none_of(plays.begin(), plays.end(),
+                                       [&](const Hit& h) { return h.frame == leader[i].frame; }));
         }
 }
 
@@ -679,7 +682,7 @@ TEST_CASE("Performance density is monotonic, pins and written counts are protect
             for (int step = 0; step < base::kStepsPerBar; ++step)
             {
                 const auto d = decide(g, false, step, 16, step, 123, 1);
-                if (!d.play)
+                if (! d.play)
                     continue;
                 mask |= 1u << step;
                 CHECK(d.burst <= 2);
@@ -728,10 +731,11 @@ TEST_CASE("CATCH BAR repeats the played notes and rolls without another probabil
     {
         if (h.frame >= frameOf(4))
             continue;
-        const auto same = [&](const Hit& a) {
+        const auto same = [&](const Hit& a)
+        {
             return std::abs(a.frame - h.frame - frameOf(8)) <= 1 && a.e.track == h.e.track &&
-                   a.e.velocity == h.e.velocity && a.e.ratchet == h.e.ratchet &&
-                   a.e.rollShape == h.e.rollShape && a.e.ratchetSpeed == h.e.ratchetSpeed;
+                   a.e.velocity == h.e.velocity && a.e.ratchet == h.e.ratchet && a.e.rollShape == h.e.rollShape &&
+                   a.e.ratchetSpeed == h.e.ratchetSpeed;
         };
         CHECK(std::count_if(all.begin(), all.end(), same) == 1);
         ++compared;
@@ -770,4 +774,53 @@ TEST_CASE("One shot fills and held gestures never edit the generator", "[generat
     r.seq.perform(0, 0);
     r.step();
     CHECK(r.seq.generative(0, 0) == saved);
+}
+
+TEST_CASE("A mid-bar enable waits for a complete bar and GATE can capture a programmed rhythm", "[generative][perform]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {0, 4, 8, 12}));
+    r.clock.play();
+    r.runUntilPpq(2.0);
+    GenSpec g;
+    g.enabled = true;
+    g.route = static_cast<std::uint8_t>(model::GenRoute::Gate);
+    r.seq.setGenerative(0, 0, g);
+    r.runUntilPpq(4.1);
+    CHECK_FALSE(r.seq.lastGenBar());
+    r.seq.perform(3, 0);
+    CHECK(r.seq.performanceStatus() == 0);
+    r.runUntilPpq(8.1);
+    REQUIRE(r.seq.lastGenBar());
+    CHECK(r.seq.lastGenBar()->played[0] == 0x1111);
+    r.seq.perform(3, 0);
+    REQUIRE(r.seq.performanceStatus() == 3);
+    r.seq.perform(3, 0);
+    CHECK(r.seq.performanceStatus() == 0);
+    CHECK_FALSE(r.seq.lastGenBar());
+}
+
+TEST_CASE("The stage suppresses new movement while a live bar is held", "[generative][perform]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 1, {0, 4, 8, 12}));
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.pocket = -22;
+    g.hits = 16;
+    r.seq.setGenerative(0, 0, g);
+    r.clock.play();
+    r.runUntilPpq(8.1);
+    REQUIRE(r.seq.lastGenBar());
+    auto count = r.seq.lastGenBar()->used;
+    CHECK(count == 20);
+    r.seq.perform(3, 0);
+    r.seq.perform(0, 1);
+    r.seq.perform(1, 100);
+    r.seq.perform(2, 0);
+    r.runUntilPpq(16.2);
+    REQUIRE(r.seq.lastGenBar());
+    CHECK(r.seq.lastGenBar()->used == count);
+    CHECK(r.seq.performanceStatus() == 3);
+    CHECK(r.seq.routerDropped() == 0);
 }

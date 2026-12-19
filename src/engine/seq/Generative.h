@@ -105,11 +105,15 @@ struct GenSpec
     std::uint8_t accentDepth = 100;
     std::int16_t pocketUnits = 0; // 1/960 sixteenth at the current tempo
     bool linked() const noexcept { return role > model::kit::Auto || kitHits != 0; }
-    bool reacts() const noexcept { return !fixed && response && (linked() || (listen && relation)); }
-    bool shaped() const noexcept { return activity != 50 || balance != 50 || pins || rests || turnaround || (phrase && !groove); }
+    bool reacts() const noexcept { return ! fixed && response && (linked() || (listen && relation)); }
+    bool shaped() const noexcept
+    {
+        return activity != 50 || balance != 50 || pins || rests || turnaround || (phrase && ! groove);
+    }
     void retimePocket(double bpm) noexcept
     {
-        pocketUnits = static_cast<std::int16_t>(std::lround(pocket * std::clamp(bpm, 20.0, 999.0) * (kGenDriftUnits / 15000.0)));
+        pocketUnits =
+            static_cast<std::int16_t>(std::lround(pocket * std::clamp(bpm, 20.0, 999.0) * (kGenDriftUnits / 15000.0)));
     }
     model::kit::Role sampleRole = model::kit::Off; // identifies programmed peers, never enables a generator
     // FREE: the woggle's period in sixteenths at the tempo it plays at (freePeriod). Whoever plays the spec sets it
@@ -313,7 +317,9 @@ constexpr bool offGridSlide(const GenSpec& spec) noexcept
 // GROOVE and SLIDE are mutually exclusive. Either can stack with independent DRIFT.
 constexpr double timingReach(const GenSpec& spec) noexcept
 {
-    return (grooves(spec) ? static_cast<double>(kGenGrooveReach) / kGenDriftUnits : offGridSlide(spec) ? 0.5 : 0.0) +
+    return (grooves(spec)        ? static_cast<double>(kGenGrooveReach) / kGenDriftUnits
+            : offGridSlide(spec) ? 0.5
+                                 : 0.0) +
            (spec.drift != 0 || spec.pocket != 0 ? 0.5 : 0.0);
 }
 
@@ -793,13 +799,16 @@ struct RollContext
 };
 
 // One rank per subdivision. Turning ACTIVITY adds notes without reshuffling the ones already chosen.
-constexpr unsigned stepBit(int phase) noexcept { return 1u << (static_cast<unsigned>(phase) % 16u); }
+constexpr unsigned stepBit(int phase) noexcept
+{
+    return 1u << (static_cast<unsigned>(phase) % 16u);
+}
 
 inline int barShape(const GenSpec& g, GenClock clock) noexcept
 {
     if (g.turnaround)
         return 3;
-    if (g.groove || !g.phrase)
+    if (g.groove || ! g.phrase)
         return 0;
     const auto bar = base::floorDivNear(clock.tick, static_cast<std::int64_t>(16 * GenClock::kTicks));
     return (g.phrase >> (2 * static_cast<int>(bar & 3))) & 3;
@@ -937,9 +946,9 @@ struct GenLanding
 // and burst wherever it lands, and only the patched INPUT decides how far. A FREE landing belongs to the nearest
 // step. Hits that land on one step play once: the nearest, else the earliest. The sources are neighbours in time,
 // so a hit from the end of the loop slides into its start.
-template<bool PresenceOnly>
+template <bool PresenceOnly>
 inline GenLanding rawLanding(const GenSpec& spec, int part, int phase, int span, GenClock clock, std::uint64_t seed,
-                            std::uint64_t starts, RandomHalf* half) noexcept
+                             std::uint64_t starts, RandomHalf* half) noexcept
 {
     const int n = cellSteps(spec, span);
     const auto hitFrom = [&](const GenChaos& c, int at, GenClock from) noexcept {
@@ -951,7 +960,7 @@ inline GenLanding rawLanding(const GenSpec& spec, int part, int phase, int span,
     {
         // Peer prediction only needs structural modulation. Accent, timing and roll
         // draws are evaluated once on the lane that will actually play the hit.
-        if (PresenceOnly ? !spec.groove && spec.woggle && spec.dest
+        if (PresenceOnly ? ! spec.groove && spec.woggle && spec.dest
                          : spec.woggle != 0 || spec.burst != 0 || spec.roll != 0)
             l.chaos = woggleAt(spec, n, clock.sixteenth(), seed, starts);
         l.hit = hitFrom(l.chaos, phase, clock);
@@ -984,19 +993,20 @@ inline GenLanding rawLanding(const GenSpec& spec, int part, int phase, int span,
     return l;
 }
 
-template<bool PresenceOnly = false>
+template <bool PresenceOnly = false>
 inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClock clock, std::uint64_t seed,
                          std::uint64_t starts, RandomHalf* half = nullptr) noexcept
 {
-    const auto point = g.fixed && !g.kitHits && g.cell == model::kGenCellRandom
-                           ? GenClock{static_cast<long long>(phase) * clock.stride, clock.stride} : clock;
-    if (!g.shaped())
+    const auto point = g.fixed && ! g.kitHits && g.cell == model::kGenCellRandom
+                           ? GenClock{static_cast<long long>(phase) * clock.stride, clock.stride}
+                           : clock;
+    if (! g.shaped())
         return rawLanding<PresenceOnly>(g, part, phase, span, point, seed, starts, half);
     const int shape = barShape(g, clock);
     // Preserve the downbeat. Answer by rotating only the weak pulses of each count.
     const int beat = cellSteps(g, span) == 12 ? 3 : 4;
     const int slotInBeat = phase % beat;
-    const int source = shape != 1 || !slotInBeat ? phase : slotInBeat == 1 ? phase+beat-2 : phase-1;
+    const int source = shape != 1 || ! slotInBeat ? phase : slotInBeat == 1 ? phase + beat - 2 : phase - 1;
     auto result = rawLanding<PresenceOnly>(g, part, source < span ? source : phase, span, point, seed, starts, half);
     const auto bit = stepBit(phase);
     if ((g.pins | g.rests) & bit)
@@ -1008,10 +1018,14 @@ inline GenLanding landAt(const GenSpec& g, int part, int phase, int span, GenClo
     const int slot = detail::wrap(phase, 16);
     if (shape == 2 && slot >= 8 && slot < 14)
         return {};
-    const int density = std::clamp(g.activity + (g.balance - 50) * 2 / 3 + (shape == 3 ? 12 : shape == 2 ? -25 : 0), 0, 100);
+    const int density = std::clamp(g.activity + (g.balance - 50) * 2 / 3 +
+                                       (shape == 3   ? 12
+                                        : shape == 2 ? -25
+                                                     : 0),
+                                   0, 100);
     if (result.hit && density < 50 && stepRank(g, phase, 307) >= density * 2)
         result.hit = false;
-    else if (!result.hit && ((density > 55 && slot % 4 && stepRank(g, phase, 479) < density - 55) ||
+    else if (! result.hit && ((density > 55 && slot % 4 && stepRank(g, phase, 479) < density - 55) ||
                               (shape == 3 && (slot == 13 || slot == 15))))
     {
         result.hit = true;
@@ -1059,7 +1073,7 @@ struct RollRow
             else
             {
                 here |= 1u << track;
-                if (hit && ! stored && ! manual && g.maxCount >= 2 && !(g.pins & stepBit(at)) && g.roll > depth)
+                if (hit && ! stored && ! manual && g.maxCount >= 2 && ! (g.pins & stepBit(at)) && g.roll > depth)
                 {
                     const int n = cellSteps(g, span);
                     if (n > 1 && at % n == 0)
@@ -1143,7 +1157,7 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         d.offset = l.offset;
     // DRIFT times every step that plays, programmed or generated, by the woggle's voltage where it plays (driftWave),
     // apart from the rhythm.
-    d.option = !hit && (!stored || spec.route == 0) && mayReply(spec, phase, span);
+    d.option = ! hit && (! stored || spec.route == 0) && mayReply(spec, phase, span);
     if (d.play || d.option)
     {
         d.drift = driftAt(spec, clock, seed, starts);

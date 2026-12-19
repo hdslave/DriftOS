@@ -78,8 +78,8 @@
 #include "engine/BlockContext.h"
 #include "engine/EngineEvent.h"
 #include "engine/notes/NoteRouter.h"
-#include "engine/seq/Generative.h"
 #include "engine/seq/GenPerformance.h"
+#include "engine/seq/Generative.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
 
@@ -197,7 +197,7 @@ public:
     {
         const auto n = performance_.held >= 0 ? performance_.held : performance_.bar - 1;
         const auto& b = performance_.history[static_cast<std::size_t>(n & 1)];
-        return n >= 0 && n == b.number && !b.overflow ? &b : nullptr;
+        return n >= 0 && n == b.number && ! b.overflow ? &b : nullptr;
     }
     int performanceStatus() const noexcept
     {
@@ -406,6 +406,7 @@ private:
     std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};
     std::array<std::uint16_t, kScenes> offsetTracks_ {}; // tracks with a nonzero track OFF SET
     std::array<std::uint16_t, kScenes> kitVoices_ {}; // active roles that can supply bare notes
+    std::array<std::uint16_t, kScenes> genEnabled_{}; // includes GATE for CATCH BAR
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
     std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: FREE SLIDE or DRIFT can time a note off its step
     // bit t: GENERATE moves notes between or off the grid points (SLIDE, DRIFT), so the step loop decides its points

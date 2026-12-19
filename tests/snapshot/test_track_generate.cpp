@@ -679,7 +679,8 @@ TEST_CASE("GENERATE performance offers a full rhythm library, two banks and the 
     auto& sh = *fx.shell;
     REQUIRE(sh.open("track.generate"));
     fx.settle();
-    const auto touch = [&](float x, float y) {
+    const auto touch = [&](float x, float y)
+    {
         tap(sh, x, y, fx.now + 100);
         fx.settle();
     };
@@ -701,7 +702,7 @@ TEST_CASE("GENERATE performance offers a full rhythm library, two banks and the 
     }
     sh.dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift, 0}, fx.now + 100);
     fx.settle();
-    touch(48, 244); // LIBRARY
+    touch(48, 244);   // LIBRARY
     touch(1180, 372); // BEMBE
     CHECK(fx.values.get("seq.gen.cell", sh.state().trackScope()) == 7);
     touch(1110, 368); // pocket and activity

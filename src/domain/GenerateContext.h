@@ -20,5 +20,6 @@ struct GenerateContext
     std::array<engine::seq::GenSpec, base::kTracks> tracks{};
     unsigned solo = 0, candidates = 0;
     int linked = 0;
+    bool responding = false;
 };
 } // namespace domain
