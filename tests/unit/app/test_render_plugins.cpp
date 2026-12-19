@@ -632,6 +632,7 @@ TEST_CASE("NOTE and SET SCALE touchscreen presses audition the selected CLAP ins
     auto& shell = gui.shell();
     shell.selectTrack(kSynth + 1);
     const bool scale = GENERATE(false, true);
+    CAPTURE(scale);
     REQUIRE(shell.open(scale ? "track.setScaleMidi" : "track.note"));
     gui::DrawList dl;
     shell.frame(dl, rig.now);
@@ -664,7 +665,8 @@ TEST_CASE("NOTE and SET SCALE touchscreen presses audition the selected CLAP ins
         shell.home(); // leaving the screen releases its key before the next touch
         rig.block();
     }
-    CHECK(event(engine::notes::NoteKind::Off).noteId == on.noteId);
+    const auto off = event(engine::notes::NoteKind::Off);
+    CHECK(off.noteId == on.noteId);
     for (int i = 0; i < 24; ++i)
         rig.block();
     CHECK(peak(audio) < 0.0001f);

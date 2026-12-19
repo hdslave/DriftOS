@@ -63,12 +63,18 @@ void setValue(ScreenHost& h, std::string_view id, float v)
 }
 
 // ---- MIDI NOTE ------------------------------------------------------------------------------------------------------
-class MidiNoteBody final : public Widget, public StripOwner
+class MidiNoteBody final : public Widget, public StripOwner, public LeaveGuard
 {
 public:
     explicit MidiNoteBody(const BodyArgs& a) : host_(a.host) {}
     ~MidiNoteBody() override { releaseKey(); }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
+    bool mayLeave(std::string_view) override
+    {
+        releaseKey();
+        draggingOverview_ = false;
+        return true;
+    }
 
     PianoKeyboardModel model() const
     {

@@ -48,12 +48,18 @@ std::string_view drumKey(int pad) noexcept
     return params::spec(static_cast<params::ParamId>(static_cast<int>(params::ParamId::DrumNote1) + pad)).key;
 }
 
-class SetScaleBody final : public Widget, public RailOwner, public StripOwner
+class SetScaleBody final : public Widget, public RailOwner, public StripOwner, public LeaveGuard
 {
 public:
     SetScaleBody(const BodyArgs& a, bool midi) noexcept : host_(a.host), midi_(midi) {}
     ~SetScaleBody() override { releasePad(); }
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
+    bool mayLeave(std::string_view) override
+    {
+        releasePad();
+        areaDrag_ = {};
+        return true;
+    }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
