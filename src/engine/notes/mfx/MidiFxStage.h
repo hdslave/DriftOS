@@ -98,6 +98,7 @@ private:
     bool dirty_ = true;
     int loadedScene_ = -1;
     std::uint16_t loadedTracks_ = 0, active_ = 0, run_ = 0;
+    std::uint16_t pending_ = 0; // tracks with queued events, even after an effect is removed or its track changes type
     std::uint32_t nextId_ = 0x40000000u; // apart from the router's ids
     double pos_ = 0.0, prevN_ = 0.0, prevSteps_ = 0.0;
     std::int64_t t0_ = 0;
