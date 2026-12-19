@@ -202,6 +202,9 @@ TEST_CASE("CLAP Instance balances gestures under queue pressure and RemoteContro
         h.block({}, b);
     }
     CHECK(h.inst->restarts() > r0);
+    REQUIRE(rc.reset(0, true, true));
+    h.block({}, b);
+    CHECK(h.inst->value(kGain) == Catch::Approx(1.0));
     rc.idle(300);
     (void) scr.frame(300);
     CHECK(rc.pageCount() > 0);

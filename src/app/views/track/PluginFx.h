@@ -69,6 +69,7 @@ public:
     const gui::ColumnSpec* spec(std::string_view key) const override;
     float get(std::string_view key, std::uint16_t scope) const override;
     void set(std::string_view key, std::uint16_t scope, float value) override;
+    bool reset(std::string_view key, std::uint16_t scope) override;
 
     struct Key // one knob key's column (stable address: the format context)
     {
