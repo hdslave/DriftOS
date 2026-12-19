@@ -559,3 +559,25 @@ TEST_CASE("voice.stock: a MASTER TEMPO one-shot keeps playing to its clock end a
             CHECK_FALSE(v.mainActive());
         }
 }
+
+TEST_CASE("voice.stock: MASTER TEMPO preserves bass notes across splices", "[voice][stock-playback]")
+{
+    for (double hz : {55.0, 110.0})
+        for (double bpm : {60.0, 90.0, 180.0, 240.0})
+        {
+            CAPTURE(hz, bpm);
+            const TestBuffer b(sine(100000, hz));
+            TrackVoice v;
+            v.prepare(kRate, kBlockFrames);
+            v.setStockPlayback(true);
+            v.setSample(b.get());
+            v.setTempo(bpm, 120.0f);
+            auto p = playback();
+            p.stretch = engine::voice::StretchMode::MasterTempo;
+            const auto out = run(v, 690, [&](int block) {
+                if (block == 0)
+                    v.start(p, 0.0f, 0, 1.0f);
+            });
+            CHECK_THAT(frequency(out.mainL, 0, 44100), WithinAbs(hz, 0.5));
+        }
+}

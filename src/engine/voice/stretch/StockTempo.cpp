@@ -12,9 +12,13 @@ namespace engine::voice::stretch
 namespace
 {
 using kernels::kOne;
-constexpr int kCorrection = 640;
-constexpr int kSearch = 48;
-constexpr int kProbe = 48;
+// Allow a 36 ms drift at 44.1 kHz before realigning. A ±512-frame search
+// covers a full period down to 44 Hz. Space the same twelve probes over
+// about 6 ms so a low note's slope participates in the match.
+constexpr int kCorrection = 1600;
+constexpr int kSearch = 512;
+constexpr int kStride = 23;
+constexpr int kProbe = 12 * kStride;
 
 // Match at source rate ahead of the splice. Weight both sides alike and favor the requested position on ties.
 Fixed match(const Head& h, Fixed from, Fixed target, Fixed lo, Fixed hi) noexcept
@@ -32,13 +36,13 @@ Fixed match(const Head& h, Fixed from, Fixed target, Fixed lo, Fixed hi) noexcep
     const int channels = b.channels == 2 ? 2 : 1;
     return dsp::visitChannels(b, [&](const auto* left, const auto* right) {
         const decltype(left) samples[] = {left, right};
-        float reference[2][kProbe / 4] {};
+        float reference[2][kProbe / kStride] {};
         float referenceEnergy = 0.0f;
         for (int c = 0; c < channels; ++c)
-            for (int i = 0; i < kProbe; i += 4)
+            for (int i = 0; i < kProbe; i += kStride)
             {
                 const float value = dsp::toFloat(samples[c][h.dir * (first + i)]);
-                reference[c][i / 4] = value;
+                reference[c][i / kStride] = value;
                 referenceEnergy += value * value;
             }
         if (referenceEnergy < 1.0e-12f)
@@ -50,29 +54,32 @@ Fixed match(const Head& h, Fixed from, Fixed target, Fixed lo, Fixed hi) noexcep
             const auto start = center + lag;
             float dot = 0.0f, energy = 0.0f;
             for (int c = 0; c < channels; ++c)
-                for (int i = 0; i < kProbe; i += 4)
+                for (int i = 0; i < kProbe; i += kStride)
                 {
                     const float sample = dsp::toFloat(samples[c][h.dir * (start + i)]);
-                    dot += reference[c][i / 4] * sample;
+                    dot += reference[c][i / kStride] * sample;
                     energy += sample * sample;
                 }
             // Signed squared correlation preserves the ranking without a square root at every lag.
             const float score = dot * std::abs(dot) / (referenceEnergy * energy + 1.0e-12f) -
-                                1.0e-5f * static_cast<float>(std::abs(lag));
+                                1.0e-6f * static_cast<float>(std::abs(lag));
             if (score > best)
             {
                 best = score;
                 shift = lag;
             }
         };
+        // Coarse, then fine. The wider search takes at most 48 correlations per splice.
         scoreLag(0);
-        for (int lag = firstLag; lag <= lastLag; lag += 8)
+        for (int lag = firstLag; lag <= lastLag; lag += 32)
             scoreLag(lag);
-        const int coarse = shift;
-        for (int lag = std::max(firstLag, coarse - 4); lag <= std::min(lastLag, coarse + 4); lag += 2)
+        for (int step : {4, 1})
         {
-            if (lag != coarse)
-                scoreLag(lag);
+            const int radius = step == 4 ? 16 : 2;
+            const int centerLag = shift;
+            for (int lag = std::max(firstLag, centerLag - radius); lag <= std::min(lastLag, centerLag + radius); lag += step)
+                if (lag != centerLag)
+                    scoreLag(lag);
         }
         return target + shift * kOne;
     });
