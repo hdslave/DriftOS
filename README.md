@@ -1153,21 +1153,25 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-Stick packages built from this revision install the seven SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.
+Stick packages built from this revision install the eleven SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.5](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.5) | Percussion synth |
-| Cortex Filter | [0.4.0](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.4.0) | Stereo filter effect |
-| Foundry | [0.7.1-sp16.15](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.1-sp16.15) | 16-voice 808/909/606 drum machine |
-| Kerf | [0.6.6](https://github.com/hdslave/kerf/releases/tag/v0.6.6) | Monophonic subtractive synth |
-| Machine | [0.2.1-sp16.4](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.1-sp16.4) | 18-engine synthesizer and drum kit |
+| Anvil | [0.11.9](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.9) | Percussion synth |
+| Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
+| Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
+| Foundry | [0.7.2-sp16.1](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.1) | 16-voice 808/909/606 drum machine |
+| Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
+| Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
+| MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
+| Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
+| Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
-| Slink | [0.9.28](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.28) | Acid bass synth and step sequencer |
+| Slink | [0.9.30](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.30) | Acid bass synth and step sequencer |
 
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under `PluginDocs/`.
-[Kerf](https://github.com/hdslave/kerf/blob/v0.6.6/release-docs/LICENSES.txt) uses the MIT license for its code.
-The other six use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
+The other ten use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 `driftos-data/driftos-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.
