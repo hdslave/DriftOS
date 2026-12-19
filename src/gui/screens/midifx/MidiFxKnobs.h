@@ -40,6 +40,7 @@ public:
     // A column holding one of these keys: its value from the view (true), else nothing done (false).
     bool stripColumn(ParamColumnModel& c) const;
     bool stripTurn(const ColumnSpec& spec, int detents, bool fine);
+    bool stripReset(std::string_view key);
 
     const MidiFxSlotsView* view() const;
 

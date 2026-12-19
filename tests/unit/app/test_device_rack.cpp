@@ -610,9 +610,14 @@ TEST_CASE("every theme puts the effect knobs over the strip's readouts, and thei
     CHECK(chorus.params == params);
     gesture(60, y + 30, 60, y - 30); // 32 lpx left of knob 1: inside it
     CHECK(chorus.params != params);
+    host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
+    host.touch({TouchKind::Down, point(60), point(y + 30)}, ++now);
+    host.touch({TouchKind::Up, point(60), point(y + 30)}, ++now);
+    host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
+    CHECK(chorus.params == params);
 }
 
-TEST_CASE("TRACK MENU's devices move by the grip and only toggle bypass in BYPASS mode", "[app][device-rack]")
+TEST_CASE("TRACK MENU's devices move by the grip and bypass with SHIFT or BYPASS mode", "[app][device-rack]")
 {
     using base::FxSlot;
     using model::EffectType;
@@ -686,9 +691,16 @@ TEST_CASE("TRACK MENU's devices move by the grip and only toggle bypass in BYPAS
     gesture(451, 380, 451, 380);
     CHECK(inserts[0].bypass);
     CHECK(shell.current().id == "track.menu");
-    // Outside BYPASS mode even a tap on the former button opens the device and leaves it bypassed.
     gesture(x, y, x, y);
     REQUIRE_FALSE(shell.state().bypassMode);
+    host.control({.kind = hal::ControlEvent::Kind::Press, .control = hal::Control::Shift}, ++now);
+    gesture(451, 380, 451, 380);
+    CHECK_FALSE(inserts[0].bypass);
+    CHECK(shell.current().id == "track.menu");
+    gesture(451, 380, 451, 380);
+    CHECK(inserts[0].bypass);
+    host.control({.kind = hal::ControlEvent::Kind::Release, .control = hal::Control::Shift}, ++now);
+    // Outside BYPASS mode even a tap on the former button opens the device and leaves it bypassed.
     gesture(496, 324, 496, 324);
     CHECK(inserts[0].bypass);
     CHECK(shell.current().id == "track.rack");
