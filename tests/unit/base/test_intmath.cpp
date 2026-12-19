@@ -4,6 +4,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -360,6 +361,93 @@ TEST_CASE("intmath: toDouble is static_cast<double> for every 64-bit value", "[b
         const auto v = static_cast<std::int64_t>(rng() >> (rng() % 64)) * (i % 2 == 0 ? 1 : -1);
         REQUIRE(same(v));
         REQUIRE(same(static_cast<std::int64_t>(rng()))); // every bit set at random: the largest magnitudes
+    }
+}
+
+TEST_CASE("intmath: unsignedToDouble is static_cast<double> for every unsigned 64-bit value", "[base][intmath]")
+{
+    const auto same = [](std::uint64_t v)
+    {
+        volatile std::uint64_t opaque = v; // read at run time, as above
+        const std::uint64_t x = opaque;
+        const double a = base::unsignedToDouble(x), b = static_cast<double>(x);
+        std::uint64_t ua, ub;
+        std::memcpy(&ua, &a, sizeof ua);
+        std::memcpy(&ub, &b, sizeof ub);
+        return ua == ub;
+    };
+    constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max(), kWord = std::uint64_t {1} << 32;
+    for (const std::uint64_t v : {std::uint64_t {0}, std::uint64_t {1}, kMost, kMost - 1, kWord - 1, kWord, kWord + 1,
+                                  kMost / 2, kMost / 2 + 1, kWord / 2 - 1, kWord / 2})
+        CHECK(same(v));
+    // Around 2^53 and above, to the top bit, with the halfway cases of the rounding.
+    for (int shift = 50; shift <= 63; ++shift)
+        for (std::int64_t off = -70; off <= 70; ++off)
+        {
+            const std::uint64_t unit = std::uint64_t {1} << (shift > 55 ? shift - 55 : 0);
+            const std::uint64_t v = (std::uint64_t {1} << shift) + static_cast<std::uint64_t>(off) * unit;
+            const std::uint64_t tie = shift > 53 ? (std::uint64_t {1} << (shift - 53)) / 2 : 0;
+            REQUIRE(same(v));
+            REQUIRE(same(v + tie));
+            REQUIRE(same(v - tie));
+        }
+    std::mt19937_64 rng(12);
+    for (int i = 0; i < 3000000; ++i)
+    {
+        REQUIRE(same(rng() >> (rng() % 64)));
+        REQUIRE(same(rng())); // every bit at random, the top one half the time
+    }
+}
+
+TEST_CASE("intmath: truncToUnsigned and truncToSigned are the casts from double", "[base][intmath]")
+{
+    const auto sameU = [](double d)
+    {
+        volatile double opaque = d; // read at run time, as above
+        const double x = opaque;
+        return base::truncToUnsigned(x) == static_cast<std::uint64_t>(x);
+    };
+    const auto sameS = [](double d)
+    {
+        volatile double opaque = d;
+        const double x = opaque;
+        return base::truncToSigned(x) == static_cast<std::int64_t>(x);
+    };
+    for (const double d : {0.0, -0.0, 0.25, 0.5, 0.999999, 1.0, 1.5, 4294967295.0, 4294967295.75, 4294967296.0,
+                           4294967296.5, 4294967297.0, 9007199254740991.0, 9007199254740992.0, 9007199254740994.0,
+                           9223372036854775808.0, 18446744073709549568.0, 1e-300, 5e-324})
+        CHECK(sameU(d));
+    for (const double d : {0.0, -0.0, 0.5, -0.5, -1.0, -1.5, -4294967296.5, -9007199254740993.0, 9223372036854774784.0,
+                           -9223372036854774784.0, -9223372036854775808.0 + 1024.0, -1e-300})
+        CHECK(sameS(d));
+    // Each side of every power of two, and of the integers beside it: the truncation and the high word's edge.
+    for (int e = 0; e < 64; ++e)
+    {
+        const double p = std::ldexp(1.0, e);
+        for (const double d : {p, std::nextafter(p, 0.0), std::nextafter(p, 1e300), p + 0.5, p - 0.5, p + 1.0, p - 1.0})
+        {
+            if (d < 18446744073709551616.0)
+                REQUIRE(sameU(d));
+            if (d < 9223372036854775808.0)
+            {
+                REQUIRE(sameS(d));
+                REQUIRE(sameS(-d));
+            }
+        }
+    }
+    std::mt19937_64 rng(13);
+    std::uniform_real_distribution<double> frac(0.0, 1.0);
+    for (int i = 0; i < 2000000; ++i)
+    {
+        // Any magnitude below 2^64: a random integer scaled down by a random power, plus a random fraction.
+        const double d = std::ldexp(static_cast<double>(rng() >> 11), static_cast<int>(rng() % 64) - 53) + frac(rng);
+        if (d < 18446744073709551616.0)
+            REQUIRE(sameU(d));
+        if (d < 9223372036854775808.0)
+        {
+            REQUIRE(sameS(d));
+            REQUIRE(sameS(-d));
+        }
     }
 }
 

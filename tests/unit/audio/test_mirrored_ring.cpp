@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <thread>
 #include <vector>
 
@@ -159,4 +160,103 @@ TEST_CASE("ring: skipped frames are counted with their stamp", "[audio][ring]")
     ring.reset();
     CHECK(ring.snapshot(stamp, &skipped) == 0);
     CHECK(skipped == 0);
+}
+
+TEST_CASE("ring: a scaled write is src × (gain × scale) in both copies, across the wrap", "[audio][ring]")
+{
+    // Chunks of every length mod 4 land at every offset to the wrap: the 4-wide body, the scalar tail and the split
+    // at the wrap all run. Every frame is then read through every window that reaches it, so both of its copies count.
+    MirroredRing r;
+    r.allocate(2, 64);
+    constexpr int kChunks[] = {1, 3, 4, 5, 7, 13, 31, 2, 30, 9, 32, 6, 11, 29, 17, 3};
+    const float scale[2] = {0.70710678f, -1.25f};
+    std::vector<float> want[2];
+    std::vector<float> src(32), gain(32);
+    std::uint64_t written = 0;
+    int bad = 0, reads = 0;
+    for (int round = 0; round < 3; ++round)
+        for (const int n : kChunks)
+        {
+            REQUIRE(r.writable() >= n);
+            for (int c = 0; c < 2; ++c)
+            {
+                for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i)
+                {
+                    const auto f = static_cast<float>(written + i);
+                    src[i] = (c == 0 ? 0.37f : -0.29f) * f + 0.125f;
+                    gain[i] = 1.0f / (1.0f + 0.03f * f);
+                    want[c].push_back(src[i] * (gain[i] * scale[c]));
+                }
+                r.writeScaled(c, src.data(), gain.data(), scale[c], n);
+            }
+            r.commit(n, 0);
+            written += static_cast<std::uint64_t>(n);
+            const std::int64_t end = static_cast<std::int64_t>(written);
+            const std::int64_t oldest = std::max<std::int64_t>(0, end - MirroredRing::kHistory);
+            for (std::int64_t p = oldest; p <= end; ++p)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const float* w = r.at(c, static_cast<std::uint64_t>(p));
+                    for (std::int64_t k = std::max<std::int64_t>(-MirroredRing::kHistory, oldest - p); k < end - p; ++k)
+                    {
+                        bad += w[k] != want[c][static_cast<std::size_t>(p + k)];
+                        ++reads;
+                    }
+                }
+            r.release(static_cast<std::uint64_t>(oldest));
+        }
+    CHECK(reads > 10000);
+    CHECK(bad == 0);
+}
+
+TEST_CASE("ring: a scaled write changes only its n frames, split at the wrap in every alignment", "[audio][ring]")
+{
+    // Each write is compared with the whole plane (both copies) before it: frames outside the n written keep their
+    // bits. Run lengths 1–20 from every offset: the split at the wrap with each of its two runs at every length mod 4.
+    MirroredRing r;
+    r.allocate(1, 64);
+    const int cap = r.capacity();
+    REQUIRE(cap == 64);
+    const float* plane = r.at(0, MirroredRing::kHistory) - MirroredRing::kHistory; // both copies, 2 × cap
+    std::vector<float> src(20), gain(20), before(static_cast<std::size_t>(2 * cap));
+    std::uint64_t written = 0;
+    std::uint32_t lcg = 1;
+    bool split[4][4] = {};
+    int bad = 0, writes = 0;
+    for (; writes < 4000; ++writes)
+    {
+        lcg = lcg * 1664525u + 1013904223u;
+        const int n = 1 + static_cast<int>((lcg >> 16) % 20);
+        const int at = static_cast<int>(written % static_cast<std::uint64_t>(cap));
+        if (at + n > cap)
+            split[(cap - at) % 4][(at + n - cap) % 4] = true;
+        for (int i = 0; i < n; ++i)
+        {
+            src[static_cast<std::size_t>(i)] = static_cast<float>(writes) + 0.001f * static_cast<float>(i + 1);
+            gain[static_cast<std::size_t>(i)] = 0.5f + 0.01f * static_cast<float>(i);
+        }
+        std::copy(plane, plane + 2 * cap, before.begin());
+        const bool flat = writes % 2 == 0;
+        r.writeScaled(0, src.data(), flat ? nullptr : gain.data(), 1.5f, n);
+        for (int j = 0; j < 2 * cap; ++j)
+        {
+            const int frame = j % cap, k = (frame - at + cap) % cap; // k: this slot's index in the write, if < n
+            float want = before[static_cast<std::size_t>(j)];
+            if (k < n)
+            {
+                const auto i = static_cast<std::size_t>(k);
+                want = src[i] * ((flat ? 1.0f : gain[i]) * 1.5f);
+            }
+            bad += std::bit_cast<std::uint32_t>(plane[j]) != std::bit_cast<std::uint32_t>(want);
+        }
+        r.commit(n, 0);
+        written += static_cast<std::uint64_t>(n);
+        r.release(written);
+    }
+    int alignments = 0;
+    for (const auto& row : split)
+        for (const bool seen : row)
+            alignments += seen ? 1 : 0;
+    CHECK(alignments == 16);
+    CHECK(bad == 0);
 }

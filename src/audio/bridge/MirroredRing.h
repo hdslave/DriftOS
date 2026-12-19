@@ -13,6 +13,8 @@
 // Storage is allocated on the message thread before either side runs; read/write calls never allocate or block.
 #pragma once
 
+#include "base/simd/F32x4.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -92,25 +94,24 @@ public:
             at = (at + 1) & static_cast<int>(mask_);
         }
     }
-    // Writes n frames of channel c scaled per sample by gains[i] · scale.
+    // Writes n frames of channel c scaled per sample by gains[i] · scale (null gains means unity).
+    // n ≤ writable(). A longer run could write past the plane.
     void writeScaled(int c, const float* src, const float* gains, float scale, int n) noexcept
     {
         float* plane = planeOf(c);
-        auto at = static_cast<int>(written_.load(std::memory_order_relaxed) & mask_);
-        for (int i = 0; i < n; ++i)
-        {
-            const float v = src[i] * (gains[i] * scale);
-            plane[at] = v;
-            plane[at + capacity_] = v;
-            at = (at + 1) & static_cast<int>(mask_);
-        }
+        const auto at = static_cast<int>(written_.load(std::memory_order_relaxed) & mask_);
+        const int first = std::min(n, capacity_ - at);
+        writeScaledRun(plane + at, src, gains, scale, first);
+        writeScaledRun(plane, src + first, gains != nullptr ? gains + first : nullptr, scale, n - first);
     }
     // Publishes the n frames written to every channel, stamped with the writer's monotonic time.
-    void commit(int n, std::int64_t stampNs) noexcept
+    void commit(int n, std::int64_t stampNs, std::int64_t gapNs = kBurstGapNs) noexcept
     {
-        // Commits less than 1 ms apart belong to one burst (a late device thread reading several periods at once).
+        // Commits less than gapNs apart belong to one burst (a late device thread reading several periods at once).
         const std::int64_t last = stampNs_.load(std::memory_order_relaxed);
-        run_ = stampNs - last < kBurstGapNs && commits_.load(std::memory_order_relaxed) > 0 ? run_ + n : n;
+        run_ = stampNs - last < gapNs && commits_.load(std::memory_order_relaxed) > 0
+                   ? std::min(capacity_, run_ + n)
+                   : n;
         // written and its stamp change together: odd sequence = a commit in progress (snapshot() retries).
         seq_.store(seq_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
@@ -169,12 +170,46 @@ public:
 
     // ---- diagnostics (any thread) ----
     std::int64_t lastCommitNs() const noexcept { return stampNs_.load(std::memory_order_relaxed); }
-    // The largest burst: frames of commits less than 1 ms apart (or the largest single commit).
+    // The largest burst: frames of commits within the configured gap (or the largest single commit).
     int maxCommit() const noexcept { return maxCommit_.load(std::memory_order_relaxed); }
     void clearMaxCommit() noexcept { maxCommit_.store(0, std::memory_order_relaxed); }
     std::uint64_t commits() const noexcept { return commits_.load(std::memory_order_relaxed); }
 
 private:
+    // dst[i] and its mirror dst[i + capacity] = src[i] × (gains[i] × scale), i < n (one contiguous run of a plane),
+    // four at a time: the same products as one at a time (on ARMv7 with FZ set, as on every DSP thread; see storeSum),
+    // NaN payloads aside (ARMv7 NEON returns the default NaN, VFP the input's; a NaN stays a NaN).
+    void writeScaledRun(float* dst, const float* src, const float* gains, float scale, int n) const noexcept
+    {
+        using base::simd::F32x4;
+        const F32x4 s = F32x4::splat(scale);
+        float* const mirror = dst + capacity_; // once: the stores could alias capacity_, which was re-read every 4
+        const int body = n - n % 4;
+        if (gains == nullptr)
+        {
+            for (int i = 0; i < body; i += 4)
+            {
+                const F32x4 v = F32x4::load(src + i) * s;
+                v.store(dst + i);
+                v.store(mirror + i);
+            }
+            for (int i = body; i < n; ++i)
+                dst[i] = mirror[i] = src[i] * scale;
+            return;
+        }
+        for (int i = 0; i < body; i += 4)
+        {
+            const F32x4 v = F32x4::load(src + i) * (F32x4::load(gains + i) * s);
+            v.store(dst + i);
+            v.store(mirror + i);
+        }
+        for (int i = body; i < n; ++i)
+        {
+            const float v = src[i] * (gains[i] * scale);
+            dst[i] = v;
+            mirror[i] = v;
+        }
+    }
     float* planeOf(int c) noexcept { return data_.data() + static_cast<std::size_t>(c) * 2u * static_cast<std::size_t>(capacity_); }
     const float* planeOf(int c) const noexcept
     {
