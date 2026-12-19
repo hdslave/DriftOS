@@ -1,4 +1,5 @@
 #include "params/Params.h"
+#include "params/GenCellPreview.h"
 #include "params/MasterKey.h"
 
 #include "base/RetriggerRates.h"
@@ -388,6 +389,13 @@ bool write(const ParamSpec& s, double (*get)(const Root&) noexcept, void (*put)(
     return get(root) != before;
 }
 } // namespace
+
+GenCellPreview genCellPreview(int cell) noexcept
+{
+    if (const auto* rhythm = model::genRhythm(cell))
+        return {rhythm->steps, rhythm->hits};
+    return {};
+}
 
 // ---- ParamSpec
 double ParamSpec::clamp(double v) const noexcept

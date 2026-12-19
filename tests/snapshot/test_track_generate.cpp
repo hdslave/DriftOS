@@ -5,6 +5,7 @@
 #include "snapshot/Screens.h"
 
 #include <cmath>
+#include <string>
 
 namespace
 {
@@ -702,7 +703,24 @@ TEST_CASE("GENERATE performance offers a full rhythm library, two banks and the 
     }
     sh.dispatch({hal::ControlEvent::Kind::Release, hal::Control::Shift, 0}, fx.now + 100);
     fx.settle();
-    touch(48, 244);   // LIBRARY
+    touch(48, 244); // LIBRARY
+    const auto pulses = [&](float x, float bottom)
+    {
+        std::string result;
+        for (const auto& cmd : fx.dl.commands())
+        {
+            const auto& r = cmd.rect;
+            if (cmd.op == gui::DrawCmd::Op::Fill && r.x > x && r.right() < x + 140 &&
+                r.y >= bottom - 15 && r.bottom() <= bottom - 8 && r.h <= 7)
+                result += r.h > 2 ? '1' : '0';
+        }
+        return result;
+    };
+    CHECK(pulses(662, 336).empty());                  // EUCLID is parameterized
+    CHECK(pulses(811, 336) == "1001001000101000");   // SON
+    CHECK(pulses(960, 336) == "1001000100101000");   // RUMBA
+    CHECK(pulses(1109, 402) == "101011010101");      // BEMBE has 12 pulses
+    CHECK(pulses(1109, 534).empty());                // RANDOM has no fixed hits
     touch(1180, 372); // BEMBE
     CHECK(fx.values.get("seq.gen.cell", sh.state().trackScope()) == 7);
     touch(1110, 368); // pocket and activity
