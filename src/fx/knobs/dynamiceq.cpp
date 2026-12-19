@@ -12,7 +12,7 @@ namespace deq = base::deq;
 int put(int n, int len) noexcept { return std::max(0, std::min(n - 1, len)); }
 int hz(float v, char* b, int n) noexcept
 {
-    const double f = deq::frequency(v);
+    const double f = static_cast<double>(deq::frequency(v));
     return put(n, std::snprintf(b, static_cast<std::size_t>(n), f < 1000 ? "%.0f Hz" : "%.2f kHz", f < 1000 ? f : f / 1000));
 }
 int gain(float v, char* b, int n) noexcept
