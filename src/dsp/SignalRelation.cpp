@@ -81,6 +81,12 @@ SignalRelation RelationFinder::find(Span first, Span second, double sampleRate) 
 {
     if (window_.empty())
         return {};
+    // It takes both signals to measure a relation. A missing channel is commonly a ring of zeros.
+    const auto silent = [](Span x) {
+        return x.front() == 0.0f && std::all_of(x.begin(), x.end(), [](float sample) { return sample == 0.0f; });
+    };
+    if (silent(first) || silent(second))
+        return {};
     // Without the mean; the power of all of it and of what lies under the low-pass.
     const auto centred = [](Span x, std::array<float, kSamples>& out)
     {
@@ -98,9 +104,11 @@ SignalRelation RelationFinder::find(Span first, Span second, double sampleRate) 
             out[i] = dot(x.data() + i * kThin, lowPass_.data(), kTaps);
         return dot(out.data(), out.data(), kPoints) / kPoints;
     };
-    const float allA = centred(first, first_), allB = centred(second, second_);
-    const float lowA = thinned(first_, a_), lowB = thinned(second_, b_);
-    if (std::min(lowA, lowB) < kFloor)
+    const float allA = centred(first, first_), lowA = thinned(first_, a_);
+    if (lowA < kFloor)
+        return {};
+    const float allB = centred(second, second_), lowB = thinned(second_, b_);
+    if (lowB < kFloor)
         return {};
     SignalRelation r {offset(sampleRate), {}};
     if (lowA >= 4e-4f * allA && lowB >= 4e-4f * allB)

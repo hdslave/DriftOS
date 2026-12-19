@@ -95,6 +95,13 @@ public:
     bool sounding() const noexcept { return voice_.active(); }
     // Note starts queued for this block's render (the track sounds from this block on, though not active yet).
     bool hasPendingStarts() const noexcept { return numStarts_ != 0 || pending_.frame >= 0; }
+    // True only when render would leave all state alone, including the envelope lane and print handoff.
+    bool renderIdle() const noexcept
+    {
+        return ! voice_.active() && ! voice_.hasPendingEvents() && ! hasPendingStarts() && ! closing_ &&
+               ! voice_.scratchEngaged() && rising_ == 0 && ! printFading_ && printMuteFrames_ == 0 &&
+               (bank_ == nullptr || bank_->finished(lane_));
+    }
     float playPosition() const noexcept { return voice_.playPosition(); } // PlayheadFeed (PLY-045)
     voice::TrackVoice& voice() noexcept { return voice_; }
     const voice::TrackVoice& voice() const noexcept { return voice_; }

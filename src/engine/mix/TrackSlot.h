@@ -93,7 +93,8 @@ public:
     void exchangeTracks(int a, int b) noexcept;
     std::uint32_t helperTracks() const noexcept { return helper_; }
     // One block of step 9 (b.inputs: the post-limiter input channels; the hooks: FxSlotBank::fillHooks).
-    void process(BlockBuffers& b, const Hooks& hooks) noexcept;
+    // idle: the sources and FX racks have no work. Still run any live filter return or strip transition.
+    void process(BlockBuffers& b, const Hooks& hooks, bool idle = false) noexcept;
     // One track (process() calls it; public for the benches).
     void renderTrack(int track, voice::LayerRead* layer = nullptr) noexcept;
     // false = every track goes through the crossfader on its own (the reference a test compares the pairs with).

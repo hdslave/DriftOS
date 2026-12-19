@@ -692,6 +692,19 @@ int SourceBank::fadingInstruments(int track) const noexcept
     return n;
 }
 
+bool SourceBank::renderIdle() const noexcept
+{
+    for (std::size_t i = 0; i < sample_.size(); ++i)
+    {
+        if (! sample_[i].renderIdle() || thru_[i].active() || thru_[i].sounding() || instruments_[i] != nullptr)
+            return false;
+        for (const auto& f : fading_[i])
+            if (f.source != nullptr)
+                return false;
+    }
+    return true;
+}
+
 bool SourceBank::sounding(int track) const noexcept
 {
     const auto t = idx(track);

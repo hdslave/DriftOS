@@ -102,6 +102,7 @@ public:
 
     notes::TrackType type(int track) const noexcept { return types_[idx(track)]; }
     bool sounding(int track) const noexcept;
+    bool renderIdle() const noexcept; // no source needs this block, including handovers and pending events
     SampleInstrument& sample(int track) noexcept { return sample_[idx(track)]; }
     const SampleInstrument& sample(int track) const noexcept { return sample_[idx(track)]; }
     ThruSource& thru(int track) noexcept { return thru_[idx(track)]; }

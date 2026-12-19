@@ -128,6 +128,12 @@ public:
         return tail_.head.active || cut_.head.active || stretch_.tailActive() || resynth_.tailActive();
     }
     bool hasPendingEvents() const noexcept { return numEvents_ != 0 || deferred_; }
+    // A hint for the layer cache. The reader still checks the exact cursor, step and format after events.
+    bool mayShareRead(const TrackVoice& other) const noexcept
+    {
+        return sample_ == other.sample_ &&
+               (! main_.active || ! other.main_.active || main_.step == other.main_.step);
+    }
     bool mainActive() const noexcept { return main_.active; }
     bool deferred() const noexcept { return deferred_; } // a MASTER TEMPO start waits for this block's render
     bool stretching() const noexcept { return stretch_.active(); }            // the main note runs a stretcher
