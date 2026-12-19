@@ -9,10 +9,9 @@
 //     region, the countdown chip) and the TakeStrip (LAST TAKE, its window offset by NUDGE, `NUDGE +12 ms`).
 //   - Knobs TRACK (live.track, the selected track on entry; SHIFT + knob 1 = SOURCE, SAMPLING/EDIT's, as the
 //     sub-readout), REC LENGTH, LOOP AFTER REC, NUDGE (shown in ms, one 64-frame step per detent, one frame with
-//     SHIFT; the take window follows live, SMP-024), RETRO (live.retro: REC takes the REC LENGTH that ends at the
-//     next PATTERN QUANTIZE boundary, so most or all of it has played; the ring view draws that window ending at the
-//     boundary, and a RETRO tag; every take is written to <library>/Recordings), MONITOR LEVEL
-//     (project.monitorVolume).
+//     SHIFT; the take window follows live, SMP-024), RETRO (live.retro: REC takes the shown window, which ends at the
+//     latest completed grid point for short takes or at the next PATTERN QUANTIZE boundary for 8 BARS; every take is
+//     written to <library>/Recordings), MONITOR LEVEL (project.monitorVolume).
 //   - An `UNSAVED TAKE` badge (top right of the ring view) stays until the take is saved (UID-789).
 // While the screen is open live mode and the input monitor are on (`live.screen`); both go off when it closes. The
 // REC key arms / disarms like the rail item. The sampler is the app's (the "sampling" view, sampling/Commands.md).
@@ -131,6 +130,7 @@ public:
             f.takeStart = s.liveStart.load(std::memory_order_relaxed);
             f.takeLength = s.liveLength.load(std::memory_order_relaxed);
             f.nextAt = s.liveNextAt.load(std::memory_order_relaxed);
+            f.nextCompleted = s.liveNextCompleted.load(std::memory_order_relaxed);
             f.nextLength = s.liveNextLength.load(std::memory_order_relaxed);
             f.nextBars = s.liveNextBars.load(std::memory_order_relaxed);
             f.takeBars = s.liveBars.load(std::memory_order_relaxed);

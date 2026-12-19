@@ -475,7 +475,7 @@ private:
     void stepTransport() noexcept;
     // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
     // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
-    void fadeLoops() noexcept;
+    void fadeLoops(bool paused = false) noexcept;
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains

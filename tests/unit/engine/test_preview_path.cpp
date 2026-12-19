@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -347,21 +348,25 @@ TEST_CASE("engine: the live sampling controls reach the LiveSampler through the 
 }
 
 TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLAY (FIRST PRESS CUTS LOOPS); off, it "
-          "loops on until the second STOP; a restart in one block keeps it",
+          "loops on until the second STOP; a restart in one block keeps it; a PLAY-key pause fades it and its Continue "
+          "rejoins "
+          "it",
           "[engine][live][stop-tails]")
 {
     using base::capture::LiveState;
     using engine::TransportCmd;
     using engine::bridge::ControlId;
+    std::unique_ptr<dsp::SampleBuffer, decltype(&dsp::freeSampleBuffer)> sample{nullptr, dsp::freeSampleBuffer};
     auto e = std::make_unique<Engine>();
-    e->prepare(engine::EngineConfig {});
+    e->prepare(engine::EngineConfig{});
     auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     auto* hub = new base::capture::CaptureHub();
     REQUIRE(hub->ring.allocate(10 * 48000));
     e->sampling().install(hub);
     auto& live = e->sampling().live();
     // Runs blocks until the take is in `s` (at most ~10 s of blocks).
-    auto runUntil = [&](LiveState s) {
+    auto runUntil = [&](LiveState s)
+    {
         for (int k = 0; k < 8000 && live.state() != s; ++k)
             run(*e, 1);
         return live.state() == s;
@@ -373,6 +378,13 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
     REQUIRE(bridge->control(ControlId::LiveArm, 1, false, 0, 6));
     REQUIRE(bridge->transport(TransportCmd::Play));
     REQUIRE(runUntil(LiveState::Done));
+    const auto frames = live.take().length + 2 * live.margin();
+    sample.reset(dsp::allocateSampleBuffer(frames, 1, 44100.0));
+    REQUIRE(sample != nullptr);
+    auto* audio = dsp::writableChannel(sample.get(), 0);
+    for (std::int64_t i = 0; i < frames; ++i)
+        audio[i] = 0.5f * static_cast<float>(std::sin(static_cast<double>(i) * 0.05));
+    REQUIRE(bridge->installSample(0, 6, sample.get()));
     REQUIRE(bridge->control(ControlId::LiveTakeReady, static_cast<float>(live.seq()), false, 6));
     REQUIRE(runUntil(LiveState::Looping));
 
@@ -406,6 +418,32 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
         REQUIRE(bridge->transport(TransportCmd::Stop, 1.0)); // stopped: the hard stop
         run(*e, 1);
         CHECK(live.state() == LiveState::LoopPending);
+    }
+    SECTION("a PLAY-key pause fades the loop; Continue rejoins it in its place in the bars on "
+            "its first frame")
+    {
+        const auto loop = live.lastLoopFrame();
+        const std::int64_t length = live.take().length;
+        run(*e, 100);
+        const auto paused = hub->ring.head(); // the position stops after this frame's block
+        REQUIRE(bridge->transport(TransportCmd::Pause, 1.0));
+        run(*e, 1);
+        CHECK_FALSE(e->transport().playing());
+        run(*e, 50);
+        CHECK(live.state() == LiveState::LoopPending);
+        CHECK(run(*e, 1) < 1e-5f);
+        CHECK(live.lastLoopFrame() == loop);
+        REQUIRE(bridge->transport(TransportCmd::Continue));
+        const auto resumed = hub->ring.head();
+        const float resumedPeak = run(*e, 1);
+        CHECK(e->context().continuedThisBlock);
+        CHECK(live.state() == LiveState::Looping);
+        CHECK(resumedPeak > 0.001f);
+        // Where it started, as its frames count: back from the Continue by its place in the loop when it paused.
+        const auto into = (paused - loop) % length;
+        // The pass is not in the Continue's block (it would start whole there).
+        REQUIRE(into + engine::kBlockFrames < length);
+        CHECK(std::llabs(live.lastLoopFrame() - (resumed - into)) <= 1);
     }
     e->sampling().install(nullptr);
     hub->release();

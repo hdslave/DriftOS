@@ -41,6 +41,12 @@ int frameIn(const BlockContext& ctx, double at) noexcept
 
 double barTempoOf(const BlockContext& ctx) noexcept { return ctx.barTempo() > 0.0 ? ctx.barTempo() : kFallbackBpm; }
 
+// A loop of a take recorded at `takeBpm` plays with the track's TIME STRETCH in these bars (else as recorded).
+bool stretches(const BlockContext& ctx, double takeBpm) noexcept
+{
+    return std::abs(barTempoOf(ctx) - takeBpm) >= kSameTempo;
+}
+
 double firstPlayingPpq(const BlockContext& ctx) noexcept
 {
     return ctx.startedThisBlock ? ctx.startPpq : ctx.ppqStart;
@@ -147,12 +153,15 @@ void LiveSampler::reset() noexcept
     state_ = LiveState::Idle;
     tempoCount_ = 0;
     take_ = {};
+    lastRetroBeat_ = lastRetroBar_ = {};
     loopFrame_ = -1;
     overdub_ = OverdubState::Idle;
     overdubAt_ = overdubStart_ = -1;
     replaceOnWrap_ = false;
     replaceAt_ = -1;
-    manual_ = false;
+    pausedLoop_ = remainder_ = false;
+    passAt_ = -1;
+    manual_ = retroTake_ = false;
     statusDirty_ = true;
 }
 
@@ -183,6 +192,7 @@ void LiveSampler::arm(int scene, int track, std::uint32_t id) noexcept
     scene_ = scene & (kScenes - 1);
     take_.track = static_cast<std::uint8_t>(track & (kTracks - 1));
     state_ = LiveState::Armed;
+    pausedLoop_ = false;
     statusDirty_ = true;
 }
 
@@ -190,13 +200,14 @@ void LiveSampler::disarm() noexcept
 {
     if (state_ == LiveState::Armed)
         state_ = LiveState::Idle;
-    else if (state_ == LiveState::Recording)
-        take_.length = -1; // afterWrite() ends it at the current head
+    else if (state_ == LiveState::Recording && ! retroTake_)
+        take_.length = -1; // a forward take stops at the head; RETRO has already chosen its end
     statusDirty_ = true;
 }
 
-void LiveSampler::stopPlayback() noexcept
+void LiveSampler::stopPlayback(bool paused) noexcept
 {
+    pausedLoop_ = paused && (state_ == LiveState::Looping || pausedLoop_);
     if (capturingOverdub()) // a finished one is still built
         setOverdub(false, scene_, take_.track);
     replaceOnWrap_ = false;
@@ -254,21 +265,87 @@ void LiveSampler::unload(int track) noexcept
     {
         setOverdub(false, scene_, take_.track);
         state_ = LiveState::Done;
+        pausedLoop_ = false;
         statusDirty_ = true;
     }
 }
 
+RetroBoundary LiveSampler::rollingRetro(const BlockContext& ctx, std::int64_t head, std::int64_t validFrom) noexcept
+{
+    const double requested = kLiveBeats[static_cast<std::size_t>(std::min(lengthIndex_, kLiveManual - 1))];
+    const bool rolling = retro_ && requested < kLiveBeats.back();
+    const double bar = mt::kQuartersPerBar;
+    const double grid = requested < bar ? 1.0 : bar;
+    // The previous edge has passed in transport time, even if a compensated input still has to reach it.
+    RetroBoundary result;
+    if (rolling)
+    {
+        const auto& last = grid < bar ? lastRetroBeat_ : lastRetroBar_;
+        if (last.at > validFrom)
+            result = last;
+    }
+    if (! ctx.playing || ! (ctx.ppqEnd > ctx.ppqStart))
+        return result;
+
+    const double from = firstPlayingPpq(ctx);
+    const double bpm = barTempoOf(ctx);
+    const auto beat = static_cast<std::int64_t>(std::floor(ctx.ppqEnd - kEps));
+    if (beat > 0 && static_cast<double>(beat) >= from - kEps)
+    {
+        if (const int edge = frameIn(ctx, static_cast<double>(beat)); edge >= 0)
+        {
+            lastRetroBeat_ = {head + edge, static_cast<double>(beat), bpm, true};
+            const bool isBar = beat % static_cast<int>(mt::kQuartersPerBar) == 0;
+            if (isBar)
+                lastRetroBar_ = lastRetroBeat_;
+            if (rolling && edge == 0 && head > validFrom && (isBar || grid < bar))
+                result = lastRetroBeat_; // the section is already complete on the first frame of this block
+        }
+    }
+    if (! rolling || result.completed)
+        return result;
+    // After a fresh input or project, arm for the first grid point that has some history. The grid belongs to the song.
+    double at = std::max(grid, ceilTo(from, grid));
+    const int edge = frameIn(ctx, at);
+    if (edge >= 0 && head + edge > validFrom)
+        return {head + edge, at, bpm, false};
+    if (edge >= 0)
+        at += grid;
+    const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
+    const double ppf = (ctx.ppqEnd - ctx.ppqStart) / static_cast<double>(frames);
+    return {head + std::max(frames, seq::framesUntil(at, ctx.ppqStart, ppf)), at, bpm, false};
+}
+
 void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency,
-                           notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm) noexcept
+                           notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm,
+                           RetroBoundary rolling) noexcept
 {
     rememberTempo(ctx, head);
-    // PLAY ends the place in the bars of a loop that played on (a STOP that cut no loops, a MIDI Stop's pause, a
-    // restart: Stop then Start in one block): it starts again on the first boundary. A STOP that cuts loops and the
-    // PLAY key's pause sent it to wait already.
-    if (ctx.startedThisBlock && state_ == LiveState::Looping)
+    if (! ctx.playing && ctx.locatedThisBlock && ctx.ppqStart == 0.0)
+        pausedLoop_ = false; // a STOP returned the song to its beginning
+    // A start while Looping (a loop that played on through a STOP that cut no loops, a pause, a restart: Stop then
+    // Start in one block). PLAY's new run from step 1 ends the loop's place in the bars: it starts again on the first
+    // boundary (a STOP that cuts loops sent it to wait already). A Continue keeps the song position: the loop rejoins
+    // its own place in the bars at once (rejoin(), once the scene is known to be the loop's).
+    const bool resume = ctx.continuedThisBlock && (state_ == LiveState::Looping || pausedLoop_) && loopBeats_ > 0.0 &&
+                        router != nullptr;
+    if (ctx.startedThisBlock && ! resume && (state_ == LiveState::Looping || pausedLoop_))
         stopPlayback();
-    if (capturingOverdub() && (! ctx.playing || ctx.stoppedThisBlock))
+    if (capturingOverdub() &&
+        (! ctx.playing || ctx.stoppedThisBlock || (resume && overdub_ == OverdubState::Recording)))
         setOverdub(false, scene_, take_.track);
+    // The router already points at the new scene before this block's events are queued.
+    if (router != nullptr && router->scene() != scene_ &&
+        (state_ == LiveState::Looping || state_ == LiveState::LoopPending))
+        unload(take_.track);
+    if (resume && (state_ == LiveState::Looping || pausedLoop_))
+    {
+        pausedLoop_ = false;
+        overdubAt_ = -1;
+        rejoin(ctx, head, router);
+        if (stretched_ && capturingOverdub())
+            setOverdub(false, scene_, take_.track);
+    }
     if (overdub_ == OverdubState::Armed)
     {
         if (overdubAt_ < 0)
@@ -285,11 +362,6 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
             statusDirty_ = true;
         }
     }
-    // The router already points at the new scene before this block's events are queued. A loop belongs to
-    // its original slot, including replacements, delayed takeReady and restarts after STOP.
-    if (router != nullptr && router->scene() != scene_ &&
-        (state_ == LiveState::Looping || state_ == LiveState::LoopPending))
-        unload(take_.track);
     if (state_ == LiveState::LoopPending && replaceOnWrap_)
     {
         if (! ctx.playing || ctx.stoppedThisBlock)
@@ -306,15 +378,17 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
             frame = replaceAt_ < head + kBlockFrames ? static_cast<int>(replaceAt_ - head) : -1;
         }
     }
-    if (frame >= 0 && state_ == LiveState::Armed && mode_)
+    const auto captureAt = rolling.at >= 0 ? rolling.at : frame >= 0 ? head + frame : -1;
+    if (captureAt >= 0 && captureAt < head + kBlockFrames && state_ == LiveState::Armed && mode_)
     {
         // A followed clock's without its steer; a forward take from a switch that sets a tempo, that one.
-        const double bars = ! retro_ && forwardBpm > 0.0 ? forwardBpm : ctx.barTempo();
-        bpm_ = bars > 0.0 ? bars : kFallbackBpm;
+        bpm_ = rolling.at >= 0 ? rolling.bpm : ! retro_ && forwardBpm > 0.0 ? forwardBpm : barTempoOf(ctx);
         double beats = takeBeats(bpm_);
         manual_ = beats <= 0.0;
-        const std::int64_t at = head + frame + latency;
-        take_.length = manual_ ? maxFrames_ : windowFrames(beats, bpm_, gridPpq, head + frame);
+        retroTake_ = retro_;
+        const std::int64_t at = captureAt + latency;
+        const double endPpq = rolling.at >= 0 ? rolling.ppq : gridPpq;
+        take_.length = manual_ ? maxFrames_ : windowFrames(beats, bpm_, endPpq, captureAt);
         bars_ = static_cast<float>(beats / model::musictime::kQuartersPerBar);
         take_.start = retro_ ? at - take_.length : at; // RETRO: may begin before the ring's first frame (< 0)
         take_.loopAfterRec = loopAfterRec_;
@@ -325,20 +399,31 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
         state_ = LiveState::Recording;
         statusDirty_ = true;
     }
-    else if (frame >= 0 && state_ == LiveState::LoopPending && router != nullptr)
+    else if (frame >= 0 && state_ == LiveState::LoopPending && router != nullptr && ! resume)
         startLoop(ctx, frame, head, router);
-    // The bars' tempo moved to or from the take's: the loop starts again at its next pass in the bars (where it started
-    // plus whole loops, so its phrase stays where it was), plain at the take's tempo and else with the track's TIME
-    // STRETCH, which follows any later change itself. Not followed mid-loop: until then it plays on as it is. An
-    // OVERDUB it was capturing was timed to the loop it ends.
-    if (state_ == LiveState::Looping && ctx.playing && router != nullptr &&
-        (std::abs(barTempoOf(ctx) - bpm_) >= kSameTempo) != stretched_)
-        if (const int at = nextPassFrame(ctx); at >= 0)
+    // The loop starts again whole at its next pass in the bars (where it started plus whole loops, so its phrase stays
+    // where it was) when the bars' tempo moved to or from the take's: plain at the take's tempo, else with the track's
+    // TIME STRETCH, which follows any later change itself. Not followed mid-loop: until then it plays on as it is. An
+    // OVERDUB it was capturing was timed to the loop it ends. After a rejoin's remainder too, which ends there: a
+    // plain one on its own frames (as a plain loop wraps, also while stopped), a stretched one in the bars while they
+    // move. Not in the rejoin's own block: one loop note a block (the locks are the sampler's).
+    if (! resume && state_ == LiveState::Looping && router != nullptr)
+    {
+        const bool retempo = ctx.playing && stretches(ctx, bpm_) != stretched_;
+        int at = -1;
+        if (retempo || (remainder_ && stretched_ && ctx.playing))
+            at = nextPassFrame(ctx);
+        else if (remainder_ && passAt_ < head + kBlockFrames)
+            at = passAt_ > head ? static_cast<int>(passAt_ - head) : 0;
+        if (at >= 0)
         {
-            if (capturingOverdub())
+            if (retempo && capturingOverdub())
                 setOverdub(false, scene_, take_.track);
-            startLoop(ctx, at, head, router);
+            const bool fromRemainder = remainder_;
+            if (startLoop(ctx, at, head, router) && fromRemainder)
+                loopPpq_ = passPpq_; // its own grid, also when the bars stand still
         }
+    }
     if (statusDirty_)
     {
         publish(status);
@@ -349,7 +434,9 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
 void LiveSampler::rememberTempo(const BlockContext& ctx, std::int64_t head) noexcept
 {
     // The follower's block-by-block phase corrections must not change the nominal loop duration.
-    if (! ctx.playing || ! (ctx.bpm > 0.0) || ctx.bpm != ctx.barTempo())
+    if (! ctx.playing)
+        return; // a completed RETRO edge can still use the last run's tempo history while paused
+    if (! (ctx.bpm > 0.0) || ctx.bpm != ctx.barTempo())
     {
         tempoCount_ = 0;
         return;
@@ -422,13 +509,12 @@ double LiveSampler::takeBeats(double bpm) const noexcept
 }
 
 void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                              CaptureStatus* status, int frame, double nextBpm) const noexcept
+                              CaptureStatus* status, int frame, double nextBpm, RetroBoundary rolling) const noexcept
 {
     if (status == nullptr)
         return;
     const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;                    // this block's rate
-    const double bars = ! retro_ && nextBpm > 0.0 ? nextBpm : ctx.barTempo(); // the take's (schedule())
-    const double barBpm = bars > 0.0 ? bars : kFallbackBpm;
+    const double barBpm = rolling.at >= 0 ? rolling.bpm : ! retro_ && nextBpm > 0.0 ? nextBpm : barTempoOf(ctx);
     double beats = takeBeats(barBpm);
     // Use the scheduled frame verbatim (including a queued switch). Ahead of playback the transport rounds
     // the start up. During playback the preview predicts the sequencer's containing frame instead.
@@ -437,9 +523,17 @@ void LiveSampler::publishNext(const BlockContext& ctx, double boundaryPpq, std::
                        : ctx.ppqStart < 0.0 && boundaryPpq == 0.0 ? mt::frameOf(0.0, ctx.ppqStart, ppf)
                                                                   : seq::framesUntil(boundaryPpq, ctx.ppqStart, ppf);
     constexpr auto rx = std::memory_order_relaxed;
-    status->liveNextAt.store(head + frames + latency, rx);
-    status->liveNextLength.store(beats > 0.0 ? windowFrames(beats, barBpm, boundaryPpq, head + frames) : 0, rx);
+    const auto at = rolling.at >= 0 ? rolling.at : head + frames;
+    const double ppq = rolling.at >= 0 ? rolling.ppq : boundaryPpq;
+    status->liveNextAt.store(at + latency, rx);
+    status->liveNextLength.store(beats > 0.0 ? windowFrames(beats, barBpm, ppq, at) : 0, rx);
+    status->liveNextCompleted.store(rolling.completed, rx);
     status->liveNextBars.store(static_cast<float>(beats / mt::kQuartersPerBar), rx);
+}
+
+double LiveSampler::nextPassPpq(double from) const noexcept
+{
+    return loopPpq_ + std::ceil((from - loopPpq_) / loopBeats_ - kEps) * loopBeats_;
 }
 
 // The frame of the loop's next pass in the bars in this block (where it started plus whole loops), −1 when none.
@@ -447,27 +541,26 @@ int LiveSampler::nextPassFrame(const BlockContext& ctx) const noexcept
 {
     if (! (loopBeats_ > 0.0))
         return -1;
-    return frameIn(ctx, loopPpq_ + std::ceil((ctx.ppqStart - loopPpq_) / loopBeats_ - kEps) * loopBeats_);
+    return frameIn(ctx, nextPassPpq(firstPlayingPpq(ctx)));
 }
 
-// The loop's note at `frame` (LoopPending at a boundary, or Looping at its next pass for another tempo): the window
-// inside the take buffer, looped (the voice's playback lock slots).
-void LiveSampler::startLoop(const BlockContext& ctx, int frame, std::int64_t head, notes::NoteRouter* router) noexcept
+// The loop's note at `frame`: the window inside the take buffer from `skip` frames in, looped (the voice's playback
+// lock slots). Whole (skip 0) its loop is the window. A rejoin's remainder is cut at the loop's next pass, so it runs
+// on into the buffer's trailing beat (what followed the take, the way its loop runs into its leading one): a restart a
+// few frames late finds no gap. LOOP on either way: a STOP that cuts loops cuts it.
+bool LiveSampler::pushLoop(int frame, std::int64_t skip, bool stretch, notes::NoteRouter* router) noexcept
 {
-    // The window inside the take buffer, looped (the voice's playback lock slots).
     namespace ls = voice::lockslot;
-    const auto start = static_cast<float>(margin_ + take_.nudge);
+    const auto start = static_cast<float>(margin_ + take_.nudge + skip);
     lockValues_[ls::Start] = start;
     lockValues_[ls::LoopStart] = start;
-    lockValues_[ls::Length] = static_cast<float>(take_.length);
+    lockValues_[ls::Length] = static_cast<float>(skip > 0 ? take_.length - skip + margin_ : take_.length);
     lockValues_[ls::Pitch] = 0.0f;
     lockValues_[ls::TimeStretch] = 0.0f;
     lockValues_[ls::Loop] = 1.0f;
     lockValues_[ls::Reverse] = 0.0f;
     // At the take's tempo the loop plays as recorded (STRETCH off: no stretcher); at another the track's TIME
     // STRETCH plays it (the take lands with one on, the sidecar giving the take's BPM).
-    const double now = barTempoOf(ctx);
-    const bool stretch = std::abs(now - bpm_) >= kSameTempo;
     locks_.mask = 0;
     for (const int s : ls::kPlaybackSlots)
         if (! stretch || s != ls::TimeStretch)
@@ -482,13 +575,66 @@ void LiveSampler::startLoop(const BlockContext& ctx, int frame, std::int64_t hea
     e.frame = static_cast<std::uint8_t>(frame);
     e.locks = &locks_;
     e.loopRestart = true; // the same take goes on: a 2000 envelope continues from its level, as DriftOS's does
-    if (! router->push(e))
-        return;
+    return router->push(e);
+}
+
+// The whole loop's note at `frame` (LoopPending at a boundary, or Looping at its next pass for another tempo or after a
+// rejoin's remainder) → Looping from there.
+bool LiveSampler::startLoop(const BlockContext& ctx, int frame, std::int64_t head, notes::NoteRouter* router) noexcept
+{
+    const bool stretch = stretches(ctx, bpm_);
+    if (! pushLoop(frame, 0, stretch, router))
+        return false;
     replaceOnWrap_ = false;
+    remainder_ = false;
     loopFrame_ = head + frame;
     const int frames = ctx.frames > 0 ? ctx.frames : kBlockFrames;
     loopPpq_ = ctx.ppqStart + static_cast<double>(frame) * (ctx.ppqEnd - ctx.ppqStart) / static_cast<double>(frames);
     loopBeats_ = static_cast<double>(bars_) * model::musictime::kQuartersPerBar;
+    stretched_ = stretch;
+    state_ = LiveState::Looping;
+    statusDirty_ = true;
+    return true;
+}
+
+// Resume at the loop's phase in the bars. The next complete pass plays from the original loop grid.
+void LiveSampler::rejoin(const BlockContext& ctx, std::int64_t head, notes::NoteRouter* router) noexcept
+{
+    const double from = firstPlayingPpq(ctx);
+    const double pass = nextPassPpq(from);
+    if (const int at = frameIn(ctx, pass); at >= 0) // the pass is in this block
+    {
+        if (startLoop(ctx, at, head, router))
+            loopPpq_ = pass;
+        else
+            stopPlayback();
+        return;
+    }
+    const double left = pass - from;
+    const auto length = static_cast<double>(take_.length);
+    const auto offset = static_cast<std::int64_t>((1.0 - left / loopBeats_) * length + 0.5);
+    const auto skip = std::min(take_.length - 1, offset);
+    const int frame = ctx.startFrame;
+    const bool stretch = stretches(ctx, bpm_);
+    if (skip <= 0) // the Continue is within a sample of the previous pass
+    {
+        if (startLoop(ctx, frame, head, router))
+            loopPpq_ = pass - loopBeats_;
+        else
+            stopPlayback();
+        return;
+    }
+    if (! pushLoop(frame, skip, stretch, router))
+    {
+        stopPlayback(); // a full router: retry at the next boundary
+        return;
+    }
+    loopFrame_ = head + frame - skip; // where it started, as a plain loop counts (its overdub and replacement wrap)
+    passPpq_ = pass;
+    const double bpm = ctx.bpm > 0.0 ? ctx.bpm : kFallbackBpm;
+    passAt_ = stretch ? head + frame + static_cast<std::int64_t>(left * kSecondsPerMinute / bpm * sampleRate_ + 0.5)
+                      : loopFrame_ + take_.length;
+    remainder_ = true;
     stretched_ = stretch;
     state_ = LiveState::Looping;
     statusDirty_ = true;
