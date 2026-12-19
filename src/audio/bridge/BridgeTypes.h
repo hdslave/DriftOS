@@ -66,7 +66,7 @@ struct BridgeStats
 {
     BridgeState state = BridgeState::Idle;
     bool locked = false;          // the drift loop left acquisition
-    bool pinned = false;          // the correction sits at its ±1000 ppm clamp (a fault)
+    bool pinned = false;          // the correction sits at its clamp (±1200 ppm for a device: a fault)
     double ppm = 0.0;             // the device clock's offset: the correction averaged over ~2 s (DRIFT)
     double correctionPpm = 0.0;   // the ratio correction applied this period
     std::uint64_t drops = 0;      // capture ring ran dry (each one = fade out, re-prime, fade in) (DROPS)

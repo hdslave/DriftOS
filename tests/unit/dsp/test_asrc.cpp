@@ -2,14 +2,17 @@
 // < −84 dB up to 15 kHz at clock ratios within ±300 ppm (Standard), and for the fixed 48 → 44.1 kHz master path (High).
 #include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
+#include "base/simd/F32x4.h"
 #include "dsp/Asrc.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <random>
 #include <vector>
 
 namespace
@@ -144,6 +147,169 @@ TEST_CASE("asrc: step 1 at phase 0 passes the input through with the table's uni
         CHECK(out[9] == Catch::Approx(out[11]).margin(1e-6));
         CHECK(out[5] == Catch::Approx(out[15]).margin(1e-6));
     }
+}
+
+namespace
+{
+// The 32.32 form a converter keeps for `step`.
+std::uint64_t fixedOf(double step)
+{
+    dsp::Asrc a;
+    a.reset(step);
+    return static_cast<std::uint64_t>(a.step() * 4294967296.0);
+}
+// a·b compared with 2⁶⁴ (−1, 0, +1), by long multiplication: the ARM test build has no 128-bit integers.
+int compareWith2To64(std::uint64_t a, std::uint64_t b)
+{
+    const std::uint64_t lo = (a & 0xffffffffu) * (b & 0xffffffffu);
+    const std::uint64_t mid1 = (a >> 32) * (b & 0xffffffffu), mid2 = (a & 0xffffffffu) * (b >> 32);
+    std::uint64_t high = (a >> 32) * (b >> 32) + (mid1 >> 32) + (mid2 >> 32);
+    std::uint64_t low = lo;
+    for (const std::uint64_t m : {mid1 << 32, mid2 << 32})
+    {
+        low += m;
+        high += low < m ? 1 : 0;
+    }
+    if (high == 0)
+        return -1;
+    return high == 1 && low == 0 ? 0 : 1;
+}
+} // namespace
+
+TEST_CASE("asrc: inverseStep is the largest step whose 32.32 product with the step is at most 1", "[dsp][asrc]")
+{
+    std::vector<double> steps;
+    for (const double rate : {8000.0, 11025.0, 16000.0, 22050.0, 32000.0, 44100.0, 48000.0, 64000.0, 88200.0, 96000.0,
+                              176400.0, 192000.0, 352800.0, 384000.0})
+        steps.push_back(44100.0 / rate);
+    for (int i = 0; i < 2000; ++i) // spread over the whole range, 1/16 … 16
+        steps.push_back(0.0625 * std::pow(256.0, i / 1999.0) * (1.0 + 1e-7 * (i % 7)));
+    for (const double step : steps)
+    {
+        CAPTURE(step);
+        const std::uint64_t f = fixedOf(step);
+        const std::uint64_t q = fixedOf(dsp::Asrc::inverseStep(step));
+        CHECK(compareWith2To64(f, q) <= 0);
+        CHECK(compareWith2To64(f, q + 1) > 0);
+    }
+    CHECK(compareWith2To64(fixedOf(0.5), fixedOf(dsp::Asrc::inverseStep(0.5))) == 0); // exact: 2.0
+    CHECK(dsp::Asrc::inverseStep(1.0) == 1.0);
+}
+
+namespace
+{
+// The windowed-sinc path one output frame at a time, as process() ran it before the tap count became a template
+// argument and the channels a compacted list: the 32.32 walk with a 64-bit division for the slew, the coefficients
+// interpolated into an array, one dot product per written channel summed with horizontalSum. All steps are
+// multiples of 2⁻³² (their 32.32 form is exact). Returns the whole frames advanced; `pos` keeps the fraction.
+int referenceSinc(const dsp::AsrcTable& t, const float* const* in, float* const* out, int channels, int n,
+                  std::uint64_t& pos, std::uint64_t& step, std::uint64_t s1)
+{
+    using base::simd::F32x4;
+    const int taps = t.taps(), centre = t.history(), phaseBits = t.phaseBits();
+    const auto s0 = static_cast<std::int64_t>(step);
+    const std::int64_t delta = (static_cast<std::int64_t>(s1) - s0) / n;
+    std::int64_t s = s0;
+    alignas(16) float h[dsp::Asrc::kMaxTaps];
+    for (int i = 0; i < n; ++i)
+    {
+        const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
+        const auto frac = static_cast<std::uint32_t>(pos);
+        const auto p = static_cast<int>(frac >> (32 - phaseBits));
+        const F32x4 a = F32x4::splat(static_cast<float>(frac << phaseBits) * (1.0f / 4294967296.0f));
+        const float* h0 = t.phase(p);
+        for (int j = 0; j < taps; j += 4)
+        {
+            const F32x4 c0 = F32x4::load(h0 + j);
+            (c0 + a * (F32x4::load(h0 + taps + j) - c0)).store(h + j);
+        }
+        for (int c = 0; c < channels; ++c)
+        {
+            if (out[c] == nullptr)
+                continue;
+            const float* x = in[c] + k - centre;
+            F32x4 acc = F32x4::zero();
+            for (int j = 0; j < taps; j += 4)
+                acc = acc + F32x4::load(h + j) * F32x4::load(x + j);
+            out[c][i] = horizontalSum(acc);
+        }
+        s += delta;
+        pos += i + 1 < n ? static_cast<std::uint64_t>(s) : s1;
+    }
+    step = s1;
+    const auto whole = static_cast<int>(pos >> 32);
+    pos &= 0xffffffffu;
+    return whole;
+}
+} // namespace
+
+TEST_CASE("asrc: the windowed-sinc path equals the one-frame-at-a-time loop bit for bit", "[dsp][asrc]")
+{
+    // With flush-to-zero set, as on every thread that runs DSP (ARMv7 NEON always flushes; its VFP only then).
+    const base::os::ScopedDenormalsOff ftz;
+    std::mt19937 rng(17);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+    std::vector<float> in[5];
+    for (auto& v : in)
+    {
+        v.resize(1 << 15);
+        for (std::size_t i = 0; i < v.size(); ++i)
+            v[i] = i % 97 == 0 ? std::ldexp(u(rng), -130) : u(rng); // some denormal input frames
+    }
+    // Small slews (the drift loop), steps far from 1 (the master converter), and jumps across a call: a step change
+    // of more than 0.5 needs the 64-bit division (perFrame), in both directions.
+    const double steps[] = {1.0, 1.0003, 0.9998, 1.0884, 0.9187, 0.5, 2.0, 1.25, 0.7, 1.0, 3.9, 0.26, 1.0};
+    const int lengths[] = {1, 2, 3, 7, 16, 37, 64, 128, 256};
+    int bad = 0, frames = 0, adv = 0;
+    for (const auto q : {dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
+        for (const int channels : {1, 2, 5})
+            for (const bool skipOne : {false, true})
+            {
+                dsp::AsrcTable t;
+                t.build(q);
+                dsp::Asrc a;
+                a.prepare(t, 1.0);
+                a.reset(1.0, 0.25);
+                std::uint64_t pos = std::uint64_t {1} << 30, step = std::uint64_t {1} << 32;
+                std::size_t base = 64;
+                std::vector<float> got[5], want[5];
+                for (int c = 0; c < 5; ++c)
+                {
+                    got[c].assign(256, 1.0f);
+                    want[c].assign(256, 1.0f);
+                }
+                for (int call = 0; call < 60; ++call)
+                {
+                    const int n = lengths[static_cast<std::size_t>(call) % std::size(lengths)];
+                    const double target = steps[static_cast<std::size_t>(call) % std::size(steps)];
+                    const auto s1 = static_cast<std::uint64_t>(std::llround(target * 4294967296.0)) + (rng() % 9) - 4;
+                    const double stepEnd = static_cast<double>(s1) * (1.0 / 4294967296.0);
+                    const float* ip[5];
+                    float* gp[5];
+                    float* wp[5];
+                    for (int c = 0; c < channels; ++c)
+                    {
+                        ip[c] = in[c].data() + base;
+                        const bool skip = skipOne && c == channels / 2;
+                        gp[c] = skip ? nullptr : got[c].data();
+                        wp[c] = skip ? nullptr : want[c].data();
+                    }
+                    REQUIRE(base + static_cast<std::size_t>(a.framesNeeded(n, stepEnd)) < in[0].size());
+                    const int whole = a.process(ip, gp, channels, n, stepEnd);
+                    const int ref = referenceSinc(t, ip, wp, channels, n, pos, step, s1);
+                    bad += whole != ref;
+                    bad += static_cast<std::uint64_t>(a.frac() * 4294967296.0) != pos;
+                    for (int c = 0; c < channels; ++c)
+                        for (std::size_t i = 0; i < 256; ++i) // past n too: neither may write there
+                            bad += std::bit_cast<std::uint32_t>(got[c][i]) != std::bit_cast<std::uint32_t>(want[c][i]);
+                    frames += n;
+                    adv += whole;
+                    base += static_cast<std::size_t>(whole);
+                }
+            }
+    INFO(frames << " frames per channel compared, " << adv << " input frames advanced");
+    CHECK(frames > 10000);
+    CHECK(bad == 0);
 }
 
 TEST_CASE("asrc: framesNeeded and advance agree with process across many slewed calls", "[dsp][asrc]")

@@ -218,6 +218,20 @@ APP_ALWAYS_INLINE float horizontalSum(F32x4 a) noexcept
     return (t[0] + t[1]) + (t[2] + t[3]);
 }
 
+// horizontalSum(a) stored at *dst. NEON adds the pairs in vector registers and stores the lane: no trip through the
+// stack. ARMv7 NEON flushes denormals and rounds to nearest, so it equals horizontalSum where the FPSCR does the same:
+// every thread that runs DSP sets FZ when it starts (base/threads/Spawn, and the deck library's). AArch64 follows the
+// FPCR in both. NaN payloads aside: ARMv7 NEON returns the default NaN, VFP (without FPSCR.DN) the input's.
+APP_ALWAYS_INLINE void storeSum(float* dst, F32x4 a) noexcept
+{
+#if APP_SIMD_NEON
+    const float32x2_t pairs = vpadd_f32(vget_low_f32(a.v), vget_high_f32(a.v));
+    vst1_lane_f32(dst, vpadd_f32(pairs, pairs), 0);
+#else
+    *dst = horizontalSum(a);
+#endif
+}
+
 // |x| per lane (the sign bit cleared: exact on every architecture).
 APP_ALWAYS_INLINE F32x4 abs(F32x4 a) noexcept
 {
