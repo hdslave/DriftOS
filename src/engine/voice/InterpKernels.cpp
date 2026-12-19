@@ -109,10 +109,15 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
         const F32x4 x2 = x * x;
         const F32x4 halfX = half * x;
         const F32x4 wm1 = ((one - halfX) * x - half) * x;
-        // The Q32 fraction is nonnegative. Both middle weights use the same rounded 1.5x.
         const F32x4 scaled = oneHalf * x;
         const F32x4 w0 = (scaled - twoHalf) * x2 + one;
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+        // ARMv7 NEON always rounds to nearest, so the negative product is exactly the negation of scaled.
         const F32x4 w1 = ((two - scaled) * x + half) * x;
+#else
+        // Preserve the signed multiply on backends that can round toward positive or negative infinity.
+        const F32x4 w1 = ((x * -1.5f + two) * x + half) * x;
+#endif
         const F32x4 w2 = (halfX - half) * x2;
         hermiteGroup(s0, i, wm1, w0, w1, w2).store(d0 + 4 * g);
         if constexpr (Channels == 2)
