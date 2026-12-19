@@ -670,6 +670,7 @@ TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAM
     REQUIRE(rig.cmd("live.screen", 1));
     REQUIRE(rig.view().hub != nullptr);
     CHECK(rig.view().hub->ring.capacity() == 0);
+    runBlock(host, 0.5f); // the engine reads the preceding block's device input
     runBlock(host, 0.5f);
     CHECK(rig.status().peakL == Catch::Approx(0.5f));
     CHECK(rig.status().peakR == Catch::Approx(0.5f));
@@ -699,6 +700,7 @@ TEST_CASE("live take: Sampling/Edit meters before recording and upgrades the rin
     REQUIRE(rig.cmd("sampling.screen", 1));
     REQUIRE(rig.view().hub != nullptr);
     CHECK(rig.view().hub->ring.capacity() == 0);
+    runBlock(host, 0.25f); // the engine reads the preceding block's device input
     runBlock(host, 0.25f);
     CHECK(rig.status().peakL == Catch::Approx(0.25f));
     CHECK(rig.status().peakR == Catch::Approx(0.25f));
