@@ -6,7 +6,8 @@
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
 // stock source again. SAVE TO USB saves the bundle into <stick>/driftos-projects (the open file from then on), and OPEN
 // lists both current and older USB bundles with the stick's badge. SAVE, SAVE AS and SAVE AS PACKAGE write in the
-// background. OPEN and CREATE NEW are refused while the sampling session
+// background. OPEN reads and imports on a worker before replacing the current document. OPEN and CREATE NEW are
+// refused while the sampling session
 // holds the project (AppContext::projectChangeBlocked: a live take not saved or unloaded, a take still recording).
 // Without a document (tests, a tool) the "project" view is not registered and the screens show their unavailable
 // state.
@@ -183,27 +184,58 @@ public:
     {
         if (auto why = blocked(); ! why.empty())
             return done(false, why, {});
-        if (entry.v1)
-            return openV1(entry, std::move(progress), std::move(done));
-        if (entry.foreign && pj::extensionIs(entry.path, sp::kPackageExtension))
-            return openPackage(entry, std::move(progress), std::move(done));
-        if (entry.foreign && pj::extensionIs(entry.path, ".prj"))
-            return openStock(entry, std::move(progress), std::move(done));
-        if (entry.foreign && pj::extensionIs(entry.path, services::store::AtomicWriter::kBundleExtension))
-            return openOther(entry, std::move(progress), std::move(done));
-        const fs::path path = entry.path.empty() ? pj::bundleFor(doc_.projectsDir(), entry.name) : fs::path(entry.path);
-        std::error_code ec;
-        if (! fs::is_directory(path, ec))
-            return done(false, "Project not found: " + entry.name, {});
+        if (doc_.saving())
+            return done(false, "Wait for SAVE to finish", {});
+
+        const auto projectsDir = doc_.projectsDir();
+        const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
+        auto load = [entry, projectsDir, volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
+                     roots = sampleRoots()]() mutable
+            -> base::Result<LoadedProject> {
+            auto path = projectToRead(entry, projectsDir, volumes, roots);
+            if (! path)
+                return path.error();
+            auto prepared = Document::readProject(path.value(), projectsDir);
+            if (! prepared)
+                return prepared.error();
+            roots.bundle = path.value();
+            auto missing = domain::libraryFiles::missingSamples(*prepared->opened.project, roots);
+            return LoadedProject {std::move(prepared).value(), std::move(missing)};
+        };
         if (progress)
             progress(0.0f);
-        const auto r = doc_.open(path);
-        if (progress)
-            progress(1.0f);
-        ++revision_;
-        if (! r)
-            return done(false, r.error().message, {});
-        done(true, doc_.recoveryWarning(), missingSamples());
+        // OPEN confirms discarding only the edits present at the start. Recording or another callback can
+        // still change the current project while the worker is reading.
+        auto finish = [generation = doc_.bus().generation(), state = doc_.bus().history().state(),
+                       progress = std::move(progress), done = std::move(done)](
+                          DocumentProjects& self, base::Result<LoadedProject> loaded) {
+            ++self.revision_;
+            if (progress)
+                progress(1.0f);
+            if (! loaded)
+                return done(false, loaded.error().message, {});
+            if (auto why = self.blocked(); ! why.empty())
+                return done(false, why, {});
+            const auto& bus = self.doc_.bus();
+            if (bus.generation() != generation || bus.history().state() != state)
+                return done(false, "The current project changed while loading. Open the project again.", {});
+            if (auto r = self.doc_.applyOpen(std::move(loaded->prepared)); ! r)
+                return done(false, r.error().message, {});
+            done(true, self.doc_.recoveryWarning(), std::move(loaded->missing));
+        };
+        if (samples_ == nullptr)
+            return finish(*this, load());
+
+        doc_.setFileEditInProgress(true);
+        auto loaded = std::make_shared<std::optional<base::Result<LoadedProject>>>();
+        samples_->workers().run([load = std::move(load), loaded]() mutable { loaded->emplace(load()); },
+                                [weak = weak_from_this(), loaded, finish = std::move(finish)] {
+                                    if (auto self = weak.lock())
+                                    {
+                                        self->doc_.setFileEditInProgress(false);
+                                        finish(*self, std::move(loaded->value()));
+                                    }
+                                });
     }
 
     // In the background (Document::saveInBackground): the SAVING popup stays up and the UI keeps running until the
@@ -602,55 +634,71 @@ private:
         return out;
     }
 
-    // OPEN of another app's project (UNIVERSAL PROJECT LOADING): copied into a new bundle, converted there by that
-    // app's rules and opened. The copy's source/universal-import.txt lists what was lost or approximated.
-    void openOther(const ProjectEntry& entry, std::function<void(float)> progress,
-                   std::function<void(bool, std::string, std::vector<std::string>)> done)
+    struct LoadedProject
     {
-        if (doc_.saving()) // the import writes into Projects: a SAVE (AS) still running there picks its name first
-            return done(false, "Wait for SAVE to finish", {});
-        if (progress)
-            progress(0.0f);
-        const auto bundle = newBundle(entry.name);
-        services::universal::ImportOptions options;
-        options.roots = sampleRoots();
-        const auto im = services::universal::importBundle(entry.path, bundle, options);
-        base::Result<void> r;
-        if (! im)
-            r = base::Result<void>::failure(im.error().message, im.error().detail);
-        else
+        Document::PreparedOpen prepared;
+        std::vector<std::string> missing;
+    };
+
+    static base::Result<fs::path> projectToRead(const ProjectEntry& entry, const fs::path& projectsDir,
+                                               const std::vector<hal::Volume>& volumes,
+                                               const services::library::SampleRoots& roots)
+    {
+        fs::path path = entry.path.empty() ? pj::bundleFor(projectsDir, entry.name) : fs::path(entry.path);
+        if (! entry.foreign && ! entry.v1)
         {
-            APP_LOG_INFO("project", "imported %s: %s", entry.path.c_str(), im.value().summary().c_str());
-            r = doc_.open(bundle);
+            std::error_code ec;
+            if (! fs::is_directory(path, ec))
+                return base::Result<fs::path>::failure("Project not found: " + entry.name);
+            return path;
         }
-        if (progress)
-            progress(1.0f);
-        ++revision_;
-        if (! r)
-            return done(false, r.error().message, {});
-        done(true, doc_.recoveryWarning(), missingSamples());
+
+        const auto bundle = newBundle(projectsDir, entry.name);
+        if (entry.v1)
+        {
+            auto stock = v1Source(entry, projectsDir, volumes);
+            if (! stock)
+                return stock.error();
+            return importStock(stock.value(), bundle, volumes);
+        }
+        if (pj::extensionIs(path, sp::kPackageExtension))
+        {
+            const auto disk = roots.library.empty() ? projectsDir.parent_path() : roots.library;
+            if (auto imported = sp::openPackageFile(path, disk, bundle); ! imported)
+                return imported.error();
+            return bundle;
+        }
+        if (pj::extensionIs(path, ".prj"))
+            return importStock(path, bundle, volumes);
+        if (pj::extensionIs(path, services::store::AtomicWriter::kBundleExtension))
+        {
+            services::universal::ImportOptions options;
+            options.roots = roots;
+            const auto imported = services::universal::importBundle(path, bundle, options);
+            if (! imported)
+                return imported.error();
+            APP_LOG_INFO("project", "imported %s: %s", entry.path.c_str(), imported.value().summary().c_str());
+            return bundle;
+        }
+        return base::Result<fs::path>::failure("Unsupported project: " + entry.name);
     }
 
     // A free bundle name for an import: "<name>", "<name> 2", …
-    fs::path newBundle(const std::string& base) const
+    static fs::path newBundle(const fs::path& projectsDir, const std::string& base)
     {
         std::string name = base;
         std::error_code ec;
-        for (int n = 2; fs::exists(pj::bundleFor(doc_.projectsDir(), name), ec); ++n)
+        for (int n = 2; fs::exists(pj::bundleFor(projectsDir, name), ec); ++n)
             name = base + " " + std::to_string(n);
-        return pj::bundleFor(doc_.projectsDir(), name);
+        return pj::bundleFor(projectsDir, name);
     }
 
-    // OPEN of a stock .prj: imported into a new bundle (its samples used where they are, on the stick), then opened.
-    void openStock(const ProjectEntry& entry, std::function<void(float)> progress,
-                   std::function<void(bool, std::string, std::vector<std::string>)> done)
+    // Stock projects keep using samples on the source volume.
+    static base::Result<fs::path> importStock(const fs::path& path, const fs::path& bundle,
+                                             const std::vector<hal::Volume>& volumes)
     {
-        if (progress)
-            progress(0.0f);
-        const auto bundle = newBundle(entry.name);
         sp::PrjBundleOptions options;
-        const auto volumes = stockVolumes();
-        const auto projectPath = fs::path(entry.path).lexically_normal();
+        const auto projectPath = path.lexically_normal();
         const auto onDisk = [&](const hal::Volume& v) {
             const auto relative = projectPath.lexically_relative(fs::path(v.mountPoint).lexically_normal());
             return ! relative.empty() && *relative.begin() != "..";
@@ -672,71 +720,32 @@ private:
                             options.disk.volumes.push_back({name, std::move(root)});
                 }
         }
-        auto im = sp::importPrjFile(entry.path, bundle, options);
-        if (im)
-            if (const auto r = doc_.open(bundle); ! r)
-                im = r.error();
-        if (progress)
-            progress(1.0f);
-        ++revision_;
-        if (! im)
-            return done(false, im.error().message, {});
-        done(true, doc_.recoveryWarning(), missingSamples());
+        if (auto imported = sp::importPrjFile(path, bundle, options); ! imported)
+            return imported.error();
+        return bundle;
     }
 
-    // OPEN of a freesp16 v1 bundle: v2 cannot read v1's format, so the stock project it was imported from (by name and
-    // content, on the stock disk, a stick or in the projects folder) is imported again as a new project.
-    void openV1(const ProjectEntry& entry, std::function<void(float)> progress,
-                std::function<void(bool, std::string, std::vector<std::string>)> done)
+    // A freesp16 v1 bundle must be re-imported from its stock project.
+    static base::Result<fs::path> v1Source(const ProjectEntry& entry, const fs::path& projectsDir,
+                                         const std::vector<hal::Volume>& volumes)
     {
         const auto v1 = pj::v1Bundle(entry.path);
         if (! v1 || v1->file.empty())
-            return done(false,
-                        entry.name + " was saved by freesp16 v1, which this version cannot open. In v1, export it as "
-                                     "a stock project (PROJECT EXPORT .PRJ) and open that.",
-                        {});
+            return base::Result<fs::path>::failure(
+                entry.name + " was saved by freesp16 v1, which this version cannot open. In v1, export it as "
+                             "a stock project (PROJECT EXPORT .PRJ) and open that.");
         std::vector<pj::StockFile> files;
-        for (const auto& v : stockVolumes())
+        for (const auto& v : volumes)
             for (auto& f : pj::stockFiles(v.mountPoint))
                 files.push_back(std::move(f));
-        for (const auto& prj : filesIn(doc_.projectsDir(), ".prj", 0))
+        for (const auto& prj : filesIn(projectsDir, ".prj", 0))
             files.push_back({prj.name, prj.path, 0, false});
         const auto source = pj::stockSourceOf(*v1, files);
         if (! source)
-            return done(false,
-                        entry.name + " was saved by freesp16 v1, which this version cannot open, and its stock "
-                                     "project " + v1->file + " is not on INTERNAL or a USB stick.",
-                        {});
-        auto stock = entry;
-        stock.path = source->string();
-        stock.v1 = false;
-        stock.foreign = true;
-        openStock(stock, std::move(progress), std::move(done));
-    }
-
-    // OPEN of a package: its samples to <data>/Samples/[Imported]/<name>/, its project into a new bundle
-    // ("<name>", "<name> 2", … when taken), which then opens.
-    void openPackage(const ProjectEntry& entry, std::function<void(float)> progress,
-                     std::function<void(bool, std::string, std::vector<std::string>)> done)
-    {
-        if (progress)
-            progress(0.0f);
-        const fs::path disk = dataRoot();
-        const auto bundle = newBundle(entry.name);
-        auto im = sp::openPackageFile(entry.path, disk, bundle);
-        if (! im)
-        {
-            if (progress)
-                progress(1.0f);
-            return done(false, im.error().message, {});
-        }
-        const auto r = doc_.open(bundle);
-        if (progress)
-            progress(1.0f);
-        ++revision_;
-        if (! r)
-            return done(false, r.error().message, {});
-        done(true, doc_.recoveryWarning(), missingSamples());
+            return base::Result<fs::path>::failure(
+                entry.name + " was saved by freesp16 v1, which this version cannot open, and its stock "
+                             "project " + v1->file + " is not on INTERNAL or a USB stick.");
+        return *source;
     }
 
     fs::path pathOf(const ProjectEntry& e) const
@@ -748,16 +757,6 @@ private:
         error = std::move(why);
         return false;
     }
-    // PRJ-040/041: the samples the tracks play whose file is gone (domain::libraryFiles::missingSamples).
-    std::vector<std::string> missingSamples() const
-    {
-        services::library::SampleRoots roots;
-        if (samples_ != nullptr)
-            roots = samples_->tracks().roots();
-        roots.bundle = doc_.bundle();
-        return domain::libraryFiles::missingSamples(doc_.bus().project(), roots);
-    }
-
     // A package worker can still be reading the bundle and its samples. Do not move them or wait on SAVE
     // from the UI thread while the progress popup is opening.
     std::string fileBusy() const
