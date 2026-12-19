@@ -2,7 +2,7 @@
 //
 //   xy.effect, xy.mix, xy.hold, xy.xParam, xy.yParam, xy.strip,  preferences (the settings file, text values "xy.*")
 //   xy.release, xy.output, xy.limiter, xy.tracks, xy.bypass
-//   xy.x, xy.y, xy.touch, xy.reverse                             the pad's position, the finger, LOOPER's REVERSE
+//   xy.x, xy.y, xy.touch, xy.reverse, xy.marble, xy.gravity      pad, finger, LOOPER's REVERSE, MARBLE and GRAVITY
 //                                                                (this session)
 //   xy.<effect>[+<second>].<option>                              the effects' options (FILTER TYPE / SLOPE, DELAY
 //                                                                SYNC), preferences, through the view
@@ -62,6 +62,8 @@ constexpr Key kKeys[] = {
     {"xy.limiter", XyField::Limiter, true, 1.0f}, // the safety limiter on the wet signal (on by default)
     {"xy.tracks", XyField::Tracks, true, base::xy::kOutput},
     {"xy.bypass", XyField::Tracks, true, 0.0f}, // only the effective selection goes to the audio thread
+    {"xy.marble", XyField::Marble, false, 0.0f},
+    {"xy.gravity", XyField::Gravity, false, 0.0f},
 };
 constexpr int kKeyCount = static_cast<int>(std::size(kKeys));
 
@@ -141,7 +143,9 @@ public:
                   column("OUTPUT", K::Enum, 0, engine::mix::kOutAssigns - 1, 1, 1, &formatOutput),
                   column("LIMITER", K::Bool, 0, 1, 1, 1, &formatOnOff),
                   column("TRACKS", K::Integer, base::xy::kGroupB, base::xy::kAllTracks, 1, 1, nullptr),
-                  column("BYPASS", K::Bool, 0, 1, 1, 1, &formatOnOff)};
+                  column("BYPASS", K::Bool, 0, 1, 1, 1, &formatOnOff),
+                  column("MARBLE", K::Bool, 0, 1, 1, 1, &formatOnOff),
+                  column("GRAVITY", K::Bool, 0, 1, 1, 1, &formatOnOff)};
         static_assert(gui::kXyOutputLabels.size() == engine::mix::kOutAssigns);
         for (int i = 0; i < kKeyCount; ++i)
         {
@@ -162,6 +166,8 @@ public:
     }
     float get(std::string_view key, std::uint16_t) const override
     {
+        if (previewRelease_ && key == "xy.release")
+            return 1500.0f;
         const int i = index(key);
         return i < 0 ? 0.0f : values_[static_cast<std::size_t>(i)];
     }
@@ -170,8 +176,22 @@ public:
         const int i = index(key);
         if (i < 0)
             return;
+        if (key == "xy.gravity" && get("xy.marble", 0) < 0.5f)
+            return;
         const float v = specs_[static_cast<std::size_t>(i)].clamp(value);
         values_[static_cast<std::size_t>(i)] = v;
+        if (key == "xy.release")
+            previewRelease_ = false;
+        if (key == "xy.marble")
+        {
+            if (v < 0.5f)
+                values_[static_cast<std::size_t>(index("xy.gravity"))] = 0.0f;
+            // Make the first throw audible at the 10 ms minimum. Only an
+            // explicit RELEASE edit changes the saved setting.
+            const int release = index("xy.release");
+            previewRelease_ = v >= 0.5f && values_[static_cast<std::size_t>(release)] <= 10.0f;
+            post(release);
+        }
         if (kKeys[i].saved && ctx_.settings != nullptr)
         {
             char buf[24];
@@ -190,13 +210,25 @@ public:
     {
         if (ctx_.engine == nullptr)
             return;
-        const auto blocks = ctx_.engine->engine().uiFeed().blocks;
+        const auto feed = ctx_.engine->engine().uiFeed();
+        const auto blocks = feed.blocks;
         if (posted_ && blocks >= lastBlocks_)
         {
+            if (feed.xyMarbleSteps != lastMarbleSteps_)
+            {
+                lastMarbleSteps_ = feed.xyMarbleSteps;
+                if (get("xy.touch", 0) == 0.0f && get("xy.marble", 0) != 0.0f)
+                {
+                    // Reflect the audio position without echoing a knob nudge back to the engine.
+                    values_[static_cast<std::size_t>(index("xy.x"))] = feed.xyX;
+                    values_[static_cast<std::size_t>(index("xy.y"))] = feed.xyY;
+                }
+            }
             lastBlocks_ = blocks;
             return;
         }
         lastBlocks_ = blocks;
+        lastMarbleSteps_ = feed.xyMarbleSteps;
         posted_ = true;
         values_[3] = 0.0f; // no finger survives a restart
         for (int i = 0; i < kKeyCount; ++i)
@@ -208,7 +240,7 @@ public:
     std::function<void()> resend; // the effects' options, after a restart
 
 private:
-    static int index(std::string_view key) noexcept
+    static constexpr int index(std::string_view key) noexcept
     {
         for (int i = 0; i < kKeyCount; ++i)
             if (kKeys[i].key == key)
@@ -221,6 +253,8 @@ private:
             return;
         const auto field = kKeys[i].field;
         float value = values_[static_cast<std::size_t>(i)];
+        if (field == XyField::Release)
+            value = get("xy.release", 0);
         if (field == XyField::Tracks)
             value = get("xy.bypass", 0) >= 0.5f ? 0.0f : get("xy.tracks", 0);
         ctx_.engine->bridge().control(engine::bridge::ControlId::Xy, value, false, static_cast<int>(field));
@@ -231,6 +265,8 @@ private:
     std::array<ColumnSpec, kKeyCount> specs_ {};
     std::array<float, kKeyCount> values_ {};
     bool posted_ = false;
+    bool previewRelease_ = false;
+    std::uint32_t lastMarbleSteps_ = 0;
     std::uint64_t lastBlocks_ = 0;
 };
 
@@ -412,6 +448,13 @@ struct XyPart
             }
         }
         view.effects = effects;
+        view.fling = [this](float vx, float vy) {
+            if (ctx.engine == nullptr)
+                return;
+            auto& bridge = ctx.engine->bridge();
+            bridge.control(engine::bridge::ControlId::Xy, vx, false, static_cast<int>(XyField::Throw), 0);
+            bridge.control(engine::bridge::ControlId::Xy, vy, false, static_cast<int>(XyField::Throw), 1);
+        };
         view.format = [this](int effect, int k, float v, char* buf, int n) -> int {
             const auto& x = kXyFxEffects[std::clamp(effect, 0, kXyFxCount - 1)];
             const auto size = static_cast<std::size_t>(n > 0 ? n : 0);

@@ -60,6 +60,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   insert controls the board and flags a missing send/return loop.
 - **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in any rack device, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
+- **XY FX → MARBLE** lets you flick the point across the pad. It bounces off the edges and slows as the effect
+  fades over **RELEASE**. Touch again to catch it. The button splits to reveal **GRAVITY**. Turn it on to throw
+  in an arc, or lift a still finger to drop the ball and watch it bounce off the bottom. Turn on **HOLD** before
+  a throw to sustain the bounce, then switch HOLD off to start the fade. Switching MARBLE off resets GRAVITY.
+  Both start off each session.
+  If RELEASE is at its 10 ms minimum, MARBLE temporarily uses 1.50 s. Turn the RELEASE knob to save a different time.
 - **XY FX → TRACKS** lets you tap pads to process a group together. The first tap from **FULL MIX** picks just
   that track. Tap more to add or remove them, then press **DONE** to play the pad. **XFADER A** and **XFADER B**
   follow the playing pattern’s groups without moving the fader. Tap **BYPASS** to hear the dry mix. Tap it again
