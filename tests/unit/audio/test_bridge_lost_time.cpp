@@ -256,3 +256,63 @@ TEST_CASE("bridge: a device at the edge of the ±1000 ppm range keeps headroom, 
                 CHECK(r.end.playDrops == 0);
             }
 }
+
+TEST_CASE("bridge: sparse USB wakes distinguish packet phase from a real gap", "[audio][bridge][events]")
+{
+    // At 512 frames and 7 ms packets the best stamp in a window can move by
+    // slightly over 3 ms when the load rises, even though no samples were lost.
+    for (const bool gap : {false, true})
+    {
+        Scenario s;
+        s.period = 64;
+        s.devicePeriod = 512;
+        s.burstMs = 7.0;
+        s.ppm = -1000.0;
+        s.seeded = true;
+        s.seedPpm = 200.0;
+        s.seed = 54617;
+        s.engineLoad = 0.1;
+        s.changeAt = 41.0;
+        s.newLoad = 1.0;
+        s.newDeviceJitterMs = s.newJitterMs = 3.0;
+        s.deviceLoseAt = gap ? 17.0 : -1.0;
+        s.deviceLoseMs = 4.0;
+        s.seconds = 46.0;
+        s.record = false;
+        const Run r = simulate(s);
+        CAPTURE(gap);
+        CHECK(r.rtClean);
+        CHECK(r.firstAudio > 0.0);
+        CHECK(r.firstCapture > 0.0);
+        CHECK(r.end.state == BridgeState::Running);
+        CHECK(r.end.locked);
+        CHECK(r.end.overflows == 0);
+        CHECK(r.end.drops == (gap ? 1u : 0u));
+        CHECK(r.end.playDrops == (gap ? 1u : 0u));
+    }
+}
+
+TEST_CASE("bridge: a late packet crossing the loss window is not a capture xrun", "[audio][bridge][lost]")
+{
+    // At 19.76 s the best observed capture stamp trails the prediction by 3.57 ms.
+    // The next observation catches up. Dropping here would interrupt a full ring.
+    Scenario s;
+    s.period = 512;
+    s.deviceRate = 96000.0;
+    s.devicePeriod = 480;
+    s.burstMs = 7.0;
+    s.ppm = -1000.0;
+    s.seed = 77;
+    s.engineLoad = 1.0;
+    s.changeAt = 2.0;
+    s.newDeviceJitterMs = s.newJitterMs = 3.0;
+    s.seconds = 25.0;
+    s.record = false;
+    const Run r = simulate(s);
+    CHECK(r.rtClean);
+    CHECK(r.firstCapture > 0.0);
+    CHECK(r.firstAudio > 0.0);
+    CHECK(r.end.locked);
+    CHECK(r.end.state == BridgeState::Running);
+    CHECK(r.end.drops + r.end.playDrops + r.end.overflows == 0);
+}

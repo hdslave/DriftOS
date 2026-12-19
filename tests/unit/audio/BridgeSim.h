@@ -39,6 +39,8 @@ constexpr double kFs = 44100.0;
 struct Scenario
 {
     double ppm = 0.0;
+    bool seeded = false;
+    double seedPpm = 0.0; // previously learned device clock, independent of the random seed
     int period = 256;
     double burstMs = 1.0;
     double jitterMs = 0.0;
@@ -62,6 +64,7 @@ struct Scenario
     double engineLoad = 0.0, engineLoadSwing = 0.0;
     double changeAt = -1.0; // change master load and/or wake jitter from here on
     double newLoad = -1.0, newJitterMs = -1.0;
+    double newDeviceJitterMs = -1.0; // change USB wake jitter independently at changeAt
     bool singleSpike = false; // change the load for just one period
     double deviceRate = kFs;
     unsigned seed = 11;
@@ -107,6 +110,8 @@ inline Run simulate(const Scenario& s)
     cfg.deviceOutputs = 2;
     cfg.quality = s.quality;
     cfg.deviceRate = s.deviceRate;
+    cfg.seeded = s.seeded;
+    cfg.seedPpm = s.seedPpm;
     bridge.prepare(cfg);
     BridgeRoute route;
     if (s.deviceInputs > 0)
@@ -187,7 +192,12 @@ inline Run simulate(const Scenario& s)
                     if (s.deviceLoseAt >= 0.0 && urbT > s.deviceLoseAt)
                         urbT += s.deviceLoseMs * 1e-3;
                     if (devWake < 0.0) // data already there when the previous period finished: no new wake-up
-                        devWake = urbT <= prevWake ? prevWake : urbT + late(rng);
+                    {
+                        const bool changeDevice = s.changeAt >= 0.0 && urbT >= s.changeAt && s.newDeviceJitterMs >= 0.0;
+                        devWake = urbT <= prevWake ? prevWake
+                                                   : urbT + (changeDevice ? busy(rng) * s.newDeviceJitterMs * 1e-3
+                                                                         : late(rng));
+                    }
                     if (s.deviceStallAt >= 0.0 && devWake > s.deviceStallAt &&
                         devWake < s.deviceStallAt + s.deviceStallMs * 1e-3)
                         devWake = s.deviceStallAt + s.deviceStallMs * 1e-3; // its periods run at the stall's end
