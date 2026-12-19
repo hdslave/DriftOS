@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,7 @@ constexpr unsigned kAlpha = 0x1906, kDither = 0x0BD0;
 constexpr unsigned kFramebuffer = 0x8D40, kColorAttachment0 = 0x8CE0, kFramebufferComplete = 0x8CD5;
 constexpr unsigned kRedBits = 0x0D52, kGreenBits = 0x0D53, kBlueBits = 0x0D54;
 constexpr unsigned kRgb = 0x1907, kUnsignedShort565 = 0x8363;
+constexpr unsigned kImplementationColorReadType = 0x8B9A, kImplementationColorReadFormat = 0x8B9B;
 } // namespace gl
 
 // Vertex: position (surface px), atlas uv (u < 0: shape), local coords relative to the rect centre, rect half size,
@@ -106,6 +108,9 @@ double nowMs() noexcept
     return static_cast<double>(base::os::monotonicNs()) / 1e6;
 }
 
+// Names a renderer in the captures it fills (FrameCapture::source): a buffer another one filled is read whole.
+std::atomic<std::uint64_t> nextRendererId {1};
+
 class GlesRenderer final : public Renderer
 {
 public:
@@ -146,6 +151,7 @@ public:
         const auto& g = *api_;
         w_ = surface_.size().width;
         h_ = surface_.size().height;
+        bandAt_.assign(static_cast<std::size_t>((h_ + FrameCapture::kBand - 1) / FrameCapture::kBand), serial_);
         if (! buildProgram(error))
             return false;
         g.genTextures(1, &atlasTex_);
@@ -179,6 +185,7 @@ public:
                       version != nullptr ? version : "?");
         info_ = info;
         info_ += makeBacking(); // the log's word on whether partial redraws work on this driver
+        info_ += chooseCaptureFormat();
         return true;
     }
 
@@ -194,15 +201,21 @@ public:
 
     bool render(const DrawList& list, FrameTiming& t) override
     {
-        return renderFrame(list, t, nullptr);
+        return renderFrame(list, t, nullptr, nullptr);
     }
 
     bool renderAndRead(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>& out) override
     {
-        return renderFrame(list, t, &out);
+        return renderFrame(list, t, &out, nullptr);
     }
 
-    bool renderFrame(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>* capture)
+    bool renderAndCapture(const DrawList& list, FrameTiming& t, FrameCapture& out) override
+    {
+        return renderFrame(list, t, nullptr, &out);
+    }
+
+    // xrgb: the frame as readPixels gives it. raw: as the driver reads it (a viewer's capture, converted elsewhere).
+    bool renderFrame(const DrawList& list, FrameTiming& t, std::vector<std::uint32_t>* xrgb, FrameCapture* raw)
     {
         const double a = nowMs();
         ++frames_;
@@ -219,7 +232,7 @@ public:
             t.damagedPixels = 0;
             t.rasterMs = nowMs() - a;
             t.presentMs = 0;
-            return ! capture || readPixels(*capture);
+            return xrgb != nullptr ? readPixels(*xrgb) : raw == nullptr || captureLast(*raw);
         }
         if (! surface_.makeCurrent())
         {
@@ -237,6 +250,8 @@ public:
         }
         bg_ = nextBg;
         const long screenPixels = static_cast<long>(w_) * h_;
+        std::span<const IRect> drawn;
+        bool includeNames = false;
         // Every screen repairs its damage in the stored copy, which is then copied whole to the window: the
         // window's back buffer is undefined after a swap. Whole frames go through it too, so a screen is never drawn
         // two ways: a driver may sample a scaled image a texel row apart in its window and in a texture (Mesa does).
@@ -249,6 +264,11 @@ public:
             const bool seed = names && stable && backing_ == Backing::Complete && shouldSeedBackdrop(list);
             if (reuse || repair || seed)
             {
+                // A fresh backdrop changes the capture source. Once it is in use, only the repairs and
+                // the overlaid names can change, even when the window is read before the swap.
+                includeNames = reuse || repair;
+                if (repair)
+                    drawn = damage_.rects();
                 t.damagedPixels = marqueePixels_;
                 if (! reuse)
                 {
@@ -268,6 +288,8 @@ public:
                 copyBacking();
                 backing_ = Backing::Complete;
                 t.damagedPixels = patch ? damage_.pixels() : screenPixels;
+                if (patch)
+                    drawn = damage_.rects();
             }
         }
         else
@@ -277,12 +299,21 @@ public:
             draw();
             t.damagedPixels = screenPixels;
         }
-        if (capture)
-            readBackBuffer(*capture);
+        noteDrawn(drawn, includeNames);
+        // A viewer's capture waits for the GPU (glReadPixels). When the stored copy holds the whole frame, it is read
+        // from there after the frame is shown, and only where the window changed since the capture was last filled.
+        // Otherwise the window is read before the swap, while its back buffer is defined.
+        const bool afterShow = raw != nullptr && copyHoldsFrame();
+        if (xrgb != nullptr)
+            readBackBuffer(*xrgb);
+        else if (raw != nullptr && ! afterShow)
+            readBands(*raw, false);
         const double b = nowMs();
         surface_.present({}); // waits for vsync where the platform does
         t.rasterMs = b - a;
         t.presentMs = nowMs() - b;
+        if (afterShow)
+            readBands(*raw, true);
         t.textureBytes = uploads_.textureBytes;
         t.textureAllocs = uploads_.textureAllocs;
         t.vertexBytes = uploads_.vertexBytes;
@@ -291,9 +322,38 @@ public:
 
     bool readPixels(std::vector<std::uint32_t>& out) override
     {
+        if (! reconstructWindow())
+            return false;
+        readBackBuffer(out);
+        return true;
+    }
+
+    bool captureLast(FrameCapture& out) override
+    {
+        if (out.prepare(w_, h_, captureLayout()) && out.source == id_ && ! drawnSince(out.serial))
+        {
+            std::ranges::fill(out.changed, std::uint8_t{0}); // it holds the last frame already: no GPU read
+            return true;
+        }
+        if (copyHoldsFrame())
+        {
+            if (! surface_.makeCurrent())
+                return false;
+            readBands(out, true);
+            return true;
+        }
+        if (! reconstructWindow())
+            return false;
+        readBands(out, false);
+        return true;
+    }
+
+private:
+    // The window's back buffer is undefined after a swap. Redraw the last frame there before reading it.
+    bool reconstructWindow()
+    {
         if (! surface_.makeCurrent())
             return false;
-        // The window's back buffer is undefined after a swap. Reconstruct the last frame before reading.
         if (backing_ == Backing::None)
             draw();
         else
@@ -302,11 +362,122 @@ public:
             if (backing_ == Backing::Backdrop)
                 draw(false);
         }
-        readBackBuffer(out);
         return true;
     }
 
-private:
+    // Captures are read as the driver stores the window: 5:6:5 when it is 16-bit and the driver's preferred read format
+    // says so (no conversion in the driver, half the bytes), else RGBA bytes. Bottom row first; no per-pixel work here.
+    FrameCapture::Layout captureLayout() const noexcept
+    {
+        return read565_ ? FrameCapture::Layout::Rgb565BottomUp : FrameCapture::Layout::Rgba8888BottomUp;
+    }
+
+    // Rows [y0, y1) counted from the top, into their place in the capture, from the bound framebuffer.
+    void readRows(FrameCapture& out, int y0, int y1)
+    {
+        const auto row = static_cast<std::size_t>(w_) * (read565_ ? 2u : 4u);
+        api_->readPixels(0, h_ - y1, w_, y1 - y0, read565_ ? gl::kRgb : gl::kRgba,
+                         read565_ ? gl::kUnsignedShort565 : gl::kUnsignedByte,
+                         reinterpret_cast<unsigned char*>(out.words.data()) + static_cast<std::size_t>(h_ - y1) * row);
+    }
+
+    // Read runs of missing bands from the stored copy after presentation, or the window before the swap.
+    // A buffer this renderer did not fill is read whole.
+    void readBands(FrameCapture& out, bool fromCopy)
+    {
+        const bool whole = ! out.prepare(w_, h_, captureLayout()) || out.source != id_;
+        const auto lacks = [&](int band) { return whole || bandAt_[static_cast<std::size_t>(band)] > out.serial; };
+        const int bands = out.bands();
+        bool bound = false;
+        for (int k = 0; k < bands;)
+        {
+            if (! lacks(k))
+            {
+                out.changed[static_cast<std::size_t>(k++)] = 0;
+                continue;
+            }
+            if (! bound)
+            {
+                if (fromCopy)
+                    api_->bindFramebuffer(gl::kFramebuffer, backingFbo_);
+                api_->pixelStorei(gl::kPackAlignment, 1);
+                bound = true;
+            }
+            const int first = k;
+            for (; k < bands && lacks(k); ++k)
+                out.changed[static_cast<std::size_t>(k)] = 1;
+            readRows(out, first * FrameCapture::kBand, std::min(k * FrameCapture::kBand, h_));
+        }
+        if (bound && fromCopy)
+            api_->bindFramebuffer(gl::kFramebuffer, 0);
+        out.source = id_;
+        out.serial = serial_;
+    }
+
+    // Keep the union of changes across frames the viewer skipped. With a separate backdrop the damage
+    // tracker excludes a matched name's scrolling offset, so include the name's ink and rounding margin.
+    void noteDrawn(std::span<const IRect> rects, bool includeNames)
+    {
+        ++serial_;
+        if (rects.empty() && ! includeNames)
+        {
+            std::ranges::fill(bandAt_, serial_);
+            return;
+        }
+        const auto mark = [&](int top, int bottom)
+        {
+            for (int k = std::max(top, 0) / FrameCapture::kBand;
+                 k < static_cast<int>(bandAt_.size()) && k * FrameCapture::kBand < bottom; ++k)
+                bandAt_[static_cast<std::size_t>(k)] = serial_;
+        };
+        for (const auto& r : rects)
+            mark(r.y0, r.y1);
+        if (includeNames)
+            for (std::size_t i = 0; i < marqueeCount_; ++i)
+            {
+                const auto& r = damage_.commandBounds()[marqueeIndices_[i]];
+                mark(static_cast<int>(std::floor(r.y * atlas_.scale())) - 1,
+                     static_cast<int>(std::ceil(r.bottom() * atlas_.scale())) + 1);
+            }
+    }
+
+    bool drawnSince(std::uint64_t serial) const noexcept
+    {
+        return std::ranges::any_of(bandAt_, [serial](std::uint64_t at) { return at > serial; });
+    }
+
+    // The window is exactly the stored copy (no names drawn over it) and the copy reads in the capture's layout.
+    bool copyHoldsFrame() const noexcept { return backing_ == Backing::Complete && copyReadable_; }
+
+    // GLES2 reads RGBA bytes everywhere, and one more format/type pair the driver chooses for the bound framebuffer.
+    std::string chooseCaptureFormat()
+    {
+        const auto& g = *api_;
+        int red = 0, green = 0, blue = 0, format = 0, type = 0;
+        g.getIntegerv(gl::kRedBits, &red);
+        g.getIntegerv(gl::kGreenBits, &green);
+        g.getIntegerv(gl::kBlueBits, &blue);
+        g.getIntegerv(gl::kImplementationColorReadFormat, &format);
+        g.getIntegerv(gl::kImplementationColorReadType, &type);
+        const bool bits565 = red == 5 && green == 6 && blue == 5; // lint-ok: RGB565 bit depths
+        read565_ = bits565 && static_cast<unsigned>(format) == gl::kRgb &&
+                   static_cast<unsigned>(type) == gl::kUnsignedShort565;
+        // The stored copy has the window's depth. RGBA bytes read from any framebuffer; 5:6:5 only where its own
+        // preferred read format says so.
+        copyReadable_ = backingFbo_ != 0 && ! read565_;
+        if (backingFbo_ != 0 && read565_)
+        {
+            g.bindFramebuffer(gl::kFramebuffer, backingFbo_);
+            g.getIntegerv(gl::kImplementationColorReadFormat, &format);
+            g.getIntegerv(gl::kImplementationColorReadType, &type);
+            g.bindFramebuffer(gl::kFramebuffer, 0);
+            copyReadable_ = static_cast<unsigned>(format) == gl::kRgb &&
+                            static_cast<unsigned>(type) == gl::kUnsignedShort565;
+        }
+        return std::string(read565_ ? " capture rgb565" : " capture rgba8888") +
+               (copyReadable_ ? " after-show" : " before-swap");
+    }
+
     void readBackBuffer(std::vector<std::uint32_t>& out)
     {
         // Read straight into the caller's reusable frame. A live viewer otherwise
@@ -962,6 +1133,11 @@ private:
     std::uint32_t bg_ = 0;
     std::string info_;
     unsigned backingFbo_ = 0, backingTex_ = 0, copyProgram_ = 0;
+    bool read565_ = false;      // viewer captures read 5:6:5 (chooseCaptureFormat)
+    bool copyReadable_ = false; // and can be read from the stored copy in that layout
+    const std::uint64_t id_ = nextRendererId.fetch_add(1);
+    std::uint64_t serial_ = 1;          // frames presented, plus one (a capture's serial 0 means never filled here)
+    std::vector<std::uint64_t> bandAt_; // per band of FrameCapture::kBand rows: serial_ of the last frame drawn there
     bool marqueeChecked_ = false;
     Backing backing_ = Backing::None;
     std::array<std::size_t, kMaxMarqueesOnTop> marqueeIndices_{};

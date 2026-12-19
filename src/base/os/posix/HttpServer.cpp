@@ -111,6 +111,8 @@ bool HttpServer::Client::receive(const Handler& handle)
     const auto n = ::recv(fd, bytes, sizeof(bytes), 0);
     if (n <= 0)
         return n < 0 && retry();
+    if (held)
+        return false; // nothing may follow a request before its reply
     request.append(bytes, static_cast<std::size_t>(n));
     if (request.size() > 8192)
         return false;
@@ -120,11 +122,20 @@ bool HttpServer::Client::receive(const Handler& handle)
         return true;
     if (end + 4 != data.size())
         return false;
+    since = monotonicNs();
+    expires = since + kTimeout; // a held request has the whole timeout from its arrival
+    return answer(handle);
+}
+
+bool HttpServer::Client::answer(const Handler& handle)
+{
+    const std::string_view data(request);
     const auto line = data.substr(0, data.find("\r\n"));
     const auto space = line.find(' ');
     if (space == line.npos || ! line.ends_with(" HTTP/1.1") || line.size() <= space + 10)
         return false;
-    Request req{line.substr(0, space), line.substr(space + 1, line.size() - space - 10), data.substr(line.size() + 2)};
+    Request req{line.substr(0, space), line.substr(space + 1, line.size() - space - 10), data.substr(line.size() + 2),
+                since};
     // One empty request at a time. Reject ambiguous framing, including duplicate lengths.
     bool length = false;
     for (auto lines = req.headers; lines.size() > 2;)
@@ -144,7 +155,11 @@ bool HttpServer::Client::receive(const Handler& handle)
         }
         lines.remove_prefix(field.size() + 2);
     }
-    response = handle(req);
+    auto reply = handle(req);
+    held = ! reply;
+    if (held)
+        return true;
+    response = std::move(*reply);
     request.clear();
     sent = 0;
     expires = monotonicNs() + kTimeout;
@@ -167,10 +182,15 @@ bool HttpServer::Client::send(std::int64_t& nextBulk)
     return true;
 }
 
-void HttpServer::poll(const Handler& handle, int timeoutMs)
+void HttpServer::poll(const Handler& handle, int timeoutMs, Event* wake)
 {
-    std::array<pollfd, kClients + 1> fds{};
+    // Ask about held requests first: an answer goes out in this same call.
+    for (auto& c : clients_)
+        if (c.fd >= 0 && c.held && ! c.answer(handle))
+            c.reset();
+    std::array<pollfd, kClients + 2> fds{};
     fds[0] = {listener_, POLLIN, 0};
+    fds[kClients + 1] = {wake != nullptr ? wake->nativeHandle() : -1, POLLIN, 0}; // poll ignores a negative one
     const bool pacing = nextBulk_ > monotonicNs();
     for (std::size_t i = 0; i < clients_.size(); ++i)
     {
@@ -186,6 +206,8 @@ void HttpServer::poll(const Handler& handle, int timeoutMs)
     }
     if (::poll(fds.data(), fds.size(), timeoutMs) < 0)
         return;
+    if (fds[kClients + 1].revents & POLLIN)
+        wake->consume();
     const auto now = monotonicNs();
     for (std::size_t i = 0; i < clients_.size(); ++i)
     {

@@ -80,6 +80,7 @@ function statusLabel(text) {
 }
 function disconnect(message = '') {
   if (document.fullscreenElement) document.exitFullscreen();
+  if (session && session.waiting) session.waiting.abort();
   session = pointer = null;
   ctx.clearRect(0,0,800,480);
   find('section').hidden = find('nav').hidden = true;
@@ -93,6 +94,7 @@ function disconnect(message = '') {
 async function request(s, path, headers) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 2500);
+  if (path === '/frame') s.waiting = controller;
   try {
     const response = await fetch(path, {method:'POST', cache:'no-store', credentials:'omit',
       signal:controller.signal, headers:{'X-Drift-Code':s.pin,'X-Drift-Client':client,...headers}});
@@ -104,31 +106,75 @@ async function request(s, path, headers) {
       return;
     }
     const data = response.status === 200 ? await response.arrayBuffer() : null;
-    if (session === s) return {data, frame:response.headers.get('X-Drift-Frame')};
+    const h = response.headers;
+    if (session === s)
+      return {data, frame:h.get('X-Drift-Frame'), base:h.get('X-Drift-Base'), format:h.get('X-Drift-Format')};
   } catch {
     if (session === s) disconnect('Connection lost. Check the Ethernet cable and browser address.');
   } finally { clearTimeout(timer); }
 }
-async function refresh(s) {
-  if (s !== session) return;
-  const result = await request(s, '/frame', {'X-Drift-Frame':s.frame});
-  if (!result || s !== session) return;
-  if (result.data) {
-    if (result.data.byteLength !== 800*480*4) return disconnect('Incomplete display frame.');
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(result.data),800,480),0,0);
-    s.frame = result.frame;
-    form.hidden = true;
-    find('section').hidden = find('nav').hidden = false;
-    statusLabel('LIVE');
+// A frame is a mask of 16 x 16 tiles (bit i: row i / 50, column i % 50), then each marked tile's 16 rows:
+// RGB565 little-endian, or RGBA. It changes the frame named in X-Drift-Base (0: it marks every tile).
+const W = 800, H = 480, T = 16, TX = W / T, TILES = TX * (H / T), MASK = Math.ceil(TILES / 8);
+function apply(s, result) {
+  const bytes = new Uint8Array(result.data), wide = result.format === 'rgba', size = T * T * (wide ? 4 : 2);
+  if (!wide && result.format !== 'rgb565') return false;
+  const marked = i => bytes[i >> 3] >> (i & 7) & 1;
+  let count = 0;
+  for (let i = 0; bytes.length >= MASK && i < TILES; i++) count += marked(i);
+  if (bytes.length < MASK || bytes.length !== MASK + count * size) return false;
+  if (result.base === '0' && count !== TILES) return false;
+  const out = s.image.data;
+  let at = MASK, x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let i = 0; i < TILES; i++) {
+    if (!marked(i)) continue;
+    const tx = i % TX * T, ty = (i - i % TX) / TX * T;
+    x0 = Math.min(x0, tx); y0 = Math.min(y0, ty); x1 = Math.max(x1, tx + T); y1 = Math.max(y1, ty + T);
+    for (let r = 0; r < T; r++) {
+      let o = ((ty + r) * W + tx) * 4;
+      if (wide) {
+        out.set(bytes.subarray(at, at + T * 4), o);
+        at += T * 4;
+        continue;
+      }
+      for (let c = 0; c < T; c++, at += 2, o += 4) {
+        const v = bytes[at] | bytes[at + 1] << 8, red = v >> 11, green = v >> 5 & 63, blue = v & 31;
+        out[o] = red << 3 | red >> 2; out[o + 1] = green << 2 | green >> 4; out[o + 2] = blue << 3 | blue >> 2;
+        out[o + 3] = 255;
+      }
+    }
   }
-  setTimeout(() => refresh(s), document.hidden ? 500 : 35);
+  if (count) ctx.putImageData(s.image, 0, 0, x0, y0, x1 - x0, y1 - y0);
+  return true;
+}
+// The sampler holds each request until it has a newer frame (or a second has passed), so ask again at once.
+async function refresh(s) {
+  while (s === session) {
+    // A background tab lets the viewer lease expire. A fresh poll on return re-syncs the image.
+    if (document.hidden) {
+      await new Promise(resolve => document.addEventListener('visibilitychange', resolve, {once:true}));
+      continue;
+    }
+    const result = await request(s, '/frame', {'X-Drift-Frame':s.frame});
+    if (!result || s !== session) return;
+    if (result.data) {
+      if (result.base !== '0' && result.base !== s.frame) s.frame = '0'; // out of step: ask for a whole frame
+      else if (!apply(s, result)) return disconnect('Incomplete display frame.');
+      else {
+        s.frame = result.frame;
+        form.hidden = true;
+        find('section').hidden = find('nav').hidden = false;
+        statusLabel('LIVE');
+      }
+    }
+  }
 }
 form.onsubmit = e => {
   e.preventDefault();
   if (session) return;
   find('#message').textContent = '';
   form.querySelector('button').disabled = true;
-  session = {pin:code.value, frame:'0', queue:[], sending:false};
+  session = {pin:code.value, frame:'0', queue:[], sending:false, image:new ImageData(W, H), waiting:null};
   code.value = '';
   statusLabel('PAIRING');
   refresh(session);
