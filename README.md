@@ -71,9 +71,22 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   lets go over 50 ms, and below that level it changes nothing. Turn it OFF to hear the effect unlimited.
 - **PING PONG DELAY** is available in any rack device, SEND and MASTER. Its repeats alternate stereo sides in
   PING PONG or CROSS mode. It includes tempo sync, feedback, hi and lo cuts, width, mix and four factory presets.
+- **[DYNAMIC EQ](docs/dynamic-eq.md)** has four stereo-linked bands in any track, SEND or MASTER rack.
+  Tap a band, drag its handle for frequency and gain, then turn RANGE to cut or lift it above or below a threshold.
+  The graph shows the input spectrum and the changing EQ response. Five presets include De-ess and Tame Kick.
 - **REVERSE REVERB** is available in any rack device, SEND and MASTER. Its reflections grow louder up to the set TIME,
   80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
   WIDTH and MIX RATIO.
+- **TRANCE GATE** is in SELECT FX › NEW for any rack device, SEND or MASTER. Start with one of 16 presets or
+  drag across the 16 steps to draw a rhythm. Tap a step number to silence it. Set LENGTH to loop just the first
+  1–16 steps. DIVISION follows the transport from 1/1 to 1/64 with dotted and triplet choices. The gate keeps
+  cycling when playback stops. WIDTH sets the pulse length, ATTACK and RELEASE soften the edges and DEPTH
+  sets how far the gate closes. Hold SHIFT for the four groups of step levels (0–3), SWING and ROTATE.
+  STEREO can link the channels, delay the right pattern by 1, 2 or 4 steps, read it backwards (MIRROR) or use
+  opposite levels (SPLIT). SPLIT matches the two fade times during a handoff to keep mono playback steady.
+  DUCK inverts the pattern for rhythmic dips without a sidechain input. At full depth, WIDE GATE puts the two
+  middle levels at −30 and −10 dB. SOFT GATE puts them at −6 and −2 dB. Each has a DUCK version too.
+  Try Wide Pulse for deep accents or Soft Shimmer for a gentler rhythm.
 - **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
 - **PROJECT › OPEN** scans storage in the background. Tap NAME, MODIFIED, SCENES or LOCATION to sort and tap
@@ -393,7 +406,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   setting is kept on the machine, and the slices' saved colors stay in the project.
 - **AUTO** in CHOP detects transients from the current first slice to the end. Confirm the proposed grid
   to replace it and remap slice step locks as one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
-  selection and **REVERSE SELECTION** renders it backwards to a new file.
+  selection and **REVERSE SELECTION** renders it backwards to a new file. Every edit in EDIT keeps the sample's
+  resolution: a 24-bit or float sample stays one.
 - **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
   pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
 - **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that ends at the next PATTERN
@@ -971,10 +985,22 @@ The code, display and input travel over plain HTTP. Use a trusted LAN and keep t
 off the internet.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
-action on a sleeping display wakes it. Capture is capped at 15 frames per second.
+action on a sleeping display wakes it. While a browser shows the screen, the sampler's
+screen and the browser both draw up to 30 frames per second. Switching to another
+tab pauses updates. After a short delay the sampler returns to its normal refresh
+rate and another viewer can connect. Returning to the tab refreshes the screen
+if the display is still available.
+
+When audio processing reaches 80% of its time budget, the audio device reports
+an underrun, or DriftNet drops audio blocks, the browser temporarily receives
+about 10 updates per second. If audio drops again within a second, the browser
+slows to about two updates per second. Normal capture resumes after one second
+without another warning. Local controls continue to respond at their usual rate.
+
 You can use Web Display while DriftNet receives all 16 tracks. Use wired
-Ethernet at 100 Mb/s or faster on both ends. DriftOS sends large display frames
-in small, paced writes to leave room for audio. A slow viewer can skip screen
+Ethernet at 100 Mb/s or faster on both ends. DriftOS sends only the parts of the
+screen that changed since the browser's last frame, and sends large updates in small,
+paced writes to leave room for audio. A slow viewer can skip screen
 updates without making the audio engine wait. Local audio routing stays unchanged.
 
 If the display says **WAITING FOR ETHERNET**,
@@ -983,6 +1009,25 @@ temporary DriftNet lease. Reopen the shown address if it changes. On Linux deskt
 the page is local to the computer unless you select an interface with `network_interface`.
 
 ### DriftNet network audio to a Mac
+
+Open **UTILITY › AUDIO › NETWORK AUDIO › PROTOCOL**. Choose **DriftNet**
+(the default) or **VBAN / EMBERLINE**. Set **SEND 16 TRACKS** to **AUTO**
+and choose the matching protocol on the Mac before selecting your SP-16.
+Changing protocol ends the current connection. Select the sampler again.
+
+**VBAN / EMBERLINE** sends 40 channels as six named streams on UDP 6980.
+It follows the [Emberline TRACKS layout](https://github.com/spember16/ember16/blob/efce729ab3488308ddd0e9a2957e758a3898fb2a/juce/app/Vban.h)
+at 44.1 kHz, 24-bit PCM, 48 frames per packet. **SP16-T01-04**,
+**SP16-T05-08**, **SP16-T09-12** and **SP16-T13-16** each carry four
+stereo tracks. **SP16-MASTER** carries the master. **SP16-BUSES** carries
+the FX return, headphones and dry input in that order. **NETWORK MASTER**
+still selects the side of the analog filter. This layout always sends all
+six streams, so the individual stereo options are hidden.
+
+For another VBAN receiver, choose **OFF**, enter its IPv4 address in **MAC IP
+1–4** and choose **MAC IP**. **MULTICAST** uses 239.16.0.16. Auto discovery
+requires a matching DriftNet app. VBAN has no repair packets. The following
+setup and repair options describe the default DriftNet protocol.
 
 DriftNet sends 16 post-fader tracks, in mono or true stereo, and three
 optional stereo buses over Ethernet to a Mac using the
@@ -1043,7 +1088,7 @@ When the master insert is bypassed, or in 8CH, where the filter sits on OUT 1–
 Global mute applies to every track and bus channel. The headphone feed is tapped
 before the hardware output trim.
 
-**UTILITY › AUDIO › NETWORK AUDIO › DriftNet 16 TRACKS** defaults to **AUTO**. While available,
+**UTILITY › AUDIO › NETWORK AUDIO › SEND 16 TRACKS** defaults to **AUTO**. While available,
 the SP-16 sends a short discovery broadcast once a second to UDP 52167.
 The sender starts only after the selected Mac returns the unicast challenge.
 Stopping the app releases the stream. Four seconds without renewals also
@@ -1144,21 +1189,25 @@ the wrong cable. Try one cable at a time or use separate subnets.
 
 ## Install CLAP plug-ins
 
-Stick packages built from this revision install the seven SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.
+Stick packages built from this revision install the eleven SP-16 CLAP plug-ins below in `Plugins/`. You can also install an individual release on an existing stick.
 
 | Plug-in | SP-16 release | Type |
 |---|---|---|
-| Anvil | [0.11.5](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/v0.11.5) | Percussion synth |
-| Cortex Filter | [0.4.0](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/v0.4.0) | Stereo filter effect |
-| Foundry | [0.7.1-sp16.15](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.1-sp16.15) | 16-voice 808/909/606 drum machine |
-| Kerf | [0.6.6](https://github.com/hdslave/kerf/releases/tag/v0.6.6) | Monophonic subtractive synth |
-| Machine | [0.2.1-sp16.4](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.1-sp16.4) | 18-engine synthesizer and drum kit |
+| Anvil | [0.11.9](https://github.com/hdslave/hdslave-Anvil-Synth/releases/tag/sp16-v0.11.9) | Percussion synth |
+| Cortex Filter | [0.4.2](https://github.com/hdslave/hdslave-Cortex-Filter/releases/tag/sp16-v0.4.2) | Stereo filter effect |
+| Echelon | [0.4.10](https://github.com/hdslave/hdslave-Echelon-Synth/releases/tag/sp16-v0.4.10) | Synth and sequencer |
+| Foundry | [0.7.2-sp16.1](https://github.com/hdslave/hdslave-Foundry-Drum-Machine/releases/tag/sp16-v0.7.2-sp16.1) | 16-voice 808/909/606 drum machine |
+| Kerf | [0.6.8](https://github.com/hdslave/kerf/releases/tag/v0.6.8) | Monophonic subtractive synth |
+| Machine | [0.2.2-sp16.1](https://github.com/hdslave/hdslave-Machine/releases/tag/sp16-v0.2.2-sp16.1) | 18-engine synthesizer and drum kit |
+| MoonBass | [0.2.3-sp16.1](https://github.com/hdslave/hdslave-MoonBass-Synth/releases/tag/sp16-v0.2.3-sp16.1) | Analog-style kick synth |
+| Mystik | [0.4.2-sp16.1](https://github.com/hdslave/hdslave-Mystik-Synth/releases/tag/sp16-v0.4.2-sp16.1) | Hand percussion synth |
+| Nexus | [0.1.11-sp16.1](https://github.com/hdslave/hdslave-Nexus-Synth/releases/tag/sp16-v0.1.11-sp16.1) | Macro oscillator synth |
 | Reverie | [0.4.4-sp16.29](https://github.com/hdslave/hdslave-Reverie-Synth/releases/tag/sp16-v0.4.4-sp16.29) | Pad and chord synth |
-| Slink | [0.9.28](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/v0.9.28) | Acid bass synth and step sequencer |
+| Slink | [0.9.30](https://github.com/hdslave/hdslave-Slink-Synth/releases/tag/sp16-v0.9.30) | Acid bass synth and step sequencer |
 
 The stick ZIP puts each plug-in's documentation and licenses in its own folder under `PluginDocs/`.
-[Kerf](https://github.com/hdslave/kerf/blob/v0.6.6/release-docs/LICENSES.txt) uses the MIT license for its code.
-The other six use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
+[Kerf](https://github.com/hdslave/kerf/blob/v0.6.8/release-docs/LICENSES.txt) uses the MIT license for its code.
+The other ten use the [hdslave Plug-in License](LICENSE-hdslave-plugins.txt).
 `driftos-data/driftos-docs/PLUGINS.txt` lists the bundled versions and license paths.
 To add a compatible SP-16 plug-in, install its ARM build in `Plugins/` at the root of the stick. On Linux,
 install the CLAP build for your desktop architecture.

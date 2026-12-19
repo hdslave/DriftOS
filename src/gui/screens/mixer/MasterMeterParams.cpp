@@ -1,5 +1,7 @@
 #include "gui/screens/mixer/MasterMeterParams.h"
 
+#include "base/Limits.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,6 +27,14 @@ constexpr std::string_view kZooms[] = {"AUTO", "0 dB", "+6 dB", "+12 dB", "+18 d
 constexpr float kZoomDb[] = {kZoomAuto, 0, 6, 12, 18, 24};
 constexpr std::string_view kTrails[] = {"0.2 S", "0.5 S", "1 S", "2 S"};
 constexpr float kTrailSeconds[] = {0.2f, 0.5f, 1.0f, 2.0f};
+constexpr std::string_view kScopeViews[] = {"WAVE", "OVERLAY", "PHASE"};
+constexpr std::string_view kScopeTimes[] = {"5 MS", "10 MS", "20 MS", "50 MS", "100 MS", "200 MS", "500 MS", "1 S"};
+constexpr float kScopeMs[] = {5, 10, 20, 50, 100, 200, 500, 1000};
+constexpr std::string_view kScopeGains[] = {"AUTO",   "0 dB",   "+6 dB",  "+12 dB",
+                                            "+18 dB", "+24 dB", "+30 dB", "+36 dB"};
+constexpr float kScopeGainDb[] = {kZoomAuto, 0, 6, 12, 18, 24, 30, 36};
+constexpr std::string_view kScopeTriggers[] = {"INPUT 1", "INPUT 2", "FREE"};
+constexpr std::string_view kScopeChannels[] = {"L + R", "LEFT", "RIGHT"};
 
 std::size_t sz(int n) noexcept
 {
@@ -54,6 +64,41 @@ int formatHold(const void*, float v, char* buf, int n) noexcept
 int formatMeasure(const void*, float v, char* buf, int n) noexcept
 {
     return formatLabel(kMeasure, v, buf, n);
+}
+constexpr int kMeterTracks = base::kTracks, kExtIn = 2 + kMeterTracks; // METER: MAIN OUT, DRIFTNET, the tracks, EXT IN
+constexpr std::string_view kTrackNames[] = {"TRACK 1",  "TRACK 2",  "TRACK 3",  "TRACK 4",  "TRACK 5",  "TRACK 6",
+                                            "TRACK 7",  "TRACK 8",  "TRACK 9",  "TRACK 10", "TRACK 11", "TRACK 12",
+                                            "TRACK 13", "TRACK 14", "TRACK 15", "TRACK 16"};
+static_assert(std::size(kTrackNames) == base::kTracks);
+int formatOutput(const void*, float v, char* buf, int n) noexcept
+{
+    const auto o = meterOutput(v);
+    const auto l = meterSignalName(o.signal, o.track);
+    return std::snprintf(buf, sz(n), "%.*s", static_cast<int>(l.size()), l.data());
+}
+int formatSecond(const void* ctx, float v, char* buf, int n) noexcept
+{
+    return scopePaired(v) ? formatOutput(ctx, v - 1, buf, n) : std::snprintf(buf, sz(n), "OFF");
+}
+int formatView(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kScopeViews, v, buf, n);
+}
+int formatScopeTime(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kScopeTimes, v, buf, n);
+}
+int formatGain(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kScopeGains, v, buf, n);
+}
+int formatTrigger(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kScopeTriggers, v, buf, n);
+}
+int formatChannel(const void*, float v, char* buf, int n) noexcept
+{
+    return formatLabel(kScopeChannels, v, buf, n);
 }
 int formatSource(const void*, float v, char* buf, int n) noexcept
 {
@@ -113,10 +158,18 @@ const MeterParam kParams[] = {
     {"meter.range", enumColumn("RANGE", std::size(kRanges), &formatRange), 0},
     {"meter.hold", enumColumn("PEAK HOLD", std::size(kHolds), &formatHold), 1},
     {"meter.measure", enumColumn("MEASURE", std::size(kMeasure), &formatMeasure), 0},
+    {"meter.output", enumColumn("METER", kExtIn + 1, &formatOutput), 0, true},
     {"meter.source", enumColumn("SOURCE", std::size(kSources), &formatSource), 0},
     {"meter.field", enumColumn("RANGE", std::size(kRanges), &formatRange), 2},
     {"meter.zoom", enumColumn("ZOOM", std::size(kZooms), &formatZoom), 0},
     {"meter.trail", enumColumn("TRAIL", std::size(kTrails), &formatTrail), 1},
+    {"meter.scope1", enumColumn("INPUT 1", kExtIn + 1, &formatOutput), 0, true, "meter.output"},
+    {"meter.scope2", enumColumn("INPUT 2", kExtIn + 2, &formatSecond), 0, true},
+    {"meter.scopeView", enumColumn("VIEW", std::size(kScopeViews), &formatView), 0},
+    {"meter.scopeTime", enumColumn("TIME", std::size(kScopeTimes), &formatScopeTime), 2},
+    {"meter.scopeGain", enumColumn("GAIN", std::size(kScopeGains), &formatGain), 0},
+    {"meter.scopeTrigger", enumColumn("TRIGGER", std::size(kScopeTriggers), &formatTrigger), 0},
+    {"meter.scopeChannel", enumColumn("CHANNEL", std::size(kScopeChannels), &formatChannel), 0},
 };
 
 template <std::size_t N> float pick(const float (&table)[N], float index) noexcept
@@ -161,8 +214,50 @@ int meterSourceTap(float index) noexcept
 {
     return static_cast<int>(pick(kSourceTap, index));
 }
-std::string_view meterSourceName(int tap) noexcept
+MeterOutput meterOutput(float index) noexcept
 {
-    return kSources[static_cast<std::size_t>(std::clamp(2 - tap, 0, 2))];
+    const int i = std::clamp(static_cast<int>(std::lround(index)), 0, kExtIn);
+    if (i < 2)
+        return {i == 0 ? MeterSignal::MainOut : MeterSignal::DriftNet, 0};
+    return i == kExtIn ? MeterOutput {MeterSignal::ExtIn, 0} : MeterOutput {MeterSignal::Track, i - 1};
+}
+bool scopePaired(float index) noexcept
+{
+    return index >= 0.5f;
+}
+MeterOutput scopeSecond(float index) noexcept
+{
+    return meterOutput(index - 1);
+}
+ScopeMode scopeMode(float index) noexcept
+{
+    return static_cast<ScopeMode>(std::clamp(static_cast<int>(std::lround(index)), 0, 2));
+}
+double scopeSeconds(float index) noexcept
+{
+    return static_cast<double>(pick(kScopeMs, index)) * 0.001;
+}
+float scopeGainDb(float index) noexcept
+{
+    return pick(kScopeGainDb, index);
+}
+int scopeTrigger(float index) noexcept
+{
+    const long i = std::lround(index);
+    return i == 0 ? 0 : i == 1 ? 1 : -1;
+}
+std::string_view meterSignalName(MeterSignal signal, int track) noexcept
+{
+    return signal == MeterSignal::MainOut ? "MAIN OUT"
+           : signal == MeterSignal::ExtIn ? "EXT IN 1-2"
+                                          : meterSourceName(2, signal, track);
+}
+std::string_view meterSourceName(int tap, MeterSignal signal, int track) noexcept
+{
+    if (tap < 2 || signal == MeterSignal::MainOut)
+        return kSources[static_cast<std::size_t>(std::clamp(2 - tap, 0, 2))];
+    if (signal == MeterSignal::Track)
+        return kTrackNames[static_cast<std::size_t>(std::clamp(track - 1, 0, kMeterTracks - 1))];
+    return signal == MeterSignal::DriftNet ? "DRIFTNET" : "EXT IN";
 }
 } // namespace gui::screens

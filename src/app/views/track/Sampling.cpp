@@ -1891,8 +1891,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 const int scene = st.takeScene.load(std::memory_order_relaxed) & (base::kScenes - 1);
                 const int track = st.takeTrack.load(std::memory_order_relaxed) & (base::kTracks - 1);
                 const int channels = st.takeChannels.load(std::memory_order_relaxed) == 1 ? 1 : 2;
+                const double bpm = st.takeBars.load(std::memory_order_relaxed) > 0
+                                       ? static_cast<double>(st.takeBpm.load(std::memory_order_relaxed)) : 0.0;
                 if (const auto file = writeTake(scene, track, start, end - start, channels); ! file.empty())
+                {
+                    if (bpm > 0.0)
+                        writeTempo(file, bpm, end - start, hub->sampleRate);
                     loadTake(scene, track, file);
+                }
                 else
                     sh.toast("The recording could not be saved");
             }

@@ -54,7 +54,8 @@ void MasterMeterMotion::step(const View& v, double nowMs) noexcept
     glide(shortTerm_, std::max(v.shortTerm, kFloorLufs), kLoudnessRate, 0.02f);
     glide(correlation_, v.correlationValid ? std::clamp(v.correlation, -1.0f, 1.0f) : 0.0f, kPhaseRate, 0.002f);
     scroll(v, nowMs, elapsed, snap);
-    if (snap || nowMs - readoutAtMs_ >= kReadoutMs || v.live != readouts_.live)
+    if (snap || nowMs - readoutAtMs_ >= kReadoutMs || v.live != readouts_.live || v.output != readouts_.output ||
+        v.outputTrack != readouts_.outputTrack || v.outputPre != readouts_.outputPre)
     {
         readouts_ = v;
         readoutAtMs_ = nowMs;

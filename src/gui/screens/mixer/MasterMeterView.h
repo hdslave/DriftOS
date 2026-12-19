@@ -12,9 +12,18 @@ namespace gui::screens
 {
 inline constexpr std::string_view kMasterMeterView = "meter.master";
 
+// The signal the page's output meters, loudness, true peak, PHASE and stereo image are of (the METER knob).
+enum class MeterSignal : std::uint8_t
+{
+    MainOut, // as it leaves the unit
+    DriftNet,  // the master DriftNet sends over the network
+    Track,   // a track after its fader
+    ExtIn    // the unit's inputs as they come in
+};
+
 struct MasterMeterView
 {
-    static constexpr int kTaps = 3;              // PRE FILTER, POST FILTER, OUTPUT
+    static constexpr int kTaps = 3;              // PRE FILTER, POST FILTER, the METER knob's signal
     static constexpr float kNone = -200.0f;      // no value (nothing measured yet)
     static constexpr int kDistributionBins = 60; // SHORT TERM's distribution: 1 LU bins from −60 to 0 LUFS
     static constexpr float kDistributionLow = -60.0f;
@@ -45,8 +54,12 @@ struct MasterMeterView
     bool rangeValid = false;
     Filter filter = Filter::Off;
     int filterTrack = 0;
-    // What a stage does to the level (RMS of both channels): the filter (POST − PRE) and the output stage (OUTPUT −
-    // POST: the output trim, MAIN OUT's level, mute-all).
+    MeterSignal output = MeterSignal::MainOut;
+    int outputTrack = 0;    // 1-based (Track)
+    bool outputPre = false; // DriftNet: taken before the analog filter (NETWORK MASTER at PRE DSI)
+    // What a stage does to the level (RMS of both channels): the filter (POST − PRE), and the measured signal against
+    // the master where the two meet: MAIN OUT against POST FILTER (the output trim, MAIN OUT's level, mute-all),
+    // DRIFTNET against where it is taken (mute-all), a track against PRE FILTER (its part of the mix).
     float filterDeltaDb = 0.0f, outputDeltaDb = 0.0f;
     bool filterDeltaValid = false, outputDeltaValid = false;
     double programSeconds = 0.0; // accumulated

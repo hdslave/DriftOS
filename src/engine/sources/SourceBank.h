@@ -97,7 +97,8 @@ public:
         return fading_[idx(track)][static_cast<std::size_t>(i)].source;
     }
     // One block of track t into l/r (overwritten); in[0 … numIn) the engine's input channels. false = silent.
-    bool render(int track, const float* const* in, int numIn, float* l, float* r) noexcept;
+    bool render(int track, const float* const* in, int numIn, float* l, float* r,
+                voice::LayerRead* layer = nullptr) noexcept;
 
     notes::TrackType type(int track) const noexcept { return types_[idx(track)]; }
     bool sounding(int track) const noexcept;

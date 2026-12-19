@@ -13,7 +13,7 @@ namespace
 namespace tk = ::gui::tokens;
 constexpr float kFlashRiseDb = 6.0f; // UID-503: a rise of ≥ 6 dB within one frame above −40 dB = a trigger
 constexpr float kFlashFloorDb = -40.0f;
-constexpr float kClipDb = -0.05f; // ≥ −0.05 dBFS counts as clipped
+constexpr float kClipDb = 0.0f; // a sample at full scale: as MIXER's readouts turn red and MASTER METER's lamps light
 constexpr float kSilenceFloorLinear = 1e-6f;
 
 bool meterChanged(float old, float next) noexcept
@@ -64,6 +64,7 @@ void EngineFeeds::supply(const MeterSnapshot& m, const PlayheadSnapshot& p) noex
     if (supplied_.xyOutput != m.xyOutput || supplied_.xyOutputs != m.xyOutputs)
         xy_ = {};
     noteUpdate(xy_, supplied_.xyPeak, m.xyPeak);
+    noteUpdate(phones_, supplied_.phonesPeak, m.phonesPeak);
     peakReadoutUpdatePending_ = peakReadoutUpdatePending_ || readoutChanged(supplied_.masterHold, m.masterHold) ||
                                 readoutChanged(supplied_.sendHold, m.sendHold);
     for (std::size_t t = 0; t < m.trackPeak.size(); ++t)
@@ -129,6 +130,11 @@ void EngineFeeds::poll(double nowMs, const UiState* state) noexcept
         const float send[2] = {toDb(m.sendPeak[0]), toDb(m.sendPeak[1])};
         decay(master_, master, nowMs, frameMs);
         decay(send_, send, nowMs, frameMs);
+        if (m.phones)
+        {
+            const float phones[2] = {toDb(m.phonesPeak[0]), toDb(m.phonesPeak[1])};
+            decay(phones_, phones, nowMs, frameMs);
+        }
         if (m.xyOutput != 0)
         {
             const float xy[2] = {toDb(m.xyPeak[0]), toDb(m.xyPeak[1])};

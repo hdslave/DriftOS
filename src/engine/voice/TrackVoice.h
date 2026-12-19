@@ -117,7 +117,7 @@ public:
     bool hasSampleForStarts() const noexcept { return ! bypass_ && sample_ != nullptr; } // a start can sound
 
     // Writes 64 frames of the main voice (pre-envelope) to dst, adds the faded tails into tail.
-    void render(float* dstL, float* dstR, float* tailL, float* tailR) noexcept;
+    void render(float* dstL, float* dstR, float* tailL, float* tailR, LayerRead* layer = nullptr) noexcept;
     bool scratchEngaged() const noexcept { return scratchInput_.active; }
     void setScratch(bool active, float pos01, bool contact, bool hold, bool direct) noexcept;
 
@@ -153,7 +153,7 @@ private:
     void queue(const Event& e) noexcept;
     void apply(const Event& e) noexcept;
     void handOffToTail(float gainScale) noexcept;
-    void renderRange(float* const dst[2], float* const tail[2], int from, int to) noexcept;
+    void renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept;
     Fixed stepFor(float noteCents) const noexcept;
     Fixed stepForRate(double rate) const noexcept; // rate × bufferRate / engineRate
     bool usesStockPlayback(StretchMode mode) const noexcept;

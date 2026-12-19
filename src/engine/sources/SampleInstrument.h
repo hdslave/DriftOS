@@ -86,7 +86,7 @@ public:
     // STOP, another scene, plug-in or type: stop() as a frozen track's, then (once silent) what waited.
     void cancelCarry() noexcept;
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
-    bool render(float* l, float* r) noexcept;
+    bool render(float* l, float* r, voice::LayerRead* layer = nullptr) noexcept;
 
     // ---- state ----
     bool hasSample() const noexcept { return voice_.sample() != nullptr; }

@@ -822,15 +822,22 @@ template <int N> void AmpEnvelopeLanes<N>::renderGain(int lane, float* gain) noe
     l.age = l.age < kAgeMax ? l.age + kFrames : l.age;
 }
 
+template <int N> bool AmpEnvelopeLanes<N>::takeConstantGain(int lane, float& gain) noexcept
+{
+    if (! constantBlock(lane, gain))
+        return false;
+    if (stage(lane) == AmpEnvStage::Thru)
+        gain = 1.0f;
+    else
+        advanceConstant(lane, kFrames);
+    return true;
+}
+
 template <int N> void AmpEnvelopeLanes<N>::process(int lane, float* l, float* r) noexcept
 {
-    const auto& st = lanes_[static_cast<std::size_t>(lane)];
     float v = 0.0f;
-    if (constantBlock(lane, v))
+    if (takeConstantGain(lane, v))
     {
-        if (st.stage == static_cast<std::uint8_t>(AmpEnvStage::Thru))
-            return;
-        advanceConstant(lane, kFrames);
         if (v == 1.0f)
             return; // bypass / unity peak: bit-transparent (NFR-030)
         if (v == 0.0f)

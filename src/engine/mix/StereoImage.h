@@ -66,6 +66,7 @@ public:
     bool active() const noexcept { return active_; }
     void setTap(int tap) noexcept; // another point of the signal: from silence, the values since RESET too
     int tap() const noexcept { return tap_; }
+    void restart() noexcept; // the tap carries another signal: from silence, the values since RESET too
     // One block of the tap; `counts`: the program values accumulate.
     void process(const float* l, const float* r, int frames, bool counts) noexcept;
     void clearProgram() noexcept;

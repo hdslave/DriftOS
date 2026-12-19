@@ -14,6 +14,7 @@
 #pragma once
 
 #include "gui/render/DrawList.h"
+#include "gui/screens/mixer/GlowPicture.h"
 #include "gui/screens/mixer/StereoField.h"
 
 #include <array>
@@ -50,8 +51,8 @@ public:
     void clearScope() noexcept;
 
     const Image& fieldImage() const noexcept { return fieldImage_; }
-    const Image& scopeImage() const noexcept { return scopeImage_; }
-    bool glowing() const noexcept { return glowing_; }
+    const Image& scopeImage() const noexcept { return scope_.image(); }
+    bool glowing() const noexcept { return scope_.glowing(); }
 
 private:
     static constexpr int kAngles = 720; // a quarter of a degree each
@@ -68,15 +69,13 @@ private:
 
     Inks inks_ {};
     float scale_ = 0.0f, rangeDb_ = 0.0f;
-    int fieldW_ = 0, fieldH_ = 0, side_ = 0;
+    int fieldW_ = 0, fieldH_ = 0;
     std::vector<Spot> spots_;
     std::vector<Row> rows_;
     std::vector<std::uint32_t> fieldGround_, fieldInk_, fieldPixels_;
-    std::vector<std::uint32_t> scopeGround_, scopeInk_, scopePixels_;
-    std::vector<std::uint16_t> glow_;
+    GlowPicture scope_;
     std::array<std::uint16_t, kAngles + 1> fill_ {}, held_ {}, fillSlope_ {}, heldSlope_ {};
-    Image fieldImage_ {}, scopeImage_ {};
+    Image fieldImage_ {};
     float drawn_ = 0.0f; // how far out the field picture has been drawn on (pixels)
-    bool glowing_ = false;
 };
 } // namespace gui::screens

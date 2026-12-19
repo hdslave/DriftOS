@@ -44,6 +44,8 @@ std::string_view canonicalEffect(std::string_view effect) noexcept
 {
     if (effect == "eq2")
         return "eq2";
+    if (effect == "dynamiceq")
+        return "dynamiceq";
     if (effect == "parameq")
         return "parameq";
     if (effect == "channeleq")
@@ -56,14 +58,14 @@ void eqPos(RectF zone, float freqNorm, float totalDb, float& x, float& y) noexce
 {
     const float x0 = eqPlotX0(zone), x1 = eqPlotX1(zone);
     x = x0 + freqNorm * (x1 - x0);
-    y = eqZeroY(zone) - totalDb * kEqDbScale;
+    y = eqZeroY(zone) - totalDb * eqDbScale(zone);
 }
 
 void eqFromPos(RectF zone, float x, float y, float& freqNorm, float& totalDb) noexcept
 {
     const float x0 = eqPlotX0(zone), x1 = eqPlotX1(zone);
     freqNorm = x1 > x0 ? (x - x0) / (x1 - x0) : 0.0f;
-    totalDb = (eqZeroY(zone) - y) / kEqDbScale;
+    totalDb = (eqZeroY(zone) - y) / eqDbScale(zone);
 }
 
 void eqLayoutHandles(RectF zone, const VisualModel& m, std::array<float, VisualModel::kMaxBands>& hx,
@@ -167,7 +169,7 @@ int eqBandCount(std::string_view effect) noexcept
 {
     if (effect == "eq2")
         return 2;
-    if (effect == "parameq")
+    if (effect == "parameq" || effect == "dynamiceq")
         return 4;
     if (effect == "channeleq")
         return 5;
@@ -180,6 +182,8 @@ EqBandColumns eqBandColumns(std::string_view effect, int band) noexcept
         return {};
     if (effect == "eq2")
         return {band * 3 + 1, band * 3 + 2, -1}; // B1 Q/Freq/Gain, B2 Q/Freq/Gain
+    if (effect == "dynamiceq")
+        return {base::deq::index(band, base::deq::Frequency), base::deq::index(band, base::deq::Gain), -1};
     if (effect == "parameq")
         return {band * 3, band * 3 + 1, -1}; // B1-B2 main (0..5), B3-B4 SHIFT (6..11)
     if (effect == "channeleq")

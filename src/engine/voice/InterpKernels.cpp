@@ -134,6 +134,35 @@ void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, floa
         scalar::hermite4(src, channels, p, step, tail, frames - done);
     }
 }
+
+void linear(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
+{
+    if (frames < 4)
+        return scalar::linear(src, channels, pos, step, dst, frames);
+
+    base::simd::FractionRamp fractions(static_cast<std::uint32_t>(pos), static_cast<std::uint32_t>(step));
+    int i = 0;
+    for (; i < (frames & ~3); i += 4)
+    {
+        const Fixed p1 = pos + step, p2 = p1 + step, p3 = p2 + step;
+        const F32x4 x = fractions.next([&] {
+            return F32x4::set(fractionOf(pos), fractionOf(p1), fractionOf(p2), fractionOf(p3));
+        });
+        const auto render = [&](const float* s, float* d) {
+            base::simd::linearFrames(s + indexOf(pos), s + indexOf(p1), s + indexOf(p2), s + indexOf(p3), x)
+                .store(d + i);
+        };
+        render(src[0], dst[0]);
+        if (channels == 2)
+            render(src[1], dst[1]);
+        pos = p3 + step;
+    }
+    if (i < frames)
+    {
+        float* tail[2] = {dst[0] + i, channels == 2 ? dst[1] + i : nullptr};
+        scalar::linear(src, channels, pos, step, tail, frames - i);
+    }
+}
 } // namespace vector
 
 void copy(const float* const* src, int channels, std::int64_t index, int direction, float* const* dst,
@@ -228,7 +257,7 @@ void linearChecked(const float* const* src, int channels, std::int64_t srcFrames
         srcFrames, pad, 0, 1, pos, step, frames,
         [&](int k, Fixed p, int m) {
             float* d[2] = {dst[0] + k, channels == 2 ? dst[1] + k : nullptr};
-            scalar::linear(src, channels, p, step, d, m);
+            vector::linear(src, channels, p, step, d, m);
         },
         [&](int k, Fixed p) {
             const std::int64_t i = indexOf(p);

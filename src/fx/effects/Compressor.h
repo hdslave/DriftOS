@@ -68,7 +68,7 @@ public:
     static constexpr std::uint32_t kQuirkHoldInit = 1u << 0; // FX-1183 (per-effect bit of the quirk mask)
     static constexpr std::uint32_t kQuirkImmediateDry = 1u << 1;
     static constexpr std::uint32_t kQuirkLinearLookAhead = 1u << 2;
-    static constexpr float kGrFullScaleDb = 24.0f;           // full scale of the GR bar (our choice)
+    static constexpr float kGrFullScaleDb = 52.0f;           // full scale of the GR bar: THRESHOLD's range
     static constexpr int kMaxOptions = 3;
 
     void prepare(double sampleRate, int maxBlock) override;

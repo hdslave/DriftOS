@@ -127,7 +127,7 @@ IconMotion fxIconMotion(std::string_view icon, const FxIconDrive& d, double phas
         m.spotWidth = 0.25f;
         m.spotFloor = 0.5f;
     }
-    else if (oneOf(icon, {"eq2", "filter", "afsControl", "channeleq", "parameq"})) // the curve glows with the level
+    else if (oneOf(icon, {"eq2", "filter", "afsControl", "channeleq", "parameq", "dynamiceq"})) // the curve glows with the level
         m.gain = 0.55f + 0.45f * level;
     else if (icon == "compressor") // squashes as the level passes the threshold
     {

@@ -284,7 +284,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.audio",
          {"Sound Mode", "AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN", "DriftNet 16 TRACKS", "DESTINATION", "STEREO BUSES",
+          "HEADPHONES", "AFS SEND", "AFS RETURN", "PROTOCOL", "SEND 16 TRACKS", "DESTINATION", "STEREO BUSES",
           "STEREO TRACKS", "NETWORK MASTER", "FILTER RETURN HEADROOM",
           "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
@@ -300,6 +300,12 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         INFO(page);
         CHECK(u::rowLabels(page, values, &view) == labels);
     }
+    values.set("driftnet.transport", 0, 1);
+    const auto vban = u::rowLabels("utility.audio", values, &view);
+    CHECK(std::ranges::find(vban, "PROTOCOL") != vban.end());
+    CHECK(std::ranges::find(vban, "STEREO TRACKS") == vban.end());
+    CHECK(std::ranges::find(vban, "STEREO BUSES") == vban.end());
+    CHECK(std::ranges::find(vban, "NETWORK MASTER") != vban.end());
     values.set("midi.syncSource", 0, 2); // PRO DJ LINK
     CHECK(u::rowLabels("utility.sync", values, &view) ==
           List {"SYNC SOURCE SELECT", "MASTER PLAYER", "PRO DJ LINK SYNC SETTING", "AUDIO IN SOURCE", "LINK SETTING"});

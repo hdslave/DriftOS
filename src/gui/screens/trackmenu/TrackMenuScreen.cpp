@@ -1878,6 +1878,12 @@ private:
             const auto* spec = key.empty() ? nullptr : values.spec(key);
             return spec == nullptr ? 0.0f : spec->normalised(values.get(key, scope));
         };
+        if (v.effect == "dynamiceq") // icon brightness follows the track level alone
+        {
+            FxIconDrive d{};
+            d.level = std::clamp((st.selected().levelDb + 60) / 60, 0.0f, 1.0f);
+            return d;
+        }
         fxvis::VisualInputs in;
         for (std::size_t n = 0; n < v.columns.size(); ++n)
         {

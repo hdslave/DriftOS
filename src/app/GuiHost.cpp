@@ -113,6 +113,8 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
     {
         refreshHz_ = display->mode().refreshHz;
         textScrollCadence_ = gui::TextScrollCadence(refreshHz_);
+        if (refreshHz_ > 0)
+            watchedGapMs_ = 1000.0 / kWatchedHz - 500.0 / refreshHz_;
     }
     if (context_.settings == nullptr) // the application's (shared with its subsystems), else the GUI's own
         context_.settings = &settings_;
@@ -339,12 +341,19 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     lastTickDrew_ = false;
     auto& state = shell_->state();
     const bool wasPlaying = state.playing;
+    // While a browser watches the Web Display, the screen draws at most 30 frames a second: a tick that comes sooner
+    // than a 30 Hz frame after the last drawn one (less half a tick) waits. On a 60 Hz display that is every other
+    // tick, and a tick after a frame that ran late draws at once, so a heavy frame does not cost a second one. The
+    // viewer may skip captures under audio load. Input and the engine's feed are still taken every tick.
+    const bool paced = ! blanked_ && drawn_ > 0 && nowMs - lastDrawnMs_ < watchedGapMs_ &&
+                       context_.webDisplay != nullptr && context_.webDisplay->watching();
     engine::UiFeed feed {};
     const bool live = engine_ != nullptr;
     if (live)
     {
         engine_->collect();
-        feed = engine_->feed();
+        // A skipped tick still needs current transport and input, but must not clear peaks before a bar can show them.
+        feed = paced ? engine_->feed() : engine_->takeFeed();
         supplyFeeds(shell_->feeds(), feed);
         shell_->feeds().pollMidi(nowMs);
     }
@@ -372,13 +381,17 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
         return false;
     const bool unblank = ! blank && blanked_;
     const bool moving = live && (feed.playing || wasPlaying); // draw the frame that clears playback
+    // Input and transport updates can be reported for just one tick. Keep them until one draws.
+    redrawPending_ = redrawPending_ || input || moving;
     // Count opportunities before the dirty check. A delayed UI loop cannot skip pixels to catch up.
     const auto scrollTick = textScrollCadence_.atFrame(visibleFrame_);
     if (! blank)
         ++visibleFrame_;
+    if (paced && ! blank)
+        return false;
     // A completed scan can resolve a HOME plug-in name while the display is idle.
-    if (! blank && ! unblank && pluginScan == drawnPluginScan_ && ! shell_->dirty(nowMs, scrollTick) && ! moving &&
-        ! input && drawn_ > 0)
+    if (! blank && ! unblank && pluginScan == drawnPluginScan_ && ! shell_->dirty(nowMs, scrollTick) &&
+        ! redrawPending_ && drawn_ > 0)
         return false;
     std::string error;
     if (! ensureRenderer(surface, error))
@@ -404,15 +417,16 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     const std::int64_t renderNs = frameStats_ ? base::os::monotonicNs() : 0;
     gui::FrameTiming timing;
     auto* web = context_.webDisplay;
-    if (auto* pixels = web ? web->beginCapture(drawn_ + 1) : nullptr)
+    if (auto* capture = web ? web->beginCapture(drawn_ + 1) : nullptr)
     {
-        if (renderer_->renderAndRead(dl_, timing, *pixels))
-            web->finishCapture(drawn_ + 1, {renderer_->width(), renderer_->height()});
+        if (renderer_->renderAndCapture(dl_, timing, *capture))
+            web->finishCapture(drawn_ + 1);
     }
     else
         renderer_->render(dl_, timing);
     if (! blank)
         drawnPluginScan_ = pluginScan;
+    redrawPending_ = false;
     ++drawn_;
     if (frameStats_)
     {
@@ -447,15 +461,12 @@ void GuiHost::reportFrameStats() const
 
 bool GuiHost::canIdle() const noexcept
 {
-    return ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
+    return ! redrawPending_ && ! surface_->lampsAnimating() && (blanked_ || ! shell_->textScrollPending());
 }
 
-bool GuiHost::readFrame(std::vector<std::uint32_t>& pixels, hal::Size& size) const
+bool GuiHost::captureFrame(gui::FrameCapture& out) const
 {
-    if (! renderer_ || drawn_ == 0)
-        return false;
-    size = {renderer_->width(), renderer_->height()};
-    return renderer_->readPixels(pixels);
+    return renderer_ && drawn_ > 0 && renderer_->captureLast(out);
 }
 
 bool GuiHost::writeScreenshot(const std::string& path) const // rt-ok: message thread, on request

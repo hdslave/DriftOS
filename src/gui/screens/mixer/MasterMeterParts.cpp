@@ -1,5 +1,6 @@
 #include "gui/screens/mixer/MasterMeterParts.h"
 
+#include "gui/screens/TrackInfo.h"
 #include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
@@ -65,6 +66,28 @@ void litColumn(DrawList& dl, float px, RectF lane, float y, const MasterMeterRam
         dl.image({lane.x, whole, lane.w, lane.bottom() - whole}, ramp.lit(at(whole)),
                  theme::withOpacity(kOpaque, fade));
 }
+void lineColumn(DrawList& dl, float px, float x, float column, float l, float r, float thick, float top, float bottom,
+                std::uint32_t ink)
+{
+    const float mid = 0.5f * (l + r), slant = 0.5f * std::abs(r - l), slope = 2 * slant / column;
+    const float half = 0.5f * thick * std::sqrt(1.0f + std::min(slope * slope, 16.0f));
+    const auto lay = [&](float from, float to, std::uint32_t argb) {
+        from = std::max(from, top);
+        to = std::min(to, bottom);
+        if (to > from)
+            dl.fill({x, from, column, to - from}, argb);
+    };
+    if (slant < 0.5f * px || slant > half) // level, or all but upright
+    {
+        const float reach = slant < 0.5f * px ? half : slant + 0.5f * thick;
+        lay(mid - reach, mid + reach, ink);
+        return;
+    }
+    const auto end = theme::withOpacity(ink, 0.5f);
+    lay(mid - half - slant, mid - half + slant, end);
+    lay(mid - half + slant, mid + half - slant, ink);
+    lay(mid + half - slant, mid + half + slant, end);
+}
 void phaseColumn(DrawList& dl, const tokens::Palette& p, float px, RectF lane, float value, bool valid,
                  const MasterMeterRamp& ramp)
 {
@@ -86,7 +109,7 @@ void number(char* buf, std::size_t n, float v, bool plus)
     if (r < 0.0f)
         std::snprintf(buf, n, "\xE2\x88\x92%.1f", static_cast<double>(-r));
     else
-        std::snprintf(buf, n, plus && r > 0.0f ? "+%.1f" : "%.1f", static_cast<double>(r));
+        std::snprintf(buf, n, plus && r > 0.0f ? "+%.1f" : "%.1f", static_cast<double>(std::abs(r))); // never "-0.0"
 }
 void level(char* buf, std::size_t n, float v, bool live)
 {
@@ -95,13 +118,22 @@ void level(char* buf, std::size_t n, float v, bool live)
     else
         number(buf, n, v);
 }
+std::uint32_t signalInk(ScreenHost* host, const tokens::Palette& p, MeterSignal signal, int track)
+{
+    if (signal == MeterSignal::MainOut)
+        return p.text1;
+    if (signal == MeterSignal::Track && host != nullptr)
+        return theme::withOpacity(padInk(*host, track), fadeOf(p));
+    return p.accent;
+}
+
 void correlationText(char* buf, std::size_t n, float v)
 {
     const float r = std::round(std::clamp(v, -1.0f, 1.0f) * 100.0f) / 100.0f;
     if (r < 0)
         std::snprintf(buf, n, "\xE2\x88\x92%.2f", static_cast<double>(-r));
     else
-        std::snprintf(buf, n, r > 0 ? "+%.2f" : "%.2f", static_cast<double>(r));
+        std::snprintf(buf, n, r > 0 ? "+%.2f" : "0.00", static_cast<double>(r)); // never "-0.00"
 }
 
 void tile(DrawList& dl, const UiContext& ctx, int index, const Tile& t)
@@ -116,7 +148,8 @@ void tile(DrawList& dl, const UiContext& ctx, int index, const Tile& t)
         dl.fill({r.x + 5, r.y + 12, 4, r.h - 24}, t.rail, 2);
     dl.text(r.x + 16, CapMid {r.y + 15}, Align::Left, TextStyleId::Label, hero ? p.text1 : p.text2, t.caption);
     if (! t.aside.empty())
-        dl.text(r.right() - 16, CapMid {r.y + 15}, Align::Right, TextStyleId::Label, p.text3, t.aside);
+        dl.text(r.right() - 16, CapMid {r.y + 15}, Align::Right, TextStyleId::Label,
+                t.asideInk != 0 ? t.asideInk : p.text3, t.aside);
     valueUnit(dl, ctx, r.x + 16, r.y + (hero ? 42 : 43), hero ? TextStyleId::ValueL : TextStyleId::Value, t.ink,
               t.value, t.unit, p.text2);
     if (t.status != nullptr && t.status[0] != '\0')

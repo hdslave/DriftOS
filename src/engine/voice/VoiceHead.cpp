@@ -69,7 +69,7 @@ void interpolate(InterpolatorKind kind, const float* const* src, int ch, std::in
             if (unpitched)
                 kernels::copy(src, ch, kernels::indexOf(pos), dir, d, m); // x0 + 0·(x1 − x0) is x0
             else
-                kernels::scalar::linear(src, ch, pos, step, d, m);
+                kernels::vector::linear(src, ch, pos, step, d, m);
             break;
         case InterpolatorKind::Hermite4:
             if (unpitched)
@@ -134,20 +134,48 @@ void readConverted(const SampleBuffer& b, int ch, InterpolatorKind interp, Fixed
 }
 
 // m frames read at direction-normalised position d into out[c] + offset.
-Fixed readAt(const Head& h, Fixed d, float* const out[2], int offset, int m) noexcept
+Fixed readAt(const Head& h, Fixed d, float* const out[2], int offset, int m, LayerRead* layer = nullptr) noexcept
 {
     if (m <= 0)
         return d;
     const Fixed pos = h.dir > 0 ? d : -d;
     const Fixed step = h.dir > 0 ? h.step : -h.step;
     float* o[2] = {out[0] + offset, out[1] + offset};
+    // A stock return to unity can settle the phase during the read. Leave
+    // that path, plain copies and the crossfade's partial reads alone.
+    const bool share = layer != nullptr && m == kBlockFrames && h.step != kOne;
+    if (share && layer->buffer == h.buf && layer->pos == pos && layer->step == step &&
+        layer->stock == h.stock && layer->interp == h.interp)
+    {
+        std::memcpy(o[0], layer->raw.l, sizeof(layer->raw.l));
+        if (channelsOf(h) == 2)
+            std::memcpy(o[1], layer->raw.r, sizeof(layer->raw.r));
+        return d + m * h.step;
+    }
+    Fixed next;
     if (h.stock)
     {
-        const Fixed next = readStockFrames(*h.buf, pos, step, o, m);
-        return h.dir > 0 ? next : -next;
+        next = readStockFrames(*h.buf, pos, step, o, m);
+        if (h.dir < 0)
+            next = -next;
     }
-    readFrames(h.buf, pos, step, h.interp, o, m);
-    return d + m * h.step;
+    else
+    {
+        readFrames(h.buf, pos, step, h.interp, o, m);
+        next = d + m * h.step;
+    }
+    if (share)
+    {
+        layer->buffer = h.buf;
+        layer->pos = pos;
+        layer->step = step;
+        layer->stock = h.stock;
+        layer->interp = h.interp;
+        std::memcpy(layer->raw.l, o[0], sizeof(layer->raw.l));
+        if (channelsOf(h) == 2)
+            std::memcpy(layer->raw.r, o[1], sizeof(layer->raw.r));
+    }
+    return next;
 }
 
 // The seam: outgoing at d, crossfaded into its continuation one loop length earlier (or into silence).
@@ -300,7 +328,7 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
     return true;
 }
 
-void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) noexcept
+void renderHead(Head& h, float* const out[2], int n, float* const scratch[2], LayerRead* layer) noexcept
 {
     int k = 0;
     while (k < n && h.active)
@@ -318,7 +346,7 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
             else
             {
                 m = framesUntil(h.d, zone, h.step, n - k);
-                h.d = readAt(h, h.d, out, k, m);
+                h.d = readAt(h, h.d, out, k, m, layer);
             }
             k += m;
             wrapLoop(h);
@@ -336,7 +364,7 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
                 h.finished = true;
                 break;
             }
-            h.d = readAt(h, h.d, out, k, m);
+            h.d = readAt(h, h.d, out, k, m, layer);
             k += m;
             if (h.d >= h.stopD && ! h.padLastFrame)
             {

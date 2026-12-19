@@ -33,6 +33,7 @@ inline std::string cookie()
 
 // The first word of every control message. DriftNet releases before 0.5.1 and DriftOS builds before this one used the
 // older word: a unit announces itself in both and answers each Mac in the word that Mac used.
+constexpr std::string_view kVbanWord = "DRIFTNETVBAN1";
 constexpr std::string_view kWord = "DRIFTNET1";
 constexpr std::string_view kOlderWord = "SPANTE1";
 
@@ -84,9 +85,12 @@ inline bool sameLan(const base::os::NetInterface& nic, Ipv4 from) noexcept
 class Subscription
 {
 public:
-    explicit Subscription(std::string id) : id_(std::move(id)) {}
+    explicit Subscription(std::string id, Transport transport = Transport::DriftNet)
+        : id_(std::move(id)), transport_(transport) {}
     std::array<std::string, 2> hellos() const
     {
+        if (transport_ == Transport::Vban)
+            return {std::string(kVbanWord) + " SP16 " + id_, std::string{}};
         return {std::string(kWord) + " SP16 " + id_, std::string(kOlderWord) + " SP16 " + id_};
     }
 
@@ -106,8 +110,9 @@ public:
         if (id_.empty())
             return {};
         std::string_view word;
-        for (const auto w : {kWord, kOlderWord})
-            if (message.size() > w.size() && message.starts_with(w) && message[w.size()] == ' ')
+        for (const auto w : {kWord, kOlderWord, kVbanWord})
+            if ((transport_ == Transport::Vban) == (w == kVbanWord) &&
+                message.size() > w.size() && message.starts_with(w) && message[w.size()] == ' ')
             {
                 word = w;
                 message.remove_prefix(w.size() + 1);
@@ -174,6 +179,7 @@ public:
 
 private:
     std::string id_, key_;
+    Transport transport_;
     std::optional<Ipv4> peer_;
     std::int64_t until_ = 0;
     bool live_ = false, buses_ = false, stereo_ = false, native_ = false, repair_ = false;

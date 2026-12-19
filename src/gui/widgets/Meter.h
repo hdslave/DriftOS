@@ -99,7 +99,8 @@ public:
     static constexpr float kBusTop = 184, kBusBottom = 600;
     static void drawBusPair(DrawList&, const UiContext&, std::string_view leftCaption, const MeterModel& left,
                             std::string_view rightCaption, const MeterModel& right);
-    // The model of the MASTER (binds "master") or SEND (binds "send") meter at nowMs (feeds null = silent).
+    // The model of the MASTER (binds "master"), SEND ("send") or headphones ("phones") meter at nowMs (feeds null =
+    // silent).
     static MeterModel bus(std::string_view binds, const EngineFeeds* feeds, const UiState* state,
                           double nowMs) noexcept;
 

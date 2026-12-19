@@ -757,10 +757,11 @@ bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockCo
     return true;
 }
 
-bool SourceBank::render(int track, const float* const* in, int numIn, float* l, float* r) noexcept
+bool SourceBank::render(int track, const float* const* in, int numIn, float* l, float* r,
+                        voice::LayerRead* layer) noexcept
 {
     const auto t = idx(track);
-    bool wrote = sample_[t].render(l, r); // a SAMPLE note keeps fading after a type change
+    bool wrote = sample_[t].render(l, r, layer); // a SAMPLE note keeps fading after a type change
     if (thru_[t].render(in, numIn, l, r, wrote))
         wrote = true;
     static const BlockContext kIdle {};

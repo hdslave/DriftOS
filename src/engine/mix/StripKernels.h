@@ -41,6 +41,7 @@ struct StripArgs
     const float* mute = nullptr;  // n per-frame mute gains; null = open (gain 1, no multiply)
     bool rampGains = false;
     bool sendPostFader = false;
+    bool sumSquares = true;
 };
 
 // The four linear ramps of one strip over one block (track_mix.Smoother, state 2 → 1 → 0): lane k holds `cur` before
@@ -61,6 +62,7 @@ StereoMeter unity(const float* l, const float* r, float* mainL, float* mainR, in
 // out[k × n + i] = lane k at frame i; accOut[k] = the lane's running value after the block (the next block's `cur`).
 void rampFill(const Ramp4& s, float* out, float* accOut, int n) noexcept;
 // Inspect one engine block without writing healthy samples. Returns the number of repaired channel samples.
-unsigned clearNonFinite(float* left, float* right) noexcept;
-StereoMeter meter(const float* l, const float* r, int n) noexcept;
+// When requested, also return the peaks of the repaired block in the same pass on healthy input.
+unsigned clearNonFinite(float* left, float* right, StereoMeter* peaks = nullptr) noexcept;
+StereoMeter meter(const float* l, const float* r, int n, bool sumSquares = true) noexcept;
 } // namespace engine::mix::kernels

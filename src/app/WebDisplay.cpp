@@ -1,7 +1,10 @@
 #include "app/WebDisplay.h"
 
 #include "app/GuiHost.h"
+#include "app/WebDisplayFrame.h"
 #include "app/WebDisplayPage.h"
+#include "base/Log.h"
+#include "base/os/Event.h"
 #include "base/os/HttpServer.h"
 #include "base/os/Time.h"
 #include "base/os/WiredLease.h"
@@ -29,8 +32,10 @@ using gui::touch::kDown;
 using gui::touch::kDrag;
 using gui::touch::kUp;
 
-constexpr int kWidth = 800, kHeight = 480;
+using web::kHeight;
+using web::kWidth;
 constexpr std::int64_t kSecond = 1'000'000'000;
+constexpr std::int64_t kLease = 2 * kSecond; // a viewer that stops asking for frames lets go after this
 
 Ipv4 addressOf(const std::string& name)
 {
@@ -105,26 +110,74 @@ std::optional<Event> parseInput(std::string_view input, std::int64_t now)
 }
 } // namespace
 
+void web::CaptureCadence::observe(std::int64_t now, float load, std::uint64_t xruns, std::uint32_t dropped) noexcept
+{
+    // Use the plug-in redraw threshold. Counts sampled before pairing or a long pause are just a baseline.
+    constexpr float highLoad = 0.8f;
+    const bool recent = lastSample_ >= 0 && now - lastSample_ < kLease;
+    const bool lost = recent && (xruns > xruns_ || dropped > dropped_);
+    if (lost)
+    {
+        // A second loss during recovery means the first reduction did not give audio enough room.
+        if (lastDrop_ >= 0 && now - lastDrop_ < kSecond)
+            protectUntil_ = now + kSecond;
+        lastDrop_ = now;
+    }
+    if (load >= highLoad || lost)
+        slowUntil_ = now + kSecond;
+    lastSample_ = now;
+    xruns_ = xruns;
+    dropped_ = dropped;
+}
+
+bool web::CaptureCadence::acquire(std::int64_t now) noexcept
+{
+    // Normally the screen paces the viewer. Allow a late capture and the next draw one 60 Hz tick apart.
+    // Under audio pressure read roughly every third 30 Hz frame, with room for tick jitter. No catch-up queue.
+    constexpr std::int64_t normalGap = 12'000'000, loadedGap = 90'000'000;
+    const auto gap = now < protectUntil_ ? kSecond / 2 : now < slowUntil_ ? loadedGap : normalGap;
+    if (lastRead_ >= 0 && now - lastRead_ < gap)
+        return false;
+    lastRead_ = now;
+    return true;
+}
+
 struct WebDisplay::Session
 {
     ~Session()
     {
         quit.store(true);
+        wake.signal();
         if (worker.joinable())
             worker.join();
         if (encoder.state)
             deflateEnd(&encoder);
+        if (stats.frames > 0)
+        {
+            const auto sentFrames = static_cast<double>(stats.frames);
+            APP_LOG_INFO("web", "display: %llu frames sent (%llu whole), %.0f tiles and %.1f KiB a frame, encode mean "
+                                "%.2f ms max %.2f ms, %llu captures unchanged",
+                         static_cast<unsigned long long>(stats.frames), static_cast<unsigned long long>(stats.whole),
+                         static_cast<double>(stats.tiles) / sentFrames, static_cast<double>(stats.bytes) / sentFrames / 1024.0,
+                         static_cast<double>(stats.encodeNs) / sentFrames / 1e6,
+                         static_cast<double>(stats.encodeMaxNs) / 1e6,
+                         static_cast<unsigned long long>(stats.unchanged));
+        }
     }
 
     base::os::Thread worker;
     std::atomic<bool> quit{false};
+    base::os::Event wake; // a finished capture ends the worker's wait at once
     std::mutex mutex; // status string only
     std::string url = "WAITING FOR ETHERNET";
     std::string pin;
+    std::int64_t holdNs = kSecond;
+    std::atomic<std::int64_t> watchedUntil{0}; // the paired viewer's lease, for the UI thread (WebDisplay::watching)
     base::rt::SpscQueue<Event, 64> incoming;
 
-    // The worker requests one frame. The UI hands the buffer over only when complete.
-    // If the browser stalls, neither a queue of frames nor repeated GPU reads accumulate.
+    // The worker requests one frame. The UI hands the capture over only when complete, in the renderer's own layout,
+    // and the worker converts it. One frame is captured per frame sent: if the browser stalls, neither a queue of
+    // frames nor repeated GPU reads accumulate.
     enum class State
     {
         Idle,
@@ -133,74 +186,93 @@ struct WebDisplay::Session
         Ready
     };
     std::atomic<State> state{State::Idle};
-    std::vector<std::uint32_t> pixels;
-    hal::Size size;
+    gui::FrameCapture capture;
     std::uint64_t captured = 0;
-    std::int64_t nextRead = 0;
+    web::CaptureCadence cadence;
 
-    // Worker only. Clients acknowledge the last received frame so an idle UI costs no pixel traffic.
-    std::vector<unsigned char> rgba;
-    std::string compressed, revision, owner;
+    // Only the worker touches the encoder. It holds either the last sent image or the one reply pending
+    // against it. While pending no capture is requested, so a stale viewer can always get the newest image.
+    web::FrameEncoder frames;
+    std::uint64_t revision = 0, tilesBase = 0;
+    bool pending = false;
+    std::string compressed, owner;
+    std::size_t compressedSize = 0;
     z_stream encoder{};
     std::int64_t ownerUntil = 0, retryAt = 0;
-
-    bool encode()
+    struct
     {
-        // Software gives us the canvas. GLES may include a centred letterbox on desktop.
-        const int w = size.width, h = size.height;
-        const int cw = std::min(w, h * kWidth / kHeight);
-        const int ch = std::min(h, w * kHeight / kWidth);
-        if (cw < 1 || ch < 1)
-            return false;
-        // At panel size we own the pixel buffer until Idle. Convert each pixel in place
-        // so the unit needs neither a second full canvas nor a horizontal resample.
-        constexpr std::size_t bytes = kWidth * kHeight * 4;
-        const bool native = w == kWidth && h == kHeight;
-        if (! native)
-            rgba.resize(bytes);
-        auto* const input = native ? reinterpret_cast<unsigned char*>(pixels.data()) : rgba.data();
-        auto* dest = input;
-        const auto write = [&dest](std::uint32_t pixel) {
-            *dest++ = static_cast<unsigned char>(pixel >> 16);
-            *dest++ = static_cast<unsigned char>(pixel >> 8);
-            *dest++ = static_cast<unsigned char>(pixel);
-            *dest++ = 255;
-        };
-        if (native)
-        {
-            for (int i = 0; i < kWidth * kHeight; ++i)
-                write(pixels[i]);
-        }
-        else
-        {
-            for (int y = 0; y < kHeight; ++y)
-            {
-                const auto* row = pixels.data() + ((h - ch) / 2 + y * ch / kHeight) * w + (w - cw) / 2;
-                for (int x = 0; x < kWidth; ++x)
-                    write(row[x * cw / kWidth]);
-            }
-        }
+        std::uint64_t frames = 0, whole = 0, tiles = 0, bytes = 0, unchanged = 0;
+        std::int64_t encodeNs = 0, encodeMaxNs = 0;
+    } stats;
+
+    bool compress(std::int64_t start)
+    {
         // Allocate the compressor only for a paired viewer. Reset its dictionary
         // between HTTP replies so every frame decodes independently.
         if (! encoder.state)
         {
             if (deflateInit(&encoder, Z_BEST_SPEED) != Z_OK)
                 return false;
-            compressed.resize(deflateBound(&encoder, bytes));
         }
         else if (deflateReset(&encoder) != Z_OK)
             return false;
-        encoder.next_in = input;
-        encoder.avail_in = static_cast<uInt>(bytes);
+        const auto tiles = frames.tiles();
+        const auto bound = deflateBound(&encoder, static_cast<uLong>(tiles.size()));
+        if (compressed.size() < bound)
+            compressed.resize(bound);
+        encoder.next_in = tiles.data();
+        encoder.avail_in = static_cast<uInt>(tiles.size());
         encoder.next_out = reinterpret_cast<Bytef*>(compressed.data());
         encoder.avail_out = static_cast<uInt>(compressed.size());
         if (deflate(&encoder, Z_FINISH) != Z_STREAM_END)
             return false;
-        revision = std::to_string(captured);
+        compressedSize = encoder.total_out;
+        const auto spent = monotonicNs() - start;
+        stats.encodeNs += spent;
+        stats.encodeMaxNs = std::max(stats.encodeMaxNs, spent);
         return true;
     }
 
-    std::string handle(const HttpServer::Request& request)
+    // The capture becomes the next frame, unless it shows nothing the viewer has not been sent.
+    void ingest()
+    {
+        const auto start = monotonicNs();
+        const auto previous = frames.wire();
+        const int count = frames.update(capture, revision != 0);
+        if (count == 0)
+        {
+            ++stats.unchanged;
+            state.store(State::Requested);
+            return;
+        }
+        pending = count > 0 && compress(start);
+        tilesBase = previous == frames.wire() ? revision : 0;
+        // On failure the encoder might have advanced. The next capture must be sent whole.
+        revision = pending ? captured : 0;
+        state.store(pending ? State::Idle : State::Refresh);
+    }
+
+    void requestNext()
+    {
+        auto expected = State::Idle;
+        state.compare_exchange_strong(expected, State::Requested);
+    }
+
+    std::string frameReply()
+    {
+        const auto format = frames.wire();
+        ++stats.frames;
+        stats.whole += tilesBase == 0 ? 1 : 0;
+        const auto tileBytes = static_cast<std::size_t>(web::kTile * web::kTile * web::bytesPerPixel(format));
+        stats.tiles += (frames.tiles().size() - web::kMaskBytes) / tileBytes;
+        stats.bytes += compressedSize;
+        return reply("200 OK", std::string_view(compressed.data(), compressedSize),
+                     "Content-Type: application/octet-stream\r\nContent-Encoding: deflate\r\nX-Drift-Frame: " +
+                         std::to_string(revision) + "\r\nX-Drift-Base: " + std::to_string(tilesBase) +
+                         "\r\nX-Drift-Format: " + (format == web::Wire::Rgb565 ? "rgb565" : "rgba") + "\r\n");
+    }
+
+    std::optional<std::string> handle(const HttpServer::Request& request)
     {
         if (request.method == "GET" && request.path == "/")
             return reply("200 OK", kWebDisplayPage,
@@ -241,18 +313,41 @@ struct WebDisplay::Session
             // A new viewer must see the current display, including a screen saver that
             // started while no one was connected. Never return the previous tab's image.
             owner = client;
-            revision.clear();
+            revision = 0;
+            pending = false;
             state.store(State::Refresh);
         }
-        else if (state.load() == State::Idle)
-            state.store(State::Requested);
-        ownerUntil = now + 2 * kSecond;
-        if (revision.empty() || request.header("X-Drift-Frame") == revision)
-            return reply("204 No Content");
-        return reply("200 OK", std::string_view(compressed.data(), encoder.total_out),
-                     "Content-Type: application/octet-stream\r\nContent-Encoding: deflate\r\n"
-                     "X-Drift-Frame: " +
-                         revision + "\r\n");
+        ownerUntil = now + kLease; // a held request renews it on every poll
+        watchedUntil.store(ownerUntil, std::memory_order_relaxed);
+        std::uint64_t has = 0; // the frame the viewer has (0: none)
+        if (const auto text = request.header("X-Drift-Frame");
+            std::from_chars(text.data(), text.data() + text.size(), has).ec != std::errc{})
+            has = 0;
+        if (revision != 0 && (pending ? tilesBase != 0 && has != tilesBase : has != revision))
+        {
+            // The viewer lost an earlier reply. Rebuild a whole frame from the worker's latest image.
+            frames.whole();
+            tilesBase = 0;
+            if (! compress(now))
+            {
+                pending = false;
+                revision = 0;
+                state.store(State::Refresh);
+                return reply("503 Service Unavailable");
+            }
+            pending = true;
+        }
+        if (pending)
+        {
+            pending = false;
+            requestNext(); // the UI can read the next frame while this one travels
+            return frameReply();
+        }
+        requestNext();
+        // The viewer is up to date. Answer when the next frame is ready, or with 204 if the screen stays still.
+        if (now - request.since < holdNs)
+            return std::nullopt;
+        return reply("204 No Content");
     }
 
     void run(const std::string& interface, std::uint16_t port)
@@ -288,28 +383,23 @@ struct WebDisplay::Session
                 }
             }
             if (state.load() == State::Ready)
-            {
-                if (encode())
-                    state.store(State::Idle);
-                else
-                {
-                    revision.clear();
-                    state.store(State::Refresh);
-                }
-            }
+                ingest();
             if (now >= ownerUntil)
             {
                 auto expected = state.load();
                 if (expected == State::Requested || expected == State::Refresh)
                     state.compare_exchange_strong(expected, State::Idle);
             }
-            server.poll(respond, now < ownerUntil ? 8 : 40);
+            // A finished capture wakes the worker; the timeout only ends a held request and paces the checks.
+            const bool live = now < ownerUntil;
+            server.poll(respond, live ? (wake.valid() ? 50 : 8) : 40, &wake);
         }
     }
 };
 
-WebDisplay::WebDisplay(const base::threads::ThreadMap& map, std::string interface, std::uint16_t port)
-    : map_(map), interface_(std::move(interface)), port_(port)
+WebDisplay::WebDisplay(const base::threads::ThreadMap& map, std::string interface, std::uint16_t port,
+                       std::int64_t holdNs)
+    : map_(map), interface_(std::move(interface)), port_(port), holdNs_(holdNs)
 {
     // Keep compression and TCP off the codec, DSP and RTP cores when the worker
     // mask allows it. Only this session's worker changes (on the unit, 0+2 -> 0).
@@ -370,6 +460,7 @@ void WebDisplay::pump(GuiHost& gui)
     if (! session_)
     {
         session_ = std::make_unique<Session>();
+        session_->holdNs = holdNs_;
         std::uint64_t random = 0;
         if (! base::os::randomCookie(random))
             return;
@@ -411,7 +502,7 @@ void WebDisplay::pump(GuiHost& gui)
     }
 }
 
-std::vector<std::uint32_t>* WebDisplay::beginCapture(std::uint64_t frame)
+gui::FrameCapture* WebDisplay::beginCapture(std::uint64_t frame)
 {
     if (! enabled_ || stopPending_ || ! session_)
         return nullptr;
@@ -419,24 +510,31 @@ std::vector<std::uint32_t>* WebDisplay::beginCapture(std::uint64_t frame)
     const auto state = s.state.load();
     if (state != Session::State::Refresh && (state != Session::State::Requested || frame == s.captured))
         return nullptr;
-    const auto now = monotonicNs();
-    if (now < s.nextRead)
-        return nullptr;
-    s.nextRead = now + kSecond / 15;
-    return &s.pixels;
+    return s.cadence.acquire(monotonicNs()) ? &s.capture : nullptr;
 }
 
-void WebDisplay::finishCapture(std::uint64_t frame, hal::Size size)
+bool WebDisplay::watching() const
 {
-    session_->size = size;
+    return enabled_ && ! stopPending_ && session_ &&
+           monotonicNs() < session_->watchedUntil.load(std::memory_order_relaxed);
+}
+
+void WebDisplay::observeAudio(float load, std::uint64_t xruns, std::uint32_t dropped)
+{
+    if (session_)
+        session_->cadence.observe(monotonicNs(), load, xruns, dropped);
+}
+
+void WebDisplay::finishCapture(std::uint64_t frame)
+{
     session_->captured = frame;
     session_->state.store(Session::State::Ready);
+    session_->wake.signal();
 }
 
 void WebDisplay::capture(const GuiHost& gui)
 {
-    hal::Size size;
-    if (auto* pixels = beginCapture(gui.framesDrawn()); pixels && gui.readFrame(*pixels, size))
-        finishCapture(gui.framesDrawn(), size);
+    if (auto* frame = beginCapture(gui.framesDrawn()); frame && gui.captureFrame(*frame))
+        finishCapture(gui.framesDrawn());
 }
 } // namespace app
