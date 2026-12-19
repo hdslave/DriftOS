@@ -128,6 +128,8 @@ public:
         return tail_.head.active || cut_.head.active || stretch_.tailActive() || resynth_.tailActive();
     }
     bool hasPendingEvents() const noexcept { return numEvents_ != 0 || deferred_; }
+    // A pending transport/scratch handoff can need priming even without a new note.
+    bool mayNeedPrime() const noexcept { return resumeStretch_ || hasPendingEvents(); }
     // A hint for the layer cache. The reader still checks the exact cursor, step and format after events.
     bool mayShareRead(const TrackVoice& other) const noexcept
     {

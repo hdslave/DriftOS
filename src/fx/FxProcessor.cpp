@@ -68,7 +68,7 @@ void FxProcessor::build(SlotKind kind, std::span<const EffectDescriptor* const> 
         effects_.push_back(mode == Instances::AllTypes ? d->create() : nullptr); // rt-ok: message thread (FX-005, D7)
     shells_.clear();
     shells_.resize(types_.size()); // rt-ok: message thread, build()
-    cur_ = pend_ = keep_ = -1;
+    setCurrent(pend_ = keep_ = -1);
     while (auto* e = takeReleased())
         delete e; // rt-ok: message thread, build()
     spare_.reset(); // rt-ok: message thread, build() (RING instances of the old types)
@@ -97,7 +97,7 @@ EffectBase* FxProcessor::adopt(int type, EffectBase* e) noexcept
     auto& slot = effects_[static_cast<std::size_t>(type)];
     slot.reset(e); // was null: nothing is destroyed here
     shells_[static_cast<std::size_t>(type)].attach(e);
-    idle_ = false; // a waiting type activates at the next block
+    setIdle(false); // a waiting type activates at the next block
     // An empty on-demand slot receiving its selected type has no previous
     // instance to retire or prefetch to keep. Publish the same state as
     // trim() without walking the entire insert catalog on its first block.
@@ -173,7 +173,7 @@ bool FxProcessor::prepare(double sampleRate, int maxBlock)
     kill_.prepare(nMute, false);
     byp_.prepare(nMute, false);
     killPhase_ = 0;
-    cur_ = pend_ = keep_ = -1;
+    setCurrent(pend_ = keep_ = -1);
     bypass_ = disabled_ = false;
     meters_ = {};
     spare_.reset(); // rt-ok: message thread, prepare() (RING instances prepared at the old rate)
@@ -194,7 +194,7 @@ bool FxProcessor::prepare(double sampleRate, int maxBlock)
 void FxProcessor::setReferenceStartUp() noexcept
 {
     ms_.prepare(dsp::muteFadeSamples(fs_), false);
-    idle_ = false;
+    setIdle(false);
 }
 
 const EffectDescriptor* FxProcessor::descriptor(int type) const noexcept
@@ -244,11 +244,11 @@ void FxProcessor::requestType(int n) noexcept // set_fx_type (Master 0x1132e4 = 
     if (pend_ == n)
         return;
     wake();
-    idle_ = false;
+    setIdle(false);
     dropRing();
     if (cur_ == -1)
     {
-        cur_ = pend_ = n;
+        setCurrent(pend_ = n);
         if (mode_ == Instances::OnDemand)
             trim();
         return;
@@ -264,7 +264,7 @@ void FxProcessor::setBypass(bool on) noexcept
     if (bypass_ == on)
         return;
     bypass_ = on;
-    idle_ = false;
+    setIdle(false);
     wake();
 }
 
@@ -273,7 +273,7 @@ void FxProcessor::setDisabled(bool on) noexcept // FxProcessorBase 0x112a08
     if (disabled_ == on)
         return;
     disabled_ = on;
-    idle_ = false;
+    setIdle(false);
     wake();
     if (on && valid(cur_))
         shells_[static_cast<std::size_t>(cur_)].stop();
@@ -333,14 +333,14 @@ void FxProcessor::silenceAndClear() noexcept
     }
     kill_.setMuted(true);
     killPhase_ = 1;
-    idle_ = false;
+    setIdle(false);
 }
 
 void FxProcessor::swap() noexcept // _FxProcessor._swap
 {
     const int p = pend_;
     const int old = cur_;
-    cur_ = p;
+    setCurrent(p);
     if (p >= 0 && ! disabled_)
         shells_[static_cast<std::size_t>(p)].activate(kind_ != SlotKind::Send); // no instance: stays silent (D7)
     if (old != p && mode_ == Instances::OnDemand)
@@ -384,7 +384,7 @@ void FxProcessor::updateIdle() noexcept
 {
     if (killPhase_ != 0 || tailFx_)
     {
-        idle_ = false;
+        setIdle(false);
         return;
     }
     // D7: a type waiting for its instance is Off (adopt() wakes the slot).
@@ -394,15 +394,15 @@ void FxProcessor::updateIdle() noexcept
     switch (kind_)
     {
     case SlotKind::Insert:
-        idle_ = settled && ms_.state() == dsp::MuteSmoother::Open;
+        setIdle(settled && ms_.state() == dsp::MuteSmoother::Open);
         break;
     case SlotKind::Master: // settled = the input passes, bypassed or not: only a bypass ramp keeps it busy
-        idle_ = settled && byp_.state() != dsp::MuteSmoother::Ramp;
+        setIdle(settled && byp_.state() != dsp::MuteSmoother::Ramp);
         break;
     case SlotKind::Send:
         // Muted input and nothing left to swap or to ring: Off after its swap, or disabled with the stop done.
-        idle_ = ms_.state() == dsp::MuteSmoother::Closed && byp_.state() != dsp::MuteSmoother::Ramp &&
-                (cur_ < 0 ? pend_ == -1 : waiting || (disabled_ && ! shells_[static_cast<std::size_t>(cur_)].running()));
+        setIdle(ms_.state() == dsp::MuteSmoother::Closed && byp_.state() != dsp::MuteSmoother::Ramp &&
+                (cur_ < 0 ? pend_ == -1 : waiting || (disabled_ && ! shells_[static_cast<std::size_t>(cur_)].running())));
         break;
     }
 }
@@ -588,7 +588,7 @@ bool FxProcessor::ringOut() noexcept
     tailGain_ = 1.0f;
     tailKill_ = false;
     tailQuiet_ = tailAge_ = 0;
-    idle_ = false;
+    setIdle(false);
     wake();
     return true;
 }

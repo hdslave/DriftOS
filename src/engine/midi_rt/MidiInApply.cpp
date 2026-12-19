@@ -370,6 +370,13 @@ void MidiStage::liftPluginPedal(int track, int channel, int port) noexcept
 // A PLUGIN track's pedal lift, ALL NOTES OFF or ALL SOUND OFF that a full block refused, again in this block.
 void MidiStage::retryOwed() noexcept
 {
+    static constexpr auto noLifts = [] {
+        std::array<std::int8_t, base::kTracks> none {};
+        none.fill(-1);
+        return none;
+    }();
+    if (allOffOwed_ == 0 && chokeOwed_ == 0 && liftOwed_ == noLifts)
+        return;
     auto& router = engine_->router();
     for (int t = 0; t < base::kTracks; ++t)
     {

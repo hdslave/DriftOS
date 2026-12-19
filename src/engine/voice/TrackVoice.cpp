@@ -304,7 +304,8 @@ void TrackVoice::setHeadStep(Fixed step) noexcept
 
 void TrackVoice::updateRate() noexcept
 {
-    const float c = totalCents();
+    // RESAMPLE derives its step entirely from the tempo pair.
+    const float c = playMode_ == StretchMode::Resample ? 0.0f : totalCents();
     switch (playMode_)
     {
         case StretchMode::Off:

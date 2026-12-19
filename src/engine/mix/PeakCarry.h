@@ -33,10 +33,12 @@ public:
     }
     // This period's peaks (linear) in, the highest since the snapshot taken last out. `taken`: the UI took the snapshot
     // published before this one.
-    void period(float (&peak)[kCount][2], bool taken, int frames) noexcept
+    void period(float (&peak)[kCount][2], bool taken, int frames, bool alreadySilent = false) noexcept
     {
         const bool anew = taken || frames_ >= forgetFrames_;
         frames_ = anew ? frames : frames_ + frames;
+        if (alreadySilent) // both the input and carried peaks are zero, still age the collection window
+            return;
         for (int k = 0; k < kCount; ++k)
             for (int c = 0; c < 2; ++c)
             {

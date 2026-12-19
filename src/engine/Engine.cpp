@@ -2,6 +2,7 @@
 #include "engine/taps/TrackTap.h"
 
 #include "base/os/Time.h"
+#include "base/simd/F32x4.h"
 
 #include "dsp/BlockOps.h"
 #include "dsp/SampleBuffer.h"
@@ -80,6 +81,9 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     peakHold_.setSampleRate(fs); // MIXER's peak readouts: the 2 s hold and the 20 dB/s fall
     peakCarry_.setSampleRate(fs); // the bars: no peak between two UI frames is lost
     otherCarry_.setSampleRate(fs);
+    peaksSettled_ = true;
+    std::memset(feedAcc_.peak, 0, sizeof(feedAcc_.peak));
+    std::memset(feedAcc_.peakHold, 0, sizeof(feedAcc_.peakHold));
     feedFrames_ = 0;
     mixer_.setTrimInMaster(false); // the output stage trims every logical output (MIX-023)
     router_.attach(&sources_, &mixer_);
@@ -623,9 +627,12 @@ void Engine::accumulateFeed() noexcept
 {
     const auto& m = mixer_.meters();
     if (! mixer_.silentMeters())
+    {
+        peaksSettled_ = false;
         for (int k = 0; k < mix::kMeters; ++k)
             for (int c = 0; c < 2; ++c)
                 feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
+    }
     feedAcc_.clip |= m.clip;
     constexpr auto phones = 2 * static_cast<std::size_t>(OutPort::Phones);
     feedAcc_.phones = outputs_.hasPhones();
@@ -744,12 +751,15 @@ void Engine::publishFeed() noexcept
     feedAcc_.xyX = xyFx_.x();
     feedAcc_.xyY = xyFx_.y();
     fx_.publish(feedAcc_.fx);
-    masterMeter_.publish(feedAcc_.meter);
-    feedAcc_.meter.filterPoint = ! afs_.active()                       ? mix::MeterFilterPoint::Off
-                                 : afs_.route() != afs::Route::Master ? mix::MeterFilterPoint::Track
-                                 : afsOnMain12_                       ? mix::MeterFilterPoint::Out12
-                                                                      : mix::MeterFilterPoint::Master;
-    feedAcc_.meter.filterTrack = static_cast<std::int8_t>(afs_.track());
+    auto& meter = feedAcc_.meter;
+    const auto point = ! afs_.active()                       ? mix::MeterFilterPoint::Off
+                       : afs_.route() != afs::Route::Master ? mix::MeterFilterPoint::Track
+                       : afsOnMain12_                       ? mix::MeterFilterPoint::Out12
+                                                            : mix::MeterFilterPoint::Master;
+    const auto track = static_cast<std::int8_t>(afs_.track());
+    const bool meterChanged = masterMeter_.updateFeed(meter) || meter.filterPoint != point || meter.filterTrack != track;
+    meter.filterPoint = point;
+    meter.filterTrack = track;
     fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
     mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
     feedAcc_.midiActivity = midi_.out().activity();
@@ -767,9 +777,10 @@ void Engine::publishFeed() noexcept
                                 : static_cast<double>(a.leadNs) / a.nsPerFrame - midi_.syncLead();
         feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead)); // the device's: AudioBeatSync adds the loop's
     }
-    peakHold_.period(feedAcc_.peak, feedFrames_);
+    if (! peaksSettled_)
+        peakHold_.period(feedAcc_.peak, feedFrames_);
     const bool taken = peaksTaken_.load(std::memory_order_relaxed) == feedAcc_.publishes;
-    peakCarry_.period(feedAcc_.peak, taken, feedFrames_);
+    peakCarry_.period(feedAcc_.peak, taken, feedFrames_, peaksSettled_);
     if (carriedXy_ != feedAcc_.xyOutput || carriedSlot_ != feedAcc_.fx.meteredSlot) // another signal
         otherCarry_.clear();
     carriedXy_ = feedAcc_.xyOutput;
@@ -788,18 +799,30 @@ void Engine::publishFeed() noexcept
     fx.telemetry[0] = other[4][0];
     ++feedAcc_.publishes;
     feedFrames_ = 0;
-    for (int k = 0; k < mix::kMeters; ++k)
-        for (int c = 0; c < 2; ++c)
-            feedAcc_.peakHold[k][c] = peakHold_.value(k, c);
+    if (! peaksSettled_)
+        for (int k = 0; k < mix::kMeters; ++k)
+            for (int c = 0; c < 2; ++c)
+                feedAcc_.peakHold[k][c] = peakHold_.value(k, c);
     if (marksChanged)
         feed_.store(feedAcc_);
-    else
+    else if (meterChanged)
         feed_.storePrefix<offsetof(UiFeed, resynth)>(feedAcc_);
+    else
+        feed_.storePrefix<offsetof(UiFeed, meter)>(feedAcc_);
     feedAcc_.clip = 0;
     feedAcc_.xyPeak = {};
     feedAcc_.phonesPeak = {};
-    for (auto& k : feedAcc_.peak)
-        k[0] = k[1] = 0.0f;
+    if (! peaksSettled_)
+    {
+        // Carry and hold can outlast the last sounding block. Publish their final clear first.
+        if (mixer_.silentMeters())
+        {
+            constexpr float zeros[mix::kMeters][2] {};
+            peaksSettled_ = std::memcmp(feedAcc_.peakHold, zeros, sizeof zeros) == 0 &&
+                            std::memcmp(feedAcc_.peak, zeros, sizeof zeros) == 0;
+        }
+        std::memset(feedAcc_.peak, 0, sizeof(feedAcc_.peak));
+    }
 }
 
 // ---- one engine block ----
@@ -1097,6 +1120,8 @@ void Engine::stepStripBends() noexcept
 {
     const int p = ribbon_.mode() == mod::Ribbon::Mode::Pitch ? ribbon_.effectivePosition() : -1;
     const std::uint16_t targets = p >= 0 ? ribbon_.targetTracks() : 0;
+    if (targets == 0 && pluginBendMask_ == 0)
+        return; // no new bends and no previous targets to release
     const float semis = p >= 0 ? model::ribbon::pitchCents(p, -200, 200, ribbon_.pitchMode()) / 100.0f : 0.0f;
     std::uint16_t want = 0;
     for (int t = 0; t < kTracks; ++t)
@@ -1187,11 +1212,13 @@ void Engine::stepModulation() noexcept
     motion_.process(ctx_, b.timing, matrix_);
     ribbon_.publish(matrix_);
     stepStripBends();
-    std::uint16_t aftertouchTracks = 0;
-    for (int t = 0; t < kTracks; ++t)
-        if (sources_.type(t) == notes::TrackType::Sample &&
-            lfos_.params(b.timing.scene, t).useAftertouchMappings)
-            aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks | (1u << t));
+    auto aftertouchTracks = lfos_.aftertouchMappings(b.timing.scene);
+    for (unsigned tracks = aftertouchTracks; tracks != 0; tracks &= tracks - 1)
+    {
+        const int t = std::countr_zero(tracks);
+        if (sources_.type(t) != notes::TrackType::Sample)
+            aftertouchTracks = static_cast<std::uint16_t>(aftertouchTracks & ~(1u << t));
+    }
     ribbon_.publishPadMappings(matrix_, pressure_.held(), aftertouchTracks, pressure_.mappingTimes());
     seq::applyFxLocks(router_, fx_, fxReleaseAt_);
     fxReleaseAt_ = -1;
@@ -1254,7 +1281,8 @@ void Engine::stepTracks() noexcept
             src.voice().setScratch(scratch, scratchPos, scratchContact, scratchHold, scratchDirect);
         const float sourceBpm = playback_.at(scene, t).sourceBpm;
         src.voice().setTempo(ctx_.bpm, src.playbackTempo(sourceBpm > 0.0f ? sourceBpm : stretch_.sampleTempo(scene, t)));
-        src.voice().grantPrimes(stretch_.grantPrimes(src.masterTempoStarts()));
+        const bool starting = src.hasPendingStarts() || src.voice().mayNeedPrime();
+        src.voice().grantPrimes(starting ? stretch_.grantPrimes(src.masterTempoStarts()) : 0);
     }
     // Tracks on a direct output leave the main bus (faded) for it (step 12).
     mixer_.setMainExcluded(outputs_.directTracks());
@@ -1367,6 +1395,34 @@ mix::SignalScope::Stereo Engine::meterSignal(mix::MeterSource source) noexcept
     return {track.l, track.r};
 }
 
+namespace
+{
+// Each connected device channel needs all 64 frames every block, including silent ports.
+// Keep these small fixed transfers out of the ARMv7 runtime's general-purpose copy and fill loops.
+inline void writeOutputBlock(float* dst, const float* src) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    using base::simd::F32x4;
+    static_assert(kBlockFrames % 4 == 0);
+    if (src != nullptr)
+    {
+        for (int i = 0; i < kBlockFrames; i += 4)
+            F32x4::load(src + i).store(dst + i);
+    }
+    else
+    {
+        for (int i = 0; i < kBlockFrames; i += 4)
+            F32x4::zero().store(dst + i);
+    }
+#else
+    if (src != nullptr)
+        std::memcpy(dst, src, sizeof(float) * kBlockFrames);
+    else
+        std::memset(dst, 0, sizeof(float) * kBlockFrames);
+#endif
+}
+} // namespace
+
 void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
@@ -1400,12 +1456,10 @@ void Engine::stepTaps() noexcept
         const float* p = b.port[static_cast<std::size_t>(c)];
         outValid_[static_cast<std::size_t>(c)] = p != nullptr;
         float* direct = directOut_[static_cast<std::size_t>(c)];
-        if (direct != nullptr && p != nullptr)
-            std::memcpy(direct, p, sizeof(float) * kBlockFrames);
-        else if (direct != nullptr)
-            std::memset(direct, 0, sizeof(float) * kBlockFrames); // what process() writes for an invalid port
+        if (direct != nullptr)
+            writeOutputBlock(direct, p);
         else if (p != nullptr)
-            std::memcpy((*outBlock_)[static_cast<std::size_t>(c)].data(), p, sizeof(float) * kBlockFrames);
+            writeOutputBlock((*outBlock_)[static_cast<std::size_t>(c)].data(), p);
     }
     sampling_.capture(ctx_, b, outputs_.resampleTap(0), outputs_.resampleTap(1), transport_.startFrame());
 }

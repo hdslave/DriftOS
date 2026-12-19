@@ -54,6 +54,7 @@ void MidiStage::prepare(double sampleRate) noexcept
     nextMixerFrame_ = 0;
     padOutput_ = {};
     keyOutput_ = {};
+    numKeyOutputs_ = 0;
     echo_.prepare(sampleRate_);
     padChannelPressure_ = {};
     sustainPort_.fill(-1);

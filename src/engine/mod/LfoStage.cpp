@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <type_traits>
 #include <utility>
 
 namespace engine::mod
@@ -80,6 +82,8 @@ LfoParams LfoParams::fromModel(const model::Lfo& l, params::ParamId dest, params
 void LfoStage::prepare(double sampleRate) noexcept
 {
     secondsPerFrame_ = 1.0 / (sampleRate > 0 ? sampleRate : base::kEngineRate);
+    if (identicalUnrouted_)
+        std::fill(lfo_.begin() + 1, lfo_.end(), lfo_[0]);
     for (auto& l : lfo_)
         l.prepare(sampleRate);
     locks_ = {};
@@ -101,6 +105,7 @@ void LfoStage::prepare(double sampleRate) noexcept
     }
     dirty_ = 0xFFFF;
     routed_ = 0;
+    identicalUnrouted_ = false;
 }
 
 void LfoStage::setParams(int scene, int track, const LfoParams& p) noexcept
@@ -110,6 +115,9 @@ void LfoStage::setParams(int scene, int track, const LfoParams& p) noexcept
     if (cur == p)
         return;
     cur = p;
+    auto& mask = aftertouchMappings_[static_cast<std::size_t>(sc)];
+    const auto bit = 1u << t;
+    mask = static_cast<std::uint16_t>(p.useAftertouchMappings ? mask | bit : mask & ~bit);
     if (sc == scene_)
         dirty_ = static_cast<std::uint16_t>(dirty_ | (1u << t));
 }
@@ -178,8 +186,8 @@ int LfoStage::stepChance(int scene, int track, int chance, double blockPpq, doub
     // The sequencer runs before process(). Only pending changes need a private oscillator.
     const auto i = ti(track);
     if (scene == scene_ && (dirty_ & (1u << i)) == 0 && (! start || locks_[i].mask == 0))
-        return evaluate(lfo_[i]);
-    auto wave = lfo_[i];
+        return evaluate(lfo(track));
+    auto wave = lfo(track);
     float last = speedSet_[i];
     configureWave(wave, last, start || scene != scene_ ? Locks {} : locks_[i], p);
     return evaluate(wave);
@@ -239,6 +247,18 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
                        ModMatrix& matrix, sources::SourceBank* sources, std::span<const float> pressure) noexcept
 {
     scene &= kScenes - 1;
+    // Unused tracks normally run identical free oscillators. Still advance every phase,
+    // smoother and random state, so assigning a destination takes effect at the same sample.
+    if (identicalUnrouted_)
+    {
+        if (scene == scene_ && dirty_ == 0 && ! ctx.startedThisBlock && events.empty())
+        {
+            lfo_[0].advanceBlock(ctx.bpm, ctx.ppqStart, ctx.playing);
+            return;
+        }
+        // Give each track the shared pre-block history before handling any independent change.
+        std::fill(lfo_.begin() + 1, lfo_.end(), lfo_[0]);
+    }
     const bool newScene = scene != scene_;
     if (newScene)
     {
@@ -367,6 +387,14 @@ void LfoStage::process(const BlockContext& ctx, int scene, std::span<const notes
         publishRoute(matrix, t, ModSource::Aftertouch, atDest, appliedAftertouch_[i],
                      at * depthAmount(p.aftertouchDepth));
     }
+    // Only a change or a restart can make previously identical states diverge. Comparing
+    // object representations also distinguishes signed zeros. Different padding only rejects a match.
+    if (dirty_ != 0 || restart != 0 || start)
+    {
+        static_assert(std::is_trivially_copyable_v<Lfo>);
+        identicalUnrouted_ = routed_ == 0 &&
+            std::memcmp(lfo_.data(), lfo_.data() + 1, (kTracks - 1) * sizeof(Lfo)) == 0;
+    }
     dirty_ = 0;
 }
 
@@ -446,10 +474,13 @@ void LfoStage::exchangeTracks(int scene, int a, int b, bool live) noexcept
     if (i == j)
         return;
     auto& p = params_[static_cast<std::size_t>(scene & (kScenes - 1))];
+    auto& mask = aftertouchMappings_[static_cast<std::size_t>(scene & (kScenes - 1))];
+    mask = exchangeBits(mask, static_cast<int>(i), static_cast<int>(j));
     std::swap(p[i], p[j]); // the image's setParams then finds them unchanged: no reconfigure
     if (! live)
         return;
-    std::swap(lfo_[i], lfo_[j]);
+    if (! identicalUnrouted_)
+        std::swap(lfo_[i], lfo_[j]);
     std::swap(locks_[i], locks_[j]);
     std::swap(applied_[i], applied_[j]);
     std::swap(applied2_[i], applied2_[j]);

@@ -952,3 +952,40 @@ TEST_CASE("TRANCE GATE returns straight to the stored clock and glides the depth
     bank.applyStepLocks(0, {});
     CHECK(bank.glideMask(index) == 0x20);
 }
+
+TEST_CASE("fx.bank: the activity feed follows direct requests, rack swaps, disables and tails", "[fx][bank][idle]")
+{
+    FxSlotBank bank;
+    banktest::build(bank);
+    const auto verify = [&] {
+        FxMeterFeed feed {};
+        bank.publish(feed);
+        engine::mix::Hooks hooks {};
+        bank.fillHooks(hooks);
+        for (int s = 0; s < kFxSlots; ++s)
+        {
+            REQUIRE(feed.current[s] == bank.slot(s).current());
+            REQUIRE(feed.running[s] == ! bank.slot(s).idle());
+        }
+        for (int t = 0; t < base::kTracks; ++t)
+            REQUIRE((hooks.insert[t] == nullptr) == bank.insertIdle(t));
+    };
+    verify();
+    const int gain = gainTestType(bank);
+    REQUIRE(gain >= 0);
+    bank.slot(insertSlot(0, 5)).requestType(gain);
+    verify();
+    bank.exchangeInserts(0, 15);
+    verify();
+    for (int block = 0; block < 32; ++block)
+    {
+        if (block == 12)
+            bank.setType(insertSlot(15, 5), -1);
+        const auto midi = static_cast<std::uint16_t>(block >= 4 && block < 9 ? 1u << 15 : 0u);
+        bank.beginBlock(banktest::context(44100.0, 120.0, false, midi), false);
+        Block b {};
+        bank.processInsert(15, b.l, b.r);
+        verify();
+    }
+    CHECK(bank.insertIdle(15));
+}

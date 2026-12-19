@@ -585,6 +585,7 @@ void MidiStage::keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t 
                     if (m & 1u)
                         outSched_.noteOff(static_cast<int>(p), k.channel, k.note, at);
                 k = {};
+                --numKeyOutputs_;
             }
         return;
     }
@@ -604,11 +605,14 @@ void MidiStage::keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t 
     for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
         if (m & 1u)
             outSched_.note(static_cast<int>(p), ch, note, e.velocity, at, kHeldFrames, t);
+    ++numKeyOutputs_;
     *slot = {e.noteId, t, static_cast<std::uint8_t>(ch), static_cast<std::uint8_t>(note), ports};
 }
 
 void MidiStage::endKeyboardOut(int track, bool send) noexcept
 {
+    if (numKeyOutputs_ == 0)
+        return;
     for (auto& k : keyOutput_)
     {
         if (k.track < 0 || (track >= 0 && k.track != track))
@@ -617,6 +621,7 @@ void MidiStage::endKeyboardOut(int track, bool send) noexcept
             if (m & 1u)
                 outSched_.noteOff(static_cast<int>(p), k.channel, k.note, blockStart_);
         k = {};
+        --numKeyOutputs_;
     }
 }
 

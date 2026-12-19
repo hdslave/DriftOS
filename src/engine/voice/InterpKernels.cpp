@@ -97,7 +97,9 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
     const auto first = [](Phase at) { return static_cast<std::ptrdiff_t>(indexOf(static_cast<Fixed>(at))); };
     const Phase increment = static_cast<Phase>(step);
     Phase p = static_cast<Phase>(pos) - kOne;
-    for (int g = 0; g < groups; ++g)
+    // Walk the two destinations directly. Keeping the group index out of the tap gather
+    // frees an ARMv7 register for the Q32 cursor without moving addresses through NEON.
+    while (groups-- > 0)
     {
         const Phase p1 = p + increment, p2 = p1 + increment, p3 = p2 + increment;
         const F32x4 x = fractions.next([&] {
@@ -119,9 +121,12 @@ Fixed hermiteBody(const float* const* src, Fixed pos, Fixed step, float* const* 
         const F32x4 w1 = ((x * -1.5f + two) * x + half) * x;
 #endif
         const F32x4 w2 = (halfX - half) * x2;
-        hermiteGroup(s0, i, wm1, w0, w1, w2).store(d0 + 4 * g);
+        hermiteGroup(s0, i, wm1, w0, w1, w2).store(d0);
         if constexpr (Channels == 2)
-            hermiteGroup(s1, i, wm1, w0, w1, w2).store(d1 + 4 * g);
+            hermiteGroup(s1, i, wm1, w0, w1, w2).store(d1);
+        d0 += 4;
+        if constexpr (Channels == 2)
+            d1 += 4;
     }
     return static_cast<Fixed>(p + kOne); // Restore the playhead for the scalar tail.
 }
