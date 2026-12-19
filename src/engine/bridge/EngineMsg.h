@@ -155,6 +155,7 @@ enum class ControlId : std::uint8_t
     StopCutsRepeat,       // flag = FIRST PRESS CUTS REPEAT (machine setting): the first STOP stops the strip's REPEAT
     RibbonRepeatVelocity, // flag = REPEAT VELOCITY FIXED (machine setting): repeats keep the strike's velocity
     MasterMeter,          // MASTER METER: a = mix::MasterMeterField, value
+    KitSampleRole,        // a = scene, b = track, value = detected instrument, flag = follow it in AUTO
     Count
 };
 

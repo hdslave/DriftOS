@@ -777,3 +777,74 @@ TEST_CASE("domain.sync: a live track pasted over a frozen one while playing play
     REQUIRE_FALSE(frozen.notes.empty());
     CHECK(frozen.startedAt(frozen.notes.front().at) == held); // each ended where the live track's is
 }
+
+TEST_CASE("domain.sync: linked generators follow the assigned sample, GEN, role override and undo",
+          "[domain][generative][kit]")
+{
+    using namespace model::kit;
+    Rig r;
+    auto project = model::newProject();
+    project->samples.push_back({"h1", "$Lib/CH_01.wav", "CH_01", {}});
+    auto& tracks = project->scenes[0].tracks;
+    tracks[0].playback.sample = "h1";
+    tracks[0].seq.gen.enabled = tracks[1].seq.gen.enabled = true;
+    tracks[0].seq.gen.kitRole = tracks[1].seq.gen.kitRole = Auto;
+    r.bus.replaceProject(std::move(project));
+    r.settle(16);
+    const auto& hat = r.engine->sequencer().generative(0, 0);
+    const auto& other = r.engine->sequencer().generative(0, 1);
+    CHECK(hat.role == Closed);
+    CHECK(std::popcount(hat.kitHits) == 8);
+    domain::SampleLoad sample;
+    sample.ref = {"h2", "$Lib/OH_02.wav", "OH_02", {}};
+    sample.frames = 44100;
+    REQUIRE(domain::assignSample(r.bus, 0, 1, sample));
+    r.settle();
+    CHECK(other.role == Open);
+    CHECK(std::popcount(hat.kitHits) == 6);
+    CHECK((hat.kitHits & other.kitHits) == 0);
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenOn, trackScope(0, 1), 0.0)));
+    r.settle();
+    CHECK(std::popcount(hat.kitHits) == 8);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(std::popcount(hat.kitHits) == 6);
+    REQUIRE(r.bus.execute(std::make_unique<edit::SetParam>(ParamId::SeqGenKit, trackScope(0, 1), Snare)));
+    r.settle();
+    CHECK(other.role == Snare);
+    CHECK(other.kitHits == model::gencell::at({4, 12}));
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(other.role == Open);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(other.role == Off);
+    CHECK(std::popcount(hat.kitHits) == 8);
+    CHECK(r.sync.stats().failed == 0);
+}
+
+TEST_CASE("domain.sync: programmed drums supply a role without enabling or linking their generators",
+          "[domain][generative][kit]")
+{
+    Rig r;
+    auto project = model::newProject();
+    project->samples.push_back({"s1", "$Lib/SD01.wav", "SD01", {}});
+    project->scenes[0].tracks[1].playback.sample = "s1";
+    r.bus.replaceProject(std::move(project));
+    r.settle(16);
+    const auto& lane = r.engine->sequencer().generative(0, 1);
+    REQUIRE(lane.sampleRole == model::kit::Snare);
+    domain::SampleLoad sample;
+    sample.ref = {"h1", "$Lib/808_CH.wav", "808_CH", {}};
+    sample.frames = 44100;
+    REQUIRE(domain::assignSample(r.bus, 0, 1, sample));
+    r.settle();
+    CHECK(lane.sampleRole == model::kit::Closed);
+    CHECK(lane.role == model::kit::Off);
+    CHECK(lane.kitHits == 0);
+    CHECK_FALSE(lane.enabled);
+    REQUIRE(r.bus.undo());
+    r.settle();
+    CHECK(lane.sampleRole == model::kit::Snare);
+    CHECK(r.sync.stats().failed == 0);
+}

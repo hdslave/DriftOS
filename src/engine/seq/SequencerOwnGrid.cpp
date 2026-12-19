@@ -99,8 +99,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const double shift = dry ? 0.0 : early_[ti]; // MIDI FX SHIFT (≤ 0): not for a pattern whose MIDI FX are OFF
     const bool moved = (segMoved_ & track) != 0;
     const double offset = offsets[ti] != 0 || ((pd.stepOffsetTracks | segMoved_) & track) != 0 ? kStepPpq : kEps;
-    // GENERATE's FREE SLIDE moves a note up to half of the track's own step either way, on top of any OFF SET, and DRIFT
-    // up to half a step more.
+    // Reserve room for GROOVE or FREE SLIDE plus DRIFT, in the track's own steps, on top of OFF SET.
     // A track with a point seen ahead that has not sounded keeps a step either way: a knob that turns FREE SLIDE or
     // DRIFT off can move that note back before this block, to be played late, not lost (Sequencer.h GenStep).
     const bool offGrid = (genOffGrid_[static_cast<std::size_t>(w.scene)] & track) != 0;
@@ -108,7 +107,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
     const double slideRoom =
         (genPending_ & track) != 0
             ? g.step
-            : offGrid ? ((offGridSlide(timing) ? 0.5 : 0.0) + (timing.drift != 0 ? 0.5 : 0.0)) * g.step : 0.0;
+            : offGrid ? timingReach(timing) * g.step : 0.0;
     const double swingRoom = g.swings || moved ? swingFraction * g.step : 0.0;
     const double early = offset + slideRoom - shift, late = swingRoom + offset + slideRoom;
     long long jLo = 0, jHi = 0;
@@ -177,7 +176,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 at = std::max(at, a); // moved before the segment by a SHIFT made earlier: now
             if (gs != nullptr && ! future)
                 markHeard(*gs, d, t);
-            const bool play = gs != nullptr ? d.play : stored;
+            const bool play = gs != nullptr ? d.play || d.option : stored;
             const bool zeroVelocity = c.kind == notes::NoteKind::On && c.zeroVelocity();
             if ((! stored && ! play) || (future && ! zeroVelocity))
                 continue;
@@ -223,7 +222,7 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 continue;
             if (! stepWins(w.scene, t, pd, locks, gridAt, kChancePpq))
             {
-                if (! future)
+                if (! future && ! d.option) // an unused reply slot is a rest
                     ++chanceSkipped_;
                 continue; // this pass the step stays silent: no note, no locks, no Off
             }
@@ -232,6 +231,9 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
                 queueZeroLockFade(w.scene, t, at, a, locks);
                 continue;
             }
+            if (gs != nullptr && (d.option || (d.hit && (spec.roll || spec.kitHits))) &&
+                ! finishGenerated(w, pd, router, *gs, d, c, t, gridAt, swung != gridAt))
+                continue;
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = c.velocity;
@@ -243,6 +245,8 @@ void Sequencer::emitGrid(const Where& w, const PatternData& pd, int t, const mod
             e.locks = locks;
             e.dry = dry;
             e.ratchet = c.retrigCount;
+            e.ratchetSpeed = c.retrigSpeed;
+            e.rollShape = c.rollShape();
             const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[ti], e.locks);
             if (gate > 0.0f)
                 e.noteId = router.newNoteId();
@@ -332,7 +336,7 @@ int Sequencer::recordOwn(int track, int velocity, double hitPpq, const Where& w,
     // FREE SLIDE and DRIFT can play it up to a track step later than that (half a step each): treat it as to come.
     const auto& gen = generative(w.scene, track);
     const double moves = (genOffGrid_[static_cast<std::size_t>(w.scene)] >> track & 1u) == 0 ? 0.0
-                         : ((offGridSlide(gen) ? 0.5 : 0.0) + (gen.drift != 0 ? 0.5 : 0.0)) * g.step;
+                         : timingReach(gen) * g.step;
     if (current && plays + moves > hitPpq + kEps && plays + moves >= w.origin)
     {
         // The stored trigger plays later in this run: it must not sound twice. The point's slot when it waits already

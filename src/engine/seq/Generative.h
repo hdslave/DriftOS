@@ -15,9 +15,12 @@
 //            sample, the kick. INPUT feeds the destinations that woggled value (unstepped) or the stepped sample
 //            itself, and WOGGLE scales how far it moves each one patched: HITS, ROTATE (the cell turns under the
 //            playhead) and SLIDE (each hit moves from its own step, by whole steps on GRID or by 1/48 step on FREE).
-//            Velocity always follows INPUT. At WOGGLE 0 the cell is still and bare hits use velocity 100. BURST
-//            retriggers (2–8) the hits the generator sounds itself (on an empty or PARAM step), when the stepped
-//            sample is hot.
+//            Velocity follows INPUT. At WOGGLE 0 the cell is still and bare hits use velocity 100.
+//   roll     FUNKY ROLL adds two to four strokes to selected generated hits (empty or PARAM steps). Old
+//            projects keep their clocked BURST (2–8 strokes) until the first roll edit.
+//   groove   GROOVE bypasses the three patch jacks. WOGGLE now fades in accents and small timing changes together.
+//            The start of each cell stays on the grid and weaker notes can move further. DRIFT and FUNKY ROLL are
+//            still independent. The patch stays intact for switching back.
 //   drift    DRIFT times every step that plays by the woggle's voltage at that moment (driftWave): a wave that heads
 //            for each new sample as a struck spring does and never sits still, so the timing keeps moving between
 //            clock edges too. DRIFT is how far: up to half a step early or late at DRIFT 100, in 1/960 step. It
@@ -31,11 +34,13 @@
 #pragma once
 
 #include "base/IntMath.h"
+#include "base/RetriggerRates.h"
 #include "model/Generative.h"
 #include "model/MusicTime.h"
 #include "model/TrackLoop.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -52,6 +57,7 @@ inline constexpr int kGenSlideUnits = model::musictime::kOffsetsPerStep;
 // grid. At DRIFT 100 a step moves up to half a step either way, so DRIFT alone never moves it past its neighbour.
 inline constexpr int kGenDriftUnits = 960;
 inline constexpr int kGenDriftReach = kGenDriftUnits / 2;
+inline constexpr int kGenGrooveReach = kGenDriftUnits / 8;
 inline constexpr int kGenDriftPerOffset = kGenDriftUnits / model::musictime::kOffsetsPerStep; // per OFF SET unit
 static_assert(kGenDriftUnits % model::musictime::kOffsetsPerStep == 0);
 
@@ -66,7 +72,10 @@ struct GenSpec
     std::uint8_t rate = 3;
     std::uint8_t smooth = 35;
     std::uint8_t disturb = 30;
-    std::uint8_t burst = 0;
+    std::uint8_t burst = 0; // legacy projects
+    std::uint8_t roll = 0;
+    model::kit::Role role = model::kit::Off;
+    std::uint16_t kitHits = 0; // 16-pulse part, zero leaves the manual cell active
     std::uint8_t route = 0; // model::GenRoute
     std::uint8_t seed = 0;
     std::uint8_t cell = 0; // model::kGenCellEuclid, a rhythm, or model::kGenCellRandom
@@ -76,22 +85,82 @@ struct GenSpec
     std::uint8_t drift = 0; // 0–100: how far the woggle's voltage (driftWave) times each step (100 = half a step)
     std::uint8_t clock = 0; // model::GenClockMode: 0 RATE (SYNC), 1 FREE RATE (FREE)
     std::uint8_t freeRate = static_cast<std::uint8_t>(model::kGenFreeRateDefault); // index of model::kGenFreeHz
+    bool groove = false; // bypass the patch without changing the connections
+    model::kit::Role sampleRole = model::kit::Off; // identifies programmed peers, never enables a generator
     // FREE: the woggle's period in sixteenths at the tempo it plays at (freePeriod). Whoever plays the spec sets it
     // from its tempo: the sequencer from the transport's, the screen from the engine's or the project's.
     float freeSteps = 8.0f;
     friend bool operator==(const GenSpec&, const GenSpec&) = default;
 };
 
+// Compose only when kit membership changes. Preserve the user's CELL, ROTATE, PART and clock.
+// Open hats take the two offbeats left clear by the closed hat. A clap answers a snare.
+// A second drum with the same role takes an alternate figure instead of doubling the first.
+template <class Tracks>
+inline void arrangeKit(Tracks& tracks) noexcept
+{
+    using namespace model::kit;
+    using model::gencell::at;
+    unsigned present = 0, occupied = 0;
+    std::array<unsigned, Count> played{};
+    for (const auto& g : tracks)
+        if (g.enabled)
+            present |= 1u << checked(g.role);
+    for (auto& g : tracks)
+    {
+        const auto role = checked(g.role);
+        const bool second = played[role] != 0;
+        switch (role)
+        {
+        case Kick: g.kitHits = second ? at({3, 11}) : at({0, 6, 8, 10}); break;
+        case Snare: g.kitHits = second ? at({3, 10, 15}) : at({4, 12}); break;
+        case Clap: g.kitHits = second ? at({2, 9}) : (present & (1u << Snare)) ? at({7, 14}) : at({4, 12}); break;
+        case Closed:
+            g.kitHits = second ? at({1, 5, 9, 13}) : (present & (1u << Open)) ? at({0, 2, 4, 8, 10, 12})
+                                                                              : at({0, 2, 4, 6, 8, 10, 12, 14});
+            break;
+        case Open: g.kitHits = second ? at({3, 11}) : at({6, 14}); break;
+        case Shaker: g.kitHits = second ? at({3, 7, 11, 15}) : at({1, 5, 9, 13}); break;
+        case Perc: g.kitHits = second ? at({2, 9, 15}) : at({3, 6, 11, 13}); break;
+        case Tom: g.kitHits = second ? at({6, 13}) : at({7, 15}); break;
+        default: g.kitHits = 0; break;
+        }
+        // With three or more drums in a role, give the extra voices one
+        // answering stroke each. Prefer a gap in the kit, then in this role.
+        if (second && (played[role] & g.kitHits))
+        {
+            unsigned gaps = ~occupied & 0xffffu;
+            if (! gaps)
+                gaps = ~played[role] & 0xffffu;
+            for (const int slot : {15, 7, 11, 3, 13, 5, 9, 1, 14, 6, 10, 2, 12, 4, 8, 0})
+                if (gaps & (1u << slot))
+                {
+                    g.kitHits = static_cast<std::uint16_t>(1u << slot);
+                    break;
+                }
+        }
+        if (g.enabled)
+        {
+            occupied |= g.kitHits;
+            played[role] |= g.kitHits;
+        }
+    }
+}
+
 struct GenDecision
 {
     bool play = false;
     bool bare = false; // a hit the generator added on a step with no trigger of its own
     bool hit = false;  // the cell hits this step (whatever ROUTE does with it)
+    bool option = false; // a timed rest the linked part can use, subject to live gates
     int velocity = 100;
     int ratchet = 0; // 0 = the track's retrigger; 2–8 = a burst on a bare hit
     int burst = 0;   // 2–8 when the chaos bursts this hit (bare or not); the caller decides who plays it
+    int rollSpeed = -1; // native retrigger rate, -1 keeps the track speed
+    std::int16_t rollSample = 0; // keep the source voltage while a note waits to sound
+    std::uint8_t rollShape = 0; // timing and velocity of the individual strokes
     int offset = 0;  // FREE SLIDE: the note plays this far from its step, in 1/48 step (−24…23); added to OFF SET
-    int drift = 0;   // DRIFT: the note plays this much later (earlier when negative), in kGenDriftUnits (±480)
+    int drift = 0;   // DRIFT plus GROOVE, in kGenDriftUnits (negative = early)
     int from = 0;    // SLIDE: the step the hit started on, counted from this one (0 when it did not slide)
 };
 
@@ -133,6 +202,7 @@ inline GenSpec specFrom(const model::GenerativeSettings& s, double bpm = 120.0) 
 {
     GenSpec g;
     g.enabled = s.enabled;
+    g.role = model::kit::checked(s.kitRole);
     g.hits = static_cast<std::uint8_t>(std::clamp(s.hits, 0, 32));
     g.length = static_cast<std::uint8_t>(std::clamp(s.length, 0, 32));
     g.rotate = static_cast<std::uint8_t>(std::clamp(s.rotate, 0, 31));
@@ -152,6 +222,8 @@ inline GenSpec specFrom(const model::GenerativeSettings& s, double bpm = 120.0) 
     g.drift = static_cast<std::uint8_t>(std::clamp(s.drift, 0, 100));
     g.clock = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.clock), 0, 1));
     g.freeRate = static_cast<std::uint8_t>(std::clamp(s.freeRate, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));
+    g.groove = s.groove;
+    g.roll = static_cast<std::uint8_t>(std::clamp(s.roll, 0, 100));
     g.freeSteps = freePeriod(g.freeRate, bpm);
     return g;
 }
@@ -176,10 +248,15 @@ constexpr int slideReach(int steps) noexcept
     return std::clamp(steps / 4, 1, 8);
 }
 
+constexpr bool grooves(const GenSpec& spec) noexcept
+{
+    return spec.groove && spec.woggle != 0;
+}
+
 // True when WOGGLE moves hits off their own steps, so a step's note can start from a neighbour.
 constexpr bool slides(const GenSpec& spec) noexcept
 {
-    return spec.woggle != 0 && (spec.dest & kGenToSlide) != 0;
+    return ! spec.groove && spec.woggle != 0 && (spec.dest & kGenToSlide) != 0;
 }
 
 // True when FREE SLIDE times hits off the grid (GRID moves them by whole steps).
@@ -188,11 +265,17 @@ constexpr bool offGridSlide(const GenSpec& spec) noexcept
     return slides(spec) && spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free);
 }
 
-// True when GENERATE can time a track's notes off their steps: FREE SLIDE or DRIFT. The engine decides such a step
-// before it places the note.
+// The playback scan and recording suppression must cover the same window in track steps.
+// GROOVE and SLIDE are mutually exclusive. Either can stack with independent DRIFT.
+constexpr double timingReach(const GenSpec& spec) noexcept
+{
+    return (grooves(spec) ? static_cast<double>(kGenGrooveReach) / kGenDriftUnits : offGridSlide(spec) ? 0.5 : 0.0) +
+           (spec.drift != 0 ? 0.5 : 0.0);
+}
+
 constexpr bool timesOffGrid(const GenSpec& spec) noexcept
 {
-    return spec.enabled && (offGridSlide(spec) || spec.drift != 0);
+    return spec.enabled && timingReach(spec) != 0.0;
 }
 
 // The 16th sounding at `heardPpq` since the run began at `runStartPpq`.
@@ -237,9 +320,13 @@ struct GenPosition
     }
 
     // First grid point of the current track cycle. Preview and writing must use the same origin as emitGrid.
-    GenClock cycle(int length, model::trackloop::Loop loop, model::TrackRate rate, model::PhaseReset reset) const noexcept
+    // An odd-length loop swaps the swung and straight positions on alternate cycles within a segment.
+    GenClock cycle(int length, model::trackloop::Loop loop, model::TrackRate rate, model::PhaseReset reset,
+                   bool* oddStart = nullptr) const noexcept
     {
         namespace tl = model::trackloop;
+        if (oddStart != nullptr)
+            *oddStart = false;
         if (! tl::ownGrid(length, loop, rate))
             return GenClock::at(patternStart - runStart);
         const auto g = tl::gridOf(length, loop.start, loop.length, rate, reset);
@@ -248,6 +335,8 @@ struct GenPosition
             origin += std::floor(std::max(0.0, heard - origin) / g.period + 1e-9) * g.period;
         const auto k = static_cast<long long>(std::max(0.0, heard - origin) / g.step + 1e-6);
         const auto first = k - k % g.length;
+        if (oddStart != nullptr)
+            *oddStart = (first & 1) != 0;
         return GenClock::at(origin - runStart + static_cast<double>(first) * g.step, g.step);
     }
 };
@@ -391,21 +480,22 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
     using detail::scaled;
     c.stepped = next;
     c.woggled = w;
-    c.hitDelta = (spec.dest & kGenToHits) != 0 ? scaled(in, depth, hitSwing) : 0;
-    c.rotDelta = (spec.dest & kGenToRotate) != 0 ? scaled(in, depth, rotSwing) : 0;
-    if ((spec.dest & kGenToSlide) != 0)
+    const int dest = spec.groove ? 0 : spec.dest;
+    c.hitDelta = (dest & kGenToHits) != 0 ? scaled(in, depth, hitSwing) : 0;
+    c.rotDelta = (dest & kGenToRotate) != 0 ? scaled(in, depth, rotSwing) : 0;
+    if ((dest & kGenToSlide) != 0)
     {
         const int reach = slideReach(n);
         c.slide = spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free)
                       ? scaled(in, depth, reach * kGenSlideUnits)
                       : scaled(in, depth, reach) * kGenSlideUnits;
     }
-    if (depth > 0)
+    if (depth > 0 && ! spec.groove)
     {
         const int unit = (in + 1000) / 2; // 0…1000
         c.velocity = std::clamp(40 + unit * 87 / 1000, 1, 127);
     }
-    if (spec.burst > 0)
+    if (spec.burst > 0 && spec.roll == 0)
     {
         const int hot = (next + 1000) / 2;
         if (hot * 100 > (100 - static_cast<int>(spec.burst)) * 1000)
@@ -472,6 +562,8 @@ inline int driftAt(const GenSpec& spec, GenClock clock, std::uint64_t seed, std:
 // Steps in the cell: a rhythm's own; else LENGTH, or the span (LENGTH 0).
 inline int cellSteps(const GenSpec& spec, int span) noexcept
 {
+    if (spec.kitHits != 0)
+        return 16;
     if (const auto* r = model::genRhythm(spec.cell))
         return r->steps;
     return spec.length == 0 ? std::clamp(span, 1, 128) : std::clamp(static_cast<int>(spec.length), 1, 32);
@@ -514,7 +606,7 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
 {
     if (steps < 1)
         return false;
-    if (spec.cell == model::kGenCellRandom)
+    if (spec.kitHits == 0 && spec.cell == model::kGenCellRandom)
     {
         const int k = std::clamp(hits, 0, steps);
         // ROTATE delays the draw, so a turned RANDOM track repeats another's hits `rotate` steps later.
@@ -529,7 +621,7 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
 
         // HALF keeps the first, third, ... BODY hit in this cell. In order, no history needs re-drawing.
         const int phase = detail::wrap(index, steps);
-        if (spec.woggle == 0 && k == steps)
+        if ((spec.woggle == 0 || spec.groove) && k == steps)
             return (phase & 1) == 0;
         const auto origin = clock.advance(-phase);
         int first = 0;
@@ -556,7 +648,7 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
             keep = true;
         }
         // Only HITS and ROTATE change the earlier draws: skip the woggle when neither is patched.
-        const bool moves = spec.woggle != 0 && (spec.dest & (kGenToHits | kGenToRotate)) != 0;
+        const bool moves = ! spec.groove && spec.woggle != 0 && (spec.dest & (kGenToHits | kGenToRotate)) != 0;
         detail::WoggleDraws draws;
         for (int i = std::min(first, phase); i < std::max(first, phase); ++i)
         {
@@ -573,22 +665,170 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
         return body && keep;
     }
     const auto* rhythm = model::genRhythm(spec.cell);
-    if (rhythm == nullptr)
+    if (rhythm == nullptr && spec.kitHits == 0)
         return genHit(hits, steps, rotate, part, index);
+    const auto mask = spec.kitHits != 0 ? static_cast<std::uint32_t>(spec.kitHits) : rhythm->hits;
     const int at = detail::wrap(index - rotate, steps);
     const auto bit = [](int i) { return i < 32 ? std::uint32_t{1} << i : 0u; };
     const auto point = bit(at);
-    const bool body = (rhythm->hits & point) != 0;
+    const bool body = (mask & point) != 0;
     switch (part & 3)
     {
     case 1:
-        return (rhythm->hits & bit(detail::wrap(at - steps / 2, steps))) != 0;
+        return (mask & bit(detail::wrap(at - steps / 2, steps))) != 0;
     case 2:
         return ! body;
     case 3:
-        return body && (std::popcount(rhythm->hits & (point - 1)) & 1) == 0;
+        return body && (std::popcount(mask & (point - 1)) & 1) == 0;
     default:
         return body;
+    }
+}
+
+// Emphasise the pulse without drawing another random stream. The loop's first step and each cell
+// start stay put. Group the 12-pulse bells in threes, the other cells in fours. Between pulses the
+// same INPUT that shades the accent pushes or pulls the note, by at most 1/8 of a track step.
+struct Groove
+{
+    int velocity = 100;
+    int timing = 0;
+};
+
+inline Groove grooveAt(const GenSpec& spec, const GenChaos& c, int phase, int steps) noexcept
+{
+    const int at = detail::wrap(phase, steps);
+    const bool triple = steps == 12;
+    const bool beat = triple ? at % 3 == 0 : at % 4 == 0;
+    const bool half = ! triple && at % 4 == 2;
+    const int accent = at == 0 ? 18 : beat ? 8 : half ? -6 : -18;
+    const int reach = at == 0 ? 0 : beat ? kGenGrooveReach / 4 : half ? kGenGrooveReach / 2 : kGenGrooveReach;
+    const int in = spec.input == static_cast<std::uint8_t>(model::GenInput::Stepped) ? c.stepped : c.woggled;
+    // One rounding after scaling the accent and its ±8 velocity variation. At depth 0 even a strong beat is 100.
+    return {100 + detail::scaled(accent * 1000 + in * 8, spec.woggle, 1),
+            detail::scaled(in, spec.woggle, reach)};
+}
+
+// A rest is only a candidate. No extra draws or probability rolls are consumed.
+// Keep explicit parts and moving patches under the player's control.
+enum class KitOption { None, Cover, Answer, Pickup };
+inline KitOption kitOption(const GenSpec& g, int phase, int span) noexcept
+{
+    using namespace model::kit;
+    if (! g.kitHits || g.route == 1 || g.part || (! g.groove && g.woggle && g.dest))
+        return KitOption::None;
+    constexpr unsigned kCycleMask = 16u - 1; // one bit per pulse in kitHits
+    const auto slot = static_cast<unsigned>(phase - g.rotate) & kCycleMask;
+    const unsigned bit = 1u << slot;
+    if (g.kitHits & bit)
+        return KitOption::None;
+    // The spare voice can cover beats one and three, the backbeat or an absent open hat.
+    if ((g.role == Kick && (bit & model::gencell::at({0, 8}))) ||
+        ((g.role == Snare || g.role == Clap) && (bit & model::gencell::at({4, 12}))) ||
+        (g.role == Closed && (bit & model::gencell::at({6, 14}))))
+        return KitOption::Cover;
+    if ((phase & 3) == 0 || span < 2 || (g.role != Perc && g.role != Shaker && g.role != Tom && g.role != Clap))
+        return KitOption::None;
+    // Answer one subdivision later. A hit on the last sixteenth of a beat
+    // answers early instead, so the next downbeat is always left alone.
+    if (g.kitHits & (1u << ((slot - 1) & kCycleMask)))
+        return KitOption::Answer;
+    return (phase & 3) == 2 && phase + 1 < span && (g.kitHits & (1u << ((slot + 1) & kCycleMask)))
+               ? KitOption::Pickup : KitOption::None;
+}
+
+enum class KitAction { Keep, Rest, Soften, Fill };
+struct RollContext
+{
+    int before = 0, here = 0, after = 0;
+    bool otherRoll = false;
+    bool selfIncluded = false;
+    int swing = 0;
+    bool defer = false; // live playback resolves the accompaniment only at note emission
+    KitAction action = KitAction::Keep;
+};
+
+// Play a pickup into the next count, answer on the "and" of two, and leave
+// the strongest pulses for the kit. The same threshold opens up as the knob
+// rises. A second pass answers the first, with longer runs at the turnaround.
+inline void funkyRoll(GenDecision& d, const GenSpec& spec, int phase, int span,
+                      GenClock clock, std::uint64_t seed, std::uint64_t starts, RollContext parts) noexcept
+{
+    namespace rt = base::retrig;
+    const int n = cellSteps(spec, span);
+    const int at = detail::wrap(phase, n);
+    if ((at == 0 && n > 1) || parts.otherRoll)
+        return;
+    if (! parts.selfIncluded && (spec.kitHits || spec.cell != model::kGenCellRandom))
+    {
+        const auto own = [&](int offset) {
+            return cellHit(spec, spec.hits, n, spec.rotate, spec.part, detail::wrap(phase + offset, span), {}, 0, 0);
+        };
+        parts.before += own(-1);
+        parts.after += own(1);
+    }
+    const int stride = std::clamp(clock.stride, 1, 4 * GenClock::kTicks);
+    const int beat = n == 12 ? 3 : std::max(2, 4 * GenClock::kTicks / stride);
+    const int point = detail::wrap(phase, std::max(1, span));
+    const int slot = point % beat;
+    const int count = (point / beat) % 4;
+    const bool last = point + 1 == span || (n > 1 && at + 1 == n);
+    const bool pickup = slot + 1 == beat || last;
+    const bool middle = slot == beat / 2;
+    const auto beatIndex = base::floorDivNear(clock.tick, static_cast<std::int64_t>(stride * beat));
+    const int bar = static_cast<int>((beatIndex >> 2) & 3);
+    const bool reply = bar == 1 || bar == 3;
+    const bool answer = (count == 1 || (count == 2 && reply)) && beat >= 3 && ! last;
+    const bool ending = count == 3 || last;
+    const bool anchor = slot == 0;
+    if (anchor && (parts.here || parts.after || count == 0))
+        return;
+    // In a busy sixteenth pattern choose one voice for the subdivision.
+    // Leave the "a" open after an answer, and avoid two rolls in succession.
+    if ((pickup && answer && parts.before) || (! pickup && ! answer && parts.after) ||
+        (! pickup && ! middle && ! anchor && parts.after))
+        return;
+    // Four counts per row. Reprise the opening on bar three, then answer it
+    // on bar four. A louder subdivision next door invites a pickup into it.
+    constexpr int opening[4][4] = {{28, 66, 92, 48}, {76, 42, 62, 19}, {31, 92, 55, 72}, {96, 61, 40, 9}};
+    const int draw = detail::woggleSample(spec, beatIndex, 0x524F4C4C, seed, starts);
+    const int push = draw / 115 + d.rollSample / 220;
+    const int target = anchor ? 80 : pickup || middle ? opening[bar][count] : 87;
+    const int threshold = std::clamp(target + push + (parts.here ? 24 : 0) - std::min(2, parts.after) * 4, 4, 100);
+    if (spec.roll < threshold)
+        return;
+
+    // Change articulation before adding strokes. A quiet grace note answers
+    // the main hit, then a soft middle stroke leads into a stronger response.
+    int shape = spec.roll < threshold + 18 || parts.here || anchor ? rt::Ghost : rt::Lift;
+    if (! parts.here && ! anchor && spec.roll >= std::max(40, threshold + (reply ? 26 : 39)))
+        shape = pickup ? rt::Pickup : rt::Answer;
+    if (pickup && ending && reply && ! parts.here && spec.roll >= std::max(bar == 3 ? 75 : 92, threshold + 36))
+        shape = rt::Turn;
+
+    // A late swung step has less room. Pick a real native speed so the edit
+    // and playback agree. Shorten the run if even the fastest rate is too long.
+    const int space = stride * (model::musictime::kSwingPerStep - parts.swing);
+    const int room = space * (parts.after > 1 ? 61 : parts.after ? 76 : 88) / model::musictime::kSwingPerStep;
+    for (;;)
+    {
+        const int strokes = rt::strokes(shape);
+        const int targetSpeed = strokes == 2 ? (shape == rt::Ghost && parts.after > 1 ? 3 : 4) : strokes == 3 ? 3 : 2;
+        const int tail = rt::stroke(shape, strokes - 1).time * GenClock::kTicks;
+        for (int i = rt::kPosition[targetSpeed]; i >= 0; --i)
+        {
+            const int speed = rt::kByDuration[i];
+            const auto rate = rt::rate(speed);
+            if (tail * rate.numerator <= room * rate.denominator)
+            {
+                d.burst = strokes;
+                d.rollSpeed = speed;
+                d.rollShape = static_cast<std::uint8_t>(shape);
+                return;
+            }
+        }
+        if (strokes == 2)
+            return;
+        shape = strokes == 4 ? rt::Pickup : rt::Lift;
     }
 }
 
@@ -616,7 +856,7 @@ inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, Gen
     GenLanding l;
     if (! slides(spec))
     {
-        if (spec.woggle != 0 || spec.burst != 0)
+        if (spec.woggle != 0 || spec.burst != 0 || spec.roll != 0)
             l.chaos = woggleAt(spec, n, clock.sixteenth(), seed, starts);
         l.hit = hitFrom(l.chaos, phase, clock);
         return l;
@@ -648,8 +888,87 @@ inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, Gen
     return l;
 }
 
+// One three-step window per matching grid. Only the strongest eligible generated voice
+// takes a simultaneous roll. Predict peers without advancing a random stream or asking
+// them to generate rolls of their own.
+struct RollRow
+{
+    int before = 0, after = 0;
+    unsigned here = 0;
+    int leader = -1, depth = 0;
+    unsigned rest = 0, soften = 0, fill = 0;
+
+    template<class Step>
+    void observe(int track, const GenSpec& g, int phase, int span, GenClock clock, std::uint64_t seed,
+                 std::uint64_t starts, Step step) noexcept
+    {
+        for (int delta = -1; delta <= 1; ++delta)
+        {
+            const int at = detail::wrap(phase + delta, span);
+            bool hit = false;
+            if (g.enabled)
+            {
+                const auto point = clock.advance(delta);
+                if ((! g.kitHits && g.cell == model::kGenCellRandom) ||
+                    (! g.groove && g.woggle && g.dest))
+                    hit = landAt(g, g.part, at, span, point, seed, starts, nullptr).hit;
+                else
+                    hit = cellHit(g, g.hits, cellSteps(g, span), g.rotate, g.part, at, point, seed, starts);
+                if (! hit && g.route != 2)
+                    continue;
+            }
+            bool stored = false, manual = false;
+            if (! step(delta, stored, manual) || (! stored && (! hit || g.route == 1)))
+                continue;
+            if (delta < 0)
+                ++before;
+            else if (delta > 0)
+                ++after;
+            else
+            {
+                here |= 1u << track;
+                if (hit && ! stored && ! manual && g.roll > depth)
+                {
+                    const int n = cellSteps(g, span);
+                    if (n > 1 && at % n == 0)
+                        continue; // a protected first pulse cannot claim the roll
+                    leader = track;
+                    depth = g.roll;
+                }
+            }
+        }
+    }
+
+    RollContext forTrack(int track, int swing) const noexcept
+    {
+        const unsigned bit = 1u << track;
+        const auto action = (rest & bit) ? KitAction::Rest : (fill & bit) ? KitAction::Fill :
+                            (soften & bit) ? KitAction::Soften : KitAction::Keep;
+        return {before, std::popcount(here & ~bit), after, leader >= 0 && leader != track, true, swing, false, action};
+    }
+};
+
+inline void applyKit(GenDecision& d, KitAction action, bool stored) noexcept
+{
+    if (d.option && action == KitAction::Fill)
+    {
+        d.play = d.hit = true;
+        d.bare = ! stored; // PLAY borrows a written reply's locks and velocity
+        d.velocity = std::max(1, (d.velocity * 74 + 50) / 100);
+    }
+    else if (d.bare && action == KitAction::Rest)
+    {
+        d.play = d.hit = d.bare = false;
+        d.burst = d.ratchet = d.rollShape = 0;
+        d.rollSpeed = -1;
+        d.offset = d.drift = 0;
+    }
+    else if (d.bare && action == KitAction::Soften)
+        d.velocity = std::max(1, (d.velocity * 80 + 50) / 100);
+}
+
 inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, std::uint64_t seed,
-                          std::uint64_t starts, RandomHalf* half = nullptr) noexcept
+                          std::uint64_t starts, RandomHalf* half = nullptr, RollContext parts = {}) noexcept
 {
     GenDecision d;
     if (! spec.enabled)
@@ -663,7 +982,13 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     d.hit = hit;
     d.from = hit ? l.from : 0;
     d.velocity = c.velocity;
-    if (hit && c.burstRatchet >= 2)
+    if (hit && spec.roll > 0 && spec.route != 1)
+    {
+        d.rollSample = static_cast<std::int16_t>(c.stepped);
+        if (! parts.defer)
+            funkyRoll(d, spec, phase, span, clock, seed, starts, parts);
+    }
+    else if (hit && c.burstRatchet >= 2)
         d.burst = c.burstRatchet;
     switch (spec.route)
     {
@@ -679,15 +1004,30 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         d.bare = hit && ! stored;
         break;
     }
-    if (d.bare && c.burstRatchet >= 2)
-        d.ratchet = c.burstRatchet;
+    if (d.bare)
+        d.ratchet = d.burst;
     // A FREE hit carries its timing to the note it plays. Under ADD a programmed step keeps its own.
     if (hit && d.play && (spec.route != 2 || d.bare))
         d.offset = l.offset;
     // DRIFT times every step that plays, programmed or generated, by the woggle's voltage where it plays (driftWave),
     // apart from the rhythm.
-    if (d.play)
+    d.option = spec.kitHits && ! hit && (! stored || spec.route == 0) &&
+               kitOption(spec, phase, span) != KitOption::None;
+    if (d.play || d.option)
+    {
         d.drift = driftAt(spec, clock, seed, starts);
+        if (grooves(spec) && (hit || d.option))
+        {
+            const auto feel = grooveAt(spec, c, phase, cellSteps(spec, span));
+            d.velocity = feel.velocity;
+            if (spec.route != 2 || d.bare || d.option) // ADD leaves the timing of programmed steps alone
+                d.drift += feel.timing;
+        }
+    }
+    if (parts.action != KitAction::Keep)
+        applyKit(d, parts.action, stored);
+    if (d.option && ! parts.defer && ! d.play)
+        d.drift = 0;
     return d;
 }
 

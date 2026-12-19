@@ -51,6 +51,8 @@ RetrigSpec PerfStage::specOf(int scene, const notes::NoteEvent& step) const noex
     // An explicit single hit also overrides track repeats. A lock overrides both a saved count and a burst.
     if (step.ratchet != 0)
         s.count = step.ratchet > kMaxRetrigCount ? static_cast<std::uint8_t>(kMaxRetrigCount) : step.ratchet;
+    if (step.ratchetSpeed > 0 && step.ratchetSpeed <= kRetrigSpeeds)
+        s.speedIndex = static_cast<std::uint8_t>(step.ratchetSpeed - 1);
     if (step.locks != nullptr && step.locks->values != nullptr)
     {
         float v = 0.0f;
@@ -96,6 +98,14 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
     }
     if (ctx.startedThisBlock)
         retrig.cancelAll();
+
+    // A live mute or solo can land between strokes, including STOP STEPS.
+    for (unsigned pending = retrig.pendingMask(); pending; pending &= pending - 1)
+    {
+        const int t = __builtin_ctz(pending);
+        if (retrig.shaped(t) && router.muted(t))
+            retrig.cancel(t);
+    }
 
     // The block's step and choke points, in frame order (stable: push order within a frame). The pending events are
     // the sequencer's steps and the live hits; repeats pushed below land after this snapshot.
@@ -143,7 +153,12 @@ void PerfStage::process(const BlockContext& ctx, const BlockBuffers::Timing& tim
             retrig.cancel(t);
             continue;
         }
-        if (e.kind == NoteKind::On && retrig.pendingMask() != 0)
+        if (isStep(e) && ! router.stepAudible(t, e.locks) && e.rollShape != 0)
+        {
+            retrig.cancel(t);
+            continue;
+        }
+        if (e.kind == NoteKind::On && retrig.pendingMask() != 0 && ! router.muted(t))
         {
             // Repeats of the other group members due before this hit still fire (the router chokes them in order).
             const int group = router.settings(routerScene, t).chokeGroup;

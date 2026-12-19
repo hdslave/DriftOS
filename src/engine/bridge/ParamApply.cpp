@@ -186,6 +186,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenSmooth:
         case ParamId::SeqGenDisturb:
         case ParamId::SeqGenBurst:
+        case ParamId::SeqGenKit:
+        case ParamId::SeqGenRoll:
         case ParamId::SeqGenRoute:
         case ParamId::SeqGenSeed:
         case ParamId::SeqGenCell:
@@ -196,6 +198,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenSlide:
         case ParamId::SeqGenDrift:
         case ParamId::SeqGenClock:
+        case ParamId::SeqGenGroove:
         case ParamId::SeqGenFreeRate:
         {
             if (! t.ok)
@@ -211,6 +214,8 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenRate) g.rate = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSmooth) g.smooth = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenDisturb) g.disturb = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenKit) g.role = model::kit::checked(n);
+            else if (id == ParamId::SeqGenRoll) g.roll = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenBurst) g.burst = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
@@ -219,6 +224,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenSlide) g.slide = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
             else if (id == ParamId::SeqGenDrift) g.drift = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenClock) g.clock = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else if (id == ParamId::SeqGenGroove) g.groove = on(v);
             else if (id == ParamId::SeqGenFreeRate)
                 g.freeRate = static_cast<std::uint8_t>(
                     std::clamp(n, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));

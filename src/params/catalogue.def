@@ -657,3 +657,15 @@ APP_PARAM(PlaybackSourceBpm, APP_ON(Track, Playback, sourceBpm, playback.sourceB
     .key = "playback.sourceBpm", .label = "SOURCE BPM", .shortLabel = "BPM", .group = "PLAYBACK",
     .type = ParamType::Continuous, .minValue = 0, .maxValue = 300, .coarseStep = 1, .fineStep = 0.1,
     .specialValue = 0, .specialLabel = "AUTO", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenGroove, APP_ON(Track, GenerativeSettings, groove, seq.gen.groove),
+    .key = "seq.gen.groove", .label = "GROOVE", .shortLabel = "GROOVE", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenRoll, APP_ON(Track, GenerativeSettings, roll, seq.gen.roll),
+    .key = "seq.gen.roll", .label = "FUNKY ROLL", .shortLabel = "ROLL", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenKit, APP_ON(Track, GenerativeSettings, kitRole, seq.gen.kitRole),
+    .key = "seq.gen.kit", .label = "KIT ROLE", .shortLabel = "ROLE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = model::kit::Count - 1, .enumLabels = model::kit::names, .scope = ParamScope::Track)

@@ -1,5 +1,6 @@
 // GENERATE: WOGGLE's patch. Each destination (HITS, ROTATE, SLIDE) on its own, the INPUT that feeds them (the woggled
 // or the stepped value), and SLIDE moving every hit from its own step, by whole steps (GRID) or 1/48 step (FREE).
+#include "base/RetriggerRates.h"
 #include "engine/seq/Generative.h"
 
 #include <catch_amalgamated.hpp>
@@ -306,4 +307,173 @@ TEST_CASE("generative patch: SLIDE carries a hit across the loop and leaves a st
         CHECK(decide(unpatched, false, phaseOf(k, kSpan), kSpan, at(k), kSeed, kStarts).play == home);
         CHECK(decide(unpatched, false, phaseOf(k, kSpan), kSpan, at(k), kSeed, kStarts).offset == 0);
     }
+}
+
+TEST_CASE("GROOVE preserves each part and fades in its accents and timing", "[seq][generative][groove]")
+{
+    auto g = moving(kGenToHits | kGenToRotate | kGenToSlide);
+    g.groove = true;
+    g.slide = 1;
+    g.seed = 7;
+    CHECK_FALSE(engine::seq::slides(g));
+    CHECK(engine::seq::timingReach(g) == 0.125);
+    for (int cell = 0; cell < model::kGenCells; ++cell)
+        for (int part = 0; part < 4; ++part)
+        {
+            g.cell = static_cast<std::uint8_t>(cell);
+            g.part = static_cast<std::uint8_t>(part);
+            g.rotate = 3;
+            auto dry = g;
+            dry.woggle = 0;
+            auto light = g;
+            light.woggle = 1;
+            engine::seq::RandomHalf half;
+            for (int i = 0; i < 32; ++i)
+            {
+                const auto a = decide(dry, false, i, 32, at(i), kSeed, kStarts);
+                const auto b = decide(light, false, i, 32, at(i), kSeed, kStarts);
+                const auto c = decide(g, false, i, 32, at(i), 99, 7, &half);
+                CHECK(a.play == b.play);
+                CHECK(a.play == c.play);
+                CHECK(c.offset == 0);
+                CHECK(c.from == 0);
+                CHECK(b.velocity == 100);
+                CHECK(std::abs(b.drift) <= 1);
+                CHECK(c.velocity >= 74);
+                CHECK(c.velocity <= 126);
+                CHECK(std::abs(c.drift) <= engine::seq::kGenGrooveReach);
+                if (i % engine::seq::cellSteps(g, 32) == 0)
+                    CHECK(c.drift == 0);
+            }
+        }
+    g.cell = 0;
+    g.hits = 16;
+    g.part = 0;
+    int early = 0, late = 0;
+    for (int i = 0; i < 128; ++i)
+    {
+        const auto hit = decide(g, false, i % 16, 16, at(i), kSeed, kStarts);
+        if (i % 4 == 0)
+            CHECK(hit.velocity >= 100);
+        if (i % 2 == 1)
+            CHECK(hit.velocity <= 90);
+        early += hit.drift < 0;
+        late += hit.drift > 0;
+        auto add = g;
+        add.route = 2;
+        CHECK(decide(add, true, i % 16, 16, at(i), kSeed, kStarts).drift == 0);
+    }
+    CHECK(early > 0);
+    CHECK(late > 0);
+}
+
+TEST_CASE("FUNKY ROLL adds repeatable pickups without redrawing hits", "[engine][generative]")
+{
+    GenSpec g;
+    g.enabled = g.groove = true;
+    g.hits = 16;
+    g.seed = 3;
+    g.woggle = 45;
+    for (const int stride : {12, 16, 24, 48})
+    {
+        std::set<int> counts;
+        int pickups = 0, downbeats = 0;
+        for (int tick = 0; tick < 512; ++tick)
+        {
+            const GenClock clock{tick * stride, stride};
+            const int at = tick % 16;
+            const auto plain = decide(g, false, at, 16, clock, 1, 2);
+            REQUIRE(plain.play);
+            int last = 0;
+            for (const int amount : {20, 50, 100})
+            {
+                auto roll = g;
+                roll.roll = static_cast<std::uint8_t>(amount);
+                const auto d = decide(roll, false, at, 16, clock, 1, 2);
+                const auto replay = decide(roll, false, at, 16, clock, 20, 30);
+                CHECK(d.play == plain.play);
+                CHECK(d.velocity == plain.velocity);
+                CHECK(d.drift == plain.drift);
+                CHECK(d.ratchet == replay.ratchet);
+                CHECK(d.rollSpeed == replay.rollSpeed);
+                CHECK(d.rollShape == replay.rollShape);
+                CHECK(d.ratchet >= last);
+                last = d.ratchet;
+                if (! d.ratchet)
+                {
+                    CHECK(d.rollSpeed == -1);
+                    continue;
+                }
+                CHECK(at != 0);
+                CHECK(d.ratchet >= 2);
+                CHECK(d.ratchet <= (amount == 20 ? 2 : amount == 50 ? 3 : 4));
+                REQUIRE(d.rollSpeed >= 0);
+                REQUIRE(d.rollSpeed < base::retrig::kCount);
+                CHECK(base::retrig::strokes(d.rollShape) == d.ratchet);
+                const auto tail = base::retrig::stroke(d.rollShape, d.ratchet - 1);
+                CHECK(tail.time * GenClock::kTicks < 100 * stride * base::retrig::divisor(d.rollSpeed));
+                if (amount == 100)
+                {
+                    counts.insert(d.ratchet);
+                    const int beat = 4 * GenClock::kTicks / stride;
+                    pickups += at % beat == beat - 1 || at == 15;
+                    downbeats += at % beat == 0;
+                }
+            }
+        }
+        CHECK(counts.size() == 3);
+        CHECK(pickups > downbeats * 2);
+    }
+}
+
+TEST_CASE("Linked drums leave gaps for one another and retain their manual cells", "[generative][kit]")
+{
+    using namespace model::kit;
+    std::array<GenSpec, 8> kit{};
+    for (auto& g : kit)
+    {
+        g.enabled = true;
+        g.cell = 3;
+    }
+    kit[0].role = Snare;
+    kit[1].role = Clap;
+    kit[2].role = Open;
+    kit[3].role = Closed;
+    for (int i = 4; i < 8; ++i)
+        kit[static_cast<std::size_t>(i)].role = Perc;
+    engine::seq::arrangeKit(kit);
+    CHECK(kit[0].kitHits == model::gencell::at({4, 12}));
+    CHECK((kit[0].kitHits & kit[1].kitHits) == 0);
+    CHECK((kit[2].kitHits & kit[3].kitHits) == 0);
+    unsigned played = 0;
+    for (std::size_t i = 4; i < kit.size(); ++i)
+    {
+        CHECK(kit[i].kitHits != 0);
+        CHECK((played & kit[i].kitHits) == 0);
+        played |= kit[i].kitHits;
+    }
+    kit[0].enabled = kit[2].enabled = false;
+    kit[4].role = Off;
+    engine::seq::arrangeKit(kit);
+    CHECK(kit[1].kitHits == model::gencell::at({4, 12}));
+    CHECK(std::popcount(kit[3].kitHits) == 8);
+    CHECK(kit[4].kitHits == 0);
+    CHECK(kit[4].cell == 3);
+    CHECK(kit[5].kitHits == model::gencell::at({3, 6, 11, 13}));
+}
+
+TEST_CASE("The first pulse of a shorter cell leaves the roll for an eligible part", "[generative][roll]")
+{
+    engine::seq::RollRow row;
+    GenSpec g;
+    g.enabled = true;
+    g.length = g.hits = 3;
+    g.roll = 100;
+    const auto empty = [](int, bool&, bool&) { return true; };
+    row.observe(0, g, 3, 16, {72}, 0, 1, empty);
+    g.length = g.hits = 16;
+    g.roll = 90;
+    row.observe(1, g, 3, 16, {72}, 0, 1, empty);
+    CHECK(row.leader == 1);
+    CHECK(row.forTrack(1, 0).here == 1);
 }

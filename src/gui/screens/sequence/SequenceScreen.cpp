@@ -347,6 +347,7 @@ public:
         if (host_ != nullptr && (host_->state().shift || host_->state().stepHeld > 0 || targets_.any()))
         {
             strip_ = controls();
+            rollsRead_ = false;
             syncSelection(strip_);
         }
         // ROLL binds its own strip (the same keys): the source flip rebinds LENGTH / NOTE in and out.
@@ -376,7 +377,7 @@ public:
         const int held = host_->state().heldPatternStep();
         if (held > 0)
         {
-            if ((column == 0 || countColumn(column)) && ! c.locked)
+            if ((column == 0 || countColumn(column) || columnKey(column) == "seq.retriggerSpeed") && ! c.locked)
                 c.value = targetValue(column, held - 1);
             return;
         }
@@ -1094,7 +1095,7 @@ private:
         const auto& ids = host_ != nullptr && host_->state().shift ? kShiftColumnIds : kColumnIds;
         return ids[static_cast<std::size_t>(k)];
     }
-    // Match playback precedence. Only unlocked burst counts need the generated grid.
+    // Both roll controls should start at their sounding values, including on the first turn.
     float targetValue(int k, int step) const
     {
         const std::string_view key = columnKey(k);
@@ -1105,19 +1106,22 @@ private:
         const auto i = static_cast<std::size_t>(step);
         if (k == 0 && strip_.offsets[i] != 0)
             return strip_.offsets[i];
-        if (countColumn(k))
+        const bool speed = key == "seq.retriggerSpeed";
+        if (countColumn(k) && strip_.counts[i] != 0)
+            return strip_.counts[i];
+        if ((countColumn(k) || speed) && strip_.hasBursts)
         {
-            if (strip_.counts[i] != 0)
-                return strip_.counts[i];
-            if (strip_.hasBursts)
+            if (! rollsRead_)
             {
-                // Snapshot sounding counts once per strip update, including a turn on several held steps.
                 const auto& grid = view();
                 for (std::size_t s = 0; s < grid.cells.size(); ++s)
+                {
                     strip_.counts[s] = static_cast<std::uint8_t>(grid.cells[s].retrigCount);
-                strip_.hasBursts = false;
-                return strip_.counts[i];
+                    rollSpeeds_[s] = static_cast<std::uint8_t>(grid.cells[s].retrigSpeed);
+                }
+                rollsRead_ = true;
             }
+            return speed ? rollSpeeds_[i] : strip_.counts[i];
         }
         return host_->values().get(key, scope);
     }
@@ -1130,9 +1134,9 @@ private:
         {
             char woggle[24]{}, burst[24]{}, badge[96];
             if (v.genWoggle > 0)
-                std::snprintf(woggle, sizeof woggle, " \xC2\xB7 WOGGLE %d%%", v.genWoggle);
+                std::snprintf(woggle, sizeof woggle, " \xC2\xB7 %s %d%%", v.genGroove ? "GROOVE" : "WOGGLE", v.genWoggle);
             if (v.genBurst > 0)
-                std::snprintf(burst, sizeof burst, " \xC2\xB7 BURST %d%%", v.genBurst);
+                std::snprintf(burst, sizeof burst, " \xC2\xB7 ROLL %d%%", v.genBurst);
             const auto* part = v.genPart == 0 ? "" : kGenPartNames[std::clamp(v.genPart, 0, 3)];
             std::snprintf(badge, sizeof badge, "%.*s %d/%d%s%s \xC2\xB7 %s%s%s", static_cast<int>(v.genCell.size()),
                           v.genCell.data(), v.genHits, v.genLength, v.genPart == 0 ? "" : " ", part,
@@ -1430,6 +1434,8 @@ private:
     ScreenHost* host_;
     mutable StepGridModel model_ {};
     mutable SequenceControls strip_;
+    mutable std::array<std::uint8_t, base::kStepsPerPattern> rollSpeeds_ {};
+    mutable bool rollsRead_ = false;
     mutable std::uint16_t scope_ = 0, flashTargets_ = 0;
     mutable std::uint64_t project_ = 0;
     mutable bool drawnPlaying_ = false;

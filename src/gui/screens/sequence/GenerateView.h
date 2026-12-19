@@ -19,6 +19,9 @@ struct GenerateControls
     std::uint64_t projectGeneration = 0;
 
     // Settings
+    int kit = 0; // saved role selector, 1 follows the sample
+    std::string_view roleName{}; // resolved role, empty for the manual cell
+    int linked = 0;
     bool enabled = false;
     bool frozen = false; // this pattern plays the take printed by MIDI FX
     int hits = 4;
@@ -30,12 +33,14 @@ struct GenerateControls
     int rate = 3;    // 0..5 (1/16, 1/8, 1/4, 1 BAR, 2 BARS, 4 BARS)
     int smooth = 35; // 0..100
     int disturb = 30;
-    int burst = 0;
+    int burst = 0; // displayed FUNKY ROLL amount, or the previous amount on an older project
+    bool legacyBurst = false;
     int route = 0; // 0 PLAY, 1 GATE, 2 ADD
     int seed = 0;  // 0 = LINK, 1..16
     int cell = 0;  // 0 EUCLID, then the rhythms, then RANDOM (seq.gen.cell)
     std::string_view cellName = "EUCLID"; // static text
     // WOGGLE's patch: its destinations, the value that feeds them, and how SLIDE lands
+    bool groove = false; // accent and time the cell without moving its hits
     bool toHits = true;
     bool toRotate = true;
     bool toSlide = false;
@@ -45,9 +50,9 @@ struct GenerateControls
     int clock = 0;     // 0 SYNC (RATE), 1 FREE (FREE RATE) (seq.gen.clock)
     int freeRate = 10; // index into model::kGenFreeHz (seq.gen.freeRate)
 
-    bool hasZularic() const noexcept { return cell != 0 || part != 0; }
+    bool hasZularic() const noexcept { return kit != 0 || cell != 0 || part != 0; }
     bool hasWoggle() const noexcept { return woggle != 0 || burst != 0 || drift != 0; }
-    bool fixedRhythm() const noexcept { return cell != 0 && cellName != "RANDOM"; }
+    bool fixedRhythm() const noexcept { return ! roleName.empty() || (cell != 0 && cellName != "RANDOM"); }
 
     int liveHits = 4; // the fixed hit count for presets, modulated in the full preview
     int patternLength = base::kStepsPerBar;
@@ -103,12 +108,17 @@ struct GenerateView : GenerateControls
     base::StepMask param {}; // stored lock-only triggers
     base::StepMask output {};
     bool preStepLfo = false;
+    bool kitPeers = false, kitVaries = false; // accompaniment can respond to the other tracks
+    bool variesByStep = false; // probability or conditions can skip a voice
+    bool canRoll = false; // at least one eligible generated note
+    int rollCount = 0; // generated rolls in this loop after routing and lock precedence
     std::string_view outputLabel() const noexcept
     {
         return ! enabled ? "PREVIEW" : preStepLfo ? "PRE LFO" : "OUT";
     }
     base::StepMask gated {};
     std::array<std::uint8_t, base::kStepsPerPattern> stepVel {};
+    std::array<std::int16_t, base::kStepsPerPattern> stepTiming {}; // generator timing, in kDriftUnits
     std::array<std::uint8_t, base::kStepsPerPattern> stepBurst {};
 };
 } // namespace gui::screens

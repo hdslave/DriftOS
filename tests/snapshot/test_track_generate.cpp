@@ -24,7 +24,7 @@ void tap(gui::Shell& sh, float x, float y, double t = 100.0)
     sh.dispatch(touchEvt(gui::touch::kUp, x, y), t + 20.0);
 }
 
-gui::screens::GenerateView makeDemoView(bool enabled, int route, int part)
+gui::screens::GenerateView makeDemoView(bool enabled, int route, int part, bool groove = false)
 {
     gui::screens::GenerateView v;
     v.enabled = enabled;
@@ -38,13 +38,15 @@ gui::screens::GenerateView makeDemoView(bool enabled, int route, int part)
     v.smooth = 40;
     v.disturb = 35;
     v.burst = 45;
+    v.canRoll = true;
     v.route = route;
     v.seed = 0; // LINK
 
-    v.liveHits = 6;
-    v.liveRotate = 2;
-    v.hitDelta = 1;
-    v.rotDelta = 1;
+    v.groove = groove;
+    v.hitDelta = groove ? 0 : 1;
+    v.rotDelta = groove ? 0 : 1;
+    v.liveHits = v.hits + v.hitDelta;
+    v.liveRotate = v.rotate + v.rotDelta;
     v.liveVelocity = 112;
     v.liveStepped = 620;
     v.liveWoggled = 410;
@@ -157,26 +159,26 @@ TEST_CASE("GENERATE starts with three controls and reveals the selected modules"
     CHECK(shows("ZULARIC"));
     CHECK(shows("WOGGLE CLOCK MOD"));
     CHECK_FALSE(shows("GHOST"));
-    CHECK_FALSE(shows("BURST"));
+    CHECK_FALSE(shows("FUNKY ROLL"));
     CHECK_FALSE(shows("SEED"));
     tap(sh, 840, 300, fx.now + 100);
     fx.settle();
     CHECK(shows("GHOST"));
     CHECK(shows("BEMBE"));
     CHECK(shows("CLOSE"));
-    CHECK_FALSE(shows("BURST"));
+    CHECK_FALSE(shows("FUNKY ROLL"));
     tap(sh, 1170, 234, fx.now + 100);
     fx.settle();
-    CHECK(shows("BURST"));
+    CHECK(shows("FUNKY ROLL"));
     CHECK(shows("GHOST"));
     CHECK_FALSE(shows("BEMBE"));
     tap(sh, 530, 234, fx.now + 100);
     fx.settle();
     CHECK_FALSE(shows("GHOST"));
-    CHECK(shows("BURST"));
+    CHECK(shows("FUNKY ROLL"));
     tap(sh, 1170, 234, fx.now + 100);
     fx.settle();
-    CHECK_FALSE(shows("BURST"));
+    CHECK_FALSE(shows("FUNKY ROLL"));
     CHECK(shows("EUCLIDEAN"));
 }
 
@@ -288,9 +290,13 @@ TEST_CASE("GENERATE accepts touches at the enlarged edges and leaves gaps inacti
     REQUIRE(cols[4].spec != nullptr);
     touch(1088, 272); // just below CLOSE
     CHECK(cols[4].spec != nullptr);
-    touch(448, 264);
-    CHECK(cols[3].spec == nullptr);
+    REQUIRE(cols[3].spec != nullptr);
+    CHECK(cols[3].spec->label == "PART");
+    touch(504, 264); // close Zularic. Knob 4 now controls Woggle's roll amount.
+    REQUIRE(cols[3].spec != nullptr);
+    CHECK(cols[3].spec->label == "FUNKY ROLL");
     touch(1248, 264);
+    CHECK(cols[3].spec == nullptr);
     CHECK(cols[4].spec == nullptr);
     touch(1060, 204);
     CHECK(sh.current().id == "track.sequence");
@@ -321,7 +327,7 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
     auto get = [&](const char* key) { return fx.values.get(key, scope); };
 
     touch(840, 460); // add Woggle alone
-    REQUIRE(shows("BURST"));
+    REQUIRE(shows("FUNKY ROLL"));
     CHECK(shows("SLIDE"));
     CHECK(shows("GRID"));
     CHECK(shows("WOGGLED"));
@@ -329,6 +335,49 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
     CHECK(get("seq.gen.toRotate") == 1);
     CHECK(get("seq.gen.toSlide") == 0);
 
+    CHECK(shows("GROOVE"));
+    touch(1000, 244);
+    CHECK(get("seq.gen.groove") == 1);
+    CHECK(shows("TURN KNOB 5"));
+    CHECK_FALSE(shows("SLIDE"));
+
+    auto gv = makeDemoView(true, 0, 0, true);
+    gv.stepTiming[1] = -42;
+    gv.stepTiming[5] = 36;
+    gv.stepTiming[2] = 96; // silent steps are excluded from the range
+    fx.views["generate"] = &gv;
+    snapshot::writePpm(snapshot::render(fx.settle()), APP_ARTIFACT_DIR "/generate-screen-groove.ppm");
+    CHECK(shows("EARLY 4.4%"));
+    CHECK(shows("LATE 3.8%"));
+    CHECK(shows("HITS REPEAT"));
+    CHECK(shows("Rolls + feel vary"));
+    gv.groove = false;
+    fx.settle();
+    CHECK(shows("HITS CAN CHANGE"));
+    CHECK(shows("PATCH moves hits"));
+    gv.toRotate = gv.toHits = false;
+    fx.settle();
+    CHECK(shows("HITS REPEAT"));
+    gv.cellName = "RANDOM";
+    gv.groove = true;
+    fx.settle();
+    CHECK(shows("RANDOM redraws hits"));
+    CHECK(shows("HITS CAN CHANGE"));
+    gv.hits = 16;
+    fx.settle();
+    CHECK(shows("HITS REPEAT"));
+    gv.variesByStep = true;
+    fx.settle();
+    CHECK(shows("HITS CAN CHANGE"));
+    gv.frozen = true;
+    fx.settle();
+    CHECK(shows("MIDI FX take"));
+    fx.views.erase("generate");
+    touch(1120, 406);
+    CHECK(get("seq.gen.toSlide") == 0);
+    touch(840, 244);
+    CHECK(get("seq.gen.groove") == 0);
+    CHECK(shows("SLIDE"));
     touch(1120, 406); // SLIDE jack
     CHECK(get("seq.gen.toSlide") == 1);
     touch(1120, 298); // HITS jack
@@ -356,6 +405,25 @@ TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT
     CHECK(get("seq.gen.input") == 0);
 }
 
+TEST_CASE("GENERATE offers kit roles by touch and on knob one", "[snapshot][generative][kit]")
+{
+    snapshot::ShellFixture fx(false);
+    auto& sh = *fx.shell;
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    tap(sh, 438, 240, fx.now + 100);
+    fx.settle();
+    tap(sh, 950, 345, fx.now + 100); // KICK
+    fx.settle();
+    CHECK(fx.values.get("seq.gen.kit", sh.state().trackScope()) == 2);
+    const auto& cols = sh.strip().model().columns;
+    REQUIRE(cols[0].spec != nullptr);
+    CHECK(cols[0].spec->label == "KIT ROLE");
+    tap(sh, 690, 345, fx.now + 100); // OFF
+    fx.settle();
+    CHECK(fx.values.get("seq.gen.kit", sh.state().trackScope()) == 0);
+}
+
 TEST_CASE("GENERATE puts DRIFT on SHIFT knob 4 while WOGGLE is open, ROUTE otherwise", "[snapshot][generative][drift]")
 {
     snapshot::ShellFixture fx(false);
@@ -376,7 +444,7 @@ TEST_CASE("GENERATE puts DRIFT on SHIFT knob 4 while WOGGLE is open, ROUTE other
     fx.settle();
     REQUIRE(cols[3].spec != nullptr);
     CHECK(cols[3].spec->label == "DRIFT");
-    CHECK(cols[2].spec->label == "BURST");
+    CHECK(cols[2].spec->label == "INPUT");
 }
 
 TEST_CASE("GENERATE switches the woggle's CLOCK from SYNC to FREE on the SEED tile's clock line, FREE RATE on knob 6",
@@ -577,10 +645,12 @@ TEST_CASE("GENERATE protects hidden cells and fixed preset values", "[snapshot][
     dl.clear();
     sh.frame(dl, 1500);
     const auto& cols = sh.strip().model().columns;
-    CHECK(cols[0].readOnly);
-    CHECK(cols[0].value == 7);
-    CHECK(cols[1].readOnly);
-    CHECK(cols[1].value == 12);
+    REQUIRE(cols[0].spec != nullptr);
+    REQUIRE(cols[1].spec != nullptr);
+    CHECK(cols[0].spec->label == "CELL");
+    CHECK(cols[1].spec->label == "FUNKY ROLL");
+    CHECK_FALSE(cols[0].readOnly);
+    CHECK_FALSE(cols[1].readOnly);
     const auto scope = sh.state().trackScope();
     values.set("seq.gen.cell", scope, 7.0f);
     tap(sh, 152, 231, 1520);

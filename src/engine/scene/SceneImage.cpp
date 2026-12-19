@@ -5,6 +5,7 @@
 #include "model/BarMode.h"
 #include "model/MusicTime.h"
 #include "model/Project.h"
+#include "model/GenerateKit.h"
 #include "model/Scales.h"
 #include "model/StepCondition.h"
 #include "params/Params.h"
@@ -202,9 +203,14 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     im->bpm = sc.bpm ? static_cast<float>(*sc.bpm) : 0.0f;
     im->follow = model::normalisedRule(sc.follow);
     const auto stockEnvelopeTiming = project.stockEnvelopeTiming(s);
-    for (int t = 0; t < base::kTracks; ++t)
-        im->tracks[static_cast<std::size_t>(t)] =
-            trackImageOf(sc.tracks[static_cast<std::size_t>(t)], stockEnvelopeTiming, project.settings.tempo);
+    for (std::size_t t = 0; t < base::kTracks; ++t)
+    {
+        im->tracks[t] = trackImageOf(sc.tracks[t], stockEnvelopeTiming, project.settings.tempo);
+        auto& gen = im->tracks[t].generative;
+        gen.sampleRole = model::kit::detect(project, sc.tracks[t]);
+        if (gen.role == model::kit::Auto)
+            gen.role = gen.sampleRole;
+    }
     for (int p = 0; p < base::kPatterns; ++p)
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];

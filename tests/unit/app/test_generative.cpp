@@ -9,7 +9,9 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/sequence/GenerateView.h"
 #include "gui/screens/sequence/SequenceView.h"
+#include "model/GenerateKit.h"
 #include "model/Project.h"
+#include "params/Params.h"
 #include "unit/engine/SeqRig.h"
 
 #include <cmath>
@@ -294,9 +296,10 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         gen.cell = 7; // fixed rhythm, even before the next frame
         shell.dispatch({Kind::Turn, Control::Knob1, 1}, now += 1);
         CHECK(gen.hits == 4);
+        CHECK(gen.cell == 8);
         gen.cell = 0;
         for (int i = 0; i < 8; ++i)
-            shell.dispatch({Kind::Turn, Control::Knob1, 1}, now += 1);
+            shell.dispatch({Kind::Turn, Control::Knob2, 1}, now += 1);
         CHECK(gen.hits == 12);
         CHECK(previews == 0);
         frame();
@@ -316,6 +319,84 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         CHECK(shell.state().bars.shown() == 0);
         REQUIRE(bus.undo());
         pat.length = original->length;
+    }
+
+    SECTION("GROOVE keeps the patch while browsing Zularic and printing a cycle")
+    {
+        tap(840, 460); // Woggle
+        tap(1120, 406); // patch SLIDE
+        tap(1210, 406); // FREE
+        tap(1004, 242); // GROOVE
+        REQUIRE(gen.groove);
+        tap(1120, 406); // the hidden jacks no longer take touches
+        tap(1210, 406);
+        CHECK(gen.toSlide);
+        CHECK(gen.slide == model::GenSlide::Free);
+        turn(Control::Knob5, 45);
+        REQUIRE(gen.woggle > 0);
+        const auto saved = gen;
+        tap(530, 234); // show Zularic too
+        tap(66, 242);  // LIBRARY
+        CHECK(bound(5)); // browsing does not reassign the knobs
+        tap(1170, 234); // back without removing Woggle
+        CHECK(bound(5));
+        CHECK(gen == saved);
+        tap(66, 242);
+        tap(860, 300); // SON
+        CHECK(bound(5));
+        REQUIRE(gen.cell == 1);
+        CHECK(gen.groove);
+        CHECK(gen.woggle == saved.woggle);
+        tap(840, 242); // PATCH
+        CHECK_FALSE(gen.groove);
+        tap(1120, 298); // fixed HITS is inert
+        CHECK(gen.toHits);
+        CHECK(gen.toSlide);
+        tap(1004, 242); // GROOVE
+        const auto before = gen;
+        const auto v = preview();
+        CHECK(v.groove);
+        CHECK(v.output.count() == 5);
+        CHECK(v.partMasks[0] == model::kGenRhythms[0].hits);
+        CHECK(v.stepTiming[0] == 0);
+        CHECK(v.liveSlide == 0);
+        tap(910, 180); // WRITE STEPS
+        REQUIRE(gen.woggle == 0);
+        CHECK(gen.groove);
+        for (std::size_t s = 0; s < 16; ++s)
+        {
+            const auto& c = pat.cells[0][s];
+            CHECK(v.output[s] == ! c.empty());
+            if (! c.empty())
+            {
+                CHECK(c.velocity == v.stepVel[s]);
+                CHECK(c.offset == std::lround(static_cast<double>(v.stepTiming[s]) / engine::seq::kGenDriftPerOffset));
+            }
+        }
+        REQUIRE(bus.undo());
+        CHECK(gen == before);
+    }
+
+    SECTION("FUNKY ROLL preserves old bursts until the first edit and undo restores the sound")
+    {
+        gen.burst = 42;
+        frame();
+        CHECK(preview().legacyBurst);
+        turn(Control::Knob4);
+        CHECK(gen.burst == 0);
+        CHECK(gen.roll == 43);
+        REQUIRE(bus.undo());
+        frame();
+        CHECK(gen.burst == 42);
+        CHECK(gen.roll == 0);
+        tap(1000, 476);
+        CHECK(gen.burst == 0);
+        CHECK(gen.roll == 50);
+        tap(1000, 476);
+        tap(1000, 476);
+        tap(1000, 476);
+        CHECK(gen.roll == 0);
+        CHECK(bound(4));
     }
 
     SECTION("Plain controls and hidden knobs")
@@ -358,21 +439,25 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         tap(470, 350);  // ECHO
         CHECK(gen.cell == 7);
         CHECK(gen.part == model::GenPart::Echo);
-        REQUIRE(shell.strip().model().columns[0].readOnly);
+        REQUIRE(shell.strip().model().columns[0].spec->label == "CELL");
         turn(Control::Knob1);
+        CHECK(gen.cell == 8);
         CHECK(gen.hits == initial.hits);
+        turn(Control::Knob1, -1);
         const auto rhythm = gen;
         tap(1170, 234);
         REQUIRE(bound(5));
         REQUIRE(bound(6));
         CHECK(gen == rhythm);
         turn(Control::Knob5);
+        turn(Control::Knob2);
         shift(true);
-        turn(Control::Knob3);
+        CHECK(shell.strip().model().columns[2].spec->label == "INPUT");
+        CHECK(shell.strip().model().columns[5].spec->label == "CLOCK");
         shift(false);
         const auto combined = gen;
         REQUIRE(gen.woggle > 0);
-        REQUIRE(gen.burst > 0);
+        REQUIRE(gen.roll > 0);
         tap(1170, 234);
         CHECK(gen == rhythm);
         CHECK_FALSE(bound(5));
@@ -386,13 +471,13 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         REQUIRE(bus.undo());
         frame();
         tap(530, 234);
-        CHECK_FALSE(bound(4));
+        CHECK(bound(4)); // Woggle alone puts FUNKY ROLL here
         CHECK(bound(5));
         CHECK(gen.cell == 0);
         CHECK(gen.part == model::GenPart::Body);
         CHECK(gen.seed == 1);
         CHECK(gen.woggle == combined.woggle);
-        CHECK(gen.burst == combined.burst);
+        CHECK(gen.roll == combined.roll);
         REQUIRE(bus.undo());
         CHECK(gen == combined);
     }
@@ -427,7 +512,7 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE exposes only the selected modules and k
         turn(Control::Selector, 3);
         shell.dispatch({Kind::Press, Control::SelectorPush, 1}, now += 40);
         frame();
-        CHECK_FALSE(bound(4));
+        CHECK(bound(4));
         CHECK(bound(5));
         CHECK_FALSE(bus.canUndo());
         tap(530, 234);
@@ -583,6 +668,33 @@ TEST_CASE_METHOD(GenerateArea, "STEP edits a generated burst from its displayed 
                       .values = &values,
                       .commands = [&](const gui::UiCommand& c) { return router.command(c); },
                       .views = [&](std::string_view key) { return router.view(key); }});
+    if (GENERATE(false, true)) // a speed turn starts at the generated rate on a held step
+    {
+        gen.roll = 100;
+        gen.hits = 16;
+        gen.seed = 3;
+        scene.tracks[0].seq.retriggerSpeed = 5;
+        const auto& step = *static_cast<const gui::screens::SequenceView*>(router.view("sequence"));
+        int target = 0;
+        for (int i = 1; i < 16; ++i)
+            if (step.cells[static_cast<std::size_t>(i)].retrigCount > 1)
+                target = i;
+        REQUIRE(target > 0);
+        const auto speed = step.cells[static_cast<std::size_t>(target)].retrigSpeed;
+        REQUIRE(speed != 5);
+        REQUIRE(shell.open("track.sequence"));
+        gui::DrawList frame;
+        shell.frame(frame, 1000);
+        shell.state().setStepKeyHeld(target + 1, true);
+        frame.clear();
+        shell.frame(frame, 1600);
+        CHECK(shell.strip().model().columns[2].value == speed);
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, 1700);
+        const auto* lock = pat.lock(target, 0, LockSlot::RetriggerSpeed);
+        REQUIRE(lock != nullptr);
+        CHECK(lock->value == params::spec(params::ParamId::SeqRetriggerSpeed).step(speed, 1, false));
+        return;
+    }
     gen.burst = 100;
     gen.hits = 2;
     gen.rate = 0;
@@ -836,4 +948,218 @@ TEST_CASE_METHOD(GenerateArea, "GENERATE labels live step routing without changi
     CHECK(preview().outputLabel() == "OUT");
     gen.enabled = false;
     CHECK(preview().outputLabel() == "PREVIEW");
+}
+
+TEST_CASE_METHOD(GenerateArea, "FUNKY ROLL preview agrees with STEP and WRITE STEPS", "[app][generative]")
+{
+    gen.hits = 16;
+    gen.roll = 100;
+    gen.seed = 3;
+    pat.setLock({11, 0, model::LockSlot::RetriggerCount, 1.0});
+    const auto v = preview();
+    const auto& step = *static_cast<const gui::screens::SequenceView*>(router.view("sequence"));
+    REQUIRE(v.rollCount > 0);
+    gen.enabled = false;
+    CHECK(preview().stepBurst == v.stepBurst);
+    gen.enabled = true;
+    CHECK(v.stepBurst[0] == 0);
+    CHECK(v.stepBurst[11] == 0);
+    REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+    int rolls = 0;
+    for (std::size_t i = 0; i < 16; ++i)
+    {
+        if (v.stepBurst[i] < 2)
+            continue;
+        ++rolls;
+        CHECK(step.cells[i].retrigCount == v.stepBurst[i]);
+        const auto* speed = pat.lock(static_cast<int>(i), 0, model::LockSlot::RetriggerSpeed);
+        REQUIRE(speed != nullptr);
+        CHECK(step.cells[i].retrigSpeed == speed->value);
+    }
+    CHECK(v.rollCount == rolls);
+    const int index = 0;
+    app::ModelParamSource values(bus, &index);
+    for (int s = 0; s < 16; ++s)
+    {
+        const auto* lock = pat.lock(s, 0, model::LockSlot::RetriggerSpeed);
+        if (! lock)
+            continue;
+        const auto written = *lock;
+        REQUIRE(written.rollShape != 0);
+        values.setLock("seq.retriggerSpeed", 0, s + 1, 5.0f);
+        REQUIRE(pat.lock(s, 0, model::LockSlot::RetriggerSpeed)->rollShape == 0);
+        REQUIRE(bus.undo());
+        CHECK(*pat.lock(s, 0, model::LockSlot::RetriggerSpeed) == written);
+        break;
+    }
+}
+
+TEST_CASE_METHOD(GenerateArea, "KIT links named generators, keeps manual choices and restores the original cells",
+                 "[app][generative][kit]")
+{
+    using namespace model::kit;
+    CHECK(identify("808 BD01.wav") == Kick);
+    CHECK(identify("808DeepKick02.wav") == Kick);
+    CHECK(identify("ClosedHH_11") == Closed);
+    CHECK(identify("KickLoop.wav") == Off);
+    CHECK(identify("SnareClap") == Off);
+    scene.tracks[0].playback.sample = "sha256:3bd728377";
+    CHECK(detect(bus.project(), scene.tracks[0]) == Off);
+    CHECK(identify("909_SD-2.aif") == Snare);
+    CHECK(identify("OH-2") == Open);
+    CHECK(identify("Open Hi Hat") == Open);
+    CHECK(identify("TR808_CH_12") == Closed);
+    CHECK(identify("HandClap_07") == Clap);
+    CHECK(identify("Dry_Shaker_15") == Shaker);
+    CHECK(identify("High Tom 7") == Tom);
+    CHECK(identify("Conga A") == Perc);
+    CHECK(identify("Kick Kit/CHORD 01.wav") == Off);
+    CHECK(identify("kick snare loop.wav") == Off);
+    CHECK(identify("808") == Off);
+    gen.cell = model::kGenCellRandom;
+    gen.roll = 45;
+    gen.groove = true;
+    scene.tracks[0].playback.sample = "808_CH.wav";
+    scene.tracks[1].playback.sample = "Open Hat.wav";
+    scene.tracks[1].seq.gen.enabled = true;
+    scene.tracks[2].playback.sample = "Kick.wav";
+    scene.tracks[3].playback.sample = "Keys.wav";
+    scene.tracks[3].seq.gen.enabled = true;
+    scene.tracks[4].playback.sample = "Snare.wav";
+    scene.tracks[4].seq.gen.enabled = true;
+    scene.tracks[4].seq.gen.kitRole = Tom;
+    const auto original = gen;
+    const auto steps = pat;
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 1, 0}));
+    CHECK(gen.kitRole == Auto);
+    CHECK(gen.cell == model::kGenCellRandom);
+    CHECK(scene.tracks[1].seq.gen.kitRole == Auto);
+    CHECK(scene.tracks[2].seq.gen.kitRole == Off);
+    CHECK(scene.tracks[3].seq.gen.kitRole == Off);
+    CHECK(scene.tracks[4].seq.gen.kitRole == Tom);
+    CHECK(preview().linked == 3);
+    CHECK(preview().roleName == "CLOSED HAT");
+    CHECK(preview().liveHits == 6);
+    CHECK_FALSE(preview().output[6]);
+    CHECK_FALSE(preview().output[14]);
+    REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+    CHECK(pat.cells[0][6].empty());
+    CHECK(pat.cells[0][14].empty());
+    CHECK_FALSE(pat.cells[0][2].empty());
+    REQUIRE(bus.undo());
+    CHECK(pat == steps);
+    REQUIRE(bus.undo());
+    CHECK(gen == original);
+    REQUIRE(bus.redo());
+    REQUIRE(router.command({"seq.gen.linkKit", 0, 0, 0}));
+    CHECK(gen == original);
+    CHECK(scene.tracks[4].seq.gen.kitRole == Off);
+    REQUIRE(bus.undo());
+    CHECK(scene.tracks[4].seq.gen.kitRole == Tom);
+}
+
+TEST_CASE_METHOD(GenerateArea, "Muted and probability-gated peers leave space in the preview and WRITE STEPS",
+                 "[app][generative][roll]")
+{
+    gen.hits = 16;
+    gen.groove = true;
+    gen.roll = 100;
+    gen.seed = 1;
+    pat.cells[1][3].trig = model::Trig::Full;
+    CHECK(preview().stepBurst[3] == 2);
+    scene.tracks[1].mute = true;
+    CHECK(preview().stepBurst[3] == 3);
+    scene.tracks[1].mute = false;
+    pat.trackSolos[0] = true;
+    CHECK(preview().stepBurst[3] == 3);
+    pat.trackSolos[0] = false;
+    scene.tracks[1].seq.probability = 0;
+    CHECK(preview().stepBurst[3] == 3);
+    pat.setLock({3, 1, model::LockSlot::Probability, 100.0});
+    CHECK(preview().stepBurst[3] == 2);
+    pat.setLock({3, 1, model::LockSlot::Condition, 2.0});
+    CHECK(preview().stepBurst[3] == 3);
+    REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+    const auto* lock = pat.lock(3, 0, model::LockSlot::RetriggerCount);
+    REQUIRE(lock != nullptr);
+    CHECK(lock->value == 3);
+}
+
+TEST_CASE_METHOD(GenerateArea, "KIT predicts and writes the response to a programmed drum without changing that drum",
+                 "[app][generative][kit]")
+{
+    gen.kitRole = model::kit::Perc;
+    gen.roll = 0;
+    auto& drum = scene.tracks[1];
+    drum.playback.sample = "Rim_01.wav";
+    for (const int step : {3, 6})
+        pat.cells[1][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+    const auto before = pat;
+    CHECK(preview().kitPeers);
+    CHECK_FALSE(preview().kitVaries);
+    CHECK(preview().output[2]); // pickup
+    CHECK_FALSE(preview().output[3]);
+    CHECK_FALSE(preview().output[6]);
+    CHECK(preview().output[7]); // answer
+    CHECK(preview().stepVel[7] < preview().stepVel[11]);
+    drum.mute = true;
+    CHECK_FALSE(preview().output[2]);
+    CHECK(preview().output[3]);
+    CHECK(preview().output[6]);
+    CHECK_FALSE(preview().output[7]);
+    drum.mute = false;
+    drum.seq.probability = 50;
+    CHECK(preview().kitVaries);
+    pat.trackMutes[1] = true;
+    CHECK_FALSE(preview().kitVaries);
+    pat.trackMutes[1] = false;
+    drum.seq.probability = 100;
+    pat.loops.length[1] = 5;
+    CHECK(preview().kitVaries);
+    pat.loops.reset = model::PhaseReset::Pattern;
+    CHECK_FALSE(preview().kitVaries);
+    pat.loops = before.loops;
+    drum.seq.probability = 0;
+    CHECK_FALSE(preview().output[2]);
+    CHECK(preview().output[3]);
+    drum.seq.probability = 100;
+    pat.trackSolos[0] = true;
+    CHECK(preview().output[6]);
+    pat.trackSolos[0] = false;
+    const auto expected = preview().output;
+    REQUIRE(router.command({"seq.gen.print", 0, 0, 0}));
+    for (std::size_t i = 0; i < 16; ++i)
+        CHECK(!pat.cells[0][i].empty() == expected[i]);
+    CHECK(pat.cells[1] == before.cells[1]);
+    CHECK(preview().output == expected);
+    CHECK_FALSE(router.command({"seq.gen.print", 0, 0, 0})); // the printed answers still play
+    REQUIRE(bus.undo());
+    CHECK(pat == before);
+}
+
+TEST_CASE_METHOD(GenerateArea, "KIT honours existing notes, locks, GATE and linked cover conditions",
+                 "[app][generative][kit]")
+{
+    gen.kitRole = model::kit::Clap;
+    scene.tracks[1].seq.gen.enabled = true;
+    scene.tracks[1].seq.gen.kitRole = model::kit::Snare;
+    CHECK_FALSE(preview().output[4]);
+    scene.tracks[1].seq.probability = 0;
+    CHECK(preview().output[4]);
+    pat.setLock({4, 1, model::LockSlot::Probability, 100});
+    CHECK_FALSE(preview().output[4]);
+    pat.setLock({4, 1, model::LockSlot::Condition, 2});
+    CHECK(preview().output[4]);
+    pat.setLock({4, 0, model::LockSlot::Probability, 0});
+    CHECK_FALSE(preview().output[4]);
+    gen.route = model::GenRoute::Gate;
+    CHECK(preview().output.none());
+    gen.route = model::GenRoute::Add;
+    pat.cells[0][7].trig = model::Trig::Full;
+    pat.cells[0][7].velocity = 91;
+    pat.cells[1][7].trig = model::Trig::Full;
+    scene.tracks[1].seq.gen.enabled = false;
+    CHECK(preview().output[7]);
+    CHECK(preview().stepVel[7] == 91);
+    CHECK_FALSE(preview().added[7]);
 }

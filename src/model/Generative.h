@@ -103,6 +103,15 @@ constexpr const GenRhythm* genRhythm(int cell) noexcept
                                                                      : nullptr;
 }
 
+// Saved KIT choices. Auto is resolved from the assigned sample on the message thread.
+namespace kit
+{
+enum Role : std::uint8_t { Off, Auto, Kick, Snare, Clap, Closed, Open, Shaker, Perc, Tom, Count };
+inline constexpr std::array<std::string_view, Count> names{
+    "OFF", "AUTO", "KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT", "SHAKER", "PERC", "TOM"};
+constexpr Role checked(int value) noexcept { return value > Off && value < Count ? static_cast<Role>(value) : Off; }
+} // namespace kit
+
 struct GenerativeSettings
 {
     bool enabled = false;
@@ -114,7 +123,7 @@ struct GenerativeSettings
     int rate = 3;     // 0–5: 1/16, 1/8, 1/4, 1 bar, 2 bars, 4 bars
     int smooth = 35;  // 0–100, slew between chaos samples (0 = a hard step)
     int disturb = 30; // 0–100, mix toward a second random kick
-    int burst = 0;    // 0–100, retriggers on hits the generator itself adds
+    int burst = 0;    // legacy clock bursts, preserved until FUNKY ROLL is edited
     GenRoute route = GenRoute::Play;
     int seed = 0; // 0 = one chaos stream shared by every track, new each PLAY; 1–16 = a private stream that repeats
     int cell = kGenCellEuclid; // 0 EUCLID, 1… a rhythm of kGenRhythms, kGenCellRandom = RANDOM
@@ -130,6 +139,10 @@ struct GenerativeSettings
     // CLOCK: SYNC (every project saved before it) clocks the woggle at RATE; FREE at FREE RATE, in Hz.
     GenClockMode clock = GenClockMode::Sync;
     int freeRate = kGenFreeRateDefault; // index of kGenFreeHz
+    // GROOVE keeps the cell intact. PATCH (false) recalls the saved HITS, ROTATE and SLIDE connections.
+    bool groove = false;
+    int roll = 0; // 0–100, seeded fills on generated notes
+    int kitRole = kit::Off; // a role masks the manual cell until switched off
     Unknown unknown {};
     friend bool operator==(const GenerativeSettings&, const GenerativeSettings&) = default;
 };

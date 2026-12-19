@@ -281,7 +281,7 @@ TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it
     CHECK(report.warnings.empty());
 }
 
-TEST_CASE("model codec: GENERATE CLOCK and FREE RATE save as tags 20 and 21, and older projects load as SYNC",
+TEST_CASE("model codec: GENERATE saves CLOCK, FREE RATE and GROOVE and keeps older projects on SYNC and PATCH",
           "[services][codec][generative]")
 {
     DecodeReport report;
@@ -292,6 +292,15 @@ TEST_CASE("model codec: GENERATE CLOCK and FREE RATE save as tags 20 and 21, and
     fromCbor(old, gen, report);
     CHECK(gen.drift == 40);
     CHECK(gen.clock == model::GenClockMode::Sync);
+    CHECK_FALSE(gen.groove);
+    CHECK(gen.roll == 0);
+    CHECK(gen.kitRole == model::kit::Off);
+    model::StepLock roll{7, 0, model::LockSlot::RetriggerSpeed, 2, model::LockChange::Revert};
+    CHECK(toCbor(roll).find(6) == nullptr);
+    roll.rollShape = 5;
+    model::StepLock restored;
+    fromCbor(toCbor(roll), restored, report);
+    CHECK(restored == roll);
     CHECK(gen.freeRate == model::kGenFreeRateDefault);
 
     model::SequencerSettings seq;
@@ -300,9 +309,18 @@ TEST_CASE("model codec: GENERATE CLOCK and FREE RATE save as tags 20 and 21, and
     CHECK(toCbor(seq).find(7)->find(21) == nullptr);
     seq.gen.clock = model::GenClockMode::Free;
     seq.gen.freeRate = 17;
+    CHECK(toCbor(seq).find(7)->find(22) == nullptr);
+    CHECK(toCbor(seq).find(7)->find(23) == nullptr);
+    seq.gen.groove = true;
+    seq.gen.roll = 75;
+    seq.gen.kitRole = model::kit::Auto;
+    seq.gen.toSlide = true;
     const auto saved = toCbor(seq);
     REQUIRE(saved.find(7)->find(20) != nullptr);
     REQUIRE(saved.find(7)->find(21) != nullptr);
+    REQUIRE(saved.find(7)->find(22) != nullptr);
+    REQUIRE(saved.find(7)->find(23) != nullptr);
+    REQUIRE(saved.find(7)->find(24) != nullptr);
     model::SequencerSettings copy;
     fromCbor(saved, copy, report);
     CHECK(copy == seq);

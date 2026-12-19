@@ -16,6 +16,7 @@
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
 //   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
+//   sequencer_generate_groove  16 Zularic GHOST tracks, GROOVE and FUNKY ROLL on the two fastest grids
 //   sequencer_generate_slide   the same with WOGGLE patched to SLIDE FREE as well: every step looks 8 steps either way
 //                              for the hits that land on it, and is decided before the block places it
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
@@ -193,7 +194,7 @@ enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
-                    int slide = -1) // −1 WOGGLE moves HITS and ROTATE only; else SLIDE too, model::GenSlide
+                    int slide = -1, bool groove = false) // slide >= 0 patches SLIDE as well, model::GenSlide
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -264,6 +265,14 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         g.length = 0; // follow the full eight-bar pattern
         g.rate = 0;
         g.woggle = 80;
+        if (groove)
+        {
+            g.groove = true;
+            g.roll = 85;
+            g.dest |= engine::seq::kGenToSlide;
+            g.woggle = 100;
+            g.part = static_cast<std::uint8_t>(model::GenPart::Ghost);
+        }
         if (slide >= 0)
         {
             g.dest = engine::seq::kGenToHits | engine::seq::kGenToRotate | engine::seq::kGenToSlide;
@@ -483,6 +492,11 @@ BENCH(sequencer_generate_main, 18000)
 BENCH(sequencer_generate_euclid, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid);
+}
+
+BENCH(sequencer_generate_groove, 18000)
+{
+    sequencerBench(state, true, false, 1, Conditions::Off, 0, false, -1, true);
 }
 
 BENCH(sequencer_generate_slide, 18000)

@@ -844,6 +844,15 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (v >= 0 && v < static_cast<int>(params::ParamId::Count_))
                 e.motion().setTaken(m.a, static_cast<params::ParamId>(v), m.flag);
             break;
+        case ControlId::KitSampleRole:
+        {
+            auto g = e.sequencer().generative(m.a, m.b);
+            g.sampleRole = model::kit::checked(v);
+            if (m.flag)
+                g.role = g.sampleRole;
+            e.sequencer().setGenerative(m.a, m.b, g);
+            break;
+        }
         case ControlId::PatternMasks: e.setPatternMask(m.a, m.b, m.flag, static_cast<std::uint16_t>(v)); break;
         case ControlId::StopCutsLoops: e.setStopCutsLoops(m.flag); break;
         case ControlId::StopCutsRepeat: e.setStopCutsRepeat(m.flag); break;

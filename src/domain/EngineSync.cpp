@@ -7,6 +7,7 @@
 #include "engine/bridge/TrackExchange.h"
 #include "engine/mod/MotionPlayer.h"
 #include "engine/scene/SceneImage.h"
+#include "model/GenerateKit.h"
 #include "engine/seq/ArrangementPlan.h"
 #include "engine/seq/ChainPlan.h"
 #include "engine/seq/PatternData.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bitset>
 #include <memory>
 
@@ -103,7 +105,11 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
             .tracks[static_cast<std::size_t>(c.scope.track.value())]
             .isFrozen())
         return; // the track's scene image plays its print with its own value; the model keeps this one for a thaw
-    if (bridge_.setParam(c.id, c.scope, static_cast<float>(*v)))
+    const auto value = c.id == params::ParamId::SeqGenKit ?
+        static_cast<float>(model::kit::resolve(project, project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
+                                                              .tracks[static_cast<std::size_t>(c.scope.track.value())]))
+        : static_cast<float>(*v);
+    if (bridge_.setParam(c.id, c.scope, value))
         ++stats_.params;
     else
         ++stats_.failed;
@@ -392,7 +398,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
     // Structural changes: each scene image / pattern once per set, however many changes name it.
     std::uint16_t scenes = 0, samplesAll = 0;
     std::array<std::uint64_t, base::kScenes> patterns {}, motions {}, masks {};
-    std::array<std::uint16_t, base::kScenes> sampleTracks {};
+    std::array<std::uint16_t, base::kScenes> sampleTracks {}, roleTracks {};
     std::array<std::bitset<engine::fxbank::kFxSlots>, base::kScenes> fxSlots {};
     static_assert(base::kPatterns <= 8 * sizeof(std::uint64_t) && base::kTracks <= 8 * sizeof(std::uint16_t) &&
                   base::kScenes <= 8 * sizeof(std::uint16_t));
@@ -401,6 +407,7 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
         {
             const auto s = static_cast<std::size_t>(change.scope.scene.value());
             const auto t = static_cast<std::size_t>(change.scope.track.value());
+            roleTracks[s] |= static_cast<std::uint16_t>(1u << t);
             if (project.scenes[s].tracks[t].plugin.frozen)
             {
                 scenes |= static_cast<std::uint16_t>(1u << s);
@@ -511,6 +518,21 @@ void EngineSync::apply(const edit::ChangeSet& changes, const model::Project& pro
                     installPattern(project, s, p);
             if (const auto mask = motions[static_cast<std::size_t>(s)]; mask != 0)
                 installMotion(project, s, mask);
+        }
+        // Sample swaps and pool changes can change a linked role even without a sample loader.
+        if (! covered && !(scenes & (1u << s)))
+        {
+            const auto si = static_cast<std::size_t>(s);
+            unsigned changed = (samplesAll & (1u << s)) ? 0xffffu : (sampleTracks[si] | roleTracks[si]);
+            for (; changed != 0; changed &= changed - 1)
+            {
+                const int t = std::countr_zero(changed);
+                const auto& track = project.scenes[si].tracks[static_cast<std::size_t>(t)];
+                if (! bridge_.control(engine::bridge::ControlId::KitSampleRole,
+                                      static_cast<float>(model::kit::detect(project, track)),
+                                      track.seq.gen.kitRole == model::kit::Auto, s, t))
+                    ++stats_.failed;
+            }
         }
         if (! sampleHook_)
             continue;

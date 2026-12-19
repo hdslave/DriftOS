@@ -26,6 +26,7 @@ std::int64_t RetriggerScheduler::onStep(const notes::NoteEvent& step, RetrigSpec
     p.next = 1;
     p.count = static_cast<std::uint8_t>(count);
     p.velocity = step.velocity;
+    p.rollShape = base::retrig::strokes(step.rollShape) == count ? step.rollShape : 0;
     p.semitones = step.semitones;
     p.key = step.key;
     p.kind = step.kind;

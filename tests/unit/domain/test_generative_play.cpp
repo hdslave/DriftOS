@@ -2,6 +2,7 @@
 // hit on a PARAM step sounds, the CELL rhythms and RANDOM, and the chaos details the first tests left open.
 #include "unit/engine/SeqRig.h"
 
+#include "domain/GenerateContext.h"
 #include "domain/StepEdits.h"
 #include "edit/CommandBus.h"
 #include "engine/seq/Generative.h"
@@ -614,4 +615,218 @@ TEST_CASE("GENERATE TO STEPS bakes DRIFT into each step's OFF SET, to the neares
             if (! slide) // a second WRITE STEPS adds nothing (FREE SLIDE stays live and prints again, as before DRIFT)
                 CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 0);
         }
+}
+
+TEST_CASE("GROOVE prints one cycle at the live FREE tempo with no second timing shift", "[domain][generative][groove]")
+{
+    edit::CommandBus bus;
+    auto& project = const_cast<model::Project&>(bus.project());
+    project.settings.tempo = 85.0;
+    auto& scene = project.scenes[0];
+    auto& p = scene.patterns[0];
+    p.length = 16;
+    p.cells[0][3].trig = model::Trig::Full;
+    p.cells[0][3].velocity = 61;
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = gen.groove = gen.toSlide = true;
+    gen.woggle = 100;
+    gen.cell = 1;
+    gen.drift = 7;
+    gen.clock = model::GenClockMode::Free;
+    gen.freeRate = 14;
+    gen.seed = 7;
+    const auto original = gen;
+    const auto spec = engine::seq::specFrom(gen, 120.0);
+    const auto live = heard(p, spec, 3.75);
+    REQUIRE(live.size() == 5);
+    REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}, 16, 120.0) > 0);
+    CHECK(gen.woggle == 0);
+    CHECK(gen.drift == 0);
+    CHECK(gen.groove);
+    CHECK(gen.toSlide);
+    CHECK(p.cells[0][3].velocity == 61);
+    const auto baked = heard(p, engine::seq::specFrom(gen), 3.75);
+    REQUIRE(baked.size() == live.size());
+    for (std::size_t i = 0; i < live.size(); ++i)
+    {
+        CHECK(std::abs(std::get<0>(baked[i]) - std::get<0>(live[i])) <= frameOf(0.25 / 96.0) + 1);
+        CHECK(std::get<1>(baked[i]) == std::get<1>(live[i]));
+    }
+    CHECK(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}, 16, 120.0) == 0);
+    REQUIRE(bus.undo());
+    CHECK(gen == original);
+    CHECK(p.cells[0][0].empty());
+}
+
+TEST_CASE("FUNKY ROLL prints the sounding counts and rates and respects manual overrides", "[domain][generative]")
+{
+    using model::LockSlot;
+    for (const auto rate : {model::TrackRate::Sixteenth, model::TrackRate::ThirtySecond})
+    {
+        edit::CommandBus bus;
+        auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
+        auto& p = scene.patterns[0];
+        p.length = 16;
+        p.loops.rate[0] = rate;
+        auto& gen = scene.tracks[0].seq.gen;
+        gen.enabled = gen.groove = true;
+        gen.hits = 16;
+        gen.seed = 3;
+        gen.roll = 100;
+        p.cells[0][3].trig = model::Trig::Param;
+        p.cells[0][7].retrig = 1;
+        p.setLock({11, 0, LockSlot::RetriggerCount, 2.0});
+        p.setLock({15, 0, LockSlot::RetriggerSpeed, 6.0});
+        const auto spec = engine::seq::specFrom(gen);
+        const double end = 16 * model::trackloop::quartersPerStep(rate) - 0.01;
+        const auto live = heard(p, spec, end);
+        REQUIRE(count(live, NoteSource::Retrigger) > 1);
+        REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 16);
+        CHECK(heard(p, {}, end) == live);
+        CHECK(p.lock(7, 0, LockSlot::RetriggerCount) == nullptr);
+        CHECK(p.lock(7, 0, LockSlot::RetriggerSpeed) == nullptr);
+        CHECK(p.lock(11, 0, LockSlot::RetriggerSpeed) == nullptr);
+        CHECK(p.lock(11, 0, LockSlot::RetriggerCount)->value == 2.0);
+        CHECK(p.lock(15, 0, LockSlot::RetriggerSpeed)->value == 6.0);
+        REQUIRE(bus.undo());
+        CHECK(heard(p, engine::seq::specFrom(gen), end) == live);
+    }
+}
+
+TEST_CASE("FUNKY ROLL phrases around other parts and keeps its articulation when printed", "[domain][generative][roll]")
+{
+    namespace rt = base::retrig;
+    using model::LockSlot;
+    edit::CommandBus bus;
+    auto& project = const_cast<model::Project&>(bus.project());
+    auto& scene = project.scenes[0];
+    auto& pat = scene.patterns[0];
+    pat.length = 16;
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = gen.groove = true;
+    gen.hits = 16;
+    gen.seed = 1;
+    gen.roll = 100;
+    const auto at = [&](int phase) {
+        const domain::GenerateContext kit(project, {0, 0, 0}, 120);
+        const auto parts = kit.rolls({.starts = 1}, {phase * 24}, 16, phase);
+        return decide(engine::seq::specFrom(gen), false, phase, 16, engine::seq::GenClock{phase * 24}, 0, 1, nullptr, parts);
+    };
+    // A busy sixteenth rhythm gets one reply in each beat. Leave room for the backbeat.
+    CHECK(at(0).ratchet == 0);
+    CHECK(at(2).ratchet == 0);
+    CHECK(at(3).rollShape == rt::Pickup);
+    CHECK(at(6).ratchet >= 2);
+    CHECK(at(7).ratchet == 0);
+    pat.cells[1][3].trig = model::Trig::Full;
+    pat.cells[1][4].trig = model::Trig::Full;
+    CHECK(at(3).rollShape == rt::Ghost);
+    CHECK(at(3).rollSpeed == 3);
+    pat.loops.rate[1] = model::TrackRate::Eighth;
+    CHECK(at(3).rollShape == rt::Pickup);
+    pat.loops.rate[1] = model::TrackRate::Sixteenth;
+    project.settings.swing = model::musictime::kMaxSwing;
+    CHECK(at(3).rollSpeed != 3);
+    project.settings.swing = 0;
+    const auto live = heard(pat, engine::seq::specFrom(gen), 3.99);
+    REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.starts = 1}) == 16);
+    const auto* speed = pat.lock(3, 0, LockSlot::RetriggerSpeed);
+    REQUIRE(speed != nullptr);
+    CHECK(speed->rollShape == rt::Ghost);
+    CHECK(heard(pat, {}, 3.99) == live);
+    REQUIRE(bus.undo());
+    CHECK(heard(pat, engine::seq::specFrom(gen), 3.99) == live);
+}
+
+TEST_CASE("Linked SON and GHOST share the counts as FUNKY ROLL rises", "[domain][generative][roll]")
+{
+    edit::CommandBus bus;
+    auto& project = const_cast<model::Project&>(bus.project());
+    auto& scene = project.scenes[0];
+    scene.patterns[0].length = 16;
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& gen = scene.tracks[static_cast<std::size_t>(i)].seq.gen;
+        gen.enabled = gen.groove = true;
+        gen.seed = 1;
+        gen.cell = i == 0 ? 11 : i == 1 ? 12 : 1;
+        gen.part = i == 3 ? model::GenPart::Ghost : model::GenPart::Body;
+        gen.woggle = i < 2 ? 0 : 45;
+        gen.rate = 2;
+    }
+    int previous = 0;
+    for (const int amount : {25, 45, 65, 85, 100})
+    {
+        scene.tracks[2].seq.gen.roll = scene.tracks[3].seq.gen.roll = amount;
+        int repeats = 0;
+        for (int beat = 0; beat < 16; ++beat)
+        {
+            int rolled = 0;
+            for (int i = 0; i < 4; ++i)
+                for (const int t : {2, 3})
+                {
+                    const int k = beat * 4 + i;
+                    const domain::GenerateContext kit(project, {0, 0, t}, 120);
+                    const auto parts = kit.rolls({.starts = 1}, {k * 24}, 16, k % 16);
+                    const auto spec = engine::seq::specFrom(scene.tracks[static_cast<std::size_t>(t)].seq.gen);
+                    const auto d = decide(spec, false, k % 16, 16, engine::seq::GenClock{k * 24}, 0, 1, nullptr, parts);
+                    if (d.ratchet < 2)
+                        continue;
+                    CHECK(i > 0);
+                    if (d.ratchet == 4)
+                        CHECK(k % 32 == 31);
+                    ++rolled;
+                    repeats += d.ratchet - 1;
+                }
+            CHECK(rolled <= 1);
+        }
+        CHECK(repeats > previous);
+        previous = repeats;
+    }
+}
+
+TEST_CASE("FUNKY ROLL follows swing across odd track loops in playback and WRITE STEPS", "[domain][generative][roll]")
+{
+    edit::CommandBus bus;
+    auto& project = const_cast<model::Project&>(bus.project());
+    project.settings.swing = model::musictime::kMaxSwing;
+    auto& scene = project.scenes[0];
+    auto& pat = scene.patterns[0];
+    pat.length = 16;
+    pat.loops.length[0] = 9;
+    pat.loops.reset = model::PhaseReset::Free;
+    auto& gen = scene.tracks[0].seq.gen;
+    gen.enabled = gen.groove = true;
+    gen.hits = 16;
+    gen.seed = 4;
+    gen.roll = 100;
+
+    // On pass two, loop step 6 lands on grid point 15. Only a quarter step remains before point 16.
+    Rig rig;
+    engine::seq::PerfStage perf;
+    perf.setSequencer(&rig.seq);
+    rig.perf = &perf;
+    rig.setPattern(0, 0, pat);
+    rig.seq.setGenerative(0, 0, engine::seq::specFrom(gen));
+    rig.seq.setSwing(project.settings.swing);
+    rig.clock.play();
+    rig.runUntilPpq(4.1);
+    const auto before = frameOf(15.75 * 0.25);
+    const auto end = frameOf(4.0);
+    std::vector<std::int64_t> repeats;
+    for (const auto& h : rig.of(NoteKind::On, 0))
+        if (h.frame > before && h.frame < end)
+            repeats.push_back(h.frame);
+    REQUIRE(repeats.size() == 2);
+    REQUIRE(domain::writeGenerative(bus, {0, 0, 0}, {.heard = 3.95, .starts = 1}) == 9);
+    const auto* speed = pat.lock(6, 0, model::LockSlot::RetriggerSpeed);
+    REQUIRE(speed != nullptr);
+    REQUIRE(speed->rollShape == base::retrig::Answer);
+    const double divisor = base::retrig::divisor(static_cast<int>(speed->value));
+    for (int k = 1; k <= 2; ++k)
+    {
+        const auto stroke = base::retrig::stroke(speed->rollShape, k);
+        const auto offset = std::llround(0.25 * 22050.0 * stroke.time / (100 * divisor));
+        CHECK(repeats[static_cast<std::size_t>(k - 1)] == before + offset);
+    }
 }
