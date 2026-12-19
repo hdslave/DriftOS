@@ -41,6 +41,7 @@ struct SequenceView : SequenceControls
     // (bit s = step s holds one), so CLEAR still counts those.
     bool generative = false;
     std::string_view genCell = "EUCLID";
+    bool genGroove = false;
     int genHits = 4, genLength = 16, genPart = 0, genRoute = 0, genWoggle = 0, genBurst = 0;
     base::StepMask programmed {};
     base::StepMask stepOffsets{}; // QUANTIZE clears step offsets, never the track default

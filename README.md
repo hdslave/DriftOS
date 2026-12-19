@@ -60,6 +60,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   insert controls the board and flags a missing send/return loop.
 - **STEREO IMAGER, FREQ SHIFTER and RESONATOR** from freesp16 are available in any rack device, SEND and MASTER with
   factory presets. The shifter and resonator are also available in XY FX.
+- **XY FX → MARBLE** lets you flick the point across the pad. It bounces off the edges and slows as the effect
+  fades over **RELEASE**. Touch again to catch it. The button splits to reveal **GRAVITY**. Turn it on to throw
+  in an arc, or lift a still finger to drop the ball and watch it bounce off the bottom. Turn on **HOLD** before
+  a throw to sustain the bounce, then switch HOLD off to start the fade. Switching MARBLE off resets GRAVITY.
+  Both start off each session.
+  If RELEASE is at its 10 ms minimum, MARBLE temporarily uses 1.50 s. Turn the RELEASE knob to save a different time.
 - **XY FX → TRACKS** lets you tap pads to process a group together. The first tap from **FULL MIX** picks just
   that track. Tap more to add or remove them, then press **DONE** to play the pad. **XFADER A** and **XFADER B**
   follow the playing pattern’s groups without moving the fader. Tap **BYPASS** to hear the dry mix. Tap it again
@@ -284,23 +290,54 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Euclidean rhythm of four hits in 16 steps. Turn knobs 1–3, or tap minus and plus, for HITS, LENGTH and ROTATE; a
   LENGTH of 0 follows the track's loop, and tapping the ring sets the rotation. Tap GEN OFF or the ring's centre to
   hear it. PLAY uses the generated rhythm, GATE plays only the stored steps it hits, and ADD fills the gaps between
-  them: change the route on screen, or with SHIFT + knob 4 while WOGGLE is closed. **+ ZULARIC** opens a library of traditional timelines
+  them. Tap PLAY, GATE or ADD on screen. **+ ZULARIC** opens a library of traditional timelines
   (SON, RUMBA, BOSSA, BEMBE and more) and dance figures (TRESILLO, FOUR FLOOR, BACKBEAT and more), or RANDOM, which
-  gives each step a chance of HITS in LENGTH. Change CELL with the arrows or SHIFT + knob 6, and turn knob 4 for
-  BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. **+ WOGGLE CLOCK MOD** moves the hit count, rotation
-  and velocity on a second clock: knob 5 sets WOGGLE and knob 6 the clock, from 1/16 to 4 bars. Tap the clock line
+  gives each step a chance of HITS in LENGTH. Change CELL with the arrows or knob 1, and turn knob 4 for
+  BODY, ECHO (half a cycle later), GHOST (the rests) or HALF. Open **+ WOGGLE CLOCK MOD** and choose **GROOVE**
+  to keep the rhythm. Try SON, knob 5 at 45%, knob 6 at 1/4 and SEED 01. Knob 5 fades in accents on generated hits
+  and small timing shifts together. GROOVE leaves the start of each cell on time and lets weaker notes move by up to
+  1/8 of a track step. Programmed notes keep their velocity and, in ADD, their timing. VEL, EARLY and LATE show
+  the preview's velocity range and largest shifts as percentages of a step. Tap **LIBRARY** to try another rhythm
+  while Woggle plays. **HITS REPEAT** means the same steps play even if rolls, accents or timing vary.
+  **HITS CAN CHANGE** shows when the pattern can change between passes and tells you why. RANDOM still
+  redraws hits in GROOVE. Choose **PATCH** to return to the saved connections. Existing projects start on PATCH.
+  To play together, enable GENERATE on several tracks, tap **KIT**, then **LINK ACTIVE GEN**. AUTO assigns
+  parts by sample name. Try BODY with GROOVE. Leave your programmed drums as they are, even with GENERATE
+  off. A clap can catch a skipped snare, closed hats cover a muted open hat and percussion can move to a
+  quieter subdivision. **HITS CAN CHANGE** warns when another track can vary the part. The first two
+  drums with the same role get different parts. Use knob 1 to choose a role for an unfamiliar sample or
+  override AUTO. **LIBRARY** keeps all fourteen Zularic rhythms, EUCLID and RANDOM available while linked.
+  Choose **USE ROLE BEAT** to hear the suggested part again. OFF removes the role from one track.
+  **UNLINK ALL** clears the scene's roles in one undoable edit.
+  Tap **PERFORM** for PART, KIT, PHRASE, PATCH and JAM. In PART the six knobs control CELL, FUNKY ROLL,
+  ACTIVITY, POCKET, WOGGLE and RATE. SHIFT gives ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK.
+  Try **LISTEN** on a drum that has programmed steps and choose ANSWER. **CATCH BAR** repeats the last full
+  sequenced bar with its rolls until RELEASE. [Open the eight-track listening lab](docs/quest/generator.html)
+  from an extracted checkout or see the [Quest walkthrough](docs/quest/README.md#generate-in-depth).
+  Turn **FUNKY ROLL** on knob 2 with a named rhythm, or knob 4 with Woggle alone. Tap its tile for 25% steps.
+  Start at 25% for quiet doubles. At 45–65% the part answers on offbeats. Above 75% listen for a four-stroke
+  pickup at the end of the phrase. The roll leaves the first pulse clear on multi-step cells. It reads nearby
+  programmed and generated hits. With a linked kit, even different rates and loop lengths contribute where
+  their steps line up. Otherwise the rates and lengths must match. Live mutes, solos, conditions and track
+  or step probability decide which hits count. The roll shortens around busy beats and swing. Muting
+  the rolling track cancels pending roll taps. Old BURST settings play as saved until you edit FUNKY ROLL.
+  Knob 6 sets the clock from 1/16 to 4 bars. Tap the clock line
   under SEED to switch it from SYNC to FREE: knob 6 then sets FREE RATE, 0.05 to 20 Hz, which runs against the bar
   and keeps its speed in seconds when the tempo changes; the line reads FREE 1.00 Hz. Tap the jacks beside
-  its scope to patch WOGGLE to HITS, ROTATE and SLIDE in any mix. ROTATE turns the whole cell; SLIDE moves each hit
+  the scope in PATCH to move HITS, ROTATE and SLIDE in any mix. Presets show PRESET COUNT. In PATCH even a little
+  WOGGLE uses the full velocity range of 40–127 on generated notes. ROTATE turns the whole cell. SLIDE moves each hit
   from its own step, by whole steps (GRID) or off the grid in 1/48 steps (FREE). Tap INPUT to feed them the WOGGLED
-  (unstepped) value or the STEPPED one; velocity follows the same input. Hold SHIFT for
-  SMOOTH, DISTURB and BURST on knobs 1–3; BURST adds repeats to hits the generator adds. SHIFT + knob 4 sets DRIFT,
+  value or the STEPPED one. Velocity follows the same input. With a named rhythm and Woggle, hold SHIFT for
+  SMOOTH, DISTURB, INPUT, DRIFT, SEED and CLOCK. With the library open on EUCLID or RANDOM, knob 2 sets HITS,
+  SHIFT + 3 sets FUNKY ROLL and SHIFT + 6 sets LENGTH. The INPUT and CLOCK tiles stay available on the panel.
+  SHIFT + knob 4 sets DRIFT,
   which times every step that plays by the woggle's voltage at that moment, up to half a step early or late at 100%,
   even with WOGGLE at zero. The voltage never sits still: at each clock it heads for the new sample, overshoots a
   little and settles, so the timing keeps moving between clocks. SMOOTH sets how fast it settles (near 0 it jumps
   almost straight to each sample; near 100 it is still moving when the next clock comes), and the scope draws it as
-  the DRIFT trace. It leaves the rhythm alone, and repeats from BURST move with their note. WRITE STEPS
-  prints the drift into the steps' OFFSET (within its range) and sets DRIFT to 0, so it is not heard twice.
+  the DRIFT trace. It leaves the rhythm alone, and rolls move with their note. WRITE STEPS saves the roll count, speed and accents,
+  prints the timing into each step's OFFSET within its range and resets DRIFT. In GROOVE it also resets WOGGLE
+  so the timing is only applied once. DRIFT and FUNKY ROLL work in both modes.
   SHIFT + knob 5 sets SEED.
   At LINK (0) the tracks share one stream that is drawn again on every PLAY. SEED 1–16 gives the track its own
   stream, which plays the same from every PLAY at the same place, after a reload and in RENDER AUDIO.
@@ -415,18 +452,21 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   resolution: a 24-bit or float sample stays one.
 - **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
   pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
-- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that ends at the next PATTERN
-  QUANTIZE boundary instead of starting there, so a phrase can be kept after it happened. LIVE SAMPLING keeps its
-  input from when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC; the
-  part of a take from before that is silent. The ring view draws every pending take where PATTERN QUANTIZE will put
-  it, with a RETRO tag while RETRO is on. Quantized RETRO follows both ends of the phrase across internal tempo
-  changes. A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER
-  TEMPO, as the stock unit gives a LOOP sample), its BPM in a `.wav.dat` beside the WAV. LOOP AFTER REC plays it as
+- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 8 BARS,
+  REC takes the latest completed window shown in the ring view. The window advances on each bar line for 1, 2 and
+  4 BARS, and on each beat for shorter lengths. With fresh input history, REC can arm for the first available
+  bar or beat. At 8 BARS, the window ends at the next PATTERN QUANTIZE boundary. LIVE SAMPLING buffers input from
+  when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC. Any earlier
+  part of the window is silent. Quantized RETRO follows both ends of the phrase across internal tempo changes.
+  A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER TEMPO),
+  with its BPM in a `.wav.dat` beside the WAV. LOOP AFTER REC plays it as
   recorded at its own tempo. When the tempo moves away (or back), the loop plays on until its next pass in the bars,
-  then starts again there, stretched (or as recorded), so its phrase stays where it was. A stretched loop follows
-  later tempo changes through TIME STRETCH, and OVERDUB waits until the tempo is the take's again. A followed clock's
-  tempo moves all the time, so there the loop plays stretched. With quantization OFF, a steering clock, or missing
-  timing history, the length uses the tempo at the end of the take. A length over 64 seconds is halved until it fits.
+  then starts again there, stretched (or as recorded), so its phrase stays where it was. A PLAY-key pause fades the
+  loop. A MIDI Stop can leave it sounding. Continue resumes at the loop's position in the phrase and plays the
+  whole loop again from its next pass. A stretched loop follows later tempo changes through TIME STRETCH.
+  OVERDUB waits until the tempo is the take's again. A followed clock's tempo moves all the time, so the loop
+  plays stretched. With a steering clock or missing timing history, the length uses the tempo at the end of
+  the take. An 8-bar take with PATTERN QUANTIZE OFF uses that tempo too. A length over 64 seconds is halved until it fits.
   Changing SOURCE, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
@@ -654,8 +694,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   apply when a FOLLOW ACTION's STOP, the song's end, an Ableton Link stop or MIDI CLOCK LOSS set to STOP stops the
   transport. A MIDI Stop only pauses, so loops and REPEAT keep playing.
 - **PLAY pauses as on the stock unit**: PLAY during playback fades looping samples, whatever FIRST PRESS CUTS LOOPS
-  says, and after the next PLAY they stay silent until their next step or pad hit; a LOOP AFTER REC take starts again
-  at the next boundary. One-shots, effect tails and the touch strip's REPEAT go on as before.
+  says. After the next PLAY they stay silent until their next step or pad hit, while a LOOP AFTER REC take resumes
+  its position in the phrase. One-shots, effect tails and the touch strip's REPEAT go on as before.
 - **GATE PLAY**, the DJS-1000's STOP/GATE played like a CDJ's CUE: from stop, hold STOP and press PLAY to play from
   step 1 at once, without the count-in, for as long as PLAY stays down. Letting go of PLAY cuts all the audio at once,
   as the second STOP press does (voices, effect tails, REPEAT and plug-in notes), and returns to step 1, so the cue
@@ -1018,10 +1058,12 @@ the page is local to the computer unless you select an interface with `network_i
 
 ### DriftNet network audio to a Mac
 
-Open **UTILITY › AUDIO › NETWORK AUDIO › PROTOCOL**. Choose **DriftNet**
-(the default) or **VBAN / EMBERLINE**. Set **SEND 16 TRACKS** to **AUTO**
-and choose the matching protocol on the Mac before selecting your SP-16.
-Changing protocol ends the current connection. Select the sampler again.
+Connect the SP-16 and Mac by Ethernet and leave **UTILITY › AUDIO › NETWORK
+AUDIO › SEND 16 TRACKS** on **AUTO**. In DriftNet on the Mac, choose
+**DriftNet** or **VBAN / Emberline** under **SP-16 Input**, then select the
+sampler. The SP-16 follows the Mac's protocol and channel layout for that
+connection. To switch, stop routing on the Mac, choose the protocol and
+select the same sampler again.
 
 **VBAN / EMBERLINE** sends 40 channels as six named streams on UDP 6980.
 It follows the [Emberline TRACKS layout](https://github.com/spember16/ember16/blob/efce729ab3488308ddd0e9a2957e758a3898fb2a/juce/app/Vban.h)
@@ -1032,9 +1074,10 @@ the FX return, headphones and dry input in that order. **NETWORK MASTER**
 still selects the side of the analog filter. This layout always sends all
 six streams, so the individual stereo options are hidden.
 
-For another VBAN receiver, choose **OFF**, enter its IPv4 address in **MAC IP
-1–4** and choose **MAC IP**. **MULTICAST** uses 239.16.0.16. Auto discovery
-requires a matching DriftNet app. VBAN has no repair packets. The following
+For another VBAN receiver, choose **OFF**, set **PROTOCOL** to **VBAN /
+EMBERLINE**, enter its IPv4 address in **MAC IP 1–4** and choose **MAC IP**.
+**MULTICAST** uses 239.16.0.16. Selecting a VBAN Auto connection requires a
+VBAN-capable DriftNet app. VBAN has no repair packets. The following
 setup and repair options describe the default DriftNet protocol.
 
 DriftNet sends 16 post-fader tracks, in mono or true stereo, and three
@@ -1045,8 +1088,8 @@ network. Any local Mac can request a connection and audio is unencrypted.
 
 ![The DriftNet app on a Mac, previewing an SP-16 over Ethernet, with level meters for all 16 network tracks.](.github/screenshots/driftnet-mac.webp)
 
-1. Install [DriftNet for Mac](https://github.com/hdslave/DriftNet) 0.5.0 or
-   newer. It includes the **DriftNet SP-16** CoreAudio device.
+1. Install [DriftNet for Mac 0.6.0 or newer](https://github.com/hdslave/DriftNet/releases/latest)
+   to use either protocol. It includes the **DriftNet SP-16** CoreAudio device.
 2. Connect both endpoints to the same wired IPv4 subnet. Open DriftNet, allow
    local network access and choose the SP-16 under **Auto**.
 3. Choose **DriftNet SP-16** as the DAW input at 48 kHz. Add a stereo DAW track
@@ -1055,11 +1098,10 @@ network. Any local Mac can request a connection and audio is unencrypted.
 
 Older receivers still get the original 16 tracks.
 
-Under **UTILITY › AUDIO › NETWORK AUDIO**, leave **STEREO BUSES** and
-**STEREO TRACKS** on **AUTO** for automatic connections. A compatible
-DriftNet app requests the extra channels when needed. For **MAC IP** or
-**MULTICAST**, choose **ON** to send them. Choose **OFF** to send only the
-mono tracks. The two settings are independent. **ON** needs DriftNet 0.5.0.
+In **AUTO**, a compatible DriftNet app requests the extra channels when
+needed. For native **MAC IP** or **MULTICAST**, use **STEREO BUSES** and
+**STEREO TRACKS** to choose which additional streams to send. These two
+settings are independent. Stereo tracks need DriftNet 0.5.0 or newer.
 
 With **STEREO TRACKS** off, each track is the average of its left and
 right channels. DriftNet 0.4.0 plays it on both sides of the track's pair, with

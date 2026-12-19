@@ -32,6 +32,7 @@ struct StepLock
     LockSlot slot = LockSlot::Volume;
     double value = 0.0; // the locked parameter's value, in its ParamSpec unit (frames stay exact)
     LockChange change = LockChange::Revert;
+    std::uint8_t rollShape = 0; // only on a printed RETRIGGER SPD lock, 0 = ordinary equal repeats
     friend bool operator== (const StepLock&, const StepLock&) = default;
     // The order locks are kept in: by step, track, slot.
     static bool before(const StepLock& a, const StepLock& b) noexcept

@@ -227,7 +227,8 @@ void MidiStage::realtime(const DueEvent& d) noexcept
                 double at = d.exactFrame - static_cast<double>(blockStart_);
                 if (follower_.locked())
                     at = follower_.lastTickTime() - static_cast<double>(blockStart_);
-                tr.transport().startAt(startPpq_, at < 0.0 ? 0.0 : at, follower_.tempo());
+                tr.transport().startAt(startPpq_, at < 0.0 ? 0.0 : at, follower_.tempo(),
+                                       pendingStart_ == Pending::Continue);
                 followLeadOn_ = nudgeOn_ = 0.0; // the device's lead and the NUDGE offset are then steered in
                 catchUp_ = true;
                 pendingStart_ = Pending::None;
@@ -347,7 +348,7 @@ void MidiStage::startEarly() noexcept
                       static_cast<double>(blockStart_);
     if (at < 0.0 || at >= static_cast<double>(kBlockFrames))
         return;
-    engine_->transport().transport().startAt(startPpq_, at, follower_.tempo());
+    engine_->transport().transport().startAt(startPpq_, at, follower_.tempo(), pendingStart_ == Pending::Continue);
     followLeadOn_ = followLead_;
     nudgeOn_ = 0.0;
     earlyStart_ = true;

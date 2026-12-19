@@ -237,6 +237,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "AUTO STANDBY", "system.autoStandby", {}, "needs:standby"},
     {kValue, "RESUME", "project.resume"},
     {kValue, "AUTOSAVE", "settings.autosave"},
+    {kAction, "DATE & TIME", {}, "utility.dateTime"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
@@ -244,6 +245,20 @@ constexpr RowSpec kSystemRows[] = {
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
 };
 constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
+
+constexpr RowSpec kDateTime[] = {
+    {kValue, "CLOCK DISPLAY", "clock.format"},
+    {kInfo, "CURRENT TIME", {}, {}, "clock.current"},
+    {kInfo, "CLOCK STATUS", {}, {}, "clock.status"},
+};
+constexpr RowSpec kSetDateTime[] = {
+    {kValue, "UTC OFFSET", "clock.utcOffset"},
+    {kValue, "NETWORK TIME", "clock.network"},
+    {kAction, "SYNC NOW", {}, "action:clock.syncNow"},
+    {kAction, "SET DATE & TIME", {}, "action:clock.set"},
+};
+constexpr SectionSpec kDateTimePage[] = {{{}, kDateTime}};
+constexpr SectionSpec kSetDateTimePage[] = {{{}, kSetDateTime}};
 
 // INFORMATION (UI-328, UID-887): focusable, push does nothing.
 constexpr RowSpec kInformation[] = {{kInfo, "Version No.", {}, {}, "version"},
@@ -504,6 +519,10 @@ int syncSourceValue(ParamSource& values)
 void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>& out, ParamSource& values,
                  const UtilityView* view)
 {
+    bool networkAuto = values.get("driftnet.mode", 0) >= 2.5f;
+    if (view != nullptr)
+        if (const auto forced = view->audioOverrides.find("driftnet.mode"); forced != view->audioOverrides.end())
+            networkAuto = forced->second == "auto";
     for (const auto& s : sections)
     {
         if (s.unitAudio && (view == nullptr || ! view->unitAudio))
@@ -512,8 +531,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
         for (const auto& spec : s.rows)
         {
             if ((spec.binds == "driftnet.buses" || spec.binds == "driftnet.stereo") &&
-                values.get("driftnet.transport", 0) >= 0.5f)
-                continue; // VBAN always carries stereo tracks, master and buses.
+                (networkAuto || values.get("driftnet.transport", 0) >= 0.5f))
+                continue; // Auto uses the Mac's layout, and VBAN always carries all streams.
             if (startsWith(spec.binds, "driftnet.ip") && view != nullptr &&
                 (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 0.5f))
                 continue; // edit a complete destination only while the route is off
@@ -543,6 +562,12 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue;
             SettingsRow r;
             r.label = std::string(spec.label);
+            if (spec.binds == "driftnet.transport" && networkAuto)
+            {
+                r.info = "=FROM MAC";
+                rows.push_back(std::move(r));
+                continue;
+            }
             if (s.unitAudio)
             {
                 const auto it = view->audioOverrides.find(spec.binds);
@@ -681,7 +706,13 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
         out.push_back(std::move(add));
         return out;
     }
-    if (page == "utility.audioDevice")
+    if (page == "utility.dateTime")
+    {
+        addSections(kDateTimePage, out, values, view);
+        if (view && view->settableClock)
+            addSections(kSetDateTimePage, out, values, view);
+    }
+    else if (page == "utility.audioDevice")
         addSections(kAudioDevice, out, values, view);
     else if (page == "utility.outputMap")
         addSections(kOutputMap, out, values, view);
@@ -742,8 +773,10 @@ public:
         return v != nullptr &&
                (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_);
     }
-    static std::string liveText(const UtilityView& v)
+    std::string liveText(const UtilityView& v) const
     {
+        if (page_ == "utility.dateTime")
+            return v.currentTime + v.clockStatus;
         return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting +
                v.webCode + v.webAddress;
     }
@@ -1210,6 +1243,10 @@ private:
             return 0;
         if (source[0] == '=')
             return put(std::string_view(source).substr(1));
+        if (source == "clock.current" && v)
+            return put(v->currentTime);
+        if (source == "clock.status" && v)
+            return put(v->clockStatus);
         if (source == "version")
             return put(v != nullptr ? std::string_view(v->version) : std::string_view());
         if (source == "diskSpace") // "212.4 GB", "850 MB", "—"
@@ -1540,7 +1577,8 @@ private:
                                               }});
             return;
         }
-        if (row.action == "system.exitBootmenu" || row.action == "system.files" || row.action == "system.webDisplay")
+        if (row.action == "system.exitBootmenu" || row.action == "system.files" || row.action == "system.webDisplay" ||
+            startsWith(row.action, "clock."))
         {
             host_->command({row.action});
             return;
@@ -1633,6 +1671,7 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     screens.add(utility::page("utility.midiPorts", "MIDI PORTS", "MIDI PORTS", "utility.midi"));
     screens.add(utility::page("utility.audioDevice", "AUDIO DEVICE", "AUDIO DEVICE", "utility.audio"));
     screens.add(utility::page("utility.outputMap", "OUTPUT CHANNEL MAP", "OUTPUT CHANNEL MAP", "utility.audio"));
+    screens.add(utility::page("utility.dateTime", "DATE & TIME", "DATE & TIME", "utility.system"));
     screens.add(utility::page("utility.library", "LIBRARY LOCATIONS", "LIBRARY LOCATIONS", "utility.system"));
 }
 } // namespace gui::screens

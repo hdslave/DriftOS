@@ -157,6 +157,8 @@ enum class ControlId : std::uint8_t
     RibbonRepeatVelocity, // flag = REPEAT VELOCITY FIXED (machine setting): repeats keep the strike's velocity
     MasterMeter,          // MASTER METER: a = mix::MasterMeterField, value
     SignalScope,          // OSCILLOSCOPE: a = mix::ScopeField, value
+    KitSampleRole,        // a = scene, b = track, value = detected instrument, flag = follow it in AUTO
+    GenPerformance,       // a = gesture, roll strip, fill or catch, value = setting
     Count
 };
 

@@ -159,6 +159,9 @@ struct UiFeed
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     long long patternPass = 0;              // zero-based pass since the pattern began to play
     double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
+    std::array<std::uint16_t, base::kTracks> genPlayed{}, genRolls{};
+    bool genBarReady = false;
+    int genPerformance = 0; // 1 queued, 2 fill playing, 3 caught
     std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
@@ -183,6 +186,8 @@ struct UiFeed
     std::uint16_t xyOutputs = 1;            // available OutputAssign indices for the scene and device
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
+    std::uint32_t xyMarbleSteps = 0; // the last roll also publishes the resting position
+    float xyX = 0.5f, xyY = 0.5f;
     std::array<base::MidiActivity, kTracks> midiActivity {};
     // Each track's NoteRouter::hits (On / Half from every source, wrapping): PAD TRIG FLASH lights a pad when it moves.
     std::array<std::uint16_t, kTracks> trackHits {};
@@ -473,7 +478,7 @@ private:
     void stepTransport() noexcept;
     // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
     // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
-    void fadeLoops() noexcept;
+    void fadeLoops(bool paused = false) noexcept;
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains

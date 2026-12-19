@@ -26,7 +26,7 @@ void Transport::prepare(double sampleRate) noexcept
     wasPlaying_ = false;
     stopPending_ = stopEdge_ = StopAction::None;
     locatedPending_ = locatedEdge_ = preCountBlock_ = false;
-    restartPending_ = restartedEdge_ = armed_ = false;
+    restartPending_ = restartedEdge_ = armed_ = continuePending_ = false;
     startFrame_ = 0;
     startTarget_ = startPpq_ = 0.0;
     locate(0.0);
@@ -98,7 +98,7 @@ void Transport::setNudge(int direction, float amount) noexcept
 
 void Transport::stopAtZero() noexcept
 {
-    armed_ = false;
+    armed_ = continuePending_ = false;
     startTarget_ = 0.0;
     if (! (anchorHi_ == 0.0 && anchorLo_ == 0.0 && frames_ == 0))
         locatedPending_ = true;
@@ -117,6 +117,7 @@ void Transport::command(const TransportCmd& c) noexcept
                 break;
             const int bars = v < 0.5 ? 0 : (v < 1.5 ? 1 : kMaxPreCountBars);
             restartPending_ = wasPlaying_; // Pause or Stop and a new Play can arrive in the same block.
+            continuePending_ = false;      // a new run from step 1, also after a Continue in the same block
             locate(-mt::kQuartersPerBar * bars);
             startTarget_ = 0.0;
             locatedPending_ = true;
@@ -125,7 +126,10 @@ void Transport::command(const TransportCmd& c) noexcept
         }
         case TransportCmd::Continue:
             if (state_ == State::Stopped || state_ == State::Paused)
+            {
                 state_ = State::Playing; // the anchor holds the paused / located position
+                continuePending_ = true;
+            }
             break;
         case TransportCmd::Pause:
         {
@@ -169,7 +173,7 @@ void Transport::command(const TransportCmd& c) noexcept
     }
 }
 
-void Transport::startAt(double ppq, double frame, double bpm) noexcept
+void Transport::startAt(double ppq, double frame, double bpm, bool resume) noexcept
 {
     rebase();
     if (bpm > 0.0)
@@ -181,6 +185,7 @@ void Transport::startAt(double ppq, double frame, double bpm) noexcept
     updateRate();
     const double f = frame < 0.0 ? 0.0 : (frame > kBlockFrames - 1 ? kBlockFrames - 1 : frame);
     restartPending_ = wasPlaying_; // a restart: Stop then Start inside one block
+    continuePending_ = resume;
     startTarget_ = ppq < 0.0 ? 0.0 : ppq;
     locate(startTarget_ - f * ppf_);
     locatedPending_ = true;
@@ -199,6 +204,8 @@ void Transport::advance(BlockContext& ctx) noexcept
     restartedEdge_ = false;
     const bool restart = restartPending_;
     restartPending_ = false;
+    const bool resume = continuePending_; // startAt's start is in the next block too (its frame is below 64)
+    continuePending_ = false;
 
     const bool moving = state_ == State::Playing || state_ == State::PreCount;
     if (moving && correction_ != nullptr && ! armed_) // startAt placed the start itself
@@ -256,6 +263,7 @@ void Transport::advance(BlockContext& ctx) noexcept
     if (playing && ! wasPlaying_ && ! armedStart)
         startPpq_ = p0; // Play without pre-count, Continue
     ctx.startedThisBlock = playing && (! wasPlaying_ || restartedEdge_);
+    ctx.continuedThisBlock = ctx.startedThisBlock && resume;
     ctx.startFrame = startFrame_;
     ctx.startPpq = startPpq_;
     ctx.stoppedThisBlock = ! playing && wasPlaying_;

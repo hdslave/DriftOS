@@ -40,6 +40,12 @@ struct StepCell // velocity 0 = empty step (SEQ-010)
     std::uint16_t lockIndex = kNoLockIndex;        // into PatternData::locks
     static constexpr std::uint8_t kOwnOffset = 1;
     static constexpr std::uint8_t kZeroVelocity = 2;
+    // Bits 0 and 1 hold the step flags. The remaining bits carry the printed roll articulation.
+    void setRollShape(std::uint8_t shape) noexcept
+    {
+        flags = static_cast<std::uint8_t>((flags & (kOwnOffset | kZeroVelocity)) | ((shape & 63u) << 2));
+    }
+    std::uint8_t rollShape() const noexcept { return flags >> 2; }
     bool ownOffset() const noexcept { return (flags & kOwnOffset) != 0; }
     bool zeroVelocity() const noexcept { return (flags & kZeroVelocity) != 0; }
 };

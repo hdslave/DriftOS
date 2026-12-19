@@ -549,6 +549,14 @@ void NoteRouter::exchangeTracks(int scene, int a, int b, bool live) noexcept
 
 void NoteRouter::trackSilent(int track) noexcept { latch_[static_cast<std::size_t>(track & (kTracks - 1))] = kNoNote; }
 
+bool NoteRouter::stepAudible(int track, const LockSet* locks) const noexcept
+{
+    float value = 0;
+    const int mute = locks != nullptr && locks->values != nullptr && locks->get(mix::kLockMute, value) ?
+                         static_cast<int>(value >= 0.5f) : -1;
+    return mixer_ != nullptr ? mixer_->stepAudible(track, mute) : mute != 1;
+}
+
 bool NoteRouter::muted(int t) const noexcept
 {
     return mixer_ != nullptr && (((mixer_->audibleMask() >> t) & 1u) == 0 || mixer_->stepsMuted(t));

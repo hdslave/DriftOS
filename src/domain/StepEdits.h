@@ -33,6 +33,7 @@ class CommandBus;
 
 namespace model
 {
+struct Project;
 struct Pattern;
 struct StepLock;
 }
@@ -108,7 +109,8 @@ void storeLoop(model::Pattern&, int track, int start, int length, int maxSteps =
 
 // WRITE STEPS captures the audible cycle within BAR MODE and the track loop, in its own undo step.
 // Steps the cell silences lose their locks. A retained step keeps its own locks, even on a newly voiced hit.
-int writeGenerative(edit::CommandBus&, TrackPattern, const engine::seq::GenPosition&, int maxSteps = base::kStepsPerPattern);
+int writeGenerative(edit::CommandBus&, TrackPattern, const engine::seq::GenPosition&,
+                    int maxSteps = base::kStepsPerPattern, double liveBpm = 0.0);
 
 // The pure rewrites the commands apply (tests, previews).
 void rotateTrack(model::Pattern&, int track, StepRange, int detents) noexcept;

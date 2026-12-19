@@ -113,7 +113,7 @@ void SetStepLock::apply(model::Project& project)
     }
     const auto* spec = params::forLock(slot_);
     const double value = raw_ || spec == nullptr ? lock_->value : spec->clamp(lock_->value);
-    pattern.setLock({step, track, slot_, value, lock_->change});
+    pattern.setLock({step, track, slot_, value, lock_->change, lock_->rollShape});
 }
 
 std::unique_ptr<Command> SetStepLock::inverse(const model::Project& before) const
@@ -122,7 +122,7 @@ std::unique_ptr<Command> SetStepLock::inverse(const model::Project& before) cons
         return nullptr;
     std::optional<Lock> old;
     if (const auto* l = patternAt(before, at_).lock(at_.step, at_.track.value(), slot_))
-        old = Lock {l->value, l->change};
+        old = Lock {l->value, l->change, l->rollShape};
     auto cmd = std::make_unique<SetStepLock>(at_, slot_, old, coalesce_);
     cmd->raw_ = true; // restores the stored value as it was
     return cmd;
@@ -143,7 +143,7 @@ bool SetStepLock::isNoOp(const model::Project& p) const
     const auto* cur = patternAt(p, at_).lock(at_.step, at_.track.value(), slot_);
     if (! cur)
         return ! lock_;
-    return lock_ && cur->value == lock_->value && cur->change == lock_->change;
+    return lock_ && cur->value == lock_->value && cur->change == lock_->change && cur->rollShape == lock_->rollShape;
 }
 
 void SetStepLock::collectChanges(ChangeSet& changes) const { changes.add(stepChange(Structure::Locks, at_)); }

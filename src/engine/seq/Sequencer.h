@@ -78,6 +78,7 @@
 #include "engine/BlockContext.h"
 #include "engine/EngineEvent.h"
 #include "engine/notes/NoteRouter.h"
+#include "engine/seq/GenPerformance.h"
 #include "engine/seq/Generative.h"
 #include "engine/seq/PatternData.h"
 #include "engine/seq/Quantize.h"
@@ -190,6 +191,17 @@ public:
     const GenSpec& generative(int scene, int track) const noexcept
     {
         return gen_[static_cast<std::size_t>(scene & kSceneMask)][static_cast<std::size_t>(track & kTrackMask)];
+    }
+    void perform(int key, int value) noexcept { performance_.control(key, value); }
+    const GenPerformance::Bar* lastGenBar() const noexcept
+    {
+        const auto n = performance_.held >= 0 ? performance_.held : performance_.bar - 1;
+        const auto& b = performance_.history[static_cast<std::size_t>(n & 1)];
+        return n >= 0 && n == b.number && ! b.overflow ? &b : nullptr;
+    }
+    int performanceStatus() const noexcept
+    {
+        return performance_.held >= 0 ? 3 : performance_.filling ? 2 : performance_.fill >= 0 ? 1 : 0;
     }
     std::uint64_t chanceSeed() const noexcept { return seed_; }
     std::uint64_t chanceStarts() const noexcept { return starts_; }
@@ -341,10 +353,25 @@ private:
     void applyCut() noexcept;
     void clearSources() noexcept;
 
+    GenPerformance performance_{};
+    const auto& playingGenerators(int scene) const noexcept
+    {
+        return performance_.active ? performance_.live : gen_[static_cast<std::size_t>(scene)];
+    }
+    void replayBar(const Where&, double, double, notes::NoteRouter&, int) noexcept;
     struct GenStep;
     // GENERATE's decision for a grid point of a GENERATE track, made before the block places its note (FREE SLIDE and
     // DRIFT can time it off the point) and kept until the point sounds. GenStep says how to place it.
     GenStep& genStep(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, int track) noexcept;
+    bool finishGenerated(const Where&, const PatternData&, const notes::NoteRouter&, const GenStep&,
+                         GenDecision, StepCell&, int track, double gridPpq, bool swung) noexcept;
+    struct RollCache
+    {
+        const PatternData* pattern = nullptr;
+        GenClock clock {};
+        int phase = 0, span = 0;
+        RollRow row {};
+    } rollCache_;
     // The point's time came in this block (decision `d`): it never sounds again this run, and a SLIDE hit it plays is
     // remembered by the point it started from.
     void markHeard(GenStep& m, const GenDecision& d, int track) noexcept;
@@ -378,6 +405,8 @@ private:
     std::array<std::array<std::uint8_t, kTracks>, kScenes> prob_ {}; // seq.probability (filled with 100)
     std::array<std::array<GenSpec, kTracks>, kScenes> gen_ {};
     std::array<std::uint16_t, kScenes> offsetTracks_ {}; // tracks with a nonzero track OFF SET
+    std::array<std::uint16_t, kScenes> kitVoices_ {}; // active roles that can supply bare notes
+    std::array<std::uint16_t, kScenes> genEnabled_{}; // includes GATE for CATCH BAR
     std::array<std::uint16_t, kScenes> genVoice_ {}; // bit t: GENERATE can sound with no stored trigger (PLAY, ADD)
     std::array<std::uint16_t, kScenes> genOffGrid_ {}; // bit t: FREE SLIDE or DRIFT can time a note off its step
     // bit t: GENERATE moves notes between or off the grid points (SLIDE, DRIFT), so the step loop decides its points
@@ -485,13 +514,14 @@ private:
         bool heard = false; // the point's time came: it sounded, or was passed over, in this run
         GenDecision decision {};
     };
-    static constexpr int kSlideMemos = 8; // a power of two
+    // Keep a source up to eight places behind the landing as well as the block's lookahead.
+    static constexpr int kSlideMemos = 16; // a power of two
     std::array<std::array<GenStep, kSlideMemos>, kTracks> slideMemo_ {};
-    // The SLIDE hits each track sounded lately, by the grid point (tick) each started from, so a hit a knob moves to
+    // The PATCH and GROOVE hits heard with SLIDE connected, by source tick, so a hit a knob moves to
     // the next point does not play twice.
     struct HeardSources
     {
-        std::array<long long, 8> tick {};
+        std::array<long long, kSlideMemos> tick {};
         std::uint32_t epoch = 0;
         std::uint8_t count = 0, next = 0;
         bool has(long long t) const noexcept

@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <random>
 #include <utility>
+#include <vector>
 
 using engine::midi_rt::Enable;
 using engine::midi_rt::SyncSource;
@@ -657,6 +658,32 @@ TEST_CASE("midi.sync: Stop, then Continue after a short pause of the clock, resu
     INFO("after the Continue: max error " << worst << " frames over " << n << " blocks");
     CHECK(n > 100);
     CHECK(worst < 1.0);
+}
+
+TEST_CASE("midi.sync: a followed Continue's start is a Continue's (BlockContext::continuedThisBlock), a Start's not")
+{
+    // What a LOOP AFTER REC take tells apart: a Continue keeps the song position (the loop keeps its place in the
+    // bars), a Start is a new run from step 1.
+    Slave s(120.0);
+    s.add(s.t0 - s.P / 2, 0xFA);
+    s.ticks(0, 120);
+    s.add(s.t0 + 47.5 * s.P, 0xFC);
+    s.add(s.t0 + 71.5 * s.P, 0xFB);
+    s.add(s.t0 + 95.5 * s.P, 0xFA); // a Start while playing: a restart from the top
+    s.f.sort();
+    std::vector<bool> continued; // each start edge's flag
+    while (static_cast<double>(s.r.frame()) < s.t0 + 110 * s.P)
+    {
+        s.f.pump(s.r);
+        s.r.blocks(1);
+        s.r.out.clear();
+        if (const auto& c = s.r.e->context(); c.startedThisBlock)
+            continued.push_back(c.continuedThisBlock);
+    }
+    REQUIRE(continued.size() == 3);
+    CHECK_FALSE(continued[0]);
+    CHECK(continued[1]);
+    CHECK_FALSE(continued[2]);
 }
 
 TEST_CASE("midi.sync: an SPP while the master is stopped is where its Continue resumes, ticks or Stop meanwhile")

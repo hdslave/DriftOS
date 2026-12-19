@@ -568,3 +568,26 @@ TEST_CASE("bridge: 2000 MODE switches every SAMPLE track to linear interpolation
     CHECK(all(InterpolatorKind::Hermite4));
     CHECK_FALSE(e->sources().envelopes().mode2000());
 }
+
+TEST_CASE("bridge.param: GROOVE bypasses and restores a track's patch", "[engine][generative][groove]")
+{
+    auto e = makeEngine();
+    const auto scope = trackScope(1, 6);
+    EngineBridge bridge(*e);
+    REQUIRE(bridge.setParam(ParamId::SeqGenOn, scope, 1));
+    REQUIRE(bridge.setParam(ParamId::SeqGenWoggle, scope, 45));
+    REQUIRE(bridge.setParam(ParamId::SeqGenToSlide, scope, 1));
+    REQUIRE(bridge.setParam(ParamId::SeqGenGroove, scope, 1));
+    REQUIRE(bridge.setParam(ParamId::SeqGenRoll, scope, 75));
+    runBlocks(*e, 1);
+    const auto& g = e->sequencer().generative(1, 6);
+    REQUIRE(g.groove);
+    CHECK(g.roll == 75);
+    CHECK_FALSE(engine::seq::slides(g));
+    CHECK(engine::seq::timesOffGrid(g));
+    CHECK_FALSE(e->sequencer().generative(0, 6).groove);
+    REQUIRE(bridge.setParam(ParamId::SeqGenGroove, scope, 0));
+    runBlocks(*e, 1);
+    CHECK(engine::seq::slides(g));
+    CHECK_FALSE(engine::seq::timesOffGrid(g));
+}

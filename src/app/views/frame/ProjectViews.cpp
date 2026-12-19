@@ -13,7 +13,9 @@
 // state.
 #include "app/Document.h"
 #include "app/SampleHost.h"
+#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
+#include "app/WallClock.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
@@ -64,9 +66,12 @@ using gui::screens::ProjectEntry;
 using gui::screens::ProjectSort;
 using gui::screens::SaveTarget;
 
-std::int64_t nowSeconds()
+void formatProjectDates(std::vector<ProjectEntry>& rows, std::optional<int> utcOffset)
 {
-    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    for (auto& entry : rows)
+        entry.modified = pj::modifiedText(entry.modifiedKey, now, utcOffset);
 }
 
 // SAVE's message when the file held parameters a newer version wrote, in what the save rewrote: they are their
@@ -89,7 +94,7 @@ public:
 
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
-        return scanProjects(doc_.projectsDir(), stockVolumes(), sort);
+        return scanProjects(doc_.projectsDir(), stockVolumes(), sort, fileUtcOffset());
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -107,10 +112,10 @@ public:
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
         samples_->workers().run([rows, sort, scenes, folder = scenes ? scenesDir() : doc_.projectsDir(),
-                                 volumes = stockVolumes()] {
+                                 volumes = stockVolumes(), utcOffset = fileUtcOffset()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folder, volumes) : scanProjects(folder, volumes, sort));
+                rows->emplace(scenes ? scanScenes(folder, volumes, utcOffset) : scanProjects(folder, volumes, sort, utcOffset));
             }
             catch (...)
             {
@@ -127,15 +132,13 @@ public:
     }
 
     static std::vector<ProjectEntry> scanProjects(const fs::path& folder, const std::vector<hal::Volume>& volumes,
-                                                  ProjectSort sort)
+                                                  ProjectSort sort, std::optional<int> utcOffset)
     {
         std::vector<ProjectEntry> out;
-        const auto now = nowSeconds();
         for (auto& info : pj::list(folder))
         {
             ProjectEntry e;
             e.name = info.name;
-            e.modified = pj::modifiedText(info.modifiedSeconds, now);
             e.modifiedKey = info.modifiedSeconds;
             e.scenes = info.scenesWithContent;
             e.path = info.path.string();
@@ -146,15 +149,16 @@ public:
             }
             out.push_back(std::move(e));
         }
-        for (auto& usb : onUsb(now, volumes)) // SAVE TO USB's bundles: they open (and save) where they are
+        for (auto& usb : onUsb(volumes)) // SAVE TO USB's bundles: they open (and save) where they are
             out.push_back(std::move(usb));
-        for (auto& pkg : packages(now, folder)) // SAVE AS PACKAGE files: OPEN imports one as a new project
+        for (auto& pkg : packages(folder)) // SAVE AS PACKAGE files: OPEN imports one as a new project
             out.push_back(std::move(pkg));
-        for (auto& stock : stockOnVolumes(now, volumes)) // the stock disk's and sticks' projects and packages (PRJ-060)
+        for (auto& stock : stockOnVolumes(volumes)) // the stock disk's and sticks' projects and packages (PRJ-060)
             out.push_back(std::move(stock));
-        for (auto& other : otherApps(now, volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
+        for (auto& other : otherApps(volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
             out.push_back(std::move(other));
         gui::screens::sortProjects(out, sort);
+        formatProjectDates(out, utcOffset);
         return out;
     }
     const std::string& currentName() const override { return doc_.name(); }
@@ -444,11 +448,11 @@ public:
             return done(false, r.error().message);
         done(true, stockSaveMessage(r.value()));
     }
-    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
-    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes)
+    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes(), fileUtcOffset()); }
+    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes,
+                                               std::optional<int> utcOffset)
     {
-        const auto now = nowSeconds();
-        auto out = filesIn(local, sp::kScenePackExtension, now);
+        auto out = filesIn(local, sp::kScenePackExtension);
         for (auto& entry : out)
             entry.location = "LOCAL";
         std::set<fs::path> listed {local};
@@ -459,13 +463,14 @@ public:
                 std::error_code ec;
                 if (folder.empty() || ! listed.insert(folder).second || fs::is_symlink(folder, ec))
                     continue;
-                for (auto& entry : filesIn(folder, sp::kScenePackExtension, now))
+                for (auto& entry : filesIn(folder, sp::kScenePackExtension))
                 {
                     entry.external = volume.removable;
                     entry.location = volume.label.empty() ? (volume.removable ? "USB" : "INTERNAL") : volume.label;
                     out.push_back(std::move(entry));
                 }
             }
+        formatProjectDates(out, utcOffset);
         for (auto& e : out)
             e.scenes = 1;
         std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.modifiedKey > b.modifiedKey; });
@@ -537,12 +542,19 @@ public:
     std::uint32_t revision() const override { return revision_; }
 
 private:
+    std::optional<int> fileUtcOffset() const
+    {
+        if (! context_.platform || ! context_.platform->clock().canSetWall() || ! context_.settings)
+            return std::nullopt;
+        return static_cast<int>(context_.settings->get(kClockOffset, 0));
+    }
+
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.
-    static std::vector<ProjectEntry> packages(std::int64_t now, const fs::path& folder)
+    static std::vector<ProjectEntry> packages(const fs::path& folder)
     {
-        auto out = filesIn(folder, sp::kPackageExtension, now);
-        for (auto& prj : filesIn(folder, ".prj", now))
+        auto out = filesIn(folder, sp::kPackageExtension);
+        for (auto& prj : filesIn(folder, ".prj"))
             out.push_back(std::move(prj));
         return out;
     }
@@ -562,7 +574,7 @@ private:
         return roots;
     }
     // The files `folder` holds with `extension` as reference entries (never written by the screens).
-    static std::vector<ProjectEntry> filesIn(const fs::path& folder, std::string_view extension, std::int64_t now)
+    static std::vector<ProjectEntry> filesIn(const fs::path& folder, std::string_view extension)
     {
         std::vector<ProjectEntry> out;
         std::error_code ec;
@@ -580,7 +592,6 @@ private:
                                : std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::file_clock::to_sys(when).time_since_epoch())
                                      .count();
-            e.modified = pj::modifiedText(e.modifiedKey, now);
             e.path = p.string();
             e.foreign = true; // imported as a new project, never written
             e.location = p.filename().string();
@@ -603,7 +614,7 @@ private:
     }
 
     // The stock files on the stock disk and the removable volumes, as reference entries with the volume's badge.
-    static std::vector<ProjectEntry> stockOnVolumes(std::int64_t now, const std::vector<hal::Volume>& volumes)
+    static std::vector<ProjectEntry> stockOnVolumes(const std::vector<hal::Volume>& volumes)
     {
         std::vector<ProjectEntry> out;
         for (const auto& v : volumes)
@@ -613,7 +624,6 @@ private:
                 ProjectEntry e;
                 e.name = f.name;
                 e.modifiedKey = f.modifiedSeconds;
-                e.modified = pj::modifiedText(f.modifiedSeconds, now);
                 e.path = f.path.string();
                 e.foreign = true;
                 e.external = v.removable;
@@ -682,7 +692,7 @@ private:
         return match == all.end() ? std::nullopt : std::optional<UsbProjects>(*match);
     }
     // The bundles SAVE TO USB wrote, with their volume's badge.
-    static std::vector<ProjectEntry> onUsb(std::int64_t now, const std::vector<hal::Volume>& volumes)
+    static std::vector<ProjectEntry> onUsb(const std::vector<hal::Volume>& volumes)
     {
         std::vector<ProjectEntry> out;
         for (const auto& usb : usbVolumes(volumes))
@@ -691,7 +701,6 @@ private:
                 {
                     ProjectEntry e;
                     e.name = info.name;
-                    e.modified = pj::modifiedText(info.modifiedSeconds, now);
                     e.modifiedKey = info.modifiedSeconds;
                     e.scenes = info.scenesWithContent;
                     e.path = info.path.string();
@@ -725,7 +734,7 @@ private:
 
     // The projects freesp16 and LiveSP16 saved, as reference entries with their app's badge: OPEN imports one as a new
     // project (openOther); the other app's bundle is never written.
-    static std::vector<ProjectEntry> otherApps(std::int64_t now, const std::vector<hal::Volume>& volumes,
+    static std::vector<ProjectEntry> otherApps(const std::vector<hal::Volume>& volumes,
                                                const fs::path& projects)
     {
         namespace uni = services::universal;
@@ -736,7 +745,6 @@ private:
             ProjectEntry e;
             e.name = o.name;
             e.modifiedKey = o.modifiedSeconds;
-            e.modified = pj::modifiedText(o.modifiedSeconds, now);
             e.path = o.path.string();
             e.foreign = true;
             e.external = true; // the badge names the app the project belongs to
@@ -850,7 +858,7 @@ private:
         for (const auto& v : volumes)
             for (auto& f : pj::stockFiles(v.mountPoint))
                 files.push_back(std::move(f));
-        for (const auto& prj : filesIn(projectsDir, ".prj", 0))
+        for (const auto& prj : filesIn(projectsDir, ".prj"))
             files.push_back({prj.name, prj.path, 0, false});
         const auto source = pj::stockSourceOf(*v1, files);
         if (! source)

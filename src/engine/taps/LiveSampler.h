@@ -1,9 +1,9 @@
 // Live sampling while the sequencer plays (SMP-020…027; ported from v1 engine/sampling/LiveSampler). Audio thread
 // only, O(1) per block, no allocation.
 //
-//   arm(scene, track)          Armed: the take starts at the next PATTERN QUANTIZE boundary (boundaryFrame(), the
-//                              switcher's unit: OFF = this block, STEP / BEAT / BAR, PATTERN = the pass end; a queued
-//                              switch landing in the block is one too).
+//   arm(scene, track)          Armed: short RETRO takes end at the latest completed bar (or beat for sub-bar takes),
+//                              once that grid has captured some input. Forward takes and 8-bar RETRO use the next
+//                              PATTERN QUANTIZE boundary, including a queued switch where one lands.
 //   schedule(…)                before the PerfStage and the router: Armed + a boundary → Recording with the ring window
 //                              start = head + frame + latency (SMP-027: LINE IN arrives `latency` frames after the
 //                              transport frame it belongs to; 0 for RESAMPLE). Quantized RETRO ends on that frame.
@@ -18,10 +18,13 @@
 //                              off while the bars' tempo is the take's; at another tempo no STRETCH lock, so the
 //                              track's TIME STRETCH plays it (the take lands with one on and its BPM in a sidecar)
 //                              (the take buffer starts one beat — `margin` — before the window) → Looping.
-//                              PLAY (a restart, a MIDI Continue) while Looping → LoopPending: a loop that played
-//                              on through a STOP that cut no loops or a MIDI Stop's pause starts again on the first
-//                              boundary, in time with the bars. A STOP that cuts loops and the PLAY key's pause send
-//                              it there at once (stopPlayback).
+//                              PLAY (a new run from step 1: after a STOP that cut no loops, a restart) while Looping
+//                              → LoopPending: the loop starts again on the first boundary, in time with the bars. A
+//                              STOP that cuts loops sends it there at once (stopPlayback). The PLAY-key pause fades
+//                              the loop and leaves its position for Continue (also MIDI Continue), so the loop
+//                              keeps its place in the bars (rejoin): on the start's frame the rest of its window from
+//                              where its own grid (where it started plus whole loops) is, then whole from its next
+//                              pass; on a pass, whole at once.
 //                              Looping, the bars' tempo moved to or from the take's → the same note again at the
 //                              loop's next pass in the bars (where it started plus whole loops, so its phrase stays
 //                              put; not mid-loop), with or without the STRETCH lock; a stretched loop follows later
@@ -37,10 +40,8 @@
 //   setNudge(frames)           SMP-024: ±1 frame … ±1 beat (clamped to the margin), moves the window only (no copy);
 //                              while Looping the loop restarts with the new window at the next boundary.
 //
-//   publishNext(…)             every block, after schedule(): the window a take armed now would record — the next
-//                              PATTERN QUANTIZE boundary (nextBoundaryPpq()) as a ring frame, latency compensated, the
-//                              REC LENGTH in frames and bars — so the ring view draws the take where schedule() will
-//                              put it.
+//   publishNext(…)             every block, after schedule(): the take REC would grab, as a latency-compensated
+//                              ring frame and the REC LENGTH in frames and bars.
 //
 // REC LENGTH (A p.14–15, v2): 1/4, 1/2, 1, 2, 4, 8, 16, 32 beats (LIVE SAMPLING's 1/4 BAR … 8 BARS), or MANUAL — the
 // take runs until disarm(), at most kMaxLiveSeconds (64 s; RETRO has no MANUAL: it takes 32 beats). A length that would
@@ -93,6 +94,15 @@ inline constexpr double kMaxLiveSeconds = 64.0;
 // Frames of `beats` quarter notes at `bpm` (rounded to the nearest frame).
 std::int64_t beatsToFrames(double beats, double bpm, double sampleRate) noexcept;
 
+// A short RETRO window ends at a transport grid point, expressed in the ring before input latency.
+struct RetroBoundary
+{
+    std::int64_t at = -1;
+    double ppq = -1.0;
+    double bpm = 0.0;
+    bool completed = false;
+};
+
 struct LiveTake
 {
     std::int64_t start = -1, length = 0; // ring window [start, start + length)
@@ -118,9 +128,9 @@ public:
     // id: the app's number for this REC, echoed in CaptureStatus liveArmAck whether the arm is taken or refused.
     void arm(int scene, int track, std::uint32_t id = 0) noexcept;
     void disarm() noexcept;       // Armed → Idle; Recording → stops at once (a shorter take; MANUAL's end)
-    // The engine on a STOP that cuts loops, and schedule() on PLAY while Looping: Looping → LoopPending (the loop
-    // starts again on the first boundary once playing); an overdub still capturing is cancelled, a finished one kept.
-    void stopPlayback() noexcept;
+    // Fade a looping take into LoopPending. A PLAY-key pause keeps the phrase position for Continue.
+    // A STOP restarts at the first boundary. An unfinished overdub is canceled.
+    void stopPlayback(bool paused = false) noexcept;
     void setNudge(std::int32_t frames) noexcept;
     void setOverdub(bool on, int scene, int track) noexcept;
     bool capturingOverdub() const noexcept
@@ -132,17 +142,20 @@ public:
     void unload(int track) noexcept; // the take's track was unloaded / replaced: no more loop triggers
 
     // ---- before the PerfStage and the router ----
+    // The latest completed beat/bar, or the next one if current input history has none.
+    RetroBoundary rollingRetro(const BlockContext& ctx, std::int64_t head, std::int64_t validFrom) noexcept;
     // frame = boundaryFrame() of this block (−1 none); head = ring head at the block start; latency = frames the source
     // lags the transport (SMP-027). router null = no loop trigger (tests).
     // forwardBpm: the bars' tempo a forward take starting in this block lasts at (> 0 when a switch here sets one:
     // BlockBuffers::Timing::Boundary::barBpm); 0 = ctx.barTempo(). RETRO's window is history: ctx's.
     void schedule(const BlockContext& ctx, int frame, std::int64_t head, int latency, notes::NoteRouter* router,
-                  CaptureStatus* status, double gridPpq = -1.0, double forwardBpm = 0.0) noexcept;
+                  CaptureStatus* status, double gridPpq = -1.0, double forwardBpm = 0.0,
+                  RetroBoundary rolling = {}) noexcept;
     // Every block, after schedule(): the next take's window for the view (CaptureStatus liveNextAt / liveNextLength /
     // liveNextBars). frame = scheduled frame this block, or -1 to predict from boundaryPpq.
     // nextBpm: the bars' tempo from that boundary on (> 0 when a switch there sets one); 0 = ctx.barTempo().
-    void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency,
-                     CaptureStatus* status, int frame = -1, double nextBpm = 0.0) const noexcept;
+    void publishNext(const BlockContext& ctx, double boundaryPpq, std::int64_t head, int latency, CaptureStatus* status,
+                     int frame = -1, double nextBpm = 0.0, RetroBoundary rolling = {}) const noexcept;
     // ---- after the ring write ----
     void afterWrite(std::int64_t head, int channels, CaptureStatus* status) noexcept;
 
@@ -157,7 +170,10 @@ private:
     void publish(CaptureStatus* s) const noexcept;
     // The REC LENGTH in beats at `bpm`, halved while it would pass kMaxLiveSeconds; 0 = MANUAL (not RETRO).
     double takeBeats(double bpm) const noexcept;
-    void startLoop(const BlockContext& ctx, int frame, std::int64_t head, notes::NoteRouter* router) noexcept;
+    bool startLoop(const BlockContext& ctx, int frame, std::int64_t head, notes::NoteRouter* router) noexcept;
+    void rejoin(const BlockContext& ctx, std::int64_t head, notes::NoteRouter* router) noexcept;
+    bool pushLoop(int frame, std::int64_t skip, bool stretch, notes::NoteRouter* router) noexcept;
+    double nextPassPpq(double from) const noexcept;
     int nextPassFrame(const BlockContext& ctx) const noexcept;
     // One anchor per tempo change in a continuous run. No per-sample storage or unbounded search.
     struct TempoPoint
@@ -179,6 +195,7 @@ private:
     int lengthIndex_ = kDefaultLiveLength;
     LiveState state_ = LiveState::Idle;
     LiveTake take_ {};
+    RetroBoundary lastRetroBeat_{}, lastRetroBar_{};
     int scene_ = 0;
     std::int32_t margin_ = 0;       // one beat at the take's tempo
     std::int32_t pendingNudge_ = 0; // the last setNudge (applies to the next or running take)
@@ -186,6 +203,10 @@ private:
     bool stretched_ = false;        // the loop started at another tempo than the take's: the track's TIME STRETCH
     double loopPpq_ = 0.0;          // the song position the loop started at
     double loopBeats_ = 0.0;        // the loop's length in the bars (the take's beats)
+    bool pausedLoop_ = false;       // a PLAY-key pause faded the loop but kept its position for Continue
+    bool remainder_ = false;        // Looping on a rejoin's remainder: whole again at its next pass (rejoin())
+    double passPpq_ = 0.0;          // that pass in the bars
+    std::int64_t passAt_ = -1;      // its ring frame: exact when plain; at the Continue's tempo when stretched
     float bars_ = 1.0f;
     std::uint32_t seq_ = 0;
     std::uint32_t armAck_ = 0; // the last arm()'s id
@@ -198,6 +219,7 @@ private:
     std::uint32_t overdubSeq_ = 0;
     std::int32_t overdubNudge_ = 0;
     bool manual_ = false;
+    bool retroTake_ = false;
     bool statusDirty_ = true;
     // The loop note's locks (valid while the router uses them: this block).
     notes::LockSet locks_ {};

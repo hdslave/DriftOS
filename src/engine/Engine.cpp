@@ -679,6 +679,14 @@ void Engine::publishFeed() noexcept
     feedAcc_.patternPass = sequencer_.patternPass();
     feedAcc_.runStartPpq = sequencer_.runStart();
     feedAcc_.genSeed = sequencer_.chanceSeed();
+    feedAcc_.genPerformance = sequencer_.performanceStatus();
+    const auto* bar = sequencer_.lastGenBar();
+    feedAcc_.genBarReady = bar != nullptr;
+    if (bar)
+    {
+        feedAcc_.genPlayed = bar->played;
+        feedAcc_.genRolls = bar->rolls;
+    }
     feedAcc_.genStarts = sequencer_.chanceStarts();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
@@ -734,7 +742,10 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
     feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
-    feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && xyFx_.engaged();
+    feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && (xyFx_.engaged() || xyFx_.rolling());
+    feedAcc_.xyMarbleSteps = xyFx_.marbleSteps();
+    feedAcc_.xyX = xyFx_.x();
+    feedAcc_.xyY = xyFx_.y();
     fx_.publish(feedAcc_.fx);
     masterMeter_.publish(feedAcc_.meter);
     feedAcc_.meter.filterPoint = ! afs_.active()                       ? mix::MeterFilterPoint::Off
@@ -900,12 +911,12 @@ void Engine::stepInputs() noexcept
 
 void Engine::stepMidiIn() noexcept { midi_.processIn(ctx_); }
 
-void Engine::fadeLoops() noexcept
+void Engine::fadeLoops(bool paused) noexcept
 {
     for (int t = 0; t < kTracks; ++t)
         if (sources_.sample(t).stopPlayback(true))
             router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
-    sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next boundary once playing
+    sampling_.live().stopPlayback(paused);
 }
 
 void Engine::stepTransport() noexcept
@@ -946,7 +957,7 @@ void Engine::stepTransport() noexcept
     }
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::PauseLoops)
-        fadeLoops(); // the PLAY key's pause, as on the stock unit: CONTINUE leaves them silent until a new hit
+        fadeLoops(true); // the PLAY key's pause fades loops while the transport position is held
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());

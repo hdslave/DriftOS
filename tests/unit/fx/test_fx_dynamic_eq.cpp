@@ -1,6 +1,8 @@
 #include "fx/effects/DynamicEq.h"
 
+#include "fx/FxProcessor.h"
 #include "fx/Knobs.h"
+#include "fx/effects/Effects.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -218,6 +220,47 @@ TEST_CASE("dynamic EQ: retuning one key preserves adjacent stereo detectors and 
     }
 }
 
+TEST_CASE("dynamic EQ: regrouping shelf keys preserves each channel across blocks", "[fx][dynamiceq]")
+{
+    // Compare a fixed high shelf against one whose three neighbours change
+    // shape. Only the selected band alters the audio. Exercise every lane.
+    for (int band = 0; band < d::kBands; ++band)
+    {
+        Tone reference, edited;
+        for (auto* t : {&reference, &edited})
+        {
+            t->eq.setParam(band, 0.2f);
+            t->eq.setParam(d::index(band, d::Shape), 1);
+            t->eq.setParam(d::index(band, d::Frequency), 0.65f);
+            t->eq.setParam(d::index(band, d::Threshold), 0.7f);
+            t->eq.reset();
+        }
+        // Visit both pairings, the four-high-pass path and a mixed bank.
+        int frame = 0;
+        for (int high : {15, 5, 15, 9, 0, 15})
+        {
+            CAPTURE(band, high);
+            for (int k = 0; k < d::kBands; ++k)
+                if (k != band)
+                    edited.eq.setParam(d::index(k, d::Shape), (high & (1 << k)) ? 1.0f : 0.0f);
+            for (int block = 0; block < 6; ++block)
+            {
+                for (int j = 0; j < Tone::n; ++j, ++frame)
+                {
+                    reference.left[j] = edited.left[j] = frame % 31 == 0 ? 0.5f : -0.03f;
+                    reference.right[j] = edited.right[j] = frame % 43 == 0 ? -0.7f : 0.1f;
+                }
+                for (auto* t : {&reference, &edited})
+                    t->eq.process(t->left.data(), t->right.data(), t->ctx);
+                REQUIRE(edited.eq.telemetry(d::kBands + band) == reference.eq.telemetry(d::kBands + band));
+                REQUIRE(edited.eq.telemetry(band) == reference.eq.telemetry(band));
+                REQUIRE(edited.left == reference.left);
+                REQUIRE(edited.right == reference.right);
+            }
+        }
+    }
+}
+
 TEST_CASE("dynamic EQ: extreme retunes stay finite and reset is repeatable", "[fx][dynamiceq]")
 {
     Tone t;
@@ -290,6 +333,53 @@ TEST_CASE("dynamic EQ: a small release at high gain does not jump to the target"
         const double seconds = i * 128 * Tone::n / t.ctx.sampleRate;
         const double expected = target + (-9 - target) * std::exp(-seconds / 2.0);
         CHECK(t.eq.telemetry(0) == Catch::Approx(expected).margin(1e-6).epsilon(0));
+    }
+}
+
+TEST_CASE("dynamic EQ: unprefetched activation meters stereo peaks across the insert fade", "[fx][dynamiceq]")
+{
+    fx::FxProcessor slot;
+    const fx::EffectDescriptor* types[] = {&fx::effects::kDynamicEqEffect};
+    slot.build(fx::SlotKind::Insert, types, fx::Instances::OnDemand);
+    REQUIRE(slot.prepare(44100, Tone::n));
+    for (const auto& p : fx::kDynamicEqParamSet.params)
+        slot.setParam(0, p.k, p.defInsert);
+    slot.setParam(0, d::kMix, 0.5f);
+    slot.setParam(0, d::kOutput, 0.7f);
+    slot.requestType(0);
+    slot.setMetered(true);
+    auto instance = slot.makeInstance(0);
+    REQUIRE(instance);
+    REQUIRE(slot.adopt(0, instance.release()) == nullptr);
+
+    fx::ProcessContext ctx{44100, 120, true, 0, {}, 0};
+    for (int lane = 0; lane < 4; ++lane)
+    {
+        // Each channel peaks in a different block. Move both peaks through all four SIMD lanes.
+        float expectedLeft = 0, expectedRight = 0;
+        for (int block = 0; block < 2; ++block)
+        {
+            float l[Tone::n]{}, r[Tone::n]{};
+            l[lane + 4] = block == 0 ? -0.75f : 0.125f;
+            r[Tone::n - 1 - lane] = block == 0 ? 0.0625f : -0.5f;
+            REQUIRE(slot.process(l, r, ctx));
+            for (int i = 0; i < Tone::n; ++i)
+            {
+                expectedLeft = std::max(expectedLeft, std::abs(l[i]));
+                expectedRight = std::max(expectedRight, std::abs(r[i]));
+            }
+        }
+        const auto peaks = slot.takeMeters();
+        CHECK(peaks.in[0] == 0.75f);
+        CHECK(peaks.in[1] == 0.5f);
+        CHECK(peaks.out[0] == expectedLeft);
+        CHECK(peaks.out[1] == expectedRight);
+        const auto cleared = slot.takeMeters();
+        for (int ch : {0, 1})
+        {
+            CHECK(cleared.in[ch] == 0);
+            CHECK(cleared.out[ch] == 0);
+        }
     }
 }
 

@@ -277,6 +277,9 @@ TEST_CASE("packages: imported extensions and sample URLs survive editing and rep
     gen.part = model::GenPart::Half;
     gen.route = model::GenRoute::Add;
     gen.woggle = 0;
+    gen.groove = true;
+    gen.roll = 75;
+    gen.kitRole = model::kit::Shaker;
     auto& longPattern = project.scenes[0].patterns[0];
     longPattern.length = 96;
     longPattern.midiPrograms[4] = {.bankMsb = 127, .program = 0};

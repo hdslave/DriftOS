@@ -670,6 +670,82 @@ APP_PARAM(EnvVelocityToLevel, APP_ON(Track, AmpEnvelope, velocityToLevel, ampEnv
     .key = "env.velocityToLevel", .label = "VELO > LEVEL", .shortLabel = "V>LEVEL", .group = "AMP ENV",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .scope = ParamScope::Track)
 
+APP_PARAM(SeqGenGroove, APP_ON(Track, GenerativeSettings, groove, seq.gen.groove),
+    .key = "seq.gen.groove", .label = "GROOVE", .shortLabel = "GROOVE", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenRoll, APP_ON(Track, GenerativeSettings, roll, seq.gen.roll),
+    .key = "seq.gen.roll", .label = "FUNKY ROLL", .shortLabel = "ROLL", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenKit, APP_ON(Track, GenerativeSettings, kitRole, seq.gen.kitRole),
+    .key = "seq.gen.kit", .label = "KIT ROLE", .shortLabel = "ROLE", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = model::kit::Count - 1, .enumLabels = model::kit::names, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenKitCell, APP_ON(Track, GenerativeSettings, kitCell, seq.gen.kitCell),
+    .key = "seq.gen.kitCell", .label = "CELL SOURCE", .shortLabel = "SOURCE", .group = "GENERATE",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenFixed, APP_ON(Track, GenerativeSettings, fixed, seq.gen.fixed),
+    .key = "seq.gen.fixed", .label = "FIXED", .shortLabel = "FIXED", .group = "GENERATE",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenActivity, APP_ON(Track, GenerativeSettings, activity, seq.gen.activity),
+    .key = "seq.gen.activity", .label = "ACTIVITY", .shortLabel = "ACTIVE", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 50, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenPocket, APP_ON(Track, GenerativeSettings, pocket, seq.gen.pocket),
+    .key = "seq.gen.pocket", .label = "POCKET", .shortLabel = "POCKET", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = -24, .maxValue = 24, .unit = "ms", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenMaxCount, APP_ON(Track, GenerativeSettings, maxCount, seq.gen.maxCount),
+    .key = "seq.gen.maxCount", .label = "MAX COUNT", .shortLabel = "COUNT", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 1, .maxValue = 4, .defaultValue = 4, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenResponse, APP_ON(Track, GenerativeSettings, response, seq.gen.response),
+    .key = "seq.gen.response", .label = "RESPONSE", .shortLabel = "RESP", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenListen, APP_ON(Track, GenerativeSettings, listen, seq.gen.listen),
+    .key = "seq.gen.listen", .label = "LISTEN TO", .shortLabel = "LISTEN", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 16, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenRelation, APP_ON(Track, GenerativeSettings, relation, seq.gen.relation),
+    .key = "seq.gen.relation", .label = "RESPONSE TYPE", .shortLabel = "TYPE", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 3, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenPhrase, APP_ON(Track, GenerativeSettings, phrase, seq.gen.phrase),
+    .key = "seq.gen.phrase", .label = "PHRASE", .shortLabel = "PHRASE", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 255, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenBalance, APP_ON(Track, GenerativeSettings, balance, seq.gen.balance),
+    .key = "seq.gen.balance", .label = "BALANCE", .shortLabel = "BAL", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 50, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenPins, APP_ON(Track, GenerativeSettings, pins, seq.gen.pins),
+    .key = "seq.gen.pins", .label = "PIN HITS", .shortLabel = "PINS", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 65535, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenRests, APP_ON(Track, GenerativeSettings, rests, seq.gen.rests),
+    .key = "seq.gen.rests", .label = "PIN RESTS", .shortLabel = "RESTS", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 65535, .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenHitDepth, APP_ON(Track, GenerativeSettings, hitDepth, seq.gen.hitDepth),
+    .key = "seq.gen.hitDepth", .label = "HITS DEPTH", .shortLabel = "HITS", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenTurnDepth, APP_ON(Track, GenerativeSettings, turnDepth, seq.gen.turnDepth),
+    .key = "seq.gen.turnDepth", .label = "ROTATE DEPTH", .shortLabel = "TURN", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenSlideDepth, APP_ON(Track, GenerativeSettings, slideDepth, seq.gen.slideDepth),
+    .key = "seq.gen.slideDepth", .label = "SLIDE DEPTH", .shortLabel = "SLIDE", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
+
+APP_PARAM(SeqGenAccentDepth, APP_ON(Track, GenerativeSettings, accentDepth, seq.gen.accentDepth),
+    .key = "seq.gen.accentDepth", .label = "ACCENT DEPTH", .shortLabel = "ACCENT", .group = "GENERATE",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .unit = "%", .scope = ParamScope::Track)
+
 // Additional chord slots are appended so existing controller and project IDs remain stable.
 APP_PARAM(MidiNote5, APP_ON(Track, MidiTrack, notes, midi.notes[4]),
     .key = "midi.note5", .label = "NOTE5", .shortLabel = "NOTE5", .group = "MIDI NOTE", .type = ParamType::Integer,
