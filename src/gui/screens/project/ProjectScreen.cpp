@@ -206,7 +206,7 @@ void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
 {
     auto& src = projectSource(&shell);
     std::string why;
-    auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why, package));
+    auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why));
     if (places->empty())
         return error(shell, why);
     const auto choose = [&shell, name, package](int index) {

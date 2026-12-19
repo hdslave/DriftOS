@@ -66,9 +66,8 @@ public:
     }
     // SAVE TO USB's places (the USB sticks it can save to), by name; empty: none, `why` says why. The screen asks which
     // one when there are several (chooseUsbTarget, by index), and save(SaveTo) writes to the one chosen.
-    virtual std::vector<std::string> usbTargets(std::string& why, bool package = false)
+    virtual std::vector<std::string> usbTargets(std::string& why)
     {
-        (void) package;
         why = "No USB stick: insert one to save to it";
         return {};
     }
