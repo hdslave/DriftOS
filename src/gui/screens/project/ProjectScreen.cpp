@@ -368,7 +368,17 @@ public:
                            auto& source = projectSource(&shell);
                            if (auto why = source.validateName(name); ! why.empty())
                                return toast(shell, why);
-                           source.savePackage(name, [&shell](bool, std::string text) { toast(shell, text); });
+                           auto* progress = shell.showProgress({"SAVING PACKAGE", name, false, {}});
+                           if (progress != nullptr)
+                               progress->setIndeterminate();
+                           source.savePackage(name, [&shell, progress](bool ok, std::string text) {
+                               if (progress != nullptr)
+                                   progress->done();
+                               if (ok)
+                                   toast(shell, text);
+                               else
+                                   error(shell, std::move(text));
+                           });
                        });
             break;
         case 6:
