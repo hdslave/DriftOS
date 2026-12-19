@@ -79,7 +79,7 @@ private:
     deck::platform::imx6::io::Unit unit_;
     hal::PlatformSettings settings_;
     base::threads::ThreadMap map_;
-    hal::SystemClock clock_;
+    hal::SystemClock clock_ {true};
     Imx6Tuning tuning_;
     DjsAudioState djsAudio_;
     Imx6AudioSystem audio_;

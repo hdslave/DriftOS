@@ -3,6 +3,8 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
+#include <optional>
 
 namespace base::os
 {
@@ -12,6 +14,14 @@ std::int64_t monotonicNs() noexcept; // never jumps; arbitrary origin
 std::int64_t rawMonotonicNs() noexcept;
 std::int64_t threadCpuNs() noexcept; // time spent running by the calling thread; -1 if unavailable
 std::int64_t wallNs() noexcept;      // Unix time
+// The stock kernel uses signed 32-bit seconds. Accept edits and network replies only in its usable range.
+inline constexpr bool validWallTime(std::int64_t ns) noexcept
+{
+    return ns >= 1'577'836'800'000'000'000LL && ns < 2'147'483'648'000'000'000LL;
+}
+bool setWallNs(std::int64_t ns, bool fromNetwork) noexcept;
+// The host time zone, or a fixed local offset on a unit without a time-zone database.
+std::tm localWallTime(std::int64_t seconds, std::optional<int> utcOffsetMinutes = std::nullopt) noexcept;
 
 // Sleep until an absolute monotonic time (no drift accumulates over repeated periods). Returns early only on a
 // signal; callers re-check their own condition.

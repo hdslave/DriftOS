@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <mutex>
 #include <net/if.h>
 #include <spawn.h>
 #include <csignal>
@@ -29,6 +30,11 @@ bool randomCookie(std::uint64_t& value) noexcept
 namespace
 {
 constexpr char alias[] = "eth0:driftnet";
+
+// The network clock and automatic audio discovery can borrow the same lease.
+std::mutex leaseMutex;
+int clients = 0, child = -1;
+std::int64_t retry = 0;
 
 struct Config
 {
@@ -127,15 +133,21 @@ WiredLease::~WiredLease() { stop(); }
 
 void WiredLease::stop()
 {
-    if (child_ > 0)
+    const std::lock_guard lock(leaseMutex);
+    if (! requesting_)
+        return;
+    requesting_ = false;
+    if (--clients != 0)
+        return;
+    if (child > 0)
     {
-        ::kill(child_, SIGKILL);
-        while (::waitpid(child_, nullptr, 0) < 0 && errno == EINTR)
+        ::kill(child, SIGKILL);
+        while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR)
         {}
-        child_ = -1;
+        child = -1;
         Config {}.clear();
     }
-    retry_ = 0;
+    retry = 0;
 }
 
 void WiredLease::poll(std::int64_t now, bool configured)
@@ -145,20 +157,26 @@ void WiredLease::poll(std::int64_t now, bool configured)
         stop();
         return;
     }
-    if (child_ > 0)
+    const std::lock_guard lock(leaseMutex);
+    if (! requesting_)
     {
-        const auto result = ::waitpid(child_, nullptr, WNOHANG);
+        requesting_ = true;
+        ++clients;
+    }
+    if (child > 0)
+    {
+        const auto result = ::waitpid(child, nullptr, WNOHANG);
         if (result == 0 || (result < 0 && errno != ECHILD))
             return;
-        child_ = -1;
+        child = -1;
         Config {}.clear();
-        retry_ = now + 15'000'000'000LL;
+        retry = now + 15'000'000'000LL;
     }
-    if (retry_ == 0)
-        retry_ = now + 5'000'000'000LL; // give the system network service first chance
-    if (now < retry_ || ! Config {}.up())
+    if (retry == 0)
+        retry = now + 5'000'000'000LL; // give the system network service first chance
+    if (now < retry || ! Config {}.up())
         return;
-    retry_ = now + 15'000'000'000LL;
+    retry = now + 15'000'000'000LL;
     const char* exe = ::access("/sbin/udhcpc", X_OK) == 0 ? "/sbin/udhcpc" : "/usr/sbin/udhcpc";
     if (::access(exe, X_OK) != 0)
         return;
@@ -177,7 +195,7 @@ void WiredLease::poll(std::int64_t now, bool configured)
     pid_t pid;
     if (::posix_spawnattr_setflags(&attr, POSIX_SPAWN_USEVFORK) == 0 &&
         ::posix_spawn(&pid, exe, nullptr, &attr, args, env) == 0)
-        child_ = pid;
+        child = pid;
     ::posix_spawnattr_destroy(&attr);
 }
 } // namespace base::os

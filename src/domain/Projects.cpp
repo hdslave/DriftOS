@@ -1,5 +1,7 @@
 #include "domain/Projects.h"
 
+#include "base/os/Time.h"
+
 #include "domain/SceneOps.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/StockPackage.h"
@@ -314,16 +316,11 @@ base::Result<void> remove(const fs::path& bundle, const fs::path& trashFolder)
     return {};
 }
 
-std::string modifiedText(std::int64_t when, std::int64_t now)
+std::string modifiedText(std::int64_t when, std::int64_t now, std::optional<int> utcOffsetMinutes)
 {
-    const auto local = [](std::int64_t t) {
-        const std::time_t tt = static_cast<std::time_t>(t);
-        std::tm out {};
-        if (const std::tm* p = std::localtime(&tt))
-            out = *p;
-        return out;
-    };
-    const std::tm w = local(when), n = local(now), y = local(now - 24 * 3600); // lint-ok: seconds per day
+    const auto w = base::os::localWallTime(when, utcOffsetMinutes);
+    const auto n = base::os::localWallTime(now, utcOffsetMinutes);
+    const auto y = base::os::localWallTime(now - 24 * 3600, utcOffsetMinutes); // lint-ok: seconds per day
     const auto sameDay = [](const std::tm& a, const std::tm& b) { return a.tm_year == b.tm_year && a.tm_yday == b.tm_yday; };
     char buf[32];
     if (sameDay(w, n))

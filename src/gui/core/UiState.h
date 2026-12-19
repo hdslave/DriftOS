@@ -95,6 +95,7 @@ struct UiState
     // UTILITY › CPU TEMP ON: the CPU / SoC temperature for the status row ("47°C", "N/A" while the sensor fails);
     // empty = hidden. Set by the composition root (app/TemperatureReadout).
     FixedText<12> cpuTemp{};
+    FixedText<12> wallClock{}; // the status row: local time, empty while the clock display is off
     double midiInAtMs = -1e9, midiOutAtMs = -1e9;
     float masterDb[2] = {-120.0f, -120.0f}, masterPeakDb[2] = {-120.0f, -120.0f};
     double masterPeakAtMs[2] = {0, 0};
