@@ -31,6 +31,8 @@ constexpr IconPart kReverseReverb[] = {{K::Disc, {}, 19.5, 12, 1.75},
                                        {K::Arc, {}, 19.5, 12, 6, 132, 228, 0.9f},
                                        {K::Arc, {}, 19.5, 12, 11, 135, 225, 0.6f},
                                        {K::Arc, {}, 19.5, 12, 16, 140, 220, 0.35f}};
+// trance gate: a group of pulses with a soft middle step
+constexpr IconPart kTranceGate[] = {{K::Path, "M 1 19 H 3 V 5 H 7 V 19 H 10 V 11 H 13 V 19 H 16 V 5 H 20 V 19 H 23"}};
 // chorus: three overlapping voices
 constexpr IconPart kChorus[] = {
     {K::Circle, {}, 8, 12, 5.5}, {K::Circle, {}, 12, 12, 5.5, 0, 0, 0.7f}, {K::Circle, {}, 16, 12, 5.5, 0, 0, 0.45f}};
@@ -144,6 +146,7 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"delayBus", kDelay},
                               {"reverb", kReverb},
                               {"reversereverb", kReverseReverb},
+                              {"trancegate", kTranceGate},
                               {"lofi", kLofi},
                               {"distortion", kDistortion},
                               {"compressor", kCompressor},

@@ -107,7 +107,8 @@ void FxSlotBank::build(const ::fx::EffectRegistry& registry, std::span<const std
         if (const auto* set = insertTypes_[i] != nullptr ? ::fx::effectParams(insertTypes_[i]->id, ::fx::kSlotInsert)
                                                          : nullptr)
             for (const auto& def : set->params)
-                if (def.k >= 0 && def.k < base::kKnobs && ! ::fx::hasSync(def.family) && def.free.span() > 8)
+                if (def.k >= 0 && def.k < base::kKnobs && ! def.discrete &&
+                    ! ::fx::hasSync(def.family) && def.free.span() > 8)
                     insertGlide_[i] = static_cast<std::uint8_t>(insertGlide_[i] | 1u << def.k);
     gliding_.fill(0);
     for (int k = 0; k < 3; ++k)
