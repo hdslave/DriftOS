@@ -4,13 +4,15 @@ On a plug-in, MIDI or External Synth track, open **TRACK MENU → NOTE → CHORD
 
 ## Write a chord
 
-1. Choose **ONE NOTE** and tap A4. The selected instrument previews MIDI note 57. DriftOS calls note 60 C5.
+1. Select an empty step. Choose **ONE NOTE**, use **OCT −** if the keyboard starts at C5, and tap A4. The selected instrument previews MIDI note 57. DriftOS calls note 60 C5.
 2. Choose **BUILD CHORD**, then tap C5 and E5. Tap a selected key to take it out. **OCT −** and **OCT +** move the keyboard window. The played notes stay in place.
 3. Turn **Extend** to 9th. Tap **Played** to hear Am and **Result** to hear Am9. The marks below the keys show the output. The two pitch lists include notes outside the keyboard window.
 4. Tap **Write**. The cursor advances one step. Turn **Transpose** to +2 for Bm9, then **Invert** to +1 for Bm9/D. Reset returns to the played pitches.
 5. Tap a step, press its step key or turn the selector to choose a target. An empty step keeps the draft. A filled step loads its sounding notes and resets the pitch controls. **Replace** commits that edit. **Undo** reverses the last chord edit while it is still at the top of the project history.
 
-The bar arrows select the edit page. **PLAY** uses the project transport. Under **MORE**, change the strike, length and advance. Choose +4 to write steps 1, 5, 9 and 13. **Copy notes** and **Paste notes** transfer a voicing and strum between tracks. **Set track default** sets what unvoiced triggers play. Its lowest note can be at most B9 (119). An explicit step carries every note slot including the empty ones, so a later default cannot add extra notes.
+The bar arrows select the edit page. **PLAY** uses the project transport. Under **MORE**, change the strike, length and advance. Choose +4 to write steps 1, 5, 9 and 13. **Copy notes** and **Paste notes** transfer a voicing and strum between tracks. **Set track default** sets what triggers without their own notes play. Its lowest note can be at most B9 (119). An explicit step carries every note slot including the empty ones, so a later default cannot add extra notes.
+
+Follow the [Am9 walkthrough in Quest](quest/README.md#chord-mode) or [hear both strum directions in the web manual](quest/index.html#strum-demo).
 
 ## Six knobs on Build Chord and Chord Pads
 
@@ -27,9 +29,9 @@ The order is extension, voice count, inversion, spread, transpose, then strum. T
 
 ## Chord pads and user sets
 
-Choose **CHORD PADS**, tap the set name and search by name, category or chord. Pad 1 is bottom left. The hardware pads select the matching chord while this grid is open. **Keep** followed by a top-row slot (9–16) keeps a voicing and its strum for this session. Recalling it starts with neutral pitch controls. Tap an occupied slot again to confirm replacement. Switch between **KEPT** and **ALL 16** on a 16-pad set. **Original** clears the six adjustments. **More → Transpose on keys** moves the chosen shape to the tapped root.
+Choose **CHORD PADS**, tap the set name and search by name, category or chord. Pad 1 is bottom left. The hardware pads select the matching chord while this grid is open. **Keep** followed by a slot in the upper two rows (9–16) keeps a voicing and its strum for this session. Recalling it starts with neutral pitch controls. Tap an occupied slot again to confirm replacement. Switch between **KEPT** and **ALL 16** on a 16-pad set. **Original** clears the six adjustments. **More → Transpose on keys** moves the chosen shape to the tapped root.
 
-The demo set works without a file. For additional sets, place a UTF-8 file at `driftos-data/Chords/User.tsv` before starting DriftOS. The first line is `DriftOS Chords 1`. Each following line has a name, a category and exactly eight or sixteen pad fields separated by tabs. Each pad field has a symbol, root pitch class (0–11, C = 0, −1 for automatic) and 1–8 distinct MIDI pitches (0–127). Use ASCII punctuation. An empty symbol requests automatic naming.
+The demo set works without a file. To add a set, create `Chords` beside `Projects` in the active library. On a fresh stick the file goes at `driftos-data/driftos/Chords/User.tsv`. Save it as UTF-8 with LF line endings before launching DriftOS. The first line is `DriftOS Chords 1`. Each following line has a name, a category and exactly eight or sixteen pad fields separated by tabs. Each pad field has a symbol, root pitch class (0–11, C = 0, −1 for automatic) and 1–8 distinct MIDI pitches (0–127). Use ASCII punctuation. An empty symbol requests automatic naming.
 
 ```text
 DriftOS Chords 1

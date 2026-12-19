@@ -28,6 +28,8 @@ For the animated web manual, extract the [repository ZIP](https://github.com/hds
 | **Smaller changes** | [Small things that add up](#smaller-changes) |
 | **Summary** | [Stock vs DriftOS](#summary) |
 
+Jump to [CLAP loading](#paced-clap-loading) or [Chord Mode](#chord-mode) for the new playback and writing controls.
+
 Each chapter compares stock and DriftOS on one topic, then shows you the buttons to press. Read them in order or jump to the one you came for.
 
 - **Stock vs DriftOS:** the difference in two short answers
@@ -84,6 +86,7 @@ USB stick/
 │   │   ├── Samples/        your samples, in any folders you like
 │   │   ├── Recordings/     what you sample
 │   │   ├── RenderedAudio/  what RENDER AUDIO writes
+│   │   ├── Chords/User.tsv optional chord sets for CHORD PADS
 │   │   ├── MIDI/Guides/    your own midi.guide files, one folder per maker
 │   │   ├── System/         settings and autosaves
 │   │   └── Scenes/, Profiles/
@@ -166,7 +169,7 @@ For example, copy a snare on step 5 to steps 9 and 13. You can change the bar or
 
 ### Edit notes in the piano roll
 
-On a MIDI, AS-1 or PLUGIN track, open TRACK MENU › SEQUENCE and tap <kbd>ROLL</kbd>. Tap an empty cell to add a note. Tap a note to see its pitch, bar, step, velocity and length. For a chord, press the step key repeatedly to select each note in turn.
+On a MIDI, External Synth or PLUGIN track, open TRACK MENU › SEQUENCE and tap <kbd>ROLL</kbd>. Tap an empty cell to add a note. Tap a note to see its pitch, bar, step, velocity and length. For a chord, press the step key repeatedly to select each note in turn.
 
 On longer patterns, tap <kbd>1 BAR</kbd> to expand the selected note’s bar. Use the BAR buttons to move through the pattern and <kbd>ALL</kbd> to see it all again. Drag the grid up or down to scroll through pitches. <kbd>ZOOM +</kbd> and <kbd>ZOOM -</kbd> centre on the selected pitch. Tap <kbd>FIT</kbd> to bring the full pitch range back into view.
 
@@ -357,12 +360,28 @@ The **0.0.7 development stick** includes all eleven below. **0.0.6-alpha** inclu
 
 - **Knobs just work.** A plug-in's parameters land on the six encoders. Some plug-ins also draw their own touch panel.
 - **Presets travel.** SAVE PRESET stores the sound under USER for that plug-in, ready in every project on the stick.
-- **Notes like a MIDI track.** Steps on a PLUGIN track play NOTE plus up to three more notes, with a LENGTH.
+- **Notes like a MIDI track.** The NOTE card sets the root, length and first three intervals. Open [Chord Mode](#chord-mode) for up to eight notes and a strum. How many sound at once depends on the instrument.
 - **PLUGIN velocity.** VELOCITY starts ON. Turn knob 2 on the NOTE card to switch it OFF for full velocity before MIDI FX. REC keeps your dynamics either way.
 - **Play it from a keyboard.** Enable the keyboard's input in MIDI PORTS and give it the INSTRUMENT role under CONTROLLERS. In UTILITY › MIDI › PROJECT SETTING (MIDI IN), keep NOTE/CC at ENABLE and set the track's CHANNEL MAPPING to the keyboard's channel.
 - **Strip PITCH on plug-ins.** The touch strip's PITCH bends PLUGIN tracks too, over ±2 semitones. PITCH MODE in UTILITY › PADS & STRIP chooses BIPOLAR or UP.
 - **Add your own.** Put an SP-16-compatible CLAP plug-in (32-bit ARM Linux, armel), or a whole `.lv2` bundle built for the unit, in `Plugins/` at the root of the stick.
 - **A DSP budget.** On the SP-16, new assignments are checked against the DSP budget and the active plug-in limit. The defaults are 80% audio load and eight active plug-ins.
+
+### Paced CLAP loading
+
+If loading an instrument or effect interrupts a playing pattern, try paced loading. DriftOS reads the CLAP file in the background and gives the playing scene and the queued scene priority. If the scene changes before a plug-in is ready, you may miss its first notes.
+
+**Try it · Queue a scene**
+
+1. On a computer, open or create `driftos.conf` at the root of the boot stick. Keep your other settings. Put **`plugin_load_pacing=1`** on its own line, save and safely eject the stick.
+2. Relaunch DriftOS. Start a pattern, then queue a scene that uses a different plug-in. Listen at the change. If the first attack is missing, queue the scene earlier.
+3. Warm-up works with or without pacing. To try it, set `plugin_warmup_blocks=4` and relaunch. DriftOS runs four silent blocks before the CLAP instrument or effect goes live. This can advance a plug-in’s internal sequencer or modulation.
+4. To switch either option off, set its value to `0` and relaunch. Both start off. LV2 skips paced reads and warm-up.
+
+- **Read rate.** `plugin_load_rate=8192` sets the default pace in KiB/s. A 1 MiB file gets about 125 ms. Set the rate to 0 to keep loading in the background without adding a delay.
+- **Time limit.** `plugin_load_max_ms=2000` caps deliberate pacing at two seconds per file. Slow storage and plug-in initialization can take longer.
+- **Scene changes.** With pacing on, DriftOS adds up to two new plug-ins per display frame in the current scene. Ready slots in the queued scene can all start together.
+- **Scanning.** `plugin_scan` controls when DriftOS builds the plug-in list. Leave it alone to compare how quickly the same project loads its sounds.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -482,11 +501,35 @@ Once slices are on the steps, one button deals them again.
 
 *Screenshot.* MIDI FX on an External Synth track: ARP, then NOTE ECHO, then VELOCITY. PATTERN OFF and FREEZE TO PATTERN sit on the left.
 
+### Chord Mode
+
+On a PLUGIN, MIDI or External Synth track, open **TRACK MENU › NOTE › CHORD MODE**. For this example, choose an instrument that can play five notes at once. On a pitched SAMPLE track, set TIME STRETCH to OFF and open **PLAYBACK › SET SCALE › CHORDS**.
+
+**Try it · Turn A minor into a strummed Am9**
+
+1. Select an empty step and tap **ONE NOTE**. If the keyboard starts at C5, tap **OCT −**. Tap A4. DriftOS calls MIDI note 60 C5.
+2. Tap **BUILD CHORD** and add C5 and E5. Tap **Played** to hear A minor. If you add an extra key, tap it again to remove it.
+3. Turn knob 2 (**Extend**) to **9th**. Set knob 6 (**Strum**) to **+80 ms**. Tap **Result** to hear A4, C5, E5, G5 and B5, each starting 20 ms after the last.
+4. Tap **Write** to put Am9 on the step. To change it, tap the filled step, turn Strum to **−80 ms**, listen to **Result**, then tap **Replace**. **UNDO** takes back the edit.
+
+<img src="img/shot-chord-mode.webp" alt="Chord Mode with A4, C5 and E5 selected. Extend is set to 9th, Strum to +80 ms, and Write targets step 1." width="100%">
+
+*Screenshot.* Played shows Am on the left. Result adds G5 and B5 on the right. The green marks show which five notes Write will save.
+
+[Hear Am and Am9 in the web manual](index.html#strum-demo). Move the Strum slider to compare both directions and see when each note starts.
+
+- **Shape the chord.** Turn **Invert** to move notes by octaves and **Spread** to open up the voicing. **Voices** keeps the source on Auto or sets 2–8 notes. Strum runs low to high for positive values and high to low for negative values. Choose Off or 5–200 ms from first note to last, in 5 ms steps.
+- **Play the pads.** Open **CHORD PADS** and try the built-in First light set. Tap **KEEP** and a slot from 9 to 16 to keep the voicing and strum for this session. Write it to a step and save the project to keep it after shutdown.
+- **Use the chord again.** Under **MORE**, use **COPY NOTES** and **PASTE NOTES** to transfer a voicing between tracks. **SET TRACK DEFAULT** applies it to triggers without their own notes. Written chords keep their own pitches.
+- **Instrument limits.** Sample notes share an envelope and must stay within two octaves of C5 after tuning. The AS-1 profile offers Root, Bass or Arp under MORE. THRU and frozen tracks cannot take chord edits.
+
+For your own sets, create a `Chords` folder beside `Projects` in your library. Save `User.tsv` there before launch. The [Chord Mode guide](../chords.md#chord-pads-and-user-sets) includes a sample file and the full control list.
+
 **Also new**
 
 - **Eight MIDI FX.** GATE, VELOCITY, SHIFT, NOTE ECHO, ARP, RATCHET, SWING and PITCH, in three slots on MIDI, External Synth and PLUGIN tracks. On MIDI and External Synth tracks, FREEZE TO PATTERN writes what they play into the next empty pattern. If none is free, or you hold SHIFT, it asks before replacing the current pattern. The report shows notes that had to be moved or dropped to fit the step grid. Freeze keeps 1ST and !1ST notes on their intended passes. A 4:4 fill still plays on the fourth pass. Other tracks keep counting their original passes. Freeze leaves the pattern unchanged if the loop, conditions or first-pass echoes need more bars than BAR MODE allows, or if first and later chords conflict on one step. When Freeze captures GENERATE, the frozen track plays the written rhythm until you tap PATTERN OFF again.
 - **Play it from a keyboard.** In UTILITY › MIDI › PROJECT SETTING (MIDI IN), use CHANNEL MAPPING to set the track's input channel. Send notes on that channel. For MIDI and External Synth tracks, MIDI IN TO MIDI TRACKS under MACHINE SETTING must be on. It is on by default. Arm REC to record the notes.
-- **Record chords from the pads.** In SCALE pad mode on a MIDI, External Synth or PLUGIN track, arm REC and press several pads together. Each step keeps the chord you played, up to four notes, with the lowest as its NOTE.
+- **Record chords from the pads.** In SCALE pad mode on a MIDI, External Synth or PLUGIN track, arm REC and press several pads together. A step keeps up to eight distinct pitches, with the lowest as NOTE. If you play more, it keeps the eight loudest. The AS-1 profile keeps only the last key.
 - **MIDI and External Synth velocity.** Pads and steps default to 100. Set the track's NOTE velocity to OFF to use the played velocity. An OFF lock on a step silences its notes.
 - **Hear an external synth.** Connect its outputs to INPUT 1-2. In TRACK MENU on the External Synth track, set AUDIO to IN 1-2 for stereo, or IN 1 or IN 2 for mono. Use DEVICE CHAIN for the incoming sound. MIXER still sends MIDI controls.
 - **A MIDI mixer.** On MIDI and External Synth tracks, the first three MIXER encoders send volume, pan and send as CC 7, 10 and 91 by default.
@@ -577,6 +620,7 @@ Once slices are on the steps, one button deals them again.
 **Know before you export to stock**
 
 - **Export to stock software.** Choose PROJECT › SAVE AS PACKAGE, enter a name and tap SAVE TO USB. Choose the stick and confirm any replacement. Wait for SAVING PACKAGE to finish. The `.tpkg` goes at the root of that stick and your original project stays open.
+- **Chords and strum.** The stock MIDI format has four note fields per step. Save a native `.sixteen` project to keep all eight pitches and strum timing.
 - **Stock plays the first four bars.** DriftOS keeps bars 5 to 8 in the package, including their steps and locks.
 - **TWO BAND becomes MASTER TEMPO.** DriftOS builds with TWO BAND can restore it when they reopen a matching package.
 - **GRAIN and WAVE switch off.** The stock software plays those tracks as TIME STRETCH OFF.
@@ -662,6 +706,7 @@ The ten chapters and selected smaller changes in one table.
 | Insert effects on a track | 2 (FX1, FX2) | **6** devices in a rack |
 | Effect types | The stock set | The stock set **plus 19 more** |
 | Plug-ins | None | **CLAP and LV2** instruments and effects |
+| MIDI notes per step | 4 | **8** with adjustable strum |
 | Track types | Sample, Thru, MIDI, TORAIZ AS-1 | Sample, Thru, MIDI, **External Synth**, **PLUGIN** |
 | TIME STRETCH modes | OFF, RESAMPLE, MASTER TEMPO | Those plus **GRAIN**, **WAVE** and **TWO BAND** |
 | Sample files | WAV, AIFF | Those plus **FLAC** and **MP3** |
@@ -699,11 +744,11 @@ Builds from `main` are on the [Actions page](https://github.com/hdslave/DriftOS/
 
 ## Where these facts come from
 
-- The [development source at `7e6326d5`](https://github.com/hdslave/DriftOS/tree/7e6326d5043fd9f2a0b8d4962e0d177e40899cf8) covers the controls described here. Compare the [0.0.6-alpha release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha) with the [development bundle](https://github.com/hdslave/DriftOS/blob/7e6326d5043fd9f2a0b8d4962e0d177e40899cf8/tools/bundled-plugins.tsv).
+- The [development source at `78d37aff`](https://github.com/hdslave/DriftOS/tree/78d37affeac3705c7721ce101052140ca51f85be) covers the controls described here. Compare the [0.0.6-alpha release](https://github.com/hdslave/DriftOS/releases/tag/v0.0.6-alpha) with the [development bundle](https://github.com/hdslave/DriftOS/blob/78d37affeac3705c7721ce101052140ca51f85be/tools/bundled-plugins.tsv).
 - The [single-track editor](index.html#generate) and [eight-track listening lab](generator.html) illustrate GENERATE in the browser. Use DriftOS to check the timing and sound of your project.
 - Stock side: DriftOS's stock import and export code, Pioneer DJ's operating instructions and [firmware 1.60 operating instructions addendum](https://www.pioneerdj.com/-/media/pioneerdj/downloads/firmwares/productions/toraiz-sp-16/tsp-16_addendum_ver160_en.pdf).
 - Smaller changes: the same source code, and freesp16's list of what is [new compared to the stock software](https://github.com/freesp16/freesp16.github.io/blob/main/src/content/docs/features.mdx).
-- Chapter 02 uses images from the DriftOS repository. The TRACK MENU screenshot in chapter 04 comes from the DriftOS software renderer at `5d607b45` with a test project. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.
+- Chapter 02 uses images from the DriftOS repository. The software renderer produced TRACK MENU at `5d607b45` and Chord Mode at `78d37aff` using test projects in SP-16 CLASSIC. The remaining screenshots use the Linux desktop build in SP-16 CLASSIC with generated test sounds.
 - DriftOS changes often. Where this page and the app disagree, the app is right.
 
 ## About these pictures
@@ -724,7 +769,8 @@ tools do not generate. `img/caustics.svg`, `img/wave.svg` and `img/wave-lime.svg
 
 `img/home-themes.gif` is a copy of `.github/screenshots/home-themes.gif`. The `img/shot-*.webp` files show SP-16 CLASSIC
 at 1280 × 768. TRACK MENU was captured with `GuiHost::writeScreenshot` on a Linux headless build at `5d607b45` with
-four effects on track 1 and LO-FI bypassed. Both SELECT FX screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come
+four effects on track 1 and LO-FI bypassed. Chord Mode used the same capture method at `78d37aff` on a new MIDI
+track after step 3 of the Am9 walkthrough. Both SELECT FX screens, SEQUENCE, RANDOMIZE SLICES and TRACK TYPE come
 from the Linux desktop build at `8935218`. The two CHOP frames use the Linux desktop preview based on `3fdafc97`.
 The other frames come from `9604b5a`. To take them again on the desktop,
 choose SP-16 CLASSIC under UTILITY › DISPLAY › THEME and use a window scale of 1.6.
