@@ -3,7 +3,7 @@
 //     the effect's own pair);
 //   - centre, the pad (600 × 480, an 8 × 8 grid): a finger on it plays the effect, X right and Y up; the crosshair, a
 //     ring and a fading trail follow it, the values ride next to the finger; lifted, the effect fades out unless
-//     HOLD keeps the last position;
+//     HOLD keeps the last position. With MARBLE a flick rolls through RELEASE. GRAVITY also lets a tap drop the ball;
 //   - right, the output picker, track assignment and the effect's X / Y knobs and their values (the Master FX texts:
 //     "2.4 kHz"), the effect's options (FILTER TYPE LPF / HPF / BPF and SLOPE 12 / 24 dB/Oct, DELAY SYNC; kept per
 //     effect), DRY / WET and RELEASE (how long the effect rings out after the release, global; tap or drag the bars),
@@ -51,6 +51,10 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kList{16, L::contentTop, 232, L::contentH}, kPad{264, L::contentTop, 600, L::contentH},
     kInfo{880, L::contentTop, 280, L::contentH};
+// Let the rim meet the wall at the full parameter range. Use the same
+// travel for the finger, launch velocity, trail and crosshair.
+constexpr float kBall = 15;
+constexpr RectF kTravel{kPad.x + kBall, kPad.y + kBall, kPad.w - 2 * kBall, kPad.h - 2 * kBall};
 constexpr RectF kOutputRow{896, 160, 248, 38}, kTracksRow{896, 204, 248, 36};
 constexpr int kChoices[] = {base::xy::kOutput, base::xy::kGroupA, base::xy::kGroupB, 0};
 constexpr int kFirstTrack = static_cast<int>(std::size(kChoices)), kDone = kFirstTrack + base::kTracks;
@@ -65,19 +69,23 @@ RectF assignRect(int item) noexcept
     return {280 + 144 * static_cast<float>(t % 4), 264 + 72 * static_cast<float>(3 - t / 4), 136, 64};
 }
 
-constexpr RectF kHoldRow{896, 536, 80, 44}, kLimitRow{980, 536, 80, 44}, kStripRow{1064, 536, 80, 44};
+constexpr RectF kHoldRow{896, 522, 80, 48}, kLimitRow{980, 522, 80, 48}, kStripRow{1064, 522, 80, 48};
+constexpr RectF kMarbleRow{896, 576, 248, 48}, kMarbleHalf{896, 576, 120, 48}, kGravity{1024, 576, 120, 48};
 // The info column's rows: X / Y (one line each), up to three options (segments, or ‹ value › past 4 values or when
 // the labels do not fit; the same three places for every effect, so nothing moves when the effect changes), the
-// DRY / WET and RELEASE bars (a tap or a drag sets them), HOLD, LIMIT and TOUCH STRIP side by side.
+// DRY / WET and RELEASE bars (a tap or a drag sets them), HOLD, LIMIT and TOUCH STRIP above MARBLE.
 constexpr float kXRowY = 260, kYRowY = 290;
 constexpr int kOptRows = 3;
-constexpr RectF kOptRow[kOptRows] = {{896, 312, 248, 40}, {896, 358, 248, 40}, {896, 404, 248, 40}};
+constexpr RectF kOptRow[kOptRows] = {{896, 312, 248, 36}, {896, 354, 248, 36}, {896, 396, 248, 36}};
 constexpr float kOptSegX = 972; // the segments / the list's arrows from here to 1144
 constexpr float kOptArrowW = 40; // a long list: ‹ [value] › — the arrows, the value between opens it
-// Under the options: the two bars, the HOLD / STRIP keys and the hint, 9 to 10 lpx apart down to the box's foot (the
-// hint's capitals end 9 lpx above it).
-constexpr float kOptLineY = 452, kHintY = L::contentBottom - 14;
-constexpr RectF kMixBar{896, 460, 248, 28}, kReleaseBar{896, 500, 248, 28}; // caption + bar, the hit area
+constexpr float kOptLineY = 438;
+constexpr RectF kMixBar{896, 446, 248, 32}, kReleaseBar{896, 484, 248, 32}; // caption + bar
+// The touch target includes space for the cursor outside the label and both ends of the slider.
+constexpr RectF barTarget(RectF bar) noexcept
+{
+    return {bar.x - 6, bar.y - 5, bar.w + 12, bar.h + 6};
+}
 // Fit whole rows above the box's bottom. A drag scrolls the list, the rotary keeps the current effect visible, and
 // ▲ / ▼ mark further rows.
 constexpr float kRowY0 = 184, kRowPitch = 48, kRowH = 44;
@@ -140,7 +148,8 @@ public:
             return true;
         if (assigning_)
             return trackMask() != drawnMask_ || assignmentRow_ != drawnAssignmentRow_;
-        return pulse(nowMs) != drawnPulse_ || trailTick(nowMs) != drawnTrailTick_;
+        return get("xy.x") != drawnX_ || get("xy.y") != drawnY_ || pulse(nowMs) != drawnPulse_ ||
+               trailTick(nowMs) != drawnTrailTick_;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -197,15 +206,16 @@ public:
             }
             return true;
         }
+        const double ms = e.timeNs > 0 ? static_cast<double>(e.timeNs) / 1e6 : ctx.nowMs;
         if (e.value == touch::kUp)
         {
-            releasePad();
+            releasePad(ms);
             return true;
         }
         if (e.value == touch::kDrag)
         {
             if (touching_)
-                moveTo(x, y, ctx.nowMs);
+                moveTo(x, y, ctx.nowMs, ms);
             return touching_;
         }
         if (e.value != touch::kDown)
@@ -230,7 +240,8 @@ public:
         {
             touching_ = true;
             latched_ = false;
-            moveTo(x, y, ctx.nowMs); // the position first: the touch then plays it, not the last one
+            strokePoints_ = 0;
+            moveTo(x, y, ctx.nowMs, ms); // the position first: the touch then plays it, not the last one
             set("xy.touch", 1.0f);
             return true;
         }
@@ -278,6 +289,12 @@ public:
                     break;
                 case RowKind::Strip:
                     toggle("xy.strip");
+                    break;
+                case RowKind::Marble:
+                    toggle("xy.marble");
+                    break;
+                case RowKind::Gravity:
+                    toggle("xy.gravity");
                     break;
                 }
                 return true;
@@ -345,7 +362,9 @@ private:
         Release,
         Hold,
         Limiter,
-        Strip
+        Strip,
+        Marble,
+        Gravity
     };
     struct Row
     {
@@ -353,7 +372,7 @@ private:
         int option = 0;
         RectF r{};
     };
-    static constexpr int kMaxRows = 2 + kOptRows + 5;
+    static constexpr int kMaxRows = 2 + kOptRows + 7;
     int rows(std::array<Row, kMaxRows>& out) const
     {
         int n = 0;
@@ -365,11 +384,15 @@ private:
         else if (e != nullptr)
             for (int i = 0; i < e->optionCount && i < kOptRows; ++i)
                 out[static_cast<std::size_t>(n++)] = {RowKind::Option, i, kOptRow[i]};
-        out[static_cast<std::size_t>(n++)] = {RowKind::Mix, 0, kMixBar};
-        out[static_cast<std::size_t>(n++)] = {RowKind::Release, 0, kReleaseBar};
+        out[static_cast<std::size_t>(n++)] = {RowKind::Mix, 0, barTarget(kMixBar)};
+        out[static_cast<std::size_t>(n++)] = {RowKind::Release, 0, barTarget(kReleaseBar)};
         out[static_cast<std::size_t>(n++)] = {RowKind::Hold, 0, kHoldRow};
         out[static_cast<std::size_t>(n++)] = {RowKind::Limiter, 0, kLimitRow};
         out[static_cast<std::size_t>(n++)] = {RowKind::Strip, 0, kStripRow};
+        const bool marble = get("xy.marble") >= 0.5f;
+        out[static_cast<std::size_t>(n++)] = {RowKind::Marble, 0, marble ? kMarbleHalf : kMarbleRow};
+        if (marble)
+            out[static_cast<std::size_t>(n++)] = {RowKind::Gravity, 0, kGravity};
         return n;
     }
     void focusList()
@@ -444,6 +467,12 @@ private:
             break;
         case RowKind::Strip:
             toggle("xy.strip");
+            break;
+        case RowKind::Marble:
+            toggle("xy.marble");
+            break;
+        case RowKind::Gravity:
+            toggle("xy.gravity");
             break;
         case RowKind::Option:
             if (asList(row.option))
@@ -667,23 +696,63 @@ private:
         else
             set(barKey_, std::round(10.0f + f * f * 3990.0f));
     }
-    void moveTo(float x, float y, double nowMs)
+    void addTrail(float x, float y, double nowMs, double sampleMs) const
     {
-        const float fx = std::clamp((x - kPad.x) / kPad.w, 0.0f, 1.0f);
-        const float fy = std::clamp(1.0f - (y - kPad.y) / kPad.h, 0.0f, 1.0f);
-        set("xy.x", fx);
-        set("xy.y", fy);
-        trail_[trailAt_] = {fx, fy, nowMs};
+        trail_[trailAt_] = {x, y, nowMs, sampleMs};
         trailAt_ = (trailAt_ + 1) % trail_.size();
         lastMoveMs_ = nowMs;
     }
-    void releasePad()
+    void moveTo(float x, float y, double nowMs, double sampleMs)
+    {
+        const auto area = get("xy.marble") >= 0.5f ? kTravel : kPad;
+        const float fx = std::clamp((x - area.x) / area.w, 0.0f, 1.0f);
+        const float fy = std::clamp(1.0f - (y - area.y) / area.h, 0.0f, 1.0f);
+        set("xy.x", fx);
+        set("xy.y", fy);
+        addTrail(fx, fy, nowMs, sampleMs);
+        strokePoints_ = std::min(strokePoints_ + 1, trail_.size());
+    }
+    void releasePad(double liftMs = -1)
     {
         if (! touching_)
             return;
         touching_ = false;
         set("xy.touch", 0.0f);
         latched_ = get("xy.hold") >= 0.5f;
+        // A navigation or popup release has no lift sample and never throws.
+        if (liftMs < 0 || get("xy.marble") < 0.5f)
+            return;
+        const auto* v = view();
+        if (v == nullptr || ! v->fling)
+            return;
+        // Measure just the end of this stroke, using input timestamps even
+        // when several samples arrive in one UI frame. A pause catches it.
+        const auto recent = [&](std::size_t n) -> const TrailPoint& {
+            return trail_[(trailAt_ + trail_.size() - n) % trail_.size()];
+        };
+        const auto& end = recent(1);
+        std::size_t n = 1;
+        while (n < strokePoints_ && end.sampleMs - recent(n + 1).sampleMs <= 85.0)
+            ++n;
+        const auto& start = recent(n);
+        const float dx = end.x - start.x, dy = end.y - start.y;
+        const float distance = std::hypot(dx * kTravel.w, dy * kTravel.h);
+        const double pause = liftMs - end.sampleMs;
+        if (pause < 0.0)
+            return;
+        if (distance <= kTapSlop || pause >= 95.0)
+        {
+            if (get("xy.gravity") >= 0.5f)
+                v->fling(0, 0); // drop from rest, ignoring lift wobble
+            return;
+        }
+        // Cap the vector in screen space so even a fast diagonal keeps its angle.
+        // Ease into a gentle roll just beyond the panel's tap slop.
+        const float rate = 1000.0f / static_cast<float>(std::max(16.0, end.sampleMs - start.sampleMs));
+        const float coast = static_cast<float>(std::min(1.0, (95.0 - pause) / 70.0));
+        const float strength = std::min(1.0f, (distance - kTapSlop) / kTapSlop);
+        const float scale = std::min(rate, 2000.0f / distance) * coast * strength;
+        v->fling(dx * scale, dy * scale);
     }
     std::string_view knobLabel(int k) const
     {
@@ -769,6 +838,12 @@ private:
     void drawPad(DrawList& dl, const UiContext& ctx) const
     {
         const auto& p = ctx.palette;
+        const float x = get("xy.x"), y = get("xy.y");
+        const bool marble = get("xy.marble") >= 0.5f;
+        if (marble && ! touching_ && drawnX_ >= 0 && (drawnX_ != x || drawnY_ != y) && ! host_->state().reduceMotion)
+            addTrail(x, y, ctx.nowMs, 0.0);
+        drawnX_ = x;
+        drawnY_ = y;
         drawnPulse_ = pulse(ctx.nowMs);
         drawnTrailTick_ = trailTick(ctx.nowMs);
         const bool on = drawnPulse_ != 0;
@@ -796,31 +871,41 @@ private:
             dl.text(kPad.x + kPad.w - 16, cy + 14, Align::Right, TextStyleId::Caption, p.text3, "\xE2\x86\x93 FORWARD");
         }
 
+        const auto area = marble ? kTravel : kPad;
         for (const auto& t : trail_) // the fading trail of the finger
         {
             const double age = ctx.nowMs - t.ms;
             if (t.ms < 0 || age < 0 || age > kTrailMs)
                 continue;
             const float a = 1.0f - static_cast<float>(age / kTrailMs), r = 3 + 6 * a;
-            const float tx = kPad.x + t.x * kPad.w, ty = kPad.y + (1 - t.y) * kPad.h;
+            const float tx = area.x + t.x * area.w, ty = area.y + (1 - t.y) * area.h;
             dl.fill({tx - r, ty - r, 2 * r, 2 * r}, theme::withOpacity(p.accent, 0.5f * a), r);
         }
-        const float x = get("xy.x"), y = get("xy.y");
-        const float fx = kPad.x + x * kPad.w, fy = kPad.y + (1 - y) * kPad.h;
+        const float fx = area.x + x * area.w, fy = area.y + (1 - y) * area.h;
         const auto ink = on ? p.accent : p.text3;
         dl.fill({kPad.x + 1, fy - 0.5f, kPad.w - 2, 1}, theme::withOpacity(ink, 0.35f));
         dl.fill({fx - 0.5f, kPad.y + 1, 1, kPad.h - 2}, theme::withOpacity(ink, 0.35f));
         if (on)
         {
             // Pulse only this small fill. Changing the outline would invalidate the whole pad on each tick.
-            constexpr float r = 44.0f;
+            const float r = marble ? 26.0f : 44.0f;
             const float cx = std::clamp(fx, kPad.x + r, kPad.x + kPad.w - r);
             const float cy = std::clamp(fy, kPad.y + r, kPad.y + kPad.h - r);
             dl.fill({cx - r, cy - r, 2 * r, 2 * r}, theme::withOpacity(p.accent, 0.07f + glow), r);
         }
-        dl.stroke({fx - 30, fy - 30, 60, 60}, ink, 2, 30);
-        dl.fill({fx - 9, fy - 9, 18, 18}, ink, 9);
-        if (on) // the values ride next to the finger (inside the pad)
+        if (marble)
+        {
+            dl.fill({fx - kBall, fy - kBall, 2 * kBall, 2 * kBall}, ink, kBall);
+            dl.fill({fx - 14, fy - 14, 25, 25}, theme::withOpacity(p.playhead, 0.22f), 12.5f);
+            dl.fill({fx - 9, fy - 10, 9, 9}, theme::withOpacity(p.playhead, 0.85f), 4.5f);
+        }
+        else
+        {
+            dl.stroke({fx - 30, fy - 30, 60, 60}, ink, 2, 30);
+            dl.fill({fx - 9, fy - 9, 18, 18}, ink, 9);
+        }
+        // Leave a free throw unobstructed. Both fixed readouts follow it.
+        if (on && (! marble || touching_))
         {
             char tag[48];
             const auto a = knobText(knobX(), x, 0), b = knobText(knobY(), y, 1);
@@ -891,7 +976,8 @@ private:
             dl.stroke(kInfo, p.accent, 1, tk::radiusM);
         drawnOutputAvailable_ = outputAvailable();
         draw::controlFace(dl, p, kOutputRow, p.surface3, tk::radiusS);
-        dl.text(908, CapMid{179}, Align::Left, TextStyleId::Caption, p.text2, "OUTPUT");
+        dl.text(908, CapMid{179}, Align::Left, TextStyleId::Caption, drawnOutputAvailable_ ? p.text2 : p.warn,
+                drawnOutputAvailable_ ? "OUTPUT" : "UNAVAILABLE");
         dl.text(1114, CapMid{179}, Align::Right, TextStyleId::Label, drawnOutputAvailable_ ? p.text1 : p.warn,
                 kXyOutputLabels[output()]);
         dl.text(1133, CapMid{179}, Align::Right, TextStyleId::Caption, p.accent, "\xE2\x96\xBE");
@@ -947,10 +1033,29 @@ private:
         {
             dl.fill(r.r, r.lit ? theme::withOpacity(p.accent, 0.18f) : p.surface2, tk::radiusS);
             // The name over the value, as far from the key's top as the value from its foot.
-            dl.text(r.r.x + r.r.w / 2, CapMid{r.r.y + 14}, Align::Centre, TextStyleId::Caption, p.text2, r.name);
-            dl.text(r.r.x + r.r.w / 2, CapMid{r.r.y + 31}, Align::Centre, TextStyleId::Label,
+            dl.text(r.r.x + r.r.w / 2, CapMid{r.r.y + 15}, Align::Centre, TextStyleId::Caption, p.text2, r.name);
+            dl.text(r.r.x + r.r.w / 2, CapMid{r.r.y + 33}, Align::Centre, TextStyleId::Label,
                     r.lit ? p.accent : p.text1, r.value);
         }
+        const bool marble = get("xy.marble") >= 0.5f;
+        const auto marbleButton = marble ? kMarbleHalf : kMarbleRow;
+        const auto ink = marble ? p.onAccent : p.text2;
+        const float cy = kMarbleRow.y + kMarbleRow.h / 2;
+        dl.fill(marbleButton, marble ? p.accent : p.surface2, tk::radiusS);
+        dl.fill({908, cy - 9, 18, 18}, ink, 9);
+        dl.fill({911, cy - 6, 6, 6}, marble ? p.accent : p.surface2, 3);
+        dl.text(936, CapMid{cy}, Align::Left, TextStyleId::Label, ink, "MARBLE");
+        if (marble)
+        {
+            const bool gravity = get("xy.gravity") >= 0.5f;
+            dl.fill(kGravity, gravity ? p.accent : p.surface2, tk::radiusS);
+            dl.text(kGravity.x + kGravity.w / 2, CapMid{cy - 9}, Align::Centre, TextStyleId::Caption,
+                    gravity ? p.onAccent : p.text2, "GRAVITY");
+            dl.text(kGravity.x + kGravity.w / 2, CapMid{cy + 9}, Align::Centre, TextStyleId::Label,
+                    gravity ? p.onAccent : p.text1, gravity ? "ON" : "OFF");
+        }
+        else
+            dl.text(1132, CapMid{cy}, Align::Right, TextStyleId::Label, ink, "OFF");
         // The rotary's row in this box: a focus ring (an accent frame while its value is edited).
         if (infoFocus_)
         {
@@ -963,14 +1068,6 @@ private:
             else
                 draw::focusRing(dl, p, rr, tk::radiusS);
         }
-        std::string_view hint = "TURN = SELECT \xC2\xB7 PUSH = SET";
-        if (! drawnOutputAvailable_)
-            hint = "OUTPUT UNAVAILABLE";
-        else if (! infoFocus_)
-            hint = "TURN = EFFECT \xC2\xB7 PUSH = HOLD";
-        else if (editing_)
-            hint = "TURN = VALUE \xC2\xB7 PUSH = DONE";
-        dl.text(896, CapMid{kHintY}, Align::Left, TextStyleId::Caption, drawnOutputAvailable_ ? p.text3 : p.warn, hint);
     }
 
     // A caption, its value on the right, the bar under them (fraction f lit).
@@ -1075,7 +1172,7 @@ private:
     struct TrailPoint
     {
         float x = 0, y = 0;
-        double ms = -1;
+        double ms = -1, sampleMs = 0;
     };
     ScreenHost* host_;
     std::string_view barKey_{}; // the bar a finger drags (xy.mix / xy.release)
@@ -1097,9 +1194,11 @@ private:
     mutable std::uint64_t drawnTrailTick_ = noTrail;
     mutable int drawnPulse_ = 0;
     mutable bool drawnOutputAvailable_ = true;
-    std::array<TrailPoint, 16> trail_{};
-    std::size_t trailAt_ = 0;
-    double lastMoveMs_ = -1e9;
+    mutable std::array<TrailPoint, 16> trail_{};
+    mutable std::size_t trailAt_ = 0;
+    std::size_t strokePoints_ = 0;
+    mutable double lastMoveMs_ = -1e9;
+    mutable float drawnX_ = -1.0f, drawnY_ = -1.0f;
     mutable std::array<std::array<char, 32>, 2> text_{};
 };
 

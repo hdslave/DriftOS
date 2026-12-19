@@ -519,6 +519,10 @@ int syncSourceValue(ParamSource& values)
 void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>& out, ParamSource& values,
                  const UtilityView* view)
 {
+    bool networkAuto = values.get("driftnet.mode", 0) >= 2.5f;
+    if (view != nullptr)
+        if (const auto forced = view->audioOverrides.find("driftnet.mode"); forced != view->audioOverrides.end())
+            networkAuto = forced->second == "auto";
     for (const auto& s : sections)
     {
         if (s.unitAudio && (view == nullptr || ! view->unitAudio))
@@ -527,8 +531,8 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
         for (const auto& spec : s.rows)
         {
             if ((spec.binds == "driftnet.buses" || spec.binds == "driftnet.stereo") &&
-                values.get("driftnet.transport", 0) >= 0.5f)
-                continue; // VBAN always carries stereo tracks, master and buses.
+                (networkAuto || values.get("driftnet.transport", 0) >= 0.5f))
+                continue; // Auto uses the Mac's layout, and VBAN always carries all streams.
             if (startsWith(spec.binds, "driftnet.ip") && view != nullptr &&
                 (view->audioOverrides.contains("driftnet.mode") || values.get("driftnet.mode", 0) >= 0.5f))
                 continue; // edit a complete destination only while the route is off
@@ -558,6 +562,12 @@ void addSections(std::span<const SectionSpec> sections, std::vector<SettingsRow>
                 continue;
             SettingsRow r;
             r.label = std::string(spec.label);
+            if (spec.binds == "driftnet.transport" && networkAuto)
+            {
+                r.info = "=FROM MAC";
+                rows.push_back(std::move(r));
+                continue;
+            }
             if (s.unitAudio)
             {
                 const auto it = view->audioOverrides.find(spec.binds);

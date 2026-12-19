@@ -70,8 +70,20 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     CHECK(has("MASTER")); // the destination and the meter
     CHECK(has("OUTPUT"));
     CHECK(has("TRACKS"));
+    CHECK(has("MARBLE"));
+    CHECK_FALSE(has("GRAVITY"));
     CHECK_FALSE(has("READY"));
-    CHECK(has("TURN = EFFECT \xC2\xB7 PUSH = HOLD")); // the EFFECT box has the rotary by default
+    const auto checkFocus = [&](float x) {
+        const auto& frame = fx.settle();
+        const auto cmds = frame.commands();
+        CHECK_FALSE(std::any_of(cmds.begin(), cmds.end(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && frame.textOf(cmd).starts_with("TURN =");
+        }));
+        CHECK(std::any_of(cmds.begin(), cmds.end(), [=](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Stroke && cmd.rect.x == x && cmd.rect.h == gui::layout::contentH;
+        }));
+    };
+    checkFocus(16); // the EFFECT box has the rotary by default
 
     // The rotary on past the last effect moves to the XY FX → MASTER box; back before its first row, to EFFECT.
     const auto turn = [&](int v) {
@@ -89,9 +101,9 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
         return false;
     };
     turn(2); // the fixture's table keeps xy.effect at 0: two detents go past the second (last) effect
-    CHECK(shows("TURN = SELECT \xC2\xB7 PUSH = SET"));
+    checkFocus(880);
     turn(-1);
-    CHECK(shows("TURN = EFFECT \xC2\xB7 PUSH = HOLD"));
+    checkFocus(16);
 
     const auto tap = [&](float x, float y) {
         touch(fx, gui::touch::kDown, x, y);
@@ -109,6 +121,12 @@ TEST_CASE("snapshot.xyfx: the XY FX menu button opens the pad, its list and MAST
     tap(760, 588);
     CHECK_FALSE(shows("XY FX ASSIGN"));
     CHECK(shows("X \xC2\xB7 CUT OFF"));
+
+    gui::MeterSnapshot levels;
+    levels.xyOutputs = 0;
+    fx.shell->feeds().supply(levels, {});
+    CHECK(shows("UNAVAILABLE"));
+    CHECK_FALSE(shows("OUTPUT"));
 }
 
 TEST_CASE("snapshot.xyfx: output opens a mode-aware picker and the active halo pulses", "[snapshot]")

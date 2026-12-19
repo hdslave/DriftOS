@@ -128,3 +128,33 @@ TEST_CASE("XY FX views: the xy.* values, the settings kept, the effect list with
     CHECK(std::string(buf, static_cast<std::size_t>(m)) == "3/4 BEAT");
     CHECK(view->format(1, 0, 1.0f, buf, sizeof buf) > 0);
 }
+
+TEST_CASE("XY FX views: MARBLE offers a temporary release at the minimum and respects edits", "[xyfx][marble]")
+{
+    Rig r;
+    auto& v = r.router.values();
+    REQUIRE(v.spec("xy.marble") != nullptr);
+    REQUIRE(v.spec("xy.gravity") != nullptr);
+    v.set("xy.gravity", 0, 1);
+    CHECK(v.get("xy.gravity", 0) == 0.0f);
+    CHECK(v.get("xy.marble", 0) == 0.0f);
+    CHECK(v.get("xy.release", 0) == 10.0f);
+    v.set("xy.marble", 0, 1);
+    CHECK(v.get("xy.release", 0) == 1500.0f);
+    CHECK(r.settings.text("xy.release").empty());
+    v.set("xy.gravity", 0, 1);
+    CHECK(v.get("xy.gravity", 0) == 1.0f);
+    CHECK(r.settings.text("xy.gravity").empty());
+    v.set("xy.marble", 0, 0);
+    CHECK(v.get("xy.gravity", 0) == 0.0f);
+    CHECK(v.get("xy.release", 0) == 10.0f);
+    v.set("xy.marble", 0, 1);
+    v.set("xy.release", 0, 750);
+    CHECK(v.get("xy.release", 0) == 750.0f);
+    CHECK(r.settings.text("xy.release") == "750");
+    v.set("xy.marble", 0, 0);
+    CHECK(v.get("xy.release", 0) == 750.0f);
+    v.set("xy.marble", 0, 1);
+    CHECK(v.get("xy.release", 0) == 750.0f);
+    CHECK(r.settings.text("xy.marble").empty());
+}
