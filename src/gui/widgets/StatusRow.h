@@ -27,6 +27,7 @@ struct StatusRowModel
     bool dspHigh = false;   // drawn in `warn` (a high load, or an xrun in the last second)
     UiState::PadMuteView padMute = UiState::PadMuteView::None;
     std::string_view muteMode{}; // the MUTE badge's detail (the tracks' MUTE MODE), empty = none
+    std::string_view wallClock{};
     std::string_view cpuTemp{};  // CPU TEMP ON: "47°C" (or "N/A"); empty = hidden
     bool alignToPads = false;  // align the breadcrumb with the pad grid
     std::span<const std::string_view> stripOwners{}; // the active owner, then those waiting

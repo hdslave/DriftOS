@@ -17,11 +17,9 @@ public:
     ~WiredLease();
     void poll(std::int64_t now, bool configured);
     void stop();
-    bool ownsAlias() const noexcept { return child_ > 0; }
 
 private:
-    int child_ = -1;
-    std::int64_t retry_ = 0;
+    bool requesting_ = false;
 };
 
 // udhcpc invokes the existing executable with its event and lease environment.

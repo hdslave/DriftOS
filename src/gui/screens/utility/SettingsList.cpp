@@ -238,6 +238,7 @@ constexpr RowSpec kSystemRows[] = {
     {kValue, "AUTO STANDBY", "system.autoStandby", {}, "needs:standby"},
     {kValue, "RESUME", "project.resume"},
     {kValue, "AUTOSAVE", "settings.autosave"},
+    {kAction, "DATE & TIME", {}, "utility.dateTime"},
     {kAction, "LIBRARY LOCATIONS", {}, "utility.library", "library.count"},
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
@@ -245,6 +246,20 @@ constexpr RowSpec kSystemRows[] = {
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
 };
 constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
+
+constexpr RowSpec kDateTime[] = {
+    {kValue, "CLOCK DISPLAY", "clock.format"},
+    {kInfo, "CURRENT TIME", {}, {}, "clock.current"},
+    {kInfo, "CLOCK STATUS", {}, {}, "clock.status"},
+};
+constexpr RowSpec kSetDateTime[] = {
+    {kValue, "UTC OFFSET", "clock.utcOffset"},
+    {kValue, "NETWORK TIME", "clock.network"},
+    {kAction, "SYNC NOW", {}, "action:clock.syncNow"},
+    {kAction, "SET DATE & TIME", {}, "action:clock.set"},
+};
+constexpr SectionSpec kDateTimePage[] = {{{}, kDateTime}};
+constexpr SectionSpec kSetDateTimePage[] = {{{}, kSetDateTime}};
 
 // INFORMATION (UI-328, UID-887): focusable, push does nothing.
 constexpr RowSpec kInformation[] = {{kInfo, "Version No.", {}, {}, "version"},
@@ -682,7 +697,13 @@ std::vector<SettingsRow> buildRows(std::string_view page, ParamSource& values, c
         out.push_back(std::move(add));
         return out;
     }
-    if (page == "utility.audioDevice")
+    if (page == "utility.dateTime")
+    {
+        addSections(kDateTimePage, out, values, view);
+        if (view && view->settableClock)
+            addSections(kSetDateTimePage, out, values, view);
+    }
+    else if (page == "utility.audioDevice")
         addSections(kAudioDevice, out, values, view);
     else if (page == "utility.outputMap")
         addSections(kOutputMap, out, values, view);
@@ -743,8 +764,10 @@ public:
         return v != nullptr &&
                (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_ || (connectionShown_ && connectionWave_.dirty(nowMs)));
     }
-    static std::string liveText(const UtilityView& v)
+    std::string liveText(const UtilityView& v) const
     {
+        if (page_ == "utility.dateTime")
+            return v.currentTime + v.clockStatus;
         return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting +
                v.webCode + v.webAddress;
     }
@@ -1219,6 +1242,10 @@ private:
             return 0;
         if (source[0] == '=')
             return put(std::string_view(source).substr(1));
+        if (source == "clock.current" && v)
+            return put(v->currentTime);
+        if (source == "clock.status" && v)
+            return put(v->clockStatus);
         if (source == "version")
             return put(v != nullptr ? std::string_view(v->version) : std::string_view());
         if (source == "diskSpace") // "212.4 GB", "850 MB", "—"
@@ -1549,7 +1576,8 @@ private:
                                               }});
             return;
         }
-        if (row.action == "system.exitBootmenu" || row.action == "system.files" || row.action == "system.webDisplay")
+        if (row.action == "system.exitBootmenu" || row.action == "system.files" || row.action == "system.webDisplay" ||
+            startsWith(row.action, "clock."))
         {
             host_->command({row.action});
             return;
@@ -1644,6 +1672,7 @@ void registerUtility(ScreenRegistry& screens, BodyRegistry& bodies)
     screens.add(utility::page("utility.midiPorts", "MIDI PORTS", "MIDI PORTS", "utility.midi"));
     screens.add(utility::page("utility.audioDevice", "AUDIO DEVICE", "AUDIO DEVICE", "utility.audio"));
     screens.add(utility::page("utility.outputMap", "OUTPUT CHANNEL MAP", "OUTPUT CHANNEL MAP", "utility.audio"));
+    screens.add(utility::page("utility.dateTime", "DATE & TIME", "DATE & TIME", "utility.system"));
     screens.add(utility::page("utility.library", "LIBRARY LOCATIONS", "LIBRARY LOCATIONS", "utility.system"));
 }
 } // namespace gui::screens

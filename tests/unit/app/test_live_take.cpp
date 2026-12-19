@@ -842,7 +842,7 @@ std::int64_t misplaced(Rig& rig, std::int64_t first, std::int64_t ring, std::int
 }
 } // namespace
 
-TEST_CASE("live take: a RETRO take through the engine is the bar that ends at the next bar line, frame-exact, with a "
+TEST_CASE("live take: a RETRO take through the engine grabs the latest completed bar, frame-exact, with a "
           "beat either side")
 {
     Rig rig(scratch("retro-engine"));
@@ -854,20 +854,19 @@ TEST_CASE("live take: a RETRO take through the engine is the bar that ends at th
     CAPTURE(r.armFrame, r.builtFrame, r.start, r.length, r.margin, r.latency);
     CHECK(r.length == kBarFrames);
     CHECK(r.margin == kBeatFrames);
-    // The window ends at the first bar line after REC (the transport's, in input frames, plus the input latency the
-    // engine compensates) and so began a bar earlier, before REC.
-    CHECK(r.start + r.length - r.latency == 3 * kBarFrames);
+    // The window ends at the preceding bar line, with the input latency compensated.
+    CHECK(r.start + r.length - r.latency == 2 * kBarFrames);
     CHECK(r.start < r.armFrame);
-    // Complete one beat (the after-margin) past that bar line, not a bar later.
-    CHECK(r.builtFrame >= r.start + r.length + r.margin);
-    CHECK(r.builtFrame < r.start + r.length + r.margin + 2 * engine::kBlockFrames);
+    // The trailing beat is already buffered when REC is pressed.
+    CHECK(r.builtFrame >= r.armFrame);
+    CHECK(r.builtFrame < r.armFrame + 2 * engine::kBlockFrames);
     // The take on the track: the margin, the window and the margin, every frame from where the ring says.
     // LINE IN reaches the ring one block late (the latency compensated above), so the take is what the transport
     // played: the bar before the bar line, a beat either side.
     REQUIRE(r.retroFrame == 0);
     REQUIRE(r.latency == engine::kBlockFrames);
     std::int64_t frames = 0;
-    CHECK(misplaced(rig, 2 * kBarFrames - kBeatFrames, 0, frames) == 0);
+    CHECK(misplaced(rig, kBarFrames - kBeatFrames, 0, frames) == 0);
     CHECK(frames == r.length + 2 * r.margin);
     REQUIRE(rig.cmd("live.screen", 0));
 }
@@ -1590,19 +1589,24 @@ TEST_CASE("live take: CREATE NEW invalidates RETRO audio including both WAV marg
     REQUIRE(first >= cut);
     REQUIRE(first < hub->ring.head());
     REQUIRE(r.cmd("live.screen", 1));
+    REQUIRE(r.cmd("sampling.set", gui::screens::kLiveLength, 3)); // 2 BARS, more than Second has played
     REQUIRE(r.cmd("live.arm", 0, 3));
     REQUIRE(host.bridge().transport(engine::TransportCmd::SetTempo, 120.0));
     REQUIRE(host.bridge().transport(engine::TransportCmd::Play, 0.0));
     frame = 0;
-    for (int i = 0; i < 400; ++i)
+    while (frame < kBarFrames / 2)
+        runMarked(host, frame);
+    r.settle();
+    REQUIRE(r.status().liveState.load() == static_cast<int>(cap::LiveState::Armed));
+    while (frame < kBarFrames + kBeatFrames + 2 * engine::kBlockFrames)
         runMarked(host, frame);
     r.settle();
     REQUIRE(r.view().liveUnsaved);
-    // Only the trailing margin has input from Second. The previous bar and leading margin
-    // are silent, despite a full ring window of marked audio remaining from First.
+    // The first completed bar and trailing margin come from Second. The earlier bar and leading margin
+    // are silent despite the marked audio from First still in the ring.
     std::int64_t frames = 0;
     CHECK(misplaced(r, -kBarFrames - kBeatFrames, 0, frames) == 0);
-    CHECK(frames == kBarFrames + 2 * kBeatFrames);
+    CHECK(frames == 2 * kBarFrames + 2 * kBeatFrames);
     r.bus().setApplyHook({});
 }
 
