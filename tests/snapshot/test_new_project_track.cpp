@@ -347,10 +347,11 @@ TEST_CASE("Loading waveform animates by elapsed time and respects reduced motion
         return std::vector<std::uint32_t>(image->pixels, image->pixels + image->width * image->height);
     };
     const auto first = sprite(0, false);
-    CHECK_FALSE(wave.dirty(30));
+    CHECK_FALSE(wave.dirty(12));
     CHECK(wave.dirty(40));
     CHECK(sprite(40, false) != first);
-    CHECK(sprite(2400, false) == first);
+    CHECK(sprite(4000, false) == first);
+    CHECK(sprite(4080, false) == sprite(80, false));
     CHECK(sprite(120, true) == first);
     CHECK_FALSE(wave.dirty(260));
 
