@@ -1025,10 +1025,12 @@ the page is local to the computer unless you select an interface with `network_i
 
 ### DriftNet network audio to a Mac
 
-Open **UTILITY › AUDIO › NETWORK AUDIO › PROTOCOL**. Choose **DriftNet**
-(the default) or **VBAN / EMBERLINE**. Set **SEND 16 TRACKS** to **AUTO**
-and choose the matching protocol on the Mac before selecting your SP-16.
-Changing protocol ends the current connection. Select the sampler again.
+Connect the SP-16 and Mac by Ethernet and leave **UTILITY › AUDIO › NETWORK
+AUDIO › SEND 16 TRACKS** on **AUTO**. In DriftNet on the Mac, choose
+**DriftNet** or **VBAN / Emberline** under **SP-16 Input**, then select the
+sampler. The SP-16 follows the Mac's protocol and channel layout for that
+connection. To switch, stop routing on the Mac, choose the protocol and
+select the same sampler again.
 
 **VBAN / EMBERLINE** sends 40 channels as six named streams on UDP 6980.
 It follows the [Emberline TRACKS layout](https://github.com/spember16/ember16/blob/efce729ab3488308ddd0e9a2957e758a3898fb2a/juce/app/Vban.h)
@@ -1039,9 +1041,10 @@ the FX return, headphones and dry input in that order. **NETWORK MASTER**
 still selects the side of the analog filter. This layout always sends all
 six streams, so the individual stereo options are hidden.
 
-For another VBAN receiver, choose **OFF**, enter its IPv4 address in **MAC IP
-1–4** and choose **MAC IP**. **MULTICAST** uses 239.16.0.16. Auto discovery
-requires a matching DriftNet app. VBAN has no repair packets. The following
+For another VBAN receiver, choose **OFF**, set **PROTOCOL** to **VBAN /
+EMBERLINE**, enter its IPv4 address in **MAC IP 1–4** and choose **MAC IP**.
+**MULTICAST** uses 239.16.0.16. Selecting a VBAN Auto connection requires a
+VBAN-capable DriftNet app. VBAN has no repair packets. The following
 setup and repair options describe the default DriftNet protocol.
 
 DriftNet sends 16 post-fader tracks, in mono or true stereo, and three
@@ -1052,8 +1055,8 @@ network. Any local Mac can request a connection and audio is unencrypted.
 
 ![The DriftNet app on a Mac, previewing an SP-16 over Ethernet, with level meters for all 16 network tracks.](.github/screenshots/driftnet-mac.webp)
 
-1. Install [DriftNet for Mac](https://github.com/hdslave/DriftNet) 0.5.0 or
-   newer. It includes the **DriftNet SP-16** CoreAudio device.
+1. Install [DriftNet for Mac 0.6.0 or newer](https://github.com/hdslave/DriftNet/releases/latest)
+   to use either protocol. It includes the **DriftNet SP-16** CoreAudio device.
 2. Connect both endpoints to the same wired IPv4 subnet. Open DriftNet, allow
    local network access and choose the SP-16 under **Auto**.
 3. Choose **DriftNet SP-16** as the DAW input at 48 kHz. Add a stereo DAW track
@@ -1062,11 +1065,10 @@ network. Any local Mac can request a connection and audio is unencrypted.
 
 Older receivers still get the original 16 tracks.
 
-Under **UTILITY › AUDIO › NETWORK AUDIO**, leave **STEREO BUSES** and
-**STEREO TRACKS** on **AUTO** for automatic connections. A compatible
-DriftNet app requests the extra channels when needed. For **MAC IP** or
-**MULTICAST**, choose **ON** to send them. Choose **OFF** to send only the
-mono tracks. The two settings are independent. **ON** needs DriftNet 0.5.0.
+In **AUTO**, a compatible DriftNet app requests the extra channels when
+needed. For native **MAC IP** or **MULTICAST**, use **STEREO BUSES** and
+**STEREO TRACKS** to choose which additional streams to send. These two
+settings are independent. Stereo tracks need DriftNet 0.5.0 or newer.
 
 With **STEREO TRACKS** off, each track is the average of its left and
 right channels. DriftNet 0.4.0 plays it on both sides of the track's pair, with

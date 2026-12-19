@@ -85,13 +85,11 @@ inline bool sameLan(const base::os::NetInterface& nic, Ipv4 from) noexcept
 class Subscription
 {
 public:
-    explicit Subscription(std::string id, Transport transport = Transport::DriftNet)
-        : id_(std::move(id)), transport_(transport) {}
-    std::array<std::string, 2> hellos() const
+    explicit Subscription(std::string id) : id_(std::move(id)) {}
+    std::array<std::string, 3> hellos() const
     {
-        if (transport_ == Transport::Vban)
-            return {std::string(kVbanWord) + " SP16 " + id_, std::string{}};
-        return {std::string(kWord) + " SP16 " + id_, std::string(kOlderWord) + " SP16 " + id_};
+        return {std::string(kWord) + " SP16 " + id_, std::string(kOlderWord) + " SP16 " + id_,
+                std::string(kVbanWord) + " SP16 " + id_};
     }
 
     void expire(std::int64_t now)
@@ -111,8 +109,7 @@ public:
             return {};
         std::string_view word;
         for (const auto w : {kWord, kOlderWord, kVbanWord})
-            if ((transport_ == Transport::Vban) == (w == kVbanWord) &&
-                message.size() > w.size() && message.starts_with(w) && message[w.size()] == ' ')
+            if (message.size() > w.size() && message.starts_with(w) && message[w.size()] == ' ')
             {
                 word = w;
                 message.remove_prefix(w.size() + 1);
@@ -120,9 +117,11 @@ public:
             }
         if (word.empty())
             return {};
+        const auto transport = word == kVbanWord ? Transport::Vban : Transport::DriftNet;
         if (message == "SELECT " + id_)
         {
-            if (peer_ && *peer_ != from)
+            // Only a new lease can switch protocols, even from the same Mac.
+            if (peer_ && (*peer_ != from || transport_ != transport))
                 return std::string(word) + " BUSY " + id_;
             // A peer that holds the key does not ask again. This is a new
             // DriftNet on the same Mac, perhaps with other capabilities: the
@@ -144,11 +143,12 @@ public:
                 if (key_.empty())
                     return {};
                 peer_ = from;
+                transport_ = transport;
                 until_ = now + 2 * kSecond;
             }
             return std::string(word) + " OFFER " + id_ + " " + key_;
         }
-        if (peer_ && *peer_ == from)
+        if (peer_ && *peer_ == from && transport_ == transport)
         {
             // Optional capabilities, sent before PLAY and on renewal. They
             // cannot start or renew a lease by themselves. Older peers ignore them.
@@ -176,10 +176,11 @@ public:
     bool repair() const noexcept { return live_ && repair_; }
     std::int64_t expiry() const noexcept { return until_; }
     std::optional<Ipv4> target() const { return live_ ? peer_ : std::nullopt; }
+    Transport transport() const noexcept { return transport_; }
 
 private:
     std::string id_, key_;
-    Transport transport_;
+    Transport transport_ = Transport::DriftNet;
     std::optional<Ipv4> peer_;
     std::int64_t until_ = 0;
     bool live_ = false, buses_ = false, stereo_ = false, native_ = false, repair_ = false;

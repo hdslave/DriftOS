@@ -284,8 +284,8 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.audio",
          {"Sound Mode", "AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN", "PROTOCOL", "SEND 16 TRACKS", "DESTINATION", "STEREO BUSES",
-          "STEREO TRACKS", "NETWORK MASTER", "FILTER RETURN HEADROOM",
+          "HEADPHONES", "AFS SEND", "AFS RETURN", "PROTOCOL", "SEND 16 TRACKS", "DESTINATION",
+          "NETWORK MASTER", "FILTER RETURN HEADROOM",
           "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
@@ -300,6 +300,14 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         INFO(page);
         CHECK(u::rowLabels(page, values, &view) == labels);
     }
+    const auto autoAudio = u::rowLabels("utility.audio", values, &view);
+    values.set("driftnet.mode", 0, 1);
+    const auto manual = u::rowLabels("utility.audio", values, &view);
+    CHECK(std::ranges::find(manual, "STEREO TRACKS") != manual.end());
+    CHECK(std::ranges::find(manual, "STEREO BUSES") != manual.end());
+    view.audioOverrides["driftnet.mode"] = "auto";
+    CHECK(u::rowLabels("utility.audio", values, &view) == autoAudio);
+    view.audioOverrides.erase("driftnet.mode");
     values.set("driftnet.transport", 0, 1);
     const auto vban = u::rowLabels("utility.audio", values, &view);
     CHECK(std::ranges::find(vban, "PROTOCOL") != vban.end());
