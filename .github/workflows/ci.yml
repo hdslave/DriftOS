@@ -58,9 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev clang
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev clang
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
       - name: Build
@@ -96,9 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build libasound2-dev libx11-dev libxext-dev libxi-dev libegl-dev libgles-dev
       - name: Configure
         run: cmake --preset linux-release -DAPP_BUILD_TESTS=OFF
       - name: Build
@@ -113,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Dependencies
-        run: sudo apt-get update && sudo apt-get install -y ninja-build
+        run: .github/scripts/install-ubuntu-deps.sh ninja-build
       - name: Build the example synth on its own (sdk/sp16-clap)
         run: |
           cmake -S sdk/sp16-clap -B build/sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror
@@ -194,7 +190,7 @@ jobs:
           python-version: '3.13'
       - name: Linux display dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb xauth libtk8.6
+        run: .github/scripts/install-ubuntu-deps.sh xvfb xauth libtk8.6
       - run: python -m pip install -r tools/driftos-setup/requirements-build.txt
       - run: python tools/driftos-setup/test_setup.py
       - name: Window workflow tests (Mac/Windows)
@@ -272,4 +268,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and seven CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."
+          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and bundled CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See driftos-data/driftos-docs/INSTALL.txt for setup and PLUGINS.txt beside it for the exact plug-in versions."
