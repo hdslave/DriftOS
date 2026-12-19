@@ -125,6 +125,33 @@ TEST_CASE("NOTE auditions, writes, advances, recalls and undoes on the selected 
     }
 }
 
+TEST_CASE("Kept pads recall the result and timing without reapplying edits", "[chord-mode]")
+{
+    auto project = model::newProject();
+    project->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    edit::CommandBus bus(std::move(project));
+    app::AppContext ctx;
+    ctx.bus = &bus;
+    app::UiRouter router;
+    app::registerTrackArea(router, ctx);
+    const auto* v = static_cast<const ChordView*>(router.view("chords"));
+    REQUIRE(v);
+    const auto act = [&](ChordAction a, int n = 0, int by = 0)
+    { REQUIRE(router.command({"chords.edit", static_cast<int>(a), n, by})); };
+    act(ChordAction::Mode, 2);
+    act(ChordAction::Pad, 0);
+    act(ChordAction::Turn, 0, 2);
+    act(ChordAction::Turn, 5, -40);
+    const auto pitches = v->resultNotes;
+    act(ChordAction::Keep);
+    act(ChordAction::Pad, 8);
+    act(ChordAction::Pad, 1);
+    act(ChordAction::Turn, 5, 50);
+    act(ChordAction::Pad, 8);
+    CHECK(v->resultNotes == pitches);
+    CHECK(v->values[5] == "-200 ms");
+}
+
 TEST_CASE("An explicit step overrides the whole default and survives a later assignment", "[chord-mode]")
 {
     auto project = model::newProject();

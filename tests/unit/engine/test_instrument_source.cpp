@@ -1169,3 +1169,36 @@ TEST_CASE("Choke, early release and scene change cancel pending strum attacks", 
         CHECK(inst->ons == 1);
     }
 }
+
+TEST_CASE("Overlapping five millisecond sweeps leave room for all original releases", "[chord-mode]")
+{
+    using namespace engine::notes;
+    struct Sweeps final : AttackSource
+    {
+        Attack attack(const NoteEvent&, int, model::TrackType, double) const noexcept override
+        {
+            return {{48, 52, 55, 59, 62, 65, 67, 71}, 1, 90, 0};
+        }
+    } sweeps;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setAttacks(&sweeps, 44100.0);
+    router->setTrackParam(0, 0, TrackField::Type, static_cast<float>(model::TrackType::Plugin));
+    constexpr int count = Strum::kGroups;
+    for (int i = 1; i <= count; ++i)
+        REQUIRE(router->push(NoteEvent{.velocity = 90, .frame = 1, .noteId = i}));
+    router->process();
+    // The second block has three attacks per group at frames 0, 32 and 63.
+    for (int i = 1; i <= count; ++i)
+        REQUIRE(router->push(NoteEvent{.kind = NoteKind::Off, .noteId = count + i}));
+    router->process();
+    const auto events = router->performanceEvents();
+    REQUIRE(events.size() == 4 * count);
+    for (int i = 0; i < count; ++i)
+    {
+        CHECK(events[i].kind == NoteKind::Off);
+        CHECK(events[i + count].frame == 0);
+        CHECK(events[i + 2 * count].frame == 32);
+        CHECK(events[i + 3 * count].frame == 63);
+    }
+}

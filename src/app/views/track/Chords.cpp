@@ -87,6 +87,7 @@ struct Editor
     Shared& sh;
     std::vector<ch::Bank> banks;
     std::array<ch::Shape, 8> kept{};
+    std::array<int, 8> keptStrum{};
     ch::Shape clipboard;
     int copiedStrum = 0;
     std::array<std::array<Draft, base::kTracks>, base::kScenes> drafts{};
@@ -513,6 +514,7 @@ struct Editor
                     return sh.toast("Tap again to replace kept chord"), true;
                 }
                 kept[n - 8] = result.shape;
+                keptStrum[n - 8] = d.knobs.strum;
                 pendingKeep = false;
                 replaceKeep = -1;
                 sh.toast("Chord kept");
@@ -521,6 +523,12 @@ struct Editor
             {
                 if (pad(n).keys.empty())
                     return sh.toast("Choose KEEP first"), true;
+                // Kept pitches already include the knobs in effect when the pad was saved.
+                if (n >= 8 && overlay())
+                {
+                    d.knobs = {};
+                    d.knobs.strum = keptStrum[n - 8];
+                }
                 d.played = pad(n);
                 d.selected = n;
                 d.octave = std::clamp(keys.front() / 12, 0, 9);
@@ -563,6 +571,8 @@ struct Editor
             if (! view.canWrite)
                 return sh.toast(view.resultNotes), true;
             const auto out = destination(result.shape);
+            if (a == Action::Default && out.keys.front() > 119)
+                return sh.toast("Track default must start at B9 or lower"), true;
             const auto before = currentRevision();
             const bool ok = a == Action::Write
                                 ? ch::write(sh.bus(), at, d.step, out.keys, strum(), d.velocity, d.quarters * 0.25)

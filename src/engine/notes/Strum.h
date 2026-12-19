@@ -65,7 +65,7 @@ inline int attackDelay(int strum, int i, int count, double rate) noexcept
 class Strum
 {
 public:
-    // At most one delayed key per group per 64-frame block at the device rate.
+    // Bound the number of overlapping sweeps independently of the per-block event count.
     static constexpr int kGroups = 64;
     void reset() noexcept { size_ = 0; }
     bool empty() const noexcept { return size_ == 0; }

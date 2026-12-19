@@ -262,7 +262,9 @@ private:
     const AttackSource* attacks_ = nullptr;
     double rate_ = base::kEngineRate;
     Strum strum_;
-    std::array<NoteEvent, kMaxEvents + Strum::kGroups> performance_{};
+    // A 5 ms, eight-note sweep at 44.1 kHz has 31.5 frames between attacks.
+    // Three delayed keys can land in a 64-frame block alongside the original events.
+    std::array<NoteEvent, kMaxEvents + 3 * Strum::kGroups> performance_{};
     std::size_t performanceCount_ = 0;
     std::array<NoteEvent, kMaxEvents> events_, applied_;
     int numEvents_ = 0, numApplied_ = 0;

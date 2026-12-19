@@ -642,8 +642,11 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
     startedAt_.fill(-1);
     duckMask_ = 0;
     performanceCount_ = 0;
-    const auto send = [this](const NoteEvent& e) noexcept {
-        if (e.chordMember && performanceCount_ >= performance_.size() - static_cast<std::size_t>(numEvents_))
+    std::size_t remaining = static_cast<std::size_t>(numEvents_);
+    const auto send = [this, &remaining](const NoteEvent& e) noexcept {
+        if (! e.chordMember)
+            --remaining;
+        if (e.chordMember && performanceCount_ >= performance_.size() - remaining)
             return; // reserve room for every original event, particularly releases
         performance_[performanceCount_++] = e;
         if (sinks_ != nullptr && (e.kind != NoteKind::Pressure || e.pad < 0))
