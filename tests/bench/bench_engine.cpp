@@ -728,8 +728,8 @@ BENCH(engine_16_voices, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
-// 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation (the scalar kernel) instead of
-// Hermite (base::simd). The budget is engine_16_voices', until the unit measures this one.
+// 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation instead of Hermite.
+// The budget is engine_16_voices', until the unit measures this one.
 BENCH(engine_16_voices_2000, 111000)
 {
     auto e = std::make_unique<Engine>();

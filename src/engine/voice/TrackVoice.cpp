@@ -516,7 +516,7 @@ void TrackVoice::ScratchFade::apply(float* const out[2], int frames) noexcept
     }
 }
 
-void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from, int to) noexcept
+void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept
 {
     const int n = to - from;
     if (n <= 0)
@@ -543,7 +543,7 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
             drained = resynth_.render(main_, note_, d, m);
         else
         {
-            renderHead(main_, d, m, scratchB); // a fade ending inside the range: applyGain zeroes the rest
+            renderHead(main_, d, m, scratchB, layer); // a fade ending inside the range: applyGain zeroes the rest
             if (main_.stock && main_.buf == sample_)
                 stockCarry_ = main_.stockState;
         }
@@ -594,7 +594,7 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
     resynth_.addTail(t, n);
 }
 
-void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR) noexcept
+void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR, LayerRead* layer) noexcept
 {
     float* dst[2] = {dstL, dstR};
     float* tail[2] = {tailL, tailR};
@@ -618,12 +618,12 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR) no
     for (int i = 0; i < numEvents_; ++i)
     {
         const Event& e = events_[static_cast<std::size_t>(i)];
-        renderRange(dst, tail, from, e.frame);
+        renderRange(dst, tail, from, e.frame, layer);
         apply(e);
         from = e.frame;
     }
     numEvents_ = 0;
-    renderRange(dst, tail, from, kBlockFrames);
+    renderRange(dst, tail, from, kBlockFrames, layer);
 }
 
 std::int64_t TrackVoice::position() const noexcept

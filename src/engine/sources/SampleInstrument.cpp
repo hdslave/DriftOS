@@ -646,7 +646,7 @@ int SampleInstrument::masterTempoStarts() const noexcept
     return n;
 }
 
-bool SampleInstrument::render(float* l, float* r) noexcept
+bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexcept
 {
     if (closing_ && ! voice_.mainActive())
         applyCarried(); // the carried print has faded out
@@ -717,7 +717,7 @@ bool SampleInstrument::render(float* l, float* r) noexcept
             if (const Start& s = starts_[static_cast<std::size_t>(i)]; ! s.rise && s.frame >= riseAt)
                 riseEnd = std::min(riseEnd, static_cast<int>(s.frame));
         numStarts_ = 0;
-        voice_.render(l, r, tailL_, tailR_);
+        voice_.render(l, r, tailL_, tailR_, layer);
         if (! playingPrint_ && riseAt < 0)
         {
             mixStart(l, r, gain_, tailL_, tailR_);
@@ -741,7 +741,7 @@ bool SampleInstrument::render(float* l, float* r) noexcept
     }
     else
     {
-        voice_.render(l, r, tailL_, tailR_);
+        voice_.render(l, r, tailL_, tailR_, layer);
         if (! playingPrint_ && ! printFading_)
             bank_->process(lane_, l, r);
         fadeIn(l, r, 0, kBlockFrames);

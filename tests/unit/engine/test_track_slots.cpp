@@ -163,6 +163,52 @@ TEST_CASE("forkjoin.tracks: silent racks follow this block's inserts and analog 
     CHECK(block(0) == 0);
 }
 
+TEST_CASE("tracks: layered samples match independent reads across retriggers and pitch changes",
+          "[engine][forkjoin][stock-playback][mode2000]")
+{
+    const auto l = noise(1024, 11), r = noise(1024, 13);
+    const voicetest::TestBuffer sample(l, r), copy(l, r);
+    for (bool stock : {false, true})
+    {
+        Side layers(sample), independent(sample);
+        // Alternating allocations prevent read sharing even when the voices start in sync.
+        for (int t = 1; t < engine::kTracks; t += 2)
+            independent.rig->src(t).setSample(copy.get());
+        for (auto* side : {&layers, &independent})
+        {
+            side->rig->sources.setMode2000(! stock);
+            side->rig->sources.setStockPlayback(stock);
+            for (int t = 0; t < engine::kTracks; ++t)
+                side->rig->src(t).setPlayback(voicetest::playback(0, 1024, true, 0, false, -900.0f));
+        }
+        for (int block = 0; block < 64; ++block)
+        {
+            CAPTURE(stock, block);
+            for (auto* side : {&layers, &independent})
+            {
+                for (int t = 0; t < engine::kTracks; ++t)
+                {
+                    if (block == 8 && t % 3 == 0)
+                        side->rig->src(t).setPlayback(voicetest::playback(0, 1024, true, 0, false, -1200.0f));
+                    if (block == 16)
+                        side->rig->src(t).setPlayback(voicetest::playback(0, 1024, true, 0, true, -400.0f));
+                    if (block == 0 || block == 16 || (block == 12 && t % 2 == 0))
+                        side->rig->router.push(Rig::event(t, engine::notes::NoteKind::On, block == 12 ? 27 : 0,
+                                                          engine::notes::NoteSource::Sequencer, 50 + t * 4));
+                }
+                base::rt::ScopedRealtimeThread rt;
+                side->rig->router.process();
+                side->slots.process(*side->b, side->hooks);
+            }
+            REQUIRE(layers.b->activeTracks == TrackSlots::kAllTracks);
+            CHECK(layers.b->activeTracks == independent.b->activeTracks);
+            CHECK(same(&layers.b->mainBus, &independent.b->mainBus, sizeof(engine::StereoBlock)));
+            for (std::size_t t = 0; t < engine::kTracks; ++t)
+                CHECK(same(&layers.b->track[t], &independent.b->track[t], sizeof(engine::StereoBlock)));
+        }
+    }
+}
+
 TEST_CASE("forkjoin.tracks: a helper thread renders bit-identically to one thread", "[engine][forkjoin]")
 {
     voicetest::TestBuffer buf(noise(200000, 0x9E3779B9u), noise(200000, 0x7F4A7C15u));

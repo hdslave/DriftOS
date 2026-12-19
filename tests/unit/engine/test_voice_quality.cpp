@@ -505,7 +505,7 @@ TEST_CASE("voice.stock: contiguous pitch-down reads match the bounded reader", "
     using namespace engine::voice::kernels;
     const TestBuffer b(sine(256, 7101), sine(256, 19003));
     for (const auto rate : {0.25, 0.5, 0.59460356, 0.99999})
-        for (const auto start : {30.0, 31.25})
+        for (const auto start : {0.0, 0.75, 30.0, 31.25, 192.75})
         {
             CAPTURE(rate, start);
             const auto pos = toFixed(start), step = toFixed(rate);
@@ -518,6 +518,36 @@ TEST_CASE("voice.stock: contiguous pitch-down reads match the bounded reader", "
             for (int c = 0; c < 2; ++c)
                 CHECK(std::equal(a[c], a[c] + kBlockFrames, std::rbegin(r[c])));
         }
+}
+
+TEST_CASE("voice.stock: a settled gain carries its exact value through pitch changes", "[voice][stock-playback]")
+{
+    engine::voice::StockPlayback state;
+    float gain = 1.0f;
+    // Constant input is exact after two frames at half speed. The next rate
+    // keeps the two sections at DC, so only the gain recurrence is audible.
+    for (const float rate : {0.5f, 0.75f, 0.5f})
+    {
+        const float target = rate == 0.5f ? 0.867f : 1.0f - (1.0f - 0.867f) * 0.125f;
+        for (int b = 0; b < 12; ++b)
+        {
+            float l[kBlockFrames], r[kBlockFrames];
+            std::fill_n(l, kBlockFrames, 1.0f);
+            std::fill_n(r, kBlockFrames, -0.5f);
+            float* out[] = {l, r};
+            state.tone(out, kBlockFrames, 2, engine::voice::kernels::toFixed(static_cast<double>(rate)));
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                gain += (target - gain) * (1.0f / 16.0f);
+                if (b != 0 || i >= 2)
+                {
+                    CHECK(l[i] == gain);
+                    CHECK(r[i] == -0.5f * gain);
+                }
+            }
+        }
+        CHECK(gain != target);
+    }
 }
 
 TEST_CASE("voice.stock: returning to unity finishes the gain ramp exactly", "[voice][stock-playback]")

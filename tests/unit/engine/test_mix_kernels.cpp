@@ -3,6 +3,7 @@
 // meter peaks are exact, sums of squares agree to float rounding (four partial sums against a sequential sum).
 #include "unit/engine/MixerTestUtil.h"
 
+#include "base/simd/F32x4.h"
 #include "engine/mix/StripKernels.h"
 
 #include <catch_amalgamated.hpp>
@@ -108,6 +109,26 @@ void checkMeter(const k::StereoMeter& a, const k::StereoMeter& b)
     CHECK(a.sumR == Catch::Approx(b.sumR).epsilon(1e-5));
 }
 } // namespace
+
+TEST_CASE("mix.kernels: peak magnitudes match the float reduction for exceptional inputs", "[mixer][kernels][simd]")
+{
+    using base::simd::F32x4;
+    // Keep the existing back-end semantics for denormals, signed zero, infinity and NaNs.
+    for (auto bits : {0u, 0x80000000u, 1u, 0x807fffffu, 0x00800000u, 0xbf800000u, 0xff800000u, 0x7fc12345u})
+        for (int lane = 0; lane < 4; ++lane)
+        {
+            CAPTURE(bits, lane);
+            float x[kN] {};
+            x[lane] = std::bit_cast<float>(bits);
+            auto ref = F32x4::zero();
+            for (int i = 0; i < kN; i += 4)
+                ref = max(ref, abs(F32x4::load(x + i)));
+            const auto m = k::meter(x, x, kN);
+            const auto expected = std::bit_cast<std::uint32_t>(horizontalMax(ref));
+            CHECK(std::bit_cast<std::uint32_t>(m.peakL) == expected);
+            CHECK(std::bit_cast<std::uint32_t>(m.peakR) == expected);
+        }
+}
 
 TEST_CASE("mix.kernels: strip and bus variants match the per-frame reference bit for bit", "[mixer][kernels]")
 {

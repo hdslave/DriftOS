@@ -186,6 +186,27 @@ TEST_CASE("voice.hermite: the copy fast path equals the interpolated path at rat
         CHECK(a[static_cast<std::size_t>(i)] == c[static_cast<std::size_t>(i)]);
 }
 
+TEST_CASE("voice.linear: exact two-tap reads across phase wraps and scalar tails", "[voice][interp][mode2000][simd]")
+{
+    // No extra pad after the final tap. Reversing crosses zero in the middle of a group.
+    const auto l = noise(68, 103), r = noise(68, 104);
+    const float* src[] = {l.data() + 33, r.data() + 33};
+    for (int channels : {1, 2})
+        for (auto step : {k::kOne, -k::kOne, k::kOne / 3, -k::kOne / 3, k::kOne - 1, -k::kOne + 1})
+            for (auto low : {0u, 1u, 0x7fffffbfu, 0x80000081u, 0xffffff80u, 0xffffffffu})
+                for (int frames : {1, 3, 4, 5, 6, 7, 64, 67})
+                {
+                    CAPTURE(channels, step, low, frames);
+                    const k::Fixed start = -33 * step + low;
+                    float reference[2][68] {}, result[2][68] {};
+                    float* ds[] = {reference[0], reference[1]};
+                    float* dv[] = {result[0], result[1]};
+                    k::scalar::linear(src, channels, start, step, ds, frames);
+                    k::vector::linear(src, channels, start, step, dv, frames);
+                    CHECK(std::memcmp(reference, result, sizeof result) == 0);
+                }
+}
+
 TEST_CASE("voice.linear: the copy fast path equals the interpolated path at rate ±1", "[voice][interp][mode2000]")
 {
     // 2000 MODE plays unpitched notes through the copy path (VoiceHead): it must be what linear reads there.

@@ -3,6 +3,7 @@
 #include "base/Limits.h"
 #include "base/simd/F32x4.h"
 #include "base/simd/Interpolation.h"
+#include "base/simd/Peak.h"
 
 #include <algorithm>
 #include <bit>
@@ -16,17 +17,18 @@ using base::simd::F32x4;
 
 struct MeterAcc
 {
-    F32x4 pl = F32x4::zero(), pr = F32x4::zero(), sl = F32x4::zero(), sr = F32x4::zero();
+    base::simd::Peak pl, pr;
+    F32x4 sl = F32x4::zero(), sr = F32x4::zero();
     void add(F32x4 xl, F32x4 xr) noexcept
     {
-        pl = max(pl, abs(xl));
-        pr = max(pr, abs(xr));
+        pl.add(xl);
+        pr.add(xr);
         sl = sl + xl * xl;
         sr = sr + xr * xr;
     }
     StereoMeter result() const noexcept
     {
-        return {horizontalMax(pl), horizontalMax(pr), horizontalSum(sl), horizontalSum(sr)};
+        return {pl.result(), pr.result(), horizontalSum(sl), horizontalSum(sr)};
     }
 };
 
