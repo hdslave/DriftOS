@@ -558,7 +558,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (p.start == r.start && p.loopStart == r.loopStart && p.length == r.length)
             return;
         const auto scope = base::Scope::ofTrack(base::SceneIndex {liveScene}, base::TrackIndex {liveTrack});
-        auto group = std::make_unique<edit::CommandGroup>("NUDGE LIVE TAKE");
+        auto group = std::make_unique<edit::CommandGroup>("NUDGE LIVE TAKE", edit::Coalesce::Yes);
         using Id = params::ParamId;
         group->add(std::make_unique<edit::SetParam>(Id::PlaybackStart, scope, static_cast<double>(r.start)));
         group->add(std::make_unique<edit::SetParam>(Id::PlaybackLoopStart, scope, static_cast<double>(r.loopStart)));

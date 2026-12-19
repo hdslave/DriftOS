@@ -111,7 +111,7 @@ void CommandBus::record(std::unique_ptr<Command> inverse)
         history_.touch();
         return;
     }
-    history_.pushOrMerge(std::move(inverse), clock_());
+    history_.pushOrMerge(std::move(inverse), clock_(), project_.get());
 }
 
 bool CommandBus::refused(const Command& cmd, bool history) const

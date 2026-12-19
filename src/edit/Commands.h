@@ -51,6 +51,7 @@ public:
     void apply(model::Project&) override;
     std::unique_ptr<Command> inverse(const model::Project& before) const override;
     bool absorbs(const Command& newer) const override;
+    bool isNoOp(const model::Project&) const override;
     void collectChanges(ChangeSet& changes) const override { changes.add(ParamChange {id_, scope_}); }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
@@ -111,6 +112,7 @@ public:
     void apply(model::Project&) override;
     std::unique_ptr<Command> inverse(const model::Project& before) const override;
     bool absorbs(const Command& newer) const override;
+    bool isNoOp(const model::Project&) const override;
     void collectChanges(ChangeSet&) const override;
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
@@ -248,7 +250,8 @@ public:
     // group with applyAndInvert(), which takes each child's inverse just before that child (exact for any children).
     std::unique_ptr<Command> inverse(const model::Project& before) const override;
     bool absorbs(const Command& newer) const override;
-    bool merge(Command& newer) override;
+    bool merge(Command& newer, bool withinWindow = true) override;
+    bool isNoOp(const model::Project&) const override;
     void collectChanges(ChangeSet&) const override;
     std::size_t sizeBytes() const override;
 
@@ -257,7 +260,8 @@ public:
     std::unique_ptr<CommandGroup> applyWithInverse(model::Project&);
 
 private:
-    bool allCoalescingLocks() const noexcept;
+    bool allCoalescingScalars() const noexcept;
+    bool allCoalescingParams() const noexcept;
 
     std::string label_;
     std::vector<std::unique_ptr<Command>> children_;

@@ -24,7 +24,10 @@ std::size_t at(int i) noexcept { return static_cast<std::size_t>(i); }
 class SetAfs final : public edit::Command
 {
 public:
-    SetAfs(int scene, model::AfsSettings value) : Command(edit::CommandKind::Other), scene_(scene), value_(std::move(value)) {}
+    SetAfs(int scene, model::AfsSettings value, bool coalesce)
+        : Command(edit::CommandKind::Other), scene_(scene), value_(std::move(value)), coalesce_(coalesce)
+    {
+    }
     std::string_view label() const override { return "ANALOG FILTER"; }
     void apply(model::Project& p) override
     {
@@ -35,8 +38,16 @@ public:
     }
     std::unique_ptr<edit::Command> inverse(const model::Project& before) const override
     {
-        return std::make_unique<SetAfs>(scene_, afsOf(before, scene_));
+        return std::make_unique<SetAfs>(scene_, afsOf(before, scene_), coalesce_);
     }
+    bool absorbs(const edit::Command& newer) const override
+    {
+        if (! coalesce_ || newer.kind() != edit::CommandKind::Other)
+            return false;
+        const auto* o = dynamic_cast<const SetAfs*>(&newer);
+        return o != nullptr && o->coalesce_ && o->scene_ == scene_;
+    }
+    bool isNoOp(const model::Project& p) const override { return afsOf(p, scene_) == value_; }
     void collectChanges(edit::ChangeSet& c) const override
     {
         if (scene_ < 0)
@@ -50,6 +61,7 @@ public:
 private:
     int scene_;
     model::AfsSettings value_;
+    bool coalesce_;
 };
 int rootInOctave(int value, int pitchClass, int lo, int hi) noexcept
 {
@@ -75,7 +87,7 @@ int pairedScale(int scale, bool minor) noexcept
 void setParam(edit::CommandGroup& edits, params::ParamId id, base::Scope where, int now, int next)
 {
     if (next != now)
-        edits.add(std::make_unique<edit::SetParam>(id, where, next, edit::Coalesce::No));
+        edits.add(std::make_unique<edit::SetParam>(id, where, next, edit::Coalesce::Yes));
 }
 
 void followKey(edit::CommandGroup& edits, const model::Track& t, base::Scope where, int key, int mode)
@@ -117,19 +129,19 @@ const model::AfsSettings& afsOf(const model::Project& p, int scene) noexcept
     return p.settings.afs;
 }
 
-std::unique_ptr<edit::Command> setAfs(const model::Project& p, int scene, const model::AfsSettings& value)
+std::unique_ptr<edit::Command> setAfs(const model::Project& p, int scene, const model::AfsSettings& value, bool coalesce)
 {
     const int s = scene >= 0 && scene < base::kScenes && p.scenes[at(scene)].afs ? scene : -1;
     if (afsOf(p, s) == value)
         return nullptr;
-    return std::make_unique<SetAfs>(s, value);
+    return std::make_unique<SetAfs>(s, value, coalesce);
 }
 
 std::unique_ptr<edit::Command> setMasterKey(const model::Project& p, int index)
 {
     if (index < 0 || index > params::masterKey::kLast)
         return nullptr;
-    auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY");
+    auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY", edit::Coalesce::Yes);
     setParam(*edits, params::ParamId::ProjectMasterKey, base::Scope::project(), p.settings.masterKey, index);
     if (index != 0)
         for (const auto scene : base::all<base::SceneIndex>())
@@ -148,7 +160,7 @@ std::unique_ptr<edit::Command> setMasterKeyFollow(const model::Project& p, base:
     if (! where.isTrack() || mode < 0 || mode > 2)
         return nullptr;
     const auto& t = p.scenes[at(where.scene.value())].tracks[at(where.track.value())];
-    auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY FOLLOW");
+    auto edits = std::make_unique<edit::CommandGroup>("MASTER KEY FOLLOW", edit::Coalesce::Yes);
     setParam(*edits, params::ParamId::TrackMasterKeyFollow, where, t.masterKeyFollow, mode);
     followKey(*edits, t, where, p.settings.masterKey, mode);
     if (edits->empty())

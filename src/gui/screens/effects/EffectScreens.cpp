@@ -1777,10 +1777,14 @@ private:
             }
             return true;
         }
+        std::array<ParamSource::ParamEdit, 2> edits {};
+        std::size_t count = 0;
         if (nf != curF)
-            setValue(fKey, nf);
+            edits[count++] = {fKey, nf};
         if (gSpec != nullptr && ng != curG)
-            setValue(gKey, ng);
+            edits[count++] = {gKey, ng};
+        if (count > 0)
+            host_->values().setParams(st.trackScope(), {edits.data(), count}, eqDrag_.gesture);
         return true;
     }
 

@@ -68,6 +68,8 @@ model::EffectSettings settingsOf(const model::EffectSlot& s)
     return e;
 }
 
+constexpr std::uint64_t kFxGestureSubkeyBit = std::uint64_t {1} << 63;
+
 // edit::SetValue of a whole EffectSlot that, unless the edit is about the slot's plug-in, leaves its EffectSlot::plugin
 // as it is when applied, undone and redone: the host records the plug-in's state into it between edits (no undo step),
 // so undoing a MIX turn or a type change must not take the plug-in back to an older state.
@@ -75,8 +77,9 @@ class SetEffectSlot final : public edit::SetValueBase
 {
 public:
     SetEffectSlot(std::string_view label, edit::ExchangeSlot<model::EffectSlot> slot, model::EffectSlot value,
-                  edit::Coalesce coalesce, bool ofPlugin)
-        : SetValueBase(&kTag, coalesce), label_(label), slot_(slot), value_(std::move(value)), ofPlugin_(ofPlugin)
+                  edit::Coalesce coalesce, bool ofPlugin, std::uint64_t subkey = 0)
+        : SetValueBase(&kTag, coalesce, subkey), label_(label), slot_(slot), value_(std::move(value)),
+          ofPlugin_(ofPlugin)
     {
     }
     std::string_view label() const override { return label_; }
@@ -95,9 +98,24 @@ public:
     std::unique_ptr<edit::Command> inverse(const model::Project& before) const override
     {
         auto& now = slot_.get(const_cast<model::Project&>(before), slot_.where); // only addresses
-        auto inv = std::make_unique<SetEffectSlot>(label_, slot_, now, coalesce_, ofPlugin_);
+        auto inv = std::make_unique<SetEffectSlot>(label_, slot_, now, coalesce_, ofPlugin_, subkey_);
         inv->target_ = &now;
         return inv;
+    }
+    bool merge(edit::Command& newer, bool withinWindow) override
+    {
+        (void) withinWindow;
+        return (subkey() & kFxGestureSubkeyBit) != 0 && absorbs(newer);
+    }
+    bool isNoOp(const model::Project& p) const override
+    {
+        const auto& now = slot_.get(const_cast<model::Project&>(p), slot_.where);
+        if (ofPlugin_)
+            return now == value_;
+        return now.type == value_.type && now.params == value_.params && now.type1 == value_.type1 &&
+               now.type2 == value_.type2 && now.sync == value_.sync && now.lookAhead == value_.lookAhead &&
+               now.bypass == value_.bypass && now.shiftParams == value_.shiftParams && now.preset == value_.preset &&
+               now.memory == value_.memory && now.unknown == value_.unknown;
     }
     void collectChanges(edit::ChangeSet& c) const override { c.add(slot_.where); }
     std::size_t sizeBytes() const override { return sizeof(*this) + edit::heapBytes(value_); }
@@ -112,14 +130,15 @@ private:
 
 // `ofPlugin`: the edit sets the slot's plug-in (SELECT EFFECT PLUGIN, a state loaded) and undoes to the old one.
 bool commit(edit::CommandBus& bus, int slot, int scene, int track, model::EffectSlot next, std::string_view label,
-            edit::Coalesce c, bool ofPlugin = false)
+            edit::Coalesce c, bool ofPlugin = false, std::uint64_t subkey = 0)
 {
     const auto& old = fxSlotOf(bus.project(), slot, scene, track);
     if (next == old)
         return false;
     const int unit = base::insertFxUnit(static_cast<base::FxSlot>(slot));
     const bool removing = unit >= 0 && next.type == model::EffectType::Off && old.type != model::EffectType::Off;
-    auto change = std::make_unique<SetEffectSlot>(label, effectValue(slot, scene, track), std::move(next), c, ofPlugin);
+    auto change =
+        std::make_unique<SetEffectSlot>(label, effectValue(slot, scene, track), std::move(next), c, ofPlugin, subkey);
     if (removing)
     {
         const auto& t = bus.project().scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))]
@@ -348,14 +367,14 @@ bool setFxKnob(edit::CommandBus& bus, int slot, int scene, int track, int k, dou
     if (k < 0 || k >= base::kEffectKnobs)
         return false;
     auto next = fxSlotOf(bus.project(), slot, scene, track);
+    const auto bit = fxSlotBit(slot);
+    const auto* set = fx::effectParams(idOf(next.type), bit);
+    const auto* param = set != nullptr ? fx::paramByK(*set, k) : nullptr;
     const double value = std::clamp(value01, 0.0, 1.0);
     if (k < base::kKnobs)
         next.params[static_cast<std::size_t>(k)] = value;
     else
     {
-        const auto bit = fxSlotBit(slot);
-        const auto* set = fx::effectParams(idOf(next.type), bit);
-        const auto* param = set != nullptr ? fx::paramByK(*set, k) : nullptr;
         if (param == nullptr)
             return false;
         if (! next.shiftParams)
@@ -370,7 +389,52 @@ bool setFxKnob(edit::CommandBus& bus, int slot, int scene, int track, int k, dou
         }
         (*next.shiftParams)[static_cast<std::size_t>(k - base::kKnobs)] = value;
     }
-    return commit(bus, slot, scene, track, std::move(next), "FX", edit::Coalesce::Yes);
+    const std::string_view label = param != nullptr && ! param->label.empty() ? param->label : std::string_view("FX");
+    return commit(bus, slot, scene, track, std::move(next), label, edit::Coalesce::Yes, false,
+                  static_cast<std::uint64_t>(k) + 1);
+}
+
+bool setFxKnobs(edit::CommandBus& bus, int slot, int scene, int track, std::span<const FxKnobEdit> edits,
+                std::uint64_t gesture, std::string_view label)
+{
+    if (edits.empty())
+        return false;
+    auto next = fxSlotOf(bus.project(), slot, scene, track);
+    const auto bit = fxSlotBit(slot);
+    const auto* set = fx::effectParams(idOf(next.type), bit);
+    bool any = false;
+    for (const auto& e : edits)
+    {
+        if (e.k < 0 || e.k >= base::kEffectKnobs)
+            continue;
+        const double value = std::clamp(e.value01, 0.0, 1.0);
+        if (e.k < base::kKnobs)
+        {
+            next.params[static_cast<std::size_t>(e.k)] = value;
+            any = true;
+            continue;
+        }
+        const auto* param = set != nullptr ? fx::paramByK(*set, e.k) : nullptr;
+        if (param == nullptr)
+            continue;
+        if (! next.shiftParams)
+        {
+            if (value == static_cast<double>(fx::defaultFor(*param, bit)))
+                continue;
+            next.shiftParams.emplace();
+            for (const auto& d : set->params)
+                if (d.k >= base::kKnobs && d.k < base::kEffectKnobs)
+                    (*next.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] =
+                        static_cast<double>(fx::defaultFor(d, bit));
+        }
+        (*next.shiftParams)[static_cast<std::size_t>(e.k - base::kKnobs)] = value;
+        any = true;
+    }
+    if (! any)
+        return false;
+    const std::uint64_t subkey = gesture != 0 ? (kFxGestureSubkeyBit | gesture) : 0;
+    return commit(bus, slot, scene, track, std::move(next), label.empty() ? std::string_view("FX") : label,
+                  edit::Coalesce::Yes, false, subkey);
 }
 
 int fxOptionValue(const model::EffectSlot& s, std::string_view key) noexcept
@@ -413,7 +477,20 @@ bool setFxOption(edit::CommandBus& bus, int slot, int scene, int track, std::str
     }
     else
         return false; // the effect's own options are not in the model yet
-    return commit(bus, slot, scene, track, std::move(next), "FX", edit::Coalesce::No);
+    const auto* set = fx::effectParams(idOf(now.type), fxSlotBit(slot));
+    const fx::EffectOptionDef* opt = nullptr;
+    if (set != nullptr)
+        for (const auto& o : set->options)
+            if (o.key == key)
+            {
+                opt = &o;
+                break;
+            }
+    const std::string_view label = opt != nullptr && ! opt->label.empty() ? opt->label : std::string_view("FX");
+    const bool enumCoalesce = opt != nullptr && ! opt->enumLabels.empty();
+    const std::uint64_t subkey = enumCoalesce ? (key == "type1" ? 0x201ULL : 0x202ULL) : 0;
+    return commit(bus, slot, scene, track, std::move(next), label,
+                  enumCoalesce ? edit::Coalesce::Yes : edit::Coalesce::No, false, subkey);
 }
 bool selectFxPlugin(edit::CommandBus& bus, int slot, int scene, int track, const std::string& id,
                     const std::string& name, const std::string& path)

@@ -821,3 +821,118 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
         b.up(xm - 90.0f, ym - 22.0f);
     }
 }
+
+TEST_CASE("undo quality: lock no-op guards, Motion/AmpEnv/EQ drags, and per-pattern MIDI program coalescing",
+          "[fx][eq-touch][undo]")
+{
+    using enum hal::Control;
+    using enum hal::ControlEvent::Kind;
+
+    SECTION("no-op step lock turns do not clear redo or push undo entries")
+    {
+        Bench b;
+        REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::InsertDelay));
+        auto& values = b.shell().values();
+        values.setLock("track.volume", 0, 1, 100.0f);
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.canRedo());
+        const auto depthBefore = b.bus.history().undoDepth();
+        // Same value on already-locked step must be a complete no-op.
+        values.setLock("track.volume", 0, 1, 100.0f);
+        CHECK(b.bus.history().undoDepth() == depthBefore);
+        CHECK(b.bus.canRedo());
+
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.canRedo());
+        values.setLock("track.volume", 0, 1, 100.0f);
+        const gui::ParamSource::LockEdit sameCat[] = {{"track.volume", 1, 100.0f}};
+        values.setLocks(0, sameCat, 10);
+        CHECK(b.bus.canRedo());
+
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        const auto fxDepth = b.bus.history().undoDepth();
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        CHECK(b.bus.history().undoDepth() == fxDepth);
+        const gui::ParamSource::LockEdit sameFx[] = {{"fx1.delay.feedback", 1, 0.4f}};
+        values.setLocks(0, sameFx, 11);
+        CHECK(b.bus.history().undoDepth() == fxDepth);
+    }
+
+    SECTION("MotionScreen finger swipe across multiple steps is one undo step")
+    {
+        Bench b;
+        b.shell().values().setLock("track.volume", 0, 1, 80.0f);
+        REQUIRE(b.shell().open("track.motion"));
+        b.render();
+        const auto depthBefore = b.bus.history().undoDepth();
+        b.down(320.0f, 260.0f);
+        b.move(520.0f, 240.0f);
+        b.move(760.0f, 280.0f);
+        b.up(760.0f, 280.0f);
+        CHECK(b.bus.history().undoDepth() == depthBefore + 1);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].patterns[0].lock(5, 0, model::LockSlot::Volume) == nullptr);
+    }
+
+    SECTION("AmpEnvelopeScreen diagonal handle-0 drag coalesces attack and velocity into one undo step")
+    {
+        Bench b;
+        auto& values = b.shell().values();
+        const auto scope = b.shell().state().trackScope();
+        const gui::ParamSource::ParamEdit env1[] = {{"env.attack", 10.0f}, {"env.velocity", 90.0f}};
+        const gui::ParamSource::ParamEdit env2[] = {{"env.attack", 25.0f}, {"env.velocity", 110.0f}};
+        values.setParams(scope, env1, 900);
+        values.setParams(scope, env2, 900);
+        CHECK(b.bus.history().undoDepth() == 1);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].tracks[0].ampEnv.attack == Catch::Approx(0.0));
+        CHECK(b.bus.project().scenes[0].tracks[0].ampEnv.volume == 127);
+    }
+
+    SECTION("base-track 2D EQ drag is one undo step separate from subsequent individual knob turns")
+    {
+        Bench b;
+        REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
+        const auto& fx = domain::fxSlotOf(b.bus.project(), static_cast<int>(base::FxSlot::Fx1), 0, 0);
+        const double origF = fx.params[0], origG = fx.params[1];
+        b.bus.checkpoint();
+        const auto baseDepth = b.bus.history().undoDepth();
+        float x1 = 0, y1 = 0;
+        REQUIRE(b.findZoneText("1", x1, y1));
+        b.down(x1, y1);
+        for (int i = 1; i <= 5; ++i)
+            b.move(x1 - static_cast<float>(i) * 10.0f, y1 - static_cast<float>(i) * 4.0f);
+        b.up(x1 - 50.0f, y1 - 20.0f);
+        CHECK(b.bus.history().undoDepth() == baseDepth + 1);
+        // Individual knob turn on same frequency param starts its own undo step.
+        REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, 0, 0.75));
+        CHECK(b.bus.history().undoDepth() == baseDepth + 2);
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.undo());
+        CHECK(fx.params[0] == Catch::Approx(origF));
+        CHECK(fx.params[1] == Catch::Approx(origG));
+        CHECK_FALSE(b.bus.dirty());
+    }
+
+    SECTION("PatternMidiProgram turns coalesce per field without merging Program and Bank MSB")
+    {
+        Bench b;
+        auto& p = const_cast<model::Project&>(b.bus.project());
+        p.midi.output.programPerPattern = true;
+        b.bus.checkpoint();
+        auto& values = b.shell().values();
+        values.set("midi.program", 0, 5.0f);
+        values.set("midi.program", 0, 12.0f);
+        CHECK(b.bus.history().undoDepth() == 1);
+        values.set("midi.bankMsb", 0, 2.0f);
+        values.set("midi.bankMsb", 0, 4.0f);
+        CHECK(b.bus.history().undoDepth() == 2);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].bankMsb == -1);
+        CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].program == 12);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].program == -1);
+    }
+}

@@ -1271,9 +1271,12 @@ private:
         {
             const int last = static_cast<int>(std::size(kPitchOptions)) - 1;
             const int o = std::clamp(static_cast<int>(std::lround(v)), 0, last);
-            const float cents = static_cast<float>(kPitchOptions[o] * 100);
-            values().set("ribbon.pitchTop", 0, cents);
-            values().set("ribbon.pitchBottom", 0, -cents);
+            const int cents = kPitchOptions[o] * 100;
+            if (! host_->command({"ribbon.pitchRange", -cents, cents}))
+            {
+                values().set("ribbon.pitchTop", 0, static_cast<float>(cents));
+                values().set("ribbon.pitchBottom", 0, static_cast<float>(-cents));
+            }
             return;
         }
         case Binding::Store::Param:

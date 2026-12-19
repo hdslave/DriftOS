@@ -163,7 +163,7 @@ public:
         : Command(edit::CommandKind::Other), scene_(scene), value_(std::move(value))
     {
     }
-    std::string_view label() const override { return "SWAP TRACK"; }
+    std::string_view label() const override { return "ANALOG FILTER"; }
     void apply(Project& p) override { p.scenes[at(scene_)].afs = value_; }
     std::unique_ptr<edit::Command> inverse(const Project& before) const override
     {
@@ -1684,7 +1684,8 @@ std::unique_ptr<edit::Command> setFollow(const Project& p, int scene, int patter
     next = model::normalisedRule(next);
     if (next == now)
         return nullptr;
-    return edit::makeSetValue("FOLLOW", followSlot(scene, pattern, track), next, edit::Coalesce::Yes);
+    return edit::makeSetValue("FOLLOW", followSlot(scene, pattern, track), next, edit::Coalesce::Yes,
+                              static_cast<std::uint64_t>(field) + 1);
 }
 
 std::unique_ptr<edit::Command> clearMotionLanes(const Project& p, int scene, int pattern, int track)

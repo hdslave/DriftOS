@@ -136,7 +136,7 @@ public:
         }
         else
             return; // LP CUTOFF / RESONANCE: analog pots only, nothing reads them
-        c_.bus->execute(domain::frame::setAfs(c_.bus->project(), scene(), a));
+        c_.bus->execute(domain::frame::setAfs(c_.bus->project(), scene(), a, key == "afs.insertTrack"));
     }
 
     // The button edits the scene even while an insert supplies the displayed ACTIVE state.

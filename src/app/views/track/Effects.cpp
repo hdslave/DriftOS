@@ -425,9 +425,12 @@ void registerEffects(UiRouter& r, Shared& sh)
     });
     r.addCommand("fx.setMode", [part](const gui::UiCommand& c) {
         const auto scope = base::Scope::ofScene(base::SceneIndex {c.a & (base::kScenes - 1)});
+        const double target = static_cast<double>(std::clamp(c.b, 0, 2));
+        if (const auto now = params::get(part->sh.project(), params::ParamId::RoutingFxMode, scope);
+            now && *now == target)
+            return true;
         part->sh.bus().execute(
-            std::make_unique<edit::SetParam>(params::ParamId::RoutingFxMode, scope, std::clamp(c.b, 0, 2),
-                                             edit::Coalesce::No));
+            std::make_unique<edit::SetParam>(params::ParamId::RoutingFxMode, scope, target, edit::Coalesce::No));
         return true;
     });
     if (! r.hasCommand("mixer.busPage")) // the MIXER part may own it: SELECT FX then lists SEND unless told

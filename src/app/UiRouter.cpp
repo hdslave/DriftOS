@@ -114,6 +114,20 @@ void UiRouter::Values::setLocks(std::uint16_t scope, std::span<const LockEdit> e
         gui::ParamSource::setLocks(scope, edits, gesture);
 }
 
+void UiRouter::Values::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture)
+{
+    if (edits.empty())
+        return;
+    auto* owner = find(edits.front().key);
+    bool shared = owner != nullptr;
+    for (std::size_t i = 1; shared && i < edits.size(); ++i)
+        shared = find(edits[i].key) == owner;
+    if (shared)
+        owner->setParams(scope, edits, gesture);
+    else
+        gui::ParamSource::setParams(scope, edits, gesture);
+}
+
 int UiRouter::Values::lockEndOf(std::string_view key, std::uint16_t scope, int step) const
 {
     const auto* s = find(key);

@@ -17,7 +17,8 @@ std::string_view effectName(model::EffectType) noexcept;
 // The AFS settings scene `scene` runs with: its own when it has them, else the project's.
 const model::AfsSettings& afsOf(const model::Project&, int scene) noexcept;
 // Sets them where afsOf reads them (one undo step; null when nothing changes).
-std::unique_ptr<edit::Command> setAfs(const model::Project&, int scene, const model::AfsSettings&);
+std::unique_ptr<edit::Command> setAfs(const model::Project&, int scene, const model::AfsSettings&,
+                                      bool coalesce = false);
 
 // One undo step for the key and the roots/scales of the tracks that follow it.
 std::unique_ptr<edit::Command> setMasterKey(const model::Project&, int index);

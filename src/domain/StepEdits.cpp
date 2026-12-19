@@ -34,9 +34,10 @@ bool inRange(int step, StepRange r) noexcept
     return step >= r.first && step < r.first + r.count;
 }
 
-void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::string_view label, edit::Coalesce c)
+void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::string_view label, edit::Coalesce c,
+            std::uint64_t subkey = 0)
 {
-    bus.execute(edit::makeSetValue(label, patternValue(at.scene, at.pattern), std::move(next), c));
+    bus.execute(edit::makeSetValue(label, patternValue(at.scene, at.pattern), std::move(next), c, subkey));
 }
 
 constexpr std::array<model::LockSlot, 3> kChordLocks {model::LockSlot::Note2, model::LockSlot::Note3,
@@ -246,7 +247,8 @@ bool shiftSteps(edit::CommandBus& bus, TrackPattern at, int bar, int detents, in
     rotateTrack(next, at.track, r, detents);
     if (next == now) // an empty range of cells and locks: nothing to undo
         return false;
-    commit(bus, at, std::move(next), "SHIFT", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "SHIFT", edit::Coalesce::Yes,
+           (1ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -402,7 +404,8 @@ bool moveStep(edit::CommandBus& bus, TrackPattern at, int from, int to)
         if (l.track == t && l.step == from)
             l.step = static_cast<std::uint8_t>(to);
     std::sort(next.locks.begin(), next.locks.end(), model::StepLock::before);
-    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::Yes,
+           (2ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -522,7 +525,8 @@ bool setTrackLoop(edit::CommandBus& bus, TrackPattern at, int start, int length,
     storeLoop(next, at.track, start, length, maxSteps);
     if (next == now)
         return false;
-    commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes,
+           (3ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -534,7 +538,8 @@ bool setTrackRate(edit::CommandBus& bus, TrackPattern at, model::TrackRate rate)
         return false;
     model::Pattern next = now;
     next.loops.rate[t] = rate;
-    commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes,
+           (4ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -545,7 +550,7 @@ bool setLoopReset(edit::CommandBus& bus, TrackPattern at, model::PhaseReset rese
         return false;
     model::Pattern next = now;
     next.loops.reset = reset;
-    commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes, 5ULL << 8);
     return true;
 }
 } // namespace domain

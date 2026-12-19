@@ -66,3 +66,35 @@ TEST_CASE("edit: SetValue replaces a value, undo and redo are exact, edits of on
     REQUIRE(bus.undo());
     CHECK(bus.project().scenes[0].tracks[2].lfo.destination == "x");
 }
+
+TEST_CASE("edit: SetValue subkeys keep distinct edits separate and cancel round-trips", "[edit]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    bus.checkpoint();
+
+    bus.execute(edit::makeSetValue("DEST A", lfoAt(0, 2), withDestination(bus.project(), "track.pan"),
+                                   edit::Coalesce::Yes, 1));
+    now = 100;
+    bus.execute(edit::makeSetValue("DEST B", lfoAt(0, 2), withDestination(bus.project(), "track.volume"),
+                                   edit::Coalesce::Yes, 2));
+    CHECK(bus.history().undoDepth() == 2); // distinct subkeys do not coalesce
+
+    now = 200;
+    bus.execute(edit::makeSetValue("DEST B", lfoAt(0, 2), withDestination(bus.project(), "track.send"),
+                                   edit::Coalesce::Yes, 2));
+    CHECK(bus.history().undoDepth() == 2); // same subkey coalesces
+
+    now = 300;
+    bus.execute(edit::makeSetValue("DEST B", lfoAt(0, 2), withDestination(bus.project(), "track.pan"),
+                                   edit::Coalesce::Yes, 2));
+    CHECK(bus.history().undoDepth() == 1); // round-trip cancels only the top entry
+    CHECK(bus.dirty());
+
+    now = 400;
+    bus.execute(edit::makeSetValue("DEST A", lfoAt(0, 2), withDestination(bus.project(), ""),
+                                   edit::Coalesce::Yes, 1));
+    CHECK(bus.history().undoDepth() == 0);
+    CHECK_FALSE(bus.dirty());
+}

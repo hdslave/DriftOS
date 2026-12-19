@@ -1,7 +1,9 @@
 // domain/FxEdits and domain/SampleEdits: effect type changes remember and restore the settings per type (FX-006/007),
 // take the slot kind's defaults (FX-092), refuse types the slot cannot hold; SYNC converts the time knobs (FX-073);
 // a sample load adds the pool entry and sets the region in one undo step, unload clears the id.
+#include "domain/FrameOps.h"
 #include "domain/FxEdits.h"
+#include "domain/Performer.h"
 #include "domain/SampleEdits.h"
 #include "domain/SliceEdits.h"
 
@@ -204,4 +206,87 @@ TEST_CASE("domain: an edited sample keeps the region; DISCARD restores playback 
     CHECK_FALSE(domain::restoreSample(bus, 2, 4, playback, slices, "DISCARD RECORDING"));
     REQUIRE(bus.undo());
     CHECK(tr.playback.sample == "take");
+}
+
+TEST_CASE("domain: FX knobs use real labels, per-knob subkeys, round-trip cancel, and gesture batches", "[domain]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    REQUIRE(domain::selectFxType(bus, 0, 0, 0, EffectType::InsertDelay));
+    bus.checkpoint();
+
+    REQUIRE(domain::setFxKnob(bus, 0, 0, 0, 1, 0.3));
+    CHECK(bus.undoLabel() == "FEEDBACK");
+    now += 100;
+    REQUIRE(domain::setFxKnob(bus, 0, 0, 0, 1, 0.2));
+    CHECK(bus.history().undoDepth() == 2); // SELECT + coalesced FEEDBACK
+
+    now += 100;
+    const double origMix = bus.project().scenes[0].tracks[0].insertFx[0].params[5];
+    REQUIRE(domain::setFxKnob(bus, 0, 0, 0, 5, 0.8)); // different knob -> separate step
+    CHECK(bus.undoLabel() == "MIX RATIO");
+    CHECK(bus.history().undoDepth() == 3);
+
+    now += 100;
+    REQUIRE(domain::setFxKnob(bus, 0, 0, 0, 5, origMix)); // round-trip cancels MIX entry
+    CHECK(bus.history().undoDepth() == 2);
+    CHECK(bus.undoLabel() == "FEEDBACK");
+
+    REQUIRE(domain::selectFxType(bus, 0, 0, 0, EffectType::ParametricEq2));
+    const double origF = bus.project().scenes[0].tracks[0].insertFx[0].params[0];
+    const double origG = bus.project().scenes[0].tracks[0].insertFx[0].params[1];
+    bus.checkpoint();
+    const domain::FxKnobEdit d1[] = {{0, 0.2}, {1, 0.8}};
+    const domain::FxKnobEdit d2[] = {{0, 0.3}, {1, 0.7}};
+    REQUIRE(domain::setFxKnobs(bus, 0, 0, 0, d1, 42, "EQ"));
+    now += 1500;
+    REQUIRE(domain::setFxKnobs(bus, 0, 0, 0, d2, 42, "EQ"));
+    CHECK(bus.undoLabel() == "EQ");
+    REQUIRE(bus.undo());
+    CHECK(bus.project().scenes[0].tracks[0].insertFx[0].params[0] == origF);
+    CHECK(bus.project().scenes[0].tracks[0].insertFx[0].params[1] == origG);
+    CHECK_FALSE(bus.dirty());
+}
+
+TEST_CASE("domain: pattern length, master key, and AFS coalesce cleanly", "[domain]")
+{
+    edit::CommandBus bus;
+    double now = 0;
+    bus.setClock([&] { return now; });
+    bus.checkpoint();
+
+    domain::Performer perf(bus, nullptr);
+    REQUIRE(perf.setPatternLength(0, 0, 32));
+    now += 200;
+    REQUIRE(perf.setPatternLength(0, 0, 64));
+    CHECK(bus.history().undoDepth() == 1);
+    CHECK(bus.undoLabel() == "PATTERN LENGTH");
+    now += 200;
+    REQUIRE(perf.setPatternLength(0, 0, 16));
+    CHECK(bus.history().undoDepth() == 0);
+    CHECK_FALSE(bus.dirty());
+
+    auto& p = const_cast<model::Project&>(bus.project());
+    p.scenes[0].tracks[0].padScale.type = 1; // Major
+    p.scenes[0].tracks[0].masterKeyFollow = 0; // Auto
+    REQUIRE(bus.execute(domain::frame::setMasterKey(bus.project(), 1))); // C MAJ
+    now += 200;
+    REQUIRE(bus.execute(domain::frame::setMasterKey(bus.project(), 2))); // C MIN (or next key)
+    CHECK(bus.history().undoDepth() == 1);
+    REQUIRE(bus.undo());
+    CHECK(bus.project().settings.masterKey == 0);
+    CHECK(bus.project().scenes[0].tracks[0].padScale.type == 1);
+
+    model::AfsSettings a = domain::frame::afsOf(bus.project(), 0);
+    a.sendTrack = 0;
+    a.routeMode = model::AfsRouteMode::Pre;
+    REQUIRE(bus.execute(domain::frame::setAfs(bus.project(), 0, a, true)));
+    now += 200;
+    a.sendTrack = 2;
+    REQUIRE(bus.execute(domain::frame::setAfs(bus.project(), 0, a, true)));
+    CHECK(bus.history().undoDepth() == 1);
+    a.enabled = ! a.enabled;
+    REQUIRE(bus.execute(domain::frame::setAfs(bus.project(), 0, a, false)));
+    CHECK(bus.history().undoDepth() == 2); // toggle stays separate
 }

@@ -25,7 +25,7 @@ void UndoStack::closeGroup(std::unique_ptr<Command> inverse, std::uint64_t resto
     enforceCap(true);
 }
 
-bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
+bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs, const model::Project* current)
 {
     if (! inverse)
         return false;
@@ -35,8 +35,9 @@ bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
         Entry& top = undo_.back();
         if (! top.sealed)
         {
-            const bool absorbed = nowMs - top.lastMs <= kCoalesceWindowMs && top.cmd->absorbs(*inverse);
-            const bool merged = ! absorbed && top.cmd->merge(*inverse);
+            const bool inWindow = nowMs - top.lastMs <= kCoalesceWindowMs;
+            const bool absorbed = inWindow && top.cmd->absorbs(*inverse);
+            const bool merged = ! absorbed && top.cmd->merge(*inverse, inWindow);
             if (absorbed || merged)
             {
                 if (merged)
@@ -44,6 +45,14 @@ bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
                     const std::size_t after = top.cmd->sizeBytes();
                     bytes_ = bytes_ - top.bytes + after;
                     top.bytes = after;
+                }
+                if (current != nullptr && top.cmd->isNoOp(*current))
+                {
+                    bytes_ -= top.bytes;
+                    forget(top);
+                    state_ = top.restores;
+                    undo_.pop_back();
+                    return true;
                 }
                 top.lastMs = nowMs;
                 state_ = nextState_++; // the model changed: a checkpoint taken before this edit is left behind

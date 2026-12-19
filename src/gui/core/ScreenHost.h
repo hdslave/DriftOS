@@ -37,6 +37,25 @@ public:
     virtual float get(std::string_view key, std::uint16_t scope) const = 0;
     virtual bool stockEnvelopeTiming(std::uint16_t) const noexcept { return false; }
     virtual void set(std::string_view key, std::uint16_t scope, float value) = 0;
+    // Shared monotonic nonzero gesture ID namespace for multi-axis continuous touch drags.
+    static std::uint64_t nextGesture() noexcept
+    {
+        static std::uint64_t next = 0; // rt-ok: message-thread monotonic gesture id
+        return ++next;
+    }
+    struct ParamEdit
+    {
+        std::string_view key;
+        float value = 0.0f;
+    };
+    // Writes one or more parameters at `scope` as a single coalescing edit; a nonzero `gesture` merges subsequent
+    // ticks of the same continuous touch gesture into one undo step even across axes.
+    virtual void setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture = 0)
+    {
+        (void) gesture;
+        for (const auto& e : edits)
+            set(e.key, scope, e.value);
+    }
     // The lock at pattern step `step` (1–128) on the scope's track: false = no lock.
     virtual bool lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
     {

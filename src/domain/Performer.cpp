@@ -5,6 +5,7 @@
 
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 #include "engine/EngineEvent.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/ChainPlan.h"
@@ -618,30 +619,31 @@ bool Performer::setPatternLength(int scene, int pattern, int steps)
     const auto& src = patternAt(bus_.project(), scene, pattern);
     if (model::playedSteps(src.length, maxPatternSteps()) == n)
         return false; // as it plays already (4 BARS: a longer stored LENGTH stays for 8 BARS)
-    auto copy = std::make_unique<model::Pattern>(src);
+    model::Pattern copy = src;
     // The added steps repeat the active pattern, including the locks attached to each step.
     const int length = src.length;
     if (n > length && length > 0)
     {
-        for (auto& cells : copy->cells)
+        for (auto& cells : copy.cells)
             for (int s = length; s < n; ++s)
                 cells[static_cast<std::size_t>(s)] = cells[static_cast<std::size_t>(s % length)];
 
         // Keep the original prefix and any stored locks beyond the new end. Replace the filled span in step order.
         const auto prefixEnd = std::ranges::lower_bound(src.locks, length, {}, &model::StepLock::step);
         const auto tail = std::ranges::lower_bound(src.locks, n, {}, &model::StepLock::step);
-        copy->locks.resize(static_cast<std::size_t>(prefixEnd - src.locks.begin()));
+        copy.locks.resize(static_cast<std::size_t>(prefixEnd - src.locks.begin()));
         for (int first = length; first < n; first += length)
             for (auto lock = src.locks.begin(); lock != prefixEnd && first + lock->step < n; ++lock)
             {
                 auto repeated = *lock;
                 repeated.step = static_cast<std::uint8_t>(first + lock->step);
-                copy->locks.push_back(repeated);
+                copy.locks.push_back(repeated);
             }
-        copy->locks.insert(copy->locks.end(), tail, src.locks.end());
+        copy.locks.insert(copy.locks.end(), tail, src.locks.end());
     }
-    copy->length = n;
-    bus_.execute(edit::makeExchange("PATTERN LENGTH", edit::patternSlot(sceneOf(scene), patternOf(pattern)), std::move(copy)));
+    copy.length = n;
+    bus_.execute(edit::makeSetValue("PATTERN LENGTH", edit::patternSlot(sceneOf(scene), patternOf(pattern)),
+                                    std::move(copy), edit::Coalesce::Yes, 6ULL << 8));
     return true;
 }
 

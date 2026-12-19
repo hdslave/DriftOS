@@ -226,6 +226,7 @@ public:
             if (drag_ >= 0)
                 changedAtMs_ = ctx.nowMs; // the axis re-fits kRefitMs after the finger lifts
             drag_ = -1;
+            dragGesture_ = 0;
             return true;
         }
         const auto m = model(ctx.nowMs);
@@ -236,7 +237,10 @@ public:
                 host_->state().shift == dragModulation_ && (! dragModulation_ || host_->state().stepHeld == 0))
                 dragTo(drag_, x, y, m);
             else
+            {
                 drag_ = -1;
+                dragGesture_ = 0;
+            }
             return true;
         }
         if (e.value != touch::kDown)
@@ -252,6 +256,7 @@ public:
                 active_ = drag_ = h;
                 dragScope_ = host_->state().trackScope();
                 dragModulation_ = m.modulation;
+                dragGesture_ = ParamSource::nextGesture();
                 from_ = to_ = window_; // freeze the time axis for the whole drag (a re-fit fed back into the value)
                 return true;
             }
@@ -428,19 +433,29 @@ private:
             // R in END with the sample's end known sits at the decay's start, which a longer RELEASE moves left
             // (INFINITY, 5000 ms, the furthest): past the right end it takes the latest start, as the search finds.
             const bool toInfinity = pastEnd && (h == 1 || (h == 2 && m.releaseHandleS < 0));
-            setTrackParam(*host_, h == 0 ? "env.attack" : kStageIds[static_cast<std::size_t>(h)], t,
-                          index2000(h, s, toInfinity, m));
-            if (h == 0 && y < plot.y + plot.h * 0.9f)
-                setTrackParam(*host_, "env.velocity", t,
-                              std::round(std::clamp((plot.bottom() - y) / plot.h, 0.0f, 1.0f) * 127));
+            if (h == 0)
+            {
+                std::array<ParamSource::ParamEdit, 2> edits {};
+                std::size_t count = 0;
+                edits[count++] = {"env.attack", index2000(h, s, toInfinity, m)};
+                if (y < plot.y + plot.h * 0.9f)
+                    edits[count++] = {"env.velocity",
+                                      std::round(std::clamp((plot.bottom() - y) / plot.h, 0.0f, 1.0f) * 127)};
+                host_->values().setParams(host_->state().trackScope(t), {edits.data(), count}, dragGesture_);
+            }
+            else
+                setTrackParam(*host_, kStageIds[static_cast<std::size_t>(h)], t, index2000(h, s, toInfinity, m));
             return;
         }
         if (h == 0)
         {
-            setTrackParam(*host_, "env.attack", t, indexFor(env::EnvStage::Attack, s, m.sync, bpm, false, stockTiming));
+            std::array<ParamSource::ParamEdit, 2> edits {};
+            std::size_t count = 0;
+            edits[count++] = {"env.attack", indexFor(env::EnvStage::Attack, s, m.sync, bpm, false, stockTiming)};
             const float level = std::clamp((plot.bottom() - y) / plot.h, 0.0f, 1.0f);
             if (y < plot.y + plot.h * 0.9f)
-                setTrackParam(*host_, "env.velocity", t, std::round(level * 127));
+                edits[count++] = {"env.velocity", std::round(level * 127)};
+            host_->values().setParams(host_->state().trackScope(t), {edits.data(), count}, dragGesture_);
         }
         else if (h == 1)
             setTrackParam(*host_, kStageIds[1], t, indexFor(env::EnvStage::Hold, s, m.sync, bpm, pastEnd, stockTiming));
@@ -457,6 +472,7 @@ private:
     ScreenHost* host_;
     int active_ = 1, drag_ = -1;
     int dragScope_ = -1;
+    std::uint64_t dragGesture_ = 0;
     bool dragModulation_ = false;
     mutable bool fitModulation_ = false;
     mutable EnvelopeModel ghost_{};

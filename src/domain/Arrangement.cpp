@@ -79,6 +79,8 @@ std::unique_ptr<edit::Command> InsertRow::inverse(const Project&) const
 }
 
 // Replaces one row; field ≥ 0 names a knob edit that coalesces with the next turn of the same row and field.
+bool sameRow(const Section& a, const Section& b) noexcept;
+
 class SetRow final : public Base
 {
 public:
@@ -100,6 +102,10 @@ public:
             return false;
         const auto* o = dynamic_cast<const SetRow*>(&newer);
         return o != nullptr && o->row_ == row_ && o->field_ == field_;
+    }
+    bool isNoOp(const Project& p) const override
+    {
+        return at(row_) < p.arrangement.sections.size() && sameRow(p.arrangement.sections[at(row_)], section_);
     }
 
 private:

@@ -620,3 +620,76 @@ TEST_CASE("edit: markModified keeps dirty() true across undo of earlier edits", 
     f.bus.checkpoint();
     CHECK_FALSE(f.bus.dirty());
 }
+
+TEST_CASE("edit: coalesced round-trip back to start drops the dead undo step and restores clean state", "[edit]")
+{
+    Fixture f;
+    f.bus.checkpoint();
+    REQUIRE_FALSE(f.bus.dirty());
+
+    f.set(ParamId::TrackVolume, at(0, 0), 115);
+    CHECK(f.bus.history().undoDepth() == 1);
+    CHECK(f.bus.dirty());
+    f.now += 200;
+    f.set(ParamId::TrackVolume, at(0, 0), 100);
+    CHECK(f.bus.history().undoDepth() == 0);
+    CHECK_FALSE(f.bus.dirty());
+
+    // After a checkpoint seals the earlier turn, returning to 100 is a new real edit and stays dirty.
+    f.set(ParamId::TrackVolume, at(0, 0), 115);
+    f.bus.checkpoint();
+    REQUIRE_FALSE(f.bus.dirty());
+    f.now += 200;
+    f.set(ParamId::TrackVolume, at(0, 0), 100);
+    CHECK(f.bus.history().undoDepth() == 2); // did NOT merge into the sealed entry
+    CHECK(f.bus.dirty());
+}
+
+TEST_CASE("edit: coalescing SetParam CommandGroup merges gesture and window groups and cancels round-trips", "[edit]")
+{
+    Fixture f;
+    f.bus.checkpoint();
+    const auto pCmd = [](ParamId id, double v) {
+        return std::make_unique<edit::SetParam>(id, at(0, 0), v, edit::Coalesce::Yes);
+    };
+    const auto batch = [&](std::uint64_t gesture, std::vector<std::unique_ptr<edit::Command>> cmds) {
+        f.bus.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
+    };
+
+    // Gesture-scoped multi-axis SetParam drag survives > 1 s pause and cancels on round-trip.
+    {
+        std::vector<std::unique_ptr<edit::Command>> t1;
+        t1.push_back(pCmd(ParamId::TrackVolume, 90));
+        batch(30, std::move(t1));
+        f.now += 1500;
+        std::vector<std::unique_ptr<edit::Command>> t2;
+        t2.push_back(pCmd(ParamId::TrackVolume, 80));
+        t2.push_back(pCmd(ParamId::TrackPan, 20));
+        batch(30, std::move(t2));
+    }
+    CHECK(f.bus.history().undoDepth() == 1);
+    CHECK(f.track(0, 0).volume == 80);
+    CHECK(f.track(0, 0).pan == 20);
+    {
+        std::vector<std::unique_ptr<edit::Command>> t3;
+        t3.push_back(pCmd(ParamId::TrackVolume, 100));
+        t3.push_back(pCmd(ParamId::TrackPan, 0));
+        batch(30, std::move(t3));
+    }
+    CHECK(f.bus.history().undoDepth() == 0);
+    CHECK_FALSE(f.bus.dirty());
+
+    // Window-merged gesture==0 SetParam groups with same label merge when overlapping, stay separate otherwise.
+    auto g1 = std::make_unique<edit::CommandGroup>("MASTER KEY", edit::Coalesce::Yes);
+    g1->add(pCmd(ParamId::TrackVolume, 95));
+    REQUIRE(f.bus.execute(std::move(g1)));
+    f.now += 200;
+    auto g2 = std::make_unique<edit::CommandGroup>("MASTER KEY", edit::Coalesce::Yes);
+    g2->add(pCmd(ParamId::TrackVolume, 85));
+    g2->add(pCmd(ParamId::TrackPan, 10));
+    REQUIRE(f.bus.execute(std::move(g2)));
+    CHECK(f.bus.history().undoDepth() == 1);
+    REQUIRE(f.bus.undo());
+    CHECK(f.track(0, 0).volume == 100);
+    CHECK(f.track(0, 0).pan == 0);
+}

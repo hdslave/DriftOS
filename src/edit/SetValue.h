@@ -19,15 +19,17 @@ public:
     // history is cleared when the document is replaced), and the value type's tag.
     const void* target() const noexcept { return target_; }
     const void* type() const noexcept { return type_; }
+    std::uint64_t subkey() const noexcept { return subkey_; }
 
 protected:
-    SetValueBase(const void* type, Coalesce coalesce) noexcept
-        : Command(CommandKind::SetValue), type_(type), coalesce_(coalesce)
+    SetValueBase(const void* type, Coalesce coalesce, std::uint64_t subkey = 0) noexcept
+        : Command(CommandKind::SetValue), type_(type), coalesce_(coalesce), subkey_(subkey)
     {
     }
     const void* target_ = nullptr;
     const void* type_;
     Coalesce coalesce_;
+    std::uint64_t subkey_ = 0;
 
 public:
     bool absorbs(const Command& newer) const override
@@ -35,7 +37,7 @@ public:
         if (coalesce_ == Coalesce::No || target_ == nullptr || newer.kind() != CommandKind::SetValue)
             return false;
         const auto& o = static_cast<const SetValueBase&>(newer); // kind SetValue ⇒ a SetValueBase
-        return o.coalesce_ == Coalesce::Yes && o.target_ == target_ && o.type_ == type_;
+        return o.coalesce_ == Coalesce::Yes && o.target_ == target_ && o.type_ == type_ && o.subkey_ == subkey_;
     }
 };
 
@@ -50,8 +52,9 @@ class SetValue final : public SetValueBase
 {
 public:
     // `label`: a literal (outlives the command).
-    SetValue(std::string_view label, ExchangeSlot<T> slot, T value, Coalesce coalesce = Coalesce::Yes)
-        : SetValueBase(&detail::kValueTag<T>, coalesce), label_(label), slot_(slot), value_(std::move(value))
+    SetValue(std::string_view label, ExchangeSlot<T> slot, T value, Coalesce coalesce = Coalesce::Yes,
+             std::uint64_t subkey = 0)
+        : SetValueBase(&detail::kValueTag<T>, coalesce, subkey), label_(label), slot_(slot), value_(std::move(value))
     {
     }
 
@@ -62,9 +65,16 @@ public:
     {
         // The accessor only addresses: reading through it does not modify `before`.
         T& now = slot_.get(const_cast<model::Project&>(before), slot_.where);
-        auto inv = std::make_unique<SetValue>(label_, slot_, now, coalesce_);
+        auto inv = std::make_unique<SetValue>(label_, slot_, now, coalesce_, subkey_);
         inv->target_ = &now;
         return inv;
+    }
+    bool isNoOp(const model::Project& p) const override
+    {
+        if constexpr (requires(const T& a, const T& b) { a == b; })
+            return slot_.get(const_cast<model::Project&>(p), slot_.where) == value_;
+        else
+            return false;
     }
     void collectChanges(ChangeSet& changes) const override { changes.add(slot_.where); }
     std::size_t sizeBytes() const override { return sizeof(*this) + heapBytes(value_); }
@@ -77,8 +87,8 @@ private:
 
 template <typename T>
 std::unique_ptr<Command> makeSetValue(std::string_view label, ExchangeSlot<T> slot, T value,
-                                      Coalesce coalesce = Coalesce::Yes)
+                                      Coalesce coalesce = Coalesce::Yes, std::uint64_t subkey = 0)
 {
-    return std::make_unique<SetValue<T>>(label, slot, std::move(value), coalesce);
+    return std::make_unique<SetValue<T>>(label, slot, std::move(value), coalesce, subkey);
 }
 } // namespace edit

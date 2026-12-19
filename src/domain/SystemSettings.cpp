@@ -98,6 +98,7 @@ public:
         return o->t_.output == t_.output && o->t_.field == t_.field &&
                (t_.field != MidiField::Channel || o->t_.track == t_.track);
     }
+    bool isNoOp(const model::Project& p) const override { return midiValue(p, t_) == value_; }
     void collectChanges(edit::ChangeSet& c) const override { c.add(midiChange()); }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
@@ -129,6 +130,7 @@ public:
         const auto& other = static_cast<const StripTurn&>(next);
         return bank_ == other.bank_ && place_ == other.place_ && field_ == other.field_;
     }
+    bool isNoOp(const model::Project& p) const override { return at(p) == value_; }
     void collectChanges(edit::ChangeSet& c) const override { c.add(ribbonChange()); }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
@@ -173,6 +175,7 @@ public:
         const auto* o = static_cast<const SetRibbonRange*>(&newer);
         return o->set_ == set_ && o->place_ == place_ && o->top_ == top_;
     }
+    bool isNoOp(const model::Project& p) const override { return ribbonRange(p, set_, place_, top_) == value_; }
     void collectChanges(edit::ChangeSet& c) const override { c.add(ribbonChange()); }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
@@ -204,6 +207,7 @@ public:
         return labelled(newer, kReleaseLabel, kReleaseLabel) &&
                static_cast<const SetAftertouchRelease*>(&newer)->place_ == place_;
     }
+    bool isNoOp(const model::Project& p) const override { return aftertouchRelease(p, place_) == value_; }
     void collectChanges(edit::ChangeSet& c) const override { c.add(ribbonChange()); }
     std::size_t sizeBytes() const override { return sizeof(*this); }
 
@@ -459,11 +463,10 @@ bool setPitchRange(edit::CommandBus& bus, int bottomCents, int topCents)
     const auto& r = bus.project().ribbon;
     if (r.pitchTopCents == topCents && r.pitchBottomCents == bottomCents)
         return false;
-    bus.beginGroup("PITCH RANGE");
-    bus.execute(std::make_unique<edit::SetParam>(top->id, base::Scope::project(), topCents, edit::Coalesce::No));
-    bus.execute(std::make_unique<edit::SetParam>(bottom->id, base::Scope::project(), bottomCents, edit::Coalesce::No));
-    bus.endGroup();
-    return true;
+    auto group = std::make_unique<edit::CommandGroup>("PITCH RANGE", edit::Coalesce::Yes);
+    group->add(std::make_unique<edit::SetParam>(top->id, base::Scope::project(), topCents, edit::Coalesce::Yes));
+    group->add(std::make_unique<edit::SetParam>(bottom->id, base::Scope::project(), bottomCents, edit::Coalesce::Yes));
+    return bus.execute(std::move(group));
 }
 
 int aftertouchRelease(const model::Project& p, int place) noexcept

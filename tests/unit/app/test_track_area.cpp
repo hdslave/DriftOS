@@ -1365,7 +1365,11 @@ TEST_CASE("track area: LFO destinations follow the catalogue and the inserts' ef
 
     CHECK(a.cmd("lfo.setDestination", 0, -1));
     CHECK(a.bus.project().scenes[0].tracks[0].lfo.destination.empty());
-    CHECK(a.bus.history().undoDepth() == 1); // the column-4 walk coalesces into one step
+    CHECK(a.bus.history().undoDepth() == 0); // round-trip back to empty cancels the dead undo step
+    const int pan = static_cast<int>(params::ParamId::TrackPan);
+    REQUIRE(a.cmd("lfo.setDestination", 0, pitch));
+    REQUIRE(a.cmd("lfo.setDestination", 0, pan));
+    CHECK(a.bus.history().undoDepth() == 1); // non-round-trip column-4 walk coalesces into one step
 }
 
 TEST_CASE("track area: each LFO destination keeps a separate selection and undo step", "[app][track][lfo2]")
@@ -1854,7 +1858,8 @@ TEST_CASE("track area: the MIXER card binds the track controls before opening MI
     REQUIRE(shell.current().id == "mixer");
     draw.clear();
     shell.frame(draw, 1100);
-    CHECK(shell.navigator().path()[shell.navigator().path().size() - 2] == "track.menu");
+    REQUIRE(shell.navigator().backTarget() != nullptr);
+    CHECK(shell.navigator().backTarget()->id == "track.menu");
     shell.selectTrack(12);
     REQUIRE(shell.open("mixer.output"));
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, 1150);

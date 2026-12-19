@@ -23,10 +23,10 @@ const model::SliceSettings& settingsOf(const model::Project& p, int scene, int t
 }
 
 bool commit(edit::CommandBus& bus, int scene, int track, model::SliceSettings next, std::string_view label,
-            edit::Coalesce c)
+            edit::Coalesce c, std::uint64_t subkey = 0)
 {
     return bus.execute(edit::makeSetValue(label, sliceValue(scene & (base::kScenes - 1), track & (base::kTracks - 1)),
-                                          std::move(next), c));
+                                          std::move(next), c, subkey));
 }
 
 // The stored (tag, frame) pair of a point (its index in pairs), −1 for an unmoved grid point.
@@ -259,7 +259,7 @@ bool movePoint(edit::CommandBus& bus, int scene, int track, int slice, std::int6
     }
     else
         s.grids.insert(s.grids.end(), {kAddedTag, frame});
-    commit(bus, scene, track, std::move(s), "POSITION", edit::Coalesce::Yes);
+    commit(bus, scene, track, std::move(s), "POSITION", edit::Coalesce::Yes, static_cast<std::uint64_t>(slice) + 1);
     return true;
 }
 
@@ -311,7 +311,7 @@ bool setArea(edit::CommandBus& bus, int scene, int track, int area, std::int64_t
     updateArea(s, area, count);
     if (s == cur)
         return false;
-    commit(bus, scene, track, std::move(s), "AREA", edit::Coalesce::Yes);
+    commit(bus, scene, track, std::move(s), "AREA", edit::Coalesce::Yes, 0x1000ULL);
     return true;
 }
 

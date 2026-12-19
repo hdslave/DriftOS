@@ -44,8 +44,9 @@ public:
     void closeGroup(std::unique_ptr<Command> inverse, std::uint64_t restores);
     // As push(), but first tries to coalesce: when the top entry is not sealed, was recorded or last merged at most
     // kCoalesceWindowMs ago and absorbs the new inverse, the new one is dropped (the older one already restores the
-    // state before both edits). True when it merged.
-    bool pushOrMerge(std::unique_ptr<Command> inverse, double nowMs);
+    // state before both edits). When `current` is supplied and the coalesced top entry is now a no-op, the dead entry
+    // is popped and the state id restored to before that gesture. True when it merged.
+    bool pushOrMerge(std::unique_ptr<Command> inverse, double nowMs, const model::Project* current = nullptr);
 
     bool undo(const Runner& run); // false when there is nothing to undo
     bool redo(const Runner& run);

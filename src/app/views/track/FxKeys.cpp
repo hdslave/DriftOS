@@ -15,6 +15,7 @@
 #include "model/LockEnds.h"
 #include "model/Project.h"
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -205,6 +206,53 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
                             static_cast<int>(std::lround(e->spec.clamp(value))));
 }
 
+void FxKeys::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture)
+{
+    if (edits.empty())
+        return;
+    if (edits.size() > base::kEffectKnobs || (gesture == 0 && edits.size() <= 1))
+    {
+        gui::ParamSource::setParams(scope, edits, gesture);
+        return;
+    }
+    const int scene = scope >> 4 & (base::kScenes - 1), track = scope & (base::kTracks - 1);
+    int slot = -1;
+    std::array<const Entry*, base::kEffectKnobs> matched {};
+    for (std::size_t i = 0; i < edits.size(); ++i)
+    {
+        const auto* e = find(edits[i].key);
+        if (e == nullptr || e->def == nullptr)
+        {
+            gui::ParamSource::setParams(scope, edits, gesture);
+            return;
+        }
+        const auto& s = domain::fxSlotOf(shared_.project(), e->slot, scene, track);
+        if (engine::fxbank::effectIdOf(s.type) != e->effect || (slot >= 0 && slot != e->slot))
+        {
+            gui::ParamSource::setParams(scope, edits, gesture);
+            return;
+        }
+        slot = e->slot;
+        matched[i] = e;
+    }
+    std::array<domain::FxKnobEdit, base::kEffectKnobs> knobEdits {};
+    std::string_view firstLabel;
+    for (std::size_t i = 0; i < edits.size(); ++i)
+    {
+        const auto* e = matched[i];
+        if (firstLabel.empty())
+            firstLabel = e->def->label;
+        const double target = static_cast<double>(e->spec.clamp(edits[i].value));
+        const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
+        if (e->spec.lockable && unit >= 0 && shared_.ctx.motionGesture)
+            shared_.ctx.motionGesture(params::spec(params::fxParamId(unit, e->def->k)).key,
+                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
+        knobEdits[i] = {e->def->k, target};
+    }
+    domain::setFxKnobs(shared_.bus(), slot, scene, track, {knobEdits.data(), edits.size()}, gesture,
+                       gesture != 0 ? std::string_view("EQ") : (firstLabel.empty() ? std::string_view("FX") : firstLabel));
+}
+
 const model::StepLock* FxKeys::lockAt(const Entry& e, std::uint16_t scope, int step) const
 {
     if (! e.spec.lockable || e.def == nullptr || step < 1 || step > base::kStepsPerPattern)
@@ -249,7 +297,11 @@ void FxKeys::setLock(std::string_view key, std::uint16_t scope, int step, float 
     edit::SetStepLock::Lock lock {};
     lock.value = static_cast<double>(e->spec.clamp(value));
     if (const auto* old = lockAt(*e, scope, step))
+    {
         lock.change = old->change; // an edit keeps the lock's end mode
+        if (old->value == lock.value)
+            return;
+    }
     shared_.bus().execute(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock));
 }
 
@@ -269,7 +321,11 @@ void FxKeys::setLocks(std::uint16_t scope, std::span<const LockEdit> edits, std:
         edit::SetStepLock::Lock lock {};
         lock.value = static_cast<double>(e->spec.clamp(item.value));
         if (const auto* old = lockAt(*e, scope, item.step))
+        {
             lock.change = old->change; // an edit keeps the lock's end mode
+            if (old->value == lock.value)
+                continue;
+        }
         cmds.push_back(std::make_unique<edit::SetStepLock>(at, lockSlotOf(e->slot, e->def->k), lock,
                                                            edit::Coalesce::Yes));
     }
