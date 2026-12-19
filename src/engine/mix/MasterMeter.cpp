@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace engine::mix
@@ -21,6 +22,12 @@ const std::array<float, base::kBlockFrames> kZeros {};
 float flushed(float v) noexcept
 {
     return v < kFloor ? 0.0f : v;
+}
+
+// Let a full block use the exact power-of-two scale. Keep division for partial blocks.
+double blockMean(double sum, int frames) noexcept
+{
+    return frames == base::kBlockFrames ? sum / base::kBlockFrames : sum / frames;
 }
 
 // The output needs both peak/RMS pairs and the stereo product. Accumulate them together, with
@@ -204,7 +211,7 @@ void MasterMeter::ballistics(Ballistics& b, int frames, float blockPeak, double 
         if (b.holdAge >= holdFrames_)
             b.hold = flushed(std::max(blockPeak, b.hold * fall));
     }
-    b.ms += rmsAlpha(frames) * (static_cast<float>(sumSq / frames) - b.ms);
+    b.ms += rmsAlpha(frames) * (static_cast<float>(blockMean(sumSq, frames)) - b.ms);
     if (b.ms < static_cast<float>(kMsFloor))
         b.ms = 0.0f;
     if (accNow_)
@@ -238,20 +245,33 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
         image_.process(x[0], x[1], frames, accNow_);
     const float fall = fallOver(frames);
     const auto stats = analyse(x[0], x[1], frames);
+    // Mono sources often arrive in two distinct buffers. Equal peaks alone cannot prove that they match.
+    // A switch from stereo can also leave different histories in the two filters.
+    const bool mono = stats.channel[0].peak > 0.0f && stats.channel[0].peak == stats.channel[1].peak &&
+                      stats.channel[0].sumSquares == stats.channel[1].sumSquares &&
+                      std::memcmp(x[0], x[1], sizeof(float) * static_cast<std::size_t>(frames)) == 0;
+    const bool sharePeak = mono && tpShown_[0] == tpShown_[1] && tp_[0].sameHistory(tp_[1]);
     for (int c = 0; c < 2; ++c)
     {
         const auto ps = stats.channel[c];
         ballistics(tap[static_cast<std::size_t>(c)], frames, ps.peak, static_cast<double>(ps.sumSquares));
-        // The filter gives up to half a dB away above 18 kHz; a true peak is never below the samples' own.
-        auto& shown = tpShown_[static_cast<std::size_t>(c)];
-        const float falling = shown * fall, floor = accNow_ ? std::min(falling, s_.truePeakMax) : falling;
-        const float v =
-            std::max(tp_[static_cast<std::size_t>(c)].processAbove(x[c], frames, ps.peak, floor), ps.peak);
-        shown = flushed(std::max(v, falling));
-        if (! accNow_)
-            continue;
-        s_.truePeakMax = std::max(s_.truePeakMax, v);
-        if (ps.peak >= 1.0f) // OVERS: the samples at or over full scale
+        if (c == 1 && sharePeak)
+        {
+            tp_[1] = tp_[0];
+            tpShown_[1] = tpShown_[0];
+        }
+        else
+        {
+            // A true peak is never below the samples' own peak.
+            auto& shown = tpShown_[static_cast<std::size_t>(c)];
+            const float falling = shown * fall, floor = accNow_ ? std::min(falling, s_.truePeakMax) : falling;
+            const float v =
+                std::max(tp_[static_cast<std::size_t>(c)].processAbove(x[c], frames, ps.peak, floor), ps.peak);
+            shown = flushed(std::max(v, falling));
+            if (accNow_)
+                s_.truePeakMax = std::max(s_.truePeakMax, v);
+        }
+        if (accNow_ && ps.peak >= 1.0f) // OVERS: the samples at or over full scale
             for (int i = 0; i < frames; ++i)
                 s_.overs += (x[c][i] >= 1.0f || x[c][i] <= -1.0f) ? 1u : 0u;
     }
@@ -259,17 +279,19 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
     const double ll = static_cast<double>(stats.channel[0].sumSquares);
     const double rr = static_cast<double>(stats.channel[1].sumSquares);
     const auto alpha = static_cast<double>(rmsAlpha(frames));
-    corrLR_ += alpha * (lr / frames - corrLR_);
-    corrLL_ += alpha * (ll / frames - corrLL_);
-    corrRR_ += alpha * (rr / frames - corrRR_);
+    corrLR_ += alpha * (blockMean(lr, frames) - corrLR_);
+    corrLL_ += alpha * (blockMean(ll, frames) - corrLL_);
+    corrRR_ += alpha * (blockMean(rr, frames) - corrRR_);
     if (corrLL_ < kMsFloor && corrRR_ < kMsFloor)
         corrLR_ = corrLL_ = corrRR_ = 0.0;
     // The 100 ms steps, cut at the exact frame.
+    const bool shareWeight = mono && kw_[0].sameHistory(kw_[1]);
     for (int done = 0; done < frames;)
     {
         const int n = std::min(frames - done, stepLeft_);
         stepAcc_ = stepAcc_ && accNow_;
-        stepSum_ += kw_[0].sumSquares(x[0] + done, n) + kw_[1].sumSquares(x[1] + done, n);
+        const double left = kw_[0].sumSquares(x[0] + done, n);
+        stepSum_ += left + (shareWeight ? left : kw_[1].sumSquares(x[1] + done, n));
         stepLeft_ -= n;
         done += n;
         if (stepLeft_ == 0)
@@ -278,6 +300,8 @@ void MasterMeter::output(const float* l, const float* r, int frames, bool playin
             stepLeft_ = stepFrames_;
         }
     }
+    if (shareWeight)
+        kw_[1] = kw_[0];
 }
 
 void MasterMeter::closeStep() noexcept

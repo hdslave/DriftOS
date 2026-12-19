@@ -181,3 +181,29 @@ TEST_CASE("signal relation: a DC offset resembles nothing", "[dsp][offset]")
     REQUIRE(r.valid);
     CHECK(r.samples == Catch::Approx(37.0).margin(0.1));
 }
+
+TEST_CASE("signal relation: a silent input clears both readings without affecting the next window", "[dsp][offset]")
+{
+    auto finder = std::make_unique<dsp::RelationFinder>();
+    finder->prepare();
+    std::vector<float> x(kN), zero(kN);
+    const auto wave = tone(997.0, 0.5);
+    for (int i = 0; i < kN; ++i)
+        x[static_cast<std::size_t>(i)] = static_cast<float>(wave(i));
+    const Span signal(x.data(), kN), silence(zero.data(), kN);
+    const auto before = finder->find(signal, signal, 44100.0);
+    REQUIRE(before.offset.valid);
+    REQUIRE(before.phase.valid);
+    for (bool left : {true, false})
+    {
+        const auto quiet = finder->find(left ? silence : signal, left ? signal : silence, 44100.0);
+        CHECK_FALSE(quiet.offset.valid);
+        CHECK_FALSE(quiet.phase.valid);
+        const auto after = finder->find(signal, signal, 44100.0);
+        REQUIRE(after.offset.valid);
+        REQUIRE(after.phase.valid);
+        CHECK(after.offset.samples == before.offset.samples);
+        CHECK(after.phase.hz == before.phase.hz);
+        CHECK(after.phase.degrees == before.phase.degrees);
+    }
+}

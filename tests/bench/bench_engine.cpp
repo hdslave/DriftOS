@@ -56,6 +56,7 @@
 //                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
 //   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
 //                              on a unit)
+//   master_meter_mono          identical audio in separate left and right buffers
 //   master_meter_silence       the same after digital silence has settled
 //   master_meter_image         the same signal with STEREO IMAGE, including point delivery (estimated budget)
 //   scope_capture_block        two stereo inputs folded to mono and delivered as one scope chunk
@@ -1501,7 +1502,7 @@ BENCH(engine_master_meter, 40000)
 
 namespace
 {
-void meterBlock(bench::State& state, bool silent, bool image)
+void meterBlock(bench::State& state, bool silent, bool image, bool mono = false)
 {
     engine::mix::MasterMeter m;
     m.prepare(base::kEngineRate);
@@ -1513,6 +1514,8 @@ void meterBlock(bench::State& state, bool silent, bool image)
         l[static_cast<std::size_t>(i)] = 0.5f * std::sin(0.07f * static_cast<float>(i));
         r[static_cast<std::size_t>(i)] = 0.4f * std::sin(0.11f * static_cast<float>(i));
     }
+    if (mono)
+        r = l;
     state.run([&] {
         m.tap(engine::mix::MeterTap::PreFilter, l.data(), r.data(), engine::kBlockFrames);
         m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
@@ -1526,6 +1529,7 @@ void meterBlock(bench::State& state, bool silent, bool image)
 } // namespace
 
 BENCH(master_meter_block, 25000) { meterBlock(state, false, false); }
+BENCH(master_meter_mono, 25000) { meterBlock(state, false, false, true); }
 BENCH(master_meter_silence, 25000) { meterBlock(state, true, false); }
 BENCH(master_meter_image, 50000) { meterBlock(state, false, true); }
 
