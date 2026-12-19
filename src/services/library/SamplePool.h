@@ -143,6 +143,8 @@ public:
     std::int64_t cachedBytes() const; // unreferenced (evictable) bytes
     void setConfig(Config c) noexcept { config_ = c; }
 
+    // Move cached aliases for every rate without replacing the decoded audio. Empty target drops the alias.
+    void moved(const std::filesystem::path& source, const std::filesystem::path& target);
     void reloadIfChanged(const std::filesystem::path& file);
     void reloadAllIfChanged();
     // (old, new): a reload changed the audio of a file; every holder of `old` should move to `new`.

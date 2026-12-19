@@ -462,6 +462,7 @@ base::Result<void> Document::prepareSave(const fs::path& bundle, bool as, std::o
     job->state = bus_.beginCheckpoint();
     job->snapshot = std::make_unique<model::Project>(bus_.project());
     job->selection = selection_;
+    ++saveSerial_; // even a reported sync failure can leave a published bundle
     job_ = std::move(job);
     return {};
 }

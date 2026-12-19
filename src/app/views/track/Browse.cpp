@@ -6,6 +6,7 @@
 // GO). The browse.* preferences are a parameter layer (no catalogue rows), so the screen, its strip and the SETTING
 // popup read and write the same values.
 #include "app/SampleVolumes.h"
+#include "app/views/FileOrder.h"
 #include "app/views/FolderCounts.h"
 #include "app/views/track/TrackShared.h"
 
@@ -13,6 +14,7 @@
 #include "app/SettingsValues.h"
 #include "app/SampleHost.h"
 #include "domain/SampleEdits.h"
+#include "edit/CommandBus.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/browse/BrowseView.h"
@@ -52,8 +54,6 @@ constexpr std::array<std::string_view, kSettings> kKeys = {{"browse.filterType",
                                                             "browse.previewMonitor"}};
 constexpr std::array<float, kSettings> kDefaults = {{0, 0, 1, 50, 0, 0, 0}};
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
-constexpr std::string_view kSortLabels[] = {"A\xE2\x86\x92Z", "Z\xE2\x86\x92"
-                                                              "A"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 constexpr std::string_view kMonitorLabels[] = {"MASTER + HEADPHONES", "HEADPHONES"};
@@ -65,7 +65,7 @@ template <std::size_t N> int formatLabel(const std::string_view (&labels)[N], fl
                          labels[i].data());
 }
 int formatFilter(const void*, float v, char* buf, int n) noexcept { return formatLabel(kFilterLabels, v, buf, n); }
-int formatSort(const void*, float v, char* buf, int n) noexcept { return formatLabel(kSortLabels, v, buf, n); }
+int formatSort(const void*, float v, char* buf, int n) noexcept { return formatLabel(base::kFileOrderLabels, v, buf, n); }
 int formatOffOn(const void*, float v, char* buf, int n) noexcept { return formatLabel(kOffOnLabels, v, buf, n); }
 int formatLoadTo(const void*, float v, char* buf, int n) noexcept { return formatLabel(kLoadToLabels, v, buf, n); }
 int formatMonitor(const void*, float v, char* buf, int n) noexcept { return formatLabel(kMonitorLabels, v, buf, n); }
@@ -86,7 +86,7 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
 }
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
     {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
-     column("SORT", gui::ColumnSpec::Kind::Enum, 1, &formatSort),
+     column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Oldest), &formatSort),
      column("PREVIEW", gui::ColumnSpec::Kind::Bool, 1, &formatOffOn),
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
@@ -100,12 +100,12 @@ enum LoadTo : int
     kFolderToTracks
 };
 
-struct Node
+struct Node : FileOrderKey
 {
-    std::string name, alias;
+    std::string alias;
     fs::path file;
     int level = 0;
-    bool folder = false, open = false, message = false, removable = false, readable = true;
+    bool open = false, message = false, removable = false, readable = true;
     float seconds = 0;
     FolderCounts::Cell count {};
 };
@@ -140,11 +140,25 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
     gui::screens::BrowseView view;
     std::string freeSpace;
     int focus = -1;
-    lib::SortOrder sort = lib::SortOrder::AToZ;
+    base::FileOrder sort = base::FileOrder::AToZ;
     int loadTo = kToTrack;
     // The load in flight: its row, scene and track (−1 = none).
     int loadingRow = -1, loadingScene = -1, loadingTrack = -1;
     int pendingLoads = 0;
+    bool rowsDirty = true;
+    std::string rowAssignment;
+
+    // TrackSamples drops completions for superseded loads. Release the busy state
+    // when the last copy of the callback goes away, including cancellation.
+    struct LoadTicket
+    {
+        std::weak_ptr<BrowsePart> owner;
+        ~LoadTicket()
+        {
+            if (auto part = owner.lock(); part && --part->pendingLoads == 0)
+                part->loadingRow = part->loadingScene = part->loadingTrack = -1;
+        }
+    };
     std::array<float, kSettings> values = kDefaults;
     std::string query, title; // FILTER TYPE = TEXT: the last search ("" = FOLDER)
 
@@ -174,11 +188,76 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return n;
     }
 
+    bool before(const Node& a, const Node& b) const
+    {
+        if (a.name == b.name && a.folder == b.folder && (sort < base::FileOrder::Newest || a.modified == b.modified))
+            return a.alias < b.alias;
+        return a.before(b, sort);
+    }
+
+    void orderListing(std::vector<Node>& entries) const
+    {
+        for (auto& node : entries)
+            node.prepare(node.file, sort);
+        std::sort(entries.begin(), entries.end(), [this](const Node& a, const Node& b) { return before(a, b); });
+    }
+
+    // The list is flattened. Sort each group of siblings with its open subtrees attached, without
+    // reading audio headers again, re-running a search or discarding a folder's count.
+    void orderTree(std::vector<Node>& result, std::size_t begin, std::size_t end)
+    {
+        const int level = nodes[begin].level;
+        using Range = std::pair<std::size_t, std::size_t>;
+        std::vector<Range> children;
+        for (auto i = begin; i < end;)
+        {
+            const auto start = i++;
+            while (i < end && nodes[i].level > level)
+                ++i;
+            if (level > 0 && ! nodes[start].message)
+                nodes[start].prepare(nodes[start].file, sort);
+            children.emplace_back(start, i);
+        }
+        if (level > 0) // location order is fixed
+            std::sort(children.begin(), children.end(), [&](const Range& a, const Range& b) {
+                return before(nodes[a.first], nodes[b.first]);
+            });
+        for (const auto& [i, next] : children)
+        {
+            result.push_back(std::move(nodes[i]));
+            if (i + 1 < next)
+                orderTree(result, i + 1, next);
+        }
+    }
+
+    void reorder()
+    {
+        if (nodes.empty())
+            return;
+        rowsDirty = true;
+        const auto selected = validRow(focus) ? nodes[static_cast<std::size_t>(focus)].alias : std::string();
+        const auto loading = validRow(loadingRow) ? nodes[static_cast<std::size_t>(loadingRow)].alias : std::string();
+        if (query.empty())
+        {
+            std::vector<Node> ordered;
+            ordered.reserve(nodes.size());
+            orderTree(ordered, 0, nodes.size());
+            nodes.swap(ordered);
+        }
+        else if (! nodes.front().message)
+            orderListing(nodes);
+        loadingRow = loading.empty() ? -1 : find(loading);
+        view.focusRow = selected.empty() ? std::max(0, focus) : find(selected);
+        focus = view.focusRow;
+        ++view.focusSerial;
+    }
+
     // FILTER TYPE = TEXT: the hits as one flat list (or the one message row).
     void search(std::string_view text)
     {
         if (query.empty())
             folderTree = treeState();
+        rowsDirty = true;
         query = text;
         nodes.clear();
         focus = -1;
@@ -186,6 +265,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         for (const auto& e : library().searchNow(query))
             if (! e.folder)
                 nodes.push_back(nodeOf(e, 0));
+        if (sort != base::FileOrder::AToZ)
+            orderListing(nodes);
         if (nodes.empty())
         {
             Node none;
@@ -200,8 +281,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void roots()
     {
+        rowsDirty = true;
         nodes.clear();
-        for (const auto& e : library().listNow("", sort))
+        for (const auto& e : library().listNow("", lib::SortOrder::AToZ))
             nodes.push_back(nodeOf(e, 0));
         focus = -1;
     }
@@ -211,10 +293,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(i) || ! nodes[static_cast<std::size_t>(i)].folder || nodes[static_cast<std::size_t>(i)].open)
             return;
         auto& n = nodes[static_cast<std::size_t>(i)];
+        rowsDirty = true;
         n.open = true;
         std::vector<Node> children;
-        for (const auto& e : library().listNow(n.alias, sort))
+        const auto names = sort == base::FileOrder::ZToA ? lib::SortOrder::ZToA : lib::SortOrder::AToZ;
+        for (const auto& e : library().listNow(n.alias, names))
             children.push_back(nodeOf(e, n.level + 1));
+        if (sort >= base::FileOrder::Newest || n.alias == lib::kLibPrefix)
+            orderListing(children);
         n.count = std::make_shared<std::string>(std::to_string(children.size()));
         if (children.empty())
         {
@@ -233,6 +319,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         if (! validRow(i))
             return;
         auto& n = nodes[static_cast<std::size_t>(i)];
+        rowsDirty = true;
         n.open = false;
         auto end = nodes.begin() + i + 1;
         while (end != nodes.end() && end->level > n.level)
@@ -402,7 +489,12 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             }
             break;
         case kSort:
-            sort = v == 1 ? lib::SortOrder::ZToA : lib::SortOrder::AToZ;
+            values[kSort] = static_cast<float>(base::fileOrder(v));
+            if (sort != base::fileOrder(v))
+            {
+                sort = base::fileOrder(v);
+                reorder();
+            }
             break;
         case kPreview:
             host()->preview().setEnabled(v != 0);
@@ -449,18 +541,16 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         auto roots = library().roots();
         roots.bundle = tracks.roots().bundle;
         tracks.setRoots(std::move(roots));
+        auto ticket = std::make_shared<LoadTicket>();
+        ticket->owner = weak_from_this();
         ++pendingLoads;
-        std::weak_ptr<BrowsePart> self = weak_from_this();
         tracks.loadFile(base::SceneIndex {scene}, base::TrackIndex {track}, file, base::kEngineRate,
-                        [self, slices, name = file.filename().string()](base::SceneIndex s, base::TrackIndex t,
-                                                                         base::Result<lib::SampleHandle> r,
-                                                                         const lib::LoadInfo& loaded) {
-                            auto part = self.lock();
-                            if (! part)
+                        [ticket, slices, name = file.filename().string(), generation = sh.bus().generation()](
+                            base::SceneIndex s, base::TrackIndex t, base::Result<lib::SampleHandle> r,
+                            const lib::LoadInfo& loaded) {
+                            auto part = ticket->owner.lock();
+                            if (! part || part->sh.bus().generation() != generation)
                                 return;
-                            part->pendingLoads = std::max(0, part->pendingLoads - 1);
-                            if (part->pendingLoads == 0)
-                                part->loadingRow = part->loadingScene = part->loadingTrack = -1;
                             if (! r)
                             {
                                 part->fail(name, r.error().message);
@@ -510,10 +600,50 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             const auto& m = nodes[static_cast<std::size_t>(i)];
             if (m.level < n.level)
                 break;
-            if (m.level == n.level && ! m.folder && ! m.message && m.readable)
+            if (m.level == n.level && ! m.folder && ! m.message && m.readable &&
+                (query.empty() || m.file.parent_path() == n.file.parent_path()))
                 loadOne(scene, t++, m.file, false);
         }
         return true;
+    }
+
+    bool rename(int row)
+    {
+        if (! validRow(row) || pendingLoads != 0 || ! sh.ctx.nameSample)
+            return false;
+        const auto& node = nodes[static_cast<std::size_t>(row)];
+        if (node.folder || node.message)
+            return false;
+        host()->preview().stop();
+        return sh.ctx.nameSample({node.file, false, {}, {}});
+    }
+
+    void moved(const fs::path& source, const fs::path& target)
+    {
+        const auto alias = library().aliasPathOf(target);
+        for (auto& node : nodes)
+            if (! node.folder && node.file == source)
+            {
+                if (! query.empty())
+                {
+                    const auto text = query;
+                    search(text);
+                    if (alias)
+                        view.focusRow = std::max(0, find(*alias));
+                    focus = view.focusRow;
+                }
+                else if (alias && source.parent_path() == target.parent_path())
+                {
+                    node.file = target;
+                    node.alias = *alias;
+                    node.name = target.filename().string();
+                    node.modified.reset();
+                    reorder();
+                }
+                else
+                    restore(treeState(), focus);
+                return;
+            }
     }
 
     bool trash(int row)
@@ -532,6 +662,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                     part->search(part->query);
                 else
                 {
+                    part->rowsDirty = true;
                     std::erase_if(part->nodes, [&file](const Node& item) { return ! item.folder && item.file == file; });
                     for (auto& folder : part->nodes)
                         if (folder.folder && folder.file == file.parent_path())
@@ -555,15 +686,10 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         return sh.ctx.openChop(node.file);
     }
 
-    const gui::screens::BrowseView* fill()
+    void rebuildRows(const std::string& assigned)
     {
-        if (host() == nullptr)
-            return nullptr;
-        if (nodes.empty())
-            roots();
         rows.resize(nodes.size());
         info.resize(nodes.size());
-        const std::string assigned = assignedPath(sh.scene(), sh.track());
         for (std::size_t i = 0; i < nodes.size(); ++i)
         {
             const auto& n = nodes[i];
@@ -574,6 +700,8 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                      : n.folder ? (n.open ? Row::Kind::OpenFolder : Row::Kind::ClosedFolder)
                                 : Row::Kind::File;
             r.name = n.name;
+            if (! query.empty() && ! n.message)
+                r.value = std::string_view(n.alias).substr(0, n.alias.rfind('/'));
             const bool internal = n.alias.starts_with(kInternalAlias); // the unit's disk: not a USB volume
             r.usb = n.removable && ! internal;
             // The tree root's locations carry v1's badge: "Samples [INTERNAL]", "Samples [USB]" (addendum p.80).
@@ -585,9 +713,23 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         }
         view.rows = rows;
         view.info = info;
+        rowAssignment = assigned;
+        rowsDirty = false;
+    }
+
+    const gui::screens::BrowseView* fill()
+    {
+        if (host() == nullptr)
+            return nullptr;
+        if (nodes.empty())
+            roots();
+        const auto assigned = assignedPath(sh.scene(), sh.track());
+        if (rowsDirty || assigned != rowAssignment)
+            rebuildRows(assigned);
         view.title = title;
         view.freeSpace = freeSpace;
         view.assignedEmpty = assigned.empty();
+        view.canRename = static_cast<bool>(sh.ctx.nameSample) && pendingLoads == 0;
         view.canTrash = static_cast<bool>(sh.ctx.trashSample) && pendingLoads == 0;
         const auto& pv = host()->preview();
         view.previewing = pv.enabled() && validRow(focus) && ! pv.playing().empty() &&
@@ -653,6 +795,10 @@ void registerBrowse(UiRouter& r, Shared& sh)
     auto holder = std::make_shared<BrowseHolder>(sh);
     r.addValues(&holder->keys);
     auto part = holder->part;
+    sh.ctx.sampleMoved = [weak = std::weak_ptr<BrowsePart>(part)](const auto& from, const auto& to) {
+        if (auto browse = weak.lock(); browse && browse->host())
+            browse->moved(from, to);
+    };
     r.addFrame([holder](double) {});
     r.addView("browse", [part] { return static_cast<const void*>(part->fill()); });
     auto on = [&r, part](std::string_view id, auto fn) {
@@ -683,7 +829,6 @@ void registerBrowse(UiRouter& r, Shared& sh)
     on("browse.toggle", [](BrowsePart& p, const gui::UiCommand& c) {
         if (! p.validRow(c.a))
             return false;
-        p.sort = c.b == 1 ? lib::SortOrder::ZToA : lib::SortOrder::AToZ;
         if (p.nodes[static_cast<std::size_t>(c.a)].open)
             p.collapse(c.a);
         else
@@ -691,6 +836,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
         return true;
     });
     on("browse.load", [](BrowsePart& p, const gui::UiCommand& c) { return p.load(c.a, c.b, c.c); });
+    on("browse.rename", [](BrowsePart& p, const gui::UiCommand& c) { return p.rename(c.a); });
     on("browse.trash", [](BrowsePart& p, const gui::UiCommand& c) { return p.trash(c.a); });
     on("browse.chop", [](BrowsePart& p, const gui::UiCommand& c) { return p.chop(c.a); });
     on("browse.unload", [](BrowsePart& p, const gui::UiCommand& c) {

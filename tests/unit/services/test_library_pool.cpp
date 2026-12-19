@@ -823,3 +823,39 @@ TEST_CASE("lib.pool: a bundled sample load in the save gap retries after commit"
     CHECK(f.tracks.current(sc(0), tr(0)) != nullptr);
     CHECK(f.tracks.error(sc(0), tr(0)).empty());
 }
+
+TEST_CASE("lib.pool: a renamed take leaves no pending or cached audio at its reusable name", "[file-workflows]")
+{
+    Fixture f;
+    const auto old = writeSample(f.samples() / "take.wav", 5000);
+    const auto moved = f.samples() / "Intro.wav";
+    int cancelled = 0, fresh = 0, retained = 0;
+    f.pool.request({old, 44100}, [](auto result, const auto&) { REQUIRE(result.ok()); });
+    f.workers.drain();
+    for (const int rate : {44100, 48000})
+        f.pool.request({old, static_cast<double>(rate)}, [&](auto result, const LoadInfo& info) {
+            CHECK_FALSE(result.ok());
+            CHECK(info.file == old);
+            ++cancelled;
+        });
+    fs::rename(old, moved);
+    f.pool.moved(old, moved);
+    writeSample(old, 3000);
+    f.pool.request({old, 44100}, [&](auto result, const LoadInfo& info) {
+        REQUIRE(result.ok());
+        CHECK(result.value().get()->frames == 3000);
+        CHECK_FALSE(info.cached);
+        ++fresh;
+    });
+    f.pool.request({moved, 44100}, [&](auto result, const LoadInfo& info) {
+        REQUIRE(result.ok());
+        CHECK(result.value().get()->frames == 5000);
+        CHECK(info.cached);
+        CHECK(info.file == moved);
+        ++retained;
+    });
+    f.workers.drain();
+    CHECK(cancelled == 2);
+    CHECK(fresh == 1);
+    CHECK(retained == 1);
+}

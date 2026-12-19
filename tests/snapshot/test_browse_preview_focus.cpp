@@ -2,6 +2,7 @@
 // changed under the same row index: a TEXT search, a SORT change or ASSIGNED SAMPLE can put another file where the
 // previewed one was. The screen used to compare row indices only, so that file stayed silent.
 #include "gui/screens/browse/BrowseView.h"
+#include "gui/core/Touch.h"
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
@@ -26,6 +27,7 @@ struct BrowseRig
     gui::screens::BrowseView view;
     std::vector<gui::TreeRowModel> rows;
     std::vector<gui::screens::BrowseRowInfo> info;
+    int loads = 0, order = -1;
     std::vector<int> previews; // the rows of every "browse.preview" sent
 
     BrowseRig()
@@ -39,6 +41,10 @@ struct BrowseRig
         cfg.values = &values;
         cfg.measure = &snapshot::measure;
         cfg.commands = [this](const gui::UiCommand& c) {
+            if (c.id == "browse.load")
+                ++loads;
+            if (c.id == "browse.setting")
+                order = c.b;
             if (c.id == "browse.preview")
                 previews.push_back(c.a);
             return true;
@@ -105,4 +111,26 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     rig.list({"clap.wav", "rim.wav"}, 2);
     rig.settle();
     CHECK(rig.previews.size() == sent + 1);
+}
+
+TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offers dates", "[file-workflows]")
+{
+    BrowseRig r;
+    r.list({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}, 4);
+    REQUIRE(r.shell->open("track.browse"));
+    r.settle();
+    const auto touch = [&](std::int16_t value, std::int16_t x, std::int16_t y) {
+        r.shell->dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, value, 0, 0, x, y}, ++r.now);
+        r.settle();
+    };
+    touch(gui::touch::kDown, 330, 249);
+    touch(gui::touch::kDrag, 330, 141);
+    touch(gui::touch::kUp, 330, 141);
+    CHECK(r.loads == 0);
+    touch(gui::touch::kDown, 730, 110);
+    touch(gui::touch::kUp, 730, 110);
+    REQUIRE(r.shell->topPopup());
+    REQUIRE(r.shell->textKey(gui::TextKey::End));
+    REQUIRE(r.shell->textKey(gui::TextKey::Return));
+    CHECK(r.order == 3);
 }

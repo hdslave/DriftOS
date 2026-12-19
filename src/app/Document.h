@@ -74,6 +74,9 @@ public:
     void saveInBackground(const std::filesystem::path& bundle, SaveDone done,
                           std::optional<UsbVolume> volume = {});
     bool saving() const noexcept { return job_ != nullptr; }
+    // A temporary recording may be referenced by a save (including SAVE AS) or recovery copy.
+    std::uint64_t snapshotSerial() const noexcept { return saveSerial_ + static_cast<std::uint64_t>(autosave_.writes()); }
+    bool snapshotPending() const noexcept { return saving() || autosave_.busy(); }
     // Finishes a save in flight here (its completion runs).
     void waitForSave();
     base::Result<void> open(const std::filesystem::path& bundle);
@@ -166,6 +169,7 @@ private:
     Companions companions_;
     double startedMs_ = 0;
     bool settled_ = false;
+    std::uint64_t saveSerial_ = 0;
     std::unique_ptr<SaveJob> job_;
 };
 } // namespace app

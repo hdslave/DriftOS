@@ -1,8 +1,10 @@
 #include "gui/widgets/ListTable.h"
 
+#include "gui/core/UiState.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Scrollbar.h"
+#include "gui/widgets/Button.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -144,9 +146,20 @@ void ListTable::draw(DrawList& dl, const UiContext& ctx, const ListTableModel& m
     draw::plotPanel(dl, p, kPanel, tk::radiusM);
     dl.fill({kX, 152, kW, 48}, p.surface2, tk::radiusM);
     dl.fill({kX, 188, kW, 12}, p.surface2);
-    dl.text(kX + 24, CapMid{176}, Align::Left, p.driftos ? TextStyleId::Value : TextStyleId::Title, p.text1, m.title);
-    dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
-    const float freeSpaceRight = std::min(kX + kW - 80, kX + kW - 36 - textW(ctx, TextStyleId::Caption, m.sort));
+    const auto titleStyle = p.driftos ? TextStyleId::Value : TextStyleId::Title;
+    const float freeSpaceRight = m.sortable ? kSort.x - 20 : kX + kW - 80;
+    char fit[512];
+    const auto title = TrackTile::middleTruncate(m.title,
+        freeSpaceRight - kX - 48 - textW(ctx, TextStyleId::Caption, m.freeSpace), titleStyle, ctx.measure, fit, sizeof fit);
+    dl.text(kX + 24, CapMid{176}, Align::Left, titleStyle, p.text1, title);
+    if (m.sortable)
+    {
+        FixedText<32> sort;
+        sort.format("SORT   %.*s", static_cast<int>(m.sort.size()), m.sort.data());
+        Button::draw(dl, ctx, kSort, {.label = sort.view(), .style = ButtonStyle::Primary});
+    }
+    else
+        dl.text(kX + kW - 24, CapMid{176}, Align::Right, TextStyleId::Caption, p.text2, m.sort);
     dl.text(freeSpaceRight, CapMid{176}, Align::Right, TextStyleId::Caption, p.text3, m.freeSpace);
     const int count = static_cast<int>(m.rows.size());
     for (int i = 0; i < kVisible; ++i)

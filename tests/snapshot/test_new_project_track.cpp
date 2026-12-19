@@ -18,9 +18,30 @@ namespace scr = gui::screens;
 class FakeSource final : public scr::ProjectSource
 {
 public:
-    std::vector<scr::ProjectEntry> list(scr::ProjectSort) override { return {}; }
+    std::vector<scr::ProjectEntry> entries;
+    int scans = 0;
+    std::vector<scr::ProjectEntry> list(scr::ProjectSort order) override
+    {
+        ++scans;
+        auto rows = entries;
+        scr::sortProjects(rows, order);
+        return rows;
+    }
     const std::string& currentName() const override { return name_; }
-    bool hasFile() const override { return true; }
+    bool hasFile() const override { return saved; }
+    bool saved = true;
+    std::vector<std::string> usbTargets(std::string&) override { return {"My stick"}; }
+    scr::SaveTarget destination = scr::SaveTarget::Save;
+    std::string written;
+    bool delay = false;
+    Listed pending;
+    void requestList(scr::ProjectSort sort, bool scenes, Listed done) override
+    {
+        if (delay)
+            pending = std::move(done);
+        else
+            ProjectSource::requestList(sort, scenes, std::move(done));
+    }
     bool exists(std::string_view) override { return false; }
     std::string validateName(std::string_view utf8) const override
     {
@@ -40,9 +61,11 @@ public:
     {
         done(true, {}, {});
     }
-    void save(scr::SaveTarget, const std::string&, std::function<void(float)>,
+    void save(scr::SaveTarget target, const std::string& name, std::function<void(float)>,
               std::function<void(bool, std::string)> done) override
     {
+        destination = target;
+        written = name;
         done(true, {});
     }
     bool remove(const scr::ProjectEntry&, std::string&) override { return true; }
@@ -205,4 +228,105 @@ TEST_CASE("new project: HOME's tiles still select on consecutive taps", "[snapsh
     touch(fx, t9.x + t9.w / 2, t9.y + t9.h / 2, gui::touch::kDown);
     touch(fx, t9.x + t9.w / 2, t9.y + t9.h / 2, gui::touch::kUp);
     CHECK(fx.shell->state().selectedTrack == 9);
+}
+
+TEST_CASE("Project table sorts in place, scrolls without opening and keeps the selected path", "[file-workflows]")
+{
+    snapshot::ShellFixture fx;
+    FakeSource source;
+    scr::ProjectView view {&source};
+    fx.views["project"] = &view;
+    for (int i = 1; i <= 12; ++i)
+    {
+        auto name = "Set " + std::to_string(i);
+        source.entries.push_back({name, "Today", i, 13 - i, false, {}, "/" + name});
+    }
+    REQUIRE(fx.shell->open("project.open"));
+    fx.settle();
+    const auto tap = [&](float x, float y) {
+        touch(fx, x, y, gui::touch::kDown);
+        touch(fx, x, y, gui::touch::kUp);
+        fx.settle();
+    };
+    const auto shows = [&](std::string_view text) {
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == text)
+                return true;
+        return false;
+    };
+    REQUIRE(shows("Set 12"));
+    CHECK_FALSE(shows("Set 1"));
+    touch(fx, 380, 270, gui::touch::kDown);
+    touch(fx, 680, 270, gui::touch::kDrag);
+    touch(fx, 680, 270, gui::touch::kUp);
+    fx.settle();
+    CHECK_FALSE(fx.shell->topPopup());
+    CHECK(shows("Set 12"));
+    touch(fx, 380, 270, gui::touch::kDown);
+    touch(fx, 380, 112, gui::touch::kDrag);
+    touch(fx, 380, 112, gui::touch::kUp);
+    fx.settle();
+    CHECK_FALSE(fx.shell->topPopup());
+    CHECK(shows("Set 1"));
+    tap(180, 224); // A-Z, follow Set 12 down to the end
+    CHECK(shows("Set 12"));
+    CHECK_FALSE(shows("Set 2"));
+    tap(180, 224); // Z-A
+    CHECK(shows("Set 12"));
+    CHECK_FALSE(shows("Set 2"));
+    tap(980, 224);
+    tap(1150, 224);
+    tap(765, 224); // restore newest first
+    CHECK(source.scans == 1);
+    tap(950, 178);
+    CHECK(source.scans == 2);
+    tap(1170, 178);
+    REQUIRE(fx.shell->topPopup());
+    CHECK(shows("DUPLICATE"));
+    CHECK(shows("OPEN"));
+}
+
+TEST_CASE("First SAVE can go straight to a USB stick by touch", "[file-workflows]")
+{
+    snapshot::ShellFixture fx;
+    FakeSource source;
+    source.saved = false;
+    scr::ProjectView view {&source};
+    fx.views["project"] = &view;
+    REQUIRE(fx.shell->open("project"));
+    fx.settle();
+    for (int i = 0; i < 2 && ! fx.shell->topPopup(); ++i)
+    {
+        touch(fx, 250, 306, gui::touch::kDown);
+        touch(fx, 250, 306, gui::touch::kUp);
+        fx.settle();
+    }
+    REQUIRE(fx.shell->topPopup());
+    REQUIRE(fx.shell->typeText("Outside"));
+    const auto usb = gui::layout::dialogButton(2);
+    touch(fx, usb.x + usb.w / 2, usb.y + usb.h / 2, gui::touch::kDown);
+    touch(fx, usb.x + usb.w / 2, usb.y + usb.h / 2, gui::touch::kUp);
+    fx.settle();
+    CHECK(source.destination == scr::SaveTarget::SaveTo);
+    CHECK(source.written == "Outside");
+    touch(fx, 250, 218, gui::touch::kDown); // return the remembered menu focus to CREATE NEW
+    touch(fx, 250, 218, gui::touch::kUp);
+}
+
+TEST_CASE("Leaving an open project scan drops the late results", "[file-workflows]")
+{
+    snapshot::ShellFixture fx;
+    FakeSource source;
+    source.delay = true;
+    scr::ProjectView view {&source};
+    fx.views["project"] = &view;
+    REQUIRE(fx.shell->open("project.open"));
+    fx.settle();
+    REQUIRE(source.pending);
+    fx.shell->home();
+    fx.settle();
+    source.pending({});
+    fx.settle();
+    CHECK(fx.shell->current().id == "home");
+    CHECK_FALSE(fx.shell->topPopup());
 }
