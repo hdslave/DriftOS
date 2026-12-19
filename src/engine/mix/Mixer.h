@@ -188,6 +188,7 @@ public:
         endTracks(b);
     }
     void beginTracks(BlockBuffers& b) noexcept;
+    bool finishSilentTracks() noexcept; // after beginTracks, when all sources and inserts are idle
     // insert → pan → mute → send tap → fader. `active` = the track's block holds audio this block (the fork-join passes
     // it per track; the other overload reads b.activeTracks, which nothing writes during the parallel part then).
     void stripTrack(int track, BlockBuffers& b, const Hooks& h, bool active) noexcept;
@@ -229,8 +230,16 @@ public:
     std::uint64_t invalidMasterSamples() const noexcept { return invalidMaster_; }
     const auto& invalidSamples() const noexcept { return invalidSamples_; }
 
+    bool silentMeters() const noexcept { return silentTracks_; } // after processMaster
     const MeterBlock& meters() const noexcept { return meters_; } // copied into MeterFeed by the engine
     const StripParams& strip(int scene, int track) const noexcept;
+    // These three values change together with the gain targets. Keep them for the per-period UI feed.
+    struct Levels
+    {
+        std::uint8_t volume, send;
+        std::int8_t pan;
+    };
+    Levels levels(int track) const noexcept { return levels_[static_cast<std::size_t>(track)]; }
     // What the strip plays now: the stored value, the step's lock over it, then the modulation (tests, UI).
     StripParams applied(int track) const noexcept { return effective(track); }
     int scene() const noexcept { return scene_; } // the scene whose stored strips play (setScene)
@@ -291,6 +300,7 @@ private:
 
     std::array<std::array<StripParams, kTracks>, kScenes> params_ {};
     std::array<LockState, kTracks> locks_ {};
+    std::array<Levels, kTracks> levels_ {};
     std::array<std::array<float, 3>, kTracks> mod_ {}; // StripMod offsets (index units)
     std::array<std::array<float, 3>, kTracks> override_ {}; // StripMod overrides (index units), when overridden_
     std::array<std::array<float, 3>, kTracks> overrideWeight_ {};
@@ -311,6 +321,7 @@ private:
     StereoBlock return_ {}, xyBus_ {};
     std::uint16_t xyTracks_ = 0;
     bool returnActive_ = false;
+    bool silentTracks_ = false; // the main bus is still the silence written in beginTracks
     bool sendUsed_ = false; // the send bus holds this block's taps (else its content is stale)
     std::uint16_t stripOut_ = 0;             // tracks whose post-fader block is valid
     std::uint32_t mainExcluded_ = 0;         // tracks on a direct output: out of the main bus

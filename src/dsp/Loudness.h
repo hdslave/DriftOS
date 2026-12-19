@@ -55,6 +55,11 @@ public:
     void reset() noexcept { s1_ = s2_ = h1_ = h2_ = 0.0; }
     // K-weights x[0, n) (x itself is unchanged) and returns Σ y².
     double sumSquares(const float* x, int n) noexcept;
+    // For channels set up with the same weighting, check that no different tail survives.
+    bool sameHistory(const KFilter& other) const noexcept
+    {
+        return s1_ == other.s1_ && s2_ == other.s2_ && h1_ == other.h1_ && h2_ == other.h2_;
+    }
 
 private:
     KWeighting k_ {};
@@ -79,6 +84,10 @@ public:
     // before it the filter still holds bound what the filter can give, so a quiet block costs a copy. n ≥ kTaps, or it
     // always filters.
     float processAbove(const float* x, int n, float samplePeak, float floor) noexcept;
+    bool sameHistory(const TruePeak& other) const noexcept
+    {
+        return before_ == other.before_ && past_ == other.past_;
+    }
 
 private:
     // No phase's coefficients add up to more than this (the largest sum is 2.0229).

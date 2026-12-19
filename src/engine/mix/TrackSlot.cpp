@@ -107,9 +107,11 @@ void TrackSlots::job(void* self, std::uint32_t mask) noexcept
         bool shared = false;
         if (s->sources_ != nullptr && (rest != 0 || layer.buffer != nullptr))
         {
-            const auto* buf = s->sources_->sample(t).voice().sample();
-            shared = buf != nullptr && (buf == layer.buffer ||
-                                        (rest != 0 && buf == s->sources_->sample(__builtin_ctz(rest)).voice().sample()));
+            const auto& voice = s->sources_->sample(t).voice();
+            const auto* buf = voice.sample();
+            shared = buf != nullptr &&
+                     (buf == layer.buffer ||
+                      (rest != 0 && voice.mayShareRead(s->sources_->sample(__builtin_ctz(rest)).voice())));
         }
         s->renderTrack(t, shared ? &layer : nullptr);
     }
@@ -472,13 +474,26 @@ void TrackSlots::exchangeTracks(int a, int b) noexcept
     }
 }
 
-void TrackSlots::process(BlockBuffers& b, const Hooks& hooks) noexcept
+void TrackSlots::process(BlockBuffers& b, const Hooks& hooks, bool idle) noexcept
 {
     b_ = &b;
     hooks_ = &hooks;
     if (mixer_ != nullptr)
         mixer_->beginTracks(b);
-    if (forkJoin_ != nullptr && forkJoin_->hasWorker())
+    const bool worker = forkJoin_ != nullptr && forkJoin_->hasWorker();
+    if (idle && keepAlive_ == 0 && serial_ == 0 && mixer_ != nullptr &&
+        (! worker || split_ != HelperSplit::Fixed) && mixer_->finishSilentTracks())
+    {
+        b.activeTracks = 0;
+        previousHelper_ = 0;
+        if (worker && split_ == HelperSplit::Adaptive)
+        {
+            hosted_ = helperHome_ = 0;
+            nextMeasurement_ = (nextMeasurement_ + 1) % kTracks;
+        }
+        return;
+    }
+    if (worker)
     {
         if (split_ == HelperSplit::Adaptive)
         {

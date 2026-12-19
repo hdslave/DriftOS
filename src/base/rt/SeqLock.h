@@ -25,14 +25,19 @@ public:
     explicit SeqLock(const T& initial) noexcept { store(initial); }
 
     // Writer thread only.
-    void store(const T& value) noexcept
+    void store(const T& value) noexcept { storePrefix<sizeof(T)>(value); }
+
+    // Writer only. Leave a word-aligned suffix at its last published value. Readers still see one snapshot.
+    template <std::size_t Bytes> void storePrefix(const T& value) noexcept
     {
-        std::array<Word, kWords> words {};
-        std::memcpy(words.data(), &value, sizeof(T));
+        static_assert(Bytes <= sizeof(T) && (Bytes == sizeof(T) || Bytes % sizeof(Word) == 0));
+        constexpr auto count = (Bytes + sizeof(Word) - 1) / sizeof(Word);
+        std::array<Word, count> words {};
+        std::memcpy(words.data(), &value, Bytes);
         const auto s = sequence_.load(std::memory_order_relaxed);
         sequence_.store(s + 1, std::memory_order_relaxed); // odd: write in progress
         std::atomic_thread_fence(std::memory_order_release);
-        for (std::size_t i = 0; i < kWords; ++i)
+        for (std::size_t i = 0; i < count; ++i)
             words_[i].store(words[i], std::memory_order_relaxed);
         sequence_.store(s + 2, std::memory_order_release);
     }
