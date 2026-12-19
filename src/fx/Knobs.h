@@ -103,6 +103,7 @@ int stepIndex(float v, Grid) noexcept;
 float valueOfStep(int i, Grid) noexcept;
 float step(float v, Grid, int delta, int multiplier) noexcept;               // FX-063
 int coarseMultiplier(Grid, Family, float v, bool sync, bool shift) noexcept; // FX-064 (our law)
+bool coarseIsLive(Family) noexcept; // the coarse step is re-sized from the current value on every turn
 float convertSync(float v, Family, bool toSync, double bpm) noexcept;        // FX-073 (float32 arithmetic)
 float ccToValue(int cc, Grid) noexcept;                                      // FX-086
 // FX-068 value text into buf (≤ n − 1 chars + NUL); returns the length.

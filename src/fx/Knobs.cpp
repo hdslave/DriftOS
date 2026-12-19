@@ -365,19 +365,35 @@ int coarseMultiplier(Grid g, Family f, float v, bool sync, bool shift) noexcept
     if (sync || shift)
         return 1;
     const auto kind = spec(f).kind;
-    // time parameters on a millisecond grid: 10 / 50 / 100 ms by magnitude (TAPE ECHO's exponential 0…100 grid: 1)
+    // Time parameters on a millisecond grid, stepped by magnitude so the step stays a usable fraction of the
+    // current value (TAPE ECHO's exponential 0…100 grid: 1). Evaluated at the CURRENT value v: a Ducker attack
+    // at its 30 ms default takes 1 ms detents, not the old flat 10 ms (a third of the value per click).
+    // Ducker (0.1 ms per index): 0.5 / 1 / 10 / 50 ms. Delays on a 1 ms grid keep the old 10 / 50 / 100 law.
     if ((kind == Kind::Delay && spec(f).i2v == FreeMap::Identity) || kind == Kind::Ducker)
     {
         const int i = stepIndex(v, g);
-        const float ms = kind == Kind::Ducker ? static_cast<float>(i) * 0.1f : static_cast<float>(i);
-        const int msStep = ms < 100.0f ? 10 : (ms < 1000.0f ? 50 : 100);
-        return kind == Kind::Ducker ? msStep * 10 : msStep;
+        if (kind == Kind::Ducker)
+        {
+            const float ms = static_cast<float>(i) * 0.1f;
+            const int idx = ms < 10.0f ? 5 : (ms < 100.0f ? 10 : (ms < 1000.0f ? 100 : 500));
+            return idx;
+        }
+        const float ms = static_cast<float>(i);
+        return ms < 100.0f ? 10 : (ms < 1000.0f ? 50 : 100);
     }
     const int steps = g.hi - g.lo;
     if (steps <= 101)
         return 1;
     const int m = static_cast<int>(std::lround(steps / 100.0));
     return m > 1 ? m : 1;
+}
+
+// True when the coarse step must be re-sized from the current value on every turn (the time families above),
+// rather than frozen in the column at the parameter's default. The FX knob layer wires its live step from this.
+bool coarseIsLive(Family f) noexcept
+{
+    const auto& s = spec(f);
+    return s.kind == Kind::Ducker || (s.kind == Kind::Delay && s.i2v == FreeMap::Identity);
 }
 
 float convertSync(float v, Family f, bool toSync, double bpm) noexcept
