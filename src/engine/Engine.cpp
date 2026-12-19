@@ -319,7 +319,9 @@ void Engine::setFxSettings(int s, int slot, const fxbank::FxSlotSettings& next) 
         if (((next.optionMask >> i) & 1u) != 0 &&
             (changedType || ((old.optionMask >> i) & 1u) == 0 || old.options[i] != next.options[i]))
             setFxOption(s, slot, next.type, i, next.options[i]);
-    for (int k = 0; k < base::kEffectKnobs; ++k)
+    const auto* shell = fx_.slot(slot).shell(next.type);
+    const int count = shell ? std::max(base::kEffectPage, shell->paramCount()) : base::kEffectPage;
+    for (int k = 0; k < count; ++k)
         if (changedType || old.params[k] != next.params[k])
             setFxKnob(s, slot, next.type, k, next.params[k]);
     old.optionMask = next.optionMask;
@@ -337,8 +339,8 @@ void Engine::setFxType(int s, int slot, int type) noexcept
         st.optionMask = 0; // the old type's options do not apply to the new one
         for (auto& v : st.params)
             v = 0.0f;
-        if (type >= 0)
-            for (int k = 0; k < base::kEffectKnobs; ++k)
+        if (const auto* shell = fx_.slot(slot).shell(type))
+            for (int k = 0; k < std::max(base::kEffectPage, shell->paramCount()); ++k)
                 st.params[k] = fx_.stored(slot, type, k); // the bank's stored values of that type (FX-006)
     }
     if (s == currentScene())

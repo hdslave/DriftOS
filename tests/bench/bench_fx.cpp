@@ -22,6 +22,7 @@
 //                            measurements (about 170 and 390 on an arm64 host container)
 #include "bench/harness/Bench.h"
 
+#include "base/DynamicEq.h"
 #include "dsp/DelayLine.h"
 #include "dsp/Filters.h"
 #include "dsp/Oscillator.h"
@@ -33,6 +34,7 @@
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
+#include "fx/FxShell.h"
 #include "fx/Knobs.h"
 #include "fx/effects/Chorus.h"
 #include "fx/effects/Distortion.h"
@@ -432,7 +434,13 @@ void eqBusy(bench::State& state, std::string_view id, int params)
     auto fx = d->create();
     fx->prepare(44100.0, N);
     for (int k = 0; k < params; ++k)
-        fx->setParam(k, k % 2 != 0 ? 0.8f : 0.3f); // cuts on, every gain away from 0 dB, OUTPUT off unity
+        fx->setParam(k, k % 2 != 0 ? 0.8f : 0.3f);
+    if (id == "dynamiceq")
+        for (int b = 0; b < base::deq::kBands; ++b)
+        {
+            fx->setParam(base::deq::index(b, base::deq::Threshold), 0.5f);
+            fx->setParam(base::deq::index(b, base::deq::Gain), b % 2 ? 0.55f : 0.45f);
+        }
     fx->reset();
     auto sig = std::make_unique<Signal>();
     const auto ctx = context();
@@ -487,6 +495,108 @@ static void gateSequence(bench::State& state, bool stereo)
 }
 BENCH(fx_trancegate_pattern, 4000) { gateSequence(state, false); }
 BENCH(fx_trancegate_stereo_edits, 6000) { gateSequence(state, true); }
+
+BENCH(fx_dynamiceq_busy, 31000)
+{
+    eqBusy(state, "dynamiceq", base::deq::kBands); // all four signed ranges active
+}
+
+// Use the insert shell to measure full parameter replay and the first wet
+// fade on every iteration. A separate pass measures the same preset running.
+void dynamicEqInsert(bench::State& state, bool activate)
+{
+    namespace deq = base::deq;
+    const auto* d = ::fx::EffectRegistry::builtin().find("dynamiceq");
+    if (d == nullptr)
+        return;
+    auto effect = d->create();
+    effect->prepare(44100.0, N);
+    Buffers buf;
+    ::fx::FxShell shell;
+    shell.prepare(effect.get(), d->shell, 44100.0, ::fx::SlotKind::Insert, buf.cl, buf.cr, base::kEffectKnobs);
+    for (const auto& p : ::fx::kDynamicEqParamSet.params)
+        shell.setParam(p.k, p.defInsert);
+    for (int b = 0; b < deq::kBands; ++b)
+    {
+        shell.setParam(b, b % 2 ? 0.8f : 0.3f);
+        shell.setParam(deq::index(b, deq::Threshold), 0.5f);
+        shell.setParam(deq::index(b, deq::Gain), b % 2 ? 0.55f : 0.45f);
+    }
+    shell.setParam(deq::index(0, deq::Shape), 0);
+    shell.setParam(deq::index(3, deq::Shape), 1);
+    shell.setParam(deq::kMix, 0.5f);
+    const auto ctx = context();
+    auto signal = std::make_unique<Signal>();
+    int block = 0;
+    if (! activate)
+        shell.activate();
+    state.run([&] {
+        std::memcpy(buf.l, signal->l[block], sizeof buf.l);
+        std::memcpy(buf.r, signal->r[block], sizeof buf.r);
+        if (activate)
+            shell.activate();
+        shell.process(buf.l, buf.r, ctx);
+        block = (block + 1) % Signal::kBlocks;
+        bench::doNotOptimize(buf.l[5]);
+    });
+}
+
+BENCH(fx_dynamiceq_mixed, 31000) { dynamicEqInsert(state, false); }
+BENCH(fx_dynamiceq_activate, 31000) { dynamicEqInsert(state, true); }
+
+// Alternate two saved inserts on one prepared effect. Every activation misses
+// the time cache on all eight continuous controls, including during warm-up.
+BENCH(fx_dynamiceq_fallback, 31000)
+{
+    namespace deq = base::deq;
+    const auto* d = ::fx::EffectRegistry::builtin().find("dynamiceq");
+    if (! d)
+        return;
+    auto effect = d->create();
+    effect->prepare(44100.0, N);
+    Buffers buf;
+    ::fx::FxShell slots[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& slot = slots[i];
+        slot.prepare(nullptr, d->shell, 44100.0, ::fx::SlotKind::Insert, buf.cl, buf.cr, base::kEffectKnobs);
+        const float offset = i ? 0.0021f : 0.0f;
+        for (int b = 0; b < deq::kBands; ++b)
+        {
+            const auto set = [&](deq::Control k, float v) { slot.setParam(deq::index(b, k), v); };
+            slot.setParam(b, (b % 2 ? 0.8f : 0.3f) + offset);
+            set(deq::Frequency, 0.3521f + 0.0087f * b + offset);
+            set(deq::Gain, 0.72f - 0.043f * b + offset);
+            set(deq::Q, 0.0634f + 0.017f * b + offset);
+            set(deq::Threshold, 0.9615f - offset);
+            set(deq::Ratio, 0.371f + 0.081f * b + offset);
+            set(deq::Attack, 0.00261f + 0.00179f * b + offset);
+            set(deq::Release, 0.0367f + 0.259f * b + offset);
+            set(deq::Mode, 0.5f);
+            set(deq::Shape, i && b % 2 ? 0.0f : 1.0f);
+        }
+        slot.setParam(deq::kOutput, 0.44f + offset);
+        slot.setParam(deq::kMix, 0.5f);
+        slot.attach(effect.get());
+    }
+    const auto ctx = context();
+    Buffers input;
+    for (int j = 0; j < N; ++j)
+    {
+        input.l[j] = (j % 2 ? -1.0f : 1.0f) * (0.15f + 0.012f * j);
+        input.r[j] = input.l[j] * 0.5f + std::sin(0.17f * j) * (0.15f + 0.01f * j);
+    }
+    int which = 0;
+    state.run([&] {
+        std::memcpy(buf.l, input.l, sizeof buf.l);
+        std::memcpy(buf.r, input.r, sizeof buf.r);
+        auto& slot = slots[which];
+        slot.activate();
+        slot.process(buf.l, buf.r, ctx);
+        which ^= 1;
+        bench::doNotOptimize(buf.l[5]);
+    });
+}
 
 // Repeated TIME edits keep both tap positions running while SHAPE and TONE are automated.
 BENCH(fx_reversereverb_sweep, 12000)

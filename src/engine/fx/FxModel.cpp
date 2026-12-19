@@ -81,6 +81,7 @@ std::string_view effectIdOf(EffectType t) noexcept
             return "reversereverb";
         case EffectType::TranceGate:
             return "trancegate";
+        case EffectType::DynamicEq: return "dynamiceq";
         case EffectType::Off: break;
     }
     return {};
@@ -88,7 +89,7 @@ std::string_view effectIdOf(EffectType t) noexcept
 
 EffectType effectTypeOf(std::string_view id) noexcept
 {
-    for (int i = 1; i <= static_cast<int>(EffectType::TranceGate); ++i)
+    for (int i = 1; i <= static_cast<int>(EffectType::DynamicEq); ++i)
         if (effectIdOf(static_cast<EffectType>(i)) == id)
             return static_cast<EffectType>(i);
     return EffectType::Off;
@@ -124,11 +125,7 @@ FxSlotSettings settingsOf(const model::EffectSlot& slot, ::fx::SlotKind kind,
         return out;
     for (const auto& param : set->params)
         if (param.k >= base::kKnobs && param.k < base::kEffectKnobs)
-        {
-            const auto i = static_cast<std::size_t>(param.k - base::kKnobs);
-            out.params[param.k] = slot.shiftParams ? clamp01((*slot.shiftParams)[i])
-                                                   : ::fx::defaultFor(param, slotBitOf(kind));
-        }
+            out.params[param.k] = clamp01(slot.knob(param.k, ::fx::defaultFor(param, slotBitOf(kind))));
     for (const auto& o : set->options)
     {
         int v = 0;

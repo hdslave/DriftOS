@@ -289,6 +289,29 @@ void parameq(const VisualInputs& in, VisualModel& m) noexcept
                      eqBandTag("parameq", band)};
     }
 }
+void dynamicEq(const VisualInputs& in, VisualModel& m) noexcept
+{
+    namespace deq = base::deq;
+    common(in, m);
+    m.dynamicBand = std::clamp(in.options[0], 0, deq::kBands - 1);
+    m.bandCount = deq::kBands;
+    m.spectrum = in.spectrum;
+    for (int b = 0; b < deq::kBands; ++b)
+    {
+        const auto read = [&](deq::Control c) { return in.knob01[deq::index(b, c)]; };
+        const float freq = read(deq::Frequency);
+        const bool on = deq::choice(read(deq::Mode)) != deq::Off;
+        constexpr std::uint8_t shapes[] = {0, 2, 1};
+        const auto type = shapes[deq::choice(read(deq::Shape))];
+        const float q = deq::q(read(deq::Q));
+        m.band[b] = {type, deq::frequency(freq), deq::gain(read(deq::Gain)), type == 2 ? q : std::min(q, 2.0f),
+                     freq, on, true, b == m.dynamicBand, eqBandTag("dynamiceq", b)};
+        m.rangeDb[b] = on ? deq::range(in.knob01[b]) : 0;
+        m.changeDb[b] = on && in.metered ? in.telemetry[b] : 0;
+        m.detectorDb[b] = in.metered ? in.telemetry[b + deq::kBands] : -120;
+        m.bandThreshold[b] = deq::threshold(read(deq::Threshold));
+    }
+}
 // TAPE ECHO: TIME · FEEDBACK · TONE · DRIVE · FLUTTER · MIX. delayTaps' window is 2 s free and 1 bar synced; FREE TIME
 // is 10·295^k ms, SYNC one of the 14 note values (fx/knobs/tapeecho.cpp); FEEDBACK reaches 110 %.
 void tapeecho(const VisualInputs& in, VisualModel& m) noexcept
@@ -356,6 +379,7 @@ VisualAdapter visualAdapter(std::string_view kind, std::string_view effect) noex
     static constexpr Own kOwn[] = {{"tremolo", "lfoCurve", &tremolo},   {"autopan", "lfoCurve", &autopan},
                                    {"ringmod", "lfoCurve", &ringmod},   {"autowah", "filterCurve", &autowah},
                                    {"limiter", "meters", &limiter},     {"channeleq", "eqCurve", &channeleq},
+                                   {"dynamiceq", "eqCurve", &dynamicEq},
                                    {"parameq", "eqCurve", &parameq},     {"tapeecho", "delayTaps", &tapeecho},
                                    {"platereverb", "decayCurve", &platereverb}};
     for (const auto& o : kOwn)

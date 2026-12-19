@@ -185,21 +185,7 @@ std::size_t EngineBridge::collect() // rt-ok: message thread
     return retired_.collect(block_.load(std::memory_order_acquire));
 }
 
-bool EngineBridge::sendFx(int slot, int type) // rt-ok: message thread (allocates and prepares the instance)
-{
-    auto e = engine_.fx().slot(slot).makeInstance(type);
-    if (! e)
-        return false;
-    const auto i = static_cast<std::size_t>(slot);
-    const auto block = block_.load(std::memory_order_acquire);
-    const bool posted = install(InstallKind::FxInstance, slot, type, std::move(e));
-    if (posted)
-        ++fxPosted_[i];
-    fxSent_[i] = {type, block, posted ? fxPosted_[i] : kFxNeverHandled};
-    return posted;
-}
-
-bool EngineBridge::prefetchFx(int slot, int type) // rt-ok: message thread
+bool EngineBridge::prefetchFx(int slot, int type, std::span<const float> initial) // rt-ok: message thread
 {
     if (slot < 0 || slot >= fxbank::kFxSlots || type < 0 || type >= 64)
         return false;
@@ -213,7 +199,21 @@ bool EngineBridge::prefetchFx(int slot, int type) // rt-ok: message thread
         return false;
     if (sent.type == type && ! handled && block_.load(std::memory_order_acquire) < sent.block + kFxResendBlocks)
         return false;
-    return sendFx(slot, type);
+    auto e = p.makeInstance(type);
+    if (! e)
+        return false;
+    // Decode continuous attack/release values on the message thread while
+    // the new instance is private. The shell remains authoritative for locks,
+    // later edits and a different scene arriving before activation.
+    if (initial.size() == base::kEffectKnobs && p.descriptor(type)->id == "dynamiceq")
+        e->restoreParams(initial);
+    const auto i = static_cast<std::size_t>(slot);
+    const auto block = block_.load(std::memory_order_acquire);
+    const bool posted = install(InstallKind::FxInstance, slot, type, std::move(e));
+    if (posted)
+        ++fxPosted_[i];
+    fxSent_[i] = {type, block, posted ? fxPosted_[i] : kFxNeverHandled};
+    return posted;
 }
 
 int EngineBridge::prefetchFxScene(const fxbank::FxSlotState& scene) // rt-ok: message thread
@@ -221,9 +221,9 @@ int EngineBridge::prefetchFxScene(const fxbank::FxSlotState& scene) // rt-ok: me
     int sent = 0;
     for (int s = 0; s < fxbank::kFxSlots; ++s)
     {
-        const int t = scene.slot[static_cast<std::size_t>(s)].type;
-        if (t >= 0)
-            sent += prefetchFx(s, t) ? 1 : 0;
+        const auto& settings = scene.slot[static_cast<std::size_t>(s)];
+        if (settings.type >= 0)
+            sent += prefetchFx(s, settings.type, settings.params) ? 1 : 0;
     }
     return sent;
 }
