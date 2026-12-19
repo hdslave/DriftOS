@@ -144,6 +144,17 @@ TEST_CASE("LV2 runs the Worker and restores its portable state with the encoder 
     CHECK(block.outL[20] == Catch::Approx(0.25)); // saved gain 0.25 × the saved worker boost 2 × input 0.5
 }
 
+TEST_CASE("LV2 plug-ins get no warm-up: their Worker queues belong to the audio thread", "[warmup]")
+{
+    plugin::clap::DsoRegistry registry;
+    auto inst = make(registry, kGain, Role::Effect);
+    REQUIRE(inst->activate(44100.0));
+    CHECK_FALSE(inst->warmUp(4));
+    Block block;
+    REQUIRE(block.run(*inst)); // the first block is the audio thread's, as before
+    CHECK(block.outL[20] == Catch::Approx(0.25));
+}
+
 TEST_CASE("LV2 restores a parameter-only synth state")
 {
     plugin::clap::DsoRegistry registry;

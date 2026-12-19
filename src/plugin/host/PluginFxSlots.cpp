@@ -106,10 +106,17 @@ base::Result<void> PluginFxSlots::place(int scene, int slot, const std::string& 
     if (! valid(scene, slot))
         return base::Result<void>::failure("No such FX slot", std::to_string(scene) + "/" + std::to_string(slot));
     // Check the plug-in can be created as an effect before the slot changes (the binary stays loaded in the registry).
-    auto probe = clap::Instance::create(registry_, path, pluginId, clap::Role::Effect, info_);
-    if (! probe)
-        return probe.error();
-    probe.value().reset();
+    // In the scene window the check's instance is the one that comes up (below), so a mount creates and inits the
+    // plug-in once, not twice. Outside it, a plug-in created here before is not created again only to be checked.
+    std::unique_ptr<clap::Instance> probe;
+    if (wanted(scene) || ! created_.contains({path, pluginId}))
+    {
+        auto made = clap::Instance::create(registry_, path, pluginId, clap::Role::Effect, info_);
+        if (! made)
+            return made.error();
+        created_.insert({path, pluginId});
+        probe = std::move(made.value());
+    }
     unmount(scene, slot);
     Slot& s = at(scene, slot);
     if (s.phase == Phase::Down)
@@ -120,6 +127,12 @@ base::Result<void> PluginFxSlots::place(int scene, int slot, const std::string& 
     s.stateFile.clear();
     s.presetRef = presetRef; // before the bring-up: a plug-in without a state loads it
     s.waiting.reset();
+    s.waitingFresh = false;
+    if (wanted(scene) && probe != nullptr)
+    {
+        s.waiting = std::move(probe); // comes up now, or once the one before it is uninstalled
+        s.waitingFresh = true;
+    }
     s.stateUnsaved = ! s.state.empty();
     if (s.phase == Phase::Empty)
         s.phase = Phase::Stored;
@@ -191,6 +204,7 @@ base::Result<void> PluginFxSlots::replace(int scene, int slot, std::unique_ptr<c
     s.presetRef = presetRef;
     s.stateUnsaved = stateFile.empty() && ! s.state.empty();
     s.waiting = wanted(scene) ? std::move(fresh) : nullptr;
+    s.waitingFresh = false;
     if (s.phase == Phase::Empty)
         s.phase = Phase::Stored;
     if (s.phase == Phase::Stored && wanted(scene))
@@ -332,9 +346,12 @@ void PluginFxSlots::setScenes(int current, int queued)
 void PluginFxSlots::bringUp(int scene, int slot)
 {
     Slot& s = at(scene, slot);
-    const bool adopted = s.waiting != nullptr; // replace(): an inited instance that holds s.state already
-    auto made = adopted ? base::Result<std::unique_ptr<clap::Instance>>(std::move(s.waiting))
-                        : clap::Instance::create(registry_, s.path, s.pluginId, clap::Role::Effect, info_);
+    // replace(): an inited instance that holds s.state already; place(): its check's instance, which does not yet
+    const bool adopted = s.waiting != nullptr && ! s.waitingFresh;
+    const bool hadWaiting = s.waiting != nullptr;
+    s.waitingFresh = false;
+    auto made = hadWaiting ? base::Result<std::unique_ptr<clap::Instance>>(std::move(s.waiting))
+                           : clap::Instance::create(registry_, s.path, s.pluginId, clap::Role::Effect, info_);
     if (! made)
     {
         lastError_ = made.error().message;
@@ -367,6 +384,7 @@ void PluginFxSlots::bringUp(int scene, int slot)
         return;
     }
     inst.clearDirty();
+    inst.warmUp(bringUp_.warmUpBlocks); // before the engine has it: its first blocks' work off the audio thread
     auto* node = new adapters::PluginEffect(std::move(made.value()));
     if (! node->installInto(bridge_, scene, slot))
     {

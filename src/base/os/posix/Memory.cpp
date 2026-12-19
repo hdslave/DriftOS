@@ -1,8 +1,10 @@
 #include "base/os/Memory.h"
 
 #include <alloca.h>
+#include <array>
 #include <atomic>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <sys/mman.h>
@@ -92,6 +94,55 @@ ModuleLock lockModuleMemory(const void* symbol) noexcept
     (void) symbol;
 #endif
     return result;
+}
+
+std::vector<MemoryRange> moduleSegments(const void* symbol)
+{
+    std::vector<MemoryRange> out;
+#if defined(__linux__)
+    Dl_info info {};
+    if (symbol == nullptr || ::dladdr(symbol, &info) == 0 || info.dli_fbase == nullptr)
+        return out;
+    // Collected without allocating: the callback runs under the dynamic loader's lock, from C.
+    struct Match
+    {
+        ElfW(Addr) base;
+        std::size_t page;
+        std::array<MemoryRange, 16> found;
+        std::size_t count;
+    };
+    Match m {reinterpret_cast<ElfW(Addr)>(info.dli_fbase), pageSize(), {}, 0};
+    ::dl_iterate_phdr(
+        [](struct dl_phdr_info* ph, std::size_t, void* data) -> int {
+            auto* state = static_cast<Match*>(data);
+            if (ph->dlpi_addr != state->base)
+                return 0;
+            for (ElfW(Half) i = 0; i < ph->dlpi_phnum; ++i)
+            {
+                const ElfW(Phdr)& seg = ph->dlpi_phdr[i];
+                if (seg.p_type != PT_LOAD || seg.p_memsz == 0)
+                    continue;
+                if (state->count == state->found.size())
+                {
+                    state->count = 0; // let the caller fall back to locking every segment
+                    return 1;
+                }
+                // The same widening as lockModuleMemory(): from the segment's page to the end of its last page.
+                const std::uintptr_t start = static_cast<std::uintptr_t>(ph->dlpi_addr + seg.p_vaddr);
+                const std::uintptr_t aligned = start & ~(state->page - 1);
+                const std::size_t len =
+                    static_cast<std::size_t>(start - aligned) + static_cast<std::size_t>(seg.p_memsz);
+                const std::size_t pages = (len + state->page - 1) / state->page * state->page;
+                state->found[state->count++] = {reinterpret_cast<const void*>(aligned), pages};
+            }
+            return 1;
+        },
+        &m);
+    out.assign(m.found.begin(), m.found.begin() + static_cast<std::ptrdiff_t>(m.count));
+#else
+    (void) symbol;
+#endif
+    return out;
 }
 
 void prefault(void* address, std::size_t bytes) noexcept

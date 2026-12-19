@@ -45,6 +45,7 @@
 #include "domain/Render.h"
 
 #include "plugin/clap/DsoRegistry.h"
+#include "plugin/clap/LibraryLoader.h"
 #include "plugin/host/PluginFxSlots.h"
 #include "plugin/host/PluginTracks.h"
 #include "plugin/scan/Scanner.h"
@@ -103,6 +104,19 @@ public:
         // The open project's autosave copy (null or empty: none). It holds the recordings of frozen tracks that the
         // project's own bundle may lack (frozen since its last SAVE, then restored from the copy).
         std::function<std::filesystem::path()> autosaveCopy;
+        // Silent blocks a plug-in runs on the message thread before the engine gets it (plugin::host::BringUp), so its
+        // first blocks' work stays off the audio thread. 0 = none.
+        int warmUpBlocks = 0;
+        // Paced loading (`plugin_load_pacing=1`): a CLAP binary is read through, opened and
+        // locked in the background first (plugin::clap::LibraryLoader at `pace`; the current and queued scenes'
+        // binaries prioritised). At most `mountsPerFrame` ready slots of the current scene are newly mounted a frame
+        // (0 = no limit). The queued scene's ready slots and the new window's stored slots come up together.
+        // Off: the message thread opens a binary when a slot first needs it, and every slot
+        // is mounted in the frame it is needed. LV2 plug-ins are opened as before either way.
+        bool pacedLoading = false;
+        plugin::clap::LibraryLoader::Pace pace;
+        int mountsPerFrame = 2;
+        const base::threads::ThreadMap* threads = nullptr; // the loader thread's scheduling (its Worker role)
     };
     using BundleDir = std::function<std::filesystem::path()>; // the open project's bundle (empty = none yet)
 
@@ -183,6 +197,8 @@ public:
     void scanAtBoot() { startScan(false); } // synchronous, before audio starts
     void requestScan() { startScan(opt_.background); } // first use if boot skipped the scan
     std::uint64_t scanGeneration() const noexcept { return scanGeneration_; }        // +1 per finished scan
+    // Paced loading's loader (null when off): what it has read, opened and locked, and how.
+    const plugin::clap::LibraryLoader* loader() const noexcept { return loader_.get(); }
     const plugin::scan::Scanner* scanner() const noexcept { return scanner_.get(); } // the last finished scan
     const std::string& installFolder() const noexcept { return opt_.installFolder; }
 
@@ -200,6 +216,9 @@ public:
     std::unique_ptr<PresetSlot> presetFxSlot(int scene, int slot, int track);
 
 private:
+    // Paced loading: whether a slot of `scene` that needs `ref`'s binary is mounted this frame (its binary loaded by
+    // the loader, or failed to; a mount left for this frame). Always true when paced loading is off.
+    bool readyToMount(const plugin::host::PluginRef& ref, int scene);
     struct Mounted
     {
         std::string id, state; // what the slot was mounted from ("" id = nothing)
@@ -260,5 +279,7 @@ private:
     std::uint32_t instrumentChecks_ = 0;
     Notice notice_;
     std::uint64_t project_; // the bus's generation the slots were reconciled with
+    std::unique_ptr<plugin::clap::LibraryLoader> loader_; // paced loading (Options::pacedLoading)
+    int mountsLeft_ = 0;                                  // of this frame's reconcile (Options::mountsPerFrame)
 };
 } // namespace app

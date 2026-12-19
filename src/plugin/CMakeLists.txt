@@ -7,6 +7,7 @@ app_module(plugin
         clap/HostImpl.cpp
         clap/Instance.cpp
         clap/InstanceProcess.cpp
+        clap/LibraryLoader.cpp
         clap/ParamsState.cpp
         clap/PluginScreen.cpp
         clap/Presets.cpp

@@ -198,6 +198,78 @@ bool Instance::startProcessing() noexcept
     return true;
 }
 
+bool Instance::warmUp(int blocks)
+{
+    // Main thread, not real-time: this runs before the engine is given the instance, so nothing else calls it.
+    checkMain("warm-up");
+    // Not an LV2 adapter: its Worker queues take their sides by thread (APP_RT_CHECKS), and the audio thread's pop of a
+    // side this thread took would abort.
+    if (blocks <= 0 || offline_ || lv2Description_ != nullptr || ! activated_ || restarting_ ||
+        processing_.load(std::memory_order_acquire) || startFailed_.load(std::memory_order_acquire) ||
+        events_.size() != 0)
+        return false;
+    std::uint8_t s = Idle;
+    if (! audio_.compare_exchange_strong(s, Running, std::memory_order_acq_rel))
+        return false;
+    const void* audioBefore = audioToken_.exchange(base::rt::threadToken(), std::memory_order_acq_rel);
+    // A request_process() of its own in these blocks (a local sequencer asks every block) does not wake it once it is
+    // installed: it sleeps until a note, an edit or PLAY, as it would have without the warm-up.
+    const bool requestedBefore = processRequested_.load(std::memory_order_acquire);
+    const base::os::ScopedDenormalsOff dspMode; // as on the audio and DSP threads
+    bool ran = false;
+    if (startProcessing())
+    {
+        ran = true;
+        const std::uint32_t frames = maxFrames_;
+        for (int k = 0; k < blocks; ++k)
+        {
+            for (auto& b : inBufs_)
+            {
+                b.constant_mask = (std::uint64_t {1} << b.channel_count) - 1;
+                for (std::uint32_t c = 0; c < b.channel_count; ++c)
+                    std::memset(b.data32[c], 0, frames * sizeof(float));
+            }
+            for (auto& b : outBufs_)
+                b.constant_mask = 0;
+            clap_process_t proc {};
+            proc.steady_time = -1; // "not available": the engine's clock starts with the first real block
+            proc.frames_count = frames;
+            proc.transport = nullptr; // free running
+            proc.audio_inputs = inBufs_.empty() ? nullptr : inBufs_.data();
+            proc.audio_inputs_count = static_cast<std::uint32_t>(inBufs_.size());
+            proc.audio_outputs = outBufs_.empty() ? nullptr : outBufs_.data();
+            proc.audio_outputs_count = static_cast<std::uint32_t>(outBufs_.size());
+            proc.in_events = events_.list();
+            proc.out_events = out_.list();
+            const clap_process_status st = call(offline_, [&] { return plugin_->process(plugin_, &proc); });
+            for (std::uint32_t p = 0; p < out_.paramCount(); ++p)
+            {
+                fromAudio_.push(out_.param(p));
+                if (out_.param(p).kind == OutputEvents::Param::Value)
+                    pluginEdited_.store(true, std::memory_order_relaxed);
+            }
+            out_.clear();
+            if (st == CLAP_PROCESS_ERROR)
+                break; // not counted: the audio thread's blocks are the ones that count
+        }
+        for (auto& b : outBufs_) // what the audio thread's buffers hold when a port is not written: silence, as before
+            for (std::uint32_t c = 0; c < b.channel_count; ++c)
+                std::memset(b.data32[c], 0, frames * sizeof(float));
+        stopProcessing(); // Running → Idle
+    }
+    else
+    {
+        startFailed_.store(false, std::memory_order_release); // the audio thread asks it again, as it would have
+        letGo();
+    }
+    events_.clear();
+    processRequested_.store(requestedBefore, std::memory_order_release);
+    // The audio thread pushes the plug-in's reports from now on (APP_RT_CHECKS owns each queue side by its thread).
+    fromAudio_.releaseOwnership();
+    audioToken_.store(audioBefore, std::memory_order_release);
+    return ran;
+}
+
 void Instance::replayGestureBegins(std::uint32_t room) noexcept
 {
     while (gestureReplayAt_ < gestureReplaySize_ && events_.size() < room)

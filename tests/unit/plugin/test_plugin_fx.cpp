@@ -280,12 +280,22 @@ TEST_CASE("plugin fx: processing starts and stops on the audio thread", "[plugin
     auto rig = std::make_unique<Rig>();
     auto tracks = std::make_unique<PluginTracks>(reg, *rig->bridge, 44100.0);
     auto slots = std::make_unique<PluginFxSlots>(reg, *rig->bridge, 44100.0);
+    tracks->setBringUp({4});
+    slots->setBringUp({4});
     const std::string lib = plugintest::effectFixture();
     rig->setPlugin(0, kFx1);
     rig->install(0);
     REQUIRE(slots->mount(0, kFx1, lib, "test.stereo"));
-    CHECK(probe.starts() == 0); // mounting it on the message thread does not start it
+    // Its warm-up before the engine gets it: started and stopped on the message thread while it is the audio thread
+    // (inTurn() checks the thread at the end), then left stopped for the audio thread.
+    CHECK(probe.starts() == 1);
+    CHECK(probe.stops() == 1);
     REQUIRE(tracks->mount(0, kTrack, lib, "test.instrument"));
+    CHECK(probe.starts() == 2);
+    CHECK(probe.stops() == 2);
+    probe.starts0 = probe.p->starts; // from here on: the audio thread's
+    probe.stops0 = probe.p->stops;
+    CHECK_FALSE(slots->node(0, kFx1)->instance().processingNow());
     rig->note();
     rig->settled();
     CHECK(probe.starts() == 2); // the instrument and the effect, on the audio thread
