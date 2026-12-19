@@ -23,7 +23,6 @@ public:
 private:
     struct Band
     {
-        // The detector histories stay packed in KeyState across calls.
         struct KeyCoefficients
         {
             float a1, a2, a3, m1, m2;
@@ -47,12 +46,14 @@ private:
     };
     void setControl(Band& b, int k, int control, float v) noexcept;
     static constexpr int kWindows = base::kBlockFrames / dsp::strip::kSub;
+    // Stereo history stays with its band across changes in detector pairing.
     struct KeyState
     {
-        base::simd::F32x4 c1{}, c2{};
+        base::simd::F32x2 c1{}, c2{};
     };
-    std::array<KeyState, base::deq::kBands / 2> states_{};
+    std::array<KeyState, base::deq::kBands> states_{};
     using Peaks = float[kWindows][base::deq::kBands];
+    void detectHighKeys(const float* stereo, int windows, Peaks& peaks) noexcept;
     void detectKeys(const float* stereo, int windows, Peaks& peaks) noexcept;
     struct Times { float attack, release, normalized; };
     float coefficient(float v, bool attack) const noexcept;

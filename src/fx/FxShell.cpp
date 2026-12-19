@@ -150,9 +150,14 @@ void FxShell::Gate::applyPending() noexcept // 0x107374
     }
     trans = 1;
     tgt = next;
-    in.setTime(kFadeMs);
-    dry.setTime(kFadeMs);
-    wet.setTime(kFadeMs);
+    // prepare() sets the fade length once. Only a running MIX edit
+    // needs setTime's restart from its current value.
+    if (in.ramping())
+        in.setTime(kFadeMs);
+    if (dry.ramping())
+        dry.setTime(kFadeMs);
+    if (wet.ramping())
+        wet.setTime(kFadeMs);
     const std::int8_t modes[3] = {prec.inMode, prec.dryMode, prec.wetMode};
     const float values[3] = {prec.in, prec.dry, prec.wet};
     dsp::SmoothFloat* s[3] = {&in, &dry, &wet};
@@ -233,7 +238,7 @@ void FxShell::Gate::mix(float* l, float* r, float* cl, float* cr, int n) noexcep
             dsp::vec::mix(r, cr, d, w, n);
         }
     }
-    else
+    else if (n != dsp::kMaxBlock || ! dsp::SmoothFloat::tryMixBlock(dry, wet, l, r, cl, cr))
     {
         alignas(16) float gd[dsp::kMaxBlock];
         alignas(16) float gw[dsp::kMaxBlock];
@@ -252,9 +257,6 @@ void FxShell::Gate::mix(float* l, float* r, float* cl, float* cr, int n) noexcep
     {
         cur = tgt;
         trans = 0;
-        in.setTime(kFadeMs);
-        dry.setTime(kFadeMs);
-        wet.setTime(kFadeMs);
     }
 }
 
@@ -398,12 +400,10 @@ void FxShell::activate(bool honourSkip) noexcept
     gateB_.setNow(hpfCur_);
     effect_->reset(); // slot 27
     updateMix();      // slot 26
+    // Slot 7 immediately replaces slot 5's pending gate request before
+    // either is consumed. Build the records once with the final gains.
     buildRecords();
-    recs_[1].dry = 0.0f;
     gate_.reset(recs_[0]);
-    gate_.start(2, recs_[1]);
-    // slot 7 (0x105c58): the processors' start variant (+0x9d = 1)
-    buildRecords();
     gate_.start(1, recs_[3]);
 }
 

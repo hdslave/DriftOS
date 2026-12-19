@@ -246,6 +246,8 @@ public:
     int global(GlobalParam p) const noexcept { return globals_[static_cast<std::size_t>(p)]; }
     // Track t's MUTE MODE is STOP STEPS and it is muted (or not soloed): its sequencer steps do not trigger, its strip
     // sounds.
+    // Predict the gate at a new trigger. A previous REVERT mute ends on this note.
+    bool stepAudible(int track, int muteLock = -1) const noexcept;
     bool stepsMuted(int t) const noexcept { return t >= 0 && t < kTracks && ((stepMuted_ >> t) & 1u) != 0; }
     std::uint16_t audibleMask() const noexcept { return audible_; } // MIX-003 rule result (tests, UI)
     // bit t = track t's block in BlockBuffers::track holds its post-fader, post-pan signal this block
@@ -314,6 +316,7 @@ private:
 
     // Buses.
     std::array<int, 7> globals_ {100, 100, 100, 0, 0, 1023, 0};
+    std::uint16_t stepAllowed_ = 0xffffu; // pattern and solo gates before strip and step mutes
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
     GainRamp returnRamp_, masterRamp_, trimRamp_, returnRoute_;
     SoftLimiter limiter_;

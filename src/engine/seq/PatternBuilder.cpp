@@ -71,6 +71,8 @@ const PatternData* buildPattern(const model::Pattern& in, int maxSteps, std::uin
         if (l.step >= base::kStepsPerPattern || l.track >= base::kTracks || static_cast<int>(l.slot) >= kLockSlots)
             continue;
         const auto k = index[l.step][l.track];
+        if (l.slot == model::LockSlot::RetriggerSpeed && l.rollShape <= base::retrig::Turn)
+            d.cells[l.step][l.track].setRollShape(l.rollShape);
         const int s = slot(l.slot);
         auto& set = p->sets[k];
         set.set(s);

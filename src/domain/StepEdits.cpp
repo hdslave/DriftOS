@@ -1,18 +1,24 @@
 #include "domain/StepEdits.h"
 
+#include "domain/GenerateContext.h"
 #include "domain/ModelSlots.h"
 #include "domain/NoteSteps.h"
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
 #include "edit/SetValue.h"
 #include "engine/seq/Generative.h"
+#include "engine/seq/KitWindow.h"
+#include "engine/seq/Sequencer.h"
 #include "model/BarMode.h"
+#include "model/GenerateKit.h"
+#include "model/StepCondition.h"
 #include "model/Project.h"
 #include "model/Track.h"
 #include "model/TrackLoop.h"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -154,18 +160,136 @@ bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slid
 }
 } // namespace
 
-int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps)
+GenerateContext::GenerateContext(const model::Project& p, TrackPattern where, double bpm, bool inspectSteps)
+    : project(p), at(where)
+{
+    const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
+    const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+    {
+        const auto& tr = scene.tracks[i];
+        auto& g = tracks[i];
+        if (tr.solo || pat.trackSolos[i])
+            solo |= 1u << i;
+        g = engine::seq::specFrom(tr.seq.gen, bpm);
+        if (g.role == model::kit::Auto)
+            g.role = model::kit::detect(project, tr);
+        if (tr.isFrozen())
+            g.enabled = false;
+        linked += g.enabled && g.linked();
+        responding = responding || (g.enabled && g.reacts());
+    }
+    engine::seq::arrangeKit(tracks);
+    const auto& selectedTrack = selected();
+    if (! inspectSteps || (! selectedTrack.roll && ! selectedTrack.reacts()))
+        return;
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+    {
+        auto& g = tracks[i];
+        if (i != static_cast<std::size_t>(at.track) && ! g.enabled &&
+            std::none_of(pat.cells[i].begin(), pat.cells[i].end(), [](const auto& cell) { return ! cell.empty(); }))
+            continue;
+        candidates |= 1u << i;
+        if ((responding || selectedTrack.reacts()) && ! g.role)
+            g.sampleRole = model::kit::detect(project, scene.tracks[i]);
+    }
+}
+
+engine::seq::RollContext GenerateContext::rolls(const engine::seq::GenPosition& pos, engine::seq::GenClock clock,
+                                                int length, int phase, bool oddStart) const noexcept
+{
+    namespace tl = model::trackloop;
+    using model::LockSlot;
+    const auto& scene = project.scenes[static_cast<std::size_t>(at.scene)];
+    const auto& pat = scene.patterns[static_cast<std::size_t>(at.pattern)];
+    const auto& loops = pat.loops;
+    const auto t = static_cast<std::size_t>(at.track);
+    const auto grid = [&](std::size_t i) {
+        return tl::gridOf(length, loops.start[i], loops.length[i], loops.rate[i], loops.reset);
+    };
+    const auto main = grid(t);
+    const auto run = engine::seq::GenClock::at(pos.runStart);
+    const bool liveKit = responding || selected().reacts();
+    const auto pass = engine::seq::GenClock::at(pos.patternStart - pos.runStart).tick;
+    const auto origin = engine::seq::GenClock::at(pos.phaseOrigin - pos.runStart).tick;
+    engine::seq::RollRow row;
+    engine::seq::KitWindow window;
+    if (! tl::ownGrid(length, {main.start, main.length}, loops.rate[t]))
+        window.mainPhase = phase;
+    for (unsigned bits = candidates; bits; bits &= bits - 1)
+    {
+        const auto i = static_cast<std::size_t>(std::countr_zero(bits));
+        const auto& tr = scene.tracks[i];
+        if ((solo && !(solo & (1u << i))) || pat.trackMutes[i] ||
+            (tr.mute && tr.muteMode == model::MuteMode::Steps))
+            continue;
+        const auto other = grid(i);
+        auto peer = tracks[i];
+        if (i == t)
+            peer.enabled = true; // GEN OFF previews the selected track
+        else if (pat.generatorFrozen(i))
+            peer.enabled = false;
+        const bool own = tl::ownGrid(length, {other.start, other.length}, loops.rate[i]);
+        const int lane = static_cast<int>(i);
+        const auto read = [&](int s, engine::seq::GenClock point, engine::seq::KitStep& info) {
+            const auto& cell = pat.cells[i][static_cast<std::size_t>(s)];
+            info.param = cell.trig == model::Trig::Param;
+            info.stored = ! cell.empty() && ! info.param;
+            if (! info.stored && ! peer.enabled)
+                return false;
+            const auto lock = [&](LockSlot slot) { return pat.lock(s, lane, slot); };
+            info.manual = cell.retrig != 0 || lock(LockSlot::RetriggerCount) != nullptr;
+            const auto* mute = lock(LockSlot::Mute);
+            if (mute ? mute->value >= 0.5 : tr.mute)
+                return false;
+            if (const auto* vel = lock(LockSlot::Velocity); vel && vel->value == 0 && cell.trig != model::Trig::Half)
+                return false;
+            const auto* cond = lock(LockSlot::Condition);
+            const int rule = cond ? model::condition::fromLock(cond->value) : tr.seq.condition;
+            if (! model::condition::plays(rule, pos.passAt(point, length, loops.conditionLength[i])))
+                return false;
+            const auto* probability = lock(LockSlot::Probability);
+            const int chance = probability ? static_cast<int>(std::lround(probability->value)) : tr.seq.probability;
+            const auto tick = run.tick + point.tick;
+            return engine::seq::Sequencer::chanceWins(pos.seed, pos.starts,
+                own ? tick : engine::seq::GenClock{tick}.sixteenth(), lane, chance);
+        };
+        if (liveKit)
+            window.observe(lane, peer, other, own, clock,
+                           ! own || loops.reset == model::PhaseReset::Pattern ? pass : origin,
+                           pos.seed, pos.starts, read);
+        else if (other.length == main.length && other.step == main.step)
+            row.observe(lane, peer, phase, main.length, clock, pos.seed, pos.starts,
+                [&](int delta, bool& stored, bool& manual) {
+                    engine::seq::KitStep info;
+                    const bool plays = read(other.stepOf(phase + delta), clock.advance(delta), info);
+                    stored = info.stored;
+                    manual = info.manual;
+                    return plays;
+                });
+    }
+    if (liveKit)
+        row = window.finish(tracks);
+    const bool late = main.swings && (((phase & 1) != 0) != oddStart);
+    return row.forTrack(at.track, late ? std::clamp(project.settings.swing, 0, model::musictime::kMaxSwing) : 0);
+}
+
+int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps,
+                    double liveBpm)
 {
     const int scene = at.scene & (base::kScenes - 1);
     const auto track = static_cast<std::size_t>(at.track & (base::kTracks - 1));
     const auto& settings = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.gen;
     if (! settings.enabled)
         return 0;
-    const auto spec = engine::seq::specFrom(settings, bus.project().settings.tempo);
+    // CLOCK FREE must use the same tempo as the preview, including a scene tempo or external clock.
+    const GenerateContext context(bus.project(), at, liveBpm > 0.0 ? liveBpm : bus.project().settings.tempo);
+    const auto& spec = context.selected();
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
-    const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset);
+    bool oddStart = false;
+    const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset, &oddStart);
     const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
     // A FREE SLIDE counts 1/48 of the track's own step. A step's OFF SET counts 1/48 of a 1/16.
     const double slideScale =
@@ -184,9 +308,12 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
             continue;
         auto& c = next.cells[track][static_cast<std::size_t>(s)];
         const bool stored = ! c.empty();
-        const auto d =
-            engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts, &half);
-        // FREE SLIDE and DRIFT both move the note: bake them together, to the nearest 1/48 the step can hold.
+        const auto parts = (spec.roll || spec.reacts())
+                               ? context.rolls(pos, cycle.advance(phase), length, phase, oddStart)
+                               : engine::seq::RollContext{};
+        const auto d = engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts,
+                                           &half, parts);
+        // Print GROOVE or FREE SLIDE together with DRIFT, to the nearest 1/48 the step can hold.
         const double moved =
             (d.offset + static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset) * slideScale;
         if (! d.play)
@@ -200,14 +327,20 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         else if (d.bare || (d.hit && spec.route != 1 && c.trig == model::Trig::Param))
         {
             // The cell's own hit, on an empty step or (PLAY, ADD) a PARAM step: a FULL trigger at the chaos's
-            // velocity. A burst becomes a RETRIGGER CNT lock, as the engine plays it (a lock already there wins).
+            // velocity. Print the generated count and speed together. Manual repeats and locks win.
             c.trig = model::Trig::Full;
             c.velocity = static_cast<std::uint8_t>(std::clamp(d.velocity, 1, 127));
             if (d.burst >= 2 && c.retrig == 0 &&
                 next.lock(s, static_cast<int>(track), model::LockSlot::RetriggerCount) == nullptr)
+            {
                 next.setLock(model::StepLock {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(track),
                                               model::LockSlot::RetriggerCount, static_cast<double>(d.burst),
                                               model::LockChange::Revert});
+                if (d.rollSpeed >= 0 && next.lock(s, static_cast<int>(track), model::LockSlot::RetriggerSpeed) == nullptr)
+                    next.setLock(model::StepLock {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(track),
+                                                  model::LockSlot::RetriggerSpeed, static_cast<double>(d.rollSpeed),
+                                                  model::LockChange::Revert, d.rollShape});
+            }
             ++changed;
             bakeSlide(next, s, static_cast<int>(track), trackOffset, moved);
         }
@@ -220,18 +353,19 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         });
     if (next == now)
         return 0;
-    // The written steps now hold DRIFT's moves, so DRIFT turns off in the same undo step: left on, it would move the
-    // written notes a second time (and a second WRITE STEPS would add it again).
+    // The written steps now hold the timing. Clear the printed depths in the same undo step so they cannot
+    // move the notes again. PATCH still needs its WOGGLE depth to generate its rhythm.
     const bool drifts = settings.drift != 0;
-    const bool group = drifts && ! bus.inGroup();
+    const bool groove = engine::seq::grooves(spec);
+    const bool group = (drifts || groove) && ! bus.inGroup();
     if (group)
         bus.beginGroup("GENERATE TO STEPS");
     commit(bus, at, std::move(next), "GENERATE TO STEPS", edit::Coalesce::No);
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {static_cast<int>(track)});
     if (drifts)
-        bus.execute(std::make_unique<edit::SetParam>(
-            params::ParamId::SeqGenDrift,
-            base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {static_cast<int>(track)}), 0.0,
-            edit::Coalesce::No));
+        bus.execute(std::make_unique<edit::SetParam>(params::ParamId::SeqGenDrift, scope, 0.0, edit::Coalesce::No));
+    if (groove)
+        bus.execute(std::make_unique<edit::SetParam>(params::ParamId::SeqGenWoggle, scope, 0.0, edit::Coalesce::No));
     if (group)
         bus.endGroup();
     return changed;
