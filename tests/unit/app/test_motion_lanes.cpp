@@ -1092,3 +1092,58 @@ TEST_CASE("AUTOMATION: the knob and a new point start at the recorded value unde
     shell.frame(draw, ++now);
     CHECK(volume.locked);
 }
+
+TEST_CASE("AUTOMATION: a PLUGIN track's midi.* locks are its lanes, and orphaned FX locks stay out of the count",
+          "[app][motion-lanes]")
+{
+    // The Discord report: TRACK MENU said "2 PARAMS · 4 STEPS" (midi.note + midi.length on four steps — what
+    // recording pads on a PLUGIN track writes) while AUTOMATION and MOTION both showed nothing: MotionPart's slot
+    // list skipped every midi.* slot off MIDI/AS-1 tracks, so the editor found no lane for them.
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    auto& scene = doc(bus).scenes[0];
+    scene.tracks[0].type = model::TrackType::Plugin;
+    for (int s = 0; s < 4; ++s)
+    {
+        scene.patterns[0].setLock({static_cast<std::uint8_t>(s), 0, model::LockSlot::MidiNote, 60.0 + s});
+        scene.patterns[0].setLock({static_cast<std::uint8_t>(s), 0, model::LockSlot::MidiLength, 1.0});
+    }
+    // An orphaned insert-FX lock (its effect was removed): no slot names it, so it must not inflate the count.
+    scene.patterns[0].setLock({0, 0, model::LockSlot::Fx1P1, 0.5});
+
+    const auto* mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
+    REQUIRE(mv != nullptr);
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiLength)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Fx1P1)));
+    CHECK(mv->stepsMask.count() == 4);
+
+    double now = 1000;
+    const auto textsOf = [&] {
+        gui::DrawList draw;
+        shell.frame(draw, now += 1000);
+        draw.clear();
+        shell.frame(draw, now += 1000);
+        std::vector<std::string> texts;
+        for (const auto& c : draw.commands())
+            if (c.op == gui::DrawCmd::Op::Text)
+                texts.emplace_back(draw.textOf(c));
+        return texts;
+    };
+    const auto hasText = [](const std::vector<std::string>& texts, std::string_view needle) {
+        return std::any_of(texts.begin(), texts.end(),
+                           [&](const std::string& t) { return t.find(needle) != std::string::npos; });
+    };
+
+    REQUIRE(shell.open("track.menu"));
+    const auto menuTexts = textsOf();
+    CHECK(hasText(menuTexts, "2 PARAMS · 4 STEPS"));
+    CHECK_FALSE(hasText(menuTexts, "NO AUTOMATION"));
+
+    REQUIRE(shell.open("track.motion"));
+    const auto motionTexts = textsOf();
+    CHECK_FALSE(hasText(motionTexts, "NO AUTOMATION ON THIS TRACK"));
+    CHECK(hasText(motionTexts, "NOTE"));
+    CHECK(hasText(motionTexts, "LENGTH"));
+}

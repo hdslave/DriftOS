@@ -2263,3 +2263,34 @@ TEST_CASE("live take: INPUT MONITOR starts OFF; with LIVE SAMPLING open the inpu
     REQUIRE(rig.cmd("sampling.screen", 0));
     REQUIRE(rig.cmd("live.screen", 0));
 }
+
+TEST_CASE("live take: a discarded recording's number is reused, and a new project restarts the numbers",
+          "[file-workflows]")
+{
+    // The Discord report: three recordings, discard them all, and the next take is still 004 — the per-slot
+    // number cache survived DISCARD and the project change, only the on-disk probe moved on.
+    const auto lib = scratch("counter");
+    Rig r(lib);
+    REQUIRE(r.cmd("sampling.screen", 1));
+    const auto rec = lib / "Recordings" / "REC S01 T02 001.wav";
+    const auto nameOf = [&](int t) {
+        const auto id = r.track(0, t).playback.sample;
+        const auto* ref = r.bus().project().sample(id);
+        REQUIRE(ref != nullptr);
+        return fs::path(ref->path).filename().string();
+    };
+
+    r.sampleTake(0, 1);
+    CHECK(nameOf(1) == "REC S01 T02 001.wav");
+    REQUIRE(r.cmd("sampling.discard", 1, 0));
+    REQUIRE_FALSE(fs::exists(rec));
+    r.sampleTake(0, 1); // the discarded number comes back
+    CHECK(nameOf(1) == "REC S01 T02 001.wav");
+    REQUIRE(r.cmd("sampling.keep", 1, 0)); // kept on disk: the number stays taken
+
+    // A new project restarts the cache, but kept takes on disk are still skipped (shared Recordings/ folder).
+    static_cast<void>(r.bus().replaceProject(model::newProject()));
+    r.bus().flush();
+    r.sampleTake(0, 1);
+    CHECK(nameOf(1) == "REC S01 T02 002.wav");
+}

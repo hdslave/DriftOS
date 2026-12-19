@@ -41,6 +41,13 @@ bool midiType(model::TrackType t) noexcept
     return t == model::TrackType::Midi || t == model::TrackType::As1;
 }
 
+// Tracks whose notes are MIDI-style notes (Midi / AS-1 / PLUGIN): their midi.* lock slots (NOTE, LENGTH, …) are
+// real lanes. A PLUGIN track still carries insert FX, so it is not a "midi type" above (which hides FX slots).
+bool noteType(model::TrackType t) noexcept
+{
+    return midiType(t) || t == model::TrackType::Plugin;
+}
+
 int lockSlotOfParam(std::string_view key) noexcept
 {
     const auto* spec = params::find(key);
@@ -129,6 +136,7 @@ struct MotionPart
                         view.recordedSteps[static_cast<int>(point.position)] = true;
         }
         const bool midi = midiType(track.type);
+        const bool notes = noteType(track.type);
         const bool grain = track.playback.stretch == model::StretchMode::Grain;
         const bool wave = track.playback.stretch == model::StretchMode::Wave;
         for (int s = 0; s < model::kLockSlotCount; ++s)
@@ -154,7 +162,7 @@ struct MotionPart
             const bool midiKey = spec->key.substr(0, 5) == "midi.";
             const bool chordNote = s >= static_cast<int>(model::LockSlot::Note2) &&
                                    s <= static_cast<int>(model::LockSlot::Note4);
-            if (midiKey != midi || (chordNote && track.usesAs1()))
+            if (midiKey != notes || (chordNote && track.usesAs1()))
                 continue;
             if (spec->group == "GRAIN" && ! grain && ! view.lane(s) && ! view.isRecorded(s)) // GRAIN knobs: on GRAIN tracks (or recorded)
                 continue;
@@ -170,6 +178,33 @@ struct MotionPart
         view.added = added;
         view.addedHi = addedHi;
         view.slots = slots;
+        // The overview counts only the slots this track can show (MotionView::slots), so it can never report
+        // automation the editors do not list (a PLUGIN track's midi.* locks, orphaned FX locks): mask the raw
+        // lock bits down to the visible ones, and the step mask to steps holding a visible lock.
+        {
+            std::uint64_t keep = 0, keepHi = 0;
+            for (const auto& ms : slots)
+            {
+                constexpr int kWord = gui::screens::MotionView::kSlotBits / 2;
+                if (ms.slot < kWord)
+                    keep |= std::uint64_t {1} << ms.slot;
+                else
+                    keepHi |= std::uint64_t {1} << (ms.slot - kWord);
+            }
+            view.lanes &= keep;
+            view.lanesHi &= keepHi;
+            base::StepMask visibleSteps;
+            const int visibleLen = std::min(sh.maxSteps(), base::kStepsPerPattern);
+            for (const auto& lock : pat.locks)
+            {
+                if (lock.track != static_cast<unsigned>(t) || lock.step >= visibleLen)
+                    continue;
+                const int s = static_cast<int>(lock.slot);
+                if (gui::screens::MotionView::bit(keep, keepHi, s))
+                    visibleSteps[lock.step] = true;
+            }
+            view.stepsMask = visibleSteps;
+        }
         view.playStep = sh.playStep(view.length);
         return &view;
     }

@@ -142,6 +142,7 @@ public:
     std::int64_t position() const noexcept;        // main voice frame, −1 when idle (PLY-045)
     float playPosition() const noexcept;           // position / sample frames (0–1), −1 when idle (PlayheadFeed)
     const SampleBuffer* sample() const noexcept { return sample_; }
+    const PlaybackParams& note() const noexcept { return note_; } // the sounding note's params (with its locks)
     const ResynthStage& resynth() const noexcept { return resynth_; } // the GRAIN / WAVE note (waveform marks)
     int fadeFrames() const noexcept { return fadeFrames_; } // 2 ms at the engine rate
 

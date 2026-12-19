@@ -1346,7 +1346,7 @@ void Sequencer::onLiveRelease(const notes::NoteEvent& e) noexcept
             ev.kind = EngineEvent::Kind::RecordedLength;
             ev.track = k.track;
             ev.step = k.step;
-            ev.origin = k.origin; // a MIDI IN key's, or a pad's (the recorder keeps it on a PLUGIN track)
+            ev.origin = k.origin; // a MIDI IN key's, or a pad's (the recorder sets the step's LENGTH from it)
             ev.scene = k.scene;
             ev.pattern = k.pattern;
             const double released = p0_ + (e.frame + e.recordFrames) * ppf_;

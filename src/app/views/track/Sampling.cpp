@@ -536,6 +536,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         selectionScene = -1;
         takes.clear();
+        lastNumber.fill(0); // a new project restarts its recording numbers (kept takes on disk are still skipped)
         projectResetPending = installed;
         resetProjectIfNeeded();
         for (int t = 0; t < base::kTracks; ++t)
@@ -662,6 +663,19 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto tempo = file.string() + ".dat";
         if (fs::is_regular_file(fs::symlink_status(tempo, ec)))
             fs::remove(tempo, ec);
+    }
+    // A deleted recording resets its slot's number cache, so the discarded number can be reused (a discarded
+    // 001 is 001 again, not 004 for the rest of the session). Message thread only, where the cache lives; the
+    // worker-side cleanups above stay bare filesystem deletes (their names are LIVE OVERDUB stems, never REC).
+    void rewindNumber(const fs::path& file)
+    {
+        if (file.parent_path() != recordings())
+            return;
+        int scene = 0, track = 0;
+        if (std::sscanf(file.filename().string().c_str(), "REC S%d T%d ", &scene, &track) != 2 ||
+            scene < 1 || scene > base::kScenes || track < 1 || track > base::kTracks)
+            return;
+        lastNumber[static_cast<std::size_t>((scene - 1) * base::kTracks + (track - 1))] = 0;
     }
     // `frames` frames from `fetch(at, n, l, r)` (false = lost) → a 16-bit WAV of `channels` (1: the left side) at
     // `file`, staged privately and published only if the name is still free.
@@ -2336,6 +2350,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             if (sh.ctx.samples)
                 sh.ctx.samples->pool().moved(take.file, {});
             removeTake(take.file);
+            rewindNumber(take.file);
         }
         if (take.live && liveSlots[static_cast<std::size_t>(take.track)].scene == take.scene)
         {

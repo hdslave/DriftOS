@@ -1199,7 +1199,7 @@ TEST_CASE("MIDI IN keys on a PLUGIN track are recorded as the step's chord, loud
     CHECK(lockOf(bus, 2, 4, LockSlot::MidiNote) == nullptr);
 }
 
-TEST_CASE("A pad's hold sets its step's LENGTH on a PLUGIN track only: the longest hold in the pass, in quarter steps",
+TEST_CASE("A pad's hold sets its step's LENGTH on a note track: the longest hold in the pass, in quarter steps",
           "[midi-in-tracks]")
 {
     using model::LockSlot;
@@ -1237,9 +1237,9 @@ TEST_CASE("A pad's hold sets its step's LENGTH on a PLUGIN track only: the longe
     CHECK(rec.onEvent(lifted(2, 8, 2.0f), 0, 0)); // no pad was recorded there: nothing
     CHECK(lockOf(bus, 2, 8, LockSlot::MidiLength) == nullptr);
 
-    REQUIRE(rec.onEvent(pad(3, 4, 90), 0, 0)); // a MIDI track: its pad steps keep the track's LENGTH, as before
+    REQUIRE(rec.onEvent(pad(3, 4, 90), 0, 0)); // a MIDI track: its pad's release sets LENGTH too (issue #64)
     CHECK(rec.onEvent(lifted(3, 4, 2.0f), 0, 0));
-    CHECK(lockOf(bus, 3, 4, LockSlot::MidiLength) == nullptr);
+    CHECK(lockValue(bus, 3, 4, LockSlot::MidiLength) == 2.0);
     REQUIRE(rec.onEvent(pad(0, 4, 90), 0, 0)); // a SAMPLE track has no LENGTH
     CHECK(rec.onEvent(lifted(0, 4, 2.0f), 0, 0));
     CHECK(lockOf(bus, 0, 4, LockSlot::MidiLength) == nullptr);
@@ -1317,7 +1317,7 @@ TEST_CASE("SCALE pads on a MIDI track: the pads of one step are its chord", "[mi
     scene.tracks[2].type = model::TrackType::Midi;
     scene.tracks[2].midi.notes[0] = 48; // NOTE
     scene.tracks[2].seq.transpose = 2;  // playback adds it to the step, so it is taken off
-    scene.patterns[0].setLock({4, 2, LockSlot::MidiLength, 8.0}); // a pad keeps the step's LENGTH
+    scene.patterns[0].setLock({4, 2, LockSlot::MidiLength, 8.0}); // kept until a pad of this take lifts (issue #64)
     scene.patterns[0].setLock({4, 2, LockSlot::Note4, 9.0});      // the take's chord replaces the old one
     edit::CommandBus bus(std::move(project));
     domain::Recorder rec(bus);
@@ -1350,6 +1350,14 @@ TEST_CASE("SCALE pads on a MIDI track: the pads of one step are its chord", "[mi
     CHECK(lockOf(bus, 2, 12, LockSlot::Note2) == nullptr);
     CHECK(lockOf(bus, 2, 12, LockSlot::Note3) == nullptr);
     CHECK(lockOf(bus, 2, 12, LockSlot::Note4) == nullptr);
+
+    // The chord's pads lifted (issue #64): the longest hold on step 5 sets its LENGTH.
+    auto release = released(2, 4, 1.6f);
+    release.origin = engine::EngineEvent::kOriginLive;
+    REQUIRE(rec.onEvent(release, 0, 0));
+    release.amount = 2.2f;
+    REQUIRE(rec.onEvent(release, 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 2.25); // the longest hold, in quarter steps
 
     // A pad in PLAY mode (not pitched) is the step alone, as before.
     REQUIRE(rec.onEvent(hit(2, 14, 70), 0, 0));

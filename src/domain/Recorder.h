@@ -21,13 +21,13 @@
 //   SCALE pads    (pitched; a pad or the strip's REPEAT) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
 //                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
 //                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when
-//                 that is OFF, as the step does), the step's LENGTH stays, and a pad alone on its step leaves NOTE2–4
+//                 that is OFF, as the step does), the step's LENGTH stays until the pad lifts (issue #64: a pad's
+//                 release sets LENGTH as a key's does), and a pad alone on its step leaves NOTE2–4
 //                 unlocked (it sounded the track's NOTE2–4 too; a DRUM MAP pad sounded its drum note alone: OFF).
-//   pads on a     (origin kOriginLive) a pad recorded on a PLUGIN track sets its step's LENGTH the same way: the
-//   PLUGIN track  longest hold on the step in the pass, so the step sounds as long as the pad was held (a plug-in's
-//                 slow attack makes that its loudness too). Until the release, and for a pad held past the pass's end,
-//                 the step keeps the LENGTH it had. Sample tracks have no LENGTH; MIDI / AS-1 pad steps keep theirs as
-//                 before.
+//   pads          (origin kOriginLive) a pad recorded on a note track (MIDI / AS-1 / PLUGIN) sets its step's LENGTH
+//                 the same way: the longest hold on the step in the pass, so the step sounds as long as the pad was
+//                 held (a plug-in's slow attack makes that its loudness too). Until the release, and for a pad held
+//                 past the pass's end, the step keeps the LENGTH it had. Sample tracks have no LENGTH.
 //
 // MOTION RECORD moves (ported from tristantinus's SP-16 APP, its own design): a parameter moved while REC + PLAY (a
 // knob, a controller, the touch strip) is one move of its track and parameter while it goes on: until kMotionHoldMs
@@ -213,7 +213,7 @@ private:
         float length = 0.0f; // steps, the longest key's hold so far (0 = none released yet)
     };
     std::map<StepKey, Chord> chords_;
-    // The steps this pass recorded a pad on, on a PLUGIN track: the longest hold so far, in steps (0 = none released).
+    // The steps this pass recorded a pad on, on a note track: the longest hold so far, in steps (0 = none released).
     std::map<StepKey, float> padHolds_;
     bool offLaneOn_ = true; // REC INTO OFF LANE: TURN ON
     int maxSteps_ = base::kStepsPerPattern; // BAR MODE
