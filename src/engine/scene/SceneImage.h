@@ -83,6 +83,7 @@ struct TrackImage
 struct SceneImage
 {
     std::uint8_t scene = 0;
+    bool stockMidiGateTiming = false;
     float bpm = 0.0f; // 0 = the scene has no BPM (the project's)
     std::array<TrackImage, base::kTracks> tracks {};
     std::array<std::uint8_t, base::kPatterns> patternLength {};
