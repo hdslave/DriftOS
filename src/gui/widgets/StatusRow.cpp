@@ -100,8 +100,15 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         x += (ctx.measure ? ctx.measure(kCrumb, divider) : 5.0f) + kGap;
     }
 
-    // Indicators, right to left: PLAY, REC, OUT, IN, then SYNC.
+    const auto width = [&ctx](std::string_view s)
+    { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 8.0f * static_cast<float>(s.size()); };
     float ix = p.noir ? layout::canvasW - margin : layout::indicatorsRight;
+    if (! model_.wallClock.empty())
+    {
+        dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Caption, p.text1, model_.wallClock);
+        ix -= width(model_.wallClock.size() > 5 ? "12:00 PM" : "00:00") + tk::space[4];
+    }
+    // Indicators, right to left: PLAY, REC, OUT, IN, then SYNC.
     const auto idle = p.noir ? p.border : p.text3;
     const double now = ctx.nowMs;
     dl.text(ix, cy, Align::Right, TextStyleId::Label, model_.playing ? p.play : idle, "\xE2\x96\xB6"); // ▶
@@ -123,8 +130,6 @@ void StatusRow::build(DrawList& dl, const UiContext& ctx) const
         ix -= layout::indicatorPitch;
     }
     // Reserve fixed fields for DSP usage and CPU temperature.
-    const auto width = [&ctx](std::string_view s)
-    { return ctx.measure ? ctx.measure(TextStyleId::Caption, s) : 8.0f * static_cast<float>(s.size()); };
     if (! model_.cpuTemp.empty())
     {
         const float field = width("100\xC2\xB0" "C");
