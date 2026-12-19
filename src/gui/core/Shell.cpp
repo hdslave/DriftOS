@@ -696,10 +696,12 @@ void Shell::updateFrameModels(double nowMs)
                     showDsp && dspHigh_,
                     state_.padMuteView,
                     muteModeSummary(),
+                    state_.wallClock.view(),
                     state_.cpuTemp.view(),
                     s.alignToPads,
                     {drawnStrip_.owners.data(), static_cast<std::size_t>(drawnStrip_.count)}});
     drawnPadMuteView_ = state_.padMuteView;
+    drawnWallClock_.set(state_.wallClock.view());
     drawnCpuTemp_.set(state_.cpuTemp.view());
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
@@ -1002,7 +1004,7 @@ bool Shell::dirty(double nowMs, std::optional<TextScrollTick> scrollTick) const
     }
     if (changedSinceFrame_ || nowMs - screenSinceMs_ < tk::motionSlowMs + 20 || strip_.dirty(nowMs) ||
         contextBar_.dirty(nowMs) || statusRow_.dirty(nowMs) || state_.padMuteView != drawnPadMuteView_ ||
-        state_.cpuTemp.view() != drawnCpuTemp_.view())
+        state_.cpuTemp.view() != drawnCpuTemp_.view() || state_.wallClock.view() != drawnWallClock_.view())
         return true;
     if (const auto strip = touchStrip(); strip.count != drawnStrip_.count || strip.owners != drawnStrip_.owners)
         return true;

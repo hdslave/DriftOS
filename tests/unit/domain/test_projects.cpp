@@ -11,6 +11,7 @@
 #include "base/os/File.h"
 #include "base/os/Process.h"
 
+#include <chrono>
 #include <filesystem>
 #include <span>
 #include <thread>
@@ -99,6 +100,26 @@ TEST_CASE("projects: modification time texts")
     CHECK(modifiedText(now - 24 * 3600, now).rfind("Yesterday ", 0) == 0);
     const auto old = modifiedText(now - 30 * 24 * 3600, now);
     CHECK(old.size() == 11); // "18 Nov 2026"
+    const std::int64_t utcMidnight = (now / 86400) * 86400;
+    const auto justBefore = utcMidnight - 60, justAfter = utcMidnight + 60;
+    CHECK(modifiedText(justBefore, justAfter, 0) == "Yesterday 23:59");
+    CHECK(modifiedText(justBefore, justAfter, 60) == "Today 00:59");
+}
+
+TEST_CASE("projects: OPEN reads the manifest's save timestamp", "[wall-clock]")
+{
+    using namespace std::chrono;
+    const auto dir = scratch("save-date");
+    const auto bundle = bundleFor(dir, "Song");
+    const auto before = floor<seconds>(system_clock::now()).time_since_epoch().count();
+    REQUIRE(services::store::saveBundle(*model::newProject(), bundle));
+    const auto saved = find(dir, "Song");
+    REQUIRE(saved);
+    CHECK(saved->modifiedSeconds >= before);
+    CHECK(saved->modifiedSeconds <= floor<seconds>(system_clock::now()).time_since_epoch().count());
+    REQUIRE(services::store::openBundle(bundle));
+    REQUIRE(find(dir, "Song"));
+    CHECK(find(dir, "Song")->modifiedSeconds == saved->modifiedSeconds);
 }
 
 

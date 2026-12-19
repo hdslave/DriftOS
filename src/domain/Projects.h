@@ -79,5 +79,6 @@ std::vector<StockFile> stockFiles(const std::filesystem::path& root);
 std::optional<std::filesystem::path> stockSourceOf(const V1Bundle& v1, const std::vector<StockFile>& files);
 
 // Display text of a modification time against `now` (local time): "Today 14:12", "Yesterday 22:40", "18 Nov 2026".
-std::string modifiedText(std::int64_t whenSeconds, std::int64_t nowSeconds);
+std::string modifiedText(std::int64_t whenSeconds, std::int64_t nowSeconds,
+                         std::optional<int> utcOffsetMinutes = std::nullopt);
 } // namespace domain::projects
