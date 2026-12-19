@@ -58,6 +58,7 @@ std::string stockSaveMessage(const domain::packages::Saved& saved)
 namespace fs = std::filesystem;
 namespace pj = domain::projects;
 namespace sp = services::interop::sp16;
+using gui::screens::PackageTarget;
 using gui::screens::ProjectEntry;
 using gui::screens::ProjectSort;
 using gui::screens::SaveTarget;
@@ -278,18 +279,75 @@ public:
                               std::move(volume));
     }
 
-    void savePackage(const std::string& name, std::function<void(bool, std::string)> done) override
+    bool wouldReplaceUsbPackage(std::string_view name) override
+    {
+        if (const auto usb = usbTarget())
+        {
+            std::error_code ec;
+            return fs::exists(usb->folder.parent_path() / (std::string(name) + std::string(sp::kPackageExtension)), ec);
+        }
+        return false;
+    }
+
+    void savePackage(const std::string& name, std::function<void(bool, std::string)> done,
+                     PackageTarget target) override
     {
         if (auto why = fileBusy(); ! why.empty())
             return done(false, std::move(why));
+        if (auto why = validateName(name); ! why.empty())
+            return done(false, why);
+        std::optional<UsbProjects> usb;
+        if (target != PackageTarget::Projects)
+        {
+            usb = usbTarget();
+            if (! usb)
+                return done(false, usbChoice_ ? "The selected USB stick is no longer available"
+                                              : "No USB stick: insert one to save to it");
+            if (usb->readOnly)
+                return done(false, "The USB stick is read-only");
+        }
         if (samples_ != nullptr)
             doc_.setFileEditInProgress(true);
-        auto pack = [name, folder = doc_.projectsDir(), bundle = doc_.bundle(), roots = sampleRoots()](
-                        const model::Project& project) {
-            return domain::packages::savePackage(
-                project, name, folder,
+        auto pack = [name, target, usb, folder = doc_.projectsDir(), bundle = doc_.bundle(), roots = sampleRoots()](
+                        const model::Project& project) -> base::Result<domain::packages::Saved> {
+            auto output = folder;
+            std::optional<base::os::OpenDirectory> directory;
+            std::optional<base::os::FolderLock> lock;
+            if (usb)
+            {
+                auto mounted = base::os::OpenDirectory::open(usb->folder.parent_path().string());
+                if (! mounted || mounted->identity() != usb->identity)
+                    return base::Result<domain::packages::Saved>::failure("The selected USB stick is no longer available");
+                output = mounted->path();
+                directory = std::move(mounted).value(); // the write stays on this mount if the path changes
+                // Serialize writers that share the same staging name. Check after taking the lock.
+                auto acquired = base::os::FolderLock::acquire(output.string());
+                if (! acquired)
+                    return acquired.error();
+                lock.emplace(std::move(acquired).value());
+                if (target == PackageTarget::Usb)
+                {
+                    std::error_code ec;
+                    if (fs::exists(output / (name + std::string(sp::kPackageExtension)), ec))
+                        return base::Result<domain::packages::Saved>::failure("A package with this name is already on the stick");
+                    if (ec)
+                        return base::Result<domain::packages::Saved>::failure("Cannot check the package on the stick");
+                }
+            }
+            auto saved = domain::packages::savePackage(
+                project, name, output,
                 [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); },
                 bundle);
+            if (saved && usb)
+            {
+                // The package data has been synced. Persist the rename before reporting that it is safe to leave.
+                if (auto synced = base::os::syncDirectory(output.string()); ! synced)
+                    return synced.error();
+                const auto mounted = base::os::OpenDirectory::open(usb->folder.parent_path().string());
+                if (! mounted || mounted->identity() != usb->identity)
+                    return base::Result<domain::packages::Saved>::failure("The selected USB stick is no longer available");
+            }
+            return saved;
         };
         auto report = [done = std::move(done)](const base::Result<domain::packages::Saved>& result) {
             done(result.ok(), result ? stockSaveMessage(result.value()) : result.error().message);
