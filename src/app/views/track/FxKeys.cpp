@@ -38,6 +38,16 @@ int formatKnob(const void* ctx, float v, char* buf, int size) noexcept
     return fx::format(e.def->family, v, false, buf, size);
 }
 
+// The live coarse step of a time knob (fx::coarseMultiplier at the CURRENT value), as a fraction of the range.
+// The entry's own grid: the sync form's grid is not the free grid, and the free DUCKER grids differ per param.
+float liveCoarse(const void* ctx, float v) noexcept
+{
+    const auto& e = *static_cast<const Entry*>(ctx);
+    const fx::Grid g = e.div ? (e.def->sync.span() > 0 ? e.def->sync : fx::syncGrid(e.def->family)) : e.def->free;
+    const float span = static_cast<float>(g.span() > 0 ? g.span() : 1);
+    return static_cast<float>(fx::coarseMultiplier(g, e.def->family, v, e.div, false)) / span;
+}
+
 int formatOption(const void* ctx, float v, char* buf, int size) noexcept
 {
     const auto& e = *static_cast<const Entry*>(ctx);
@@ -97,6 +107,8 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.spec.bipolar = d.bipolar && ! e.div;
                     e.spec.coarseStep =
                         static_cast<float>(fx::coarseMultiplier(g, d.family, e.defaultValue, e.div, false)) / span;
+                    if (! e.div && fx::coarseIsLive(d.family))
+                        e.spec.coarseFor = &liveCoarse; // time knobs re-size the step from the current value
                     e.spec.fineStep = 1.0f / span;
                     e.spec.format = &formatKnob;
                     auto [it, fresh] = entries_.emplace(head + std::string(d.key) + (div ? ".div" : ""), e);

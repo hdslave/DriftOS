@@ -839,6 +839,39 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
     }
 }
 
+TEST_CASE("track area: the Ducker ATTACK knob steps 1 ms at its default and grows with the value", "[app][track][ducker][knobs]")
+{
+    // The coarse step is live (FX-064): sized by the current value, not frozen at the default. At the 30 ms
+    // attack default one detent is 1 ms (was 10 ms); below 10 ms it is 0.5 ms; at 100 ms and above, 10 ms.
+    edit::CommandBus bus;
+    app::GuiHost host {bus, nullptr, ""};
+    auto& shell = host.shell();
+    constexpr int scene = 0, track = 0;
+    REQUIRE(domain::selectFxType(bus, 0, scene, track, model::EffectType::Ducker));
+    REQUIRE(shell.open("track.fx1"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    const auto scope = shell.state().trackScope();
+    auto& values = shell.values(); // non-const: the test sets values to stage the tiers
+    const auto* attack = values.spec("fx1.ducker.attack");
+    const auto* release = values.spec("fx1.ducker.release");
+    REQUIRE(attack != nullptr);
+    REQUIRE(release != nullptr);
+    REQUIRE(attack->coarseFor != nullptr);
+    REQUIRE(release->coarseFor != nullptr);
+    const float a0 = values.get("fx1.ducker.attack", scope); // the 30 ms default
+    CHECK(a0 == Catch::Approx(0.03f));
+    CHECK(attack->step(a0, 1, false) == Catch::Approx(a0 + 0.001f)); // 1 ms, not 10 ms
+    CHECK(attack->step(a0, 1, true) == Catch::Approx(a0 + 0.0001f));  // SHIFT: one 0.1 ms grid step
+    values.set("fx1.ducker.attack", scope, 0.005f);                   // 5 ms
+    CHECK(attack->step(values.get("fx1.ducker.attack", scope), 1, false) == Catch::Approx(0.0055f)); // 0.5 ms
+    values.set("fx1.ducker.attack", scope, 0.5f);                     // 500 ms
+    CHECK(attack->step(values.get("fx1.ducker.attack", scope), 1, false) == Catch::Approx(0.51f));    // 10 ms
+    values.set("fx1.ducker.attack", scope, 0.03f);
+    const float r0 = values.get("fx1.ducker.release", scope); // the 300 ms default
+    CHECK(release->step(r0, 1, false) == Catch::Approx(r0 + 10.0f / 8000.0f)); // 10 ms a detent
+}
+
 TEST_CASE("track area: every effect option list opens and selects by touch and rotary", "[app][track][fx-lists]")
 {
     using enum base::FxSlot;
