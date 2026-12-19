@@ -28,6 +28,8 @@ class PianoKeyboard
 {
 public:
     static constexpr RectF kKeys {16, 152, 1248, 336}, kOverview {80, 518, 1120, 76};
+    static constexpr int kOctaves = 10, kLastWindow = kOctaves - 2;
+    static constexpr float kOverviewOctave = kOverview.w / kOctaves;
     static void draw(DrawList&, const UiContext&, const PianoKeyboardModel&);
     // The MIDI note of a white or black key at canvas (x, y) in the two bands, −1 = none.
     static int noteAt(const PianoKeyboardModel&, float x, float y) noexcept;
