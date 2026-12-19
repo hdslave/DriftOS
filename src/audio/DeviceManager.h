@@ -167,7 +167,7 @@ private:
     std::uint64_t usbMask_ = 0;
     std::uint16_t usbDirectAssignments_ = 0;
     std::map<std::string, Entry> devices_;
-    std::map<std::string, double> ppm_; // DRIFT of each device as last seen (the seed for a re-plug)
+    std::map<std::string, double> ppm_; // last locked, unpinned DRIFT of each device
     std::vector<DeviceEvent> events_;
     std::uint64_t lastChange_ = ~std::uint64_t {0};
     std::int64_t lastReconcileNs_ = 0;

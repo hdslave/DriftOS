@@ -8,6 +8,7 @@
 
 #include "gui/core/ScreenSpec.h"
 #include "gui/core/Widget.h"
+#include "gui/widgets/NoirNumber.h"
 
 #include <string_view>
 
@@ -43,6 +44,7 @@ struct ContextBarModel
     // The screen's ScreenSpec::alignToPads: slot A starts at the body's left edge.
     bool alignToPads = false;
     bool evenMenuKeys = false; // NOIR gives the four menu readouts equal width, including their touch regions.
+    bool animateNumbers = false;
 };
 
 class ContextBar final : public Widget
@@ -80,10 +82,13 @@ public:
     const ContextBarModel& model() const noexcept { return model_; }
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
+    bool dirty(double) const override;
     // Canvas coordinates use the same key bounds as build().
     Item hit(float x, float y) const noexcept;
 
 private:
     ContextBarModel model_;
+    mutable std::array<noir::Number, 2> tempo_, scene_;
+    mutable noir::Number position_, track_;
 };
 } // namespace gui

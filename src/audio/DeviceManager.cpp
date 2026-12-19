@@ -1,6 +1,7 @@
 #include "audio/DeviceManager.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace audio
@@ -239,8 +240,11 @@ void DeviceManager::beginRetire(Entry& e)
 {
     if (e.bridge == nullptr || e.detached)
         return;
-    if (e.worked) // the seed of a re-plug: only from a bridge that ran
-        ppm_[e.info.id] = e.bridge->stats().ppm;
+    // Streaming can precede lock by several seconds. A short or faulty connection must
+    // not replace the last good clock estimate with an acquisition transient.
+    const auto clock = e.bridge->stats();
+    if (e.worked && clock.locked && ! clock.pinned && std::isfinite(clock.ppm))
+        ppm_[e.info.id] = clock.ppm;
     master_set_.detach(e.bridge.get());
     e.detached = true;
     e.detachedAt = master_set_.masterPeriods();

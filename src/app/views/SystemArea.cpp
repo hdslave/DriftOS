@@ -18,7 +18,6 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/MidiHost.h"
-#include "app/SampleHost.h"
 #include "app/SettingsValues.h"
 #include "app/StripLive.h"
 #include "app/TemperatureReadout.h"
@@ -51,6 +50,7 @@
 #include "model/RibbonLaw.h"
 #include "params/MidiFxTarget.h"
 #include "params/Params.h"
+#include "services/library/Workers.h"
 
 #include <algorithm>
 #include <array>
@@ -165,7 +165,10 @@ class SystemArea
 public:
     explicit SystemArea(AppContext& c)
         : ctx_(c), temperature_(c.platform ? &c.platform->sensors() : nullptr),
-          clock_(c.platform ? &c.platform->clock() : nullptr, c.settings, c.samples ? &c.samples->workers() : nullptr)
+          clockWorkers_(c.platform && c.platform->clock().canSetWall()
+                            ? std::make_unique<services::library::Workers>(c.platform->threadMap(), 1)
+                            : nullptr),
+          clock_(c.platform ? &c.platform->clock() : nullptr, c.settings, clockWorkers_.get())
     {
         utility_.unitAudio = c.platform != nullptr && c.platform->id() == "imx6";
         utility_.audioOverrides = c.audioOverrides;
@@ -758,6 +761,7 @@ private:
 
     AppContext& ctx_;
     TemperatureReadout temperature_;
+    std::unique_ptr<services::library::Workers> clockWorkers_;
     WallClock clock_;
     utility::UtilityView utility_;
     gui::popups::InputSourcesView inputs_;
