@@ -92,8 +92,14 @@ void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool revers
         return entry.location.empty() ? std::string_view("USB") : std::string_view(entry.location);
     };
     std::sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
-        if (sort == ProjectSort::Modified && a.modifiedKey != b.modifiedKey)
-            return reverse ? a.modifiedKey < b.modifiedKey : a.modifiedKey > b.modifiedKey;
+        if (sort == ProjectSort::Sequence && a.sequence != b.sequence)
+            return a.sequence > b.sequence;
+        if (sort == ProjectSort::Size && a.bytes != b.bytes)
+        {
+            if (! a.bytes || ! b.bytes)
+                return a.bytes.has_value();
+            return reverse ? a.bytes > b.bytes : a.bytes < b.bytes;
+        }
         if (sort == ProjectSort::Scenes && a.scenes != b.scenes)
             return reverse ? a.scenes < b.scenes : a.scenes > b.scenes;
         if (sort == ProjectSort::Location)

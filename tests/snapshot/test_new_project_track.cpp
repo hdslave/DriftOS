@@ -241,7 +241,7 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     for (int i = 1; i <= 12; ++i)
     {
         auto name = "Set " + std::to_string(i);
-        source.entries.push_back({name, "Today", i, 13 - i, false, {}, "/" + name});
+        source.entries.push_back({name, static_cast<std::uintmax_t>(i * 50), i, 13 - i, false, {}, "/" + name});
     }
     REQUIRE(fx.shell->open("project.open"));
     fx.settle();
@@ -257,6 +257,9 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
         return false;
     };
     REQUIRE(shows("Set 12"));
+    CHECK(shows("600 B"));
+    CHECK(shows("TIME"));
+    CHECK_FALSE(shows("MODIFIED"));
     CHECK_FALSE(shows("Set 1"));
     touch(fx, 380, 270, gui::touch::kDown);
     touch(fx, 680, 270, gui::touch::kDrag);
@@ -276,9 +279,13 @@ TEST_CASE("Project table sorts in place, scrolls without opening and keeps the s
     tap(180, 224); // Z-A
     CHECK(shows("Set 12"));
     CHECK_FALSE(shows("Set 2"));
+    tap(765, 224); // smallest first, follow Set 12 down to the end
+    CHECK(shows("Set 12"));
+    CHECK(shows("600 B"));
+    CHECK_FALSE(shows("Set 2"));
     tap(980, 224);
     tap(1150, 224);
-    tap(765, 224); // restore newest first
+    tap(765, 175); // restore file order
     CHECK(source.scans == 1);
     tap(950, 178);
     CHECK(source.scans == 2);

@@ -108,7 +108,7 @@ ColumnSpec column(std::string_view label, ColumnSpec::Kind kind, float maxValue,
 }
 const std::array<ColumnSpec, kSettings> kColumns = {{
     column("FILTER TYPE", ColumnSpec::Kind::Enum, 1, &formatFilter),
-    column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Oldest), &formatSort),
+    column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Sequence), &formatSort),
     column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatOffOn),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
     column("LOAD TO", ColumnSpec::Kind::Enum, 2, &formatLoadTo),

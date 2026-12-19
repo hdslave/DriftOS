@@ -10,7 +10,7 @@
 //     (CANCEL · SAVE · SAVE TO USB), CREATE NEW (warns first when dirty, UID-856), SAVE AS PACKAGE, RENAME.
 //   - SAVE of a saved project asks OVERWRITE?, then a blocking Progress and a Toast; the list stays (UID-857). SAVE AS
 //     onto an existing name asks REPLACE (destructive).
-//   - OPEN PROJECT / DELETE PROJECT: a table NAME · MODIFIED · SCENES · LOCATION (USB badge for external projects, the
+//   - OPEN PROJECT / DELETE PROJECT: a table NAME · SIZE · SCENES · LOCATION (USB badge for external projects, the
 //     open project in accent with `✓ open`; tap a column heading to sort or reverse, UID-853); push asks first (OPEN:
 //     "Open …?" + unsaved warning; DELETE: destructive, the open project disabled); SHIFT + push opens the project
 //     actions list OPEN · RENAME… · DUPLICATE · DELETE… (UID-861; SHOW IN FINDER is host-only, not listed here).
@@ -62,7 +62,7 @@ constexpr const char* kHint = "1\xE2\x80\x93"
 struct Memory
 {
     int lastRow = 0;
-    ProjectSort sort = ProjectSort::Modified;
+    ProjectSort sort = ProjectSort::Sequence;
     bool reverse = false;
 };
 Memory& memory()
@@ -494,6 +494,7 @@ public:
     static constexpr int kVisible = 8;
     static constexpr RectF kActions {1080, 152, 184, 48};
     static constexpr RectF kCancelScan {528, 482, 224, 64};
+    static constexpr RectF kTimeOrder {704, 152, 184, 48};
     static constexpr RectF kRefresh {896, 152, 176, 48};
     // `importing`: IMPORT SCENE's chooser of scene files (.scn) instead of the projects.
     ProjectTable(const BodyArgs& a, bool deleting, bool importing = false)
@@ -537,15 +538,10 @@ public:
     {
         const auto& p = ctx.palette;
         projectSource(shell_).poll(); // a running load's progress → its Progress popup
-        const bool byName = memory().sort == ProjectSort::Name;
         const auto order = memory().sort;
         const bool reverse = memory().reverse;
-        const char* direction = order == ProjectSort::Modified ? (reverse ? "oldest first" : "newest first")
-                              : order == ProjectSort::Scenes ? (reverse ? "fewest scenes" : "most scenes")
-                              : order == ProjectSort::Location ? (reverse ? "location Z-A" : "location A-Z")
-                              : reverse ? "name Z-A" : "name A-Z";
-        summary_.format("%d %s%s · %s", static_cast<int>(rows_.size()), importing_ ? "scene file" : "project",
-                        rows_.size() == 1 ? "" : "s", direction);
+        summary_.format("%d %s%s", static_cast<int>(rows_.size()), importing_ ? "scene file" : "project",
+                        rows_.size() == 1 ? "" : "s");
         const auto title = importing_ ? "IMPORT SCENE" : deleting_ ? "DELETE PROJECT" : "OPEN PROJECT";
         if (listing_)
         {
@@ -557,11 +553,13 @@ public:
             return;
         }
         if (! shell_ || ! shell_->viewAs<ProjectView>("project"))
-            panelTitle(dl, ctx, title, importing_ ? "0 scene files" : "0 projects · sorted by date ⌄");
+            panelTitle(dl, ctx, title, summary_.view());
         else
         {
             panelTitle(dl, ctx, title, {});
-            dl.text(kRefresh.x - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, summary_.view());
+            dl.text(kTimeOrder.x - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, summary_.view());
+            Button::draw(dl, ctx, kTimeOrder, {.label = "TIME", .disabled = rows_.empty(),
+                                               .pressed = order == ProjectSort::Sequence});
             Button::draw(dl, ctx, kRefresh, {.label = "REFRESH"});
             if (! importing_ && ! deleting_)
                 Button::draw(dl, ctx, kActions, {.label = "ACTIONS", .style = ButtonStyle::Primary,
@@ -569,16 +567,21 @@ public:
         }
         dl.fill({16, 200, 1248, 48}, p.surface3);
         const auto caption = p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption;
-        dl.text(56, CapMid{224}, Align::Left, caption, byName ? p.text1 : p.text2,
-                byName ? (reverse ? "NAME ⌄" : "NAME ⌃") : "NAME");
-        dl.text(716, CapMid{224}, Align::Left, caption, order == ProjectSort::Modified ? p.text1 : p.text2,
-                order != ProjectSort::Modified ? "MODIFIED" : reverse ? "MODIFIED ⌃" : "MODIFIED ⌄");
-        dl.text(956, CapMid{224}, Align::Left, caption, p.text2, "SCENES");
-        dl.text(1116, CapMid{224}, Align::Left, caption, p.text2, "LOCATION");
-        if (! rows_.empty())
+        const auto header = [&](float x, ProjectSort key, std::string_view plain, std::string_view asc,
+                                std::string_view desc) {
+            dl.text(x, CapMid{224}, Align::Left, caption, order == key ? p.text1 : p.text2,
+                    order == key ? (reverse ? desc : asc) : plain);
+        };
+        header(56, ProjectSort::Name, "NAME", "NAME ⌃", "NAME ⌄");
+        header(716, ProjectSort::Size, "SIZE", "SIZE ⌃", "SIZE ⌄");
+        header(956, ProjectSort::Scenes, "SCENES", "SCENES ⌄", "SCENES ⌃");
+        header(1116, ProjectSort::Location, "LOCATION", "LOCATION ⌃", "LOCATION ⌄");
+        if (! rows_.empty() && order != ProjectSort::Sequence)
         {
-            const float left = byName ? 16 : order == ProjectSort::Modified ? 700 : order == ProjectSort::Scenes ? 940 : 1100;
-            const float right = byName ? 700 : order == ProjectSort::Modified ? 940 : order == ProjectSort::Scenes ? 1100 : 1264;
+            const float left = order == ProjectSort::Name ? 16 : order == ProjectSort::Size ? 700
+                               : order == ProjectSort::Scenes ? 940 : 1100;
+            const float right = order == ProjectSort::Name ? 700 : order == ProjectSort::Size ? 940
+                                : order == ProjectSort::Scenes ? 1100 : 1264;
             dl.fill({left, 244, right - left, 4}, p.accent);
         }
         if (rows_.empty())
@@ -622,7 +625,18 @@ public:
                 dl.text(56 + w + 16, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.accent,
                         openLabel);
             }
-            dl.text(716, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, r.modified);
+            if (r.bytes)
+            {
+                constexpr double kKiB = 1024.0;
+                FixedText<24> size;
+                if (*r.bytes >= kKiB * kKiB)
+                    size.format("%.1f MiB", *r.bytes / (kKiB * kKiB));
+                else if (*r.bytes >= kKiB)
+                    size.format("%.1f KiB", *r.bytes / kKiB);
+                else
+                    size.format("%ju B", *r.bytes);
+                dl.text(716, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, size.view());
+            }
             scenes_.format("%d", r.scenes);
             dl.text(956, CapMid{cy}, Align::Left, TextStyleId::Body, disabled ? p.text3 : p.text2, scenes_.view());
             if (r.external || r.v1)
@@ -694,13 +708,14 @@ public:
                 actions(focus_);
                 return true;
             }
-            if (! rows_.empty() && contains({16, 200, 1248, 48}, x, y))
+            if (! rows_.empty() && (contains(kTimeOrder, x, y) || contains({16, 200, 1248, 48}, x, y)))
             {
-                const auto key = x < 700 ? ProjectSort::Name : x < 940 ? ProjectSort::Modified
+                const auto key = contains(kTimeOrder, x, y) ? ProjectSort::Sequence
+                                 : x < 700 ? ProjectSort::Name : x < 940 ? ProjectSort::Size
                                  : x < 1100 ? ProjectSort::Scenes : ProjectSort::Location;
                 const auto previous = selectedPath();
                 auto& m = memory();
-                m.reverse = m.sort == key && ! m.reverse;
+                m.reverse = key != ProjectSort::Sequence && m.sort == key && ! m.reverse;
                 m.sort = key;
                 sortProjects(rows_, key, m.reverse);
                 restoreFocus(previous);

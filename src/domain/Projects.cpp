@@ -1,7 +1,5 @@
 #include "domain/Projects.h"
 
-#include "base/os/Time.h"
-
 #include "domain/SceneOps.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/interop/sp16/StockPackage.h"
@@ -17,8 +15,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdio>
-#include <ctime>
 #include <system_error>
 
 namespace domain::projects
@@ -316,21 +312,6 @@ base::Result<void> remove(const fs::path& bundle, const fs::path& trashFolder)
     return {};
 }
 
-std::string modifiedText(std::int64_t when, std::int64_t now, std::optional<int> utcOffsetMinutes)
-{
-    const auto w = base::os::localWallTime(when, utcOffsetMinutes);
-    const auto n = base::os::localWallTime(now, utcOffsetMinutes);
-    const auto y = base::os::localWallTime(now - 24 * 3600, utcOffsetMinutes); // lint-ok: seconds per day
-    const auto sameDay = [](const std::tm& a, const std::tm& b) { return a.tm_year == b.tm_year && a.tm_yday == b.tm_yday; };
-    char buf[32];
-    if (sameDay(w, n))
-        std::strftime(buf, sizeof buf, "Today %H:%M", &w);
-    else if (sameDay(w, y))
-        std::strftime(buf, sizeof buf, "Yesterday %H:%M", &w);
-    else
-        std::strftime(buf, sizeof buf, "%d %b %Y", &w);
-    return buf;
-}
 std::vector<StockFile> stockFiles(const fs::path& root)
 {
     namespace sp = services::interop::sp16;

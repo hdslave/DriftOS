@@ -162,6 +162,17 @@ TEST_CASE("Frame area: PROJECT source over the document")
     REQUIRE(rows.size() == 2);
     CHECK(rows[0].name == "Groove");
     CHECK(rows[1].name == "Groove_2");
+    REQUIRE(rows[0].bytes > 0);
+    REQUIRE(rows[1].bytes > 0);
+    const auto asset = fs::path(rows[0].path) / "samples" / "size-check.wav";
+    fs::create_directories(asset.parent_path());
+    const std::string extra(2048, 'x');
+    std::ofstream(asset, std::ios::binary) << extra;
+    const auto bySize = src.list(gui::screens::ProjectSort::Size);
+    REQUIRE(bySize.size() == 2);
+    CHECK(bySize[0].name == "Groove_2");
+    CHECK(bySize[1].name == "Groove");
+    CHECK(bySize[1].bytes == *rows[0].bytes + extra.size());
 
     CHECK_FALSE(src.remove(rows[1], error)); // the open one
     REQUIRE(src.duplicate(rows[0], error));
@@ -181,7 +192,7 @@ TEST_CASE("Frame area: PROJECT source over the document")
     const auto copy = std::find_if(rows.begin(), rows.end(), [](const auto& e) { return e.name == "Groove COPY"; });
     REQUIRE(copy != rows.end());
     REQUIRE(src.remove(*copy, error));
-    CHECK(src.list(gui::screens::ProjectSort::Modified).size() == 2);
+    CHECK(src.list(gui::screens::ProjectSort::Sequence).size() == 2);
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")

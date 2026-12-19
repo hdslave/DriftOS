@@ -597,20 +597,22 @@ TEST_CASE("snapshot.utility: the clock sits to the right of the activity and met
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.dateTime"));
     CHECK(u::rowLabels("utility.dateTime", fx.values, &view) ==
-          std::vector<std::string> {"CLOCK DISPLAY", "CURRENT TIME", "CLOCK STATUS", "UTC OFFSET",
+          std::vector<std::string> {"CLOCK DISPLAY", "CLOCK STATUS", "UTC OFFSET",
                                     "NETWORK TIME", "SYNC NOW", "SET DATE & TIME"});
     view.settableClock = false;
-    CHECK(u::rowLabels("utility.dateTime", fx.values, &view).size() == 3);
+    CHECK(u::rowLabels("utility.dateTime", fx.values, &view).size() == 2);
 
-    CHECK(fx.values.get("clock.format", 0) == 2);
+    CHECK(fx.values.get("clock.format", -1) == 0);
+    CHECK(fx.values.get("clock.network", -1) == 0);
+    CHECK(count(statusTexts(fx.settle()), "00:00") == 0);
     push(fx);
-    turn(fx, -1);
+    turn(fx, 1);
     push(fx);
     CHECK(fx.values.get("clock.format", 0) == 1);
     push(fx);
-    turn(fx, -1);
+    turn(fx, 1);
     push(fx);
-    CHECK(fx.values.get("clock.format", 0) == 0);
+    CHECK(fx.values.get("clock.format", 0) == 2);
 
     fx.shell->state().cpuTemp.set("47 C");
     fx.shell->state().wallClock.set("12:00 AM");

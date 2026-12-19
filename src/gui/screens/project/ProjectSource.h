@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,8 +22,8 @@ namespace gui::screens
 struct ProjectEntry
 {
     std::string name;
-    std::string modified;         // display text ("Today 14:12", "18 Nov 2026")
-    std::int64_t modifiedKey = 0; // sort key (seconds), newer = larger
+    std::optional<std::uintmax_t> bytes;
+    std::int64_t sequence = 0;   // file metadata used only to estimate order
     int scenes = 0;               // scenes with content
     bool external = false;        // on a removable volume (USB badge, PRJ-060)
     std::string location;         // badge text for external entries ("USB" or the volume name)
@@ -35,8 +36,9 @@ struct ProjectEntry
 
 enum class ProjectSort : std::uint8_t
 {
-    Modified, // newest first (default)
-    Name,     // A → Z
+    Sequence,
+    Name,
+    Size,
     Scenes,
     Location
 };

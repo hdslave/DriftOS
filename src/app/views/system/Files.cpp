@@ -394,14 +394,15 @@ private:
                     key.folder = it->is_directory(typeError);
                     if (typeError)
                         continue;
-                    key.prepare(it->path(), order);
+                    if (order != base::FileOrder::AToZ && order != base::FileOrder::ZToA)
+                        key.prepare(it->path());
                     key.protectedItem = libfiles::driveProtection(root, kind, it->path()).lock != libfiles::WriteLock::None;
                     listing.files.push_back(std::move(key));
                 }
                 if (ec)
                     return base::Result<FolderListing>::failure("Could not read the folder. Check storage.");
                 std::sort(listing.files.begin(), listing.files.end(),
-                          [order](const auto& a, const auto& b) { return a.before(b, order); });
+                          [order](const auto& a, const auto& b) { return a.compare(b, order) < 0; });
                 return listing;
             },
             [this, path, root, readOnly](const base::Result<FolderListing>& result) {

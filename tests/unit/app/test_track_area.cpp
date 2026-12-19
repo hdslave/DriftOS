@@ -1263,7 +1263,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK(v->info[static_cast<std::size_t>(kick)].seconds == Catch::Approx(0.1f).margin(1e-3));
 
     REQUIRE(a.cmd("browse.focus", kick));
-    for (const int order : {1, 2, 3, 0})
+    for (const int order : {1, 2, 3, 4, 0})
     {
         a.router.values().set("browse.sort", 0, static_cast<float>(order));
         REQUIRE(rowOf("kick.wav") > rowOf("Drums"));

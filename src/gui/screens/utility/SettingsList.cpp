@@ -249,7 +249,6 @@ constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
 
 constexpr RowSpec kDateTime[] = {
     {kValue, "CLOCK DISPLAY", "clock.format"},
-    {kInfo, "CURRENT TIME", {}, {}, "clock.current"},
     {kInfo, "CLOCK STATUS", {}, {}, "clock.status"},
 };
 constexpr RowSpec kSetDateTime[] = {
@@ -778,7 +777,7 @@ public:
     std::string liveText(const UtilityView& v) const
     {
         if (page_ == "utility.dateTime")
-            return v.currentTime + v.clockStatus;
+            return v.clockStatus;
         return v.interfaceState + v.interfaceLatency + v.interfaceDrift + v.interfaceDrops + v.interfaceRouting +
                v.webCode + v.webAddress;
     }
@@ -1255,8 +1254,6 @@ private:
             return 0;
         if (source[0] == '=')
             return put(std::string_view(source).substr(1));
-        if (source == "clock.current" && v)
-            return put(v->currentTime);
         if (source == "clock.status" && v)
             return put(v->clockStatus);
         if (source == "version")
