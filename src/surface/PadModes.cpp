@@ -196,6 +196,21 @@ void PadModes::padWhileTrackHeld()
     sync(); // SLICE ends if the selected track has become a note track meanwhile (manual p.49)
 }
 
+void PadModes::leaveTrack()
+{
+    trackHeld_ = trackTap_ = trackSwitched_ = false;
+    if (heldMode_ == PadMode::Track)
+        heldMode_ = PadMode::Play;
+    if (base_ == PadMode::Track)
+        base_ = PadMode::Play;
+    if (modeBeforeMute_ == PadMode::Track)
+        modeBeforeMute_ = PadMode::Play;
+    if (mode_ != PadMode::Track)
+        return;
+    setMode(PadMode::Play);
+    post();
+}
+
 void PadModes::selectSilent(int pad)
 {
     if (pad < 0 || pad >= base::kPads)

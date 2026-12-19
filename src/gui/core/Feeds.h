@@ -58,6 +58,7 @@ struct GrainMarks
 struct PlayheadSnapshot
 {
     std::array<float, base::kTracks> trackPosition {}; // 0–1, negative = idle
+    std::int64_t auditionFrame = -1; // the frame a wave screen's audition plays, −1 none
     std::array<GrainMarks, base::kTracks> grains {};
     PlayheadSnapshot() { trackPosition.fill(-1.0f); }
 };
@@ -117,6 +118,7 @@ public:
     {
         return playhead_.trackPosition[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];
     }
+    std::int64_t auditionFrame() const noexcept { return playhead_.auditionFrame; }
     const GrainMarks& grains(int track1Based) const noexcept
     {
         return playhead_.grains[static_cast<std::size_t>((track1Based - 1) & (base::kTracks - 1))];

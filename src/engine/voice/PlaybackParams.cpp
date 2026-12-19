@@ -60,6 +60,7 @@ PlaybackField playbackFieldOf(params::ParamId id) noexcept
         case ParamId::PlaybackWaveMorph: return PlaybackField::WaveMorph;
         case ParamId::PlaybackWaveDetune: return PlaybackField::WaveDetune;
         case ParamId::PlaybackWaveTone: return PlaybackField::WaveTone;
+        case ParamId::PlaybackSourceBpm: return PlaybackField::SourceBpm;
         default: return PlaybackField::Count;
     }
 }
@@ -80,6 +81,9 @@ void setField(PlaybackParams& p, PlaybackField field, float value) noexcept
         case PlaybackField::Loop: p.region.loop = value >= 0.5f; break;
         case PlaybackField::Reverse: p.region.reverse = value >= 0.5f; break;
         case PlaybackField::Bypass: p.bypass = value >= 0.5f; break;
+        case PlaybackField::SourceBpm:
+            p.sourceBpm = value >= 20.0f && value <= 300.0f ? value : 0.0f;
+            break;
         case PlaybackField::TimeStretch:
         {
             const long m = std::lround(value);

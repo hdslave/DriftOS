@@ -23,6 +23,7 @@ APP_FIELD(Playback, sample,     8, "")
 APP_FIELD(Playback, bypass,     9, "playback.bypass")
 APP_FIELD(Playback, grain,     10, "playback.grain")
 APP_FIELD(Playback, wave,      11, "playback.wave")
+APP_FIELD(Playback, sourceBpm, 12, "playback.sourceBpm")
 APP_MODEL_END(Playback)
 
 APP_MODEL_STRUCT(AmpEnvelope)

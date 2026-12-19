@@ -1,5 +1,5 @@
 // PLAYBACK against v1's frame (tests/snapshot/v1/track_playback.dl): track 1 (Kick_01) with no sample overview — the
-// empty editor, overview and zoom gauge, the rail and the PLAYBACK strip with v1's defaults.
+// empty editor, the overview with the zoom keys and UNDO, the rail and the PLAYBACK strip with v1's defaults.
 #include "snapshot/Screens.h"
 
 #include "gui/screens/playback/SampleView.h"
@@ -38,26 +38,26 @@ TEST_CASE("snapshot.track_playback: the selector takes waveform focus only on lo
     {
         shell.dispatch({Press, Pad4, 100}, ++fx.now);
         REQUIRE(shell.state().selectedTrack == 4);
-        SECTION("Turning from the empty waveform focuses Set Slice")
+        SECTION("Turning from the empty waveform focuses CHOP")
         {
             turn(1);
             CHECK(shell.focus().focused == 0);
         }
-        SECTION("Turning past Grid Snap keeps its focus")
+        SECTION("Turning past ZERO SNAP keeps its focus")
         {
             focusRail();
             REQUIRE(shell.focus().focused == 0);
-            for (int item = 1; item < 4; ++item)
+            for (int item = 1; item < 5; ++item)
             {
                 turn(1);
                 CHECK(shell.focus().focused == item);
             }
             turn(1);
-            CHECK(shell.focus().focused == 3);
+            CHECK(shell.focus().focused == 4);
             turn(4);
-            CHECK(shell.focus().focused == 3);
+            CHECK(shell.focus().focused == 4);
             turn(-1);
-            CHECK(shell.focus().focused == 2);
+            CHECK(shell.focus().focused == 3);
         }
     }
 
@@ -67,8 +67,8 @@ TEST_CASE("snapshot.track_playback: the selector takes waveform focus only on lo
         CHECK(shell.focus().focused == -1);
         focusRail();
         REQUIRE(shell.focus().focused == 0);
-        turn(3);
-        REQUIRE(shell.focus().focused == 3);
+        turn(4);
+        REQUIRE(shell.focus().focused == 4);
         turn(1);
         CHECK(shell.focus().focused == -1);
     }

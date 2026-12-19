@@ -18,7 +18,7 @@
 // Direct pads (setDirectPads; the app's when the panel runs the pads' fast path, domain/PadTriggers): the reader thread
 // played a pad already, so the surface posts no note for it (it still flashes, solos, …, and in TRACK mode selects),
 // and keeps the engine's pads silent while a pad means something else (PATTERN or TRACK held, TRACK mode at SILENT
-// without SHIFT, a screen that takes the pads). MIDI sources (hal::kSourceMidi and up) never take the fast path.
+// without SHIFT, a popup that takes the pads). MIDI sources (hal::kSourceMidi and up) never take the fast path.
 //
 // frame() runs the timed parts once per UI frame (PAD MODE SELECT RESPONSE, USB STOP's 2 s hold, the selection made
 // on the screen reaching the engine); lamps() fills a lamp frame (surface/LampModel). Message thread.
@@ -134,6 +134,7 @@ public:
 private:
     void route(const hal::ControlEvent& e, double nowMs);
     void updateSilence();
+    void endTrackMode(); // the screen has no TRACK mode (kNoTrackMode)
     void checkStripMode(double nowMs);
     void endStripMode();
     void finishBack(double nowMs);

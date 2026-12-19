@@ -27,14 +27,18 @@
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/SampleHost.h"
+#include "base/ZeroCrossing.h"
 #include "base/rt/CaptureHub.h"
 #include "domain/SampleEdits.h"
 #include "domain/SliceEdits.h"
+#include "domain/ModelSlots.h"
 #include "edit/CommandBus.h"
+#include "edit/SetValue.h"
 #include "edit/Commands.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/taps/LiveSampler.h"
 #include "engine/taps/SamplingStage.h"
+#include "engine/voice/stretch/StretchMode.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "model/Project.h"
@@ -54,6 +58,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace app::track
@@ -139,6 +144,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::uint32_t armId = 0;
     bool samplingOpen = false, liveOpen = false;
     gui::screens::SamplingView view;
+    gui::screens::SamplingSelection selection; // SAMPLING/EDIT's, for (selectionScene, selection.track)
+    int selectionScene = -1;
+    std::int64_t selectionFrames = 0; // the sample's length it was made on
+    const dsp::SampleBuffer* selectionBuffer = nullptr; // … and its audio (compared, never read)
+    std::vector<std::string> selectionSamples;          // that sample's id, and those of the edits made from it
+    bool selectionTouched = false;                      // START, END, BAR or BPM was set by hand
+    double knownBpm = 0; // the sample's own tempo, from its sidecar or set here; 0 = BAR and BPM are a guess
+    bool keepSelection = false; // SAMPLING/EDIT was left for CHOP, whose BACK returns to it
     edit::Subscription opened; // the bus: a new project
     edit::ChangeSet exchanged; // the guard's scratch
 
@@ -279,6 +292,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                              .tracks[static_cast<std::size_t>(track & (base::kTracks - 1))];
         return tr.playback.sample == id;
     }
+    // Some track plays the sample `id`.
+    bool playsAnywhere(const std::string& id) const
+    {
+        for (int scene = 0; scene < base::kScenes; ++scene)
+            for (int track = 0; track < base::kTracks; ++track)
+                if (plays(scene, track, id))
+                    return true;
+        return false;
+    }
     // Not saved yet: still on its track, or on its way there (its file loading onto the track). A load that another
     // choice of the track superseded never arrives, so that take no longer holds the slot or the project.
     bool unsaved(const Take& t) const { return t.sample.empty() ? loadingOnto(t) : plays(t.scene, t.track, t.sample); }
@@ -378,6 +400,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // A new project: nothing recorded into the old one belongs to it.
     void projectReplaced()
     {
+        selectionScene = -1;
         takes.clear();
         projectResetPending = installed;
         resetProjectIfNeeded();
@@ -601,6 +624,139 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         assignFile(scene, track, file, true, false, live != nullptr ? std::optional {*live} : std::nullopt);
     }
 
+    // ---- SAMPLING/EDIT's selection ----
+    // The selection of (scene, track): the whole sample when it was another slot's or another sound's. An edit that keeps
+    // the length (NORMALIZE, a fade) and its UNDO keep the selection, so the next edit acts on the same stretch.
+    const gui::screens::SamplingSelection& selected(int scene, int track)
+    {
+        const auto* b = sh.ctx.samples != nullptr
+                            ? sh.ctx.samples->tracks().current(base::SceneIndex {scene}, base::TrackIndex {track})
+                            : nullptr;
+        if (b == nullptr || b->frames <= 0) // nothing to select there: another track's selection stays
+        {
+            static const gui::screens::SamplingSelection none;
+            return none;
+        }
+        const auto& playback = sh.project().scenes[static_cast<std::size_t>(scene)]
+                                   .tracks[static_cast<std::size_t>(track)].playback;
+        const auto& id = playback.sample;
+        const bool family = std::find(selectionSamples.begin(), selectionSamples.end(), id) != selectionSamples.end();
+        const bool same = selectionScene == scene && selection.track == track && selectionFrames == b->frames &&
+                          family && (selectionTouched || selectionBuffer == b);
+        // Undo, redo and AUTO change the track tempo without changing its buffer or selection.
+        if (same && selection.sourceBpm == playback.sourceBpm)
+            return selection;
+        if (! same)
+        {
+            selectionScene = scene;
+            selectionFrames = b->frames;
+            selectionBuffer = b;
+            selectionSamples = {id};
+            selectionTouched = false;
+            selection = {track, 0, b->frames};
+        }
+        // Sidecar bars describe the whole file even when AUTO is pressed with a shorter range selected.
+        const auto tag = sh.ctx.samples->tracks().tempo(base::SceneIndex {scene}, base::TrackIndex {track});
+        const auto tempo = engine::voice::stretch::sampleTempo(playback.sourceBpm > 0 ? playback.sourceBpm : tag.bpm,
+                                                               tag.bars, static_cast<double>(b->frames) / b->sampleRate,
+                                                               sh.project().settings.tempo);
+        knownBpm = tempo.estimated ? 0.0 : tempo.bpm;
+        selection = {track, selection.start, selection.end, tempo.bars, tempo.bpm, knownBpm > 0, knownBpm > 0,
+                     playback.sourceBpm};
+        if (same)
+            followLength();
+        return selection;
+    }
+    double selectedSeconds() const
+    {
+        const auto* b = sh.ctx.samples->tracks().current(base::SceneIndex {selectionScene}, base::TrackIndex {selection.track});
+        return b != nullptr ? static_cast<double>(selection.end - selection.start) / b->sampleRate : 0.0;
+    }
+    void followLength() // BAR × 4 beats = BPM × the selection's length
+    {
+        const double seconds = selectedSeconds();
+        if (seconds <= 0)
+            return;
+        if (selection.holdBpm)
+            selection.bars = selection.bpm * seconds / 240.0;
+        else
+            selection.bpm = selection.bars * 240.0 / seconds;
+    }
+    // An edit of the selected sample that keeps its length is about to replace it with sample `id`.
+    void editedInto(int scene, int track, const std::string& id)
+    {
+        if (selectionScene == scene && selection.track == track)
+            selectionSamples.push_back(id);
+    }
+    bool select(int track, std::int64_t start, std::int64_t end)
+    {
+        track &= base::kTracks - 1;
+        if (selected(sh.scene(), track).track != track || start < 0 || end <= start || end > selectionFrames)
+            return false;
+        selection.start = start;
+        selection.end = end;
+        selectionTouched = true;
+        followLength();
+        return true;
+    }
+    bool setTempo(int track, double value, bool bpm)
+    {
+        const int scene = sh.scene();
+        if (track < 0 || track >= base::kTracks || selected(scene, track).track != track ||
+            sh.ctx.samples->tracks().loading(base::SceneIndex {scene}, base::TrackIndex {track}) || value <= 0)
+            return false;
+        const double seconds = selectedSeconds();
+        if (! (seconds > 0))
+            return false;
+        const double source = bpm ? value : value * 240.0 / seconds;
+        if (source < 20.0 || source > 300.0)
+        {
+            sh.toast("Source tempo must be 20 to 300 BPM");
+            return false;
+        }
+        if (! domain::setSampleBpm(sh.bus(), scene, track, source) && selection.sourceBpm != source)
+            return false;
+        selection.holdBpm = bpm;
+        selection.bars = source * seconds / 240.0;
+        selection.bpm = selection.sourceBpm = knownBpm = source;
+        selection.known = selectionTouched = true;
+        return true;
+    }
+    // PAD PLAYS SELECTION: the track's PLAYBACK start and length become the selection's.
+    bool usePlayback(int scene, int track)
+    {
+        scene &= base::kScenes - 1;
+        track &= base::kTracks - 1;
+        const auto& s = selected(scene, track);
+        if (s.track != track)
+            return false;
+        const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
+        auto next = tr.playback;
+        next.start = next.loopStart = s.start;
+        next.length = s.end - s.start;
+        if (next == tr.playback)
+        {
+            sh.toast("Pad " + std::to_string(track + 1) + " plays this selection already");
+            return false;
+        }
+        sh.bus().history().seal();
+        const bool ok = domain::restoreSample(sh.bus(), scene, track, next, tr.slices, "PAD PLAYS SELECTION");
+        sh.bus().history().seal();
+        if (ok)
+            sh.toast("Pad " + std::to_string(track + 1) + " plays the selection");
+        return ok;
+    }
+    // A file of the selection gets the BPM shown for it, as on the stock unit; one of the whole sample the sample's own.
+    double selectionTempo() const noexcept { return knownBpm > 0 ? selection.bpm : 0.0; }
+    // The tempo beside a file this screen wrote, or no sidecar: one left by an earlier file of its name would speak for it.
+    static void keepTempo(const fs::path& file, double bpm, std::int64_t frames, double rate)
+    {
+        if (writeTempo(file, bpm, frames, rate))
+            return;
+        std::error_code ec;
+        fs::remove(file.string() + ".dat", ec);
+    }
+
     // A file onto a track: decode on the workers, then the model edit (one undo step). live: the LiveSampler hears
     // that take `seq` is in the slot.
     void assignFile(int scene, int track, const fs::path& file, bool resetSlices, bool keepRegion,
@@ -655,6 +811,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                                    : now.stretch != StretchMode::Off ? now.stretch
                                                                      : StretchMode::MasterTempo;
                 }
+                if (keepRegion)
+                    part->editedInto(s.value(), tr2.value(), load.ref.id);
+                else if (part->selectionScene == s.value() && part->selection.track == tr2.value())
+                    part->selectionScene = -1; // another sound: its selection is all of it
                 domain::assignSample(part->sh.bus(), s.value(), tr2.value(), load);
                 if (take != nullptr)
                     take->sample = load.ref.id;
@@ -668,7 +828,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             });
     }
 
-    // ---- EDIT (SMP-009, UID-780/781): the selected track's selection = its START … START + LENGTH.
+    // ---- EDIT (SMP-009, UID-780/781): the edits act on SAMPLING/EDIT's selection.
     enum class Edit
     {
         Save,
@@ -676,6 +836,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         NormalizeWhole,
         FadeIn,
         FadeOut,
+        Silence,
         ZeroSnap,
         Trim,
         AutoTrim,
@@ -818,10 +979,18 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     bool edit(int scene, int track, Edit op, std::string_view name = {}, bool replace = false, int thresholdDb = -48)
     {
         if (editing)
+        {
+            sh.toast("The last edit is still being written");
             return false;
+        }
         scene &= base::kScenes - 1;
         track &= base::kTracks - 1;
         const auto dir = recordings();
+        if (sh.ctx.samples != nullptr && sh.ctx.samples->tracks().loading(base::SceneIndex {scene}, base::TrackIndex {track}))
+        {
+            sh.toast("The last edit is still loading"); // this one would start from the audio before it
+            return false;
+        }
         const auto* b = sh.ctx.samples != nullptr
                             ? sh.ctx.samples->tracks().current(base::SceneIndex {scene}, base::TrackIndex {track})
                             : nullptr;
@@ -831,27 +1000,20 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return false;
         }
         const auto& tr = sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)];
-        const std::int64_t start = op == Edit::NormalizeWhole ? 0 : std::clamp<std::int64_t>(tr.playback.start, 0, b->frames - 1);
-        const std::int64_t length = op == Edit::NormalizeWhole || tr.playback.length <= 0
-                                       ? b->frames - start : std::min(tr.playback.length, b->frames - start);
+        const auto chosen = selected(scene, track);
+        const std::int64_t start = op == Edit::NormalizeWhole ? 0 : chosen.start;
+        const std::int64_t length = op == Edit::NormalizeWhole ? b->frames : chosen.end - chosen.start;
         const int channels = b->channels > 1 ? 2 : 1;
         if (op == Edit::ZeroSnap)
         {
-            auto next = tr.playback;
-            const int window = domain::slice::windowFrames(*b);
+            const int window = domain::slice::windowFrames(*b, base::zero::kNearMs);
             const auto snap = [&](std::int64_t at) {
                 return at > 0 && at < b->frames ? domain::slice::nearestZeroCrossing(*b, at, window) : at;
             };
-            auto end = snap(start + length);
-            next.start = snap(start);
-            if (end <= next.start)
-            {
-                next.start = start;
-                end = start + length;
-            }
-            next.length = end - next.start;
-            next.loopStart = std::clamp(snap(next.loopStart), next.start, end - 1);
-            return domain::restoreSample(sh.bus(), scene, track, next, tr.slices, "ZERO SNAP");
+            const auto first = snap(start), end = snap(start + length);
+            const bool moved = end > first && (first != start || end != start + length);
+            sh.toast(moved ? "The selection is on zero crossings" : "No nearer zero crossings for the selection");
+            return moved && select(track, first, end);
         }
         if (op == Edit::Trim)
         {
@@ -888,14 +1050,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 return false;
             }
             std::erase_if(takes, [&](const Take& t) { return t.scene == scene && t.track == track; }); // now saved
+            keepTempo(file, selectionTempo(), length, b->sampleRate);
             if (replace)
                 assignFile(scene, track, file, true, false);
             sh.toast("Saved to Recordings/");
             return true;
         }
-        // NORMALIZE: leave 0.1 dB of headroom; FADE IN / OUT: a linear ramp over the selection. The whole
-        // sample is rewritten (a new file); the track keeps its region.
-        double gain = 1.0;
+        // NORMALIZE: leave 0.1 dB of headroom; FADE IN / OUT: a linear ramp over the selection; SILENCE: the selection
+        // at zero. The whole sample is rewritten (a new file); the track keeps its region.
+        double gain = op == Edit::Silence ? 0.0 : 1.0;
         if (op == Edit::Normalize || op == Edit::NormalizeWhole)
         {
             gain = 0.9885530946569389 * normalizationGain(*b, channels, start, length); // sample edit target: -0.1 dBFS
@@ -906,7 +1069,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto rampAt = [&](std::int64_t i) -> double {
             if (i < start || i >= start + length)
                 return 1.0;
-            if (op == Edit::NormalizeWhole || op == Edit::Normalize)
+            if (op == Edit::NormalizeWhole || op == Edit::Normalize || op == Edit::Silence)
             {
                 // Where edited audio meets the original, blend the gain over up to 2 ms.
                 auto distance = edge;
@@ -920,7 +1083,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             const double x = static_cast<double>(i - start) / static_cast<double>(std::max<std::int64_t>(1, length - 1));
             return op == Edit::FadeIn ? x : 1.0 - x;
         };
-        const auto file = freeFile(dir, stem + (op == Edit::FadeIn ? " FADE IN" : op == Edit::FadeOut ? " FADE OUT" : " NORM"));
+        const auto file = freeFile(dir, stem + (op == Edit::FadeIn ? " FADE IN" : op == Edit::FadeOut ? " FADE OUT"
+                                              : op == Edit::Silence ? " SILENCE" : " NORM"));
         const bool ok = writeWav(file, b->sampleRate, channels, b->frames, [&](std::int64_t at, int n, float* l, float* r) {
             for (int i = 0; i < n; ++i)
             {
@@ -935,8 +1099,31 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("The edit could not be saved");
             return false;
         }
+        keepTempo(file, knownBpm, b->frames, b->sampleRate);
         std::erase_if(takes, [&](const Take& t) { return t.scene == scene && t.track == track; });
         assignFile(scene, track, file, false, true);
+        return true;
+    }
+
+    // SELECTION TO PAD: the selection on another track, sharing this sample (domain/SampleEdits sendRegions).
+    bool toPad(int scene, int track, int pad)
+    {
+        scene &= base::kScenes - 1;
+        track &= base::kTracks - 1;
+        const auto* b = sh.buffer(track);
+        if (b == nullptr || b->frames <= 0)
+            return false;
+        const auto& from = selected(scene, track);
+        if (from.track != track)
+            return false;
+        const domain::RegionSend send {pad, from.start, from.end - from.start};
+        const auto name = "pad " + std::to_string(pad + 1);
+        if (! domain::sendRegions(sh.bus(), scene, track, {&send, 1}, "SELECTION TO PAD"))
+        {
+            sh.toast("The selection cannot go to " + name);
+            return false;
+        }
+        sh.toast("The selection is on " + name);
         return true;
     }
 
@@ -1023,10 +1210,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto file = freeFile(dir, (name.empty() ? "SAMPLE" : name) + std::string(reverse ? " REVERSE" : " TRIM"));
         const auto generation = sh.bus().generation();
         const auto frames = sample->frames;
+        const double bpm = op == Edit::Trim ? selectionTempo() : knownBpm; // AUTO TRIM's ends are not the selection's
         auto written = std::make_shared<bool>(false);
         editing = true;
         sh.ctx.samples->workers().run(
-            [sample = std::move(sample), file, written, start, length, reverse] {
+            [sample = std::move(sample), file, written, start, length, reverse, bpm] {
                 const int channels = sample->channels > 1 ? 2 : 1;
                 using Format = platform::shared::WavSampleFormat;
                 const auto format = sample->format == dsp::SampleFormat::Int16 ? Format::Pcm16
@@ -1049,6 +1237,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     }
                     return true;
                 }, format);
+                if (*written)
+                    keepTempo(file, bpm, reverse ? sample->frames : length, sample->sampleRate);
             },
             [weak = weak_from_this(), written, file, scene, track, playback, generation, start, frames, reverse] {
                 const auto part = weak.lock();
@@ -1073,6 +1263,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                             load.ref = owner->sh.ctx.samples->tracks().refFor(file, info);
                             load.frames = loaded.value()->frames;
                             load.keepRegion = reverse;
+                            if (reverse)
+                                owner->editedInto(scene, track, load.ref.id);
                             const domain::TrackSampleLoad item {track, load, {}};
                             const bool applied = reverse
                                 ? domain::assignTrackSamples(owner->sh.bus(), scene, {&item, 1}, "REVERSE SELECTION")
@@ -1476,6 +1668,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         view.overdubBuilding = overdubBuilding;
         view.liveCanUndoLayer = ! overdubBuilding && ! view.overdubActive && previousLayer() != overdubLayers.rend();
         view.settings = settings;
+        view.selection = selected(scene, sh.track());
         if (sh.ctx.engine != nullptr)
         {
             const auto feed = sh.ctx.engine->feed();
@@ -1497,7 +1690,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const Take take = *t;
         std::erase_if(takes, [&](const Take& o) { return o.scene == take.scene && o.track == take.track; });
         domain::restoreSample(sh.bus(), take.scene, take.track, take.playback, take.slices, "DISCARD RECORDING");
-        removeTake(take.file);
+        if (take.sample.empty() || ! playsAnywhere(take.sample)) // SELECTION TO PAD and CHOP put a take's parts on other tracks
+            removeTake(take.file);
         if (take.live && liveTrack == take.track && liveScene == take.scene)
         {
             control(ControlId::LiveUnload, 0, false, take.track);
@@ -1512,7 +1706,12 @@ void registerSampling(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SamplingPart>(sh);
     r.addView("sampling", [part] { return static_cast<const void*>(part->fill()); });
-    r.addFrame([part](double) { part->frame(); });
+    r.addFrame([part](double) {
+        part->frame();
+        if (part->keepSelection && part->sh.ctx.host != nullptr)
+            if (const auto id = part->sh.ctx.host->current().id; id != "track.playback.setSlice" && id != "sampling.edit")
+                part->keepSelection = false; // left for good
+    });
     const std::weak_ptr<SamplingPart> self = part;
     if (sh.ctx.bus != nullptr)
     {
@@ -1531,6 +1730,10 @@ void registerSampling(UiRouter& r, Shared& sh)
     };
     r.addCommand("sampling.screen", [part](const gui::UiCommand& c) {
         part->samplingOpen = c.a != 0;
+        if (! part->samplingOpen)
+            part->keepSelection = c.b != 0;
+        else if (! std::exchange(part->keepSelection, false))
+            part->selectionScene = -1; // the whole sample
         part->screenPending = part->monitorPending = true;
         part->flushControls();
         return true;
@@ -1538,6 +1741,13 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("sampling.record", [part](const gui::UiCommand& c) {
         if (! part->ready())
             return false;
+        if (part->sh.auditionTrack >= 0) // it would sound through the take, and into it with RESAMPLE
+        {
+            part->sh.auditionTrack = -1;
+            part->sh.auditionBuffer = nullptr;
+            if (part->sh.ctx.samples != nullptr)
+                part->sh.ctx.samples->preview().stop();
+        }
         return part->control(ControlId::SamplingRec, 0, true, c.b & (base::kScenes - 1), c.a & (base::kTracks - 1));
     });
     r.addCommand("sampling.stop", [part](const gui::UiCommand& c) {
@@ -1596,6 +1806,18 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("sampling.fadeOut", [part](const gui::UiCommand& c) {
         return part->edit(c.b, c.a, SamplingPart::Edit::FadeOut);
     });
+    // START / END are local. BAR (thousandths) and BPM (hundredths) set the track's source tempo.
+    r.addCommand("sampling.select", [part](const gui::UiCommand& c) { return part->select(c.a, c.b, c.c); });
+    r.addCommand("sampling.bars", [part](const gui::UiCommand& c) { return part->setTempo(c.a, c.b / 1000.0, false); });
+    r.addCommand("sampling.bpm", [part](const gui::UiCommand& c) { return part->setTempo(c.a, c.b / 100.0, true); });
+    r.addCommand("sampling.autoBpm", [part](const gui::UiCommand& c) {
+        return domain::setSampleBpm(part->sh.bus(), part->sh.scene(), c.a, 0.0);
+    });
+    r.addCommand("sampling.usePlayback", [part](const gui::UiCommand& c) { return part->usePlayback(c.b, c.a); });
+    r.addCommand("sampling.silence", [part](const gui::UiCommand& c) {
+        return part->edit(c.b, c.a, SamplingPart::Edit::Silence);
+    });
+    r.addCommand("sampling.toPad", [part](const gui::UiCommand& c) { return part->toPad(c.b, c.a, c.c); });
     r.addCommand("sampling.saveSelection.", [part](const gui::UiCommand& c) {
         const auto name = c.id.substr(std::string_view("sampling.saveSelection.").size());
         return part->edit(c.b, c.a, SamplingPart::Edit::Save, name, c.c == 1);

@@ -134,6 +134,23 @@ void PreviewService::playClip(const fs::path& file, SampleBufferPtr clip)
     publish(file, buffer);
 }
 
+bool PreviewService::audition(const fs::path& file, const dsp::SampleBuffer* buffer, std::int64_t from, std::int64_t to,
+                              bool loop, bool restart)
+{
+    if (buffer == nullptr || ! onAudition)
+        return false;
+    if (restart) // a moved edge leaves a preview on its way alone
+    {
+        supersede();
+        pending_ = false;
+    }
+    if (! onAudition(buffer, from, to, loop, restart))
+        return false;
+    if (restart)
+        playing_ = file;
+    return true;
+}
+
 void PreviewService::start(const fs::path& file)
 {
     if (const dsp::SampleBuffer* resident = pool_.find(file, rate_))

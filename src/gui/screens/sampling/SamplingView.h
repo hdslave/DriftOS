@@ -23,7 +23,7 @@ enum SamplingSetting : int
 {
     kSmpSource,       // sampling.source     0 LINE IN, 1 L, 2 R, 3 RESAMPLE, 4 … USB (v1 core/audio/InputChannels.h)
     kSmpThreshold,    // sampling.threshold  0 OFF, 1 … 41 = −60 … −20 dB, 42 PLAY
-    kSmpLength,       // sampling.length     0 OFF, 1 … 4 BAR
+    kSmpLength,       // sampling.length     0 OFF, 1 … 8 BAR
     kSmpQuantize,     // sampling.quantize   0 OFF, 1 / 2 / 4 / 8 / 16 BEATS
     kLiveTrack,       // live.track          0–15
     kLiveLength,      // live.length         1/4, 1/2, 1, 2, 4, 8 BAR
@@ -34,6 +34,19 @@ enum SamplingSetting : int
 };
 // v1's defaults (core/params/catalogue/sampling.cpp, samplingui.cpp).
 inline constexpr std::array<float, kSamplingSettings> kSamplingDefaults = {{0, 0, 0, 0, 0, 2, 0, 0, 0}};
+
+// SAMPLING/EDIT's selection: the stretch of the selected track's sample its edits act on, apart from what PLAYBACK
+// plays (as on the stock unit). It is the whole sample when the screen opens, and it is not saved. BAR and BPM describe
+// it: the one set last is held (`holdBpm`), the other follows the selection's length.
+struct SamplingSelection
+{
+    int track = -1; // 0-based; −1 = no sample
+    std::int64_t start = 0, end = 0;
+    double bars = 0, bpm = 0;
+    bool holdBpm = false;
+    bool known = false; // false: BAR and BPM are the guess TIME STRETCH would make
+    double sourceBpm = 0; // the track override, independent of moving the selection after setting BAR
+};
 
 struct SamplingView
 {
@@ -46,5 +59,6 @@ struct SamplingView
     double bpm = 120, ppq = 0;
     bool playing = false;
     std::array<float, kSamplingSettings> settings = kSamplingDefaults;
+    SamplingSelection selection;
 };
 } // namespace gui::screens

@@ -298,6 +298,9 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
                                                   : "TIME STRETCH WAVE uses the native sidecar",
                    As);
     }
+    if (in.playback.sourceBpm > 0.0)
+        c.lost(path + kArrow + "PlaybackData.sourceBpm", std::to_string(in.playback.sourceBpm), "sample metadata",
+               "SOURCE BPM override uses the native sidecar", As);
     pb.bypass = in.playback.bypass;
     if (in.playback.sample.empty())
         pb.url = std::string();

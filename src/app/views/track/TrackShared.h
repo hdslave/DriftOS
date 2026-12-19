@@ -55,6 +55,11 @@ struct Shared
     // The screen saver has blanked the screen (nothing drawn is seen: a plug-in's canvas need not render).
     bool screenBlank() const noexcept;
 
+    // The track (0-based) whose sample the wave screens' audition plays, and whether it loops; −1 = none asked for.
+    int auditionTrack = -1;
+    const dsp::SampleBuffer* auditionBuffer = nullptr; // what it plays (compared, never read)
+    bool auditionLoop = false;
+
     // The effects' key layer (set by registerEffects): MOTION and LFO name FX knobs with it.
     const FxKeys* fx = nullptr;
 };

@@ -127,15 +127,17 @@ Result<WavDat> parseWavDat(std::span<const std::byte> bytes)
 
 fs::path inferDiskRoot(const fs::path& file)
 {
+    fs::path backup;
     for (auto d = file.parent_path(); ! d.empty() && d != d.parent_path(); d = d.parent_path())
+    {
         for (const auto name : kDiskRootNames)
             if (iequals(d.filename().string(), name))
                 return d;
-    const auto parent = file.parent_path();
-    const auto folder = parent.filename().string();
-    if (iequals(folder, "Projects") || iequals(folder, "System"))
-        return parent.parent_path();
-    return parent;
+        const auto folder = d.filename().string();
+        if (backup.empty() && (iequals(folder, "Projects") || iequals(folder, "System")))
+            backup = d.parent_path();
+    }
+    return backup.empty() ? file.parent_path() : backup;
 }
 
 namespace
@@ -179,17 +181,9 @@ StockProjects findAllStockProjects(const fs::path& root)
 }
 } // namespace
 
-Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
+std::vector<fs::path> stockDiskRoots(const fs::path& root)
 {
     std::error_code ec;
-    if (! fs::is_directory(root, ec))
-        return Result<StockProjects>::failure("No folder at " + root.string());
-    if (scan == StockScan::References)
-        return findAllStockProjects(root);
-    // The disk roots: `root` itself (a volume, a backup folder, or the disk's PIONEER DJ SAMPLER folder) and a
-    // PIONEER DJ SAMPLER / TORAIZ folder directly below it. Only their Projects/ and System/ folders are entered:
-    // the firmware saves its projects there, and walking a whole volume (its samples included) stalls the project
-    // list on the unit. A .prj nested anywhere else is not listed.
     std::vector<fs::path> disks {root};
     for (fs::directory_iterator it(root, ec), end; ! ec && it != end; it.increment(ec))
     {
@@ -201,6 +195,26 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
                          [&](std::string_view disk) { return iequals(name, disk); }))
             disks.push_back(it->path());
     }
+    return disks;
+}
+
+Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
+{
+    std::error_code ec;
+    if (! fs::is_directory(root, ec))
+        return Result<StockProjects>::failure("No folder at " + root.string());
+    if (scan == StockScan::References)
+        return findAllStockProjects(root);
+    // The disk roots: `root` itself (a volume, a backup folder, or the disk's PIONEER DJ SAMPLER folder) and a
+    // PIONEER DJ SAMPLER / TORAIZ folder directly below it. Only their Projects/ and System/ folders are entered:
+    // the firmware saves its projects there, and walking a whole volume (its samples included) stalls the project
+    // list on the unit. A .prj nested anywhere else is not listed.
+    const auto listedFile = [scan](const fs::path& path) {
+        const auto name = path.filename().string();
+        return isProjectFile(name) || (scan == StockScan::ProjectBrowser && ! name.starts_with('.') &&
+                                       iequals(path.extension().string(), ".tpkg"));
+    };
+    const auto disks = stockDiskRoots(root);
     StockProjects out;
     std::size_t listed = 0;
     const auto add = [&](const fs::path& p) {
@@ -231,7 +245,7 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
                     systemDirs.push_back(it->path());
                 continue;
             }
-            if (isProjectFile(it->path().filename().string()) && it->is_regular_file(e2) && ! add(it->path()))
+            if (listedFile(it->path()) && it->is_regular_file(e2) && ! add(it->path()))
                 break;
         }
         for (const auto& folder : projectDirs)
@@ -253,7 +267,7 @@ Result<StockProjects> findStockProjects(const fs::path& root, StockScan scan)
                         it.disable_recursion_pending();
                     continue;
                 }
-                if (isProjectFile(name))
+                if (listedFile(it->path()) && it->is_regular_file(ec))
                     add(it->path());
             }
         }
@@ -285,24 +299,25 @@ std::optional<StockSample> StockDisk::locate(const std::string& url, MigrationRe
         return std::nullopt;
     std::size_t k = 0;
 
-    // The volume: the caller's mounts for it first, then the project's disk.
+    // When volumes are mounted, do not replace missing audio with a same-named file from another disk.
+    // Standalone backups have no mapping and retain the existing disk and filename fallback.
     std::vector<fs::path> bases;
     if (parts[0].starts_with('$'))
     {
-        bool mapped = false;
         for (const auto& v : options_.volumes)
             if (v.name == parts[0] && ! v.root.empty())
-            {
                 bases.push_back(v.root);
-                mapped = true;
-            }
-        if (! mapped && parts[0] != "$Int0" && parts[0] != "$Ext0")
+        // A disconnected or ambiguous USB stick must not silently turn into internal storage.
+        if (bases.empty() && parts[0] == "$Ext0" && ! options_.volumes.empty())
+            return std::nullopt;
+        if (bases.empty() && parts[0] != "$Int0" && parts[0] != "$Ext0")
             report.add(Severity::Info, where, "volume " + parts[0], "", "read as the project's disk", Evidence::Assumed);
         ++k;
     }
     else
         report.add(Severity::Info, where, "no volume", "", "read as the project's disk", Evidence::Assumed);
-    if (! options_.diskRoot.empty() && std::find(bases.begin(), bases.end(), options_.diskRoot) == bases.end())
+    const bool mappedVolume = ! bases.empty();
+    if (! mappedVolume && ! options_.diskRoot.empty())
         bases.push_back(options_.diskRoot);
 
     // The path alias.
@@ -359,7 +374,7 @@ std::optional<StockSample> StockDisk::locate(const std::string& url, MigrationRe
         if (hit)
             break;
     }
-    if (! hit && options_.searchByName)
+    if (! hit && ! mappedVolume && options_.searchByName)
     {
         buildIndex();
         if (const auto it = index_.find(lower(rest.filename().string())); it != index_.end())

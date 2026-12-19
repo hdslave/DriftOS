@@ -149,6 +149,7 @@ struct UiFeed
     float peakHold[mix::kMeters][2] {};
     std::uint32_t clip = 0;
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
+    std::int64_t auditionFrame = -1;        // the frame the wave screens' audition plays, −1 none
     std::array<voice::ResynthMarks, kTracks> resynth {}; // each track's TIME STRETCH GRAIN / WAVE marks (the waveform's)
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead

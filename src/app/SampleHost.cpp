@@ -5,6 +5,7 @@
 #include "base/Log.h"
 #include "domain/SliceEdits.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/voice/PreviewVoice.h"
 #include "engine/voice/stretch/StretchMode.h"
 
 #include <algorithm>
@@ -76,6 +77,9 @@ void SampleHost::attach(EngineHost& engine)
     };
     preview_->onPlay = [this](const dsp::SampleBuffer* b) {
         return engine_ != nullptr && engine_->bridge().installPreview(b);
+    };
+    preview_->onAudition = [this](const dsp::SampleBuffer* b, std::int64_t from, std::int64_t to, bool loop, bool restart) {
+        return engine_ != nullptr && engine_->bridge().installAudition({b, from, to, loop, restart});
     };
     engine.sync().setSampleHook(
         [this](const model::Project& p, int scene, int track)
@@ -152,6 +156,7 @@ void SampleHost::detach()
     {
         preview_->stop();
         preview_->onPlay = {};
+        preview_->onAudition = {};
     }
     engine_ = nullptr;
 }

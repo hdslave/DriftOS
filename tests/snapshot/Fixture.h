@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -32,11 +33,17 @@ namespace snapshot
 class TableSource final : public gui::ParamSource
 {
 public:
-    // PLAYBACK's GRID SNAP: a session value of the app's track area (app/views/track/TrackMisc.cpp), not a catalogue
-    // row or a setting; kept here per scope like the app's.
-    static constexpr std::string_view kGridSnap = "playback.gridSnap";
+    // PLAYBACK's GRID SNAP and the wave screens' ZERO SNAP: session values of the app's track area
+    // (app/views/track/TrackMisc.cpp), not catalogue rows or settings; kept here like the app's (GRID SNAP per scope,
+    // ZERO SNAP one for them all; OFF here unless a test sets it).
+    static constexpr std::string_view kGridSnap = "playback.gridSnap", kZeroSnap = "wave.zeroSnap";
     const gui::ColumnSpec* spec(std::string_view key) const override
     {
+        if (key == kZeroSnap)
+        {
+            static const gui::ColumnSpec column {.label = "ZERO SNAP", .kind = gui::ColumnSpec::Kind::Bool};
+            return &column;
+        }
         if (key == kGridSnap)
         {
             static const gui::ColumnSpec gridSnap {.label = "GRID SNAP", .kind = gui::ColumnSpec::Kind::Bool};
@@ -49,6 +56,8 @@ public:
     }
     float get(std::string_view key, std::uint16_t scope) const override
     {
+        if (key == kZeroSnap)
+            return zeroSnap ? 1.0f : 0.0f;
         if (key == kGridSnap)
         {
             const auto it = values_.find({std::string(key), scope});
@@ -72,7 +81,9 @@ public:
     }
     void set(std::string_view key, std::uint16_t scope, float v) override
     {
-        if (key == kGridSnap)
+        if (key == kZeroSnap)
+            zeroSnap = v >= 0.5f;
+        else if (key == kGridSnap)
             values_[{std::string(key), scope}] = v >= 0.5f ? 1.0f : 0.0f;
         else if (const auto* p = params::find(key))
             values_[{std::string(key), scopeOf(*p, scope)}] = static_cast<float>(p->clamp(static_cast<double>(v)));
@@ -128,6 +139,7 @@ public:
     // A stock-format project's envelope timing (ParamSource::stockEnvelopeTiming); off by default.
     bool stockEnvelopeTiming(std::uint16_t) const noexcept override { return stockTiming; }
     bool stockTiming = false;
+    bool zeroSnap = false;
     std::map<std::string, int, std::less<>> motionLanes;
     std::map<std::pair<std::string, std::uint16_t>, float> live;
     std::uint32_t liveChanges = 0;
@@ -288,6 +300,7 @@ struct ShellFixture
     gui::DrawList dl;
     double now = 10000;
     std::vector<std::string> log;
+    std::function<bool(const gui::UiCommand&)> onCommand; // the app's side of the screens' commands (none: refused)
     std::map<std::string, const void*, std::less<>> views; // demo view structs by name (the screens' fixtures)
 
     explicit ShellFixture(bool darkReference = true)
@@ -303,6 +316,7 @@ struct ShellFixture
         cfg.values = &values;
         cfg.measure = &snapshot::measure;
         cfg.log = [this](const std::string& l) { log.push_back(l); };
+        cfg.commands = [this](const gui::UiCommand& c) { return onCommand && onCommand(c); };
         cfg.views = [this](std::string_view n) -> const void* {
             const auto it = views.find(n);
             return it == views.end() ? nullptr : it->second;

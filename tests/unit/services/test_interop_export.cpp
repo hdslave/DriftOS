@@ -1126,6 +1126,7 @@ TEST_CASE("stock project sidecar: TWO BAND falls back to MASTER TEMPO and restor
 {
     auto source = model::newProject();
     source->scenes[0].tracks[6].playback.stretch = model::StretchMode::TwoBand;
+    source->scenes[0].tracks[6].playback.sourceBpm = 96.5;
     source->scenes[0].patterns[0].setLock({4, 6, model::LockSlot::Stretch, 5});
     auto stock = exportOf(*source, nullptr);
     CHECK(stock.report.toText().find("TWO BAND") != std::string::npos);
@@ -1133,8 +1134,10 @@ TEST_CASE("stock project sidecar: TWO BAND falls back to MASTER TEMPO and restor
     REQUIRE(extra);
     auto project = importOf(stock.tree);
     CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::MasterTempo);
+    CHECK(project->scenes[0].tracks[6].playback.sourceBpm == 0.0);
     REQUIRE(restoreProjectSidecar(extra.value(), stock.tree, *project));
     CHECK(project->scenes[0].tracks[6].playback.stretch == model::StretchMode::TwoBand);
+    CHECK(project->scenes[0].tracks[6].playback.sourceBpm == 96.5);
     const auto* lock = project->scenes[0].patterns[0].lock(4, 6, model::LockSlot::Stretch);
     REQUIRE(lock);
     CHECK(lock->value == 5);

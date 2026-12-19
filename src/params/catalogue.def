@@ -652,3 +652,8 @@ APP_PARAM(SeqGenFreeRate, APP_ON(Track, GenerativeSettings, freeRate, seq.gen.fr
     .key = "seq.gen.freeRate", .label = "FREE RATE", .shortLabel = "RATE", .group = "GENERATE",
     .type = ParamType::Enum, .minValue = 0, .maxValue = 23, .defaultValue = model::kGenFreeRateDefault,
     .enumLabels = kGenFreeRateLabels, .scope = ParamScope::Track)
+
+APP_PARAM(PlaybackSourceBpm, APP_ON(Track, Playback, sourceBpm, playback.sourceBpm),
+    .key = "playback.sourceBpm", .label = "SOURCE BPM", .shortLabel = "BPM", .group = "PLAYBACK",
+    .type = ParamType::Continuous, .minValue = 0, .maxValue = 300, .coarseStep = 1, .fineStep = 0.1,
+    .specialValue = 0, .specialLabel = "AUTO", .scope = ParamScope::Track)

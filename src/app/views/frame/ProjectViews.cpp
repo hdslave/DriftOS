@@ -36,6 +36,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <set>
 #include <system_error>
 
 namespace app::frame
@@ -284,7 +285,25 @@ public:
     }
     std::vector<ProjectEntry> scenePacks() override
     {
-        auto out = filesIn(scenesDir(), sp::kScenePackExtension, nowSeconds());
+        const auto now = nowSeconds();
+        auto out = filesIn(scenesDir(), sp::kScenePackExtension, now);
+        for (auto& entry : out)
+            entry.location = "LOCAL";
+        std::set<fs::path> listed {scenesDir()};
+        for (const auto& volume : stockVolumes())
+            for (const auto& root : sp::stockDiskRoots(volume.mountPoint))
+            {
+                const auto folder = root / "Scenes";
+                std::error_code ec;
+                if (! listed.insert(folder).second || fs::is_symlink(folder, ec))
+                    continue;
+                for (auto& entry : filesIn(folder, sp::kScenePackExtension, now))
+                {
+                    entry.external = volume.removable;
+                    entry.location = volume.label.empty() ? (volume.removable ? "USB" : "INTERNAL") : volume.label;
+                    out.push_back(std::move(entry));
+                }
+            }
         for (auto& e : out)
             e.scenes = 1;
         std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.modifiedKey > b.modifiedKey; });
@@ -306,7 +325,10 @@ public:
                                       : "Scene already imported with its conflicting aftertouch mappings off.");
         if (! changed)
             return done(true, "SCENE " + std::to_string(scene + 1) + " already holds " + entry.name);
-        done(true, "Imported " + im.value().folder + " into SCENE " + std::to_string(scene + 1));
+        auto text = "Imported " + im.value().folder + " into SCENE " + std::to_string(scene + 1);
+        if (const int missing = im.value().report.counts.samplesMissing; missing > 0)
+            text += " (" + std::to_string(missing) + (missing == 1 ? " missing sample)" : " missing samples)");
+        done(true, std::move(text));
     }
 
     bool remove(const ProjectEntry& entry, std::string& error) override
@@ -376,7 +398,9 @@ private:
         for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
         {
             const auto& p = it->path();
-            if (! pj::extensionIs(p, extension) || ! it->is_regular_file(ec) || p.filename().string()[0] == '.')
+            std::error_code typeError;
+            if (! pj::extensionIs(p, extension) || it->is_symlink(typeError) || ! it->is_regular_file(typeError) ||
+                p.filename().string().starts_with('.'))
                 continue;
             ProjectEntry e;
             e.name = p.stem().string();
@@ -605,7 +629,31 @@ private:
         if (progress)
             progress(0.0f);
         const auto bundle = newBundle(entry.name);
-        auto im = sp::importPrjFile(entry.path, bundle);
+        sp::PrjBundleOptions options;
+        const auto volumes = stockVolumes();
+        const auto projectPath = fs::path(entry.path).lexically_normal();
+        const auto onDisk = [&](const hal::Volume& v) {
+            const auto relative = projectPath.lexically_relative(fs::path(v.mountPoint).lexically_normal());
+            return ! relative.empty() && *relative.begin() != "..";
+        };
+        const auto disk = std::find_if(volumes.begin(), volumes.end(), onDisk);
+        if (disk != volumes.end()) // self-contained backups outside the mounted volumes use their own disk layout
+        {
+            const auto sticks = std::count_if(volumes.begin(), volumes.end(), [](const auto& v) { return v.removable; });
+            for (const auto& volume : volumes)
+                if (volume.id == "internal" ||
+                    (volume.removable && (sticks == 1 || (disk->removable && volume.id == disk->id))))
+                {
+                    const auto name = volume.removable ? "$Ext0" : "$Int0";
+                    const auto projectRoot = volume.id == disk->id ? sp::inferDiskRoot(projectPath) : fs::path {};
+                    if (! projectRoot.empty())
+                        options.disk.volumes.push_back({name, projectRoot});
+                    for (auto& root : sp::stockDiskRoots(volume.mountPoint))
+                        if (root != projectRoot)
+                            options.disk.volumes.push_back({name, std::move(root)});
+                }
+        }
+        auto im = sp::importPrjFile(entry.path, bundle, options);
         if (im)
             if (const auto r = doc_.open(bundle); ! r)
                 im = r.error();

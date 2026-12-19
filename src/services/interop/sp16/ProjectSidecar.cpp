@@ -154,6 +154,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
         to.playback.grain = from.playback.grain;
         to.playback.wave = from.playback.wave;
     }
+    to.playback.sourceBpm = from.playback.sourceBpm;
     if (const auto* spec = params::find(from.lfo.destination);
         spec != nullptr && spec->has(params::kLfoTarget) && ! lfoId(from))
         to.lfo.destination = from.lfo.destination;

@@ -1427,8 +1427,8 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
             state_.tracks[static_cast<std::size_t>((n - 1) & (base::kTracks - 1))].lastHitMs = nowMs_;
             log("INPUT pad%d down velocity=%d", n, e.value);
             if (! (body_ && body_->handle(e, ctx)))
-                selectTrack(n); // a pad its screen left selects its track (SAMPLING/EDIT's SHIFT + pad); on the
-                                // other screens the surface's pad mode decides (surface/PadModes: TRACK mode only)
+                selectTrack(n); // a pad its screen left selects its track; the app's surface sends none of those
+                                // (its pad mode decides: surface/PadModes, TRACK mode only)
             return;
         }
         if (e.control == Control::Back && state_.shift)

@@ -17,7 +17,6 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
-#include <set>
 #include <system_error>
 
 namespace domain::projects
@@ -339,39 +338,21 @@ std::vector<StockFile> stockFiles(const fs::path& root)
 {
     namespace sp = services::interop::sp16;
     std::vector<StockFile> out;
-    std::set<fs::path> folders;
-    std::error_code ec;
-    const auto add = [&](const fs::path& p, bool package) {
-        StockFile f;
-        f.name = p.stem().string();
-        f.path = p;
-        const auto t = fs::last_write_time(p, ec);
-        f.modifiedSeconds = ec ? 0 : seconds(t);
-        f.package = package;
-        out.push_back(std::move(f));
-    };
-    if (auto found = sp::findStockProjects(root))
+    // Collect packages in the project walk, including folders with no .prj beside them.
+    if (auto found = sp::findStockProjects(root, sp::StockScan::ProjectBrowser))
         for (const auto& p : found.value().projects)
         {
-            if (p.filename() == "data.rsm")
-                continue; // the resume file: not a project of its own
-            add(p, false);
-            folders.insert(p.parent_path());
+            if (extensionIs(p, ".rsm"))
+                continue;
+            StockFile f;
+            f.name = p.stem().string();
+            f.path = p;
+            std::error_code ec;
+            const auto t = fs::last_write_time(p, ec);
+            f.modifiedSeconds = ec ? 0 : seconds(t);
+            f.package = extensionIs(p, sp::kPackageExtension);
+            out.push_back(std::move(f));
         }
-    for (const char* disk : {"PIONEER DJ SAMPLER", ""})
-        if (const auto dir = root / disk / "Projects"; fs::is_directory(dir, ec))
-            folders.insert(dir);
-    for (const auto& dir : folders)
-        for (fs::directory_iterator it(dir, ec), end; ! ec && it != end; it.increment(ec))
-        {
-            const auto& p = it->path();
-            const auto leaf = p.filename().string();
-            if (extensionIs(p, sp::kPackageExtension) && ! leaf.starts_with(".") && it->is_regular_file(ec))
-                add(p, true);
-        }
-    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.path < b.path; });
-    out.erase(std::unique(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.path == b.path; }),
-              out.end());
     return out;
 }
 } // namespace domain::projects

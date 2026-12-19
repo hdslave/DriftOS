@@ -1,6 +1,6 @@
 // PLAYBACK (07-ui-design/screens/playback.md; UI-235…239, UI-344, UID-700…714; v1 ui/screens/playback). Template
-// rail+content, context bar trackContext (BACK + track box). WaveformEditor + OverviewStrip + ZoomGauge of the
-// selected track's sample; rail SET SLICE · SET SCALE · REVERSE · GRID SNAP; strip PITCH, START, LOOP START, LENGTH,
+// rail+content, context bar trackContext (BACK + track box). WaveformEditor + WaveNav (overview, zoom, UNDO) of the
+// selected track's sample; rail CHOP · SET SCALE · REVERSE · GRID SNAP · ZERO SNAP; strip PITCH, START, LOOP START, LENGTH,
 // LOOP, TRIGGER MODE (the voice parameters).
 //   - TIME STRETCH GRAIN: SHIFT shows the GRAIN page (JITTER, SPEED, SIZE, DENSITY, SPRAY, SPREAD; lockable while a
 //     step is held, like the other columns), and the waveform shows the sounding note's grains (amber, by their
@@ -11,9 +11,14 @@
 //     GRID SNAP snaps START / LOOP START / END to the drawn slice grid (the equal grid of N = gridCount, or the
 //     moved / added points, SLC-011), PLY-004: a dragged flag to the nearest grid point, a turn of its knob (any
 //     speed, coarse or SHIFT fine) to the next grid point that way; END may reach the sample end.
-//   - The active cursor is the flag whose value changed last (encoder, lock or drag); the rotary zooms in time about
-//     it, SHIFT + rotary zooms vertically (UI-237); a tap on the overview moves the window (M p.36); a drag on a flag
-//     moves it with snapping (UI-209).
+//   - The rotary and the − / + keys zoom in time about the chosen flag (filled), which is the one tapped, turned or
+//     dragged last; a tap on it lets go, and the zoom then keeps the middle of the screen, as on the stock unit. SHIFT +
+//     rotary zooms vertically (UI-237).
+//   - Touch (gui/widgets/WaveTouch.h): S / L / E are held by their flag or anywhere along their line and follow the
+//     finger with snapping (UI-209), SHIFT = an eighth of its speed; a sideways drag pans the zoomed waveform, a tap
+//     plays START … END, a double tap shows it or everything. The row below is WaveNav's: overview, − / +, UNDO.
+//   - ZERO SNAP ("wave.zeroSnap", one switch for every wave screen): a marker lands on a zero crossing, a knob turn on
+//     the next one that way; SHIFT places it freely, one frame a detent. GRID SNAP, when on, decides instead.
 //   - While a step is held, locked S / L / E positions show as mod ghost flags (UID-707).
 // v2: the sample comes from the "samples" view, the slice grid from "slices" (gui/screens/setslice/SliceView.h).
 // GRID SNAP ("playback.gridSnap") is a per scene × track session value of the app's track area
@@ -28,12 +33,14 @@
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/widgets/Button.h"
-#include "gui/widgets/WaveformEditor.h"
+#include "gui/widgets/WaveNav.h"
+#include "gui/widgets/WaveTouch.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace gui::screens
 {
@@ -44,6 +51,7 @@ using Kind = hal::ControlEvent::Kind;
 constexpr std::string_view kCursorIds[] = {"playback.start", "playback.loopStart", "playback.length"};
 constexpr int kMaxSlices = base::kSlices; // SET SLICE: up to 64 slices (SLC-001)
 constexpr float kV1FrameSpan = 16777215.0f;         // 2^24 − 1
+constexpr RectF kPlot {232, 152, 1024, 360};
 constexpr float kStretchGrain = 3.0f;                // playback.stretch: GRAIN
 constexpr float kStretchWave = 4.0f;                 // playback.stretch: WAVE
 // The strip of a GRAIN track: the screen's columns, and the GRAIN page under SHIFT.
@@ -106,13 +114,22 @@ public:
             host_->state().stepHeld > 0)
             return false;
         const auto m = model();
-        if (! m.gridSnap || m.frames <= 0)
+        if (m.frames <= 0 || (! m.gridSnap && (fine || ! zeroSnap())))
             return false;
         const int k = column0 - 1; // 0 START, 1 LOOP START, 2 END
         const std::int64_t from = k == 0 ? m.start : k == 1 ? m.loopStart : m.end;
         const float value = k == 2 ? static_cast<float>(m.end - m.start) : static_cast<float>(from);
         const std::int64_t target =
             (k == 2 ? m.start : 0) + static_cast<std::int64_t>(spec.step(value, detents, fine));
+        if (! m.gridSnap) // ZERO SNAP: the first crossing at or past the turn's step
+        {
+            const auto to = zeroNext(m.overview, view_.sampleRate, std::min(target, m.frames), detents > 0);
+            if (k != 2 && to >= m.frames)
+                return true; // nothing left to play from: the flag stays
+            active_ = k;
+            setCursor(k, k == 2 ? std::max(to, m.start + 1) : to, m);
+            return true;
+        }
         // END stays after START: a turn down past it stops on the first grid point after START.
         const std::int64_t to = gridStep(from, target, detents > 0, m, k == 2, k == 2 ? m.start : -1);
         if (to < 0)
@@ -129,6 +146,11 @@ public:
     }
 
     explicit PlaybackBody(const BodyArgs& a) noexcept : host_(a.host) {}
+    ~PlaybackBody() override
+    {
+        if (host_ != nullptr && heard_)
+            host_->command({"wave.stop"});
+    }
     RectF bounds() const noexcept override { return {224, L::contentTop, 1040, L::contentH}; }
 
     // The editor model of the selected track now (also used by the tests).
@@ -141,6 +163,8 @@ public:
         const auto& st = h.state();
         const int t = st.selectedTrack;
         view_ = sampleOf(h, t);
+        if (std::exchange(shownFrames_, view_.frames) != view_.frames) // a zoom made for another length
+            zoom_ = {1, zoom_.zoomY, 0.5};
         m.colour = padInk(h, t);
         m.overview = view_.empty() ? nullptr : view_.overview;
         m.frames = view_.frames;
@@ -168,7 +192,7 @@ public:
             m.end = m.frames;
         m.loopStart = std::min(m.loopStart, std::max<std::int64_t>(m.start, m.end - 1));
         const float pos = h.feeds().position(t);
-        m.play = pos >= 0 && m.frames > 0 ? static_cast<std::int64_t>(pos * static_cast<float>(m.frames)) : -1;
+        m.play = pos >= 0 && m.frames > 0 ? static_cast<std::int64_t>(pos * static_cast<float>(m.frames)) : auditionFrame(h, t);
         if (const auto& g = h.feeds().grains(t); g.head >= 0 && m.frames > 0) // the GRAIN note's cloud
         {
             const auto frames = static_cast<double>(m.frames);
@@ -188,8 +212,10 @@ public:
                 m.waveTo = static_cast<std::int64_t>(static_cast<double>(g.band1) * frames);
             }
         }
-        // Active cursor: the value that changed last (UID-704).
+        // The chosen flag: the one whose value changed last (UID-704), on the track shown.
         const float now[3] = {vs, vl, vn};
+        seen_ = seen_ && seenTrack_ == t;
+        seenTrack_ = t;
         for (int k = 0; k < 3; ++k)
         {
             if (now[k] != last_[k] && seen_)
@@ -210,37 +236,56 @@ public:
                         k == 2 ? std::min(m.frames, m.start + static_cast<std::int64_t>(v)) : toFrames(v, m);
                 }
             }
-        m.zoomX = zoomX_;
-        m.zoomY = zoomY_;
-        m.zoomCentre = centre_;
+        zoom_.apply(m);
         return m;
     }
 
     void build(DrawList& dl, const UiContext& ctx) const override
     {
+        if (host_->popupOpen()) // the lift goes to the popup
+        {
+            touch_.cancel();
+            overview_.up();
+            nav_.up();
+        }
+        touch_.tick(ctx.nowMs);
+        if (const auto key = nav_.tick(ctx.nowMs); key != WaveNav::Key::None)
+            zoomKey(key);
         const auto m = model();
         WaveformEditor::drawEditor(dl, ctx, WaveformEditor::kEditor, m);
-        WaveformEditor::drawOverview(dl, ctx, WaveformEditor::kOverview, m);
-        WaveformEditor::drawZoomGauge(dl, ctx, WaveformEditor::kGaugeX, WaveformEditor::kGaugeY, zoomLevel());
+        nav_.draw(dl, ctx, m, kPlot.w, host_->state().shift);
+        if (const int k = touch_.held(); k >= 0)
+        {
+            const auto f = cursorOf(m, k);
+            drawLoupe(dl, ctx, WaveformEditor::kEditor, m, f, WaveformEditor::xOf(m, kPlot, f));
+        }
     }
 
     bool dirty(double) const override
     {
-        return host_ != nullptr && host_->feeds().position(host_->state().selectedTrack) >= 0;
+        return host_ != nullptr &&
+               (host_->feeds().position(host_->state().selectedTrack) >= 0 || touch_.waiting() || nav_.held() ||
+                host_->feeds().auditionFrame() >= 0);
     }
 
-    bool handle(const hal::ControlEvent& e, UiContext&) override
+    bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         if (host_ == nullptr)
             return false;
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
             return zoom(e.value, host_->state().shift);
         if (touch::isTouch(e))
-            return touchAt(e);
+            return touchAt(e, ctx.nowMs);
         return false;
     }
 
 private:
+    bool zeroSnap() const { return trackFlag(*host_, "wave.zeroSnap", host_->state().selectedTrack); }
+    static std::int64_t cursorOf(const WaveformModel& m, int k) noexcept
+    {
+        return k == 0 ? m.start : k == 1 ? m.loopStart : m.end;
+    }
+
     float stretch() const noexcept
     {
         return host_ != nullptr ? trackParam(*host_, "playback.stretch", host_->state().selectedTrack) : 0.0f;
@@ -307,79 +352,134 @@ private:
         });
         return reach >= 0 ? reach : beyond;
     }
-    float zoomLevel() const noexcept
-    {
-        const double maxZoom = std::max(2.0, static_cast<double>(view_.frames) / 944.0);
-        return static_cast<float>(std::log2(zoomX_) / std::log2(maxZoom));
-    }
     bool zoom(int detents, bool vertical)
     {
         const auto m = model();
         if (m.overview == nullptr)
             return false; // Let the shell move focus onto the rail on an empty pad.
         if (vertical)
-            zoomY_ = std::clamp(zoomY_ * std::pow(2.0, detents / 4.0), 1.0, 8.0);
+            zoom_.zoomY = std::clamp(zoom_.zoomY * std::pow(2.0, detents / 4.0), 1.0, 8.0);
         else
-        {
-            const double maxZoom = std::max(1.0, static_cast<double>(m.frames) / 944.0);
-            zoomX_ = std::clamp(zoomX_ * std::pow(2.0, detents / 2.0), 1.0, maxZoom);
-            // Zoom about the active cursor (UI-237).
-            const std::int64_t at = active_ == 0 ? m.start : active_ == 1 ? m.loopStart : m.end;
-            centre_ = static_cast<double>(at) / static_cast<double>(m.frames);
-        }
+            zoom_.zoomOn(std::pow(2.0, detents / 2.0), active_ >= 0 ? cursorOf(m, active_) : -1, m.frames, kPlot.w); // UI-237
         return true;
     }
-    bool touchAt(const hal::ControlEvent& e)
+    void zoomKey(WaveNav::Key key) const
+    {
+        const auto m = model();
+        zoom_.zoomOn(key == WaveNav::Key::ZoomIn ? 2.0 : 0.5, active_ >= 0 ? cursorOf(m, active_) : -1, m.frames, kPlot.w);
+    }
+    void press(WaveNav::Key key)
+    {
+        if (key == WaveNav::Key::Undo)
+            host_->command({host_->state().shift ? "wave.redo" : "wave.undo"});
+        else
+            zoomKey(key);
+    }
+    bool touchAt(const hal::ControlEvent& e, double nowMs)
     {
         const float x = touch::x(e), y = touch::y(e);
         const auto m = model();
-        constexpr RectF plot {232, 152, 944, 360};
-        if (e.value == touch::kUp)
+        if (e.value == touch::kDown)
         {
-            drag_ = -1;
+            overview_.up();
+            touch_.cancel();
+            if (const auto key = nav_.down(x, y, nowMs); key != WaveNav::Key::None)
+            {
+                press(key);
+                return true;
+            }
+            if (m.frames <= 0)
+                return contains(WaveformEditor::kEditor, x, y);
+            if (overview_.down(nav_.overview(), x, y, zoom_))
+                return true;
+            if (! contains(WaveformEditor::kEditor, x, y))
+                return false;
+            // The flags first: START's stand at the top, LOOP START's and END's at the bottom, so markers on one
+            // frame are told apart by the half the finger is in.
+            const bool top = y < kPlot.y + kPlot.h / 2;
+            std::array<WaveTouch::Line, 3> lines;
+            std::size_t n = 0;
+            for (const bool flags : {true, false})
+            {
+                if (n > 0)
+                    break;
+                for (int k = 0; k < 3; ++k)
+                    if ((k != 1 || m.loop) && ((k == 0) == top) == flags)
+                    {
+                        const float at = WaveformEditor::xOf(m, kPlot, cursorOf(m, k));
+                        const bool overFlag = flags && (k == 2 ? x <= at : x >= at);
+                        if (const WaveTouch::Line line {k, at, overFlag ? WaveTouch::kFlag : WaveTouch::kReach}; line.takes(x))
+                            lines[n++] = line;
+                    }
+            }
+            touchTrack_ = host_->state().selectedTrack;
+            touch_.down(x, y, nowMs, std::span(lines).first(n), zoom_.zoomed(), false);
             return true;
         }
-        if (e.value == touch::kDrag && drag_ >= 0)
+        if (nav_.held())
         {
-            moveCursor(drag_, WaveformEditor::frameAt(m, plot, x + grabDx_), m);
+            if (e.value == touch::kUp)
+                nav_.up();
             return true;
         }
-        if (e.value != touch::kDown)
-            return false;
-        const auto ov = WaveformEditor::kOverview;
-        if (contains(ov, x, y) && m.frames > 0)
+        if (overview_.held())
         {
-            centre_ = static_cast<double>(std::clamp((x - ov.x - 24) / (ov.w - 48), 0.0f, 1.0f)); // move the window
+            if (e.value == touch::kDrag)
+                overview_.drag(x, zoom_, m.frames, kPlot.w);
+            else
+                overview_.up();
             return true;
         }
-        if (! contains(WaveformEditor::kEditor, x, y) || m.frames <= 0)
-            return contains(WaveformEditor::kEditor, x, y);
-        const float xs = WaveformEditor::xOf(m, plot, m.start), xl = WaveformEditor::xOf(m, plot, m.loopStart),
-                    xe = WaveformEditor::xOf(m, plot, m.end);
-        const bool top = y < 152 + 180;
-        int best = -1;
-        float bestD = 28;
-        const float cand[3] = {xs + 12, xl + 12, xe - 12};
-        for (int k = 0; k < 3; ++k)
+        if (touch_.idle())
+            return e.value == touch::kUp;
+        if (touchTrack_ != host_->state().selectedTrack) // another track came under the finger
         {
-            if ((k == 1 && ! m.loop) || (k == 0) != top)
-                continue;
-            const float d = std::fabs(cand[k] - x);
-            if (d < bestD)
-                bestD = d, best = k;
+            touch_.cancel();
+            return true;
         }
-        if (best >= 0)
+        const auto out = e.value == touch::kDrag ? touch_.drag(x, y, nowMs, host_->state().shift) : touch_.up(nowMs);
+        switch (out.act)
         {
-            drag_ = best;
-            active_ = best;
-            grabDx_ = (best == 0 ? xs : best == 1 ? xl : xe) - x; // the marker keeps its offset from the finger
+        case WaveTouch::Act::Move:
+            active_ = out.line;
+            if (host_->state().shift) // SHIFT: an eighth of the finger's travel, free of the snaps
+                setCursor(out.line, WaveformEditor::frameAt(m, kPlot, out.x), m);
+            else
+                moveCursor(out.line, WaveformEditor::frameAt(m, kPlot, out.x), m);
+            break;
+        case WaveTouch::Act::Pan: zoom_.pan(out.dx, kPlot.w); break;
+        case WaveTouch::Act::DoubleTap:
+            if (zoom_.zoomed())
+                zoom_ = {1, zoom_.zoomY, 0.5};
+            else
+                zoom_.show(static_cast<double>(m.start), static_cast<double>(m.end), m.frames, kPlot.w);
+            break;
+        case WaveTouch::Act::Tap:
+            if (out.line >= 0 && WaveformEditor::onFlagRow(WaveformEditor::kEditor, out.line, out.y))
+                active_ = active_ == out.line ? -1 : out.line;
+            else
+            {
+                heard_ = true;
+                host_->command({"wave.audition", host_->state().selectedTrack - 1, static_cast<int>(m.start),
+                                static_cast<int>(m.end)});
+            }
+            break;
+        default: break;
         }
         return true;
     }
     void moveCursor(int k, std::int64_t frame, const WaveformModel& m)
     {
+        if (m.gridSnap)
+            frame = snapFrame(frame, m, k == 2);
+        else if (zeroSnap())
+            frame = zeroNear(m.overview, view_.sampleRate, frame);
+        setCursor(k, frame, m);
+    }
+    void setCursor(int k, std::int64_t frame, const WaveformModel& m)
+    {
         const int t = host_->state().selectedTrack;
-        frame = std::clamp<std::int64_t>(snapFrame(frame, m, k == 2), 0, m.frames);
+        frame = std::clamp<std::int64_t>(frame, 0, m.frames);
         if (k == 2)
             setTrackParam(*host_, "playback.length", t, static_cast<float>(std::max<std::int64_t>(1, frame - m.start)));
         else
@@ -387,9 +487,13 @@ private:
     }
 
     ScreenHost* host_;
-    double zoomX_ = 1, zoomY_ = 1, centre_ = 0.5;
-    int drag_ = -1;
-    float grabDx_ = 0;
+    mutable WaveView zoom_;
+    mutable WaveTouch touch_;
+    mutable OverviewTouch overview_;
+    mutable WaveNav nav_ {WaveformEditor::kOverview};
+    mutable std::int64_t shownFrames_ = 0;
+    bool heard_ = false;
+    int touchTrack_ = 0;
     mutable SampleView view_ {};
     mutable std::array<std::int64_t, kMaxSlices + 1> points_ {};
     mutable std::array<ColumnSpec, 3> shownSpecs_ {};
@@ -397,17 +501,18 @@ private:
     mutable std::array<float, GrainMarks::kGrains> grainLevels_ {};
     mutable float last_[3] = {0, 0, 0};
     mutable bool seen_ = false;
-    mutable int active_ = 0;
+    mutable int seenTrack_ = 0, active_ = -1; // the chosen flag, −1 none
 };
 
 std::unique_ptr<Widget> makeWaveformEditor(const ScreenSpec&, const BodyArgs& a)
 {
     return std::make_unique<PlaybackBody>(a);
 }
-constexpr RailItemSpec kPlaybackRail[] = {{RailItemSpec::Kind::Button, "SET SLICE", "track.playback.setSlice"},
+constexpr RailItemSpec kPlaybackRail[] = {{RailItemSpec::Kind::Button, "CHOP", "track.playback.setSlice"},
                                           {RailItemSpec::Kind::Button, "SET SCALE", "track.playback.setScale"},
                                           {RailItemSpec::Kind::Toggle, "REVERSE", {}, "playback.reverse"},
-                                          {RailItemSpec::Kind::Toggle, "GRID SNAP", {}, "playback.gridSnap"}};
+                                          {RailItemSpec::Kind::Toggle, "GRID SNAP", {}, "playback.gridSnap"},
+                                          {RailItemSpec::Kind::Toggle, "ZERO SNAP", {}, "wave.zeroSnap"}};
 } // namespace
 
 void registerPlayback(ScreenRegistry& screens, BodyRegistry& bodies)

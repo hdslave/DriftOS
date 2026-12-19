@@ -2,7 +2,7 @@
 // freesp16 and DriftOS extras. A chord is a held modifier (SHIFT, PATTERN, the MUTE or TRACK mode key) plus a pressed
 // control, valid in a context (a lit mode key, the pad mode, what the screen captures). surface::InputRouter looks
 // every press up here first; the first matching row that takes the press wins, so the more specific rows come first. A
-// row that refuses it (a pad chord on a screen that takes the pads) leaves it to the next matching row, then to the
+// row that refuses it (a pad chord while a popup takes the pads) leaves it to the next matching row, then to the
 // screen. Rows whose action is Shell are the shell's own chords (fine adjust, folder jump, zoom, SHIFT + HOME …): the
 // router passes the event on and does nothing else.
 #pragma once
