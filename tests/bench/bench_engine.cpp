@@ -54,6 +54,7 @@
 //                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
 //   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
 //                              on a unit)
+//   scope_capture_block       two stereo inputs folded to mono and delivered as one scope chunk
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
@@ -1405,6 +1406,24 @@ BENCH(master_meter_block, 25000)
         m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
         m.output(l.data(), r.data(), engine::kBlockFrames, true);
         bench::clobberMemory();
+    });
+}
+
+// Budget for the capture alone. The UI runs the trace and phase analysis on its own thread.
+BENCH(scope_capture_block, 2500)
+{
+    auto scope = std::make_unique<engine::mix::SignalScope>();
+    scope->prepare();
+    scope->setField(engine::mix::ScopeField::Active, 1.0f);
+    scope->setField(engine::mix::ScopeField::Second, static_cast<float>(engine::mix::MeterSource::ExtIn));
+    std::array<float, engine::mix::ScopeChunk::kFrames> left, right;
+    left.fill(0.25f);
+    right.fill(0.125f);
+    engine::mix::ScopeChunk chunk;
+    state.run([&] {
+        scope->process({left.data(), right.data()}, {right.data(), left.data()});
+        if (scope->chunks().pop(chunk))
+            bench::doNotOptimize(chunk.a.front());
     });
 }
 

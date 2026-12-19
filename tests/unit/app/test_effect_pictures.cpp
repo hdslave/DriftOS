@@ -168,7 +168,7 @@ TEST_CASE("effect pictures: FILTER and AUTO WAH play the response they draw", "[
                 slot.option(0, type);
                 slot.option(1, slope);
                 const auto m = slot.model();
-                for (const double hz : {400.0, 900.0, 997.6, 2000.0, 8000.0})
+                for (const double hz : {25.0, 40.0, 400.0, 900.0, 997.6, 2000.0, 8000.0}) // low: the shell's 10 Hz high-pass
                 {
                     if (drawnFilter(m, hz) < -48) // under what the measurement and the graph resolve
                         continue;
@@ -265,6 +265,24 @@ float drawnY(vis::FxVisual& visual, vis::VisualModel m, float x)
 }
 } // namespace
 
+// The top of a picture's curve: the highest of what is drawn in its ink.
+float topY(vis::FxVisual& visual, vis::VisualModel m)
+{
+    constexpr std::uint32_t kInk = 0xFF123456u;
+    m.colour = kInk;
+    visual.setModel(m);
+    const gui::TextMeasure measure = [](gui::TextStyleId, std::string_view t)
+    { return 8.0f * static_cast<float>(t.size()); };
+    gui::FocusState focus;
+    gui::DrawList dl;
+    visual.build(dl, {gui::tokens::dark, measure, 0, focus});
+    float top = 1e9f;
+    for (const auto& c : dl.commands())
+        if (c.op == gui::DrawCmd::Op::Fill && c.argb == kInk)
+            top = std::min(top, c.rect.y);
+    return top;
+}
+
 TEST_CASE("effect pictures: the curves stand where the response is", "[fx-pictures]")
 {
     const auto zone = vis::kZone;
@@ -323,6 +341,31 @@ TEST_CASE("effect pictures: the curves stand where the response is", "[fx-pictur
             CHECK(out == Catch::Approx(in + slot.gainDb(1000.0, std::pow(10.0, in / 20), 1.5)).margin(0.8));
         }
     }
+}
+
+TEST_CASE("effect pictures: FILTER's highest peak is drawn, not cut off", "[fx-pictures]")
+{
+    // LPF, GAIN +15 dB and RESONANCE 10 (+20 dB at the cut-off): +35 dB there.
+    Slot slot(fx::effects::kMultiModeFilterEffect);
+    slot.knob(0, 0.566f);
+    slot.knob(1, 1.0f);
+    slot.knob(2, 1.0f);
+    slot.knob(5, 1.0f);
+    slot.option(0, 0);
+    slot.option(1, 0);
+    const auto m = slot.model();
+    const auto zone = vis::kZone;
+    const auto xOf = [&zone](double hz) { return vis::logX(static_cast<float>(hz), zone.x + 24, zone.right() - 24); };
+    const auto visual = vis::makeFxVisual("filterCurve");
+    const auto cutoff = static_cast<double>(m.cutoffHz);
+    REQUIRE(drawnFilter(m, cutoff) > 34.0);
+    CHECK(slot.gainDb(cutoff, 0.002) == Catch::Approx(drawnFilter(m, cutoff)).margin(0.3));
+    // Its top at the zone's (the line is 2 lpx: a pixel over the curve), and the rest on the same scale under it.
+    const float zero = zone.y + 64, peak = topY(*visual, m) + 1.0f;
+    CHECK(peak == Catch::Approx(zone.y + 4).margin(1.5));
+    const double low = 0.5 * cutoff;
+    const double ratio = static_cast<double>(zero - drawnY(*visual, m, xOf(low))) / static_cast<double>(zero - peak);
+    CHECK(ratio == Catch::Approx(drawnFilter(m, low) / drawnFilter(m, cutoff)).margin(0.02));
 }
 
 TEST_CASE("effect pictures: the GR bar is drawn until the reduction is over", "[fx-pictures]")

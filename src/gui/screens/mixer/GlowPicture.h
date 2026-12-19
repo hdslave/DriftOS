@@ -1,0 +1,82 @@
+// A picture that light falls on and that glows on, as a tube's screen: the vectorscope's points (StereoPainter) and the
+// oscilloscope's beam (ScopeRing). Every pixel has its ground and the ink it glows in; light adds up and dies away over
+// TRAIL; quick to show, slow to fill up, and the brightest go on toward white (on a light panel: toward black).
+//
+// Only the tiles of 8 × 8 pixels with light on them are touched: elsewhere the ground stands. resize() allocates; the
+// rest does not.
+#pragma once
+
+#include "gui/render/DrawList.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace gui::screens
+{
+// a + (b − a) · f / 256 in every channel, opaque.
+inline std::uint32_t blendedPixel(std::uint32_t a, std::uint32_t b, std::uint32_t f) noexcept
+{
+    const std::uint32_t g = 256 - f;
+    const std::uint32_t rb = ((a & 0xFF00FFu) * g + (b & 0xFF00FFu) * f) >> 8 & 0xFF00FFu;
+    const std::uint32_t mid = ((a & 0x00FF00u) * g + (b & 0x00FF00u) * f) >> 8 & 0x00FF00u;
+    return 0xFF000000u | rb | mid;
+}
+std::uint64_t nextPictureSerial() noexcept; // an Image's: never the same twice
+
+class GlowPicture
+{
+public:
+    GlowPicture() = default;
+    GlowPicture(const GlowPicture&) = delete; // the image points into it
+    GlowPicture& operator= (const GlowPicture&) = delete;
+
+    void resize(int side); // dark
+    int side() const noexcept { return side_; }
+    // The parts that stay, to fill after resize() or when the colours change; then settle().
+    std::uint32_t& ground(int x, int y) noexcept { return ground_[index(x, y)]; }
+    std::uint32_t& ink(int x, int y) noexcept { return ink_[index(x, y)]; }
+    void settle(bool light); // the ground shows; what glows shows again with the next render()
+    void clear() noexcept;
+
+    void fade(float seconds, float trailSeconds) noexcept;
+    // Light at (x, y) in pixels from the top left, shared by the four it lies between; outside: nothing.
+    void add(float x, float y, float light) noexcept
+    {
+        const auto end = static_cast<float>(side_ - 1);
+        if (! (x >= 0.0f && y >= 0.0f && x < end && y < end))
+            return;
+        const int ix = static_cast<int>(x), iy = static_cast<int>(y);
+        const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
+        auto* g = glow_.data() + index(ix, iy);
+        lay(g[0], light * ((1 - fx) * (1 - fy)));
+        lay(g[1], light * (fx * (1 - fy)));
+        lay(g[side_], light * ((1 - fx) * fy));
+        lay(g[side_ + 1], light * (fx * fy));
+        const int left = ix / kTile, right = (ix + 1) / kTile, top = iy / kTile * tiles_,
+                  bottom = (iy + 1) / kTile * tiles_;
+        lit_[static_cast<std::size_t>(top + left)] = lit_[static_cast<std::size_t>(top + right)] = 1;
+        lit_[static_cast<std::size_t>(bottom + left)] = lit_[static_cast<std::size_t>(bottom + right)] = 1;
+    }
+    void render() noexcept;
+
+    const Image& image() const noexcept { return image_; }
+    bool glowing() const noexcept { return glowing_; }
+
+private:
+    static constexpr int kTile = 8;
+    std::size_t index(int x, int y) const noexcept { return static_cast<std::size_t>(y * side_ + x); }
+    static void lay(std::uint16_t& g, float light) noexcept
+    {
+        g = static_cast<std::uint16_t>(std::min(static_cast<int>(g) + static_cast<int>(light), 65535));
+    }
+
+    int side_ = 0, tiles_ = 0; // tiles_: a row's
+    bool light_ = false, glowing_ = false;
+    std::vector<std::uint32_t> ground_, ink_, pixels_;
+    std::vector<std::uint16_t> glow_;
+    std::vector<std::uint8_t> lit_;
+    Image image_ {};
+};
+} // namespace gui::screens

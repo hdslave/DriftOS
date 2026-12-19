@@ -5,7 +5,9 @@
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/mix/MasterMeter.h"
+#include "engine/mix/SignalScope.h"
 #include "engine/scene/SceneImage.h"
+#include "engine/taps/TrackTap.h"
 #include "model/Scene.h"
 
 #include <catch_amalgamated.hpp>
@@ -501,6 +503,11 @@ TEST_CASE("meter.image: SOURCE picks the point of the signal and starts over", "
     CHECK(rig.image().tap == 0);
     CHECK(rig.image().correlation[0] > 0.99f);
     CHECK(rig.image().correlationMin > 0.99f);
+    // METER picks another signal for OUTPUT: PRE FILTER's goes on, the values since RESET start over with the rest.
+    REQUIRE(rig.image().programValid);
+    rig.m.setField(MasterMeterField::Source, 3.0f);
+    CHECK_FALSE(rig.image().programValid);
+    CHECK(rig.image().correlation[0] > 0.99f);
     rig.m.setField(MasterMeterField::ImageSource, 9.0f); // past the end: OUTPUT
     CHECK(rig.image().tap == kOut);
 }
@@ -564,7 +571,8 @@ TEST_CASE("meter.image: the points are every fourth frame", "[engine][meter][ima
 namespace
 {
 constexpr float kReturn = 0.125f;
-float lineAt(std::int64_t f) { return 0.25f * std::sin(0.01f * static_cast<float>(f)); }
+float gLineLevel = 0.25f; // LINE IN's peak
+float lineAt(std::int64_t f) { return gLineLevel * std::sin(0.01f * static_cast<float>(f)); }
 
 std::unique_ptr<engine::Engine> makeEngine(const engine::afs::AfsConfig& afs)
 {
@@ -652,4 +660,232 @@ TEST_CASE("meter.engine: with the analog filter off all three taps read the mast
     m = t->uiFeed().meter;
     CHECK(m.filterPoint == engine::mix::MeterFilterPoint::Track);
     CHECK(m.filterTrack == 2);
+}
+
+TEST_CASE("meter.engine: METER picks MAIN OUT, DriftNet's master, a track or the external inputs", "[engine][meter][afs]")
+{
+    using engine::mix::MeterSource;
+    // Track 1 plays LINE IN (peak 0.25) through the analog filter's MASTER point, whose loop returns the constant kReturn.
+    auto e = makeEngine({.active = true, .track = -1});
+    engine::bridge::EngineBridge bridge(*e);
+    const auto field = [&bridge](MasterMeterField f, float v)
+    {
+        REQUIRE(bridge.control(engine::bridge::ControlId::MasterMeter, v, false, static_cast<int>(f)));
+    };
+    const auto measure = [&](int source)
+    {
+        field(MasterMeterField::Source, static_cast<float>(source));
+        run(*e, 66150, true);
+        return e->uiFeed().meter;
+    };
+    run(*e, 20000, true);
+    field(MasterMeterField::Active, 1.0f);
+    auto m = measure(static_cast<int>(MeterSource::MainOut));
+    CHECK(m.rms[kOut][0] == Catch::Approx(kReturn).margin(1e-3));
+    CHECK(m.steps > 10);
+    const auto resets = m.resets;
+    field(MasterMeterField::Source, 0.0f); // the same again (the page repeats it): nothing starts over
+    run(*e, 4410, true);
+    CHECK(e->uiFeed().meter.resets == resets);
+
+    m = measure(static_cast<int>(MeterSource::DriftNetPost)); // after the filter
+    CHECK(m.resets == resets + 1);
+    CHECK(m.source == static_cast<int>(MeterSource::DriftNetPost));
+    CHECK(m.rms[kOut][0] == Catch::Approx(kReturn).margin(1e-3));
+    m = measure(static_cast<int>(MeterSource::DriftNetPre)); // before it: PRE FILTER's signal
+    CHECK(m.max[kOut][0] == Catch::Approx(0.25f).margin(0.002f));
+    CHECK(m.rms[kOut][0] == Catch::Approx(m.rms[0][0]).margin(1e-4));
+    CHECK(m.rms[1][0] == Catch::Approx(kReturn).margin(1e-3)); // POST FILTER goes on as it was
+    m = measure(static_cast<int>(MeterSource::ExtIn)); // LINE IN itself
+    CHECK(m.max[kOut][0] == Catch::Approx(0.25f).margin(0.002f));
+    m = measure(static_cast<int>(MeterSource::Track1));
+    CHECK(m.max[kOut][0] == Catch::Approx(e->uiFeed().peakHold[0][0]).margin(0.002f)); // as MIXER's strip reads it
+    m = measure(static_cast<int>(MeterSource::Track1) + 5); // track 6 plays nothing
+    CHECK(m.max[kOut][0] == 0.0f);
+    CHECK(m.rms[kOut][0] == 0.0f);
+    m = measure(99); // past the end: the last track
+    CHECK(m.source == engine::mix::kMeterSources - 1);
+
+    // MAIN OUT's trim moves MAIN OUT and not what DriftNet sends; mute-all silences both.
+    e->outputs().setOutputTrim(300.0f);
+    m = measure(static_cast<int>(MeterSource::MainOut));
+    CHECK(m.rms[kOut][0] < 0.5f * kReturn);
+    m = measure(static_cast<int>(MeterSource::DriftNetPost));
+    CHECK(m.rms[kOut][0] == Catch::Approx(kReturn).margin(1e-3));
+    e->outputs().router().setMuteAll(true);
+    for (const auto source : {MeterSource::DriftNetPre, MeterSource::DriftNetPost, MeterSource::MainOut})
+    {
+        m = measure(static_cast<int>(source));
+        CHECK(m.rms[kOut][0] < 1e-3f);
+    }
+    m = measure(static_cast<int>(MeterSource::ExtIn)); // an input is not muted
+    CHECK(m.max[kOut][0] > 0.24f);
+}
+
+namespace
+{
+using engine::mix::MeterSource;
+using engine::mix::ScopeChunk;
+using engine::mix::ScopeField;
+// The chunks that came, and the last.
+struct Taken
+{
+    int count = 0;
+    std::uint32_t firstTake = 0;
+    ScopeChunk last {};
+    float a = 0.0f, b = 0.0f; // the peaks of the last take
+};
+float peakOf(const std::array<float, 64>& x)
+{
+    float p = 0.0f;
+    for (const float v : x)
+        p = std::max(p, std::abs(v));
+    return p;
+}
+Taken take(engine::Engine& e)
+{
+    Taken t;
+    for (ScopeChunk c; e.signalScope().chunks().pop(c); ++t.count)
+    {
+        if (t.count == 0)
+            t.firstTake = c.take;
+        if (c.take != t.last.take)
+            t.a = t.b = 0.0f;
+        t.a = std::max(t.a, peakOf(c.a));
+        t.b = std::max(t.b, peakOf(c.b));
+        t.last = c;
+    }
+    return t;
+}
+} // namespace
+
+TEST_CASE("meter.engine: EXT IN is the input as it comes, before the sampler's limiter", "[engine][meter][afs]")
+{
+    gLineLevel = 0.99f; // over the limiter's ceiling (−0.3 dBFS)
+    auto e = makeEngine({.active = false, .track = -1});
+    e->sampling().setLimiter(true);
+    engine::bridge::EngineBridge bridge(*e);
+    const auto field = [&bridge](MasterMeterField f, float v)
+    { REQUIRE(bridge.control(engine::bridge::ControlId::MasterMeter, v, false, static_cast<int>(f))); };
+    field(MasterMeterField::Active, 1.0f);
+    field(MasterMeterField::Source, static_cast<float>(engine::mix::MeterSource::ExtIn));
+    run(*e, 44100, false);
+    const auto m = e->uiFeed().meter;
+    CHECK(m.max[kOut][0] == Catch::Approx(0.99f).margin(0.002f));
+    CHECK(e->sampling().inputStage().peak(model::input::kInLineL) < 0.97f); // what the sampler records is limited
+    gLineLevel = 0.25f;
+}
+
+TEST_CASE("scope.engine: the two inputs as samples, whole blocks of one take", "[engine][meter][scope]")
+{
+    auto e = makeEngine({.active = true, .track = -1}); // LINE IN (0.25) through the filter, whose loop returns kReturn
+    engine::bridge::EngineBridge bridge(*e);
+    const auto field = [&bridge](ScopeField f, float v)
+    { REQUIRE(bridge.control(engine::bridge::ControlId::SignalScope, v, false, static_cast<int>(f))); };
+    run(*e, 20000, true);
+    CHECK(take(*e).count == 0); // closed: nothing
+    field(ScopeField::Active, 1.0f);
+    run(*e, 64 * 100, true);
+    auto t = take(*e);
+    CHECK(t.count == 100);
+    CHECK(t.firstTake == t.last.take);
+    CHECK(t.last.second == ScopeChunk::kOff); // MAIN OUT's left and right
+    CHECK(peakOf(t.last.a) == Catch::Approx(kReturn).margin(1e-3));
+    CHECK(peakOf(t.last.b) == Catch::Approx(kReturn).margin(1e-3));
+
+    // Two inputs: LINE IN itself, and the master as DriftNet has it before the filter.
+    const auto before = t.last.take;
+    field(ScopeField::First, static_cast<float>(MeterSource::ExtIn));
+    field(ScopeField::Second, static_cast<float>(MeterSource::DriftNetPre));
+    run(*e, 64 * 100, true);
+    t = take(*e);
+    CHECK(t.last.take != before);
+    CHECK(t.last.first == static_cast<int>(MeterSource::ExtIn));
+    CHECK(t.last.second == static_cast<int>(MeterSource::DriftNetPre));
+    CHECK(t.a == Catch::Approx(0.25f).margin(0.002f));
+    CHECK(t.b == Catch::Approx(0.25f).margin(0.002f)); // not what the loop returns
+    field(ScopeField::Second, static_cast<float>(MeterSource::DriftNetPost));
+    field(ScopeField::First, static_cast<float>(MeterSource::Track1) + 5); // plays nothing
+    run(*e, 64 * 100, true);
+    t = take(*e);
+    CHECK(peakOf(t.last.a) == 0.0f);
+    CHECK(peakOf(t.last.b) == Catch::Approx(kReturn).margin(1e-3));
+    // The scope and the network sender can independently choose opposite sides of the same in-place filter.
+    const auto tap = std::make_unique<engine::TrackTap>();
+    e->setTrackTap(tap.get());
+    tap->activate(true);
+    for (const bool networkPre : {false, true})
+    {
+        CAPTURE(networkPre);
+        tap->setPreFilter(networkPre);
+        const auto source = networkPre ? MeterSource::DriftNetPost : MeterSource::DriftNetPre;
+        field(ScopeField::Second, static_cast<float>(source));
+        run(*e, kBlockFrames, true);
+        const float scopePeak = peakOf(take(*e).last.b);
+        CHECK(scopePeak == Catch::Approx(networkPre ? kReturn : 0.25f).margin(0.002f));
+        float networkPeak = 0.0f;
+        REQUIRE(tap->consume([&](const engine::TrackTap::Block& block) {
+            const float* channel = block.row(engine::TrackTap::kBusBase);
+            for (int frame = 0; frame < kBlockFrames; ++frame)
+                networkPeak = std::max(networkPeak, std::abs(channel[frame]));
+        }));
+        CHECK(networkPeak == Catch::Approx(networkPre ? 0.25f : kReturn).margin(0.002f));
+    }
+    e->setTrackTap(nullptr); // the test owns the tap
+    field(ScopeField::Second, static_cast<float>(MeterSource::DriftNetPost));
+    run(*e, kBlockFrames, true);
+    t = take(*e);
+    // The same settings again (the page repeats them): the same take.
+    const auto same = t.last.take;
+    field(ScopeField::Active, 1.0f);
+    field(ScopeField::Second, static_cast<float>(MeterSource::DriftNetPost));
+    run(*e, 64 * 10, true);
+    CHECK(take(*e).last.take == same);
+    // Nobody takes them for longer than the queue lasts: what comes after the gap is another take.
+    run(*e, 64 * 200, true);
+    t = take(*e);
+    CHECK(t.count == 128);
+    CHECK(t.last.take == same);
+    run(*e, 64 * 10, true);
+    CHECK(take(*e).firstTake != same);
+    field(ScopeField::Active, 0.0f);
+    run(*e, 64 * 10, true);
+    CHECK(take(*e).count == 0);
+}
+
+TEST_CASE("scope: CHANNEL picks what of each input is shown", "[engine][meter][scope]")
+{
+    const auto scope = std::make_unique<engine::mix::SignalScope>();
+    scope->prepare();
+    std::array<float, 64> l {}, r {};
+    for (std::size_t i = 0; i < l.size(); ++i)
+    {
+        l[i] = 0.01f * static_cast<float>(i);
+        r[i] = -0.5f;
+    }
+    const auto shown = [&]
+    {
+        scope->process({l.data(), r.data()}, {r.data(), nullptr});
+        ScopeChunk c;
+        REQUIRE(scope->chunks().pop(c));
+        return c;
+    };
+    scope->setField(ScopeField::Active, 1.0f);
+    auto c = shown(); // one input: its left and right, whatever CHANNEL says
+    CHECK(c.a == l);
+    CHECK(c.b == r);
+    scope->setField(ScopeField::Second, 3.0f);
+    c = shown();
+    CHECK(c.a[40] == Catch::Approx(0.5f * (0.4f - 0.5f)));
+    CHECK(c.b[40] == Catch::Approx(-0.25f)); // half the sum of one side and silence
+    scope->setField(ScopeField::Channel, 1.0f);
+    c = shown();
+    CHECK(c.a == l);
+    CHECK(c.b == r);
+    scope->setField(ScopeField::Channel, 2.0f);
+    c = shown();
+    CHECK(c.a == r);
+    CHECK(peakOf(c.b) == 0.0f);
+    scope->setField(ScopeField::Second, -1.0f);
+    CHECK(shown().second == ScopeChunk::kOff);
 }

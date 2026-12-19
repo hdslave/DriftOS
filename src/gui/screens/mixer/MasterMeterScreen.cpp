@@ -1,7 +1,8 @@
 // MASTER METER (screen `mixer.meter`, parent MIXER: a tap on MIXER's MASTER meter opens it). Template Full, context bar
 // menu. Knob strip MASTER METER: TARGET, TP CEILING, HISTORY, RANGE, PEAK HOLD, MEASURE (MasterMeterParams.h); SHIFT
-// page MASTER · FILTER: MASTER volume and the analog filter's ACTIVE, DRIVE and HP CUTOFF. Reads view "meter.master"
-// (MasterMeterView.h); while it is open it sends `meter.keepAlive` (the engine measures only then).
+// page MASTER · METER: MASTER volume, the analog filter's ACTIVE, DRIVE and HP CUTOFF, and METER, the signal everything
+// but the two filter meters is of: MAIN OUT, the master DriftNet sends, a track, the external inputs. Reads view
+// "meter.master" (MasterMeterView.h); while it is open it sends `meter.keepAlive` (the engine measures only then).
 //
 // Body (canvas lpx; content y 152–632), the big picture first, every reading to one decimal:
 //   HEADLINE y 152–236   five compact tiles, a bar down each one's edge in its reading's zone: INTEGRATED (the
@@ -14,7 +15,10 @@
 //                        slim one (the held peak a line over it) beside its RMS's wide one, both in one gradient that
 //                        reaches red at TP CEILING; the scale see-through over them; L and R light red when they clip;
 //                        below, the highest sample since RESET (MAX, red from TP CEILING) and the RMS; OVERS; PHASE
-//                        (the output's correlation, +1 … −1) as a vertical meter
+//                        (the output's correlation, +1 … −1) as a vertical meter. With another signal at METER its
+//                        pair takes its name, and the pairs and arrows stand as the signal runs: DRIFTNET after the
+//                        filter, or branching off before it; a track or the inputs on the left, on the way into the
+//                        master
 //   HISTORY  x 688–1264  over HISTORY's width, scrolling, on a LUFS scale around TARGET (+9 … −27 LU): SHORT TERM as
 //                        the average line, MOMENTARY as the range around it, both where they were measured
 //                        (MasterMeterGraph.h); SHORT TERM's distribution since RESET on the left, MOMENTARY now as a
@@ -24,7 +28,9 @@
 // Everything glides between the engine's readings at the display's rate (MasterMeterMotion.h); the colours are
 // MasterMeterRamp.h's.
 #include "gui/core/Touch.h"
+#include "gui/popups/OutputButton.h"
 #include "gui/screens/Screens.h"
+#include "gui/screens/TrackInfo.h"
 #include "gui/screens/mixer/MasterMeterGraph.h"
 #include "gui/screens/mixer/MasterMeterMotion.h"
 #include "gui/screens/mixer/MasterMeterParams.h"
@@ -163,7 +169,7 @@ private:
     }
 
     // ---- HEADLINE ----------------------------------------------------------------------------------------------
-    static void headline(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s)
+    void headline(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s) const
     {
         const auto& p = ctx.palette;
         char value[5][24], status[5][64], aside[1][40];
@@ -247,9 +253,12 @@ private:
         }
 
         const auto rail = [&](float lufs) { return none(lufs) ? 0u : zoneInk(p, lufs, s); };
+        // The loudness is the METER knob's signal's, named where it is not MAIN OUT (TARGET is on its knob).
+        const bool named = v.output != MeterSignal::MainOut;
         tile(dl, ctx, 0,
-             {"INTEGRATED", aside[0], value[0], "LUFS", none(v.integrated) ? p.text3 : integratedInk, status[0],
-              integratedStatusInk, rail(v.integrated)});
+             {"INTEGRATED", named ? meterSourceName(2, v.output, v.outputTrack) : aside[0], value[0], "LUFS",
+              none(v.integrated) ? p.text3 : integratedInk, status[0], integratedStatusInk, rail(v.integrated),
+              named ? signalInk(host_, p, v.output, v.outputTrack) : 0u});
         tile(dl, ctx, 1,
              {"SHORT TERM", "3 S", value[1], "LUFS", loudInk(v.shortTerm), status[1], p.text2, rail(v.shortTerm)});
         tile(dl, ctx, 2,
@@ -327,16 +336,17 @@ private:
         dl.text(kLevels.x + 12, CapMid {kMaxY}, Align::Left, TextStyleId::Label, p.text3, "MAX");
         dl.text(kLevels.x + 12, CapMid {kRmsY}, Align::Left, TextStyleId::Label, p.text3, "RMS");
 
-        static constexpr std::string_view kNames[] = {"PRE FILTER", "POST FILTER", "OUTPUT"};
+        const auto way = routeOf(v);
+        const std::string_view names[] = {"PRE FILTER", "POST FILTER", meterSourceName(2, v.output, v.outputTrack)};
         for (int i = 0; i < View::kTaps; ++i)
-            tapGroup(dl, ctx, v, s, i, kNames[i]);
+            tapGroup(dl, ctx, v, s, i, way.place[i], names[i]);
 
         // The bars, a pass a layer. An empty lane is neutral: whatever has a colour is the signal, but for TP CEILING's
         // hairline, which the peak bar runs up against.
         const auto bars = [&](auto&& draw) {
             for (int i = 0; i < View::kTaps; ++i)
                 for (int c = 0; c < 2; ++c)
-                    draw(peakLane(i, c, px), rmsLane(i, c, px), motion_.tap(i), c);
+                    draw(peakLane(way.place[i], c, px), rmsLane(way.place[i], c, px), motion_.tap(i), c);
         };
         const float ceilingY = snapped(yOf(s.ceiling, s.bottomDb) - px / 2, px);
         bars([&](RectF peak, RectF rms, const auto&, int) {
@@ -366,6 +376,21 @@ private:
         correlation(dl, ctx, motion_.readouts());
     }
 
+    // Where the taps' pairs stand, left to right as the signal runs, and what joins them.
+    struct Route
+    {
+        int place[View::kTaps];   // of PRE FILTER, POST FILTER and the measured signal
+        int filter, output;       // the gap with the analog filter, and the one between the master and the signal
+        bool filterLeft = false;  // the filter's way runs to the left
+    };
+    static Route routeOf(const View& v) noexcept
+    {
+        if (v.output == MeterSignal::Track || v.output == MeterSignal::ExtIn)
+            return {{1, 2, 0}, 1, 0};
+        if (v.output == MeterSignal::DriftNet && v.outputPre)
+            return {{1, 0, 2}, 0, 1, true};
+        return {{0, 1, 2}, 0, 1};
+    }
     static float barX(int i, int c) noexcept
     {
         return groupX(i) + kBarInset + static_cast<float>(c) * (kBarW + kBarGap);
@@ -383,18 +408,19 @@ private:
     }
 
     // A pair's name, its clip lamps and its readouts: MAX as it is, RMS as it is refreshed to be read.
-    void tapGroup(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s, int i,
+    void tapGroup(DrawList& dl, const UiContext& ctx, const View& v, const Settings& s, int i, int place,
                   std::string_view name) const
     {
         const auto& p = ctx.palette;
         const auto& tap = v.taps[static_cast<std::size_t>(i)];
-        const float x = groupX(i), mid = x + kGroupW / 2;
+        const float x = groupX(place), mid = x + kGroupW / 2;
         const auto nameStyle = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label}, name,
                                         kGroupW + kStageW - 12);
-        dl.text(mid, CapMid {kNameY}, Align::Centre, nameStyle, p.text1, name);
+        dl.text(mid, CapMid {kNameY}, Align::Centre, nameStyle,
+                i == 2 ? signalInk(host_, p, v.output, v.outputTrack) : p.text1, name);
         for (int c = 0; c < 2; ++c)
         {
-            const float bx = barX(i, c);
+            const float bx = barX(place, c);
             // The channel's letter is its clip lamp: on red until the hold runs out, or RESET.
             const RectF cap {bx, kCapY, kBarW, kCapH};
             if (tap.clip[c])
@@ -424,7 +450,7 @@ private:
 
     // Between the pairs: what the analog filter and MAIN OUT's stage do to the level, and the signal's way.
     static void stage(DrawList& dl, const UiContext& ctx, int after, std::string_view line1, std::string_view line2,
-                      std::string_view value, std::uint32_t ink)
+                      std::string_view value, std::uint32_t ink, bool left = false)
     {
         const auto& p = ctx.palette;
         const float x0 = groupX(after) + kGroupW, x1 = groupX(after + 1), mid = (x0 + x1) / 2;
@@ -433,11 +459,17 @@ private:
         dl.text(mid, CapMid {cy - 16}, Align::Centre, TextStyleId::Caption, p.text3, line2);
         const auto style = fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label}, value, x1 - x0 - 8);
         dl.text(mid, CapMid {cy + 10}, Align::Centre, style, ink, value);
-        draw::hline(dl, x0 + 10, x1 - 16, cy + 34, p.borderStrong);
-        dl.text(x1 - 8, CapMid {cy + 34}, Align::Right, TextStyleId::Label, p.borderStrong, "\xE2\x96\xB8");
+        const float px = pixelOf(ctx), y = snapped(cy + 34, px);
+        dl.fill({x0 + 10, y, x1 - x0 - 20, px}, p.borderStrong);
+        for (int k = 0; k < 4; ++k) // the arrow's head, a pixel a column
+        {
+            const float at = static_cast<float>(k) * px;
+            dl.fill({left ? x0 + 10 + at : x1 - 10 - px - at, y - at, px, 2 * at + px}, p.borderStrong);
+        }
     }
-    static void stages(DrawList& dl, const UiContext& ctx, const View& v)
+    void stages(DrawList& dl, const UiContext& ctx, const View& v) const
     {
+        const auto way = routeOf(v);
         const auto& p = ctx.palette;
         char t[40];
         auto ink = p.text1;
@@ -462,10 +494,15 @@ private:
             }
             break;
         }
-        stage(dl, ctx, 0, "ANALOG", "FILTER", t, ink);
+        stage(dl, ctx, way.filter, "ANALOG", "FILTER", t, ink, way.filterLeft);
         ink = p.text1;
         const bool postAudible = ! none(v.taps[1].rmsDb[0]) && v.taps[1].rmsDb[0] > -80.0f;
-        if (v.outputDeltaValid)
+        if (v.output == MeterSignal::ExtIn)
+        {
+            std::snprintf(t, sizeof t, "DRY"); // before the sampler's limiter and any track
+            ink = p.text2;
+        }
+        else if (v.outputDeltaValid)
         {
             number(t, sizeof t - 4, v.outputDeltaDb, true);
             std::strcat(t, " dB");
@@ -481,7 +518,60 @@ private:
             std::snprintf(t, sizeof t, "--");
             ink = p.text3;
         }
-        stage(dl, ctx, 1, "MAIN OUT", "STAGE", t, ink);
+        // What joins the measured signal and the master, with its level against it.
+        char label[24] = "";
+        std::string_view line1 = "MAIN OUT", line2 = "STAGE";
+        if (v.output == MeterSignal::DriftNet)
+        {
+            line1 = "DRIFTNET";
+            line2 = v.outputPre ? "PRE DSI" : "POST DSI";
+        }
+        else if (v.output == MeterSignal::ExtIn)
+        {
+            line1 = "INPUT";
+            line2 = "1-2";
+        }
+        else if (v.output == MeterSignal::Track)
+        {
+            // In M + 6CH a track stays in the master and plays on its own output besides; in 8CH, and on USB OUT, it
+            // plays there only: no part of what OUT 1-2 gets to compare with.
+            const auto own =
+                host_ != nullptr ? trackOutput(*host_, v.outputTrack, label, sizeof label) : TrackOutput {};
+            line1 = own.only || own.name.empty() ? "TO" : "MASTER +";
+            line2 = own.name.empty() ? "MASTER" : own.name;
+            if (own.only)
+            {
+                std::snprintf(t, sizeof t, "--");
+                ink = p.text3;
+            }
+        }
+        stage(dl, ctx, way.output, line1, line2, t, ink);
+    }
+
+    // Where a track plays besides or instead of the master ("" = the master alone). USB OUT is where it plays only while
+    // the interface plays those channels; else it plays on its OUT ASSIGN, as the engine routes it.
+    struct TrackOutput
+    {
+        std::string_view name;
+        bool only = false;
+    };
+    static std::size_t sz(int n) noexcept { return static_cast<std::size_t>(std::max(n, 0)); }
+    static TrackOutput trackOutput(ScreenHost& host, int track, char* buf, int size) noexcept
+    {
+        const int usb = static_cast<int>(std::lround(trackParam(host, "track.directOut", track)));
+        if (usb != 0 && popups::usbOutputPresent(host.viewAs<popups::InputSourcesView>(popups::kInputSourcesView), usb))
+            return {popups::usbOutputShort(usb, buf, sz(size)), true};
+        // 0 "--", 1 … 4 OUT1-2 … OUT7-8, 5 … 12 one channel; OUT 1-2 is the master but in 8CH, where "--" is OUT1-2.
+        const int out = static_cast<int>(std::lround(trackParam(host, "track.output", track)));
+        const bool eight = trackFlag(host, "routing.assign", track);
+        if (out <= 0)
+            return eight ? TrackOutput {"OUT1-2", true} : TrackOutput {};
+        const int channel = out <= 4 ? 2 * out - 1 : out - 4;
+        if (! eight && channel < 3)
+            return {};
+        const int n = out <= 4 ? std::snprintf(buf, sz(size), "OUT%d-%d", channel, channel + 1)
+                               : std::snprintf(buf, sz(size), "OUT%d", channel);
+        return {{buf, sz(n)}, eight};
     }
 
     // PHASE: the output's correlation, +1 at the top (mono), 0 (wide), −1 at the bottom (out of phase). The bar from 0
@@ -491,7 +581,8 @@ private:
         const auto& p = ctx.palette;
         const RectF well {kCorrX, kBarTop, kCorrW, kBarBottom - kBarTop};
         const float cx = well.x + well.w / 2 + 4, lx = well.right() + 6;
-        dl.text(cx, CapMid {kNameY}, Align::Centre, TextStyleId::Label, p.text1, "PHASE");
+        dl.text(cx, CapMid {kNameY}, Align::Centre, TextStyleId::Label,
+                signalInk(host_, p, v.output, v.outputTrack), "PHASE");
         dl.text(lx, CapMid {well.y + 6}, Align::Left, TextStyleId::Label, p.text3, "+1");
         dl.text(lx, CapMid {well.y + well.h / 2}, Align::Left, TextStyleId::Label, p.text3, "0");
         dl.text(lx, CapMid {well.bottom() - 6}, Align::Left, TextStyleId::Label, p.text3, "\xE2\x88\x92" "1");
@@ -646,8 +737,7 @@ private:
                         ink);
         }
     }
-    // SHORT TERM: a line of one thickness however steep it runs. Where a column's stretch is taller than a pixel, its
-    // two slanted ends are laid at half strength, which is what they cover.
+    // SHORT TERM: a line of one thickness however steep it runs.
     void averageLine(DrawList& dl, const tokens::Palette& p, const Settings& s, float px, float column) const
     {
         const float fade = fadeOf(p);
@@ -656,24 +746,8 @@ private:
             const float l = lufsY(graph_.average(c), s), r = lufsY(graph_.average(c + 1), s);
             if (std::min(l, r) >= kPlotBottom - 0.01f)
                 continue;
-            const float mid = 0.5f * (l + r), slant = 0.5f * std::abs(r - l), slope = 2 * slant / column;
-            const float half = 0.5f * kAverageLine * std::sqrt(1.0f + std::min(slope * slope, 16.0f));
-            const auto ink = theme::withOpacity(loudness_.litInk(loudnessT(mid)), fade);
-            const auto lay = [&](float top, float bottom, std::uint32_t argb) {
-                bottom = std::min(bottom, kPlotBottom);
-                if (bottom > top)
-                    dl.fill({kPlotX0 + column * static_cast<float>(c), top, column, bottom - top}, argb);
-            };
-            if (slant < 0.5f * px || slant > half) // level, or all but upright
-            {
-                const float reach = slant < 0.5f * px ? half : slant + 0.5f * kAverageLine;
-                lay(mid - reach, mid + reach, ink);
-                continue;
-            }
-            const auto end = theme::withOpacity(ink, 0.5f);
-            lay(mid - half - slant, mid - half + slant, end);
-            lay(mid - half + slant, mid + half - slant, ink);
-            lay(mid + half - slant, mid + half + slant, end);
+            lineColumn(dl, px, kPlotX0 + column * static_cast<float>(c), column, l, r, kAverageLine, kPlotTop - 8,
+                       kPlotBottom, theme::withOpacity(loudness_.litInk(loudnessT(0.5f * (l + r))), fade));
         }
     }
 
@@ -710,8 +784,8 @@ std::unique_ptr<Widget> makeMasterMeterPage(const ScreenSpec&, const BodyArgs& a
 constexpr StripSpec kMeterStrip {
     .tab = "MASTER METER",
     .columns = {"meter.target", "meter.ceiling", "meter.time", "meter.range", "meter.hold", "meter.measure"},
-    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff"},
-    .shiftTab = "MASTER \xC2\xB7 FILTER"};
+    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff", "meter.output"},
+    .shiftTab = "MASTER \xC2\xB7 METER"};
 } // namespace
 
 void registerMasterMeter(ScreenRegistry& screens, BodyRegistry& bodies)

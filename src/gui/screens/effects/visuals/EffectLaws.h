@@ -6,8 +6,8 @@
 //                  is the digital one up to 20 kHz. The laws below take it for the point and for the band.
 //   EqLaw          |H|² of one EQ band. Two families of shelves and bells: CHANNEL EQ's and PARAMETRIC EQ's (a cut
 //                  mirrors a boost), and 2 BAND EQ's (its own forms, used unchanged for cuts).
-//   FilterLaw      FILTER and AUTO WAH in dB: the filter's complex response, its level and the dry signal MIX leaves,
-//                  added as the effect adds them (near the cut-off the two partly cancel).
+//   FilterLaw      FILTER and AUTO WAH in dB: the filter's complex response, its level, the shell's wet high-pass and
+//                  the dry signal MIX leaves, added as the effect adds them (near the cut-off the two partly cancel).
 //   dynamicsDb     the compressor's and limiter's static curve in dB, the knee as the compressor interpolates it.
 //   mixedDb        a change of level as MIX leaves it, dry and wet in phase.
 //   duckShape      the ducker's way between its two levels, 0 → 1 over the segment, bent by CURVE.
@@ -107,7 +107,8 @@ public:
         type_(m.filterType), wah_(m.wah), two_(! m.wah && m.slopeDb >= 24),
         // 24 dB: two of the 12 dB stages, each at the root of RESONANCE.
         q_(two_ ? std::sqrt(m.resonance) : m.resonance), centre_(warped(std::max(m.cutoffHz, 1.0f))),
-        dry_(1 - std::clamp(m.mix, 0.0f, 1.0f)), wet_((1 - dry_) * std::pow(10.0f, 0.05f * m.filterGainDb))
+        dry_(1 - std::clamp(m.mix, 0.0f, 1.0f)), wet_((1 - dry_) * std::pow(10.0f, 0.05f * m.filterGainDb)),
+        highPass_(m.wetHighPassHz > 0 ? warped(m.wetHighPassHz) : 0.0f)
     {
     }
     float db(float w) const noexcept // at a warped frequency
@@ -119,13 +120,18 @@ public:
             h = poleResponse(type_, w / centre_, q_);
         if (two_ && type_ < 3)
             h = h * h;
+        if (highPass_ > 0) // first order, as dsp::Hpf1 is made: j·r / (1 + j·r)
+        {
+            const float r = w / highPass_, den = 1 + r * r;
+            h = h * Response {r * r / den, r / den};
+        }
         return 10 * std::log10(std::max(Response {dry_ + wet_ * h.re, wet_ * h.im}.power(), 1e-12f));
     }
 
 private:
     int type_;
     bool wah_, two_;
-    float q_, centre_, dry_, wet_;
+    float q_, centre_, dry_, wet_, highPass_;
 };
 
 // The graph's input and output run from −kDynamicsRangeDb to 0 dBFS (THRESHOLD's range).

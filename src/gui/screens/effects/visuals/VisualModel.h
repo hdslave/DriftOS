@@ -51,6 +51,7 @@ struct VisualModel
     std::uint8_t filterType = 0, slopeDb = 12;
     float cutoffHz = 1000, filterGainDb = 0, resonance = 0.7f;
     bool wah = false; // AUTO WAH's own band-pass (EffectLaws.h)
+    float wetHighPassHz = 0; // the shell's first-order high-pass on the wet signal (0 = none)
 
     // delayTaps: tap spacing as a fraction of the window (free 2 s, sync 1 bar), feedback 0–1, beat lines in the
     // window (sixteenths of a bar while synced, 0 = none), SPREAD 0–1 (bus: L/R taps alternate up/down)

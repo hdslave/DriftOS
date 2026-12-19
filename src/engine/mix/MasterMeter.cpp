@@ -71,8 +71,23 @@ void MasterMeter::setField(MasterMeterField f, float v) noexcept
     case MasterMeterField::ImageSource:
         image_.setTap(std::clamp(static_cast<int>(v + 0.5f), 0, kMeterTaps - 1));
         break;
+    case MasterMeterField::Source: setSource(std::clamp(static_cast<int>(v + 0.5f), 0, kMeterSources - 1)); break;
     case MasterMeterField::Count: break;
     }
+}
+
+void MasterMeter::setSource(int source) noexcept
+{
+    if (source == s_.source)
+        return;
+    s_.source = static_cast<std::uint8_t>(source);
+    clearProgram(); // nothing of one signal is in the values of another
+    start();
+    if (image_.tap() == static_cast<int>(MeterTap::Output))
+        image_.restart();
+    else
+        image_.clearProgram(); // the same signal, but the program starts over
+    ++s_.resets;
 }
 
 void MasterMeter::start() noexcept

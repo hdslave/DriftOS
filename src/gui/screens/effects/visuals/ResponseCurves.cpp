@@ -179,7 +179,9 @@ class FilterCurve final : public ResponseBase
 public:
     using ResponseBase::ResponseBase;
     std::string_view kind() const noexcept override { return "filterCurve"; }
-    float zeroY() const noexcept { return zone_.y + 64; } // 0 dB, with room for a resonance of +24 dB over it
+    // 0 dB, with room for +24 dB over it at 2.5 lpx a dB; a higher peak (GAIN and RESONANCE reach +35 dB) draws the
+    // whole curve finer, so that its top is never cut.
+    float zeroY() const noexcept { return zone_.y + 64; }
     static constexpr float kPerDb = 2.5f;
     float floorY() const noexcept { return zone_.bottom() - 8; }
 
@@ -187,20 +189,26 @@ public:
     {
         const bool changed = ! built_ || m.filterType != model_.filterType || m.slopeDb != model_.slopeDb ||
                              m.cutoffHz != model_.cutoffHz || m.filterGainDb != model_.filterGainDb ||
-                             m.resonance != model_.resonance || m.mix != model_.mix || m.wah != model_.wah;
+                             m.resonance != model_.resonance || m.mix != model_.mix || m.wah != model_.wah ||
+                             m.wetHighPassHz != model_.wetHighPassHz;
         model_ = m;
         if (! changed)
             return false;
         built_ = true;
         const FilterLaw law(model_);
         const int peak = pointAt(std::max(model_.cutoffHz, 20.0f));
+        float highest = 0;
         for (int i = 0; i < kPoints; ++i)
         {
             const float f = i == peak ? std::max(model_.cutoffHz, 20.0f) : frequencyAt(i);
             const float db = law.db(i == peak ? warped(f) : warpedPoints()[static_cast<std::size_t>(i)]);
             xs_[static_cast<std::size_t>(i)] = logX(f, x0(), x1());
-            ys_[static_cast<std::size_t>(i)] = std::clamp(zeroY() - db * kPerDb, zone_.y + 4, floorY());
+            ys_[static_cast<std::size_t>(i)] = db;
+            highest = std::max(highest, db);
         }
+        const float perDb = std::min(kPerDb, (zeroY() - zone_.y - 4) / std::max(highest, 1.0f));
+        for (auto& y : ys_)
+            y = std::clamp(zeroY() - y * perDb, zone_.y + 4, floorY());
         curve_.build(xs_.data(), ys_.data(), kPoints, 2, floorY());
         return true;
     }

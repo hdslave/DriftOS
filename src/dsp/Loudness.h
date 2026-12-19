@@ -75,14 +75,15 @@ public:
     }
     // max |y| over the 4n oversampled values of x[0, n) (linear, 1.0 = 0 dBTP).
     float process(const float* x, int n) noexcept;
-    // The same where it exceeds `floor`, and 0 where it cannot: `samplePeak` = max |x[0, n)| and that of the call
-    // before bound what the filter can give, so a quiet block costs a copy. n ≥ kTaps, or it always filters.
+    // The same where it exceeds `floor`, and 0 where it cannot: `samplePeak` = max |x[0, n)| and that of the samples
+    // before it the filter still holds bound what the filter can give, so a quiet block costs a copy. n ≥ kTaps, or it
+    // always filters.
     float processAbove(const float* x, int n, float samplePeak, float floor) noexcept;
 
 private:
     // No phase's coefficients add up to more than this (the largest sum is 2.0229).
     static constexpr float kMostGain = 2.03f;
-    float before_ = 2.0f; // the sample peak of the call before
+    float before_ = 2.0f; // the highest |x| of the last kTaps − 1 samples before this call (at least)
     std::array<float, kTaps - 1> past_ {}; // the last 11 inputs, the newest last
 };
 

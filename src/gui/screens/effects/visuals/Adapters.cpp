@@ -82,6 +82,7 @@ void filter(const VisualInputs& in, VisualModel& m) noexcept
     m.filterType = static_cast<std::uint8_t>(in.options[0] >= 0 && in.options[0] <= 3 ? in.options[0] : 0);
     m.slopeDb = in.options[1] == 1 ? 24 : 12;
     m.mix = in.knob01[5];
+    m.wetHighPassHz = 10; // its shell's (FX-524)
 }
 
 // TIME · FEEDBACK · HI CUT · (LO CUT) · (SPREAD) · MIX

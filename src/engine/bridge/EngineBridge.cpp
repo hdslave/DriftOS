@@ -852,6 +852,10 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
             if (m.a < static_cast<int>(mix::MasterMeterField::Count))
                 e.masterMeter().setField(static_cast<mix::MasterMeterField>(m.a), m.value);
             break;
+        case ControlId::SignalScope:
+            if (m.a < static_cast<int>(mix::ScopeField::Count))
+                e.signalScope().setField(static_cast<mix::ScopeField>(m.a), m.value);
+            break;
         case ControlId::Count: break;
     }
     // Its next release may go to another owner. A scratch should restart only on a new touch.

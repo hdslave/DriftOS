@@ -1,0 +1,696 @@
+// OSCILLOSCOPE (mixer.scope): the way in and back, HOME's way to MASTER METER, the traces' columns (a standing picture
+// on the trigger, a rolling one), what the page writes, and the page in every skin (written as
+// <artifacts>/oscilloscope-<skin>.ppm for a person to look at).
+#include "gui/screens/mixer/GlowPicture.h"
+#include "gui/screens/mixer/ScopeRing.h"
+#include "gui/screens/mixer/ScopeTrace.h"
+#include "gui/screens/mixer/ScopeView.h"
+#include "snapshot/MasterMeterRig.h"
+#include "snapshot/StereoDemo.h"
+
+#include <catch_amalgamated.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
+#include <string>
+#include <vector>
+
+using gui::screens::MeterSignal;
+using gui::screens::ScopeRing;
+using gui::screens::ScopeTrace;
+using gui::screens::ScopeView;
+
+namespace
+{
+constexpr double kRate = 44100.0, kPi2 = 6.283185307179586;
+
+// Two signals as the app hands them over.
+struct Signal
+{
+    static constexpr int kRing = 65536;
+    ScopeView view;
+    std::array<std::vector<float>, 2> ring {std::vector<float>(kRing), std::vector<float>(kRing)};
+    std::function<float(double)> a, b; // of the time in samples
+
+    Signal()
+    {
+        view.live = true;
+        view.capacity = kRing;
+        for (std::size_t t = 0; t < 2; ++t)
+            view.traces[t].samples = ring[t].data();
+        view.traces[1].side = ScopeView::Side::Right;
+        a = [](double n) { return static_cast<float>(0.5 * std::sin(kPi2 * 110.0 * n / kRate)); };
+        b = [](double n) { return static_cast<float>(0.25 * std::sin(kPi2 * 110.0 * n / kRate + 1.0)); };
+    }
+    void play(int samples)
+    {
+        for (int i = 0; i < samples; ++i, ++view.total)
+        {
+            ring[0][view.total % kRing] = a(static_cast<double>(view.total));
+            ring[1][view.total % kRing] = b(static_cast<double>(view.total));
+        }
+        view.traces[0].peakDb = -6.0f;
+        view.traces[1].peakDb = -12.0f;
+        ++view.serial;
+    }
+};
+
+struct ScopeRig : meterrig::Rig
+{
+    Signal signal;
+    meterrig::StereoDemo demo;
+    ScopeRig()
+    {
+        views[std::string(gui::screens::kScopeView)] = &signal.view;
+        views[std::string(gui::screens::kStereoImageView)] = &demo.view;
+    }
+    const gui::DrawList& play(double seconds)
+    {
+        for (int f = 0; f < static_cast<int>(seconds * 60); ++f)
+        {
+            signal.play(735);
+            demo.play(1.0 / 60);
+            now += 1000.0 / 60;
+            dl.clear();
+            shell->frame(dl, now, scale);
+        }
+        return dl;
+    }
+};
+} // namespace
+
+TEST_CASE("snapshot.oscilloscope: a touch on the vectorscope opens it, its back arrow goes back", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    REQUIRE(rig.shell->open("mixer.image"));
+    rig.settle();
+    rig.tap(830, 420);
+    CHECK(rig.shell->current().id == "mixer.scope");
+    rig.settle();
+    CHECK(rig.count("meter.keepScope") > 0);
+    rig.tap(600, 400); // the picture: hold
+    CHECK(rig.count("meter.holdScope") == 1);
+    rig.tap(60, 96); // the header's arrow
+    CHECK(rig.shell->current().id == "mixer.image");
+    rig.settle();
+    rig.tap(400, 420); // the field beside it opens nothing
+    CHECK(rig.shell->current().id == "mixer.image");
+}
+
+TEST_CASE("snapshot.oscilloscope: HOME's MASTER meter opens MASTER METER and the arrow comes back", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    REQUIRE(rig.shell->current().id == "home");
+    const int track = rig.shell->state().selectedTrack;
+    rig.tap(1220, 400);
+    CHECK(rig.shell->current().id == "mixer.meter");
+    rig.settle();
+    rig.tap(60, 96);
+    CHECK(rig.shell->current().id == "home");
+    CHECK(rig.shell->state().selectedTrack == track);
+    rig.settle();
+    rig.tap(1163, 400); // between the tiles and the meter
+    CHECK(rig.shell->current().id == "home");
+    REQUIRE(rig.shell->open("trackSetting")); // the same meter there stays a meter
+    rig.settle();
+    rig.tap(1220, 400);
+    CHECK(rig.shell->current().id == "trackSetting");
+    // From MIXER the meter's way back is MIXER, as before.
+    REQUIRE(rig.shell->open("mixer"));
+    rig.settle();
+    rig.tap(1235, 400);
+    REQUIRE(rig.shell->current().id == "mixer.meter");
+    rig.shell->back();
+    CHECK(rig.shell->current().id == "mixer");
+}
+
+TEST_CASE("snapshot.oscilloscope: from TRACK MENU's MIXER, back through the pages leads to TRACK MENU", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    REQUIRE(rig.shell->open("track.menu"));
+    for (const char* page : {"mixer", "mixer.meter", "mixer.image", "mixer.scope"})
+        REQUIRE(rig.shell->open(page));
+    rig.settle();
+    rig.tap(60, 96); // the header's arrow is there
+    CHECK(rig.shell->current().id == "mixer.image");
+    for (const char* page : {"mixer", "track.menu"})
+    {
+        rig.shell->back();
+        CHECK(rig.shell->current().id == page);
+    }
+}
+
+TEST_CASE("snapshot.oscilloscope.trace: a tone stands still on its rise, whatever the frame", "[snapshot][scope]")
+{
+    for (const double seconds : {0.005, 0.01, 0.02, 0.05, 0.1})
+        for (const int trigger : {0, 1})
+        {
+            CAPTURE(seconds, trigger);
+            Signal s;
+            ScopeTrace t;
+            s.play(20000);
+            const ScopeTrace::Ask ask {seconds, 760, trigger};
+            const double per = seconds * kRate / 760;
+            float worst = 0.0f;
+            for (int f = 0; f < 40; ++f)
+            {
+                s.play(700 + 37 * (f % 3));
+                t.step(s.view, ask);
+                REQUIRE(t.triggered());
+                REQUIRE(t.begin() == 0);
+                // The trigger's trace rises through zero at a tenth of the width; the other keeps its distance to it.
+                const double turn = kPi2 * 110.0 / kRate, shift = trigger == 0 ? 0.0 : -1.0;
+                for (int c = 0; c < 760; c += 7)
+                {
+                    const double n = (c - 76) * per;
+                    worst = std::max(worst, std::abs(t.at(0, c).from -
+                                                     static_cast<float>(0.5 * std::sin(turn * n + shift))));
+                    worst = std::max(worst, std::abs(t.at(1, c).from -
+                                                     static_cast<float>(0.25 * std::sin(turn * n + shift + 1.0))));
+                }
+                CHECK(t.peak() > 0.2f);
+            }
+            CHECK(worst < 2e-3f);
+        }
+}
+
+TEST_CASE("snapshot.oscilloscope.trace: between its samples a high tone is round", "[snapshot][scope]")
+{
+    // 4 kHz is 11 samples a turn: straight lines between them would be 0.02 off.
+    Signal s;
+    s.a = [](double n) { return static_cast<float>(0.5 * std::sin(kPi2 * 4000.0 * n / kRate)); };
+    ScopeTrace t;
+    s.play(20000);
+    t.step(s.view, {0.005, 760, -1});
+    const double per = 0.005 * kRate / 760, left = t.triggerSample() - 76 * per;
+    float worst = 0.0f;
+    for (int c = 0; c < 760; ++c)
+        worst = std::max(worst, std::abs(t.at(0, c).from - s.a(left + c * per)));
+    CHECK(worst < 0.01f);
+}
+
+TEST_CASE("snapshot.oscilloscope: two tracks of neighbouring colours are told apart", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    auto& v = rig.signal.view;
+    v.paired = true;
+    v.traces[0].signal = v.traces[1].signal = MeterSignal::Track;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    const auto inkOf = [&rig](std::string_view text)
+    {
+        for (const auto& c : rig.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && rig.dl.textOf(c).substr(0, text.size()) == text)
+                return c.argb & 0x00FFFFFFu;
+        return 0u;
+    };
+    const auto show = [&](int first, int second)
+    {
+        v.traces[0].track = first;
+        v.traces[1].track = second;
+        rig.play(0.1);
+    };
+    const auto white = gui::theme::palette(rig.shell->state().skin).text1 & 0x00FFFFFFu;
+    show(1, 11); // red and blue
+    CHECK(inkOf("1  TRACK 1") != white);
+    CHECK(inkOf("2  TRACK 11") != white);
+    show(1, 2); // red and orange
+    CHECK(inkOf("1  TRACK 1") != white);
+    CHECK(inkOf("2  TRACK 2") == white);
+}
+
+TEST_CASE("snapshot.oscilloscope.trace: the picture moves on with the signal, a rise every frame", "[snapshot][scope]")
+{
+    // It stands on the newest rise that looks like the last picture: at most a turn behind the newest it could.
+    for (const double rate : {44100.0, 48000.0})
+        for (const double hz : {70.3, 997.0, 1234.567})
+            for (const double seconds : {0.005, 0.02, 0.1})
+            {
+                CAPTURE(rate, hz, seconds);
+                Signal s;
+                s.view.rate = rate;
+                s.a = [=](double n) { return static_cast<float>(0.5 * std::sin(kPi2 * hz * n / rate)); };
+                ScopeTrace t;
+                double behind = 0.0;
+                for (int f = 0; f < 40; ++f)
+                {
+                    s.play(735);
+                    t.step(s.view, {seconds, 750, 0});
+                    if (f >= 2)
+                        behind = std::max(behind, static_cast<double>(s.view.total) - 3 - 0.9 * seconds * rate -
+                                                      t.triggerSample());
+                }
+                CHECK(behind < rate / hz + 1);
+            }
+}
+
+TEST_CASE("snapshot.oscilloscope.trace: of the rises it takes the one that looks like the last picture",
+          "[snapshot][scope]")
+{
+    // Two rises a period, of different height: the picture must not jump between them.
+    Signal s;
+    s.a = [](double n)
+    {
+        const double w = kPi2 * 70.0 * n / kRate;
+        return static_cast<float>(0.4 * std::sin(w) + 0.45 * std::sin(2 * w + 0.9));
+    };
+    ScopeTrace t;
+    s.play(20000);
+    const ScopeTrace::Ask ask {0.02, 760, 0};
+    t.step(s.view, ask);
+    std::vector<float> first;
+    for (int c = 0; c < 760; ++c)
+        first.push_back(t.at(0, c).from);
+    float worst = 0.0f;
+    for (int f = 0; f < 120; ++f)
+    {
+        s.play(735);
+        t.step(s.view, ask);
+        for (int c = 0; c < 760; ++c)
+            worst = std::max(worst, std::abs(t.at(0, c).from - first[static_cast<std::size_t>(c)]));
+    }
+    CHECK(worst < 0.01f);
+}
+
+TEST_CASE("snapshot.oscilloscope.trace: no peak is lost in a column, free or without a trigger", "[snapshot][scope]")
+{
+    Signal s;
+    s.a = [](double n) { return static_cast<std::int64_t>(n) % 1000 == 500 ? 0.9f : 0.0f; }; // a click
+    s.b = [](double) { return 0.0f; };
+    ScopeTrace t;
+    s.play(30000);
+    t.step(s.view, {0.1, 760, 0}); // 5.8 samples a column
+    int clicks = 0;
+    for (int c = 0; c < 760; ++c)
+        clicks += t.at(0, c).high == 0.9f ? 1 : 0;
+    CHECK(clicks >= 4);
+    CHECK(clicks <= 10); // at an edge it may be in two
+    CHECK_FALSE(t.triggered()); // it never goes under zero
+    t.step(s.view, {0.1, 760, 1});
+    CHECK_FALSE(t.triggered()); // silence
+    t.step(s.view, {0.02, 760, -1});
+    CHECK_FALSE(t.triggered());
+    CHECK(t.triggerSample() == Catch::Approx(30000 - 3 - 0.9 * 882));
+}
+
+TEST_CASE("snapshot.oscilloscope.trace: rolling, a column keeps what it holds and moves left whole", "[snapshot][scope]")
+{
+    Signal s;
+    std::uint32_t seed = 3u;
+    std::vector<float> noise(200000);
+    for (auto& v : noise)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        v = static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+    }
+    s.a = [&noise](double n) { return noise[static_cast<std::size_t>(n)]; };
+    s.b = [&noise](double n) { return -noise[static_cast<std::size_t>(n)]; };
+    const ScopeTrace::Ask ask {1.0, 760, 0};
+    const double per = kRate / 760;
+    ScopeTrace rolled;
+    s.play(5000);
+    rolled.step(s.view, ask);
+    CHECK(rolled.rolling());
+    CHECK(rolled.begin() > 600); // a tenth of a second so far
+    for (int f = 0; f < 150; ++f)
+    {
+        s.play(735);
+        rolled.step(s.view, ask);
+        if (f % 10 != 0)
+            continue;
+        // As worked out from the samples themselves, from the last whole column back.
+        auto last = static_cast<std::int64_t>(std::floor(static_cast<double>(s.view.total) / per));
+        while (std::floor(static_cast<double>(last + 1) * per) >= static_cast<double>(s.view.total))
+            --last;
+        bool same = true;
+        for (int c = rolled.begin(); c < 760; ++c)
+        {
+            const auto k = last - 759 + c;
+            const auto from = static_cast<std::size_t>(std::floor(static_cast<double>(k) * per)),
+                       to = static_cast<std::size_t>(std::floor(static_cast<double>(k + 1) * per));
+            const auto [low, high] = std::minmax_element(noise.begin() + static_cast<std::ptrdiff_t>(from),
+                                                         noise.begin() + static_cast<std::ptrdiff_t>(to) + 1);
+            same = same && rolled.at(0, c).low == *low && rolled.at(0, c).high == *high &&
+                   rolled.at(1, c).low == -*high && rolled.at(0, c).from == noise[from];
+        }
+        REQUIRE(same);
+        // Worked out anew it is the same picture.
+        ScopeTrace anew;
+        anew.step(s.view, ask);
+        REQUIRE(anew.begin() == rolled.begin());
+        REQUIRE(anew.at(0, 700).high == rolled.at(0, 700).high);
+    }
+    CHECK(rolled.begin() == 0);
+    // Another input: nothing of the old one.
+    s.view.first = s.view.total;
+    s.play(1000);
+    rolled.step(s.view, ask);
+    CHECK(rolled.begin() >= 740);
+}
+
+TEST_CASE("snapshot.oscilloscope: the readings stand at the edges", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.play(1.0);
+    CHECK(rig.drewText("MAIN OUT \xC2\xB7 L"));
+    CHECK(rig.drewText("MAIN OUT \xC2\xB7 R"));
+    CHECK(rig.drewText("\xE2\x88\x92" "6.0"));
+    CHECK(rig.drewText("\xE2\x88\x92" "12.0"));
+    CHECK(rig.drewText("4 ms")); // 20 MS: 2 ms a division, every other one named
+    CHECK(rig.drewText("16 ms"));
+    CHECK(rig.drewText("+5 dB")); // AUTO: 0.5 to 85 % of the lane
+    // Louder than that, AUTO turns it down: 0.95 to 85 % is −1 dB.
+    rig.signal.a = [](double n) { return static_cast<float>(0.95 * std::sin(kPi2 * 110.0 * n / kRate)); };
+    rig.play(1.0);
+    CHECK(rig.drewText("\xE2\x88\x92" "1 dB"));
+    rig.signal.a = [](double n) { return static_cast<float>(0.5 * std::sin(kPi2 * 110.0 * n / kRate)); };
+    rig.play(1.0);
+    for (const char* knob : {"INPUT 1", "INPUT 2", "OFF", "VIEW", "WAVE", "TIME", "20 MS", "GAIN", "AUTO", "TRIGGER"})
+    {
+        CAPTURE(knob);
+        CHECK(rig.drewText(knob));
+    }
+    auto& v = rig.signal.view;
+    v.paired = true;
+    v.traces[1].signal = MeterSignal::Track;
+    v.traces[1].track = 3;
+    v.traces[0].side = v.traces[1].side = ScopeView::Side::Sum;
+    rig.values.set("meter.scopeTime", 0, 7);
+    rig.values.set("meter.scopeGain", 0, 3);
+    rig.play(1.0);
+    CHECK(rig.drewText("1  MAIN OUT"));
+    CHECK(rig.drewText("2  TRACK 3"));
+    CHECK(rig.drewText("ROLLING"));
+    CHECK(rig.drewText("NOW"));
+    CHECK(rig.drewText("\xE2\x88\x92" "800 ms"));
+    CHECK(rig.drewText("+12 dB"));
+    CHECK(rig.drewText("\xE2\x88\x92" "18")); // the line at half the lane
+    v.held = true;
+    rig.settle();
+    CHECK(rig.drewText("HOLD"));
+    CHECK_FALSE(rig.drewText("ROLLING"));
+}
+
+TEST_CASE("snapshot.oscilloscope: PHASE says how the two relate", "[snapshot][scope]")
+{
+    ScopeRig rig;
+    REQUIRE(rig.shell->open("mixer.scope"));
+    rig.values.set("meter.scopeView", 0, 2);
+    auto& v = rig.signal.view;
+    v.paired = true;
+    v.traces[1].signal = MeterSignal::ExtIn;
+    const auto show = [&](float correlation, float sum, float offset, bool inverted, float degrees)
+    {
+        v.correlated.fill(true);
+        v.correlation.fill(correlation);
+        v.sumValid = v.offsetValid = v.phaseValid = true;
+        v.sumDb = sum;
+        v.offsetMs = offset;
+        v.inverted = inverted;
+        v.phaseDegrees = degrees;
+        v.phaseHz = 110.2f;
+        rig.play(0.5);
+    };
+    show(0.9f, 2.8f, 1.36f, false, 53.8f);
+    CHECK(rig.drewText("+0.90"));
+    CHECK(rig.drewText("1.36 ms"));
+    CHECK(rig.drewText("2 LATER"));
+    CHECK(rig.drewText("+2.8 dB"));
+    CHECK(rig.drewText("ADDS UP"));
+    CHECK(rig.drewText("PHASE AT 110 Hz"));
+    CHECK(rig.drewText("54\xC2\xB0"));
+    CHECK(rig.drewText("2 BEHIND"));
+    CHECK(rig.drewText("2  EXT IN 1-2 \xC2\xB7 R"));
+    // Its knobs: no TIME and no TRIGGER, whose turns would do nothing.
+    CHECK(rig.drewText("TRAIL"));
+    CHECK(rig.drewText("CHANNEL"));
+    CHECK_FALSE(rig.drewText("TIME"));
+    CHECK_FALSE(rig.drewText("TRIGGER"));
+    show(-0.8f, -6.0f, -0.5f, true, -90.0f);
+    CHECK(rig.drewText("INVERTED, 2 EARLIER"));
+    CHECK(rig.drewText("CANCELS"));
+    CHECK(rig.drewText("90\xC2\xB0"));
+    CHECK(rig.drewText("2 AHEAD"));
+    show(0.1f, 0.2f, 0.0f, false, -179.8f);
+    CHECK(rig.drewText("TOGETHER"));
+    CHECK(rig.drewText("0.00 ms"));
+    CHECK(rig.drewText("OPPOSITE"));
+    show(0.1f, 0.2f, 0.0f, false, 0.2f);
+    CHECK(rig.drewText("IN PHASE"));
+    v.paired = false;
+    show(0.1f, 0.2f, 0.3f, false, 12.0f);
+    CHECK(rig.drewText("R BEHIND"));
+    CHECK(rig.drewText("R LATER"));
+    v.correlated.fill(false);
+    v.sumValid = v.offsetValid = v.phaseValid = false;
+    rig.play(0.5);
+    CHECK_FALSE(rig.drewText("R BEHIND"));
+    CHECK_FALSE(rig.drewText("R LATER"));
+    CHECK_FALSE(rig.drewText("NEUTRAL"));
+    CHECK(rig.drewText("PHASE"));
+}
+
+namespace
+{
+// The beam after `seconds` of the signal at 60 pictures a second, each trace brought to the circle.
+struct Beam
+{
+    ScopeRing ring;
+    float x = 1.0f, y = 1.0f;
+    Beam() { ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false}, 1.0f); }
+    void play(Signal& s, double seconds)
+    {
+        for (int f = 0; f < static_cast<int>(seconds * 60); ++f)
+        {
+            s.play(735);
+            ring.take(s.view);
+            ring.draw(s.view, {x, y}, 1.0f / 60, 0.5f);
+        }
+    }
+    // How bright it is at (x, y), −1 … +1 across and up: the brightest of the pixels there.
+    int at(double across, double up) const
+    {
+        const auto& im = ring.image();
+        const double c = 0.5 * im.width;
+        const int px = static_cast<int>(c + across * c), py = static_cast<int>(c - up * c);
+        int most = 0;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                most = std::max(most, static_cast<int>(im.pixels[(py + dy) * im.stride + px + dx] & 255u));
+        return most;
+    }
+};
+std::function<float(double)> sine(double hz, double amp, double degrees)
+{
+    return [=](double n) { return static_cast<float>(amp * std::sin(kPi2 * (hz * n / kRate - degrees / 360.0))); };
+}
+} // namespace
+
+TEST_CASE("snapshot.oscilloscope.ring: a line in phase, a ring at 90 degrees, the other line when opposite",
+          "[snapshot][scope]")
+{
+    constexpr double k = 0.70710678;
+    for (const double hz : {55.0, 440.0, 5000.0}) // 5 kHz is 9 samples a turn: a ring, not a nonagon
+        for (const double degrees : {0.0, 90.0, -90.0, 180.0})
+        {
+            CAPTURE(hz, degrees);
+            Signal s;
+            s.a = sine(hz, 0.5, 0.0);
+            s.b = sine(hz, 0.05, degrees); // ten times lower: its own gain
+            Beam beam;
+            beam.x = 1.6f;
+            beam.y = 16.0f;
+            beam.play(s, 0.6);
+            const bool ring = std::abs(degrees) == 90.0;
+            CHECK((beam.at(0.0, 0.0) > 150) == ! ring);
+            CHECK((beam.at(0.8 * k, 0.8 * k) > 150) == (ring || degrees == 0.0));
+            CHECK((beam.at(-0.8 * k, 0.8 * k) > 150) == (ring || degrees == 180.0));
+            CHECK((beam.at(0.8, 0.0) > 150) == ring);
+            CHECK((beam.at(0.0, -0.8) > 150) == ring);
+            if (! ring)
+                continue;
+            // All the way round, and nowhere else.
+            int dark = 0;
+            for (int d = 0; d < 360; d += 5)
+                dark += beam.at(0.8 * std::cos(d * kPi2 / 360), 0.8 * std::sin(d * kPi2 / 360)) < 120 ? 1 : 0;
+            CHECK(dark == 0);
+            int stray = 0;
+            for (int d = 0; d < 360; d += 5)
+                for (const double r : {0.70, 0.765, 0.835, 0.90}) // straight from sample to sample it would cut to 0.75
+                    stray += beam.at(r * std::cos(d * kPi2 / 360), r * std::sin(d * kPi2 / 360)) > 40 ? 1 : 0;
+            CHECK(stray == 0);
+        }
+}
+
+TEST_CASE("snapshot.oscilloscope.ring: the first is across, the second up; silence burns no spot", "[snapshot][scope]")
+{
+    Signal s;
+    s.b = [](double) { return 0.0f; };
+    s.a = sine(110.0, 0.8, 0.0);
+    Beam across;
+    across.play(s, 0.5);
+    CHECK(across.at(0.6, 0.0) > 150);
+    CHECK(across.at(0.0, 0.6) < 40);
+    std::swap(s.a, s.b);
+    Beam up;
+    s.view.first = s.view.total;
+    up.play(s, 0.5);
+    CHECK(up.at(0.0, 0.6) > 150);
+    CHECK(up.at(0.6, 0.0) < 40);
+    // A rise on the first goes right, on the second up.
+    Beam corner;
+    s.view.first = s.view.total;
+    const double from = static_cast<double>(s.view.total);
+    s.a = [from](double n) { return static_cast<float>(std::min((n - from) / 2000.0, 1.0) * 0.6); };
+    s.b = s.a;
+    corner.play(s, 0.1);
+    CHECK(corner.at(0.3, 0.3) > 60);
+    CHECK(corner.at(-0.3, -0.3) < 40);
+    s.a = s.b = [](double) { return 0.0f; };
+    Beam silent;
+    s.view.first = s.view.total;
+    silent.play(s, 0.5);
+    CHECK_FALSE(silent.ring.glowing());
+    // It dies away when nothing comes.
+    for (int f = 0; f < 400; ++f)
+        across.ring.draw(s.view, {1, 1}, 1.0f / 60, 0.5f);
+    CHECK_FALSE(across.ring.glowing());
+}
+
+TEST_CASE("snapshot.oscilloscope.glow: light shows on every pixel it falls on, and only there", "[snapshot][scope]")
+{
+    gui::screens::GlowPicture p;
+    p.resize(20); // two tiles and a half
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x)
+        {
+            p.ground(x, y) = 0xFF000000u;
+            p.ink(x, y) = 0xFFFFFFFFu;
+        }
+    p.settle(false);
+    const auto lit = [&p](int x, int y) { return (p.image().pixels[y * p.image().stride + x] & 255u) != 0; };
+    int wrong = 0;
+    for (int y = 0; y < 19; ++y)
+        for (int x = 0; x < 19; ++x)
+        {
+            p.clear();
+            p.add(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f, 20000.0f);
+            p.render();
+            for (int py = 0; py < 20; ++py)
+                for (int px = 0; px < 20; ++px)
+                    wrong += lit(px, py) != (px - x >= 0 && px - x < 2 && py - y >= 0 && py - y < 2) ? 1 : 0;
+        }
+    CHECK(wrong == 0);
+    CHECK(p.glowing());
+    for (int i = 0; i < 200; ++i) // it dies away to the ground
+    {
+        p.fade(1.0f / 60, 0.2f);
+        p.render();
+    }
+    CHECK_FALSE(p.glowing());
+    CHECK_FALSE(lit(18, 18));
+    p.add(19.5f, 3.0f, 20000.0f); // beside the picture: nothing
+    p.add(-0.5f, 3.0f, 20000.0f);
+    p.render();
+    CHECK_FALSE(p.glowing());
+}
+
+TEST_CASE("snapshot.oscilloscope.ring: AUTO brings both to the circle, and they are drawn once", "[snapshot][scope]")
+{
+    // Taken at any rate of pictures, the samples are each drawn once: the same light.
+    const auto lightOf = [](int samples)
+    {
+        Signal s;
+        s.a = sine(110.0, 0.6, 0.0); // (a faster one at once would be more dots than a picture draws)
+        s.b = sine(110.0, 0.6, 90.0);
+        ScopeRing ring;
+        ring.setup({0xFF000000u, 0xFF000000u, 0xFF0000FFu, false}, 1.0f);
+        ScopeRing::Peaks most;
+        for (int n = 0; n < 1260; n += samples)
+        {
+            s.play(samples);
+            const auto p = ring.take(s.view);
+            most = {std::max(most.x, p.x), std::max(most.y, p.y)};
+            ring.draw(s.view, {1, 1}, 0.0f, 0.5f); // nothing dies away
+        }
+        CHECK(most.x == Catch::Approx(0.6f).margin(0.002f));
+        CHECK(most.y == Catch::Approx(0.6f).margin(0.002f));
+        std::uint64_t sum = 0;
+        const auto& im = ring.image();
+        for (int i = 0; i < im.width * im.height; ++i)
+            sum += im.pixels[i] & 255u;
+        return static_cast<double>(sum);
+    };
+    const double whole = lightOf(1260);
+    CHECK(whole > 1000.0);
+    CHECK(lightOf(60) == Catch::Approx(whole).epsilon(0.01));
+    CHECK(lightOf(7) == Catch::Approx(whole).epsilon(0.02)); // 180 pictures round down a little each
+}
+
+TEST_CASE("snapshot.oscilloscope: the page in every skin, in every view, and empty", "[snapshot][scope]")
+{
+    using gui::theme::Skin;
+    const std::pair<Skin, std::string_view> skins[] = {
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
+        {Skin::Noir, "noir"}};
+    for (const auto& [skin, name] : skins)
+        for (const int mode : {0, 1, 2})
+        {
+            CAPTURE(name, mode);
+            ScopeRig rig;
+            rig.shell->state().skin = skin;
+            rig.scale = 0.625f;
+            auto& s = rig.signal;
+            const auto kick = [](double n)
+            {
+                const double t = std::fmod(n / kRate, 0.5);
+                const double turns = 46 * t + 5 * (1 - std::exp(-t / 0.03));
+                return static_cast<float>(0.8 * std::exp(-t / 0.12) * std::sin(kPi2 * turns));
+            };
+            const auto bass = [](double n)
+            {
+                const double w = kPi2 * 55.0 * n / kRate;
+                return static_cast<float>(0.32 * std::sin(w) + 0.14 * std::sin(2 * w + 0.4) + 0.08 * std::sin(3 * w));
+            };
+            s.a = bass;
+            s.b = [=](double n) { return 0.6f * kick(n) + 0.5f * bass(n - 90); };
+            s.view.paired = true;
+            s.view.traces[0].signal = s.view.traces[1].signal = MeterSignal::Track;
+            s.view.traces[0].track = 2;
+            s.view.traces[1].track = 11;
+            s.view.traces[0].side = s.view.traces[1].side = ScopeView::Side::Sum;
+            REQUIRE(rig.shell->open("mixer.scope"));
+            rig.values.set("meter.scopeView", 0, static_cast<float>(mode));
+            rig.values.set("meter.scopeTime", 0, mode == 1 ? 6.0f : 3.0f);
+            s.view.sumValid = s.view.offsetValid = true;
+            s.view.sumDb = 1.6f;
+            s.view.offsetMs = 2.04f;
+            s.view.phaseValid = true;
+            s.view.phaseDegrees = 40.4f;
+            s.view.phaseHz = 55.0f;
+            if (mode == 2) // what it is for: two tones of one frequency, nearly a quarter turn apart
+            {
+                s.a = sine(55.0, 0.5, 0.0);
+                s.b = [=](double n) { return 0.2f * (sine(55.0, 1.0, 75.0)(n) + sine(110.0, 0.12, 0.0)(n)); };
+                s.view.phaseDegrees = 75.0f;
+            }
+            for (int f = 0; f < 90; ++f)
+            {
+                s.view.correlation = {0.62f, 0.81f, 0.34f, -0.27f, 0.05f};
+                s.view.correlated = {true, true, true, true, false};
+                s.play(735);
+                rig.now += 1000.0 / 60;
+                rig.dl.clear();
+                rig.shell->frame(rig.dl, rig.now, rig.scale);
+            }
+            CHECK(rig.dl.commands().size() < 6000);
+            snapshot::writePpm(snapshot::render(rig.dl, 800, 480), std::string(APP_ARTIFACT_DIR) + "/oscilloscope-" +
+                                                                       std::string(name) + "-" + std::to_string(mode) +
+                                                                       ".ppm");
+            rig.views[std::string(gui::screens::kScopeView)] = nullptr; // no engine
+            rig.settle();
+            CHECK(rig.drewText("OSCILLOSCOPE"));
+        }
+}

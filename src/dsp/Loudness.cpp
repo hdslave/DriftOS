@@ -138,7 +138,7 @@ float TruePeak::process(const float* x, int n) noexcept
 float TruePeak::processAbove(const float* x, int n, float samplePeak, float floor) noexcept
 {
     const float most = kMostGain * std::max(samplePeak, before_);
-    before_ = samplePeak;
+    before_ = n >= kTaps - 1 ? samplePeak : std::max(before_, samplePeak); // a short call: the ones before are still held
     if (most > floor || n < kTaps)
         return process(x, n);
     std::copy_n(x + n - past_.size(), past_.size(), past_.data());

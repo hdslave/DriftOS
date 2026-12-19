@@ -254,6 +254,24 @@ TEST_CASE("loudness: the bound that skips the filter holds for the signal that r
             }
 }
 
+TEST_CASE("loudness: after a short call the bound still holds what the filter remembers", "[loudness][truepeak]")
+{
+    // A loud block, a short quiet one (the loud samples are still in the filter), then a quiet one.
+    std::array<float, 64> loud {}, quiet {};
+    for (std::size_t i = 0; i < loud.size(); ++i)
+        loud[i] = i % 2 == 0 ? 0.9f : -0.9f;
+    for (std::size_t i = 0; i < quiet.size(); ++i)
+        quiet[i] = 0.01f;
+    L::TruePeak always, spare;
+    always.process(loud.data(), 64);
+    spare.processAbove(loud.data(), 64, 0.9f, 0.0f);
+    always.process(quiet.data(), 4);
+    spare.processAbove(quiet.data(), 4, 0.01f, 0.5f);
+    const float is = always.process(quiet.data(), 64);
+    REQUIRE(is > 0.5f); // the loud samples ring on into this block
+    CHECK(spare.processAbove(quiet.data(), 64, 0.01f, 0.5f) == is);
+}
+
 TEST_CASE("loudness: a true peak that cannot count is not filtered, and nothing else changes", "[loudness][truepeak]")
 {
     L::TruePeak always, spare;

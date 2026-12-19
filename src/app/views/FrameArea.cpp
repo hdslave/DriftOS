@@ -762,5 +762,6 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     registerTouchStrip(router);
     frame::registerXfaderViews(router, context);
     frame::registerMasterMeterViews(router, context);
+    frame::registerScopeViews(router, context);
 }
 } // namespace app

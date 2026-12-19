@@ -118,6 +118,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     directPresent_ = config.topology.direct;
     afs_.prepare(fs);
     masterMeter_.prepare(fs); // rt-ok: message thread (allocates its histograms once)
+    signalScope_.prepare();
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
     afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames, config.topology.analogLoop);
     sampling_.prepare(fs);
@@ -1279,12 +1280,15 @@ void Engine::stepMaster() noexcept
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
     // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
     afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
-    // Snapshot before the in-place analog insert only when the network needs it. In 8CH the master is never filtered.
+    // Keep one copy for the network tap and any open meter that reads before the in-place analog insert.
     capturedPreFilter_ = ! afsOnMain12_ && trackTap_ && trackTap_->wantsPreFilter();
-    if (capturedPreFilter_)
-        preFilterMaster_ = b.master;
     if (! afsOnMain12_)
+    {
+        if (capturedPreFilter_ || signalScope_.reads(mix::MeterSource::DriftNetPre) ||
+            (masterMeter_.active() && masterMeter_.source() == mix::MeterSource::DriftNetPre))
+            preFilterMaster_ = b.master;
         afs_.processMaster(b);
+    }
     masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
 }
 
@@ -1298,11 +1302,57 @@ void Engine::stepOutputs() noexcept
         xyFx_.skipOutputBlock();
 }
 
+mix::SignalScope::Stereo Engine::meterSignal(mix::MeterSource source) noexcept
+{
+    const auto& b = *b_;
+    switch (source)
+    {
+    case mix::MeterSource::MainOut: // as the device gets it
+        return {b.port[0], b.port[1]};
+    case mix::MeterSource::DriftNetPost:
+    case mix::MeterSource::DriftNetPre:
+    {
+        // In 8CH the filter sits on OUT 1-2, so both are the same mix.
+        const bool pre = source == mix::MeterSource::DriftNetPre;
+        const auto& master = pre && ! afsOnMain12_ ? preFilterMaster_ : b.master;
+        bool silent = false;
+        const float* gain = outputs_.router().muteAllGains(silent);
+        if (silent)
+            return {};
+        if (gain == nullptr)
+            return {master.l, master.r};
+        auto& muted = meterMuted_[pre ? 1 : 0];
+        for (int i = 0; i < kBlockFrames; ++i)
+        {
+            muted.l[i] = master.l[i] * gain[i];
+            muted.r[i] = master.r[i] * gain[i];
+        }
+        return {muted.l, muted.r};
+    }
+    case mix::MeterSource::ExtIn: return {dryLineIn_[0], dryLineIn_[1]};
+    default: break;
+    }
+    // A track; one that did not play this block still holds an older one.
+    const int t = static_cast<int>(source) - static_cast<int>(mix::MeterSource::Track1);
+    if ((mixer_.stripOutputMask() >> t & 1u) == 0)
+        return {};
+    const auto& track = b.track[static_cast<std::size_t>(t)];
+    return {track.l, track.r};
+}
+
 void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
     outputs_.output(b);
-    masterMeter_.output(b.port[0], b.port[1], kBlockFrames, transport_.playing()); // MAIN OUT as the device gets it
+    if (masterMeter_.active())
+    {
+        const auto s = meterSignal(masterMeter_.source());
+        masterMeter_.output(s.l, s.r, kBlockFrames, transport_.playing());
+    }
+    if (signalScope_.active())
+        signalScope_.process(meterSignal(signalScope_.first()), signalScope_.paired()
+                                                                    ? meterSignal(signalScope_.second())
+                                                                    : mix::SignalScope::Stereo {});
     if (trackTap_ != nullptr)
     {
         bool silent = false;
