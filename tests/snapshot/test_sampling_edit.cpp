@@ -358,6 +358,14 @@ TEST_CASE("snapshot.sampling_edit: the actions, CHOP and back, even with a take 
 TEST_CASE("snapshot.sampling_edit: track selection keeps an unsaved take on its track", "[snapshot][sampling]")
 {
     Edit e;
+    e.session.finishingTrack = 0;
+    e.fx.shell->selectTrack(2);
+    e.key(hal::Control::Back, Kind::Press);
+    e.fx.settle();
+    CHECK(e.fx.shell->state().selectedTrack == 1);
+    CHECK(e.fx.shell->current().id == "sampling.edit");
+    CHECK_FALSE(e.fx.shell->popupOpen());
+    e.session.finishingTrack = -1;
     e.session.unsaved = 1;
     e.fx.shell->selectTrack(2);
     e.fx.settle();
@@ -366,6 +374,9 @@ TEST_CASE("snapshot.sampling_edit: track selection keeps an unsaved take on its 
     CHECK(e.drew("Unsaved recording"));
 
     e.fx.shell->selectTrack(3);
+    e.key(hal::Control::Home, Kind::Press);
+    e.fx.settle();
+    CHECK(e.fx.shell->current().id == "sampling.edit");
     CHECK(e.fx.shell->popupDepth() == 1);
     e.key(hal::Control::Back, Kind::Press);
     e.fx.settle();

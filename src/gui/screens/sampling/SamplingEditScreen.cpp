@@ -434,6 +434,8 @@ private:
     bool mayLeaveTake() const
     {
         const auto* v = settings_.view();
+        if (host_ != nullptr && v != nullptr && v->finishingTrack == track())
+            return false; // the audio thread finished, but the take is not available to save or discard yet
         if (host_ == nullptr || v == nullptr || recording() || ((v->unsaved >> track()) & 1U) == 0)
             return true;
         // Keep the take selected for CANCEL, DISCARD or SAVE. The next attempt can leave once it is resolved.

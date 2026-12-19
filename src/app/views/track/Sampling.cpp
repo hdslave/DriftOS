@@ -1654,6 +1654,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         view.hub = hub;
         view.unsaved = 0;
         const int scene = sh.scene();
+        view.finishingTrack = -1;
+        if (hub != nullptr)
+        {
+            const auto& st = hub->status;
+            if (static_cast<cap::RecState>(st.state.load(std::memory_order_acquire)) == cap::RecState::Done &&
+                st.takeSeq.load(std::memory_order_acquire) != builtSeq && st.takeScene.load() == scene)
+                view.finishingTrack = st.takeTrack.load();
+        }
         view.otherLiveUnsaved = false;
         for (const auto& t : takes)
         {
