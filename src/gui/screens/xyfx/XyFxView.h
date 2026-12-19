@@ -41,5 +41,6 @@ struct XyFxView
     // The option i of effect e (a value index of its labels), kept per effect as a preference.
     std::function<int(int effect, int option)> option;
     std::function<void(int effect, int option, int value)> setOption;
+    std::function<void(float vx, float vy)> fling; // pad spans per second at lift
 };
 } // namespace gui::screens
