@@ -17,7 +17,7 @@ namespace lib = services::library;
 
 SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
                        std::function<std::filesystem::path()> bundle)
-    : library_(std::move(library)), bundle_(std::move(bundle)),
+    : library_(std::move(library)), bundle_(std::move(bundle)), threadMap_(threads),
       sliceSettings_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesSent_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesValid_(static_cast<std::size_t>(base::kScenes * base::kTracks), false)
@@ -39,6 +39,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
 SampleHost::~SampleHost()
 {
     detach();
+    edits_.reset(); // join renders before releasing retained sample buffers
     preview_.reset(); // its own buffers, before the pool
     tracks_.reset(); // the slots' references back to the pool, then the pool frees what nobody holds
     pool_.reset();
@@ -177,8 +178,17 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
     return true;
 }
 
+lib::Workers& SampleHost::edits()
+{
+    if (! edits_)
+        edits_ = std::make_unique<lib::Workers>(threadMap_, 1);
+    return *edits_;
+}
+
 void SampleHost::frame()
 {
+    if (edits_)
+        edits_->pump();
     workers_->pump();
     preview_->tick();
     pool_->collect();

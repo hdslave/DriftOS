@@ -1,6 +1,7 @@
 #pragma once
 
 #include "base/Result.h"
+#include "dsp/stretch/PaulStretcher.h"
 #include "services/library/Decoder.h"
 
 #include <atomic>
@@ -23,6 +24,8 @@ struct Slice
     int semitones = 0;
     double durationRatio = 1.0; // source BPM / project BPM
     int gainDb = 0, fadeInMs = 0, fadeOutMs = 0;
+    bool paulStretch = false;
+    dsp::stretch::PaulSettings paul {};
 };
 
 struct SlicePlan
@@ -66,6 +69,7 @@ struct Options
     std::shared_ptr<const SlicePlan> edited;
     bool markedOnly = false;
     int onlySlice = -1;
+    std::string folderStem {};
 };
 
 struct Progress
@@ -99,6 +103,6 @@ base::Result<services::library::SampleBufferPtr> auditionSlice(const SlicePlan&,
 // first at or past it that way (−1, 1), inside [lo, hi]; `frame` itself when there is none. The plan names the file.
 base::Result<std::int64_t> zeroFrame(const SlicePlan&, std::int64_t frame, int direction, std::int64_t lo, std::int64_t hi,
                                      Progress&);
-base::Result<std::filesystem::path> normalizeCopy(const std::filesystem::path& input, Progress&);
+base::Result<std::filesystem::path> normalizeCopy(const std::filesystem::path& input, Progress&, std::string_view name = {});
 base::Result<std::vector<double>> parseCuts(std::string_view text);
 } // namespace app::chop

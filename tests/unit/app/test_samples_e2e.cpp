@@ -4,6 +4,7 @@
 #include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/SampleHost.h"
+#include "app/views/track/SampleRender.h"
 
 #include "base/threads/ThreadMap.h"
 #include "dsp/SampleBuffer.h"
@@ -123,6 +124,42 @@ TEST_CASE("app: a project's sample loads, reaches the engine and sounds on a pad
     CHECK(rig.engine.sync().stats().failed == 0);
 }
 
+
+TEST_CASE("app: pad playback and the library queue remain usable during a Paul Stretch render", "[paulstretch]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "paul-playback";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeTone(lib / "Samples" / "tone.wav", 44100);
+    Rig rig(lib);
+    auto project = std::make_unique<model::Project>(rig.bus.project());
+    project->samples.push_back({"tone", "$Lib/Samples/tone.wav", "tone", {}});
+    project->scenes[0].tracks[0].playback.sample = "tone";
+    rig.engine.sync().installProject(*project);
+    REQUIRE(rig.waitLoaded());
+    rig.run(8);
+    const auto* sample = rig.samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0));
+    auto& worker = rig.samples.edits();
+    REQUIRE(worker.threads() == 1);
+    REQUIRE(&worker != &rig.samples.workers());
+    app::track::SampleRender edit{app::track::Edit::Paul, services::library::SampleHandle::retain(sample), 0,
+                                  sample->frames, {16.0, 16384}};
+    app::chop::Progress progress;
+    bool saved = false;
+    worker.run([&] { saved = static_cast<bool>(edit.write(lib / "Recordings", "Cloud", progress)); });
+    bool libraryReady = false;
+    rig.samples.workers().run([] {}, [&] { libraryReady = true; });
+    rig.engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127});
+    rig.run(4);
+    for (int period = 0; period < 64; ++period)
+        CHECK(rig.run(1) > 0.01f);
+    rig.samples.workers().drain();
+    worker.drain();
+    CHECK(libraryReady);
+    CHECK(saved);
+    CHECK(rig.engine.sync().stats().failed == 0);
+    CHECK(rig.samples.tracks().current(base::SceneIndex(0), base::TrackIndex(0)) == sample);
+}
 
 TEST_CASE("app: a saved copy plays its bundled sample after OPEN or resume", "[app][bundle-samples]")
 {

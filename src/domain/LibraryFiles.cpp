@@ -325,6 +325,8 @@ bool rebind(std::vector<model::SampleRef>& samples, const lib::SampleRoots& root
             continue;
         if (sample.name == it->first.filename().string())
             sample.name = it->second.filename().string();
+        else if (sample.name == it->first.stem().string())
+            sample.name = it->second.stem().string();
         sample.path = lib::modelPathOf(it->second, roots);
         changed = true;
     }

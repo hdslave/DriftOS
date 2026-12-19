@@ -2,6 +2,7 @@
 #include "services/library/FileOps.h"
 
 #include "base/os/File.h"
+#include "services/interop/sp16/StockDisk.h"
 #include "services/library/Locations.h"
 
 #include <atomic>
@@ -44,20 +45,34 @@ bool within(const fs::path& inner, const fs::path& outer)
 }
 
 std::atomic<unsigned> tmpSerial {0};
-} // namespace
 
-fs::path FileOps::uniqueChild(const fs::path& folder, const std::string& fileName)
+fs::path freshName(const fs::path& folder, const std::string& fileName, bool sample)
 {
     fs::path f = folder / fileName;
-    if (! present(f))
+    const auto available = [&] {
+        return ! present(f) && (! sample || (! present(f.string() + ".dat") && interop::sp16::sampleSidecar(f).empty()));
+    };
+    if (available())
         return f;
     const std::string stem = f.stem().string(), ext = f.extension().string();
     for (int n = 2;; ++n)
     {
         f = folder / (stem + " " + std::to_string(n) + ext);
-        if (! present(f))
+        if (available())
             return f;
     }
+}
+
+} // namespace
+
+fs::path FileOps::uniqueChild(const fs::path& folder, const std::string& fileName)
+{
+    return freshName(folder, fileName, false);
+}
+
+fs::path FileOps::uniqueSample(const fs::path& folder, const std::string& fileName)
+{
+    return freshName(folder, fileName, true);
 }
 
 Result FileOps::copyTo(const fs::path& source, const fs::path& target, bool exclusive) const

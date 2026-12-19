@@ -1162,6 +1162,7 @@ TEST_CASE("track area: stock loops with identical audio keep their own tempo thr
     REQUIRE(a.cmd("sampling.bars", 0, 1000));
     REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
     REQUIRE(a.cmd("sampling.saveSelection.RE000000", 0, 0, 0));
+    samples.edits().drain();
     CHECK(tracks[0].playback.sample == first);
     const auto saved = lib / "Samples" / "Saved" / "Loops" / "RE000000.wav";
     REQUIRE(fs::is_regular_file(saved));
@@ -1862,6 +1863,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     const float first = dsp::sampleAt(*original, 0, 1000), last = dsp::sampleAt(*original, 0, 2999);
 
     REQUIRE(a.cmd("sampling.normalize", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "tone NORM.wav"));
@@ -1882,6 +1884,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 3100)) < 0.3f); // outside the selection: untouched (tone peak 8000 / 32768)
 
     REQUIRE(a.cmd("sampling.fadeIn", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
@@ -1889,6 +1892,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 1000)) < 1e-3f);
 
     REQUIRE(a.cmd("sampling.saveSelection.my take", 0, 0, 1)); // SAVE & REPLACE
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "my take.wav"));
@@ -2687,6 +2691,7 @@ TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pa
     CHECK_FALSE(a.cmd("sampling.toPad", 0, 0, 0));
     const auto kept = tracks[4].playback.sample;
     REQUIRE(a.cmd("sampling.silence", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     const auto* b = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
@@ -2799,6 +2804,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(sel().bars == Catch::Approx(1.0));
     CHECK(sel().bpm == Catch::Approx(240.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0)); // … and a guess is not written as if it were known
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(dat("loop FADE OUT.wav") == services::interop::sp16::WavDat {});
@@ -2825,6 +2831,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(playback.sourceBpm == Catch::Approx(120.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0));
     CHECK_FALSE(a.cmd("sampling.fadeIn", 0, 0)); // refused while that one loads: it would start from the audio before it
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     const auto faded = a.bus.project().scenes[0].tracks[0].playback.sample;
@@ -2846,6 +2853,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     // SAVE & REPLACE keeps it beside the file, as the stock unit does, and the engine's host reads it back.
     REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
     REQUIRE(a.cmd("sampling.saveSelection.cut", 0, 0, 1));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(dat("cut.wav").bpm == Catch::Approx(100.0));
@@ -2858,6 +2866,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     // Every edit that writes a new file carries it on: TRIM to half keeps the tempo.
     REQUIRE(a.cmd("sampling.select", 0, 0, 22050));
     REQUIRE(a.cmd("sampling.trim", 0, 0));
+    samples.edits().drain();
     for (int i = 0; i < 4; ++i)
     {
         samples.workers().drain();
