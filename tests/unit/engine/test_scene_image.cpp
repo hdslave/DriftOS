@@ -173,6 +173,18 @@ TEST_CASE("scene.image: the stock envelope timing follows project origin", "[eng
     CHECK(engine::scene::buildSceneImage(*p, 1, e->fx())->tracks[0].env.stockTiming);
 }
 
+TEST_CASE("scene.image: stock MIDI release timing follows the imported project", "[engine][scene][stock-midi-gate]")
+{
+    auto engine = makeEngine();
+    auto project = model::newProject();
+    CHECK_FALSE(engine::scene::buildSceneImage(*project, 0, engine->fx())->stockMidiGateTiming);
+    project->origin.format = "sp16-prj";
+    project->origin.sourceVersion = 3;
+    CHECK(engine::scene::buildSceneImage(*project, 0, engine->fx())->stockMidiGateTiming);
+    project->origin.nativeEnvelopeTiming = true; // the sidecar identifies a native project
+    CHECK_FALSE(engine::scene::buildSceneImage(*project, 0, engine->fx())->stockMidiGateTiming);
+}
+
 TEST_CASE("scene.image: a PLUGIN track's TRACK SETTING VELOCITY reaches its MIDI stage", "[engine][scene][velocity]")
 {
     auto e = makeEngine();

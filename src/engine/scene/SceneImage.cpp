@@ -201,6 +201,7 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     const int s = scene & (base::kScenes - 1);
     const auto& sc = project.scenes[static_cast<std::size_t>(s)];
     im->scene = static_cast<std::uint8_t>(s);
+    im->stockMidiGateTiming = project.origin.usesStockTiming();
     im->bpm = sc.bpm ? static_cast<float>(*sc.bpm) : 0.0f;
     im->follow = model::normalisedRule(sc.follow);
     const auto stockEnvelopeTiming = project.stockEnvelopeTiming(s);

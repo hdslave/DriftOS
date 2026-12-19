@@ -2,6 +2,7 @@
 // values' gating (inactive, PAUSE, PLAY ONLY, RESET), the loudness of a reference sine, OVERS and correlation; in the
 // whole engine: the three taps around the analog filter and the bridge's ControlId::MasterMeter.
 #include "base/rt/RealtimeContract.h"
+#include "dsp/BlockOps.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/mix/MasterMeter.h"
@@ -336,6 +337,41 @@ TEST_CASE("meter: correlation reads -1 for opposite channels, +1 for mono", "[en
     CHECK(rig.feed().correlation == Catch::Approx(-1.0).margin(1e-3));
     rig.sine(blocksOf(2.0), 0.25f, true, 1.0f);
     CHECK(rig.feed().correlation == Catch::Approx(1.0).margin(1e-2));
+}
+
+TEST_CASE("meter: a shared output scan matches separate taps and dot products exactly", "[engine][meter]")
+{
+    Rig rig;
+    double ll = 0.0, rr = 0.0, lr = 0.0;
+    const float perFrame = static_cast<float>(1.0 / (MasterMeter::kRmsSeconds * kFs));
+    const double alpha = static_cast<double>(1.0f - std::exp(-perFrame * kBlockFrames));
+    std::uint32_t seed = 7;
+    const auto next = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+    };
+    for (int i = 0; i < 100; ++i)
+    {
+        for (auto& v : rig.l)
+            v = next();
+        for (auto& v : rig.r)
+            v = next();
+        rig.push(true);
+        const auto update = [&](double& average, const auto& x, const auto& y) {
+            const double sum = static_cast<double>(dsp::dot(x.data(), y.data(), kBlockFrames));
+            average += alpha * (sum / kBlockFrames - average);
+        };
+        update(ll, rig.l, rig.l);
+        update(rr, rig.r, rig.r);
+        update(lr, rig.l, rig.r);
+        const auto f = rig.feed();
+        CHECK(f.correlation == static_cast<float>(lr / std::sqrt(ll * rr)));
+        for (int c = 0; c < 2; ++c)
+        {
+            CHECK(f.peak[kOut][c] == f.peak[0][c]);
+            CHECK(f.rms[kOut][c] == f.rms[0][c]);
+        }
+    }
 }
 
 TEST_CASE("meter: a restart (Active off, on) clears the live windows and keeps the program", "[engine][meter]")
@@ -893,4 +929,74 @@ TEST_CASE("scope: CHANNEL picks what of each input is shown", "[engine][meter][s
     CHECK(peakOf(c.b) == 0.0f);
     scope->setField(ScopeField::Second, -1.0f);
     CHECK(shown().second == ScopeChunk::kOff);
+}
+
+TEST_CASE("scope: phase analysis keeps stereo readings without emitting points", "[engine][meter][scope]")
+{
+    using engine::mix::StereoImage;
+    using engine::mix::StereoImageFeed;
+    StereoImage drawn, measured;
+    for (auto* image : {&drawn, &measured})
+    {
+        image->prepare(kFs);
+        image->setActive(true);
+    }
+    std::array<float, kBlockFrames> l {}, r {};
+    for (int i = 0; i < kBlockFrames; ++i)
+    {
+        l[static_cast<std::size_t>(i)] = static_cast<float>(i) / kBlockFrames;
+        r[static_cast<std::size_t>(i)] = i % 3 == 0 ? -0.3f : 0.5f;
+    }
+    for (int n : {1, 63, 17, 64, 2})
+    {
+        drawn.process(l.data(), r.data(), n, false);
+        measured.process(l.data(), r.data(), n, false, false);
+    }
+    StereoImageFeed a, b;
+    drawn.publish(a);
+    measured.publish(b);
+    CHECK(a.valid == b.valid);
+    CHECK(a.mid == b.mid);
+    CHECK(a.side == b.side);
+    for (int i = 0; i < StereoImageFeed::kSignals; ++i)
+    {
+        CHECK(a.correlation[i] == b.correlation[i]);
+        CHECK(a.level[i] == b.level[i]);
+    }
+    StereoImage::Point p, q;
+    CHECK_FALSE(measured.points().pop(p));
+    while (drawn.points().pop(p))
+        ;
+    for (auto* image : {&drawn, &measured})
+        image->process(l.data(), r.data(), kBlockFrames, false);
+    int count = 0;
+    while (drawn.points().pop(p))
+    {
+        REQUIRE(measured.points().pop(q));
+        CHECK(p.l == q.l);
+        CHECK(p.r == q.r);
+        ++count;
+    }
+    CHECK(count == kBlockFrames / StereoImage::kPointFrames);
+    CHECK_FALSE(measured.points().pop(q));
+}
+
+TEST_CASE("scope: silent channels replace old samples after queue wrap", "[engine][meter][scope]")
+{
+    auto scope = std::make_unique<engine::mix::SignalScope>();
+    scope->prepare();
+    scope->setField(ScopeField::Active, 1.0f);
+    std::array<float, kBlockFrames> hot {}, silence {};
+    hot.fill(1.0f);
+    for (std::size_t i = 0; i < scope->chunks().capacity(); ++i)
+        scope->process({hot.data(), hot.data()}, {});
+    ScopeChunk chunk;
+    while (scope->chunks().pop(chunk))
+        ;
+    scope->setField(ScopeField::Second, 3.0f);
+    scope->process({}, {nullptr, hot.data()});
+    REQUIRE(scope->chunks().pop(chunk));
+    CHECK(chunk.a == silence);
+    for (float v : chunk.b)
+        CHECK(v == 0.5f);
 }

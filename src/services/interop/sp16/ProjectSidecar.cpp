@@ -383,7 +383,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     extras->ribbon.aftertouch = project.ribbon.aftertouch;
     extras->ribbon.aftertouchRelease = project.ribbon.aftertouchRelease;
     const bool oneScene = sourceScene >= 0 && sourceScene < base::kScenes;
-    const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.stockEnvelopeTiming();
+    const bool stockTiming = oneScene ? project.stockEnvelopeTiming(sourceScene) : project.origin.usesStockTiming();
     if (oneScene)
     {
         copySceneExtras(project.scenes[static_cast<std::size_t>(sourceScene)], extras->scenes.front(), Parts {});

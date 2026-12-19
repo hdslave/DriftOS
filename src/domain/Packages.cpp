@@ -194,7 +194,7 @@ bool importScene(edit::CommandBus& bus, int scene, const model::Project& importe
     auto incoming = std::make_unique<model::Scene>(imported.scenes.front());
     const bool stockTiming = imported.stockEnvelopeTiming(0);
     incoming->stockEnvelopeTiming =
-        stockTiming != p.origin.stockEnvelopeTiming() ? std::optional<bool> {stockTiming} : std::nullopt;
+        stockTiming != p.origin.usesStockTiming() ? std::optional<bool> {stockTiming} : std::nullopt;
     auto group = std::make_unique<edit::CommandGroup>("IMPORT SCENE");
     const auto usesPressureMappings = [](const model::Scene& candidate) {
         return std::any_of(candidate.tracks.begin(), candidate.tracks.end(), [](const model::Track& track) {

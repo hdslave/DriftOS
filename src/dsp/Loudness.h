@@ -107,8 +107,15 @@ public:
     bool percentiles(double relativeLu, double& low, double& high) const noexcept;
 
 private:
+    template <class Visitor>
+    void visit(int first, Visitor visitBin) const noexcept;
     int binOf(double lufs) const noexcept;
     int gateBin(double relativeLu, double& gate) const noexcept; // first bin above the gate (−1 = none)
+    // One bit per occupied bin. Clearing just the bits retires a program without wiping 96 KB on the audio thread.
+    static constexpr int kGroup = 32;
+    static_assert(kBins % kGroup == 0);
+    std::array<std::uint32_t, kBins / kGroup> occupied_ {};
+    int first_ = kBins, end_ = 0;
     std::vector<std::uint32_t> counts_;
     std::vector<double> energy_;
     double energySum_ = 0.0; // Σ energy of the blocks above the absolute gate

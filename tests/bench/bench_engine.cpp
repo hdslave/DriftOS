@@ -13,6 +13,7 @@
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
+//   sequencer_stock_midi_gates eight bars of swung MIDI triggers with stock note-off timing
 //   sequencer_zero_locks       sparse pattern with AMP ENVELOPE velocity zero on triggered steps
 //   sequencer_polymeter        eight bars with short independent loops, mixed rates, swing, and step probability
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
@@ -55,7 +56,9 @@
 //                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
 //   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
 //                              on a unit)
-//   scope_capture_block       two stereo inputs folded to mono and delivered as one scope chunk
+//   master_meter_silence       the same after digital silence has settled
+//   master_meter_image         the same signal with STEREO IMAGE, including point delivery (estimated budget)
+//   scope_capture_block        two stereo inputs folded to mono and delivered as one scope chunk
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
@@ -196,7 +199,7 @@ enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
                     Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
-                    int slide = -1) // −1 WOGGLE moves HITS and ROTATE only; else SLIDE too, model::GenSlide
+                    int slide = -1, bool stockMidiGates = false) // −1 WOGGLE moves HITS and ROTATE only; else SLIDE too
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -281,6 +284,15 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
     for (int t = 0; t < shiftedTracks; ++t)
         sequencer->setEarlyShift(t, -0.5);
     router->prepare();
+    if (stockMidiGates)
+    {
+        sequencer->setStockMidiGateTiming(0, true);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            router->setTrackParam(0, t, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+            sequencer->setGateSteps(0, t, 2.0f);
+        }
+    }
     engine::BlockContext ctx {};
     ctx.playing = ctx.startedThisBlock = true;
     ctx.bpm = 160.0;
@@ -482,6 +494,11 @@ BENCH(live_retro_capture, 2500)
 BENCH(sequencer_sparse, 12000)
 {
     sequencerBench(state, false);
+}
+
+BENCH(sequencer_stock_midi_gates, 16000)
+{
+    sequencerBench(state, false, false, -1, Conditions::Off, 0, false, -1, true);
 }
 
 BENCH(sequencer_zero_locks, 12000)
@@ -1443,13 +1460,16 @@ BENCH(engine_master_meter, 40000)
     });
 }
 
-BENCH(master_meter_block, 25000)
+namespace
+{
+void meterBlock(bench::State& state, bool silent, bool image)
 {
     engine::mix::MasterMeter m;
     m.prepare(base::kEngineRate);
     m.setField(engine::mix::MasterMeterField::Active, 1.0f);
+    m.setField(engine::mix::MasterMeterField::Image, image ? 1.0f : 0.0f);
     std::array<float, engine::kBlockFrames> l {}, r {};
-    for (int i = 0; i < engine::kBlockFrames; ++i)
+    for (int i = 0; ! silent && i < engine::kBlockFrames; ++i)
     {
         l[static_cast<std::size_t>(i)] = 0.5f * std::sin(0.07f * static_cast<float>(i));
         r[static_cast<std::size_t>(i)] = 0.4f * std::sin(0.11f * static_cast<float>(i));
@@ -1458,9 +1478,17 @@ BENCH(master_meter_block, 25000)
         m.tap(engine::mix::MeterTap::PreFilter, l.data(), r.data(), engine::kBlockFrames);
         m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
         m.output(l.data(), r.data(), engine::kBlockFrames, true);
+        if (image)
+            for (engine::mix::StereoImage::Point p; m.image().points().pop(p);)
+                bench::doNotOptimize(p.l);
         bench::clobberMemory();
     });
 }
+} // namespace
+
+BENCH(master_meter_block, 25000) { meterBlock(state, false, false); }
+BENCH(master_meter_silence, 25000) { meterBlock(state, true, false); }
+BENCH(master_meter_image, 50000) { meterBlock(state, false, true); }
 
 // Budget for the capture alone. The UI runs the trace and phase analysis on its own thread.
 BENCH(scope_capture_block, 2500)
