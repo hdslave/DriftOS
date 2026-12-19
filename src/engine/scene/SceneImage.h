@@ -104,8 +104,9 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
 // The analog filter slot's settings of a scene's AfsSettings (stock DaveSmith*): INSERT TRACK is sendTrack (−1 or a
 // MASTER route = MASTER); INSERT ORDER is the route mode PRE / POST, else the send mode (0 PRE FX, 1 POST FX).
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;
-// One track's part (tests, the track copy / swap operations).
-TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false) noexcept;
+// One track's part (tests, the track copy / swap operations). `bpm` is the tempo GENERATE's FREE RATE plays at
+// (specFrom's default 120 when a caller has no project to hand).
+TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false, double bpm = 120.0) noexcept;
 // A frozen track's image sets these itself (TRIG, every playback value, ENV BYPASS), whatever the model's track holds:
 // a message with one would make the engine's track differ from it.
 bool frozenImageSets(params::ParamId id) noexcept;

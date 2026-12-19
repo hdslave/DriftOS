@@ -212,6 +212,16 @@ struct SequencePart
         view.notes = noteBuf;
     }
 
+    // The tempo GENERATE's FREE RATE plays at: the engine's, else the project's.
+    double tempo() const
+    {
+        const double stored = sh.project().settings.tempo;
+        if (sh.ctx.engine == nullptr)
+            return stored;
+        const auto bpm = static_cast<double>(sh.ctx.engine->feed().bpm);
+        return bpm > 0.0 ? bpm : stored;
+    }
+
     engine::seq::GenPosition position() const
     {
         if (sh.ctx.engine == nullptr)
@@ -229,7 +239,7 @@ struct SequencePart
         view.generative = seq.gen.enabled;
         if (! seq.gen.enabled)
             return;
-        const auto spec = engine::seq::specFrom(seq.gen);
+        const auto spec = engine::seq::specFrom(seq.gen, tempo());
         const auto pos = position();
         const int span = view.loopLength;
         const auto rate = model::trackloop::rateOf(view.rate);
@@ -274,7 +284,7 @@ struct SequencePart
         v.loopStart = loop.start;
         v.loopLength = loop.length;
 
-        const auto spec = engine::seq::specFrom(scene.tracks[ti].seq.gen);
+        const auto spec = engine::seq::specFrom(scene.tracks[ti].seq.gen, tempo());
         const int span = std::max(1, v.loopLength);
         const int effLen = engine::seq::cellSteps(spec, span);
         v.enabled = spec.enabled;
@@ -299,6 +309,8 @@ struct SequencePart
         v.input = spec.input;
         v.slide = spec.slide;
         v.drift = spec.drift;
+        v.clock = spec.clock;
+        v.freeRate = spec.freeRate;
 
         v.liveHits = cellHits(spec, effLen, 0);
         return spec;
@@ -349,20 +361,21 @@ struct SequencePart
         genView.hitDelta = model::genRhythm(spec.cell) ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
         genView.liveSlide = live.slide;
-        genView.liveDrift = live.drift;
+        // DRIFT's voltage now, between steps too: what a step sounding at this moment is timed by.
+        const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
+        const auto heardAt = engine::seq::GenClock::at(pos.heard - pos.runStart);
+        genView.liveDrift = engine::seq::driftAt(spec, heardAt, seed, starts);
         static_assert(gui::screens::GenerateView::kDriftUnits == engine::seq::kGenDriftUnits);
         genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
         genView.liveBurst = live.burstRatchet;
 
-        // Clocked Wogglebug scope trace: 4 clock periods (clamped to 16..64 steps)
-        const int period = engine::seq::kGenRateSteps[spec.rate < engine::seq::kGenRates ? spec.rate
-                                                                                         : engine::seq::kGenRates - 1];
-        const int winSteps = std::clamp(period * 4, 16, 64);
+        // Clocked Wogglebug scope trace: about 4 clock periods, as 16, 32 or 64 steps (FREE RATE's too)
+        const double period = engine::seq::wogglePeriod(spec);
+        const int winSteps = period * 4 <= 16.0 ? 16 : period * 4 <= 32.0 ? 32 : 64;
         genView.traceWindowSteps = winSteps;
         const long long winOrigin = playing ? base::floorDivNear(now, static_cast<std::int64_t>(winSteps)) * winSteps : 0;
-        const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
         genView.tracePlayX =
             playing ? static_cast<float>(std::clamp((elapsed - static_cast<double>(winOrigin)) / winSteps, 0.0, 1.0))
                     : -1.0f;
@@ -378,6 +391,15 @@ struct SequencePart
             genView.traceBurst[at] = static_cast<std::uint8_t>(ch.burstRatchet);
             genView.traceTick[at] = ch.clockEdge ? 1 : 0;
         }
+        // DRIFT's voltage across the same window, sampled between the steps as well
+        if (spec.drift > 0)
+            for (int i = 0; i < gui::screens::GenerateView::kTraceSamples; ++i)
+            {
+                const double at = static_cast<double>(winOrigin) +
+                                  static_cast<double>(i) * winSteps / gui::screens::GenerateView::kTraceSamples;
+                genView.traceDrift[static_cast<std::size_t>(i)] =
+                    static_cast<std::int16_t>(engine::seq::driftWave(spec, at, seed, starts));
+            }
 
         // Pattern stored triggers
         const auto& cells = pat.cells[ti];

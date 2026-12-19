@@ -41,7 +41,9 @@ struct GenerateControls
     bool toSlide = false;
     int input = 0; // 0 WOGGLED, 1 STEPPED (seq.gen.input)
     int slide = 0; // 0 GRID, 1 FREE (seq.gen.slide)
-    int drift = 0; // 0..100: how far the woggle moves each step's timing (seq.gen.drift)
+    int drift = 0; // 0..100: how far the woggle's voltage moves each step's timing (seq.gen.drift)
+    int clock = 0;     // 0 SYNC (RATE), 1 FREE (FREE RATE) (seq.gen.clock)
+    int freeRate = 10; // index into model::kGenFreeHz (seq.gen.freeRate)
 
     bool hasZularic() const noexcept { return cell != 0 || part != 0; }
     bool hasWoggle() const noexcept { return woggle != 0 || burst != 0 || drift != 0; }
@@ -81,6 +83,7 @@ struct GenerateView : GenerateControls
     std::array<std::int16_t, kTraceSamples> traceWoggled {};
     std::array<std::uint8_t, kTraceSamples> traceBurst {};
     std::array<std::uint8_t, kTraceSamples> traceTick {};
+    std::array<std::int16_t, kTraceSamples> traceDrift {}; // DRIFT's voltage (-1000..1000), filled while DRIFT is up
 
     // Euclidean ring & Zularic 4-part family (up to 32 steps)
     int wheelSteps = 16;      // 1..32

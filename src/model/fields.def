@@ -60,6 +60,8 @@ APP_FIELD(GenerativeSettings, toSlide,  16, "seq.gen.toSlide")
 APP_FIELD(GenerativeSettings, input,    17, "seq.gen.input")
 APP_FIELD(GenerativeSettings, slide,    18, "seq.gen.slide")
 APP_FIELD(GenerativeSettings, drift,    19, "seq.gen.drift")
+APP_FIELD(GenerativeSettings, clock,    20, "seq.gen.clock")
+APP_FIELD(GenerativeSettings, freeRate, 21, "seq.gen.freeRate")
 APP_MODEL_END(GenerativeSettings)
 
 APP_MODEL_STRUCT(SequencerSettings)

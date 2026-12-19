@@ -640,7 +640,15 @@ APP_PARAM(SeqGenInput, APP_ON(Track, GenerativeSettings, input, seq.gen.input),
 APP_PARAM(SeqGenSlide, APP_ON(Track, GenerativeSettings, slide, seq.gen.slide),
     .key = "seq.gen.slide", .label = "SLIDE ON", .shortLabel = "SLIDE ON", .group = "GENERATE",
     .type = ParamType::Enum, .minValue = 0, .maxValue = 1, .enumLabels = kGenSlideLabels, .scope = ParamScope::Track)
-// DRIFT (appended): how far the woggled value times each step that plays, apart from WOGGLE.
+// DRIFT (appended): how far the woggle's moving voltage times each step that plays, apart from WOGGLE.
 APP_PARAM(SeqGenDrift, APP_ON(Track, GenerativeSettings, drift, seq.gen.drift),
     .key = "seq.gen.drift", .label = "DRIFT", .shortLabel = "DRIFT", .group = "GENERATE", .type = ParamType::Integer,
     .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+// The woggle's clock (appended): RATE's note values (SYNC) or FREE RATE in Hz, apart from the tempo (FREE).
+APP_PARAM(SeqGenClock, APP_ON(Track, GenerativeSettings, clock, seq.gen.clock),
+    .key = "seq.gen.clock", .label = "CLOCK", .shortLabel = "CLOCK", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 1, .enumLabels = kGenClockLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenFreeRate, APP_ON(Track, GenerativeSettings, freeRate, seq.gen.freeRate),
+    .key = "seq.gen.freeRate", .label = "FREE RATE", .shortLabel = "RATE", .group = "GENERATE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 23, .defaultValue = model::kGenFreeRateDefault,
+    .enumLabels = kGenFreeRateLabels, .scope = ParamScope::Track)

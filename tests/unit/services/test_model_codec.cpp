@@ -281,6 +281,34 @@ TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it
     CHECK(report.warnings.empty());
 }
 
+TEST_CASE("model codec: GENERATE CLOCK and FREE RATE save as tags 20 and 21, and older projects load as SYNC",
+          "[services][codec][generative]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    old.map().emplace_back(19, cbor::Value(40)); // DRIFT, from before CLOCK existed
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK(gen.drift == 40);
+    CHECK(gen.clock == model::GenClockMode::Sync);
+    CHECK(gen.freeRate == model::kGenFreeRateDefault);
+
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(20) == nullptr); // SYNC at the default FREE RATE writes nothing new
+    CHECK(toCbor(seq).find(7)->find(21) == nullptr);
+    seq.gen.clock = model::GenClockMode::Free;
+    seq.gen.freeRate = 17;
+    const auto saved = toCbor(seq);
+    REQUIRE(saved.find(7)->find(20) != nullptr);
+    REQUIRE(saved.find(7)->find(21) != nullptr);
+    model::SequencerSettings copy;
+    fromCbor(saved, copy, report);
+    CHECK(copy == seq);
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: random projects round-trip exactly and deterministically", "[services][codec]")
 {
     for (unsigned seed = 1; seed <= 6; ++seed)

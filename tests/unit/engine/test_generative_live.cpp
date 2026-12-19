@@ -7,11 +7,13 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <utility>
+#include <vector>
 
 using namespace seqtest;
 using engine::seq::GenSpec;
@@ -107,6 +109,15 @@ TEST_CASE("GENERATE: turning DRIFT while it plays neither drops nor repeats a no
                  s.smooth = static_cast<std::uint8_t>((b / 3) % 101);
                  s.rate = 2;
              }},
+            {"CLOCK switched SYNC / FREE at DRIFT 100", [](GenSpec& s, int b) {
+                 s.smooth = 35;
+                 s.clock = static_cast<std::uint8_t>((b / 9) % 2);
+             }},
+            {"FREE RATE swept at DRIFT 100", [](GenSpec& s, int b) {
+                 s.smooth = 35;
+                 s.clock = static_cast<std::uint8_t>(model::GenClockMode::Free);
+                 s.freeRate = triangle(b / 2, 23);
+             }},
         };
         for (const auto& [name, turn] : turns)
         {
@@ -163,4 +174,39 @@ TEST_CASE("GENERATE: a new PLAY hears every step again", "[seq][generative][live
     const auto both = r.of(NoteKind::On, 0).size();
     CHECK(first >= 7);
     CHECK(both == 2 * first); // SEED 3 repeats from every PLAY
+}
+
+TEST_CASE("GENERATE: a tempo change under CLOCK FREE neither drops nor repeats a note", "[seq][generative][live]")
+{
+    auto g = fourOnFloor();
+    g.drift = 100;
+    g.smooth = 35;
+    g.clock = static_cast<std::uint8_t>(model::GenClockMode::Free);
+    g.freeRate = 13; // 2 Hz
+    Rig r;
+    r.setPattern(0, 0, pattern(16, 0, {}));
+    r.seq.setGenerative(0, 0, g);
+    r.clock.play();
+    // 4 bars at each tempo, every one re-timing FREE RATE's period: a hit every quarter, 16 a tempo. Each note is
+    // placed by the quarter of the block it sounded in.
+    std::vector<double> quarters;
+    double until = 0.0;
+    for (const double bpm : {120.0, 97.0, 141.0, 120.0})
+    {
+        r.clock.setTempo(bpm);
+        until += 16.0;
+        while (r.clock.ppqAt(r.clock.block) < until)
+        {
+            const double at = r.clock.ppqAt(r.clock.block);
+            const auto before = r.of(NoteKind::On, 0).size();
+            r.step();
+            for (auto n = r.of(NoteKind::On, 0).size(); n > before; --n)
+                quarters.push_back(std::round(at));
+        }
+    }
+    // Each quarter's hit plays once, half a step either side of it at most
+    std::sort(quarters.begin(), quarters.end());
+    CHECK(quarters.size() >= 63);
+    CHECK(quarters.size() <= 65);
+    CHECK(std::adjacent_find(quarters.begin(), quarters.end()) == quarters.end());
 }

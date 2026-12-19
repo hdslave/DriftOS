@@ -77,6 +77,12 @@ constexpr RectF telemetryRect(int i) noexcept
 {
     return {668.0f + 146.0f * static_cast<float>(i), 440.0f, 138.0f, 88.0f};
 }
+// Tile 3's lower line: CLOCK's switch (SYNC / FREE), its own button below SEED.
+constexpr RectF clockRect() noexcept
+{
+    const RectF r = telemetryRect(3);
+    return {r.x, r.y + 60.0f, r.w, r.h - 60.0f};
+}
 // WOGGLE's patch: a jack per destination beside the scope (HITS, ROTATE, SLIDE), and SLIDE's GRID / FREE switch.
 // The cables run from the scope into the patched jacks. Tile 1 picks the INPUT that feeds them.
 constexpr int kJacks = 3;
@@ -113,7 +119,21 @@ enum Focus
     Step
 };
 constexpr int kPressedSeed = 10, kPressedBar = 11, kPrevCell = 12, kNextCell = 13, kPressedInput = 14,
-              kPressedSlideMode = 15, kPressedJack = 16; // + the jack's index
+              kPressedSlideMode = 15, kPressedJack = 16, // + the jack's index
+              kPressedClock = 24;
+
+// FREE RATE's readout, from its knob's labels: "FREE 1.00 Hz".
+void freeText(char* out, std::size_t size, int freeRate) noexcept
+{
+    const auto* spec = params::find("seq.gen.freeRate");
+    if (spec != nullptr && freeRate >= 0 && static_cast<std::size_t>(freeRate) < spec->enumLabels.size())
+    {
+        const auto label = spec->enumLabels[static_cast<std::size_t>(freeRate)];
+        std::snprintf(out, size, "FREE %.*s", static_cast<int>(label.size()), label.data());
+    }
+    else
+        std::snprintf(out, size, "FREE");
+}
 
 // A slide in steps: whole on GRID, to a tenth of a step on FREE (its 1/48 step units).
 void slideText(char* out, std::size_t size, const char* prefix, int slide48, int mode) noexcept
@@ -213,11 +233,12 @@ bool fallbackEuclid(int hits, int steps, int rotate, int part, int index) noexce
 }
 
 // An empty column is unbound, so hidden controls cannot respond to a knob, touch or reset.
-constexpr StripSpec generateStrip(bool zularic, bool woggle, bool random = false)
+// CLOCK FREE puts FREE RATE on RATE's knob.
+constexpr StripSpec generateStrip(bool zularic, bool woggle, bool random = false, bool free = false)
 {
     return {"GENERATE",
             {"seq.gen.hits", "seq.gen.length", "seq.gen.rotate", zularic ? "seq.gen.part" : "",
-             woggle ? "seq.gen.woggle" : "", woggle ? "seq.gen.rate" : ""},
+             woggle ? "seq.gen.woggle" : "", woggle ? (free ? "seq.gen.freeRate" : "seq.gen.rate") : ""},
             static_cast<std::uint8_t>(woggle ? 1u << 4 : 0u),
             {woggle ? "seq.gen.smooth" : "", woggle ? "seq.gen.disturb" : "", woggle ? "seq.gen.burst" : "",
              woggle ? "seq.gen.drift" : "seq.gen.route", woggle || random ? "seq.gen.seed" : "",
@@ -304,12 +325,18 @@ public:
         static constexpr auto random = generateStrip(true, false, true);
         static constexpr auto motion = generateStrip(false, true);
         static constexpr auto both = generateStrip(true, true);
+        static constexpr auto motionFree = generateStrip(false, true, false, true);
+        static constexpr auto bothFree = generateStrip(true, true, false, true);
         const auto v = currentControls();
         const auto open = panels(v);
         fixedHits_ = v.fixedRhythm() ? v.liveHits : -1;
         fixedLength_ = v.effectiveLength;
         if (open.woggle)
+        {
+            if (v.clock == 1)
+                return open.zularic ? &bothFree : &motionFree;
             return open.zularic ? &both : &motion;
+        }
         if (open.zularic)
             return v.cellName == "RANDOM" ? &random : &rhythms;
         return &plain;
@@ -399,6 +426,9 @@ private:
             v.input = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.input", t, 0))), 0, 1);
             v.slide = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.slide", t, 0))), 0, 1);
             v.drift = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.drift", t, 0))), 0, 100);
+            v.clock = std::clamp(static_cast<int>(std::lround(trackParam(*host_, "seq.gen.clock", t, 0))), 0, 1);
+            v.freeRate = std::clamp(
+                static_cast<int>(std::lround(trackParam(*host_, "seq.gen.freeRate", t, 10))), 0, 23); // 1 Hz
             if (const auto* spec = params::find("seq.gen.cell");
                 spec != nullptr && v.cell >= 0 && static_cast<std::size_t>(v.cell) < spec->enumLabels.size())
                 v.cellName = spec->enumLabels[static_cast<std::size_t>(v.cell)];
@@ -886,8 +916,8 @@ private:
         const float dx = (kScope.w - 16.0f) / static_cast<float>(N - 1);
         const float x0 = kScope.x + 8.0f;
         const auto rawInk = liveInk == p.accent ? p.text2 : p.accent;
-        // DRIFT reads the same trace as WOGGLE, so the scope shows it at the larger of the two depths.
-        const float depthScale = std::clamp(static_cast<float>(std::max(v.woggle, v.drift)) / 100.0f, 0.0f, 1.0f);
+        // The woggled trace at WOGGLE's depth; DRIFT's voltage gets its own trace, at DRIFT's.
+        const float depthScale = std::clamp(static_cast<float>(v.woggle) / 100.0f, 0.0f, 1.0f);
         const auto yOf = [midY, ampY, depthScale](int val) noexcept {
             const float norm = std::clamp(static_cast<float>(val) / 1000.0f, -1.0f, 1.0f);
             return midY - norm * ampY * depthScale;
@@ -933,6 +963,24 @@ private:
             drawLine(dl, xa, ya, xb, yb, 2.4f, liveInk);
         }
 
+        // DRIFT's voltage, the one that times the steps (driftWave), at DRIFT's depth
+        if (v.drift > 0)
+        {
+            const float driftScale = static_cast<float>(v.drift) / 100.0f;
+            const std::uint32_t driftInk = theme::withOpacity(p.text1, v.enabled ? 0.85f : 0.40f);
+            for (int i = 0; i + 1 < N; ++i)
+            {
+                const float xa = x0 + dx * static_cast<float>(i);
+                const float xb = x0 + dx * static_cast<float>(i + 1);
+                const auto yOfDrift = [&](int at) {
+                    const auto val = static_cast<float>(v.traceDrift[static_cast<std::size_t>(at)]);
+                    return midY - ampY * driftScale * val / 1000.0f;
+                };
+                const float ya = yOfDrift(i), yb = yOfDrift(i + 1);
+                drawLine(dl, xa, ya, xb, yb, 1.6f, driftInk);
+            }
+        }
+
         // Live playhead cursor on scope
         if (v.tracePlayX >= 0.0f)
         {
@@ -949,6 +997,11 @@ private:
         dl.fill({kScope.x + 102, kScope.y + 18, 6, 6}, liveInk, 3);
         dl.text(kScope.x + 114, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, liveInk, "WOGGLED");
         dl.fill({kScope.x + (stepped ? 10.0f : 102.0f), kScope.y + 30, 76, 2}, stepped ? rawInk : liveInk, 1);
+        if (v.drift > 0)
+        {
+            dl.fill({kScope.x + 202, kScope.y + 18, 6, 6}, p.text1, 3);
+            dl.text(kScope.x + 214, CapMid {kScope.y + 21}, Align::Left, TextStyleId::Caption, p.text1, "DRIFT");
+        }
         char winLbl[20];
         if (v.traceWindowSteps >= base::kStepsPerBar && v.traceWindowSteps % base::kStepsPerBar == 0)
             std::snprintf(winLbl, sizeof winLbl, "%d BAR%s", v.traceWindowSteps / base::kStepsPerBar,
@@ -1040,9 +1093,18 @@ private:
                 std::snprintf(sd, sizeof sd, "S%02d", v.seed);
             dl.text(r.x + 10, CapMid {r.y + 44}, Align::Left, TextStyleId::ValueS,
                     v.seed == 0 ? trackInk : p.text1, sd);
-            char clk[20];
-            std::snprintf(clk, sizeof clk, "CLK %s", kRateNames[std::clamp(v.rate, 0, 5)]);
-            dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption, p.text2, clk);
+            // The lower line is its own button: tap it to switch the woggle's clock between RATE (SYNC) and FREE RATE.
+            const RectF cr = clockRect();
+            if (pressed_ == kPressedClock)
+                dl.fill(cr, p.surface3, tk::radiusS);
+            draw::hline(dl, cr.x + 6, cr.right() - 6, cr.y, theme::withOpacity(p.border, 0.6f));
+            char clk[24];
+            if (v.clock == 1)
+                freeText(clk, sizeof clk, v.freeRate);
+            else
+                std::snprintf(clk, sizeof clk, "CLK %s", kRateNames[std::clamp(v.rate, 0, 5)]);
+            dl.text(r.x + 10, CapMid {r.bottom() - 16}, Align::Left, TextStyleId::Caption,
+                    v.clock == 1 ? p.text1 : p.text2, clk);
         }
     }
 
@@ -1303,6 +1365,13 @@ private:
                 return true;
             }
 
+        // Tile 3's lower line switches the woggle's clock: SYNC (RATE) <-> FREE (FREE RATE)
+        if (open.woggle && contains(clockRect(), x, y))
+        {
+            pressed_ = kPressedClock;
+            setParam("seq.gen.clock", v.clock == 1 ? 0.0f : 1.0f);
+            return true;
+        }
         // Wogglebug SEED tile tap cycles LINK -> 1..16 -> LINK
         if (open.woggle && contains(telemetryRect(3), x, y))
         {

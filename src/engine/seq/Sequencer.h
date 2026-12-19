@@ -501,6 +501,10 @@ private:
     // A new run, a locate or a pattern change: the same grid ticks can come round again, so the decisions kept so far
     // no longer apply.
     std::uint32_t genEpoch_ = 1;
+    // The tempo FREE RATE's period was last worked out at (GenSpec::freeSteps): it follows the transport's tempo, and
+    // only a change past 0.2 % re-times FREE tracks, so a clock-followed tempo's jitter doesn't re-decide every block.
+    double genBpm_ = 120.0;
+    void retimeFree(double bpm) noexcept;
     std::uint16_t genAhead_ = 0; // bit t: track t may have a point seen ahead, off its grid point, not yet sounded
     std::uint16_t genPending_ = 0; // genAhead_ as this block began (genPending)
 };
