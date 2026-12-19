@@ -29,6 +29,12 @@ void DriftController::reset(int masterPeriod, double masterRate, bool seeded, do
     stage_ = Stage::Acquire;
     periods_ = calmPeriods_ = pinnedPeriods_ = blendPeriods_ = observed_ = 0;
     calmRef_ = integral_;
+    g_ = period_ / t_.referencePeriod;
+    if (t_.scaleRate) // × 1 at the reference rate: bit-identical there
+        g_ *= t_.referenceRate / rate_;
+    const auto alpha = [this](double a) { return t_.scaleAlpha ? 1.0 - std::pow(1.0 - a, g_) : a; };
+    alpha_ = alpha(t_.alpha);
+    trackAlpha_ = t_.trackAlpha > 0.0 ? alpha(t_.trackAlpha) : alpha_;
     acquirePeriods_ = periodsIn(t_.acquireSeconds, period_, rate_);
     lockPeriods_ = periodsIn(t_.lockSeconds, period_, rate_);
     learnPeriods_ = periodsIn(t_.learnSeconds, period_, rate_);
@@ -53,15 +59,28 @@ void DriftController::relearn() noexcept
     target_ = period_ + burst_ + t_.jitterSeconds * rate_;
 }
 
+void DriftController::raiseBurst(double frames) noexcept
+{
+    if (frames <= burst_)
+        return;
+    burst_ = frames;
+    target_ = period_ + burst_ + t_.jitterSeconds * rate_;
+}
+
 double DriftController::update(double fill) noexcept
 {
     const double e = fill - target_;
-    m_ = primed_ ? m_ + t_.alpha * (e - m_) : e;
+    m_ = primed_ ? m_ + alpha_ * (e - m_) : e;
     primed_ = true;
     ++periods_;
 
     if (stage_ == Stage::Acquire)
     {
+        // After the initial acquisition interval, smooth the packet beat even if the integrator
+        // still needs time to settle. Waiting for lock first can keep a noisy loop in acquisition
+        // for the entire timeout. The existing error is continuous across the change.
+        if (periods_ == acquirePeriods_)
+            alpha_ = trackAlpha_;
         // Calm: the error is small and the integrator (the clock offset found so far) has stopped moving.
         const bool calm = std::fabs(m_) < 0.25 * period_ && std::fabs(integral_ - calmRef_) < t_.settledPpm * 1e-6;
         if (calm)
@@ -71,9 +90,12 @@ double DriftController::update(double fill) noexcept
             calmPeriods_ = 0;
             calmRef_ = integral_;
         }
-        if (periods_ >= acquirePeriods_ || (seeded_ && calmPeriods_ >= lockPeriods_))
+        const bool settled = calmPeriods_ >= lockPeriods_;
+        const bool over = t_.settleAcquire ? settled || periods_ >= 3 * acquirePeriods_ : true;
+        if ((periods_ >= acquirePeriods_ && over) || (seeded_ && settled))
         {
             stage_ = Stage::Track;
+            alpha_ = trackAlpha_; // a seeded loop can lock before the initial interval ends
             blendPeriods_ = lockPeriods_;
         }
     }
@@ -83,7 +105,7 @@ double DriftController::update(double fill) noexcept
     double w = stage_ == Stage::Acquire ? 1.0 : 0.0;
     if (blendPeriods_ > 0 && lockPeriods_ > 0)
         w = static_cast<double>(blendPeriods_--) / static_cast<double>(lockPeriods_);
-    const double g = period_ / t_.referencePeriod;
+    const double g = g_;
     const double kp = (t_.kpTrack + w * (t_.kpAcquire - t_.kpTrack)) * g;
     const double ki = (t_.kiTrack + w * (t_.kiAcquire - t_.kiTrack)) * g * g;
 

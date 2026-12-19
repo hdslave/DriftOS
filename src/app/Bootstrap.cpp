@@ -478,7 +478,9 @@ int run(hal::PlatformSettings settings)
             if (timing)
                 APP_LOG_INFO("audio", "diagnostic render: %s", renderMode);
             // The frames from a rendered frame to the speaker: the playhead and a pad hit's recorded step use it.
-            engine->setOutputLatency(static_cast<int>(audio->stats().outputLatencyFrames));
+            const auto queueFrames = audio->stats().outputLatencyFrames;
+            engine->setOutputLatency(converter && toneHz <= 0 ? converter->engineOutputLatency(queueFrames)
+                                                              : static_cast<int>(queueFrames));
         }
         else
         {

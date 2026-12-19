@@ -267,6 +267,8 @@ void DeviceManager::poll()
     }
     for (auto& [id, e] : devices_)
     {
+        if (e.bridge != nullptr)
+            e.bridge->collectRetired();
         switch (e.state)
         {
             case DeviceState::Absent: break;

@@ -69,6 +69,11 @@ public:
     double step() const noexcept { return static_cast<double>(step_) * (1.0 / 4294967296.0); }
     double frac() const noexcept { return static_cast<double>(static_cast<std::uint32_t>(pos_)) * (1.0 / 4294967296.0); }
 
+    // The largest step whose 32.32 form, times `step`'s, is at most 1: two converters on one clock, one each way
+    // (step and inverseStep(step)), then never take more frames than they give. The two steps rounded separately can
+    // multiply to more than 1, and a FIFO between them slowly runs dry.
+    static double inverseStep(double step) noexcept;
+
     // Frames from the base frame (inclusive) that the next process(n, stepEnd) reads.
     int framesNeeded(int n, double stepEnd) const noexcept;
     // Whole input frames process(n, stepEnd) will advance the base by.

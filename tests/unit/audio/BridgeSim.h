@@ -2,7 +2,8 @@
 // SecondaryBridge code on one thread in time order:
 //
 //   master   wakes every P frames of the master clock (late by U[0, jitter]), calls beginPeriod / collectInputs /
-//            endPeriod, and records the engine input the device feeds (engine input 4 = USB 1) and nothing else.
+//            endPeriod, and records the engine input the device feeds (engine input 4 = USB 1) and nothing else; with
+//            an `engineLoad`, endPeriod comes that much of a period after the wake and the device thread runs between.
 //   device   its clock runs `ppm` off; capture data completes in URB bursts of `burstMs`; its period thread (period
 //            128) runs once per device period whose last frame has arrived, woken late by U[0, jitter]; each call
 //            captures that period of the test signal and plays one period (recorded).
@@ -10,6 +11,12 @@
 //   stop     at `stopAt` the message thread calls requestStop().
 //   stall    from `stallAt` the master runs no period for `stallMs` (then catches up period by period);
 //            from `deviceStallAt` the device thread does the same for `deviceStallMs` (the URBs keep completing).
+//   xrun     lost time, which nothing catches up: from `deviceLoseAt` every URB completes `deviceLoseMs` later (the
+//            device restarted after a gap whose frames were never captured nor played); from `masterLoseAt` every
+//            master period runs `masterLoseMs` later (the master's own xrun).
+//   rate     the device's nominal rate is `deviceRate` (44.1 kHz unless set); its true one is `ppm` off that.
+//   poison   with `poisonOutputs`, the device's outputs hold NaN before every call: what the bridge leaves unwritten
+//            stays NaN (counted in `unwritten`). `leftOnly` routes MAIN L alone, so device output 2 has no source.
 //
 // Signals: the device's capture channel 0 is a sine (or DC) in device time; the engine's MAIN L is a sine in master
 // time. Everything runs inside a ScopedRealtimeThread (an allocation would abort under APP_RT_CHECKS).
@@ -18,7 +25,9 @@
 #include "audio/bridge/SecondaryBridge.h"
 #include "base/rt/RealtimeContract.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -36,7 +45,7 @@ struct Scenario
     double seconds = 30.0;
     double lockSeconds = 15.0;   // statistics from here on
     double captureHz = 997.0;    // 0 = DC 0.5
-    double playHz = 997.0;
+    double playHz = 997.0;       // 0 = DC with a marker on each whole second
     double unplugAt = -1.0;      // seconds (−1 = never)
     double lostDelay = 0.0;      // seconds between the last URB and stopped()
     double routeChangeAt = -1.0; // seconds: USB 1 moves from device channel 0 to channel 1 (same signal)
@@ -46,8 +55,19 @@ struct Scenario
     double stopAt = -1.0;        // seconds: requestStop()
     double stallAt = -1.0, stallMs = 0.0;
     double deviceStallAt = -1.0, deviceStallMs = 0.0; // the device thread runs no period, then catches up
+    double deviceLoseAt = -1.0, deviceLoseMs = 0.0;   // the device loses time (an xrun), nothing catches up
+    double masterLoseAt = -1.0, masterLoseMs = 0.0;   // the master loses time
+    // The engine's time per master period, as a fraction of the period (the DSP load), plus up to `engineLoadSwing`
+    // more drawn each period: the master commits its playback that much after its wake.
+    double engineLoad = 0.0, engineLoadSwing = 0.0;
+    double changeAt = -1.0; // change master load and/or wake jitter from here on
+    double newLoad = -1.0, newJitterMs = -1.0;
+    bool singleSpike = false; // change the load for just one period
+    double deviceRate = kFs;
     unsigned seed = 11;
     bool record = true;
+    bool poisonOutputs = false;
+    bool leftOnly = false;
 };
 
 struct Run
@@ -57,20 +77,25 @@ struct Run
     std::vector<float> playback;  // device output 0, device time
     std::vector<double> ratios;   // per master period
     std::vector<int> fills, targets, dropTrace; // capture fill / target / drops so far per master period
+    std::vector<int> playDropTrace; // playback drops so far per master period
     long lockSample = 0;          // master sample index where statistics start
     long lockDeviceSample = 0;    // device sample index where statistics start
     std::uint64_t dropsAtLock = 0, playDropsAtLock = 0;
     audio::bridge::BridgeStats end;
     double rmsRateErrorPpm = 0.0; // ratio vs the true clock ratio, after lock
     double meanRateErrorPpm = 0.0;
+    double maxCorrectionPpm = 0.0; // the largest |correction| of the whole run, acquisition included
     long unplugSample = -1;       // master sample at which the last delivered device frame would be due
+    long unwritten = 0;           // poisonOutputs: device output samples (either channel) still NaN after a call
+    double firstLock = -1.0;
+    double firstAudio = -1.0, firstCapture = -1.0; // first non-silent period in each direction, even without recording
     bool rtClean = true;
 };
 
 inline Run simulate(const Scenario& s)
 {
     using namespace audio::bridge;
-    const double fd = kFs * (1.0 + s.ppm * 1e-6);
+    const double fd = s.deviceRate * (1.0 + s.ppm * 1e-6);
     const int urb = std::max(1, static_cast<int>(std::lround(s.burstMs * 1e-3 * fd)));
     const int dp = s.devicePeriod;
 
@@ -81,20 +106,24 @@ inline Run simulate(const Scenario& s)
     cfg.deviceInputs = s.deviceInputs;
     cfg.deviceOutputs = 2;
     cfg.quality = s.quality;
+    cfg.deviceRate = s.deviceRate;
     bridge.prepare(cfg);
     BridgeRoute route;
     if (s.deviceInputs > 0)
         route.addInput(0, 4);
     route.setOutput(0, 0); // MAIN L → device out 1
-    route.setOutput(1, 1); // MAIN R → device out 2
+    if (! s.leftOnly)
+        route.setOutput(1, 1); // MAIN R → device out 2
     bridge.setRoute(route);
     BridgeRoute moved;
     moved.addInput(1, 4);
     moved.setOutput(0, 0);
-    moved.setOutput(1, 1);
+    if (! s.leftOnly)
+        moved.setOutput(1, 1);
 
     std::mt19937 rng(s.seed);
     std::uniform_real_distribution<double> late(0.0, s.jitterMs * 1e-3);
+    std::uniform_real_distribution<double> busy(0.0, 1.0);
 
     Run r;
     const long masterPeriods = static_cast<long>(s.seconds * kFs / s.period);
@@ -109,6 +138,7 @@ inline Run simulate(const Scenario& s)
         r.fills.reserve(static_cast<std::size_t>(masterPeriods));
         r.targets.reserve(static_cast<std::size_t>(masterPeriods));
         r.dropTrace.reserve(static_cast<std::size_t>(masterPeriods));
+        r.playDropTrace.reserve(static_cast<std::size_t>(masterPeriods));
     }
     std::vector<float> devIn0(static_cast<std::size_t>(dp)), devIn1(static_cast<std::size_t>(dp));
     std::vector<float> devOut0(static_cast<std::size_t>(dp)), devOut1(static_cast<std::size_t>(dp));
@@ -126,52 +156,80 @@ inline Run simulate(const Scenario& s)
     bool lostReported = false, routeChanged = false, lockSeen = false, stopSent = false;
     double sum = 0.0, sum2 = 0.0;
     long nRate = 0;
+    double endMaster = 0.0;
+    bool loadChanged = false;
     const double trueRatio = fd / kFs;
     const auto before = base::rt::violationCount();
     {
         base::rt::ScopedRealtimeThread rt;
         for (long p = 0; p < masterPeriods; ++p)
         {
-            double tMaster = (p + 1) * s.period / kFs + late(rng);
+            const double due = (p + 1) * s.period / kFs;
+            const bool changed = s.changeAt >= 0.0 && due > s.changeAt;
+            double tMaster = due + (changed && s.newJitterMs >= 0.0 ? busy(rng) * s.newJitterMs * 1e-3 : late(rng));
+            if (s.masterLoseAt >= 0.0 && (p + 1) * s.period / kFs > s.masterLoseAt)
+                tMaster += s.masterLoseMs * 1e-3;
             if (s.stallAt >= 0.0 && tMaster > s.stallAt && tMaster < s.stallAt + s.stallMs * 1e-3)
                 tMaster = s.stallAt + s.stallMs * 1e-3; // stalled: the periods of the stall run at its end
-            // Device periods whose last frame has arrived (in whole URBs) by tMaster.
-            while (true)
-            {
-                const long lastFrame = (devPeriodIndex + 1) * dp - 1;
-                if (unplugFrame >= 0 && lastFrame >= unplugFrame)
-                    break; // unplugged: nothing arrives any more
-                const long urbDone = (lastFrame / urb + 1) * urb; // the URB holding it completes at this frame count
-                if (devWake < 0.0) // data already there when the previous period finished: no new wake-up
-                    devWake = static_cast<double>(urbDone) / fd <= prevWake ? prevWake
-                                                                            : static_cast<double>(urbDone) / fd + late(rng);
-                if (s.deviceStallAt >= 0.0 && devWake > s.deviceStallAt &&
-                    devWake < s.deviceStallAt + s.deviceStallMs * 1e-3)
-                    devWake = s.deviceStallAt + s.deviceStallMs * 1e-3; // its periods run at the stall's end
-                if (devWake > tMaster)
-                    break;
-                const long first = devPeriodIndex * dp;
-                for (int i = 0; i < dp; ++i)
+            // The master cannot wake before its previous render finishes, even when jitter exceeds a period.
+            tMaster = std::max(tMaster, endMaster);
+            // The device thread runs alongside: up to the master's wake, then on while the engine renders.
+            const auto runDevice = [&](double until) {
+                // Device periods whose last frame has arrived (in whole URBs) by `until`.
+                while (true)
                 {
-                    const double t = static_cast<double>(first + i) / fd;
-                    const float v = s.captureHz > 0.0 ? static_cast<float>(0.5 * std::sin(2.0 * kPi * s.captureHz * t))
-                                                      : 0.5f;
-                    devIn0[static_cast<std::size_t>(i)] = v;
-                    devIn1[static_cast<std::size_t>(i)] = v;
+                    const long lastFrame = (devPeriodIndex + 1) * dp - 1;
+                    if (unplugFrame >= 0 && lastFrame >= unplugFrame)
+                        return; // unplugged: nothing arrives any more
+                    // The URB holding it completes at this frame count.
+                    const long urbDone = (lastFrame / urb + 1) * urb;
+                    double urbT = static_cast<double>(urbDone) / fd;
+                    if (s.deviceLoseAt >= 0.0 && urbT > s.deviceLoseAt)
+                        urbT += s.deviceLoseMs * 1e-3;
+                    if (devWake < 0.0) // data already there when the previous period finished: no new wake-up
+                        devWake = urbT <= prevWake ? prevWake : urbT + late(rng);
+                    if (s.deviceStallAt >= 0.0 && devWake > s.deviceStallAt &&
+                        devWake < s.deviceStallAt + s.deviceStallMs * 1e-3)
+                        devWake = s.deviceStallAt + s.deviceStallMs * 1e-3; // its periods run at the stall's end
+                    if (devWake > until)
+                        return;
+                    const long first = devPeriodIndex * dp;
+                    for (int i = 0; i < dp; ++i)
+                    {
+                        const double t = static_cast<double>(first + i) / fd;
+                        const float v = s.captureHz > 0.0
+                                            ? static_cast<float>(0.5 * std::sin(2.0 * kPi * s.captureHz * t))
+                                            : 0.5f;
+                        devIn0[static_cast<std::size_t>(i)] = v;
+                        devIn1[static_cast<std::size_t>(i)] = v;
+                    }
+                    hal::AudioIO io;
+                    io.inputs = {devIns, static_cast<std::size_t>(s.deviceInputs > 0 ? 2 : 0)};
+                    io.outputs = {devOuts, 2};
+                    io.frames = dp;
+                    io.periodIndex = static_cast<std::uint64_t>(devPeriodIndex);
+                    io.wakeNs = static_cast<std::int64_t>(devWake * 1e9);
+                    if (s.poisonOutputs)
+                    {
+                        std::fill(devOut0.begin(), devOut0.end(), std::numeric_limits<float>::quiet_NaN());
+                        std::fill(devOut1.begin(), devOut1.end(), std::numeric_limits<float>::quiet_NaN());
+                    }
+                    bridge.process(io);
+                    if (r.firstAudio < 0.0 && std::any_of(devOut0.begin(), devOut0.end(),
+                                                         [](float v) { return std::fabs(v) > 1e-5f; }))
+                        r.firstAudio = devWake;
+                    if (s.poisonOutputs)
+                        for (int i = 0; i < dp; ++i)
+                            r.unwritten += (std::isnan(devOut0[static_cast<std::size_t>(i)]) ? 1 : 0) +
+                                           (std::isnan(devOut1[static_cast<std::size_t>(i)]) ? 1 : 0);
+                    if (s.record)
+                        r.playback.insert(r.playback.end(), devOut0.begin(), devOut0.end());
+                    ++devPeriodIndex;
+                    prevWake = devWake;
+                    devWake = -1.0;
                 }
-                hal::AudioIO io;
-                io.inputs = {devIns, static_cast<std::size_t>(s.deviceInputs > 0 ? 2 : 0)};
-                io.outputs = {devOuts, 2};
-                io.frames = dp;
-                io.periodIndex = static_cast<std::uint64_t>(devPeriodIndex);
-                io.wakeNs = static_cast<std::int64_t>(devWake * 1e9);
-                bridge.process(io);
-                if (s.record)
-                    r.playback.insert(r.playback.end(), devOut0.begin(), devOut0.end());
-                ++devPeriodIndex;
-                prevWake = devWake;
-                devWake = -1.0;
-            }
+            };
+            runDevice(tMaster);
             if (unplugFrame >= 0 && ! lostReported && tMaster > static_cast<double>(unplugFrame) / fd + s.lostDelay)
             {
                 bridge.stopped();
@@ -192,12 +250,17 @@ inline Run simulate(const Scenario& s)
             for (int i = 0; i < s.period; ++i)
             {
                 const double t = static_cast<double>(p * s.period + i) / kFs;
-                mainL[static_cast<std::size_t>(i)] = static_cast<float>(0.5 * std::sin(2.0 * kPi * s.playHz * t));
+                mainL[static_cast<std::size_t>(i)] =
+                    s.playHz > 0.0 ? static_cast<float>(0.5 * std::sin(2.0 * kPi * s.playHz * t))
+                                   : ((p * s.period + i) % static_cast<long>(kFs) == 0 ? 0.875f : 0.25f);
                 mainR[static_cast<std::size_t>(i)] = -mainL[static_cast<std::size_t>(i)];
             }
             bridge.beginPeriod(s.period, static_cast<std::uint64_t>(p), static_cast<std::int64_t>(tMaster * 1e9));
             const float* engineIn[36] = {};
             bridge.collectInputs(engineIn, 36);
+            if (r.firstCapture < 0.0 && engineIn[4] != nullptr &&
+                std::any_of(engineIn[4], engineIn[4] + s.period, [](float v) { return std::fabs(v) > 1e-5f; }))
+                r.firstCapture = tMaster;
             if (s.record)
             {
                 r.ratios.push_back(bridge.ratio());
@@ -205,6 +268,7 @@ inline Run simulate(const Scenario& s)
                 r.fills.push_back(st.captureFill);
                 r.targets.push_back(st.captureTarget);
                 r.dropTrace.push_back(static_cast<int>(st.drops + st.overflows * 1000));
+                r.playDropTrace.push_back(static_cast<int>(st.playDrops));
             }
             if (s.record)
                 for (int i = 0; i < s.period; ++i)
@@ -213,11 +277,25 @@ inline Run simulate(const Scenario& s)
                     r.present.push_back(engineIn[4] != nullptr ? 1 : 0);
                 }
             const float* engineOut[12] = {mainL.data(), mainR.data()};
+            const bool changeLoad = changed && s.newLoad >= 0.0 && (! s.singleSpike || ! loadChanged);
+            const double load = changeLoad ? s.newLoad : s.engineLoad;
+            loadChanged |= changeLoad;
+            endMaster = tMaster;
+            if (load > 0.0 || s.engineLoadSwing > 0.0) // the engine renders this long: the device thread runs meanwhile
+            {
+                const double slot = s.period / kFs;
+                endMaster += slot * std::min(1.0, load + s.engineLoadSwing * busy(rng));
+                runDevice(endMaster);
+            }
             bridge.endPeriod(engineOut, 12, s.period);
+            const auto status = bridge.stats();
+            if (r.firstLock < 0.0 && status.locked)
+                r.firstLock = tMaster;
+            r.maxCorrectionPpm = std::max(r.maxCorrectionPpm, std::fabs(status.correctionPpm));
             if (! lockSeen && p * s.period >= r.lockSample)
             {
-                r.dropsAtLock = bridge.stats().drops;
-                r.playDropsAtLock = bridge.stats().playDrops;
+                r.dropsAtLock = status.drops;
+                r.playDropsAtLock = status.playDrops;
                 lockSeen = true;
             }
             if (static_cast<long>(p * s.period) >= r.lockSample && unplugFrame < 0 && s.stopAt < 0.0)

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace audio
 {
@@ -18,7 +19,9 @@ void MasterRateConverter::prepare(const hal::AudioFormat& device)
     outCh_ = std::clamp(device.outputChannels, 0, kMaxChannels);
     inCh_ = std::clamp(device.inputChannels, 0, kMaxChannels);
     stepOut_ = options_.engineRate / device.rate;
-    stepIn_ = device.rate / options_.engineRate;
+    // Not device.rate / engineRate: with both steps rounded to 32.32 the input converter took more device frames than
+    // the device gave at 96 and 192 kHz (2.5·10⁻¹⁰ more), and the input FIFO ran dry after about 5.5 days.
+    stepIn_ = dsp::Asrc::inverseStep(stepOut_);
     tableOut_.build(options_.quality, dsp::AsrcTable::cutoffFor(stepOut_));
     tableIn_.build(options_.quality, dsp::AsrcTable::cutoffFor(stepIn_));
     asrcOut_.prepare(tableOut_, stepOut_);
@@ -49,6 +52,7 @@ void MasterRateConverter::prepare(const hal::AudioFormat& device)
     latencyOut_ = static_cast<int>(std::ceil(tableOut_.lookahead() * stepIn_));
     latencyIn_ = primeIn_;
     innerPeriods_ = 0;
+    pendingDiscontinuity_ = false;
     underruns_.store(0, std::memory_order_relaxed);
     overruns_.store(0, std::memory_order_relaxed);
     engineFrames_.store(0, std::memory_order_relaxed);
@@ -61,8 +65,17 @@ void MasterRateConverter::prepare(const hal::AudioFormat& device)
     inner_.prepare(engine_);
 }
 
+int MasterRateConverter::engineOutputLatency(std::int64_t deviceFrames) const noexcept
+{
+    if (deviceFrames <= 0)
+        return 0; // unknown queue length: retain AudioClock's fallback
+    const double frames = (static_cast<double>(deviceFrames) + latencyOut_) * stepOut_;
+    return static_cast<int>(std::min(frames + 0.5, static_cast<double>(std::numeric_limits<int>::max())));
+}
+
 void MasterRateConverter::process(const hal::AudioIO& io) noexcept
 {
+    pendingDiscontinuity_ |= io.discontinuity;
     for (int offset = 0; offset < io.frames;)
     {
         const int n = std::min(io.frames - offset, options_.maxChunkFrames);
@@ -145,7 +158,13 @@ void MasterRateConverter::chunk(const hal::AudioIO& io, int offset, int n) noexc
         e.outputs = std::span<float* const>(outWritePtr_.data(), static_cast<std::size_t>(outCh_));
         e.frames = k;
         e.periodIndex = innerPeriods_++;
+        // The HAL stamps the whole device period. Later chunks start later on that same timeline.
         e.wakeNs = io.wakeNs;
+        if (offset > 0 && e.wakeNs != 0)
+            e.wakeNs += static_cast<std::int64_t>(offset * 1e9 / device_.rate + 0.5);
+        e.discontinuity = pendingDiscontinuity_;
+        pendingDiscontinuity_ = false;
+        e.filterTransportHealthy = io.filterTransportHealthy;
         inner_.process(e);
         fillOut_ += k;
         engineFrames_.fetch_add(static_cast<std::uint64_t>(k), std::memory_order_relaxed);

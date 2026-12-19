@@ -112,6 +112,29 @@ constexpr double toDouble(std::int64_t v) noexcept
            static_cast<double>(static_cast<std::uint32_t>(v));
 }
 
+// static_cast<double>(v) for an unsigned 64-bit integer: as toDouble, with the high word unsigned.
+constexpr double unsignedToDouble(std::uint64_t v) noexcept
+{
+    return static_cast<double>(static_cast<std::uint32_t>(v >> 32)) * 4294967296.0 +
+           static_cast<double>(static_cast<std::uint32_t>(v));
+}
+
+// static_cast<std::uint64_t>(d) for 0 ≤ d < 2^64 (truncated, as the cast), also a library routine on the unit: the
+// high word is d · 2^−32 truncated by an instruction; what is left, d less that word · 2^32, is exact (a multiple of
+// d's ulp below 2^32, so 52 bits or fewer) and is truncated as the 32-bit number it is.
+constexpr std::uint64_t truncToUnsigned(double d) noexcept
+{
+    const auto high = static_cast<std::uint32_t>(d * (1.0 / 4294967296.0));
+    const double rest = d - static_cast<double>(high) * 4294967296.0;
+    return (static_cast<std::uint64_t>(high) << 32) + static_cast<std::uint32_t>(rest);
+}
+
+// static_cast<std::int64_t>(d) for −2^63 < d < 2^63 (truncated toward zero, as the cast).
+constexpr std::int64_t truncToSigned(double d) noexcept
+{
+    return d < 0.0 ? -static_cast<std::int64_t>(truncToUnsigned(-d)) : static_cast<std::int64_t>(truncToUnsigned(d));
+}
+
 // static_cast<double>(v & 0xffffffff): the low word of a 64-bit value (a 32.32 position's fraction, times 2^32),
 // converted as the 32-bit number it is.
 constexpr double lowWordToDouble(std::int64_t v) noexcept
