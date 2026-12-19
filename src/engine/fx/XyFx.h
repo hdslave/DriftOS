@@ -167,7 +167,9 @@ public:
     // Audio thread, block start.
     void onField(XyField field, float value, int b = 0) noexcept;
     void onStrip(int position, bool contact) noexcept; // the strip stream while stripEnabled()
-    void stop() noexcept; // hard STOP: fade to dry and release the current gesture
+    void stop() noexcept; // hard STOP: fade to dry and release the current gesture (GATE PLAY's: only when not held)
+    // Held on: a finger on the pad or on the strip, or HOLD's latch (not a release ringing out, nor a knob's moment).
+    bool held() const noexcept { return touch_ || stripTouch_ || (hold_ && latched_); }
     void routeOutput(std::uint16_t available, std::uint16_t groupB) noexcept; // before the strips are summed
     int routedTracks() const noexcept { return routedTracks_; } // resolved mask or base::xy::kOutput
     int output() const noexcept { return output_; }
