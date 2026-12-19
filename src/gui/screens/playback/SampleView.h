@@ -22,6 +22,7 @@ struct SampleView
     std::int64_t frames = 0;
     double sampleRate = 44100;
     std::string_view name {};
+    double resampleRate = 1.0; // tempo ratio for the 2000 pad graph
     bool empty() const noexcept { return overview == nullptr || frames <= 0; }
 };
 

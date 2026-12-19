@@ -1,6 +1,7 @@
 #include "engine/voice/TrackVoice.h"
 
 #include "base/IntMath.h"
+#include "model/Mode2000.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,6 +50,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     endHead(tail_.head);
     endHead(cut_.head);
     numEvents_ = 0;
+    stockCarry_ = {};
     ended_ = false;
     mod_.fill(0.0f);
     pitchModulation_ = {};
@@ -59,6 +61,7 @@ void TrackVoice::prepare(double sampleRate, int maxBlock)
     lastMainSample_ = {};
     scratchFade_ = {};
     resumeStretch_ = false;
+    stockTempo_ = false;
     playMode_ = StretchMode::Off;
     deferred_ = false;
 }
@@ -68,7 +71,8 @@ void TrackVoice::setSample(const SampleBuffer* buffer, bool keepVoice) noexcept
     if (buffer == sample_)
         return;
     if (! keepVoice)
-        fadeHead(main_, fadeFrames_);
+        fadeHead(main_, stockProfile() && ! note_.printed ? msToFrames(1.0f, engineRate_) : fadeFrames_);
+    stockCarry_.resetFilters();
     if (buffer != nullptr)
         dsp::retain(buffer);
     if (sample_ != nullptr)
@@ -82,6 +86,8 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(engineRate_, o.engineRate_);
     swap(fadeFrames_, o.fadeFrames_);
     swap(quality_, o.quality_);
+    swap(stockPlayback_, o.stockPlayback_);
+    swap(stockCarry_, o.stockCarry_);
     swap(sample_, o.sample_);
     swap(main_, o.main_);
     swap(tail_, o.tail_);
@@ -101,6 +107,7 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     swap(lastMainSample_, o.lastMainSample_);
     swap(scratchFade_, o.scratchFade_);
     swap(resumeStretch_, o.resumeStretch_);
+    swap(stockTempo_, o.stockTempo_);
     swap(playMode_, o.playMode_);
     swap(appliedRate_, o.appliedRate_);
     swap(deferred_, o.deferred_);
@@ -149,14 +156,15 @@ void TrackVoice::queue(const Event& e) noexcept
 
 int TrackVoice::masterTempoStarts() const noexcept
 {
-    const int resuming = resumeStretch_ && ! scratchInput_.active && main_.active ? 1 : 0;
+    const int resuming = resumeStretch_ && ! stockTempo_ && ! scratchInput_.active && main_.active ? 1 : 0;
     if (bypass_ || sample_ == nullptr)
         return resuming;
     int n = (deferred_ ? 1 : 0) + resuming;
     for (int i = 0; i < numEvents_; ++i)
     {
         const auto& e = events_[static_cast<std::size_t>(i)];
-        if (e.kind == Event::Start && ! e.params.bypass && model::usesMasterTempo(e.params.stretch))
+        if (e.kind == Event::Start && ! e.params.bypass && model::usesMasterTempo(e.params.stretch) &&
+            (e.params.printed || ! usesStockTempo(e.params.stretch)))
             ++n;
     }
     return n;
@@ -185,10 +193,29 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
         stretch_.end();
         resynth_.end();
         playMode_ = params.stretch;
+        stockTempo_ = usesStockTempo(playMode_);
+        // Returning from a stretcher keeps the audible cursor. Only a stock reader which
+        // was already running has a previous advance to undo on a rate change.
+        const bool wasStock = main_.stock;
+        main_.stock = usesStockPlayback(playMode_);
+        main_.stockLoop = main_.stock && playMode_ == StretchMode::Off;
+        if (main_.stock && ! wasStock)
+            main_.stockState = stockCarry_;
         resumeStretch_ = model::usesMasterTempo(playMode_);
         appliedCents_ = totalCents();
         appliedRate_ = 0;
-        main_.step = resumeStretch_ ? stepForRate(1.0) : stepFor(appliedCents_);
+        const auto cents = main_.stock ? std::clamp(appliedCents_, -stretch::kOffMaxCents, stretch::kOffMaxCents)
+                                       : appliedCents_;
+        Fixed step = resumeStretch_ ? stepForRate(1.0) : stepFor(cents);
+        if (playMode_ == StretchMode::Resample)
+        {
+            appliedRate_ = stretch_.plan(playMode_, 0.0f, main_.buf, main_.stock).rate;
+            step = stepForRate(appliedRate_);
+        }
+        if (wasStock && main_.stock)
+            setHeadStep(step);
+        else
+            main_.step = step;
         if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
             resynth_.begin(playMode_, main_);
     }
@@ -209,28 +236,35 @@ float TrackVoice::modCents(int source) const noexcept
     if (source < 0 || source >= static_cast<int>(ModSource::Count))
         return 0.0f;
     const float cents = mod_[static_cast<std::size_t>(source)];
-    return source == static_cast<int>(ModSource::Lfo) ? cents + matrixPitchOffset() : cents;
+    return source == static_cast<int>(ModSource::Lfo) ? cents + matrixPitchOffset(note_.pitchCents, note_.printed) : cents;
 }
 
-float TrackVoice::matrixPitchOffset() const noexcept
+float TrackVoice::matrixPitchOffset(float base, bool printed) const noexcept
 {
     if (! pitchModulation_.hasOverride && pitchModulation_.offset01 == 0.0f)
         return 0.0f;
     // The offset belongs to the note's own stored or locked pitch, before its scale or MIDI transposition.
     constexpr float span = 2.0f * kMaxPitchCents;
-    const float base = note_.pitchCents;
     const float position = std::clamp((base + kMaxPitchCents) / span, 0.0f, 1.0f);
-    return pitchModulation_.apply(position) * span - kMaxPitchCents - base;
+    const float pitch = pitchModulation_.apply(position) * span - kMaxPitchCents;
+    if (quality_ == InterpolatorKind::Linear && ! printed && pitchModulation_.hasOverride)
+        return static_cast<float>(model::mode2000::tune(pitch) * 10) - base;
+    return pitch - base;
 }
 
 float TrackVoice::totalCents() const noexcept
 {
     if (note_.region.printedPhrase)
         return 0.0f; // transport plays the printed pitch at the recording rate
-    float c = note_.pitchCents;
-    for (const float m : mod_)
-        c += m;
-    c += matrixPitchOffset();
+    return pitchForNote(note_.pitchCents, mod_[static_cast<std::size_t>(ModSource::Note)], note_.printed);
+}
+
+float TrackVoice::pitchForNote(float base, float transposition, bool printed) const noexcept
+{
+    float c = base + transposition;
+    for (std::size_t i = 1; i < mod_.size(); ++i)
+        c += mod_[i];
+    c += matrixPitchOffset(base, printed);
     return c < -kMaxTotalCents ? -kMaxTotalCents : (c > kMaxTotalCents ? kMaxTotalCents : c);
 }
 
@@ -251,6 +285,23 @@ Fixed TrackVoice::stepForRate(double rate) const noexcept
     return s < 1 ? 1 : s;
 }
 
+bool TrackVoice::usesStockPlayback(StretchMode mode) const noexcept
+{
+    return stockProfile() && (mode == StretchMode::Off || mode == StretchMode::Resample);
+}
+
+bool TrackVoice::usesStockTempo(StretchMode mode) const noexcept
+{
+    return stockProfile() && mode == StretchMode::MasterTempo;
+}
+
+void TrackVoice::setHeadStep(Fixed step) noexcept
+{
+    if (main_.stock)
+        main_.d += step - main_.step; // the next read advances from the last phase at the new rate
+    main_.step = step;
+}
+
 void TrackVoice::updateRate() noexcept
 {
     const float c = totalCents();
@@ -262,12 +313,12 @@ void TrackVoice::updateRate() noexcept
             if (c != appliedCents_)
             {
                 appliedCents_ = c;
-                main_.step = stepFor(c);
+                setHeadStep(stepFor(main_.stock ? std::clamp(c, -stretch::kOffMaxCents, stretch::kOffMaxCents) : c));
             }
             break;
         case StretchMode::TwoBand:
         case StretchMode::MasterTempo:
-            stretch_.blockStart(stretch_.plan(playMode_, c, main_.buf));
+            stretch_.blockStart(stretch_.plan(playMode_, c, main_.buf, stockTempo_));
             if (stretch_.active())
                 break;
             playMode_ = StretchMode::Resample; // the backend became "none": the note continues resampled
@@ -275,11 +326,11 @@ void TrackVoice::updateRate() noexcept
             [[fallthrough]];
         case StretchMode::Resample:
         {
-            const double rate = stretch_.plan(StretchMode::Resample, c, main_.buf).rate;
+            const double rate = stretch_.plan(StretchMode::Resample, 0.0f, main_.buf, main_.stock).rate;
             if (rate != appliedRate_)
             {
                 appliedRate_ = rate;
-                main_.step = stepForRate(rate);
+                setHeadStep(stepForRate(rate));
             }
             break;
         }
@@ -363,14 +414,17 @@ void TrackVoice::apply(const Event& e) noexcept
     if (bypass_ || e.params.bypass || sample_ == nullptr)
         return;
     appliedCents_ = totalCents();
-    Fixed step = stepFor(appliedCents_); // main_ is idle here: the step of the track's buffer
     playMode_ = note_.stretch;
+    stockTempo_ = ! note_.printed && usesStockTempo(playMode_);
+    const bool stock = ! note_.printed && usesStockPlayback(playMode_);
+    const auto cents = stock ? std::clamp(appliedCents_, -stretch::kOffMaxCents, stretch::kOffMaxCents) : appliedCents_;
+    Fixed step = stepFor(cents); // main_ is idle here: the step of the track's buffer
     deferred_ = false;
     double inPerOut = 1.0; // buffer frames the note moves through per output frame, before the buffer's rate
     if (model::usesMasterTempo(playMode_))
     {
-        const auto plan = stretch_.plan(playMode_, appliedCents_, sample_);
-        switch (stretch_.begin(plan))
+        const auto plan = stretch_.plan(playMode_, appliedCents_, sample_, stockTempo_);
+        switch (stretch_.begin(plan, stockTempo_))
         {
             case stretch::VoiceStretch::Start::Stretched:
                 step = stepForRate(1.0);
@@ -387,7 +441,7 @@ void TrackVoice::apply(const Event& e) noexcept
     }
     if (playMode_ == StretchMode::Resample)
     {
-        appliedRate_ = stretch_.plan(StretchMode::Resample, appliedCents_, sample_).rate;
+        appliedRate_ = stretch_.plan(StretchMode::Resample, 0.0f, sample_, stock).rate;
         step = stepForRate(appliedRate_);
         inPerOut = appliedRate_;
     }
@@ -402,7 +456,7 @@ void TrackVoice::apply(const Event& e) noexcept
     }
     // 2000 MODE reads SAMPLE notes linearly; a frozen PLUGIN track's print reads as it does without it.
     const auto kind = note_.printed && quality_ == InterpolatorKind::Linear ? InterpolatorKind::Hermite4 : quality_;
-    beginHead(main_, sample_, note_.region, step, kind);
+    beginHead(main_, sample_, note_.region, step, kind, stock ? &stockCarry_ : nullptr, stock && playMode_ == StretchMode::Off);
     if (playMode_ == StretchMode::Grain || playMode_ == StretchMode::Wave)
         resynth_.begin(playMode_, main_);
     if (scratchInput_.active)
@@ -488,7 +542,11 @@ void TrackVoice::renderRange(float* const dst[2], float* const tail[2], int from
         else if (resynth) // GRAIN: the head only moves, the cloud is the sound; WAVE: the oscillator
             drained = resynth_.render(main_, note_, d, m);
         else
+        {
             renderHead(main_, d, m, scratchB); // a fade ending inside the range: applyGain zeroes the rest
+            if (main_.stock && main_.buf == sample_)
+                stockCarry_ = main_.stockState;
+        }
         scratchFade_.apply(d, m);
         lastMainSample_ = {d[0][m - 1], d[1][m - 1]};
         applyGain(main_, d, n);
@@ -550,7 +608,7 @@ void TrackVoice::render(float* dstL, float* dstR, float* tailL, float* tailR) no
     {
         if (resumeStretch_ && ! scratchInput_.active)
         {
-            const auto result = stretch_.begin(stretch_.plan(playMode_, totalCents(), main_.buf));
+            const auto result = stretch_.begin(stretch_.plan(playMode_, totalCents(), main_.buf, stockTempo_), stockTempo_);
             resumeStretch_ = result == stretch::VoiceStretch::Start::Deferred;
         }
         if (! resumeStretch_)

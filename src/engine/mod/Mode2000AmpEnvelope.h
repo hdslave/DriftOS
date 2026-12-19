@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // 2000 MODE's amp envelope (docs/2000-mode.md): a port of VMPC2000XL's Mpc2000XlAmpEnvelope. It is the one part of
 // DriftOS taken from a model of another instrument's firmware, by the owner's decision (CONTRIBUTING.md).
-// Modified for DriftOS, 2026-12-15 to 2026-12-16 (ported to C++ real-time code; the changes are listed below).
+// Modified for DriftOS, 2026-12-15 to 2026-12-19 (ported to C++ real-time code; the changes are listed below).
 //
 // Source: izzyreal/mpc at e1cb01f1b61730514da4286c516e71211e5ca313, src/main/engine/Mpc2000XlAmpEnvelope.{hpp,cpp}.
 // VMPC says it "models the MPC2000XL OS 1.20 envelope setup and firmware-side timing"; its commit 04796bb4 names
@@ -27,9 +27,10 @@
 //             0.16 · 10^(−5 t / 1059) until t = 1059 (a curve VMPC measured; the instrument's own is not known)
 //
 // DriftOS's changes: no exceptions (inputs clamped) and no libm per frame (the shutdown curve is a table, see
-// shutdownCurve()). The times arrive in ms from DriftOS's own ATTACK, RELEASE and HOLD (clamped to the 2000's
-// 0–5000 ms) in place of the 0–100 user curve (userCurveMs keeps VMPC's law). HOLD finite is START with the decay
-// from the later of the attack's end and HOLD. VELO>ATTACK and VELO>START are 0 (DriftOS has neither). A restart on
+// shutdownCurve()). The times arrive in ms: DriftOS's ATTACK and RELEASE knobs are the 2000's 0–100 ATTACK and DECAY,
+// through VMPC's user curve (model/Mode2000Envelope.h stageMs); HOLD is the DECAY MODE, INFINITY END and finite START
+// (holdMs 0: the decay from the attack's end; the model still takes a later start). VELO>ATTACK adds time at lower
+// velocities. VELO>START stays at 0. A restart on
 // the sounding sample (HALF, a ratchet's repeat with RETRIGGER off, a live loop's pass) continues from its level
 // instead of 0. A timer on tick 0xffff (VMPC's "no timer") fires a tick later; one past 2^30 frames never fires.
 #pragma once
@@ -57,6 +58,7 @@ public:
         int attackMs = 0, decayMs = 0;
         int holdMs = -1;            // −1: END (DriftOS HOLD = INFINITY); ≥ 0: START, the decay from max(attack, hold)
         int velocity = 127;         // 1–127
+        int velocityToAttack = 0; // 0–100
         int velocityToLevel = 100;  // 0–100 (0: every velocity at full level)
         int soundLevel = 100;
         Mode2000Note note {};

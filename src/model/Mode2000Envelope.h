@@ -7,7 +7,7 @@
 // combined with the AGPL-3.0-only application under GPLv3 / AGPLv3 section 13 (THIRD_PARTY.md). It is the one part of
 // DriftOS taken from a model of another instrument's firmware, by the owner's decision (CONTRIBUTING.md). The model, in
 // VMPC's units, and what DriftOS changed: engine/mod/Mode2000AmpEnvelope.h.
-// Modified for DriftOS, 2026-12-15 to 2026-12-16 (ported to C++ real-time code; the changes are listed in
+// Modified for DriftOS, 2026-12-15 to 2026-12-19 (ported to C++ real-time code; the changes are listed in
 // engine/mod/Mode2000AmpEnvelope.h).
 #pragma once
 
@@ -37,8 +37,9 @@ struct Note
 struct Setup
 {
     int attackMs = 0, decayMs = 0;
-    int holdMs = -1;           // −1: END (DriftOS HOLD = INFINITY); ≥ 0: START, the decay from max(attack, hold)
+    int holdMs = -1;           // −1: END (HOLD INFINITY); ≥ 0: START, the decay from max(attack, hold) (the knob: 0)
     int velocity = 127;        // 1–127
+    int velocityToAttack = 0; // 0–100
     int velocityToLevel = 100; // 0–100 (0: every velocity at full level)
     int soundLevel = 100;
     Note note {};
@@ -66,11 +67,20 @@ int durationMs(int target, int rate) noexcept;              // rate > 0 (plan()'
 // A note's pitch step from its pitch in cents (round(2^(cents / 1200) · 0x1000), 1–0xffff) and a region's length in
 // hardware frames from its length at the sample's rate (0 or less: the engine's 44.1 kHz).
 std::int32_t pitchStep(float cents) noexcept;
+std::int32_t pitchStepForRate(double rate) noexcept;
 std::int32_t frames44(std::int64_t frames, double sampleRate) noexcept;
+// The 2000's 30 ms rule: a one-shot with 30 ms or less of its sample to play (at its pitch: plan()'s playableMs ≤ 0)
+// plays nothing. A loop (frames44 < 0) is never too short. The screens mark such regions and slices with it.
+bool tooShort(const Note&) noexcept;
 
-// DriftOS's AMP ENVELOPE value as the 2000's time in ms, from DriftOS's own seconds (their law, SYNC at `bpm`, stock
-// timing): ATTACK and RELEASE 0–5000 (RELEASE INFINITY: 5000); HOLD −1 at INFINITY (END), else its time.
-int stageMs(ampenv::EnvStage, std::uint8_t index, bool sync, double bpm, bool stockTiming) noexcept;
+// DriftOS's AMP ENVELOPE knobs in 2000 MODE, as the 2000's own parameters (the owner's choice, 2026-12-16). ATTACK and
+// RELEASE are its ATTACK and DECAY, 0–100, spread over the knob's travel: display index 0–127 is round(index · 100 /
+// 127), RELEASE INFINITY is 100. HOLD is its DECAY MODE: INFINITY is END, any other value START. DriftOS's time law,
+// SYNC and a stock project's timing do not apply.
+int knobValue(ampenv::EnvStage, std::uint8_t index) noexcept; // ATTACK / RELEASE 0–100 (HOLD: 0)
+// The setup's time of a knob: ATTACK and RELEASE in ms through the 2000's curve (userCurveMs of knobValue: 0–5000);
+// HOLD −1 (END) or 0 (START: the decay from the attack's end, VMPC's START).
+int stageMs(ampenv::EnvStage, std::uint8_t index) noexcept;
 
 // A held note from level 0 at the hardware rate, as Mode2000AmpEnvelope plays it (no release): its level, 0–1 of the
 // full scale, once `frames` frames of it have played (0: 0; n: the gain of its frame n − 1). The attack ramp, the decay
@@ -97,8 +107,6 @@ std::int64_t sampleEndFrames(const Plan&) noexcept;
 // kShutdownTailFrames on).
 double shutdownGain(double frames) noexcept;
 
-// The time DriftOS's HOLD gives the decay's start in START (the timers' 10 ms, at least two): 20 ms at HOLD 0.
-int holdTickMs(int holdMs) noexcept;
 // Caption text of a time in ms: "0 ms", "132 ms", "1.25 s", "12.5 s" (snprintf semantics; no allocation).
 int formatMs(int ms, char* buf, int bufSize) noexcept;
 } // namespace model::ampenv2000

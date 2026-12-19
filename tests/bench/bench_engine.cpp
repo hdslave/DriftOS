@@ -749,6 +749,44 @@ BENCH(engine_16_voices_2000, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
+BENCH(engine_16_voices_stock, 350000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        b.setParam(ParamId::ProjectStockPlayback, base::Scope::project(), 1.0f);
+        voices(*e, b, buf, 0, io, -9.0f);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_voices_stock_master_tempo, 350000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        b.setParam(ParamId::ProjectStockPlayback, base::Scope::project(), 1.0f);
+        voices(*e, b, buf, 2, io, -5.0f);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
 static void networkTapBench(bench::State& state, bool buses)
 {
     auto e = std::make_unique<Engine>();

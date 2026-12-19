@@ -1,13 +1,18 @@
 // 2000 MODE on the screens that show the amp envelope (AMP ENVELOPE's graph, the strip's ATTACK / HOLD / RELEASE
 // captions, the TRACK MENU thumbnail; docs/2000-mode.md): whether a track plays the 2000's envelope (project.mode2000
 // ON and a SAMPLE track) and that envelope, from the law the engine plays (params::display::ampenv2000, which is
-// model/Mode2000Envelope.h). The captions are the knobs' own times (full velocity, unity pitch, no sample end); the
-// graph is what a hit on the track's pad plays (full velocity, the track's PITCH, its region's length when it plays
-// once). A SLICE note's own region, a note's own pitch and its velocity are not known here.
+// model/Mode2000Envelope.h). The knobs are the 2000's own parameters: ATTACK and RELEASE its 0–100 ATTACK and DECAY,
+// HOLD its DECAY MODE (END / START). The captions show the value and its ramp's time (full velocity, unity pitch, no
+// sample end); the graph is what a hit on the track's pad plays (full velocity, the track's PITCH, its region's length
+// when it plays once). A note's own pitch and its velocity are not known here. The 30 ms rule (a one-shot with 30 ms or
+// less to play is silent, model/Mode2000Envelope.h tooShort) is shown where a region or a slice is drawn: AMP
+// ENVELOPE's graph and the TRACK MENU thumbnail, PLAYBACK's region and SET SLICE's slices (silentSlices below, at the
+// track's PITCH).
 #pragma once
 
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/Mode2000Controls.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/widgets/EnvelopeEditor.h"
 
@@ -16,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace gui::screens::amp2000
@@ -30,30 +36,43 @@ inline bool on(ScreenHost& host, int track) noexcept
            host.values().get("project.mode2000", host.state().trackScope(track)) >= 0.5f && trackMode(host, track) == 0;
 }
 
-// The 2000's ms of a stage value (a knob, a held step's lock).
-inline int stageMs(env::EnvStage stage, float value, bool sync, double bpm, bool stockTiming) noexcept
+// The 2000's time of a stage value (a knob, a held step's lock): ATTACK and RELEASE in ms of the 2000's 0–100 value,
+// HOLD −1 END or 0 START (m2k::stageMs).
+inline int stageMs(env::EnvStage stage, float value) noexcept
 {
-    return m2k::stageMs(stage, env::clampIndex(stage, value), sync, bpm, stockTiming);
+    return m2k::stageMs(stage, env::clampIndex(stage, value));
 }
 
 // A track's knobs as the 2000's setup: full velocity, unity pitch, no end known. `get(id, fallback)` reads a value.
-template <typename Get> m2k::Setup setupOf(Get get, bool sync, double bpm, bool stockTiming)
+template <typename Get> m2k::Setup setupOf(Get get)
 {
     m2k::Setup s;
-    s.attackMs = stageMs(env::EnvStage::Attack, get("env.attack", 0), sync, bpm, stockTiming);
-    s.holdMs = stageMs(env::EnvStage::Hold, get("env.hold", env::kInfinityIndex), sync, bpm, stockTiming);
-    s.decayMs = stageMs(env::EnvStage::Release, get("env.release", 0), sync, bpm, stockTiming);
+    s.attackMs = stageMs(env::EnvStage::Attack, get("env.attack", 0));
+    s.holdMs = stageMs(env::EnvStage::Hold, get("env.hold", env::kInfinityIndex));
+    s.decayMs = stageMs(env::EnvStage::Release, get("env.release", 0));
     return s;
 }
 
+// Whether a hit on the track's pad plays once (LOOP off, TIME STRETCH OFF, a sample): only then has its note an end.
+template <typename Get> bool playsOnce(Get get, const SampleView& sample)
+{
+    return ! sample.empty() && get("env.bypass", 0) < 0.5f && get("playback.loop", 0) < 0.5f &&
+           std::lround(get("playback.stretch", 0)) == 0;
+}
+
 // The note a hit on the track's pad plays, as the engine's SAMPLE track makes it (SampleInstrument::mode2000Note):
-// PITCH (semitones, ±24) as its pitch step, and when it plays once (LOOP off, TIME STRETCH OFF, a sample) its region's
-// length (START and LENGTH clamped to the sample; LENGTH 0 is the whole sample) in the 2000's frames.
+// TUNE (tenths of a semitone, ±120) as its pitch step, and when it plays once its region's length (START and LENGTH clamped to the
+// sample; LENGTH 0 is the whole sample) in the 2000's frames.
 template <typename Get> m2k::Note noteOf(Get get, const SampleView& sample)
 {
     m2k::Note n;
-    n.pitchStep = m2k::pitchStep(std::clamp(get("playback.pitch", 0) * 100.0f, -2400.0f, 2400.0f));
-    if (sample.empty() || get("playback.loop", 0) >= 0.5f || std::lround(get("playback.stretch", 0)) != 0)
+    if (std::lround(get("playback.stretch", 0)) == 1) // RESAMPLE ignores TUNE
+    {
+        n.pitchStep = m2k::pitchStepForRate(sample.resampleRate);
+        return n;
+    }
+    n.pitchStep = m2k::pitchStep(static_cast<float>(controls::tune(get("playback.pitch", 0) * 100.0f) * 10));
+    if (! playsOnce(get, sample))
         return n;
     const auto frames = [&](std::string_view id, float fallback)
     {
@@ -67,6 +86,31 @@ template <typename Get> m2k::Note noteOf(Get get, const SampleView& sample)
     n.frames44 = m2k::frames44(region.length, sample.sampleRate);
     return n;
 }
+
+// The 30 ms rule on SET SLICE: bit k = slice k (from starts[k] to the next start, the last to the sample's end) is
+// silent when a pad hit plays it once at the track's PITCH, as the engine plays a SLICE note (voice::sliceRegion). 0
+// when a hit loops; the first 64 slices.
+template <typename Get>
+std::uint64_t silentSlices(Get get, const SampleView& sample, std::span<const std::int64_t> starts)
+{
+    if (! playsOnce(get, sample))
+        return 0;
+    m2k::Note n = noteOf(get, sample);
+    std::uint64_t bits = 0;
+    const std::size_t count = std::min<std::size_t>(starts.size(), 64);
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        const std::int64_t end = k + 1 < starts.size() ? starts[k + 1] : sample.frames;
+        n.frames44 = m2k::frames44(end - starts[k], sample.sampleRate);
+        if (m2k::tooShort(n))
+            bits |= std::uint64_t {1} << k;
+    }
+    return bits;
+}
+
+// The words the screens show for a silent note: the graphs and PLAYBACK's region, and SET SLICE's SLICE No. column.
+inline constexpr std::string_view kTooShort = "TOO SHORT \xC2\xB7 SILENT IN 2000 MODE";
+inline constexpr std::string_view kTooShortColumn = "TOO SHORT";
 
 // Where the plan's held note bends, in seconds: the attack's end (its top, or the decay's start or forced stop that
 // cuts it), the decay's start (−1: none; a loop's END waits for the release) and where the level stops falling (the

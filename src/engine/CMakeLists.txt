@@ -75,6 +75,8 @@ app_module(engine
         voice/PreviewVoice.cpp
         voice/ResynthStage.cpp
         voice/SliceMap.cpp
+        voice/StockPlayback.cpp
+        voice/stretch/StockTempo.cpp
         voice/TrackVoice.cpp
         voice/VoiceHead.cpp
         voice/grain/GrainCloud.cpp

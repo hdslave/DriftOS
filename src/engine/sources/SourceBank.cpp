@@ -602,6 +602,13 @@ void SourceBank::setMode2000(bool on) noexcept
     envelopes_.setMode2000(on); // the SAMPLE tracks' notes from the next one on (AmpEnvelopeBank.h)
 }
 
+void SourceBank::setStockPlayback(bool on) noexcept
+{
+    for (auto& s : sample_)
+        s.voice().setStockPlayback(on);
+    envelopes_.setStockPlayback(on);
+}
+
 void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept
 {
     auto& cur = instruments_[idx(track)];

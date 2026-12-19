@@ -1,5 +1,7 @@
 #include "engine/mod/AmpEnvelopeParams.h"
 
+#include <algorithm>
+
 namespace engine::mod
 {
 namespace
@@ -30,6 +32,8 @@ AmpEnvField ampEnvFieldOf(params::ParamId id) noexcept
         case ParamId::EnvRetrigger: return AmpEnvField::Retrigger;
         case ParamId::EnvBypass: return AmpEnvField::Bypass;
         case ParamId::EnvVelocitySensitive: return AmpEnvField::VelocitySensitive;
+        case ParamId::EnvVelocityToAttack: return AmpEnvField::VelocityToAttack;
+        case ParamId::EnvVelocityToLevel: return AmpEnvField::VelocityToLevel;
         default: return AmpEnvField::Count;
     }
 }
@@ -54,6 +58,10 @@ bool applyParam(AmpEnvParams& p, AmpEnvField field, float v) noexcept
         case AmpEnvField::Retrigger: return store(p.retrigger, on);
         case AmpEnvField::Bypass: return store(p.bypass, on);
         case AmpEnvField::VelocitySensitive: return store(p.velocitySensitive, on);
+        case AmpEnvField::VelocityToAttack:
+        case AmpEnvField::VelocityToLevel:
+            return store(field == AmpEnvField::VelocityToAttack ? p.velocityToAttack : p.velocityToLevel,
+                         std::min<std::uint8_t>(100, clampIndex(EnvStage::Attack, v)));
         case AmpEnvField::Count: break;
     }
     return false;

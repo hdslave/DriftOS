@@ -657,3 +657,15 @@ APP_PARAM(PlaybackSourceBpm, APP_ON(Track, Playback, sourceBpm, playback.sourceB
     .key = "playback.sourceBpm", .label = "SOURCE BPM", .shortLabel = "BPM", .group = "PLAYBACK",
     .type = ParamType::Continuous, .minValue = 0, .maxValue = 300, .coarseStep = 1, .fineStep = 0.1,
     .specialValue = 0, .specialLabel = "AUTO", .scope = ParamScope::Track)
+
+APP_PARAM(ProjectStockPlayback, APP_ON(Project, ProjectSettings, stockPlayback, settings.stockPlayback),
+    .key = "project.stockPlayback", .label = "SP-16 STOCK", .shortLabel = "STOCK", .group = "COMMON",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
+
+// 2000 SAMPLE envelope sensitivity. Appended to preserve existing parameter IDs.
+APP_PARAM(EnvVelocityToAttack, APP_ON(Track, AmpEnvelope, velocityToAttack, ampEnv.velocityToAttack),
+    .key = "env.velocityToAttack", .label = "VELO > ATTACK", .shortLabel = "V>ATK", .group = "AMP ENV",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .scope = ParamScope::Track)
+APP_PARAM(EnvVelocityToLevel, APP_ON(Track, AmpEnvelope, velocityToLevel, ampEnv.velocityToLevel),
+    .key = "env.velocityToLevel", .label = "VELO > LEVEL", .shortLabel = "V>LEVEL", .group = "AMP ENV",
+    .type = ParamType::Integer, .minValue = 0, .maxValue = 100, .defaultValue = 100, .scope = ParamScope::Track)

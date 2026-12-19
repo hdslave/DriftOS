@@ -562,7 +562,7 @@ Once slices are on the steps, one button deals them again.
 - **Drag the EQ curve.** Touch a band's handle on 2 BAND EQ, PARAM EQ or CHANNEL EQ and drag it.
 - **Pre or post sends.** Press the selector on an audio track in MIXER to choose a pre- or post-fader send. FX MODE sets where the send return enters.
 - **Longer LFO SYNC.** Two more synced lengths: 256 and 512 steps.
-- **2000 MODE.** Set it in UTILITY › PLAYBACK › SOUND; it is saved with the project. SAMPLE tracks play like a late-1990s sampling drum machine: repitched samples read with linear interpolation, and notes take that machine's straight-line amp envelope, which AMP ENVELOPE draws with its own times.
+- **Sound Mode.** Choose Drift, SP16, or 2000 in UTILITY › AUDIO. The project saves the choice. In 2000, SAMPLE tracks use LEVEL, ATTACK and DECAY from 0 to 100. Turn DECAY MODE down for START or up for END. Use AMP ENVELOPE › SETTING for VELO > ATTACK and VELO > LEVEL. TUNE runs from −120 to +120. TOO SHORT flags a one-shot that the 30 ms rule silences.
 
 **Screen and system**
 

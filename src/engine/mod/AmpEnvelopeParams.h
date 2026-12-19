@@ -24,6 +24,7 @@ struct AmpEnvParams // [scene][track] block; parameter-change target
     bool velocitySensitive = true, retrigger = false, sync = false, bypass = false;
     EnvCurve attackCurve = EnvCurve::Linear, releaseCurve = EnvCurve::Linear;
     bool stockTiming = false;
+    std::uint8_t velocityToAttack = 0, velocityToLevel = 100;
     friend bool operator== (const AmpEnvParams&, const AmpEnvParams&) = default;
 };
 
@@ -41,6 +42,8 @@ enum class AmpEnvField : std::uint8_t
     Retrigger,         // env.retrigger  0/1 (ENV-007)
     Bypass,            // env.bypass     0/1 (ENV-009)
     VelocitySensitive, // env.velocitySensitive 0/1 (TRK-032 / ENV-006)
+    VelocityToAttack,
+    VelocityToLevel,
     Count
 };
 

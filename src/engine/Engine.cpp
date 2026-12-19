@@ -488,6 +488,26 @@ void Engine::setEnvelope(int s, int t, const mod::AmpEnvParams& p) noexcept
         sources_.envelopes().setParams(t, p, ctx_.bpm > 0.0 ? ctx_.bpm : transport_.bpm());
 }
 
+void Engine::setMode2000(bool on) noexcept
+{
+    sources_.setMode2000(on);
+    refreshSoundModeOutput();
+}
+
+void Engine::setStockPlayback(bool on) noexcept
+{
+    stockPlayback_ = on;
+    sources_.setStockPlayback(on);
+    refreshSoundModeOutput();
+}
+
+void Engine::refreshSoundModeOutput() noexcept
+{
+    const bool stock = stockPlayback_ && ! sources_.envelopes().mode2000();
+    outputs_.setStockPlayback(stock);
+    mixer_.setStockPlayback(stock);
+}
+
 int Engine::heardOffset(std::int64_t timeNs) const noexcept
 {
     const auto& clock = midi_.clock();
@@ -967,9 +987,12 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
-    // RESAMPLE records the master as it leaves the master path: a bar synced take starts that path's delay later (the
-    // MASTER FX's look-ahead; the analog filter's loop on MASTER, not in 8CH, where it is on OUT 1-2 only).
-    sampling_.setResampleLatency(fx_.masterLatency() + (afsOnMain12_ ? 0 : afs_.masterLatencyFrames()));
+    // Bar-synced recordings compensate the delay of the bus they actually capture. The stock tap in 8CH takes
+    // OUT 1-2 through its analog loop and bypasses MASTER FX.
+    const bool stockOut12 = afsOnMain12_ && stockPlayback_ && ! sources_.envelopes().mode2000();
+    const int masterDelay = stockOut12 ? 0 : fx_.masterLatency();
+    const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
+    sampling_.setResampleLatency(masterDelay + filterDelay);
     liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     if (ctx_.playing)

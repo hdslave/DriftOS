@@ -10,11 +10,13 @@
 #include "gui/core/Shell.h"
 #include "gui/core/UiState.h"
 #include "gui/popups/InputSourcesView.h"
+#include "gui/screens/utility/SettingsList.h"
 #include "model/Project.h"
 #include "platform/shared/display/MemorySurface.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -422,4 +424,125 @@ TEST_CASE("fillUiState: a track's own name (freesp16) replaces its sample's on t
     CHECK(st.tracks[5].name == "BASS SYNTH");
     CHECK(st.tracks[0].name.empty()); // nothing named, no sample
     CHECK(st.tracks[0].ownName.empty());
+}
+
+TEST_CASE("ModelParamSource: the SP16 and 2000 project flags switch in one undo step",
+          "[stock-playback][mode2000]")
+{
+    edit::CommandBus bus;
+    app::ModelParamSource values(bus);
+    values.set("project.mode2000", 0, 1.0f);
+    values.set("project.stockPlayback", 0, 1.0f);
+    CHECK(bus.project().settings.stockPlayback);
+    CHECK_FALSE(bus.project().settings.mode2000);
+    REQUIRE(bus.undo());
+    CHECK_FALSE(bus.project().settings.stockPlayback);
+    CHECK(bus.project().settings.mode2000);
+    REQUIRE(bus.redo());
+    CHECK(bus.project().settings.stockPlayback);
+    CHECK_FALSE(bus.project().settings.mode2000);
+    values.set("project.mode2000", 0, 1.0f);
+    CHECK_FALSE(bus.project().settings.stockPlayback);
+    CHECK(bus.project().settings.mode2000);
+}
+
+TEST_CASE("UTILITY AUDIO: Sound Mode edits one project choice on commit", "[stock-playback][mode2000]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    edit::CommandBus bus;
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    using Kind = hal::ControlEvent::Kind;
+    using hal::Control;
+    double now = 1000;
+    const auto press = [&](Control control) {
+        host.control({Kind::Press, control}, ++now);
+        host.control({Kind::Release, control}, ++now);
+    };
+    const auto turn = [&](std::int16_t detents) { host.control({Kind::Turn, Control::Selector, detents}, ++now); };
+    const auto expectMode = [&](std::string_view label, bool stock, bool mode2000) {
+        gui::DrawList draw;
+        shell.frame(draw, now += 400);
+        CHECK(std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        }));
+        CHECK(bus.project().settings.stockPlayback == stock);
+        CHECK(bus.project().settings.mode2000 == mode2000);
+    };
+
+    REQUIRE(shell.open("utility.audio"));
+    expectMode("Drift", false, false);
+    press(Control::SelectorPush);
+    turn(1);
+    expectMode("SP16", false, false); // preview leaves the project alone
+    press(Control::Back);
+    expectMode("Drift", false, false);
+    CHECK_FALSE(bus.canUndo());
+
+    press(Control::SelectorPush);
+    turn(1);
+    press(Control::SelectorPush);
+    expectMode("SP16", true, false);
+    press(Control::SelectorPush);
+    turn(1);
+    press(Control::SelectorPush);
+    expectMode("2000", false, true);
+    press(Control::SelectorPush);
+    turn(-2);
+    press(Control::SelectorPush);
+    expectMode("Drift", false, false);
+
+    REQUIRE(bus.undo());
+    expectMode("2000", false, true);
+    REQUIRE(bus.undo());
+    expectMode("SP16", true, false);
+    REQUIRE(bus.undo());
+    expectMode("Drift", false, false);
+    CHECK_FALSE(bus.canUndo());
+}
+
+TEST_CASE("2000 SAMPLE: AMP encoders edit each held step in MPC units and preserve the base values",
+          "[mode2000]")
+{
+    edit::CommandBus bus;
+    app::GuiHost host(bus, nullptr, "");
+    auto& shell = host.shell();
+    const int pattern = 0;
+    app::ModelParamSource values(bus, &pattern);
+    const auto scope = shell.state().trackScope();
+    values.set("project.mode2000", scope, 1);
+    values.set("env.attack", scope, 2); // ATTACK 2
+    values.set("env.hold", scope, 50);  // START
+    values.set("env.release", scope, 128); // DECAY 100
+    values.setLock("env.attack", scope, 2, 57); // ATTACK 45
+    REQUIRE(shell.open("track.ampEnvelope"));
+    gui::DrawList draw;
+    shell.frame(draw, 1000);
+    shell.state().setStepKeyHeld(1, true);
+    shell.state().setStepKeyHeld(2, true);
+    using hal::Control;
+    using Kind = hal::ControlEvent::Kind;
+    shell.dispatch({Kind::Turn, Control::Knob2, 1}, 1100);
+    shell.dispatch({Kind::Turn, Control::Knob3, 1}, 1200);
+    shell.dispatch({Kind::Turn, Control::Knob4, -1}, 1300);
+    draw.clear();
+    shell.frame(draw, 1500);
+    const auto& c = shell.strip().model().columns;
+    CHECK(c[1].locked);
+    CHECK(c[1].valueText.starts_with("46 "));
+    CHECK(c[2].valueText == "END");
+    CHECK(c[3].valueText.starts_with("99 "));
+    for (const int step : {1, 2})
+    {
+        float raw = 0;
+        REQUIRE(values.lockOf("env.attack", scope, step, raw));
+        CHECK(raw == (step == 1 ? 4.0f : 58.0f));
+        REQUIRE(values.lockOf("env.hold", scope, step, raw));
+        CHECK(raw == 128);
+        REQUIRE(values.lockOf("env.release", scope, step, raw));
+        CHECK(raw == 126);
+    }
+    CHECK(values.get("env.attack", scope) == 2);
+    CHECK(values.get("env.hold", scope) == 50);
+    CHECK(values.get("env.release", scope) == 128);
 }

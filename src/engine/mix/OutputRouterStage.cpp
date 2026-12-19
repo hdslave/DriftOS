@@ -241,6 +241,24 @@ void OutputRouterStage::output(BlockBuffers& b) noexcept
         knob_.fill(knobGain_, kN);
     if (! gateIdle)
         gate_.fill(gateGain_, kN);
+    if (stockResample_)
+    {
+        // Stock's internal bounce is a half-level copy of the selected OUT 1-2 pair, before the physical output.
+        for (int c = 0; c < 2; ++c)
+        {
+            const float* src = outputs_.ch[static_cast<std::size_t>(c)];
+            if (silent || src == nullptr || (gateIdle && gate_.current() == 0.0f))
+                std::memset(stockTap_[c], 0, sizeof(stockTap_[c]));
+            else
+            {
+                routing::copyScale(stockTap_[c], src, 0.5f, kN);
+                if (! gateIdle)
+                    routing::multiply(stockTap_[c], gateGain_, kN);
+                if (mute != nullptr)
+                    routing::multiply(stockTap_[c], mute, kN);
+            }
+        }
+    }
     if (silent)
     {
         if (! trimIdle)

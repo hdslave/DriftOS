@@ -585,7 +585,7 @@ TEST_CASE("track menu: a PLUGIN track's PLUGIN card shows an instrument and NOTE
     }
 }
 
-TEST_CASE("track popups: AMP ENVELOPE's SETTING in 2000 MODE disables ATTACK CURVE and RELEASE CURVE",
+TEST_CASE("track popups: AMP ENVELOPE's SETTING in 2000 MODE edits velocity depths instead of curves",
           "[popups][mode2000]")
 {
     PopupFixture fx;
@@ -605,7 +605,16 @@ TEST_CASE("track popups: AMP ENVELOPE's SETTING in 2000 MODE disables ATTACK CUR
     REQUIRE(fx.shell->open("env.setting"));
     fx.settle();
     const float retrigger = fx.values.get("env.retrigger", scope);
-    fx.selector(Kind::Turn, -2); // the curve rows are skipped: RETRIGGER stays focused
+    fx.selector(Kind::Press); // VELO > ATTACK
+    fx.selector(Kind::Turn, 12);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("env.velocityToAttack", scope) == 12);
+    fx.selector(Kind::Turn, 1);
+    fx.selector(Kind::Press); // VELO > LEVEL
+    fx.selector(Kind::Turn, -18);
+    fx.selector(Kind::Press);
+    CHECK(fx.values.get("env.velocityToLevel", scope) == 82);
+    fx.selector(Kind::Turn, 1); // RETRIGGER
     fx.selector(Kind::Press);
     fx.selector(Kind::Turn, 1);
     fx.selector(Kind::Press);

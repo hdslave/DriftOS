@@ -10,3 +10,8 @@ Knobs 3 and 4 still set the amp envelope's decay and sustain.
 
 SETTING opens `env.setting` for Attack Curve, Release Curve and Retrigger. SYNC controls the amp envelope.
 The graph reads `ui.envAutoZoom` from UTILITY.
+
+In Sound Mode 2000, SAMPLE tracks use LEVEL, ATTACK, DECAY MODE, DECAY and VOICE. The A handle
+edits attack and level. Drag M into the plot for START or past the right edge for END. In END on a
+one-shot, D moves the start of the decay. SETTING offers VELO > ATTACK, VELO > LEVEL and RETRIGGER.
+SYNC and the extra SHIFT decay and sustain controls are disabled. See [2000 mode](../../../../docs/2000-mode.md).

@@ -35,7 +35,9 @@ bool trackShowsUs(const Value& t)
     // Not MASTER KEY FOLLOW (28): freesp16 writes its DIRECT OUT there (sources/Freesp16.cpp).
     if (anyOf(member(t, tag<&Track::playback>()), {tag<&model::Playback::grain>(), tag<&model::Playback::wave>()}))
         return true;
-    if (anyOf(member(t, tag<&Track::ampEnv>()), {tag<&model::AmpEnvelope::decay>(), tag<&model::AmpEnvelope::sustain>()}))
+    if (anyOf(member(t, tag<&Track::ampEnv>()),
+              {tag<&model::AmpEnvelope::decay>(), tag<&model::AmpEnvelope::sustain>(),
+               tag<&model::AmpEnvelope::velocityToAttack>(), tag<&model::AmpEnvelope::velocityToLevel>()}))
         return true;
     if (anyOf(member(t, tag<&Track::seq>()),
               {tag<&model::SequencerSettings::probability>(), tag<&model::SequencerSettings::condition>()}))
@@ -116,7 +118,8 @@ void driftOsTrace(int chunk, const Value& v, Trace& trace)
         trace.driftOs |= anyOf(settings, {tag<&model::ProjectSettings::masterKey>(),
                                             tag<&model::ProjectSettings::sendIntoMaster>(),
                                             tag<&model::ProjectSettings::stockSwing>(),
-                                            tag<&model::ProjectSettings::mode2000>()});
+                                            tag<&model::ProjectSettings::mode2000>(),
+                                            tag<&model::ProjectSettings::stockPlayback>()});
         trace.driftOs |= anyOf(member(v, tag<&Project::origin>()), {tag<&model::ProjectOrigin::nativeEnvelopeTiming>()});
         if (const auto* ribbon = member(v, tag<&Project::ribbon>()))
         {

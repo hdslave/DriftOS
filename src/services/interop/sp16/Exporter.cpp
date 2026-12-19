@@ -329,6 +329,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     e.attackCurve = std::string(*spelling(in.ampEnv.attackCurve, kCurves));
     e.releaseCurve = std::string(*spelling(in.ampEnv.releaseCurve, kCurves));
     e.bypass = in.ampEnv.bypass;
+    if (in.ampEnv.velocityToAttack != 0 || in.ampEnv.velocityToLevel != 100)
+        c.lost(ep + "VELOCITY", "2000 velocity settings", "", "velocity depth uses the native project format", As);
     if (in.ampEnv.decay != 0 || in.ampEnv.sustain != 0)
         c.lost(ep + "DECAY/SUSTAIN", "amp decay settings", "", "amp decay uses the native project format", As);
 

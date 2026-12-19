@@ -45,15 +45,15 @@
 //
 // 2000 MODE (setMode2000, the project switch; docs/2000-mode.md): a SAMPLE note that brings a Mode2000Note (trigger's
 // third argument, SampleInstrument) plays VMPC2000XL's MPC2000XL envelope instead (Mode2000AmpEnvelope.h, GPL-3.0):
-// ATTACK and RELEASE give its attack and decay times, HOLD INFINITY its END decay mode and a finite HOLD its START
-// mode, VELOCITY the level it is scaled by, and the note's velocity its level by the 2000's linear law when VELOCITY
-// SENSITIVE is on. Its stages show as Attack, Hold (at its level), Release (decay and shutdown) and Idle. DECAY /
-// SUSTAIN, kill and Thru stay DriftOS's. BYPASS plays full level while the 2000 envelope keeps time underneath
-// (keepMode2000Time), and BYPASS off fades back into it where it is (enterMode2000). A new note starts from 0; a
-// restart of a sounding note fades from its level into the new envelope over kDeclickFrames, except a HALF restart to
-// a higher level, which continues from it, as do a ratchet's repeat with RETRIGGER off and a live loop's pass
-// (Event::fromLevel). A held note's blocks take the constant path (constantBlock). Other sources' notes, and every
-// note with 2000 MODE OFF, play the AHR envelope above.
+// ATTACK and RELEASE are its 0–100 ATTACK and DECAY, HOLD INFINITY its END decay mode and a finite HOLD its START mode
+// (SYNC and stock timing do not apply), VELOCITY its linear 0–100 LEVEL. When VELOCITY SENSITIVE is on, the
+// note velocity changes the attack and level by the two 2000 depths. Its stages show as Attack, Hold (at its level), Release (decay and
+// shutdown) and Idle. The extra DECAY / SUSTAIN are inactive. BYPASS plays full level while the 2000 envelope
+// keeps time underneath (keepMode2000Time), and BYPASS off fades back into it where it is (enterMode2000). A new note
+// starts from 0; a restart of a sounding note fades from its level into the new envelope over kDeclickFrames, except a
+// HALF restart to a higher level, which continues from it, as do a ratchet's repeat with RETRIGGER off and a live
+// loop's pass (Event::fromLevel). A held note's blocks take the constant path (constantBlock). Other sources' notes,
+// and every note with 2000 MODE OFF, play the AHR envelope above.
 #pragma once
 
 #include "base/Compiler.h"
@@ -103,11 +103,30 @@ public:
     int modulated(int lane, AmpEnvField field, int index) const noexcept;
     // A full sequencer step locked to zero on a stock-format envelope starts from silence.
     bool stockZeroLock(int lane) const noexcept;
+    bool stockTiming(int lane) const noexcept { return params(lane).stockTiming || stockProfile(); }
+    void setStockPlayback(bool on) noexcept { stockPlayback_ = on; }
     void setThru(int lane, bool thru) noexcept;
     void useScalarKernels(bool scalar) noexcept; // tests: the scalar references instead of the vector kernels
 
     // Queue an event of this block (lane = event.track). `m2k`: a SAMPLE note's length and pitch for 2000 MODE.
-    void trigger(const notes::NoteEvent&, bool gate, const Mode2000Note* m2k = nullptr) noexcept;
+    struct TriggerPitch
+    {
+        float track = 0, note = 0; // locked track cents and the note's own transposition
+        model::StretchMode stretch = model::StretchMode::Off;
+    };
+    void trigger(const notes::NoteEvent&, bool gate, const Mode2000Note* m2k = nullptr, TriggerPitch pitch = {}) noexcept;
+    // The router queues notes before this block's motion, modulation and tempo reach the voice.
+    // Resolve each start once, after those updates. Never retime an already sounding envelope.
+    template <class Resolve> void resolve2000Pitch(int lane, Resolve resolve) noexcept
+    {
+        auto& l = lanes_[static_cast<std::size_t>(lane)];
+        for (std::size_t i = 0; i < l.events; ++i)
+        {
+            auto& e = l.queue[i];
+            if (e.m2k)
+                e.note.pitchStep = resolve(e.pitch);
+        }
+    }
     void setMode2000(bool on) noexcept { mode2000_ = on; } // from the next note on
     bool mode2000() const noexcept { return mode2000_; }
     void release(int lane, int frame) noexcept;
@@ -144,6 +163,7 @@ private:
         Const,
         Linear,
         LinearRelease,
+        Cubic,
         Geo,
         M2k // 2000 MODE: Lane::m2k renders every frame, scaled by Lane::a
     };
@@ -165,6 +185,7 @@ private:
         bool m2k = false; // a SAMPLE note with its Mode2000Note
         bool fromLevel = false; // 2000 MODE: start its envelope from the lane's level (a ratchet, a live loop's pass)
         Mode2000Note note {};
+        TriggerPitch pitch {};
     };
 
     void enqueue(int lane, const Event&) noexcept;
@@ -227,7 +248,8 @@ private:
     std::array<float, 128> decayFactors_ {};
     std::array<float, Mode2000AmpEnvelope::kShutdownCurveFrames> m2kShutdown_ {}; // prepare(): its shutdown curve
     int m2kShutdownFrames_ = 0;
-    bool mode2000_ = false;
+    bool stockProfile() const noexcept { return stockPlayback_ && ! mode2000_; }
+    bool mode2000_ = false, stockPlayback_ = false;
     std::array<Lane, N> lanes_ {};
 };
 

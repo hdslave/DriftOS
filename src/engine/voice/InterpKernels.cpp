@@ -30,6 +30,20 @@ void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, floa
 
 void linear(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept
 {
+    if (channels == 2)
+    {
+        // Both sides of a stereo sample share one Q32 cursor and interpolation weight.
+        for (int k = 0; k < frames; ++k, pos += step)
+        {
+            const auto index = indexOf(pos);
+            const float x = fractionOf(pos);
+            const float* l = src[0] + index;
+            const float* r = src[1] + index;
+            dst[0][k] = l[0] + x * (l[1] - l[0]);
+            dst[1][k] = r[0] + x * (r[1] - r[0]);
+        }
+        return;
+    }
     for (int c = 0; c < channels; ++c)
     {
         const float* s = src[c];

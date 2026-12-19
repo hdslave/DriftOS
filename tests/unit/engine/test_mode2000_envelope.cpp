@@ -4,7 +4,7 @@
 // Izmar and the VMPC2000XL contributors) to DriftOS's interface: a 0–100 value v is userCurveMs(v) ms, VMPC's
 // decayModeStart is a HOLD of 0 ms, its endFrame a note of that many 44.1 kHz frames. The other cases check DriftOS's
 // side: the shutdown table, the release, HOLD, the envelope bank and a SAMPLE track playing it.
-// Modified for DriftOS, 2026-12-15 to 2026-12-16 (VMPC's cases ported to DriftOS's interface, DriftOS's cases added).
+// Modified for DriftOS, 2026-12-15 to 2026-12-19 (VMPC's cases ported to DriftOS's interface, DriftOS's cases added).
 #include "AmpEnvHarness.h"
 #include "NoteRig.h"
 
@@ -74,11 +74,12 @@ Mode2000AmpEnvelope::Parameters fromDriftOs(const AmpEnvParams& p, int velocity,
 {
     using model::ampenv::EnvStage;
     Mode2000AmpEnvelope::Parameters q;
-    q.attackMs = m2k::stageMs(EnvStage::Attack, p.attack, false, 120.0, false);
-    q.decayMs = m2k::stageMs(EnvStage::Release, p.release, false, 120.0, false);
-    q.holdMs = m2k::stageMs(EnvStage::Hold, p.hold, false, 120.0, false);
+    q.attackMs = m2k::stageMs(EnvStage::Attack, p.attack);
+    q.decayMs = m2k::stageMs(EnvStage::Release, p.release);
+    q.holdMs = m2k::stageMs(EnvStage::Hold, p.hold);
     q.velocity = velocity;
-    q.velocityToLevel = p.velocitySensitive ? 100 : 0;
+    q.velocityToLevel = p.velocitySensitive ? p.velocityToLevel : 0;
+    q.velocityToAttack = p.velocitySensitive ? p.velocityToAttack : 0;
     q.note = note;
     return q;
 }
@@ -205,6 +206,32 @@ TEST_CASE("2000 envelope (VMPC): a silent level or too short a sample plays noth
     p.soundLevel = 100;
     p.note.frames44 = 100;
     CHECK(configured(p).complete());
+}
+
+TEST_CASE("2000 envelope: the 30 ms rule (tooShort) is where plan() and the engine fall silent", "[mode2000][ampenv]")
+{
+    // 30 ms or less of sample to play: 1367 hardware frames are 30 ms (whole ms, rounded down), 1368 are 31. At the
+    // highest pitch step a ms of play needs 16 ms of sample: 2028 frames (45 ms, 15 left) are silent, 2029 (46) not.
+    const auto shortNote = [](std::int32_t frames44, std::int32_t pitchStep)
+    { return m2k::Note {frames44, pitchStep}; };
+    CHECK(m2k::tooShort(shortNote(0, m2k::kUnityPitch)));
+    CHECK(m2k::tooShort(shortNote(1367, m2k::kUnityPitch)));
+    CHECK_FALSE(m2k::tooShort(shortNote(1368, m2k::kUnityPitch)));
+    CHECK(m2k::tooShort(shortNote(2028, 0xffff)));
+    CHECK_FALSE(m2k::tooShort(shortNote(2029, 0xffff)));
+    CHECK_FALSE(m2k::tooShort(shortNote(-1, m2k::kUnityPitch))); // a loop has no end
+    CHECK_FALSE(m2k::tooShort(shortNote(1368, 0x1000 - 1)));     // tuned down: more time, never less
+    for (const auto& [frames, pitch] : {std::pair {1367, 0x1000}, {1368, 0x1000}, {2028, 0xffff}, {2029, 0xffff},
+                                        {1500, 0x2000}, {2735, 0x2000}, {2736, 0x2000}, {100, 0x800}})
+    {
+        INFO(frames << " frames at pitch step " << pitch);
+        auto p = captured();
+        p.note = {frames, pitch};
+        m2k::Setup s;
+        s.note = p.note;
+        CHECK(m2k::plan(s).silent() == m2k::tooShort(p.note));
+        CHECK(configured(p).complete() == m2k::tooShort(p.note)); // the engine plays nothing of exactly those
+    }
 }
 
 TEST_CASE("2000 envelope (VMPC): every ATTACK and DECAY fits a one-second sample", "[mode2000][ampenv]")
@@ -374,7 +401,7 @@ TEST_CASE("2000 envelope: render() is next() frame for frame, in any block size 
     CHECK(held > 1000);
 }
 
-TEST_CASE("2000 envelope: the bank plays a SAMPLE note's 2000 envelope times VELOCITY, frame for frame",
+TEST_CASE("2000 envelope: the bank plays a SAMPLE note's 2000 envelope times LEVEL, frame for frame",
           "[mode2000][ampenv]")
 {
     AmpEnvParams p;
@@ -386,7 +413,7 @@ TEST_CASE("2000 envelope: the bank plays a SAMPLE note's 2000 envelope times VEL
     env.trigger(ampenv_test::hit(5, 100, NoteKind::On, NoteSource::Sequencer), false, &note);
     const auto g = gains(env, 700); // ≈ 1 s: past the note's end
     Ref ref(fromDriftOs(p, 100, note));
-    const float knob = model::ampenv::velocityGain(100);
+    const float knob = 0.79f;
     int mismatches = 0;
     for (std::size_t i = 0; i < g.size(); ++i)
     {
@@ -500,6 +527,27 @@ TEST_CASE("2000 envelope: a SAMPLE track plays it, its end and pitch taken from 
     CHECK(octave[21608] == 0.5f);
     CHECK(octave[21610] < 0.5f);
 
+    CHECK(play(1204.0f, false, true, 345) == octave); // the track TUNE control stops at +120
+    CHECK(play(714.0f, false, true, 450) == play(710.0f, false, true, 450));
+    // A DC signal can hide an adjacent TUNE setting when both stop on the same 10 ms tick.
+    // Measure a pitched waveform separately, including an off-grid value in Drift.
+    voicetest::TestBuffer tone(voicetest::sine(44100, 440.0));
+    const auto heard = [&](float cents, bool mode2000)
+    {
+        auto r = notetest::makeRig();
+        r->sources.setMode2000(mode2000);
+        r->src(0).setSample(tone.get());
+        engine::voice::PlaybackParams pp;
+        pp.pitchCents = cents;
+        r->src(0).setPlayback(pp);
+        REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+        r->blocks(350);
+        return voicetest::frequency(r->history[0], 64, r->history[0].size());
+    };
+    CHECK(heard(714.0f, true) == Catch::Approx(440.0 * std::exp2(710.0 / 1200.0)).margin(0.1));
+    CHECK(heard(716.0f, true) == Catch::Approx(440.0 * std::exp2(720.0 / 1200.0)).margin(0.1));
+    CHECK(heard(716.0f, false) == Catch::Approx(440.0 * std::exp2(716.0 / 1200.0)).margin(0.1));
+
     const auto looped = play(0.0f, true, true, 1000);
     CHECK(looped[60000] == 0.5f); // no end: it plays on
 
@@ -527,7 +575,8 @@ TEST_CASE("2000 envelope: the screens' law is the engine's level, stage for stag
         s.decayMs = pick(0, 3) == 0 ? 0 : pick(1, 1500);
         s.holdMs = pick(0, 1) == 0 ? -1 : pick(0, 800);
         s.velocity = pick(1, 127);
-        s.velocityToLevel = pick(0, 1) * 100;
+        s.velocityToLevel = pick(0, 100);
+        s.velocityToAttack = pick(0, 100);
         const int length = pick(0, 4); // a loop, a sample too short to play (most of 0–1500 frames), a one-shot
         s.note.frames44 = length == 0 ? -1 : length == 1 ? pick(0, 1500) : pick(0, 90000);
         s.note.pitchStep = pick(0, 1) == 0 ? m2k::kUnityPitch : pick(0x800, 0x2000);
@@ -540,6 +589,7 @@ TEST_CASE("2000 envelope: the screens' law is the engine's level, stage for stag
         q.holdMs = s.holdMs;
         q.velocity = s.velocity;
         q.velocityToLevel = s.velocityToLevel;
+        q.velocityToAttack = s.velocityToAttack;
         q.note = s.note;
         Mode2000AmpEnvelope e;
         e.configure(q, kRate);
@@ -598,35 +648,84 @@ TEST_CASE("2000 envelope: the screens' law is the engine's level, stage for stag
         CHECK(count > 20); // START, END on a one-shot, END on a loop, silent notes
 }
 
-TEST_CASE("2000 envelope: DriftOS's knob values in the 2000's ms (stageMs), as the bank and the screens read them",
+// The knobs as the 2000's own parameters (the owner's choice, 2026-12-16): ATTACK and RELEASE are its 0–100 ATTACK and
+// DECAY over the knob's travel, through its curve (v² + 1) / 2 ms; HOLD is its DECAY MODE, INFINITY END, else START.
+TEST_CASE("2000 envelope: the knobs are the 2000's ATTACK, DECAY 0-100 and DECAY MODE (knobValue, stageMs)",
           "[mode2000][ampenv]")
 {
     using model::ampenv::EnvStage;
-    for (int i = 0; i <= 127; ++i)
+    constexpr auto inf = model::ampenv::kInfinityIndex;
+    int last = -1, reached = 0;
+    for (int i = 0; i <= 127; ++i) // every 0–100 value, in order, none skipped
     {
         const auto index = static_cast<std::uint8_t>(i);
-        const auto ms = [&](EnvStage stage)
-        {
-            const double s = model::ampenv::envSecondsExact(stage, index, false, 120.0, false);
-            return static_cast<int>(std::floor(s * 1000.0 + 0.5));
-        };
-        CHECK(m2k::stageMs(EnvStage::Attack, index, false, 120.0, false) == std::min(ms(EnvStage::Attack), 5000));
-        CHECK(m2k::stageMs(EnvStage::Hold, index, false, 120.0, false) == ms(EnvStage::Hold));
-        CHECK(m2k::stageMs(EnvStage::Release, index, false, 120.0, false) == std::min(ms(EnvStage::Release), 5000));
+        const int v = m2k::knobValue(EnvStage::Attack, index);
+        CHECK(v == m2k::knobValue(EnvStage::Release, index));
+        CHECK(v == static_cast<int>(std::lround(i * 100.0 / 127.0)));
+        CHECK((v == last || v == last + 1));
+        reached += v != last;
+        last = v;
+        CHECK(m2k::stageMs(EnvStage::Attack, index) == (v * v + 1) / 2);
+        CHECK(m2k::stageMs(EnvStage::Release, index) == (v * v + 1) / 2);
+        CHECK(m2k::stageMs(EnvStage::Hold, index) == 0); // START
+        CHECK(m2k::knobValue(EnvStage::Hold, index) == 0);
     }
-    CHECK(m2k::stageMs(EnvStage::Attack, 0, false, 120.0, false) == 0);
-    CHECK(m2k::stageMs(EnvStage::Release, 0, false, 120.0, false) == 0); // the 2000's DECAY 0, not a declick
-    CHECK(m2k::stageMs(EnvStage::Release, model::ampenv::kInfinityIndex, false, 120.0, false) == 5000);
-    CHECK(m2k::stageMs(EnvStage::Hold, model::ampenv::kInfinityIndex, false, 120.0, false) == -1); // END
-    CHECK(m2k::stageMs(EnvStage::Release, 72, true, 120.0, false) == 500); // SYNC 1/4 at 120 BPM
-    // Hand values (the review's, from DriftOS's envelope law): what the screens' captions start from.
-    CHECK(m2k::stageMs(EnvStage::Attack, 60, false, 120.0, false) == 93);
-    CHECK(m2k::stageMs(EnvStage::Release, 70, false, 120.0, false) == 235);
-    CHECK(m2k::stageMs(EnvStage::Release, 90, false, 120.0, false) == 1117);
-    CHECK(m2k::stageMs(EnvStage::Attack, 110, false, 120.0, false) == 5000);
-    CHECK(m2k::holdTickMs(0) == 20);
-    CHECK(m2k::holdTickMs(14) == 20);
-    CHECK(m2k::holdTickMs(25) == 30);
+    CHECK(reached == 101);
+    // Hand values: the knob's ends, the docs' example and INFINITY.
+    CHECK(m2k::knobValue(EnvStage::Attack, 0) == 0);
+    CHECK(m2k::knobValue(EnvStage::Attack, 1) == 1);
+    CHECK(m2k::knobValue(EnvStage::Attack, 57) == 45);
+    CHECK(m2k::knobValue(EnvStage::Attack, 64) == 50);
+    CHECK(m2k::knobValue(EnvStage::Attack, 127) == 100);
+    CHECK(m2k::knobValue(EnvStage::Attack, inf) == 100); // ATTACK has no INFINITY: its top
+    CHECK(m2k::knobValue(EnvStage::Release, inf) == 100);
+    CHECK(m2k::stageMs(EnvStage::Attack, 0) == 0);
+    CHECK(m2k::stageMs(EnvStage::Release, 0) == 0); // the 2000's DECAY 0, not a declick
+    CHECK(m2k::stageMs(EnvStage::Attack, 57) == 1013);
+    CHECK(m2k::stageMs(EnvStage::Release, 127) == 5000);
+    CHECK(m2k::stageMs(EnvStage::Release, inf) == 5000);
+    CHECK(m2k::stageMs(EnvStage::Hold, inf) == -1); // END
+    // What the ramps take at full velocity and unity pitch (the captions): the 2000's rates are whole steps, so from
+    // 64 up every value takes the slowest ramp, 2.98 s.
+    const auto rampMs = [](int value)
+    {
+        m2k::Setup s;
+        s.attackMs = m2k::userCurveMs(value);
+        return m2k::plan(s).attackMs;
+    };
+    CHECK(rampMs(45) == 992);
+    CHECK(rampMs(50) == 1489);
+    CHECK(rampMs(63) == 1489);
+    CHECK(rampMs(64) == 2978);
+    CHECK(rampMs(100) == 2978);
+}
+
+// SYNC and a stock project's timing are DriftOS's time laws: in 2000 MODE the knobs are the 2000's values, so a note
+// plays the same with either.
+TEST_CASE("2000 envelope: SYNC and stock timing do not change a 2000 note", "[mode2000][ampenv]")
+{
+    const Mode2000Note note {30000, 0x1000};
+    const auto play = [&](bool sync, bool stockTiming, std::uint8_t hold)
+    {
+        AmpEnvParams p;
+        p.attack = 20;
+        p.release = 40;
+        p.hold = hold;
+        p.sync = sync;
+        p.stockTiming = stockTiming;
+        auto env = envelope(p, true);
+        env.trigger(ampenv_test::hit(0, 127, NoteKind::On, NoteSource::Sequencer), false, &note);
+        return gains(env, 300);
+    };
+    for (const std::uint8_t hold : {std::uint8_t {0}, std::uint8_t {77}, model::ampenv::kInfinityIndex})
+    {
+        const auto plain = play(false, false, hold);
+        CHECK(play(true, false, hold) == plain);
+        CHECK(play(false, true, hold) == plain);
+        CHECK(play(true, true, hold) == plain);
+    }
+    CHECK(play(false, false, 0) == play(false, false, 77)); // every finite HOLD is START
+    CHECK(play(false, false, 0) != play(false, false, model::ampenv::kInfinityIndex));
 }
 
 // BYPASS (review, 2026-12-16): under BYPASS a 2000 note's envelope keeps time, and BYPASS off fades back into it where
@@ -636,10 +735,10 @@ TEST_CASE("2000 envelope: BYPASS keeps the envelope's time; BYPASS off fades bac
           "[mode2000][ampenv]")
 {
     AmpEnvParams p;
-    p.release = 70; // 235 ms: END decays from tick 74 (32634 frames) to 42716, the shutdown at 42777
+    p.release = 28; // DECAY 22, 242 ms: END decays from tick 72 (31752 frames) to 42674, the shutdown at 42777
     p.velocity = 100;
     const Mode2000Note note {44100, 0x1000};
-    const float knob = model::ampenv::velocityGain(100);
+    const float knob = 0.79f;
     constexpr int kBlocks = 720; // past the shutdown's end (43840)
     std::vector<float> want;
     Ref ref(fromDriftOs(p, 127, note));
@@ -703,7 +802,7 @@ TEST_CASE("2000 envelope: a restart never steps down; a HALF restart upward cont
     p.release = 70;
     p.retrigger = true; // HALF restarts the envelope only with RETRIGGER (ENV-007)
     const Mode2000Note note {44100, 0x1000};
-    const float knob = model::ampenv::velocityGain(p.velocity);
+    const float knob = 1.0f;
     const auto from = [&](int velocity, NoteKind kind, int second)
     {
         auto env = envelope(p, true);
@@ -764,10 +863,10 @@ TEST_CASE("2000 envelope: with RETRIGGER off a ratchet's repeat goes on from its
     // has reached, without a new attack, and its END timers follow the repeat: the repeat plays to its own end. A live
     // loop's pass (NoteEvent::loopRestart) does the same; an ordinary FULL restart starts a new attack from 0.
     AmpEnvParams p;
-    p.attack = 60; // 93 ms
+    p.attack = 18; // ATTACK 14, 98 ms: a 99 ms ramp
     p.retrigger = false;
     const Mode2000Note note {13230, 0x1000}; // a 300 ms one-shot, END, RELEASE 0: its stop on tick 27 (11907 frames)
-    const float knob = model::ampenv::velocityGain(p.velocity);
+    const float knob = 1.0f;
     const auto play = [&](engine::notes::NoteEvent second)
     {
         auto env = envelope(p, true);
@@ -859,8 +958,8 @@ TEST_CASE("2000 envelope: a SAMPLE track's HALF restart runs at the note's pitch
 
 TEST_CASE("2000 envelope: a SAMPLE note's pitch is bounded as the voice bounds it, ±48 semitones", "[mode2000][notes]")
 {
-    // PITCH −24 and a MIDI note 48 semitones down: the voice plays at −48 (16 times slower), so a 0.1 s one-shot lasts
-    // 1.6 s and its END stops on tick 112 (49392 frames), not where −72 semitones would put it, past the sample's end.
+    // TUNE −120 (clamped from −24 st) and a MIDI note 48 semitones down: the voice plays at −48 (16 times slower), so a 0.1 s one-shot lasts
+    // 1.6 s and its END stops on tick 112 (49392 frames), not where −60 semitones would put it, past the sample's end.
     using notetest::Rig;
     voicetest::TestBuffer buf(notetest::dc(4410));
     auto r = notetest::makeRig();
@@ -905,4 +1004,97 @@ TEST_CASE("2000 envelope: a timer too far to reach never fires", "[mode2000][amp
     CHECK(e.playableMs() == 655350);
     CHECK(e.forcedStopTicks() == 65536);
     CHECK(e.transitionTicks() == 65536);
+}
+
+TEST_CASE("2000 envelope: velocity depths, level and a single decay on a SAMPLE hit", "[mode2000][ampenv]")
+{
+    AmpEnvParams p;
+    using engine::mod::AmpEnvField;
+    CHECK(engine::mod::applyParam(p, AmpEnvField::VelocityToAttack, 50));
+    CHECK(engine::mod::applyParam(p, AmpEnvField::VelocityToLevel, 0));
+    p.velocity = 64; // LEVEL 50
+    p.decay = 1;     // Drift's extra decay must not cut the 2000 envelope short
+    const Mode2000Note note {-1, 0x1000};
+    const auto play = [&](int velocity)
+    {
+        auto env = envelope(p, true);
+        env.trigger(ampenv_test::hit(0, velocity), false, &note);
+        return gains(env, 400);
+    };
+    const auto soft = play(64);
+    const auto hard = play(127);
+    // At velocity 64 the added attack is curve(64 * 50 / 127) = curve(25) = 313 ms.
+    Mode2000AmpEnvelope::Parameters q;
+    q.attackMs = 313;
+    Ref ref(q);
+    int mismatches = 0;
+    for (const float sample : soft)
+        mismatches += sample != 0.5f * ref.next();
+    CHECK(mismatches == 0);
+    CHECK(soft[7] < 0.01f);
+    CHECK(hard[7] == 0.5f);
+    CHECK(soft.back() == hard.back());
+    CHECK(soft.back() == 0.5f);
+    p.velocityToLevel = 50;
+    const auto scaled = play(64);
+    CHECK(scaled.back() > 0.37f);
+    CHECK(scaled.back() < 0.38f);
+    p.velocitySensitive = false;
+    CHECK(play(64) == hard);
+}
+
+TEST_CASE("2000 TUNE: off-grid roots still light the played SCALE pad on full and half hits", "[mode2000][notes]")
+{
+    auto r = notetest::makeRig();
+    voicetest::TestBuffer buf(notetest::dc(44100));
+    r->sources.setMode2000(true);
+    r->src(0).setSample(buf.get());
+    engine::voice::PlaybackParams pp;
+    pp.pitchCents = 714.0f;
+    r->src(0).setPlayback(pp);
+    constexpr std::array<std::int8_t, 3> pads {0, 2, 4};
+    for (auto kind : {NoteKind::On, NoteKind::Half})
+    {
+        auto e = notetest::Rig::event(0, kind, 0);
+        e.semitones = 2;
+        r->src(0).beginScalePadHits(pads);
+        REQUIRE(r->router.push(e));
+        r->block();
+        CHECK(r->src(0).endScalePadHits() == 2);
+    }
+}
+
+TEST_CASE("2000 envelope: the trigger uses the playback block's tempo and pitch override", "[mode2000][notes]")
+{
+    using engine::voice::StretchMode;
+    const voicetest::TestBuffer buf(notetest::dc(44100));
+    const auto play = [&](StretchMode stretch, float cents, double tempo, bool motion = false)
+    {
+        auto r = notetest::makeRig();
+        r->sources.setMode2000(true);
+        auto& src = r->src(0);
+        src.setSample(buf.get());
+        engine::voice::PlaybackParams pp;
+        pp.pitchCents = cents;
+        pp.region.loop = true;
+        pp.stretch = stretch;
+        pp.sourceBpm = 120.0f;
+        src.setPlayback(pp);
+        AmpEnvParams env;
+        env.attack = 28;
+        r->env(0, env);
+        src.push(notetest::Rig::event(0, NoteKind::On, 0));
+        // The engine installs these after routing events, before rendering the same block.
+        src.voice().setTempo(tempo, 120.0f);
+        if (motion)
+            src.voice().setPitchModulation({.override01 = 0.75f, .hasOverride = true});
+        r->blocks(32);
+        return r->history[0];
+    };
+    const auto slow = play(StretchMode::Off, -1200, 120);
+    const auto fast = play(StretchMode::Off, 1200, 120);
+    REQUIRE(slow != fast);
+    CHECK(play(StretchMode::Resample, 1200, 60) == slow);
+    CHECK(play(StretchMode::Resample, -1200, 240) == fast);
+    CHECK(play(StretchMode::Off, 0, 120, true) == fast);
 }

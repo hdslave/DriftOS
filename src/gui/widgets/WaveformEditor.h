@@ -102,6 +102,11 @@ struct WaveformModel
     std::span<const std::int64_t> slicePoints{};
     std::uint64_t slicesEdited = 0;
     int firstBox = 0;
+    // 2000 MODE's 30 ms rule (screens/ampenvelope/Mode2000View.h): notes that play nothing. Bit k of `slicesSilent` =
+    // slice k (SET SLICE: its boxes in the warning ink); `regionSilent` = the region (PLAYBACK: a TOO SHORT caption).
+    std::uint64_t slicesSilent = 0;
+    bool regionSilent = false;
+    std::string_view silentText{}; // the caption's words
     std::uint32_t colour = 0;
     // TIME STRETCH GRAIN (PLAYBACK): the sounding note's grains (frames; their window 0–1 sets the line's strength)
     // and the cloud's position (frames, < 0 = none).

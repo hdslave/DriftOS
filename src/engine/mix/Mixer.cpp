@@ -739,7 +739,7 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         dsp::add(m.l, b.aux.l, kN);
         dsp::add(m.r, b.aux.r, kN);
     }
-    if (globals_[static_cast<std::size_t>(GlobalParam::MasterLimiter)] != 0)
+    if (! stockPlayback_ && globals_[static_cast<std::size_t>(GlobalParam::MasterLimiter)] != 0)
         limiter_.process(m.l, m.r, kN);
     storeMeter(meters_, kMeterMaster, kernels::meter(m.l, m.r, kN));
     if (trimInMaster_) // MIX-060 output trim (main); otherwise the output stage trims every output

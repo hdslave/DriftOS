@@ -334,10 +334,20 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   Live MIDI IN keys on a MIDI or External Synth track play through its effects too.
   REC records the keys as you played them. Native projects and exported packages keep MIDI FX for DriftOS.
   EMBER16's MIDI FX load with its projects.
+- **Sound Mode** in UTILITY → AUDIO offers **Drift**, **SP16**, and **2000** and is saved with the project.
+  **SP16** shapes SAMPLE tracks in OFF and RESAMPLE.
+  Octave-up playback decimates at whole-frame positions. Pitching down rolls off highs and lowers the level.
+  The read phase and filter state carry across successive hits on the track. RESAMPLE follows the sample BPM with
+  a 0.25–4× speed range. OFF loops wrap directly and require at least 128 frames.
+  MASTER TEMPO uses time-domain splices and linear pitch interpolation, with the tempo ratio limited to 0.5–2×.
+  Sample retriggers close the outgoing note in about 1 ms before starting the next note. The amp envelope uses stock
+  timing and cubic shapes for curved attack and release. The internal RESAMPLE recorder takes the selected OUT 1–2
+  pair at half level and follows its mute gate. The stock main bus sums in float without the optional soft limiter.
 - **TIME STRETCH → TWO BAND** adapts tristantinus's EMBER16 master tempo algorithm for streaming playback.
   On HOME, turn TIME STRETCH past WAVE to use it on one sample track. Longer grains carry the bass, shorter grains
   carry the highs, and both line up at detected hits. Pitch stays independent of tempo over ±12 semitones.
-  For all MASTER TEMPO tracks, choose **UTILITY → AUDIO → STRETCH ENGINE → TWO BAND**. WSOLA remains the default.
+  To use TWO BAND for MASTER TEMPO in Drift or 2000, choose **UTILITY → AUDIO → STRETCH ENGINE → TWO BAND**.
+  WSOLA remains the default for those modes.
   Playback and RENDER AUDIO use the sample’s saved BPM, then its bar count, and estimate the tempo from length if neither is available.
   The track mode saves with the project. The engine preference stays on the machine and also applies to RENDER AUDIO.
   A stock SP-16 reads TWO BAND as MASTER TEMPO. DriftOS restores TWO BAND from its saved settings in the package.
@@ -612,13 +622,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   as the second STOP press does (voices, effect tails, REPEAT and plug-in notes), and returns to step 1, so the cue
   ends sharply. STOP can be let go first; PLAY and STOP must come from the same device. The STOP press itself still
   does what it always does: from stop it is the second press, which cuts every tail before the cue plays.
-- **2000 MODE** (UTILITY › PLAYBACK › SOUND, saved with the project): SAMPLE tracks play the way a late-1990s 16-bit
-  sampling drum machine does. A repitched sample reads with linear interpolation, and each note plays that machine's
-  amp envelope, ported from VMPC2000XL: straight-line ATTACK and RELEASE ramps (0 to 5000 ms), HOLD INFINITY as its
-  END mode (the decay ends 30 ms before the sample does) and a finite HOLD as its START mode. AMP ENVELOPE and the
-  TRACK MENU thumbnail draw that envelope with its own times. The interpolation and the rest are estimates until a
-  real unit is measured; a 2000-style filter, tune grid, timing and time stretch are planned.
-  [Details](docs/2000-mode.md)
+- **2000** in UTILITY › AUDIO › Sound Mode gives SAMPLE tracks linear repitching and the VMPC2000XL amp
+  envelope. LEVEL, ATTACK and DECAY run from 0 to 100. DECAY MODE selects START or END. ATTACK and DECAY
+  show the ramp time beside the number. AMP ENVELOPE › SETTING adjusts how velocity changes attack and level.
+  TUNE runs from −120 to +120 in estimated 10-cent steps. AMP ENVELOPE, PLAYBACK and CHOP flag one-shots
+  too short for the 30 ms rule. Switching modes keeps the original control values. Older 2000 projects may sound
+  different with this mapping. [Details](docs/2000-mode.md)
 - **Pad colors** match the LEDs in CLASSIC, DRIFTOS, DARK and LIGHT. NOIR shows the assigned hue
   on the selected swatch in TRACK SETTING and leaves the LEDs unchanged. SP-16
   CLASSIC's track strips and the LED colors are made from the shared palette by `tools/gen/gen_track_palette.py`,

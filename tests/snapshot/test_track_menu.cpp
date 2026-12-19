@@ -4,6 +4,7 @@
 #include "snapshot/Screens.h"
 
 #include "gui/core/Touch.h"
+#include "gui/screens/playback/SampleView.h"
 #include "gui/widgets/Meter.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/ModuleCard.h"
@@ -558,7 +559,7 @@ TEST_CASE("snapshot.track_menu: in 2000 MODE the AMP ENVELOPE thumbnail shows th
     AmpCard f;
     f.set("env.hold", 128);
     f.set("env.release", 0);
-    f.set("env.attack", 110); // DriftOS 7.27 s; the 2000's 5000 ms, whose rate (1 a frame) lasts 2978 ms
+    f.set("env.attack", 110); // DriftOS 7.27 s; the 2000's ATTACK 87, 3785 ms, whose rate (1 a frame) lasts 2978 ms
     const auto at = [](const EnvThumb& e, double seconds)
     {
         const auto range = env::stageRange(env::EnvStage::Attack);
@@ -570,6 +571,26 @@ TEST_CASE("snapshot.track_menu: in 2000 MODE the AMP ENVELOPE thumbnail shows th
     f.set("project.mode2000", 1);
     e = f.frame();
     CHECK(e.xa == Catch::Approx(at(e, 2.978)).margin(0.05));
+    // HOLD (knob 3) is the DECAY MODE switch: down is START, whose decay starts at the attack's end (no plateau).
+    const float endPlateau = e.xPeak - e.xa;
+    e = f.knob(3, -1);
+    CHECK(f.fx.values.get("env.hold", f.fx.shell->state().trackScope(1)) == 0.0f);
+    CHECK(e.xPeak - e.xa <= 2.0f);
+    CHECK(endPlateau > e.xPeak - e.xa + 5.0f);
+    e = f.knob(3, 1);
+    CHECK(f.fx.values.get("env.hold", f.fx.shell->state().trackScope(1)) == 128.0f);
+    CHECK(e.xPeak - e.xa == Catch::Approx(endPlateau));
+    // A short ATTACK in START: ATTACK 4 (8 ms, a 7 ms ramp) and DECAY 22 (a 248 ms ramp); the decay starts on the
+    // first timer, 20 ms after the hit, where the plateau ends (HOLD's end counts from the trigger). With DECAY 0 the
+    // forced stop at 10 ms would come first.
+    f.set("env.attack", 5);
+    f.set("env.release", 28);
+    f.set("env.hold", 0);
+    e = f.frame();
+    CHECK(e.xPeak == Catch::Approx(at(e, 0.02)).margin(0.5));
+    f.set("env.attack", 110);
+    f.set("env.release", 0);
+    f.set("env.hold", 128);
     f.set("project.mode2000", 0); // OFF again: DriftOS's time
     e = f.frame();
     CHECK(e.xa == Catch::Approx(at(e, env::envSecondsExact(env::EnvStage::Attack, 110, false, 120))).margin(0.05));
@@ -971,4 +992,36 @@ TEST_CASE("snapshot.track_menu: the External Synth row in every skin", "[.][synt
     c.fx.values.set("midi.cc3Bypass", c.fx.shell->state().trackScope(), 1.0f);
     tapAt(c.fx, kCcTiles[1].x + 38, kCcTiles[1].y + 40);
     snapshot::writePpm(snapshot::render(c.fx.settle()), std::string(APP_ARTIFACT_DIR) + "/synth-chain-tiles.ppm");
+}
+
+TEST_CASE("snapshot.track_menu: in 2000 MODE a note too short to sound draws a flat AMP ENVELOPE thumbnail",
+          "[snapshot][mode2000]")
+{
+    // The 2000's 30 ms rule (docs/2000-mode.md): a 1000-frame sample (22 ms) plays nothing. The thumbnail draws no
+    // sound: a line along its bottom in the warning ink, no peak.
+    const gui::WaveOverview overview {.levels = {}, .frames = 1000};
+    gui::screens::SampleViews samples;
+    samples.tracks[0] = {&overview, overview.frames};
+    AmpCard f;
+    f.fx.views["samples"] = &samples;
+    const auto& p = gui::theme::palette(f.fx.shell->state().skin);
+    const auto t = gui::ModuleCard::thumb(gui::ModuleCard::rect(1, true));
+    const auto warnInThumb = [&]
+    {
+        int n = 0;
+        for (const auto& c : f.fx.settle().commands())
+            n += c.op == gui::DrawCmd::Op::Fill && c.argb == p.warn && c.rect.x >= t.x && c.rect.right() <= t.right() &&
+                         c.rect.y >= t.bottom() - 12 && c.rect.bottom() <= t.bottom()
+                     ? 1
+                     : 0;
+        return n;
+    };
+    CHECK(warnInThumb() == 0); // 2000 MODE OFF
+    CHECK(f.frame().xPeak > 0);
+    f.set("project.mode2000", 1);
+    CHECK(warnInThumb() > 0);
+    CHECK(f.frame().xPeak < 0);
+    samples.tracks[0].frames = 44100;
+    CHECK(warnInThumb() == 0);
+    CHECK(f.frame().xPeak > 0);
 }

@@ -347,6 +347,8 @@ public:
     void setPlayback(int s, int t, const voice::PlaybackParams& p) noexcept;
     void setPlaybackField(int s, int t, voice::PlaybackField f, float value) noexcept;
     void setEnvelope(int s, int t, const mod::AmpEnvParams& p) noexcept;
+    void setMode2000(bool on) noexcept;
+    void setStockPlayback(bool on) noexcept;
     // The PLUGIN instrument of (scene s, track t) (null = none; owned by the bridge, which retires the one replaced).
     void setInstrument(int s, int t, sources::InstrumentSource* inst) noexcept;
     sources::InstrumentSource* instrument(int s, int t) const noexcept
@@ -494,6 +496,8 @@ private:
     seq::PerfStage perf_;
     seq::LiveQuant liveQuant_;
     sources::SourceBank sources_;
+    bool stockPlayback_ = false;
+    void refreshSoundModeOutput() noexcept;
     mix::Mixer mixer_;
     notes::NoteRouter router_;
     mod::ModMatrix matrix_;

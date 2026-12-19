@@ -100,6 +100,8 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     e.velocity = clampTo<std::uint8_t>(t.ampEnv.volume, 0, kKnobMax);
     e.decay = clampTo<std::uint8_t>(t.ampEnv.decay, 0, kKnobMax);
     e.sustain = clampTo<std::uint8_t>(t.ampEnv.sustain, 0, kKnobMax);
+    e.velocityToAttack = clampTo<std::uint8_t>(t.ampEnv.velocityToAttack, 0, 100);
+    e.velocityToLevel = clampTo<std::uint8_t>(t.ampEnv.velocityToLevel, 0, 100);
     e.velocitySensitive = t.ampEnv.velocitySensitive;
     e.retrigger = t.ampEnv.retrigger;
     e.sync = t.ampEnv.sync;

@@ -195,7 +195,7 @@ TEST_CASE("snapshot.utility: SP-16 audio switches edit machine preferences", "[s
     fx.views[std::string(u::kUtilityView)] = &view;
     REQUIRE(fx.shell->open("utility.audio"));
     fx.settle();
-    shiftTurn(fx, 3); // DEVICE → OUTPUT CHANNEL MAP → NETWORK AUDIO → SP-16 AUDIO
+    shiftTurn(fx, 4); // Sound Mode → DEVICE → OUTPUT CHANNEL MAP → NETWORK AUDIO → SP-16 AUDIO
     for (const auto key : {"audio_filter_return_headroom", "audio_aux_headroom", "dsp_threads", "dsp_adaptive"})
     {
         CAPTURE(key);
@@ -268,7 +268,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.playback",
          {"PATTERN QUANTIZE", "BAR MODE", "SEQUENCE FOLLOW", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
           "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "REC INTO OFF LANE", "MONITOR", "VOLUME",
-          "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT", "FIRST PRESS CUTS ALL", "2000 MODE"}},
+          "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT", "FIRST PRESS CUTS ALL"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
         {"utility.midi",
@@ -282,7 +282,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
           "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
-         {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
+         {"Sound Mode", "AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
           "HEADPHONES", "AFS SEND", "AFS RETURN", "DriftNet 16 TRACKS", "DESTINATION", "STEREO BUSES",
           "STEREO TRACKS", "NETWORK MASTER", "FILTER RETURN HEADROOM",

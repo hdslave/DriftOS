@@ -73,6 +73,7 @@ constexpr int kInlineMax = 8;  // UID-878: more values than this open a ListPopu
 constexpr int kMaxPorts = 8;   // MIDI ports (DIN + USB on the unit; 8 is v1's)
 constexpr int kUsbPort = 1;    // port 2 = USB (v1 core::midi::kUsbPort)
 constexpr std::string_view kDash = "\xE2\x80\x94";
+constexpr std::string_view kSoundMode = "settings.soundMode";
 
 bool startsWith(std::string_view s, std::string_view p) noexcept
 {
@@ -127,12 +128,8 @@ constexpr RowSpec kStopButton[] = {
     {kValue, "FIRST PRESS CUTS REPEAT", "transport.stopCutsRepeat"},
     {kValue, "FIRST PRESS CUTS ALL", "transport.stopCutsAll"},
 };
-// SOUND: the project's 2000 MODE (project.mode2000, saved with the project).
-constexpr RowSpec kSound[] = {
-    {kValue, "2000 MODE", "project.mode2000"},
-};
 constexpr SectionSpec kPlayback[] = {
-    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}, {"SOUND", kSound}};
+    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}};
 
 constexpr RowSpec kSyncRows[] = {
     {kValue, "SYNC SOURCE SELECT", "settings.syncSource"},
@@ -260,6 +257,7 @@ constexpr RowSpec kAllPorts[] = {
 };
 constexpr SectionSpec kMidiPorts[] = {{"ALL PORTS", kAllPorts}};
 
+constexpr RowSpec kSound[] = {{kValue, "Sound Mode", kSoundMode}};
 constexpr RowSpec kDevice[] = {
     {kValue, "AUDIO INTERFACE", "settings.audioInterface"},
     // The chosen interface (plan §8.5), listed while one is chosen.
@@ -308,8 +306,9 @@ constexpr RowSpec kPorts[] = {
     {kValue, "AFS RETURN", "audio.in.afsReturn"},
 };
 constexpr SectionSpec kOutputMap[] = {{{}, kPorts}};
-// AUDIO: the AUDIO DEVICE and OUTPUT CHANNEL MAP rows on one page (both pages stay for a direct open).
-constexpr SectionSpec kAudio[] = {{"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kNetworkSection, kInternalSection};
+// AUDIO: project sound mode and the AUDIO DEVICE and OUTPUT CHANNEL MAP rows (both pages stay for a direct open).
+constexpr SectionSpec kAudio[] = {
+    {{}, kSound}, {"DEVICE", kDevice}, {"OUTPUT CHANNEL MAP", kPorts}, kNetworkSection, kInternalSection};
 
 std::span<const SectionSpec> categorySections(std::string_view page) noexcept
 {
@@ -344,6 +343,7 @@ constexpr ValueChoice kUsbOutModes[] = {{0, "OUT"}, {1, "OUT+MIDI IN"}};
 // PATTERN QUANTIZE (UI-327): STEP / BAR / PATTERN of project.patternQuantize (OFF, STEP, BEAT, BAR, PATTERN); OFF and
 // BEAT show as STEP (as v1's SceneSync mapped them).
 constexpr ValueChoice kPatternQuantize[] = {{1, "STEP"}, {3, "BAR"}, {4, "PATTERN"}};
+constexpr ValueChoice kSoundModes[] = {{0, "Drift"}, {1, "SP16"}, {2, "2000"}};
 // PITCH RANGE (RIB-002): N Bipolar Semitones, N = 1…12, 24.
 constexpr int kPitchOptions[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 24};
 constexpr std::string_view kPitchRangePopup = "utility.touchStrip.pitchRange";
@@ -361,7 +361,7 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || startsWith(key, "project.mode2000") ||
+           startsWith(key, "project.padStartsSequence") || key == kSoundMode ||
            startsWith(key, "ribbon.pitch") || startsWith(key, "ribbon.atRelease");
 }
 
@@ -372,7 +372,7 @@ struct Binding
     {
         None,
         Param,     // a ParamSource key (+ scope)
-        Choice,    // the value list `choices` of a ParamSource key
+        Choice,    // the value list `choices`
         Sync,      // SYNC SOURCE: midi.syncSource + midi.syncPort
         Pitch,     // PITCH RANGE: ribbon.pitchTop / ribbon.pitchBottom
         Interface  // AUDIO INTERFACE: the view's options, the preference "audio.interface"
@@ -427,6 +427,17 @@ Binding resolve(std::string_view binds, ParamSource& values)
         {
             b.store = Binding::Store::Choice;
             b.choices = kPatternQuantize;
+        }
+        return b;
+    }
+    if (binds == kSoundMode)
+    {
+        b.key = kSoundMode;
+        b.spec = values.spec("project.stockPlayback");
+        if (b.spec != nullptr && values.spec("project.mode2000") != nullptr)
+        {
+            b.store = Binding::Store::Choice;
+            b.choices = kSoundModes;
         }
         return b;
     }
@@ -1069,6 +1080,12 @@ private:
             return static_cast<float>(pitchOption());
         case Binding::Store::Choice:
         {
+            if (b.key == kSoundMode)
+            {
+                if (values().get("project.mode2000", 0) >= 0.5f)
+                    return 2; // 2000 takes precedence if both saved flags are set, as in the voice.
+                return values().get("project.stockPlayback", 0) >= 0.5f ? 1.0f : 0.0f;
+            }
             int v = static_cast<int>(std::lround(values().get(b.key, b.scope)));
             if (b.key == "midi.portMode") // a value the port cannot take shows as what it means
                 v = legalPortMode(b.scope, v);
@@ -1287,7 +1304,17 @@ private:
         {
             const auto o = static_cast<std::size_t>(
                 std::clamp(static_cast<int>(std::lround(v)), 0, static_cast<int>(b.choices.size()) - 1));
-            values().set(b.key, b.scope, static_cast<float>(b.choices[o].value));
+            const int choice = b.choices[o].value;
+            if (b.key == kSoundMode)
+            {
+                const ParamSource::ParamEdit edits[] = {
+                    {"project.stockPlayback", choice == 1 ? 1.0f : 0.0f},
+                    {"project.mode2000", choice == 2 ? 1.0f : 0.0f},
+                };
+                values().setParams(0, edits, ParamSource::nextGesture());
+            }
+            else
+                values().set(b.key, b.scope, static_cast<float>(choice));
             return;
         }
         case Binding::Store::Sync:

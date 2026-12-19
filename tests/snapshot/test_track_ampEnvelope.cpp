@@ -4,6 +4,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/playback/SampleView.h"
+#include "gui/theme/Theme.h"
 #include "gui/widgets/EnvelopeEditor.h"
 #include "model/Mode2000Envelope.h"
 
@@ -124,9 +125,10 @@ TEST_CASE("AMP ENVELOPE: with SYNC on, the time columns show note lengths, and a
 
 // 2000 MODE (docs/2000-mode.md): a SAMPLE track's AMP ENVELOPE shows the 2000's envelope. The expected numbers are
 // worked by hand from VMPC's law (rate = round(0x3fff · 0x1000 / (0x57db · ms)), length = 2 · 0x3fff / rate / 11 ms).
-TEST_CASE("AMP ENVELOPE in 2000 MODE: the time columns show the 2000's times, HOLD INFINITY as END",
+TEST_CASE("AMP ENVELOPE in 2000 MODE: the columns show the 2000's values and times, HOLD as END or START",
           "[snapshot][ampenv][mode2000]")
 {
+    using Kind = hal::ControlEvent::Kind;
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("track.ampEnvelope"));
     const auto scope = fx.shell->state().trackScope();
@@ -135,21 +137,103 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE: the time columns show the 2000's times, HO
         fx.settle();
         return std::string(fx.shell->strip().model().columns[static_cast<std::size_t>(column)].valueText);
     };
-    fx.values.set("env.attack", scope, 110);  // DriftOS 7.27 s: the 2000's 5000 ms, rate 1
-    fx.values.set("env.release", scope, 90);  // DriftOS 1.12 s: 1117 ms, rate 3
+    fx.values.set("env.attack", scope, 110);  // 2000 ATTACK 87: 3785 ms, rate 1
+    fx.values.set("env.release", scope, 57);  // DECAY 45: 1013 ms, rate 2
     CHECK(text(1).empty());                   // 2000 MODE OFF: the column's own formatter
     fx.values.set("project.mode2000", scope, 1);
-    CHECK(text(1) == "2.98 s");
+    const auto& columns = fx.shell->strip().model().columns;
+    fx.settle();
+    REQUIRE(columns[0].spec->label == "LEVEL");
+    REQUIRE(columns[1].spec->label == "ATTACK");
+    REQUIRE(columns[2].spec->label == "DECAY MODE");
+    REQUIRE(columns[3].spec->label == "DECAY");
+    REQUIRE(columns[4].spec->label == "VOICE");
+    CHECK(text(1) == "87 \xC2\xB7 2.98 s");
     CHECK(text(2) == "END");
-    CHECK(text(3) == "992 ms");
-    fx.values.set("env.release", scope, 128); // INFINITY: the 2000's 5000 ms
-    CHECK(text(3) == "2.98 s");
+    CHECK(text(3) == "45 \xC2\xB7 992 ms");
+    fx.values.set("env.release", scope, 128); // INFINITY: DECAY 100, 5000 ms
+    CHECK(text(3) == "100 \xC2\xB7 2.98 s");
     fx.values.set("env.attack", scope, 0);
-    fx.values.set("env.hold", scope, 10);     // 2 ms: START's first timer, 20 ms
-    CHECK(text(1) == "0 ms");
-    CHECK(text(2) == "20 ms");
-    fx.values.set("track.type", scope, 2);    // a MIDI track: DriftOS's envelope, its own captions
+    fx.values.set("env.hold", scope, 10);     // any finite HOLD is START
+    CHECK(text(1) == "0 \xC2\xB7 0 ms");
+    CHECK(text(2) == "START");
+    fx.values.set("env.sync", scope, 1);      // SYNC does not apply: the same values
+    CHECK(text(1) == "0 \xC2\xB7 0 ms");
+    CHECK(text(3) == "100 \xC2\xB7 2.98 s");
+    fx.values.set("env.sync", scope, 0);
+    // HOLD's knob is the DECAY MODE switch: one detent up is END, one down START, from any value.
+    fx.values.set("env.hold", scope, 50);
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob3, .value = 1}, fx.now);
+    CHECK(fx.values.get("env.hold", scope) == 128.0f);
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob3, .value = 1}, fx.now);
+    CHECK(fx.values.get("env.hold", scope) == 128.0f);
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob3, .value = -1}, fx.now);
+    CHECK(fx.values.get("env.hold", scope) == 0.0f);
+    CHECK(text(2) == "START");
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob2, .value = 1}, fx.now);
+    CHECK(fx.values.get("env.attack", scope) == 1.0f); // ATTACK still turns by one
+    fx.values.set("track.type", scope, 2);    // a MIDI track: DriftOS's envelope, its own captions and HOLD
     CHECK(text(2).empty());
+    fx.shell->dispatch({.kind = Kind::Turn, .control = hal::Control::Knob3, .value = 1}, fx.now);
+    CHECK(fx.values.get("env.hold", scope) == 1.0f);
+}
+
+TEST_CASE("AMP ENVELOPE in 2000 MODE: SYNC is greyed out and a tap leaves it", "[snapshot][ampenv][mode2000]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.ampEnvelope"));
+    const auto scope = fx.shell->state().trackScope();
+    const auto syncAt = [&]
+    {
+        for (const auto& c : fx.settle().commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "SYNC")
+                return c;
+        FAIL("no SYNC");
+        return gui::DrawCmd {};
+    };
+    const auto tap = [&](const gui::DrawCmd& c)
+    {
+        for (const auto kind : {gui::touch::kDown, gui::touch::kUp})
+        {
+            hal::ControlEvent e;
+            e.kind = hal::ControlEvent::Kind::Touch;
+            e.control = hal::Control::Screen;
+            e.x = static_cast<std::int16_t>(std::lround((c.rect.x + c.rect.w / 2) / gui::touch::kToCanvas));
+            e.y = static_cast<std::int16_t>(std::lround((c.rect.y + c.rect.h / 2) / gui::touch::kToCanvas));
+            e.value = kind;
+            fx.shell->dispatch(e, fx.now);
+        }
+    };
+    const auto off = syncAt();
+    tap(off); // 2000 MODE OFF: SYNC toggles
+    CHECK(fx.values.get("env.sync", scope) == 1.0f);
+    tap(off);
+    CHECK(fx.values.get("env.sync", scope) == 0.0f);
+    fx.values.set("project.mode2000", scope, 1);
+    const auto on = syncAt();
+    CHECK(on.argb != off.argb); // drawn disabled
+    tap(on);
+    CHECK(fx.values.get("env.sync", scope) == 0.0f);
+    fx.values.set("env.sync", scope, 1); // a project saved with SYNC on keeps it for 2000 MODE OFF
+    tap(syncAt());
+    CHECK(fx.values.get("env.sync", scope) == 1.0f);
+    // The graph's time axis: note values with SYNC (2000 MODE OFF), seconds in 2000 MODE.
+    const auto noteAxis = [&]
+    {
+        constexpr auto plot = gui::EnvelopeEditor::kPlot;
+        int notes = 0, times = 0;
+        for (const auto& c : fx.settle().commands())
+            if (c.op == gui::DrawCmd::Op::Text && std::fabs(c.rect.y - (plot.bottom() + 24)) < 0.5f)
+            {
+                const auto t = fx.dl.textOf(c);
+                notes += t.find('/') != std::string_view::npos || t.find("BAR") != std::string_view::npos;
+                times += t.ends_with(" s") || t.ends_with(" ms");
+            }
+        return std::pair {notes, times};
+    };
+    CHECK(noteAxis() == std::pair {0, 5});
+    fx.values.set("project.mode2000", scope, 0);
+    CHECK(noteAxis().first > 0);
 }
 
 TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's sample and drags it",
@@ -163,7 +247,7 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     fx.views["samples"] = &samples;
     REQUIRE(fx.shell->open("track.ampEnvelope"));
     const auto scope = fx.shell->state().trackScope();
-    fx.values.set("env.release", scope, 70); // 235 ms: rate 13, a 229 ms decay
+    fx.values.set("env.release", scope, 28); // DECAY 22, 242 ms: rate 12, a 248 ms decay
     const auto texts = [&]
     {
         std::vector<std::pair<std::string, float>> out; // text, x
@@ -184,9 +268,9 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     CHECK(find(drawn, "\xE2\x88\x9E") > 0);
     CHECK(find(drawn, "END") < 0);
 
-    // ON, END: the sample plays 970 ms (1 s less 30 ms), so the decay starts on the timer of 740 ms (74 ticks) and
+    // ON, END: the sample plays 970 ms (1 s less 30 ms), so the decay starts on the timer of 720 ms (72 ticks) and
     // ends before the forced stop at 970 ms; the shutdown ends at 43840 frames (0.994 s), so the window is 2 s. R sits
-    // at the decay's start: x = 256 + 976 · 0.74 / 2 = 617.12. H at the right reads END.
+    // at the decay's start: x = 256 + 976 · 0.72 / 2 = 607.36. H at the right reads END.
     fx.values.set("project.mode2000", scope, 1);
     fx.shell->state().selectedTrack = 2; // a new track: the window re-fits
     fx.settle();
@@ -194,8 +278,8 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     drawn = texts();
     CHECK(find(drawn, "END") > 0);
     CHECK(find(drawn, "\xE2\x88\x9E") < 0);
-    CHECK(find(drawn, "R") == Catch::Approx(617.12f).margin(0.01f));
-    CHECK(fx.shell->strip().model().columns[3].valueText == "229 ms");
+    CHECK(find(drawn, "D") == Catch::Approx(607.36f).margin(0.01f));
+    CHECK(fx.shell->strip().model().columns[3].valueText == "22 \xC2\xB7 248 ms");
 
     // The curve: the fill under it is one 2 lpx column per step, its top at the curve. Every column's level is the
     // law's (the engine's, test_mode2000_envelope.cpp) at that time; on the shutdown's tail, drawn through eight
@@ -206,7 +290,7 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     struct Case
     {
         float pitch = 0;
-        int hold = 128, release = 70;
+        int hold = 128, release = 28;
         std::int32_t frames = 44100;
         double reachesZeroS = -1;
     };
@@ -220,8 +304,8 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
         fx.settle();
         fx.shell->state().selectedTrack = 1;
         m2k::Setup setup;
-        setup.decayMs = m2k::stageMs(Stage::Release, static_cast<std::uint8_t>(k.release), false, 120, false);
-        setup.holdMs = m2k::stageMs(Stage::Hold, static_cast<std::uint8_t>(k.hold), false, 120, false);
+        setup.decayMs = m2k::stageMs(Stage::Release, static_cast<std::uint8_t>(k.release));
+        setup.holdMs = m2k::stageMs(Stage::Hold, static_cast<std::uint8_t>(k.hold));
         setup.note.frames44 = k.frames;
         setup.note.pitchStep = m2k::pitchStep(k.pitch * 100.0f);
         const auto plan = m2k::plan(setup);
@@ -265,12 +349,14 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
         }
         return std::pair {window, onTail};
     };
-    CHECK(curveIs({.reachesZeroS = 42716 / 44100.0}).first == 2.0);
-    // PITCH +12: twice as fast. The sample plays 485 ms; rate round(0x3fff · 0x2000 / (0x57db · 235)) = 25 lasts
+    // The decay starts on tick 72 (31752 frames) and reaches 0 after ⌈0x3fff · 8 / 12⌉ = 10922 more.
+    CHECK(curveIs({.reachesZeroS = (31752 + 10922) / 44100.0}).first == 2.0);
+    // PITCH +12: twice as fast. The sample plays 485 ms; rate round(0x3fff · 0x2000 / (0x57db · 242)) = 25 lasts
     // 119 ms; the decay starts on tick 37 (16317 frames) and reaches 0 after ⌈0x3fff · 8 / 25⌉ = 5243 more.
     CHECK(curveIs({.pitch = 12, .reachesZeroS = (16317 + 5243) / 44100.0}).first < 1.0);
-    // START (HOLD 100, 1.41 s) past the sample's end: full level until the voice stops at the end, 1 s.
-    curveIs({.hold = 100, .reachesZeroS = 1.0});
+    // START (any finite HOLD): the decay from the attack's end, its first timer at 20 ms, cut by the forced stop at
+    // 250 ms (25 ticks) into the shutdown, long before the sample's end.
+    CHECK(curveIs({.hold = 0}).first < 1.0);
     // RELEASE 0 in END on a 0.1 s sample: the forced stop and the decay's timer coincide (7 ticks, 70 ms), so the
     // note holds full level to 3087 frames, drops to 0.16 in 3 frames and fades over the 24 ms tail, in a 0.2 s window.
     const auto [window, onTail] = curveIs({.release = 0, .frames = 4410});
@@ -297,17 +383,17 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     {
         const auto release = static_cast<std::uint8_t>(fx.values.get("env.release", scope));
         m2k::Setup dragged;
-        dragged.decayMs = m2k::stageMs(Stage::Release, release, false, 120, false);
+        dragged.decayMs = m2k::stageMs(Stage::Release, release);
         dragged.note.frames44 = 44100;
         return static_cast<double>(m2k::stages(m2k::plan(dragged)).decayStart) / 44100.0;
     };
-    touch(gui::touch::kDown, 617, 542);
+    touch(gui::touch::kDown, 607, 542);
     touch(gui::touch::kDrag, 500, 542);
     touch(gui::touch::kUp, 500, 542);
-    CHECK(fx.values.get("env.release", scope) > 70);
+    CHECK(fx.values.get("env.release", scope) > 28);
     CHECK(releaseStartsAt() == Catch::Approx(0.47).margin(1e-3));
     fx.settle();
-    const float at = find(texts(), "R"); // a drag keeps the grab's offset: take R where it is drawn
+    const float at = find(texts(), "D"); // a drag keeps the grab's offset: take R where it is drawn
     touch(gui::touch::kDown, at, 542);
     touch(gui::touch::kDrag, 441.44f, 542);
     touch(gui::touch::kUp, 441.44f, 542);
@@ -317,7 +403,7 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     // whose 5000 ms decay starts earliest.
     const float before = fx.values.get("env.release", scope);
     fx.settle();
-    const float r = find(texts(), "R");
+    const float r = find(texts(), "D");
     touch(gui::touch::kDown, r, 542);
     touch(gui::touch::kDrag, 1250, 542);
     touch(gui::touch::kUp, 1250, 542);
@@ -325,14 +411,91 @@ TEST_CASE("AMP ENVELOPE in 2000 MODE draws the 2000's envelope over the track's 
     CHECK(releaseStartsAt() > 0.9);
     fx.values.set("env.release", scope, before);
     fx.settle();
-    // H left from END to 0.295 s (x 400): a finite HOLD (START) whose 10 ms timer is nearest there.
+    // H left from END into the plot (x 400): START (HOLD 0), wherever it lands.
     touch(gui::touch::kDown, 1176, 202);
     touch(gui::touch::kDrag, 400, 202);
     touch(gui::touch::kUp, 400, 202);
-    const auto hold = static_cast<std::uint8_t>(fx.values.get("env.hold", scope));
-    CAPTURE(hold);
-    CHECK(hold < 128);
-    CHECK(std::fabs(m2k::holdTickMs(m2k::stageMs(Stage::Hold, hold, false, 120, false)) / 1000.0 - 0.295) < 0.03);
+    CHECK(fx.values.get("env.hold", scope) == 0.0f);
     drawn = texts();
     CHECK(find(drawn, "END") < 0);
+}
+
+TEST_CASE("AMP ENVELOPE in 2000 MODE says when the note is too short to sound", "[snapshot][ampenv][mode2000]")
+{
+    // The 2000's 30 ms rule (docs/2000-mode.md): a 1000-frame sample (22 ms) plays nothing; the graph says so across
+    // the plot, in the warning ink.
+    const gui::WaveOverview overview {.levels = {}, .frames = 1000};
+    gui::screens::SampleViews samples;
+    samples.tracks[0] = {&overview, overview.frames};
+    snapshot::ShellFixture fx;
+    fx.views["samples"] = &samples;
+    REQUIRE(fx.shell->open("track.ampEnvelope"));
+    const auto scope = fx.shell->state().trackScope();
+    const auto& p = gui::theme::palette(fx.shell->state().skin);
+    const auto says = [&]
+    {
+        for (const auto& c : fx.settle().commands())
+            if (c.op == gui::DrawCmd::Op::Text && fx.dl.textOf(c) == "TOO SHORT \xC2\xB7 SILENT IN 2000 MODE")
+            {
+                CHECK(c.argb == p.warn);
+                return true;
+            }
+        return false;
+    };
+    CHECK_FALSE(says()); // 2000 MODE OFF
+    fx.values.set("project.mode2000", scope, 1);
+    CHECK(says());
+    fx.values.set("env.bypass", scope, 1);
+    CHECK_FALSE(says());
+    fx.values.set("env.bypass", scope, 0);
+    samples.tracks[0].frames = 44100;
+    CHECK_FALSE(says());
+    samples.tracks[0].frames = 1000;
+    fx.values.set("playback.loop", scope, 1);
+    CHECK_FALSE(says());
+}
+
+TEST_CASE("2000 SAMPLE: one encoder detent per displayed value across both ramps and LEVEL",
+          "[snapshot][mode2000]")
+{
+    snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("track.ampEnvelope"));
+    const auto scope = fx.shell->state().trackScope();
+    fx.values.set("project.mode2000", scope, 1);
+    fx.settle();
+    for (const std::size_t i : {0u, 1u, 3u})
+    {
+        const auto& spec = *fx.shell->strip().model().columns[i].spec;
+        float raw = 0;
+        for (int j = 0; j <= 100; ++j)
+        {
+            CAPTURE(i, j);
+            char buf[16];
+            spec.formatValue(raw, buf, sizeof buf);
+            REQUIRE(std::string(buf) == std::to_string(j));
+            CHECK(spec.step(0, j, true) == raw);
+            if (j > 0)
+                CHECK(spec.step(raw, -1, false) == spec.step(0, j - 1, false));
+            raw = spec.step(raw, 1, false);
+        }
+    }
+    fx.values.set("env.release", scope, 128); // saved INFINITY is DECAY 100
+    fx.shell->dispatch({.kind = hal::ControlEvent::Kind::Turn, .control = hal::Control::Knob4, .value = -1}, fx.now);
+    fx.settle();
+    CHECK(fx.shell->strip().model().columns[3].valueText.starts_with("99 "));
+    fx.values.set("project.mode2000", scope, 0);
+    fx.settle();
+    CHECK(fx.shell->strip().model().columns[2].spec->label == "HOLD");
+    CHECK(fx.shell->strip().model().columns[3].spec->label == "RELEASE");
+}
+
+TEST_CASE("2000 SAMPLE: the RESAMPLE graph uses the tempo ratio even with stored TUNE", "[snapshot][mode2000]")
+{
+    gui::screens::SampleView sample;
+    sample.resampleRate = 0.5;
+    const auto get = [](std::string_view key, float fallback)
+    {
+        return key == "playback.pitch" ? 12.0f : (key == "playback.stretch" ? 1.0f : fallback);
+    };
+    CHECK(gui::screens::amp2000::noteOf(get, sample).pitchStep == 0x800);
 }

@@ -119,6 +119,26 @@ TEST_CASE("notes.router: the stock sample onset crosses a block without consumin
     CHECK(at(*r, 0, 2, 12) > before + 0.01f);
 }
 
+TEST_CASE("notes.source: SP16 closes the old hit for 44 frames before the new envelope", "[notes][stock-playback]")
+{
+    TestBuffer old(dc(2048, 0.75f));
+    TestBuffer next(dc(2048, -0.5f));
+    auto r = makeRig();
+    r->src(0).voice().setStockPlayback(true);
+    r->src(0).setSample(old.get());
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 0)));
+    r->blocks(2);
+    REQUIRE(r->bank().currentGain(0) == 1.0f);
+    r->src(0).setSample(next.get(), true);
+    REQUIRE(r->router.push(Rig::event(0, NoteKind::On, 60)));
+    r->blocks(2);
+    CHECK(at(*r, 0, 2, 59) == 0.75f);
+    CHECK(at(*r, 0, 2, 60) == Catch::Approx(0.75f * 43.0f / 44.0f));
+    CHECK(at(*r, 0, 3, 38) == Catch::Approx(0.75f / 44.0f));
+    CHECK(at(*r, 0, 3, 39) == 0.0f);
+    CHECK(at(*r, 0, 3, 40) == -0.5f);
+}
+
 TEST_CASE("notes.router: a stock zero velocity lock ends its fade at the step", "[notes]")
 {
     TestBuffer buf(dc(10000));

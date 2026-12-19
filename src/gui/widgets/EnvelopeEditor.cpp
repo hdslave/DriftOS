@@ -393,17 +393,30 @@ void EnvelopeEditor::draw(DrawList& dl, const UiContext& ctx, const EnvelopeMode
         const float y = yAt(poly, x);
         dl.fill({x - 7, y - 7, 14, 14}, p.playhead, 7);
     }
+    if (m.silent2000 && ! m.silentText.empty()) // 2000 MODE: nothing sounds (the 30 ms rule)
+        dl.text(plot.x + plot.w / 2, CapMid {plot.y + plot.h / 2}, Align::Centre, TextStyleId::Label, p.warn,
+                m.silentText);
     constexpr std::string_view infinity = "\xE2\x88\x9E";
     handle(dl, ctx, handleRect(m, 0), "A", {}, m.activeHandle == 0);
-    handle(dl, ctx, handleRect(m, 1), "H", m.holdInf ? (m.end2000 ? "END" : infinity) : std::string_view {},
+    handle(dl, ctx, handleRect(m, 1), m.trace.n > 0 ? "M" : "H",
+           m.holdInf ? (m.end2000 ? "END" : infinity) : std::string_view {},
            m.activeHandle == 1);
-    handle(dl, ctx, handleRect(m, 2), m.modulation ? "D" : "R", m.releaseInf ? infinity : std::string_view {},
+    handle(dl, ctx, handleRect(m, 2), m.modulation || m.trace.n > 0 ? "D" : "R",
+           m.releaseInf ? infinity : std::string_view {},
            m.activeHandle == 2);
 }
 
-void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext&, RectF r, const EnvelopeModel& m)
+void EnvelopeEditor::drawThumb(DrawList& dl, const UiContext& ctx, RectF r, const EnvelopeModel& m)
 {
     const auto t = thumbShape(r, m);
+    if (m.silent2000) // 2000 MODE: the note plays nothing (the 30 ms rule): a flat line across, in the warning ink
+    {
+        Poly flat;
+        flat.add(t.x0, t.bottom);
+        flat.add(r.right() - 14, t.bottom);
+        stroke(dl, flat, 2, ctx.palette.warn);
+        return;
+    }
     Poly poly;
     poly.add(t.x0, t.bottom);
     poly.add(t.xa, t.top);

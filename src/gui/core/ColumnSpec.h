@@ -33,6 +33,8 @@ struct ColumnSpec
 
     // First turn of an untouched external control starts here. Negative means use its current value.
     float unsetOrigin = -1.0f;
+    // Optional mapping for a control whose displayed steps and stored indices differ.
+    float (*stepFor)(float v, int detents) noexcept = nullptr;
     float clamp(float v) const noexcept { return v < minValue ? minValue : (v > maxValue ? maxValue : v); }
     float normalised(float v) const noexcept
     {

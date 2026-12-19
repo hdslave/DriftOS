@@ -24,24 +24,26 @@ void setGeometry(Head& h, const Region& r) noexcept
 {
     const std::int64_t frames = h.buf->frames, end = r.end();
     const std::int64_t length = end - r.loopStart;
-    h.loop = r.loop;
+    h.loop = r.loop && (! h.stockLoop || length >= 128);
     h.loopLen = length * kOne;
     std::int64_t preroll;
     if (h.dir > 0)
     {
+        h.startD = r.start * kOne;
         h.stopD = end * kOne;
         h.loopEndD = end * kOne;
         preroll = r.loopStart;
     }
     else
     {
+        h.startD = (1 - end) * kOne;
         h.stopD = (1 - r.start) * kOne;
-        const auto reverseStart = h.mirroredLoop ? r.start : r.loopStart;
+        const auto reverseStart = h.stockLoop || h.mirroredLoop ? r.start : r.loopStart;
         h.loopEndD = (1 - reverseStart) * kOne;
         preroll = frames - (reverseStart + length);
     }
     const std::int64_t x = length / 2 < kSeamFrames ? length / 2 : kSeamFrames;
-    h.xfade = r.printedPhrase ? 0 : x * kOne; // the printed loop already contains its seam
+    h.xfade = r.printedPhrase || h.stockLoop ? 0 : x * kOne;
     h.xfadeSilent = preroll < x;
 }
 
@@ -132,20 +134,26 @@ void readConverted(const SampleBuffer& b, int ch, InterpolatorKind interp, Fixed
 }
 
 // m frames read at direction-normalised position d into out[c] + offset.
-void readAt(const Head& h, Fixed d, float* const out[2], int offset, int m) noexcept
+Fixed readAt(const Head& h, Fixed d, float* const out[2], int offset, int m) noexcept
 {
     if (m <= 0)
-        return;
+        return d;
     const Fixed pos = h.dir > 0 ? d : -d;
     const Fixed step = h.dir > 0 ? h.step : -h.step;
     float* o[2] = {out[0] + offset, out[1] + offset};
+    if (h.stock)
+    {
+        const Fixed next = readStockFrames(*h.buf, pos, step, o, m);
+        return h.dir > 0 ? next : -next;
+    }
     readFrames(h.buf, pos, step, h.interp, o, m);
+    return d + m * h.step;
 }
 
 // The seam: outgoing at d, crossfaded into its continuation one loop length earlier (or into silence).
-void readSeam(const Head& h, float* const out[2], float* const scratch[2], int offset, int m) noexcept
+Fixed readSeam(const Head& h, float* const out[2], float* const scratch[2], int offset, int m) noexcept
 {
-    readAt(h, h.d, out, offset, m);
+    const Fixed next = readAt(h, h.d, out, offset, m);
     const Fixed zone = h.loopEndD - h.xfade;
     const float w0 = static_cast<float>(base::toDouble(h.d - zone) / base::toDouble(h.xfade));
     const float dw = static_cast<float>(base::toDouble(h.step) / base::toDouble(h.xfade));
@@ -158,7 +166,7 @@ void readSeam(const Head& h, float* const out[2], float* const scratch[2], int o
             for (int j = 0; j < m; ++j)
                 o[j] *= 1.0f - (w0 + static_cast<float>(j) * dw);
         }
-        return;
+        return next;
     }
     readAt(h, h.d - h.loopLen, scratch, 0, m);
     for (int c = 0; c < ch; ++c)
@@ -168,6 +176,7 @@ void readSeam(const Head& h, float* const out[2], float* const scratch[2], int o
         for (int j = 0; j < m; ++j)
             o[j] += (w0 + static_cast<float>(j) * dw) * (in[j] - o[j]);
     }
+    return next;
 }
 } // namespace
 
@@ -188,7 +197,8 @@ void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind
     interpolate(interp, src, ch, buf->frames, SampleBuffer::pad, pos, step, unpitched, dir, out, m);
 }
 
-void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept
+void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp,
+               const StockPlayback* carried, bool stockLoop) noexcept
 {
     endHead(h);
     h = Head {};
@@ -202,10 +212,18 @@ void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed ste
     h.dir = r.reverse ? -1 : 1;
     h.step = step;
     h.interp = interp;
+    h.stock = carried != nullptr;
+    h.stockLoop = stockLoop;
     setGeometry(h, r);
     h.padLastFrame = r.printedPhrase;
     h.d = h.dir > 0 ? (r.start + std::clamp<std::int64_t>(r.initialOffset, 0, r.length - 1)) * kOne
                     : (1 - r.end()) * kOne;
+    if (h.stock)
+    {
+        h.stockState = *carried;
+        // Forward advances once before reading; reverse starts at the region's end boundary.
+        h.d += carried->phase + (h.dir > 0 ? step : -kOne);
+    }
     h.active = true;
 }
 
@@ -247,7 +265,7 @@ bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, floa
 {
     // Match readFrames' whole-frame copy path. Keep interpolation, reverse playback,
     // loop seams and zero padding in renderHead.
-    if (h.dir != 1 || n <= 0 || ! h.active || h.finished || ! h.buf || h.step != kOne || cursor < 0 ||
+    if (h.stock || h.dir != 1 || n <= 0 || ! h.active || h.finished || ! h.buf || h.step != kOne || cursor < 0 ||
         static_cast<std::uint32_t>(cursor) != 0
         || (h.interp != InterpolatorKind::Hermite4 && h.interp != InterpolatorKind::Linear))
         return false;
@@ -295,14 +313,13 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
             if (h.xfade > 0 && h.d >= zone)
             {
                 m = framesUntil(h.d, h.loopEndD, h.step, n - k);
-                readSeam(h, out, scratch, k, m);
+                h.d = readSeam(h, out, scratch, k, m);
             }
             else
             {
                 m = framesUntil(h.d, zone, h.step, n - k);
-                readAt(h, h.d, out, k, m);
+                h.d = readAt(h, h.d, out, k, m);
             }
-            h.d += m * h.step;
             k += m;
             wrapLoop(h);
         }
@@ -319,8 +336,7 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
                 h.finished = true;
                 break;
             }
-            readAt(h, h.d, out, k, m);
-            h.d += m * h.step;
+            h.d = readAt(h, h.d, out, k, m);
             k += m;
             if (h.d >= h.stopD && ! h.padLastFrame)
             {
@@ -328,6 +344,11 @@ void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) no
                 break;
             }
         }
+    }
+    if (h.stock && k > 0)
+    {
+        h.stockState.phase = static_cast<std::uint32_t>(h.d - h.step);
+        h.stockState.tone(out, k, channelsOf(h), h.step);
     }
     const bool mono = h.buf == nullptr || channelsOf(h) == 1;
     if (k < n)

@@ -21,6 +21,7 @@
 #include "gui/core/Touch.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ParamColumn.h"
@@ -81,7 +82,11 @@ const ColumnSpec kStepColumn = [] {
 // (v1 motion::valueAt).
 float valueAt(const ColumnSpec& spec, float y01) noexcept
 {
+    if (&spec == &amp2000::kDecayMode)
+        return y01 >= 0.5f ? spec.maxValue : spec.minValue;
     const float v = spec.minValue + std::clamp(y01, 0.0f, 1.0f) * (spec.maxValue - spec.minValue);
+    if (&spec == &amp2000::kTune)
+        return static_cast<float>(amp2000::controls::tune(v * 100.0f)) / 10.0f;
     return spec.kind == ColumnSpec::Kind::Continuous ? spec.clamp(v) : spec.clamp(std::round(v));
 }
 
@@ -262,7 +267,7 @@ public:
             float v = 0;
             c.locked = lockAt(sel, cursor_, v);
             const float value = c.locked ? v : unlockedValue_;
-            if (value != c.value)
+            if (! c.disabled && value != c.value)
                 c.valueText = {}; // a formatted track value may describe a different position
             c.value = value;
         }
@@ -378,6 +383,7 @@ private:
                 slotToRecRow[static_cast<std::size_t>(s)] = r;
         }
 
+        const bool mode2000 = amp2000::on(h, h.state().selectedTrack);
         for (int s = 0; s < kSlots && v != nullptr; ++s)
         {
             const int recRow = slotToRecRow[static_cast<std::size_t>(s)];
@@ -388,6 +394,8 @@ private:
                 {
                     if (const auto* spec = h.values().spec(ms.key))
                     {
+                        if (mode2000)
+                            spec = amp2000::column(ms.key, spec);
                         const int recLane = recRow >= 0 ? lv->rows[static_cast<std::size_t>(recRow)].lane : -1;
                         if (recRow >= 0)
                             recAttached[static_cast<std::size_t>(recRow)] = true;
@@ -551,10 +559,15 @@ private:
         }
     }
 
+    bool inactive(int i) const
+    {
+        return amp2000::inactive(lane(i).key) && amp2000::on(*host_, track_);
+    }
+
     // The cursor step's point on / off (a push on the zoomed lane).
     void togglePoint(int i)
     {
-        if (lane(i).slot < 0 || lane(i).spec == nullptr)
+        if (lane(i).slot < 0 || lane(i).spec == nullptr || inactive(i))
             return;
         float v = 0;
         if (lockAt(i, cursor_, v))
@@ -571,9 +584,12 @@ private:
             if (lane(i).slot >= 0 && lane(i).slot < kSlots)
                 present[static_cast<std::size_t>(lane(i).slot)] = true;
         bool any = false;
+        const bool mode2000 = amp2000::on(*host_, track_);
         for (int i = 0; v != nullptr && i < static_cast<int>(v->slots.size()) && ! any; ++i)
         {
             const auto& ms = v->slots[static_cast<std::size_t>(i)];
+            if (mode2000 && amp2000::inactive(ms.key))
+                continue;
             any = (ms.slot < 0 || ms.slot >= kSlots || ! present[static_cast<std::size_t>(ms.slot)]) &&
                   host_->values().spec(ms.key) != nullptr;
         }
@@ -642,7 +658,7 @@ private:
     // jumped over since the last point get the values on the straight line between the two.
     void drawAt(int i, float x, float y)
     {
-        if (i < 0 || i >= laneCount_ || lane(i).slot < 0 || lane(i).spec == nullptr)
+        if (i < 0 || i >= laneCount_ || lane(i).slot < 0 || lane(i).spec == nullptr || inactive(i))
             return;
         if (zoomLane() != i && (i < top_ || i >= top_ + kVisibleLanes))
             return;
@@ -743,6 +759,11 @@ private:
     std::uint32_t cursorText(int i, const MotionLaneRow* rec, FixedText<40>& text, bool zoomed,
                              std::uint32_t colour, const tk::Palette& p) const
     {
+        if (inactive(i))
+        {
+            text.set("OFF IN 2000");
+            return p.text3;
+        }
         const auto& l = lane(i);
         float v = 0;
         const bool locked = lockAt(i, cursor_, v);
@@ -819,9 +840,15 @@ private:
             dl.fill({x0 + stepW * static_cast<float>(cursor_), plot.y, std::max(2.0f, stepW), plot.h},
                     theme::withOpacity(p.accent, 0.18f));
 
+        const auto yOf = [&](float value)
+        {
+            if (l.spec == &amp2000::kDecayMode)
+                value = std::round(value) >= 128 ? 128.0f : 0.0f;
+            return plot.bottom() - l.spec->normalised(value) * plot.h;
+        };
         if (l.spec != nullptr)
         {
-            const float baseY = plot.bottom() - l.spec->normalised(base(i)) * plot.h;
+            const float baseY = yOf(base(i));
             dl.fill({x0, baseY - 0.5f, w, 1}, theme::withOpacity(p.text3, 0.6f));
         }
 
@@ -836,8 +863,6 @@ private:
             return;
 
         // Step locks: the value each step plays, joined by straight lines (columns of 2 lpx where the line slopes).
-        const auto& spec = *l.spec;
-        auto yOf = [&](float value) { return plot.bottom() - spec.normalised(value) * plot.h; };
         const float baseY = yOf(base(i));
         std::array<float, kSteps> ys {};
         std::array<bool, kSteps> lk {};

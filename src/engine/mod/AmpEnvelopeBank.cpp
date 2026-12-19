@@ -1,4 +1,5 @@
 #include "engine/mod/AmpEnvelopeBank.h"
+#include "model/Mode2000.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,7 +168,7 @@ template <int N> void AmpEnvelopeLanes<N>::enqueue(int lane, const Event& e) noe
 }
 
 template <int N>
-void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate, const Mode2000Note* m2k) noexcept
+void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate, const Mode2000Note* m2k, TriggerPitch pitch) noexcept
 {
     const int lane = t.track;
     if (lane < 0 || lane >= N)
@@ -212,6 +213,7 @@ void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate, const Mo
             {
                 e.m2k = true;
                 e.note = *m2k;
+                e.pitch = pitch;
                 e.fromLevel = t.loopRestart && t.kind == notes::NoteKind::On;
             }
             break;
@@ -308,7 +310,7 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
 template <int N> bool AmpEnvelopeLanes<N>::stockZeroLock(int lane) const noexcept
 {
     const auto& p = params(lane);
-    return p.stockTiming && ! p.bypass && modulated(lane, AmpEnvField::Velocity, 0) == 0;
+    return stockTiming(lane) && ! p.bypass && modulated(lane, AmpEnvField::Velocity, 0) == 0;
 }
 
 template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noexcept
@@ -320,42 +322,47 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     l.gated = l.gateNote = e.gate;
     l.noteId = e.noteId;
     l.lockedRelease = e.lockRelease; // locks apply at this trigger and revert at the next (ENV-010)
-    const bool silentStep = e.source == notes::NoteSource::Sequencer && e.kind == notes::NoteKind::On &&
+    l.m2kNote = mode2000_ && e.m2k;
+    l.m2kFade = 0;
+    const bool silentStep = ! l.m2kNote && e.source == notes::NoteSource::Sequencer && e.kind == notes::NoteKind::On &&
                             e.lockVelocity == 0 && stockZeroLock(lane);
-    l.level = silentStep ? 0.0f : currentGain(lane);
+    l.level = silentStep || (stockProfile() && e.kind == notes::NoteKind::On) ? 0.0f : currentGain(lane);
     l.decayGain = 1.0f;
     l.lockedDecay = e.lockDecay;
     l.lockedSustain = e.lockSustain;
-    updateDecay(lane);
     l.age = -static_cast<std::int32_t>(e.frame); // the block's end adds kFrames
     // The stored or locked values, with the matrix's modulation on top (FX-084).
     const int velIndex = modulated(lane, AmpEnvField::Velocity, e.lockVelocity >= 0 ? e.lockVelocity : p.velocity);
+    if (l.m2kNote)
+    {
+        if (p.bypass) // Keep time underneath so a live bypass off can resume the envelope.
+        {
+            l.peak = configureMode2000(lane, e, velIndex);
+            setLinear(lane, AmpEnvStage::BypassIn, l.level, 1.0f, tables_.bypassRampFrames());
+        }
+        else
+            startMode2000(lane, e, velIndex);
+        return;
+    }
+    updateDecay(lane);
     float peak = peakGain_[static_cast<std::size_t>(velIndex > 127 ? 127 : velIndex)];
     if (p.velocitySensitive) // PLY-041 / ENV-005: the ceiling scaled by (vel/127)²
         peak *= static_cast<float>(e.velocity) * static_cast<float>(e.velocity) * kVelocityScale;
     const auto hold = tables_.hold(
         static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Hold, e.lockHold >= 0 ? e.lockHold : p.hold)),
-        p.sync, p.stockTiming);
+        p.sync, stockTiming(lane));
     auto attack = tables_.attack(
         static_cast<std::uint8_t>(modulated(lane, AmpEnvField::Attack, e.lockAttack >= 0 ? e.lockAttack : p.attack)),
-        p.sync, p.stockTiming);
+        p.sync, stockTiming(lane));
     if (l.level > 0.0f && attack.frames < AmpEnvTables::kDeclickFrames) // restart from a level: never a step
         attack = tables_.declickAttack();
     // HOLD counts from the trigger and includes the attack, but never cuts it short (ENV-002, as stock 1.60 plays
     // it): the release starts at whichever ends later, so HOLD 0 releases from the peak once the attack is done.
     l.holdEnd = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : std::max(hold, attack.frames);
-    l.m2kNote = mode2000_ && e.m2k;
-    l.m2kFade = 0;
-    if (p.bypass) // the peak and HOLD are still the note's: a live bypass off returns to them
+    if (p.bypass)
     {
-        // 2000 MODE: the note's envelope keeps time under the bypass, and a live bypass off fades into it.
-        l.peak = l.m2kNote ? configureMode2000(lane, e, velIndex) : peak;
+        l.peak = peak;
         setLinear(lane, AmpEnvStage::BypassIn, l.level, 1.0f, tables_.bypassRampFrames());
-        return;
-    }
-    if (l.m2kNote)
-    {
-        startMode2000(lane, e, velIndex);
         return;
     }
     startAttack(lane, peak, attack, l.holdEnd);
@@ -366,20 +373,21 @@ template <int N> float AmpEnvelopeLanes<N>::configureMode2000(int lane, const Ev
     auto& l = lanes_[static_cast<std::size_t>(lane)];
     const auto& p = l.base;
     const double rate = tables_.sampleRate() > 0.0 ? tables_.sampleRate() : base::kEngineRate;
-    // The times are DriftOS's (their law, SYNC and stock timing), read at the trigger with locks and modulation, in
-    // the 2000's ms as the AMP ENVELOPE screen reads them (model/Mode2000Envelope.h stageMs).
+    // The knobs are the 2000's own parameters (ATTACK and DECAY 0–100, HOLD its DECAY MODE), read at the trigger with
+    // locks and modulation, in ms as the AMP ENVELOPE screen reads them (model/Mode2000Envelope.h stageMs).
     const auto ms = [&](EnvStage stage, AmpEnvField field, int lock, int value)
     {
         const auto index = static_cast<std::uint8_t>(modulated(lane, field, lock >= 0 ? lock : value));
-        return model::ampenv2000::stageMs(stage, index, p.sync, tables_.bpm(), p.stockTiming);
+        return model::ampenv2000::stageMs(stage, index);
     };
-    const float knob = peakGain_[static_cast<std::size_t>(velIndex > 127 ? 127 : velIndex)];
+    const float knob = static_cast<float>(model::mode2000::value(velIndex)) / 100.0f;
     Mode2000AmpEnvelope::Parameters q;
     q.attackMs = ms(EnvStage::Attack, AmpEnvField::Attack, e.lockAttack, p.attack);
     q.decayMs = ms(EnvStage::Release, AmpEnvField::Release, e.lockRelease, p.release);
     q.holdMs = ms(EnvStage::Hold, AmpEnvField::Hold, e.lockHold, p.hold);
     q.velocity = e.velocity;
-    q.velocityToLevel = p.velocitySensitive ? 100 : 0;
+    q.velocityToAttack = p.velocitySensitive ? p.velocityToAttack : 0;
+    q.velocityToLevel = p.velocitySensitive ? p.velocityToLevel : 0;
     q.note = e.note;
     // HALF restarts the envelope on the sounding sample from its level, as DriftOS's own envelope does; so do a
     // ratchet's repeat with RETRIGGER off and a live loop's pass (fromLevel).
@@ -535,6 +543,11 @@ void AmpEnvelopeLanes<N>::startAttack(int lane, float peak, AmpEnvTables::Segmen
     l.holdAfter = holdEnd == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : holdEnd - attack.frames;
     if (l.base.attackCurve == EnvCurve::Linear || attack.frames == 0)
         setLinear(lane, AmpEnvStage::Attack, from, peak, attack.frames);
+    else if (stockProfile())
+    {
+        setLinear(lane, AmpEnvStage::Attack, from, peak, attack.frames);
+        l.shape = Cubic;
+    }
     else
         setGeo(lane, AmpEnvStage::Attack, peak, static_cast<double>(from) - static_cast<double>(peak), attack.rho, peak,
                attack.frames, true);
@@ -547,7 +560,7 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
     const float from = l.level;
     const auto idx = static_cast<std::uint8_t>(
         modulated(lane, AmpEnvField::Release, l.lockedRelease >= 0 ? l.lockedRelease : p.release));
-    const auto seg = tables_.release(idx, p.sync, p.stockTiming);
+    const auto seg = tables_.release(idx, p.sync, stockTiming(lane));
     if (seg.frames == AmpEnvTables::kInfinite) // RELEASE = INFINITY: never completes (the voice ends with the sample)
         setConst(lane, AmpEnvStage::Release, from, AmpEnvTables::kInfinite);
     else if (! (from > 0.0f))
@@ -555,8 +568,13 @@ template <int N> void AmpEnvelopeLanes<N>::startRelease(int lane) noexcept
     else if (p.releaseCurve == EnvCurve::Linear)
     {
         setLinear(lane, AmpEnvStage::Release, from, 0.0f, seg.frames);
-        if (p.stockTiming)
+        if (stockTiming(lane))
             l.shape = LinearRelease;
+    }
+    else if (stockProfile())
+    {
+        setLinear(lane, AmpEnvStage::Release, from, 0.0f, seg.frames);
+        l.shape = Cubic;
     }
     else
         setGeo(lane, AmpEnvStage::Release, 0.0f, static_cast<double>(from), seg.rho, 0.0f, seg.frames, true);
@@ -624,6 +642,18 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     // Count down the remaining frames so the gain stays positive through frame N - 1.
                     k_->fillLinear(g, m, 0.0f, l.d, static_cast<float>(l.pos + 1 - l.len));
                     break;
+                case Cubic:
+                {
+                    const double target = static_cast<double>(l.target);
+                    const double span = static_cast<double>(l.a) - target;
+                    const double step = 1.0 / static_cast<double>(l.len);
+                    for (int i = 0; i < m; ++i)
+                    {
+                        const double rest = static_cast<double>(l.len - l.pos - i - 1) * step;
+                        g[i] = static_cast<float>(target + span * rest * rest * rest);
+                    }
+                    break;
+                }
                 case M2k:
                 {
                     l.m2k.render(g, m, m2kShutdown_.data(), m2kShutdownFrames_);
@@ -716,7 +746,7 @@ template <int N> bool AmpEnvelopeLanes<N>::decayMoving(int lane) const noexcept
     const auto& l = lanes_[static_cast<std::size_t>(lane)];
     const auto st = stage(lane);
     // Once the gain is within −100 dB of the target, the constant-block path can take over.
-    return l.decayFactor < 1.0f && std::fabs(l.decayGain - l.sustainGain) > 0.00001f &&
+    return ! l.m2kNote && l.decayFactor < 1.0f && std::fabs(l.decayGain - l.sustainGain) > 0.00001f &&
            (st == AmpEnvStage::Hold || st == AmpEnvStage::Release);
 }
 

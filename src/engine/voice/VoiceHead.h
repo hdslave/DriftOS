@@ -19,6 +19,7 @@
 #include "engine/voice/InterpKernels.h"
 #include "engine/voice/Interpolators.h"
 #include "engine/voice/PlaybackParams.h"
+#include "engine/voice/StockPlayback.h"
 
 namespace engine::voice
 {
@@ -33,6 +34,7 @@ struct Head
     Fixed d = 0;              // direction-normalised position
     Fixed step = kernels::kOne; // |rate| > 0
     int dir = 1;              // +1 forward, −1 reverse
+    Fixed startD = 0;         // start boundary in direction-normalised frames
     Fixed stopD = 0;          // non-looping end (exclusive)
     Fixed loopEndD = 0;       // looping: wrap boundary
     Fixed loopLen = 0;        // loop length (Q32.32)
@@ -41,6 +43,9 @@ struct Head
     bool padLastFrame = false;
     bool active = false;
     bool finished = false;    // a non-looping region reached its end
+    bool stock = false;
+    bool stockLoop = false;
+    StockPlayback stockState {};
     InterpolatorKind interp = InterpolatorKind::Hermite4;
     // Voice-internal gain: while fadeLeft > 0, frame j of the next ones plays at (fadeLeft − 1 − j)·delta (a linear
     // fade that reaches exactly 0); `gain` is always the current gain (fadeLeft·delta while fading).
@@ -59,7 +64,8 @@ void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind
                 int m) noexcept;
 
 // Starts `h` on `buf` (retained) at the beginning of `region` (clamped here) with |rate| `step`.
-void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept;
+void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp,
+               const StockPlayback* carried = nullptr, bool stockLoop = false) noexcept;
 // Update a playing head’s region and direction without moving its source position.
 void setHeadRegion(Head& h, const Region& region) noexcept;
 // Ends `h` and drops its buffer reference.

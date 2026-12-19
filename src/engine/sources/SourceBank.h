@@ -79,6 +79,7 @@ public:
     // instead of Hermite, from its next note (a sounding note keeps the reader it started with), and its notes play
     // the 2000 amp envelope (AmpEnvelopeBank.h) from the next one on.
     void setMode2000(bool on) noexcept;
+    void setStockPlayback(bool on) noexcept;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
     // at once (it is being retired). The engine calls forget() for an object it no longer holds anywhere.

@@ -1400,12 +1400,14 @@ private:
                 namespace m2k = amp2000::m2k;
                 const auto get = [&](std::string_view id, float fallback)
                 { return trackParam(*host_, id, t, fallback); };
-                const auto plan = m2k::plan(amp2000::setupOf(get, sync, bpm, stockTiming));
+                const auto plan = m2k::plan(amp2000::setupOf(get));
+                e.silent2000 = m2k::tooShort(amp2000::noteOf(get, sampleOf(*host_, t))); // the 30 ms rule
+                const auto times = amp2000::timesOf(plan);
                 e.attackS = static_cast<float>(plan.attackMs) / 1000.0f;
                 e.releaseS = static_cast<float>(plan.decayMs) / 1000.0f;
                 e.releaseInf = false;
-                if (! e.holdInf)
-                    e.holdS = static_cast<float>(m2k::holdTickMs(plan.in.holdMs)) / 1000.0f;
+                if (! e.holdInf) // START: the decay from the attack's end on the 10 ms timers (from the trigger)
+                    e.holdS = std::max(times.attackS, times.decayStartS);
             }
         }
         m.bypassed = bypassedCard(kCard0 + s);

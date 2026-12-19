@@ -468,17 +468,19 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             char num[12];
             std::snprintf(num, sizeof num, "%d", k + 1);
             const bool edited = k < 64 && ((m.slicesEdited >> k) & 1u) != 0;
+            const bool silent = k < 64 && ((m.slicesSilent >> k) & 1u) != 0; // 2000 MODE: too short to sound
+            const auto ink = silent ? p.warn : col;
             if (cur)
                 dl.fill({sx + 2, r.y + 6, 24, 20}, p.accent, tk::radiusXs);
             else
             {
                 dl.fill({sx + 2, r.y + 6, 24, 20}, p.surface1, tk::radiusXs);
-                dl.stroke({sx + 2, r.y + 6, 24, 20}, col, edited ? 2.0f : 1.0f, tk::radiusXs);
+                dl.stroke({sx + 2, r.y + 6, 24, 20}, ink, edited ? 2.0f : 1.0f, tk::radiusXs);
             }
             if (cur && edited)
                 dl.stroke({sx + 2, r.y + 6, 24, 20}, p.text1, 2, tk::radiusXs);
-            dl.text(sx + 14, CapMid{r.y + 16}, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : col, num);
-            dl.fill({sx + 2, r.bottom() - 26, 24, 20}, cur ? p.accent : col, tk::radiusXs);
+            dl.text(sx + 14, CapMid{r.y + 16}, Align::Centre, TextStyleId::Caption, cur ? p.onAccent : ink, num);
+            dl.fill({sx + 2, r.bottom() - 26, 24, 20}, silent ? p.warn : cur ? p.accent : col, tk::radiusXs);
             dl.text(sx + 14, CapMid{r.bottom() - 16}, Align::Centre, TextStyleId::Caption, p.onAccent, num);
         }
         if (m.positionBar >= 0)
@@ -517,6 +519,14 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             dl.text(sx + 14, CapMid{r.bottom() - 16}, Align::Centre, TextStyleId::Caption, p.onAccent, num);
         }
         return;
+    }
+    if (m.regionSilent && ! m.silentText.empty()) // 2000 MODE: the region plays nothing (the 30 ms rule)
+    {
+        const float w = (ctx.measure ? ctx.measure(TextStyleId::Caption, m.silentText)
+                                     : 8.0f * static_cast<float>(m.silentText.size())) + 16;
+        const RectF chip {plot.right() - 8 - w, r.y + 8, w, 22};
+        dl.fill(chip, p.warn, tk::radiusXs);
+        dl.text(chip.x + w / 2, CapMid{chip.y + 11}, Align::Centre, TextStyleId::Caption, p.onAccent, m.silentText);
     }
     const float xs = xOf(m, plot, m.start), xe = xOf(m, plot, m.end), xl = xOf(m, plot, m.loopStart);
     auto inPlot = [&](float x) { return x >= plot.x - 1 && x <= plot.right() + 1; };

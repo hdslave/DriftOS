@@ -331,3 +331,16 @@ TEST_CASE("render: TWO BAND uses the source tempo with the sample", "[stretch]")
     CHECK(peak(longer.left, 24000, 30000) > 0.05f);
     CHECK(peak(shorter.left, 24000, 30000) < 0.001f);
 }
+
+TEST_CASE("render: SP-16 STOCK uses the stock playback gain in the offline engine", "[render][stock-playback]")
+{
+    Burst b(2000);
+    auto p = project();
+    p->scenes[0].tracks[0].playback.pitchCents = -1200;
+    Job job;
+    const float normal = peak(run(*p, job, b).left, 512, 1024);
+    REQUIRE(normal > 0.05f);
+    p->settings.stockPlayback = true;
+    const float stock = peak(run(*p, job, b).left, 512, 1024);
+    CHECK(stock / normal == Catch::Approx(0.867f).margin(0.002f));
+}

@@ -116,6 +116,7 @@ public:
     void setStrip(int scene, int track, const StripParams&, int frame) noexcept; // ramps start at `frame`
     void setGlobal(GlobalParam p, float value) noexcept { setGlobal(p, value, 0); }
     void setGlobal(GlobalParam, float value, int frame) noexcept;
+    void setStockPlayback(bool on) noexcept { stockPlayback_ = on; }
     void setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo) noexcept { setPatternMuteSolo(mute, solo, 0); }
     void setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo, int frame) noexcept; // SCN-012
     // Track exchange (Engine::exchangeTracks): the scene's strip parameters of tracks a and b, and, when `live`, their
@@ -298,6 +299,7 @@ private:
     std::uint16_t stepMuted_ = 0; // STOP STEPS tracks that mute / solo would silence: their steps are skipped
     GainRamp returnRamp_, masterRamp_, trimRamp_, returnRoute_;
     SoftLimiter limiter_;
+    bool stockPlayback_ = false;
     StereoBlock return_ {}, xyBus_ {};
     std::uint16_t xyTracks_ = 0;
     bool returnActive_ = false;

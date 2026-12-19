@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
 
 namespace gui
 {
@@ -51,6 +52,10 @@ struct EnvelopeModel
     EnvelopeTrace trace {};
     bool end2000 = false;
     float releaseHandleS = -1;
+    // 2000 MODE's 30 ms rule: the note plays nothing. The graph writes `silentText` across the plot; the thumbnail
+    // draws no sound (a flat line).
+    bool silent2000 = false;
+    std::string_view silentText {};
 };
 
 class EnvelopeEditor

@@ -39,6 +39,7 @@ struct AmpEnvelope // AmpEnvelopeData
 {
     double attack = 0.0, hold = 1.0, release = 0.0; // 0–1 (hold/release 1 = INFINITY)
     int decay = 0, sustain = 0; // optional decay multiplier, 0 = off
+    int velocityToAttack = 0, velocityToLevel = 100; // 2000 SAMPLE only, 0–100
     int volume = 127; // VELOCITY (ENV-011: 127)
     bool sync = false;
     bool velocitySensitive = true;
