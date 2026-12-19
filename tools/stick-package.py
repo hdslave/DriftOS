@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+from http.client import IncompleteRead
 import io
 import os
 import pathlib
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 import zipfile
 
@@ -137,6 +139,31 @@ def release_url(pin: dict[str, str], asset: str) -> str:
     return f"https://github.com/{pin['repository']}/releases/download/{pin['tag']}/{asset}"
 
 
+def download_release(url: str, name: str) -> bytes:
+    """Retry interrupted transfers only. Local files and SHA-256 checks stay outside this loop."""
+    request = Request(url, headers={"User-Agent": "driftos-stick-package"})
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=120) as response:
+                data = response.read(MAX_RELEASE_BYTES + 1)
+                # A bounded read can return a short body without raising IncompleteRead.
+                if len(data) <= MAX_RELEASE_BYTES and response.length:
+                    raise IncompleteRead(data, response.length)
+                return data
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
+            if isinstance(error, HTTPError):
+                error.close()
+                retry = error.code in (408, 500, 502, 503, 504)
+            elif isinstance(error, URLError):
+                retry = isinstance(error.reason, (TimeoutError, ConnectionError))
+            else:
+                retry = True
+            if not retry or attempt == 2:
+                raise Refused(f"{name}: download failed ({error})") from error
+            print(f"stick-package: {name}: {error}, retrying", file=sys.stderr)
+            time.sleep(2 ** attempt)
+
+
 def fetch_release(pin: dict[str, str], local: pathlib.Path | None, cache: pathlib.Path, *, asset: str = "asset",
                   digest: str = "zip_sha256", what: str = "release ZIP", local_from: str = "PLUGINS_FROM") -> bytes:
     """One pinned release file: from the local folder, else the verified cache, else its GitHub release."""
@@ -150,9 +177,7 @@ def fetch_release(pin: dict[str, str], local: pathlib.Path | None, cache: pathli
     else:
         if os.environ.get("OFFLINE") == "1":
             raise Refused(f"{pin['plugin']}: {name} is missing from {local_from} and the cache")
-        request = Request(release_url(pin, name), headers={"User-Agent": "driftos-stick-package"})
-        with urlopen(request, timeout=120) as response:
-            data = response.read(MAX_RELEASE_BYTES + 1)
+        data = download_release(release_url(pin, name), name)
     if len(data) > MAX_RELEASE_BYTES or hashlib.sha256(data).hexdigest() != expected:
         raise Refused(f"{pin['plugin']}: {what} does not match its SHA-256 pin")
     if source == cached and not cached.is_file():

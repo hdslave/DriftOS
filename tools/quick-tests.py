@@ -479,8 +479,9 @@ def reserve_local_worktree() -> None:
     if not runner.is_file():
         return
     reservation = [sys.executable, "-B", str(runner)]
+    # The runner checks its inheritable lock descriptors as well as the environment.
     if os.environ.get("SP16_JOB_LEASES") and subprocess.run(
-        [*reservation, "held", "--worktree", str(ROOT)], check=False
+        [*reservation, "held", "--worktree", str(ROOT)], check=False, close_fds=False
     ).returncode == 0:
         return
     os.environ.setdefault("JOBS", "2")
