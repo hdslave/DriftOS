@@ -733,7 +733,10 @@ void Engine::publishFeed() noexcept
     feedAcc_.afsLoop = afs_.loopAvailable();
     feedAcc_.afsLooping = afs_.looping();
     feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
-    feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && xyFx_.engaged();
+    feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && (xyFx_.engaged() || xyFx_.rolling());
+    feedAcc_.xyMarbleSteps = xyFx_.marbleSteps();
+    feedAcc_.xyX = xyFx_.x();
+    feedAcc_.xyY = xyFx_.y();
     fx_.publish(feedAcc_.fx);
     masterMeter_.publish(feedAcc_.meter);
     feedAcc_.meter.filterPoint = ! afs_.active()                       ? mix::MeterFilterPoint::Off
