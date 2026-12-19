@@ -268,6 +268,7 @@ bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs
 
 bool RemoteControls::reset(int knob, bool shift, bool fallBackToNormal)
 {
+    syncExtensions();
     syncScreenBank();
     followSuggestion();
     const auto* p = paramFor(knob, shift);
