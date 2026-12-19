@@ -144,14 +144,13 @@ public:
     }
     std::vector<std::string> usbTargets(std::string& why) override
     {
-        usbChoices_ = usbSaveVolumes();
+        usbChoices_ = usbVolumes();
         usbChoice_.reset();
         std::vector<std::string> out;
         for (const auto& t : usbChoices_)
             out.push_back(t.badge);
         if (out.empty())
-            why = projectsOnUsb() ? "Projects are already saved on this USB stick. Insert another stick to save a copy."
-                                  : "No USB stick: insert one to save to it";
+            why = "No USB stick: insert one to save to it";
         return out;
     }
     void chooseUsbTarget(int index) override
@@ -257,11 +256,7 @@ public:
                 {
                     if (usbChoice_)
                         return done(false, "The selected USB stick is no longer available");
-                    return done(
-                        false,
-                        projectsOnUsb()
-                            ? "Projects are already saved on this USB stick. Insert another stick to save a copy."
-                            : "No USB stick: insert one to save to it");
+                    return done(false, "No USB stick: insert one to save to it");
                 }
                 if (usb->readOnly)
                     return done(false, "The USB stick is read-only");
@@ -512,11 +507,6 @@ private:
         base::os::OpenDirectory::Identity identity;
         bool readOnly = false;
     };
-    static std::optional<std::uint64_t> deviceOf(const fs::path& p)
-    {
-        const auto id = base::os::volumeId(p.string());
-        return id ? std::optional<std::uint64_t>(id.value()) : std::nullopt;
-    }
     std::vector<hal::Volume> removableVolumes() const
     {
         std::vector<hal::Volume> out;
@@ -527,20 +517,10 @@ private:
                 out.push_back(std::move(v));
         return out;
     }
-    bool projectsOnUsb() const
-    {
-        const auto projects = deviceOf(doc_.projectsDir().parent_path());
-        for (const auto& v : removableVolumes())
-            if (projects && deviceOf(v.mountPoint) == projects)
-                return true;
-        return false;
-    }
-    std::vector<UsbProjects> usbVolumes(std::optional<std::uint64_t> excluded = {}) const
+    std::vector<UsbProjects> usbVolumes() const
     {
         std::vector<UsbProjects> out;
         std::vector<std::uint64_t> seen;
-        if (excluded)
-            seen.push_back(*excluded);
         for (const auto& v : removableVolumes())
         {
             const auto directory = base::os::OpenDirectory::open(v.mountPoint);
@@ -555,13 +535,9 @@ private:
         }
         return out;
     }
-    std::vector<UsbProjects> usbSaveVolumes() const
-    {
-        return usbVolumes(deviceOf(doc_.projectsDir().parent_path()));
-    }
     std::optional<UsbProjects> usbTarget() const // the one chosen (chooseUsbTarget), else the first
     {
-        const auto all = usbSaveVolumes();
+        const auto all = usbVolumes();
         if (all.empty())
             return std::nullopt;
         if (! usbChoice_)

@@ -718,7 +718,7 @@ TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists w
         fs::remove_all(s);
 }
 
-TEST_CASE("Frame area: SAVE TO USB refuses a read-only stick, and the stick the projects are on")
+TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailable destinations")
 {
     std::string error;
     SECTION("read-only")
@@ -733,15 +733,17 @@ TEST_CASE("Frame area: SAVE TO USB refuses a read-only stick, and the stick the 
         CHECK_FALSE(fs::exists(sticks[0] / "driftos-projects"));
         fs::remove_all(sticks[0]);
     }
-    SECTION("the projects' own stick (the boot menu's): SAVE already writes there")
+    SECTION("the boot stick can hold a standalone copy beside the app data")
     {
         const auto dir = scratch("save-to-usb-same");
         UsbRig rig("save-to-usb-same", {dir}); // the same file system as the data folder
         std::string why;
-        CHECK(rig.src->usbTargets(why).empty());
-        CHECK(why == "Projects are already saved on this USB stick. Insert another stick to save a copy.");
-        CHECK_FALSE(rig.save("Live Set", error));
-        CHECK(error == why);
+        CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
+        REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Internal.sixteen"));
+        REQUIRE(rig.save("Live Set", error));
+        CHECK(rig.doc->bundle() == dir / "driftos-projects" / "Live Set.sixteen");
+        CHECK(fs::is_regular_file(rig.doc->bundle() / "manifest.cbor"));
+        CHECK(fs::is_regular_file(rig.doc->projectsDir() / "Internal.sixteen" / "manifest.cbor"));
     }
     SECTION("no stick")
     {
@@ -988,7 +990,7 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     app::registerFrameArea(router, context);
     auto& source = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
     std::string why;
-    CHECK(source.usbTargets(why).empty());
+    CHECK(source.usbTargets(why) == std::vector<std::string>{"STICK 1"});
     const auto rows = source.list(gui::screens::ProjectSort::Name);
     const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; });
     REQUIRE(row != rows.end());
