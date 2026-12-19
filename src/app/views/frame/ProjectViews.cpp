@@ -5,9 +5,8 @@
 // stock disk (INTERNAL), the removable volumes (a stick from the stock firmware) and the projects folder: OPEN imports
 // a .prj as a new project, its samples used where they are. A freesp16 v1 bundle (V1 badge) opens by importing its
 // stock source again. SAVE TO USB saves the bundle into <stick>/driftos-projects (the open file from then on), and OPEN
-// lists both current and older USB bundles with the stick's badge. SAVE and SAVE AS write in the background (Document::
-// saveInBackground: their completion runs from a later frame); the other jobs finish at once, inside the call. OPEN and
-// CREATE NEW are refused while the sampling session
+// lists both current and older USB bundles with the stick's badge. SAVE, SAVE AS and SAVE AS PACKAGE write in the
+// background. OPEN and CREATE NEW are refused while the sampling session
 // holds the project (AppContext::projectChangeBlocked: a live take not saved or unloaded, a take still recording).
 // Without a document (tests, a tool) the "project" view is not registered and the screens show their unavailable
 // state.
@@ -77,7 +76,7 @@ std::string replacedMessage(int n)
                   : std::to_string(n) + " parameters this version does not know were replaced by their defaults.";
 }
 
-class DocumentProjects final : public gui::screens::ProjectSource
+class DocumentProjects final : public gui::screens::ProjectSource, public std::enable_shared_from_this<DocumentProjects>
 {
 public:
     DocumentProjects(Document& doc, SampleHost* samples, AppContext& context)
@@ -254,14 +253,34 @@ public:
 
     void savePackage(const std::string& name, std::function<void(bool, std::string)> done) override
     {
-        const auto roots = sampleRoots();
-        const auto r = domain::packages::savePackage(
-            doc_.bus().project(), name, doc_.projectsDir(),
-            [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); },
-            doc_.bundle());
-        if (! r)
-            return done(false, r.error().message);
-        done(true, stockSaveMessage(r.value()));
+        if (auto why = fileBusy(); ! why.empty())
+            return done(false, std::move(why));
+        if (samples_ != nullptr)
+            doc_.setFileEditInProgress(true);
+        auto pack = [name, folder = doc_.projectsDir(), bundle = doc_.bundle(), roots = sampleRoots()](
+                        const model::Project& project) {
+            return domain::packages::savePackage(
+                project, name, folder,
+                [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); },
+                bundle);
+        };
+        auto report = [done = std::move(done)](const base::Result<domain::packages::Saved>& result) {
+            done(result.ok(), result ? stockSaveMessage(result.value()) : result.error().message);
+        };
+        if (samples_ == nullptr)
+            return report(pack(doc_.bus().project()));
+        auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
+        auto result = std::make_shared<std::optional<base::Result<domain::packages::Saved>>>();
+        samples_->workers().run([pack = std::move(pack), snapshot, result] { result->emplace(pack(*snapshot)); },
+                                [weak = weak_from_this(), result, report = std::move(report)] {
+                                    if (const auto self = weak.lock())
+                                    {
+                                        self->doc_.setFileEditInProgress(false);
+                                        if (**result)
+                                            ++self->revision_;
+                                        report(**result);
+                                    }
+                                });
     }
 
     std::string sceneExportName(int scene) const override
@@ -333,8 +352,8 @@ public:
 
     bool remove(const ProjectEntry& entry, std::string& error) override
     {
-        if (doc_.saving())
-            return fail(error, "Wait for SAVE to finish");
+        if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
         const fs::path path = pathOf(entry);
         if (! doc_.bundle().empty() && path == doc_.bundle())
             return fail(error, "The open project cannot be deleted");
@@ -344,8 +363,8 @@ public:
     }
     bool rename(const ProjectEntry& entry, const std::string& name, std::string& error) override
     {
-        if (doc_.saving())
-            return fail(error, "Wait for SAVE to finish");
+        if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
         const fs::path path = pathOf(entry);
         const auto r = pj::rename(path, name);
         if (! r)
@@ -357,8 +376,8 @@ public:
     }
     bool duplicate(const ProjectEntry& entry, std::string& error) override
     {
-        if (doc_.saving())
-            return fail(error, "Wait for SAVE to finish");
+        if (auto why = fileBusy(); ! why.empty())
+            return fail(error, std::move(why));
         const auto r = pj::duplicate(pathOf(entry));
         ++revision_;
         return r ? true : fail(error, r.error().message);
@@ -739,9 +758,20 @@ private:
         return domain::libraryFiles::missingSamples(doc_.bus().project(), roots);
     }
 
+    // A package worker can still be reading the bundle and its samples. Do not move them or wait on SAVE
+    // from the UI thread while the progress popup is opening.
+    std::string fileBusy() const
+    {
+        if (doc_.fileEditInProgress())
+            return "A file operation is still in progress";
+        return doc_.saving() ? "Wait for SAVE to finish" : "";
+    }
+
     // Why the open project may not be replaced now ("" = it may; AppContext::projectChangeBlocked).
     std::string blocked() const
     {
+        if (doc_.fileEditInProgress())
+            return "A file operation is still in progress";
         return context_.projectChangeBlocked ? context_.projectChangeBlocked() : std::string();
     }
     // The scene the screens show (the context bar's), else the project's stored one.
@@ -762,7 +792,7 @@ private:
 
 struct ProjectState
 {
-    std::unique_ptr<DocumentProjects> source;
+    std::shared_ptr<DocumentProjects> source;
     gui::screens::ProjectView view;
 };
 } // namespace
@@ -772,7 +802,7 @@ void registerProjectViews(UiRouter& router, AppContext& context)
     if (context.document == nullptr)
         return;
     auto state = std::make_shared<ProjectState>();
-    state->source = std::make_unique<DocumentProjects>(*context.document, context.samples, context);
+    state->source = std::make_shared<DocumentProjects>(*context.document, context.samples, context);
     state->view.source = state->source.get();
     router.addView("project", [state] { return static_cast<const void*>(&state->view); });
 }

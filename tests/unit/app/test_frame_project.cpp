@@ -1,6 +1,7 @@
 // PROJECT / OPEN / DELETE through the router's "project" view over a real app::Document: create, save, save as,
 // list, open, rename (the open project follows), duplicate, delete (not the open one), name validation.
 #include "app/Document.h"
+#include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
@@ -272,6 +273,70 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(doc.bus().undo());
     CHECK(doc.bus().project().scenes[2].name.empty());
     CHECK(doc.bus().project().scenes[0].name == "Intro");
+}
+
+TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refuses a second save")
+{
+    const auto dir = scratch("package-background");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir / "Samples", [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+
+    auto project = model::newProject();
+    project->settings.tempo = 99.0;
+    doc.bus().replaceProject(std::move(project));
+    const auto revision = src.revision();
+    bool finished = false, ok = false;
+    src.savePackage("Background", [&](bool success, std::string) {
+        finished = true;
+        ok = success;
+    });
+    CHECK_FALSE(finished);
+    CHECK(doc.fileEditInProgress());
+    std::string duplicateError;
+    src.savePackage("Background", [&](bool success, std::string message) {
+        CHECK_FALSE(success);
+        duplicateError = std::move(message);
+    });
+    CHECK(duplicateError == "A file operation is still in progress");
+
+    gui::screens::ProjectEntry other;
+    other.name = "Other";
+    std::string why;
+    CHECK_FALSE(src.rename(other, "Moved", why));
+    CHECK(why == duplicateError);
+    why.clear();
+    CHECK_FALSE(src.duplicate(other, why));
+    CHECK(why == duplicateError);
+    why.clear();
+    CHECK_FALSE(src.remove(other, why));
+    CHECK(why == duplicateError);
+
+    project = model::newProject();
+    project->settings.tempo = 111.0;
+    doc.bus().replaceProject(std::move(project));
+    samples.workers().drain();
+    REQUIRE(finished);
+    REQUIRE(ok);
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(src.revision() > revision);
+    const auto entries = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(entries.size() == 1);
+    REQUIRE(entries.front().name == "Background");
+    bool opened = false;
+    src.open(entries.front(), {}, [&](bool success, std::string, std::vector<std::string>) { opened = success; });
+    REQUIRE(opened);
+    CHECK(doc.bus().project().settings.tempo == 99.0);
 }
 
 TEST_CASE("Frame area: stock export warns about extended bars in the exported scenes")

@@ -24,6 +24,7 @@ public:
     void cancel() override; // only when cancellable
 
     void set(float fraction, std::string_view detail = {});
+    void setIndeterminate() noexcept { indeterminate_ = true; }
     void done() noexcept { closed = true; }
     float fraction() const noexcept { return fraction_; }
 
@@ -32,5 +33,6 @@ public:
 private:
     ProgressRequest req_;
     float fraction_ = 0;
+    bool indeterminate_ = false;
 };
 } // namespace gui
