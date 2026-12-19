@@ -85,6 +85,23 @@ TEST_CASE("Frame area: ARRANGER commands and view")
     CHECK_FALSE(r.cmd("arranger.start", 0)); // no rows, no engine
 }
 
+TEST_CASE("Frame area: COPY CURRENT SCENE TO is undoable and leaves the clipboard alone")
+{
+    Rig r;
+    auto project = model::newProject();
+    project->scenes[1].patterns[0].cells[3][0].trig = model::Trig::Full;
+    project->scenes[2].patterns[0].cells[5][7].trig = model::Trig::Full;
+    r.bus.replaceProject(std::move(project));
+    REQUIRE(r.cmd("pattern.copy", 2, 0));
+    REQUIRE(r.cmd("scene.copyTo", 1, 2));
+    CHECK(r.p().scenes[2] == r.p().scenes[1]);
+    CHECK(r.view<gui::screens::SceneManagerView>("sceneManager").clipboard.kind ==
+          gui::screens::SceneClipboard::Kind::Pattern);
+    CHECK_FALSE(r.cmd("scene.copyTo", 1, 1));
+    REQUIRE(r.cmd("edit.undo"));
+    CHECK(r.p().scenes[2].patterns[0].cells[5][7].trig == model::Trig::Full);
+}
+
 TEST_CASE("Frame area: SCENE MANAGER commands and view")
 {
     Rig r;

@@ -114,6 +114,8 @@ private:
     bool withSequence_ = false;
 };
 
+// Copy directly into the undo command, leaving the user's clipboard untouched.
+std::unique_ptr<edit::Command> copySceneTo(const model::Project&, int from, int to);
 std::unique_ptr<edit::Command> swapScenes(const model::Project&, int a, int b);
 std::unique_ptr<edit::Command> swapPatterns(const model::Project&, int sceneA, int patternA, int sceneB, int patternB);
 // TRACK SETTING's swap (v1 EDT-002 with sequences): tracks `a` and `b` of `scene` exchange their whole settings and

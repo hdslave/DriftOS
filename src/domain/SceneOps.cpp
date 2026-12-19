@@ -1148,15 +1148,30 @@ bool Clipboard::copyTrack(const Project& p, int scene, int track, bool withSeque
     return true;
 }
 
-std::unique_ptr<edit::Command> Clipboard::pasteScene(const Project& p, int scene) const
+namespace
 {
-    if (kind_ != Kind::Scene || ! sceneOk(scene) || *scene_ == p.scenes[at(scene)])
+std::unique_ptr<edit::Command> replaceScene(const Project& p, int scene, const Scene& source, std::string_view label)
+{
+    if (! sceneOk(scene) || source == p.scenes[at(scene)])
         return nullptr;
-    for (const auto& t : scene_->tracks)
+    for (const auto& t : source.tracks)
         if (! samplesKnown(p, t))
             return nullptr;
-    return edit::makeSceneExchange("PASTE SCENE", edit::sceneSlot(sceneIx(scene)), p.scenes[at(scene)],
-                                   std::make_unique<Scene>(*scene_));
+    return edit::makeSceneExchange(label, edit::sceneSlot(sceneIx(scene)), p.scenes[at(scene)],
+                                   std::make_unique<Scene>(source));
+}
+} // namespace
+
+std::unique_ptr<edit::Command> Clipboard::pasteScene(const Project& p, int scene) const
+{
+    return kind_ == Kind::Scene ? replaceScene(p, scene, *scene_, "PASTE SCENE") : nullptr;
+}
+
+std::unique_ptr<edit::Command> copySceneTo(const Project& p, int from, int to)
+{
+    if (from == to || ! sceneOk(from))
+        return nullptr;
+    return replaceScene(p, to, p.scenes[at(from)], "COPY SCENE");
 }
 
 std::unique_ptr<edit::Command> Clipboard::pastePattern(const Project& p, int scene, int pattern) const
