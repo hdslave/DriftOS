@@ -310,6 +310,18 @@ TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refu
     });
     CHECK(duplicateError == "A file operation is still in progress");
 
+    gui::screens::ProjectEntry other;
+    other.name = "Other";
+    std::string why;
+    CHECK_FALSE(src.rename(other, "Moved", why));
+    CHECK(why == duplicateError);
+    why.clear();
+    CHECK_FALSE(src.duplicate(other, why));
+    CHECK(why == duplicateError);
+    why.clear();
+    CHECK_FALSE(src.remove(other, why));
+    CHECK(why == duplicateError);
+
     project = model::newProject();
     project->settings.tempo = 111.0;
     doc.bus().replaceProject(std::move(project));
