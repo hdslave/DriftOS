@@ -122,7 +122,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   MASTER TEMPO, or keeps its existing RESAMPLE, MASTER TEMPO or TWO BAND mode. The project saves the correction
   for this track without writing a WAV or changing other pads. Moving the selection later leaves the track's
   source BPM alone. **AUTO BPM** returns to the file tempo or estimate. Use **PAD PLAYS SELECTION** to change
-  the playback range too.
+  the playback range too. On an empty pad, **BROWSE** turns on MASTER TEMPO for loops with both a bar count
+  and a valid BPM in the stock sidecar. Replacing an assigned sample keeps the pad's stretch mode.
+- **SAVE CHANGES** writes the selected audio to `Samples/Saved/<project>/` in the library. Edit the proposed name
+  (starting at `RE000000`) and choose **SAVE** to keep playing the original or **SAVE & REPLACE** to load the new
+  file. Temporary recordings and edit history stay in `Recordings/`.
 - **CHOP on a track** (SET SLICE on the stock unit) cuts the loaded sample in place, full screen, with nothing to export.
   Open it from PLAYBACK, SAMPLING/EDIT or SHIFT + SLICE. Tap a slice to select and hear it. The green **POSITION** bar
   stays where you touched, and knob 2 moves it: **ADD SLICE** cuts there, or on a slice's start at the playhead, else in
@@ -577,6 +581,11 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **MISSING SAMPLES** after OPEN lists a sample only when a SAMPLE track in one of the project's scenes plays it and
   its file is gone. Samples the project loaded once and has since replaced, and samples a THRU, MIDI, External Synth
   or PLUGIN track only names, are left out.
+- **Stock projects, packages and scenes** recognise mixed-case names on copied disks, including sample tempo
+  files. If the original sample path is missing and two files share the name, OPEN leaves the sample missing
+  instead of guessing. All nine stock retrigger speeds, including 1/16, 1/12 and 2/3 of a step, carry through
+  track settings and step locks. To recover speeds rounded or missed by an earlier import, reopen the original
+  stock file. Keep a separate save of any edits first.
 - **EMBER16 version 1 sidecars** are read beside stock projects and inside stock packages. Supported FX,
   modulation, key and MIDI extensions are restored from matching units after a stock edit.
 - **Delays**: in DIGITAL, turning TIME crossfades to the new time instead of fading the echo out and back in; a new

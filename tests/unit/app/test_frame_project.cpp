@@ -496,12 +496,12 @@ TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal 
         CHECK(fs::equivalent(fromInt->path, intDisk / "Samples" / "loop.wav"));
         CHECK(fs::equivalent(fromUsb->path, extDisk / "Samples" / "loop.wav"));
     }
-    fs::create_directories(extDisk / "Scenes");
+    fs::create_directories(extDisk / "SCENES");
     auto scene = sp::packTree(sp::exportTree(*model::newProject(), nullptr)->tree, "Clip", {}, 0);
     REQUIRE(scene);
     auto archive = sp::writePackage(scene.value());
     REQUIRE(archive);
-    REQUIRE(base::os::writeFileSynced((extDisk / "Scenes" / "Clip.SCN").string(), archive.value()));
+    REQUIRE(base::os::writeFileSynced((extDisk / "SCENES" / "Clip.SCN").string(), archive.value()));
     const auto scenes = rig.src->scenePacks();
     REQUIRE(scenes.size() == 1);
     CHECK(scenes[0].name == "Clip");

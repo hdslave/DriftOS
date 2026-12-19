@@ -467,10 +467,18 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                                 return;
                             }
                             domain::SampleLoad load;
-                            load.ref = part->host()->tracks().refFor(loaded.file, loaded);
+                            load.ref = part->host()->tracks().refFor(loaded.file, loaded, &part->sh.project());
                             load.frames = r.value() ? r.value()->frames : 0;
                             load.loopStart = loaded.loopStart;
                             load.resetSlices = slices;
+                            // Default a tagged loop to pitch-preserving sync on a fresh pad. A project or a
+                            // replacement on a configured pad keeps the musician's chosen stretch mode.
+                            const auto& current = part->sh.project().scenes[static_cast<std::size_t>(s.value())]
+                                                      .tracks[static_cast<std::size_t>(t.value())].playback;
+                            if (current.sample.empty() && current.stretch == model::StretchMode::Off &&
+                                loaded.sidecarBars > 0 && std::isfinite(loaded.sidecarBars) &&
+                                loaded.sidecarBpm >= 20 && loaded.sidecarBpm <= 300)
+                                load.stretch = model::StretchMode::MasterTempo;
                             domain::assignSample(part->sh.bus(), s.value(), t.value(), load);
                         });
     }

@@ -1,7 +1,7 @@
 // The sequencer's ratchets in the engine block (SEQ-030; ported from v1 engine/sequencer/perf/PerfStage), between
 // step 6 (Sequencer::collect) and the router.
 //
-//   values        per scene and track: RETRIGGER CNT 1–16 and RETRIGGER SPD 0–5 (seq.retriggerCount / Speed, set
+//   values        per scene and track: RETRIGGER CNT 1–16 and RETRIGGER SPD 0–8 (seq.retriggerCount / Speed, set
 //                 by the engine from the model); a step's RetriggerCount / RetriggerSpeed locks override them.
 //                 TRANSPOSE is not here: the router adds it to every Sequencer / Retrigger note (v2).
 //   process()     after the sequencer pushed this block's steps into the router, before router.process(): walks the

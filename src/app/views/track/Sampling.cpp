@@ -24,6 +24,7 @@
 //     a new project forgets the other takes (they are in Recordings/ already) and the live take.
 #include "app/views/track/TrackShared.h"
 
+#include "app/Document.h"
 #include "app/EngineHost.h"
 #include "app/ExtAudioHost.h"
 #include "app/SampleHost.h"
@@ -750,8 +751,6 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             sh.toast("Pad " + std::to_string(track + 1) + " plays the selection");
         return ok;
     }
-    // A file of the selection gets the BPM shown for it, as on the stock unit; one of the whole sample the sample's own.
-    double selectionTempo() const noexcept { return knownBpm > 0 ? selection.bpm : 0.0; }
     // The tempo beside a file this screen wrote, or no sidecar: one left by an earlier file of its name would speak for it.
     static void keepTempo(const fs::path& file, double bpm, std::int64_t frames, double rate)
     {
@@ -794,7 +793,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     return;
                 }
                 domain::SampleLoad load;
-                load.ref = part->sh.ctx.samples->tracks().refFor(info.file, info);
+                load.ref = part->sh.ctx.samples->tracks().refFor(info.file, info, &part->sh.project());
                 load.frames = r.value() ? r.value()->frames : 0;
                 load.resetSlices = resetSlices;
                 load.keepRegion = keepRegion;
@@ -855,6 +854,40 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         while (! out.empty() && (out.back() == ' ' || out.back() == '.'))
             out.pop_back();
         return out;
+    }
+
+    // Explicit SAVE CHANGES goes alongside stock saves. Temporary recordings and edit history stay separate.
+    fs::path savedSelections() const
+    {
+        const auto base = recordings();
+        if (base.empty() || sh.ctx.document == nullptr)
+            return base;
+        const auto project = safeName(sh.ctx.document->name());
+        return base.parent_path() / "Samples" / "Saved" / (project.empty() ? "Untitled" : project);
+    }
+
+    std::string proposedName;
+    const std::string* selectionName()
+    {
+        const auto folder = savedSelections();
+        if (folder.empty())
+            return nullptr;
+        std::error_code ec;
+        int next = 0;
+        for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
+        {
+            const auto name = it->path().stem().string();
+            if (name.size() != 8 || ! name.starts_with("RE") || name.find_first_not_of("0123456789", 2) != std::string::npos)
+                continue;
+            int number = 0;
+            for (std::size_t i = 2; i < name.size(); ++i)
+                number = number * 10 + (name[i] - '0');
+            next = std::max(next, number + 1);
+        }
+        char name[24];
+        std::snprintf(name, sizeof name, "RE%06d", next);
+        proposedName = name;
+        return &proposedName;
     }
 
     static fs::path freeFile(const fs::path& dir, const std::string& stem)
@@ -949,7 +982,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                         {
                             auto& tracks = owner->sh.ctx.samples->tracks();
                             domain::SampleLoad load;
-                            load.ref = tracks.refFor(file, info);
+                            load.ref = tracks.refFor(file, info, &owner->sh.project());
                             load.frames = loaded.value()->frames;
                             load.resetSlices = false;
                             load.keepRegion = true;
@@ -1042,7 +1075,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             const auto wanted = safeName(name);
             if (wanted.empty())
                 return false;
-            const auto file = freeFile(dir, wanted);
+            const auto file = freeFile(savedSelections(), wanted);
             const bool ok = writeWav(file, b->sampleRate, channels, length, [&](std::int64_t at, int n, float* l, float* r) {
                 dsp::readFrames(*b, 0, start + at, n, l);
                 dsp::readFrames(*b, channels > 1 ? 1 : 0, start + at, n, r);
@@ -1054,10 +1087,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 return false;
             }
             std::erase_if(takes, [&](const Take& t) { return t.scene == scene && t.track == track; }); // now saved
-            keepTempo(file, selectionTempo(), length, b->sampleRate);
+            // A change of selection after BAR must not retime the saved audio.
+            keepTempo(file, knownBpm, length, b->sampleRate);
             if (replace)
                 assignFile(scene, track, file, true, false);
-            sh.toast("Saved to Recordings/");
+            sh.toast("Saved " + file.filename().string());
             return true;
         }
         // NORMALIZE: leave 0.1 dB of headroom; FADE IN / OUT: a linear ramp over the selection; SILENCE: the selection
@@ -1214,7 +1248,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const auto file = freeFile(dir, (name.empty() ? "SAMPLE" : name) + std::string(reverse ? " REVERSE" : " TRIM"));
         const auto generation = sh.bus().generation();
         const auto frames = sample->frames;
-        const double bpm = op == Edit::Trim ? selectionTempo() : knownBpm; // AUTO TRIM's ends are not the selection's
+        const double bpm = knownBpm;
         auto written = std::make_shared<bool>(false);
         editing = true;
         sh.ctx.samples->workers().run(
@@ -1264,7 +1298,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                         if (loaded && owner->canApplyFileEdit(scene, track, generation, playback))
                         {
                             domain::SampleLoad load;
-                            load.ref = owner->sh.ctx.samples->tracks().refFor(file, info);
+                            load.ref = owner->sh.ctx.samples->tracks().refFor(file, info, &owner->sh.project());
                             load.frames = loaded.value()->frames;
                             load.keepRegion = reverse;
                             if (reverse)
@@ -1466,7 +1500,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                                 part->liveSample == original && part->plays(scene.value(), track.value(), original))
                             {
                                 domain::SampleLoad load;
-                                load.ref = part->sh.ctx.samples->tracks().refFor(file, info);
+                                load.ref = part->sh.ctx.samples->tracks().refFor(file, info, &part->sh.project());
                                 load.frames = loaded.value()->frames;
                                 load.keepRegion = true;
                                 const domain::TrackSampleLoad item {track.value(), load, {}};
@@ -1709,6 +1743,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 void registerSampling(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SamplingPart>(sh);
+    r.addView("sampling.saveName", [part] { return static_cast<const void*>(part->selectionName()); });
     r.addView("sampling", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double) {
         part->frame();
@@ -1876,6 +1911,7 @@ void registerSampling(UiRouter& r, Shared& sh)
         return true;
     });
     r.addCommand("live.nudge", [part](const gui::UiCommand& c) {
+        // A direct position is a complete edit. Only successive knob ticks form a gesture.
         part->nudgeLive(c.a, edit::Coalesce::No);
         return true;
     });

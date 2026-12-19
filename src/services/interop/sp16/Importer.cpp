@@ -603,11 +603,13 @@ void mapTrack(Ctx& c, const ir::Track& t, model::Track& out, model::Project& pro
             const auto i = asInt(*v);
             if (const auto r = i ? packedRatio(*i) : std::nullopt)
             {
-                // (1, n): 1/n of a step (observed 1/4 by default).
-                constexpr int kDenominators[] = {8, 6, 4, 3, 2, 1};
-                const auto it = std::find(std::begin(kDenominators), std::end(kDenominators), r->second);
-                if (r->first == 1 && it != std::end(kDenominators))
-                    out.seq.retriggerSpeed = static_cast<int>(it - std::begin(kDenominators));
+                const auto* begin = base::retrig::kRates;
+                const auto* end = begin + (c.layout.legacyRetrig ? 6 : base::retrig::kCount);
+                const auto* rate = std::find_if(begin, end, [&](base::retrig::Rate x) {
+                    return x.numerator == r->first && x.denominator == r->second;
+                });
+                if (rate != end)
+                    out.seq.retriggerSpeed = static_cast<int>(rate - begin);
                 else
                     c.lost(p + "retriggerSpeed", describe(*v), "unknown step fraction", As);
             }
@@ -941,7 +943,8 @@ void mapPattern(Ctx& c, const ir::Pattern& in, model::Pattern& out, const model:
                             value = v;
                             if (c.layout.sequencer == StockSequencerLayout::Stock)
                             {
-                                const int rate = kRetrigFromStock[std::clamp(w.value22, 0, 8)];
+                                const auto* rates = c.layout.legacyRetrig ? kLegacyRetrigFromStock : kRetrigFromStock;
+                                const int rate = rates[std::clamp(w.value22, 0, base::retrig::kCount - 1)];
                                 value = rate;
                                 if (kRetrigToStock[rate] != w.value22)
                                     ++tally.approximatedRates;

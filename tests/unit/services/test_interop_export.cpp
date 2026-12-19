@@ -799,6 +799,46 @@ TEST_CASE("stock mixer locks: a SAMPLE track's slot 13 is VOLUME, 14 PAN, 15 SEN
     sameWords(exportOf(*imported, &stock).tree);
 }
 
+TEST_CASE("stock sequence timing preserves all packed retrigger fractions through editing", "[interop][sequence]")
+{
+    constexpr int packed[] = {65544, 65542, 65540, 65539, 65538, 65537, 65552, 65548, 131075};
+    Node scene {"SceneData0", {}, {}};
+    for (int i = 0; i < 9; ++i)
+        scene.children.push_back({"TrackData" + std::to_string(i), {},
+                                  {{"SequencerData", {{"retriggerSpeed", Var::ofInt(packed[i])}}, {}}}});
+    const Node stock {"ProjectData", {{"versionNo", Var::ofInt(3)}}, {scene}};
+    auto imported = importTree(stock);
+    REQUIRE(imported);
+    CHECK(imported->report.count(Severity::Lost) == 0);
+    auto& p = *imported->project;
+
+    // Earlier sidecars signed the six-rate reading. Restore the extras without replacing the exact rates.
+    const StockProjectLayout legacy {.legacyRetrig = true};
+    auto previous = importTree(stock, {.layout = legacy});
+    REQUIRE(previous);
+    previous->project->settings.masterKey = 9;
+    const auto extra = makeProjectSidecar(*previous->project, stock, -1, legacy);
+    REQUIRE(extra);
+    auto decoded = services::store::cbor::decode(extra.value());
+    REQUIRE(decoded);
+    decoded->set("allRetrigRates", services::store::cbor::Value(false));
+    const auto restored = restoreProjectSidecar(services::store::cbor::encode(decoded.value()), stock, p);
+    REQUIRE(restored);
+    CHECK_FALSE(restored->legacyRetrig);
+    CHECK(p.settings.masterKey == 9);
+
+    for (std::size_t i = 0; i < std::size(packed); ++i)
+    {
+        auto& index = p.scenes[0].tracks[i].seq.retriggerSpeed;
+        CHECK(index == static_cast<int>(i));
+        index = (index + 1) % 9;
+    }
+    const auto edited = exportOf(p, &stock);
+    const auto roundTrip = importOf(edited.tree);
+    for (std::size_t i = 0; i < std::size(packed); ++i)
+        CHECK(roundTrip->scenes[0].tracks[i].seq.retriggerSpeed == static_cast<int>((i + 1) % 9));
+}
+
 TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[services][interop][sequence]")
 {
     std::vector records(kStepCount * kTrackCount, StepRecord::emptyRecord());
@@ -827,7 +867,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(scene.tracks[1].type == model::TrackType::Midi);
     REQUIRE(scene.tracks[2].type == model::TrackType::As1);
 
-    constexpr int nativeRates[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
+    constexpr int nativeRates[] = {6, 7, 0, 1, 2, 3, 4, 8, 5};
     for (int track = 0; track < 3; ++track)
         for (int step = 0; step < 9; ++step)
         {
@@ -899,7 +939,7 @@ TEST_CASE("stock sequence timing converts on sample, MIDI and AS-1 tracks", "[se
     REQUIRE(preserved.lock(0, 2, LockSlot::RetriggerCount));
     CHECK(preserved.lock(0, 2, LockSlot::RetriggerCount)->value == 4);
     REQUIRE(preserved.lock(7, 2, LockSlot::RetriggerSpeed));
-    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 4);
+    CHECK(preserved.lock(7, 2, LockSlot::RetriggerSpeed)->value == 8);
 
     // This importer reads the unit's own values: an even one over an odd word is an edit, written as it is.
     REQUIRE(project->origin.importer >= kStockOffsetImporterVersion);

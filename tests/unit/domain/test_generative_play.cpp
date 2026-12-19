@@ -390,7 +390,7 @@ TEST_CASE("GENERATE keeps the step's own repeat count ahead of BURST and track d
 TEST_CASE("GENERATE uses step speed, length, offset and locks for the full retrigger train", "[domain][generative]")
 {
     using model::LockSlot;
-    const int speed = GENERATE(0, 1, 2, 3, 4, 5);
+    const int speed = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8);
     const bool fast = GENERATE(false, true);
     edit::CommandBus bus;
     auto& scene = const_cast<model::Project&>(bus.project()).scenes[0];
@@ -438,7 +438,7 @@ TEST_CASE("GENERATE uses step speed, length, offset and locks for the full retri
         REQUIRE(ons.size() == 16);
         REQUIRE(offs.size() == ons.size());
         CHECK(r.seq.pendingOffs() == 0);
-        constexpr int divisors[] = {8, 6, 4, 3, 2, 1};
+        constexpr double divisors[] = {8, 6, 4, 3, 2, 1, 16, 12, 1.5};
         const auto frame = [&](std::size_t k)
         { return frameOf(0.0625) + std::llround(static_cast<double>(k) * 5512.5 / divisors[speed]); };
         for (std::size_t k = 0; k < ons.size(); ++k)

@@ -329,6 +329,11 @@ TEST_CASE("snapshot.sampling_edit: the actions, CHOP and back, even with a take 
     e.fx.values.set("playback.length", e.fx.shell->state().trackScope(1), static_cast<float>(kFrames));
     e.action(5); // PAD PLAYS SELECTION: it does already
     CHECK(e.sent.empty());
+    const auto scope = e.fx.shell->state().trackScope(1);
+    e.fx.values.set("playback.loop", scope, 1);
+    e.fx.values.set("playback.loopStart", scope, 700);
+    e.action(5); // same outer bounds but the loop starts late
+    CHECK(e.sent == std::vector<std::string> {"sampling.usePlayback 0 0 0"});
     e.drag(536, 936);
     e.sent.clear();
     e.action(4);
@@ -342,6 +347,8 @@ TEST_CASE("snapshot.sampling_edit: the actions, CHOP and back, even with a take 
     CHECK_FALSE(e.fx.shell->popupOpen());
 
     e.session.unsaved = 1;
+    e.fx.settle();
+    CHECK(e.drew("RECORDED TEMP."));
     e.action(2);
     e.fx.settle();
     CHECK(e.fx.shell->current().id == "track.playback.setSlice");

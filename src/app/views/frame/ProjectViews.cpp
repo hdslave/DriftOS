@@ -293,9 +293,9 @@ public:
         for (const auto& volume : stockVolumes())
             for (const auto& root : sp::stockDiskRoots(volume.mountPoint))
             {
-                const auto folder = root / "Scenes";
+                const auto folder = sp::stockChild(root / "Scenes");
                 std::error_code ec;
-                if (! listed.insert(folder).second || fs::is_symlink(folder, ec))
+                if (folder.empty() || ! listed.insert(folder).second || fs::is_symlink(folder, ec))
                     continue;
                 for (auto& entry : filesIn(folder, sp::kScenePackExtension, now))
                 {

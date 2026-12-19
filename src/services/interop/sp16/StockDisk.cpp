@@ -100,6 +100,74 @@ bool isProjectFile(const std::string& name)
 }
 } // namespace
 
+fs::path stockChild(const fs::path& path)
+{
+    std::error_code ec;
+    if (fs::exists(path, ec))
+        return path;
+    const auto wanted = path.filename().string();
+    if (! safeComponent(wanted))
+        return {};
+    const auto parent = path.has_parent_path() ? path.parent_path() : fs::path(".");
+    fs::path found;
+    for (fs::directory_iterator it(parent, ec), end; ! ec && it != end; it.increment(ec))
+        if (iequals(it->path().filename().string(), wanted))
+        {
+            if (! found.empty())
+                return {};
+            found = it->path();
+        }
+    return ec ? fs::path {} : found;
+}
+
+fs::path sampleSidecar(const fs::path& audio)
+{
+    const fs::path exact = audio.string() + ".dat";
+    std::error_code ec;
+    auto regular = [&](const fs::path& file) { return fs::is_regular_file(fs::symlink_status(file, ec)); };
+    if (regular(exact))
+        return exact;
+
+    // A folder of untagged samples should cost one directory walk, not one per pad.
+    // Only cache alternate spellings, for the current folder on this worker.
+    struct Adjuncts
+    {
+        fs::path folder;
+        fs::file_time_type modified {};
+        std::map<std::string, fs::path> names;
+    };
+    thread_local Adjuncts cache;
+    const auto folder = audio.has_parent_path() ? audio.parent_path() : fs::path(".");
+    const auto modified = fs::last_write_time(folder, ec);
+    if (ec)
+        return {};
+    if (folder != cache.folder || modified != cache.modified)
+    {
+        cache = {};
+        for (fs::directory_iterator it(folder, ec), end; ! ec && it != end; it.increment(ec))
+        {
+            const auto& p = it->path();
+            if (! iequals(p.extension().string(), ".dat"))
+                continue;
+            const auto name = lower(p.filename().string());
+            if (cache.names.size() >= 4096)
+            {
+                cache = {};
+                const auto match = stockChild(exact);
+                return regular(match) ? match : fs::path {};
+            }
+            if (auto [pos, added] = cache.names.emplace(name, p); ! added)
+                pos->second.clear();
+        }
+        if (ec)
+            return {};
+        cache.folder = folder;
+        cache.modified = modified;
+    }
+    const auto hit = cache.names.find(lower(exact.filename().string()));
+    return hit != cache.names.end() && regular(hit->second) ? hit->second : fs::path {};
+}
+
 Result<WavDat> parseWavDat(std::span<const std::byte> bytes)
 {
     if (bytes.size() > kMaxWavDatBytes)
@@ -356,12 +424,23 @@ std::optional<StockSample> StockDisk::locate(const std::string& url, MigrationRe
     {
         for (const auto d : dirs)
         {
-            fs::path f = root;
-            for (const auto& c : split(d))
-                f /= c;
-            f /= rest;
+            const auto relative = fs::path(d) / rest;
+            fs::path f = root / relative;
             if (! isFile(f))
-                continue;
+            {
+                f = root;
+                for (const auto& component : relative)
+                {
+                    f = stockChild(f / component);
+                    if (f.empty() || ! within(canonicalOr(f), canonicalOr(root)))
+                    {
+                        f.clear();
+                        break;
+                    }
+                }
+                if (f.empty() || ! isFile(f))
+                    continue;
+            }
             if (! within(canonicalOr(f), canonicalOr(root)))
             {
                 report.add(Severity::Lost, where, f.generic_string(), "", "a link that leaves the disk (refused)",
@@ -379,6 +458,11 @@ std::optional<StockSample> StockDisk::locate(const std::string& url, MigrationRe
         buildIndex();
         if (const auto it = index_.find(lower(rest.filename().string())); it != index_.end())
         {
+            if (it->second.empty())
+            {
+                report.add(Severity::Lost, where, url, "", "ambiguous file name, left missing", Evidence::Assumed);
+                return std::nullopt;
+            }
             hit = StockSample {it->second, true, std::nullopt};
             report.add(Severity::Approx, where, "string \"" + url + "\"", it->second.generic_string(),
                        "found by file name only", Evidence::Assumed);
@@ -387,8 +471,7 @@ std::optional<StockSample> StockDisk::locate(const std::string& url, MigrationRe
     if (! hit)
         return std::nullopt;
 
-    const auto dat = fs::path(hit->file.string() + ".dat");
-    if (isFile(dat))
+    if (const auto dat = sampleSidecar(hit->file); ! dat.empty())
     {
         auto bytes = base::os::readFile(dat.string(), kMaxWavDatBytes + 1);
         auto parsed = bytes ? parseWavDat(bytes.value()) : Result<WavDat>(bytes.error());
@@ -471,7 +554,8 @@ void StockDisk::buildIndex()
         }
         std::sort(list.begin(), list.end());
         for (const auto& f : list)
-            index_.emplace(lower(f.filename().string()), f); // keeps the first of a name
+            if (auto [pos, added] = index_.emplace(lower(f.filename().string()), f); ! added && pos->second != f)
+                pos->second.clear(); // two recordings with this leaf: require the original path
         if (files > options_.indexMaxFiles)
             break;
     }

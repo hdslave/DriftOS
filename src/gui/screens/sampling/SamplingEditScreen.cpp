@@ -198,6 +198,7 @@ public:
     {
         const float length = param("playback.length"); // the values are floats: compared as such, long samples round
         return param("playback.start") == static_cast<float>(m.start) &&
+               (param("playback.loop") == 0.0f || param("playback.loopStart") == static_cast<float>(m.start)) &&
                (length > 0 ? std::min(length, static_cast<float>(m.frames - m.start)) : static_cast<float>(m.frames - m.start)) ==
                    static_cast<float>(m.end - m.start);
     }
@@ -214,12 +215,16 @@ public:
         const auto measure = [&](TextStyleId st, std::string_view t) {
             return ctx.measure ? ctx.measure(st, t) : 8.0f * static_cast<float>(t.size());
         };
-        const float captionW = measure(TextStyleId::Caption, "SELECTION"), textW = measure(TextStyleId::BodyStrong, text);
+        const auto* view = settings_.view();
+        const bool temporary = view != nullptr && (view->unsaved & (1u << track())) != 0;
+        const auto caption = temporary ? "RECORDED TEMP." : "SELECTION";
+        const float captionW = measure(TextStyleId::Caption, caption), textW = measure(TextStyleId::BodyStrong, text);
         selRect_ = {kHeader.x, kHeader.y + 2, 12 + captionW + 10 + textW + 34, 32};
         const float cy = selRect_.y + 16;
         dl.fill(selRect_, p.surface2, tk::radiusS);
         dl.stroke(selRect_, p.borderStrong, 1, tk::radiusS);
-        dl.text(selRect_.x + 12, CapMid {cy}, Align::Left, TextStyleId::Caption, p.text3, "SELECTION");
+        dl.text(selRect_.x + 12, CapMid {cy}, Align::Left, TextStyleId::Caption,
+                temporary ? p.warn : p.text3, caption);
         dl.text(selRect_.x + 22 + captionW, CapMid {cy}, Align::Left, TextStyleId::BodyStrong, p.text1, text);
         glyph::draw(dl, glyph::Kind::ChevronDown, selRect_.right() - 26, cy - 8, tk::sizeIconS, p.text2);
     }
