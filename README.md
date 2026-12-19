@@ -379,7 +379,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   setting is kept on the machine, and the slices' saved colors stay in the project.
 - **AUTO** in CHOP detects transients from the current first slice to the end. Confirm the proposed grid
   to replace it and remap slice step locks as one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
-  selection and **REVERSE SELECTION** renders it backwards to a new file.
+  selection and **REVERSE SELECTION** renders it backwards to a new file. Every edit in EDIT keeps the sample's
+  resolution: a 24-bit or float sample stays one.
 - **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
   pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
 - **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON, and REC takes the REC LENGTH that ends at the next PATTERN
