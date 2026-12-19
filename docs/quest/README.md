@@ -611,7 +611,7 @@ Once slices are on the steps, one button deals them again.
 - **Six or eight REPEAT rates.** REPEAT ZONES gives the touch strip the original four rates, six with triplets, or eight from 1/2 to 1/64.
 - **Pick a track without a sound.** With TRACK MODE at SILENT (UTILITY › PADS & STRIP), a pad in TRACK mode selects its track silently, and holding TRACK while you press a pad does the same from any pad mode.
 - **STOP BUTTON.** In UTILITY › PLAYBACK, choose what the first STOP press cuts. By default it stops the sequence, looping samples and the touch strip's REPEAT, while one-shots and effect tails ring on until the second press. Turn FIRST PRESS CUTS LOOPS or FIRST PRESS CUTS REPEAT off to keep either going, or FIRST PRESS CUTS ALL on to cut everything with one press.
-- **GATE PLAY and PAUSE.** Hold STOP and press PLAY to play from step 1 only while you hold PLAY, like a CDJ's CUE. Letting go cuts all the sound at once and returns to step 1. PLAY during playback pauses as on the stock unit: looping samples stop and wait for their next step or pad hit.
+- **GATE PLAY and PAUSE.** Hold STOP and press PLAY to play from step 1 only while you hold PLAY, like a CDJ's CUE. Letting go cuts all the sound at once and returns to step 1; a held XY FX stays on, and keeps on for the next cue if STOP stays held. PLAY during playback pauses as on the stock unit: looping samples stop and wait for their next step or pad hit.
 
 **Samples and files**
 

@@ -199,6 +199,73 @@ TEST_CASE("xyfx: second STOP fades a held effect and waits for a new touch", "[x
     CHECK(r.peak(1024) > 0.01f);
 }
 
+TEST_CASE("xyfx: GATE PLAY's release (HardStop(1)) leaves a held effect on; the second STOP still fades it",
+          "[xyfx][stop-tails][gate-play]")
+{
+    const int held = GENERATE(0, 1, 2); // HOLD latched, a finger still on the strip, a finger still on the XY pad
+    CAPTURE(held);
+    Rig r;
+    REQUIRE(r.b->transport(engine::TransportCmd::Play));
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    r.set(XyField::Hold, 1.0f);
+    r.set(XyField::Release, 2000.0f);
+    if (held == 2)
+    {
+        r.set(XyField::X, 0.6f); // a pad-down sends X / Y, then the contact
+        r.set(XyField::Y, 0.6f);
+        r.set(XyField::Touch, 1.0f);
+    }
+    else
+    {
+        r.set(XyField::Strip, 1.0f);
+        r.strip(80, true);
+    }
+    r.run(1024);
+    if (held == 0)
+        r.strip(80, false);
+    REQUIRE(r.e->xyFx().held());
+    REQUIRE(r.e->xyFx().engaged());
+
+    REQUIRE(r.b->transport(engine::TransportCmd::HardStop, 1.0));
+    r.run(1024);
+    CHECK_FALSE(r.e->transport().playing());
+    CHECK(r.e->xyFx().engaged());
+    CHECK(r.peak(1024) > 0.01f); // the sweep sounds on, for the next cue
+
+    REQUIRE(r.b->transport(engine::TransportCmd::HardStop)); // the second STOP
+    r.run(1024);
+    CHECK_FALSE(r.e->xyFx().engaged());
+    CHECK(r.run(1024) == 0.0f);
+}
+
+TEST_CASE("xyfx: GATE PLAY's release cuts an effect that is not held: a release ringing out, a knob's moment",
+          "[xyfx][stop-tails][gate-play]")
+{
+    const bool knob = GENERATE(false, true);
+    CAPTURE(knob);
+    Rig r;
+    REQUIRE(r.b->transport(engine::TransportCmd::Play));
+    r.set(XyField::Effect, static_cast<float>(engine::fxbank::xyIndexOf("NOISE SWEEP")));
+    r.set(XyField::Release, 2000.0f); // HOLD off
+    if (knob)
+        r.set(XyField::Y, 0.8f); // no touch: it sounds for kNudgeSeconds
+    else
+    {
+        r.set(XyField::Strip, 1.0f);
+        r.strip(80, true);
+        r.run(1024);
+        r.strip(80, false); // let go: it rings out over RELEASE
+    }
+    CHECK(r.run(1024) > 0.01f);
+    REQUIRE_FALSE(r.e->xyFx().held());
+    REQUIRE(r.e->xyFx().running());
+
+    REQUIRE(r.b->transport(engine::TransportCmd::HardStop, 1.0));
+    r.run(1024);
+    CHECK(r.run(1024) == 0.0f);
+    CHECK_FALSE(r.e->xyFx().running());
+}
+
 TEST_CASE("xyfx: a touch plays the effect on the master; released it fades back to the dry master", "[xyfx]")
 {
     Rig r;

@@ -86,7 +86,7 @@ public:
     double bpm() const noexcept { return transport_.bpm(); } // stored tempo (display); ctx.bpm is the effective one
     double effectiveBpm() const noexcept { return transport_.effectiveBpm(); } // the followed clock / nudge applied
     State state() const noexcept { return transport_.state(); }
-    // The second STOP (FX-036: it cuts every tail).
+    // The second STOP, or GATE PLAY's release (FX-036: it cuts every tail).
     bool hardStopThisBlock() const noexcept { return transport_.hardStopThisBlock(); }
     int startFrame() const noexcept { return transport_.startFrame(); }
     bool locatedThisBlock() const noexcept { return transport_.locatedThisBlock(); }

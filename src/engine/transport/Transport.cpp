@@ -25,6 +25,7 @@ void Transport::prepare(double sampleRate) noexcept
     state_ = State::Stopped;
     wasPlaying_ = false;
     stopPending_ = stopEdge_ = StopAction::None;
+    cueStopPending_ = cueStopEdge_ = false;
     locatedPending_ = locatedEdge_ = preCountBlock_ = false;
     restartPending_ = restartedEdge_ = armed_ = continuePending_ = false;
     startFrame_ = 0;
@@ -139,7 +140,14 @@ void Transport::command(const TransportCmd& c) noexcept
                 stopPending_ = StopAction::PauseLoops; // the PLAY key's pause: the engine fades the loops
             break;
         }
-        case TransportCmd::HardStop: command({TransportCmd::Stop, 2.0}); break;
+        case TransportCmd::HardStop:
+        {
+            // A second STOP earlier in this drain wins; an earlier release (two cues in one drain) does not.
+            const bool cue = v >= 0.5 && (stopPending_ != StopAction::All || cueStopPending_);
+            command({TransportCmd::Stop, 2.0});
+            cueStopPending_ = cue;
+            break;
+        }
         case TransportCmd::Stop:
         {
             const int kind = v < 0.5 ? 0 : (v < 1.5 ? 1 : 2);
@@ -156,7 +164,10 @@ void Transport::command(const TransportCmd& c) noexcept
             else
             {
                 if (kind == 2 || state_ == State::Stopped)
+                {
                     stopPending_ = StopAction::All;
+                    cueStopPending_ = false; // the second STOP (HardStop(1) sets it again after this)
+                }
                 else if (stopPending_ != StopAction::All)
                     stopPending_ = StopAction::Loops; // a pause's PauseLoops in the same drain becomes the STOP
                 stopAtZero();
@@ -197,6 +208,8 @@ void Transport::advance(BlockContext& ctx) noexcept
 {
     stopEdge_ = stopPending_;
     stopPending_ = StopAction::None;
+    cueStopEdge_ = cueStopPending_;
+    cueStopPending_ = false;
     locatedEdge_ = locatedPending_;
     locatedPending_ = false;
     startFrame_ = 0;

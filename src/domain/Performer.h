@@ -141,8 +141,9 @@ public:
     // STOP is held, and gateEnd for that PLAY's release. From Stopped, gateStart plays from step 1 at once (no
     // count-in, REC armed or not) and returns true; otherwise it does nothing and returns false, and the press is an
     // ordinary PLAY. gateEnd is the HardStop (back to step 1; every voice, FX tail, REPEAT and plug-in note is cut at
-    // once, so the cue ends sharply), also when the run stopped by itself while PLAY was held; it does nothing if
-    // another PLAY or STOP ended the gate, or the feed showed a run started elsewhere after such a stop.
+    // once, so the cue ends sharply; HardStop(1): a held XY effect stays on), also when the run stopped by itself
+    // while PLAY was held; it does nothing if another PLAY or STOP ended the gate, or the feed showed a run started
+    // elsewhere after such a stop.
     bool gateStart();
     void gateEnd();
     bool gating() const noexcept { return gating_; }

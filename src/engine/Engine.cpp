@@ -941,7 +941,10 @@ void Engine::stepTransport() noexcept
         ribbon_.stopRepeats();
         preview_.stop();
         fx_.silenceAndClear();
-        xyFx_.stop();
+        // GATE PLAY's release leaves a held XY effect on; one let go and still ringing out over RELEASE, or a knob's
+        // moment, is cut with the rest.
+        if (! transport_.transport().cueStopThisBlock() || ! xyFx_.held())
+            xyFx_.stop();
     }
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::Loops)
