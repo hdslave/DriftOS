@@ -34,6 +34,10 @@ void NoteRouter::prepare()
     retryMidiOffs_ = false;
     latch_.fill(kNoNote);
     numEvents_ = numApplied_ = 0;
+    performanceCount_ = 0;
+    changedPreview_ = false;
+    previewFrames_ = 0;
+    strum_.reset();
 }
 
 void NoteRouter::attach(TrackSinks* sinks, mix::Mixer* mixer) noexcept
@@ -471,6 +475,9 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
     if (field == TrackField::Type)
     {
         latch_[static_cast<std::size_t>(t)] = kNoNote;
+        if (preview_.track == t)
+            preview({});
+        strum_.cancel(t);
         sinks_->setType(t, ts.type);
     }
     else if (field == TrackField::Input)
@@ -495,6 +502,8 @@ void NoteRouter::setScene(int scene) noexcept
 {
     if ((scene & (kScenes - 1)) != scene_)
     {
+        preview({});
+        strum_.reset();
         pressuredMidi_ = 0;
         for (auto& held : heldMidi_)
             held.acceptsPressure = false; // still pair a late note-off with its original press
@@ -520,6 +529,11 @@ void NoteRouter::exchangeTracks(int scene, int a, int b, bool live) noexcept
     if (a == b)
         return;
     const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(b);
+    if (s == scene_)
+    {
+        strum_.cancel(a);
+        strum_.cancel(b);
+    }
     std::swap(settings_[s][a], settings_[s][b]);
     for (auto& g : groups_[static_cast<std::size_t>(s)])
         g = exchangeBits(g, a, b);
@@ -561,8 +575,78 @@ bool NoteRouter::muted(int t) const noexcept
     return mixer_ != nullptr && (((mixer_->audibleMask() >> t) & 1u) == 0 || mixer_->stepsMuted(t));
 }
 
-void NoteRouter::process(TouchArp* arp) noexcept
+int NoteRouter::strumFrames(int scene, const NoteEvent& e) const noexcept
 {
+    const auto type = settings(scene, e.track).type;
+    if (type == TrackType::Sample && e.gate && e.locks)
+    {
+        float ticks = 0.0f;
+        if (e.locks->get(static_cast<int>(model::LockSlot::Strum), ticks))
+            return attackDelay(static_cast<int>(std::lround(ticks)), 1, 2, rate_);
+    }
+    if (! attacks_ || ! isNoteTrack(type))
+        return 0;
+    const auto a = attacks_->attack(e, scene, type, 120.0);
+    if (! a.strum || std::count(a.keys.begin(), a.keys.end(), -1) >= base::kMidiNotesPerStep - 1)
+        return 0;
+    return attackDelay(a.strum, 1, 2, rate_);
+}
+
+// Coalesce rapid encoder edits at the block boundary. The release survives a
+// full producer queue. Only the current block borrows the preview lock storage.
+void NoteRouter::collectPreview(double bpm) noexcept
+{
+    if (previewFrames_ > 0 && (changedPreview_ || previewFrames_ <= kBlockFrames))
+    {
+        previewOff_.frame = static_cast<std::uint8_t>(changedPreview_ ? 0 : previewFrames_ - 1);
+        if (! push(previewOff_))
+            return;
+        previewFrames_ = 0;
+    }
+    if (changedPreview_)
+    {
+        const auto& p = preview_;
+        if (! p.count || p.count > p.pitches.size() || p.track >= kTracks || p.scene != scene_ ||
+            settings(scene_, p.track).type != p.type || p.type == TrackType::Thru)
+        {
+            changedPreview_ = false;
+            return;
+        }
+        previewLocks_ = {};
+        previewLocks_.values = previewValues_.data();
+        const auto lock = [this](model::LockSlot slot, float v) {
+            previewValues_[static_cast<std::size_t>(slot)] = v;
+            previewLocks_.set(static_cast<int>(slot));
+        };
+        for (std::size_t i = 0; i < p.pitches.size(); ++i)
+            lock(model::kNoteSlots[i], i < p.count ? static_cast<float>(p.pitches[i] - (i ? p.pitches[0] : 0)) : 0.0f);
+        lock(model::LockSlot::Strum, p.strum);
+        lock(model::LockSlot::MidiVelocity, p.velocity);
+        lock(model::LockSlot::MidiLength, p.length);
+        NoteEvent e;
+        e.track = p.track;
+        e.noteId = newNoteId();
+        e.source = NoteSource::Preview;
+        e.gate = true;
+        e.velocity = p.velocity;
+        e.locks = &previewLocks_;
+        if (! push(e))
+            return;
+        changedPreview_ = false;
+        previewOff_ = e;
+        previewOff_.locks = nullptr;
+        previewOff_.velocity = 0;
+        previewOff_.kind = NoteKind::Off;
+        previewFrames_ = static_cast<int>(rate_ * std::clamp(15.0 * static_cast<double>(p.length) / std::max(1.0, bpm), 0.25, 2.0))
+                         + attackDelay(p.strum, 1, p.count > 1 ? 2 : 1, rate_);
+    }
+    if (previewFrames_ > 0)
+        previewFrames_ -= kBlockFrames;
+}
+
+void NoteRouter::process(TouchArp* arp, double bpm) noexcept
+{
+    collectPreview(bpm);
     // Stable counting sort by frame into applied_ (≤ 64 events × 64 frames: O(n + 64), no compares).
     if (numEvents_ > 1)
     {
@@ -584,9 +668,21 @@ void NoteRouter::process(TouchArp* arp) noexcept
     chokedAt_.fill(-1);
     startedAt_.fill(-1);
     duckMask_ = 0;
+    performanceCount_ = 0;
+    std::size_t remaining = static_cast<std::size_t>(numEvents_);
+    const auto send = [this, &remaining](const NoteEvent& e) noexcept {
+        if (! e.chordMember)
+            --remaining;
+        if (e.chordMember && performanceCount_ >= performance_.size() - remaining)
+            return; // reserve room for every original event, particularly releases
+        performance_[performanceCount_++] = e;
+        if (sinks_ != nullptr && (e.kind != NoteKind::Pressure || e.pad < 0))
+            sinks_->push(e);
+    };
     for (int i = 0; i < numEvents_; ++i)
     {
         NoteEvent& e = applied_[static_cast<std::size_t>(i)];
+        strum_.until(e.frame, send);
         const int t = e.track & (kTracks - 1); // push() refused larger tracks
         const TrackSettings& ts = settings_[scene_][t];
         const bool step = e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger;
@@ -676,6 +772,7 @@ void NoteRouter::process(TouchArp* arp) noexcept
                 c.kind = NoteKind::Choke;
                 c.source = e.source;
                 c.frame = e.frame;
+                strum_.cancel(c.track);
                 sinks_->push(c);
                 latch_[u] = kNoNote;
                 chokedAt_[u] = static_cast<std::int8_t>(e.frame);
@@ -703,8 +800,14 @@ void NoteRouter::process(TouchArp* arp) noexcept
             duckMask_ = static_cast<std::uint16_t>(duckMask_ | 1u << t);
             duckFrame_[static_cast<std::size_t>(t)] = static_cast<std::int8_t>(e.frame);
         }
-        if (sinks_ != nullptr && (e.kind != NoteKind::Pressure || e.pad < 0))
-            sinks_->push(e);
+        if (e.kind == NoteKind::AllOff || e.kind == NoteKind::Choke)
+            strum_.cancel(t, e.kind == NoteKind::AllOff ? kNoNote : e.noteId);
+        if (e.kind == NoteKind::Off && e.noteId != kNoNote)
+            strum_.cancel(t, e.noteId);
+        auto output = e;
+        if (hit && attacks_ && isNoteTrack(ts.type))
+            strum_.begin(output, attacks_->attack(e, scene_, ts.type, bpm), rate_);
+        send(output);
         if (liveHits_ != nullptr && ! audition && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad
@@ -714,6 +817,8 @@ void NoteRouter::process(TouchArp* arp) noexcept
                  (e.source == NoteSource::Midi || e.source == NoteSource::Pad)) // a held key's or pad's length
             liveHits_->onLiveRelease(e);
     }
+    strum_.until(kBlockFrames, send);
+    strum_.advance(kBlockFrames);
     numApplied_ = numEvents_;
     numEvents_ = 0;
     if (retryMidiOffs_)

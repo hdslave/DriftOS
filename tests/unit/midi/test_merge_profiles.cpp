@@ -96,7 +96,7 @@ TEST_CASE("merge: incoming clock and transport are filtered while the unit sends
     CHECK(midi::mergePasses(0xB0, own));
 }
 
-TEST_CASE("profiles: generic MIDI is GM, four notes, CC1 7/1/2/10, CC2 71-76 at 0")
+TEST_CASE("profiles: generic MIDI is GM, eight notes, CC1 7/1/2/10, CC2 71-76 at 0")
 {
     const auto& p = midi::genericMidi();
     CHECK(p.note2to4);

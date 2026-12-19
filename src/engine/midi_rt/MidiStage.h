@@ -32,7 +32,7 @@
 //                       (a quarter's 1/16)
 //   step 8  processOut  (MidiOutGen.cpp) MIDI and AS-1 tracks — Appendix A.4: per On / Half of the router, the ACTIVE
 //                       PB / AT / CC values (EVERY TRIGGER, or ON CHANGE per port / channel / controller) then NOTE and
-//                       NOTE2–4 (AS-1: NOTE alone) with the LENGTH gate (locks of the step applied); a MOTION RECORD
+//                       NOTE2–8 (AS-1: NOTE alone) with the LENGTH gate (locks of the step applied); a MOTION RECORD
 //                       lane of one of those rows plays in its value's place and, between triggers, is sent when it
 //                       changes (laneOut: at most once per lane slot and kLiveCcIntervalS, the MIDI mixer's pace, only
 //                       for ACTIVE rows of unbypassed pages, never over the sounding note's step lock); BANK MSB / LSB /
@@ -54,6 +54,7 @@
 #include "engine/midi_rt/TxTrack.h"
 #include "engine/notes/NoteEvent.h"
 #include "engine/notes/PluginPlay.h"
+#include "engine/notes/Strum.h"
 #include "engine/mod/MotionPlayer.h"
 
 #include <array>
@@ -96,7 +97,7 @@ struct ScalePadHits
     model::TrackType trackType = model::TrackType::Sample;
 };
 
-class MidiStage final : public notes::PluginPlaySource
+class MidiStage final : public notes::PluginPlaySource, public notes::AttackSource
 {
 public:
     static constexpr double kRemoteSelectWaitS = 1.0; // a CC0 waits ≤ 1 s for its CC32 (v2)
@@ -141,20 +142,21 @@ public:
     void setTrack(int scene, int track, const TxTrack& t) noexcept;
     bool setTrackParam(int scene, int track, params::ParamId id, float value) noexcept;
     const TxTrack& track(int scene, int t) const noexcept;
-    // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–4 (AS-1: NOTE
+    // The notes one MIDI / AS-1 trigger plays (A.4): NOTE (its lock) + the event's semitones and NOTE2–8 (AS-1: NOTE
     // alone, −1 = none). Track VELOCITY OFF follows the trigger. A step locked to OFF has no notes. LENGTH is in
     // frames at `bpm`. Both direct out and the MIDI FX stage take these same notes.
     struct NotePlay
     {
-        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
+        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1, -1, -1, -1, -1};
         int velocity = 100;
         std::int64_t length = 0;
     };
     NotePlay notePlay(const notes::NoteEvent& e, int scene, double bpm) const noexcept;
-    // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE4 with the
+    // A PLUGIN track's trigger as its instrument plays it (notes::PluginPlaySource): the same NOTE … NOTE8 with the
     // step's locks, in the playing scene; a held MIDI IN key plays NOTE + its semitones alone, as on a MIDI track.
     // TRACK SETTING VELOCITY selects the trigger's own velocity or full strength before MIDI FX. The MIDI NOTE
     // velocity value and locks only apply to external instruments.
+    notes::Attack attack(const notes::NoteEvent&, int scene, model::TrackType, double bpm) const noexcept override;
     notes::PluginPlay pluginPlay(const notes::NoteEvent& on) const noexcept override;
     const ScalePadHits& scalePadHits() const noexcept { return scalePadHits_; }
 
@@ -322,7 +324,7 @@ private:
     std::uint16_t audibleNoteMask_ = 0; // unmuted MIDI / AS-1 tracks in the previous block
     struct PadOutput
     {
-        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1};
+        std::array<int, base::kMidiNotesPerStep> keys {-1, -1, -1, -1, -1, -1, -1, -1};
         std::uint32_t ports = 0;
         std::int32_t noteId = 0;
         int track = -1;
@@ -387,6 +389,8 @@ private:
         std::int32_t slot = -1;
     };
     std::array<std::array<LaneSent, mod::kMidiMotionRows>, base::kTracks> laneSent_ {};
+    std::int32_t activeAudition_ = 0;
+    int auditionTrack_ = -1;
     std::array<std::uint32_t, base::kTracks> laneValid_{}, lockedRows_{},
         stripRows_{}; // strip overrides to restore on lift
     std::int64_t nextLaneFrame_ = 0;

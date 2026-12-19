@@ -65,6 +65,7 @@ struct Shared
 };
 
 // Area parts (one file each under app/views/track/).
+void registerChords(UiRouter&, Shared&);
 void registerSequence(UiRouter&, Shared&);
 void registerEffects(UiRouter&, Shared&);
 void registerPluginFreeze(UiRouter&, Shared&);

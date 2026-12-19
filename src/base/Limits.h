@@ -23,7 +23,7 @@ inline constexpr int kLegacyInsertsPerTrack = 3; // fixed front-panel MIDI CC al
 inline constexpr int kInsertsPerTrack = 6;       // stable device addresses inside a track rack
 inline constexpr int kPads = 16;
 inline constexpr int kMidiChannels = 16;
-inline constexpr int kMidiNotesPerStep = 4;   // NOTE + NOTE2..4
+inline constexpr int kMidiNotesPerStep = 8;   // NOTE + NOTE2..8
 inline constexpr int kArrangerRows = 999;     // A: arranger rows
 
 inline constexpr double kEngineRate = 44100.0; // the engine's only sample rate (the codec domain)

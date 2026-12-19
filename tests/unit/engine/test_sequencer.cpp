@@ -1156,3 +1156,24 @@ TEST_CASE("CONDITION 1ST excludes the count-in and keeps a late last step on its
     CHECK(hits.front().frame == frameOf(4.0));
     CHECK(hits.back().frame == frameOf(6.0625));
 }
+
+TEST_CASE("A written sample chord keeps its gate open through the strum and releases by ID", "[seq][chord-mode]")
+{
+    Rig r;
+    auto p = pattern(16, 0, {0, 4});
+    p.setLock({0, 0, model::LockSlot::MidiNote, 48.0});
+    p.setLock({0, 0, model::LockSlot::Note2, 7.0});
+    p.setLock({0, 0, model::LockSlot::Strum, -40.0});
+    p.setLock({0, 0, model::LockSlot::MidiLength, 0.25});
+    r.setPattern(0, 0, p);
+    r.clock.play();
+    r.runUntilPpq(1.25);
+    const auto ons = r.of(NoteKind::On, 0);
+    const auto offs = r.of(NoteKind::Off, 0);
+    REQUIRE(ons.size() == 2);
+    REQUIRE(offs.size() == 1);
+    CHECK(ons[0].e.gate);
+    CHECK_FALSE(ons[1].e.gate);
+    CHECK(offs.front().e.noteId == ons[0].e.noteId);
+    CHECK(offs.front().frame == ons[0].frame + 8820 + frameOf(0.0625));
+}

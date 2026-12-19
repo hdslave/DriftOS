@@ -933,11 +933,13 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
     np->loops.rate[at(track)] = model::TrackRate::Sixteenth;
     if (passes > 1)
         keepPasses(*np, src, sc, target, track, length, passes, heard.swing, f.report);
-    constexpr std::array kNoteLocks {model::LockSlot::MidiNote, model::LockSlot::Note2, model::LockSlot::Note3,
-                                     model::LockSlot::Note4};
+    constexpr auto& kNoteLocks = model::kNoteSlots;
     for (auto& c : chords)
     {
-        std::sort(c.keys.begin(), c.keys.begin() + c.n);
+        // The printed chord holds at most eight voices. Sort only the sounding prefix.
+        for (int i = 1; i < c.n; ++i)
+            for (int j = i; j > 0 && c.keys[at(j - 1)] > c.keys[at(j)]; --j)
+                std::swap(c.keys[at(j - 1)], c.keys[at(j)]);
         const int root = c.keys[0] - heard.transpose;
         if (root < 0 || root > kMaxNote)
         {
@@ -950,6 +952,7 @@ Freeze freezeToPattern(const model::Project& project, int scene, int pattern, in
         cell.offset = static_cast<std::int8_t>(c.offset);
         cell.retrig = 0;
         lock(*np, c.step, track, kNoteLocks[0], root);
+        lock(*np, c.step, track, model::LockSlot::Strum, 0);
         for (int k = 1; k < kChordMax && ! as1; ++k)
             if (k < c.n)
                 lock(*np, c.step, track, kNoteLocks[at(k)], c.keys[at(k)] - c.keys[0]);

@@ -171,6 +171,31 @@ TEST_CASE("snapshot.track_sequence.roll: the step keys walk a step's chord, then
     CHECK(f.ringStrokes() == 0);
 }
 
+TEST_CASE("snapshot.track_sequence.roll: a step key selects all eight chord voices before clearing",
+          "[snapshot][roll][chord-mode]")
+{
+    using Kind = hal::ControlEvent::Kind;
+    RollFixture f;
+    f.notes = {{48, 90, 120, 120, 1, 0}, {52, 90, 120, 120, 1, 1}, {55, 90, 120, 120, 1, 2},
+               {59, 90, 120, 120, 1, 3}, {62, 90, 120, 120, 1, 4}, {65, 90, 120, 120, 1, 5},
+               {69, 90, 120, 120, 1, 6}, {72, 90, 120, 120, 1, 7}};
+    f.seq.notes = f.notes;
+    f.toRoll();
+    const auto press = [&] {
+        f.fx.shell->dispatch({Kind::Press, hal::Control::Step2}, f.fx.now + 10);
+        f.fx.shell->dispatch({Kind::Release, hal::Control::Step2}, f.fx.now + 20);
+        f.fx.settle();
+    };
+    for (auto note : {"C4", "E4", "G4", "B4", "D5", "F5", "A5", "C6"})
+    {
+        CAPTURE(note);
+        press();
+        CHECK(f.textPresent(note, true));
+    }
+    press();
+    CHECK(f.ringStrokes() == 0);
+}
+
 TEST_CASE("snapshot.track_sequence.roll: a drag pans the pitches, a tap on the keys refits them",
           "[snapshot][roll]")
 {

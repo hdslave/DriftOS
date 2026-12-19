@@ -631,8 +631,9 @@ TEST_CASE("NOTE and SET SCALE touchscreen presses audition the selected CLAP ins
     app::GuiHost gui(rig.bus, &rig.engine, "", {}, context);
     auto& shell = gui.shell();
     shell.selectTrack(kSynth + 1);
-    const bool scale = GENERATE(false, true);
-    CAPTURE(scale);
+    const std::string_view destination = GENERATE("scale", "home", "chords");
+    CAPTURE(destination);
+    const bool scale = destination == "scale";
     REQUIRE(shell.open(scale ? "track.setScaleMidi" : "track.note"));
     gui::DrawList dl;
     shell.frame(dl, rig.now);
@@ -660,6 +661,11 @@ TEST_CASE("NOTE and SET SCALE touchscreen presses audition the selected CLAP ins
 
     if (scale)
         touch(hal::TouchEvent::Kind::Up, 100, 720); // lift outside the pads
+    else if (destination == "chords")
+    {
+        touch(hal::TouchEvent::Kind::Down, 176, 615);
+        REQUIRE(shell.current().id == "track.chords");
+    }
     else
     {
         shell.home(); // leaving the screen releases its key before the next touch

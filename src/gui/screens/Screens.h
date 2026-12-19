@@ -17,6 +17,7 @@ void registerMidiFx(ScreenRegistry&, BodyRegistry&); // MIDI FX (gui/screens/mid
 void registerSequence(ScreenRegistry&, BodyRegistry&);
 void registerGenerate(ScreenRegistry&, BodyRegistry&);
 void registerMotion(ScreenRegistry&, BodyRegistry&);
+void registerChords(ScreenRegistry&, BodyRegistry&);
 void registerMidiTrack(ScreenRegistry&, BodyRegistry&);
 void registerEffects(ScreenRegistry&, BodyRegistry&);
 void registerTrackSetting(ScreenRegistry&, BodyRegistry&);

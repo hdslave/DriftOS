@@ -357,12 +357,16 @@ TEST_CASE("MIDI IN keys on a MIDI track: the keys of one step are its chord, lou
 
     REQUIRE(rec.onEvent(key(2, 4, 50, 12), 0, 0)); // a fourth key
     CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 12.0);
-    REQUIRE(rec.onEvent(key(2, 4, 120, 14), 0, 0)); // a fifth, louder than the softest: replaces it
+    for (const int offset : {14, 15, 17, 19})
+        REQUIRE(rec.onEvent(key(2, 4, 95, offset), 0, 0));
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note8) == 19.0);
+    REQUIRE(rec.onEvent(key(2, 4, 120, 21), 0, 0)); // ninth replaces the softest
     CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 14.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note8) == 21.0);
     CHECK(lockValue(bus, 2, 4, LockSlot::MidiVelocity) == 120.0);
-    REQUIRE(rec.onEvent(key(2, 4, 30, -5), 0, 0)); // a sixth, softer than all four: not kept
+    REQUIRE(rec.onEvent(key(2, 4, 30, -5), 0, 0)); // softer than all eight
     CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == 46.0);
-    CHECK(rec.recorded() == 5);
+    CHECK(rec.recorded() == 9);
 
     rec.update(true, false); // STOP: the pass closes
     CHECK(rec.onEvent(released(2, 4, 6.0f), 0, 0)); // a key released after it: nothing to write

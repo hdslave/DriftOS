@@ -148,8 +148,8 @@ struct MotionPart
             if (spec == nullptr)
                 continue;
             const bool midiKey = spec->key.substr(0, 5) == "midi.";
-            const bool chordNote = s >= static_cast<int>(model::LockSlot::Note2) &&
-                                   s <= static_cast<int>(model::LockSlot::Note4);
+            const bool chordNote = s != static_cast<int>(model::LockSlot::MidiNote) &&
+                                   model::noteSlot(static_cast<model::LockSlot>(s));
             // Plug-in tracks have note locks alongside their existing track and mixer locks.
             if ((midiKey ? ! notes : midi) || (chordNote && track.usesAs1()))
                 continue;

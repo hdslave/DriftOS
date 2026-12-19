@@ -13,8 +13,8 @@
 //                 its chord (the rule follows tristantinus's SP-16 APP, its own design; how a chord is kept is this
 //                 recorder's): the first key on a step in the pass replaces what the step played (its notes and
 //                 LENGTH), each later one adds to it. NOTE = the lowest key as heard (the track's NOTE + the key's
-//                 semitones, less the track's TRANSPOSE, which playback adds again), NOTE2–4 = the others above it
-//                 (0 = OFF); a MIDI track keeps four keys (a fifth replaces the softest when louder), an AS-1 track
+//                 semitones, less the track's TRANSPOSE, which playback adds again), NOTE2–8 = the others above it
+//                 (0 = OFF); a MIDI track keeps eight keys (a ninth replaces the softest when louder), an AS-1 track
 //                 the latest one. VELOCITY = the loudest key (cell and lock). RecordedLength sets LENGTH to the
 //                 longest key's hold, in quarter steps (0.25–64); a key held past the pass's end keeps the track's
 //                 LENGTH.
@@ -22,8 +22,8 @@
 //                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
 //                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when
 //                 that is OFF, as the step does), the step's LENGTH stays until the pad lifts (issue #64: a pad's
-//                 release sets LENGTH as a key's does), and a pad alone on its step leaves NOTE2–4
-//                 unlocked (it sounded the track's NOTE2–4 too; a DRUM MAP pad sounded its drum note alone: OFF).
+//                 release sets LENGTH as a key's does), and a pad alone on its step leaves NOTE2–8
+//                 unlocked (it sounded the track's NOTE2–8 too; a DRUM MAP pad sounded its drum note alone: OFF).
 //   pads          (origin kOriginLive) a pad recorded on a note track (MIDI / AS-1 / PLUGIN) sets its step's LENGTH
 //                 the same way: the longest hold on the step in the pass, so the step sounds as long as the pad was
 //                 held (a plug-in's slow attack makes that its loudness too). Until the release, and for a pad held
@@ -208,7 +208,7 @@ private:
     using StepKey = std::tuple<int, int, int, int>; // scene, pattern, track, step
     struct Chord
     {
-        std::array<int, base::kMidiNotesPerStep> keys {}, velocities {}; // NOTE + NOTE2–4
+        std::array<int, base::kMidiNotesPerStep> keys {}, velocities {}; // NOTE + NOTE2–8
         int count = 0;
         float length = 0.0f; // steps, the longest key's hold so far (0 = none released yet)
     };

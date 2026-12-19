@@ -81,8 +81,7 @@ static const engine::seq::PatternData* playbackPattern(const model::Scene& scene
                              s != Slot::LfoSpeed && s != Slot::LfoDepth && s != Slot::LfoPhase &&
                              model::fxLockUnit(s) < 0 && s != Slot::Offset && s != Slot::RetriggerCount &&
                              s != Slot::RetriggerSpeed && s != Slot::MidiLength && s != Slot::Probability &&
-                             s != Slot::Pitch && s != Slot::MidiNote && s != Slot::Note2 && s != Slot::Note3 &&
-                             s != Slot::Note4;
+                             s != Slot::Pitch && ! model::noteSlot(s);
                   });
     return engine::seq::buildPattern(playback, maxSteps, frozen, prints);
 }

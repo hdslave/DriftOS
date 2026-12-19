@@ -1152,6 +1152,16 @@ TEST_CASE("AUTOMATION: PLUGIN tracks show note and mixer locks, with orphaned FX
     CHECK(hasText(motionTexts, "LENGTH"));
     CHECK(hasText(motionTexts, "VOLUME"));
     CHECK(hasText(motionTexts, "PAN"));
+
+    scene.patterns[0].setLock({0, 0, model::LockSlot::Note8, 12.0});
+    mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
+    REQUIRE(mv != nullptr);
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::Note8)));
+    scene.tracks[0].type = model::TrackType::As1;
+    mv = static_cast<const gui::screens::MotionView*>(host.router().view("motion"));
+    REQUIRE(mv != nullptr);
+    CHECK(mv->lane(static_cast<int>(model::LockSlot::MidiNote)));
+    CHECK_FALSE(mv->lane(static_cast<int>(model::LockSlot::Note8)));
 }
 
 TEST_CASE("AUTOMATION: overview step counts follow the active pattern length", "[app][motion-lanes]")

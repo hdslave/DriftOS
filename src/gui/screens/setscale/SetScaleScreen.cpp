@@ -105,6 +105,8 @@ public:
 
     bool railActivate(int index, const RailItemSpec&, float, float) override
     {
+        if (index == 1 && host_ != nullptr)
+            return host_->open("track.chords");
         if (index != 0 || host_ == nullptr)
             return false;
         host_->open(typeKey()); // the SCALE list popup over the scale parameter (CHROMATIC first, current ✓)
@@ -362,9 +364,11 @@ std::unique_ptr<Widget> makeScaleMap(const ScreenSpec& s, const BodyArgs& a)
 }
 
 constexpr RailItemSpec kScaleRail[] = {
-    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "scale.type", .selectorFocusable = false}};
+    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "scale.type", .selectorFocusable = false},
+    {.kind = RailItemSpec::Kind::Button, .label = "CHORDS", .opens = "track.chords"}};
 constexpr RailItemSpec kScaleMidiRail[] = {
-    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "midi.scale.type", .selectorFocusable = false}};
+    {.kind = RailItemSpec::Kind::Option, .label = "SCALE", .binds = "midi.scale.type", .selectorFocusable = false},
+    {.kind = RailItemSpec::Kind::Button, .label = "CHORDS", .opens = "track.chords"}};
 } // namespace
 
 void registerSetScale(ScreenRegistry& screens, BodyRegistry& bodies)

@@ -37,9 +37,10 @@ public:
     // The block whose messages are collected: [blockStart, blockStart + 64).
     void beginBlock(std::int64_t blockStart) noexcept;
     // owner = the track that plays the note (its notes end with trackNotesOff), −1 = none.
-    void note(int port, int ch, int note, int vel, std::int64_t frame, std::int64_t lengthFrames, int owner = -1) noexcept;
+    void note(int port, int ch, int note, int vel, std::int64_t frame, std::int64_t lengthFrames, int owner = -1, std::int32_t audition = 0) noexcept;
     void stripNote(int port, int ch, int key, int vel, std::int64_t frame, std::int64_t length, int owner) noexcept;
     void endStrip(std::int64_t frame) noexcept;
+    void endAudition(std::int32_t audition, std::int64_t frame) noexcept;
     void noteOff(int port, int ch, int note, std::int64_t frame) noexcept;
     void cc(int port, int ch, int cc, int value, std::int64_t frame) noexcept;
     using Controller = std::array<int, 2>; // controller number, then value
@@ -100,6 +101,7 @@ private:
         std::uint8_t port, ch, note;
         std::int8_t owner;
         bool strip = false;
+        std::int32_t audition = 0;
     };
     MidiHub* hub_ = nullptr;
     std::int64_t blockStart_ = 0;

@@ -97,7 +97,7 @@ inline void process(void* sv, const int* p, const Ctx& c, Rng& rng, const Ev* in
         s.n = w;
     }
     auto release = [&](int i) {
-        if (latch)
+        if (latch && ! s.h[i].e.audition)
             s.h[i].released = true;
         else
             s.h[i] = s.h[--s.n];
@@ -134,7 +134,7 @@ inline void process(void* sv, const int* p, const Ctx& c, Rng& rng, const Ev* in
             bool any = false; // LATCH: the first note after all were released starts a new set
             for (int i = 0; i < s.n; ++i)
                 any = any || ! s.h[i].released;
-            if (latch && ! any)
+            if (latch && ! any && ! e.audition)
                 s.n = 0;
             int w = s.n;
             if (w >= kHeld)

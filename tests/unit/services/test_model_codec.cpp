@@ -1067,3 +1067,22 @@ TEST_CASE("model codec: 2000 velocity depths survive recall, old projects keep t
     CHECK(legacy.ampEnv.velocityToLevel == 100);
     CHECK(report.warnings.empty());
 }
+
+TEST_CASE("model codec: four-note projects open cleanly and eight voices retain signed strum", "[chord-mode][codec]")
+{
+    cbor::Value legacy(cbor::Map{});
+    legacy.map().emplace_back(1, cbor::Value(cbor::Array{cbor::Value(48), cbor::Value(4), cbor::Value(7), cbor::Value(12)}));
+    model::MidiTrack midi;
+    DecodeReport report;
+    fromCbor(legacy, midi, report);
+    CHECK(report.warnings.empty());
+    CHECK(midi.notes == std::array<int, base::kMidiNotesPerStep>{48,4,7,12});
+    CHECK(midi.strum == 0);
+    midi.notes = {48,4,7,11,14,17,19,23};
+    midi.strum = -40;
+    midi.sampleChord = true;
+    model::MidiTrack saved;
+    fromCbor(toCbor(midi), saved, report);
+    CHECK(report.warnings.empty());
+    CHECK(saved == midi);
+}
