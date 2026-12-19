@@ -34,7 +34,8 @@ inline constexpr int kStockOffsetImporterVersion = 13;
 // PATTERN QUANTIZE as packed hi/lo ratios of a beat. Earlier importers read SWING as this app's unit and the ratios as
 // fractions of a whole note, as earlier releases' exports wrote them (StockTransportLayout::Legacy).
 inline constexpr int kStockTransportImporterVersion = 14;
-inline constexpr int kImporterVersion = 15; // all nine stock retrigger rates on tracks and steps
+inline constexpr int kStockCompressorOptionsImporterVersion = 16;
+inline constexpr int kImporterVersion = kStockCompressorOptionsImporterVersion;
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -57,6 +58,7 @@ struct StockProjectLayout
     StockOffsetLayout offsets = StockOffsetLayout::Stock;
     StockTransportLayout transport = StockTransportLayout::Stock;
     bool legacyRetrig = false; // six rates, only to verify older project sidecars
+    bool legacyCompressorOptions = false; // importers before 16 ignored the named options
 };
 
 struct ImportOptions

@@ -189,6 +189,8 @@ inline constexpr Name<int> kMmf2[] = {{"FilterOrder2", 0}, {"FilterOrder4", 1}};
 inline constexpr Name<int> kLoFi1[] = {{"FilterTypeHighPass", 0}, {"FilterTypeLowPass", 1}, {"FilterTypeBandPass", 2},
                                 {"FilterTypeOff", 3}};
 inline constexpr Name<int> kLoFi2[] = {{"FilterPositionPre", 0}, {"FilterPositionPost", 1}};
+inline constexpr Name<int> kCompressorKnee[] = {{"CompressorKneeHard", 0}, {"CompressorKneeSoft", 1}};
+inline constexpr Name<int> kCompressorDetector[] = {{"LevelDetectPeak", 0}, {"LevelDetectRMS", 1}};
 inline constexpr Name<int> kEqBand[] = {{"FilterTypeHighPass", 0},    {"FilterTypeLowPass", 1},     {"FilterTypePeaking", 2},
                                  {"FilterTypePeak", 2},        {"FilterTypeHighShelving", 3}, {"FilterTypeLowShelving", 4}};
 

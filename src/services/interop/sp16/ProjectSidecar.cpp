@@ -438,6 +438,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("plateReverb", cbor::Value(true));
     value.set("loopVelocity", cbor::Value(true));
     value.set("allRetrigRates", cbor::Value(true));
+    value.set("compressorOptions", cbor::Value(! layout.legacyCompressorOptions));
     if (layout.lfo == StockLfoLayout::Stock)
         value.set("stockLfoLayout", cbor::Value(true));
     if (layout.sequencer == StockSequencerLayout::Stock)
@@ -502,6 +503,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     // The older default is only for checking an unmarked file's hash, never for playback.
     auto verification = layout;
     verification.legacyRetrig = ! flag("allRetrigRates");
+    verification.legacyCompressorOptions = ! flag("compressorOptions");
     auto read = importTree(stock, {.layout = verification});
     if (! read)
         return read.error();

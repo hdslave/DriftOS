@@ -182,6 +182,9 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
         {
             case model::EffectType::MultiModeFilter: s = which == 1 ? spelling(v, kMmf1) : spelling(v, kMmf2); break;
             case model::EffectType::LoFi: s = which == 1 ? spelling(v, kLoFi1) : spelling(v, kLoFi2); break;
+            case model::EffectType::Compressor:
+                s = which == 1 ? spelling(v, kCompressorKnee) : spelling(v, kCompressorDetector);
+                break;
             case model::EffectType::ParametricEq2: s = spelling(v, kEqBand); break;
             case model::EffectType::Ducker:
                 if (which == 1)
@@ -1064,6 +1067,8 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         auto reimport = options.reimport;
         if (project.origin.format == "sp16-prj" && project.origin.importer < kStockTransportImporterVersion)
             reimport.layout.transport = StockTransportLayout::Legacy;
+        if (project.origin.format == "sp16-prj" && project.origin.importer < kStockCompressorOptionsImporterVersion)
+            reimport.layout.legacyCompressorOptions = true;
         auto again = importTree(*original, reimport);
         if (! again)
             return again.error();
