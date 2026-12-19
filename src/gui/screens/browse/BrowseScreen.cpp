@@ -20,7 +20,7 @@
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/widgets/Button.h"
-#include "gui/widgets/LoadingWheel.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/RailItem.h"
 
@@ -158,14 +158,14 @@ public:
             m.freeSpace = "LOADING";
         ListTable::draw(dl, ctx, m);
         if (m.loading >= 0)
-            wheel_.draw(dl, ctx.nowMs, host_->state().reduceMotion, ListTable::kSort.x - 46, 176, 31);
+            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 157, 84, 38});
     }
 
     bool dirty(double nowMs) const override
     {
         const auto* v = view();
         return v != nullptr && (v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
-                                (v->loading >= 0 && wheel_.dirty(nowMs)));
+                                (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -485,7 +485,7 @@ private:
 
     FileListTouch touch_;
     ScreenHost* host_;
-    LoadingWheel wheel_;
+    LoadingWave wave_ {52, 24};
     mutable float drawnProgress_ = -1;
     int focus_ = 0, first_ = 0, previewRow_ = -1;
     std::string previewKey_; // name, folder path (TEXT) and level of the previewed row

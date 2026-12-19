@@ -503,7 +503,7 @@ public:
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 
-    bool dirty(double nowMs) const override { return listing_ && wheel_.dirty(nowMs); }
+    bool dirty(double nowMs) const override { return listing_ && wave_.dirty(nowMs); }
 
     void refresh(std::string previous = {})
     {
@@ -550,7 +550,7 @@ public:
         if (listing_)
         {
             panelTitle(dl, ctx, title, {});
-            wheel_.draw(dl, ctx.nowMs, shell_ && shell_->state().reduceMotion, 640, 326, 94);
+            wave_.draw(dl, p, ctx.nowMs, shell_ && shell_->state().reduceMotion, {416, 246, 448, 154});
             Button::draw(dl, ctx, kCancelScan, {.label = "CANCEL"});
             dl.text(640, 438, Align::Centre, TextStyleId::Body, p.text2,
                     importing_ ? "Looking for scene files…" : "Looking for projects…");
@@ -960,7 +960,7 @@ private:
     std::string current_;
     int focus_ = 0, first_ = 0;
     std::uint32_t seen_ = 0;
-    LoadingWheel wheel_;
+    LoadingWave wave_ {280, 96};
     bool scanCancelled_ = false;
     std::shared_ptr<bool> listing_;
     mutable FixedText<64> summary_;

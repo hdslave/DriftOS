@@ -6,7 +6,7 @@
 #pragma once
 
 #include "gui/core/Popup.h"
-#include "gui/widgets/LoadingWheel.h"
+#include "gui/widgets/LoadingWave.h"
 
 #include <string>
 
@@ -18,7 +18,7 @@ public:
     explicit Progress(ProgressRequest request);
     bool dirty(double nowMs) const override
     {
-        return closed || (visibleAt(nowMs) && (changed_ || wheel_.dirty(nowMs)));
+        return closed || (visibleAt(nowMs) && (changed_ || wave_.dirty(nowMs)));
     }
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
@@ -37,7 +37,7 @@ public:
 
 private:
     ProgressRequest req_;
-    LoadingWheel wheel_;
+    LoadingWave wave_ {108, 52};
     float fraction_ = 0;
     bool indeterminate_ = false;
     mutable bool changed_ = true;

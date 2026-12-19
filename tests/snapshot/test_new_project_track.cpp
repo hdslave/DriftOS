@@ -4,7 +4,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
-#include "gui/widgets/LoadingWheel.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/Progress.h"
 #include "gui/screens/project/ProjectSource.h"
 
@@ -333,24 +333,26 @@ TEST_CASE("Leaving an open project scan drops the late results", "[file-workflow
     CHECK_FALSE(fx.shell->topPopup());
 }
 
-TEST_CASE("Pinwheel animates by elapsed time and respects reduced motion", "[pinwheel]")
+TEST_CASE("Loading waveform animates by elapsed time and respects reduced motion", "[loading-wave]")
 {
-    gui::LoadingWheel wheel;
+    gui::LoadingWave wave {108, 52};
     gui::DrawList draw;
     const auto sprite = [&](double time, bool reduced) {
         draw.clear();
-        wheel.draw(draw, time, reduced, 50, 50, 40);
+        wave.draw(draw, gui::tokens::classic, time, reduced, {0, 0, 174, 84});
         REQUIRE(draw.commands().size() == 1);
-        REQUIRE(draw.commands().front().image);
-        return draw.commands().front().image;
+        const auto* image = draw.commands().front().image;
+        REQUIRE(image);
+        REQUIRE(image->pixels);
+        return std::vector<std::uint32_t>(image->pixels, image->pixels + image->width * image->height);
     };
-    const auto* first = sprite(0, false);
-    CHECK_FALSE(wheel.dirty(39));
-    CHECK(wheel.dirty(40));
+    const auto first = sprite(0, false);
+    CHECK_FALSE(wave.dirty(30));
+    CHECK(wave.dirty(40));
     CHECK(sprite(40, false) != first);
-    CHECK(sprite(720, false) == first);
+    CHECK(sprite(2400, false) == first);
     CHECK(sprite(120, true) == first);
-    CHECK_FALSE(wheel.dirty(260));
+    CHECK_FALSE(wave.dirty(260));
 
     snapshot::ShellFixture fx;
     bool cancelled = false;
@@ -366,7 +368,7 @@ TEST_CASE("Pinwheel animates by elapsed time and respects reduced motion", "[pin
     CHECK_FALSE(fx.shell->topPopup());
 }
 
-TEST_CASE("Pinwheel on project scans lets touch cancel and retry", "[pinwheel]")
+TEST_CASE("Loading waveform on project scans lets touch cancel and retry", "[loading-wave]")
 {
     FakeSource source;
     source.delay = true;

@@ -84,11 +84,13 @@ void Progress::build(DrawList& dl, const UiContext& ctx) const
     const auto& p = ctx.palette;
     const auto b = bounds();
     draw::panel(dl, p, b);
-    const float x = b.x + 152, right = b.x + b.w - tk::space[5];
+    const float x = b.x + 222, right = b.x + b.w - tk::space[5];
     const float centre = b.y + (indeterminate_ ? 70 : 56);
-    wheel_.draw(dl, ctx.nowMs, state && state->reduceMotion, b.x + 76, centre, indeterminate_ ? 64 : 48);
-    dl.text(x, centre - (req_.detail.empty() ? 0 : 20), Align::Left, TextStyleId::Title, p.text1,
-            req_.title, 0, {x, right - (indeterminate_ ? 0 : 112)});
+    wave_.draw(dl, p, ctx.nowMs, state && state->reduceMotion, {b.x + 24, centre - 42, 174, 84});
+    const float end = right - (indeterminate_ ? 0 : 112);
+    const auto style = fitStyle(ctx.measure, {TextStyleId::Title, TextStyleId::BodyStrong, TextStyleId::Caption},
+                                req_.title, end - x);
+    dl.text(x, centre - (req_.detail.empty() ? 0 : 20), Align::Left, style, p.text1, req_.title, 0, {x, end});
     if (! req_.detail.empty())
         dl.text(x, centre + 22, Align::Left, TextStyleId::Body, p.text2, req_.detail, 0, {x, right});
     if (! indeterminate_)
