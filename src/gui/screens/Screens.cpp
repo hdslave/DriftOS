@@ -33,6 +33,8 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerXfader(screens, bodies);
     registerOutput(screens, bodies);
     registerAfs(screens, bodies);
+    registerMasterMeter(screens, bodies);
+    registerStereoImage(screens, bodies);
     registerArranger(screens, bodies);
     registerProject(screens, bodies);
     registerRender(screens, bodies);

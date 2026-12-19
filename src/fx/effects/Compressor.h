@@ -111,7 +111,7 @@ private:
 
     template <bool Vec> void run(float* left, float* right) noexcept;
     template <bool Vec> bool lookAhead(const float* l, const float* r) noexcept; // true: the path is aL_/aR_
-    void detectRms(const float* l, const float* r) noexcept;
+    void detectRms(const float* l, const float* r, float& inL, float& inR) noexcept;
     void updateConstants() noexcept;
     void gainComputer() noexcept; // FX-1121/1122: fills gbuf_
     void clear() noexcept;        // the freshly prepared state

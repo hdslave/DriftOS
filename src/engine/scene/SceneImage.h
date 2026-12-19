@@ -54,6 +54,7 @@ struct TrackImage
     model::TriggerMode triggerMode = model::TriggerMode::OneShot;
     std::uint8_t chokeGroup = 0;
     std::uint8_t input = 0; // model/InputCodes.h
+    std::uint8_t synthInput = 0; // External Synth AUDIO IN (model/InputCodes.h kSynthInput*)
     std::uint8_t scaleType = 0, midiScaleType = 0, midiScaleRoot = 60;
     std::int8_t keyShift = 0, scaleArea = 0, midiScaleArea = 0, midiScaleDegreeOffset = 0, transpose = 0;
     std::uint8_t midiNote = 60;
@@ -103,8 +104,9 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
 // The analog filter slot's settings of a scene's AfsSettings (stock DaveSmith*): INSERT TRACK is sendTrack (−1 or a
 // MASTER route = MASTER); INSERT ORDER is the route mode PRE / POST, else the send mode (0 PRE FX, 1 POST FX).
 afs::AfsConfig afsConfigOf(const model::AfsSettings& a) noexcept;
-// One track's part (tests, the track copy / swap operations).
-TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false) noexcept;
+// One track's part (tests, the track copy / swap operations). `bpm` is the tempo GENERATE's FREE RATE plays at
+// (specFrom's default 120 when a caller has no project to hand).
+TrackImage trackImageOf(const model::Track& track, bool stockEnvelopeTiming = false, double bpm = 120.0) noexcept;
 // A frozen track's image sets these itself (TRIG, every playback value, ENV BYPASS), whatever the model's track holds:
 // a message with one would make the engine's track differ from it.
 bool frozenImageSets(params::ParamId id) noexcept;

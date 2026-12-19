@@ -200,6 +200,29 @@ TEST_CASE("model codec: a new project is almost empty on disk", "[services][code
     CHECK(*back == *p);
 }
 
+TEST_CASE("model codec: External Synth AUDIO IN is tag 33, absent while OFF", "[services][codec][synthInput]")
+{
+    DecodeReport report;
+    model::Track off;
+    off.type = model::TrackType::As1;
+    CHECK(toCbor(off).find(33) == nullptr); // an old project's bytes stay the same
+    model::Track loaded; // a project saved before AUDIO IN (no tag 33) loads as OFF
+    fromCbor(toCbor(off), loaded, report);
+    CHECK(loaded.synthInput == 0);
+    for (int mode : {1, 2, 3})
+    {
+        model::Track t = off;
+        t.synthInput = mode;
+        const auto saved = toCbor(t);
+        REQUIRE(saved.find(33) != nullptr);
+        CHECK(saved.find(33)->asInt() == mode);
+        model::Track back;
+        fromCbor(saved, back, report);
+        CHECK(back == t);
+    }
+    CHECK(report.warnings.empty());
+}
+
 TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[services][codec][generative]")
 {
     DecodeReport report;
@@ -226,6 +249,63 @@ TEST_CASE("model codec: plain Euclidean defaults and legacy Woggle depth", "[ser
         fromCbor(saved, copy, report);
         CHECK(copy == seq);
     }
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("model codec: GENERATE DRIFT saves as tag 19, and a project without it loads at 0", "[services][codec][generative]")
+{
+    DecodeReport report;
+    // A GENERATE track saved before DRIFT existed, with WOGGLE at 70%: no tag 19.
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    old.map().emplace_back(6, cbor::Value(70));
+    model::GenerativeSettings gen; // a load decodes into a fresh project
+    fromCbor(old, gen, report);
+    CHECK(gen.enabled);
+    CHECK(gen.woggle == 70);
+    CHECK(gen.drift == 0);
+
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(19) == nullptr); // DRIFT 0 writes nothing new
+    for (int drift : {1, 63, 100})
+    {
+        seq.gen.drift = drift;
+        const auto saved = toCbor(seq);
+        REQUIRE(saved.find(7)->find(19) != nullptr);
+        CHECK(saved.find(7)->find(19)->asInt() == drift);
+        model::SequencerSettings copy;
+        fromCbor(saved, copy, report);
+        CHECK(copy == seq);
+    }
+    CHECK(report.warnings.empty());
+}
+
+TEST_CASE("model codec: GENERATE CLOCK and FREE RATE save as tags 20 and 21, and older projects load as SYNC",
+          "[services][codec][generative]")
+{
+    DecodeReport report;
+    cbor::Value old(cbor::Map{});
+    old.map().emplace_back(1, cbor::Value(true));
+    old.map().emplace_back(19, cbor::Value(40)); // DRIFT, from before CLOCK existed
+    model::GenerativeSettings gen;
+    fromCbor(old, gen, report);
+    CHECK(gen.drift == 40);
+    CHECK(gen.clock == model::GenClockMode::Sync);
+    CHECK(gen.freeRate == model::kGenFreeRateDefault);
+
+    model::SequencerSettings seq;
+    seq.gen.enabled = true;
+    CHECK(toCbor(seq).find(7)->find(20) == nullptr); // SYNC at the default FREE RATE writes nothing new
+    CHECK(toCbor(seq).find(7)->find(21) == nullptr);
+    seq.gen.clock = model::GenClockMode::Free;
+    seq.gen.freeRate = 17;
+    const auto saved = toCbor(seq);
+    REQUIRE(saved.find(7)->find(20) != nullptr);
+    REQUIRE(saved.find(7)->find(21) != nullptr);
+    model::SequencerSettings copy;
+    fromCbor(saved, copy, report);
+    CHECK(copy == seq);
     CHECK(report.warnings.empty());
 }
 
@@ -698,6 +778,29 @@ TEST_CASE("model codec: a PLUGIN track's BYPASS is written as plugin field 4 and
     model::Track older;
     fromCbor(off, older, report);
     CHECK_FALSE(older.plugin.bypass);
+}
+
+TEST_CASE("model codec: 2000 MODE is project settings field 19 and read back; older files read OFF",
+          "[services][codec][mode2000]")
+{
+    model::ProjectSettings s;
+    s.mode2000 = true;
+    const auto v = toCbor(s);
+    REQUIRE(v.find(19) != nullptr);
+    CHECK(v.find(19)->asBool());
+    DecodeReport report;
+    model::ProjectSettings back;
+    fromCbor(v, back, report);
+    CHECK(report.warnings.empty());
+    CHECK(back.mode2000);
+    CHECK(back == s);
+
+    s.mode2000 = false; // the default: left out, so a file of a build before 2000 MODE reads the same
+    const auto off = toCbor(s);
+    CHECK(off.find(19) == nullptr);
+    model::ProjectSettings older;
+    fromCbor(off, older, report);
+    CHECK_FALSE(older.mode2000);
 }
 
 TEST_CASE("model codec: a PLUGIN track's preset reference is plugin field 5; none is left out",

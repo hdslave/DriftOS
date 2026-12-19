@@ -923,7 +923,9 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
                               out_[static_cast<std::size_t>(Enable::SongPosition)], clockWhileStopped_};
     const double at = ctx.startedThisBlock ? tr.startPpq() : ctx.ppqStart;
     const auto spp16 = static_cast<std::int64_t>(std::llround(at * 4.0));
-    const ClockOutEdges edges {ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock()};
+    const ClockOutEdges edges{ts.locatedThisBlock(), tr.startFrame(), tr.startPpq(), tr.restartedThisBlock(),
+                              ctx.stoppedThisBlock ? stopBack_ : 0};
+    stopBack_ = 0;
     // The transport only applies external tempo corrections while moving. A stopped master can still send clock.
     auto clockCtx = ctx;
     if (! ctx.playing && s.clock && s.whileStopped && following_ && follower_.locked())

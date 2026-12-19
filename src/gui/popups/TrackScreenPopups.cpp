@@ -12,6 +12,7 @@
 #include "gui/popups/SampleEditPanel.h"
 #include "gui/popups/Popups.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/lfo/LfoView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "gui/screens/sampling/SamplingView.h"
@@ -70,7 +71,9 @@ struct SettingKey
     std::string_view shows {}; // the LfoTargetsView whose current destination an opening row shows
 };
 
-std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, std::span<const SettingKey> keys)
+// `disabled`: a bit per row that does not apply (drawn disabled, skipped by the rotary).
+std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, std::span<const SettingKey> keys,
+                                       unsigned disabled = 0)
 {
     SettingRequest req;
     req.title = title;
@@ -105,6 +108,8 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
             row.value = v;
             row.disabled = row.spec == nullptr;
         }
+        if (req.rows.size() < 32 && ((disabled >> req.rows.size()) & 1u) != 0)
+            row.disabled = true;
         req.rows.push_back(std::move(row));
     }
     req.onCommit = [&h, keys, t](int row, int option, float value)
@@ -142,7 +147,10 @@ constexpr SettingKey kMidiLfoSetting[] = {kLfoMode, kLfoTrigger, kLfoRandom, {"A
 
 std::unique_ptr<PopupWidget> makeEnvSetting(const PopupSpec& s, ScreenHost& h)
 {
-    return settingOf(h, s.title, kEnvSetting);
+    // 2000 MODE on a SAMPLE track: its attack and decay are straight lines, so ATTACK CURVE and RELEASE CURVE do not
+    // apply (docs/2000-mode.md).
+    const bool mode2000 = screens::amp2000::on(h, h.state().selectedTrack);
+    return settingOf(h, s.title, kEnvSetting, mode2000 ? 0b011u : 0u);
 }
 std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
 {

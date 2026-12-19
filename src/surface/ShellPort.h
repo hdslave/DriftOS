@@ -54,6 +54,10 @@ public:
     virtual bool showing(Destination) const = 0;
     virtual void open(Destination) = 0;
     virtual void back() = 0;
+    // Close a toggleable overlay screen (e.g. SHIFT + SCENE) past any internal step-back levels.
+    virtual void closeOverlay() { back(); }
+    // Handle ExtUndo / ExtRedo through the shell when hosted (false = fall back to Performer).
+    virtual bool handleEditHistory(bool /*undo*/) { return false; }
     // The current screen's Capture bits.
     virtual std::uint32_t captures() const { return kCaptureNone; }
     virtual bool blocksNavigation() const { return false; }

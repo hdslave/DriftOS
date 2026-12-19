@@ -338,6 +338,7 @@ bool NoteRouter::pushMidi(int track, int frame, std::uint8_t key, std::uint8_t c
     e.channel = channel;
     e.port = port;
     e.semitones = clampSemis(semitones);
+    e.recordFrames = midiRecordFrames_; // recorded where it was heard (setMidiRecordFrames)
     return pushLiveNote(e, -1);
 }
 
@@ -388,6 +389,7 @@ void NoteRouter::releaseMidiNote(HeldMidi& h, int frame, std::uint8_t velocity) 
     e.port = h.port;
     e.semitones = h.semitones;
     e.noteId = h.noteId;
+    e.recordFrames = midiRecordFrames_; // the key-up as heard, as its key was: the recorded length is what was held
     pressuredMidi_ &= ~(std::uint64_t {1} << (&h - heldMidi_.data()));
     if (push(e))
         h = HeldMidi {};
@@ -459,6 +461,8 @@ void NoteRouter::setTrackParam(int scene, int track, TrackField field, float val
     }
     else if (field == TrackField::Input)
         sinks_->setInput(t, ts.input);
+    else if (field == TrackField::SynthInput)
+        sinks_->setSynthInput(t, ts.synthInput);
 }
 
 void NoteRouter::setPadMode(PadMode m, bool suppressPresses) noexcept
@@ -490,6 +494,7 @@ void NoteRouter::setScene(int scene) noexcept
     {
         sinks_->setType(t, settings_[scene_][t].type);
         sinks_->setInput(t, settings_[scene_][t].input);
+        sinks_->setSynthInput(t, settings_[scene_][t].synthInput);
     }
 }
 
@@ -518,7 +523,8 @@ void NoteRouter::exchangeTracks(int scene, int a, int b, bool live) noexcept
     for (int k = 0; k < numApplied_; ++k)
         applied_[static_cast<std::size_t>(k)].track = track(applied_[static_cast<std::size_t>(k)].track);
     std::swap(latch_[i], latch_[j]);
-    std::swap(hits_[i], hits_[j]);
+    // hits_ stays with the track slot: the panel compares each slot's counter frame to frame (PAD TRIG FLASH), and a
+    // swap would read as a trigger on both pads.
     std::swap(chokedAt_[i], chokedAt_[j]);
     std::swap(startedAt_[i], startedAt_[j]);
     std::swap(duckFrame_[i], duckFrame_[j]);

@@ -1,12 +1,15 @@
 // dsp/Asrc: the polyphase sinc / Hermite converter of the hybrid clock bridge (plan §8.4). Quality gate: THD+N
 // < −84 dB up to 15 kHz at clock ratios within ±300 ppm (Standard), and for the fixed 48 → 44.1 kHz master path (High).
+#include "base/os/Fpu.h"
 #include "base/rt/RealtimeContract.h"
 #include "dsp/Asrc.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace
@@ -184,4 +187,71 @@ TEST_CASE("asrc: process is real-time safe (no allocation on a real-time thread)
         a.process(ip, op, 2, 256, 0.9998);
     }
     CHECK(base::rt::violationCount() == before);
+}
+
+TEST_CASE("asrc: the polyphase paths give the bits of the documented lane order on every channel", "[dsp][asrc]")
+{
+    // Reference: per output frame, taps h = c0 + a·(c1 − c0) (float), four partial sums from zero, lane l adding
+    // tap × input for taps l, l + 4, …, then ((s0 + s1) + (s2 + s3)). Flushed denormals as on every DSP thread (where
+    // the ARMv7 build sums the lanes with NEON); unrouted channels and an odd channel count included.
+    const base::os::ScopedDenormalsOff ftz;
+    for (const auto quality : {dsp::AsrcQuality::Standard, dsp::AsrcQuality::High})
+        for (const double cutoff : {0.45, 0.49})
+        {
+            CAPTURE(static_cast<int>(quality), cutoff);
+            dsp::AsrcTable table;
+            table.build(quality, cutoff);
+            const int taps = table.taps(), centre = table.history(), phaseBits = table.phaseBits();
+            constexpr int kChannels = 7, kOut = 300;
+            constexpr double kStep = 44100.0 / 48000.0;
+            std::vector<std::vector<float>> in(kChannels, std::vector<float>(512));
+            std::uint32_t state = 7;
+            for (auto& channel : in)
+                for (auto& x : channel)
+                {
+                    state = state * 1664525u + 1013904223u;
+                    x = static_cast<float>(static_cast<std::int32_t>(state)) * 0x1p-31f;
+                }
+            std::vector<std::vector<float>> out(kChannels, std::vector<float>(kOut, -9.0f));
+            std::array<const float*, kChannels> ip {};
+            std::array<float*, kChannels> op {};
+            for (int c = 0; c < kChannels; ++c)
+            {
+                ip[static_cast<std::size_t>(c)] = in[static_cast<std::size_t>(c)].data() + centre;
+                op[static_cast<std::size_t>(c)] = c == 2 || c == 5 ? nullptr : out[static_cast<std::size_t>(c)].data();
+            }
+            dsp::Asrc asrc;
+            asrc.prepare(table, kStep);
+            asrc.process(ip.data(), op.data(), kChannels, kOut, kStep);
+
+            const auto step = static_cast<std::uint64_t>(kStep * 4294967296.0 + 0.5);
+            std::uint64_t pos = 0;
+            int mismatches = 0;
+            for (int i = 0; i < kOut; ++i, pos += step)
+            {
+                const auto k = static_cast<std::ptrdiff_t>(pos >> 32);
+                const auto frac = static_cast<std::uint32_t>(pos);
+                const int p = static_cast<int>(frac >> (32 - phaseBits));
+                const float a = static_cast<float>(static_cast<std::uint32_t>(frac << phaseBits)) * (1.0f / 4294967296.0f);
+                const float* h0 = table.phase(p);
+                for (int c = 0; c < kChannels; ++c)
+                {
+                    if (op[static_cast<std::size_t>(c)] == nullptr)
+                        continue;
+                    const float* x = ip[static_cast<std::size_t>(c)] + k - centre;
+                    float lane[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    for (int j = 0; j < taps; ++j)
+                    {
+                        const float h = h0[j] + a * (h0[taps + j] - h0[j]);
+                        lane[j % 4] = lane[j % 4] + h * x[j];
+                    }
+                    const float want = (lane[0] + lane[1]) + (lane[2] + lane[3]);
+                    const float got = out[static_cast<std::size_t>(c)][static_cast<std::size_t>(i)];
+                    mismatches += std::memcmp(&want, &got, sizeof want) != 0 ? 1 : 0;
+                }
+            }
+            CHECK(mismatches == 0);
+            for (const int c : {2, 5}) // unrouted: untouched
+                CHECK(out[static_cast<std::size_t>(c)][0] == -9.0f);
+        }
 }

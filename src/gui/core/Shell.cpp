@@ -4,6 +4,7 @@
 #include "gui/core/Timing.h"
 #include "gui/core/Touch.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/theme/ClassicMixer.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/ThemeArt.h"
@@ -101,6 +102,8 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, base:
                                 const ColumnSpec& spec, int detents, bool fine)
 {
     const float trackValue = get(key, scope);
+    std::array<LockEdit, base::kStepsPerPattern> edits {};
+    std::size_t count = 0;
     for (int s = 0; s < base::kStepsPerPattern; ++s)
     {
         if (! heldSteps[s])
@@ -108,8 +111,10 @@ void ParamSource::turnStepLocks(std::string_view key, std::uint16_t scope, base:
         const int step = s + 1;
         float value = trackValue;
         lockOf(key, scope, step, value);
-        setLock(key, scope, step, spec.step(value, detents, fine));
+        edits[count++] = {key, step, spec.step(value, detents, fine)};
     }
+    if (count > 0)
+        setLocks(scope, {edits.data(), count}, 0);
 }
 
 bool ParamSource::cycleLockEnd(std::string_view key, std::uint16_t scope, base::StepMask heldSteps)
@@ -273,15 +278,12 @@ bool Shell::open(std::string_view id)
         return true;
     nav_.rememberFocus(focus_.focused);
     const bool fromTrack = id == "mixer" && nav_.current().id == "track.menu";
-    const bool returnToCaller = fromTrack || (id == "track.generate" && nav_.current().id != "track.sequence") ||
-                                (id == "track.playback.setSlice" && nav_.current().id == "sampling.edit");
-    if (! nav_.open(id, returnToCaller))
+    const int returnTrack = fromTrack ? state_.selectedTrack : 0;
+    if (! nav_.open(id, returnTrack))
     {
         log("NAV %.*s not registered", static_cast<int>(id.size()), id.data());
         return false;
     }
-    if (fromTrack)
-        mixerReturnTrack_ = state_.selectedTrack;
     return true;
 }
 
@@ -291,10 +293,25 @@ void Shell::back()
         return;
     if (! popupOpen())
         nav_.rememberFocus(focus_.focused);
-    const bool leavingMixer = ! popupOpen() && nav_.current().id == "mixer";
     nav_.back();
-    if (leavingMixer && nav_.current().id == "track.menu")
-        selectTrack(mixerReturnTrack_);
+    if (nav_.lastReturnTrack() > 0)
+        selectTrack(nav_.lastReturnTrack());
+}
+
+void Shell::closeCurrent()
+{
+    if (! popupOpen() && leaveGuard_ != nullptr)
+    {
+        const auto* t = nav_.backTarget();
+        const std::string_view dest = t != nullptr ? t->id : Navigator::kRoot;
+        if (! leaveGuard_->mayLeave(dest))
+            return;
+    }
+    if (! popupOpen())
+        nav_.rememberFocus(focus_.focused);
+    nav_.back();
+    if (nav_.lastReturnTrack() > 0)
+        selectTrack(nav_.lastReturnTrack());
 }
 
 void Shell::home()
@@ -306,6 +323,20 @@ void Shell::home()
         return;
     nav_.rememberFocus(focus_.focused);
     nav_.home();
+}
+
+bool Shell::undoRedo(bool undo)
+{
+    if (popupOpen() || blocksNavigation())
+        return false;
+    if (leaveGuard_ != nullptr)
+        leaveGuard_->cancelInlineEdit();
+    log("INPUT %s", undo ? "undo" : "redo");
+    const bool ok = command({undo ? "edit.undo" : "edit.redo", 1});
+    if (ok)
+        resolveStrip();
+    changedSinceFrame_ = true;
+    return ok;
 }
 
 void Shell::selectTrack(int t)
@@ -499,23 +530,41 @@ void Shell::updateStripModel(double nowMs)
             c.live = now;
         }
         // The column formatter shows free-running times. With SYNC on, the length in musical units (a stock-timing
-        // project in 1/16 steps, as stock does); a stock-timing project's times come from its own table.
+        // project in 1/16 steps, as stock does); a stock-timing project's times come from its own table. 2000 MODE on a
+        // SAMPLE track: the 2000's times of the value (full velocity, unity pitch; HOLD INFINITY is END, a finite
+        // HOLD on the 2000's 10 ms timers).
         if (key == "env.attack" || key == "env.hold" || key == "env.release")
         {
             namespace env = params::display::ampenv;
+            namespace m2k = params::display::ampenv2000;
             const bool stock = values_->stockEnvelopeTiming(scope);
             const bool sync = values_->get("env.sync", scope) >= 0.5f;
-            if (stock || sync)
+            const bool mode2000 = screens::amp2000::on(*this, state_.selectedTrack);
+            if (stock || sync || mode2000)
             {
                 const auto stage = key == "env.attack" ? env::EnvStage::Attack
                                    : key == "env.hold" ? env::EnvStage::Hold
                                                        : env::EnvStage::Release;
                 const double bpm = std::strtod(state_.bpm.text, nullptr);
                 auto& text = envelopeTimeText_[n];
-                const int len = env::formatEnvTime(stage, env::clampIndex(stage, c.value), sync, text.data(),
-                                                   static_cast<int>(text.size()), stock, bpm);
-                c.valueText = {text.data(),
-                               static_cast<std::size_t>(std::clamp(len, 0, static_cast<int>(text.size()) - 1))};
+                const int size = static_cast<int>(text.size());
+                int len = 0;
+                if (! mode2000)
+                    len = env::formatEnvTime(stage, env::clampIndex(stage, c.value), sync, text.data(), size, stock,
+                                             bpm);
+                else if (const int ms = screens::amp2000::stageMs(stage, c.value, sync, bpm, stock);
+                         stage == env::EnvStage::Hold)
+                    len = ms < 0 ? std::snprintf(text.data(), text.size(), "END")
+                                 : m2k::formatMs(m2k::holdTickMs(ms), text.data(), size);
+                else
+                {
+                    m2k::Setup setup;
+                    (stage == env::EnvStage::Attack ? setup.attackMs : setup.decayMs) = ms;
+                    const auto plan = m2k::plan(setup);
+                    len = m2k::formatMs(stage == env::EnvStage::Attack ? plan.attackMs : plan.decayMs, text.data(),
+                                        size);
+                }
+                c.valueText = {text.data(), static_cast<std::size_t>(std::clamp(len, 0, size - 1))};
             }
         }
         else if (key == "lfo.speed" && values_->get("lfo.sync", scope) >= 0.5f)
@@ -633,8 +682,9 @@ void Shell::updateFrameModels(double nowMs)
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
+    const bool childPage = nav_.path().size() > 2;
     cb.back = s.contextBar == ContextBarKind::TrackContext || s.contextBar == ContextBarKind::TrackTypeBypass ||
-              projectPage || nav_.hasCaller();
+              projectPage || childPage || (s.id != Navigator::kRoot && nav_.hasNonHomeBack());
     cb.bpm = state_.bpm.view();
     cb.quantize = state_.quantize.view();
     sceneText_.format("%02d", state_.scene);
@@ -721,6 +771,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
 {
     nowMs_ = nowMs;
     textScale_ = textScale;
+    unseenScreen_ = false; // this frame draws the screen: the next touch is aimed at it
     eraseClosedPopups();
     if (nav_.changes() != seenChanges_)
         enterScreen(nowMs);
@@ -1071,7 +1122,7 @@ void Shell::contextAction(ContextBar::Item item)
     case ContextBar::Scene:
     case ContextBar::Pattern:
         if (current == kSceneManager)
-            back(); // a tap on the lit SCENE | PATTERN closes SCENE MANAGER (UI-408)
+            closeCurrent(); // a tap on the lit SCENE | PATTERN closes SCENE MANAGER (UI-408)
         else
             open(kSceneManager);
         break;
@@ -1133,6 +1184,21 @@ void Shell::releaseButton(float x, float y)
 void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
 {
     const float x = touch::x(e), y = touch::y(e);
+    if (e.value == touch::kDown && unseenScreen_)
+    {
+        log("INPUT touch %.0f,%.0f ignored: the screen behind the closed popup is not drawn yet",
+            static_cast<double>(x), static_cast<double>(y));
+        heldButton_ = {};
+        swallowingTouch_ = true; // its drags and lift too
+        return;
+    }
+    if (swallowingTouch_ && e.value != touch::kDown)
+    {
+        if (e.value == touch::kUp)
+            swallowingTouch_ = false;
+        return;
+    }
+    swallowingTouch_ = false; // a new touch (its lift went to a popup)
     if (e.value == touch::kDrag)
     {
         ++touchDrags_;
@@ -1322,7 +1388,7 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
     {
         if (state_.shift)
         {
-            open(kUtility); // SHIFT + HOME = UTILITY (UI-120)
+            undoRedo(false);
             return;
         }
         log("INPUT home");
@@ -1340,10 +1406,15 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
         }
         return; // SHIFT + TAP never taps
     }
+    const auto changesBefore = nav_.changes();
     if (popupHandle(e, ctx))
     {
         if (touch::isTouch(e))
             heldButton_ = {}; // a popup took the finger: the button held behind it does not act on a later lift
+        // A popup that changed the screen on this touch (CREATE NEW's CREATE goes HOME) leaves a screen the finger has
+        // not seen yet: touches before its first frame were aimed at the popup, not at what is now under them.
+        if (touch::isTouch(e) && e.value == touch::kDown && nav_.changes() != changesBefore)
+            unseenScreen_ = true;
         return;
     }
 
@@ -1360,9 +1431,9 @@ void Shell::dispatch(const hal::ControlEvent& e, double nowMs)
                                 // (its pad mode decides: surface/PadModes, TRACK mode only)
             return;
         }
-        if (e.control == Control::Back && state_.shift && cautionCount_ > 0)
+        if (e.control == Control::Back && state_.shift)
         {
-            showCautions(); // SHIFT + BACK opens the CAUTIONS list (popups-and-feedback.md)
+            undoRedo(true);
             return;
         }
         if (e.control == Control::Back)

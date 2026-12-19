@@ -212,6 +212,16 @@ struct SequencePart
         view.notes = noteBuf;
     }
 
+    // The tempo GENERATE's FREE RATE plays at: the engine's, else the project's.
+    double tempo() const
+    {
+        const double stored = sh.project().settings.tempo;
+        if (sh.ctx.engine == nullptr)
+            return stored;
+        const auto bpm = static_cast<double>(sh.ctx.engine->feed().bpm);
+        return bpm > 0.0 ? bpm : stored;
+    }
+
     engine::seq::GenPosition position() const
     {
         if (sh.ctx.engine == nullptr)
@@ -229,7 +239,7 @@ struct SequencePart
         view.generative = seq.gen.enabled;
         if (! seq.gen.enabled)
             return;
-        const auto spec = engine::seq::specFrom(seq.gen);
+        const auto spec = engine::seq::specFrom(seq.gen, tempo());
         const auto pos = position();
         const int span = view.loopLength;
         const auto rate = model::trackloop::rateOf(view.rate);
@@ -274,7 +284,7 @@ struct SequencePart
         v.loopStart = loop.start;
         v.loopLength = loop.length;
 
-        const auto spec = engine::seq::specFrom(scene.tracks[ti].seq.gen);
+        const auto spec = engine::seq::specFrom(scene.tracks[ti].seq.gen, tempo());
         const int span = std::max(1, v.loopLength);
         const int effLen = engine::seq::cellSteps(spec, span);
         v.enabled = spec.enabled;
@@ -293,6 +303,14 @@ struct SequencePart
         v.seed = spec.seed;
         v.cell = spec.cell;
         v.cellName = cellName(spec);
+        v.toHits = (spec.dest & engine::seq::kGenToHits) != 0;
+        v.toRotate = (spec.dest & engine::seq::kGenToRotate) != 0;
+        v.toSlide = (spec.dest & engine::seq::kGenToSlide) != 0;
+        v.input = spec.input;
+        v.slide = spec.slide;
+        v.drift = spec.drift;
+        v.clock = spec.clock;
+        v.freeRate = spec.freeRate;
 
         v.liveHits = cellHits(spec, effLen, 0);
         return spec;
@@ -342,18 +360,22 @@ struct SequencePart
         genView.liveWoggled = live.woggled;
         genView.hitDelta = model::genRhythm(spec.cell) ? 0 : live.hitDelta;
         genView.rotDelta = live.rotDelta;
+        genView.liveSlide = live.slide;
+        // DRIFT's voltage now, between steps too: what a step sounding at this moment is timed by.
+        const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
+        const auto heardAt = engine::seq::GenClock::at(pos.heard - pos.runStart);
+        genView.liveDrift = engine::seq::driftAt(spec, heardAt, seed, starts);
+        static_assert(gui::screens::GenerateView::kDriftUnits == engine::seq::kGenDriftUnits);
         genView.liveHits = cellHits(spec, effLen, live.hitDelta);
         genView.liveRotate = static_cast<int>(spec.rotate) + live.rotDelta;
         genView.liveVelocity = live.velocity;
         genView.liveBurst = live.burstRatchet;
 
-        // Clocked Wogglebug scope trace: 4 clock periods (clamped to 16..64 steps)
-        const int period = engine::seq::kGenRateSteps[spec.rate < engine::seq::kGenRates ? spec.rate
-                                                                                         : engine::seq::kGenRates - 1];
-        const int winSteps = std::clamp(period * 4, 16, 64);
+        // Clocked Wogglebug scope trace: about 4 clock periods, as 16, 32 or 64 steps (FREE RATE's too)
+        const double period = engine::seq::wogglePeriod(spec);
+        const int winSteps = period * 4 <= 16.0 ? 16 : period * 4 <= 32.0 ? 32 : 64;
         genView.traceWindowSteps = winSteps;
         const long long winOrigin = playing ? base::floorDivNear(now, static_cast<std::int64_t>(winSteps)) * winSteps : 0;
-        const double elapsed = (pos.heard - pos.runStart) / model::musictime::kQuartersPerStep;
         genView.tracePlayX =
             playing ? static_cast<float>(std::clamp((elapsed - static_cast<double>(winOrigin)) / winSteps, 0.0, 1.0))
                     : -1.0f;
@@ -369,6 +391,15 @@ struct SequencePart
             genView.traceBurst[at] = static_cast<std::uint8_t>(ch.burstRatchet);
             genView.traceTick[at] = ch.clockEdge ? 1 : 0;
         }
+        // DRIFT's voltage across the same window, sampled between the steps as well
+        if (spec.drift > 0)
+            for (int i = 0; i < gui::screens::GenerateView::kTraceSamples; ++i)
+            {
+                const double at = static_cast<double>(winOrigin) +
+                                  static_cast<double>(i) * winSteps / gui::screens::GenerateView::kTraceSamples;
+                genView.traceDrift[static_cast<std::size_t>(i)] =
+                    static_cast<std::int16_t>(engine::seq::driftWave(spec, at, seed, starts));
+            }
 
         // Pattern stored triggers
         const auto& cells = pat.cells[ti];
@@ -401,11 +432,9 @@ struct SequencePart
         {
             const int phase = wheelStart + i;
             const auto clock = cycle.advance(phase);
-            const auto c = spec.woggle == 0 ? engine::seq::GenChaos{}
-                                            : engine::seq::woggleAt(spec, effLen, clock.sixteenth(), seed, starts);
+            // Where each part's hits land once WOGGLE has moved them, SLIDE included.
             for (int part = 0; part < 4; ++part)
-                if (engine::seq::cellHit(spec, cellHits(spec, effLen, c.hitDelta), effLen, spec.rotate + c.rotDelta,
-                                         part, phase, clock, seed, starts, &wheelHalf))
+                if (engine::seq::landAt(spec, part, phase, span, clock, seed, starts, &wheelHalf).hit)
                     genView.partMasks[static_cast<std::size_t>(part)] |= std::uint32_t{1} << i;
             if (engine::seq::cellHit(baseSpec, spec.hits, effLen, spec.rotate, spec.part, phase, clock, seed, starts,
                                      &baseHalf))
@@ -637,6 +666,9 @@ void registerSequence(UiRouter& r, Shared& sh)
                      for (const auto id : {zularic ? params::ParamId::SeqGenCell : params::ParamId::SeqGenWoggle,
                                            zularic ? params::ParamId::SeqGenPart : params::ParamId::SeqGenBurst})
                          change->add(std::make_unique<edit::SetParam>(id, scope, 0.0, edit::Coalesce::No));
+                     if (! zularic) // DRIFT belongs to the woggle module too
+                         change->add(std::make_unique<edit::SetParam>(params::ParamId::SeqGenDrift, scope, 0.0,
+                                                                      edit::Coalesce::No));
                      return part->sh.bus().execute(std::move(change));
                  });
     r.addCommand("seq.gen.print", [part](const gui::UiCommand& c) {

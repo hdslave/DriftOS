@@ -50,7 +50,8 @@ with tempfile.TemporaryDirectory() as d:
                     "usr/share/driftos/resources/atlas", "usr/share/driftos/resources/controllers",
                     "usr/share/doc/driftos/LICENSE", "usr/share/doc/driftos/LICENSING.md",
                     "usr/share/doc/driftos/THIRD_PARTY.md", "usr/share/doc/driftos/CLAP-LICENSE.txt",
-                    "usr/share/doc/driftos/ZLIB-LICENSE.txt", "usr/share/doc/driftos/FDLIBM-LICENSE.txt"]:
+                    "usr/share/doc/driftos/ZLIB-LICENSE.txt", "usr/share/doc/driftos/FDLIBM-LICENSE.txt",
+                    "usr/share/doc/driftos/VMPC2000XL-LICENSE.txt"]:
             if not (appdir / rel).exists():
                 failures.append(f"AppDir lacks {rel}")
         if not os.access(appdir / "AppRun", os.X_OK):

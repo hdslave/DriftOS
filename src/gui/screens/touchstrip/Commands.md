@@ -1,7 +1,16 @@
 # Touch strip controls
 
-Hold strip **MODE** for half a second to open `utility.touchStrip.live` without interrupting HOLD.
-A short tap cycles modes on release. SHIFT + MODE selects Scratch and SHIFT + HOLD keeps its
+Hold strip **MODE** and let go to open `utility.touchStrip.live` without interrupting HOLD. A short tap
+(under half a second) cycles modes on release.
+
+**Quick map.** While plain MODE is down, a strip target the user moves (a catalogue parameter marked as a strip
+target, or a MIDI FX knob) goes to `domain::system::quickMapRibbon`: it joins the end of USER 1, or of USER 2 when
+the strip is on USER 2, or leaves the bank when it is there already. One undo step each, once per control per hold.
+When the strip was on PITCH, REPEAT or SCRATCH, a new mapping switches it to USER 1. A hold that mapped something
+neither cycles nor opens the editor. After half a second a toast says how to map. A hold ends by itself after 10
+seconds with nothing new mapped (a lost release), opening the editor if nothing was mapped. A full bank (8 places)
+refuses with a toast. Engine MIDI learn does not map, only controls moved on the SP-16 or its screen.
+ SHIFT + MODE selects Scratch and SHIFT + HOLD keeps its
 GENERATE shortcut. On desktop, hold F11 to open the editor. The two Utility shortcuts
 `utility.touchStrip.user1` and `utility.touchStrip.user2` open ASSIGN for the indicated bank. Opening
 either shortcut leaves the hardware mode unchanged. A mode button or ACTIVATE uses `ribbon.mode` with

@@ -1668,6 +1668,7 @@ TEST_CASE("PluginHost: a SEND or MASTER EDITOR stays open and shown across a tra
     const auto panel = [&] { return static_cast<const gui::screens::FxPluginView*>(router.view("fx.plugin")); };
 
     page.page.id = "mixer.busFx";
+    page.ui.rackSlot = base::FxSlot::Master; // the mixer's DEVICE CHAIN shows MASTER
     REQUIRE(router.command({"fx.plugin.editor", 3, 0, 1}));
     router.frame(100);
     REQUIRE(panel()->slots[3].editor);
@@ -1678,7 +1679,7 @@ TEST_CASE("PluginHost: a SEND or MASTER EDITOR stays open and shown across a tra
     CHECK(panel()->slots[3].editor);
     CHECK(panel()->pixels != nullptr);
     const auto* slots = static_cast<const gui::screens::FxSlotsView*>(router.view("fx.slots"));
-    CHECK(slots->slots[3].columns[5] == "master.plugin.c6"); // knob 6 still on the page's slot 6
+    CHECK(slots->slots[3].columns[5] == "master.plugin.mix"); // the DEVICE CHAIN keeps knob 6 on the device MIX
     REQUIRE(router.command({"fx.plugin.editor", 3, 4, 0}));  // its own toggle closes it from here
     CHECK(probe->screenCloses == closes + 1);
     CHECK_FALSE(panel()->slots[3].editor);

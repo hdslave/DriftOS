@@ -5,8 +5,10 @@
 //
 //   transport start   Start (FA) when it starts at PPQ 0, else Song Position (F2, when enabled) + Continue (FB), on
 //                     the transport's start frame; the message precedes the first tick of that frame
-//   transport stop    Stop (FC) at the block start; a restart (stopped and started again between two blocks, MIDI
-//                     Start while playing) sends Stop, then the start's message
+//   transport stop    Stop (FC) at the block start (a followed master's Stop: where the render heard on it was, up
+//                     to the device's lead before; the port then drops the ticks it holds from there); a restart
+//                     (stopped and started again between two blocks, MIDI Start while playing) sends Stop, then the
+//                     start's message
 //   locate (stopped)  Song Position (F2) in sixteenths, when enabled
 //   stopped           the clock keeps running at the tempo when `whileStopped` (SYN-021), free-running phase
 //
@@ -28,6 +30,7 @@ struct ClockOutEdges
     int startFrame = 0;     // the start edge's frame (ctx.startedThisBlock)
     double startPpq = 0.0;  // the position there
     bool restarted = false; // stopped and started again inside one block
+    int stopBack = 0;       // a followed master's Stop: frames before the block start where it was heard (≥ 0)
 };
 
 struct ClockOutSettings

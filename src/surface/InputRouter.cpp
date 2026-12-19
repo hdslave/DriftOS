@@ -90,7 +90,7 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         if (shell_.showing(d))
         {
             if (toggle)
-                shell_.back(); // SHIFT + SCENE again closes it (as a tap on the lit SCENE | PATTERN item, UI-408)
+                shell_.closeOverlay(); // SHIFT + SCENE again closes it (as a tap on the lit SCENE | PATTERN item, UI-408)
         }
         else
             shell_.open(d);
@@ -118,12 +118,19 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
                                                                                            : "off");
         return true;
     case ChordAction::ClearTriggers:
+    {
         if (padsCaptured)
             return false;
         steps_.padWhilePatternHeld();
-        perf_.clearTriggers(perf_.currentScene(), perf_.currentPattern(), pad);
-        trace("SURFACE chord pattern+pad%d -> clear triggers", pad + 1);
+        // Stock: PLAY / TRACK clear the pad's track; SLICE / SCALE, whose pads all play the selected track, clear the
+        // selected track whichever pad is hit. MUTE is the pad's track (the row matches before the pad mode).
+        const auto mode = pads_.mode();
+        const bool selectedTrack = mode == domain::PadMode::Slice || mode == domain::PadMode::Scale;
+        const int track = selectedTrack ? shell_.selectedTrack() : pad;
+        perf_.clearTriggers(perf_.currentScene(), perf_.currentPattern(), track);
+        trace("SURFACE chord pattern+pad%d -> clear triggers of track %d", pad + 1, track + 1);
         return true;
+    }
     case ChordAction::Solo:
         if (padsCaptured)
             return false;
@@ -139,6 +146,12 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
     case ChordAction::PauseTrack:
         if (padsCaptured)
             return false;
+        if (options_.shiftPick && pads_.mode() == domain::PadMode::Track)
+        {
+            pads_.selectSilent(pad); // TRACK MODE SHIFT+PAD: SHIFT + pad picks the track and stays on the screen
+            trace("SURFACE chord shift+pad%d -> select", pad + 1);
+            return true;
+        }
         pads_.pause(pad, e.value, nowMs);
         return true;
     case ChordAction::SelectTrack:
@@ -184,8 +197,11 @@ void InputRouter::setDirectPads(bool on) noexcept
 void InputRouter::updateSilence()
 {
     // SILENT TRACK mode: the pads only select, but SHIFT + pad still pauses its track in the engine (A p.89).
+    // SHIFT+PAD mode: in TRACK mode SHIFT + pad only picks its track, so the fast path's press must not reach the
+    // engine either — there it would be a SHIFT + pad Choke and stop the track that was just picked.
+    const bool shiftPickPad = options_.shiftPick && shift_ && pads_.mode() == domain::PadMode::Track;
     perf_.setPadsSilent(direct_ && (steps_.patternHeld() || pads_.trackHeld() || (pads_.padsSelectOnly() && ! shift_) ||
-                                    (shell_.captures() & kCapturePads) != 0));
+                                    shiftPickPad || (shell_.captures() & kCapturePads) != 0));
 }
 
 void InputRouter::endTrackMode()
@@ -196,6 +212,7 @@ void InputRouter::endTrackMode()
 
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 {
+    nowMs_ = nowMs;
     steps_.syncBars();
     if (hal::isPad(e.control))
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
@@ -207,8 +224,8 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 
 void InputRouter::finishBack(double nowMs)
 {
-    // Deliver a tap while SHIFT is still visible to the shell (CAUTIONS).
-    if (shell_.canHoldBackToExit() && ! steps_.back())
+    // Deliver a tap while SHIFT is still visible to the shell (UNDO).
+    if (shell_.canHoldBackToExit() && (shift_ || ! steps_.back()))
         shell_.forward(*pendingBack_, nowMs);
     pendingBack_.reset();
 }
@@ -332,7 +349,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.barKey(barOf(c) + (shift_ && steps_.maxBars() > base::kStockBarsPerPattern ? 4 : 0));
         return;
     }
-    if (c == Control::Back && press && steps_.back())
+    if (c == Control::Back && ! shift_ && press && steps_.back())
     {
         trace("SURFACE back -> length mode off");
         return; // BACK leaves LENGTH / TRACK LENGTH (the screen stays)
@@ -356,12 +373,29 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             steps_.patternKey(press, false);
         return;
     case Control::Play:
+        // GATE PLAY: PLAY pressed while the same device holds STOP plays from step 1 until this PLAY is let go.
         if (press)
-            perf_.play();
+        {
+            gateSource_.reset();
+            if (stopHeld_.test(e.source) && perf_.gateStart())
+                gateSource_ = e.source;
+            else
+                perf_.play();
+        }
+        else if (release && gateSource_ == e.source)
+        {
+            gateSource_.reset();
+            perf_.gateEnd();
+        }
         return;
     case Control::Stop:
         if (press)
+        {
             perf_.stop();
+            stopHeld_.set(e.source);
+        }
+        else if (release)
+            stopHeld_.reset(e.source);
         return;
     case Control::Rec:
         if ((cap & kCaptureRec) != 0)
@@ -374,8 +408,11 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         if (press)
         {
             const bool undo = c == Control::ExtUndo;
-            const bool ok = undo ? perf_.undo() : perf_.redo();
-            trace("EDIT %s %s", undo ? "undo" : "redo", ok ? "ok" : "refused");
+            if (! shell_.handleEditHistory(undo))
+            {
+                const bool ok = undo ? perf_.undo() : perf_.redo();
+                trace("EDIT %s %s", undo ? "undo" : "redo", ok ? "ok" : "refused");
+            }
         }
         return;
     case Control::ExtTap:
@@ -397,20 +434,29 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             // A press while another is still down means that one's release was lost (a MIDI port gone, a dropped
             // event): the new press takes over and the old one neither cycles nor opens the editor.
             stripModeSource_ = e.source;
-            stripModeDueMs_ = -1;
+            ++stripModeHold_;
+            stripModeLong_ = stripModeMapped_ = false;
+            stripModeShift_ = shift_;
+            stripModeDueMs_ = shift_ ? -1 : nowMs + kStripEditorHoldMs;
+            stripModeIdleMs_ = shift_ ? -1 : nowMs + kStripMapIdleMs;
             if (shift_)
                 perf_.toggleScratchMode();
-            else
-                stripModeDueMs_ = nowMs + kStripEditorHoldMs;
         }
         else if (release && stripModeSource_ == e.source)
         {
             checkStripMode(nowMs); // a long hold can end between UI frames
-            if (stripModeDueMs_ >= 0)
-                perf_.nextStripMode();
-            stripModeDueMs_ = -1;
-            stripModeSource_.reset();
-            trace("RIBBON mode %d", perf_.stripMode());
+            if (! stripModeShift_ && ! stripModeMapped_)
+            {
+                if (stripModeLong_)
+                {
+                    if (! shell_.showing(Destination::TouchStrip))
+                        shell_.open(Destination::TouchStrip);
+                }
+                else
+                    perf_.nextStripMode();
+            }
+            trace("RIBBON mode %d%s", perf_.stripMode(), stripModeMapped_ ? " (quick map)" : "");
+            endStripMode();
         }
         return;
     case Control::StripHold:
@@ -452,11 +498,38 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
 
 void InputRouter::checkStripMode(double nowMs)
 {
-    if (stripModeDueMs_ < 0 || nowMs < stripModeDueMs_)
+    nowMs_ = nowMs;
+    if (! stripModeSource_ || stripModeShift_)
         return;
-    stripModeDueMs_ = -1;
-    if (! shell_.showing(Destination::TouchStrip))
-        shell_.open(Destination::TouchStrip);
+    if (! stripModeLong_ && stripModeDueMs_ >= 0 && nowMs >= stripModeDueMs_)
+    {
+        stripModeLong_ = true;
+        if (! stripModeMapped_ && stripMapHint)
+            stripMapHint();
+    }
+    if (stripModeIdleMs_ >= 0 && nowMs >= stripModeIdleMs_)
+    {
+        // Held this long with nothing moved: its release was most likely lost. Finish it as a hold would have.
+        if (! stripModeMapped_ && ! shell_.showing(Destination::TouchStrip))
+            shell_.open(Destination::TouchStrip);
+        trace("RIBBON mode hold ended by itself");
+        endStripMode();
+    }
+}
+
+void InputRouter::endStripMode()
+{
+    stripModeSource_.reset();
+    stripModeDueMs_ = stripModeIdleMs_ = -1;
+    stripModeLong_ = stripModeMapped_ = stripModeShift_ = false;
+}
+
+void InputRouter::stripMapUsed() noexcept
+{
+    if (! stripMapArmed())
+        return;
+    stripModeMapped_ = true;
+    stripModeIdleMs_ = nowMs_ + kStripMapIdleMs;
 }
 
 void InputRouter::frame(double nowMs)

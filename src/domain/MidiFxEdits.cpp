@@ -51,9 +51,10 @@ const model::MidiFxSlot& current(const model::Project& p, int scene, int track, 
         .midiFx[static_cast<std::size_t>(slot)];
 }
 
-std::unique_ptr<edit::Command> put(int scene, int track, int slot, const model::MidiFxSlot& next, edit::Coalesce c)
+std::unique_ptr<edit::Command> put(int scene, int track, int slot, const model::MidiFxSlot& next, edit::Coalesce c,
+                                   std::string_view label = "MIDI FX", std::uint64_t subkey = 0)
 {
-    return edit::makeSetValue("MIDI FX", slotValue(scene, track, slot), next, c);
+    return edit::makeSetValue(label, slotValue(scene, track, slot), next, c, subkey);
 }
 } // namespace
 
@@ -89,7 +90,9 @@ std::unique_ptr<edit::Command> setValue(const model::Project& p, int scene, int 
         return nullptr;
     auto next = now;
     next.values[static_cast<std::size_t>(k)] = v;
-    return put(scene, track, slot, next, edit::Coalesce::Yes);
+    const auto name = d->values[static_cast<std::size_t>(k)].name;
+    return put(scene, track, slot, next, edit::Coalesce::Yes, name.empty() ? std::string_view("MIDI FX") : name,
+               static_cast<std::uint64_t>(k) + 1);
 }
 
 std::unique_ptr<edit::Command> setBypass(const model::Project& p, int scene, int track, int slot, bool bypass)

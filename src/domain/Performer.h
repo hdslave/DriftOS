@@ -6,11 +6,13 @@
 //               it by the pad state below, PAD-001), the velocity through the PAD CURVE (domain/VelocityCurve); with
 //               direct pads the panel's fast path (domain/PadTriggers) posted the note and these only report it
 //   pad state   setPadMode / setSelected / setShift → the engine's ControlIds (the router needs them for its routing)
-//   transport   PLAY: Stopped → Play (with the PRE-COUNT bars while REC is armed, SEQ-044), Playing → Pause, Paused →
-//               Continue, pre-count → Stop(0) (step 1); STOP: running → Stop(1) (step 1; the engine also fades looping
-//               voices unless FIRST PRESS CUTS LOOPS is off, and stops REPEAT unless FIRST PRESS CUTS REPEAT is off),
-//               Stopped → HardStop (every voice, FX tail and REPEAT cut); with FIRST PRESS CUTS ALL (setStopCutsAll)
-//               every press is the HardStop.
+//   transport   PLAY: Stopped → Play (with the PRE-COUNT bars while REC is armed, SEQ-044), Playing → Pause(1) (the
+//               engine fades looping voices, as the stock unit's pause does: they stay silent after CONTINUE until a
+//               new hit), Paused → Continue, pre-count → Stop(0) (step 1); STOP: running → Stop(1) (step 1; the engine
+//               also fades looping voices unless FIRST PRESS CUTS LOOPS is off, and stops REPEAT unless FIRST PRESS
+//               CUTS REPEAT is off), Stopped → HardStop (every voice, FX tail and REPEAT cut); with FIRST PRESS CUTS
+//               ALL (setStopCutsAll) every press is the HardStop. GATE PLAY (gateStart / gateEnd): PLAY pressed while
+//               STOP is held plays from step 1 until that PLAY is released, then HardStop: the cue ends sharply.
 //               REC toggles the record arm (ControlId::RecordArm). TAP → the project tempo through the bus (SYN-003);
 //               NUDGE −1 / +1 while held (ControlId::Nudge); ERASE held for a track (SEQ-046)
 //   strip       MODE cycles PITCH → REPEAT → USER1 → USER2 and cancels HOLD (RIB-001/005), HOLD toggles, the strip's
@@ -130,6 +132,15 @@ public:
     // ---- transport ----
     void play();
     void stop();
+    // GATE PLAY (the DJS-1000's STOP/GATE, played like a CDJ's CUE): the surface calls gateStart for a PLAY press while
+    // STOP is held, and gateEnd for that PLAY's release. From Stopped, gateStart plays from step 1 at once (no
+    // count-in, REC armed or not) and returns true; otherwise it does nothing and returns false, and the press is an
+    // ordinary PLAY. gateEnd is the HardStop (back to step 1; every voice, FX tail, REPEAT and plug-in note is cut at
+    // once, so the cue ends sharply), also when the run stopped by itself while PLAY was held; it does nothing if
+    // another PLAY or STOP ended the gate, or the feed showed a run started elsewhere after such a stop.
+    bool gateStart();
+    void gateEnd();
+    bool gating() const noexcept { return gating_; }
     void toggleRecArm();
     void setPreCountBars(int bars) noexcept { preCount_ = bars < 0 ? 0 : (bars > 2 ? 2 : bars); }
     void setStopCutsAll(bool on) noexcept { stopCutsAll_ = on; } // FIRST PRESS CUTS ALL (UTILITY › PLAYBACK)
@@ -258,6 +269,7 @@ private:
     bool shift_ = false;
     TransportState state_ = TransportState::Stopped;
     bool recArmed_ = false, stopCutsAll_ = false;
+    bool gating_ = false; // a GATE PLAY is held (gateStart until gateEnd, play, stop or a start elsewhere)
     int preCount_ = 0, nudge_ = 0, stepTrig_ = 1;
     std::uint64_t feedBlocks_ = 0, postedAt_ = 0;
     int feedScene_ = -1, feedPattern_ = -1;

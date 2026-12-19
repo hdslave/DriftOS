@@ -49,7 +49,7 @@ std::uint64_t pluginKeyOf(const model::PluginInstrument& p) noexcept
 }
 } // namespace
 
-TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcept
+TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double bpm) noexcept
 {
     TrackImage im;
     im.type = t.type;
@@ -58,6 +58,8 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     im.triggerMode = t.triggerMode;
     im.chokeGroup = clampTo<std::uint8_t>(t.chokeGroup, 0, notes::kChokeGroups);
     im.input = clampTo<std::uint8_t>(t.inputSource, 0, model::input::kCodeMax);
+    // A damaged value is OFF, as SourceBank::setSynthInput takes it.
+    im.synthInput = static_cast<std::uint8_t>(model::input::synthInputCode(t.synthInput) < 0 ? 0 : t.synthInput);
     im.scaleType = clampTo<std::uint8_t>(t.padScale.type, 0, UINT8_MAX);
     im.keyShift = clampTo<std::int8_t>(t.padScale.keyShift, INT8_MIN, INT8_MAX);
     im.scaleArea = clampTo<std::int8_t>(t.padScale.windowOffset, model::scales::kMinWindow, model::scales::kMaxWindow);
@@ -159,7 +161,8 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming) noexcep
     }
     im.condition = static_cast<std::uint8_t>(model::condition::checked(t.seq.condition));
     im.probability = clampTo<std::uint8_t>(t.seq.probability, 0, 100); // lint-ok: a percentage
-    im.generative = seq::specFrom(t.seq.gen);
+    // FREE RATE's period is worked out at the project's tempo (bpm); the sequencer re-times it as the tempo moves.
+    im.generative = seq::specFrom(t.seq.gen, bpm);
     if (t.isFrozen())
     {
         const auto& loop = *t.plugin.frozen;
@@ -200,7 +203,7 @@ std::unique_ptr<SceneImage> buildSceneImage(const model::Project& project, int s
     const auto stockEnvelopeTiming = project.stockEnvelopeTiming(s);
     for (int t = 0; t < base::kTracks; ++t)
         im->tracks[static_cast<std::size_t>(t)] =
-            trackImageOf(sc.tracks[static_cast<std::size_t>(t)], stockEnvelopeTiming);
+            trackImageOf(sc.tracks[static_cast<std::size_t>(t)], stockEnvelopeTiming, project.settings.tempo);
     for (int p = 0; p < base::kPatterns; ++p)
     {
         const auto& pat = sc.patterns[static_cast<std::size_t>(p)];

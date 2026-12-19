@@ -99,11 +99,12 @@ constexpr std::string_view kPortMode[] = {"OUT", "OUT+MERGE A", "OUT+MERGE B", "
 constexpr std::string_view kLink[] = {"START/STOP SYNC OFF", "START/STOP SYNC ON"};             // SYN-014
 constexpr std::string_view kCurve[] = {"HARD 3", "HARD 2", "HARD 1", "LINEAR", "SOFT 1", "SOFT 2", "SOFT 3", "FIXED"};
 constexpr std::string_view kResponse[] = {"IMMEDIATELY", "OVER 1sec"};                          // SET-016
-constexpr std::string_view kTrackMode[] = {"STANDARD", "SILENT"};                              // own: PadModes
+constexpr std::string_view kTrackMode[] = {"STANDARD", "SILENT", "SHIFT+PAD"};                 // own: PadModes
 constexpr std::string_view kMonitor[] = {"Master + Headphones", "Master", "Headphones"};        // SEQ-045
 constexpr std::string_view kPreCount[] = {"OFF", "1 BAR", "2 BARS"};                            // SEQ-044
 constexpr std::string_view kBrightness[] = {"NORMAL", "DIMMED 1", "DIMMED 2", "DIMMED 3"};      // UI-159
 constexpr std::string_view kMutedBrightness[] = {"OFF", "FAINT", "LOW", "MEDIUM", "HIGH"};      // own: mutedPadLevel
+constexpr std::string_view kSlicePadColour[] = {"PER SLICE", "TRACK COLOR"};                   // own: LampModel
 constexpr std::string_view kBpmPolicy[] = {"APPLY", "ASK", "IGNORE"};                           // SCN-005
 constexpr std::string_view kAutosave[] = {"OFF", "1 min", "5 min"};                             // PRJ-030
 constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSIC"};            // UID-051 (Skin.h)
@@ -140,6 +141,7 @@ APP_LABELS(lMonitor, kMonitor)
 APP_LABELS(lPreCount, kPreCount)
 APP_LABELS(lBrightness, kBrightness)
 APP_LABELS(lMutedBrightness, kMutedBrightness)
+APP_LABELS(lSlicePadColour, kSlicePadColour)
 APP_LABELS(lBpmPolicy, kBpmPolicy)
 APP_LABELS(lAutosave, kAutosave)
 APP_LABELS(lTheme, kTheme)
@@ -157,6 +159,10 @@ constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
 constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
 APP_LABELS(lDriftNet, kDriftNet)
+constexpr std::string_view kNetworkBuses[] = {"AUTO", "OFF", "ON"};
+APP_LABELS(lNetworkBuses, kNetworkBuses)
+constexpr std::string_view kNetworkMaster[] = {"POST DSI", "PRE DSI"};
+APP_LABELS(lNetworkMaster, kNetworkMaster)
 APP_LABELS(lStretch, kStretch)
 APP_LABELS(lBuffer, kBuffer)
 APP_LABELS(lPairs, kPairs)
@@ -270,9 +276,11 @@ constexpr Setting kSettings[] = {
     integer("pads.threshold", "PAD THRESHOLD", 1, 16, 5, &formatDefault5),
     integer("pads.sensitivity", "PAD SENSITIVITY", 1, 16, 5, &formatDefault5),
     choice("pads.modeSelectResponse", "PAD MODE SELECT RESPONSE", lResponse, 0),
-    // TRACK MODE (own, surface::PadModes::setSilentTrack): STANDARD, TRACK mode's pads play and select their track;
-    // SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off returns to the
-    // TRACK or PLAY it was entered from. In PLAY the pads never select (as on the stock unit).
+    // TRACK MODE (own, surface::PadModes::setSilentTrack / InputRouter): STANDARD, TRACK mode's pads play and select
+    // their track; SILENT, they only select it, TRACK + pad selects from any mode, and a temporary mode turned off
+    // returns to the TRACK or PLAY it was entered from; SHIFT+PAD, TRACK mode's SHIFT + pad selects that track
+    // without a sound and stays on the screen (instead of pausing the track). In PLAY the pads never select (as on the
+    // stock unit).
     choice("pads.trackMode", "TRACK MODE", lTrackMode, 0),
     choice("transport.metronomeMonitor", "METRONOME MONITOR", lMonitor, 0),
     integer("transport.metronomeVolume", "METRONOME VOLUME", 0, 127, 100),
@@ -290,6 +298,14 @@ constexpr Setting kSettings[] = {
     // like every lamp (surface::mutedPadLevel; app/SurfaceHost).
     choice("lamps.mutedBrightness", "MUTE LED BRIGHTNESS", lMutedBrightness, 0),
     choice("lamps.motionSteps", "MOTION STEP LEDS", lOffOn, 0, Kind::Bool),
+    // SLICE PAD COLOR (own, requested: "some users dont like the colored slices"): in SLICE pad mode each pad lights in
+    // its slice's colour (PER SLICE, the default and what older settings files get) or all in the track's colour
+    // (TRACK COLOR). The slices' saved colours stay in the project either way (surface::LampModel; app/SurfaceHost).
+    choice("lamps.slicePadColour", "SLICE PAD COLOR", lSlicePadColour, 0),
+    // PAD TRIG FLASH (own, requested: "pad led flash when triggered like on stock"): ON, a track's pad flashes on every
+    // trigger, the sequencer's steps and MIDI notes too, as a press does; OFF (the default, and what older settings files
+    // get), only a press flashes it. PLAY, TRACK and MUTE modes, where a pad is a track (surface::LampModel).
+    choice("lamps.trigFlash", "PAD TRIG FLASH", lOffOn, 0, Kind::Bool),
     // ---- the display and power (manual p.43–44; app/PowerHost, domain/PowerPolicy)
     integer("system.lcdBrightness", "LCD BRIGHTNESS", 1, 5, 3),
     choice("system.screenSaver", "SCREEN SAVER", lOffOn, 1, Kind::Bool),
@@ -308,6 +324,10 @@ constexpr Setting kSettings[] = {
     choice("ui.waveStyle", "WAVEFORM STYLE", lWaveStyle, 0),
     // TRACK MENU: the FX cards' icons move with their effect while the track sounds (trackmenu/FxIconMotion.h): ON.
     choice("ui.fxIconAnim", "ANIMATED FX ICONS", lOffOn, 1),
+    // TRACK TRIG FLASH (own, requested: "toggle to disable on screen track flash on trig"): ON (the default, and what
+    // older settings files get), HOME's and TRACK SETTING's track tiles flash in the track colour on a trigger; OFF, they
+    // stay still (gui::TrackGrid).
+    choice("ui.trackTrigFlash", "TRACK TRIG FLASH", lOffOn, 1, Kind::Bool),
     // Names wider than their room (track and sample names, TRACK MENU's FX and PLUGIN cards) scroll, in every theme:
     // ON. OFF shortens them in the middle (gui::UiContext::scrollNames).
     choice("ui.scrollNames", "SCROLL NAMES", lOffOn, 1),
@@ -324,6 +344,9 @@ constexpr Setting kSettings[] = {
     // each later repeat the held pad's current pressure; FIXED plays every repeat at the press's strike velocity.
     choice("ribbon.repeatVelocity", "REPEAT VELOCITY", lRepeatVelocity, 0),
     choice("ribbon.scratchLaw", "SCRATCH LAW", lScratchLaw, 0),
+    // USER2 XY FX (own, EngineBridge RibbonStrip): with USER2 the touch strip plays the current XY FX (X and Y along
+    // the strip, like XY FX's own STRIP) instead of the USER2 items.
+    choice("ribbon.user2Xy", "USER2 XY FX", lOffOn, 0, Kind::Bool),
     choice("fx.restartLfoOnPlay", "RESTART FX LFOS ON PLAY", lOffOn, 1, Kind::Bool),
     // MUTE / SOLO MEMORY (after tristantinus's SP-16 APP; model/MuteLayers.h): mutes and solos kept per pattern or per
     // scene. Saved projects play the same either way.
@@ -335,9 +358,11 @@ constexpr Setting kSettings[] = {
     // stock, every pattern plays and shows at most its first 64 steps (a longer LENGTH is kept for 8 BARS).
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
-    choice("ext.enabled", "SIXTEEN EXTENSIONS", lOffOn, 0), // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
     choice("driftnet.mode", "DriftNet 16 TRACKS", lDriftNet, 3),
+    choice("driftnet.buses", "STEREO BUSES", lNetworkBuses, 0),
+    choice("driftnet.stereo", "STEREO TRACKS", lNetworkBuses, 0),
+    choice("driftnet.master", "NETWORK MASTER", lNetworkMaster, 0),
     integer("driftnet.ip1", "MAC IP 1", 0, 223, 0, &formatInteger),
     integer("driftnet.ip2", "MAC IP 2", 0, 255, 0, &formatInteger),
     integer("driftnet.ip3", "MAC IP 3", 0, 255, 0, &formatInteger),

@@ -235,6 +235,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
 {
     gui::screens::utility::forgetUtilityFocus();
     snapshot::ShellFixture fx;
+    REQUIRE(fx.shell->open("utility"));
     REQUIRE(fx.shell->open("utility.pads"));
     fx.settle();
     shiftTurn(fx, 1); // TOUCH STRIP: USER1 SETTING
@@ -249,6 +250,7 @@ TEST_CASE("snapshot.utility: push on a › row opens its page, BACK returns thro
     back(fx);
     CHECK(fx.shell->current().id == "utility");
 
+    REQUIRE(fx.shell->open("utility.midi"));
     REQUIRE(fx.shell->open("utility.channelMapIn"));
     fx.settle();
     back(fx);
@@ -266,7 +268,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
         {"utility.playback",
          {"PATTERN QUANTIZE", "BAR MODE", "SEQUENCE FOLLOW", "PAD STARTS SEQUENCE", "PATTERN SWITCH", "SCENE BPM", "SONG END",
           "RESTART FX LFOS ON PLAY", "MUTE / SOLO MEMORY", "REC INTO OFF LANE", "MONITOR", "VOLUME", "COUNT IN",
-          "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT", "FIRST PRESS CUTS ALL"}},
+          "FIRST PRESS CUTS LOOPS", "FIRST PRESS CUTS REPEAT", "FIRST PRESS CUTS ALL", "2000 MODE"}},
         // PRO DJ LINK's and AUDIO IN OFFSET: only while it is the source; AUDIO IN SOURCE (AUDIO INPUT BPM too) always
         {"utility.sync", {"SYNC SOURCE SELECT", "AUDIO IN SOURCE", "LINK SETTING"}},
         {"utility.midi",
@@ -276,19 +278,21 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
           "MIDI IN TO MIDI TRACKS"}},
         {"utility.pads",
          {"CURVE", "THRESHOLD", "SENSITIVITY", "MODE SELECT RESPONSE", "TRACK MODE",
-          "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "AFTERTOUCH SETTING", "USER1 SETTING",
-          "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
-          "REPEAT VELOCITY", "SCRATCH LAW", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
+          "PAD/BUTTON BRIGHTNESS", "MUTE LED BRIGHTNESS", "MOTION STEP LEDS", "SLICE PAD COLOR", "PAD TRIG FLASH",
+          "AFTERTOUCH SETTING", "USER1 SETTING", "USER2 SETTING", "PITCH RANGE", "PITCH MODE", "STRIP ACTS ON", "REPEAT ZONES", "REPEAT PRIORITY",
+          "REPEAT VELOCITY", "SCRATCH LAW", "USER2 XY FX", "AT SENSITIVITY", "AT CURVE", "AT THRESHOLD", "AT ATTACK", "AT RELEASE (PROJECT)"}},
         {"utility.audio",
          {"AUDIO INTERFACE", "HYBRID", "DEVICE", "SAMPLE RATE", "BUFFER SIZE", "INPUT CHANNELS", "FILTER",
           "PARITY MODE", "INPUT LATENCY", "STRETCH ENGINE", "MAIN", "ASSIGN 3/4", "ASSIGN 5/6", "ASSIGN 7/8",
-          "HEADPHONES", "AFS SEND", "AFS RETURN", "DriftNet 16 TRACKS", "DESTINATION", "FILTER RETURN HEADROOM",
+          "HEADPHONES", "AFS SEND", "AFS RETURN", "DriftNet 16 TRACKS", "DESTINATION", "STEREO BUSES",
+          "STEREO TRACKS", "NETWORK MASTER", "FILTER RETURN HEADROOM",
           "PHONES / SEND HEADROOM", "DSP HELPER", "ADAPTIVE DSP SPLIT", "PLAYBACK DITHER", "AUDIO DIAGNOSTICS"}},
         {"utility.display",
          {"LCD BRIGHTNESS", "SCREEN SAVER", "THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "CPU TEMP",
-          "WAVEFORM STYLE", "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE", "TOUCH PANEL CALIBRATION"}},
+          "WAVEFORM STYLE", "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE",
+          "TOUCH PANEL CALIBRATION"}},
         {"utility.system",
-         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"}},
+         {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "KEYBOARD MAP"}},
         {"utility.info", {"Version No.", "DISK SPACE"}},
     };
     for (const auto& [page, labels] : pages)
@@ -305,7 +309,7 @@ TEST_CASE("snapshot.utility: every setting is on one category page", "[snapshot]
     const u::UtilityView desktop {}; // no backlight, standby, touch panel or temperature sensor
     CHECK(u::rowLabels("utility.display", values, &desktop) ==
           List {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE", "ANIMATED FX ICONS",
-                "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
+                "TRACK TRIG FLASH", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
 }
 
 namespace
@@ -373,7 +377,8 @@ TEST_CASE("snapshot.utility: CPU TEMP is offered with a sensor and switches the 
     snapshot::TableSource values;
     CHECK(u::rowLabels("utility.display", values, &view) ==
           std::vector<std::string> {"THEME", "UI SCALE", "AMP ENV AUTO ZOOM", "DSP USAGE", "WAVEFORM STYLE",
-                                    "ANIMATED FX ICONS", "SCROLL NAMES", "TOUCH BUTTON RESPONSE"});
+                                    "ANIMATED FX ICONS", "TRACK TRIG FLASH", "SCROLL NAMES",
+                                    "TOUCH BUTTON RESPONSE"});
 }
 
 TEST_CASE("snapshot.utility: DSP usage and CPU temperature are independent in the status row", "[snapshot]")
@@ -556,7 +561,7 @@ TEST_CASE("snapshot.utility: SYSTEM offers TRASH AUTO-EMPTY under FILES, OFF by 
     view.files = true;
     CHECK(u::rowLabels("utility.system", values, &view) ==
           std::vector<std::string> {"AUTO STANDBY", "RESUME", "AUTOSAVE", "LIBRARY LOCATIONS", "FILES",
-                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP", "SIXTEEN EXTENSIONS"});
+                                    "TRASH AUTO-EMPTY", "KEYBOARD MAP"});
     const auto* s = u::findSetting("files.trashAutoEmpty");
     REQUIRE(s != nullptr);
     CHECK(s->defaultValue == 0.0f);

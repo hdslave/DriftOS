@@ -532,7 +532,7 @@ float crushSample(float v, float scale, float inv, float old, float oldInv, int 
         return to;
     const float q0 = static_cast<float>(static_cast<std::int32_t>(old * a)) * oldInv;
     const float from = old > 0.0f ? sg * (q0 * q0) : v;
-    return from + (static_cast<float>(frame) / base::kBlockFrames) * (to - from);
+    return from + (static_cast<float>(frame) * (1.0f / base::kBlockFrames)) * (to - from);
 }
 } // namespace
 

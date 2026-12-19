@@ -178,6 +178,7 @@ public:
                       static_cast<double>(atlas_.scale()), renderer != nullptr ? renderer : "?",
                       version != nullptr ? version : "?");
         info_ = info;
+        info_ += makeBacking(); // the log's word on whether partial redraws work on this driver
         return true;
     }
 
@@ -236,12 +237,16 @@ public:
         }
         bg_ = nextBg;
         const long screenPixels = static_cast<long>(w_) * h_;
-        if (list.scrollingText() && damage_.enabled() && ensureBacking())
+        // Every screen repairs its damage in the stored copy, which is then copied whole to the window: the
+        // window's back buffer is undefined after a swap. Whole frames go through it too, so a screen is never drawn
+        // two ways: a driver may sample a scaled image a texel row apart in its window and in a texture (Mesa does).
+        if (damage_.enabled() && backingFbo_ != 0)
         {
-            const bool reuse =
-                sameBg && kind == FrameDamage::Kind::Marquees && (damage_.sceneUnchanged() || prepareMarquees(list));
-            const bool repair = partial && backing_ == Backing::Backdrop && prepareMarquees(list);
-            const bool seed = stable && backing_ == Backing::Complete && shouldSeedBackdrop(list);
+            const bool names = list.scrollingText();
+            const bool reuse = names && sameBg && kind == FrameDamage::Kind::Marquees &&
+                               (damage_.sceneUnchanged() || prepareMarquees(list));
+            const bool repair = names && partial && backing_ == Backing::Backdrop && prepareMarquees(list);
+            const bool seed = names && stable && backing_ == Backing::Complete && shouldSeedBackdrop(list);
             if (reuse || repair || seed)
             {
                 t.damagedPixels = marqueePixels_;
@@ -358,16 +363,15 @@ private:
         return marqueeCount_ != 0;
     }
 
-    // Only a visible marquee requests this texture. Its first full frame seeds the backing store before motion starts.
-    bool ensureBacking()
+    // The stored copy of the screen that partial frames repair: a texture of the window's size and colour depth
+    // behind a framebuffer, made once with the renderer. Returns what describe() adds: its format, or why there is
+    // none (then every drawn frame is a whole redraw).
+    std::string makeBacking()
     {
-        if (backingTried_)
-            return backingFbo_ != 0;
-        backingTried_ = true;
         const auto scale = atlas_.scale();
         if (w_ != static_cast<int>(DamageTracker::kCanvasW * scale) ||
             h_ != static_cast<int>(DamageTracker::kCanvasH * scale))
-            return false; // damage and the atlas must have the same canvas transform
+            return " stored-copy off (the surface is not the canvas)"; // damage and atlas share the canvas transform
 
         const auto& g = *api_;
         int red = 0, green = 0, blue = 0;
@@ -403,14 +407,15 @@ private:
             g.deleteFramebuffers(1, &backingFbo_);
             g.deleteTextures(1, &backingTex_);
             backingFbo_ = backingTex_ = 0;
-            return false;
+            return complete ? " stored-copy off (copy program: " + error + ")"
+                            : std::string(" stored-copy off (framebuffer incomplete)");
         }
         g.useProgram(copyProgram_);
         g.uniform1i(g.getUniformLocation(copyProgram_, "u_backing"), 2);
         g.uniform2f(g.getUniformLocation(copyProgram_, "u_inverseSize"), 1.0f / static_cast<float>(w_),
                     1.0f / static_cast<float>(h_));
         g.useProgram(program_);
-        return true;
+        return rgb565 ? " stored-copy rgb565" : " stored-copy rgba8888";
     }
 
     void paintBacking(const DrawList& list, std::span<const IRect> rects, Pass pass = Pass::All)
@@ -957,7 +962,7 @@ private:
     std::uint32_t bg_ = 0;
     std::string info_;
     unsigned backingFbo_ = 0, backingTex_ = 0, copyProgram_ = 0;
-    bool backingTried_ = false, marqueeChecked_ = false;
+    bool marqueeChecked_ = false;
     Backing backing_ = Backing::None;
     std::array<std::size_t, kMaxMarqueesOnTop> marqueeIndices_{};
     std::size_t marqueeCount_ = 0;

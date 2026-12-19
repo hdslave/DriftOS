@@ -242,10 +242,15 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     const float travel = well.h - 2 * kClassicFaderInset;
     const float y = well.bottom() - kClassicFaderInset - std::clamp(m.volume01, 0.0f, 1.0f) * travel;
     const float pointerX = std::max(bars.right() + pixel, well.right() - kClassicPadding - pointerW);
+    // The armed fader (MIXER's selected strip, the one a touch and drag moves): an accent line across the bars at the
+    // fader's level and an accent pointer, in every theme, so the strip that a second touch adjusts stands out.
+    if (m.armed)
+        dl.fill({bars.x, y - pixel / 2, pointerX - bars.x, pixel}, p.accent);
+    const auto pointerInk = m.armed ? p.accent : (mutedPanel ? p.border : (m.dim ? p.text3 : p.text1));
     for (int i = 0; i < 4; ++i)
     {
         const float halfH = (i + 0.5f) * pixel;
-        dl.fill({pointerX + i * pixel, y - halfH, pixel, 2 * halfH}, mutedPanel ? p.border : (m.dim ? p.text3 : p.text1));
+        dl.fill({pointerX + i * pixel, y - halfH, pixel, 2 * halfH}, pointerInk);
     }
 }
 

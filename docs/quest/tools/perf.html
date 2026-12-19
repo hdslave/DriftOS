@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest smoothness check</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#e8f6f9;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace}
+iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+#out{position:fixed;right:0;top:0;z-index:2;max-width:min(720px,70vw);max-height:100%;overflow:auto;margin:0;padding:10px 12px;background:rgba(0,0,0,.86);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<pre id="out">Quest smoothness check. Parameters: ?a=COMMIT&amp;b=COMMIT (pages to compare), runs=2, secs=16, only=scroll,lab,figs,svg, x=nowater,noblur,noanim,noimg (also time page a with that part switched off), css=nowater (switch a part off on every page), same=1 (check that the alpha mask draws the same pixels)</pre>
+<script>
+/* A rough smoothness check for docs/quest/index.html, for comparing two commits in the same browser.
+   It is not part of the page, and the site does not copy it. Open it from a commit on raw.githack.com:
+   https://raw.githack.com/hdslave/DriftOS/<commit>/docs/quest/tools/perf.html?a=<before>&b=<after>
+   scroll: scrolls the page top to bottom at an even speed and times every frame.
+   lab:    parks on the GENERATE panel while it plays and measures how much of the main thread is left over.
+   figs:   parks on chapter 06's pictures and measures the same.
+   svg:    times how long each illustration takes to draw, whole, without its moving caustics, and with parts of the caustics left out.
+   x:      repeats page a with one part switched off by injected CSS, to see what that part costs. */
+(async function () {
+  var out = document.getElementById("out");
+  function log(s) { out.textContent += "\n" + s; }
+  var q = new URLSearchParams(location.search);
+  var repo = location.pathname.split("/docs/quest/")[0].split("/").slice(0, 3).join("/"); // /hdslave/DriftOS
+  var A = q.get("a"), B = q.get("b"), runs = +(q.get("runs") || 2), secs = +(q.get("secs") || 16);
+  var only = (q.get("only") || "scroll,lab,figs,svg").split(",");
+  if (!A) { log("Give ?a=COMMIT (and optionally b=COMMIT)."); return; }
+  var OFF = {
+    nowater: ".water{display:none!important}",
+    noblur: ".bar{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}",
+    noanim: "*,*::before,*::after{animation-play-state:paused!important}",
+    noimg: "main img{visibility:hidden!important}"
+  };
+  var base = (q.get("css") || "").split(",").map(function (k) { return OFF[k] || ""; }).join("");
+  var vs = B ? [["a", A, base], ["b", B, base]] : [["a", A, base]];
+  (q.get("x") || "").split(",").filter(function (k) { return OFF[k]; }).forEach(function (k) { vs.push(["a+" + k, A, OFF[k]]); });
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function pct(arr, p) { if (!arr.length) return 0; var s = arr.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; }
+  function f1(x) { return (Math.round(x * 10) / 10).toFixed(1); }
+  var res = {};
+  var labels = [];
+  function add(key, v, val) { var m = res[key] = res[key] || {}; (m[v] = m[v] || []).push(val); if (labels.indexOf(v) < 0) labels.push(v); }
+
+  function load(sha) {
+    return new Promise(function (ok) {
+      var old = document.querySelector("iframe"); if (old) old.remove();
+      var f = document.createElement("iframe");
+      f.src = repo + "/" + sha + "/docs/quest/index.html";
+      f.onload = function () { ok(f); };
+      document.body.insertBefore(f, out);
+    });
+  }
+  function watch(w) {
+    var t = [], loaf = 0, n = 0, on = true;
+    (function tick(now) { if (!on) return; t.push(now); w.requestAnimationFrame(tick); })(w.performance.now());
+    var po = null;
+    try { po = new w.PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { loaf += e.duration; n++; }); }); po.observe({ type: "long-animation-frame" }); } catch (e) {}
+    return function () {
+      on = false; if (po) po.disconnect();
+      var d = []; for (var i = 1; i < t.length; i++) d.push(t[i] - t[i - 1]);
+      var span = (t[t.length - 1] - t[0]) / 1000;
+      return { fps: d.length / span, p50: pct(d, .5), p95: pct(d, .95), p99: pct(d, .99), slow: d.filter(function (x) { return x > 25; }).length / Math.max(1, d.length) * 100, loaf: loaf / span, n: n };
+    };
+  }
+  // main-thread headroom: small 1 ms slices of work, queued back to back; the share that runs is what's left over
+  function spare(w, ms) {
+    return new Promise(function (ok) {
+      var ch = new w.MessageChannel(), done = 0, t0 = w.performance.now(), end = t0 + ms;
+      ch.port1.onmessage = function () {
+        var s = w.performance.now(); while (w.performance.now() - s < 1) {} done++;
+        if (w.performance.now() < end) ch.port2.postMessage(0); else ok(done / (w.performance.now() - t0) * 100);
+      };
+      ch.port2.postMessage(0);
+    });
+  }
+  async function page(v, sha, r, css) {
+    var f = await load(sha), w = f.contentWindow, d = w.document;
+    if (css) { var st = d.createElement("style"); st.textContent = css; d.head.appendChild(st); }
+    await sleep(3500);
+    if (r === 1) log(v + ": this browser " + (document.createElement("canvas").getContext("webgl") ? "has" : "has no") + " WebGL; the page shows " + (d.querySelector(".water.gl") ? "the live water" : "the backup water (no live water)"));
+    var se = d.scrollingElement, max = se.scrollHeight - w.innerHeight;
+    if (only.indexOf("scroll") >= 0) {
+      w.scrollTo({ top: 0, behavior: "instant" }); await sleep(600);
+      var stop = watch(w), t0 = w.performance.now(), dur = secs * 1000;
+      await new Promise(function (ok) {
+        (function step(now) {
+          var k = Math.min(1, (now - t0) / dur);
+          w.scrollTo({ top: Math.round(max * k), behavior: "instant" });
+          if (k < 1) w.requestAnimationFrame(step); else ok();
+        })(t0);
+      });
+      var s = stop();
+      add("scroll fps", v, s.fps); add("scroll p95 ms", v, s.p95); add("scroll p99 ms", v, s.p99); add("scroll frames >25ms %", v, s.slow); add("scroll long-frame ms/s", v, s.loaf);
+      log(v + " run " + r + " scroll: " + f1(s.fps) + " fps, p50 " + f1(s.p50) + " p95 " + f1(s.p95) + " p99 " + f1(s.p99) + " ms, >25ms " + f1(s.slow) + "%, long frames " + f1(s.loaf) + " ms/s (" + s.n + ")");
+    }
+    async function park(sel, name) {
+      var el = d.querySelector(sel); if (!el) { log("no " + sel); return; }
+      w.scrollTo({ top: el.getBoundingClientRect().top + w.scrollY - 80, behavior: "instant" });
+      await sleep(2500);
+      var stop = watch(w); await sleep(4000); var s = stop();
+      var free = await spare(w, 4000);
+      add(name + " fps", v, s.fps); add(name + " p95 ms", v, s.p95); add(name + " spare main thread %", v, free);
+      log(v + " run " + r + " " + name + ": " + f1(s.fps) + " fps, p95 " + f1(s.p95) + " ms, long frames " + f1(s.loaf) + " ms/s, spare main thread " + f1(free) + "%");
+    }
+    if (only.indexOf("lab") >= 0) await park("#genlab", "lab");
+    if (only.indexOf("figs") >= 0) await park("#ch-06 figure", "figs");
+  }
+  async function svgs(v, sha) {
+    var base = repo + "/" + sha + "/docs/quest/img/";
+    var names = ["boot-stick", "sequencer-bars", "polymeter", "probability", "device-rack", "fx-wall", "plugins", "grain-wave", "chop", "slice-randomize", "midi-fx", "modulation", "link-sync", "round-trip", "small-changes"];
+    var cv = document.createElement("canvas"); cv.width = 1920; cv.height = 1080; var x = cv.getContext("2d", { willReadFrequently: true });
+    async function img(txt) { var u = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); var im = new Image(); im.src = u; await im.decode(); return im; }
+    async function time(im) { var t = []; for (var i = 0; i < 12; i++) { var s = performance.now(); x.clearRect(0, 0, 1920, 1080); x.drawImage(im, 0, 0, 1920 - i * 3, 1080 - i * 2); x.getImageData(0, 0, 1, 1); t.push(performance.now() - s); } return pct(t.slice(2), .5); }
+    var kinds = {
+      "whole": function (s) { return s; },
+      "without caustics": function (s) { return s.replace(/<g mask="url\(#pool\)">[\s\S]*?<\/g><\/g>/, ""); },
+      "caustics without mask": function (s) { return s.replace('<g mask="url(#pool)">', "<g>"); },
+      "caustics without clip": function (s) { return s.replace(/(<g mask="url\(#pool\)">)<g clip-path="url\(#inglass\)">/, "$1<g>"); },
+      "one caustic layer": function (s) { return s.replace(/<g class="cb">[\s\S]*?<\/g>/, ""); },
+      "caustics with an alpha mask": function (s) {
+        return s.replace('<mask id="pool" maskUnits="userSpaceOnUse"', '<mask id="pool" mask-type="alpha" style="mask-type:alpha" maskUnits="userSpaceOnUse"')
+          .replace(/(id="poolfade"[^>]*>\s*)<stop offset="0" stop-color="#000000"\/><stop offset="1" stop-color="#ffffff"\/>/, '$1<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>');
+      }
+    };
+    var sum = {};
+    for (var i = 0; i < names.length; i++) {
+      var txt = await (await fetch(base + names[i] + ".svg")).text();
+      for (var k in kinds) { var s = kinds[k](txt); sum[k] = (sum[k] || 0) + await time(await img(s)); }
+    }
+    for (var k in sum) add("svg draw ms, " + k, v, sum[k]);
+    log(v + " svg ms (all 15 at 1920x1080): " + Object.keys(sum).map(function (k) { return k + " " + f1(sum[k]); }).join(", "));
+  }
+  // same=1: draw each picture with its luminance mask and with the alpha mask, and compare every pixel
+  if (q.get("same")) {
+    var cv = document.createElement("canvas"); cv.width = 960; cv.height = 540; var cx = cv.getContext("2d", { willReadFrequently: true });
+    var names = ["boot-stick", "sequencer-bars", "polymeter", "probability", "device-rack", "fx-wall", "plugins", "grain-wave", "chop", "slice-randomize", "midi-fx", "modulation", "link-sync", "round-trip", "small-changes"];
+    async function px(txt) { var u = URL.createObjectURL(new Blob([txt], { type: "image/svg+xml" })); var im = new Image(); im.src = u; await im.decode(); cx.clearRect(0, 0, 960, 540); cx.drawImage(im, 0, 0); return cx.getImageData(0, 0, 960, 540).data; }
+    var worst = 0;
+    for (var s = 0; s < names.length; s++) {
+      var t0 = await (await fetch(repo + "/" + (B || A) + "/docs/quest/img/" + names[s] + ".svg")).text();
+      var lum = t0.indexOf('mask-type="alpha"') >= 0 ? null : t0;
+      var alt = lum ? lum.replace('<mask id="pool" maskUnits="userSpaceOnUse"', '<mask id="pool" mask-type="alpha" style="mask-type:alpha" maskUnits="userSpaceOnUse"')
+          .replace(/(id="poolfade"[^>]*>\s*)<stop offset="0" stop-color="#000000"\/><stop offset="1" stop-color="#ffffff"\/>/, '$1<stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>') : null;
+      if (!lum) { // this commit already has the alpha mask: compare it with the luminance mask of commit a
+        alt = t0; lum = await (await fetch(repo + "/" + A + "/docs/quest/img/" + names[s] + ".svg")).text();
+      }
+      var p1 = await px(lum), p2 = await px(alt), mx = 0, sum = 0, nd = 0;
+      for (var j = 0; j < p1.length; j++) { var dd = Math.abs(p1[j] - p2[j]); if (dd > mx) mx = dd; sum += dd; if (dd) nd++; }
+      worst = Math.max(worst, mx);
+      log("same " + names[s] + ": largest difference " + mx + "/255, " + (nd / p1.length * 100).toFixed(3) + "% of values differ, mean " + (sum / p1.length).toFixed(4));
+    }
+    log("same: largest difference in any picture " + worst + "/255");
+  }
+  for (var r = 1; r <= runs; r++) for (var i = 0; i < vs.length; i++) {
+    var v = vs[(i + r) % vs.length]; // alternate which goes first
+    if (only.some(function (o) { return o !== "svg"; })) await page(v[0], v[1], r, v[2]);
+    if (only.indexOf("svg") >= 0 && v[0].length === 1) await svgs(v[0], v[1]);
+  }
+  var f = document.querySelector("iframe"); if (f) f.remove();
+  function mid(arr) { var s = arr.slice().sort(function (x, y) { return x - y; }), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }
+  log("\nRESULTS (median of runs)  a=" + A.slice(0, 8) + (B ? "  b=" + B.slice(0, 8) : ""));
+  Object.keys(res).forEach(function (k) { var m = res[k]; log(k + ": " + labels.filter(function (l) { return m[l]; }).map(function (l) { return l + " " + f1(mid(m[l])); }).join("   ")); });
+  log("DONE");
+})();
+</script>
+</body>
+</html>

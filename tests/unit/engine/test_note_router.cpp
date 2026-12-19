@@ -706,6 +706,11 @@ TEST_CASE("notes.router: hits(t) counts each track's applied hits for the pad fl
     r->router.push(Rig::event(0, NoteKind::On, 0, NoteSource::Sequencer));
     r->block();
     CHECK(r->router.hits(0) == 2);
+    // A live track exchange (TRACK SETTING) keeps each slot's count: the panel would read swapped counts as a hit on
+    // both pads (PAD TRIG FLASH).
+    r->router.exchangeTracks(0, 0, 1, true);
+    CHECK(r->router.hits(0) == 2);
+    CHECK(r->router.hits(1) == 1);
 }
 
 TEST_CASE("mixer: MUTE MODE is per track — STOP SOUND and STOP STEPS tracks side by side, under mute and solo",

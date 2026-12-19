@@ -12,16 +12,19 @@
 //   side panel   x + 800, 360 wide: the CURRENT card (176 tall: the slot's preset, its origin badge, MODIFIED in
 //                warn while it differs from the preset) and the actions, one button each, 56 tall, 12 apart, the
 //                last ending on the list's bottom edge:
-//                  LOAD      the selected preset into the slot (one undo step); the browser stays open to audition.
+//                  LOAD      the selected preset into the slot (one undo step); the browser stays open to audition:
+//                            turning the rotary to a row loads it at once, with no push needed.
 //                  SAVE      the slot's sound over the user preset it names (disabled for factory presets and INIT).
 //                  SAVE AS…  a name (the SAVE PRESET dialog), REPLACE PRESET when it is taken.
 //                  RENAME…   the selected user preset (RENAME PRESET dialog).
 //                  DELETE…   the selected user preset, after DELETE PRESET (CANCEL is the default).
 //
-// Input: turn moves the selection (SHIFT + turn: by group); push loads it; a tap on a row loads it; arrow keys move,
-// ← → / Tab walk the buttons, Return activates; BACK / Esc / ✕ / a tap outside closes. With the side-panel focus, push
-// activates the focused button. The source is asked again after every action: the list follows the drive and the
-// slot. The popup stays valid while dialogs it opened are above it; their results reach it only while it is open.
+// Input: turn moves the selection and loads it (SHIFT + turn: by group); push loads it; a tap on a row loads it;
+// arrow keys move, ← → / Tab walk the buttons, Return activates; BACK / Esc / ✕ / a tap outside closes. With the
+// side-panel focus, push activates the focused button. The source is asked again after every action: the list follows
+// the drive and the slot, and a re-list that fails while the list is shown (the slot mid-replacement after a load)
+// keeps the rows instead of emptying the browser. The popup stays valid while dialogs it opened are above it; their
+// results reach it only while it is open.
 #pragma once
 
 #include "gui/core/Popup.h"

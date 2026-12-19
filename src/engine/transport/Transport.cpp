@@ -127,7 +127,14 @@ void Transport::command(const TransportCmd& c) noexcept
             if (state_ == State::Stopped || state_ == State::Paused)
                 state_ = State::Playing; // the anchor holds the paused / located position
             break;
-        case TransportCmd::Pause: command({TransportCmd::Stop, 0.0}); break;
+        case TransportCmd::Pause:
+        {
+            const bool playing = state_ == State::Playing;
+            command({TransportCmd::Stop, 0.0});
+            if (playing && v >= 0.5 && stopPending_ == StopAction::None)
+                stopPending_ = StopAction::PauseLoops; // the PLAY key's pause: the engine fades the loops
+            break;
+        }
         case TransportCmd::HardStop: command({TransportCmd::Stop, 2.0}); break;
         case TransportCmd::Stop:
         {
@@ -146,8 +153,8 @@ void Transport::command(const TransportCmd& c) noexcept
             {
                 if (kind == 2 || state_ == State::Stopped)
                     stopPending_ = StopAction::All;
-                else if (stopPending_ == StopAction::None)
-                    stopPending_ = StopAction::Loops;
+                else if (stopPending_ != StopAction::All)
+                    stopPending_ = StopAction::Loops; // a pause's PauseLoops in the same drain becomes the STOP
                 stopAtZero();
             }
             break;

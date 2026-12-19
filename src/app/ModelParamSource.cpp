@@ -15,6 +15,7 @@
 #include "model/Project.h"
 #include "params/Params.h"
 
+#include <array>
 #include <bit>
 #include <memory>
 #include <vector>
@@ -142,9 +143,10 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
                     prev.*member, static_cast<int>(now.value_or(p->defaultValue)));
                 if (currentValue == nextValue)
                     return;
-                auto next = std::make_unique<model::PatternMidiProgram>(prev);
-                (*next).*member = nextValue;
-                bus_.execute(edit::makeExchange(p->label, programSlot(s, pattern), std::move(next)));
+                model::PatternMidiProgram next = prev;
+                next.*member = nextValue;
+                bus_.execute(edit::makeSetValue(p->label, programSlot(s, pattern), next, edit::Coalesce::Yes,
+                                                static_cast<std::uint64_t>(p->id)));
                 return;
             }
     if (now && *now == v)
@@ -209,6 +211,62 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         return;
     }
     bus_.execute(std::make_unique<edit::SetParam>(p->id, s, v));
+}
+
+void ModelParamSource::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, std::uint64_t gesture)
+{
+    if (edits.empty())
+        return;
+    bool anyCatalogue = false, anyFallback = false, special = false;
+    const auto& project = bus_.project();
+    std::array<const params::ParamSpec*, 8> specs {};
+    const bool cached = edits.size() <= specs.size();
+    for (std::size_t i = 0; i < edits.size(); ++i)
+    {
+        const auto* p = params::find(edits[i].key);
+        if (cached)
+            specs[i] = p;
+        if (p == nullptr)
+        {
+            anyFallback = true;
+            continue;
+        }
+        anyCatalogue = true;
+        if (p->id == params::ParamId::TrackMute || p->id == params::ParamId::TrackSolo ||
+            p->id == params::ParamId::TrackType || p->id == params::ParamId::PlaybackLoop ||
+            p->id == params::ParamId::ProjectMasterKey || p->id == params::ParamId::TrackMasterKeyFollow ||
+            ((project.midi.output.programPerPattern || (scope >> 8) != 0) && programMember(p->id) != nullptr))
+            special = true;
+    }
+    if (! anyCatalogue)
+    {
+        if (fallback_ != nullptr)
+            fallback_->setParams(scope, edits, gesture);
+        return;
+    }
+    if (anyFallback || special)
+    {
+        gui::ParamSource::setParams(scope, edits, gesture);
+        return;
+    }
+    std::vector<std::unique_ptr<edit::Command>> cmds;
+    for (std::size_t i = 0; i < edits.size(); ++i)
+    {
+        const auto& e = edits[i];
+        const auto* p = cached ? specs[i] : params::find(e.key);
+        const auto s = scopeOf(*p, scope);
+        const double v = p->clamp(static_cast<double>(e.value));
+        const auto now = params::get(project, p->id, s);
+        if (now && *now == v)
+            continue;
+        if (motionGesture && s.isTrack())
+            motionGesture(e.key, s, v);
+        if (cmds.empty())
+            cmds.reserve(edits.size() - i);
+        cmds.push_back(std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::Yes));
+    }
+    if (! cmds.empty())
+        bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
 }
 
 const model::StepLock* ModelParamSource::lockAt(const params::ParamSpec& p, std::uint16_t scope, int step) const
@@ -310,7 +368,11 @@ void ModelParamSource::setLock(std::string_view key, std::uint16_t scope, int st
     edit::SetStepLock::Lock lock;
     lock.value = p->clamp(static_cast<double>(value));
     if (const auto* old = lockAt(*p, scope, step))
+    {
         lock.change = old->change; // an edit keeps the lock's end mode
+        if (old->value == lock.value)
+            return;
+    }
     bus_.execute(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock));
 }
 
@@ -351,7 +413,11 @@ void ModelParamSource::setLocks(std::uint16_t scope, std::span<const LockEdit> e
         edit::SetStepLock::Lock lock;
         lock.value = p->clamp(static_cast<double>(e.value));
         if (const auto* old = lockAt(*p, scope, e.step))
+        {
             lock.change = old->change;
+            if (old->value == lock.value)
+                continue;
+        }
         cmds.push_back(std::make_unique<edit::SetStepLock>(at, *p->lockSlot, lock, edit::Coalesce::Yes));
     }
     bus_.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));

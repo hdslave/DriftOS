@@ -505,3 +505,41 @@ TEST_CASE("writer: clear drops everything waiting, the heap rejects past its cap
     CHECK(w.service(0, port) == midi::Writer::kNever);
     CHECK(port.bytes.empty());
 }
+
+TEST_CASE("writer: an engine Stop drops the unit's own clock ticks queued at or after it, nothing else")
+{
+    // A followed master's Stop is stamped where it was heard; the ticks the unit had rendered past it (its output
+    // latency ahead) the master never sent, so they must not go out. Ticks before it, merged (thru) ticks, notes and
+    // a later Start stay.
+    midi::Writer w;
+    w.configure(midi::Writer::Config{});
+    engine::midi_rt::TimeAnchor a;
+    a.frame = 0;
+    a.ns = 0;
+    a.nsPerFrame = 1.0e9 / base::kEngineRate;
+    a.leadNs = 0;
+    a.valid = true;
+    const auto at = [](double ms) { return static_cast<std::int64_t>(ms * base::kEngineRate / 1000.0); };
+    const auto push = [&](double ms, std::initializer_list<std::uint8_t> b)
+    {
+        engine::midi_rt::MidiOutEvent e;
+        e.frame = at(ms);
+        e.size = static_cast<std::uint8_t>(b.size());
+        std::size_t i = 0;
+        for (const auto x : b)
+            e.bytes[i++] = x;
+        REQUIRE(w.push(e, a));
+    };
+    push(10.0, {0xF8});          // before the Stop: sent
+    push(20.0, {0xF8});          // at the Stop: dropped
+    push(30.0, {0xF8});          // after it: dropped
+    push(26.0, {0x90, 60, 100}); // a note: kept
+    const std::vector<std::uint8_t> thru{0xF8};
+    REQUIRE(w.pushMerged(25 * kMs, thru)); // a merged master tick: kept
+    push(20.0, {0xFC});
+    push(40.0, {0xFA}); // a Start after it, and its clock: a new run, kept
+    push(50.0, {0xF8});
+    FakePort port;
+    run(w, port, 200 * kMs);
+    CHECK(statuses(port) == std::vector<std::uint8_t>{0xF8, 0xFC, 0xF8, 0x90, 0xFA, 0xF8});
+}

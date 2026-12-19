@@ -10,6 +10,9 @@
 #include "edit/Commands.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "engine/notes/NoteRouter.h"
+#include "engine/notes/TrackSettings.h"
+#include "model/Scales.h"
 #include "model/Project.h"
 #include "params/Params.h"
 
@@ -1249,7 +1252,7 @@ TEST_CASE("A pad's hold sets its step's LENGTH on a PLUGIN track only: the longe
     CHECK(lockOf(bus, 2, 4, LockSlot::MidiLength) == nullptr);
 }
 
-TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NOTE on a PLUGIN track only",
+TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NOTE on a note track",
           "[midi-in-tracks]")
 {
     using model::LockSlot;
@@ -1282,9 +1285,169 @@ TEST_CASE("A pad played at a pitch (SCALE pad mode) is recorded as the step's NO
     REQUIRE(rec.onEvent(hit(2, 3, 70), 0, 0)); // a pad in PLAY mode: the step, with no NOTE of its own
     CHECK(cell(bus, 0, 0, 2, 3).trig == model::Trig::Full);
     CHECK(lockOf(bus, 2, 3, LockSlot::MidiNote) == nullptr);
-    REQUIRE(rec.onEvent(pad(3, 1, 5), 0, 0)); // a MIDI track: as before, the step alone
+    REQUIRE(rec.onEvent(pad(3, 1, 5), 0, 0)); // a MIDI track: its NOTE too (it played the pad's note)
     CHECK(cell(bus, 0, 0, 3, 1).trig == model::Trig::Full);
-    CHECK(lockOf(bus, 3, 1, LockSlot::MidiNote) == nullptr);
+    CHECK(lockValue(bus, 3, 1, LockSlot::MidiNote) == 65.0); // the track's NOTE 60 + 5
+    CHECK(lockOf(bus, 3, 1, LockSlot::Note2) == nullptr);
     REQUIRE(rec.onEvent(pad(0, 1, 5), 0, 0)); // a SAMPLE track: its PITCH, as before
     CHECK(lockValue(bus, 0, 1, LockSlot::Pitch) == 5.0);
+}
+
+// The bug report: a progression played as chords on several SCALE pads of a MIDI (external synth) or PLUGIN track
+// recorded every step as pad 1 (the track's NOTE) on MIDI, and kept one pad of each chord on PLUGIN. Each pad is a key
+// of its step's chord, as MIDI IN keys are.
+namespace
+{
+engine::EngineEvent scalePad(int track, int step, int velocity, int semitones, int offset = 0)
+{
+    auto e = hit(track, step, velocity, offset);
+    e.pitched = true; // origin: live
+    e.semitones = static_cast<std::int8_t>(semitones);
+    e.scene = 0;
+    e.pattern = 0;
+    return e;
+}
+} // namespace
+
+TEST_CASE("SCALE pads on a MIDI track: the pads of one step are its chord", "[midi-in-tracks][scale-pads]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[2].type = model::TrackType::Midi;
+    scene.tracks[2].midi.notes[0] = 48; // NOTE
+    scene.tracks[2].seq.transpose = 2;  // playback adds it to the step, so it is taken off
+    scene.patterns[0].setLock({4, 2, LockSlot::MidiLength, 8.0}); // a pad keeps the step's LENGTH
+    scene.patterns[0].setLock({4, 2, LockSlot::Note4, 9.0});      // the take's chord replaces the old one
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+
+    // A C minor chord on three pads (C, Eb, G above NOTE), the fifth landing first.
+    REQUIRE(rec.onEvent(scalePad(2, 4, 80, 7, 3), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 4, 110, 0), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 4, 95, 3), 0, 0));
+    CHECK(cell(bus, 0, 0, 2, 4).trig == model::Trig::Full);
+    CHECK(cell(bus, 0, 0, 2, 4).velocity == 110); // the loudest pad
+    CHECK(cell(bus, 0, 0, 2, 4).offset == 3);     // the first pad's
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiNote) == 46.0); // 48 + 0 − 2: the lowest pad
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note2) == 3.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note3) == 7.0);
+    CHECK(lockValue(bus, 2, 4, LockSlot::Note4) == 0.0); // OFF
+    CHECK(lockOf(bus, 2, 4, LockSlot::MidiVelocity) == nullptr); // a pad plays at the track's VELOCITY, as the step does
+    CHECK(lockValue(bus, 2, 4, LockSlot::MidiLength) == 8.0);
+
+    // The next chord of the progression, on another step: its own notes.
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, 5), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, 8), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(2, 8, 90, 12), 0, 0));
+    CHECK(lockValue(bus, 2, 8, LockSlot::MidiNote) == 51.0); // 48 + 5 − 2
+    CHECK(lockValue(bus, 2, 8, LockSlot::Note2) == 3.0);
+    CHECK(lockValue(bus, 2, 8, LockSlot::Note3) == 7.0);
+
+    // One pad alone sounded the track's own NOTE2–4 on its note: the step leaves them to the track.
+    REQUIRE(rec.onEvent(scalePad(2, 12, 90, 4), 0, 0));
+    CHECK(lockValue(bus, 2, 12, LockSlot::MidiNote) == 50.0);
+    CHECK(lockOf(bus, 2, 12, LockSlot::Note2) == nullptr);
+    CHECK(lockOf(bus, 2, 12, LockSlot::Note3) == nullptr);
+    CHECK(lockOf(bus, 2, 12, LockSlot::Note4) == nullptr);
+
+    // A pad in PLAY mode (not pitched) is the step alone, as before.
+    REQUIRE(rec.onEvent(hit(2, 14, 70), 0, 0));
+    CHECK(cell(bus, 0, 0, 2, 14).trig == model::Trig::Full);
+    CHECK(lockOf(bus, 2, 14, LockSlot::MidiNote) == nullptr);
+}
+
+TEST_CASE("SCALE pads on a DRUM MAP track: one pad is its drum note alone", "[midi-in-tracks][scale-pads]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[5];
+    track.type = model::TrackType::Midi;
+    track.midi.notes[0] = 60;
+    track.midiScale.type = model::scales::kDrumMap;
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(scalePad(5, 0, 100, 36 - 60), 0, 0)); // the kick, note 36
+    CHECK(lockValue(bus, 5, 0, LockSlot::MidiNote) == 36.0);
+    CHECK(lockValue(bus, 5, 0, LockSlot::Note2) == 0.0); // OFF: the pad sounded no chord
+    REQUIRE(rec.onEvent(scalePad(5, 0, 100, 42 - 60), 0, 0)); // the hat on the same step
+    CHECK(lockValue(bus, 5, 0, LockSlot::MidiNote) == 36.0);
+    CHECK(lockValue(bus, 5, 0, LockSlot::Note2) == 6.0);
+}
+
+TEST_CASE("SCALE pads on a PLUGIN track: the pads of one step are its chord, the longest hold its LENGTH",
+          "[midi-in-tracks][scale-pads]")
+{
+    using model::LockSlot;
+    auto project = model::newProject();
+    auto& scene = project->scenes[0];
+    scene.tracks[6].type = model::TrackType::Plugin;
+    scene.tracks[6].midi.notes[0] = 60;
+    edit::CommandBus bus(std::move(project));
+    domain::Recorder rec(bus);
+    REQUIRE(rec.onEvent(scalePad(6, 0, 70, 0), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(6, 0, 100, 4), 0, 0));
+    REQUIRE(rec.onEvent(scalePad(6, 0, 90, 7), 0, 0));
+    CHECK(cell(bus, 0, 0, 6, 0).velocity == 100);
+    CHECK(lockValue(bus, 6, 0, LockSlot::MidiNote) == 60.0);
+    CHECK(lockValue(bus, 6, 0, LockSlot::Note2) == 4.0);
+    CHECK(lockValue(bus, 6, 0, LockSlot::Note3) == 7.0);
+    CHECK(lockValue(bus, 6, 0, LockSlot::Note4) == 0.0);
+    CHECK(lockOf(bus, 6, 0, LockSlot::MidiVelocity) == nullptr); // a PLUGIN step plays at the cell's velocity
+    auto release = released(6, 0, 1.6f);
+    release.origin = engine::EngineEvent::kOriginLive;
+    REQUIRE(rec.onEvent(release, 0, 0));
+    release.amount = 2.2f;
+    REQUIRE(rec.onEvent(release, 0, 0));
+    CHECK(lockValue(bus, 6, 0, LockSlot::MidiLength) == 2.25); // the longest hold, in quarter steps
+}
+
+TEST_CASE("end to end: a chord on three SCALE pads records all three on MIDI and PLUGIN tracks",
+          "[midi-in-tracks][scale-pads]")
+{
+    using model::LockSlot;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::Plugin);
+    CAPTURE(static_cast<int>(type));
+    LiveRig r;
+    auto project = model::newProject();
+    auto& track = project->scenes[0].tracks[3];
+    track.type = type;
+    track.midi.notes[0] = 60; // NOTE = the SCALE root: pad 1 plays it
+    r.eng->installScene(*engine::scene::buildSceneImage(*project, 0, r.eng->fx()));
+    r.bus.replaceProject(std::move(project));
+    r.eng->transport().setTempo(120.0);
+    r.perf.setSelected(3);
+    r.perf.setPadMode(domain::PadMode::Scale);
+    r.perf.toggleRecArm();
+    r.perf.play();
+    r.run(8);
+    const std::array<int, 3> chord {0, 4, 7}; // three pads at once
+    for (int pad : chord)
+        r.perf.padPress(pad, 100);
+    r.run(40);
+    for (int pad : chord)
+        r.perf.padRelease(pad);
+    r.run(4);
+    r.perf.stop();
+    r.run(1);
+
+    int steps = 0;
+    for (int s = 0; s < base::kStepsPerPattern; ++s)
+    {
+        if (cell(r.bus, 0, 0, 3, s).trig != model::Trig::Full)
+            continue;
+        ++steps;
+        std::vector<int> heard {static_cast<int>(lockValue(r.bus, 3, s, LockSlot::MidiNote))};
+        for (auto slot : {LockSlot::Note2, LockSlot::Note3, LockSlot::Note4})
+            if (const int offset = static_cast<int>(lockValue(r.bus, 3, s, slot)); offset > 0)
+                heard.push_back(heard[0] + offset);
+        std::vector<int> played; // the notes the pads played (SET SCALE (MIDI))
+        for (int pad : chord)
+            played.push_back(engine::notes::midiScalePadNote(r.eng->router().settings(0, 3), pad));
+        std::sort(played.begin(), played.end());
+        CHECK(heard == played);
+        CHECK(played.size() == 3);
+        CHECK(played.front() == 60); // pad 1: the root, the track's NOTE
+    }
+    CHECK(steps == 1);
 }

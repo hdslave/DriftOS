@@ -4,6 +4,7 @@
 #include "app/EngineHost.h"
 #include "app/SettingsValues.h"
 #include "gui/core/Shell.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/effects/FxView.h"
 #include "surface/LampRules.h"
 #include "surface/ShellPort.h"
@@ -111,8 +112,10 @@ void DjsSection::fxControl(const hal::ControlEvent& e)
     const bool none = master == nullptr || ! master->assigned;
     if (e.kind == Kind::Press && (e.control == Control::FxSelect || (e.control == Control::FxOn && none)))
     {
-        shell_.command({"mixer.busPage", 1}); // the MASTER FX tab
-        shell_.open("mixer.busFx");
+        // DEVICE CHAIN on the MASTER bus, at MASTER 1: the device these FX keys and the FX LEVEL knob control.
+        shell_.command({"mixer.busPage", 1});
+        shell_.state().rackSlot = FxSlot::Master;
+        shell_.open(chain::kMixer);
     }
     else if (e.kind == Kind::Press && e.control == Control::FxOn)
         shell_.command({"fx.toggleBypass", static_cast<int>(FxSlot::Master), shell_.state().scene - 1, 0});

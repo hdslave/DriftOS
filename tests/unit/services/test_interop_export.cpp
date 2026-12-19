@@ -9,6 +9,7 @@
 
 #include "InteropCompare.h"
 #include "InteropFixtures.h"
+#include "model/InputCodes.h"
 #include "params/MidiFx.h"
 #include "services/interop/sp16/StepMatrix.h"
 #include "services/store/Bundle.h"
@@ -1548,6 +1549,25 @@ TEST_CASE("stock sidecars preserve retired rack and send data separately from th
     CHECK(restored.sendBFx == scene.sendBFx);
     CHECK(restored.tracks[1].sendB == 91);
     CHECK(restored.masterFxExtra == scene.masterFxExtra);
+}
+
+TEST_CASE("stock sidecars keep an External Synth track's AUDIO IN", "[services][sp16x][synthInput]")
+{
+    auto source = model::newProject();
+    auto& scene = source->scenes[0];
+    scene.tracks[3].type = model::TrackType::As1;
+    scene.tracks[3].synthInput = model::input::kSynthInputIn2;
+    scene.tracks[4].type = model::TrackType::As1; // OFF: nothing to report
+    auto stock = exportOf(*source, nullptr);
+    const auto report = stock.report.toText();
+    CHECK(report.find("External Synth AUDIO IN uses the native sidecar") != std::string::npos);
+    CHECK(report.find("tracks[4].synthInput") == std::string::npos);
+    auto sidecar = makeProjectSidecar(*source, stock.tree);
+    REQUIRE(sidecar);
+    auto project = importOf(stock.tree);
+    REQUIRE(restoreProjectSidecar(sidecar.value(), stock.tree, *project));
+    CHECK(project->scenes[0].tracks[3].synthInput == model::input::kSynthInputIn2);
+    CHECK(project->scenes[0].tracks[4].synthInput == model::input::kSynthInputOff);
 }
 
 TEST_CASE("stock project sidecar restores a moved slice 1 start", "[services][interop][sp16x]")

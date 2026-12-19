@@ -39,6 +39,7 @@ template <int N> void AmpEnvelopeLanes<N>::prepare(double sampleRate) noexcept
             std::pow(0.001, 1.0 / (rate * model::ampenv::decaySeconds(i))));
     for (int i = 0; i < 128; ++i)
         peakGain_[static_cast<std::size_t>(i)] = model::ampenv::velocityGain(i);
+    m2kShutdownFrames_ = Mode2000AmpEnvelope::shutdownCurve(rate, m2kShutdown_);
     for (int lane = 0; lane < N; ++lane)
     {
         lanes_[static_cast<std::size_t>(lane)].base = AmpEnvParams {};
@@ -132,6 +133,8 @@ template <int N> void AmpEnvelopeLanes<N>::reset(int lane) noexcept
     l.sustainGain = 0.0f;
     l.holdAfter = AmpEnvTables::kInfinite;
     l.level = 0.0f;
+    l.m2kNote = false;
+    l.m2kFade = 0;
     setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
 }
 
@@ -163,7 +166,8 @@ template <int N> void AmpEnvelopeLanes<N>::enqueue(int lane, const Event& e) noe
     l.events = static_cast<std::uint8_t>(n + 1);
 }
 
-template <int N> void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate) noexcept
+template <int N>
+void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bool gate, const Mode2000Note* m2k) noexcept
 {
     const int lane = t.track;
     if (lane < 0 || lane >= N)
@@ -204,6 +208,12 @@ template <int N> void AmpEnvelopeLanes<N>::trigger(const notes::NoteEvent& t, bo
             e.lockRelease = lockIndex(t.locks, kLockSlotRelease, EnvStage::Release);
             e.lockDecay = lockIndex(t.locks, static_cast<int>(model::LockSlot::AmpDecay), EnvStage::Attack);
             e.lockSustain = lockIndex(t.locks, static_cast<int>(model::LockSlot::AmpSustain), EnvStage::Attack);
+            if (m2k != nullptr)
+            {
+                e.m2k = true;
+                e.note = *m2k;
+                e.fromLevel = t.loopRestart && t.kind == notes::NoteKind::On;
+            }
             break;
     }
     enqueue(lane, e);
@@ -250,7 +260,12 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
             if (! l.gated || (e.noteId != notes::kNoNote && e.noteId != l.noteId))
                 return;
             l.gated = false;
-            if (st == AmpEnvStage::Attack || st == AmpEnvStage::Hold)
+            if (l.shape == M2k) // 2000 MODE: a looping END note decays, any other shuts down
+            {
+                l.m2k.startRelease();
+                syncMode2000(lane);
+            }
+            else if (st == AmpEnvStage::Attack || st == AmpEnvStage::Hold)
                 startRelease(lane);
             else if (st == AmpEnvStage::BypassIn || st == AmpEnvStage::Bypass)
                 setLinear(lane, AmpEnvStage::BypassOut, l.level, 0.0f, tables_.bypassRampFrames());
@@ -270,6 +285,16 @@ template <int N> void AmpEnvelopeLanes<N>::applyEvent(int lane, const Event& e) 
             break; // idle track: nothing starts (SEQ-011)
         default:
             break;
+    }
+    if (! restarts && e.kind == notes::NoteKind::On && mode2000_ && e.m2k)
+    {
+        // 2000 MODE, a ratchet's repeat with RETRIGGER off: the sample starts again, so the 2000 envelope starts over
+        // from the level it has reached, without a new attack, and its END timers follow the repeat.
+        Event repeat = e;
+        repeat.fromLevel = true;
+        restart(lane, repeat);
+        settle(lane);
+        return;
     }
     if (restarts)
     {
@@ -319,13 +344,98 @@ template <int N> void AmpEnvelopeLanes<N>::restart(int lane, const Event& e) noe
     // HOLD counts from the trigger and includes the attack, but never cuts it short (ENV-002, as stock 1.60 plays
     // it): the release starts at whichever ends later, so HOLD 0 releases from the peak once the attack is done.
     l.holdEnd = hold == AmpEnvTables::kInfinite ? AmpEnvTables::kInfinite : std::max(hold, attack.frames);
+    l.m2kNote = mode2000_ && e.m2k;
+    l.m2kFade = 0;
     if (p.bypass) // the peak and HOLD are still the note's: a live bypass off returns to them
     {
-        l.peak = peak;
+        // 2000 MODE: the note's envelope keeps time under the bypass, and a live bypass off fades into it.
+        l.peak = l.m2kNote ? configureMode2000(lane, e, velIndex) : peak;
         setLinear(lane, AmpEnvStage::BypassIn, l.level, 1.0f, tables_.bypassRampFrames());
         return;
     }
+    if (l.m2kNote)
+    {
+        startMode2000(lane, e, velIndex);
+        return;
+    }
     startAttack(lane, peak, attack, l.holdEnd);
+}
+
+template <int N> float AmpEnvelopeLanes<N>::configureMode2000(int lane, const Event& e, int velIndex) noexcept
+{
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const auto& p = l.base;
+    const double rate = tables_.sampleRate() > 0.0 ? tables_.sampleRate() : base::kEngineRate;
+    // The times are DriftOS's (their law, SYNC and stock timing), read at the trigger with locks and modulation, in
+    // the 2000's ms as the AMP ENVELOPE screen reads them (model/Mode2000Envelope.h stageMs).
+    const auto ms = [&](EnvStage stage, AmpEnvField field, int lock, int value)
+    {
+        const auto index = static_cast<std::uint8_t>(modulated(lane, field, lock >= 0 ? lock : value));
+        return model::ampenv2000::stageMs(stage, index, p.sync, tables_.bpm(), p.stockTiming);
+    };
+    const float knob = peakGain_[static_cast<std::size_t>(velIndex > 127 ? 127 : velIndex)];
+    Mode2000AmpEnvelope::Parameters q;
+    q.attackMs = ms(EnvStage::Attack, AmpEnvField::Attack, e.lockAttack, p.attack);
+    q.decayMs = ms(EnvStage::Release, AmpEnvField::Release, e.lockRelease, p.release);
+    q.holdMs = ms(EnvStage::Hold, AmpEnvField::Hold, e.lockHold, p.hold);
+    q.velocity = e.velocity;
+    q.velocityToLevel = p.velocitySensitive ? 100 : 0;
+    q.note = e.note;
+    // HALF restarts the envelope on the sounding sample from its level, as DriftOS's own envelope does; so do a
+    // ratchet's repeat with RETRIGGER off and a live loop's pass (fromLevel).
+    if ((e.kind == notes::NoteKind::Half || e.fromLevel) && knob > 0.0f)
+        q.startEighths = static_cast<int>(l.level / knob * (Mode2000AmpEnvelope::kFullScaleTarget * 8.0f) + 0.5f);
+    l.m2k.configure(q, rate);
+    l.holdEnd = l.holdAfter = AmpEnvTables::kInfinite;
+    return knob;
+}
+
+template <int N> void AmpEnvelopeLanes<N>::startMode2000(int lane, const Event& e, int velIndex) noexcept
+{
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    const float from = l.level; // the gain the restart left (0 for a new note)
+    l.peak = configureMode2000(lane, e, velIndex);
+    // A restart never steps down (as DriftOS's declick attack): a FULL restart of a sounding note starts the 2000's
+    // attack from 0, and a HALF restart (or a fromLevel one) at a lower level starts at its new target, each faded
+    // over kDeclickFrames. A HALF restart below the new target continues from its level, as VMPC's.
+    const bool stepsDown = from > static_cast<float>(l.m2k.level()) * l.peak + 1e-6f;
+    enterMode2000(lane, from, stepsDown ? AmpEnvTables::kDeclickFrames : 0);
+}
+
+template <int N> void AmpEnvelopeLanes<N>::enterMode2000(int lane, float from, std::int32_t fadeFrames) noexcept
+{
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    l.level = fadeFrames > 0 ? from : static_cast<float>(l.m2k.level()) * l.peak;
+    l.m2kFrom = from;
+    l.m2kFade = l.m2kFadeLen = fadeFrames;
+    l.stage = static_cast<std::uint8_t>(AmpEnvStage::Attack);
+    l.shape = M2k;
+    l.a = l.target = l.peak;
+    l.d = 0.0f;
+    l.snap = false;
+    l.pos = 0;
+    l.len = AmpEnvTables::kInfinite;
+    syncMode2000(lane); // a silent note (no level, or nothing of the sample left to play) is Idle at once
+}
+
+template <int N> void AmpEnvelopeLanes<N>::syncMode2000(int lane) noexcept
+{
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    switch (l.m2k.stage())
+    {
+        case Mode2000AmpEnvelope::Stage::Attack:
+            l.stage = static_cast<std::uint8_t>(l.m2k.atTarget() ? AmpEnvStage::Hold : AmpEnvStage::Attack);
+            return;
+        case Mode2000AmpEnvelope::Stage::Decay:
+        case Mode2000AmpEnvelope::Stage::Shutdown:
+            l.stage = static_cast<std::uint8_t>(AmpEnvStage::Release);
+            return;
+        case Mode2000AmpEnvelope::Stage::Complete:
+            l.gated = false;
+            l.level = 0.0f;
+            setConst(lane, AmpEnvStage::Idle, 0.0f, AmpEnvTables::kInfinite);
+            return;
+    }
 }
 
 template <int N> void AmpEnvelopeLanes<N>::bypassChanged(int lane) noexcept
@@ -346,6 +456,14 @@ template <int N> void AmpEnvelopeLanes<N>::bypassChanged(int lane) noexcept
     }
     if (st != AmpEnvStage::BypassIn && st != AmpEnvStage::Bypass)
         return;
+    if (l.m2kNote) // 2000 MODE: back into the note's envelope where it now is (it kept time), or out if it has ended
+    {
+        if (l.m2k.complete())
+            setLinear(lane, AmpEnvStage::BypassOut, l.level, 0.0f, ramp);
+        else
+            enterMode2000(lane, l.level, ramp);
+        return;
+    }
     const std::int32_t hold = l.holdEnd, age = l.age;
     if (hold != AmpEnvTables::kInfinite && age >= hold) // past its HOLD: the release, from the current level
     {
@@ -506,6 +624,23 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     // Count down the remaining frames so the gain stays positive through frame N - 1.
                     k_->fillLinear(g, m, 0.0f, l.d, static_cast<float>(l.pos + 1 - l.len));
                     break;
+                case M2k:
+                {
+                    l.m2k.render(g, m, m2kShutdown_.data(), m2kShutdownFrames_);
+                    const float knob = l.a;
+                    for (int frame = 0; frame < m; ++frame)
+                        g[frame] *= knob;
+                    if (l.m2kFade > 0) // from m2kFrom into the envelope, linearly over m2kFadeLen frames
+                    {
+                        const int f = std::min(m, static_cast<int>(l.m2kFade));
+                        const float from = l.m2kFrom, step = 1.0f / static_cast<float>(l.m2kFadeLen);
+                        for (int frame = 0; frame < f; ++frame)
+                            g[frame] += (from - g[frame]) * static_cast<float>(l.m2kFade - 1 - frame) * step;
+                        l.m2kFade -= f;
+                    }
+                    syncMode2000(lane); // complete: Idle, a constant 0 from the next run
+                    break;
+                }
                 default:
                 {
                     // Lanes t·ρ^1…4 from the double state; step ρ^4. Then advance the state by ρ^m (binary powering).
@@ -522,7 +657,9 @@ template <int N> void AmpEnvelopeLanes<N>::renderRun(int lane, float* g, int n) 
                     break;
                 }
             }
-            l.pos += m;
+            keepMode2000Time(lane, m);
+            if (l.shape != M2k) // a 2000 note has no length: pos would only count up
+                l.pos += m;
             if (ends && l.snap)
                 g[m - 1] = l.target; // land exactly on the target (0 is exact silence)
             l.level = g[m - 1];
@@ -586,16 +723,43 @@ template <int N> bool AmpEnvelopeLanes<N>::decayMoving(int lane) const noexcept
 template <int N> bool AmpEnvelopeLanes<N>::constantBlock(int lane, float& value) const noexcept
 {
     const auto& l = lanes_[static_cast<std::size_t>(lane)];
-    if (l.events != 0 || decayMoving(lane) || l.shape != Const || (l.len >= 0 && l.len - l.pos < kFrames))
+    if (l.events != 0 || decayMoving(lane))
+        return false;
+    if (l.shape == M2k) // 2000 MODE: a note held at its target (or its decay at 0) with no timer in this block
+    {
+        if (l.m2kFade > 0 || ! l.m2k.holdsFor(kFrames))
+            return false;
+        value = l.m2k.heldGain() * l.a * l.decayGain; // renderRun's product, in its order
+        return true;
+    }
+    if (l.shape != Const || (l.len >= 0 && l.len - l.pos < kFrames))
         return false;
     value = l.a * l.decayGain;
     return true;
 }
 
+template <int N> void AmpEnvelopeLanes<N>::keepMode2000Time(int lane, int n) noexcept
+{
+    auto& l = lanes_[static_cast<std::size_t>(lane)];
+    if (! l.m2kNote || (l.stage != static_cast<std::uint8_t>(AmpEnvStage::BypassIn) &&
+                        l.stage != static_cast<std::uint8_t>(AmpEnvStage::Bypass)))
+        return;
+    l.m2k.skip(n, m2kShutdown_.data(), m2kShutdownFrames_);
+}
+
 template <int N> void AmpEnvelopeLanes<N>::advanceConstant(int lane, int n) noexcept
 {
     auto& l = lanes_[static_cast<std::size_t>(lane)];
-    l.level = l.a;
+    if (l.shape == M2k) // constantBlock's held 2000 note: renderRun's level (before DECAY), its time moved on
+    {
+        l.level = l.m2k.heldGain() * l.a;
+        l.m2k.holdFor(n);
+    }
+    else
+    {
+        keepMode2000Time(lane, n);
+        l.level = l.a;
+    }
     l.age = l.age < kAgeMax ? l.age + n : l.age;
     if (l.len < 0)
         return;

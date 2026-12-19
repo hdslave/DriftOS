@@ -5,6 +5,7 @@
 
 #include "edit/CommandBus.h"
 #include "edit/Commands.h"
+#include "edit/SetValue.h"
 #include "engine/EngineEvent.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/seq/ChainPlan.h"
@@ -261,6 +262,7 @@ void Performer::transportCmd(int kind, double value) noexcept
 
 void Performer::play()
 {
+    gating_ = false;
     switch (state_)
     {
     case TransportState::Stopped:
@@ -271,7 +273,7 @@ void Performer::play()
         break;
     }
     case TransportState::Playing:
-        transportCmd(TransportCmd::Pause, 0.0); // PLAY while playing pauses (SEQ-006)
+        transportCmd(TransportCmd::Pause, 1.0); // PLAY while playing pauses (SEQ-006); loops fade, as on stock
         state_ = TransportState::Paused;
         break;
     case TransportState::Paused:
@@ -285,8 +287,31 @@ void Performer::play()
     }
 }
 
+bool Performer::gateStart()
+{
+    if (state_ != TransportState::Stopped)
+        return false;
+    transportCmd(TransportCmd::Play, 0.0); // a cue plays at once: no count-in
+    state_ = TransportState::Playing;
+    gating_ = true;
+    return true;
+}
+
+void Performer::gateEnd()
+{
+    if (! gating_)
+        return;
+    gating_ = false;
+    // A cue ends sharply: the hard stop (the second STOP's) cuts every voice, FX tail, REPEAT and plug-in note at once
+    // and goes back to step 1, whatever FIRST PRESS CUTS ALL says. Also when the run already stopped by itself while
+    // PLAY was held (a FOLLOW ACTION's STOP, the song's end, a MIDI Stop's pause): what that stop left ringing is cut.
+    transportCmd(TransportCmd::HardStop, 0.0);
+    state_ = TransportState::Stopped;
+}
+
 void Performer::stop()
 {
+    gating_ = false;
     // STOP returns to step 1 and cuts loops (the engine's FIRST PRESS CUTS LOOPS); pressed again while stopped it cuts
     // the remaining voices and FX tails. FIRST PRESS CUTS ALL makes every press that hard stop.
     if (state_ == TransportState::Stopped || stopCutsAll_)
@@ -346,11 +371,14 @@ void Performer::observe(bool playing, int scene, int pattern, std::uint64_t bloc
     if (blocks < postedAt_ + kSettleBlocks)
         return; // the engine may not have seen our last command yet
     if (playing && (state_ == TransportState::Stopped || state_ == TransportState::Paused))
+    {
         state_ = TransportState::Playing; // started elsewhere (MIDI START, a project open)
+        gating_ = false;                  // not the cue's run: letting go of its PLAY leaves it playing
+    }
     else if (playing && state_ == TransportState::PreCount)
         state_ = TransportState::Playing;
     else if (! playing && state_ == TransportState::Playing)
-        state_ = TransportState::Stopped; // stopped elsewhere
+        state_ = TransportState::Stopped; // stopped elsewhere (a GATE PLAY run stays gated: its end cuts the tails)
 }
 
 void Performer::observeQueued(int scene, int pattern) noexcept
@@ -591,30 +619,31 @@ bool Performer::setPatternLength(int scene, int pattern, int steps)
     const auto& src = patternAt(bus_.project(), scene, pattern);
     if (model::playedSteps(src.length, maxPatternSteps()) == n)
         return false; // as it plays already (4 BARS: a longer stored LENGTH stays for 8 BARS)
-    auto copy = std::make_unique<model::Pattern>(src);
+    model::Pattern copy = src;
     // The added steps repeat the active pattern, including the locks attached to each step.
     const int length = src.length;
     if (n > length && length > 0)
     {
-        for (auto& cells : copy->cells)
+        for (auto& cells : copy.cells)
             for (int s = length; s < n; ++s)
                 cells[static_cast<std::size_t>(s)] = cells[static_cast<std::size_t>(s % length)];
 
         // Keep the original prefix and any stored locks beyond the new end. Replace the filled span in step order.
         const auto prefixEnd = std::ranges::lower_bound(src.locks, length, {}, &model::StepLock::step);
         const auto tail = std::ranges::lower_bound(src.locks, n, {}, &model::StepLock::step);
-        copy->locks.resize(static_cast<std::size_t>(prefixEnd - src.locks.begin()));
+        copy.locks.resize(static_cast<std::size_t>(prefixEnd - src.locks.begin()));
         for (int first = length; first < n; first += length)
             for (auto lock = src.locks.begin(); lock != prefixEnd && first + lock->step < n; ++lock)
             {
                 auto repeated = *lock;
                 repeated.step = static_cast<std::uint8_t>(first + lock->step);
-                copy->locks.push_back(repeated);
+                copy.locks.push_back(repeated);
             }
-        copy->locks.insert(copy->locks.end(), tail, src.locks.end());
+        copy.locks.insert(copy.locks.end(), tail, src.locks.end());
     }
-    copy->length = n;
-    bus_.execute(edit::makeExchange("PATTERN LENGTH", edit::patternSlot(sceneOf(scene), patternOf(pattern)), std::move(copy)));
+    copy.length = n;
+    bus_.execute(edit::makeSetValue("PATTERN LENGTH", edit::patternSlot(sceneOf(scene), patternOf(pattern)),
+                                    std::move(copy), edit::Coalesce::Yes, 6ULL << 8));
     return true;
 }
 

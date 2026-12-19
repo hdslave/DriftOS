@@ -99,6 +99,16 @@ void writeWav(const fs::path& file, int frames)
     for (int i = 0; i < frames; ++i)
         put16(f, static_cast<std::uint16_t>(static_cast<std::int16_t>(8000.0 * std::sin(i * 0.05))));
 }
+// The mixer's DEVICE CHAIN packs a device's options to the right of its title row: the panel point (800 x 480) of the
+// option whose caption reads `caption`, found where the frame drew it.
+std::pair<int, int> rackOption(const gui::DrawList& draw, std::string_view caption)
+{
+    for (const auto& c : draw.commands())
+        if (c.op == gui::DrawCmd::Op::Text && draw.textOf(c) == caption && c.rect.y > 270 && c.rect.y < 370)
+            return {static_cast<int>((c.rect.x + 4) / gui::touch::kToCanvas),
+                    static_cast<int>((c.rect.y + 4) / gui::touch::kToCanvas)};
+    return {-1, -1};
+}
 } // namespace
 
 TEST_CASE("track area: BAR MODE 4 BARS shows a long pattern's first four bars and keeps the rest", "[app][track][bar-mode]")
@@ -323,8 +333,9 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     for (int page = 1; page <= 4; ++page)
     {
         CAPTURE(page);
-        const auto card = gui::ModuleCard::rect(page, true);
-        tap(card.x + card.w / 2, card.y + card.h / 2);
+        // CC1–CC4: 2 × 2 tiles, 139 × 80, from the External Synth row's second place (the DEVICE CHAIN beside them).
+        const auto place = gui::ModuleCard::rect(1, true);
+        tap(place.x + ((page - 1) % 2 == 0 ? 69.0f : 216.0f), place.y + ((page - 1) / 2 == 0 ? 40.0f : 128.0f));
         REQUIRE(shell.current().id == "track.menu");
         CHECK(shell.strip().model().tab == ("CC" + std::to_string(page)));
         REQUIRE(shell.strip().model().columns[2].spec != nullptr);
@@ -337,9 +348,9 @@ TEST_CASE("Track Menu routes all four CC cards to the strip and guide actions as
     CHECK(track.midi.cc2[2].value == 1);
     CHECK(track.midi.cc3[2].value == 1);
     CHECK(track.midi.cc4[2].value == 1);
-    const auto card = gui::ModuleCard::rect(3, true);
-    tap(card.x + card.w / 2, card.y + card.h / 2);
-    tap(card.x + card.w / 2, card.y + card.h / 2);
+    const auto place = gui::ModuleCard::rect(1, true); // CC3: the 2 × 2 tiles' bottom left
+    tap(place.x + 69, place.y + 128);
+    tap(place.x + 69, place.y + 128);
     REQUIRE(shell.current().id == "track.cc3");
     const auto cc = gui::CcCard::card(0);
     tap(cc.x + cc.w / 2, cc.y + cc.h / 2);
@@ -763,16 +774,21 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
         const auto& effect = domain::fxSlotOf(bus.project(), index, scene, track);
         const int initial = effect.type1;
         shell.home();
+        if (slot == Master || slot == Send)
+            shell.state().rackSlot = slot; // the mixer's DEVICE CHAIN shows rackSlot's device
         REQUIRE(shell.open(screen));
         draw.clear();
         shell.frame(draw, ++now);
-        if (slot == Master || slot == Send)
-            tap(slot == Master ? 435 : 510, 118); // MASTER | SEND segment
 
         if (slot == Fx3)
         {
             host.control({Turn, Selector, 4}, ++now); // SELECT FX, BYPASS, SYNC, SOURCE
             host.control({Press, SelectorPush}, ++now);
+        }
+        else if (slot == Master || slot == Send)
+        {
+            const auto [x, y] = rackOption(draw, "SOURCE");
+            tap(x, y);
         }
         else
             tap(205, 175); // SOURCE option on the 800 x 480 panel
@@ -803,7 +819,15 @@ TEST_CASE("track area: Ducker SOURCE selects a trigger track by touch or selecto
         }
         REQUIRE(shell.popupDepth() == 0);
         CHECK(effect.type1 == base::kTracks - 1);
-        tap(205, 175);
+        if (slot == Master || slot == Send)
+        {
+            draw.clear();
+            shell.frame(draw, ++now);
+            const auto [x, y] = rackOption(draw, "SOURCE");
+            tap(x, y);
+        }
+        else
+            tap(205, 175);
         list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
         REQUIRE(list != nullptr);
         CHECK(list->focusedItem() == base::kTracks - 1);
@@ -837,11 +861,11 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
         host.touch({hal::TouchEvent::Kind::Down, x, y}, ++now);
         host.touch({hal::TouchEvent::Kind::Up, x, y}, ++now);
     };
+    if (! insert)
+        shell.state().rackSlot = slot; // the mixer's DEVICE CHAIN shows rackSlot's device
     REQUIRE(shell.open(slot == Fx1 ? "track.fx1" : slot == Fx2 ? "track.fx2" :
                        slot == Fx3 ? "track.fx3" : "mixer.busFx"));
     shell.frame(draw, ++now);
-    if (! insert)
-        tap(slot == Master ? 435 : 510, 118);
 
     int eqBands = 0;
     for (int choice = 0; choice < static_cast<int>(choices.size()); ++choice)
@@ -858,7 +882,16 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
             const auto* spec = shell.values().spec(option.key);
             REQUIRE(spec != nullptr);
             const int initial = static_cast<int>(shell.values().get(option.key, scope));
-            tap(75 + 130 * option.cell, 175); // centre of each option on the 800 x 480 screen
+            if (insert)
+                tap(75 + 130 * option.cell, 175); // centre of each option on the 800 x 480 screen
+            else
+            {
+                draw.clear();
+                shell.frame(draw, now += 250);
+                const auto [x, y] = rackOption(draw, spec->label);
+                REQUIRE(x >= 0);
+                tap(x, y);
+            }
             auto* list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
             REQUIRE(list != nullptr);
             if (effect.effect == "eq2")
@@ -887,8 +920,12 @@ TEST_CASE("track area: every effect option list opens and selects by touch and r
 
             using enum hal::ControlEvent::Kind;
             using enum hal::Control;
-            host.control({Turn, Selector, -16}, ++now); // back to SELECT FX
-            host.control({Turn, Selector, static_cast<std::int16_t>((insert ? 2 : 3) + option.cell)}, ++now);
+            if (insert)
+            {
+                host.control({Turn, Selector, -16}, ++now); // back to SELECT FX
+                host.control({Turn, Selector, static_cast<std::int16_t>(2 + option.cell)}, ++now);
+            }
+            // In the DEVICE CHAIN the selector stays on the option the touch chose.
             host.control({Press, SelectorPush}, ++now);
             list = dynamic_cast<gui::ListPopup*>(shell.topPopup());
             REQUIRE(list != nullptr);
@@ -1370,7 +1407,11 @@ TEST_CASE("track area: LFO destinations follow the catalogue and the inserts' ef
 
     CHECK(a.cmd("lfo.setDestination", 0, -1));
     CHECK(a.bus.project().scenes[0].tracks[0].lfo.destination.empty());
-    CHECK(a.bus.history().undoDepth() == 1); // the column-4 walk coalesces into one step
+    CHECK(a.bus.history().undoDepth() == 0); // round-trip back to empty cancels the dead undo step
+    const int pan = static_cast<int>(params::ParamId::TrackPan);
+    REQUIRE(a.cmd("lfo.setDestination", 0, pitch));
+    REQUIRE(a.cmd("lfo.setDestination", 0, pan));
+    CHECK(a.bus.history().undoDepth() == 1); // non-round-trip column-4 walk coalesces into one step
 }
 
 TEST_CASE("track area: each LFO destination keeps a separate selection and undo step", "[app][track][lfo2]")
@@ -1894,7 +1935,8 @@ TEST_CASE("track area: the MIXER card binds the track controls before opening MI
     REQUIRE(shell.current().id == "mixer");
     draw.clear();
     shell.frame(draw, 1100);
-    CHECK(shell.navigator().path()[shell.navigator().path().size() - 2] == "track.menu");
+    REQUIRE(shell.navigator().backTarget() != nullptr);
+    CHECK(shell.navigator().backTarget()->id == "track.menu");
     shell.selectTrack(12);
     REQUIRE(shell.open("mixer.output"));
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, 1150);

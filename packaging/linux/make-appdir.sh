@@ -40,7 +40,7 @@ mkdir -p "$docs"
 cp "$source/LICENSE" "$source/LICENSING.md" "$source/THIRD_PARTY.md" "$docs/"
 cp "$source/third_party/clap/LICENSE" "$docs/CLAP-LICENSE.txt"
 cp "$source/third_party/zlib/LICENSE" "$docs/ZLIB-LICENSE.txt"
-cp "$source/licenses/FDLIBM-LICENSE.txt" "$docs/"
+cp "$source/licenses/FDLIBM-LICENSE.txt" "$source/licenses/VMPC2000XL-LICENSE.txt" "$docs/"
 cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")

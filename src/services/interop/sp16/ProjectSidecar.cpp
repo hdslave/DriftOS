@@ -92,6 +92,7 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     }
     to.insertOrder = base::validInsertOrder(from.insertOrder);
     to.sendB = from.sendB;
+    to.synthInput = from.synthInput; // External Synth AUDIO IN: the stock format has no place for it
     if (! from.name.empty())
         to.name = from.name;
     if (from.send.postFader)
@@ -396,6 +397,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         // SWING past the unit's 100 % (a third of a step): the file holds 100 %, the sidecar this app's value.
         if (project.settings.swing > model::musictime::kStockMaxSwing)
             extras->settings.swing = project.settings.swing;
+        extras->settings.mode2000 = project.settings.mode2000;
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
@@ -558,6 +560,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         project.settings.swing = std::min(extras->settings.swing, model::musictime::kMaxSwing);
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
+    project.settings.mode2000 = extras->settings.mode2000; // a sidecar from before 2000 MODE leaves it OFF
     project.midi.output.programPerPattern = extras->midi.output.programPerPattern;
     // Sidecars written before the port do not override newly readable Tristan fields.
     if (flag("stripBanks"))

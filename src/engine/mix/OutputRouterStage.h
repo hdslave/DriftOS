@@ -94,6 +94,7 @@ public:
     HeadphoneRouter& headphones() noexcept { return phones_; }
     InputMonitor& input() noexcept { return monitor_; }
     const OutputBuffers& outputs() const noexcept { return outputs_; }
+    const float* phonesTap(int ch) const noexcept { return hasPhones() ? (ch == 0 ? phones_l_ : phones_r_) : nullptr; }
     const float* resampleTap(int ch) const noexcept { return router_.resampleTap(ch); }
     int scene() const noexcept { return scene_; }
     std::uint16_t xyOutputs(AssignMode mode) const noexcept

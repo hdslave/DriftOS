@@ -296,6 +296,140 @@ TEST_CASE("GENERATE accepts touches at the enlarged edges and leaves gaps inacti
     CHECK(sh.current().id == "track.sequence");
 }
 
+TEST_CASE("GENERATE patches WOGGLE to HITS, ROTATE and SLIDE and picks its INPUT and SLIDE grid",
+          "[snapshot][generative]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    const auto scope = sh.state().trackScope();
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    auto shows = [&](std::string_view label)
+    {
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == label)
+                return true;
+        return false;
+    };
+    auto touch = [&](float x, float y)
+    {
+        tap(sh, x, y, fx.now + 100);
+        fx.settle();
+    };
+    auto get = [&](const char* key) { return fx.values.get(key, scope); };
+
+    touch(840, 460); // add Woggle alone
+    REQUIRE(shows("BURST"));
+    CHECK(shows("SLIDE"));
+    CHECK(shows("GRID"));
+    CHECK(shows("WOGGLED"));
+    CHECK(get("seq.gen.toHits") == 1);
+    CHECK(get("seq.gen.toRotate") == 1);
+    CHECK(get("seq.gen.toSlide") == 0);
+
+    touch(1120, 406); // SLIDE jack
+    CHECK(get("seq.gen.toSlide") == 1);
+    touch(1120, 298); // HITS jack
+    CHECK(get("seq.gen.toHits") == 0);
+    touch(1120, 352); // ROTATE jack
+    CHECK(get("seq.gen.toRotate") == 0);
+    touch(1210, 406); // GRID / FREE switch
+    CHECK(get("seq.gen.slide") == 1);
+    CHECK(shows("FREE"));
+    touch(880, 484); // INPUT tile
+    CHECK(get("seq.gen.input") == 1);
+    CHECK(get("seq.gen.seed") == 0);
+    snapshot::writePpm(snapshot::render(fx.dl), APP_ARTIFACT_DIR "/generate-screen-woggle-patch.ppm");
+
+    touch(1120, 272); // gap between CLOSE and the HITS jack
+    touch(1120, 328); // gap between the HITS and ROTATE jacks
+    touch(1176, 406); // gap between the SLIDE jack and its switch
+    CHECK(get("seq.gen.toHits") == 0);
+    CHECK(get("seq.gen.toRotate") == 0);
+    CHECK(get("seq.gen.toSlide") == 1);
+    CHECK(get("seq.gen.slide") == 1);
+    touch(1210, 406);
+    touch(880, 484);
+    CHECK(get("seq.gen.slide") == 0);
+    CHECK(get("seq.gen.input") == 0);
+}
+
+TEST_CASE("GENERATE puts DRIFT on SHIFT knob 4 while WOGGLE is open, ROUTE otherwise", "[snapshot][generative][drift]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    const auto& cols = sh.strip().model().columns;
+    sh.state().shift = true;
+    fx.settle();
+    REQUIRE(cols[3].spec != nullptr);
+    CHECK(cols[3].spec->label == "ROUTE");
+    sh.state().shift = false;
+    tap(sh, 840, 460, fx.now + 100); // add Woggle alone
+    fx.settle();
+    sh.state().shift = true;
+    fx.settle();
+    REQUIRE(cols[3].spec != nullptr);
+    CHECK(cols[3].spec->label == "DRIFT");
+    CHECK(cols[2].spec->label == "BURST");
+}
+
+TEST_CASE("GENERATE switches the woggle's CLOCK from SYNC to FREE on the SEED tile's clock line, FREE RATE on knob 6",
+          "[snapshot][generative][wave]")
+{
+    snapshot::ShellFixture fx(false);
+    fx.values.set("ui.theme", 0, 3);
+    auto& sh = *fx.shell;
+    sh.state().skin = gui::theme::Skin::Classic;
+    const auto scope = sh.state().trackScope();
+    REQUIRE(sh.open("track.generate"));
+    fx.settle();
+    auto shows = [&](std::string_view label)
+    {
+        for (const auto& cmd : fx.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && fx.dl.textOf(cmd) == label)
+                return true;
+        return false;
+    };
+    auto touch = [&](float x, float y)
+    {
+        tap(sh, x, y, fx.now + 100);
+        fx.settle();
+    };
+    auto get = [&](const char* key) { return fx.values.get(key, scope); };
+    const auto& cols = sh.strip().model().columns;
+
+    touch(840, 460); // add Woggle alone
+    REQUIRE(shows("CLK 1 BAR"));
+    REQUIRE(cols[5].spec != nullptr);
+    CHECK(cols[5].spec->maxValue == 5.0f); // RATE
+    touch(1175, 514); // the clock line under SEED
+    CHECK(get("seq.gen.clock") == 1);
+    CHECK(get("seq.gen.seed") == 0);
+    CHECK(shows("FREE 1.00 Hz"));
+    REQUIRE(cols[5].spec != nullptr);
+    CHECK(cols[5].spec->maxValue == 23.0f); // FREE RATE
+    fx.values.set("seq.gen.freeRate", scope, 13);
+    fx.values.set("seq.gen.drift", scope, 80);
+    fx.settle();
+    CHECK(shows("FREE 2.00 Hz"));
+    CHECK(shows("DRIFT"));
+    snapshot::writePpm(snapshot::render(fx.dl), APP_ARTIFACT_DIR "/generate-screen-woggle-free.ppm");
+    touch(1175, 470); // SEED itself still cycles
+    CHECK(get("seq.gen.seed") == 1);
+    CHECK(get("seq.gen.clock") == 1);
+    touch(1175, 514);
+    CHECK(get("seq.gen.clock") == 0);
+    CHECK(shows("CLK 1 BAR"));
+    REQUIRE(cols[5].spec != nullptr);
+    CHECK(cols[5].spec->maxValue == 5.0f); // RATE
+}
+
 TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive controls", "[snapshot][generative]")
 {
     snapshot::ShellFixture fx(false);
@@ -347,6 +481,21 @@ TEST_CASE("snapshot.track_generate: easy navigation in and out and interactive c
     // Render BYPASSED (OFF) preview
     gv = makeDemoView(false, 0, 0);
     snapshot::writePpm(snapshot::render(fx.settle()), APP_ARTIFACT_DIR "/generate-screen-off.ppm");
+
+    // Render DRIFT's voltage over the woggle on CLOCK FREE
+    gv = makeDemoView(true, 0, 0);
+    gv.drift = 70;
+    gv.clock = 1;
+    gv.freeRate = 13;
+    gv.liveDrift = -190;
+    for (int i = 0; i < gui::screens::GenerateView::kTraceSamples; ++i)
+    {
+        const double t = i / 8.0;
+        const double settle = std::exp(-(t - std::floor(t)) * 2.5);
+        gv.traceDrift[static_cast<std::size_t>(i)] =
+            static_cast<std::int16_t>(std::lround(700.0 * std::sin(t * 1.3) * (1.0 - 0.4 * settle)));
+    }
+    snapshot::writePpm(snapshot::render(fx.settle()), APP_ARTIFACT_DIR "/generate-screen-drift-free.ppm");
 
     // 2. Interactive controls on track.generate
     gv = makeDemoView(true, 0, 0);

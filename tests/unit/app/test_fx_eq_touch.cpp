@@ -37,6 +37,12 @@ struct Bench
         return dl;
     }
 
+    // The mixer's DEVICE CHAIN (SEND and MASTER) draws its device body 40 lower than a single-slot page
+    // (EffectScreens' kRackBodyY - kOptionY).
+    static constexpr float kRackDrop = 40.0f;
+    float drop = 0.0f; // kRackDrop while openSlot shows the mixer's DEVICE CHAIN
+    gui::RectF zone() const { return {fxvis::kZone.x, fxvis::kZone.y + drop, fxvis::kZone.w, fxvis::kZone.h}; }
+
     static int panelCoord(float canvas) { return static_cast<int>(std::lround(canvas / gui::touch::kToCanvas)); }
 
     void down(float cx, float cy) { host.touch({hal::TouchEvent::Kind::Down, panelCoord(cx), panelCoord(cy)}, ++now); }
@@ -49,8 +55,9 @@ struct Bench
         {
             if (c.op != gui::DrawCmd::Op::Text)
                 continue;
-            if (c.rect.x >= fxvis::kZone.x - 1 && c.rect.x <= fxvis::kZone.right() + 1 &&
-                c.rect.y >= fxvis::kZone.y - 1 && c.rect.y <= fxvis::kZone.bottom() + 1 && dl.textOf(c) == tag)
+            const auto z = zone();
+            if (c.rect.x >= z.x - 1 && c.rect.x <= z.right() + 1 && c.rect.y >= z.y - 1 && c.rect.y <= z.bottom() + 1 &&
+                dl.textOf(c) == tag)
             {
                 x = c.rect.x;
                 y = c.rect.y;
@@ -67,8 +74,8 @@ struct Bench
         {
             if (c.op != gui::DrawCmd::Op::Text)
                 continue;
-            if (c.rect.x >= fxvis::kZone.x && c.rect.x <= fxvis::kZone.right() && c.rect.y >= fxvis::kZone.y &&
-                c.rect.y <= fxvis::kZone.y + 34.0f)
+            const auto z = zone();
+            if (c.rect.x >= z.x && c.rect.x <= z.right() && c.rect.y >= z.y && c.rect.y <= z.y + 34.0f)
             {
                 pillX = c.rect.x;
                 return std::string(dl.textOf(c));
@@ -91,17 +98,13 @@ struct Bench
                                         : slot == base::FxSlot::Fx2 ? "track.fx2"
                                         : slot == base::FxSlot::Fx3 ? "track.fx3"
                                                                     : "mixer.busFx";
+        const bool onBus = slot == base::FxSlot::Send || slot == base::FxSlot::Master;
+        if (onBus)
+            shell().state().rackSlot = slot; // the mixer's DEVICE CHAIN shows rackSlot's device
+        drop = onBus ? kRackDrop : 0.0f;
         if (! shell().open(screen))
             return false;
         render();
-        if (slot == base::FxSlot::Send || slot == base::FxSlot::Master)
-        {
-            // Tap MASTER | SEND segment (kBusPage = 640, 160, 240 x 56).
-            const float sx = slot == base::FxSlot::Master ? 700.0f : 820.0f;
-            down(sx, 188.0f);
-            up(sx, 188.0f);
-            render();
-        }
         return true;
     }
 };
@@ -638,9 +641,10 @@ TEST_CASE("fx eq touch: inactive bus ignores grabs; track switch, bus page switc
     CHECK(sendFx.params[2] == Catch::Approx(midF0));
     CHECK(sendFx.params[3] == Catch::Approx(midG0));
 
-    // Tap USE SEND FX banner button (kBannerButton = 1032, 252, 192 x 56) -> SEND becomes active and draggable!
-    b.down(1128.0f, 280.0f);
-    b.up(1128.0f, 280.0f);
+    // Tap USE SEND FX banner button (kBannerButton = 1032, 252, 192 x 56, lowered in the DEVICE CHAIN) -> SEND becomes
+    // active and draggable!
+    b.down(1128.0f, 280.0f + Bench::kRackDrop);
+    b.up(1128.0f, 280.0f + Bench::kRackDrop);
     b.render();
     REQUIRE(b.findZoneText("M", xm, ym));
     b.down(xm, ym);
@@ -649,7 +653,7 @@ TEST_CASE("fx eq touch: inactive bus ignores grabs; track switch, bus page switc
 
     // Miss tap (no prior kUp) clears stale active drag so subsequent moves do nothing.
     const double midAfter = sendFx.params[2];
-    b.down(fxvis::kZone.x + 12.0f, fxvis::kZone.y + 12.0f); // empty corner of zone, outside hit radius
+    b.down(b.zone().x + 12.0f, b.zone().y + 12.0f); // empty corner of zone, outside hit radius
     b.move(xm - 120.0f, ym + 32.0f);
     CHECK(sendFx.params[2] == Catch::Approx(midAfter));
     b.up(xm - 120.0f, ym + 32.0f);
@@ -819,5 +823,120 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
         b.move(xm - 90.0f, ym - 22.0f);
         save(b.render(), "eq-driftos-channeleq-drag");
         b.up(xm - 90.0f, ym - 22.0f);
+    }
+}
+
+TEST_CASE("undo quality: lock no-op guards, Motion/AmpEnv/EQ drags, and per-pattern MIDI program coalescing",
+          "[fx][eq-touch][undo]")
+{
+    using enum hal::Control;
+    using enum hal::ControlEvent::Kind;
+
+    SECTION("no-op step lock turns do not clear redo or push undo entries")
+    {
+        Bench b;
+        REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::InsertDelay));
+        auto& values = b.shell().values();
+        values.setLock("track.volume", 0, 1, 100.0f);
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.canRedo());
+        const auto depthBefore = b.bus.history().undoDepth();
+        // Same value on already-locked step must be a complete no-op.
+        values.setLock("track.volume", 0, 1, 100.0f);
+        CHECK(b.bus.history().undoDepth() == depthBefore);
+        CHECK(b.bus.canRedo());
+
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.canRedo());
+        values.setLock("track.volume", 0, 1, 100.0f);
+        const gui::ParamSource::LockEdit sameCat[] = {{"track.volume", 1, 100.0f}};
+        values.setLocks(0, sameCat, 10);
+        CHECK(b.bus.canRedo());
+
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        const auto fxDepth = b.bus.history().undoDepth();
+        values.setLock("fx1.delay.feedback", 0, 1, 0.4f);
+        CHECK(b.bus.history().undoDepth() == fxDepth);
+        const gui::ParamSource::LockEdit sameFx[] = {{"fx1.delay.feedback", 1, 0.4f}};
+        values.setLocks(0, sameFx, 11);
+        CHECK(b.bus.history().undoDepth() == fxDepth);
+    }
+
+    SECTION("MotionScreen finger swipe across multiple steps is one undo step")
+    {
+        Bench b;
+        b.shell().values().setLock("track.volume", 0, 1, 80.0f);
+        REQUIRE(b.shell().open("track.motion"));
+        b.render();
+        const auto depthBefore = b.bus.history().undoDepth();
+        b.down(320.0f, 260.0f);
+        b.move(520.0f, 240.0f);
+        b.move(760.0f, 280.0f);
+        b.up(760.0f, 280.0f);
+        CHECK(b.bus.history().undoDepth() == depthBefore + 1);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].patterns[0].lock(5, 0, model::LockSlot::Volume) == nullptr);
+    }
+
+    SECTION("AmpEnvelopeScreen diagonal handle-0 drag coalesces attack and velocity into one undo step")
+    {
+        Bench b;
+        auto& values = b.shell().values();
+        const auto scope = b.shell().state().trackScope();
+        const gui::ParamSource::ParamEdit env1[] = {{"env.attack", 10.0f}, {"env.velocity", 90.0f}};
+        const gui::ParamSource::ParamEdit env2[] = {{"env.attack", 25.0f}, {"env.velocity", 110.0f}};
+        values.setParams(scope, env1, 900);
+        values.setParams(scope, env2, 900);
+        CHECK(b.bus.history().undoDepth() == 1);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].tracks[0].ampEnv.attack == Catch::Approx(0.0));
+        CHECK(b.bus.project().scenes[0].tracks[0].ampEnv.volume == 127);
+    }
+
+    SECTION("base-track 2D EQ drag is one undo step separate from subsequent individual knob turns")
+    {
+        Bench b;
+        REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::ParametricEq2));
+        const auto& fx = domain::fxSlotOf(b.bus.project(), static_cast<int>(base::FxSlot::Fx1), 0, 0);
+        const double origF = fx.params[0], origG = fx.params[1];
+        b.bus.checkpoint();
+        const auto baseDepth = b.bus.history().undoDepth();
+        float x1 = 0, y1 = 0;
+        REQUIRE(b.findZoneText("1", x1, y1));
+        b.down(x1, y1);
+        for (int i = 1; i <= 5; ++i)
+            b.move(x1 - static_cast<float>(i) * 10.0f, y1 - static_cast<float>(i) * 4.0f);
+        b.up(x1 - 50.0f, y1 - 20.0f);
+        CHECK(b.bus.history().undoDepth() == baseDepth + 1);
+        // Individual knob turn on same frequency param starts its own undo step.
+        REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, 0, 0.75));
+        CHECK(b.bus.history().undoDepth() == baseDepth + 2);
+        REQUIRE(b.bus.undo());
+        REQUIRE(b.bus.undo());
+        CHECK(fx.params[0] == Catch::Approx(origF));
+        CHECK(fx.params[1] == Catch::Approx(origG));
+        CHECK_FALSE(b.bus.dirty());
+    }
+
+    SECTION("PatternMidiProgram turns coalesce per field without merging Program and Bank MSB")
+    {
+        Bench b;
+        auto& p = const_cast<model::Project&>(b.bus.project());
+        p.midi.output.programPerPattern = true;
+        b.bus.checkpoint();
+        auto& values = b.shell().values();
+        values.set("midi.program", 0, 5.0f);
+        values.set("midi.program", 0, 12.0f);
+        CHECK(b.bus.history().undoDepth() == 1);
+        values.set("midi.bankMsb", 0, 2.0f);
+        values.set("midi.bankMsb", 0, 4.0f);
+        CHECK(b.bus.history().undoDepth() == 2);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].bankMsb == -1);
+        CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].program == 12);
+        REQUIRE(b.bus.undo());
+        CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].program == -1);
     }
 }

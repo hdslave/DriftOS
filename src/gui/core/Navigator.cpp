@@ -4,6 +4,22 @@
 
 namespace gui
 {
+namespace
+{
+bool isPeerTab(std::string_view a, std::string_view b) noexcept
+{
+    if (a == b)
+        return false;
+    if ((a == "mixer.meter" && b == "mixer.image") || (a == "mixer.image" && b == "mixer.meter"))
+        return true;
+    constexpr std::string_view kCcTabs[] = {"track.cc1", "track.cc2", "track.cc3", "track.cc4"};
+    const auto isCc = [&](std::string_view id) {
+        return std::find(std::begin(kCcTabs), std::end(kCcTabs), id) != std::end(kCcTabs);
+    };
+    return isCc(a) && isCc(b);
+}
+} // namespace
+
 Navigator::Navigator(const ScreenRegistry& screens) : screens_(screens)
 {
     setCurrent(resolve(kRoot), 0);
@@ -11,7 +27,7 @@ Navigator::Navigator(const ScreenRegistry& screens) : screens_(screens)
 
 const ScreenSpec* Navigator::parentOf(const ScreenSpec* s) const
 {
-    return s == called_ ? caller_ : (s->parent.empty() ? nullptr : resolve(s->parent));
+    return s == nullptr || s->parent.empty() ? nullptr : resolve(s->parent);
 }
 
 void Navigator::setCurrent(const ScreenSpec* s, int direction)
@@ -23,14 +39,8 @@ void Navigator::setCurrent(const ScreenSpec* s, int direction)
     ++changes_;
     std::array<const ScreenSpec*, kMaxDepth> chain {};
     std::size_t n = 0;
-    bool inCalledScreen = false;
     for (const ScreenSpec* c = s; c != nullptr && n < kMaxDepth; c = parentOf(c))
-    {
         chain[n++] = c;
-        inCalledScreen |= c == called_;
-    }
-    if (! inCalledScreen)
-        called_ = caller_ = nullptr;
     depth_ = n;
     for (std::size_t i = 0; i < n; ++i)
     {
@@ -39,24 +49,47 @@ void Navigator::setCurrent(const ScreenSpec* s, int direction)
     }
 }
 
-bool Navigator::open(std::string_view id, bool returnToCurrent)
+bool Navigator::open(std::string_view id, int returnTrack)
 {
     if (const auto* s = resolve(id))
     {
         if (s == current_)
             return true;
-        if (returnToCurrent && std::find(path().begin(), path().end(), s->id) == path().end())
-        {
-            caller_ = current_;
-            called_ = s;
-        }
+        returnFromHome_ = nullptr;
+        lastReturnTrack_ = 0;
         int dir = 0;
-        for (const ScreenSpec* c = s; c != nullptr; c = parentOf(c))
-            if (c == current_)
+        std::size_t cycleIdx = historyCount_;
+        for (std::size_t i = 0; i < historyCount_; ++i)
+            if (history_[i].screen == s)
             {
-                dir = 1;
+                cycleIdx = i;
                 break;
             }
+        if (cycleIdx < historyCount_)
+        {
+            historyCount_ = cycleIdx;
+            dir = -1;
+        }
+        else if (current_ != nullptr && isPeerTab(current_->id, s->id))
+        {
+            dir = 0;
+        }
+        else if (current_ != nullptr)
+        {
+            if (historyCount_ == kMaxHistory)
+            {
+                for (std::size_t i = 1; i < kMaxHistory; ++i)
+                    history_[i - 1] = history_[i];
+                --historyCount_;
+            }
+            history_[historyCount_++] = {current_, returnTrack};
+            for (const ScreenSpec* c = s; c != nullptr; c = parentOf(c))
+                if (c == current_)
+                {
+                    dir = 1;
+                    break;
+                }
+        }
         if (presenter_ != nullptr)
             presenter_->dismissAll();
         setCurrent(s, dir);
@@ -67,22 +100,64 @@ bool Navigator::open(std::string_view id, bool returnToCurrent)
 
 void Navigator::back()
 {
+    lastReturnTrack_ = 0;
     if (presenter_ != nullptr && presenter_->popupOpen())
     {
         presenter_->dismissTop();
         return;
     }
-    if (current_ == nullptr || current_->parent.empty())
-        return; // HOME is the base of every screen
-    setCurrent(parentOf(current_), -1);
+    if (current_ == nullptr)
+        return;
+    if (current_->id == kRoot)
+    {
+        if (returnFromHome_ != nullptr)
+        {
+            const ScreenSpec* target = returnFromHome_;
+            returnFromHome_ = nullptr;
+            historyCount_ = 0;
+            history_[historyCount_++] = {current_, 0};
+            setCurrent(target, 1);
+        }
+        return;
+    }
+    if (historyCount_ > 0)
+    {
+        const HistoryEntry prev = history_[--historyCount_];
+        lastReturnTrack_ = prev.returnTrack;
+        setCurrent(prev.screen, -1);
+        return;
+    }
+    if (! current_->parent.empty())
+        setCurrent(parentOf(current_), -1);
 }
 
 void Navigator::home()
 {
+    lastReturnTrack_ = 0;
     if (presenter_ != nullptr)
         presenter_->dismissAll();
-    if (const auto* root = resolve(kRoot); root != nullptr && root != current_)
+    const auto* root = resolve(kRoot);
+    if (root != nullptr && root != current_)
+    {
+        returnFromHome_ = current_;
+        historyCount_ = 0;
         setCurrent(root, 0);
+    }
+    else if (current_ == root)
+    {
+        returnFromHome_ = nullptr;
+    }
+}
+
+const ScreenSpec* Navigator::backTarget() const noexcept
+{
+    if (current_ == nullptr)
+        return nullptr;
+    if (current_->id == kRoot)
+        return returnFromHome_;
+    if (historyCount_ > 0)
+        return history_[historyCount_ - 1].screen;
+    return parentOf(current_);
 }
 
 const ScreenSpec& Navigator::current() const

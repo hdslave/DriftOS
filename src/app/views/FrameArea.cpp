@@ -136,7 +136,7 @@ public:
         }
         else
             return; // LP CUTOFF / RESONANCE: analog pots only, nothing reads them
-        c_.bus->execute(domain::frame::setAfs(c_.bus->project(), scene(), a));
+        c_.bus->execute(domain::frame::setAfs(c_.bus->project(), scene(), a, key == "afs.insertTrack"));
     }
 
     // The button edits the scene even while an insert supplies the displayed ACTIVE state.
@@ -201,6 +201,9 @@ struct FrameState
     gui::screens::BpmQuantizeView bpm;
     std::unique_ptr<domain::InputBpm> inputBpm; // AUDIO INPUT BPM: made on the panel's first read
     double nowMs = 0;                           // the last UI frame's time
+    bool liveQuantPosted = false;               // ControlId::LiveQuant sent to this engine
+    std::uint64_t liveQuantBlocks = 0;          // its last block counter (a restart posts again)
+    int liveQuantGrid = -1;                     // the grid index last posted
     AfsValues afs;
 
     const model::Project& project() const { return ctx.bus->project(); }
@@ -275,6 +278,27 @@ struct FrameState
             clipGeneration = generation;
         }
         return clip;
+    }
+
+    // LIVE QNT: the engine's grid is the QUANTIZE row's index (0 OFF … 5 1/8), the same the panel shows; posted
+    // when it changes or the engine (re)starts (its block counter went back or stopped). The switch itself is the
+    // catalogue parameter project.liveQuantize (ParamApply).
+    void postLiveQuant()
+    {
+        if (ctx.engine == nullptr)
+            return;
+        const int grid = domain::frame::recordQuantizeIndex(project().settings.padQuantize);
+        const std::uint64_t blocks = ctx.engine->feed().blocks;
+        if (liveQuantPosted && blocks >= liveQuantBlocks && grid == liveQuantGrid)
+        {
+            liveQuantBlocks = blocks;
+            return;
+        }
+        liveQuantPosted = true;
+        liveQuantBlocks = blocks;
+        liveQuantGrid = grid;
+        ctx.engine->bridge().control(engine::bridge::ControlId::LiveQuant, static_cast<float>(grid),
+                                     project().settings.liveQuantize);
     }
 
     void selectSaved()
@@ -450,8 +474,21 @@ struct FrameState
     const gui::screens::MixerView* mixerView()
     {
         const auto& scene = project().scenes[at(current().first)];
-        mixer.sendFx = domain::frame::effectName(scene.sendFx.type);
-        mixer.masterFx = domain::frame::effectName(scene.masterFx.type);
+        // Each bus chain by its first device, wherever it sits, and how many it holds (DEVICE CHAIN's SEND and
+        // MASTER places).
+        const auto chain = [](const model::EffectSlot& first, const auto& rest, std::string_view& name, int& devices) {
+            name = "NONE";
+            devices = 0;
+            const auto count = [&](const model::EffectSlot& slot) {
+                if (slot.type != model::EffectType::Off && devices++ == 0)
+                    name = domain::frame::effectName(slot.type);
+            };
+            count(first);
+            for (const auto& slot : rest)
+                count(slot);
+        };
+        chain(scene.sendFx, scene.sendFxExtra, mixer.sendFx, mixer.sendDevices);
+        chain(scene.masterFx, scene.masterFxExtra, mixer.masterFx, mixer.masterDevices);
         mixer.busPage = busPage;
         return &mixer;
     }
@@ -459,6 +496,7 @@ struct FrameState
     const gui::screens::BpmQuantizeView* bpmView()
     {
         bpm.recordQuantize = domain::frame::recordQuantizeIndex(project().settings.padQuantize);
+        bpm.liveQuantize = project().settings.liveQuantize;
         if (! inputBpm)
             inputBpm = std::make_unique<domain::InputBpm>(ctx.engine != nullptr ? &ctx.engine->engine() : nullptr);
         inputBpm->poll(nowMs);
@@ -512,8 +550,30 @@ void registerArranger(UiRouter& r, const std::shared_ptr<FrameState>& s)
         m.flag = true; // The panel shortcut starts playback as well as selecting the row.
         return s->ctx.engine->bridge().post(m);
     });
-    r.addCommand("edit.undo", [s](const UiCommand&) { return s->ctx.bus->undo(); });
-    r.addCommand("edit.redo", [s](const UiCommand&) { return s->ctx.bus->redo(); });
+    const auto runEditHistory = [s](bool undo, bool toastFeedback) -> bool {
+        auto* bus = s->ctx.bus;
+        if (bus == nullptr)
+            return false;
+        const bool wantToast = toastFeedback && s->ctx.host != nullptr;
+        const bool hadEntry = wantToast && (undo ? bus->canUndo() : bus->canRedo());
+        std::string label;
+        if (wantToast)
+            label.assign(undo ? bus->undoLabel() : bus->redoLabel());
+        const bool ok = ! bus->inGroup() && (undo ? bus->undo() : bus->redo());
+        if (wantToast)
+        {
+            if (ok)
+                s->ctx.host->showToast(label.empty() ? std::string(undo ? "UNDO" : "REDO")
+                                                     : std::string(undo ? "UNDO: " : "REDO: ") + label);
+            else if (hadEntry)
+                s->ctx.host->showToast(undo ? "UNDO UNAVAILABLE" : "REDO UNAVAILABLE");
+            else
+                s->ctx.host->showToast(undo ? "NOTHING TO UNDO" : "NOTHING TO REDO");
+        }
+        return ok;
+    };
+    r.addCommand("edit.undo", [runEditHistory](const UiCommand& c) { return runEditHistory(true, c.a != 0); });
+    r.addCommand("edit.redo", [runEditHistory](const UiCommand& c) { return runEditHistory(false, c.a != 0); });
 }
 
 void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
@@ -622,8 +682,18 @@ void registerMixerAndTransport(UiRouter& r, const std::shared_ptr<FrameState>& s
         if (s->project().settings.padQuantize != unit)
             s->ctx.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectPadQuantize,
                                                                  base::Scope::project(), static_cast<double>(unit)));
+        s->postLiveQuant(); // the grid follows the QUANTIZE row (and a grid chosen anew is posted)
         return true;
     });
+    r.addCommand("seq.liveQuantize", [s](const UiCommand& c) {
+        const bool on = c.a != 0;
+        if (s->project().settings.liveQuantize != on)
+            s->ctx.bus->execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectLiveQuantize,
+                                                                 base::Scope::project(), on ? 1.0 : 0.0));
+        s->postLiveQuant();
+        return true;
+    });
+    r.addFrame([s](double) { s->postLiveQuant(); });
     r.addCommand("transport.metronome", [s](const UiCommand& c) {
         s->bpm.metronome = c.a != 0;
         if (s->ctx.engine != nullptr)
@@ -688,5 +758,6 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     frame::registerXyFxViews(router, context);
     registerTouchStrip(router);
     frame::registerXfaderViews(router, context);
+    frame::registerMasterMeterViews(router, context);
 }
 } // namespace app

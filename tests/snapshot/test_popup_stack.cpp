@@ -404,7 +404,8 @@ TEST_CASE("popup stack: popup bindings rebind the strip, nesting stops at two (U
     CHECK(h.shell->strip().model().columns[0].spec == h.values.spec("track.volume")); // the screen's own strip again
 }
 
-TEST_CASE("popup stack: caution chips persist and SHIFT + BACK opens the CAUTIONS list (UID-909)", "[gui][shell][popup]")
+TEST_CASE("popup stack: caution chips persist, tap opens CAUTIONS, and SHIFT + BACK/HOME trigger undo/redo (UID-909)",
+          "[gui][shell][popup]")
 {
     Harness h;
     h.shell->setCaution("disk", "DISK FULL");
@@ -414,18 +415,44 @@ TEST_CASE("popup stack: caution chips persist and SHIFT + BACK opens the CAUTION
     CHECK(h.drewText("+2"));
     CHECK(h.drewText("CPU OVERLOAD"));
     CHECK_FALSE(h.drewText("DISK FULL"));
-    h.press(Control::Shift);
-    h.press(Control::Back);
-    h.release(Control::Shift);
+    h.touch((gui::layout::notifyX0 + gui::layout::notifyX1) / 2, gui::layout::statusH / 2);
     h.frame();
     REQUIRE(h.shell->popupDepth() == 1);
     CHECK(h.drewText("CAUTIONS"));
+    // SHIFT + HOME must not fire redo behind an open modal popup.
+    const auto beforeLogs = h.log.size();
+    h.press(Control::Shift);
+    h.press(Control::Home);
+    h.release(Control::Shift);
+    for (std::size_t i = beforeLogs; i < h.log.size(); ++i)
+        CHECK(h.log[i].find("INPUT redo") == std::string::npos);
+    REQUIRE(h.shell->popupDepth() == 1);
+    // Pressing BACK while SHIFT is held still dismisses the open popup rather than firing undo behind it.
+    const auto beforeShiftBack = h.log.size();
+    h.press(Control::Shift);
     h.press(Control::Back);
+    h.release(Control::Shift);
+    for (std::size_t i = beforeShiftBack; i < h.log.size(); ++i)
+        CHECK(h.log[i].find("INPUT undo") == std::string::npos);
+    REQUIRE(h.shell->popupDepth() == 0);
     h.shell->clearCaution("cpu");
     h.shell->clearCaution("midi");
     h.frame();
     CHECK(h.drewText("DISK FULL"));
     CHECK_FALSE(h.drewText("+2"));
+    const auto afterClose = h.log.size();
+    h.press(Control::Shift);
+    h.press(Control::Back);
+    h.press(Control::Home);
+    h.release(Control::Shift);
+    bool sawUndo = false, sawRedo = false;
+    for (std::size_t i = afterClose; i < h.log.size(); ++i)
+    {
+        sawUndo |= h.log[i] == "INPUT undo";
+        sawRedo |= h.log[i] == "INPUT redo";
+    }
+    CHECK(sawUndo);
+    CHECK(sawRedo);
 }
 
 TEST_CASE("popup stack: a registered list popup writes its bound parameter; a closing popup fades (UID-065)",

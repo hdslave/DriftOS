@@ -24,7 +24,11 @@ struct Record
     std::size_t bufferBytes = 0;    // bufferSubData, plus bufferData with data
     int texturesMade = 0;           // names genTextures handed out
     int texturesDeleted = 0;        // names given to deleteTextures
-    std::vector<unsigned> imageAtDraw; // the texture bound on unit 1 (the image unit) at each draw call
+    // The backend draws its batches with drawElements (always, with these stubs), and only the stored copy's
+    // full-screen triangle with drawArrays: so imageAtDraw and framebufferAtDraw are the batches, copies the copies.
+    std::vector<unsigned> imageAtDraw;       // the texture bound on unit 1 (the image unit) at each batch draw
+    std::vector<unsigned> framebufferAtDraw; // the framebuffer bound at each batch draw (0: the window)
+    int copies = 0;                          // drawArrays calls: the stored copy drawn to the window
     void reset() { *this = {}; }
 };
 
@@ -39,6 +43,7 @@ struct Bindings
 {
     unsigned unit = 0;
     std::array<unsigned, 8> bound {};
+    unsigned framebuffer = 0;
 };
 
 inline Bindings& bindings() noexcept
@@ -77,9 +82,13 @@ inline hal::Gles2Api api()
     table.deleteTextures = [](int n, const unsigned*) { record().texturesDeleted += n; };
     table.activeTexture = [](unsigned unit) { bindings().unit = (unit - 0x84C0u) % 8u; }; // GL_TEXTURE0
     table.bindTexture = [](unsigned, unsigned texture) { bindings().bound[bindings().unit] = texture; };
-    table.drawArrays = [](unsigned, int, int) { record().imageAtDraw.push_back(bindings().bound[1]); };
+    table.bindFramebuffer = [](unsigned, unsigned framebuffer) { bindings().framebuffer = framebuffer; };
+    table.drawArrays = [](unsigned, int, int) { ++record().copies; };
     table.drawElements = [](unsigned, int, unsigned, const void*)
-    { record().imageAtDraw.push_back(bindings().bound[1]); };
+    {
+        record().imageAtDraw.push_back(bindings().bound[1]);
+        record().framebufferAtDraw.push_back(bindings().framebuffer);
+    };
     table.genBuffers = gen;
     table.genFramebuffers = gen;
     table.createShader = [](unsigned) -> unsigned { return nextName++; };
@@ -123,6 +132,7 @@ public:
     hal::Size size() const noexcept override { return size_; }
     bool makeCurrent() noexcept override { return true; }
     const hal::Gles2Api* gles() const noexcept override { return &api_; }
+    hal::Gles2Api& table() noexcept { return api_; } // to swap a stub before a renderer is made
     void present(std::span<const hal::Rect>) override { ++presents_; }
     int presents() const noexcept { return presents_; }
 

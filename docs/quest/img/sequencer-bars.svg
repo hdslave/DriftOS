@@ -43,9 +43,9 @@
 
 <clipPath id="card"><rect x="1" y="1" width="958" height="538" rx="26"/></clipPath>
 <linearGradient id="poolfade" gradientUnits="userSpaceOnUse" x1="192" y1="0" x2="960" y2="540">
-  <stop offset="0" stop-color="#000000"/><stop offset="1" stop-color="#ffffff"/>
+  <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>
 </linearGradient>
-<mask id="pool" maskUnits="userSpaceOnUse" x="0" y="0" width="960" height="540"><rect width="960" height="540" fill="url(#poolfade)"/></mask>
+<mask id="pool" mask-type="alpha" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="960" height="540"><rect width="960" height="540" fill="url(#poolfade)"/></mask>
 <clipPath id="inglass"><path d="M-30 86.4C153.6 356.4 537.6 529.2 990 334.8V486C556.8 658.8 96 486 -30 226.8Z"/></clipPath>
 </defs>
 <style>

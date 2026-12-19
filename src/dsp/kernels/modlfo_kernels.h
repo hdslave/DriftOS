@@ -6,7 +6,8 @@
 //   RATE   free: 0.05·400^v Hz (0.05 … 20 Hz; at the grid's steps v = i/100, the knob's text; continuous between
 //          them so an LFO or lock on RATE glides); SYNC: i = rint(7·v) into 32, 16, 8, 4, 2, 1, 1/2, 1/4 beats per
 //          cycle (8 BAR … 1/16 note), the tempo of ProcessContext every block
-//   sine   the odd Taylor polynomial to y⁹ on the folded quarter wave, |error| < 2e-4 (LFOs and the ring carrier)
+//   sine   the odd Taylor polynomial to y⁹ on the folded quarter wave, |error| < 2e-4 (the LFOs; the RING MOD
+//          carrier uses its own interpolated sine table — see fx/effects/RingMod.cpp)
 //   ramp   the control value moves linearly over one sub-block of kCtl frames (no zipper on gain changes)
 //
 // Block-rate maths (pow) runs only when RATE, SYNC or the tempo changed. Audio thread: no allocation.

@@ -75,11 +75,19 @@ public:
         return false;
     }
     // Gesture-scoped merge (UndoStack, CommandGroup): `newer` is the inverse of a later tick of the same continuous
-    // gesture. When merged into `this`, `this` drops any target it already covers and adopts newly touched independent
-    // targets from `newer` so one multi-axis gesture stays a single undo step.
-    virtual bool merge(Command& newer)
+    // gesture (or a matching window-coalesced parameter group). When merged into `this`, `this` drops any target it
+    // already covers and adopts newly touched independent targets from `newer` so one gesture stays a single undo step.
+    virtual bool merge(Command& newer, bool withinWindow = true)
     {
         (void) newer;
+        (void) withinWindow;
+        return false;
+    }
+    // True when applying this inverse command to `project` would leave the model unchanged (e.g. a coalesced knob turn
+    // or drag that returned to its starting value).
+    virtual bool isNoOp(const model::Project& project) const
+    {
+        (void) project;
         return false;
     }
     // Instrument slots that must be restorable before this edit can remove their recording.

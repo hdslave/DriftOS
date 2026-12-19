@@ -634,6 +634,7 @@ private:
     {
         const auto& state = host_->state();
         stroke_ = {i, lane(i).slot, top_, state.trackScope(), state.pattern};
+        stroke_.gesture = ParamSource::nextGesture();
         drawAt(i, x, y);
     }
 
@@ -651,16 +652,20 @@ private:
         const auto& spec = *lane(i).spec;
         const int from = stroke_.lastStep >= 0 && stroke_.lastStep != step ? stroke_.lastStep : step;
         const int dir = step >= from ? 1 : -1;
+        std::array<ParamSource::LockEdit, kSteps> edits {};
+        std::size_t count = 0;
         for (int s = from == step ? step : from + dir;; s += dir)
         {
             const float t = step == from ? 1.0f : static_cast<float>(s - from) / static_cast<float>(step - from);
             const float v = valueAt(spec, stroke_.lastY + (y01 - stroke_.lastY) * (stroke_.lastStep >= 0 ? t : 1.0f));
             float old = 0;
-            if (! lockAt(i, s, old) || old != v) // the same value: nothing to write there
-                write(i, s, v);
+            if ((! lockAt(i, s, old) || old != v) && count < edits.size()) // the same value: nothing to write there
+                edits[count++] = {lane(i).key, s + 1, v};
             if (s == step)
                 break;
         }
+        if (count > 0)
+            host_->values().setLocks(host_->state().trackScope(), {edits.data(), count}, stroke_.gesture);
         cursor_ = step;
         stroke_.lastStep = step;
         stroke_.lastY = y01;
@@ -934,6 +939,7 @@ private:
         int pattern = 0;
         int lastStep = -1;
         float lastY = 0;
+        std::uint64_t gesture = 0;
     };
     mutable Stroke stroke_ {};
     mutable FixedText<24> header_ {}, scroll_ {}, stepText_ {};

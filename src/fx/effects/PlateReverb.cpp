@@ -288,7 +288,7 @@ float PlateReverb::runBlock(const float* inL, const float* inR, float* outL, flo
         if (preMoves)
         {
             const float old = rd<Guard>(pre, t, static_cast<std::uint32_t>(preCur_));
-            in = old + (in - old) * (static_cast<float>(s) / static_cast<float>(n));
+            in = old + (in - old) * (static_cast<float>(s) * (1.0f / static_cast<float>(n)));
         }
         // input bandwidth low-pass (TONE) and the four series diffusers
         band += bw * (in - band);
@@ -486,6 +486,10 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
     std::uint32_t t = w_;
     float pwet = 0.0f;
     const F32x4 denorm = F32x4::splat(kDenorm);
+    const auto magnitude = [](F32x4 x) noexcept // absf(): x < 0 ? −x : x
+    {
+        return select(lessThan(x, F32x4::zero()), F32x4::zero() - x, x);
+    };
 
     for (int s = 0; s < n; s += kGroup, t += kGroup)
     {
@@ -573,15 +577,11 @@ float PlateReverb::runBlockVector(const float* inL, const float* inR, float* out
                    take4(d2R, t - u(tapR_[6])); // lint-ok: the seventh output tap, not a knob count
         yl = yl * 0.6f;
         yr = yr * 0.6f;
-        alignas(16) float wl[kGroup], wr[kGroup];
-        yl.store(wl);
-        yr.store(wr);
-        for (int k = 0; k < kGroup; ++k)
-        {
-            const float a = absf(wl[k]), b = absf(wr[k]);
-            pwet = a > pwet ? a : pwet;
-            pwet = b > pwet ? b : pwet;
-        }
+        // The output peak (the sleep gate's wet level): the largest lane magnitude, exact however it is
+        // reduced, so the vector max is the value the former per-sample scan produced.
+        const F32x4 peak = max(magnitude(yl), magnitude(yr));
+        const float lane = horizontalMax(peak);
+        pwet = lane > pwet ? lane : pwet;
         yl.store(outL + s);
         yr.store(outR + s);
     }

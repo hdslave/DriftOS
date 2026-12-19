@@ -18,8 +18,8 @@
 #include "gui/popups/Popups.h"
 #include "gui/popups/ScanList.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/effects/FxView.h"
-#include "gui/screens/mixer/MixerView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/EffectIcon.h"
 #include "gui/widgets/GridPopup.h"
@@ -109,7 +109,7 @@ PickRef pickFor(ScreenHost& h, FxSlot slot)
     const int track = h.state().selectedTrack;
     char note[48];
     const auto tab = slotTab(slot);
-    if (h.current().id == "track.rack" && isInsert(slot))
+    if (screens::isDeviceChain(h.current().id) && isInsert(slot))
     {
         // The device's place in the playback order, as the chain numbers it.
         const auto chain = screens::deviceChain(h.viewAs<screens::FxSlotsView>("fx.slots"), base::FxScope::Track);
@@ -277,18 +277,13 @@ GridRequest effectGrid(ScreenHost& h, const PickRef& pick, int group)
     return r;
 }
 
-// The slot shown: FX2 on its page, the bus page last shown under MASTER/SEND FX, else FX1 of the selected track.
+// The slot shown: the device a DEVICE CHAIN (or its DEVICE PANEL) has open, FX2 on its page, else FX1 of the selected
+// track.
 FxSlot shownSlot(ScreenHost& h)
 {
     const auto id = h.current().id;
-    if (id == "track.rack" || id == "track.rack.editor")
+    if (screens::showsRackSlot(id))
         return h.state().rackSlot;
-    if (id == "mixer.busFx")
-        if (const auto* mixer = h.viewAs<screens::MixerView>("mixer"))
-            return mixer->busPage != 0 ? FxSlot::Master : FxSlot::Send;
-    const auto* view = h.viewAs<FxSelectView>("fx.select");
-    if (id == "mixer.busFx")
-        return view != nullptr ? view->busPage : FxSlot::Send;
     for (int address = 0; address < base::kFxSlotCount; ++address)
     {
         const auto slot = static_cast<FxSlot>(address);

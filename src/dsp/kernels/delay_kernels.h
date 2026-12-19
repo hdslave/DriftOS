@@ -331,6 +331,12 @@ public:
         int i = 0;
         if (! ramp && gain == 0.0f)
         {
+            if constexpr (Vec) // the same 0.0f + x per lane (it maps −0 to +0), the body vectorized
+            {
+                const int end = n - n % 4;
+                for (; i < end; i += 4)
+                    (F32x4::zero() + F32x4::load(input + i)).store(input + i);
+            }
             for (; i < n; ++i)
                 input[i] = 0.0f + input[i];
         }

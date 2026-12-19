@@ -18,16 +18,12 @@ void PreviewVoice::prepare(double sampleRate)
     fadeFrames_ = n < 1 ? 1 : static_cast<int>(n);
     endHead(head_);
     endHead(fading_);
-    installed_ = nullptr;
     auditioning_ = false;
     gain_ = target_;
 }
 
 void PreviewVoice::install(const SampleBuffer* buffer) noexcept
 {
-    if (buffer == installed_ && ! auditioning_)
-        return;
-    installed_ = buffer;
     auditioning_ = false;
     begin(buffer, buffer != nullptr ? Region {0, 0, buffer->frames, false, false} : Region {});
 }
@@ -54,7 +50,6 @@ void PreviewVoice::audition(const Audition& a) noexcept
             return;
         }
     }
-    installed_ = a.buffer;
     auditioning_ = true;
     begin(a.buffer, region);
 }

@@ -43,7 +43,7 @@ enum class ChordAction : std::uint8_t
     Generate,          // open GENERATE (shown: close it)
     UndoRecordingPass, // undo the last dynamic-recording pass
     PatternLength,     // pattern-length mode on the step keys
-    ClearTriggers,     // clear that pad's track's triggers in the current pattern
+    ClearTriggers,     // clear that pad's track's triggers in the current pattern (SLICE / SCALE: the selected track)
     Solo,              // toggle that pad's track's solo
     MuteOthers,        // mute every other track; the same again unmutes all
     PauseTrack,        // that pad's track pauses (the engine: SHIFT + pad)
@@ -85,7 +85,7 @@ inline constexpr Chord kChords[] = {
     {kHeldShift,             Target::Control, Control::SelectorPush,   When::Always,      ChordAction::Shell,             "A p.89"}, // ARRANGER start from
     {kHeldShift,             Target::Control, Control::Rec,            When::RecFree,     ChordAction::UndoRecordingPass, "A p.23, p.89"},
     {kHeldShift,             Target::Control, Control::Pattern,        When::Always,      ChordAction::PatternLength,     "A p.89"},
-    {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "A p.89"}, // UTILITY
+    {kHeldShift,             Target::Control, Control::Home,           When::Always,      ChordAction::Shell,             "DriftOS"}, // REDO
     {kHeldShift,             Target::Control, Control::PadModeTrack,   When::Always,      ChordAction::LiveSampling,      "A p.89"},
     {kHeldShift,             Target::Control, Control::Scene,          When::Always,      ChordAction::SceneManager,      "freesp16"},
     {kHeldShift,             Target::Control, Control::StripHold,      When::Always,      ChordAction::Generate,          "freesp16"},

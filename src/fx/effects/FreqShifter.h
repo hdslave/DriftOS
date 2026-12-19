@@ -75,7 +75,6 @@ private:
     float prevIn_[2]{}; // the last input sample per channel (chain a runs one sample late)
     dsp::reverb::Ring loopL_, loopR_;
     alignas(16) float fbL_[base::kBlockFrames]{}, fbR_[base::kBlockFrames]{};
-    float inL_[base::kBlockFrames + 1]{}, inR_[base::kBlockFrames + 1]{}; // [0] = the previous block's last
     alignas(16) float rows_[base::kBlockFrames][4]{}; // per sample {L·a in, L·b in, R·a in, R·b in}, then the products
 };
 } // namespace fx

@@ -18,6 +18,11 @@
 //                 the latest one. VELOCITY = the loudest key (cell and lock). RecordedLength sets LENGTH to the
 //                 longest key's hold, in quarter steps (0.25–64); a key held past the pass's end keeps the track's
 //                 LENGTH.
+//   SCALE pads    (pitched; a pad or the strip's REPEAT) on a MIDI / AS-1 / PLUGIN track: each pad is a key of its step's
+//                 chord, as MIDI IN keys are (so a chord played on several pads records every pad, not the track's
+//                 NOTE alone). Unlike a key: VELOCITY is not locked (a pad plays at the track's VELOCITY, its own when
+//                 that is OFF, as the step does), the step's LENGTH stays, and a pad alone on its step leaves NOTE2–4
+//                 unlocked (it sounded the track's NOTE2–4 too; a DRUM MAP pad sounded its drum note alone: OFF).
 //   pads on a     (origin kOriginLive) a pad recorded on a PLUGIN track sets its step's LENGTH the same way: the
 //   PLUGIN track  longest hold on the step in the pass, so the step sounds as long as the pad was held (a plug-in's
 //                 slow attack makes that its loudness too). Until the release, and for a pad held past the pass's end,
@@ -194,7 +199,9 @@ private:
         int rel = 0, buckets = 1; // the bucket in the pattern and the pattern's bucket count
     };
     void begin();
-    bool recordKey(const engine::EngineEvent& e, int scene, int pattern);
+    // A MIDI IN key, or a SCALE pad (`pad`), into its step's chord. False when no step could hold its note (nothing
+    // written).
+    bool recordKey(const engine::EngineEvent& e, int scene, int pattern, bool pad);
     bool recordLength(const engine::EngineEvent& e);
 
     // The chord a step collects during the open pass (MIDI IN keys of MIDI / AS-1 tracks).

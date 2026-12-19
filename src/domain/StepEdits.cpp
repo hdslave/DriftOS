@@ -34,9 +34,10 @@ bool inRange(int step, StepRange r) noexcept
     return step >= r.first && step < r.first + r.count;
 }
 
-void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::string_view label, edit::Coalesce c)
+void commit(edit::CommandBus& bus, TrackPattern at, model::Pattern next, std::string_view label, edit::Coalesce c,
+            std::uint64_t subkey = 0)
 {
-    bus.execute(edit::makeSetValue(label, patternValue(at.scene, at.pattern), std::move(next), c));
+    bus.execute(edit::makeSetValue(label, patternValue(at.scene, at.pattern), std::move(next), c, subkey));
 }
 
 constexpr std::array<model::LockSlot, 3> kChordLocks {model::LockSlot::Note2, model::LockSlot::Note3,
@@ -127,6 +128,32 @@ int zeroOffsets(model::Pattern& p, int track, base::StepMask steps)
     return n;
 }
 
+namespace
+{
+// FREE SLIDE and DRIFT: give step `s` the timing its note plays at, the engine's OFF SET (the step's lock, else its own
+// timing, else the track's) plus `slide` (1/48 of a 1/16, rounded), within ±47. A lock keeps the result; so does a zero that must
+// stand in for a track OFF SET. True when the step changed.
+bool bakeSlide(model::Pattern& p, int s, int track, int trackOffset, double slide)
+{
+    constexpr int kMaxOffset = model::musictime::kMaxOffset;
+    auto& c = p.cells[static_cast<std::size_t>(track)][static_cast<std::size_t>(s)];
+    const auto* lock = p.lock(s, track, model::LockSlot::Offset);
+    const int own = lock != nullptr ? static_cast<int>(std::lround(lock->value))
+                    : c.offset != 0 ? c.offset
+                                    : trackOffset;
+    const int at = std::clamp(own + static_cast<int>(std::lround(slide)), -kMaxOffset, kMaxOffset);
+    if (at == own)
+        return false;
+    if (lock != nullptr || (at == 0 && trackOffset != 0))
+        p.setLock(model::StepLock {static_cast<std::uint8_t>(s), static_cast<std::uint8_t>(track),
+                                   model::LockSlot::Offset, static_cast<double>(at),
+                                   lock != nullptr ? lock->change : model::LockChange::Revert});
+    else
+        c.offset = static_cast<std::int8_t>(at);
+    return true;
+}
+} // namespace
+
 int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::GenPosition& pos, int maxSteps)
 {
     const int scene = at.scene & (base::kScenes - 1);
@@ -134,11 +161,18 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
     const auto& settings = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.gen;
     if (! settings.enabled)
         return 0;
-    const auto spec = engine::seq::specFrom(settings);
+    const auto spec = engine::seq::specFrom(settings, bus.project().settings.tempo);
     const auto& now = patternOf(bus.project(), at);
     const int length = model::playedSteps(now.length, maxSteps);
     const auto loop = model::trackloop::effectiveLoop(length, now.loops.start[track], now.loops.length[track]);
     const auto cycle = pos.cycle(length, loop, now.loops.rate[track], now.loops.reset);
+    const int trackOffset = bus.project().scenes[static_cast<std::size_t>(scene)].tracks[track].seq.offset;
+    // A FREE SLIDE counts 1/48 of the track's own step. A step's OFF SET counts 1/48 of a 1/16.
+    const double slideScale =
+        model::trackloop::ownGrid(length, loop, now.loops.rate[track])
+            ? model::trackloop::gridOf(length, loop.start, loop.length, now.loops.rate[track], now.loops.reset).step /
+                  model::musictime::kQuartersPerStep
+            : 1.0;
     model::Pattern next = now;
     base::StepMask clear;
     int changed = 0;
@@ -152,6 +186,9 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         const bool stored = ! c.empty();
         const auto d =
             engine::seq::decide(spec, stored, phase, loop.length, cycle.advance(phase), pos.seed, pos.starts, &half);
+        // FREE SLIDE and DRIFT both move the note: bake them together, to the nearest 1/48 the step can hold.
+        const double moved =
+            (d.offset + static_cast<double>(d.drift) / engine::seq::kGenDriftPerOffset) * slideScale;
         if (! d.play)
         {
             if (c.empty())
@@ -172,7 +209,10 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
                                               model::LockSlot::RetriggerCount, static_cast<double>(d.burst),
                                               model::LockChange::Revert});
             ++changed;
+            bakeSlide(next, s, static_cast<int>(track), trackOffset, moved);
         }
+        else if (moved != 0.0 && bakeSlide(next, s, static_cast<int>(track), trackOffset, moved))
+            ++changed;
     }
     if (clear.any())
         std::erase_if(next.locks, [&](const model::StepLock& l) {
@@ -180,7 +220,20 @@ int writeGenerative(edit::CommandBus& bus, TrackPattern at, const engine::seq::G
         });
     if (next == now)
         return 0;
+    // The written steps now hold DRIFT's moves, so DRIFT turns off in the same undo step: left on, it would move the
+    // written notes a second time (and a second WRITE STEPS would add it again).
+    const bool drifts = settings.drift != 0;
+    const bool group = drifts && ! bus.inGroup();
+    if (group)
+        bus.beginGroup("GENERATE TO STEPS");
     commit(bus, at, std::move(next), "GENERATE TO STEPS", edit::Coalesce::No);
+    if (drifts)
+        bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::SeqGenDrift,
+            base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {static_cast<int>(track)}), 0.0,
+            edit::Coalesce::No));
+    if (group)
+        bus.endGroup();
     return changed;
 }
 
@@ -194,7 +247,8 @@ bool shiftSteps(edit::CommandBus& bus, TrackPattern at, int bar, int detents, in
     rotateTrack(next, at.track, r, detents);
     if (next == now) // an empty range of cells and locks: nothing to undo
         return false;
-    commit(bus, at, std::move(next), "SHIFT", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "SHIFT", edit::Coalesce::Yes,
+           (1ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -350,7 +404,8 @@ bool moveStep(edit::CommandBus& bus, TrackPattern at, int from, int to)
         if (l.track == t && l.step == from)
             l.step = static_cast<std::uint8_t>(to);
     std::sort(next.locks.begin(), next.locks.end(), model::StepLock::before);
-    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "ROLL", edit::Coalesce::Yes,
+           (2ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -470,7 +525,8 @@ bool setTrackLoop(edit::CommandBus& bus, TrackPattern at, int start, int length,
     storeLoop(next, at.track, start, length, maxSteps);
     if (next == now)
         return false;
-    commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "TRACK LENGTH", edit::Coalesce::Yes,
+           (3ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -482,7 +538,8 @@ bool setTrackRate(edit::CommandBus& bus, TrackPattern at, model::TrackRate rate)
         return false;
     model::Pattern next = now;
     next.loops.rate[t] = rate;
-    commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "TRACK RATE", edit::Coalesce::Yes,
+           (4ULL << 8) | static_cast<std::uint64_t>(at.track & (base::kTracks - 1)));
     return true;
 }
 
@@ -493,7 +550,7 @@ bool setLoopReset(edit::CommandBus& bus, TrackPattern at, model::PhaseReset rese
         return false;
     model::Pattern next = now;
     next.loops.reset = reset;
-    commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes);
+    commit(bus, at, std::move(next), "RESET", edit::Coalesce::Yes, 5ULL << 8);
     return true;
 }
 } // namespace domain

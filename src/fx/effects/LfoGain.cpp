@@ -129,10 +129,21 @@ void LfoGain::process(float* left, float* right, const ProcessContext& ctx) noex
         gR_.set(gr);
         gL_.begin(kCtl);
         gR_.begin(kCtl);
-        for (int i = s; i < s + kCtl; ++i)
+        if (k == 1.0f) // TREMOLO: the pan law's factor is exactly 1, so x·(g·1) == x·g — drop the multiply
         {
-            left[i] *= gL_.next() * k;
-            right[i] *= gR_.next() * k;
+            for (int i = s; i < s + kCtl; ++i)
+            {
+                left[i] *= gL_.next();
+                right[i] *= gR_.next();
+            }
+        }
+        else
+        {
+            for (int i = s; i < s + kCtl; ++i)
+            {
+                left[i] *= gL_.next() * k;
+                right[i] *= gR_.next() * k;
+            }
         }
         gL_.end();
         gR_.end();

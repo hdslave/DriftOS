@@ -504,6 +504,13 @@ private:
         using namespace base::simd;
         F32x4 aLo = F32x4::load(a_), aHi = F32x4::load(a_ + 4), bLo = F32x4::load(b_), bHi = F32x4::load(b_ + 4);
         F32x4 sLo = F32x4::load(st_), sHi = F32x4::load(st_ + 4);
+        // The step coefficients are fixed for the whole call; load them once (the per-sample
+        // reloads of the same 8 floats were the loop's only memory traffic).
+        const bool stepping = step != nullptr;
+        const F32x4 daLo = stepping ? F32x4::load(step->a) : F32x4::splat(0.0f);
+        const F32x4 daHi = stepping ? F32x4::load(step->a + 4) : F32x4::splat(0.0f);
+        const F32x4 dbLo = stepping ? F32x4::load(step->b) : F32x4::splat(0.0f);
+        const F32x4 dbHi = stepping ? F32x4::load(step->b + 4) : F32x4::splat(0.0f);
         int k = 0;
         for (; k + 4 <= n; k += 4)
         {
@@ -519,12 +526,12 @@ private:
             {
                 sLo = sLo * aLo + lo[j] * bLo;
                 sHi = sHi * aHi + hi[j] * bHi;
-                if (step)
+                if (stepping)
                 {
-                    aLo = aLo + F32x4::load(step->a);
-                    aHi = aHi + F32x4::load(step->a + 4);
-                    bLo = bLo + F32x4::load(step->b);
-                    bHi = bHi + F32x4::load(step->b + 4);
+                    aLo = aLo + daLo;
+                    aHi = aHi + daHi;
+                    bLo = bLo + dbLo;
+                    bHi = bHi + dbHi;
                 }
                 lo[j] = sLo + sHi;
                 hi[j] = sLo - sHi;

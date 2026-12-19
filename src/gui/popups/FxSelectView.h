@@ -34,7 +34,6 @@ struct FxSelectView
 {
     std::span<const FxChoice> insert, send, master; // per slot kind; NONE first
     std::array<int, base::kFxSlotCount> current {};                  // per FxSlot: the index of its effect, −1 = none listed
-    FxSlot busPage = FxSlot::Send;                  // the bus slot MASTER/SEND FX shows (the page last shown)
 };
 
 // What SELECT EFFECT PLUGIN lists (freesp16 PR #16's effect picker): the effect-capable CLAP and LV2 plug-ins the scan found,

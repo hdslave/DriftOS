@@ -93,23 +93,30 @@ void ExternalLoop::transportHealth(bool healthy, int loopDelayFrames) noexcept
 void ExternalLoop::forgetLatency() noexcept
 {
     lastGoodLatency_ = 0;
+    const bool measuring = pinging() && ! quiet_; // a MEASURE in progress fails; otherwise the readout clears
     if (pinging())
         failPing();
-    else
+    if (! measuring)
         latency_.store(0, std::memory_order_release);
 }
 
-void ExternalLoop::startPing() noexcept
+void ExternalLoop::startPing(bool quiet) noexcept
 {
     ping_ = Ping::Flush;
     flushed_ = 0;
     captured_ = 0;
     clickSent_ = false;
+    quiet_ = quiet;
 }
 
 void ExternalLoop::failPing() noexcept
 {
     ping_ = Ping::Idle;
+    if (quiet_)
+    {
+        quiet_ = false;
+        return;
+    }
     latency_.store(-1, std::memory_order_release);
     pings_.store(pings_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 }
@@ -259,6 +266,11 @@ void ExternalLoop::finishAnalysis() noexcept
     if (result > 0)
         lastGoodLatency_ = result;
     ping_ = Ping::Idle;
+    if (quiet_)
+    {
+        quiet_ = false;
+        return;
+    }
     latency_.store(result, std::memory_order_release);
     pings_.store(pings_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 }
@@ -281,6 +293,8 @@ void AnalogFilterSlot::prepare(double sampleRate) noexcept
 {
     const double fs = sampleRate > 0.0 ? sampleRate : 44100.0;
     loop_.prepare();
+    calibrateWait_ = kCalibrateDelayBlocks;
+    calibrateTries_ = 0;
     overHoldSamples_ = static_cast<int>(0.5 * fs + 0.5);
     fxDrive_ = fxActive_ = -1;
     cur_ = target_ = wanted(); // no dip across a prepare
@@ -341,6 +355,8 @@ void AnalogFilterSlot::rampDriveTo(int index1023) noexcept
 
 void AnalogFilterSlot::ping() noexcept
 {
+    if (loop_.quietPinging())
+        loop_.failPing(); // MEASURE takes over (and reports)
     if (looping() && phase_ == Dip::None && xf_ == Xfade::None)
         loop_.startPing();
     else
@@ -527,6 +543,8 @@ void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const flo
     {
         if (sendPort_ && returnPort_ && useMeasuredLatency_)
             loop_.forgetLatency();
+        calibrateWait_ = kCalibrateDelayBlocks; // a new connection: calibrate again once it settles
+        calibrateTries_ = 0;
         sendPort_ = sendPort;
         returnPort_ = ret;
         loopSeen_.store(sendPort && ret, std::memory_order_relaxed);
@@ -562,6 +580,45 @@ void AnalogFilterSlot::beginBlock(bool sendPort, const float* returnL, const flo
     else
         dipPaths_ = 0;
     crossfadeCurves(); // the primed crossfade's ramps of this block (or its end)
+    calibrate();
+}
+
+// The quiet calibration of the unit's internal loop when no lag is configured. Until MEASURE is pressed the lag is
+// unknown, and then ACTIVE switches with a dip and the looped master is heard later than the MIDI out and a followed
+// clock say (Engine::nextSyncLead). While ACTIVE is off the loop is unused and MAIN does not pass it
+// (Imx6AnalogLoop: the filter board's output goes to the return only), so the slot measures it as MEASURE does, with
+// a click on FILTER SEND and nothing else there. Its result is lastGoodLatency only: the primed crossfade and the
+// lead use it; MEASURE's readout, count and AUDIO IN's round trip stay MEASURE's. The first try comes once the ports
+// have been there kCalibrateDelayBlocks, a failed one is tried again after kCalibrateRetryBlocks, kCalibrateTries per
+// connection; ACTIVE on, a dip or a crossfade cancels a try.
+void AnalogFilterSlot::calibrate() noexcept
+{
+    const bool idle = useMeasuredLatency_ && loopLatencyFrames_ == 0 && sendPort_ && returnPort_ && ! cur_.active &&
+                      ! target_.active && phase_ == Dip::None && xf_ == Xfade::None;
+    if (! idle)
+    {
+        if (loop_.quietPinging())
+            loop_.failPing();
+        return;
+    }
+    if (loop_.lastGoodLatency() > 0 && ! loop_.pinging())
+        return;
+    if (! loop_.pinging())
+    {
+        if (calibrateWait_ > 0)
+        {
+            --calibrateWait_;
+            return;
+        }
+        if (calibrateTries_ >= kCalibrateTries)
+            return;
+        ++calibrateTries_;
+        calibrateWait_ = kCalibrateRetryBlocks;
+        loop_.startPing(true);
+    }
+    calibrateIn_.clear(); // the program stays off the send: only the click goes out
+    loop_.process(calibrateIn_.l, calibrateIn_.r);
+    sent_ = true;
 }
 
 std::uint32_t AnalogFilterSlot::keepAliveMask() const noexcept

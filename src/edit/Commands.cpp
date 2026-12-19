@@ -56,6 +56,14 @@ bool SetParam::absorbs(const Command& newer) const
     return o.coalesce_ == Coalesce::Yes && o.id_ == id_ && o.scope_ == scope_;
 }
 
+bool SetParam::isNoOp(const model::Project& p) const
+{
+    if (! raw_)
+        return false;
+    const auto cur = params::getRaw(p, id_, scope_);
+    return cur && *cur == value_;
+}
+
 // ---- steps
 bool StepAt::valid() const noexcept
 {
@@ -128,6 +136,16 @@ bool SetStepLock::absorbs(const Command& newer) const
     return o.coalesce_ == Coalesce::Yes && o.at_ == at_ && o.slot_ == slot_;
 }
 
+bool SetStepLock::isNoOp(const model::Project& p) const
+{
+    if (! at_.valid() || slot_ >= model::LockSlot::Count_)
+        return false;
+    const auto* cur = patternAt(p, at_).lock(at_.step, at_.track.value(), slot_);
+    if (! cur)
+        return ! lock_;
+    return lock_ && cur->value == lock_->value && cur->change == lock_->change;
+}
+
 void SetStepLock::collectChanges(ChangeSet& changes) const { changes.add(stepChange(Structure::Locks, at_)); }
 
 // ---- exchange slots
@@ -194,19 +212,31 @@ std::unique_ptr<Command> CommandGroup::inverse(const model::Project& before) con
     return inv;
 }
 
-bool CommandGroup::allCoalescingLocks() const noexcept
+bool CommandGroup::allCoalescingScalars() const noexcept
 {
     if (children_.empty())
         return false;
     for (const auto& child : children_)
-        if (! child || child->kind() != CommandKind::SetStepLock || ! child->absorbs(*child))
+        if (! child ||
+            (child->kind() != CommandKind::SetStepLock && child->kind() != CommandKind::SetParam) ||
+            ! child->absorbs(*child))
+            return false;
+    return true;
+}
+
+bool CommandGroup::allCoalescingParams() const noexcept
+{
+    if (children_.empty())
+        return false;
+    for (const auto& child : children_)
+        if (! child || child->kind() != CommandKind::SetParam || ! child->absorbs(*child))
             return false;
     return true;
 }
 
 bool CommandGroup::absorbs(const Command& newer) const
 {
-    if (coalesce_ == Coalesce::No || ! allCoalescingLocks())
+    if (coalesce_ == Coalesce::No || ! allCoalescingScalars())
         return false;
     const auto covered = [this](const Command& target) {
         for (const auto& child : children_)
@@ -217,24 +247,44 @@ bool CommandGroup::absorbs(const Command& newer) const
     if (newer.kind() == CommandKind::Group)
     {
         const auto& other = static_cast<const CommandGroup&>(newer);
-        if (other.coalesce_ == Coalesce::No || other.gesture_ != gesture_ || ! other.allCoalescingLocks())
+        if (other.coalesce_ == Coalesce::No || other.gesture_ != gesture_ || ! other.allCoalescingScalars())
             return false;
         for (const auto& child : other.children_)
             if (! covered(*child))
                 return false;
         return true;
     }
-    return gesture_ == 0 && newer.kind() == CommandKind::SetStepLock && covered(newer);
+    return gesture_ == 0 && (newer.kind() == CommandKind::SetStepLock || newer.kind() == CommandKind::SetParam) &&
+           covered(newer);
 }
 
-bool CommandGroup::merge(Command& newer)
+bool CommandGroup::merge(Command& newer, bool withinWindow)
 {
-    if (coalesce_ == Coalesce::No || gesture_ == 0 || newer.kind() != CommandKind::Group)
+    if (coalesce_ == Coalesce::No || newer.kind() != CommandKind::Group)
         return false;
     auto& other = static_cast<CommandGroup&>(newer);
-    if (other.coalesce_ == Coalesce::No || other.gesture_ != gesture_ || ! allCoalescingLocks() ||
-        ! other.allCoalescingLocks())
+    if (other.coalesce_ == Coalesce::No || other.gesture_ != gesture_)
         return false;
+    if (gesture_ != 0)
+    {
+        if (! allCoalescingScalars() || ! other.allCoalescingScalars())
+            return false;
+    }
+    else
+    {
+        if (! withinWindow || label_ != other.label_ || ! allCoalescingParams() || ! other.allCoalescingParams())
+            return false;
+        bool overlaps = false;
+        for (std::size_t i = 0; ! overlaps && i < other.children_.size(); ++i)
+            for (const auto& existing : children_)
+                if (existing->absorbs(*other.children_[i]))
+                {
+                    overlaps = true;
+                    break;
+                }
+        if (! overlaps)
+            return false;
+    }
     for (auto& nc : other.children_)
     {
         bool covered = false;
@@ -249,6 +299,13 @@ bool CommandGroup::merge(Command& newer)
     }
     other.children_.clear();
     return true;
+}
+
+bool CommandGroup::isNoOp(const model::Project& p) const
+{
+    if (coalesce_ == Coalesce::No || ! allCoalescingScalars())
+        return false;
+    return std::all_of(children_.begin(), children_.end(), [&](const auto& c) { return c->isNoOp(p); });
 }
 
 void CommandGroup::collectChanges(ChangeSet& changes) const

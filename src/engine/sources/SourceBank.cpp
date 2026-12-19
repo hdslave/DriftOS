@@ -31,7 +31,7 @@ void SourceBank::prepare(double sampleRate, int maxBlock)
         auto& s = sample_[idx(t)];
         s.attach(&envelopes_, t);
         s.prepare(sampleRate, maxBlock);
-        thru_[idx(t)].setActive(types_[idx(t)] == notes::TrackType::Thru);
+        routeThru(t);
         thru_[idx(t)].prepare(sampleRate);
     }
 }
@@ -559,10 +559,48 @@ void SourceBank::setType(int track, notes::TrackType type) noexcept
         if (auto* sink = noteSinks_[idx(track)]; sink != nullptr)
             sink->allNotesOff(0);
     current = type;
-    thru_[idx(track)].setActive(type == notes::TrackType::Thru);
+    routeThru(track);
 }
 
-void SourceBank::setInput(int track, int inputCode) noexcept { thru_[idx(track)].setInput(inputCode); }
+void SourceBank::setInput(int track, int inputCode) noexcept
+{
+    thruCode_[idx(track)] = static_cast<std::uint8_t>(model::input::clampCode(inputCode));
+    routeThru(track);
+}
+
+void SourceBank::setSynthInput(int track, int mode) noexcept
+{
+    synthInput_[idx(track)] = static_cast<std::uint8_t>(model::input::synthInputCode(mode) < 0 ? 0 : mode);
+    routeThru(track);
+}
+
+void SourceBank::routeThru(int track) noexcept
+{
+    const auto t = idx(track);
+    auto& thru = thru_[t];
+    if (types_[t] == notes::TrackType::Thru)
+    {
+        thru.setInput(thruCode_[t]);
+        thru.setActive(true);
+        return;
+    }
+    const int code = model::input::synthInputCode(synthInput_[t]);
+    if (types_[t] == notes::TrackType::As1 && code >= 0)
+    {
+        thru.setInput(code);
+        thru.setActive(true);
+        return;
+    }
+    thru.setActive(false); // fades out on the input it was playing (the code it last played stays)
+}
+
+void SourceBank::setMode2000(bool on) noexcept
+{
+    const auto kind = on ? voice::InterpolatorKind::Linear : voice::InterpolatorKind::Hermite4;
+    for (auto& s : sample_)
+        s.voice().setQuality(kind);
+    envelopes_.setMode2000(on); // the SAMPLE tracks' notes from the next one on (AmpEnvelopeBank.h)
+}
 
 void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept
 {
@@ -599,6 +637,8 @@ void SourceBank::exchangeTracks(int a, int b) noexcept
     sample_[i].exchange(sample_[j]);
     envelopes_.exchangeLanes(static_cast<int>(i), static_cast<int>(j));
     std::swap(thru_[i], thru_[j]);
+    std::swap(thruCode_[i], thruCode_[j]);
+    std::swap(synthInput_[i], synthInput_[j]);
     std::swap(types_[i], types_[j]);
     std::swap(instruments_[i], instruments_[j]);
     std::swap(fading_[i], fading_[j]);

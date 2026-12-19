@@ -29,7 +29,8 @@ const Value* member(const Value& map, int key) { return raw::at(map, key); }
 bool trackShowsUs(const Value& t)
 {
     using model::Track;
-    if (anyOf(&t, {tag<&Track::midiFx>(), tag<&Track::directOut>(), tag<&Track::insertOrder>(), tag<&Track::sendB>()}))
+    if (anyOf(&t, {tag<&Track::midiFx>(), tag<&Track::directOut>(), tag<&Track::insertOrder>(), tag<&Track::sendB>(),
+                  tag<&Track::synthInput>()}))
         return true;
     // Not MASTER KEY FOLLOW (28): freesp16 writes its DIRECT OUT there (sources/Freesp16.cpp).
     if (anyOf(member(t, tag<&Track::playback>()), {tag<&model::Playback::grain>(), tag<&model::Playback::wave>()}))
@@ -114,7 +115,8 @@ void driftOsTrace(int chunk, const Value& v, Trace& trace)
         const auto* settings = member(v, tag<&Project::settings>());
         trace.driftOs |= anyOf(settings, {tag<&model::ProjectSettings::masterKey>(),
                                             tag<&model::ProjectSettings::sendIntoMaster>(),
-                                            tag<&model::ProjectSettings::stockSwing>()});
+                                            tag<&model::ProjectSettings::stockSwing>(),
+                                            tag<&model::ProjectSettings::mode2000>()});
         trace.driftOs |= anyOf(member(v, tag<&Project::origin>()), {tag<&model::ProjectOrigin::nativeEnvelopeTiming>()});
         if (const auto* ribbon = member(v, tag<&Project::ribbon>()))
         {

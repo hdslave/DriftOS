@@ -1,18 +1,33 @@
 // Ping Pong Delay — see PingPong.h.
 #include "fx/effects/PingPong.h"
 
+#include "base/simd/F32x2.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxShell.h"
 #include "fx/effects/Effects.h"
 #include "fx/effects/InsertDelay.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace fx
 {
 namespace
 {
 constexpr double kTwoPi = 6.283185307179586;
+
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+// ARMv7 NEON always rounds to nearest and flushes denormals to zero, while VFP follows the FPSCR. The paired
+// loop below repeats the scalar arithmetic lane by lane, so it gives the same bits only in that mode: FZ set
+// and round to nearest, as on every DSP thread (ReverseReverb's gate).
+APP_ALWAYS_INLINE bool neonMatchesVfp() noexcept
+{
+    unsigned fpscr;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(fpscr));
+    constexpr unsigned kFlushToZero = 1u << 24, kRoundingMode = 3u << 22;
+    return (fpscr & (kFlushToZero | kRoundingMode)) == kFlushToZero;
+}
+#endif
 
 float onePole(double hz, double fs) noexcept // the one-pole's coefficient a: y += a·(x − y)
 {
@@ -45,11 +60,29 @@ int PingPong::widthPct(float v) noexcept
     return feedbackPct(v);
 }
 
+namespace
+{
+// 1/d by a bit-twiddle seed and two Newton steps (rel. err < 7e-6 over the saturator's d ∈ [27, 108] — the
+// shaped value's peak error is −103 dBFS, inaudible there) instead of an unpipelined division per sample.
+// Valid for d > 0 only; the saturator's denominator is 27 + 9x² by construction.
+float recip(float d) noexcept
+{
+    std::uint32_t u;
+    std::memcpy(&u, &d, sizeof u);
+    u = 0x7ef311f5u - u;
+    float y;
+    std::memcpy(&y, &u, sizeof y);
+    y = y * (2.0f - d * y);
+    y = y * (2.0f - d * y);
+    return y;
+}
+} // namespace
+
 float PingPong::saturate(float x) noexcept
 {
     x = x > 3.0f ? 3.0f : (x < -3.0f ? -3.0f : x);
     const float x2 = x * x;
-    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+    return x * (27.0f + x2) * recip(27.0f + 9.0f * x2);
 }
 
 void PingPong::prepare(double sampleRate, int)
@@ -163,16 +196,32 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
     float* rl = ringL_.data();
     float* rr = ringR_.data();
     const std::uint32_t full = mask_ + 1u;
-    for (int i = 0; i < base::kBlockFrames; ++i)
+    // One sample. Steady (the ring fully written since the last reset): the taps' age check can never fire,
+    // so the loop reads the rings directly — the same values tap() returns there.
+    const auto step = [&](int i, auto steadyT) noexcept
     {
+        constexpr bool steady = decltype(steadyT)::value;
         d_ += (dTarget_ - d_) * glide_;
         g_ += (gTarget_ - g_) * smooth_;
         wid_ += (widTarget_ - wid_) * smooth_;
 
         const auto whole = static_cast<std::uint32_t>(d_);
         const float frac = d_ - static_cast<float>(whole);
-        const float aL = tap(ringL_, whole), bL = tap(ringL_, whole + 1u);
-        const float aR = tap(ringR_, whole), bR = tap(ringR_, whole + 1u);
+        float aL, bL, aR, bR;
+        if constexpr (steady)
+        {
+            aL = ringL_[(w_ - whole) & mask_];
+            bL = ringL_[(w_ - whole - 1u) & mask_];
+            aR = ringR_[(w_ - whole) & mask_];
+            bR = ringR_[(w_ - whole - 1u) & mask_];
+        }
+        else
+        {
+            aL = tap(ringL_, whole);
+            bL = tap(ringL_, whole + 1u);
+            aR = tap(ringR_, whole);
+            bR = tap(ringR_, whole + 1u);
+        }
         float yL = aL + frac * (bL - aL);
         float yR = aR + frac * (bR - aR);
 
@@ -185,24 +234,85 @@ void PingPong::process(float* left, float* right, const ProcessContext& ctx) noe
 
         const float fbL = saturate(g_ * yL), fbR = saturate(g_ * yR);
         const float inL = left[i], inR = right[i];
+        const std::uint32_t wi = w_ & mask_;
         if (cross_)
         {
-            rl[w_ & mask_] = inL + fbR;
-            rr[w_ & mask_] = inR + fbL;
+            rl[wi] = inL + fbR;
+            rr[wi] = inR + fbL;
         }
         else
         {
-            rl[w_ & mask_] = 0.5f * (inL + inR) + fbR;
-            rr[w_ & mask_] = fbL;
+            rl[wi] = 0.5f * (inL + inR) + fbR;
+            rr[wi] = fbL;
         }
         ++w_;
-        if (written_ < full)
-            ++written_;
 
         const float m = 0.5f * (yL + yR), s = 0.5f * (yL - yR) * wid_;
         left[i] = m + s;
         right[i] = m - s;
+    };
+    int i = 0;
+    for (; i < base::kBlockFrames && written_ < full; ++i)
+    {
+        step(i, std::false_type{});
+        ++written_;
     }
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    if (i < base::kBlockFrames && neonMatchesVfp())
+    {
+        // The steady state, L/R paired: every per-sample computation is L/R-independent given the state
+        // (the feedback dependency is sample-to-sample, not channel-to-channel), so the two channels run
+        // as the two lanes of one F32x2 with the same operations in the same per-sample order. The
+        // saturator divides, and has no vector form here, so it stays scalar on the extracted lanes.
+        using base::simd::F32x2;
+        for (; i < base::kBlockFrames; ++i)
+        {
+            d_ += (dTarget_ - d_) * glide_;
+            g_ += (gTarget_ - g_) * smooth_;
+            wid_ += (widTarget_ - wid_) * smooth_;
+
+            const auto whole = static_cast<std::uint32_t>(d_);
+            const float frac = d_ - static_cast<float>(whole);
+            const auto a = F32x2::set(ringL_[(w_ - whole) & mask_], ringR_[(w_ - whole) & mask_]);
+            const auto b = F32x2::set(ringL_[(w_ - whole - 1u) & mask_], ringR_[(w_ - whole - 1u) & mask_]);
+            F32x2 y = a + (b - a) * frac;
+
+            F32x2 lp = F32x2::set(lpL_, lpR_);
+            lp = lp + (y - lp) * lpA_;
+            lpL_ = lp.lo();
+            lpR_ = lp.hi();
+            F32x2 hp = F32x2::set(hpL_, hpR_);
+            hp = hp + (lp - hp) * hpA_;
+            hpL_ = hp.lo();
+            hpR_ = hp.hi();
+            y = lp - hp;
+
+            const float fbL = saturate(g_ * y.lo());
+            const float fbR = saturate(g_ * y.hi());
+            const float inL = left[i], inR = right[i];
+            const std::uint32_t wi = w_ & mask_;
+            if (cross_)
+            {
+                rl[wi] = inL + fbR;
+                rr[wi] = inR + fbL;
+            }
+            else
+            {
+                rl[wi] = 0.5f * (inL + inR) + fbR;
+                rr[wi] = fbL;
+            }
+            ++w_;
+
+            const float m = 0.5f * (y.lo() + y.hi());
+            const float s = 0.5f * (y.lo() - y.hi()) * wid_;
+            left[i] = m + s;
+            right[i] = m - s;
+        }
+        return;
+    }
+#endif
+    for (; i < base::kBlockFrames; ++i)
+        step(i, std::true_type{});
 }
 } // namespace fx
 

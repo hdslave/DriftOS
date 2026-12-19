@@ -7,6 +7,7 @@
 //   sample_retrigger_tail      one stereo track over a retrigger, its release tail and steady playback
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
+//   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
@@ -15,6 +16,8 @@
 //   sequencer_generate         16 RANDOM HALF tracks with clocked modulation on the fast grids
 //   sequencer_generate_main    16 RANDOM HALF tracks on the shared grid
 //   sequencer_generate_euclid  16 EUCLID HALF tracks on the shared grid
+//   sequencer_generate_slide   the same with WOGGLE patched to SLIDE FREE as well: every step looks 8 steps either way
+//                              for the hits that land on it, and is decided before the block places it
 //   sequencer_shift_one        EUCLID with MIDI FX SHIFT on one track
 //   sequencer_shift_all        EUCLID with MIDI FX SHIFT on every track
 //   sequencer_conditions       the same grids with different pass conditions on all tracks
@@ -46,6 +49,10 @@
 //   mixer_partial_ramps        the second block of a 100-frame fader ramp on all 16 tracks
 //   engine_afs_master_loop     engine_empty with the analog filter ACTIVE on MASTER through the loop (FILTER SEND
 //                              and the return present, DRIVE up): the slot's copies, drive and OVER meter (+3 k)
+//   engine_master_meter        engine_empty with MASTER METER measuring (its page open): the three taps' ballistics,
+//                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
+//   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
+//                              on a unit)
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
@@ -64,6 +71,7 @@
 #include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
 #include "engine/voice/wave/WaveTable.h"
+#include "engine/mix/MasterMeter.h"
 #include "engine/mix/Ramps.h"
 #include "engine/mix/StripKernels.h"
 #include "engine/mod/ModMatrix.h"
@@ -158,7 +166,8 @@ constexpr int N = engine::kBlockFrames;
 enum class Conditions { Off, Pattern, Frozen };
 
 void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false, int genCell = -1,
-                    Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false)
+                    Conditions conditions = Conditions::Off, int shiftedTracks = 0, bool stepLfo = false,
+                    int slide = -1) // −1 WOGGLE moves HITS and ROTATE only; else SLIDE too, model::GenSlide
 {
     const bool generate = genCell >= 0;
     model::Pattern pattern;
@@ -229,6 +238,11 @@ void sequencerBench(bench::State& state, bool polymeter, bool zeroLocks = false,
         g.length = 0; // follow the full eight-bar pattern
         g.rate = 0;
         g.woggle = 80;
+        if (slide >= 0)
+        {
+            g.dest = engine::seq::kGenToHits | engine::seq::kGenToRotate | engine::seq::kGenToSlide;
+            g.slide = static_cast<std::uint8_t>(slide);
+        }
         for (int t = 0; t < base::kTracks; ++t)
         {
             g.seed = static_cast<std::uint8_t>(t + 1);
@@ -443,6 +457,12 @@ BENCH(sequencer_generate_main, 18000)
 BENCH(sequencer_generate_euclid, 18000)
 {
     sequencerBench(state, false, false, model::kGenCellEuclid);
+}
+
+BENCH(sequencer_generate_slide, 18000)
+{
+    sequencerBench(state, false, false, model::kGenCellEuclid, Conditions::Off, 0, false,
+                   static_cast<int>(model::GenSlide::Free));
 }
 
 BENCH(sequencer_shift_one, 18000)
@@ -660,12 +680,36 @@ BENCH(engine_16_voices, 111000)
     dsp::freeSampleBuffer(buf);
 }
 
-BENCH(engine_16_voices_tap, 123000)
+// 2000 MODE: engine_16_voices with every pitched voice reading by linear interpolation (the scalar kernel) instead of
+// Hermite (base::simd). The budget is engine_16_voices', until the unit measures this one.
+BENCH(engine_16_voices_2000, 111000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    auto* buf = stereoSine();
+    Io io;
+    {
+        engine::bridge::EngineBridge b(*e);
+        b.setParam(ParamId::ProjectMode2000, base::Scope::project(), 1.0f); // before the notes start
+        voices(*e, b, buf, 1, io);
+        state.run([&] {
+            e->process(io.io);
+            bench::doNotOptimize(io.bufs[0][3]);
+        });
+    }
+    e.reset();
+    dsp::freeSampleBuffer(buf);
+}
+
+static void networkTapBench(bench::State& state, bool buses)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     auto* buf = stereoSine();
     engine::TrackTap tap;
+    tap.setPeriod(base::kBlockFrames);
+    tap.activate(buses);
+    tap.setPreFilter(buses);
     e->setTrackTap(&tap);
     Io io;
     {
@@ -680,6 +724,18 @@ BENCH(engine_16_voices_tap, 123000)
     }
     e.reset();
     dsp::freeSampleBuffer(buf);
+}
+
+BENCH(engine_16_voices_tap, 123000)
+{
+    networkTapBench(state, false);
+}
+
+// Keep the same callback budget when the worker requests all three stereo
+// buses. PRE DSI also exercises the optional master snapshot.
+BENCH(engine_16_voices_tap_buses, 123000)
+{
+    networkTapBench(state, true);
 }
 
 // A pattern playing 16 tracks of 16-bit samples: the sequencer's steps, the notes they start and the pitched reads
@@ -1228,6 +1284,37 @@ BENCH(engine_afs_master_loop, 18000)
     state.run([&] {
         e->process(io.io);
         bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(engine_master_meter, 40000)
+{
+    auto e = std::make_unique<Engine>();
+    e->prepare(engine::EngineConfig {});
+    e->masterMeter().setField(engine::mix::MasterMeterField::Active, 1.0f);
+    Io io;
+    state.run([&] {
+        e->process(io.io);
+        bench::doNotOptimize(io.bufs[0][3]);
+    });
+}
+
+BENCH(master_meter_block, 25000)
+{
+    engine::mix::MasterMeter m;
+    m.prepare(base::kEngineRate);
+    m.setField(engine::mix::MasterMeterField::Active, 1.0f);
+    std::array<float, engine::kBlockFrames> l {}, r {};
+    for (int i = 0; i < engine::kBlockFrames; ++i)
+    {
+        l[static_cast<std::size_t>(i)] = 0.5f * std::sin(0.07f * static_cast<float>(i));
+        r[static_cast<std::size_t>(i)] = 0.4f * std::sin(0.11f * static_cast<float>(i));
+    }
+    state.run([&] {
+        m.tap(engine::mix::MeterTap::PreFilter, l.data(), r.data(), engine::kBlockFrames);
+        m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
+        m.output(l.data(), r.data(), engine::kBlockFrames, true);
+        bench::clobberMemory();
     });
 }
 

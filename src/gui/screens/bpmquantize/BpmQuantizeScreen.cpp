@@ -6,8 +6,9 @@
 // row of the record quantise list; the hint line.
 //   - The BPM field has the focus on open (UID-626); the rotary edits the focused field (BPM ±1, SHIFT ±0.1; SWING;
 //     QUANTIZE one segment per detent), push moves the focus BPM → SWING → QUANTIZE (UID-631); SHIFT + push toggles
-//     the metronome. A tap focuses a field; a tap on its stepper's + / − half steps it; a tap on a QUANTIZE segment
-//     selects it at once (UID-628).
+//     the metronome. A tap focuses a field; a tap on its stepper's + / − half step steps it; a tap on a QUANTIZE
+//     segment selects it at once (UID-628). LIVE QNT (bottom left) is an LED toggle like the metronome's: live pad
+//     hits play on the QUANTIZE row's grid while the transport runs (command seq.liveQuantize).
 //   - TAP flashes accent-weak for motion.fast per tap; from the second tap the BPM is the average of the last 4
 //     intervals (UID-627, SYN-003; 2 s without a tap restarts).
 //   - ◀ / ▶ act while held (nudge −1 / +1, 0 on release, SYN-005); RESET stays disabled. An external clock
@@ -47,7 +48,8 @@ using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kTap {120, 164, 336, 160}, kBpm {472, 164, 336, 160}, kSwing {824, 164, 336, 160},
     kAudio {120, 372, 336, 96}, kSet {328, 388, 112, 64}, kSlower {472, 372, 184, 96}, kReset {664, 372, 184, 96},
-    kFaster {856, 372, 184, 96}, kMetronome {1056, 372, 104, 96}, kQuantize {120, 516, 1040, 88}, kMasterKey {948, 638, 212, 52};
+    kFaster {856, 372, 184, 96}, kMetronome {1056, 372, 104, 96}, kQuantize {120, 516, 1040, 88},
+    kLiveQuant {120, 638, 212, 52}, kMasterKey {948, 638, 212, 52};
 constexpr std::string_view kQuantizeLabels[] = {"OFF", "1/32", "1/16T", "1/16", "1/8T", "1/8"};
 constexpr int kQuantizeCount = 6;
 constexpr std::string_view kTempo = "project.tempo", kSwingKey = "project.swing", kMasterKeyParam = "project.masterKey";
@@ -131,10 +133,16 @@ public:
         if (! q.focused)
             dl.stroke(kQuantize, p.border, 1.6f, tk::radiusM);
         draw::hline(dl, kQuantize.x, kQuantize.right(), 632, p.border);
+        // LIVE QNT: LED toggle, as the metronome's (touch-only).
+        const bool live = view().liveQuantize;
+        draw::controlFace(dl, p, kLiveQuant, live ? p.surface3 : p.surface2, tk::radiusS);
+        draw::toggleLamp(dl, p, {kLiveQuant.x + 12, kLiveQuant.y + 7, kLiveQuant.w - 24, 4}, live, p.accent);
+        dl.text(kLiveQuant.x + kLiveQuant.w / 2, CapMid{kLiveQuant.y + kLiveQuant.h / 2 + 4}, Align::Centre,
+                TextStyleId::Label, p.text1, "LIVE QNT");
         const auto key = params::masterKey::kLabels[static_cast<std::size_t>(masterKey())];
         masterKeyText_.format("KEY  %.*s", static_cast<int>(key.size()), key.data());
         Button::draw(dl, ctx, kMasterKey, {masterKeyText_.view(), ButtonStyle::Plain, false, focus_ == 3});
-        dl.text(120, 664, Align::Left, TextStyleId::Body, p.driftos ? p.text2 : p.text3,
+        dl.text(360, 664, Align::Left, TextStyleId::Body, p.driftos ? p.text2 : p.text3,
                 "SHIFT + turn for 0.1 BPM \xC2\xB7 BACK closes");
     }
     // The AUDIO INPUT BPM reading refreshes four times per second (domain/InputBpm polls as the view is read).
@@ -255,6 +263,11 @@ public:
         if (contains(kMetronome, x, y))
         {
             toggleMetronome();
+            return true;
+        }
+        if (contains(kLiveQuant, x, y))
+        {
+            host_->command({"seq.liveQuantize", view().liveQuantize ? 0 : 1});
             return true;
         }
         return false;

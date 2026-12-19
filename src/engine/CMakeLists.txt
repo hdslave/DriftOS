@@ -23,6 +23,8 @@ app_module(engine
         midi_rt/TxTrack.cpp
         mix/HeadphoneRouter.cpp
         mix/InputMonitor.cpp
+        mix/MasterMeter.cpp
+        mix/StereoImage.cpp
         mix/Metronome.cpp
         mix/Mixer.cpp
         mix/Xfader.cpp
@@ -35,6 +37,7 @@ app_module(engine
         mod/AmpEnvelopeKernels.cpp
         mod/AmpEnvelopeParams.cpp
         mod/AmpEnvelopeTables.cpp
+        mod/Mode2000AmpEnvelope.cpp
         mod/Lfo.cpp
         mod/LfoStage.cpp
         mod/ModMatrix.cpp

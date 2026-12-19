@@ -1,6 +1,8 @@
 #include "base/os/Socket.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -8,9 +10,11 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #if defined(__linux__)
  #include <netpacket/packet.h>
+ #include <sys/syscall.h>
 #endif
 
 namespace base::os
@@ -148,6 +152,22 @@ bool UdpSocket::configureAudio(Ipv4 destination, Ipv4 interfaceAddress) noexcept
     if (::setsockopt(handle_, SOL_SOCKET, SO_BROADCAST, &off, sizeof off) != 0 ||
         ::setsockopt(handle_, IPPROTO_IP, IP_TOS, &tos, sizeof tos) != 0)
         return false;
+#if defined(SO_PRIORITY)
+    // Linux derives the socket priority from IP_TOS, and EF lands in the
+    // same pfifo_fast band as ordinary traffic. Set it after IP_TOS, which
+    // overwrites it. Best effort: the DSCP above still marks every packet.
+    const int priority = kAudioPriority;
+    ::setsockopt(handle_, SOL_SOCKET, SO_PRIORITY, &priority, sizeof priority);
+#endif
+    // Several milliseconds of every flow. Linux reports double the request
+    // and caps it at its own maximum. Never shrink a larger default.
+    int sndbuf = 0;
+    socklen_t length = sizeof sndbuf;
+    if (::getsockopt(handle_, SOL_SOCKET, SO_SNDBUF, &sndbuf, &length) == 0 && sndbuf < kAudioSendBuffer)
+    {
+        const int request = kAudioSendBuffer / 2;
+        ::setsockopt(handle_, SOL_SOCKET, SO_SNDBUF, &request, sizeof request);
+    }
     // Unicast already uses the bound source address. Leave the kernel's
     // default multicast route alone unless an interface was requested.
     if (destination.octets[0] < 224 || destination.octets[0] > 239)
@@ -166,6 +186,59 @@ bool UdpSocket::sendTo(Ipv4 to, std::uint16_t port, std::span<const std::byte> p
     return ::sendto(handle_, payload.data(), payload.size(), MSG_NOSIGNAL, reinterpret_cast<const sockaddr*>(&in),
                     sizeof in)
         == static_cast<ssize_t>(payload.size());
+}
+
+std::size_t UdpSocket::sendBatch(Ipv4 to, std::span<const Outgoing> batch, std::span<bool> ok, bool oneByOne) noexcept
+{
+    const std::size_t n = std::min({batch.size(), ok.size(), kMaxBatch});
+    std::size_t i = 0, sent = 0;
+#if defined(__linux__) && defined(__NR_sendmmsg)
+    // The unit's C library predates the sendmmsg wrapper, so call the
+    // kernel directly. A kernel without it falls back to single sends.
+    static std::atomic<bool> unsupported {false};
+    if (! oneByOne && n > 1 && ! unsupported.load(std::memory_order_relaxed))
+    {
+        sockaddr_in names[kMaxBatch];
+        iovec data[kMaxBatch];
+        mmsghdr messages[kMaxBatch] {};
+        for (std::size_t k = 0; k < n; ++k)
+        {
+            names[k] = toSockaddr(to, batch[k].port);
+            data[k].iov_base = const_cast<std::byte*>(batch[k].payload.data());
+            data[k].iov_len = batch[k].payload.size();
+            messages[k].msg_hdr.msg_name = &names[k];
+            messages[k].msg_hdr.msg_namelen = sizeof names[k];
+            messages[k].msg_hdr.msg_iov = &data[k];
+            messages[k].msg_hdr.msg_iovlen = 1;
+        }
+        while (i < n)
+        {
+            const long r = ::syscall(__NR_sendmmsg, handle_, messages + i, static_cast<unsigned>(n - i), MSG_NOSIGNAL);
+            if (r < 0 && errno == ENOSYS)
+            {
+                unsupported.store(true, std::memory_order_relaxed);
+                break;
+            }
+            // The kernel reports how many left before the first failure
+            // and drops that failure's error. Skip it, as single sends would.
+            const auto done = r > 0 ? static_cast<std::size_t>(r) : 0;
+            for (std::size_t k = i; k < i + done; ++k)
+            {
+                ok[k] = messages[k].msg_len == batch[k].payload.size();
+                sent += ok[k] ? 1 : 0;
+            }
+            i += done;
+            if (i < n)
+                ok[i++] = false;
+        }
+    }
+#endif
+    for (; i < n; ++i)
+    {
+        ok[i] = sendTo(to, batch[i].port, batch[i].payload);
+        sent += ok[i] ? 1 : 0;
+    }
+    return sent;
 }
 
 bool UdpSocket::receive(std::span<std::byte> buffer, Datagram& info) noexcept

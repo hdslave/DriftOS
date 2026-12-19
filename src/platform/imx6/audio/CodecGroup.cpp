@@ -947,6 +947,7 @@ void CodecGroup::run() noexcept
     auto* dither = options_.dither ? &dither_ : nullptr;
     std::uint64_t index = 0;
     std::int64_t wake = base::os::monotonicNs();
+    bool recovered = false; // the last period's write failed and the group was reopened: time was lost
     // A period's length for the load meter, at the device's rate, worked out once.
     const auto rate = static_cast<std::int64_t>(format_.rate > 0.0 ? format_.rate : 44100.0);
     const std::int64_t periodNs = static_cast<std::int64_t>(frames) * 1'000'000'000 / rate;
@@ -960,6 +961,8 @@ void CodecGroup::run() noexcept
         if (started && lineIn_)
             readCapture(*lineIn_, lineBytes_.data(), 0, 1.0f);
         auto periodIo = buffers_.io(index, wake);
+        periodIo.discontinuity = recovered;
+        recovered = false;
         if (started && return_)
             periodIo.filterTransportHealthy =
                 readCapture(*return_, returnBytes_.data(), 2, options_.returnGain) && sendHealthy_;
@@ -1007,6 +1010,8 @@ void CodecGroup::run() noexcept
                     break;
                 lost = true;
             }
+            else
+                recovered = true;
         }
         if (trace_)
         {

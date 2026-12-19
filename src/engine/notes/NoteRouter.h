@@ -71,6 +71,7 @@ public:
     virtual void push(const NoteEvent&) noexcept = 0;              // in frame order, after the rules
     virtual void setType(int track, TrackType) noexcept = 0;       // TRK-002: the old source fades out
     virtual void setInput(int track, int inputCode) noexcept = 0;  // THRU SOURCE
+    virtual void setSynthInput(int track, int mode) noexcept = 0;  // External Synth AUDIO IN (model/InputCodes.h)
 };
 
 class LiveHitSink
@@ -111,6 +112,11 @@ public:
     // live share is full (the note is not played).
     bool pushMidi(int track, int frame, std::uint8_t key, std::uint8_t channel, std::uint8_t port, std::uint8_t velocity,
                   int semitones) noexcept;
+    // Where a recording places this block's MIDI IN keys and key-ups, in frames back from their frame (≤ 0): the MIDI
+    // stage sets it every block to its input latency plus the output lead, so a key is recorded where the player heard
+    // the pattern when they pressed it, as a pad is (Engine::heardOffset). 0 = no device clock (tests, offline).
+    void setMidiRecordFrames(std::int32_t frames) noexcept { midiRecordFrames_ = frames < 0 ? frames : 0; }
+    std::int32_t midiRecordFrames() const noexcept { return midiRecordFrames_; }
     // `velocity` is the key-up's release velocity. A PLUGIN track that holds the same key more than once (overlapping
     // strikes) gets one Off per key-up, the oldest strike first; other tracks release every strike of the key. An Off
     // the full block refuses is sent in the next block (the slot stays held until then).
@@ -138,7 +144,7 @@ public:
     void setScene(int scene) noexcept; // the same scene again (its image re-installed) keeps the TOGGLE latches
     // Track exchange (Engine::exchangeTracks): the scene's settings and choke groups of tracks a and b, and, when
     // `live`, what is held or pending on them: held pads and MIDI notes release the track they started, TOGGLE latches,
-    // this block's queued events and per-track marks follow their tracks.
+    // this block's queued events and per-track marks follow their tracks (the hit counters stay with the slot).
     void exchangeTracks(int scene, int a, int b, bool live) noexcept;
     void trackSilent(int track) noexcept; // the track's sound ended (sample end, choke): its TOGGLE latch clears
     void process(class TouchArp* arp = nullptr) noexcept; // sort by frame, apply the rules, drive the sinks
@@ -233,6 +239,7 @@ private:
     static_assert(kMaxHeldMidi <= 64);
     std::uint64_t pressuredMidi_ = 0; // bit per held MIDI note with nonzero pressure
     bool retryMidiOffs_ = false;
+    std::int32_t midiRecordFrames_ = 0; // setMidiRecordFrames
     std::array<std::int32_t, kTracks> latch_ {}; // TOGGLE: the latched note per track
     std::array<NoteEvent, kMaxEvents> events_, applied_;
     int numEvents_ = 0, numApplied_ = 0;

@@ -8,6 +8,7 @@
 #include "model/MusicTime.h"
 #include "model/Project.h"
 #include "model/RibbonLaw.h"
+#include "model/Scales.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -163,26 +164,23 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
         return true;
     }
     const auto& track = bus_.project().scenes[static_cast<std::size_t>(s.value())].tracks[static_cast<std::size_t>(t.value())];
-    if (e.origin == engine::EngineEvent::kOriginMidi &&
-        (track.type == model::TrackType::Midi || track.type == model::TrackType::As1))
-        return recordKey(e, s.value(), p.value());
-    // A PLUGIN track's steps play their NOTE … NOTE4: a MIDI IN key is recorded as on a MIDI track (a key sounds
-    // alone, so the step's chord is the keys played on it).
+    // A MIDI IN key on a MIDI / AS-1 / PLUGIN track (a PLUGIN track's steps play their NOTE … NOTE4 too): the keys
+    // played on a step are its chord.
     const bool plugin = track.type == model::TrackType::Plugin;
-    if (plugin && e.origin == engine::EngineEvent::kOriginMidi)
-        return recordKey(e, s.value(), p.value());
-    // … and a pad played at a pitch (SCALE pad mode) is recorded with that pitch as the step's NOTE. The pad sounded
-    // the track's chord on it (NOTE2–4): the step plays that too once it has no NOTE2–4 of its own.
-    std::optional<double> padNote;
-    if (plugin && e.pitched)
+    if (e.origin == engine::EngineEvent::kOriginMidi && (noteOut(track.type) || plugin))
     {
-        const auto scope = base::Scope::ofTrack(s, t);
-        const auto& project = bus_.project();
-        const double trackNote = params::get(project, params::ParamId::MidiNote, scope).value_or(kDefaultNote);
-        const auto& note = params::spec(params::ParamId::MidiNote);
-        padNote = trackNote + e.semitones - params::get(project, params::ParamId::SeqTranspose, scope).value_or(0.0);
-        if (*padNote < note.minValue || *padNote > note.maxValue)
-            return true; // a NOTE a step cannot hold: the pad played live, but a step would play another
+        recordKey(e, s.value(), p.value(), false);
+        return true;
+    }
+    // … and so are the pads played at a pitch (SCALE pad mode, and the strip's REPEAT of a held SCALE pad) on such a
+    // track: each pad is a key of the step's chord, the lowest its NOTE, so that the step replays the notes that were
+    // heard, not the track's NOTE alone.
+    if (e.pitched && (noteOut(track.type) || plugin))
+    {
+        const bool kept = recordKey(e, s.value(), p.value(), true);
+        if (kept && plugin && e.origin == engine::EngineEvent::kOriginLive) // its release sets the step's LENGTH
+            padHolds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f);
+        return true;
     }
     model::StepCell cell;
     cell.trig = model::Trig::Full;
@@ -191,13 +189,6 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     bus_.execute(std::make_unique<edit::SetStepCell>(at, cell));
     if (plugin && e.origin == engine::EngineEvent::kOriginLive) // its release sets the step's LENGTH (recordLength)
         padHolds_.try_emplace(StepKey {s.value(), p.value(), t.value(), step}, 0.0f);
-    if (padNote)
-    {
-        bus_.execute(
-            std::make_unique<edit::SetStepLock>(at, model::LockSlot::MidiNote, edit::SetStepLock::Lock {*padNote}));
-        for (std::size_t i = 1; i < kChordSlots.size(); ++i)
-            bus_.execute(std::make_unique<edit::SetStepLock>(at, kChordSlots[i], std::nullopt));
-    }
     if (e.pitched && track.type == model::TrackType::Sample)
     {
         const auto base = params::get(bus_.project(), params::ParamId::PlaybackPitch, base::Scope::ofTrack(s, t));
@@ -211,7 +202,7 @@ bool Recorder::onEvent(const engine::EngineEvent& e, int scene, int pattern)
     return true;
 }
 
-bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
+bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern, bool pad)
 {
     const base::SceneIndex s {scene};
     const base::TrackIndex t {e.track % base::kTracks};
@@ -230,7 +221,7 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
     const int key = static_cast<int>(heard - transpose);
     const auto& note = params::spec(params::ParamId::MidiNote);
     if (key < note.minValue || key > note.maxValue)
-        return true; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
+        return false; // a NOTE a step cannot hold (0–119): the key played live, but a step would play another
     const int velocity = std::clamp<int>(e.value, 1, 127); // lint-ok: the MIDI velocity range
 
     auto [it, fresh] = chords_.try_emplace(StepKey {scene, pattern, t.value(), step});
@@ -258,7 +249,7 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
         const auto softest = static_cast<std::size_t>(
             std::min_element(c.velocities.begin(), c.velocities.end()) - c.velocities.begin());
         if (c.velocities[softest] >= velocity)
-            return true; // four keys at least as loud already: this one is not kept
+            return true; // four keys at least as loud already: this one is not kept (the step stays)
         c.keys[softest] = key;
         c.velocities[softest] = velocity;
     }
@@ -286,11 +277,23 @@ bool Recorder::recordKey(const engine::EngineEvent& e, int scene, int pattern)
         bus_.execute(std::make_unique<edit::SetStepLock>(at, slot, l));
     };
     lock(kChordSlots[0], sorted[0]);
+    // One SCALE pad alone on the step sounded the track's own NOTE2–4 on top of its note (a MIDI IN key sounds alone):
+    // the step keeps no NOTE2–4 of its own, so that it plays them too. A DRUM MAP pad sounded its drum note alone.
+    const bool trackChord = pad && c.count == 1 && track.midiScale.type != model::scales::kDrumMap;
     for (std::size_t i = 1; ! mono && i < kChordSlots.size(); ++i)
-        lock(kChordSlots[i], static_cast<int>(i) < c.count ? sorted[i] - sorted[0] : 0); // 0 = OFF
-    if (type != model::TrackType::Plugin) // a PLUGIN step plays at its own velocity (the cell's): no lock over it
+    {
+        std::optional<double> offset; // none: the track's own
+        if (! trackChord)
+            offset = static_cast<int>(i) < c.count ? sorted[i] - sorted[0] : 0; // 0 = OFF
+        lock(kChordSlots[i], offset);
+    }
+    // A MIDI IN key played at its own velocity; a pad at the track's VELOCITY (its own when VELOCITY is OFF), as the
+    // step does unlocked. A PLUGIN step plays at its own velocity (the cell's): no lock over it.
+    if (! pad && type != model::TrackType::Plugin)
         lock(model::LockSlot::MidiVelocity, loudest);
-    if (fresh) // the step's old LENGTH is not this take's: the key's own comes with its release
+    // The step's old LENGTH is not this take's: a key's own comes with its release. A pad keeps the step's LENGTH (on
+    // a PLUGIN track its release sets it, recordLength; a MIDI / AS-1 pad step keeps it as before).
+    if (fresh && ! pad)
         lock(model::LockSlot::MidiLength, std::nullopt);
     ++recorded_;
     return true;

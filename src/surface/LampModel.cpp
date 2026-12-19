@@ -74,6 +74,8 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         p.hasContent = look.hasContent;
         p.rgb = ledColour(look.colour);
         p.lastHitMs = onSelected ? pads_.lastPadHitMs(pad) : pads_.lastTrackHitMs(track);
+        if (options_.trigFlash && ! onSelected) // PAD TRIG FLASH: the track's steps and MIDI notes flash its pad too
+            p.lastHitMs = std::max(p.lastHitMs, feed.trackTrigMs[static_cast<std::size_t>(track)]);
         if (scalePlayback)
             if (const auto& hit = feed.scaleHitMs[static_cast<std::size_t>(pad)])
                 p.lastHitMs = std::max(p.lastHitMs, *hit);
@@ -88,7 +90,7 @@ void InputRouter::lamps(LampFrame& f, const LampFeed& feed, double nowMs) const
         {
             const auto colour = feed.sliceColours[static_cast<std::size_t>(pad)];
             p.inSlices = colour.has_value();
-            if (colour)
+            if (colour && ! options_.sliceTrackColour) // SLICE PAD COLOR TRACK COLOR keeps the track's colour
                 p.rgb = ledColour(*colour);
         }
         f[hal::pad(pad + 1)] = padLamp(mode, p);

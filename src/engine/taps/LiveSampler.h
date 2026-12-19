@@ -19,8 +19,9 @@
 //                              track's TIME STRETCH plays it (the take lands with one on and its BPM in a sidecar)
 //                              (the take buffer starts one beat — `margin` — before the window) → Looping.
 //                              PLAY (a restart, a MIDI Continue) while Looping → LoopPending: a loop that played
-//                              on through a STOP that cut no loops or a pause starts again on the first boundary, in
-//                              time with the bars. A STOP that cuts loops sends it there at once (stopPlayback).
+//                              on through a STOP that cut no loops or a MIDI Stop's pause starts again on the first
+//                              boundary, in time with the bars. A STOP that cuts loops and the PLAY key's pause send
+//                              it there at once (stopPlayback).
 //                              Looping, the bars' tempo moved to or from the take's → the same note again at the
 //                              loop's next pass in the bars (where it started plus whole loops, so its phrase stays
 //                              put; not mid-loop), with or without the STRETCH lock; a stretched loop follows later

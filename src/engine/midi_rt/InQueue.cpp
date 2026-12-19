@@ -14,13 +14,15 @@ void AudioClock::prepare(double sampleRate) noexcept
     periodFrames_ = kBlockFrames;
 }
 
-void AudioClock::period(std::int64_t frame, std::int64_t timeNs, int frames, int outputLatencyFrames) noexcept
+void AudioClock::period(std::int64_t frame, std::int64_t timeNs, int frames, int outputLatencyFrames,
+                        double extraLeadFrames, bool discontinuity) noexcept
 {
     if (frames > 0)
         periodFrames_ = frames;
-    const int leadFrames = outputLatencyFrames > periodFrames_ ? outputLatencyFrames
-                           : outputLatencyFrames > 0          ? periodFrames_
-                                                              : 2 * periodFrames_;
+    const double leadFrames = (outputLatencyFrames > periodFrames_ ? outputLatencyFrames
+                               : outputLatencyFrames > 0          ? periodFrames_
+                                                                  : 2 * periodFrames_) +
+                              (extraLeadFrames > 0.0 ? extraLeadFrames : 0.0);
     if (timeNs == 0)
     {
         // No device clock: synthetic time, frame · nsPerFrame (deterministic for tests and offline renders).
@@ -46,7 +48,7 @@ void AudioClock::period(std::int64_t frame, std::int64_t timeNs, int frames, int
     const double predicted = predictedNs_ + df * anchor_.nsPerFrame;
     const double e = measured - predicted;
     anchor_.leadNs = std::llround(leadFrames * anchor_.nsPerFrame);
-    if (df <= 0.0 || std::fabs(e) > static_cast<double>(kResyncNs))
+    if (df <= 0.0 || discontinuity || std::fabs(e) > static_cast<double>(kResyncNs))
     {
         predictedNs_ = measured; // re-anchor (device restart, xrun); the rate estimate is kept
         anchor_.frame = frame;

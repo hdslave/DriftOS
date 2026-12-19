@@ -40,6 +40,7 @@
 #include "engine/fx/FxSlotBank.h"
 #include "engine/fx/XyFx.h"
 #include "engine/midi_rt/MidiStage.h"
+#include "engine/mix/MasterMeter.h"
 #include "engine/mix/Mixer.h"
 #include "engine/mix/OutputRouterStage.h"
 #include "engine/mix/PeakHold.h"
@@ -59,6 +60,7 @@
 #include "engine/seq/Arranger.h"
 #include "engine/seq/ChainPlayer.h"
 #include "engine/seq/FollowPlayer.h"
+#include "engine/seq/LiveQuant.h"
 #include "engine/seq/PerfStage.h"
 #include "engine/seq/ScenePatternSwitcher.h"
 #include "engine/seq/Sequencer.h"
@@ -96,6 +98,7 @@ struct AudioIO
     std::int64_t timeNs = 0;
     int outputLatencyFrames = 0;
     bool filterTransportHealthy = true;
+    bool discontinuity = false; // the device lost time before this period (an xrun): the time anchor re-anchors
 };
 
 // The engine's events to the message thread (lossless as long as the UI drains them; a full queue counts drops).
@@ -176,12 +179,15 @@ struct UiFeed
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
     std::array<base::MidiActivity, kTracks> midiActivity {};
+    // Each track's NoteRouter::hits (On / Half from every source, wrapping): PAD TRIG FLASH lights a pad when it moves.
+    std::array<std::uint16_t, kTracks> trackHits {};
     midi_rt::ScalePadHits scalePads {};     // sequenced pitches visible on the current SCALE pads
     std::uint8_t syncSource = 0;            // midi_rt::SyncSource
     float syncBpm = 0.0f;                   // the followed tempo shown (0 = INTERNAL, or none yet)
     bool syncLost = false;                  // the followed source is lost now (the transport keeps its tempo)
     std::int32_t periodFrames = 0;          // the device's period (the audio input's latency estimate)
-    std::int32_t leadFrames = 0;            // frames from render to heard (the output latency; 0 = unknown)
+    std::int32_t leadFrames = 0;            // frames from render to heard (the output latency, without the analog
+                                            // filter loop on MASTER; 0 = unknown)
     // XFADER (freesp16): the fader 0 = A … 1 = B, AUTO running and its progress 0–1, each track's crossfade gain.
     float xfadePos = 0.0f, xfadeProgress = 0.0f;
     bool xfadeAuto = false, xfadeEngaged = false;
@@ -199,6 +205,7 @@ struct UiFeed
     bool stripTaken = false;
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
     std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
+    mix::MasterMeterFeed meter {};          // MASTER METER (mix::MasterMeter; all zero while it does not run)
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 
@@ -236,6 +243,8 @@ public:
     struct DspTiming
     {
         base::rt::TimingHistogram drain, tracks, send, master; // drain: step 1, the bridge's messages
+        std::int64_t slowestDrainNs = -1;                      // the longest drain and its block (blocks() then)
+        std::uint64_t slowestDrainAtBlock = 0;
     };
     void setDspTiming(bool on) noexcept { measureDsp_ = on; }
     const DspTiming& dspTiming() const noexcept { return dspTiming_; } // read after audio stops
@@ -256,6 +265,7 @@ public:
     seq::Arranger& arranger() noexcept { return arranger_; }
     seq::Sequencer& sequencer() noexcept { return sequencer_; }
     seq::PerfStage& perf() noexcept { return perf_; }
+    seq::LiveQuant& liveQuant() noexcept { return liveQuant_; }
     notes::NoteRouter& router() noexcept { return router_; }
     sources::SourceBank& sources() noexcept { return sources_; }
     mod::ModMatrix& matrix() noexcept { return matrix_; }
@@ -270,6 +280,7 @@ public:
     const fxbank::FxSlotBank& fx() const noexcept { return fx_; }
     fxbank::XyFx& xyFx() noexcept { return xyFx_; }
     mix::Xfader& xfader() noexcept { return xfader_; }
+    mix::MasterMeter& masterMeter() noexcept { return masterMeter_; } // MASTER METER
     voice::stretch::StretcherBank& stretchBank() noexcept { return stretch_; }
     mix::Mixer& mixer() noexcept { return mixer_; }
     mix::TrackSlots& tracks() noexcept { return slots_; }
@@ -286,7 +297,9 @@ public:
     // end, an Ableton Link stop, MIDI CLOCK LOSS = STOP) fades the looping sample voices, and a LOOP AFTER REC take
     // restarts with the next PLAY; false = they loop on until the second STOP. A pause (MIDI Stop, Stop(0)), PLAY
     // during the count-in and a restart (a Stop(1) and a PLAY in one block, a MIDI Start while playing) leave them
-    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop).
+    // playing. One-shots, release tails and FX tails go on either way until the second STOP (the hard stop). The PLAY
+    // key's pause (Pause(1), StopAction::PauseLoops) fades the looping voices whatever this says, as the stock unit's
+    // PLAY does: after CONTINUE they stay silent until a new hit.
     void setStopCutsLoops(bool on) noexcept { stopCutsLoops_ = on; }
     bool stopCutsLoops() const noexcept { return stopCutsLoops_; }
     // FIRST PRESS CUTS REPEAT (STOP BUTTON; ControlId::StopCutsRepeat): true (the default) = the first STOP (the same
@@ -440,6 +453,9 @@ private:
     void stepInputs() noexcept;
     void stepMidiIn() noexcept;
     void stepTransport() noexcept;
+    // The looping sample voices and a LOOP AFTER REC take fade (block start, before this block's notes are routed):
+    // the first STOP with FIRST PRESS CUTS LOOPS, and the PLAY key's pause.
+    void fadeLoops() noexcept;
     std::uint16_t stepProducers() noexcept;
     void stepMidiFxBegin() noexcept; // 6, before the producers: the MIDI FX stage's block, its SHIFT and divert
     void stepMidiFx() noexcept;      // 6, after the router: the routed notes through the chains
@@ -457,6 +473,11 @@ private:
 
     EngineConfig config_ {};
     TrackTap* trackTap_ = nullptr;
+    // The unit's LINE IN as the device delivered it (one block late, like every engine input), kept before the
+    // input stage can swap in its limited copy: the network tap's dry INPUT L / R. Null = absent.
+    std::array<const float*, 2> dryLineIn_ {}; // L, R (TrackTap::InputSources)
+    StereoBlock preFilterMaster_ {};
+    bool capturedPreFilter_ = false;
     DrainHook drain_ = nullptr;
     void* drainUser_ = nullptr;
 
@@ -468,6 +489,7 @@ private:
     seq::FollowPlayer follow_; // FOLLOW ACTIONS (step 5, before the chain)
     seq::Sequencer sequencer_;
     seq::PerfStage perf_;
+    seq::LiveQuant liveQuant_;
     sources::SourceBank sources_;
     mix::Mixer mixer_;
     notes::NoteRouter router_;
@@ -484,12 +506,15 @@ private:
     fxbank::FxSlotBank fx_;
     fxbank::XyFx xyFx_; // XY FX (freesp16)
     mix::Xfader xfader_; // XFADER (freesp16)
+    mix::MasterMeter masterMeter_; // MASTER METER: taps in steps 11 and 13 while its page is open
     mix::Hooks hooks_ {};
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};
     std::array<afs::AfsConfig, kScenes> afsScenes_ {};
     std::uint8_t directPresent_ = 0;
     bool filterTransportHealthy_ = true;
+    double syncLead_ = 0.0; // frames: the master's delay after the render the MIDI out leads by (nextSyncLead)
+    double nextSyncLead(int frames) const noexcept;
     bool afsOnMain12_ = false; // this block: the analog filter's MASTER point is OUT 1-2 (8CH, step 12), not step 11
     bool filterSendPort_ = false; // this period's device has the FilterSend output
     mix::TrackSlots slots_;

@@ -1,6 +1,10 @@
-# Effect screens commands (FX1 / FX2 / FX3, and MIXER's MASTER/SEND FX through the same panel)
+# Effect screens commands (DEVICE CHAIN from TRACK MENU and MIXER, through the same panel)
 
-TRACK MENU opens `track.rack` on the stable address of the tapped device. Both effect pickers use that address.
+TRACK MENU opens `track.rack` on the stable address of the tapped device. MIXER's FX SETTING › TYPE rows open
+`mixer.busFx`, the same DEVICE CHAIN, on the SEND or MASTER bus's first device (the DJS-1000's FX SELECT on MASTER 1);
+BACK returns to MIXER. Each chain has its own DEVICE PANEL and PLUGIN XY (`track.rack.editor` / `track.rack.xy`,
+`mixer.busFx.editor` / `mixer.busFx.xy`), so their BACK returns to it (gui/screens/effects/ChainScreens.h). Both effect
+pickers use that address.
 Dragging a grip in TRACK MENU sends `fx.placeDevice` with the source and destination addresses. After the move, empty
 places go behind the devices, so a drop on an empty place closes the gap.
 The TRACK row follows the track’s insert order, up to one empty place after the last device. An empty place between
@@ -24,7 +28,7 @@ Option values and knob values are parameters (`FxSlotView::options[i].key`, `col
 
 Popup ids opened:
 - The PRESET card opens the shared browser through the slot's `fx.presets` source. On plug-in FX pages, the PRESETS button opens the same browser. The browser lists user presets, factory presets where available, and INIT. The card steps through the list with its arrows. Loading a preset is one undo step.
-- `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: `track.fx2` → FX2, `track.fx3` → FX3, `mixer.busFx` → the bus page, else FX1). It opens on STOCK, NEW and PLUGIN; a choice in STOCK or NEW is the domain's SelectFxType (FX-041), and PLUGIN opens the effect plug-in picker.
+- `fx.select` — the SELECT FX grid of the slot shown (the popup reads `ScreenHost::current().id`: a DEVICE CHAIN, DEVICE PANEL or PLUGIN XY → the device at `rackSlot`, `track.fx2` → FX2, `track.fx3` → FX3, else FX1). It opens on STOCK, NEW and PLUGIN; a choice in STOCK or NEW is the domain's SelectFxType (FX-041), and PLUGIN opens the effect plug-in picker.
 - An effect option opens its registered picker when it has one, such as the Ducker’s SOURCE track list. Other selectors build the list from the parameter’s labels and highlight its current value.
 
 SELECT PLUGIN on an empty or external slot opens the CLAP and LV2 effect picker for that slot. Selecting a plug-in with a device screen opens its editor. Tap FX MENU on the encoder strip or press SHIFT + selector to change or remove the effect, bypass it, adjust wet/dry mix, open presets or step its parameter page. REMOVE PLUGIN (beside SELECT PLUGIN on the parameter cards, and in the FX MENU) sends `fx.pluginSelect` with no choice: the slot returns to NONE as one undo step. While the editor is open, the PRESET card on the context bar carries an FX key (SELECT FX) in its origin badge's place (no USER or FACTORY badge then), which opens `fx.select` for the slot. Stepping presets with the card's ‹ › shows no toast: the card names the preset. Back from the editor returns to the previous screen. Effects without a device editor use parameter cards.

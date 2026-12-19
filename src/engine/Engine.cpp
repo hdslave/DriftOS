@@ -92,6 +92,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     touchArp_ = {};
     touchPlugin_ = {};
     ribbon_.prepare(fs);
+    liveQuant_.prepare();
     pluginBendInst_.fill(nullptr); // no lane bent yet
     pluginBend_.fill(0.0f);
     pluginBendMask_ = 0;
@@ -114,6 +115,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     outputs_.setTopology(config.topology);
     directPresent_ = config.topology.direct;
     afs_.prepare(fs);
+    masterMeter_.prepare(fs); // rt-ok: message thread (allocates its histograms once)
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
     afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames, config.topology.analogLoop);
     sampling_.prepare(fs);
@@ -143,6 +145,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
         router_.setTrackParam(s, t, F::TriggerMode, static_cast<float>(tr.triggerMode));
         router_.setTrackParam(s, t, F::ChokeGroup, tr.chokeGroup);
         router_.setTrackParam(s, t, F::Input, tr.input);
+        router_.setTrackParam(s, t, F::SynthInput, tr.synthInput);
         router_.setTrackParam(s, t, F::ScaleType, tr.scaleType);
         router_.setTrackParam(s, t, F::KeyShift, tr.keyShift);
         router_.setTrackParam(s, t, F::ScaleArea, tr.scaleArea);
@@ -499,9 +502,23 @@ int Engine::heardOffset(std::int64_t timeNs) const noexcept
 
 // ---- the period adapter ----
 
+// The master's delay after the render: the analog filter's loop while ACTIVE on MASTER (step 11; not OUT 1-2 in 8CH,
+// where MAIN does not pass the loop), its lag configured or measured (AnalogFilterSlot::masterLatencyFrames). The
+// MIDI out and the followed clock lead by it, so they stay with what is heard. It moves by 1% of the period per period
+// while playing (a clock tick's interval changes by < 1%), at once while stopped.
+double Engine::nextSyncLead(int frames) const noexcept
+{
+    const double target = afsOnMain12_ ? 0.0 : static_cast<double>(afs_.masterLatencyFrames());
+    if (! transport_.playing() || frames <= 0)
+        return target;
+    const double step = 0.01 * static_cast<double>(frames);
+    return syncLead_ + std::clamp(target - syncLead_, -step, step);
+}
+
 void Engine::process(const AudioIO& io) noexcept
 {
-    midi_.beginPeriod(framesOut_, io.timeNs, io.frames, io.outputLatencyFrames);
+    syncLead_ = nextSyncLead(io.frames);
+    midi_.beginPeriod(framesOut_, io.timeNs, io.frames, io.outputLatencyFrames, syncLead_, io.discontinuity);
     framesOut_ += io.frames > 0 ? io.frames : 0;
     const int numIn = std::min(io.numIn, kInputs);
     const int numOut = std::min(io.numOut, kOutputs);
@@ -672,10 +689,18 @@ void Engine::publishFeed() noexcept
     feedAcc_.xyOutputs = outputs_.xyOutputs(outputs_.router().pendingMode());
     feedAcc_.xyActive = xyFx_.routedOutput() == xyFx_.output() && xyFx_.engaged();
     fx_.publish(feedAcc_.fx);
+    masterMeter_.publish(feedAcc_.meter);
+    feedAcc_.meter.filterPoint = ! afs_.active()                       ? mix::MeterFilterPoint::Off
+                                 : afs_.route() != afs::Route::Master ? mix::MeterFilterPoint::Track
+                                 : afsOnMain12_                       ? mix::MeterFilterPoint::Out12
+                                                                      : mix::MeterFilterPoint::Master;
+    feedAcc_.meter.filterTrack = static_cast<std::int8_t>(afs_.track());
     fx_.publishInserts(router_.padState().selected, feedAcc_.fxInserts);
     mix::publishTrackLive(mixer_, sources_, feedAcc_.trackLive);
     feedAcc_.midiActivity = midi_.out().activity();
     feedAcc_.scalePads = midi_.scalePadHits();
+    for (int t = 0; t < kTracks; ++t)
+        feedAcc_.trackHits[static_cast<std::size_t>(t)] = router_.hits(t);
     feedAcc_.syncSource = static_cast<std::uint8_t>(midi_.syncSource());
     feedAcc_.syncBpm = midi_.syncTempo();
     feedAcc_.syncLost = midi_.syncLost();
@@ -684,8 +709,8 @@ void Engine::publishFeed() noexcept
         const auto& a = midi_.clock().anchor();
         const double lead = midi_.clock().synthetic() || a.nsPerFrame <= 0.0
                                 ? 0.0
-                                : static_cast<double>(a.leadNs) / a.nsPerFrame;
-        feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead));
+                                : static_cast<double>(a.leadNs) / a.nsPerFrame - midi_.syncLead();
+        feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead)); // the device's: AudioBeatSync adds the loop's
     }
     peakHold_.period(feedAcc_.peak, feedFrames_);
     feedFrames_ = 0;
@@ -708,7 +733,13 @@ void Engine::processBlock() noexcept
     {
         const auto drainStart = base::os::monotonicNs();
         stepDrain();                               // 1
-        dspTiming_.drain.add(base::os::monotonicNs() - drainStart);
+        const auto drainNs = base::os::monotonicNs() - drainStart;
+        dspTiming_.drain.add(drainNs);
+        if (drainNs > dspTiming_.slowestDrainNs) // the run's longest drain, and its block
+        {
+            dspTiming_.slowestDrainNs = drainNs;
+            dspTiming_.slowestDrainAtBlock = ctx_.blockIndex;
+        }
     }
     else
         stepDrain();                               // 1
@@ -777,6 +808,8 @@ void Engine::stepInputs() noexcept
     for (int c = 0; c < kInputs; ++c)
         b.inputs[static_cast<std::size_t>(c)] =
             inPresentReady_[static_cast<std::size_t>(c)] ? (*inReady_)[static_cast<std::size_t>(c)].data() : nullptr;
+    // Before SamplingStage::input: its limiter replaces a shaped channel's pointer with a processed copy.
+    dryLineIn_ = {b.inputs[model::input::kInLineL], b.inputs[model::input::kInLineR]};
     sampling_.input(b);
     if (inputTapUsers_.load(std::memory_order_relaxed) > 0) // AUDIO INPUT BPM, AUDIO IN sync
     {
@@ -796,6 +829,14 @@ void Engine::stepInputs() noexcept
 }
 
 void Engine::stepMidiIn() noexcept { midi_.processIn(ctx_); }
+
+void Engine::fadeLoops() noexcept
+{
+    for (int t = 0; t < kTracks; ++t)
+        if (sources_.sample(t).stopPlayback(true))
+            router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
+    sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next boundary once playing
+}
 
 void Engine::stepTransport() noexcept
 {
@@ -827,15 +868,13 @@ void Engine::stepTransport() noexcept
         // The first STOP, before this block's notes are routed. A restart leaves loops and REPEAT going: a Stop(1)
         // and a PLAY in one drain, or a MIDI Start while playing (following a clock, it waits stopped for a tick).
         if (stopCutsLoops_) // FIRST PRESS CUTS LOOPS: only the looping voices fade
-        {
-            for (int t = 0; t < kTracks; ++t)
-                if (sources_.sample(t).stopPlayback(true))
-                    router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
-            sampling_.live().stopPlayback();
-        }
+            fadeLoops();
         if (stopCutsRepeat_) // FIRST PRESS CUTS REPEAT: the strip's REPEAT stops until a new hit
             ribbon_.stopRepeats();
     }
+    else if (! ctx_.playing && ! midi_.startPending() &&
+             transport_.transport().stopAction() == transport::StopAction::PauseLoops)
+        fadeLoops(); // the PLAY key's pause, as on the stock unit: CONTINUE leaves them silent until a new hit
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());
@@ -921,10 +960,12 @@ std::uint16_t Engine::stepProducers() noexcept
     const auto& pads = router_.padState();
     ribbon_.setSelectedTrack(pads.selected);
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
+    liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
     // RESAMPLE records the master as it leaves the master path: a bar synced take starts that path's delay later (the
     // MASTER FX's look-ahead; the analog filter's loop on MASTER, not in 8CH, where it is on OUT 1-2 only).
     sampling_.setResampleLatency(fx_.masterLatency() + (afsOnMain12_ ? 0 : afs_.masterLatencyFrames()));
+    liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     if (ctx_.playing)
         for (unsigned lanes = appliedFrozen_; lanes; lanes &= lanes - 1)
@@ -946,6 +987,7 @@ std::uint16_t Engine::stepProducers() noexcept
             sources_.sample(print.track)
                 .startPrint(print.start, print.length, print.offset, print.frame, mixer_.stepsMuted(print.track),
                             print.tempo, ctx_.bpm, print.wrap);
+    liveQuant_.collect(ctx_, router_); // LIVE QNT: before PerfStage reads the presses (a choke group's RETRIG cut)
     perf_.process(ctx_, b.timing, router_);
     ribbon_.collect(ctx_, router_, router_.pendingEvents());
     auto* scaleSample = pads.mode == notes::PadMode::Scale && sources_.type(pads.selected) == notes::TrackType::Sample
@@ -1177,11 +1219,17 @@ void Engine::stepMaster() noexcept
     }
     transport_.renderClick(ctx_, b);
     mixer_.processMaster(b, hooks_);
+    masterMeter_.tap(mix::MeterTap::PreFilter, b.master.l, b.master.r, kBlockFrames);
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
     // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
     afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
+    // Snapshot before the in-place analog insert only when the network needs it. In 8CH the master is never filtered.
+    capturedPreFilter_ = ! afsOnMain12_ && trackTap_ && trackTap_->wantsPreFilter();
+    if (capturedPreFilter_)
+        preFilterMaster_ = b.master;
     if (! afsOnMain12_)
         afs_.processMaster(b);
+    masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
 }
 
 void Engine::stepOutputs() noexcept
@@ -1198,11 +1246,19 @@ void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
     outputs_.output(b);
+    masterMeter_.output(b.port[0], b.port[1], kBlockFrames, transport_.playing()); // MAIN OUT as the device gets it
     if (trackTap_ != nullptr)
     {
         bool silent = false;
         const float* gain = outputs_.router().muteAllGains(silent);
-        trackTap_->capture(b.track, silent ? 0 : mixer_.stripOutputMask(), gain);
+        const auto& master = capturedPreFilter_ ? preFilterMaster_ : b.master;
+        const auto& wet = mixer_.sendReturn();
+        const TrackTap::BusSources buses = silent ? TrackTap::BusSources{} : TrackTap::BusSources{
+            master.l, master.r, mixer_.sendReturnActive() ? wet.l : nullptr, mixer_.sendReturnActive() ? wet.r : nullptr,
+            outputs_.phonesTap(0), outputs_.phonesTap(1)};
+        // INPUT L / R: dry and never muted (an input, not an output). Read in stepInputs, one engine block late.
+        static_assert(std::tuple_size_v<decltype(dryLineIn_)> == TrackTap::kInputChannels);
+        trackTap_->capture(b.track, silent ? 0 : mixer_.stripOutputMask(), gain, buses, dryLineIn_);
     }
     afs_.routeOutputs(b);
     afs_.endBlock();

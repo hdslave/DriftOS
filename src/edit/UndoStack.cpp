@@ -25,7 +25,7 @@ void UndoStack::closeGroup(std::unique_ptr<Command> inverse, std::uint64_t resto
     enforceCap(true);
 }
 
-bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
+bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs, const model::Project* current)
 {
     if (! inverse)
         return false;
@@ -35,8 +35,9 @@ bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
         Entry& top = undo_.back();
         if (! top.sealed)
         {
-            const bool absorbed = nowMs - top.lastMs <= kCoalesceWindowMs && top.cmd->absorbs(*inverse);
-            const bool merged = ! absorbed && top.cmd->merge(*inverse);
+            const bool inWindow = nowMs - top.lastMs <= kCoalesceWindowMs;
+            const bool absorbed = inWindow && top.cmd->absorbs(*inverse);
+            const bool merged = ! absorbed && top.cmd->merge(*inverse, inWindow);
             if (absorbed || merged)
             {
                 if (merged)
@@ -44,6 +45,14 @@ bool UndoStack::pushOrMerge(std::unique_ptr<Command> inverse, double nowMs)
                     const std::size_t after = top.cmd->sizeBytes();
                     bytes_ = bytes_ - top.bytes + after;
                     top.bytes = after;
+                }
+                if (current != nullptr && top.cmd->isNoOp(*current))
+                {
+                    bytes_ -= top.bytes;
+                    forget(top);
+                    state_ = top.restores;
+                    undo_.pop_back();
+                    return true;
                 }
                 top.lastMs = nowMs;
                 state_ = nextState_++; // the model changed: a checkpoint taken before this edit is left behind
@@ -118,6 +127,12 @@ void UndoStack::setCapBytes(std::size_t cap)
     enforceCap(! undo_.empty());
 }
 
+void UndoStack::setMaxEntries(std::size_t maxEntries)
+{
+    maxEntries_ = maxEntries;
+    enforceCap(! undo_.empty());
+}
+
 void UndoStack::pushEntry(std::deque<Entry>& stack, std::unique_ptr<Command> cmd, std::uint64_t restores,
                           double nowMs, bool sealed)
 {
@@ -182,6 +197,17 @@ void UndoStack::dropAll(std::deque<Entry>& stack) noexcept
 // Oldest history first (the bottom of the undo stack), then the farthest redo; the entry just recorded stays.
 void UndoStack::enforceCap(bool newestOnUndo) noexcept
 {
+    if (maxEntries_ > 0)
+    {
+        for (auto* stack : {&undo_, &redo_})
+            while (stack->size() > maxEntries_)
+            {
+                bytes_ -= stack->front().bytes;
+                forget(stack->front());
+                stack->pop_front();
+                ++evicted_;
+            }
+    }
     const std::size_t keepUndo = newestOnUndo ? 1 : 0, keepRedo = newestOnUndo ? 0 : 1;
     for (auto* stack : {&undo_, &redo_})
         while (bytes() > cap_ && stack->size() > (stack == &undo_ ? keepUndo : keepRedo))

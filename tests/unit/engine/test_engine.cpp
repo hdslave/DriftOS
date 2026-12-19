@@ -4,6 +4,7 @@
 // whole engine.
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
+#include "fx/EffectRegistryOrder.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -275,4 +276,37 @@ TEST_CASE("engine.direct: whole aligned blocks written straight to the device eq
             CHECK(heard);
             CHECK(heardDirect == (numOut == Engine::kOutputs));
         }
+}
+
+TEST_CASE("engine.synth_audio_in: an External Synth track plays LINE IN through its strip; its inserts stay on",
+          "[engine][synthInput]")
+{
+    auto e = makeEngine();
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::As1));
+    e->router().setTrackParam(0, 0, engine::notes::TrackField::SynthInput,
+                              static_cast<float>(model::input::kSynthInputStereo));
+    e->router().setTrackParam(0, 1, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    const int delay = ::fx::typeIndexOf(e->fx().types(::fx::SlotKind::Insert), "delay");
+    REQUIRE(delay >= 0);
+    std::int64_t pos = 0;
+    run(*e, 4096, kBlockFrames, pos);
+    // The External Synth's audio reaches MAIN one block late, as a THRU track's does.
+    const auto main = run(*e, 4096, kBlockFrames, pos);
+    for (std::int64_t f = 0; f < 4096; ++f)
+        REQUIRE(main[static_cast<std::size_t>(f)] == inputAt(4096 + f - kBlockFrames));
+    // An insert on it runs (DEVICE CHAIN); a MIDI track's stays disabled (FX-002).
+    e->fx().setType(engine::fxbank::insertSlot(0, 0), delay);
+    e->fx().setType(engine::fxbank::insertSlot(1, 0), delay);
+    run(*e, 1024, kBlockFrames, pos);
+    CHECK_FALSE(e->fx().slot(engine::fxbank::insertSlot(0, 0)).disabled());
+    CHECK(e->fx().slot(engine::fxbank::insertSlot(1, 0)).disabled());
+    // And the delay is heard on the synth's audio, with its knobs up: MAIN is no longer the plain input.
+    for (int k = 0; k < 6; ++k)
+        e->fx().setKnob(engine::fxbank::insertSlot(0, 0), delay, k, 0.7f);
+    const auto start = pos;
+    const auto wet = run(*e, 48000, kBlockFrames, pos);
+    std::int64_t changed = 0;
+    for (std::int64_t f = 0; f < 48000; ++f)
+        changed += wet[static_cast<std::size_t>(f)] != inputAt(start + f - kBlockFrames) ? 1 : 0;
+    CHECK(changed > 1000);
 }

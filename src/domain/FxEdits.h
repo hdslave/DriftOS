@@ -27,6 +27,7 @@
 #include "model/Enums.h"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -63,7 +64,14 @@ model::EffectSlot withFxType(const model::EffectSlot&, model::EffectType, int sl
 
 bool selectFxType(edit::CommandBus&, int slot, int scene, int track, model::EffectType);
 bool setFxBypass(edit::CommandBus&, int slot, int scene, int track, bool on);
+struct FxKnobEdit
+{
+    int k = 0;
+    double value01 = 0.0;
+};
 bool setFxKnob(edit::CommandBus&, int slot, int scene, int track, int k, double value01);
+bool setFxKnobs(edit::CommandBus&, int slot, int scene, int track, std::span<const FxKnobEdit> edits,
+                std::uint64_t gesture = 0, std::string_view label = "EQ");
 // The option's model value (0 for an option the model does not keep).
 int fxOptionValue(const model::EffectSlot&, std::string_view key) noexcept;
 bool setFxOption(edit::CommandBus&, int slot, int scene, int track, std::string_view key, int value);

@@ -187,7 +187,7 @@ void EngineHost::reportDspTiming() const noexcept
     if (timing.drain.count() != 0) // measured: the bridge's message load
         APP_LOG_INFO("dsp",
                      "bridge: apply_calls=%llu deferrals=%llu ignored=%llu dropped=%llu counted_from_block=%lld "
-                     "most_in_one_block=%u most_at_block=%llu blocks_at_limit=%llu limit=%d",
+                     "most_in_one_block=%u most_at_block=%llu blocks_at_limit=%llu limit=%d slowest_drain_at_block=%llu",
                      static_cast<unsigned long long>(bridge_->applied()),
                      static_cast<unsigned long long>(bridge_->deferred()),
                      static_cast<unsigned long long>(bridge_->ignored()),
@@ -195,7 +195,8 @@ void EngineHost::reportDspTiming() const noexcept
                      static_cast<long long>(bridge_->countedFromBlock()), bridge_->mostInOneBlock(),
                      static_cast<unsigned long long>(bridge_->mostAtBlock()),
                      static_cast<unsigned long long>(bridge_->blocksAtLimit()),
-                     engine::bridge::EngineBridge::kMaxPerBlock);
+                     engine::bridge::EngineBridge::kMaxPerBlock,
+                     static_cast<unsigned long long>(timing.slowestDrainAtBlock));
     report("tracks", timing.tracks);
     report("send", timing.send);
     report("master", timing.master);
@@ -263,6 +264,7 @@ void EngineHost::process(const hal::AudioIO& io) noexcept
     e.filterTransportHealthy = io.filterTransportHealthy;
     e.timeNs = io.wakeNs; // the MIDI time anchor (plan §9.1) and the device's output latency (0: two periods)
     e.outputLatencyFrames = outputLatency_.load(std::memory_order_relaxed);
+    e.discontinuity = io.discontinuity;
     engine_->process(e);
     if (secondaries != nullptr)
         secondaries->endPeriod(out_.data(), engine::Engine::kOutputs, io.frames);

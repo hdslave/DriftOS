@@ -96,7 +96,9 @@ public:
     // ScreenHost
     bool open(std::string_view id) override;
     void back() override;
+    void closeCurrent();
     void home() override;
+    bool undoRedo(bool undo);
     void selectTrack(int track1Based) override;
     void bindStrip(const StripSpec*) override;
     void showToast(std::string_view text) override;
@@ -168,7 +170,6 @@ private:
     std::function<bool(const UiCommand&)> commands_;
     std::function<const void*(std::string_view)> views_;
     Navigator nav_;
-    int mixerReturnTrack_ = 0;
     UiState state_{};
     EngineFeeds feeds_{};
     FocusState focus_{};
@@ -255,6 +256,10 @@ private:
     int dragColumn_ = -1, touchDrags_ = 0;
     float dragY_ = 0, touchY_ = 0;
     bool stripTurned_ = false; // the running strip touch turned its column (else its lift is a tap)
+    // A popup changed the screen on a touch's down (CREATE NEW goes HOME): until the next frame draws that screen, a
+    // new touch (a second tap queued while CREATE NEW saved, a bounce of the same tap) was aimed at the popup and is
+    // ignored, down, drags and lift.
+    bool unseenScreen_ = false, swallowingTouch_ = false;
 
     std::vector<std::unique_ptr<PopupWidget>> stack_;   // bottom → top; the toast is kept apart
     std::vector<std::unique_ptr<PopupWidget>> closing_; // closed, still fading out (motion.base, UID-065)

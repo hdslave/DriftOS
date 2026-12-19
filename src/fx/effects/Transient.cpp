@@ -132,13 +132,19 @@ void Transient::process(float* left, float* right, const ProcessContext&) noexce
         if (ka != 0.0f || ks != 0.0f)
         {
             constexpr float eps = 1.0e-7f;
-            const float atk = 20.0f * std::log10((e1_ + eps) / (e2_ + eps));
-            const float sus = 20.0f * std::log10((e3_ + eps) / (e1_ + eps));
+            float db = 0.0f;
+            // Each dB term is skipped when provably zero: with e2_ >= e1_ the ratio rounds to <= 1 (division is
+            // monotonic), so 20·log10 is <= 0 and fmaxExact(…, 0) is exactly +0 — the same value ka·+0 contributes.
+            // Same for the sustain term when e3_ <= e1_. When both terms are skipped, db is ±0 and dbToGain(±0)
+            // is exactly 1 (pow(10, ±0) == 1), so the pow is skipped too.
+            if (ka != 0.0f && e2_ < e1_)
+                db += ka * base::fmaxExact(20.0f * std::log10((e1_ + eps) / (e2_ + eps)), 0.0f);
             // sustain ×1.5: tails differ by fewer dB than onsets
             // (fmax: 20·log10 is never −0, the one value the helper could answer differently)
-            float db = ka * base::fmaxExact(atk, 0.0f) + ks * 1.5f * base::fmaxExact(sus, 0.0f);
+            if (ks != 0.0f && e1_ < e3_)
+                db += ks * 1.5f * base::fmaxExact(20.0f * std::log10((e3_ + eps) / (e1_ + eps)), 0.0f);
             db = db > 24.0f ? 24.0f : (db < -24.0f ? -24.0f : db);
-            gt = dsp::strip::dbToGain(db);
+            gt = db == 0.0f ? 1.0f : dsp::strip::dbToGain(db);
         }
         const float d = (gt - g_) / static_cast<float>(kCtl);
         float g = g_;

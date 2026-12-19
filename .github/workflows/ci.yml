@@ -38,6 +38,8 @@ jobs:
         run: python3 tools/lint/lint-specifics.py
       - name: Real-time lint (tools/lint/rt-lint.py)
         run: python3 tools/lint/rt-lint.py
+      - name: Track palette is current (tools/gen/gen_track_palette.py)
+        run: python3 tools/gen/gen_track_palette.py --check
       - name: README theme slideshow (tools/lint/check-readme-themes.py)
         run: python3 tools/lint/check-readme-themes.py
       - name: Stick package contents
@@ -270,4 +272,4 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag --title "DriftOS ${GITHUB_REF_NAME#v}"
           ${{ env.SP16_RELEASE_SUFFIX != '' && '--prerelease --latest=false' || '' }}
-          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and six CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."
+          --notes "Download DriftOS-Setup-macOS-universal.zip for any supported Intel or Apple Silicon Mac, DriftOS-Setup-Windows-x64.exe for Windows, or DriftOS-Setup-Linux-x64.tar.gz for Linux. Open Setup, select an existing FAT32 USB stick, and follow the guided steps. Setup previews file changes and backs up overwritten files. Includes the SP-16 executable, the USB stick package with the VHS boot menu and seven CLAP plug-ins, the boot menu on its own, matching source archives, and SHA-256 checksums. For a new stick, unzip the stick package at the root of a FAT32 USB stick. See INSTALL.txt in the stick package for setup."

@@ -10,10 +10,19 @@
 //   parts    BODY is that cell turned by ROTATE. ECHO is the same cell half a cycle later. GHOST is BODY's rests
 //            (silent when the body is empty or full). HALF keeps BODY's downbeat with half the hits: for EUCLID the
 //            Euclidean cell of half the hits, for a rhythm or RANDOM every other hit of BODY.
-//   chaos    every RATE steps a new sample is drawn. SMOOTH glides from the previous sample to it (0 = hold the new
-//            sample). DISTURB mixes in a second sample, the kick. WOGGLE scales how far that value moves HITS and
-//            ROTATE. At WOGGLE 0 the cell is still and bare hits use velocity 100. BURST retriggers (2–8) the hits
-//            the generator sounds itself (on an empty or PARAM step), when the stepped sample is hot.
+//   chaos    every RATE steps (CLOCK SYNC), or FREE RATE times a second at the tempo (CLOCK FREE), a new sample is
+//            drawn. SMOOTH glides from the previous sample to it (0 = hold the new sample). DISTURB mixes in a second
+//            sample, the kick. INPUT feeds the destinations that woggled value (unstepped) or the stepped sample
+//            itself, and WOGGLE scales how far it moves each one patched: HITS, ROTATE (the cell turns under the
+//            playhead) and SLIDE (each hit moves from its own step, by whole steps on GRID or by 1/48 step on FREE).
+//            Velocity always follows INPUT. At WOGGLE 0 the cell is still and bare hits use velocity 100. BURST
+//            retriggers (2–8) the hits the generator sounds itself (on an empty or PARAM step), when the stepped
+//            sample is hot.
+//   drift    DRIFT times every step that plays by the woggle's voltage at that moment (driftWave): a wave that heads
+//            for each new sample as a struck spring does and never sits still, so the timing keeps moving between
+//            clock edges too. DRIFT is how far: up to half a step early or late at DRIFT 100, in 1/960 step. It
+//            moves no hit to another step and changes nothing in the rhythm, so DRIFT 0 plays exactly what GENERATE
+//            played without it. It is its own depth, apart from WOGGLE and INPUT.
 //   clock    RANDOM draws at the track rate. Modulation uses transport sixteenths since the run began. The
 //            cell's own phase is `phase` within `span`, so a short cell tiles across the loop.
 //   seed     SEED LINK (0) is one stream for every linked track, drawn anew on every PLAY and in every session.
@@ -30,9 +39,22 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <limits>
 
 namespace engine::seq
 {
+// WOGGLE's destinations (GenSpec::dest), patched one by one.
+inline constexpr std::uint8_t kGenToHits = 1, kGenToRotate = 2, kGenToSlide = 4;
+// SLIDE counts in the sequencer's OFF SET unit, so a FREE slide is a step offset the engine already plays.
+inline constexpr int kGenSlideUnits = model::musictime::kOffsetsPerStep;
+// DRIFT counts 1/960 of a step (about 0.13 ms at 120 BPM on 1/16), so a step follows the woggled value with no audible
+// grid. At DRIFT 100 a step moves up to half a step either way, so DRIFT alone never moves it past its neighbour.
+inline constexpr int kGenDriftUnits = 960;
+inline constexpr int kGenDriftReach = kGenDriftUnits / 2;
+inline constexpr int kGenDriftPerOffset = kGenDriftUnits / model::musictime::kOffsetsPerStep; // per OFF SET unit
+static_assert(kGenDriftUnits % model::musictime::kOffsetsPerStep == 0);
+
 struct GenSpec
 {
     bool enabled = false;
@@ -48,6 +70,15 @@ struct GenSpec
     std::uint8_t route = 0; // model::GenRoute
     std::uint8_t seed = 0;
     std::uint8_t cell = 0; // model::kGenCellEuclid, a rhythm, or model::kGenCellRandom
+    std::uint8_t dest = kGenToHits | kGenToRotate; // what WOGGLE moves (kGenTo… bits)
+    std::uint8_t input = 0; // model::GenInput: 0 the woggled value, 1 the stepped sample
+    std::uint8_t slide = 0; // model::GenSlide: 0 whole steps (GRID), 1 1/48 step (FREE)
+    std::uint8_t drift = 0; // 0–100: how far the woggle's voltage (driftWave) times each step (100 = half a step)
+    std::uint8_t clock = 0; // model::GenClockMode: 0 RATE (SYNC), 1 FREE RATE (FREE)
+    std::uint8_t freeRate = static_cast<std::uint8_t>(model::kGenFreeRateDefault); // index of model::kGenFreeHz
+    // FREE: the woggle's period in sixteenths at the tempo it plays at (freePeriod). Whoever plays the spec sets it
+    // from its tempo: the sequencer from the transport's, the screen from the engine's or the project's.
+    float freeSteps = 8.0f;
     friend bool operator==(const GenSpec&, const GenSpec&) = default;
 };
 
@@ -59,6 +90,9 @@ struct GenDecision
     int velocity = 100;
     int ratchet = 0; // 0 = the track's retrigger; 2–8 = a burst on a bare hit
     int burst = 0;   // 2–8 when the chaos bursts this hit (bare or not); the caller decides who plays it
+    int offset = 0;  // FREE SLIDE: the note plays this far from its step, in 1/48 step (−24…23); added to OFF SET
+    int drift = 0;   // DRIFT: the note plays this much later (earlier when negative), in kGenDriftUnits (±480)
+    int from = 0;    // SLIDE: the step the hit started on, counted from this one (0 when it did not slide)
 };
 
 struct GenChaos
@@ -67,10 +101,20 @@ struct GenChaos
     int woggled = 0;      // −1000…1000 slewed + disturbed sample
     int hitDelta = 0;     // signed shift applied to hits
     int rotDelta = 0;     // signed shift applied to rotate
-    int velocity = 100;   // 1…127 velocity driven by woggled
+    int slide = 0;        // how far SLIDE moves a hit that starts here, in 1/48 step (whole steps on GRID)
+    int velocity = 100;   // 1…127 velocity driven by INPUT
     int burstRatchet = 0; // 0 = no burst; 2–8 = burst count when stepped is hot
     bool clockEdge = false;
 };
+
+// FREE RATE's period in sixteenths at `bpm`: a woggle at `hz` changes that often, whatever the tempo.
+inline float freePeriod(int freeRate, double bpm) noexcept
+{
+    const int last = static_cast<int>(model::kGenFreeHz.size()) - 1;
+    const float hz = model::kGenFreeHz[static_cast<std::size_t>(std::clamp(freeRate, 0, last))];
+    const double sixteenthsPerSecond = std::clamp(bpm, 20.0, 999.0) / 15.0;
+    return static_cast<float>(sixteenthsPerSecond / static_cast<double>(hz));
+}
 
 inline constexpr int kGenRates = 6;
 inline constexpr int kGenRateSteps[kGenRates] = {1, 2, 4, 16, 32, 64};
@@ -84,7 +128,8 @@ static_assert(
         return true;
     }());
 
-inline GenSpec specFrom(const model::GenerativeSettings& s) noexcept
+// `bpm`: the tempo FREE RATE plays at (GenSpec::freeSteps).
+inline GenSpec specFrom(const model::GenerativeSettings& s, double bpm = 120.0) noexcept
 {
     GenSpec g;
     g.enabled = s.enabled;
@@ -100,7 +145,54 @@ inline GenSpec specFrom(const model::GenerativeSettings& s) noexcept
     g.route = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.route), 0, 2));
     g.seed = static_cast<std::uint8_t>(std::clamp(s.seed, 0, 16));
     g.cell = static_cast<std::uint8_t>(std::clamp(s.cell, 0, model::kGenCells - 1));
+    g.dest = static_cast<std::uint8_t>((s.toHits ? kGenToHits : 0) | (s.toRotate ? kGenToRotate : 0) |
+                                       (s.toSlide ? kGenToSlide : 0));
+    g.input = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.input), 0, 1));
+    g.slide = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.slide), 0, 1));
+    g.drift = static_cast<std::uint8_t>(std::clamp(s.drift, 0, 100));
+    g.clock = static_cast<std::uint8_t>(std::clamp(static_cast<int>(s.clock), 0, 1));
+    g.freeRate = static_cast<std::uint8_t>(std::clamp(s.freeRate, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));
+    g.freeSteps = freePeriod(g.freeRate, bpm);
     return g;
+}
+
+// True when the woggle runs at FREE RATE (CLOCK FREE).
+constexpr bool freeClock(const GenSpec& spec) noexcept
+{
+    return spec.clock == static_cast<std::uint8_t>(model::GenClockMode::Free);
+}
+
+// The woggle's period, in sixteenths: RATE's note value (SYNC), or FREE RATE at the tempo (FREE).
+inline double wogglePeriod(const GenSpec& spec) noexcept
+{
+    if (freeClock(spec))
+        return std::clamp(static_cast<double>(spec.freeSteps), 1.0 / 64, 4096.0);
+    return kGenRateSteps[spec.rate < kGenRates ? spec.rate : kGenRates - 1];
+}
+
+// How far SLIDE can move a hit at WOGGLE 100: a quarter of the cell, 1 to 8 steps.
+constexpr int slideReach(int steps) noexcept
+{
+    return std::clamp(steps / 4, 1, 8);
+}
+
+// True when WOGGLE moves hits off their own steps, so a step's note can start from a neighbour.
+constexpr bool slides(const GenSpec& spec) noexcept
+{
+    return spec.woggle != 0 && (spec.dest & kGenToSlide) != 0;
+}
+
+// True when FREE SLIDE times hits off the grid (GRID moves them by whole steps).
+constexpr bool offGridSlide(const GenSpec& spec) noexcept
+{
+    return slides(spec) && spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free);
+}
+
+// True when GENERATE can time a track's notes off their steps: FREE SLIDE or DRIFT. The engine decides such a step
+// before it places the note.
+constexpr bool timesOffGrid(const GenSpec& spec) noexcept
+{
+    return spec.enabled && (offGridSlide(spec) || spec.drift != 0);
 }
 
 // The 16th sounding at `heardPpq` since the run began at `runStartPpq`.
@@ -209,48 +301,108 @@ inline bool genHit(int hits, int steps, int rotate, int part, int index) noexcep
     return mode == 2 ? ! hit : hit;
 }
 
-// Clocked Wogglebug sample at transport 16th `clock` for a cell of `steps` steps.
-inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::uint64_t seed,
-                         std::uint64_t starts) noexcept
+namespace detail
+{
+// The woggle's draw for bucket `index` (salt 0: the stepped sample; 0xD15B0B: DISTURB's kick): −1000…1000.
+inline int woggleSample(const GenSpec& spec, long long index, std::uint64_t salt, std::uint64_t seed,
+                        std::uint64_t starts) noexcept
+{
+    const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
+    return bipolar(draw(spec.seed, seed, starts, key));
+}
+
+// `value` (−1000…1000) at `amount` (0–100) of `swing`, rounded, so a moderate depth still reaches the cell. The divisor
+// is the full-scale product 1000 × 100.
+constexpr int scaled(int value, int amount, int swing) noexcept
+{
+    const long long num = static_cast<long long>(value) * amount * swing;
+    constexpr long long den = 100000;
+    const long long half = den / 2;
+    return static_cast<int>(num >= 0 ? (num + half) / den : (num - half) / den);
+}
+
+// The raw draws of one woggle bucket. Neighbouring steps share a bucket, so a caller that reads the woggle at many
+// steps of one spec, seed and run keeps one of these and draws each bucket once. The values are the same either way.
+struct WoggleDraws
+{
+    long long bucket = std::numeric_limits<long long>::min();
+    int next = 0, prev = 0, disturb = 0;
+};
+} // namespace detail
+
+// Clocked Wogglebug sample at transport 16th `clock` for a cell of `steps` steps. `draws`, when given, must only ever
+// see this spec, seed and starts.
+inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::uint64_t seed, std::uint64_t starts,
+                         detail::WoggleDraws* draws = nullptr) noexcept
 {
     GenChaos c;
     const int n = std::clamp(steps, 1, 128);
-    const int period = kGenRateSteps[spec.rate < kGenRates ? spec.rate : kGenRates - 1];
-    // All clock divisions are powers of two. Signed right shift rounds down, including before a restart.
-    const long long bucket = clock >> std::countr_zero(static_cast<unsigned>(period));
-    const int pos = static_cast<int>(clock - bucket * period);
     const auto sample = [&](long long index, std::uint64_t salt) noexcept {
-        const auto key = static_cast<std::uint64_t>(index) ^ (static_cast<std::uint64_t>(spec.seed) << 48) ^ salt;
-        return detail::bipolar(detail::draw(spec.seed, seed, starts, key));
+        return detail::woggleSample(spec, index, salt, seed, starts);
     };
-    const int next = sample(bucket + 1, 0);
-    int w = next;
-    if (period > 1 && spec.smooth != 0)
+    long long bucket = 0;
+    int period = 1, pos = 0;
+    double freeLen = 0.0, freeAt = 0.0; // FREE: the period and how far into it, 0–1
+    if (freeClock(spec))
     {
-        const int prev = sample(bucket, 0);
-        const int slewed = prev + (next - prev) * pos / period;
+        freeLen = wogglePeriod(spec);
+        const double b = std::floor(static_cast<double>(clock) / freeLen);
+        bucket = static_cast<long long>(b);
+        freeAt = static_cast<double>(clock) / freeLen - b;
+        c.clockEdge = static_cast<long long>(std::floor(static_cast<double>(clock - 1) / freeLen)) != bucket;
+    }
+    else
+    {
+        period = kGenRateSteps[spec.rate < kGenRates ? spec.rate : kGenRates - 1];
+        // All clock divisions are powers of two. Signed right shift rounds down, including before a restart.
+        bucket = clock >> std::countr_zero(static_cast<unsigned>(period));
+        pos = static_cast<int>(clock - bucket * period);
+        c.clockEdge = pos == 0;
+    }
+    const bool slews = (freeLen > 0.0 ? freeLen > 1.0 : period > 1) && spec.smooth != 0;
+    detail::WoggleDraws local;
+    detail::WoggleDraws& b = draws != nullptr ? *draws : local;
+    if (b.bucket != bucket)
+    {
+        // A step's next sample is the following bucket's previous one, so walking the clock reuses one draw.
+        const bool after = b.bucket != std::numeric_limits<long long>::min() && b.bucket == bucket - 1;
+        const bool before = b.bucket == bucket + 1;
+        const int known = after ? b.next : before && slews ? b.prev : 0;
+        b.next = before && slews ? known : sample(bucket + 1, 0);
+        b.prev = slews ? (after ? known : sample(bucket, 0)) : 0;
+        b.disturb = spec.disturb != 0 ? sample(bucket, 0xD15B0B) : 0;
+        b.bucket = bucket;
+    }
+    const int next = b.next;
+    int w = next;
+    if (slews)
+    {
+        const int prev = b.prev;
+        const int slewed =
+            freeLen > 0.0 ? prev + static_cast<int>((next - prev) * freeAt) : prev + (next - prev) * pos / period;
         w = slewed + (next - slewed) * (100 - spec.smooth) / 100;
     }
     if (spec.disturb != 0)
-        w += (sample(bucket, 0xD15B0B) - w) * static_cast<int>(spec.disturb) / 100;
+        w += (b.disturb - w) * static_cast<int>(spec.disturb) / 100;
     const int depth = spec.woggle;
+    const int in = spec.input == static_cast<std::uint8_t>(model::GenInput::Stepped) ? next : w; // INPUT
     const int hitSwing = std::max(1, n / 4);
     const int rotSwing = std::max(1, n / 2);
-    // Rounded, so a moderate WOGGLE still reaches the cell. The divisor is the full-scale product 1000 × 100.
-    const auto scaled = [](int value, int amount, int swing) noexcept {
-        const long long num = static_cast<long long>(value) * amount * swing;
-        constexpr long long den = 100000;
-        const long long half = den / 2;
-        return static_cast<int>(num >= 0 ? (num + half) / den : (num - half) / den);
-    };
+    using detail::scaled;
     c.stepped = next;
     c.woggled = w;
-    c.hitDelta = scaled(w, depth, hitSwing);
-    c.rotDelta = scaled(w, depth, rotSwing);
-    c.clockEdge = pos == 0;
+    c.hitDelta = (spec.dest & kGenToHits) != 0 ? scaled(in, depth, hitSwing) : 0;
+    c.rotDelta = (spec.dest & kGenToRotate) != 0 ? scaled(in, depth, rotSwing) : 0;
+    if ((spec.dest & kGenToSlide) != 0)
+    {
+        const int reach = slideReach(n);
+        c.slide = spec.slide == static_cast<std::uint8_t>(model::GenSlide::Free)
+                      ? scaled(in, depth, reach * kGenSlideUnits)
+                      : scaled(in, depth, reach) * kGenSlideUnits;
+    }
     if (depth > 0)
     {
-        const int unit = (w + 1000) / 2; // 0…1000
+        const int unit = (in + 1000) / 2; // 0…1000
         c.velocity = std::clamp(40 + unit * 87 / 1000, 1, 127);
     }
     if (spec.burst > 0)
@@ -260,6 +412,61 @@ inline GenChaos woggleAt(const GenSpec& spec, int steps, long long clock, std::u
             c.burstRatchet = std::clamp(2 + (spec.burst * hot * 6 + 50000) / 100000, 2, 8); // 2 … 8 at BURST 100
     }
     return c;
+}
+
+// DRIFT's woggle: a voltage that never stops moving, like the Wogglebug's woggle output. At each clock edge (RATE, or
+// FREE RATE) it heads for a new level, the stepped sample pulled toward DISTURB's kick as on the woggled trace, and
+// gets there as a struck spring does: it overshoots by about a quarter, rings and settles. SMOOTH sets how fast: at 0
+// it lands within a few hundredths of a period (close to the stepped trace); at 100 it is still on its way when the
+// next edge comes, so it wanders and never sits still. Read at any time since the run began, between steps too:
+// −1000…1000.
+inline int driftWave(const GenSpec& spec, double sixteenths, std::uint64_t seed, std::uint64_t starts) noexcept
+{
+    constexpr double zeta = 0.4;                         // damping: about 25 % overshoot
+    const double ring = std::sqrt(1.0 - zeta * zeta);
+    const double period = wogglePeriod(spec);
+    const double tau = period * (0.06 + 1.44 * static_cast<double>(spec.smooth) / 100.0); // how fast the ring dies
+    const double omega = ring / (zeta * tau);            // the ring's angular speed, per sixteenth
+    const double lean = zeta / ring;
+    // Every edge is a step response that has died to e^−7 (under 0.1 %) after 7 τ: the edges before then have settled.
+    const int edges = std::clamp(static_cast<int>(std::ceil(7.0 * tau / period)) + 1, 2, 16);
+    const double b = std::floor(sixteenths / period);
+    const auto j = static_cast<long long>(b);
+    const double since = sixteenths - b * period; // since the latest edge
+    const auto level = [&](long long k) noexcept {
+        int v = detail::woggleSample(spec, k + 1, 0, seed, starts);
+        if (spec.disturb != 0)
+            v += (detail::woggleSample(spec, k, 0xD15B0B, seed, starts) - v) * static_cast<int>(spec.disturb) / 100;
+        return v;
+    };
+    // y = L(j) − Σ (L(k) − L(k − 1)) e^(−t/τ) (cos ωt + lean · sin ωt), t the time since edge k: each edge's step
+    // response, walked back one period at a time by turning and shrinking one phasor.
+    double decay = std::exp(-since / tau), cs = std::cos(omega * since), sn = std::sin(omega * since);
+    const double shrink = std::exp(-period / tau);
+    const double turnCos = std::cos(omega * period), turnSin = std::sin(omega * period);
+    int upper = level(j);
+    double y = upper;
+    for (int e = 0; e < edges; ++e)
+    {
+        const int lower = level(j - e - 1);
+        y -= static_cast<double>(upper - lower) * decay * (cs + lean * sn);
+        upper = lower;
+        const double nc = cs * turnCos - sn * turnSin;
+        sn = sn * turnCos + cs * turnSin;
+        cs = nc;
+        decay *= shrink;
+    }
+    return static_cast<int>(std::clamp(std::lround(y), -1000L, 1000L));
+}
+
+// How far DRIFT times a step whose grid point is `clock`, in kGenDriftUnits (±480, half a step, at DRIFT 100): the
+// woggle's voltage at that moment, scaled by DRIFT alone (whatever WOGGLE and INPUT are).
+inline int driftAt(const GenSpec& spec, GenClock clock, std::uint64_t seed, std::uint64_t starts) noexcept
+{
+    if (spec.drift == 0)
+        return 0;
+    const double at = static_cast<double>(clock.tick) / GenClock::kTicks;
+    return detail::scaled(driftWave(spec, at, seed, starts), spec.drift, kGenDriftReach);
 }
 
 // Steps in the cell: a rhythm's own; else LENGTH, or the span (LENGTH 0).
@@ -348,10 +555,13 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
             first = 0;
             keep = true;
         }
+        // Only HITS and ROTATE change the earlier draws: skip the woggle when neither is patched.
+        const bool moves = spec.woggle != 0 && (spec.dest & (kGenToHits | kGenToRotate)) != 0;
+        detail::WoggleDraws draws;
         for (int i = std::min(first, phase); i < std::max(first, phase); ++i)
         {
             const auto prev = origin.advance(i);
-            const auto c = spec.woggle == 0 ? GenChaos {} : woggleAt(spec, steps, prev.sixteenth(), seed, starts);
+            const auto c = moves ? woggleAt(spec, steps, prev.sixteenth(), seed, starts, &draws) : GenChaos {};
             if (detail::chance(spec, spec.hits + c.hitDelta, steps, prev.advance(-spec.rotate - c.rotDelta), seed, starts))
                 keep = ! keep;
         }
@@ -382,6 +592,62 @@ inline bool cellHit(const GenSpec& spec, int hits, int steps, int rotate, int pa
     }
 }
 
+struct GenLanding
+{
+    bool hit = false;
+    int offset = 0;   // FREE SLIDE: how far from this step the hit plays, in 1/48 step (−24…23)
+    GenChaos chaos{}; // the chaos where the hit started (its velocity and burst), else at this step
+    int from = 0;     // the step the hit started on, counted from this one
+};
+
+// The cell's `part` at `phase` of a track loop of `span` steps once WOGGLE has moved it. HITS and ROTATE move the cell
+// at each step. SLIDE then pushes every hit from its own step by the slide drawn there, so a hit keeps its velocity
+// and burst wherever it lands, and only the patched INPUT decides how far. A FREE landing belongs to the nearest
+// step. Hits that land on one step play once: the nearest, else the earliest. The sources are neighbours in time,
+// so a hit from the end of the loop slides into its start.
+inline GenLanding landAt(const GenSpec& spec, int part, int phase, int span, GenClock clock, std::uint64_t seed,
+                         std::uint64_t starts, RandomHalf* half = nullptr) noexcept
+{
+    const int n = cellSteps(spec, span);
+    const auto hitFrom = [&](const GenChaos& c, int at, GenClock from) noexcept {
+        return cellHit(spec, std::clamp(static_cast<int>(spec.hits) + c.hitDelta, 0, n), n,
+                       static_cast<int>(spec.rotate) + c.rotDelta, part, at, from, seed, starts, half);
+    };
+    GenLanding l;
+    if (! slides(spec))
+    {
+        if (spec.woggle != 0 || spec.burst != 0)
+            l.chaos = woggleAt(spec, n, clock.sixteenth(), seed, starts);
+        l.hit = hitFrom(l.chaos, phase, clock);
+        return l;
+    }
+    constexpr int nearest = kGenSlideUnits / 2;
+    const int reach = slideReach(n);
+    const int loop = std::max(1, span);
+    GenChaos here;
+    detail::WoggleDraws draws; // the 2 × reach + 1 neighbours mostly share a bucket
+    for (int o = -reach; o <= reach; ++o)
+    {
+        const auto from = clock.advance(o);
+        const auto c = woggleAt(spec, n, from.sixteenth(), seed, starts, &draws);
+        if (o == 0)
+            here = c;
+        const int land = o * kGenSlideUnits + c.slide; // where the hit from `o` steps away lands, from this step
+        if (land < -nearest || land >= nearest || (l.hit && std::abs(land) >= std::abs(l.offset)))
+            continue;
+        if (hitFrom(c, detail::wrap(phase + o, loop), from))
+        {
+            l.hit = true;
+            l.offset = land;
+            l.chaos = c;
+            l.from = o; // a slid hit drifts with the step it plays on
+        }
+    }
+    if (! l.hit)
+        l.chaos = here;
+    return l;
+}
+
 inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span, GenClock clock, std::uint64_t seed,
                           std::uint64_t starts, RandomHalf* half = nullptr) noexcept
 {
@@ -391,13 +657,11 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
         d.play = stored;
         return d;
     }
-    const int n = cellSteps(spec, span);
-    const auto c =
-        spec.woggle == 0 && spec.burst == 0 ? GenChaos{} : woggleAt(spec, n, clock.sixteenth(), seed, starts);
-    const int hits = std::clamp(static_cast<int>(spec.hits) + c.hitDelta, 0, n);
-    const int rotate = static_cast<int>(spec.rotate) + c.rotDelta;
-    const bool hit = cellHit(spec, hits, n, rotate, spec.part, phase, clock, seed, starts, half);
+    const auto l = landAt(spec, spec.part, phase, span, clock, seed, starts, half);
+    const auto& c = l.chaos;
+    const bool hit = l.hit;
     d.hit = hit;
+    d.from = hit ? l.from : 0;
     d.velocity = c.velocity;
     if (hit && c.burstRatchet >= 2)
         d.burst = c.burstRatchet;
@@ -417,6 +681,13 @@ inline GenDecision decide(const GenSpec& spec, bool stored, int phase, int span,
     }
     if (d.bare && c.burstRatchet >= 2)
         d.ratchet = c.burstRatchet;
+    // A FREE hit carries its timing to the note it plays. Under ADD a programmed step keeps its own.
+    if (hit && d.play && (spec.route != 2 || d.bare))
+        d.offset = l.offset;
+    // DRIFT times every step that plays, programmed or generated, by the woggle's voltage where it plays (driftWave),
+    // apart from the rhythm.
+    if (d.play)
+        d.drift = driftAt(spec, clock, seed, starts);
     return d;
 }
 

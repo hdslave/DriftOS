@@ -291,7 +291,10 @@ TEST_CASE("midi.sync: real-time ticks interleaved with incoming notes keep the b
     CHECK(r.midi().syncTempo() == 120.0f);
     CHECK_FALSE(r.midi().syncLost());
     REQUIRE(r.e->transport().playing());
-    const double expected = static_cast<double>(r.frame() - r.midi().inputLatency());
+    // Heard with the master: the render at a frame is heard the anchor's lead later, where the master's clock is then
+    // (it used to sit on the ticks as placed, arrival + input latency: input latency + lead behind the master).
+    const auto& anchor = r.midi().clock().anchor();
+    const double expected = static_cast<double>(r.frame()) + static_cast<double>(anchor.leadNs) / anchor.nsPerFrame;
     CHECK(std::abs(r.e->transport().ppq() * base::kPpqn * period - expected) < 1.0);
 }
 

@@ -17,6 +17,7 @@
 #include "gui/screens/Screens.h"
 #include "hal/Platform.h"
 #include "model/MuteLayers.h"
+#include "model/RibbonLaw.h"
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,7 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
 {
     context_.bus = &bus;
     context_.engine = engine;
+    bus.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
     if (const auto* display = context_.platform != nullptr ? context_.platform->display() : nullptr)
     {
         refreshHz_ = display->mode().refreshHz;
@@ -185,6 +187,16 @@ GuiHost::GuiHost(edit::CommandBus& bus, EngineHost* engine, std::string atlasDir
         ui.stripScratch = performer.stripScratch();
     };
     surface_->exitToBootmenu = context_.exitToBootmenu;
+    // STRIP QUICK MAP: the surface's MODE hold arms it; SystemArea maps (AppContext::rememberStrip).
+    context_.stripQuickMap.armed = [this] { return surface_->router().stripMapArmed(); };
+    context_.stripQuickMap.hold = [this] { return surface_->router().stripMapHold(); };
+    context_.stripQuickMap.used = [this] { surface_->router().stripMapUsed(); };
+    context_.stripQuickMap.mode = [this] { return surface_->performer().stripMode(); };
+    surface_->router().stripMapHint = [this] {
+        const bool user2 = surface_->performer().stripMode() == static_cast<int>(model::ribbon::Mode::User2);
+        shell_->showToast(user2 ? "Turn a control to map to USER 2. Let go to edit"
+                                : "Turn a control to map to USER 1. Let go to edit");
+    };
     context_.motionGesture = [this](std::string_view key, base::Scope scope, double value)
     {
         if (const auto* p = params::find(key); p && p->has(params::kStripTarget))

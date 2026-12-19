@@ -268,6 +268,9 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     if (in.type == TrackType::Thru && (in.inputSource != 0 || in.thruBypass))
         c.lost(path + ".inputSource", std::to_string(in.inputSource), "", "THRU input settings not in the stock file",
                As);
+    if (in.type == TrackType::As1 && in.synthInput != 0)
+        c.lost(path + ".synthInput", std::to_string(in.synthInput), "",
+               "External Synth AUDIO IN uses the native sidecar", As);
     if (! in.motion.empty())
         c.lost(path + ".motion", std::to_string(in.motion.size()) + " lanes", "", "motion lanes have no stock counterpart", As);
 

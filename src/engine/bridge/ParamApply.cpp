@@ -189,6 +189,14 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenRoute:
         case ParamId::SeqGenSeed:
         case ParamId::SeqGenCell:
+        case ParamId::SeqGenToHits:
+        case ParamId::SeqGenToRotate:
+        case ParamId::SeqGenToSlide:
+        case ParamId::SeqGenInput:
+        case ParamId::SeqGenSlide:
+        case ParamId::SeqGenDrift:
+        case ParamId::SeqGenClock:
+        case ParamId::SeqGenFreeRate:
         {
             if (! t.ok)
                 return false;
@@ -207,6 +215,20 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenCell) g.cell = static_cast<std::uint8_t>(std::clamp(n, 0, model::kGenCells - 1));
+            else if (id == ParamId::SeqGenInput) g.input = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else if (id == ParamId::SeqGenSlide) g.slide = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else if (id == ParamId::SeqGenDrift) g.drift = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenClock) g.clock = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else if (id == ParamId::SeqGenFreeRate)
+                g.freeRate = static_cast<std::uint8_t>(
+                    std::clamp(n, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));
+            else
+            {
+                const auto bit = id == ParamId::SeqGenToHits     ? engine::seq::kGenToHits
+                                 : id == ParamId::SeqGenToRotate ? engine::seq::kGenToRotate
+                                                                 : engine::seq::kGenToSlide;
+                g.dest = static_cast<std::uint8_t>(on(v) ? g.dest | bit : g.dest & ~bit);
+            }
             e.sequencer().setGenerative(t.scene, t.track, g);
             return true;
         }
@@ -293,6 +315,10 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
                 clampTo<int>(v, 0, static_cast<int>(model::QuantizeUnit::Eighth))));
             return true;
         case ParamId::ProjectPadStartsSequence: e.sequencer().setPadStartsSequence(on(v)); return true;
+        case ParamId::ProjectLiveQuantize: // the grid index arrives with ControlId::LiveQuant (app/views/FrameArea)
+            e.liveQuant().setEnabled(on(v));
+            return true;
+        case ParamId::ProjectMode2000: e.sources().setMode2000(on(v)); return true;
         case ParamId::ProjectPlayArrangement: e.arranger().setSongMode(on(v)); return true;
         case ParamId::RibbonPitchBottom: e.setRibbonPitch(false, roundi(v)); return true;
         case ParamId::RibbonPitchTop: e.setRibbonPitch(true, roundi(v)); return true;

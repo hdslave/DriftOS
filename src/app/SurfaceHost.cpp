@@ -91,19 +91,15 @@ public:
     }
     void open(Destination d) override
     {
-        // The breadcrumb's parent first, so BACK returns there (UI-403).
-        const std::string_view parent = (d == Destination::SceneManager || d == Destination::Generate ||
-                                         d == Destination::TouchStrip)
-                                            ? std::string_view {}
-                                        : d == Destination::LiveSampling || (d == Destination::SetScale && noteTrack())
-                                            ? std::string_view("track.menu")
-                                            : std::string_view("track.playback");
-        const bool chopHere = d == Destination::SetSlice && shell_.current().id == "sampling.edit"; // BACK returns there
-        if (! parent.empty() && shell_.current().id != parent && ! chopHere)
-            shell_.open(parent);
         shell_.open(target(d));
     }
     void back() override { shell_.back(); }
+    void closeOverlay() override { shell_.closeCurrent(); }
+    bool handleEditHistory(bool undo) override
+    {
+        shell_.undoRedo(undo);
+        return true;
+    }
     bool blocksNavigation() const override { return shell_.blocksNavigation(); }
     std::uint32_t captures() const override
     {
@@ -326,7 +322,8 @@ void SurfaceHost::readSettings()
     o.feel.curve = static_cast<domain::VelocityCurve>(std::clamp(get("pads.velocityCurve"), 0,
                                                                  static_cast<int>(domain::VelocityCurve::Fixed)));
     o.modeHoldMs = get("pads.modeSelectResponse") != 0 ? 1000.0 : 0.0; // OVER 1sec
-    o.silentTrack = get("pads.trackMode") != 0;                         // TRACK MODE SILENT
+    o.silentTrack = get("pads.trackMode") == 1;                         // TRACK MODE SILENT
+    o.shiftPick = get("pads.trackMode") == 2;                           // TRACK MODE SHIFT+PAD
     o.preCountBars = get("transport.preCount");
     o.stopCutsAll = get("transport.stopCutsAll") != 0; // FIRST PRESS CUTS ALL
     o.stripApplyTo = std::clamp(static_cast<int>(std::lround(settings_->get("ribbon.applyTo", model::ribbon::kDefaultApplyTo))), 0, 2);
@@ -334,6 +331,8 @@ void SurfaceHost::readSettings()
     o.brightness = static_cast<surface::LampBrightness>(std::clamp(get("lamps.brightness"), 0, 3));
     o.mutedPadLevel = surface::mutedPadLevel(get("lamps.mutedBrightness")); // MUTE LED BRIGHTNESS
     o.motionStepLeds = get("lamps.motionSteps") != 0;
+    o.sliceTrackColour = get("lamps.slicePadColour") == 1; // SLICE PAD COLOR: TRACK COLOR
+    o.trigFlash = get("lamps.trigFlash") != 0;             // PAD TRIG FLASH
     o.sequenceFollow = static_cast<base::SequenceFollow>(get(base::BarSelection::kFollowSetting));
     namespace at = model::aftertouch; // AFTERTOUCH FEEL (machine): the static stages of the pad pressure
     o.pressureFeel.sensitivity = std::clamp(get("pads.atSensitivity"), at::kSensitivityMin, at::kSensitivityMax);
@@ -527,6 +526,11 @@ void SurfaceHost::paintLamps(double nowMs, const engine::UiFeed* feed, int playS
             lampFeedBlock_ = feed->blocks;
             lampFeedAtMs_ = nowMs;
         }
+        // PAD TRIG FLASH: the counters are read on every lamp frame, the setting on or off, so turning it on flashes
+        // only the triggers after it.
+        trigFlashes_.observe(feed->trackHits, feed->blocks, nowMs);
+        for (int t = 0; t < base::kTracks; ++t)
+            lf.trackTrigMs[static_cast<std::size_t>(t)] = trigFlashes_.trigMs(t, nowMs);
         if (engine_ != nullptr && feed->scalePads.track >= 0)
         {
             lf.scaleScene = feed->scalePads.scene;

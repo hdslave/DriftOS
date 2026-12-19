@@ -1,6 +1,6 @@
 // Pitch playback and sample-rate conversion kernels (PLY-*, audio-engine.md
-// "Sample memory"): `hermite4` (default, base::simd) and `sinc16` (render/quality mode), chosen per voice. Called once per
-// block per voice (no virtual call per sample); the inner loop is the implementation's.
+// "Sample memory"): `hermite4` (default, base::simd), `sinc16` (render/quality mode) and `linear` (2000 MODE), chosen per
+// voice. Called once per block per voice (no virtual call per sample); the inner loop is the implementation's.
 #pragma once
 
 #include <cstdint>

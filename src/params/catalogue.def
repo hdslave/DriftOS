@@ -54,6 +54,9 @@ APP_PARAM(TrackMotionRec, APP_ON(Track, Track, motionRec, motionRec),
 APP_PARAM(TrackOutput, APP_ON(Track, Track, output, output),
     .key = "track.output", .label = "OUT ASSIGN", .shortLabel = "OUT", .group = "ROUTING", .type = ParamType::Enum,
     .minValue = 0, .maxValue = 12, .enumLabels = kOutputLabels, .scope = ParamScope::Track)
+APP_PARAM(TrackSynthInput, APP_ON(Track, Track, synthInput, synthInput),
+    .key = "track.synthInput", .label = "AUDIO IN", .shortLabel = "AUDIO IN", .group = "SYNTH", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 3, .enumLabels = kSynthInputLabels, .scope = ParamScope::Track)
 
 // ---- PLAYBACK
 APP_PARAM(PlaybackStart, APP_ON(Track, Playback, start, playback.start),
@@ -359,6 +362,9 @@ APP_PARAM(ProjectRecQuantize, APP_ON(Project, ProjectSettings, recQuantize, sett
 APP_PARAM(ProjectPadStartsSequence, APP_ON(Project, ProjectSettings, padStartsSequence, settings.padStartsSequence),
     .key = "project.padStartsSequence", .label = "PAD STARTS SEQ", .shortLabel = "PADSTART", .group = "COMMON",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
+APP_PARAM(ProjectLiveQuantize, APP_ON(Project, ProjectSettings, liveQuantize, settings.liveQuantize),
+    .key = "project.liveQuantize", .label = "LIVE QUANTIZE", .shortLabel = "LIVEQNT", .group = "COMMON",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
 APP_PARAM(RibbonPitchTop, APP_ON(Project, RibbonSettings, pitchTopCents, ribbon.pitchTopCents),
     .key = "ribbon.pitchTop", .label = "PITCH TOP", .shortLabel = "PBTOP", .group = "TOUCH STRIP",
     .type = ParamType::Integer, .minValue = -2400, .maxValue = 2400, .defaultValue = 200, .coarseStep = 100,
@@ -462,6 +468,9 @@ APP_PARAM(SendPostFader, APP_ON(Track, Send, postFader, send.postFader),
 APP_PARAM(ProjectSendIntoMaster, APP_ON(Project, ProjectSettings, sendIntoMaster, settings.sendIntoMaster),
     .key = "project.sendIntoMaster", .label = "SEND RETURN", .shortLabel = "RETURN", .group = "MIXER",
     .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kSendOrders, .scope = ParamScope::Project)
+APP_PARAM(ProjectMode2000, APP_ON(Project, ProjectSettings, mode2000, settings.mode2000),
+    .key = "project.mode2000", .label = "2000 MODE", .shortLabel = "2000", .group = "COMMON",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Project)
 
 APP_PARAM(MidiMixVolume, APP_ON(Track, MidiTrack, mixValue, midi.mixValue[0]),
     .key = "midi.mix.volume", .label = "VOLUME", .shortLabel = "VOLUME", .group = "MIDI MIXER",
@@ -613,3 +622,33 @@ APP_PARAM(EnvelopeModAttack, APP_ON(Track, Lfo, envelopeAttack, lfo.envelopeAtta
 APP_PARAM(EnvelopeModHold, APP_ON(Track, Lfo, envelopeHold, lfo.envelopeHold),
     .key = "lfo.envelopeHold", .label = "ENV HOLD", .shortLabel = "HOLD", .group = "MODULATION",
     .type = ParamType::Integer, .minValue = 0, .maxValue = 127, .scope = ParamScope::Track)
+
+// WOGGLE's patch (appended): the destinations it moves, the value that feeds them, and how SLIDE lands.
+APP_PARAM(SeqGenToHits, APP_ON(Track, GenerativeSettings, toHits, seq.gen.toHits),
+    .key = "seq.gen.toHits", .label = "TO HITS", .shortLabel = "HITS", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenToRotate, APP_ON(Track, GenerativeSettings, toRotate, seq.gen.toRotate),
+    .key = "seq.gen.toRotate", .label = "TO ROTATE", .shortLabel = "ROTATE", .group = "GENERATE",
+    .type = ParamType::Bool, .minValue = 0, .maxValue = 1, .defaultValue = 1, .enumLabels = kOffOn,
+    .scope = ParamScope::Track)
+APP_PARAM(SeqGenToSlide, APP_ON(Track, GenerativeSettings, toSlide, seq.gen.toSlide),
+    .key = "seq.gen.toSlide", .label = "TO SLIDE", .shortLabel = "SLIDE", .group = "GENERATE", .type = ParamType::Bool,
+    .minValue = 0, .maxValue = 1, .enumLabels = kOffOn, .scope = ParamScope::Track)
+APP_PARAM(SeqGenInput, APP_ON(Track, GenerativeSettings, input, seq.gen.input),
+    .key = "seq.gen.input", .label = "INPUT", .shortLabel = "INPUT", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 1, .enumLabels = kGenInputLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenSlide, APP_ON(Track, GenerativeSettings, slide, seq.gen.slide),
+    .key = "seq.gen.slide", .label = "SLIDE ON", .shortLabel = "SLIDE ON", .group = "GENERATE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 1, .enumLabels = kGenSlideLabels, .scope = ParamScope::Track)
+// DRIFT (appended): how far the woggle's moving voltage times each step that plays, apart from WOGGLE.
+APP_PARAM(SeqGenDrift, APP_ON(Track, GenerativeSettings, drift, seq.gen.drift),
+    .key = "seq.gen.drift", .label = "DRIFT", .shortLabel = "DRIFT", .group = "GENERATE", .type = ParamType::Integer,
+    .minValue = 0, .maxValue = 100, .unit = "%", .scope = ParamScope::Track)
+// The woggle's clock (appended): RATE's note values (SYNC) or FREE RATE in Hz, apart from the tempo (FREE).
+APP_PARAM(SeqGenClock, APP_ON(Track, GenerativeSettings, clock, seq.gen.clock),
+    .key = "seq.gen.clock", .label = "CLOCK", .shortLabel = "CLOCK", .group = "GENERATE", .type = ParamType::Enum,
+    .minValue = 0, .maxValue = 1, .enumLabels = kGenClockLabels, .scope = ParamScope::Track)
+APP_PARAM(SeqGenFreeRate, APP_ON(Track, GenerativeSettings, freeRate, seq.gen.freeRate),
+    .key = "seq.gen.freeRate", .label = "FREE RATE", .shortLabel = "RATE", .group = "GENERATE",
+    .type = ParamType::Enum, .minValue = 0, .maxValue = 23, .defaultValue = model::kGenFreeRateDefault,
+    .enumLabels = kGenFreeRateLabels, .scope = ParamScope::Track)

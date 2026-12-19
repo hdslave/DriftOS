@@ -160,8 +160,12 @@ public:
 
     // ---- audio thread ----
     // Once per device period (Engine::process): the engine frame of the period's first frame, its monotonic time
-    // (0 = synthetic), its frames and the frames until it is heard (0 = unknown).
-    void beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames) noexcept;
+    // (0 = synthetic), its frames and the frames until it is heard (0 = unknown). `syncLeadFrames`: how much later the
+    // master is heard than that, after the render (the analog filter loop on MASTER, Engine::syncLeadFrames). It is
+    // added to the anchor's lead, so clock, notes and the other MIDI out go out with the audio they belong to, and a
+    // followed clock or grid is followed that far ahead, so the unit's audio is heard on the master's beat.
+    void beginPeriod(std::int64_t frame, std::int64_t timeNs, int frames, int leadFrames, double syncLeadFrames = 0.0,
+                     bool discontinuity = false) noexcept;
     void processIn(const BlockContext& ctx) noexcept; // step 3 (before the transport advances)
     // Steps 4–5, before a scene switch replaces the track's instrument by another: the sustain pedal a keyboard holds
     // down on `old` is lifted on it (MidiInApply.cpp).
@@ -195,6 +199,19 @@ public:
     const OutScheduler& out() const noexcept { return outSched_; }
     const AudioClock& clock() const noexcept { return clock_; }
     int inputLatency() const noexcept { return InQueue::latencyFor(clock_.periodFrames()); }
+    double syncLead() const noexcept { return syncLead_; } // frames, this period's (beginPeriod)
+    // Frames a followed MIDI clock is read ahead of the render (on top of syncLead): the device's input latency + its
+    // output lead, 0 with no device clock (tests, offline renders). followLeadApplied() is the part applied now.
+    double followLead() const noexcept { return followLead_; }
+    double followLeadApplied() const noexcept { return followLeadOn_; }
+    static constexpr double kFollowLeadSlew = 0.025; // of the frames rendered: half the steer's ±5 % range
+    // A phase error between half a tick and kCatchUpTicks that a start before the lock left (a clock picked up with
+    // the Start, a project on another tempo): steered at up to kCatchUpSteer, so no step is skipped or played
+    // twice and the clock out never doubles or drops a tick. An SPP's new position, or more off, still jumps.
+    static constexpr double kCatchUpTicks = 6.0;
+    static constexpr double kCatchUpSteer = 0.5;
+    double nudgeApplied() const noexcept { return nudgeOn_; } // quarters
+    int stopBack() const noexcept { return stopBack_; }
     int syncPort() const noexcept { return sync_ == SyncSource::UsbMidi ? usbPort_ : dinPort_; }
     MidiStats stats() const noexcept;
     // Track exchange (Engine::exchangeTracks): the scene's MIDI track settings of tracks a and b, and, when `live`,
@@ -272,6 +289,31 @@ private:
     enum class Master : std::uint8_t { Unknown, Playing, Stopped } master_ = Master::Unknown;
     bool lostHandled_ = false, bankPending_ = true, startedOnce_ = false;
     double nudgeOffset_ = 0.0;
+    double syncLead_ = 0.0; // frames: the master's delay after the render (beginPeriod)
+    // A followed MIDI clock's ticks sit at their arrival + the input latency; the unit's render is heard the device's
+    // output lead later. The followed position is read that far ahead (followLead_, set per block in processIn), so the
+    // unit is heard on the master's tick, not the input latency + output lead behind it. It is applied through
+    // followLeadOn_, which starts at 0 whenever the transport is put on a clock position (Start, Continue, SPP) and
+    // moves toward followLead_ by kFollowLeadSlew of the frames: the transport catches up by steering, never by a jump
+    // that could skip step 1's note. A transport adopted onto the ticks where it is takes the whole lead at once.
+    double followLead_ = 0.0, followLeadOn_ = 0.0;
+    // The part of the NUDGE offset applied (quarters): a start puts the transport on the clock's own position and the
+    // offset is steered in like the device's lead (a Start after a NUDGE still begins on step 1 and sends Start).
+    double nudgeOn_ = 0.0;
+    // A Start / Continue on a running clock began ahead of its tick, on the frame heard on the master's tick: the
+    // tick then only places the clock (no restart, the whole lead applied).
+    bool earlyStart_ = false;
+    // The next correction may jump: an SPP moved the clock while playing (its new position is where the unit goes).
+    bool positionJump_ = false;
+    // A start on a clock not yet locked (or on its first ticks): the phase error its lock then reveals, a few ticks at
+    // most, is steered out (kCatchUpSteer). Cleared once the transport is within half a tick of the locked clock: a
+    // later error (a lost tick, a step in the clock's phase) is jumped onto, as a counting receiver does.
+    bool catchUp_ = false;
+    double earlyBpm_ = 0.0; // the tempo of a run's first agreeing ticks, before its lock (0 = none used)
+    // The master's Stop: frames before this block's start where the render heard on it was (0 = the block start). The
+    // clock out's Stop goes there, and the port drops the ticks rendered past it that it still holds.
+    int stopBack_ = 0;
+    void startEarly() noexcept; // a pending Start / Continue whose tick is heard in this block (above)
     const BeatGrid& activeGrid() const noexcept;
     BeatGrid grid_ {}, audioGrid_ {}, linkGrid_ {};
     std::uint32_t gridSeq_ = 0, audioGridSeq_ = 0, linkGridSeq_ = 0;

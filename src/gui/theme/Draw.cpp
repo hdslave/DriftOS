@@ -64,11 +64,15 @@ void toggleLamp(DrawList& dl, const tk::Palette& p, RectF slot, bool on, std::ui
     dl.fill(slot, on ? onColour : offColour, slot.h / 2);
 }
 
-void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
+std::uint32_t plotPanelInk(const tk::Palette& p) noexcept
 {
     // Both inks fade with the screen: mix their colours and keep the panel's transition alpha.
-    const auto fill =
-        p.driftos ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
+    return p.driftos ? (p.surface1 & 0xff000000u) | (theme::mix(p.bg, p.surface1, 0.44f) & 0x00ffffffu) : p.surface1;
+}
+
+void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
+{
+    const auto fill = plotPanelInk(p);
     if (p.outlined)
         controlFace(dl, p, r, fill, radius);
     else

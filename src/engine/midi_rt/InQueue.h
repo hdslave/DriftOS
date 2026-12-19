@@ -31,8 +31,13 @@ public:
     // Once per device period: the engine frame of the period's first frame, the callback's monotonic time (0 = no
     // clock: tests and offline renders; time is then synthetic = frame · nsPerFrame), the period's frames and the
     // frames until that first frame is heard (the device's measured output delay; 0 = unknown: two periods). The
-    // anchor's lead is never under one period (a message is never due before it is produced).
-    void period(std::int64_t frame, std::int64_t timeNs, int frames, int outputLatencyFrames = 0) noexcept;
+    // anchor's lead is never under one period (a message is never due before it is produced). `extraLeadFrames` is
+    // added on top: the master path's own delay after the render (the analog filter loop on MASTER), so what the
+    // unit sends goes out when the audio it belongs to is heard. `discontinuity`: the device lost time before this
+    // period (an xrun it recovered from, under kResyncNs): re-anchored on it at once (the rate estimate is kept),
+    // instead of the loop taking most of a second to absorb the step.
+    void period(std::int64_t frame, std::int64_t timeNs, int frames, int outputLatencyFrames = 0,
+                double extraLeadFrames = 0.0, bool discontinuity = false) noexcept;
     const TimeAnchor& anchor() const noexcept { return anchor_; }
     double frameOf(std::int64_t timeNs) const noexcept
     {

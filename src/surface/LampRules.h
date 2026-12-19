@@ -20,6 +20,8 @@
 // Device-independent and allocation-free; resolve() is a few multiplies per lamp. Message thread.
 #pragma once
 
+#include "base/Limits.h"
+#include "base/TrackPalette.h"
 #include "hal/Controls.h"
 
 #include <array>
@@ -59,12 +61,10 @@ namespace lampcolour // UI-160 fixed signal colours (own values; the reference's
 inline constexpr std::uint32_t white = 0xFFFFFF, blue = 0x2050FF, red = 0xFF1E28, green = 0x28F03C, amber = 0xFFB020;
 }
 
-// The RGB LEDs of the 16 track colours (v1 ui/theme kLedColours): fully saturated and hand-spaced, in the track
-// colours' order (red → orange → yellow → green → cyan → blue → violet → pink); the screen's pastel track colours
-// wash out to near-white on the LEDs.
-inline constexpr std::array<std::uint32_t, 16> kLedColours = {
-    0xFF0000, 0xFF3000, 0xFF7000, 0xFFC000, 0x80FF00, 0x00FF00, 0x00FF50, 0x00FFB0,
-    0x00C0FF, 0x0070FF, 0x0000FF, 0x5000FF, 0xA000FF, 0xFF00FF, 0xFF0080, 0xFF80A0};
+// The RGB LEDs of the 16 PAD COLORs (base/TrackPalette.h, generated): each the hue every theme shows that colour in,
+// fully saturated (SP-16 CLASSIC's strip decoded to linear light, as the panel drives its LEDs); the screen's pastel
+// track colours would wash out to near-white on the LEDs.
+inline constexpr const auto& kLedColours = base::kTrackLedColours;
 constexpr std::uint32_t ledColour(int colourIndex) noexcept
 {
     return kLedColours[static_cast<std::size_t>(colourIndex) % kLedColours.size()];
@@ -138,6 +138,23 @@ struct PadLamp
     std::uint8_t mutedLevel = 0; // a muted pad's level (mutedPadLevel of MUTE LED BRIGHTNESS); 0 = off
 };
 LampState padLamp(LampPadMode, const PadLamp&) noexcept;
+
+// PAD TRIG FLASH: when each track was last triggered, from the engine's per-track hit counters (NoteRouter::hits: On /
+// Half from steps, MIDI, REPEAT and pads; they wrap). observe() once per lamp frame: a counter that moved since the last
+// call was hit about now. The first call, and a call whose block count went back (a new engine counts from 0), only
+// set the baseline, so neither flashes. trigMs(t) is that time while the flash runs (kFlashMs), else ≤ −1e11.
+class TrigFlashes
+{
+public:
+    void observe(std::span<const std::uint16_t, base::kTracks> hits, std::uint64_t blocks, double nowMs) noexcept;
+    double trigMs(int track, double nowMs) const noexcept;
+
+private:
+    std::array<std::uint16_t, base::kTracks> hits_ {};
+    std::array<double, base::kTracks> atMs_ {};
+    std::uint64_t blocks_ = 0;
+    bool seen_ = false;
+};
 
 // UI-153: the step keys of the shown bar on the selected track (step entry). trig per step: 0 none, 1 FULL (on),
 // 2 HALF (dim), 3 PARAM. A locked trigger breathes in the track colour. On steps without a note, motion bit k

@@ -6,6 +6,7 @@ app_module(dsp
         Asrc.cpp
         DelayLine.cpp
         Filters.cpp
+        Loudness.cpp
         Oscillator.cpp
         Ramps.cpp
         SampleBuffer.cpp

@@ -562,3 +562,134 @@ TEST_CASE("edit: closing a recorded pass keeps its saved state", "[edit]")
     REQUIRE(f.bus.redo());
     CHECK_FALSE(f.bus.dirty());
 }
+
+TEST_CASE("edit: UndoStack setMaxEntries(4) bounds undo and redo depth and keeps dirty() accurate", "[edit]")
+{
+    Fixture f;
+    f.bus.history().setMaxEntries(4);
+    f.bus.checkpoint();
+    for (int i = 1; i <= 6; ++i)
+    {
+        f.now += 2000;
+        REQUIRE(f.bus.execute(std::make_unique<edit::SetParam>(
+            params::ParamId::TrackVolume, at(0, 0), static_cast<double>(i * 10), edit::Coalesce::No)));
+    }
+    CHECK(f.bus.history().undoDepth() == 4);
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 60);
+
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(f.bus.undo());
+    CHECK_FALSE(f.bus.undo());
+    CHECK(f.bus.history().undoDepth() == 0);
+    CHECK(f.bus.history().redoDepth() == 4);
+    // The 1st and 2nd edits (10, 20) were evicted, so undoing 4 steps stops at 20.
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 20);
+    CHECK(f.bus.dirty());
+
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(f.bus.redo());
+    CHECK_FALSE(f.bus.redo());
+    CHECK(f.bus.history().undoDepth() == 4);
+    CHECK(f.bus.history().redoDepth() == 0);
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 60);
+
+    // Lowering setMaxEntries evicts oldest entries immediately.
+    f.bus.history().setMaxEntries(2);
+    CHECK(f.bus.history().undoDepth() == 2);
+    REQUIRE(f.bus.undo());
+    REQUIRE(f.bus.undo());
+    CHECK_FALSE(f.bus.undo());
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 40);
+}
+
+TEST_CASE("edit: markModified keeps dirty() true across undo of earlier edits", "[edit]")
+{
+    Fixture f;
+    f.bus.checkpoint();
+    REQUIRE_FALSE(f.bus.dirty());
+    REQUIRE(f.bus.execute(
+        std::make_unique<edit::SetParam>(params::ParamId::TrackVolume, at(0, 0), 80.0, edit::Coalesce::No)));
+    CHECK(f.bus.dirty());
+    // Simulate an out-of-band non-undoable change (e.g. live plug-in state autosave).
+    f.bus.markModified({});
+    CHECK(f.bus.dirty());
+    REQUIRE(f.bus.undo());
+    CHECK(f.bus.project().scenes[0].tracks[0].volume == 100);
+    // Undoing the volume edit must not report the project clean while markModified() is unsaved.
+    CHECK(f.bus.dirty());
+    f.bus.checkpoint();
+    CHECK_FALSE(f.bus.dirty());
+}
+
+TEST_CASE("edit: coalesced round-trip back to start drops the dead undo step and restores clean state", "[edit]")
+{
+    Fixture f;
+    f.bus.checkpoint();
+    REQUIRE_FALSE(f.bus.dirty());
+
+    f.set(ParamId::TrackVolume, at(0, 0), 115);
+    CHECK(f.bus.history().undoDepth() == 1);
+    CHECK(f.bus.dirty());
+    f.now += 200;
+    f.set(ParamId::TrackVolume, at(0, 0), 100);
+    CHECK(f.bus.history().undoDepth() == 0);
+    CHECK_FALSE(f.bus.dirty());
+
+    // After a checkpoint seals the earlier turn, returning to 100 is a new real edit and stays dirty.
+    f.set(ParamId::TrackVolume, at(0, 0), 115);
+    f.bus.checkpoint();
+    REQUIRE_FALSE(f.bus.dirty());
+    f.now += 200;
+    f.set(ParamId::TrackVolume, at(0, 0), 100);
+    CHECK(f.bus.history().undoDepth() == 2); // did NOT merge into the sealed entry
+    CHECK(f.bus.dirty());
+}
+
+TEST_CASE("edit: coalescing SetParam CommandGroup merges gesture and window groups and cancels round-trips", "[edit]")
+{
+    Fixture f;
+    f.bus.checkpoint();
+    const auto pCmd = [](ParamId id, double v) {
+        return std::make_unique<edit::SetParam>(id, at(0, 0), v, edit::Coalesce::Yes);
+    };
+    const auto batch = [&](std::uint64_t gesture, std::vector<std::unique_ptr<edit::Command>> cmds) {
+        f.bus.execute(edit::asOne(std::move(cmds), edit::Coalesce::Yes, gesture));
+    };
+
+    // Gesture-scoped multi-axis SetParam drag survives > 1 s pause and cancels on round-trip.
+    {
+        std::vector<std::unique_ptr<edit::Command>> t1;
+        t1.push_back(pCmd(ParamId::TrackVolume, 90));
+        batch(30, std::move(t1));
+        f.now += 1500;
+        std::vector<std::unique_ptr<edit::Command>> t2;
+        t2.push_back(pCmd(ParamId::TrackVolume, 80));
+        t2.push_back(pCmd(ParamId::TrackPan, 20));
+        batch(30, std::move(t2));
+    }
+    CHECK(f.bus.history().undoDepth() == 1);
+    CHECK(f.track(0, 0).volume == 80);
+    CHECK(f.track(0, 0).pan == 20);
+    {
+        std::vector<std::unique_ptr<edit::Command>> t3;
+        t3.push_back(pCmd(ParamId::TrackVolume, 100));
+        t3.push_back(pCmd(ParamId::TrackPan, 0));
+        batch(30, std::move(t3));
+    }
+    CHECK(f.bus.history().undoDepth() == 0);
+    CHECK_FALSE(f.bus.dirty());
+
+    // Window-merged gesture==0 SetParam groups with same label merge when overlapping, stay separate otherwise.
+    auto g1 = std::make_unique<edit::CommandGroup>("MASTER KEY", edit::Coalesce::Yes);
+    g1->add(pCmd(ParamId::TrackVolume, 95));
+    REQUIRE(f.bus.execute(std::move(g1)));
+    f.now += 200;
+    auto g2 = std::make_unique<edit::CommandGroup>("MASTER KEY", edit::Coalesce::Yes);
+    g2->add(pCmd(ParamId::TrackVolume, 85));
+    g2->add(pCmd(ParamId::TrackPan, 10));
+    REQUIRE(f.bus.execute(std::move(g2)));
+    CHECK(f.bus.history().undoDepth() == 1);
+    REQUIRE(f.bus.undo());
+    CHECK(f.track(0, 0).volume == 100);
+    CHECK(f.track(0, 0).pan == 0);
+}

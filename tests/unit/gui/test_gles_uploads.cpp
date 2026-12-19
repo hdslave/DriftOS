@@ -11,7 +11,9 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 namespace
@@ -169,9 +171,11 @@ TEST_CASE("GlesRenderer: a frame's vertex bytes are what its draws hand over", "
     else
         CHECK(fakegles::record().bufferBytes == 0);
 
-    frame(dl, nullptr, 0xFF445566u); // one box changes colour: still one pass over the whole list
+    frame(dl, nullptr, 0xFF445566u); // one box changes colour: only the quads that reach it are drawn again
     const auto next = rig.render(dl);
-    CHECK(next.vertexBytes == t.vertexBytes);
+    CHECK(next.vertexBytes == 2 * 4 * kVertexBytes); // the background and the box
+    if (vertexBuffers)
+        CHECK(next.vertexBytes == fakegles::record().bufferBytes);
 }
 
 TEST_CASE("GlesRenderer: client arrays count the same vertex bytes a VBO is given", "[render][gles-uploads]")
@@ -202,9 +206,12 @@ TEST_CASE("GlesRenderer: a frame with nothing to redraw hands over nothing", "[r
     CHECK(rig.surface.presents() == presents);
 }
 
-TEST_CASE("GlesRenderer: a frame that first scrolls a name allocates the scroll backing, once", "[render][gles-uploads]")
+TEST_CASE("GlesRenderer: the stored copy is made with the renderer, never by a frame", "[render][gles-uploads]")
 {
+    fakegles::record().reset();
     Rig rig;
+    CHECK(fakegles::record().texturesMade == 3); // the atlas, the shared image texture, the stored copy
+    CHECK(rig.renderer->describe().find(" stored-copy rgba8888") != std::string::npos);
     gui::DrawList dl;
     const auto scrolled = [&](int pixels)
     {
@@ -213,19 +220,124 @@ TEST_CASE("GlesRenderer: a frame that first scrolls a name allocates the scroll 
                 "An Analog Percussion rehearsal take.wav", 0, gui::TextClip {40, 250}, pixels, true);
         REQUIRE(dl.scrollingText());
     };
-    scrolled(0);
-    const auto first = rig.render(dl);
-    CHECK(first.textureAllocs == 1); // the backing texture, made without pixels
-    CHECK(first.textureAllocs == fakegles::record().texImageCalls);
-    CHECK(first.textureBytes == 0);
-    CHECK(first.vertexBytes > 0);
-    for (int step = 1; step <= 4; ++step)
+    for (int step = 0; step <= 4; ++step)
     {
         scrolled(step);
         const auto t = rig.render(dl);
         CHECK(t.textureAllocs == 0);
+        CHECK(fakegles::record().texImageCalls == 0);
         CHECK(t.vertexBytes == fakegles::record().bufferBytes);
     }
+}
+
+TEST_CASE("GlesRenderer: the log says which stored copy the window gets, or why there is none",
+          "[render][gles-uploads]")
+{
+    const auto describe = [](fakegles::Surface& surface)
+    {
+        std::string error;
+        auto renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+        INFO(error);
+        REQUIRE(renderer);
+        return renderer->describe();
+    };
+    fakegles::Surface rgb565({800, 480});
+    rgb565.table().getIntegerv = [](unsigned name, int* bits)
+    { *bits = name == 0x0D53u ? 6 : 5; }; // GL_GREEN_BITS 6, red and blue 5: a 16-bit window like the unit's
+    CHECK(describe(rgb565).find(" stored-copy rgb565") != std::string::npos);
+    fakegles::Surface small({160, 96});
+    CHECK(describe(small).find(" stored-copy off (the surface is not the canvas)") != std::string::npos);
+    fakegles::Surface incomplete({800, 480});
+    incomplete.table().checkFramebufferStatus = [](unsigned) -> unsigned { return 0x8CDD; }; // UNSUPPORTED
+    fakegles::record().reset();
+    CHECK(describe(incomplete).find(" stored-copy off (framebuffer incomplete)") != std::string::npos);
+    CHECK(fakegles::record().texturesDeleted == fakegles::record().texturesMade); // the texture went back at once
+}
+
+TEST_CASE("GlesRenderer: without a stored copy every drawn frame goes to the window whole", "[render][gles-uploads]")
+{
+    fakegles::Surface surface({800, 480});
+    surface.table().checkFramebufferStatus = [](unsigned) -> unsigned { return 0x8CDD; };
+    std::string error;
+    auto renderer = gui::makeGlesRenderer(surface, rendertest::atlas(0.625f), error);
+    REQUIRE(renderer);
+    gui::DrawList dl;
+    for (const auto box : {0xFF262B33u, 0xFF445566u, 0xFF778899u})
+    {
+        frame(dl, nullptr, box);
+        fakegles::record().reset();
+        gui::FrameTiming t;
+        REQUIRE(renderer->render(dl, t));
+        CHECK(t.damagedPixels == 800L * 480);
+        CHECK(fakegles::record().copies == 0);
+        CHECK(std::ranges::all_of(fakegles::record().framebufferAtDraw, [](unsigned fb) { return fb == 0; }));
+    }
+}
+
+TEST_CASE("GlesRenderer: a screen without scrolling names repairs what changed in the stored copy",
+          "[render][gles-uploads]")
+{
+    Rig rig;
+    gui::DrawList dl;
+    const auto intoStoredCopy = []
+    {
+        const auto& at = fakegles::record().framebufferAtDraw;
+        return ! at.empty() && std::ranges::all_of(at, [](unsigned fb) { return fb != 0; });
+    };
+    frame(dl, nullptr);
+    REQUIRE(! dl.scrollingText());
+    const auto first = rig.render(dl); // whole, into the stored copy, which is then copied to the window
+    CHECK(first.damagedPixels == 800L * 480);
+    CHECK(intoStoredCopy());
+    CHECK(fakegles::record().copies == 1);
+
+    frame(dl, nullptr, 0xFF445566u);
+    const auto box = rig.render(dl);
+    CHECK(box.damagedPixels > 0);
+    CHECK(box.damagedPixels < 800L * 480 / 40); // the 125 x 25 px box and its margin
+    CHECK(intoStoredCopy());
+    CHECK(fakegles::record().copies == 1);
+    CHECK(rig.surface.presents() == 2);
+}
+
+TEST_CASE("GlesRenderer: whole frames go through the stored copy too; after frames without it, the next is whole",
+          "[render][gles-uploads]")
+{
+    Rig rig;
+    gui::DrawList dl;
+    const auto into = [](bool storedCopy)
+    {
+        const auto& at = fakegles::record().framebufferAtDraw;
+        return ! at.empty() && std::ranges::all_of(at, [&](unsigned fb) { return (fb != 0) == storedCopy; });
+    };
+    frame(dl, nullptr);
+    for (int i = 0; i < 3; ++i) // whole frames in a row: each into the stored copy, then copied
+    {
+        rig.renderer->invalidate();
+        CHECK(rig.render(dl).damagedPixels == 800L * 480);
+        CHECK(into(true));
+        CHECK(fakegles::record().copies == 1);
+    }
+    frame(dl, nullptr, 0xFF445566u);
+    CHECK(rig.render(dl).damagedPixels < 800L * 480 / 40);
+    CHECK(into(true));
+
+    rig.renderer->setDamageTracking(false); // every frame whole, straight to the window: the stored copy falls behind
+    for (const auto box : {0xFF778899u, 0xFF262B33u})
+    {
+        frame(dl, nullptr, box);
+        CHECK(rig.render(dl).damagedPixels == 800L * 480);
+        CHECK(into(false));
+        CHECK(fakegles::record().copies == 0);
+    }
+    rig.renderer->setDamageTracking(true);
+    frame(dl, nullptr, 0xFF445566u); // a partial change, but the stored copy is stale: drawn whole first
+    CHECK(rig.render(dl).damagedPixels == 800L * 480);
+    CHECK(into(true));
+    CHECK(fakegles::record().copies == 1);
+    frame(dl, nullptr, 0xFF778899u); // current again: repaired
+    CHECK(rig.render(dl).damagedPixels < 800L * 480 / 40);
+    CHECK(into(true));
 }
 
 TEST_CASE("GlesRenderer: persistent images keep textures of their own, uploaded once", "[render][gles-uploads]")
@@ -278,6 +390,7 @@ TEST_CASE("GlesRenderer: past eight persistent images, the least recently drawn 
           "[render][gles-uploads]")
 {
     Rig rig;
+    rig.renderer->setDamageTracking(false); // whole frames: every image of a frame is drawn, in order
     std::vector<Art> art;
     art.reserve(9);
     for (std::uint32_t i = 0; i < 9; ++i)
@@ -321,7 +434,7 @@ TEST_CASE("GlesRenderer: deleting the renderer deletes every texture it made", "
         artFrame(dl, {&flare.image, &c.image, &wash.image});
         gui::FrameTiming t;
         REQUIRE(renderer->render(dl, t));
-        CHECK(fakegles::record().texturesMade == 4); // the atlas, the shared image texture, two persistent ones
+        CHECK(fakegles::record().texturesMade == 5); // the atlas, the shared texture, the stored copy, two of art
     }
     CHECK(fakegles::record().texturesDeleted == fakegles::record().texturesMade);
 }

@@ -262,8 +262,9 @@ void LiveSampler::schedule(const BlockContext& ctx, int frame, std::int64_t head
                            notes::NoteRouter* router, CaptureStatus* status, double gridPpq, double forwardBpm) noexcept
 {
     rememberTempo(ctx, head);
-    // PLAY ends the place in the bars of a loop that played on (a STOP that cut no loops, a pause, a restart: Stop then
-    // Start in one block): it starts again on the first boundary. A STOP that cuts loops sent it to wait already.
+    // PLAY ends the place in the bars of a loop that played on (a STOP that cut no loops, a MIDI Stop's pause, a
+    // restart: Stop then Start in one block): it starts again on the first boundary. A STOP that cuts loops and the
+    // PLAY key's pause sent it to wait already.
     if (ctx.startedThisBlock && state_ == LiveState::Looping)
         stopPlayback();
     if (capturingOverdub() && (! ctx.playing || ctx.stoppedThisBlock))
@@ -480,6 +481,7 @@ void LiveSampler::startLoop(const BlockContext& ctx, int frame, std::int64_t hea
     e.source = notes::NoteSource::Sequencer;
     e.frame = static_cast<std::uint8_t>(frame);
     e.locks = &locks_;
+    e.loopRestart = true; // the same take goes on: a 2000 envelope continues from its level, as DriftOS's does
     if (! router->push(e))
         return;
     replaceOnWrap_ = false;

@@ -9,6 +9,7 @@
 #include "app/EngineHost.h"
 #include "app/PluginHost.h"
 #include "app/UiRouter.h"
+#include "base/rt/RealtimeContract.h"
 #include "app/views/track/TrackShared.h"
 #include "base/os/Paths.h"
 #include "base/os/Process.h"
@@ -424,6 +425,61 @@ TEST_CASE("plugin presets: a user preset keeps a queued turn; other tracks and p
         CHECK(live(*host).value(sp16example::Release) == 2500.0);
         fs::remove_all(other.dir);
     }
+}
+
+TEST_CASE("plugin presets: the list stays bound across a load and a second preset loads before the first settles",
+          "[app][plugin][presets]")
+{
+    // The browser re-lists the slot right after each load and, when the selector moves again before the audio
+    // thread let the old instance go, loads the next preset on the slot mid-replacement. The slot is still the
+    // plug-in it was; the list must not empty and the new preset must replace the fresh instance waiting.
+    Rig rig;
+    auto host = rig.host();
+    Page page(*rig.bus, *host);
+    makePlugin(*rig.bus, rig.engine, 0, kSynth);
+    host->frame(0, 0, -1);
+    // The audio thread is rendering the instance: it only lets go at its next block, so the load stays Detaching.
+    auto* old = host->tracks().node(0, 0);
+    REQUIRE(old != nullptr);
+    {
+        const engine::BlockContext block{};
+        std::array<float, engine::kBlockFrames> left {}, right {};
+        base::rt::ScopedRealtimeThread audio;
+        engine::notes::NoteEvent note {};
+        note.kind = engine::notes::NoteKind::On;
+        note.key = 60;
+        note.velocity = 100;
+        old->instance().pushNote(note);
+        REQUIRE(old->instance().process(block, nullptr, nullptr, left.data(), right.data()));
+    }
+    std::uint64_t token = 0;
+    auto items = listOf(page.source(), token);
+    const int pad = indexOf(items, "Soft Pad"), lead = indexOf(items, "Bright Lead");
+    REQUIRE(pad >= 0);
+    REQUIRE(lead >= 0);
+    std::string why;
+    REQUIRE(page.source().load(token, static_cast<std::size_t>(pad), why));
+    CHECK_FALSE(host->tracks().live(0, 0)); // the old instance is still coming down
+    // The next refresh lists the same plug-in's presets again, with the loaded one current.
+    std::uint64_t again = 0;
+    items = listOf(page.source(), again);
+    REQUIRE(items.size() == 3);
+    CHECK(items[static_cast<std::size_t>(pad)].current);
+    // The selector moves on before the swap settled: the next load replaces the waiting instance.
+    REQUIRE(page.source().load(again, static_cast<std::size_t>(lead), why));
+    CHECK(rig.slot().preset == "plugin:lead");
+    CHECK(rig.bus->undoLabel() == "LOAD PRESET");
+    std::uint32_t now = 0;
+    settle(rig, *host, now);
+    REQUIRE(host->tracks().live(0, 0));
+    CHECK(host->tracks().ref(0, 0)->presetRef == "plugin:lead");
+    CHECK(live(*host).value(sp16example::Cutoff) == 9000.0); // Bright Lead, not Soft Pad
+    // The list still follows the slot after it settles.
+    std::uint64_t settled = 0;
+    items = listOf(page.source(), settled);
+    CHECK(items[static_cast<std::size_t>(lead)].current);
+    CHECK_FALSE(items[static_cast<std::size_t>(pad)].current);
+    fs::remove_all(rig.dir);
 }
 
 TEST_CASE("plugin presets: INIT gives the parameters' defaults as one undo step", "[app][plugin][presets][init]")

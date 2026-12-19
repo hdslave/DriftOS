@@ -9,7 +9,8 @@
 //                   takes the BAR keys.
 //   4. surface      pads and pad-mode keys → PadModes; SCENE / PATTERN / step / BAR keys → StepKeys; PLAY / STOP /
 //                   REC, TAP, NUDGE, ERASE, UNDO / REDO, the touch strip (MODE, HOLD, the strip), MAIN VOLUME →
-//                   domain::Performer; the ANALOG FILTER section (ACTIVE and its pots) → analogFilter;
+//                   domain::Performer (PLAY pressed while the same device holds STOP: GATE PLAY until that PLAY's
+//                   release); the ANALOG FILTER section (ACTIVE and its pots) → analogFilter;
 //                   the knob encoders are accelerated
 //                   (Encoders, the hardware panel's only) and passed on with the scaled detents
 //   5. shell        everything else (navigation, BACK / HOME, the rotary, touch, jump keys) → ShellPort::forward
@@ -33,6 +34,7 @@
 #include "surface/StepKeys.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -48,6 +50,7 @@ struct SurfaceOptions
     domain::PadFeel feel {};
     double modeHoldMs = 0;  // PAD MODE SELECT RESPONSE: 0 IMMEDIATELY, 1000 OVER 1sec
     bool silentTrack = false; // TRACK MODE: false STANDARD, true SILENT (surface::PadModes::setSilentTrack)
+    bool shiftPick = false;   // TRACK MODE SHIFT+PAD: SHIFT + pad in TRACK mode selects that track, silently
     int preCountBars = 0;   // PRE-COUNT
     bool stopCutsAll = false; // FIRST PRESS CUTS ALL: the first STOP press is the hard stop (domain::Performer)
     LampBrightness brightness = LampBrightness::Normal;
@@ -55,6 +58,8 @@ struct SurfaceOptions
     std::uint8_t mutedPadLevel = 0;
     base::SequenceFollow sequenceFollow = base::SequenceFollow::Auto;
     bool motionStepLeds = false; // MOTION STEP LEDS: dim white for motion on steps without a note
+    bool sliceTrackColour = false; // SLICE PAD COLOR TRACK COLOR: SLICE mode's pads in the track colour, not per slice
+    bool trigFlash = false; // PAD TRIG FLASH ON: a track's pad flashes on every trigger (steps, MIDI), not only a press
     bool accelerate = true; // knob acceleration on the hardware panel's encoders
     int stripApplyTo = 0;   // STRIP ACTS ON (model::ribbon::ApplyTo: HELD PADS, SELECTED TRACK, ALL TRACKS)
     int stripRepeatZones = 0; // REPEAT ZONES (model::ribbon::RepeatZones), for the panel lamps
@@ -72,6 +77,12 @@ struct LampFeed
     int scaleScene = -1, scaleTrack = -1;
     std::array<std::optional<double>, base::kPads> scaleHitMs {};
     std::array<std::optional<int>, base::kPads> sliceColours {}; // empty pads have no slice
+    // Each track's newest trigger from the engine (any source; ≤ −1e11 = none): PAD TRIG FLASH's flash start.
+    std::array<double, base::kTracks> trackTrigMs = [] {
+        std::array<double, base::kTracks> a {};
+        a.fill(-1e12);
+        return a;
+    }();
     std::optional<std::uint8_t> scratchStripLeds {};
     bool usbMounted = false;
     bool usbBusy = false;
@@ -81,6 +92,8 @@ class InputRouter
 {
 public:
     static constexpr double kStripEditorHoldMs = 500.0; // hold strip MODE without cycling the bank
+    // A MODE hold ends by itself this long after its press or its last quick mapping (a release lost with its port).
+    static constexpr double kStripMapIdleMs = 10000.0;
     static constexpr double kSafeEjectHoldMs = 2000.0;    // USB STOP held (BM)
     static constexpr double kBootmenuExitHoldMs = 1500.0; // SHIFT + USB STOP held (livesp16)
     static constexpr double kBackExitHoldMs = 2000.0;     // SHIFT + BACK
@@ -101,6 +114,16 @@ public:
     // The analog filter's controls (ACTIVE, DRIVE, LP CUTOFF, RESONANCE, HP CUTOFF): the app writes the afs.* values.
     std::function<void(const hal::ControlEvent&)> analogFilter;
 
+    // Hold strip MODE and move a control: the app maps that control to the strip (STRIP QUICK MAP). Armed while a
+    // plain MODE press is down (not SHIFT + MODE). stripMapHold() changes with every press, so the app can tell holds
+    // apart. stripMapUsed(): something was mapped or removed, so the release neither cycles the mode nor opens the
+    // editor, and the hold's idle time starts again.
+    bool stripMapArmed() const noexcept { return stripModeSource_.has_value() && ! stripModeShift_; }
+    std::uint32_t stripMapHold() const noexcept { return stripModeHold_; }
+    void stripMapUsed() noexcept;
+    // The hold passed kStripEditorHoldMs: the app shows how to map, and that letting go opens the editor.
+    std::function<void()> stripMapHint;
+
     bool shift() const noexcept { return shift_; }
     const PadModes& pads() const noexcept { return pads_; }
     const StepKeys& steps() const noexcept { return steps_; }
@@ -111,6 +134,7 @@ private:
     void updateSilence();
     void endTrackMode(); // the screen has no TRACK mode (kNoTrackMode)
     void checkStripMode(double nowMs);
+    void endStripMode();
     void finishBack(double nowMs);
     bool chord(const Chord& ch, const hal::ControlEvent& e, double nowMs);
     void knob(const hal::ControlEvent& e, double nowMs);
@@ -127,7 +151,16 @@ private:
     bool shift_ = false;
     bool direct_ = false;
     std::optional<std::uint8_t> stripModeSource_;
-    double stripModeDueMs_ = -1; // pending tap until the hold opens the editor
+    // GATE PLAY: the devices holding STOP, and the one whose PLAY press started the gate (its release ends it).
+    std::bitset<256> stopHeld_;
+    std::optional<std::uint8_t> gateSource_;
+    double stripModeDueMs_ = -1;   // a release before this is a tap (cycles the mode); −1 = no plain press down
+    double stripModeIdleMs_ = -1;  // the hold ends by itself here (kStripMapIdleMs)
+    bool stripModeLong_ = false;   // the hold passed kStripEditorHoldMs: its release opens the editor
+    bool stripModeMapped_ = false; // a control was mapped during the hold: its release does nothing more
+    bool stripModeShift_ = false;  // SHIFT + MODE (SCRATCH): no quick map, no cycle, no editor
+    std::uint32_t stripModeHold_ = 0;
+    double nowMs_ = 0;
     double usbStopDownMs_ = -1; // USB STOP held since, −1 = up
     bool ejected_ = false;
     double bootmenuExitDownMs_ = -1; // SHIFT + USB STOP held since, −1 = up

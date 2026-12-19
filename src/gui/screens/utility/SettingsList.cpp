@@ -128,8 +128,12 @@ constexpr RowSpec kStopButton[] = {
     {kValue, "FIRST PRESS CUTS REPEAT", "transport.stopCutsRepeat"},
     {kValue, "FIRST PRESS CUTS ALL", "transport.stopCutsAll"},
 };
+// SOUND: the project's 2000 MODE (project.mode2000, saved with the project).
+constexpr RowSpec kSound[] = {
+    {kValue, "2000 MODE", "project.mode2000"},
+};
 constexpr SectionSpec kPlayback[] = {
-    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}};
+    {"SEQUENCE", kSequence}, {"METRONOME", kMetronome}, {"STOP BUTTON", kStopButton}, {"SOUND", kSound}};
 
 constexpr RowSpec kSyncRows[] = {
     {kValue, "SYNC SOURCE SELECT", "settings.syncSource"},
@@ -183,10 +187,12 @@ constexpr RowSpec kPadRows[] = {
     {kValue, "THRESHOLD", "pads.threshold"},
     {kValue, "SENSITIVITY", "pads.sensitivity"},
     {kValue, "MODE SELECT RESPONSE", "pads.modeSelectResponse"},
-    {kValue, "TRACK MODE", "pads.trackMode"}, // own: STANDARD, or SILENT (the pads only select in TRACK mode)
+    {kValue, "TRACK MODE", "pads.trackMode"}, // own: STANDARD, SILENT or SHIFT+PAD (the pads select in TRACK mode)
     {kValue, "PAD/BUTTON BRIGHTNESS", "lamps.brightness"},
     {kValue, "MUTE LED BRIGHTNESS", "lamps.mutedBrightness"}, // own: how bright a muted pad stays (OFF = dark)
     {kValue, "MOTION STEP LEDS", "lamps.motionSteps"},
+    {kValue, "SLICE PAD COLOR", "lamps.slicePadColour"}, // own: PER SLICE or every SLICE pad in the track colour
+    {kValue, "PAD TRIG FLASH", "lamps.trigFlash"}, // own: steps and MIDI notes flash a track's pad too
     {kAction, "AFTERTOUCH SETTING", {}, "utility.aftertouch"},
 };
 constexpr RowSpec kStripRows[] = {
@@ -199,6 +205,7 @@ constexpr RowSpec kStripRows[] = {
     {kValue, "REPEAT PRIORITY", "ribbon.repeatPriority"},
     {kValue, "REPEAT VELOCITY", "ribbon.repeatVelocity"}, // own: PRESSURE / FIXED
     {kValue, "SCRATCH LAW", "ribbon.scratchLaw"},
+    {kValue, "USER2 XY FX", "ribbon.user2Xy"}, // own: USER2 plays the current XY FX
 };
 // Own design (model/AftertouchLaw.h): how pad pressure feels; RELEASE is the project's (saved with it).
 constexpr RowSpec kAftertouchFeelRows[] = {
@@ -223,6 +230,7 @@ constexpr RowSpec kDisplayRows[] = {
     {kValue, "CPU TEMP", "ui.showCpuTemp", {}, "needs:temperature"}, // v2: where the platform reads a temperature
     {kValue, "WAVEFORM STYLE", "ui.waveStyle"},
     {kValue, "ANIMATED FX ICONS", "ui.fxIconAnim"},
+    {kValue, "TRACK TRIG FLASH", "ui.trackTrigFlash"}, // own: OFF keeps the track tiles still on a trigger
     {kValue, "SCROLL NAMES", "ui.scrollNames"},
     {kValue, "TOUCH BUTTON RESPONSE", "ui.touchRelease"},
     {kAction, "TOUCH PANEL CALIBRATION", {}, "utility.touchCalibration", "needs:touchCalibration"},
@@ -237,7 +245,6 @@ constexpr RowSpec kSystemRows[] = {
     {kAction, "FILES", {}, "action:system.files", "needs:files"},
     {kValue, "TRASH AUTO-EMPTY", "files.trashAutoEmpty", {}, "needs:files"},
     {kAction, "KEYBOARD MAP", {}, "utility.keyboardMap", "needs:keyboard"},
-    {kValue, "SIXTEEN EXTENSIONS", "ext.enabled"}, // lint-ok: v1's preference key of SIXTEEN EXTENSIONS
     {kAction, "EXIT TO BOOTMENU", {}, "action:system.exitBootmenu", "needs:bootmenu"},
 };
 constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
@@ -246,8 +253,6 @@ constexpr SectionSpec kSystem[] = {{{}, kSystemRows}};
 constexpr RowSpec kInformation[] = {{kInfo, "Version No.", {}, {}, "version"},
                                    {kInfo, "DISK SPACE", {}, {}, "diskSpace"}};
 constexpr SectionSpec kInfoPage[] = {{{}, kInformation}};
-// The extension sections (EXTENSIONS, MIDI LEARN, v1 ext/ExtSettings.cpp) carry the feature flag ext.enabled, off by
-// default: with SIXTEEN EXTENSIONS off they are empty and not shown (v1's plain UTILITY), so they are not listed here.
 
 constexpr RowSpec kAllPorts[] = {
     {kValue, "CLOCK LOSS", "midi.clockLoss"},
@@ -286,6 +291,9 @@ constexpr SectionSpec kInternalSection {"SP-16 AUDIO (AFTER RELAUNCH)", kInterna
 constexpr RowSpec kDriftNet[] = {
     {kValue, "DriftNet 16 TRACKS", "driftnet.mode"},
     {kInfo, "DESTINATION", {}, {}, "driftnet.status"},
+    {kValue, "STEREO BUSES", "driftnet.buses"},
+    {kValue, "STEREO TRACKS", "driftnet.stereo"},
+    {kValue, "NETWORK MASTER", "driftnet.master"},
     {kValue, "MAC IP 1", "driftnet.ip1"},
     {kValue, "MAC IP 2", "driftnet.ip2"},
     {kValue, "MAC IP 3", "driftnet.ip3"},
@@ -354,8 +362,8 @@ int legalPortMode(int port, int mode) noexcept // v1 core::midi::legalPortMode
 bool projectStored(std::string_view key) noexcept
 {
     return startsWith(key, "midi.in.") || startsWith(key, "midi.out.") || startsWith(key, "project.patternQuantize") ||
-           startsWith(key, "project.padStartsSequence") || startsWith(key, "ribbon.pitch") ||
-           startsWith(key, "ribbon.atRelease");
+           startsWith(key, "project.padStartsSequence") || startsWith(key, "project.mode2000") ||
+           startsWith(key, "ribbon.pitch") || startsWith(key, "ribbon.atRelease");
 }
 
 // ---- rows -----------------------------------------------------------------------------------------------------------
@@ -875,6 +883,11 @@ public:
         editCancel();
         return ! target.empty();
     }
+    void cancelInlineEdit() override
+    {
+        if (editing_)
+            editCancel();
+    }
 
 private:
     const UtilityView* view() const { return host_ != nullptr ? host_->viewAs<UtilityView>(kUtilityView) : nullptr; }
@@ -1258,9 +1271,12 @@ private:
         {
             const int last = static_cast<int>(std::size(kPitchOptions)) - 1;
             const int o = std::clamp(static_cast<int>(std::lround(v)), 0, last);
-            const float cents = static_cast<float>(kPitchOptions[o] * 100);
-            values().set("ribbon.pitchTop", 0, cents);
-            values().set("ribbon.pitchBottom", 0, -cents);
+            const int cents = kPitchOptions[o] * 100;
+            if (! host_->command({"ribbon.pitchRange", -cents, cents}))
+            {
+                values().set("ribbon.pitchTop", 0, static_cast<float>(cents));
+                values().set("ribbon.pitchBottom", 0, static_cast<float>(-cents));
+            }
             return;
         }
         case Binding::Store::Param:

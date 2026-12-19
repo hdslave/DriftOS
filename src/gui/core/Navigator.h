@@ -1,6 +1,6 @@
-// The screen graph walker (v1 ui/shell/Router.h; UID-206/300): HOME is the root, BACK goes to the parent, the
-// breadcrumb is the parent chain's titles; focus is remembered per screen (UI-009). Popup ids are handed to the
-// presenter (the shell's popup stack).
+// The screen graph walker (UID-206/300): HOME is the root, the breadcrumb follows the static ScreenSpec::parent chain,
+// and BACK walks a bounded visit history (falling back to static parent when empty); focus is remembered per screen
+// (UI-009). Popup ids are handed to the presenter (the shell's popup stack).
 #pragma once
 
 #include "gui/core/ScreenSpec.h"
@@ -26,17 +26,25 @@ class Navigator
 {
 public:
     static constexpr std::size_t kMaxDepth = 8;
+    static constexpr std::size_t kMaxHistory = 24;
     static constexpr std::string_view kRoot = "home";
 
     explicit Navigator(const ScreenRegistry& screens);
     void setPresenter(PopupPresenter* p) noexcept { presenter_ = p; }
 
-    bool open(std::string_view screenId, bool returnToCurrent = false); // false: unknown screen (and not a popup the presenter knows)
-    void back();                          // closes the top popup first, then one level up
+    bool open(std::string_view screenId, int returnTrack = 0); // false: unknown screen (and not a popup the presenter knows)
+    void back();                          // closes the top popup first, then steps back in history (or static parent)
     void home();
 
     const ScreenSpec& current() const;
-    bool hasCaller() const noexcept { return caller_ != nullptr; }
+    const ScreenSpec* backTarget() const noexcept;
+    bool canBack() const noexcept { return backTarget() != nullptr; }
+    bool hasNonHomeBack() const noexcept
+    {
+        const auto* t = backTarget();
+        return t != nullptr && t->id != kRoot;
+    }
+    int lastReturnTrack() const noexcept { return lastReturnTrack_; }
     bool hasCurrent() const noexcept { return current_ != nullptr; }
     std::span<const std::string_view> breadcrumb() const noexcept { return {titles_.data(), depth_}; }
     std::span<const std::string_view> path() const noexcept { return {ids_.data(), depth_}; }
@@ -48,14 +56,22 @@ public:
     int lastDirection() const noexcept { return direction_; }   // +1 deeper, −1 back up, 0 home / jump
 
 private:
-    void setCurrent(const ScreenSpec*, int direction);
+    struct HistoryEntry
+    {
+        const ScreenSpec* screen = nullptr;
+        int returnTrack = 0; // 0 = keep current track, 1..16 = restore track on BACK
+    };
 
+    void setCurrent(const ScreenSpec*, int direction);
     const ScreenSpec* parentOf(const ScreenSpec*) const;
-    const ScreenSpec* caller_ = nullptr;
-    const ScreenSpec* called_ = nullptr;
+
     const ScreenRegistry& screens_;
     PopupPresenter* presenter_ = nullptr;
     const ScreenSpec* current_ = nullptr;
+    const ScreenSpec* returnFromHome_ = nullptr; // set only by home(), cleared on open() or BACK-to-HOME
+    std::array<HistoryEntry, kMaxHistory> history_ {};
+    std::size_t historyCount_ = 0;
+    int lastReturnTrack_ = 0;
     std::array<std::string_view, kMaxDepth> titles_ {}, ids_ {};
     std::size_t depth_ = 0;
     struct Memory

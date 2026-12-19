@@ -149,6 +149,38 @@ TEST_CASE("bridge.msgs: applied at the next block, in post order, within the bud
     CHECK(e->transport().playing());
 }
 
+TEST_CASE("bridge.stats: the block of the longest drain", "[engine][bridge]")
+{
+    auto e = makeEngine();
+    // A drain that spins in one chosen block: 2 ms in block 3 (not timed), 2 ms in block 7, then 0.2 ms in block 12.
+    static std::uint64_t slowAt = 3;
+    static std::int64_t spinNs = 2'000'000;
+    e->setDrainHook(
+        [](void*, Engine& engine) noexcept
+        {
+            if (engine.blocks() != slowAt)
+                return;
+            const auto start = base::os::monotonicNs();
+            while (base::os::monotonicNs() - start < spinNs)
+            {
+            }
+        },
+        nullptr);
+    CHECK(e->dspTiming().slowestDrainNs == -1);
+    runBlocks(*e, 5);
+    CHECK(e->dspTiming().slowestDrainNs == -1); // not timed: not recorded
+    CHECK(e->dspTiming().slowestDrainAtBlock == 0);
+    slowAt = 7;
+    e->setDspTiming(true);
+    runBlocks(*e, 5); // blocks 5 to 9
+    CHECK(e->dspTiming().slowestDrainAtBlock == 7);
+    CHECK(e->dspTiming().slowestDrainNs >= 2'000'000);
+    slowAt = 12;
+    spinNs = 200'000;
+    runBlocks(*e, 5); // blocks 10 to 14: a shorter one later leaves block 7
+    CHECK(e->dspTiming().slowestDrainAtBlock == 7);
+}
+
 TEST_CASE("bridge.stats: the most messages in one block, the blocks at the limit, the drain's time",
           "[engine][bridge]")
 {
@@ -487,4 +519,47 @@ TEST_CASE("bridge.notes: live notes through the MPSC queue", "[engine][bridge]")
     REQUIRE(b.postNote(n));
     runBlocks(*e, 1);
     CHECK(e->router().hits(3) != before);
+}
+
+// PAD TRIG FLASH: the UI feed carries every track's hit counter, so the panel can flash a track's pad for a step or a
+// MIDI note as well as a press.
+TEST_CASE("bridge.notes: the UI feed publishes each track's hit counter", "[engine][bridge][trig-flash]")
+{
+    auto e = makeEngine();
+    EngineBridge b(*e);
+    runBlocks(*e, 8);
+    const auto before = e->uiFeed().trackHits;
+    engine::notes::LiveNote n;
+    n.pad = 5;
+    n.track = 5;
+    n.velocity = 100;
+    REQUIRE(b.postNote(n));
+    runBlocks(*e, 8);
+    const auto after = e->uiFeed().trackHits;
+    CHECK(after[5] == e->router().hits(5));
+    CHECK(after[5] != before[5]);
+    for (int t = 0; t < base::kTracks; ++t)
+        if (t != 5)
+            CHECK(after[static_cast<std::size_t>(t)] == before[static_cast<std::size_t>(t)]);
+}
+
+TEST_CASE("bridge: 2000 MODE switches every SAMPLE track to linear interpolation and the 2000 envelope, and back",
+          "[bridge][mode2000]")
+{
+    using engine::voice::InterpolatorKind;
+    auto e = makeEngine();
+    const auto all = [&](InterpolatorKind kind) {
+        for (int t = 0; t < base::kTracks; ++t)
+            if (e->sources().sample(t).voice().quality() != kind)
+                return false;
+        return true;
+    };
+    CHECK(all(InterpolatorKind::Hermite4));
+    CHECK_FALSE(e->sources().envelopes().mode2000());
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::ProjectMode2000, base::Scope::project(), 1.0f));
+    CHECK(all(InterpolatorKind::Linear));
+    CHECK(e->sources().envelopes().mode2000()); // and the 2000 amp envelope
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::ProjectMode2000, base::Scope::project(), 0.0f));
+    CHECK(all(InterpolatorKind::Hermite4));
+    CHECK_FALSE(e->sources().envelopes().mode2000());
 }

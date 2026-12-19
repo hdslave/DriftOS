@@ -6,6 +6,7 @@
 
 #include "base/os/Time.h"
 #include "domain/FxEdits.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "hal/Platform.h"
 #include "model/Project.h"
 #include "plugin/clap/PluginScreen.h"
@@ -147,7 +148,7 @@ std::uint8_t shiftFallback(const std::array<std::string_view, 6>& columns,
 bool PluginFx::usesPanelKnobs(int slot) const
 {
     return editorOf(slot, sh_.scene(), sh_.track()) &&
-           (sh_.ctx.host == nullptr || sh_.ctx.host->current().id != "track.rack");
+           (sh_.ctx.host == nullptr || ! gui::screens::isDeviceChain(sh_.ctx.host->current().id));
 }
 
 std::uint8_t PluginFx::columns(int slot, std::string_view mixKey, std::array<std::string_view, 6>& out,
@@ -530,14 +531,13 @@ void PluginFx::frame(double now)
     if (editor_.scene < 0 && padGesture_.target.slot < 0)
         return;
     auto* host = sh_.ctx.host;
-    const bool padPage = host && host->current().id == "track.rack.xy";
+    const bool padPage = host && gui::screens::isDeviceXy(host->current().id);
     if (padGesture_.target.slot >= 0 && (touchInterrupted(padGesture_.origin) || ! xyInstance(padGesture_.target)))
         endPadGesture();
     if (editor_.scene < 0)
         return;
     const auto slot = static_cast<base::FxSlot>(editor_.slot);
-    const bool rackEditor = host && (host->current().id == "track.rack" || host->current().id == "track.rack.editor" || padPage) &&
-                            host->state().rackSlot == slot;
+    const bool rackEditor = host && gui::screens::showsRackSlot(host->current().id) && host->state().rackSlot == slot;
     if ((host != nullptr && ! rackEditor && host->current().id != base::effectSlotPage(slot)) ||
         editor_.scene != sh_.scene() ||
         (base::insertFxUnit(static_cast<base::FxSlot>(editor_.slot)) >= 0 && editor_.track != sh_.track()))

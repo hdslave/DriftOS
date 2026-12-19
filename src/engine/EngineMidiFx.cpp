@@ -44,7 +44,9 @@ void Engine::beginTouchArp() noexcept
     const auto type = router_.settings(scene, t).type;
     const bool plugin = type == notes::TrackType::Plugin;
     const bool armed = ribbon_.arpArmed();
-    const bool enabled = armed && takesNotes(type) && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() &&
+    // USER2 XY FX takes the strip in USER2 (EngineBridge sends it every strip message), so USER2's arp never plays.
+    const bool user2Xy = ribbon_.user2Xy() && ribbon_.mode() == mod::Ribbon::Mode::User2;
+    const bool enabled = armed && takesNotes(type) && ! xfader_.stripEnabled() && ! xyFx_.stripEnabled() && ! user2Xy &&
                          (mixer_.audibleMask() & (1u << t)) != 0 && ! midi_.syncLost();
     const bool changed = touchArp_.enabled() && (! enabled || ! touchArp_.matches(scene, t, plugin));
     // Only a phrase the arp plays is cut. On a track it does not play (SAMPLE, muted, the strip taken by XFADER or

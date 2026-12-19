@@ -337,6 +337,211 @@ TEST_CASE("STOP: PLAY during the count-in cancels it without cutting loops", "[s
     CHECK(r.peak(1) > 0.01f);
 }
 
+TEST_CASE("PLAY: a pause fades loops whatever FIRST PRESS CUTS LOOPS says; after CONTINUE they stay silent until a "
+          "new hit; one-shots ring on",
+          "[stop-tails]")
+{
+    const bool cutsLoops = GENERATE(true, false);
+    CAPTURE(cutsLoops);
+    StopRig r;
+    REQUIRE(r.bridge.control(engine::bridge::ControlId::StopCutsLoops, 0.0f, cutsLoops));
+    r.settle();
+    REQUIRE(r.engine->stopCutsLoops() == cutsLoops);
+    r.playAll();
+
+    r.perf.play(); // pause
+    r.settle();
+    REQUIRE(r.perf.transport() == TransportState::Paused);
+    REQUIRE(r.engine->transport().state() == engine::transport::State::Paused);
+    CHECK(r.peak(0) > 0.01f); // the one-shots ring on
+    CHECK(r.peak(2) > 0.01f);
+    CHECK(r.peak(1) == 0.0f); // the loop faded
+
+    r.perf.play(); // CONTINUE: the loop does not come back by itself
+    r.settle(64);
+    REQUIRE(r.engine->transport().state() == engine::transport::State::Playing);
+    CHECK(r.peak(1) == 0.0f);
+
+    REQUIRE(r.perf.padPress(1, 100) > 0); // a new hit of its TOGGLE pad starts it (the toggle was forgotten)
+    r.perf.padRelease(1);
+    r.settle();
+    CHECK(r.peak(1) > 0.01f);
+}
+
+TEST_CASE("PLAY: a sequenced loop paused mid-pattern waits for its step after CONTINUE", "[stop-tails]")
+{
+    StopRig r;
+    auto playback = r.engine->playback(0, 0); // track 1's step-1 sample, looping
+    playback.region.length = 256;
+    playback.region.loop = true;
+    r.engine->setPlayback(0, 0, playback);
+    r.perf.play();
+    r.settle(64);
+    REQUIRE(r.peak(0) > 0.01f);
+    r.perf.play(); // pause, well before the pattern's end (16 steps: 2 s at 120 BPM)
+    r.settle();
+    CHECK(r.peak(0) == 0.0f);
+    const double paused = r.engine->transport().ppq();
+    REQUIRE(paused > 0.0);
+    REQUIRE(paused < 2.0);
+    r.perf.play();
+    r.settle(64);
+    CHECK(r.peak(0) == 0.0f);
+    // On to step 1 of the next pass: (4 − paused) quarters at 120 BPM = 22,050 frames a quarter.
+    const auto blocks = static_cast<int>((4.0 - r.engine->transport().ppq()) * 22050.0 / engine::kBlockFrames) + 8;
+    r.settle(blocks);
+    REQUIRE(r.engine->transport().ppq() > 4.0);
+    CHECK(r.peak(0) > 0.01f);
+}
+
+TEST_CASE("PLAY: a plain pause (a MIDI Stop's Stop(0), Pause(0)) leaves loops playing", "[stop-tails]")
+{
+    const double plain = GENERATE(0.0, 1.0);
+    CAPTURE(plain);
+    StopRig r;
+    r.playAll();
+    if (plain == 0.0)
+        REQUIRE(r.bridge.transport(engine::TransportCmd::Stop, 0.0));
+    else
+        REQUIRE(r.bridge.transport(engine::TransportCmd::Pause, 0.0));
+    r.settle();
+    REQUIRE(r.engine->transport().state() == engine::transport::State::Paused);
+    CHECK(r.peak(1) > 0.01f);
+}
+
+TEST_CASE("GATE PLAY: from stop it plays from step 1 with no count-in until its end, which cuts every voice at once",
+          "[gate-play]")
+{
+    const bool cutsAll = GENERATE(false, true); // FIRST PRESS CUTS ALL changes nothing: the cue always ends sharply
+    CAPTURE(cutsAll);
+    StopRig r;
+    r.perf.setStopCutsAll(cutsAll);
+    r.perf.setPreCountBars(1);
+    r.perf.toggleRecArm(); // a PLAY would count in; a cue plays at once
+    REQUIRE(r.perf.gateStart());
+    CHECK(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.settle();
+    REQUIRE(r.engine->transport().state() == engine::transport::State::Playing);
+    CHECK(r.peak(0) > 0.01f); // step 1 played
+    REQUIRE(r.perf.padPress(1, 100) > 0); // the TOGGLE loop
+    r.perf.padRelease(1);
+    REQUIRE(r.perf.padPress(2, 100) > 0); // a live one-shot
+    r.perf.padRelease(2);
+    r.settle(64);
+    REQUIRE(r.peak(1) > 0.01f);
+    REQUIRE(r.peak(2) > 0.01f);
+    CHECK_FALSE(r.perf.gateStart()); // playing: not a gate (the surface makes it a PLAY)
+    CHECK(r.perf.gating());
+
+    r.perf.gateEnd();
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.settle();
+    CHECK(r.engine->transport().state() == engine::transport::State::Stopped);
+    CHECK(r.engine->transport().ppq() == 0.0); // back to step 1
+    for (int t : {0, 1, 2})
+        CHECK(r.peak(t) == 0.0f); // the hard stop: the one-shots are cut too, not only the loop
+
+    REQUIRE(r.perf.padPress(2, 100) > 0); // a pad after the cue plays
+    r.perf.padRelease(2);
+    r.settle();
+    REQUIRE(r.peak(2) > 0.01f);
+    r.perf.gateEnd(); // a second end does nothing (no second cut)
+    r.settle();
+    CHECK(r.peak(2) > 0.01f);
+}
+
+TEST_CASE("GATE PLAY: a run another PLAY or STOP ended is not stopped again by the gate's end", "[gate-play]")
+{
+    StopRig r;
+    REQUIRE(r.perf.gateStart());
+    r.settle();
+    r.perf.stop(); // the first STOP
+    CHECK_FALSE(r.perf.gating());
+    r.settle();
+    REQUIRE(r.peak(0) > 0.01f);
+    r.perf.gateEnd(); // would be the second STOP's hard stop
+    r.settle();
+    CHECK(r.peak(0) > 0.01f);
+
+    r.perf.stop();
+    r.settle();
+    REQUIRE(r.perf.gateStart());
+    r.settle();
+    r.perf.play(); // pause
+    CHECK_FALSE(r.perf.gating());
+    r.perf.gateEnd();
+    r.settle();
+    CHECK(r.perf.transport() == TransportState::Paused);
+    CHECK(r.engine->transport().state() == engine::transport::State::Paused);
+}
+
+TEST_CASE("GATE PLAY: a run the engine stopped by itself before the feed showed it is still cut by the gate's end",
+          "[gate-play]")
+{
+    StopRig r;
+    REQUIRE(r.perf.gateStart());
+    r.settle(64);
+    REQUIRE(r.peak(0) > 0.01f);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Stop, 1.0)); // a FOLLOW ACTION's STOP, the song's end
+    runBlocks(*r.engine, 4);                                       // no observe: the UI has not seen it yet
+    REQUIRE(r.engine->transport().state() == engine::transport::State::Stopped);
+    REQUIRE(r.perf.transport() == TransportState::Playing);
+    REQUIRE(r.peak(0) > 0.01f); // the engine's own (first) STOP: the one-shot rings on
+    r.perf.gateEnd();
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.settle();
+    CHECK(r.peak(0) == 0.0f); // the cue's end cuts it all the same
+}
+
+TEST_CASE("GATE PLAY: a run that stopped or paused by itself while PLAY was held is cut by the gate's end",
+          "[gate-play]")
+{
+    const double stop = GENERATE(1.0, 0.0); // a FOLLOW ACTION's STOP; a MIDI Stop's pause (IN START/STOP)
+    CAPTURE(stop);
+    StopRig r;
+    REQUIRE(r.perf.gateStart());
+    r.settle(64);
+    REQUIRE(r.perf.padPress(1, 100) > 0); // the TOGGLE loop
+    r.perf.padRelease(1);
+    r.settle();
+    REQUIRE(r.peak(0) > 0.01f);
+    REQUIRE(r.peak(1) > 0.01f);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Stop, stop));
+    r.settle(); // the feed shows it this time
+    REQUIRE_FALSE(r.engine->uiFeed().playing);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    CHECK(r.perf.gating()); // PLAY is still held
+    REQUIRE(r.peak(0) > 0.01f); // the one-shot rings on (and, paused, the loop plays on)
+
+    r.perf.gateEnd();
+    CHECK_FALSE(r.perf.gating());
+    r.settle();
+    CHECK(r.engine->transport().state() == engine::transport::State::Stopped);
+    CHECK(r.engine->transport().ppq() == 0.0); // a pause too goes back to step 1
+    CHECK(r.peak(0) == 0.0f);
+    CHECK(r.peak(1) == 0.0f);
+}
+
+TEST_CASE("GATE PLAY: a run started elsewhere after the gate's run stopped is not the gate's to end", "[gate-play]")
+{
+    StopRig r;
+    REQUIRE(r.perf.gateStart());
+    r.settle(64);
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Stop, 1.0)); // the song's end
+    r.settle();
+    REQUIRE(r.perf.gating());
+    REQUIRE(r.bridge.transport(engine::TransportCmd::Play, 0.0)); // a MIDI Start
+    r.settle();
+    CHECK(r.perf.transport() == TransportState::Playing);
+    CHECK_FALSE(r.perf.gating());
+    r.perf.gateEnd(); // PLAY let go: nothing
+    r.settle();
+    CHECK(r.engine->transport().state() == engine::transport::State::Playing);
+    CHECK(r.peak(0) > 0.01f);
+}
+
 TEST_CASE("STOP: with FIRST PRESS CUTS REPEAT off, REPEAT goes on after the first press; the second silences held "
           "REPEAT pads until a new hit",
           "[stop-tails]")

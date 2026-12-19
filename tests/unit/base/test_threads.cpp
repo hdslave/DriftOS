@@ -15,7 +15,8 @@ TEST_CASE("ThreadMap: unit default follows the plan's core map")
     const ThreadMap m = unitThreadMap();
     REQUIRE(m[Role::Audio].realtime);
     REQUIRE(m[Role::DriftNet].realtime);
-    REQUIRE(m[Role::DriftNet].cores == 0b1100);
+    REQUIRE(m[Role::DriftNet].cores == 0b0100);
+    REQUIRE((m[Role::DriftNet].cores & m[Role::Dsp].cores) == 0); // the helper's core stays its own
     REQUIRE(m[Role::DriftNet].priority == 60);
     REQUIRE(m[Role::DriftNet].priority < m[Role::Dsp].priority);
     REQUIRE((m[Role::DriftNet].cores & (m[Role::Audio].cores | m[Role::Render].cores | m[Role::Ui].cores)) == 0);

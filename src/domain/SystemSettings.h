@@ -7,6 +7,7 @@
 #pragma once
 #include "model/TouchArp.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -61,6 +62,15 @@ bool setRibbonResponse(edit::CommandBus&, int set, int place, int column, int va
 bool assignRibbonItem(edit::CommandBus& bus, int set, int place, const std::string& target);
 // Removes the item; the later ones move up. True when there was one.
 bool deleteRibbonItem(edit::CommandBus& bus, int set, int place);
+// STRIP QUICK MAP (hold strip MODE and move a control): `target` joins the end of USER set `set` (0 USER1, 1 USER2),
+// or leaves it when the set has it already. One undo step. Only strip targets (a catalogue key marked as a strip
+// target, or a MIDI FX knob address) are taken.
+struct QuickMap
+{
+    enum class What : std::uint8_t { Added, Removed, Full, Refused } what = What::Refused;
+    int place = -1; // the place it went to, or the one it left
+};
+QuickMap quickMapRibbon(edit::CommandBus& bus, int set, const std::string& target);
 // TOUCH STRIP SETTING (PITCH RANGE): ±cents as one undo step.
 bool setPitchRange(edit::CommandBus& bus, int bottomCents, int topCents);
 

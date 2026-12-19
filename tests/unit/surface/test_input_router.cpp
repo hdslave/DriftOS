@@ -133,6 +133,15 @@ struct Rig
     {
         auto o = router.options();
         o.silentTrack = on;
+        o.shiftPick = false;
+        router.setOptions(o);
+    }
+    // UTILITY › PADS › TRACK MODE: SHIFT+PAD (SHIFT + pad in TRACK mode selects the track, silently).
+    void shiftPick(bool on = true)
+    {
+        auto o = router.options();
+        o.shiftPick = on;
+        o.silentTrack = false;
         router.setOptions(o);
     }
 };
@@ -148,11 +157,11 @@ TEST_CASE("surface: holding strip MODE opens the editor and preserves the curren
     r.ev(Kind::Release, Control::Strip, 83);
     r.press(Control::StripMode);
     r.router.frame(r.now += 499);
-    CHECK(r.shell.opened.empty());
     r.router.frame(r.now += 1);
-    CHECK(r.shell.opened == std::vector<Destination>{Destination::TouchStrip});
     r.router.frame(r.now += 500);
+    CHECK(r.shell.opened.empty()); // held: quick map is armed, the editor waits for the release
     r.release(Control::StripMode);
+    CHECK(r.shell.opened == std::vector<Destination>{Destination::TouchStrip});
     runBlocks(*r.engine, 1);
     CHECK(r.shell.opened.size() == 1);
     CHECK(r.engine->ribbon().effectivePosition() == 83);
@@ -188,9 +197,73 @@ TEST_CASE("surface: strip MODE recovers when a press loses its release", "[ribbo
     CHECK(r.perf.stripMode() == 1);
     r.press(Control::StripMode);
     r.router.frame(r.now += 600);
-    CHECK(r.shell.showing(Destination::TouchStrip)); // a hold whose release is lost
+    CHECK_FALSE(r.shell.showing(Destination::TouchStrip));
+    r.router.frame(r.now += surface::InputRouter::kStripMapIdleMs);
+    CHECK(r.shell.showing(Destination::TouchStrip)); // a hold whose release is lost ends by itself
+    CHECK_FALSE(r.router.stripMapArmed());
     r.tap(Control::StripMode);
     CHECK(r.perf.stripMode() == 2);
+}
+
+TEST_CASE("surface: holding strip MODE arms quick map, hints at half a second, and a mapping ends the hold quietly",
+          "[ribbon]")
+{
+    Rig r;
+    int hints = 0;
+    r.router.stripMapHint = [&] { ++hints; };
+    CHECK_FALSE(r.router.stripMapArmed());
+    r.press(Control::StripMode);
+    const auto hold = r.router.stripMapHold();
+    CHECK(r.router.stripMapArmed());
+    r.router.frame(r.now += 499);
+    CHECK(hints == 0);
+    r.router.frame(r.now += 1);
+    r.router.frame(r.now += 16);
+    CHECK(hints == 1);
+    r.router.stripMapUsed(); // the app mapped a control
+    r.router.frame(r.now += surface::InputRouter::kStripMapIdleMs - 1);
+    CHECK(r.router.stripMapArmed()); // a mapping starts the idle time again
+    r.release(Control::StripMode);
+    CHECK_FALSE(r.router.stripMapArmed());
+    CHECK(r.shell.opened.empty());   // no editor
+    CHECK(r.perf.stripMode() == 0);  // no cycle
+    r.press(Control::StripMode);
+    CHECK(r.router.stripMapHold() != hold);
+    r.router.stripMapUsed(); // even a quick tap that maps does not cycle
+    r.release(Control::StripMode);
+    CHECK(r.perf.stripMode() == 0);
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
+    r.router.stripMapUsed(); // nothing held: ignored
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 2);
+}
+
+TEST_CASE("surface: SHIFT + strip MODE never arms quick map", "[ribbon][scratch]")
+{
+    Rig r;
+    int hints = 0;
+    r.router.stripMapHint = [&] { ++hints; };
+    r.press(Control::Shift);
+    r.press(Control::StripMode);
+    CHECK_FALSE(r.router.stripMapArmed());
+    r.router.frame(r.now += 1000);
+    r.release(Control::StripMode);
+    r.release(Control::Shift);
+    CHECK(hints == 0);
+    CHECK(r.shell.opened.empty());
+}
+
+TEST_CASE("surface: a quick-mapped hold that is never released ends without opening the editor", "[ribbon]")
+{
+    Rig r;
+    r.ev(Kind::Press, Control::StripMode, 100, hal::kSourceMidi);
+    r.router.stripMapUsed();
+    r.router.frame(r.now += surface::InputRouter::kStripMapIdleMs);
+    CHECK_FALSE(r.router.stripMapArmed());
+    CHECK(r.shell.opened.empty());
+    r.tap(Control::StripMode);
+    CHECK(r.perf.stripMode() == 1);
 }
 
 TEST_CASE("surface: SHIFT + strip MODE selects SCRATCH and plain MODE returns to PITCH", "[scratch]")
@@ -234,6 +307,33 @@ TEST_CASE("surface: SLICE pads show each slice's colour and turn unused pads off
     CHECK(lamps[Control::Pad3].mode == surface::LampMode::Off);
     r.tap(Control::Pad2);
     CHECK(r.shell.slices == std::vector<int> {1});
+}
+
+// SLICE PAD COLOR TRACK COLOR (requested: "a toggle to make the pads the track color"): every pad that holds a slice
+// lights in the selected track's colour; a pad without a slice stays off, and PER SLICE brings the slice colours back.
+TEST_CASE("surface: SLICE PAD COLOR TRACK COLOR lights SLICE pads in the track colour", "[slice][colour]")
+{
+    Rig r;
+    r.tap(Control::PadModeSlice);
+    surface::LampFeed feed;
+    feed.sliceColours[0] = 7;
+    feed.sliceColours[1] = 2;
+    const auto lampsWith = [&](bool trackColour) {
+        auto o = r.router.options();
+        o.sliceTrackColour = trackColour;
+        r.router.setOptions(o);
+        surface::LampFrame lamps;
+        r.router.lamps(lamps, feed, r.now);
+        return lamps;
+    };
+    const auto track = lampsWith(true);
+    CHECK(track[Control::Pad1].rgb == surface::ledColour(0)); // track 1's default PAD COLOR (RED)
+    CHECK(track[Control::Pad2].rgb == surface::ledColour(0));
+    CHECK(track[Control::Pad1].mode != surface::LampMode::Off);
+    CHECK(track[Control::Pad3].mode == surface::LampMode::Off);
+    const auto perSlice = lampsWith(false);
+    CHECK(perSlice[Control::Pad1].rgb == surface::ledColour(7));
+    CHECK(perSlice[Control::Pad2].rgb == surface::ledColour(2));
 }
 
 TEST_CASE("key chords: the first matching row in its context")
@@ -879,6 +979,88 @@ TEST_CASE("TRACK MODE STANDARD (the default): TRACK switches on its press and TR
     CHECK(r.router.pads().mode() == PadMode::Play);
 }
 
+TEST_CASE("TRACK MODE SHIFT+PAD: SHIFT + pad in TRACK mode selects the track silently and keeps the screen",
+          "[track-select]")
+{
+    Rig r;
+    r.shiftPick();
+    r.tap(Control::PadModeTrack);
+    REQUIRE(r.router.pads().mode() == PadMode::Track);
+    r.router.frame(r.now);
+    runBlocks(*r.engine, 1);
+    r.press(Control::Pad4); // a plain pad still plays and selects
+    CHECK(r.shell.selected == 3);
+    CHECK(r.playedTracks() == std::vector<int> {3});
+    r.release(Control::Pad4);
+    runBlocks(*r.engine, 1);
+    r.shell.hits.clear();
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1); // SHIFT reaches the engine before the pad
+    r.press(Control::Pad7);
+    CHECK(r.shell.selected == 6); // SHIFT + pad: that track is selected
+    CHECK(r.router.pads().mode() == PadMode::Track);
+    CHECK(padEvents(r) == 0); // silently: no note, no choke, no pressure
+    CHECK(r.shell.hits.empty()); // and no HOME flash
+    CHECK(r.shell.opened.empty()); // the screen stays
+    r.release(Control::Pad7);
+    r.release(Control::Shift);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().selected == 6);
+    CHECK(padEvents(r) == 0);
+    // Outside TRACK mode SHIFT + pad still pauses its track (A p.89).
+    r.tap(Control::PadModeTrack); // TRACK off: PLAY
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1);
+    r.press(Control::Pad2);
+    CHECK(choked(r, 1));
+    r.release(Control::Pad2);
+    r.release(Control::Shift);
+}
+
+TEST_CASE("TRACK MODE SHIFT+PAD with the pads' fast path: SHIFT + pad picks the track and makes no sound",
+          "[track-select]")
+{
+    Rig r;
+    r.shiftPick();
+    domain::PadTriggers triggers(r.bridge);
+    r.router.setDirectPads(true);
+    // A panel pad: the reader thread's hit first, then the event through the UI loop.
+    const auto pad = [&](int n, bool down) {
+        if (down)
+            triggers.padHit(base::PadIndex::fromNumber(n), 100, 0);
+        else
+            triggers.padRelease(base::PadIndex::fromNumber(n), 0);
+        r.ev(down ? Kind::Press : Kind::Release, hal::pad(n), down ? 100 : 0, hal::kSourcePanel);
+    };
+    r.tap(Control::PadModeTrack);
+    REQUIRE(r.router.pads().mode() == PadMode::Track);
+    r.router.frame(r.now);
+    runBlocks(*r.engine, 1);
+    r.shell.hits.clear();
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1); // SHIFT reaches the engine before the pad
+    pad(7, true);
+    CHECK(r.shell.selected == 6); // the pick
+    CHECK(r.router.pads().mode() == PadMode::Track);
+    CHECK(padEvents(r) == 0); // the fast path's press is silent: no note and no SHIFT + pad Choke
+    CHECK(r.shell.hits.empty());
+    pad(7, false);
+    r.release(Control::Shift);
+    runBlocks(*r.engine, 1);
+    CHECK(r.engine->router().padState().selected == 6);
+    CHECK(padEvents(r) == 0);
+    // Outside TRACK mode the fast path's SHIFT + pad still pauses its track (A p.89).
+    r.tap(Control::PadModeTrack); // TRACK off: PLAY
+    REQUIRE(r.router.pads().mode() == PadMode::Play);
+    r.press(Control::Shift);
+    runBlocks(*r.engine, 1);
+    pad(3, true);
+    CHECK(choked(r, 2));
+    pad(3, false);
+    r.release(Control::Shift);
+}
+
 TEST_CASE("TRACK MODE SILENT: TRACK mode's pads only select; SHIFT + pad still pauses; MUTE held still solos",
           "[track-select]")
 {
@@ -1163,6 +1345,71 @@ TEST_CASE("transport keys drive the performer; a screen that takes REC gets it")
     CHECK_FALSE(r.shell.forwardedControl(Control::Play));
 }
 
+TEST_CASE("GATE PLAY: PLAY pressed while the same device holds STOP plays until that PLAY is let go")
+{
+    Rig r;
+    using domain::TransportState;
+    r.press(Control::Stop);
+    r.press(Control::Play);
+    CHECK(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    runBlocks(*r.engine, 2);
+    REQUIRE(r.engine->transport().playing());
+    CHECK_FALSE(r.engine->transport().hardStopThisBlock());
+    r.release(Control::Stop); // STOP may go first: PLAY holds the gate
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.release(Control::Play);
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    runBlocks(*r.engine, 1);
+    CHECK_FALSE(r.engine->transport().playing());
+    CHECK(r.engine->transport().hardStopThisBlock()); // the cue ends sharply: the second STOP's hard stop
+
+    r.press(Control::Stop); // again, PLAY let go while STOP is still held
+    r.press(Control::Play);
+    REQUIRE(r.perf.gating());
+    r.release(Control::Play);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.press(Control::Play); // STOP still held: another gate
+    CHECK(r.perf.gating());
+    r.release(Control::Play);
+    r.release(Control::Stop);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+
+    r.tap(Control::Play); // without STOP, PLAY latches as ever
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.press(Control::Stop); // STOP held while playing stops; a PLAY then is a gate from step 1
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.press(Control::Play);
+    CHECK(r.perf.gating());
+    r.release(Control::Play);
+    r.release(Control::Stop);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+
+    // STOP held on one device, PLAY from another: an ordinary PLAY.
+    r.ev(Kind::Press, Control::Stop, 100, hal::kSourceMidi);
+    r.tap(Control::Play);
+    CHECK_FALSE(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.ev(Kind::Release, Control::Stop, 0, hal::kSourceMidi);
+    CHECK(r.perf.transport() == TransportState::Playing);
+
+    // Two devices hold STOP; one lets go, the other's PLAY still gates. Only the gate's own PLAY release ends it.
+    r.press(Control::Stop);
+    r.ev(Kind::Press, Control::Stop, 100, hal::kSourceMidi);
+    r.ev(Kind::Release, Control::Stop, 0, hal::kSourceMidi);
+    REQUIRE(r.perf.transport() == TransportState::Stopped);
+    r.press(Control::Play);
+    REQUIRE(r.perf.gating());
+    r.ev(Kind::Release, Control::Play, 0, hal::kSourceMidi);
+    CHECK(r.perf.gating());
+    CHECK(r.perf.transport() == TransportState::Playing);
+    r.release(Control::Play);
+    CHECK(r.perf.transport() == TransportState::Stopped);
+    r.release(Control::Stop);
+}
+
 TEST_CASE("SHIFT chords open screens; SHIFT + SCENE again closes SCENE MANAGER")
 {
     Rig r;
@@ -1177,7 +1424,7 @@ TEST_CASE("SHIFT chords open screens; SHIFT + SCENE again closes SCENE MANAGER")
     CHECK(r.shell.opened.back() == Destination::LiveSampling);
     CHECK(r.router.pads().mode() == PadMode::Play); // the chord is not a mode key press
     r.tap(Control::Home);
-    CHECK(r.shell.forwardedControl(Control::Home)); // SHIFT + HOME: the shell's UTILITY
+    CHECK(r.shell.forwardedControl(Control::Home)); // SHIFT + HOME: the shell's REDO
     r.release(Control::Shift);
     r.tap(Control::PadModeScale);
     r.press(Control::Shift);
@@ -1221,6 +1468,34 @@ TEST_CASE("PATTERN mode selects patterns; PATTERN + pad clears a track and keeps
     r.release(Control::Pattern);
     CHECK(r.perf.stepTrig(0, 3, 5, 0) == 0);
     CHECK(r.router.steps().mode() == surface::KeyMode::Off); // a clear gesture, not a mode change
+    CHECK(r.playedTracks().empty());
+}
+
+TEST_CASE("PATTERN + pad in SLICE or SCALE clears the selected track, not the pad's (stock); PLAY and TRACK the pad's")
+{
+    Rig r;
+    const auto mode = GENERATE(PadMode::Scale, PadMode::Slice, PadMode::Play, PadMode::Track);
+    const Control key = mode == PadMode::Scale   ? Control::PadModeScale
+                        : mode == PadMode::Slice ? Control::PadModeSlice
+                                                 : Control::PadModeTrack;
+    r.shell.selected = 2;
+    r.router.frame(r.now);
+    if (mode != PadMode::Play)
+        r.tap(key);
+    REQUIRE(r.router.pads().mode() == mode);
+    r.perf.toggleStep(0, 0, 0, 4); // the pad's track (pad 1)
+    r.perf.toggleStep(0, 0, 2, 7); // the selected track
+    REQUIRE(r.perf.stepTrig(0, 0, 0, 4) == 1);
+    REQUIRE(r.perf.stepTrig(0, 0, 2, 7) == 1);
+    r.press(Control::Pattern);
+    r.press(Control::Pad1);
+    r.release(Control::Pad1);
+    r.release(Control::Pattern);
+    const bool selectedCleared = mode == PadMode::Scale || mode == PadMode::Slice;
+    CHECK(r.perf.stepTrig(0, 0, 2, 7) == (selectedCleared ? 0 : 1));
+    CHECK(r.perf.stepTrig(0, 0, 0, 4) == (selectedCleared ? 1 : 0));
+    CHECK(r.router.pads().mode() == mode);                   // the pad mode stays
+    CHECK(r.router.steps().mode() == surface::KeyMode::Off); // a clear gesture, not PATTERN mode
     CHECK(r.playedTracks().empty());
 }
 

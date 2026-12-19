@@ -68,6 +68,7 @@ Document::Document(Config config)
                        .idleIntervalMs = config_.autosaveIdleMs,
                        .threads = config_.threads})
 {
+    bus_.history().setMaxEntries(edit::UndoStack::kAppMaxEntries);
     autosave_.setEnabled(config_.autosave);
     autosave_.onWritten = [](const base::Result<void>& r)
     {

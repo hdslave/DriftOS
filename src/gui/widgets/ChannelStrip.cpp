@@ -138,6 +138,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     }
     level.dim = m.mute || m.otherSolo;
     level.volume01 = m.volume01;
+    level.armed = m.selected && m.variant == ChannelStripModel::Variant::Mixer;
     const auto bars = Meter::classicTrackBars(well);
     if (m.midi && m.variant == ChannelStripModel::Variant::Mixer)
     {
@@ -147,7 +148,9 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
             dl.fill(well, m.mute ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
         Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
         const float inset = Meter::kClassicFaderInset;
-        dl.fill({cx - 19.2f, well.bottom() - inset - m.volume01 * (well.h - 2 * inset) - 1, 38.4f, 2}, label);
+        // The selected MIDI strip's fader line in the accent, like an audio strip's armed fader (Meter::armed).
+        dl.fill({cx - 19.2f, well.bottom() - inset - m.volume01 * (well.h - 2 * inset) - 1, 38.4f, 2},
+                level.armed ? p.accent : label);
     }
     else
         Meter::drawClassicMixerBars(dl, ctx, well, bars, level, washedColour);

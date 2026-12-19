@@ -6,21 +6,27 @@
 // their own rects, drawn by this body as one card (the last slot's two, too); the selectors run this screen's popups. The rotary walks the rail, then past its end the strips (railFocusEnter);
 // turning back from strip 1 returns to the rail's last item. Strip columns 1–3 (VOLUME, PAN, SEND AMOUNT) follow
 // the selected track, 4–6 (HEADPHONES, SEND, MASTER) are global (separator before column 4). MUTE/SOLO toggle per
-// strip; a drag on a strip's meter moves its fader (UID-561, UI-209).
+// strip. A touch on a strip's meter selects its track; on the selected track, a touch and drag moves its fader from
+// where it was (UID-561, UI-209; FaderTouch.h), so a stray touch never changes the mix. The selected strip's fader is
+// drawn armed (an accent line and pointer).
 // ANALOG FILTER SETTING (UID-556/557): a SettingPopup over the afs.* values (gui/screens/mixer/Afs.h) — INSERT
 // TRACK, INSERT ORDER (disabled while INSERT TRACK = MASTER), ACTIVE, PROCESSOR (EXTERNAL, the analog filter: opens
 // `mixer.afs`), DRIVE, HP CUTOFF (LP CUTOFF and RESONANCE are the analog board's own pots). FX MODE is
-// routing.fxMode; the bus effects' names come from the "mixer" view.
+// routing.fxMode; the bus chains' names come from the "mixer" view, and a tap on a TYPE row opens DEVICE CHAIN on that
+// bus (ChainScreens.h).
 // Peak readouts (freesp16): above every strip's meter and under the SEND / MASTER captions, the recent peak in dB —
 // held 2 s, then falling 20 dB/s (in the engine, over every period: engine::UiFeed::peakHold).
+// A touch on the MASTER meter (its caption, readout and bars: kMasterMeterHit) opens MASTER METER (`mixer.meter`).
 #include "gui/core/Layout.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/popups/OutputButton.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/TrackInfo.h"
+#include "gui/screens/effects/ChainScreens.h"
 #include "gui/screens/mixer/MidiMix.h"
 #include "gui/screens/mixer/Afs.h"
+#include "gui/screens/mixer/FaderTouch.h"
 #include "gui/screens/mixer/GainDb.h"
 #include "gui/screens/mixer/LiveStrip.h"
 #include "gui/screens/mixer/MixerView.h"
@@ -74,6 +80,9 @@ enum Zone : int
 };
 constexpr int kRailAnalog = 0, kRailMode = 1, kRailType = 2, kRailXfader = 3, kRailOutput = 4;
 constexpr int kBusSend = 0, kBusMaster = 1; // the "mixer.busPage" command's slot
+// The MASTER bus meter's column with its caption and readout (Meter::drawClassicBusPair's master well at x 1219.2;
+// SEND's ends at 1180.8): a touch here opens MASTER METER.
+constexpr RectF kMasterMeterHit {1196, L::contentTop, 68, L::contentH};
 
 constexpr float stockFxTop = 286.4f;
 constexpr RectF stockOutput{28.8f, L::stripY - 60.8f, 179.2f, 48.0f},
@@ -140,8 +149,7 @@ public:
         m.mute = trackFlag(h, "track.mute", t) || (! wideMixer() && s.muted);
         m.solo = trackFlag(h, "track.solo", t) || s.soloed;
         m.otherSolo = anySolo && ! m.solo;
-        const int mode = trackMode(h, t);
-        m.midi = mode == 1 || mode == 3;
+        m.midi = midiMixed(h, t);
         drawnMidi_[static_cast<std::size_t>(t - 1)] = m.activity = h.feeds().midi(t);
         if (m.midi)
         {
@@ -213,8 +221,7 @@ public:
     {
         if (host_ == nullptr)
             return nullptr;
-        const int mode = trackMode(*host_, host_->state().selectedTrack);
-        return mode == 1 || mode == 3 ? &kMidiMixStrip : nullptr;
+        return midiMixed(*host_, host_->state().selectedTrack) ? &kMidiMixStrip : nullptr;
     }
 
     void stripColumn(int column, ParamColumnModel& c) const override
@@ -399,11 +406,17 @@ private:
         return std::clamp(static_cast<int>(std::lround(host_->values().get("routing.fxMode", host_->state().trackScope()))),
                           0, 2);
     }
+    // A bus chain's TYPE: its first device, and "+n" for the n devices after it.
     std::string_view busEffectName(int bus) const noexcept
     {
         const auto* v = host_ != nullptr ? host_->viewAs<MixerView>("mixer") : nullptr;
         const auto name = v == nullptr ? std::string_view {} : (bus == kBusSend ? v->sendFx : v->masterFx);
-        return name.empty() ? std::string_view("NONE") : name;
+        const int more = v == nullptr ? 0 : (bus == kBusSend ? v->sendDevices : v->masterDevices) - 1;
+        if (name.empty() || more <= 0)
+            return name.empty() ? std::string_view("NONE") : name;
+        auto& text = busNames_[static_cast<std::size_t>(bus)];
+        text.format("%.*s +%d", static_cast<int>(name.size()), name.data(), more);
+        return text.view();
     }
     // The bus a TYPE row stands for: SEND / MASTER in mode BOTH (top / bottom row), the running one otherwise.
     int busRowAt(float y) const noexcept
@@ -416,11 +429,14 @@ private:
         const float split = wideMixer() ? stockTypeY + stockFxType.h / 2 : kFxCard.y + 172;
         return y < split ? kBusSend : kBusMaster;
     }
+    // DEVICE CHAIN on the row's bus (a parity mode's running bus), the same chain TRACK MENU's DEVICE CHAIN shows
+    // under its SEND and MASTER keys; BACK returns here.
     void openBusPage(int bus)
     {
-        const int mode = fxMode(); // a parity mode shows its running bus (the page's segment switches both)
-        host_->command({"mixer.busPage", mode == 1 ? kBusSend : mode == 2 ? kBusMaster : bus});
-        host_->open("mixer.busFx");
+        const int mode = fxMode();
+        const int shown = mode == 1 ? kBusSend : mode == 2 ? kBusMaster : bus;
+        host_->command({"mixer.busPage", shown});
+        openBusChain(*host_, shown == kBusMaster ? base::FxScope::Master : base::FxScope::Send);
     }
 
     void drawStockRail(int index, const RailItemState& st, DrawList& dl, const UiContext& ctx) const
@@ -708,18 +724,26 @@ private:
         }
         if (e.value == touch::kUp)
         {
-            dragTrack_ = 0;
+            fader_.end();
             return true;
         }
-        if (e.value == touch::kDrag && dragTrack_ > 0)
+        if (e.value == touch::kDrag && fader_.track() > 0)
         {
-            setFaderFromY(dragTrack_, y);
+            const auto meter = ChannelStrip::mixerLayout(fader_.track(), true, true).meter;
+            const float inset = Meter::kClassicFaderInset;
+            if (const auto fy = fader_.drag(y, meter.y + inset, meter.bottom() - inset))
+                setFaderFromY(fader_.track(), *fy);
             return true;
         }
         if (e.value != touch::kDown)
             return false;
         pressedChip_ = 0;
-        dragTrack_ = 0;
+        fader_.end();
+        if (contains(kMasterMeterHit, x, y))
+        {
+            host_->open("mixer.meter");
+            return true;
+        }
         const bool wide = wideMixer();
         for (int t = 1; t <= kTracks; ++t)
         {
@@ -728,6 +752,7 @@ private:
             const float gutter = wide ? 0.8f : 2;
             if (! contains({r.x - gutter, r.y, r.w + 2 * gutter, r.h}, x, y))
                 continue;
+            const bool wasSelected = host_->state().selectedTrack == t;
             host_->selectTrack(t);
             std::uint8_t mark = 0; // an M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks)
             if (const int lane = motionMark(*host_, t, {"track.volume", "track.pan", "send.amount"}, mark);
@@ -743,36 +768,46 @@ private:
                 setTrackParam(*host_, "track.mute", t, trackFlag(*host_, "track.mute", t) ? 0.0f : 1.0f);
             else if (contains(layout.solo, x, y))
                 setTrackParam(*host_, "track.solo", t, trackFlag(*host_, "track.solo", t) ? 0.0f : 1.0f);
-            else if (contains(layout.meter, x, y))
-            {
-                dragTrack_ = t; // the fader follows the finger (UID-561)
-                setFaderFromY(t, y);
-            }
+            else if (contains(layout.meter, x, y) && wasSelected)
+                fader_.begin(t, y, faderY(t)); // the selected track's fader: a drag moves it (UID-561)
+            // A touch on another track's meter only selected that track.
             return true;
         }
         return false;
     }
 
+    const char* volumeKey(int t) const
+    {
+        return midiMixed(*host_, t) ? "midi.mix.volume" : "track.volume";
+    }
+    // The y of track t's fader marker now (the inverse of setFaderFromY). An unset MIDI MIXER volume reads 100, as drawn.
+    float faderY(int t) const
+    {
+        const float raw = trackParam(*host_, volumeKey(t), t, 100);
+        const float volume = raw < 0 ? 100.0f : raw;
+        const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
+        const float inset = Meter::kClassicFaderInset;
+        return meter.bottom() - inset - std::clamp(volume / 127, 0.0f, 1.0f) * (meter.h - 2 * inset);
+    }
     void setFaderFromY(int t, float y)
     {
         if (! host_)
             return;
-        const int mode = trackMode(*host_, t);
-        const auto key = mode == 1 || mode == 3 ? "midi.mix.volume" : "track.volume";
         // Every attached mixer uses the wide strip, in every theme.
         const auto meter = ChannelStrip::mixerLayout(t, true, true).meter;
         const float inset = Meter::kClassicFaderInset;
         const auto volume = std::round(127 * std::clamp((meter.bottom() - inset - y) / (meter.h - 2 * inset), 0.0f, 1.0f));
-        setTrackParam(*host_, key, t, volume);
+        setTrackParam(*host_, volumeKey(t), t, volume);
     }
 
     ScreenHost* host_;
-    int dragTrack_ = 0;
+    FaderTouch fader_;
     int pressedChip_ = 0;
     bool chipShift_ = false;
     double chipDownMs_ = 0;
     mutable std::array<FixedText<12>, 3> mixLabels_ {};
     mutable FixedText<32> soloTab_;
+    mutable std::array<FixedText<32>, 2> busNames_ {}; // TYPE rows with more than one device
     mutable std::array<MidiMeter, kTracks> drawnMidi_ {};
     mutable std::array<float, kTracks + 2> drawnHold_ {}; // the readouts last drawn (16 tracks, SEND, MASTER)
     mutable MeterRedraw sendRedraw_, masterRedraw_;
