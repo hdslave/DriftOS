@@ -6,6 +6,7 @@
 
 #include "gui/core/Owners.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <array>
@@ -32,6 +33,7 @@ private:
     int sourceTrack_ = 0;
     ScreenHost* host_;
     TrackTileModel::Variant variant_;
+    LoadingWave wave_ {52, 24};
     mutable std::array<char[12], base::kTracks> vel_ {}, choke_ {};
     mutable bool trigFlash_ = true;           // TRACK TRIG FLASH: ON unless set OFF (readTrigFlash)
     mutable double trigFlashReadMs_ = -1e12; // when readTrigFlash last read the setting

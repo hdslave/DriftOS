@@ -237,9 +237,11 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
     app::AppContext context;
     context.bus = &doc.bus();
     context.document = &doc;
+    context.samples = &samples;
     app::UiRouter router;
     app::registerFrameArea(router, context);
     auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
@@ -249,6 +251,10 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     bool ok = false;
     std::string text;
     src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); });
+    CHECK_FALSE(ok);
+    CHECK(doc.fileEditInProgress());
+    samples.workers().drain();
+    CHECK_FALSE(doc.fileEditInProgress());
     INFO(text);
     REQUIRE(ok);
     CHECK(text == "Saved Intro.scn");
@@ -257,7 +263,12 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(packs.size() == 1);
     CHECK(packs[0].name == "Intro");
 
+    ok = false;
     src.importScene(packs[0], [&](bool k, std::string t) { ok = k, text = std::move(t); });
+    CHECK_FALSE(ok);
+    CHECK(doc.fileEditInProgress());
+    samples.workers().drain();
+    CHECK_FALSE(doc.fileEditInProgress());
     REQUIRE(ok);
     CHECK(text == "Imported Intro into SCENE 1");
     CHECK(doc.bus().project().scenes[0].name == "Intro");
@@ -265,7 +276,9 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(doc.bus().canUndo());
     CHECK(fs::is_regular_file(dir / "Samples" / "[Imported]" / "Intro" / "uid.spid"));
 
+    ok = false;
     src.importScene(packs[0], [&](bool k, std::string t) { ok = k, text = std::move(t); }, 2);
+    samples.workers().drain();
     REQUIRE(ok);
     CHECK(text == "Imported Intro into SCENE 3");
     CHECK(src.sceneExportName(2) == "Intro");

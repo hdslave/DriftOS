@@ -2,6 +2,7 @@
 
 #include "base/FileOrder.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/widgets/Progress.h"
 
 #include <cctype>
 #include <cstdio>
@@ -55,6 +56,32 @@ ProjectSource& projectSource(const ScreenHost* host)
     static UnavailableProjectSource unavailable; // rt-ok: message thread
     const auto* v = host != nullptr ? host->viewAs<ProjectView>("project") : nullptr;
     return v != nullptr && v->source != nullptr ? *v->source : unavailable;
+}
+
+namespace
+{
+auto sceneProgress(ScreenHost& host, std::string title, const std::string& name)
+{
+    auto* progress = host.showProgress({std::move(title), name, false, {}});
+    if (progress)
+        progress->setIndeterminate();
+    return [&host, progress](bool, std::string text) {
+        if (progress)
+            progress->done();
+        if (! text.empty())
+            host.showToast(text);
+    };
+}
+} // namespace
+
+void importSceneWithProgress(ScreenHost& host, const ProjectEntry& entry, int scene)
+{
+    projectSource(&host).importScene(entry, sceneProgress(host, "IMPORTING SCENE", entry.name), scene);
+}
+
+void exportSceneWithProgress(ScreenHost& host, const std::string& name, int scene)
+{
+    projectSource(&host).exportScene(name, sceneProgress(host, "EXPORTING SCENE", name), scene);
 }
 
 void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse)

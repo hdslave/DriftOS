@@ -4,7 +4,10 @@
 // holds, unchanged (input, drawing, choice).
 #pragma once
 
+#include "gui/core/Layout.h"
 #include "gui/core/Popup.h"
+#include "gui/core/UiState.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/ListPopup.h"
 
 #include <functional>
@@ -35,8 +38,17 @@ public:
         refresh();
         sync();
         list_->build(dl, ctx);
+        if (waiting_ && ! closed)
+        {
+            const auto b = list_->bounds();
+            wave_.draw(dl, ctx.palette, ctx.nowMs, state && state->reduceMotion,
+                       {b.right() - 164, b.y + (layout::popupTitleH - 30) / 2, 104, 30});
+        }
     }
-    bool dirty(double nowMs) const override { return refresh() || list_->dirty(nowMs); }
+    bool dirty(double nowMs) const override
+    {
+        return refresh() || (waiting_ && ! closed && wave_.dirty(nowMs)) || list_->dirty(nowMs);
+    }
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
     {
         refresh();
@@ -105,5 +117,6 @@ private:
     Scanning scanning_;
     mutable std::unique_ptr<ListPopup> list_;
     mutable bool waiting_;
+    LoadingWave wave_ {52, 24};
 };
 } // namespace gui::popups

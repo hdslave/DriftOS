@@ -661,6 +661,10 @@ TEST_CASE("track menu: SELECT PLUGIN opened while the scan runs lists the plug-i
     REQUIRE(fx.shell->open("plugin.select"));
     fx.settle();
     CHECK(fx.drew("SCANNING FOR PLUG-INS\xE2\x80\xA6"));
+    CHECK(fx.shell->topPopup()->dirty(fx.now + 40));
+    fx.shell->state().reduceMotion = true;
+    fx.settle();
+    CHECK_FALSE(fx.shell->topPopup()->dirty(fx.now + 40));
     fx.select.plugins = fx.choices;
     fx.select.scanning = false;
     fx.settle();

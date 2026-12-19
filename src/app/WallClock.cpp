@@ -115,11 +115,16 @@ std::string WallClock::dateTime() const
     return formatTime(clock_->wallNs(), zone, amPm ? DateFormat::Clock12 : DateFormat::Clock24);
 }
 
+bool WallClock::syncing() const noexcept
+{
+    return query_ && ! query_->cancelled.load(std::memory_order_relaxed);
+}
+
 std::string WallClock::status() const
 {
     if (! canSet())
         return "SYSTEM CLOCK";
-    if (query_ && ! query_->cancelled.load(std::memory_order_relaxed))
+    if (syncing())
         return "SYNCING...";
     if (! syncStatus_.empty())
         return syncStatus_;
