@@ -1615,12 +1615,12 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
     Area a(&samples);
     CHECK(a.cmd("sampling.screen", 1));
-    CHECK(a.cmd("sampling.set", gui::screens::kSmpLength, 2));
+    CHECK(a.cmd("sampling.set", gui::screens::kSmpLength, 1));
     const auto* v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v != nullptr);
     REQUIRE(v->hub != nullptr); // status is available for metering
     CHECK(v->hub->ring.capacity() == 0);
-    CHECK(v->settings[gui::screens::kSmpLength] == 2.0f);
+    CHECK(v->settings[gui::screens::kSmpLength] == 1.0f);
 
     REQUIRE(a.cmd("sampling.record", 1, 0));
     v = a.view<gui::screens::SamplingView>("sampling");
@@ -1629,7 +1629,7 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     // What the engine's SamplingStage would do (no engine here): fill the ring, publish a finished take on track 2.
     auto* hub = const_cast<base::capture::CaptureHub*>(v->hub); // test only: the stage's side
     std::vector<float> block(4096);
-    for (int b = 0; b < 3; ++b)
+    for (int b = 0; b < 18; ++b)
     {
         for (std::size_t i = 0; i < block.size(); ++i)
             block[i] = 0.25f * static_cast<float>(std::sin(0.01 * static_cast<double>(b * 4096 + static_cast<int>(i))));
@@ -1637,10 +1637,12 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     }
     auto& st = hub->status;
     st.takeStart = 100;
-    st.takeEnd = 10100;
+    st.takeEnd = 72100; // one bar at 147 BPM and 44.1 kHz
     st.takeTrack = 1;
     st.takeScene = 0;
     st.takeChannels = 1;
+    st.takeBars = 1;
+    st.takeBpm = 147.0f;
     st.takeSeq = 1;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
     CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == 1);
@@ -1648,11 +1650,20 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == -1);
     const auto file = lib / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::exists(file));
+    const auto sidecar = file.string() + ".dat";
+    const auto bytes = base::os::readFile(sidecar, 65536);
+    REQUIRE(bytes);
+    const auto tempo = services::interop::sp16::parseWavDat(bytes.value());
+    REQUIRE(tempo);
+    CHECK(tempo.value().bpm == Catch::Approx(147.0));
+    CHECK(tempo.value().bar == Catch::Approx(1.0));
+    CHECK(tempo.value().sampleNum == 72000);
     samples.workers().drain();
     samples.frame();
     const auto& tr = a.bus.project().scenes[0].tracks[1];
     REQUIRE_FALSE(tr.playback.sample.empty());
-    CHECK(tr.playback.length == 10000);
+    CHECK(tr.playback.length == 72000);
+    CHECK(samples.sourceBpm(base::SceneIndex {0}, base::TrackIndex {1}) == Catch::Approx(147.0f));
     CHECK((a.view<gui::screens::SamplingView>("sampling")->unsaved >> 1 & 1u) == 1u);
     a.router.frame(0); // the same take is built once
     CHECK_FALSE(fs::exists(lib / "Recordings" / "REC S01 T02 002.wav"));
@@ -1660,6 +1671,7 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.cmd("sampling.discard", 1, 0));
     CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
     CHECK_FALSE(fs::exists(file));
+    CHECK_FALSE(fs::exists(sidecar));
     CHECK(a.view<gui::screens::SamplingView>("sampling")->unsaved == 0);
     CHECK_FALSE(a.cmd("sampling.discard", 1, 0));
 
@@ -1668,12 +1680,14 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     a.router.frame(0);
     st.takeStart = 200;
     st.takeEnd = 8200;
+    st.takeBars = 0; // REC LENGTH OFF has no known source tempo
     st.takeSeq = 2;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();
     REQUIRE(fs::exists(file)); // the freed name again
+    CHECK_FALSE(fs::exists(sidecar));
     REQUIRE(a.cmd("sampling.toPad", 1, 0, 6));
     REQUIRE(a.cmd("sampling.discard", 1, 0));
     CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
