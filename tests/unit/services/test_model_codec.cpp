@@ -475,7 +475,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::GenPart::Half, "GenPart");
     check(model::GenRoute::Add, "GenRoute");
     check(model::EnvelopeCurve::Curve, "EnvelopeCurve");
-    check(model::EffectType::ReverseReverb, "EffectType");
+    check(model::EffectType::TranceGate, "EffectType");
     check(model::LfoShape::Pulse12, "LfoShape");
     check(model::LfoTriggerMode::OneShot, "LfoTriggerMode");
     check(model::LfoTriggerOn::Both, "LfoTriggerOn");

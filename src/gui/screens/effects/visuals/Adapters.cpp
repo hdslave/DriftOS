@@ -4,6 +4,7 @@
 // tristantinus's SP-16 APP read their own page orders (visualAdapter(kind, effect)).
 #include "base/Limits.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
+#include "gui/screens/effects/visuals/GateGrid.h"
 #include "gui/screens/effects/visuals/VisualModel.h"
 #include "gui/theme/Theme.h"
 
@@ -28,6 +29,22 @@ void common(const VisualInputs& in, VisualModel& m) noexcept
     m.out = in.out;
     m.gainReduction = in.telemetry[0]; // Compressor::kTelGainReduction
     m.envelope = in.telemetry[0];      // Ducker::kTelEnvelope
+}
+
+void gateGrid(const VisualInputs& in, VisualModel& m) noexcept
+{
+    common(in, m);
+    using namespace base::trance;
+    for (int i = 0; i < kGroups; ++i)
+        m.gatePattern[i] = word(in.knob01[base::kKnobs + i]);
+    const auto heads = playheads(in.telemetry[1]);
+    m.gateLeft = heads.left;
+    m.gateRight = heads.right;
+    const float length = in.knob01[1];
+    if (length > 0)
+        m.gateLength = static_cast<int>(std::nearbyint(1.0f + std::min(length, 1.0f) * (kSteps - 1)));
+    else
+        m.gateLength = 1;
 }
 
 // RATE · WIDTH · PHASE · DELAY · (FEEDBACK) · MIX
@@ -306,6 +323,8 @@ VisualAdapter visualAdapter(std::string_view kind) noexcept
 {
     if (kind == "lfoCurve")
         return &lfo;
+    if (kind == "gateGrid")
+        return &gateGrid;
     if (kind == "eqCurve")
         return &eq;
     if (kind == "filterCurve")
@@ -349,6 +368,8 @@ std::unique_ptr<FxVisual> makeFxVisual(std::string_view kind, RectF zone)
 {
     if (kind == "lfoCurve")
         return makeLfoCurve(zone);
+    if (kind == "gateGrid")
+        return makeGateGrid(zone);
     if (kind == "eqCurve")
         return makeEqCurve(zone);
     if (kind == "filterCurve")

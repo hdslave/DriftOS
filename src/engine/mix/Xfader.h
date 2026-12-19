@@ -66,6 +66,12 @@ public:
     bool enabled() const noexcept { return enabled_; }
     bool active() const noexcept { return engaged_ && enabled_; } // the crossfader shapes the tracks
 
+    // A disengaged track may still have its last gain ramp back to unity.
+    bool bypassed(std::size_t track) const noexcept
+    {
+        return ! active() && tracks_[track & (kTracks - 1)].gain == 1.0f;
+    }
+
     // Block start: the scene / pattern that play, the transport, and the pattern's length in quarters (AUTO).
     void beginBlock(int scene, int pattern, const BlockContext& ctx, double patternQuarters) noexcept;
     // One track's 64 frames, in place (after its insert FX).

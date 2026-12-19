@@ -105,11 +105,11 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.spec.maxValue = 1;
                     e.spec.lockable = bit == fx::kSlotInsert && d.k >= 0 && d.k < base::kKnobs; // FX-078 / FX-094
                     e.spec.bipolar = d.bipolar && ! e.div;
-                    e.spec.coarseStep =
-                        static_cast<float>(fx::coarseMultiplier(g, d.family, e.defaultValue, e.div, false)) / span;
-                    if (! e.div && fx::coarseIsLive(d.family))
-                        e.spec.coarseFor = &liveCoarse; // time knobs re-size the step from the current value
                     e.spec.fineStep = 1.0f / span;
+                    e.spec.coarseStep = d.discrete ? e.spec.fineStep :
+                        static_cast<float>(fx::coarseMultiplier(g, d.family, e.defaultValue, e.div, false)) / span;
+                    if (! d.discrete && ! e.div && fx::coarseIsLive(d.family))
+                        e.spec.coarseFor = &liveCoarse; // time knobs re-size the step from the current value
                     e.spec.format = &formatKnob;
                     auto [it, fresh] = entries_.emplace(head + std::string(d.key) + (div ? ".div" : ""), e);
                     if (fresh)
@@ -261,8 +261,10 @@ void FxKeys::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, st
                                       base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
         knobEdits[i] = {e->def->k, target};
     }
+    if (gesture != 0)
+        firstLabel = matched[0]->effect == "trancegate" ? "TRANCE GATE" : "EQ";
     domain::setFxKnobs(shared_.bus(), slot, scene, track, {knobEdits.data(), edits.size()}, gesture,
-                       gesture != 0 ? std::string_view("EQ") : (firstLabel.empty() ? std::string_view("FX") : firstLabel));
+                       firstLabel.empty() ? std::string_view("FX") : firstLabel);
 }
 
 const model::StepLock* FxKeys::lockAt(const Entry& e, std::uint16_t scope, int step) const

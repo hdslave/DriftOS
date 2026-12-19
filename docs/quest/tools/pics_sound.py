@@ -67,7 +67,8 @@ def fxwall() -> str:
              ("ringmod", "RING MOD"), ("tremolo", "TREMOLO"), ("autopan", "AUTO PAN"), ("autowah", "AUTO WAH"),
              ("parameq", "PARAM EQ"), ("platereverb", "PLATE REVERB"), ("imager", "STEREO IMAGER"),
              ("freqshift", "FREQ SHIFTER"), ("resonator", "RESONATOR"), ("pingpong", "PING PONG DELAY"),
-             ("vpitch", "VINTAGE PITCH"), ("reversereverb", "REVERSE REVERB"), ("afsControl", "ANALOG FILTER CTRL")]
+             ("vpitch", "VINTAGE PITCH"), ("reversereverb", "REVERSE REVERB"), ("trancegate", "TRANCE GATE"),
+             ("afsControl", "ANALOG FILTER CTRL")]
     cols, tw, th, gx, gy = 5, 160, 84, 18, 96
     tiles = ""
     for i, (ic, name) in enumerate(items):
@@ -82,8 +83,8 @@ def fxwall() -> str:
                   f'{icon(ic, x + tw / 2 - 20, y + 10, 40, col)}'
                   f'{text(LABEL, name, 10, x + tw / 2, y + 70, "#ffffff", "middle", .8)}')
     css = ".lit{opacity:.25;animation:lit 3.6s ease-in-out infinite}@keyframes lit{0%,100%{opacity:.25}18%{opacity:1}45%{opacity:.25}}"
-    return frame(960, 540, "04", "Seventeen more effects", "None of these seventeen exists on stock. All but ANALOG FILTER CTRL also load on Send and Master.",
-                 tiles, css, desc="A wall of seventeen effect icons that light in a wave: Channel EQ, Transient, Tape Echo, Limiter, Ring Mod, Tremolo, Auto Pan, Auto Wah, Param EQ, Plate Reverb, Stereo Imager, Freq Shifter, Resonator, Ping Pong Delay, Vintage Pitch, Reverse Reverb and Analog Filter Ctrl.")
+    return frame(960, 540, "04", "Eighteen more effects", "None of these eighteen exists on stock. All but ANALOG FILTER CTRL also load on Send and Master.",
+                 tiles, css, desc="A wall of eighteen effect icons that light in a wave: Channel EQ, Transient, Tape Echo, Limiter, Ring Mod, Tremolo, Auto Pan, Auto Wah, Param EQ, Plate Reverb, Stereo Imager, Freq Shifter, Resonator, Ping Pong Delay, Vintage Pitch, Reverse Reverb, Trance Gate and Analog Filter Ctrl.")
 
 
 # ── chapter 5: plug-ins ────────────────────────────────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 // acceptance criteria directly: laws, ramp lengths, bit transparency, the solo rule, the send tap and return, the
 // limiter, the trim, hard mute, locks, meters, silent tracks and the real-time contract.
 #include "unit/engine/MixerTestUtil.h"
+#include "engine/mix/Xfader.h"
 
 #include "dsp/GainLaw.h"
 #include "base/rt/RealtimeContract.h"
@@ -627,6 +628,57 @@ TEST_CASE("mixer.meters: post-fader track peaks and sums, send return, master an
     CHECK(m.peak[5][0] == 0.0f); // silent track
     CHECK(m.peak[engine::mix::kMeterMaster][0] == 1.5f);
     CHECK(m.clip == (1u | 1u << engine::mix::kMeterMaster));
+}
+
+TEST_CASE("mixer.meters: engine peaks match full metering through ramps and repairs", "[mixer]")
+{
+    using namespace engine::mix;
+    mixertest::Rig full, peaks;
+    Xfader xf[2];
+    full.hooks.xfader = &xf[0];
+    peaks.hooks.xfader = &xf[1];
+    peaks.m().prepare(44100.0, kN, MeterDetail::Peaks);
+    for (auto& x : xf)
+        x.prepare(44100.0);
+    for (int block = 0; block < 9; ++block)
+    {
+        CAPTURE(block);
+        for (auto& x : xf)
+        {
+            if (block == 2)
+            {
+                x.onField(XfField::Enable, 1.0f);
+                x.onField(XfField::Pos, 0.87f);
+            }
+            if (block == 4)
+                x.onField(XfField::Enable, 0.0f);
+            x.beginBlock(0, 0, {}, 4.0);
+        }
+        for (auto* rig : {&full, &peaks})
+        {
+            if (block == 1)
+                rig->m().setStrip(0, 1, strip(74, -23, 89), 19);
+            if (block == 5)
+                rig->m().setMainExcluded(1u);
+            if (block == 6)
+                rig->m().setStrip(0, 1, strip(100, 0, 0, true), 7);
+            rig->block(3u, [block](int t, int i) {
+                if (block == 0 && i == 8)
+                    return std::numeric_limits<float>::infinity();
+                return i == 0 ? -1.2f : 0.03f * static_cast<float>(t + i % 7);
+            });
+        }
+        const auto& a = full.m().meters();
+        const auto& b = peaks.m().meters();
+        CHECK(std::memcmp(a.peak, b.peak, sizeof(a.peak)) == 0);
+        CHECK(a.clip == b.clip);
+        for (const auto& pair : b.sumSq)
+            CHECK((pair[0] == 0.0f && pair[1] == 0.0f));
+        CHECK(full.m().invalidSamples() == peaks.m().invalidSamples());
+        CHECK(std::memcmp(&full.b->mainBus, &peaks.b->mainBus, sizeof(engine::StereoBlock)) == 0);
+        CHECK(std::memcmp(&full.b->master, &peaks.b->master, sizeof(engine::StereoBlock)) == 0);
+    }
+    CHECK(peaks.m().invalidSamples()[0] == 2);
 }
 
 TEST_CASE("mixer.silent: a silent track skips the strip but keeps its ramps exact", "[mixer]")

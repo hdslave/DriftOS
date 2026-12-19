@@ -74,6 +74,16 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **REVERSE REVERB** is available in any rack device, SEND and MASTER. Its reflections grow louder up to the set TIME,
   80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
   WIDTH and MIX RATIO.
+- **TRANCE GATE** is in SELECT FX › NEW for any rack device, SEND or MASTER. Start with one of 16 presets or
+  drag across the 16 steps to draw a rhythm. Tap a step number to silence it. Set LENGTH to loop just the first
+  1–16 steps. DIVISION follows the transport from 1/1 to 1/64 with dotted and triplet choices. The gate keeps
+  cycling when playback stops. WIDTH sets the pulse length, ATTACK and RELEASE soften the edges and DEPTH
+  sets how far the gate closes. Hold SHIFT for the four groups of step levels (0–3), SWING and ROTATE.
+  STEREO can link the channels, delay the right pattern by 1, 2 or 4 steps, read it backwards (MIRROR) or use
+  opposite levels (SPLIT). SPLIT matches the two fade times during a handoff to keep mono playback steady.
+  DUCK inverts the pattern for rhythmic dips without a sidechain input. At full depth, WIDE GATE puts the two
+  middle levels at −30 and −10 dB. SOFT GATE puts them at −6 and −2 dB. Each has a DUCK version too.
+  Try Wide Pulse for deep accents or Soft Shimmer for a gentler rhythm.
 - **USB OUT** in MIXER › OUTPUT SETTING routes a track to a channel or pair on the selected USB audio interface.
   If those channels are unavailable, the track uses its internal OUT ASSIGN.
 - **SAVE TO USB** in PROJECT › SAVE AS writes the project to the selected stick in the background. OPEN lists those
@@ -958,10 +968,22 @@ The code, display and input travel over plain HTTP. Use a trusted LAN and keep t
 off the internet.
 
 The browser shows the same 800 × 480 screen, including the screen saver. The first
-action on a sleeping display wakes it. Capture is capped at 15 frames per second.
+action on a sleeping display wakes it. While a browser shows the screen, the sampler's
+screen and the browser both draw up to 30 frames per second. Switching to another
+tab pauses updates. After a short delay the sampler returns to its normal refresh
+rate and another viewer can connect. Returning to the tab refreshes the screen
+if the display is still available.
+
+When audio processing reaches 80% of its time budget, the audio device reports
+an underrun, or DriftNet drops audio blocks, the browser temporarily receives
+about 10 updates per second. If audio drops again within a second, the browser
+slows to about two updates per second. Normal capture resumes after one second
+without another warning. Local controls continue to respond at their usual rate.
+
 You can use Web Display while DriftNet receives all 16 tracks. Use wired
-Ethernet at 100 Mb/s or faster on both ends. DriftOS sends large display frames
-in small, paced writes to leave room for audio. A slow viewer can skip screen
+Ethernet at 100 Mb/s or faster on both ends. DriftOS sends only the parts of the
+screen that changed since the browser's last frame, and sends large updates in small,
+paced writes to leave room for audio. A slow viewer can skip screen
 updates without making the audio engine wait. Local audio routing stays unchanged.
 
 If the display says **WAITING FOR ETHERNET**,

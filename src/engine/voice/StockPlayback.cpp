@@ -1,5 +1,6 @@
 #include "engine/voice/StockPlayback.h"
 
+#include "base/simd/F32x4.h"
 #include "engine/Block.h"
 
 #include <algorithm>
@@ -89,10 +90,23 @@ void readDown(const dsp::SampleBuffer& buffer, Fixed pos, Fixed step, float* con
             data[c] = window[c] + kPairs;
         }
     }
-    float half[Channels][kBlockFrames + 2];
+    alignas(16) float half[Channels][kBlockFrames + 2];
     for (int c = 0; c < Channels; ++c)
-        for (int i = 0; i < span + 2; ++i)
+    {
+        // Each lane is a separate midpoint. Keep the six pairs in scalar order.
+        using base::simd::F32x4;
+        int i = 0;
+        for (; i + 4 <= span + 2; i += 4)
+        {
+            const auto* p = data[c] + i - 1;
+            auto sum = F32x4::zero();
+            for (int j = 0; j < kPairs; ++j)
+                sum = sum + (F32x4::load(p - j) + F32x4::load(p + 1 + j)) * kHalfFrame[j];
+            sum.store(half[c] + i);
+        }
+        for (; i < span + 2; ++i)
             half[c][i] = interiorMidpoint(data[c] + i - 1);
+    }
 
     for (int i = 0; i < frames; ++i, pos += step)
     {
@@ -219,16 +233,18 @@ void StockPlayback::tone(float* const out[2], int frames, int channelCount, Fixe
         }
         return;
     }
-    // Keep each channel's filter history in registers. Both channels start at
-    // the same gain and advance the same number of frames.
+    // Both channels use the same gain. Keep the exact stalled value (which
+    // can differ from target by several ULPs) until the rate changes.
     const float startGain = gain;
+    const bool moving = gain + (target - gain) * (1.0f / 16.0f) != gain;
     for (int c = 0; c < channelCount; ++c)
     {
         auto h = channels[c];
         float g = startGain;
         for (int i = 0; i < frames; ++i)
         {
-            g += (target - g) * (1.0f / 16.0f);
+            if (moving)
+                g += (target - g) * (1.0f / 16.0f);
             const float x = out[c][i];
             const float first = rate * (x + h.input[0]) + pole * h.output[0];
             float y = rate * (first + h.input[1]) + pole * h.output[1];

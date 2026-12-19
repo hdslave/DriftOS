@@ -13,6 +13,7 @@
 #include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
+#include "domain/FxPresets.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "fx/EffectRegistryOrder.h"
@@ -3030,4 +3031,60 @@ TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LE
     shell.frame(draw, 1008);
     CHECK(shell.strip().model().tab == "SEQUENCE");
     CHECK(loops.rate[1] == model::TrackRate::Sixteenth); // only the selected track
+}
+
+TEST_CASE("track area: TRANCE GATE exposes two pages and factory patterns across the rack", "[app][fx][trancegate]")
+{
+    Area a;
+    const auto* menu = a.view<gui::popups::FxSelectView>("fx.select");
+    REQUIRE(menu != nullptr);
+    const auto gate = [](const auto& entry) { return entry.label == "TRANCE GATE" && entry.icon == "trancegate"; };
+    const auto item = std::find_if(menu->insert.begin(), menu->insert.end(), gate);
+    REQUIRE(item != menu->insert.end());
+    CHECK(item->stock < 0);
+    CHECK(std::any_of(menu->send.begin(), menu->send.end(), gate));
+    CHECK(std::any_of(menu->master.begin(), menu->master.end(), gate));
+    REQUIRE(a.cmd("fx.select", 0, 0, static_cast<int>(item - menu->insert.begin())));
+    const auto* slots = a.view<gui::screens::FxSlotsView>("fx.slots");
+    REQUIRE(slots != nullptr);
+    const auto& device = slots->slots[0];
+    CHECK(device.visual == "gateGrid");
+    CHECK(device.columns[0] == "fx1.trancegate.division");
+    CHECK(device.shiftColumns[5] == "fx1.trancegate.rotate");
+    for (const auto key : device.columns)
+    {
+        const auto* spec = a.router.values().spec(key);
+        REQUIRE(spec != nullptr);
+        CHECK(spec->lockable);
+    }
+    for (const auto key : device.shiftColumns)
+    {
+        const auto* spec = a.router.values().spec(key);
+        REQUIRE(spec != nullptr);
+        CHECK_FALSE(spec->lockable);
+    }
+    auto& values = a.router.values();
+    for (const auto key : {device.columns[0], device.columns[1], device.shiftColumns[0], device.shiftColumns[5]})
+        CHECK(values.spec(key)->fineStep == values.spec(key)->coarseStep);
+    values.set(device.shiftColumns[0], 0, 1);
+    values.set(device.options[0].key, 0, 4);
+    values.set(device.options[1].key, 0, 5);
+    const auto& slot = domain::fxSlotOf(a.bus.project(), 0, 0, 0);
+    REQUIRE(slot.shiftParams);
+    CHECK((*slot.shiftParams)[0] == 1);
+    CHECK(slot.type1 == 4);
+    CHECK(slot.type2 == 5);
+    const auto saved = domain::fxPresetPayload(slot, 0);
+    const auto presets = domain::fxFactoryPresets("trancegate");
+    REQUIRE(presets.size() == 16);
+    for (const auto& preset : presets)
+    {
+        INFO(preset.name);
+        const auto fx = domain::withFxPreset(slot, preset.payload, 0, 0, true);
+        REQUIRE(fx);
+        CHECK(fx.value().shiftParams.has_value());
+        const auto restored = domain::withFxPreset(fx.value(), saved, 0, 0, false);
+        REQUIRE(restored);
+        CHECK(domain::fxPresetPayload(restored.value(), 0) == saved);
+    }
 }

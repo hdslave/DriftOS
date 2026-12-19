@@ -940,3 +940,49 @@ TEST_CASE("undo quality: lock no-op guards, Motion/AmpEnv/EQ drags, and per-patt
         CHECK(b.bus.project().scenes[0].patterns[0].midiPrograms[0].program == -1);
     }
 }
+
+TEST_CASE("fx touch: TRANCE GATE paints whole strokes on inserts and buses, with one undo", "[app][fx][trancegate]")
+{
+    for (const auto address : {base::FxSlot::Fx1, base::FxSlot::Send, base::FxSlot::Master})
+    {
+        Bench b;
+        REQUIRE(b.openSlot(address, model::EffectType::TranceGate));
+        if (address == base::FxSlot::Fx1)
+        {
+            b.shell().state().rackSlot = address;
+            REQUIRE(b.shell().open("track.rack"));
+            b.drop = Bench::kRackDrop;
+            b.render();
+        }
+        const auto& slot = domain::fxSlotOf(b.bus.project(), static_cast<int>(address), 0, 0);
+        const auto initial = slot.params;
+        float x, y;
+        REQUIRE(b.findZoneText("OFF", x, y));
+        REQUIRE(b.findZoneText("16", x, y));
+        const float bottom = b.zone().bottom() - 15;
+        b.down(124, bottom); // OFF under step one
+        b.render();
+        b.move(1204, bottom); // reach step sixteen in one move
+        b.up(1204, bottom);
+        REQUIRE(slot.shiftParams);
+        for (int k = 0; k < 4; ++k)
+            CHECK((*slot.shiftParams)[k] == 0);
+        REQUIRE(b.bus.undo());
+        CHECK_FALSE(slot.shiftParams);
+        REQUIRE(b.bus.redo());
+        b.down(124, b.zone().y + 25);
+        b.move(196, b.zone().y + 62);
+        b.move(268, b.zone().y + 99);
+        b.up(268, b.zone().y + 99);
+        REQUIRE(slot.shiftParams);
+        CHECK((*slot.shiftParams)[0] == Catch::Approx(0b11100100 / 255.0));
+        CHECK(slot.params == initial);
+
+        b.host.control({hal::ControlEvent::Kind::Press, hal::Control::Step2}, ++b.now);
+        b.down(124, bottom);
+        b.up(124, bottom);
+        b.host.control({hal::ControlEvent::Kind::Release, hal::Control::Step2}, ++b.now);
+        REQUIRE(slot.shiftParams);
+        CHECK((*slot.shiftParams)[0] == Catch::Approx(0b11100100 / 255.0));
+    }
+}
