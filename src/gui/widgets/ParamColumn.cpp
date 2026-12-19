@@ -163,7 +163,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
 }
 float ColumnSpec::step(float v, int detents, bool fine) const noexcept
 {
-    const float s = fine ? fineStep : coarseStep;
+    const float s = fine ? fineStep : (coarseFor != nullptr ? coarseFor(ctx, v) : coarseStep);
     if (unsetOrigin >= 0.0f && v < 0.0f)
         v = unsetOrigin;
     float next = clamp(v + s * static_cast<float>(detents));

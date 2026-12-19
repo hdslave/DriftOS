@@ -119,6 +119,8 @@ public:
         if (spec == nullptr || ! (spec->coarseStep > 0) || spec->kind == gui::ColumnSpec::Kind::Enum ||
             spec->kind == gui::ColumnSpec::Kind::Bool)
             return 0;
+        if (spec->coarseFor != nullptr)
+            return 100; // a live-sized time knob: cap the fast-turn multiplier at ×2 whatever the value's tier
         return std::llround(static_cast<double>(spec->maxValue - spec->minValue) / static_cast<double>(spec->coarseStep));
     }
     void safeEject() override

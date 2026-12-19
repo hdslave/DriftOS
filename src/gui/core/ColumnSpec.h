@@ -23,6 +23,10 @@ struct ColumnSpec
     bool lockable = false; // the mod dot before the caption (UID-014, UID-165)
     bool bipolar = false;  // the value track fills from the centre
     float coarseStep = 1.0f, fineStep = 1.0f; // per encoder detent, without / with SHIFT
+    // Optional live coarse step (per detent of the range), sized by the CURRENT value: when set, step() asks it
+    // instead of coarseStep, so a time knob's step can grow with its value (fx::coarseMultiplier evaluated live).
+    // Null for every fixed-step column. Must still return a multiple of fineStep so the snap below lands exactly.
+    float (*coarseFor)(const void* ctx, float v) noexcept = nullptr;
     // Writes the value as the screen shows it; returns the length (as snprintf). Null: "%g".
     int (*format)(const void* ctx, float v, char* buf, int size) noexcept = nullptr;
     const void* ctx = nullptr;
