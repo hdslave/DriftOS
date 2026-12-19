@@ -53,8 +53,9 @@ TEST_CASE("DriftNet filters destinations and encodes both L24 streams", "[driftn
     audio[8][0] = 0.5f;
     audio[15][47] = -0.25f;
     audio[1][0] = std::numeric_limits<float>::quiet_NaN();
-    const auto lo = encode(audio, 0, 65535, 0x11223344, 0x11223345, true);
-    const auto hi = encode(audio, 1, 0, 0x11223344, 0x91223345, false);
+    Packet lo, hi;
+    encode(lo, audio, 0, 65535, 0x11223344, 0x11223345, true);
+    encode(hi, audio, 1, 0, 0x11223344, 0x91223345, false);
     const unsigned expected[] = {128, 224, 255, 255, 17, 34, 51, 68, 17, 34, 51, 69, 128, 0, 0, 0, 0, 0};
     for (std::size_t i = 0; i < std::size(expected); ++i)
         CHECK(std::to_integer<unsigned>(lo[i]) == expected[i]);
@@ -475,7 +476,8 @@ TEST_CASE("DriftNet packs every L24 lane exactly including halfway and invalid i
         for (const bool stereo : {false, true})
         for (unsigned flow = 0; flow < kFlows; ++flow)
         {
-            const auto packet = encode(audio, flow, 0, 0, 1, false, stereo ? Layout::Stereo : Layout::Mono);
+            Packet packet;
+            encode(packet, audio, flow, 0, 0, 1, false, stereo ? Layout::Stereo : Layout::Mono);
             REQUIRE(std::to_integer<unsigned>(packet[1]) == (stereo ? 97u : 96u));
             std::size_t pos = 12;
             bool equal = true;
@@ -971,8 +973,8 @@ std::vector<std::array<Packet, kFlows>> pipeline(bool buses, bool stereo, Produc
         for (unsigned i = 0; i < order.count; ++i)
         {
             const auto f = order.flow[i];
-            out[f] = encode(audio, f, static_cast<std::uint16_t>(tick), static_cast<std::uint32_t>(tick) * kFrames,
-                            0x1234567u ^ kSsrcTag[f], ticks.size() == 1, stereo ? Layout::Stereo : Layout::Mono);
+            encode(out[f], audio, f, static_cast<std::uint16_t>(tick), static_cast<std::uint32_t>(tick) * kFrames,
+                   0x1234567u ^ kSsrcTag[f], ticks.size() == 1, stereo ? Layout::Stereo : Layout::Mono);
         }
     }
     return ticks;
@@ -1499,7 +1501,12 @@ TEST_CASE("DriftNet encodes from the engine's blocks exactly as from a copy", "[
             for (unsigned f = 0; f < kFlows; ++f)
             {
                 CAPTURE(round, tick, f);
-                CHECK(encode(slices, f, 7, 9, 11, tick == 0) == encode(copy, f, 7, 9, 11, tick == 0, Layout::Native));
+                Packet direct, reference;
+                direct.fill(std::byte {0xaa});
+                reference.fill(std::byte {0x55});
+                encode(direct, slices, f, 7, 9, 11, tick == 0);
+                encode(reference, copy, f, 7, 9, 11, tick == 0, Layout::Native);
+                CHECK(direct == reference);
             }
         }
         CHECK(packer.release() == 3); // 5 packets use 240 of 256 frames: the last block is begun, not done
@@ -1522,11 +1529,13 @@ TEST_CASE("A DriftNet repair packet rebuilds any one lost packet of its tick", "
                     x = x * 1664525u + 1013904223u;
                     s = static_cast<float>(static_cast<std::int32_t>(x)) * 0x1p-31f;
                 }
-            tick[i] = encode(audio, order.flow[i], 0xfffe, 0xffffffe0u, 0x12345678u ^ kSsrcTag[order.flow[i]], i % 2 == 0,
-                             Layout::Native);
+            encode(tick[i], audio, order.flow[i], 0xfffe, 0xffffffe0u, 0x12345678u ^ kSsrcTag[order.flow[i]],
+                   i % 2 == 0, Layout::Native);
             tick[i][1] |= std::byte {0x80};
         }
-        const auto repair = repairPacket(std::span(tick).first(order.count), order);
+        RepairPacket repair;
+        repair.fill(std::byte {0xff});
+        repairPacket(repair, tick, buses);
         const std::array<unsigned, 16> header {0x80, 0x80 | 99, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xe0,
                                                0x12 ^ 0x60, 0x34, 0x56, 0x78, buses ? 0x1fu : 0x1bu, 0, 0, 0};
         for (std::size_t i = 0; i < header.size(); ++i)

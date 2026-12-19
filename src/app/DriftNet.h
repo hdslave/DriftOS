@@ -93,10 +93,11 @@ constexpr unsigned kRepairPayloadType = 99;
 constexpr std::uint32_t kRepairSsrcTag = 0x60000000u;
 constexpr std::size_t kRepairHeader = 16;
 using RepairPacket = std::array<std::byte, kRepairHeader + kFrames * kChannels * 3>;
-RepairPacket repairPacket(std::span<const Packet> tick, const SendOrder& order) noexcept;
+// The first four or five packets of tick are in native send order.
+void repairPacket(RepairPacket& out, const std::array<Packet, kFlows>& tick, bool buses) noexcept;
 
-Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first, Layout layout = Layout::Mono) noexcept;
+void encode(Packet& pkt, const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+            std::uint32_t ssrc, bool first, Layout layout = Layout::Mono) noexcept;
 // One packet's frames where they lie in the engine's blocks: 48 frames touch
 // one block or two.
 struct Slice
@@ -105,8 +106,8 @@ struct Slice
     int offset = 0, frames = 0;
 };
 using Slices = std::array<Slice, 2>; // the second may be empty
-Packet encode(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first) noexcept; // native
+void encode(Packet& pkt, const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+            std::uint32_t ssrc, bool first) noexcept; // native
 std::optional<base::os::Ipv4> destination(std::string_view text) noexcept;
 
 // The direct media timeline counts samples. Rescheduling an empty producer

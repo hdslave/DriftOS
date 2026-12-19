@@ -94,11 +94,10 @@ void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows,
 }
 } // namespace
 
-Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first, Layout layout) noexcept
+void encode(Packet& pkt, const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+            std::uint32_t ssrc, bool first, Layout layout) noexcept
 {
     const bool stereo = layout != Layout::Mono;
-    Packet pkt;
     header(pkt, payloadType(layout), seq, timestamp, ssrc, first);
     const int channels = width(flow, stereo);
     std::array<const float*, kChannels> rows {};
@@ -107,13 +106,11 @@ Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_
     encodeRows(pkt.data() + 12, rows, channels, kFrames);
     if (channels < kChannels)
         std::fill(pkt.begin() + packetBytes(flow, stereo), pkt.end(), std::byte{});
-    return pkt;
 }
 
-Packet encode(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first) noexcept
+void encode(Packet& pkt, const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+            std::uint32_t ssrc, bool first) noexcept
 {
-    Packet pkt;
     header(pkt, payloadType(Layout::Native), seq, timestamp, ssrc, first);
     const int row = firstChannel(flow);
     auto* out = pkt.data() + 12;
@@ -134,34 +131,33 @@ Packet encode(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32
         }
         out += bytes;
     }
-    return pkt;
 }
 
-RepairPacket repairPacket(std::span<const Packet> tick, const SendOrder& order) noexcept
+void repairPacket(RepairPacket& out, const std::array<Packet, kFlows>& tick, bool buses) noexcept
 {
-    constexpr std::size_t kWords = (std::tuple_size_v<RepairPacket> - kRepairHeader) / sizeof(std::uint32_t);
-    static_assert(std::tuple_size_v<Packet> == 12 + kWords * sizeof(std::uint32_t));
-    RepairPacket out {};
-    std::array<std::uint32_t, kWords> sum {};
-    unsigned covers = 0;
-    for (std::size_t p = 0; p < tick.size(); ++p)
-    {
-        const auto* from = tick[p].data() + 12;
-        for (std::size_t w = 0; w < kWords; ++w)
-        {
-            std::uint32_t word;
-            std::memcpy(&word, from + w * sizeof word, sizeof word);
-            sum[w] ^= word;
-        }
-        covers |= 1u << order.flow[p];
-        if (order.flow[p] == 0) // its marker, sequence number, timestamp and SSRC
-            std::copy_n(tick[p].begin(), 12, out.begin());
-    }
+    // Native send order puts the lower track packet second to last with or without buses.
+    constexpr std::size_t kHeader = 12;
+    static_assert(kFlows == 5 && std::tuple_size_v<RepairPacket> - kRepairHeader == std::tuple_size_v<Packet> - kHeader);
+    constexpr auto tracks = sendOrder(false, true), all = sendOrder(true, true);
+    static_assert(tracks.count == 4 && all.count == 5);
+    static_assert(tracks.flow[tracks.count - 2] == 0 && all.flow[all.count - 2] == 0);
+    const auto count = buses ? all.count : tracks.count;
+    std::memcpy(out.data(), tick[count - 2].data(), kHeader);
     out[1] = (out[1] & std::byte {0x80}) | static_cast<std::byte>(kRepairPayloadType);
     out[8] ^= static_cast<std::byte>(kRepairSsrcTag >> 24);
-    out[12] = static_cast<std::byte>(covers);
-    std::memcpy(out.data() + kRepairHeader, sum.data(), sizeof sum);
-    return out;
+    constexpr unsigned kAll = (1u << kFlows) - 1;
+    out[12] = static_cast<std::byte>(buses ? kAll : kAll & ~(1u << kBusFlow));
+    out[13] = out[14] = out[15] = std::byte {};
+
+    // A single pass over the payloads. Keep the XOR in registers and write
+    // each byte once, directly into the packet handed to the socket.
+    for (std::size_t i = kHeader; i < tick[0].size(); ++i)
+    {
+        auto x = tick[0][i] ^ tick[1][i] ^ tick[2][i] ^ tick[3][i];
+        if (buses)
+            x ^= tick[4][i];
+        out[kRepairHeader + i - kHeader] = x;
+    }
 }
 
 Converter::Converter(int period, bool buses, bool stereo)
@@ -463,6 +459,7 @@ unsigned Sender::send(std::span<const base::os::Outgoing> batch) noexcept
 // No clock of its own: a block leaves as soon as it is seen.
 void Sender::runNative() noexcept
 {
+    static_assert(kFlows + 1 <= base::os::UdpSocket::kMaxBatch);
     const auto order = sendOrder(buses_, true);
     auto ssrc = static_cast<std::uint32_t>(base::os::monotonicNs()) ^ (socket_.localPort() * 65537u);
     auto seq = static_cast<std::uint16_t>(ssrc);
@@ -494,8 +491,11 @@ void Sender::runNative() noexcept
         const auto handBack = [&]
         {
             const auto done = packer_->release();
-            held -= done;
-            tap.release(done);
+            if (done != 0)
+            {
+                held -= done;
+                tap.release(done);
+            }
         };
         Slices audio;
         while (packer_->next(audio, now))
@@ -506,7 +506,7 @@ void Sender::runNative() noexcept
             for (unsigned i = 0; i < order.count; ++i)
             {
                 const auto f = order.flow[i];
-                packets[i] = encode(audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
+                encode(packets[i], audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
                 batch[i] = {static_cast<std::uint16_t>(kPort + 2 * f),
                             std::span<const std::byte>(packets[i]).first(packetBytes(f, true))};
             }
@@ -514,7 +514,7 @@ void Sender::runNative() noexcept
             const bool covered = repair_.load(std::memory_order_relaxed);
             if (covered)
             {
-                repair = repairPacket(std::span(packets).first(order.count), order);
+                repairPacket(repair, packets, buses_);
                 batch[order.count] = {static_cast<std::uint16_t>(kPort + 2 * kRepairFlow), repair};
             }
             send(std::span(batch).first(order.count + (covered ? 1 : 0)));
@@ -648,7 +648,7 @@ void Sender::run() noexcept
         for (unsigned i = 0; i < order.count; ++i)
         {
             const auto f = order.flow[i];
-            packets[f] = encode(audio, f, seq, ts, ssrc ^ kSsrcTag[f], first, layout_);
+            encode(packets[f], audio, f, seq, ts, ssrc ^ kSsrcTag[f], first, layout_);
         }
         // The Mac needs both halves. Everything that shares a slot leaves in
         // one batch, with one clock reading for its stall check and lateness.
