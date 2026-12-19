@@ -275,7 +275,8 @@ std::string fxPresetPayload(const model::EffectSlot& s, int slot)
     for (const auto& d : set->params)
         if (d.k >= 0 && d.k < base::kEffectKnobs)
         {
-            const float value = static_cast<float>(s.knob(d.k, fx::defaultFor(d, fxSlotBit(slot))));
+            const double fallback = static_cast<double>(fx::defaultFor(d, fxSlotBit(slot)));
+            const float value = static_cast<float>(s.knob(d.k, fallback));
             out += ";" + std::string(d.key) + "=" + std::to_string(fx::stepIndex(value, gridOf(d, s.sync)));
         }
     return out;

@@ -318,7 +318,7 @@ void DynamicEq::Band::tuneKey() noexcept
     Svf filter;
     if (currentShape == deq::Bell)
     {
-        filter.designWarped(Svf::Bell, warped, q.cur, 1);
+        filter.designWarped(Svf::Bell, warped, static_cast<double>(q.cur), 1);
         filter.m1 = 1.0f / q.cur; // unity at the centre, independent of Q
     }
     else
@@ -448,13 +448,13 @@ void DynamicEq::Band::detect(float sample, bool refresh) noexcept
     // Controls are fixed during a callback. Reuse the knee and ratio
     // while the peak is held, refreshing after a filter change as well.
     if (refresh || next != oldPeak || dirty)
-        target = targetDb();
+        target = static_cast<double>(targetDb());
     if (std::bit_cast<std::uint64_t>(change) == std::bit_cast<std::uint64_t>(target))
         return;
     const auto now = magnitudeBits(change);
     const bool fade = currentShape != shape || mode == deq::Off || ! nonzero(range) ||
                       (now != 0 && (std::signbit(change) != std::signbit(range)));
-    const double step = fade ? 0.55f : (magnitudeBits(target) > now ? attack : release);
+    const double step = static_cast<double>(fade ? 0.55f : (magnitudeBits(target) > now ? attack : release));
     change += (target - change) * step;
     // Accumulate slow releases in double so a sub-ulp step cannot end the glide early.
     if (magnitudeBits(change - target) < magnitudeBits(0.00001))
@@ -488,7 +488,7 @@ void DynamicEq::Band::update() noexcept
                             currentShape == deq::LowShelf ? Svf::LowShelf : Svf::HighShelf;
         // A = 10^(dB/40). Keep the double intermediate for small changes near unity.
         const double a = designGain(db);
-        audio.designDamped(filter, warped, q.cur, a, shelfK);
+        audio.designDamped(filter, warped, static_cast<double>(q.cur), a, shelfK);
     }
     else
     {

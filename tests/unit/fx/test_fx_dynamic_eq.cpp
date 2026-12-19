@@ -282,7 +282,7 @@ TEST_CASE("dynamic EQ: a small release at high gain does not jump to the target"
     t.run(40, 0.5f);
     REQUIRE(t.eq.telemetry(0) == -9);
     constexpr float value = 0.25005f;
-    const double target = d::range(value);
+    const double target = static_cast<double>(d::range(value));
     t.eq.setParam(0, value);
     for (int i = 1; i <= 5; ++i)
     {

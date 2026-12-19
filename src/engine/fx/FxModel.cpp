@@ -125,7 +125,7 @@ FxSlotSettings settingsOf(const model::EffectSlot& slot, ::fx::SlotKind kind,
         return out;
     for (const auto& param : set->params)
         if (param.k >= base::kKnobs && param.k < base::kEffectKnobs)
-            out.params[param.k] = clamp01(slot.knob(param.k, ::fx::defaultFor(param, slotBitOf(kind))));
+            out.params[param.k] = clamp01(slot.knob(param.k, static_cast<double>(::fx::defaultFor(param, slotBitOf(kind)))));
     for (const auto& o : set->options)
     {
         int v = 0;
