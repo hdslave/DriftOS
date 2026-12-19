@@ -389,6 +389,8 @@ private:
         std::int32_t slot = -1;
     };
     std::array<std::array<LaneSent, mod::kMidiMotionRows>, base::kTracks> laneSent_ {};
+    std::int32_t activeAudition_ = 0;
+    int auditionTrack_ = -1;
     std::array<std::uint32_t, base::kTracks> laneValid_{}, lockedRows_{},
         stripRows_{}; // strip overrides to restore on lift
     std::int64_t nextLaneFrame_ = 0;

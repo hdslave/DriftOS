@@ -570,7 +570,7 @@ private:
     int mfxNumNotes_ = 0;
     std::array<std::int32_t, kMidiFxPluginNotes> mfxSwallow_ {};
     int mfxNumSwallow_ = 0;
-    // A PLUGIN track's held chord note in its chain (NOTE2–8 of a pad's press): ended with its trigger's Off.
+    // Extra plug-in pitches and external auditions keep their input IDs until the trigger releases.
     struct MidiFxChordNote
     {
         std::int32_t owner = 0;

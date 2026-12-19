@@ -968,6 +968,8 @@ void Sequencer::replayBar(const Where& w, double a, double b, notes::NoteRouter&
             {
                 e.noteId = router.newNoteId();
                 e.gateFrames = framesForGate(h.gate, 0.0);
+                e.gate = e.kind == notes::NoteKind::On && router.settings(w.scene, h.track).type == model::TrackType::Sample &&
+                         e.locks && e.locks->has(static_cast<int>(model::LockSlot::Strum));
             }
             if (! router.push(e))
             {
@@ -1208,11 +1210,19 @@ void Sequencer::emit(const Where& w, double a, double b, bool current, notes::No
             e.ratchetSpeed = c.retrigSpeed;
             e.rollShape = c.rollShape();
             // The step's gate: its LENGTH lock, else the track's; a gated note carries its own id for the Off.
-            const float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
+            const auto trackType = router.settings(w.scene, t).type;
+            float gate = c.kind == notes::NoteKind::LockOnly ? 0.0f : gateOf(gates[static_cast<std::size_t>(t)], e.locks);
+            if (e.kind == notes::NoteKind::On && trackType == model::TrackType::Sample && locks &&
+                locks->has(static_cast<int>(model::LockSlot::Strum)) &&
+                locks->get(static_cast<int>(model::LockSlot::MidiLength), gate))
+            {
+                e.gate = true;
+                gate = std::clamp(gate, kMinGateSteps, kMaxGateSteps);
+            }
             if (gate > 0.0f)
             {
                 e.noteId = router.newNoteId();
-                const auto type = stockMidiGateTiming && ! generate ? router.settings(w.scene, t).type
+                const auto type = stockMidiGateTiming && ! generate ? trackType
                                                                    : model::TrackType::Sample;
                 const bool stockMidi = type == model::TrackType::Midi || type == model::TrackType::As1;
                 e.gateFrames = framesForGate(gate, stockMidi ? swingDelay : 0.0) + router.strumFrames(w.scene, e);

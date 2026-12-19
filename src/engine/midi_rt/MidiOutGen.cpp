@@ -307,6 +307,11 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         for (auto& pad : padOutput_)
             if (pad.track >= 0 && ((ended >> pad.track) & 1u) != 0)
                 pad = {};
+    if (auditionTrack_ >= 0 && ((audible >> auditionTrack_) & 1u) == 0)
+    {
+        activeAudition_ = 0;
+        auditionTrack_ = -1;
+    }
     audibleNoteMask_ = audible;
     const auto activePorts = ports & hub_.outputMask();
     const auto newProgramPorts = programPerPattern_ ? activePorts & ~programPorts_ : 0u;
@@ -322,6 +327,8 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             outSched_.takeProgramRetries();
         endKeyboardOut(-1, true); // no output: a held key must not sound until its Off can no longer be sent
         endAllHeldFx();           // nor what a MIDI FX chain holds for it
+        activeAudition_ = 0;
+        auditionTrack_ = -1;
         return;
     }
 
@@ -354,6 +361,10 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     {
         endKeyboardOut(-1, true);
         endAllHeldFx();
+        if (activeAudition_)
+            outSched_.endAudition(activeAudition_, blockStart_);
+        activeAudition_ = 0;
+        auditionTrack_ = -1;
         stripRows_ = {};
         return;
     }
@@ -363,12 +374,29 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
     for (const auto& e : router.performanceEvents())
     {
         const int t = e.track;
+        const std::int64_t at = blockStart_ + e.frame;
+        const bool preview = e.source == notes::NoteSource::Preview;
+        if (preview && e.kind == notes::NoteKind::Off)
+        {
+            outSched_.endAudition(e.noteId, at);
+            if (e.noteId == activeAudition_)
+            {
+                activeAudition_ = 0;
+                auditionTrack_ = -1;
+            }
+            continue;
+        }
         if (e.stripKey || ! (audible >> t & 1u))
             continue;
         if (e.kind == notes::NoteKind::AllOff || e.kind == notes::NoteKind::Choke)
         {
             lockedRows_[static_cast<std::size_t>(t)] = 0;
             outSched_.trackNotesOff(t);
+            if (auditionTrack_ == t)
+            {
+                activeAudition_ = 0;
+                auditionTrack_ = -1;
+            }
             endKeyboardOut(t, false);
             for (int i = numHeldFx_ - 1; i >= 0; --i)
                 if (heldFx_[static_cast<std::size_t>(i)].track == t)
@@ -380,7 +408,6 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
         }
         auto* pad = e.source == notes::NoteSource::Pad && e.pad >= 0 && e.pad < base::kPads
                         ? &padOutput_[static_cast<std::size_t>(e.pad)] : nullptr;
-        const std::int64_t at = blockStart_ + e.frame;
         if (e.source == notes::NoteSource::Midi) // a MIDI IN key (MIDI IN TO MIDI TRACKS)
         {
             // A track with MIDI FX plays the key through its chain (Engine::stepMidiFx, held; midiFxOut). A key's Off
@@ -419,12 +446,23 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
             continue;
         const auto& s = tracks_[static_cast<std::size_t>(noteScene)][static_cast<std::size_t>(t)];
         const int ch = (outChannel_[static_cast<std::size_t>(t)] - 1) & (kChannels - 1);
+        if (preview)
+        {
+            if (! e.chordMember)
+            {
+                activeAudition_ = e.noteId;
+                auditionTrack_ = t;
+            }
+            if (e.noteId != activeAudition_)
+                continue;
+        }
+        const std::int32_t audition = preview ? e.noteId : 0;
         if (e.chordMember)
         {
             if (! fx.routes(t) || e.dry)
                 for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
                     if (m & 1u)
-                        outSched_.note(static_cast<int>(p), ch, e.absoluteNote, e.velocity, at, e.memberLength, t);
+                        outSched_.note(static_cast<int>(p), ch, e.absoluteNote, e.velocity, at, e.memberLength, t, audition);
             continue; // the original hit already sent the CC rows
         }
         // CC1 / CC2 (A p.51: "sent when pressing pads of a MIDI track or triggered by a sequence"): the ACTIVE values,
@@ -485,7 +523,7 @@ void MidiStage::trackOut(const BlockContext& ctx, std::uint32_t ports) noexcept
                 if (note >= 0)
                     for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
                         if (m & 1u)
-                            outSched_.note(static_cast<int>(p), ch, note, play.velocity, at, play.length, t);
+                            outSched_.note(static_cast<int>(p), ch, note, play.velocity, at, play.length, t, audition);
         if (pad != nullptr)
         {
             if (pad->track >= 0 && pad->lifted && pad->pressure > 0 && pad->mode == kPolyPressure)
@@ -577,6 +615,8 @@ void MidiStage::midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept
     for (const auto& ev : fx.outputs())
     {
         const int t = ev.track;
+        if (ev.audition && (ev.audition != activeAudition_ || t != auditionTrack_))
+            continue;
         if (! isNoteOut(router.settings(scene, t).type) || ! (audible >> t & 1u))
             continue;
         const std::int64_t at = blockStart_ + ev.off;
@@ -600,7 +640,7 @@ void MidiStage::midiFxOut(std::uint32_t ports, std::uint16_t audible) noexcept
             continue; // no room to remember its release: not played (never stuck)
         for (std::uint32_t m = ports, p = 0; m != 0; ++p, m >>= 1)
             if (m & 1u)
-                outSched_.note(static_cast<int>(p), ch, ev.key, ev.vel, at, held ? kHeldFrames : ev.len, t);
+                outSched_.note(static_cast<int>(p), ch, ev.key, ev.vel, at, held ? kHeldFrames : ev.len, t, ev.audition);
         if (held)
             heldFx_[static_cast<std::size_t>(numHeldFx_++)] = {ev.id, ports, ev.key, static_cast<std::uint8_t>(ch),
                                                                static_cast<std::uint8_t>(t)};
@@ -935,6 +975,8 @@ void MidiStage::processOut(const BlockContext& ctx, std::uint16_t sampleScaleHit
     if (ctx.stoppedThisBlock || ts.hardStopThisBlock() || tr.restartedThisBlock())
     {
         outSched_.allNotesOff(); // the hanging-note guard: stop (a restart stopped too)
+        activeAudition_ = 0;
+        auditionTrack_ = -1;
         padOutput_ = {};
         endKeyboardOut(-1, false);
         numHeldFx_ = 0;

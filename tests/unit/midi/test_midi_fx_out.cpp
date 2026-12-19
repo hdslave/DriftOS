@@ -2209,3 +2209,45 @@ TEST_CASE("Eight descending attacks reach MIDI output once each, before and thro
         CHECK(off.size() == on.size());
     }
 }
+
+TEST_CASE("Releasing a chord audition stops its MIDI notes and pending attacks", "[chord-mode][midi]")
+{
+    for (int destination : {0, 1, 2})
+        for (bool fx : {false, true})
+        {
+            CAPTURE(destination, fx);
+            Fx f;
+            if (destination != 0)
+                f.track().type = model::TrackType::As1;
+            if (destination == 1)
+                f.track().midi.synthPreset = "generic";
+            if (fx)
+                f.slot(0, fxp::Type::Pitch, {{fxp::pitch::Transpose, 1}});
+            f.install();
+            f.r.blocks(1);
+
+            // An ordinary note keeps its own gate when the audition ends.
+            f.r.press(0);
+            f.r.blocks(1);
+            engine::notes::Preview p;
+            p.pitches = {48, 52, 55};
+            p.count = 3;
+            p.strum = 40;
+            p.length = 16;
+            p.type = f.track().type;
+            f.r.e->router().preview(p);
+            f.r.blocks(2);
+            REQUIRE(f.ons().size() == 2);
+            CHECK(f.ons().back().bytes[1] == (fx ? 49 : 48));
+            const auto cancel = f.r.frame();
+            f.r.e->router().preview({});
+            f.r.blocks(160);
+            REQUIRE(f.ons().size() == 2);
+            const auto offs = f.r.sent(0x80);
+            REQUIRE(offs.size() == 2);
+            CHECK(offs[0].bytes[1] == (fx ? 49 : 48));
+            CHECK(offs[0].frame == cancel);
+            CHECK(offs[1].bytes[1] == (fx ? 61 : 60));
+            CHECK(offs[1].frame > cancel);
+        }
+}

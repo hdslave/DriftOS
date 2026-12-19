@@ -379,6 +379,7 @@ void SampleInstrument::queueStart(notes::NoteEvent e, Start start) noexcept
         bank_->trigger(e, e.gate);
     if (numStarts_ == kMaxStarts)
         --numStarts_; // TrackVoice also keeps eight events per block
+    start.noteId = e.noteId;
     starts_[static_cast<std::size_t>(numStarts_++)] = start;
 }
 
@@ -605,9 +606,17 @@ void SampleInstrument::pushChord(const notes::NoteEvent& e, const notes::PluginP
             return;
         case NoteKind::Off:
         case NoteKind::AllOff:
-            releasePending(e.kind == NoteKind::Off ? e.noteId : notes::kNoNote);
+        {
+            const auto id = e.kind == NoteKind::Off ? e.noteId : notes::kNoNote;
+            releasePending(id);
+            const auto end = starts_.begin() + numStarts_;
+            if (voice_.hasChord(id) || std::any_of(starts_.begin(), end, [id](const Start& start) {
+                    return start.params.chord.count && (! id || start.noteId == id);
+                }))
+                voice_.releaseChord(id, frame);
             bank_->trigger(e, false); // ignored unless that note was started gated
             return;
+        }
         case NoteKind::Choke:
             // The print is one recording of the whole track: a choke (sequenced, a pad's or MIDI's) silences all of it
             // until the track's next note. Its read head keeps its place.
@@ -728,7 +737,8 @@ bool SampleInstrument::render(float* l, float* r, voice::LayerRead* layer) noexc
             const Start& s = starts_[static_cast<std::size_t>(i)];
             // A printed loop's own downbeat continues its last frame; any other printed start fades the old head.
             const float tail = s.frame > 0 ? gain_[s.frame - 1] : before;
-            voice_.start(s.params, s.cents, s.frame, s.params.region.printedPhrase ? (s.rejoin ? 1.0f : 0.0f) : tail);
+            voice_.start(s.params, s.cents, s.frame, s.params.region.printedPhrase ? (s.rejoin ? 1.0f : 0.0f) : tail,
+                         s.noteId);
             noteSlice_ = s.slice; // later knob changes keep the sounding slice's region
             if (s.rise)
             {

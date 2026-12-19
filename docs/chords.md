@@ -42,5 +42,5 @@ The loader accepts up to 512 sets in a 1 MiB file and skips malformed rows. The 
 
 - Plug-ins decide their own polyphony. Velocity sensitivity continues to control the instrument's strike. MIDI and external instruments use the track's existing channel, port and profile.
 - The AS-1 profile has **Root**, **Bass** and **Arp** under More. Arp gives each note a separate gate and uses a 120 ms sweep when no strum has been chosen. Copy before changing tracks to keep the full chord.
-- Pitched samples use the existing sample region, amp envelope and effects. Notes are relative to C5 and the track tune, within ±24 semitones. All voices share the track envelope and retrigger together. A short sample or envelope can end before a long strum finishes.
+- Pitched samples use the existing sample region, amp envelope and effects. Notes are relative to C5 and the track tune, within ±24 semitones. All voices share the track envelope and retrigger together. A written sample chord holds its envelope through the selected strum and step length. Releasing an audition cancels unplayed voices. A short sample or envelope can still end early.
 - Incoming MIDI keys retain independent note-on and note-off behavior. Live recording on note tracks can capture up to eight pitches per step. THRU and frozen tracks cannot receive chord edits.

@@ -565,6 +565,12 @@ bool NoteRouter::muted(int t) const noexcept
 int NoteRouter::strumFrames(int scene, const NoteEvent& e) const noexcept
 {
     const auto type = settings(scene, e.track).type;
+    if (type == TrackType::Sample && e.gate && e.locks)
+    {
+        float ticks = 0.0f;
+        if (e.locks->get(static_cast<int>(model::LockSlot::Strum), ticks))
+            return attackDelay(static_cast<int>(std::lround(ticks)), 1, 2, rate_);
+    }
     if (! attacks_ || ! isNoteTrack(type))
         return 0;
     const auto a = attacks_->attack(e, scene, type, 120.0);

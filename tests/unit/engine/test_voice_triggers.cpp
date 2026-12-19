@@ -294,3 +294,31 @@ TEST_CASE("A pitched sample strum shares the region and releases all retained he
     CHECK(out.mainL.back() == 0);
     CHECK(b.refs() == 1);
 }
+
+TEST_CASE("Releasing a descending sample chord cancels pending voices by note ID", "[chord-mode][voice]")
+{
+    TestBuffer b(ramp(40000, 0.25f, 0.0f));
+    TrackVoice v;
+    v.prepare(kRate, engine::kBlockFrames);
+    v.setSample(b.get());
+    auto params = playback();
+    params.chord.count = 2;
+    params.chord.intervals = {4, 7};
+    params.chord.strum = -40;
+    constexpr int owner = 77;
+    const auto out = run(v, 145, [&](int block) {
+        if (! block)
+            v.start(params, 0.0f, 0, 1.0f, owner);
+        if (block == 1)
+            v.releaseChord(owner + 1, 0);
+        if (block == 75)
+            v.releaseChord(owner, 0);
+        if (block == 140)
+            v.stop(0, 2.0f);
+    });
+    const double gain = 0.25 / std::sqrt(3.0);
+    CHECK_THAT(out.mainL[4410], WithinAbs(2 * gain, 0.0001)); // the other note's Off did not cancel this attack
+    CHECK_THAT(out.mainL[8820], WithinAbs(2 * gain, 0.0001)); // this note's own Off canceled the last attack
+    CHECK(out.mainL.back() == 0.0f);
+    CHECK(b.refs() == 1);
+}

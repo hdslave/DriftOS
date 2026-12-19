@@ -178,8 +178,8 @@ void Engine::stepMidiFx() noexcept
                 if (type == notes::TrackType::Plugin)
                 {
                     midiFxEndPluginNotes(t, e.frame);
-                    midiFxForgetChord(t); // the flushed chain holds nothing of the track
                 }
+                midiFxForgetChord(t); // the flushed chain holds nothing of the track
                 continue;
             }
             const bool on = e.kind == notes::NoteKind::On || e.kind == notes::NoteKind::Half;
@@ -259,9 +259,26 @@ void Engine::stepMidiFx() noexcept
                 continue;
             }
             // MIDI / AS-1
+            if (e.source == notes::NoteSource::Preview)
+                x.audition = e.noteId;
             const bool held = e.source == notes::NoteSource::Midi && e.gate;
             if (! on)
             {
+                if (x.audition)
+                {
+                    x.kind = mfx::Off;
+                    for (int i = mfxNumChord_ - 1; i >= 0; --i)
+                    {
+                        const auto c = mfxChord_[static_cast<std::size_t>(i)];
+                        if (c.owner != e.noteId || c.track != t)
+                            continue;
+                        x.id = c.id;
+                        mfx_.input(x);
+                        std::move(mfxChord_.begin() + i + 1, mfxChord_.begin() + mfxNumChord_, mfxChord_.begin() + i);
+                        --mfxNumChord_;
+                    }
+                    continue;
+                }
                 // A key's Off carries its noteId but no gate (NoteRouter): it ends the held note of that id. An Off of
                 // an id the chain does not hold finds nothing.
                 if (e.source == notes::NoteSource::Midi && e.noteId != notes::kNoNote)
@@ -296,7 +313,11 @@ void Engine::stepMidiFx() noexcept
                     continue;
                 x.key = static_cast<std::uint8_t>(key);
                 x.len = static_cast<std::int32_t>(std::clamp<std::int64_t>(play.length, 1, INT32_MAX));
+                if (x.audition && mfxNumChord_ == kMidiFxChordNotes)
+                    break; // leave room for the releases of the notes already sounding
                 x.id = mfx_.newId();
+                if (x.audition)
+                    mfxChord_[static_cast<std::size_t>(mfxNumChord_++)] = {e.noteId, x.id, x.track};
                 mfx_.input(x);
             }
         }

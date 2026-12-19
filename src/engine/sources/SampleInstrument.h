@@ -125,6 +125,7 @@ private:
         std::int8_t slice; // −1 = the track's region
         bool rejoin = false; // a printed phrase started off its own loop (a locate, a switch): the old one fades
         bool rise = false;   // the raw loop taking over from its stretched head on its downbeat: it fades in
+        std::int32_t noteId = 0;
     };
 
     struct PendingStart

@@ -109,7 +109,8 @@ void OutScheduler::removePendingOff(int port, int ch, int note) noexcept
     }
 }
 
-void OutScheduler::note(int port, int ch, int note, int vel, std::int64_t t, std::int64_t length, int owner) noexcept
+void OutScheduler::note(int port, int ch, int note, int vel, std::int64_t t, std::int64_t length, int owner,
+                        std::int32_t audition) noexcept
 {
     if (port < 0 || port >= kMaxPorts || note < 0 || note > 127)
         return;
@@ -117,6 +118,15 @@ void OutScheduler::note(int port, int ch, int note, int vel, std::int64_t t, std
     vel = vel < 1 ? 1 : (vel > 127 ? 127 : vel);
     if (sounding(port, ch, note))
     {
+        if (audition)
+        {
+            const auto end = offs_.begin() + numOffs_;
+            const auto existing = std::find_if(offs_.begin(), end, [&](const PendingOff& off) {
+                return off.port == port && off.ch == ch && off.note == note;
+            });
+            if (existing == end || existing->audition != audition)
+                return; // the audition must leave an existing note and its release alone
+        }
         removePendingOff(port, ch, note);
         message(port, u8(0x80 | ch), u8(note), 0, 3, t);
     }
@@ -139,7 +149,7 @@ void OutScheduler::note(int port, int ch, int note, int vel, std::int64_t t, std
         return;
     }
     offs_[static_cast<std::size_t>(numOffs_++)] = {t + (length < 1 ? 1 : length), u8(port), u8(ch), u8(note),
-                                                   static_cast<std::int8_t>(owner)};
+                                                   static_cast<std::int8_t>(owner), false, audition};
 }
 
 // Retrigger replaces the pending off, including its strip tag. Lifting cannot cut a newer regular note.
@@ -166,6 +176,18 @@ void OutScheduler::endStrip(std::int64_t frame) noexcept
         if (numEvents_ == kMaxBlockEvents)
             continue;
         noteOff(o.port, o.ch, o.note, std::min(frame, o.at));
+    }
+}
+
+void OutScheduler::endAudition(std::int32_t audition, std::int64_t frame) noexcept
+{
+    if (! audition)
+        return;
+    for (int i = numOffs_ - 1; i >= 0; --i)
+    {
+        const auto o = offs_[static_cast<std::size_t>(i)];
+        if (o.audition == audition)
+            noteOff(o.port, o.ch, o.note, std::min(frame, o.at));
     }
 }
 

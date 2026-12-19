@@ -119,9 +119,10 @@ void TrackVoice::exchange(TrackVoice& o) noexcept
     // scratchA_ / scratchB_: per-render scratch, nothing carries over
 }
 
-void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain) noexcept
+void TrackVoice::start(const PlaybackParams& params, float modCents, int frame, float tailGain,
+                       std::int32_t noteId) noexcept
 {
-    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params, 0});
+    queue({Event::Start, clampFrame(frame), 0, tailGain, modCents, params, 0, noteId});
 }
 
 void TrackVoice::stop(int frame, float fadeMs) noexcept
@@ -129,11 +130,17 @@ void TrackVoice::stop(int frame, float fadeMs) noexcept
     queue({Event::Stop, clampFrame(frame), msToFrames(fadeMs, engineRate_), 0.0f, 0.0f, {}, 0});
 }
 
+void TrackVoice::releaseChord(std::int32_t noteId, int frame) noexcept
+{
+    queue({Event::ReleaseChord, clampFrame(frame), 0, 0.0f, 0.0f, {}, 0, noteId});
+}
+
 bool TrackVoice::stopPlayback(bool loopsOnly) noexcept
 {
     bool stopped = false;
     if (main_.active && (! loopsOnly || main_.loop))
     {
+        cancelChordAttacks();
         fadeHead(main_, fadeFrames_);
         stopped = true;
     }
@@ -194,6 +201,7 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     if (switchLoop)
     {
         scratchFade_.start(lastMainSample_);
+        endHarmony();
         stretch_.end();
         resynth_.end();
         playMode_ = params.stretch;
@@ -226,6 +234,8 @@ void TrackVoice::update(const PlaybackParams& params, bool changeDirection) noex
     if (! changeDirection || model::usesMasterTempo(playMode_))
         note_.region.reverse = reverse;
     setHeadRegion(main_, note_.region);
+    for (std::size_t i = 0; i < harmony_.count; ++i)
+        setHeadRegion(harmony_.heads[i], note_.region);
     if (scrubber_.active())
     {
         const Region r = note_.region.clamp(main_.buf->frames);
@@ -319,7 +329,7 @@ void TrackVoice::updateRate() noexcept
                 appliedCents_ = c;
                 for (std::size_t i = 0; i < harmony_.count; ++i)
                 {
-                    const float pitch = c + kPitchCentsPerUnit * note_.chord.intervals[i];
+                    const float pitch = c + kPitchCentsPerUnit * harmony_.intervals[i];
                     harmony_.heads[i].step = stepFor(std::clamp(pitch, -kMaxPitchCents, kMaxPitchCents));
                 }
                 setHeadStep(stepFor(main_.stock ? std::clamp(c, -stretch::kOffMaxCents, stretch::kOffMaxCents) : c));
@@ -394,8 +404,8 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
     else
         tail_.scrubber.deactivate();
     tail_.scratchFade.remaining = 0;
-    if (scratched || scratchFade_.remaining > 0)
-        tail_.scratchFade.start(lastMainSample_);
+    if (scratched || scratchFade_.remaining > 0 || harmony_.count)
+        tail_.scratchFade.start(lastMainSample_); // blend from the old summed chord to the fading root
     if (tail_.head.gain <= 0.0f)
     {
         endHead(tail_.head);
@@ -406,14 +416,21 @@ void TrackVoice::handOffToTail(float gainScale) noexcept
 
 void TrackVoice::apply(const Event& e) noexcept
 {
+    if (e.kind == Event::ReleaseChord)
+    {
+        if (hasChord(e.noteId))
+            cancelChordAttacks();
+        return;
+    }
     if (e.kind == Event::Stop)
     {
+        cancelChordAttacks();
         fadeHead(main_, e.fadeFrames);
         deferred_ = false;
         return;
     }
-    endHarmony();
     handOffToTail(e.tailGain);
+    endHarmony();
     resynth_.end();
     lastMainSample_ = {};
     scratchFade_ = {};
@@ -471,6 +488,8 @@ void TrackVoice::apply(const Event& e) noexcept
     {
         auto& h = harmony_;
         h.count = std::min(note_.chord.count, h.heads.size());
+        h.intervals = note_.chord.intervals;
+        h.owner = e.noteId;
         h.gain = 1.0f / std::sqrt(static_cast<float>(h.count + 1));
         for (std::size_t i = 0; i <= h.count; ++i)
         {
@@ -549,6 +568,20 @@ void TrackVoice::endHarmony() noexcept
     for (std::size_t i = 0; i < harmony_.count; ++i)
         endHead(harmony_.heads[i]);
     harmony_.count = 0;
+}
+
+void TrackVoice::cancelChordAttacks() noexcept
+{
+    if (! harmony_.count)
+        return;
+    if (harmony_.wait[0] > 0)
+    {
+        main_.finished = true; // the low root of a descending strum may still be pending
+        harmony_.wait[0] = 0;
+    }
+    for (std::size_t i = 0; i < harmony_.count; ++i)
+        if (harmony_.wait[i + 1] > 0)
+            endHead(harmony_.heads[i]);
 }
 
 void TrackVoice::renderHarmony(float* const out[2], int frames, float* const scratch[2]) noexcept

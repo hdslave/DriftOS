@@ -75,8 +75,13 @@ public:
     void exchange(TrackVoice& o) noexcept;
     // FULL trigger at `frame` (0–63): the sounding voice moves to the tail with gain `tailGain` and fades out over
     // 2 ms; the main voice restarts at region.start (or the region end when reversed).
-    void start(const PlaybackParams&, float modCents, int frame, float tailGain) noexcept;
+    void start(const PlaybackParams&, float modCents, int frame, float tailGain, std::int32_t noteId = 0) noexcept;
     void stop(int frame, float fadeMs = kFadeMs) noexcept; // choke, hard stop, mode change
+    bool hasChord(std::int32_t noteId) const noexcept
+    {
+        return harmony_.count && (! noteId || harmony_.owner == noteId);
+    }
+    void releaseChord(std::int32_t noteId, int frame) noexcept;
     // Block start, before new triggers: fades the main voice (loopsOnly: only a looping one) and drops a deferred
     // start (loopsOnly: only a looping one). True when it faded or dropped a note.
     bool stopPlayback(bool loopsOnly) noexcept;
@@ -148,12 +153,13 @@ public:
 private:
     struct Event
     {
-        enum Kind : std::uint8_t { Start, Stop } kind;
+        enum Kind : std::uint8_t { Start, Stop, ReleaseChord } kind;
         std::uint8_t frame;
         int fadeFrames;
         float tailGain, modCents;
         PlaybackParams params;
         int late; // output frames a deferred start waited past its frame (a printed phrase catches up by them)
+        std::int32_t noteId = 0;
     };
 
     void queue(const Event& e) noexcept;
@@ -196,10 +202,13 @@ private:
     {
         std::array<Head, base::kMidiNotesPerStep - 1> heads{};
         std::array<int, base::kMidiNotesPerStep> wait{};
+        decltype(PlaybackParams::Chord::intervals) intervals{};
         std::size_t count = 0;
         float gain = 1.0f;
+        std::int32_t owner = 0;
     } harmony_;
     void endHarmony() noexcept;
+    void cancelChordAttacks() noexcept;
     void renderHarmony(float* const out[2], int frames, float* const scratch[2]) noexcept;
     Tail tail_, cut_;
     PlaybackParams note_ {};  // the sounding note's parameters (with its locks)
