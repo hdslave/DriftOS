@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GENERATE · DriftOS Quest</title>
+<link rel="stylesheet" href="rhythm-picker.css">
 <style>
 html,body{margin:0;background:#090c0f;color:#dde3ea;font:16px system-ui}
 body{max-width:1320px;margin:auto}
@@ -92,7 +93,7 @@ summary{cursor:pointer;color:#9ad4ff}
 #dgen .twins{display:grid;grid-template-columns:1.16fr 1fr;gap:.7cqw;min-height:0}
 #dgen .source,#dgen .motion,#dgen .rack{display:flex;flex-direction:column;gap:.65cqw}
 #dgen .source .bar{padding:0 .15cqw}
-#dgen .source .bar select{flex:1}
+#dgen .source .bar .quest-rhythm-trigger{flex:1}
 #dgen .bodyset{flex:1;min-height:0;display:grid;grid-template-columns:.83fr 1fr;gap:1.2cqw}
 #dgen .wheel{position:relative;align-self:center;justify-self:center;width:100%;height:100%}
 #dgen .wheel svg,#dgen .wave svg{position:absolute;width:100%;height:100%;inset:0}
@@ -294,6 +295,7 @@ summary{cursor:pointer;color:#9ad4ff}
  #dgen .ear .tiny{height:2.4cqw}
 }
 </style>
+<script src="rhythm-picker.js"></script>
 <script>
 (function(){
 'use strict';
@@ -558,14 +560,8 @@ function refreshLink(){
  $('report').textContent=p.mute?'Source muted  /  no incoming notes':m.mode===0?'FIXED  /  switch to REACT to follow hits':[
  'Auto  /  follow the whole kit','With  /  reinforce sounding hits','Answer  /  reply one step later if clear','Avoid  /  leave each sounding hit clear'][l.way];
 }
-function rhythmOptions(selected){
- const groups=['KIT','TIMELINES','DANCE','GENERATORS'];
- return [[0,1],[1,9],[9,15],[15,17]].map(([lo,hi],g)=>'<optgroup label="'+groups[g]+'">'+
-   rhythms.slice(lo,hi).map((name,i)=>'<option value="'+(i+lo)+'"'+(i+lo===selected?' selected':'')+'>'+name+
-    (library[i+lo-1]?.steps===12?' · 12':'')+'</option>').join('')+'</optgroup>').join('');
-}
 function partPage(){
- return '<div class="twins"><div class="panel source"><div class="bar"><strong>ZULARIC</strong><select aria-label="Rhythm source" id="dg-source">'+rhythmOptions(lane().rhythm)+'</select><button data-act="listen" class="listen" id="dg-origin">LISTEN ›</button></div><div class="bodyset"><div id="dg-wheel" class="wheel"></div><div class="parts" id="dg-parts"></div></div></div>'+
+ return '<div class="twins"><div class="panel source"><div class="bar"><strong>ZULARIC</strong><button type="button" data-act="rhythms" class="quest-rhythm-trigger" aria-haspopup="dialog" id="dg-source"></button><button data-act="listen" class="listen" id="dg-origin">LISTEN ›</button></div><div class="bodyset"><div id="dg-wheel" class="wheel"></div><div class="parts" id="dg-parts"></div></div></div>'+
  (listening?listenPanel():'<div class="panel motion"><div class="bar"><strong>POCKET</strong><span id="dg-feel" class="accent"></span></div><div id="dg-xy" class="xy" role="group" aria-label="Drag to change pocket and activity, or use the two matching knobs"><svg viewBox="0 0 440 195" preserveAspectRatio="none" aria-hidden="true"><path d="M220 0V195 M0 97.5H440" fill="none" stroke="#687b87" stroke-width="1.4"/><g id="dg-contours"></g></svg><div class="hair vert"></div><div class="hair horiz"></div><span class="north">BUSY</span><span class="south">SPARSE</span><span class="west">PUSH</span><span class="east">LATE</span><div class="padpoint"></div></div><div class="split"><small id="dg-note-count"></small><small class="warm" id="dg-rollcount"></small></div></div>')+'</div>'+makeSteps();
 }
 function kitPage(){
@@ -634,7 +630,9 @@ function showSteps(){
 }
 function renderPart(){
  const l=lane(),t=m.t;
- $('source').value=l.rhythm;
+ const sourceName=rhythms[l.rhythm]+(library[l.rhythm-1]?.steps===12?' · 12':'');
+ $('source').textContent=sourceName;
+ $('source').setAttribute('aria-label','Rhythm source: '+sourceName);
  $('origin').textContent=listening?'‹ POCKET':l.way?ways[l.way]+' · '+tracks[l.follow].toUpperCase():'LISTEN ›';
  $('origin').classList.toggle('listening',!!l.way);
  $('parts').innerHTML=parts.map((p,i)=>{
@@ -829,6 +827,13 @@ root.addEventListener('click',e=>{
  if(k==='transport'){play();return}
  if(k==='page'){jam=-1;ribbon=0;m.page=i;listening=false;build();return}
  if(k==='track'){choose(i);return}
+ if(k==='rhythms'){
+    openQuestRhythmPicker(b,{cells:library,selected:lane().rhythm,autoKit:true,onSelect:value=>{
+       lane().rhythm=value;
+       display();
+    }});
+    return;
+ }
  if(k==='shift'){sticky=!sticky;shiftTo(sticky);return}
  if(k==='mute'||k==='sourceMute'){
     const target=k==='mute'?i:lane().follow;
@@ -870,7 +875,6 @@ root.addEventListener('input',e=>{
 });
 root.addEventListener('change',e=>{
  if(e.target===$('track'))return choose(+e.target.value);
- if(e.target===$('source'))lane().rhythm=+e.target.value;
  if(e.target===$('tempo'))m.bpm=+e.target.value;
  display();
 });

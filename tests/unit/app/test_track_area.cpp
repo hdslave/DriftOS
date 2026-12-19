@@ -406,8 +406,10 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
     const auto guides = document.projectsDir().parent_path() / "MIDI" / "Guides" / "Maker";
     fs::create_directories(guides);
     std::ofstream(guides / "Device.csv") << "parameter_name,nrpn_msb,nrpn_lsb\nGuide Envelope,8,6\n";
+    app::SampleHost samples(base::threads::ThreadMap {}, data, [] { return fs::path {}; });
     app::AppContext context;
     context.document = &document;
+    context.samples = &samples;
     context.synthPresetFile = fs::path(APP_SOURCE_DIR) / "resources/midi-guide/presets.tsv";
     app::GuiHost host {bus, nullptr, "", {}, context};
     auto& shell = host.shell();
@@ -415,6 +417,7 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
 
     const auto assignCutoff = [&] {
         REQUIRE(shell.command({"midi.guide", 2, 0}));
+        samples.workers().drain();
         REQUIRE(shell.typeText("Access Virus B"));
         REQUIRE(shell.textKey(gui::TextKey::Return));
         REQUIRE(shell.textKey(gui::TextKey::Return)); // the first Virus B control is Filter 1 Cutoff
@@ -461,7 +464,9 @@ TEST_CASE("Instrument Guide names follow their assigned address through undo and
 
     REQUIRE(shell.command({"midi.guide", 3, 0}));
     REQUIRE(shell.textKey(gui::TextKey::Return)); // Library / USB Guides
+    samples.workers().drain();
     REQUIRE(shell.textKey(gui::TextKey::Return)); // Device.csv
+    samples.workers().drain();
     REQUIRE(shell.textKey(gui::TextKey::Return)); // Guide Envelope
     CHECK(track.midi.cc3[0] == model::MidiControl {model::MidiControlMode::Nrpn, 1030, 0, false, {}});
     const auto* names = shell.viewAs<gui::screens::SynthCcNames>(gui::screens::kSynthCcNamesView);
@@ -1263,7 +1268,7 @@ TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and u
     CHECK(v->info[static_cast<std::size_t>(kick)].seconds == Catch::Approx(0.1f).margin(1e-3));
 
     REQUIRE(a.cmd("browse.focus", kick));
-    for (const int order : {1, 2, 3, 0})
+    for (const int order : {1, 2, 3, 4, 0})
     {
         a.router.values().set("browse.sort", 0, static_cast<float>(order));
         REQUIRE(rowOf("kick.wav") > rowOf("Drums"));

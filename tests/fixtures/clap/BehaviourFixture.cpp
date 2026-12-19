@@ -107,24 +107,28 @@ bool paramInfo(const clap_plugin_t* p, std::uint32_t i, clap_param_info_t* info)
             info->max_value = 2.0;
             info->default_value = 1.0;
             info->flags = CLAP_PARAM_IS_AUTOMATABLE;
+            info->cookie = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + kGain));
             return true;
         case 1:
             info->id = kRestart;
             std::strcpy(info->name, "Restart");
             info->max_value = 1.0;
             info->flags = CLAP_PARAM_IS_STEPPED;
+            info->cookie = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + kRestart));
             return true;
         case 2:
             info->id = kVelocity;
             std::strcpy(info->name, "Velocity");
             info->max_value = 1.0;
             info->flags = CLAP_PARAM_IS_READONLY;
+            info->cookie = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + kVelocity));
             return true;
         case 3:
             info->id = kSeed;
             std::strcpy(info->name, "Seed");
             info->max_value = 1.0e6;
             info->flags = CLAP_PARAM_IS_STEPPED;
+            info->cookie = reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + kSeed));
             return true;
         default: return false;
     }
@@ -238,6 +242,8 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
             ++gInfo.paramValues;
             gInfo.gesturesBeforeLastValue = gInfo.gestures.load();
             gInfo.lastParamTime = e->time;
+            if (v->cookie != reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + v->param_id)))
+                ++gInfo.cookieMismatches;
             if (v->param_id == kGain)
                 s.gain = v->value;
             if (v->param_id == kSeed)
@@ -251,10 +257,15 @@ void applyEvent(const clap_plugin_t* p, const clap_event_header_t* e, const clap
             break;
         }
         case CLAP_EVENT_PARAM_MOD:
+        {
+            const auto* m = reinterpret_cast<const clap_event_param_mod_t*>(e);
             ++gInfo.paramMods;
-            gInfo.lastModAmount = reinterpret_cast<const clap_event_param_mod_t*>(e)->amount;
+            if (m->cookie != reinterpret_cast<void*>(static_cast<std::uintptr_t>(0xC0010000u + m->param_id)))
+                ++gInfo.cookieMismatches;
+            gInfo.lastModAmount = m->amount;
             gInfo.lastParamTime = e->time;
             break;
+        }
         case CLAP_EVENT_PARAM_GESTURE_BEGIN:
         case CLAP_EVENT_PARAM_GESTURE_END: ++gInfo.gestures; break;
         default: break;

@@ -2,6 +2,7 @@
 
 #include "base/FileOrder.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/widgets/Progress.h"
 
 #include <cctype>
 #include <cstdio>
@@ -57,6 +58,32 @@ ProjectSource& projectSource(const ScreenHost* host)
     return v != nullptr && v->source != nullptr ? *v->source : unavailable;
 }
 
+namespace
+{
+auto sceneProgress(ScreenHost& host, std::string title, const std::string& name)
+{
+    auto* progress = host.showProgress({std::move(title), name, false, {}});
+    if (progress)
+        progress->setIndeterminate();
+    return [&host, progress](bool, std::string text) {
+        if (progress)
+            progress->done();
+        if (! text.empty())
+            host.showToast(text);
+    };
+}
+} // namespace
+
+void importSceneWithProgress(ScreenHost& host, const ProjectEntry& entry, int scene)
+{
+    projectSource(&host).importScene(entry, sceneProgress(host, "IMPORTING SCENE", entry.name), scene);
+}
+
+void exportSceneWithProgress(ScreenHost& host, const std::string& name, int scene)
+{
+    projectSource(&host).exportScene(name, sceneProgress(host, "EXPORTING SCENE", name), scene);
+}
+
 void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse)
 {
     const auto location = [](const ProjectEntry& entry) -> std::string_view {
@@ -65,8 +92,14 @@ void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool revers
         return entry.location.empty() ? std::string_view("USB") : std::string_view(entry.location);
     };
     std::sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
-        if (sort == ProjectSort::Modified && a.modifiedKey != b.modifiedKey)
-            return reverse ? a.modifiedKey < b.modifiedKey : a.modifiedKey > b.modifiedKey;
+        if (sort == ProjectSort::Sequence && a.sequence != b.sequence)
+            return a.sequence > b.sequence;
+        if (sort == ProjectSort::Size && a.bytes != b.bytes)
+        {
+            if (! a.bytes || ! b.bytes)
+                return a.bytes.has_value();
+            return reverse ? a.bytes > b.bytes : a.bytes < b.bytes;
+        }
         if (sort == ProjectSort::Scenes && a.scenes != b.scenes)
             return reverse ? a.scenes < b.scenes : a.scenes > b.scenes;
         if (sort == ProjectSort::Location)

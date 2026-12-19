@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,21 +22,23 @@ namespace gui::screens
 struct ProjectEntry
 {
     std::string name;
-    std::string modified;         // display text ("Today 14:12", "18 Nov 2026")
-    std::int64_t modifiedKey = 0; // sort key (seconds), newer = larger
+    std::optional<std::uintmax_t> bytes;
+    std::int64_t sequence = 0;   // file metadata used only to estimate order
     int scenes = 0;               // scenes with content
     bool external = false;        // on a removable volume (USB badge, PRJ-060)
     std::string location;         // badge text for external entries ("USB" or the volume name)
     std::string path;             // where it is (the source's key: two locations may hold the same name)
     bool foreign = false;         // a reference project (.prj) in a read-only location: OPEN imports it as a copy
     bool v1 = false;              // saved by freesp16 v1 (V1 badge): OPEN imports its stock project again
-    std::array<std::uint64_t, 3> volumeId {}; // USB project location at scan time
+    std::array<std::uint64_t, 3> volumeId {}; // USB volume identity at scan time
+    std::string sceneMount {}; // set for removable scene packages, including nested stock folders
 };
 
 enum class ProjectSort : std::uint8_t
 {
-    Modified, // newest first (default)
-    Name,     // A → Z
+    Sequence,
+    Name,
+    Size,
     Scenes,
     Location
 };
@@ -88,6 +91,12 @@ public:
     virtual bool remove(const ProjectEntry&, std::string& error) = 0;
     virtual bool rename(const ProjectEntry&, const std::string& name, std::string& error) = 0;
     virtual bool duplicate(const ProjectEntry&, std::string& error) = 0;
+    virtual void requestDuplicate(const ProjectEntry& entry, std::function<void(bool, std::string)> done)
+    {
+        std::string error;
+        const bool copied = duplicate(entry, error);
+        done(copied, std::move(error));
+    }
     // SAVE AS PACKAGE (PRJ-007, manual A p.74): the project with its samples as one stock .tpkg named `name`. `done`
     // gets the message to show (what was written, or why not).
     virtual bool wouldReplaceUsbPackage(std::string_view) { return false; }
@@ -141,6 +150,8 @@ namespace gui::screens
 {
 // The view's source, else the unavailable one (null host too).
 ProjectSource& projectSource(const ::gui::ScreenHost* host);
+void importSceneWithProgress(ScreenHost&, const ProjectEntry&, int scene = -1);
+void exportSceneWithProgress(ScreenHost&, const std::string& name, int scene = -1);
 
 // The name a SAVE AS proposes: the current name with its trailing number incremented ("Groove_Sketch_03" →
 // "Groove_Sketch_04"), "<name>_2" without one; CREATE NEW proposes "Project_NNN" (the next free number).

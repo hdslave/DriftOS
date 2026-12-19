@@ -188,7 +188,10 @@ struct Presets : std::enable_shared_from_this<Presets>
             }
         }});
         if (progress != nullptr)
+        {
+            progress->setIndeterminate();
             pending = std::move(ready);
+        }
     }
 
     std::span<const midi::PresetControl> controlsFor(std::string_view key)

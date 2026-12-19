@@ -1,10 +1,9 @@
-// DELETE PROJECT against v1's frame (tests/snapshot/v1/project_delete.dl): the empty project table, with no project source (the
-// untitled project, no saved projects), opened from HOME.
+// The empty DELETE PROJECT frame, opened from HOME without a project source.
 #include "snapshot/Fixture.h"
 
 #include <catch_amalgamated.hpp>
 
-TEST_CASE("snapshot.project_delete: DELETE PROJECT is v1's frame pixel for pixel", "[snapshot]")
+TEST_CASE("snapshot.project_delete: DELETE PROJECT matches the empty project table reference", "[snapshot]")
 {
     snapshot::ShellFixture fx;
     REQUIRE(fx.shell->open("project.delete"));

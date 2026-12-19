@@ -6,7 +6,7 @@
 - `browse.preview` — a = row, or −1 = stop: plays the row's file (LIB-011, UI-313). The screen sends −1 when it leaves, when PREVIEW goes off and when the focus moves to a folder.
 - `browse.toggle` expands or collapses row a in the current sort order. An empty folder has one “Empty” row.
 - `browse.rename` opens RENAME FILE for row a through the same service as FILES. After a rename the selection follows the file in the open folder.
-- SORT uses 0 for A–Z, 1 for Z–A, 2 for newest first and 3 for oldest first. It reorders open folders and TEXT results in place.
+- SORT uses 0 for A–Z, 1 for Z–A, 2 for smallest first, 3 for largest first, and 4 for time order. It reorders open folders and TEXT results in place.
 - `browse.load` — a = track, b = row, c = LOAD TO (0 TRACK, 1 SLICES, 2 FOLDER → TRACKS): loads the row's file onto the track (undoable). In TEXT results, FOLDER → TRACKS loads matches from the selected folder only. Progress shows in `BrowseView::loading` / `loadingRow`; a failure is the domain's "Can't load" message (error glyph, OK).
 - `browse.unload` — a = track: removes the track's sample (undoable). The screen toasts "Unloaded" (UID-683).
 - `browse.trash` — a = row: SAMPLE ACTIONS → MOVE TO TRASH uses the same confirmation and project-reference checks as Utility → System → Files.

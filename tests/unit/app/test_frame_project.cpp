@@ -162,6 +162,17 @@ TEST_CASE("Frame area: PROJECT source over the document")
     REQUIRE(rows.size() == 2);
     CHECK(rows[0].name == "Groove");
     CHECK(rows[1].name == "Groove_2");
+    REQUIRE(rows[0].bytes > 0);
+    REQUIRE(rows[1].bytes > 0);
+    const auto asset = fs::path(rows[0].path) / "samples" / "size-check.wav";
+    fs::create_directories(asset.parent_path());
+    const std::string extra(2048, 'x');
+    std::ofstream(asset, std::ios::binary) << extra;
+    const auto bySize = src.list(gui::screens::ProjectSort::Size);
+    REQUIRE(bySize.size() == 2);
+    CHECK(bySize[0].name == "Groove_2");
+    CHECK(bySize[1].name == "Groove");
+    CHECK(bySize[1].bytes == *rows[0].bytes + extra.size());
 
     CHECK_FALSE(src.remove(rows[1], error)); // the open one
     REQUIRE(src.duplicate(rows[0], error));
@@ -181,7 +192,7 @@ TEST_CASE("Frame area: PROJECT source over the document")
     const auto copy = std::find_if(rows.begin(), rows.end(), [](const auto& e) { return e.name == "Groove COPY"; });
     REQUIRE(copy != rows.end());
     REQUIRE(src.remove(*copy, error));
-    CHECK(src.list(gui::screens::ProjectSort::Modified).size() == 2);
+    CHECK(src.list(gui::screens::ProjectSort::Sequence).size() == 2);
 }
 
 TEST_CASE("Frame area: SAVE AS PACKAGE writes <name>.tpkg next to the projects")
@@ -237,9 +248,11 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
     app::AppContext context;
     context.bus = &doc.bus();
     context.document = &doc;
+    context.samples = &samples;
     app::UiRouter router;
     app::registerFrameArea(router, context);
     auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
@@ -249,6 +262,10 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     bool ok = false;
     std::string text;
     src.exportScene("Intro", [&](bool k, std::string t) { ok = k, text = std::move(t); });
+    CHECK_FALSE(ok);
+    CHECK(doc.fileEditInProgress());
+    samples.workers().drain();
+    CHECK_FALSE(doc.fileEditInProgress());
     INFO(text);
     REQUIRE(ok);
     CHECK(text == "Saved Intro.scn");
@@ -257,7 +274,12 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(packs.size() == 1);
     CHECK(packs[0].name == "Intro");
 
+    ok = false;
     src.importScene(packs[0], [&](bool k, std::string t) { ok = k, text = std::move(t); });
+    CHECK_FALSE(ok);
+    CHECK(doc.fileEditInProgress());
+    samples.workers().drain();
+    CHECK_FALSE(doc.fileEditInProgress());
     REQUIRE(ok);
     CHECK(text == "Imported Intro into SCENE 1");
     CHECK(doc.bus().project().scenes[0].name == "Intro");
@@ -265,7 +287,9 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     CHECK(doc.bus().canUndo());
     CHECK(fs::is_regular_file(dir / "Samples" / "[Imported]" / "Intro" / "uid.spid"));
 
+    ok = false;
     src.importScene(packs[0], [&](bool k, std::string t) { ok = k, text = std::move(t); }, 2);
+    samples.workers().drain();
     REQUIRE(ok);
     CHECK(text == "Imported Intro into SCENE 3");
     CHECK(src.sceneExportName(2) == "Intro");

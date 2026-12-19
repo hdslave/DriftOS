@@ -113,7 +113,7 @@ TEST_CASE("browse: the focus landing on another file at the previewed row's inde
     CHECK(rig.previews.size() == sent + 1);
 }
 
-TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offers dates", "[file-workflows]")
+TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offers Size and Time", "[file-workflows]")
 {
     BrowseRig r;
     r.list({"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"}, 4);
@@ -132,5 +132,5 @@ TEST_CASE("Browse touch scrolling cannot load the focused sample, and SORT offer
     REQUIRE(r.shell->topPopup());
     REQUIRE(r.shell->textKey(gui::TextKey::End));
     REQUIRE(r.shell->textKey(gui::TextKey::Return));
-    CHECK(r.order == 3);
+    CHECK(r.order == 4);
 }

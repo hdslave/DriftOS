@@ -88,7 +88,7 @@ gui::ColumnSpec column(std::string_view label, gui::ColumnSpec::Kind kind, float
 }
 const std::array<gui::ColumnSpec, kSettings> kColumns = {
     {column("FILTER TYPE", gui::ColumnSpec::Kind::Enum, 1, &formatFilter),
-     column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Oldest), &formatSort),
+     column("SORT", gui::ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Sequence), &formatSort),
      column("PREVIEW", gui::ColumnSpec::Kind::Bool, 1, &formatOffOn),
      column("PREVIEW VOLUME", gui::ColumnSpec::Kind::Integer, 127, &formatInt),
      column("LOAD TO", gui::ColumnSpec::Kind::Enum, 2, &formatLoadTo),
@@ -196,9 +196,9 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     bool before(const Node& a, const Node& b) const
     {
-        if (a.name == b.name && a.folder == b.folder && (sort < base::FileOrder::Newest || a.modified == b.modified))
-            return a.alias < b.alias;
-        return a.before(b, sort);
+        if (const int order = a.compare(b, sort); order != 0)
+            return order < 0;
+        return a.alias < b.alias;
     }
 
     void orderListing(std::vector<Node>& entries) const
@@ -276,8 +276,7 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
                 if (stop.stop_requested())
                     return;
                 auto& n = result.emplace_back(nodeOf(entry, 0));
-                // Read once while on the worker. Switching to date order must never stat files on the UI.
-                n.prepare(n.file, base::FileOrder::Newest);
+                n.prepare(n.file);
             }
         }
     };

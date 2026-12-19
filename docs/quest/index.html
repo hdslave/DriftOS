@@ -524,7 +524,7 @@ footer p + p{margin-top:8px}
 .gl-k{font:400 10px var(--label);letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
 .gl-ctl output{font:400 11px var(--label);color:#fff;font-variant-numeric:tabular-nums}
 .gl-ctl input[type=range]{grid-column:1/-1;width:100%;margin:2px 0 0;accent-color:var(--aqua);height:22px}
-.gl-sel select{grid-column:1/-1;width:100%;margin-top:3px;padding:7px 10px;border-radius:10px;border:1px solid var(--line);
+.gl-sel select,.gl-sel .quest-rhythm-trigger{grid-column:1/-1;width:100%;margin-top:3px;padding:7px 10px;border-radius:10px;border:1px solid var(--line);
   background:#03161c;color:#fff;font:400 11px var(--label);letter-spacing:.08em}
 .gl-sel select:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .gl-seg{grid-column:1/-1;display:grid;gap:5px}
@@ -591,6 +591,7 @@ footer p + p{margin-top:8px}
   .ticker ul[aria-hidden]{display:none}
 }
 </style>
+<link rel="stylesheet" href="rhythm-picker.css">
 </head>
 <body>
 <a class="skip" href="#ch-01">Skip to chapter 01</a>
@@ -923,7 +924,7 @@ footer p + p{margin-top:8px}
     <p><b>Read the kit.</b> In PERFORM, <kbd>KIT</kbd> has two banks of eight. SOURCE shows the first 16 steps before chance. LAST BAR marks positions the sequencer played, folded to 16 columns. Tap M to mute, a name to select, or the right edge to change track chance. A grid tap edits a programmed step or cycles a generator pin.</p>
     <p><b>Shape a phrase.</b> In <kbd>PHRASE</kbd>, select a bar and choose BODY, ANSWER, BREAK or FILL. Try BODY, BODY, ANSWER, FILL. Editing a shape switches on EVOLVE. BALANCE changes density and roll intensity on the selected generator. In PATCH drag the HITS, ROTATE, SLIDE and ACCENT depths. Tap the first three labels to switch the connection.</p>
     <p><b>Perform and return.</b> Start playback. In <kbd>JAM</kbd>, hold a pad or use LATCH. Strip Back thins the kit, Lay Back delays generated notes, Trade Hits answers programmed snare and kick parts, and Turnaround leans into beat one. The strip adds temporary rolls. <kbd>FILL</kbd> queues one bar. <kbd>CATCH BAR</kbd> loops the last completed bar of sequencer onsets, including chance results, timing and roll counts. Sounds, locks and mutes remain live. RELEASE returns to the running pattern. Stop or change pattern to clear the hold. This is temporary and does not sample the audio.</p>
-    <img loading="lazy" src="img/generate-library.png" width="800" height="480" alt="All fourteen named rhythms and both algorithmic generators available while KIT is linked">
+    <img loading="lazy" src="img/generate-library.png" width="800" height="480" alt="The rhythm library with a small pulse preview beneath each named rhythm and BEMBE selected">
   </details>
   <h4 class="sub">Single-track editor</h4>
   <p class="sub-lead">Stock has no rhythm generator. GENERATE builds a rhythm for one track from three layers: a cell that says where the hits fall, a part that picks a version of it, and a clock that keeps moving it. A route then decides how that rhythm meets the steps you programmed. It all plays live, so your pattern only changes when you tap WRITE STEPS.</p>
@@ -937,7 +938,7 @@ footer p + p{margin-top:8px}
     <div class="gl-body">
       <div class="gl-wheel"><canvas id="gl-wheel" width="440" height="440" role="img" aria-label="The cell as a ring of steps. Filled dots are hits; the lime dot is the step playing now."></canvas></div>
       <div class="gl-ctls">
-        <label class="gl-ctl gl-sel"><span class="gl-k">CELL</span><select id="gl-cell"><option value="0">EUCLID</option><option value="1">SON</option><option value="2">RUMBA</option><option value="3">BOSSA</option><option value="4">GAHU</option><option value="5">SHIKO</option><option value="6">SOUKOUS</option><option value="7">BEMBE</option><option value="8">FUME-FUME</option><option value="9">TRESILLO</option><option value="10">CINQUILLO</option><option value="11">FOUR FLOOR</option><option value="12">BACKBEAT</option><option value="13">OFFBEAT</option><option value="14">3-3-3-3-4</option><option value="15">RANDOM</option></select></label>
+        <div class="gl-ctl gl-sel"><span class="gl-k">CELL</span><button type="button" class="quest-rhythm-trigger" id="gl-cell" aria-haspopup="dialog">EUCLID</button></div>
         <label class="gl-ctl"><span class="gl-k">HITS</span><output id="gl-hits-v">5</output><input type="range" id="gl-hits" min="0" max="32" value="5"></label>
         <label class="gl-ctl"><span class="gl-k">LENGTH</span><output id="gl-length-v">16</output><input type="range" id="gl-length" min="0" max="32" value="16" data-special="LOOP"></label>
         <label class="gl-ctl"><span class="gl-k">ROTATE</span><output id="gl-rotate-v">0</output><input type="range" id="gl-rotate" min="0" max="31" value="0"></label>
@@ -1830,6 +1831,7 @@ footer p + p{margin-top:8px}
   })();
 })();
 </script>
+<script src="rhythm-picker.js"></script>
 <script>
 /*GEN-ENGINE-START*/
 // A port of DriftOS's GENERATE (src/engine/seq/Generative.h, src/model/Generative.h). Same arithmetic, same draws.
@@ -2306,13 +2308,23 @@ var Gen = (function () {
   bindRange("gl-drift", "drift");
   Gen.HZ.forEach(function (hz, index) { $("gl-free").add(new Option(hz.toFixed(2) + " Hz", String(index))); });
   $("gl-free").value = String(spec.freeRate);
-  [["gl-cell", "cell"], ["gl-rate", "rate"], ["gl-free", "freeRate"], ["gl-seed", "seed"]].forEach(function (p) {
+  $("gl-cell").addEventListener("click", function () {
+    openQuestRhythmPicker(this, {cells: Gen.RHYTHMS, selected: spec.cell, onSelect: function (value) {
+      spec.cell = value;
+      syncCell();
+      refresh();
+    }});
+  });
+  [["gl-rate", "rate"], ["gl-free", "freeRate"], ["gl-seed", "seed"]].forEach(function (p) {
     var el = $(p[0]); el.addEventListener("change", function () { spec[p[1]] = +el.value; if (p[1] === "seed") restart(); syncCell(); refresh(); });
   });
   // The lab starts on SEED 01 so the first look repeats exactly; LINK draws anew on every start.
   $("gl-seed").value = "1";
   function syncCell() {
-    var fixed = spec.cell >= 1 && spec.cell < Gen.RANDOM;
+    var rhythm = Gen.rhythm(spec.cell), fixed = !!rhythm;
+    var name = fixed ? rhythm.name + (rhythm.steps === 12 ? " · 12" : "") : spec.cell === Gen.RANDOM ? "RANDOM" : "EUCLID";
+    $("gl-cell").textContent = name;
+    $("gl-cell").setAttribute("aria-label", "Rhythm source: " + name);
     $("gl-hits").disabled = $("gl-length").disabled = fixed;
     syncPatch();
     $("gl-hits").closest(".gl-ctl").style.opacity = $("gl-length").closest(".gl-ctl").style.opacity = fixed ? ".45" : "";

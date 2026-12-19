@@ -12,6 +12,7 @@
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ParamColumn.h"
+#include "params/GenCellPreview.h"
 #include "params/Params.h"
 
 #include <algorithm>
@@ -789,9 +790,29 @@ private:
             panelButton(dl, ctx, Woggle, false);
         if (const auto* spec = params::find("seq.gen.cell"))
             for (int i = 0; i < static_cast<int>(spec->enumLabels.size()); ++i)
-                Button::draw(dl, ctx, rhythmButton(i),
-                             {spec->enumLabels[static_cast<std::size_t>(i)],
-                              i == v.cell ? ButtonStyle::Primary : ButtonStyle::Plain});
+            {
+                const auto tile = rhythmButton(i);
+                const bool selected = i == v.cell;
+                Button::draw(dl, ctx, tile, {spec->enumLabels[static_cast<std::size_t>(i)],
+                                             selected ? ButtonStyle::Primary : ButtonStyle::Plain});
+                const auto rhythm = params::genCellPreview(i);
+                if (! rhythm.steps)
+                    continue;
+
+                // Keep the original BODY rhythm visible below the label, independent of the live part and patch.
+                const auto ink = selected ? (p.driftos ? p.text1 : p.onAccent) : p.text2;
+                const auto hitInk = theme::withOpacity(ink, selected ? 0.55f : 0.60f);
+                const auto restInk = theme::withOpacity(ink, 0.20f);
+                const float pitch = (tile.w - 28.0f) / static_cast<float>(rhythm.steps);
+                const float top = tile.bottom() - 15.0f;
+                for (int step = 0; step < rhythm.steps; ++step)
+                {
+                    const bool hit = (rhythm.hits & (1u << step)) != 0;
+                    const float x = tile.x + 14.0f + pitch * static_cast<float>(step);
+                    dl.fill({x, top + (hit ? 0.0f : 2.5f), pitch - 2.0f, hit ? 7.0f : 2.0f},
+                            hit ? hitInk : restInk, 1.0f);
+                }
+            }
     }
 
     void buildAdjustments(DrawList& dl, const UiContext& ctx, const GenerateView& v) const

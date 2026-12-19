@@ -24,30 +24,11 @@ constexpr std::int64_t kRetry = 30 * kSecond;
 constexpr std::int64_t kRefresh = 6 * 60 * 60 * kSecond;
 constexpr std::int64_t kMinQueryInterval = 5 * kSecond;
 
-enum class DateFormat
-{
-    Clock24,
-    Clock12,
-    Edit
-};
-
-std::string formatTime(std::int64_t wallNs, std::optional<int> offset, DateFormat format)
+std::string formatEditTime(std::int64_t wallNs, int offset)
 {
     const auto local = base::os::localWallTime(wallNs / kSecond, offset);
     char result[32]{};
-    std::size_t length = 0;
-    switch (format)
-    {
-    case DateFormat::Clock24:
-        length = std::strftime(result, sizeof result, "%Y-%m-%d %H:%M", &local);
-        break;
-    case DateFormat::Clock12:
-        length = std::strftime(result, sizeof result, "%Y-%m-%d %I:%M %p", &local);
-        break;
-    case DateFormat::Edit:
-        length = std::strftime(result, sizeof result, "%Y-%m-%d %H%M", &local);
-        break;
-    }
+    const auto length = std::strftime(result, sizeof result, "%Y-%m-%d %H%M", &local);
     return std::string(result, length);
 }
 } // namespace
@@ -106,20 +87,16 @@ int WallClock::offset() const
     return prefs_ ? static_cast<int>(prefs_->get(kClockOffset, 0)) : 0;
 }
 
-std::string WallClock::dateTime() const
+bool WallClock::syncing() const noexcept
 {
-    if (! clock_ || ! clock_->wallTrusted())
-        return "NOT SET";
-    const auto zone = canSet() ? std::optional<int>(offset()) : std::nullopt;
-    const bool amPm = prefs_ && prefs_->get(kClockFormat, 0) == 1;
-    return formatTime(clock_->wallNs(), zone, amPm ? DateFormat::Clock12 : DateFormat::Clock24);
+    return query_ && ! query_->cancelled.load(std::memory_order_relaxed);
 }
 
 std::string WallClock::status() const
 {
     if (! canSet())
         return "SYSTEM CLOCK";
-    if (query_ && ! query_->cancelled.load(std::memory_order_relaxed))
+    if (syncing())
         return "SYNCING...";
     if (! syncStatus_.empty())
         return syncStatus_;
@@ -171,7 +148,7 @@ void WallClock::setTime(gui::ScreenHost& host)
     dialog.prompt = "Local date and time (24-hour)";
     dialog.hint = "YYYY-MM-DD HHMM";
     if (clock_->wallTrusted())
-        dialog.text = formatTime(clock_->wallNs(), zone, DateFormat::Edit);
+        dialog.text = formatEditTime(clock_->wallNs(), zone);
     dialog.buttons = {{"CANCEL", gui::ButtonStyle::Plain}, {"SET", gui::ButtonStyle::Primary}};
     dialog.validate = [zone](std::string_view input)
     { return parseClockTime(input, zone) ? "" : "Enter a valid date and time (YYYY-MM-DD HHMM)"; };
@@ -253,7 +230,7 @@ void WallClock::updateReadout(gui::UiState& state)
     lastFormat_ = format;
     lastOffset_ = zone;
     if (! clock_->wallTrusted())
-        state.wallClock.set("--:--");
+        state.wallClock.set({});
     else
     {
         const auto local =

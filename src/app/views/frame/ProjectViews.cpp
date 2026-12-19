@@ -13,9 +13,7 @@
 // state.
 #include "app/Document.h"
 #include "app/SampleHost.h"
-#include "app/SettingsValues.h"
 #include "app/UiRouter.h"
-#include "app/WallClock.h"
 #include "app/views/frame/FrameParts.h"
 #include "domain/LibraryFiles.h"
 #include "domain/Packages.h"
@@ -66,12 +64,29 @@ using gui::screens::ProjectEntry;
 using gui::screens::ProjectSort;
 using gui::screens::SaveTarget;
 
-void formatProjectDates(std::vector<ProjectEntry>& rows, std::optional<int> utcOffset)
+// A bundle's size includes its local assets. A link inside it does not count towards the total.
+std::optional<std::uintmax_t> projectSize(const fs::path& path)
 {
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-    for (auto& entry : rows)
-        entry.modified = pj::modifiedText(entry.modifiedKey, now, utcOffset);
+    std::error_code ec;
+    if (! fs::is_directory(path, ec))
+    {
+        const auto bytes = fs::file_size(path, ec);
+        return ec ? std::nullopt : std::optional(bytes);
+    }
+    std::uintmax_t bytes = 0;
+    for (fs::recursive_directory_iterator it(path, ec), end; ! ec && it != end; it.increment(ec))
+    {
+        if (fs::is_regular_file(it->symlink_status(ec)))
+        {
+            const auto size = it->file_size(ec);
+            if (ec)
+                return std::nullopt;
+            bytes += size;
+        }
+        if (ec)
+            return std::nullopt;
+    }
+    return ec ? std::nullopt : std::optional(bytes);
 }
 
 // SAVE's message when the file held parameters a newer version wrote, in what the save rewrote: they are their
@@ -94,7 +109,7 @@ public:
 
     std::vector<ProjectEntry> list(ProjectSort sort) override
     {
-        return scanProjects(doc_.projectsDir(), stockVolumes(), sort, fileUtcOffset());
+        return scanProjects(doc_.projectsDir(), stockVolumes(), sort);
     }
 
     void requestList(ProjectSort sort, bool scenes, Listed done) override
@@ -112,10 +127,10 @@ public:
         // the platform's volume list, or a screen that may have closed by the time it finishes.
         auto rows = std::make_shared<std::optional<std::vector<ProjectEntry>>>();
         samples_->workers().run([rows, sort, scenes, folder = scenes ? scenesDir() : doc_.projectsDir(),
-                                 volumes = stockVolumes(), utcOffset = fileUtcOffset()] {
+                                 volumes = stockVolumes()] {
             try
             {
-                rows->emplace(scenes ? scanScenes(folder, volumes, utcOffset) : scanProjects(folder, volumes, sort, utcOffset));
+                rows->emplace(scenes ? scanScenes(folder, volumes) : scanProjects(folder, volumes, sort));
             }
             catch (...)
             {
@@ -132,14 +147,14 @@ public:
     }
 
     static std::vector<ProjectEntry> scanProjects(const fs::path& folder, const std::vector<hal::Volume>& volumes,
-                                                  ProjectSort sort, std::optional<int> utcOffset)
+                                                  ProjectSort sort)
     {
         std::vector<ProjectEntry> out;
         for (auto& info : pj::list(folder))
         {
             ProjectEntry e;
             e.name = info.name;
-            e.modifiedKey = info.modifiedSeconds;
+            e.sequence = info.modifiedSeconds;
             e.scenes = info.scenesWithContent;
             e.path = info.path.string();
             if (info.v1)
@@ -157,8 +172,9 @@ public:
             out.push_back(std::move(stock));
         for (auto& other : otherApps(volumes, folder)) // freesp16's and LiveSP16's projects (UNIVERSAL PROJECT LOADING)
             out.push_back(std::move(other));
+        for (auto& entry : out)
+            entry.bytes = projectSize(entry.path);
         gui::screens::sortProjects(out, sort);
-        formatProjectDates(out, utcOffset);
         return out;
     }
     const std::string& currentName() const override { return doc_.name(); }
@@ -440,23 +456,33 @@ public:
     {
         if (scene < 0)
             scene = currentScene();
-        const auto roots = sampleRoots();
-        const auto r = domain::packages::exportScene(
-            doc_.bus().project(), scene, name, scenesDir(),
-            [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
-        if (! r)
-            return done(false, r.error().message);
-        done(true, stockSaveMessage(r.value()));
+        if (auto why = fileBusy(); ! why.empty())
+            return done(false, std::move(why));
+        auto snapshot = std::make_shared<const model::Project>(doc_.bus().project());
+        auto pack = [snapshot, scene, name, roots = sampleRoots(), folder = scenesDir()] {
+            return domain::packages::exportScene(
+                *snapshot, scene, name, folder,
+                [&roots](const model::SampleRef& ref) { return services::library::resolveSamplePath(ref.path, roots); });
+        };
+        runFileJob<domain::packages::Saved>("Could not export the scene", std::move(pack),
+            [done = std::move(done)](DocumentProjects&, base::Result<domain::packages::Saved> report) {
+                if (! report)
+                    return done(false, report.error().message);
+                done(true, stockSaveMessage(report.value()));
+            });
     }
-    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes(), fileUtcOffset()); }
-    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes,
-                                               std::optional<int> utcOffset)
+    std::vector<ProjectEntry> scenePacks() override { return scanScenes(scenesDir(), stockVolumes()); }
+    static std::vector<ProjectEntry> scanScenes(const fs::path& local, const std::vector<hal::Volume>& volumes)
     {
         auto out = filesIn(local, sp::kScenePackExtension);
         for (auto& entry : out)
             entry.location = "LOCAL";
         std::set<fs::path> listed {local};
         for (const auto& volume : volumes)
+        {
+            auto mount = base::os::OpenDirectory::open(volume.mountPoint);
+            if (volume.removable && ! mount)
+                continue;
             for (const auto& root : sp::stockDiskRoots(volume.mountPoint))
             {
                 const auto folder = sp::stockChild(root / "Scenes");
@@ -466,14 +492,23 @@ public:
                 for (auto& entry : filesIn(folder, sp::kScenePackExtension))
                 {
                     entry.external = volume.removable;
+                    if (volume.removable)
+                    {
+                        const auto id = mount->identity();
+                        entry.volumeId = {id.device, id.inode, id.mount};
+                        entry.sceneMount = volume.mountPoint;
+                    }
                     entry.location = volume.label.empty() ? (volume.removable ? "USB" : "INTERNAL") : volume.label;
                     out.push_back(std::move(entry));
                 }
             }
-        formatProjectDates(out, utcOffset);
+        }
         for (auto& e : out)
+        {
+            e.bytes = projectSize(e.path);
             e.scenes = 1;
-        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.modifiedKey > b.modifiedKey; });
+        }
+        gui::screens::sortProjects(out, ProjectSort::Sequence);
         return out;
     }
     void importScene(const ProjectEntry& entry, std::function<void(bool, std::string)> done, int scene) override
@@ -482,20 +517,50 @@ public:
             scene = currentScene();
         if (scene >= base::kScenes)
             return done(false, "Invalid scene");
-        auto im = sp::importScenePackageFile(entry.path, dataRoot());
-        if (! im)
-            return done(false, im.error().message);
-        bool pressureConflict = false;
-        const bool changed = domain::packages::importScene(doc_.bus(), scene, *im.value().project, &pressureConflict);
-        if (pressureConflict)
-            return done(true, changed ? "Scene imported. Its aftertouch mappings conflict with this project and are off."
-                                      : "Scene already imported with its conflicting aftertouch mappings off.");
-        if (! changed)
-            return done(true, "SCENE " + std::to_string(scene + 1) + " already holds " + entry.name);
-        auto text = "Imported " + im.value().folder + " into SCENE " + std::to_string(scene + 1);
-        if (const int missing = im.value().report.counts.samplesMissing; missing > 0)
-            text += " (" + std::to_string(missing) + (missing == 1 ? " missing sample)" : " missing samples)");
-        done(true, std::move(text));
+        if (auto why = fileBusy(); ! why.empty())
+            return done(false, std::move(why));
+        if (auto why = blocked(); ! why.empty())
+            return done(false, std::move(why));
+        const auto& bus = doc_.bus();
+        const auto generation = bus.generation();
+        const auto history = bus.history().state();
+        runFileJob<sp::ImportedScene>("Could not import the scene",
+            [entry, root = dataRoot()]() -> base::Result<sp::ImportedScene> {
+                if (entry.sceneMount.empty())
+                    return sp::importScenePackageFile(entry.path, root);
+                auto mount = base::os::OpenDirectory::open(entry.sceneMount);
+                if (! mount)
+                    return mount.error();
+                const auto id = mount->identity();
+                if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
+                    return base::Result<sp::ImportedScene>::failure("The USB stick changed. Refresh the scene list.");
+                const auto path = fs::path(entry.path).lexically_relative(entry.sceneMount);
+                if (path.empty() || *path.begin() == "..")
+                    return base::Result<sp::ImportedScene>::failure("The scene is outside the selected USB stick");
+                return sp::importScenePackageFile(fs::path(mount->path()) / path, root);
+            },
+            [done = std::move(done), scene, name = entry.name, generation, history](
+                DocumentProjects& self, base::Result<sp::ImportedScene> imported) {
+                if (! imported)
+                    return done(false, imported.error().message);
+                const auto& current = self.doc_.bus();
+                if (current.generation() != generation || current.history().state() != history)
+                    return done(false, "The project changed while importing. Import the scene again.");
+                if (auto why = self.blocked(); ! why.empty())
+                    return done(false, std::move(why));
+                bool pressureConflict = false;
+                const bool changed = domain::packages::importScene(self.doc_.bus(), scene, *imported->project,
+                                                                   &pressureConflict);
+                if (pressureConflict)
+                    return done(true, changed ? "Scene imported. Its aftertouch mappings conflict and are off."
+                                              : "Scene already imported with its conflicting aftertouch mappings off.");
+                if (! changed)
+                    return done(true, "SCENE " + std::to_string(scene + 1) + " already holds " + name);
+                auto text = "Imported " + imported->folder + " into SCENE " + std::to_string(scene + 1);
+                if (const int missing = imported->report.counts.samplesMissing; missing > 0)
+                    text += " (" + std::to_string(missing) + (missing == 1 ? " missing sample)" : " missing samples)");
+                done(true, std::move(text));
+            });
     }
 
     bool remove(const ProjectEntry& entry, std::string& error) override
@@ -539,16 +604,32 @@ public:
         ++revision_;
         return r ? true : fail(error, r.error().message);
     }
+    void requestDuplicate(const ProjectEntry& entry, std::function<void(bool, std::string)> done) override
+    {
+        if (auto why = fileBusy(); ! why.empty())
+            return done(false, std::move(why));
+        if (auto why = unavailable(entry, true); ! why.empty())
+            return done(false, std::move(why));
+        runFileJob<fs::path>("Could not duplicate the project",
+            [entry, path = pathOf(entry)]() -> base::Result<fs::path> {
+                if (! entry.external)
+                    return pj::duplicate(path);
+                const auto folder = path.parent_path();
+                auto root = base::os::OpenDirectory::open(folder.parent_path().string());
+                if (! root)
+                    return root.error();
+                const auto id = root->identity();
+                if (std::array {id.device, id.inode, id.mount} != entry.volumeId)
+                    return base::Result<fs::path>::failure("The USB stick changed. Refresh the project list.");
+                return pj::duplicate(fs::path(root->path()) / folder.filename() / path.filename());
+            }, [done = std::move(done)](DocumentProjects& self, base::Result<fs::path> copied) {
+                ++self.revision_;
+                done(copied.ok(), copied ? "Created " + copied->stem().string() : copied.error().message);
+            });
+    }
     std::uint32_t revision() const override { return revision_; }
 
 private:
-    std::optional<int> fileUtcOffset() const
-    {
-        if (! context_.platform || ! context_.platform->clock().canSetWall() || ! context_.settings)
-            return std::nullopt;
-        return static_cast<int>(context_.settings->get(kClockOffset, 0));
-    }
-
     // The .tpkg files in the projects folder (manual A p.74: packages are listed with the projects), and the stock .prj
     // files copied there.
     static std::vector<ProjectEntry> packages(const fs::path& folder)
@@ -588,7 +669,7 @@ private:
             ProjectEntry e;
             e.name = p.stem().string();
             const auto when = fs::last_write_time(p, typeError);
-            e.modifiedKey = typeError ? 0
+            e.sequence = typeError ? 0
                                : std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::file_clock::to_sys(when).time_since_epoch())
                                      .count();
@@ -623,7 +704,7 @@ private:
             {
                 ProjectEntry e;
                 e.name = f.name;
-                e.modifiedKey = f.modifiedSeconds;
+                e.sequence = f.modifiedSeconds;
                 e.path = f.path.string();
                 e.foreign = true;
                 e.external = v.removable;
@@ -701,7 +782,7 @@ private:
                 {
                     ProjectEntry e;
                     e.name = info.name;
-                    e.modifiedKey = info.modifiedSeconds;
+                    e.sequence = info.modifiedSeconds;
                     e.scenes = info.scenesWithContent;
                     e.path = info.path.string();
                     e.external = true;
@@ -744,7 +825,7 @@ private:
         {
             ProjectEntry e;
             e.name = o.name;
-            e.modifiedKey = o.modifiedSeconds;
+            e.sequence = o.modifiedSeconds;
             e.path = o.path.string();
             e.foreign = true;
             e.external = true; // the badge names the app the project belongs to
@@ -752,6 +833,35 @@ private:
             out.push_back(std::move(e));
         }
         return out;
+    }
+
+    template<class T, class Work, class Finish>
+    void runFileJob(std::string error, Work work, Finish finish)
+    {
+        using Result = base::Result<T>;
+        if (! samples_)
+            return finish(*this, work());
+        if (! samples_->workers().threads())
+            return finish(*this, Result::failure("No project worker available"));
+
+        auto result = std::make_shared<Result>(Result::failure(std::move(error)));
+        doc_.setFileEditInProgress(true);
+        samples_->workers().run([result, work = std::move(work)] {
+            try
+            {
+                *result = work();
+            }
+            catch (...)
+            {
+                // Keep the default failure and release the file lock through the normal completion.
+            }
+        }, [weak = weak_from_this(), result, finish = std::move(finish)] {
+            if (auto self = weak.lock())
+            {
+                self->doc_.setFileEditInProgress(false);
+                finish(*self, std::move(*result));
+            }
+        });
     }
 
     struct LoadedProject

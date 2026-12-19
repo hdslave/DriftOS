@@ -24,6 +24,7 @@
 #include "gui/screens/TrackInfo.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/Toggle.h"
 #include "gui/widgets/TrackTile.h"
 
@@ -117,10 +118,11 @@ public:
         parameters(dl, ctx, *v, colour);
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->changes != drawnChanges_ || v->screen.serial != drawnSerial_);
+        return v != nullptr && (v->changes != drawnChanges_ || v->screen.serial != drawnSerial_ ||
+                                (v->status == Status::Loading && wave_.dirty(nowMs)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -254,6 +256,8 @@ private:
         host_->showList(std::move(req));
     }
 
+    LoadingWave wave_ {108, 52};
+
     void empty(DrawList& dl, const UiContext& ctx, const PluginPageView* v, std::uint32_t colour) const
     {
         const auto& p = ctx.palette;
@@ -273,7 +277,10 @@ private:
                 TrackTile::middleTruncate(v->name, kBody.w - 96, TextStyleId::Title, ctx.measure, buf, sizeof buf);
             dl.text(cx, 296, Align::Centre, TextStyleId::Title, p.text1, name);
             if (s == Status::Loading)
-                dl.text(cx, 344, Align::Centre, TextStyleId::Body, p.text3, "STARTING\xE2\x80\xA6"); // …
+            {
+                wave_.draw(dl, p, ctx.nowMs, host_->state().reduceMotion, {cx - 104, 198, 208, 76});
+                dl.text(cx, 344, Align::Centre, TextStyleId::Body, p.text3, "STARTING\xE2\x80\xA6");
+            }
             else
                 dl.text(cx, 344, Align::Centre, TextStyleId::Body, p.warn,
                         v->error.empty() ? std::string_view("NOT INSTALLED") : v->error);
