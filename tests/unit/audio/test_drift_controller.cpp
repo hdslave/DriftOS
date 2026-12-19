@@ -180,3 +180,66 @@ TEST_CASE("drift: a seeded re-plug locks fast; the clamp is reported as pinned",
     CHECK(c.correction() == Catch::Approx(1e-3));
     CHECK(c.pinned());
 }
+
+TEST_CASE("drift: a USB seed must survive jitter before early lock", "[audio][drift]")
+{
+    audio::bridge::DriftTuning usb;
+    usb.settleAcquire = true;
+    for (const bool noisy : {false, true})
+    {
+        DriftController c;
+        c.reset(256, 44100.0, true, 80.0, usb);
+        for (int i = 0; i < 200; ++i)
+            c.update(c.target() + (noisy && i == 5 ? 8.0 : 0.0));
+        CHECK_FALSE(c.locked());
+        for (int i = 200; i < 530; ++i)
+            c.update(c.target());
+        CHECK(c.locked() == ! noisy);
+        for (int i = 530; i < 1600; ++i)
+            c.update(c.target());
+        CHECK(c.locked());
+    }
+}
+
+TEST_CASE("drift: sustained fill errors cannot consume the transient correction reserve", "[audio][drift]")
+{
+    audio::bridge::DriftTuning usb;
+    usb.integralClamp = 1000e-6;
+    usb.clamp = 1200e-6;
+    for (const double sign : {-1.0, 1.0})
+    {
+        DriftController c;
+        c.reset(256, 44100.0, true, sign * 1500.0, usb);
+        CHECK(c.ppm() == Catch::Approx(sign * 1000.0));
+        c.reset(256, 44100.0, false, 0.0, usb);
+        for (int i = 0; i < 1000; ++i)
+            c.update(c.target() + sign * 128.0);
+        CHECK(c.ppm() == Catch::Approx(sign * 1000.0));
+        CHECK(c.correction() == Catch::Approx(sign * 1200e-6));
+        CHECK(c.pinned());
+        c.rearm();
+        CHECK(c.update(c.target()) == Catch::Approx(sign * 1000e-6));
+        CHECK_FALSE(c.pinned());
+    }
+}
+
+TEST_CASE("drift: a pinned correction cannot qualify a USB clock as settled", "[audio][drift]")
+{
+    audio::bridge::DriftTuning usb;
+    usb.settleAcquire = true;
+    usb.integralClamp = 1000e-6;
+    usb.clamp = 1200e-6;
+    DriftController c;
+    c.reset(256, 44100.0, true, 1000.0, usb);
+    // The learned offset holds steady and the error is below P/4, but the
+    // proportional correction still consumes all the available headroom.
+    for (int i = 0; i < 1800; ++i)
+        c.update(c.target() + 32.0);
+    CHECK(c.pinned());
+    CHECK_FALSE(c.locked());
+    c.rearm();
+    for (int i = 0; i < 200; ++i)
+        c.update(c.target());
+    CHECK_FALSE(c.pinned());
+    CHECK(c.locked());
+}

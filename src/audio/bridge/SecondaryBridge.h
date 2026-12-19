@@ -65,7 +65,7 @@ struct BridgeConfig
     int devicePeriod = 128;    // frames per device period
     int deviceInputs = 0, deviceOutputs = 0;
     dsp::AsrcQuality quality = dsp::AsrcQuality::Standard;
-    bool seeded = false;       // seedPpm is the device's stored offset (a re-plug locks in ~1 s)
+    bool seeded = false;       // seedPpm is a previous offset, subject to the acquisition headroom check
     double seedPpm = 0.0;
     int ringFrames = MirroredRing::kDefaultFrames;
 };
@@ -116,7 +116,7 @@ public:
     static constexpr int kMaxPeriod = 4096;
     static constexpr double kStallSeconds = 0.02; // beyond a device period: longer than any USB burst
     static constexpr int kMaxRelearns = 4;        // then a stalling device learns its (capped) worst
-    static constexpr std::int64_t kSettleNs = 20'000'000; // a reader clock's jump is judged this long after it
+    static constexpr std::int64_t kSettleNs = FillEstimator::kSettleNs; // allow a late reader to catch up
     // The playback step's low-pass. The device thread runs its periods in bursts (a USB URB of up to 8 ms) and reads
     // the master's ratio once per burst: sampled that way, the ratio's period-to-period wobble folds down into the
     // audio band: −98 to −100 dB THD+N at 10 kHz with 8 ms bursts and 2 ms of jitter in the model of

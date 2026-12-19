@@ -136,7 +136,7 @@ struct Rig
     // `seconds` of real time: the newest device thread runs its 128-frame periods (a sine on its inputs when `signal`,
     // else digital zero; nothing when `streaming` is false), the master its 256-frame ones, the manager polls every
     // 100 ms.
-    void run(double seconds, bool signal = true, bool streaming = true)
+    void run(double seconds, bool signal = true, bool streaming = true, std::int64_t deviceSkewNs = 0)
     {
         constexpr std::int64_t kMasterNs = 256'000'000'000LL / 44100;
         std::vector<float> in(128), out(128);
@@ -158,7 +158,7 @@ struct Rig
                     io.outputs = outs;
                     io.frames = 128;
                     io.periodIndex = devPeriod;
-                    io.wakeNs = now + k * kMasterNs / 2;
+                    io.wakeNs = now + k * kMasterNs / 2 + static_cast<std::int64_t>(devPeriod) * deviceSkewNs;
                     d->callback->process(io);
                 }
             masterPeriods(1);
@@ -356,6 +356,30 @@ TEST_CASE("devices: unplug retires the device after the master let go; re-plug i
     r.mgr.poll();
     CHECK(r.sys.opens == 2);
     CHECK(r.state() == DeviceState::Running);
+}
+
+TEST_CASE("devices: unplug saves only a settled clock estimate", "[audio][devices]")
+{
+    for (const bool waitForLock : {false, true})
+    {
+        Rig r;
+        r.boot();
+        r.mgr.setWanted({kFuse}, kFuse);
+        r.plugSettled();
+        // A small, repeatable clock skew makes the value distinguishable from an empty cache.
+        r.run(waitForLock ? 20.0 : 2.0, true, true, 200);
+        const auto st = r.mgr.status().front().bridge;
+        REQUIRE(st.locked == waitForLock);
+        REQUIRE(std::fabs(st.ppm) > 1.0);
+        r.sys.unplug();
+        r.mgr.poll();
+        r.masterPeriods(2);
+        r.mgr.poll();
+        r.masterPeriods(2);
+        r.mgr.poll();
+        REQUIRE(r.state() == DeviceState::Absent);
+        CHECK(r.mgr.storedPpm(kFuse) == (waitForLock ? st.ppm : 0.0));
+    }
 }
 
 TEST_CASE("devices: an unwanted device fades out and closes; reconcile timing", "[audio][devices]")
