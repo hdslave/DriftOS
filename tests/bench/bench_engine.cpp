@@ -9,7 +9,7 @@
 //   live_retro_capture         live sampling ring write, preview and quantized RETRO capture at a fractional tempo
 //   engine_16_voices           16 sample tracks looping a 1 s stereo sample (RESAMPLE, pitch +3 st), transport running
 //   engine_16_voices_2000      the same in 2000 MODE (project.mode2000): every voice reads by linear interpolation
-//   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or 2000 RESAMPLE)
+//   engine_16_voices_*_mixed*  16 independent sources at different pitches (SP16 OFF or Drift / 2000 RESAMPLE)
 //   engine_16_pattern_int16    what a project does: 16 tracks holding a 16-bit sample (the read converts a window to
 //                              float first), a pattern playing each track's own rhythm at its own pitch, −8 … +7 st
 //   sequencer_sparse           eight bars on the main grid with a few triggers per track
@@ -772,15 +772,26 @@ BENCH(engine_16_voices_stock, 350000)
 
 // Separate samples and rates exercise every reader even when the voices start together.
 // Use the same 16-voice budgets as the layered cases above.
-static void mixedVoices(bench::State& state, bool stock, bool packed)
+enum class PlaybackMode { Drift, DriftPitch, Stock, Mpc };
+
+static void mixedVoices(bench::State& state, PlaybackMode mode, bool packed, bool parallel = false)
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     std::array<dsp::SampleBuffer*, base::kTracks> samples {};
     Io io;
+    engine::parallel::ForkJoin fj;
+    std::thread helper;
+    if (parallel)
+    {
+        helper = std::thread([&] { fj.workerLoop(); });
+        e->setForkJoin(&fj, engine::mix::TrackSlots::HelperSplit::Alternating);
+    }
     {
         engine::bridge::EngineBridge b(*e);
-        b.setParam(stock ? ParamId::ProjectStockPlayback : ParamId::ProjectMode2000, base::Scope::project(), 1.0f);
+        const bool stock = mode == PlaybackMode::Stock;
+        if (stock || mode == PlaybackMode::Mpc)
+            b.setParam(stock ? ParamId::ProjectStockPlayback : ParamId::ProjectMode2000, base::Scope::project(), 1.0f);
         for (int t = 0; t < base::kTracks; ++t)
         {
             const auto index = static_cast<std::size_t>(t);
@@ -789,7 +800,8 @@ static void mixedVoices(bench::State& state, bool stock, bool packed)
             b.installSample(0, t, samples[index], false, 96.0f + offset * 4.0f);
             b.setParam(ParamId::PlaybackLoop, trackScope(t), 1.0f);
             b.setParam(ParamId::PlaybackPitch, trackScope(t), -13.7f + offset * 0.82f);
-            b.setParam(ParamId::PlaybackStretch, trackScope(t), stock ? 0.0f : 1.0f);
+            const bool off = stock || mode == PlaybackMode::DriftPitch;
+            b.setParam(ParamId::PlaybackStretch, trackScope(t), off ? 0.0f : 1.0f);
         }
         b.setParam(ParamId::ProjectTempo, base::Scope::project(), 100.0f);
         b.transport(engine::TransportCmd::Play);
@@ -802,24 +814,51 @@ static void mixedVoices(bench::State& state, bool stock, bool packed)
             bench::doNotOptimize(io.bufs[0][3]);
         });
     }
+    if (parallel)
+    {
+        e->setForkJoin(nullptr);
+        fj.stop();
+        helper.join();
+    }
     e.reset();
     for (auto* sample : samples)
         dsp::freeSampleBuffer(sample);
 }
 
+BENCH(engine_16_voices_drift_mixed, 111000)
+{
+    mixedVoices(state, PlaybackMode::Drift, false);
+}
+
+BENCH(engine_16_voices_drift_mixed_int16, 111000)
+{
+    mixedVoices(state, PlaybackMode::Drift, true);
+}
+
+// OFF uses the pitch knob directly. Measure the same source set on one thread and with the device helper.
+BENCH(engine_16_voices_drift_pitch_int16, 111000)
+{
+    mixedVoices(state, PlaybackMode::DriftPitch, true);
+}
+
+BENCH(engine_16_voices_drift_pitch_forkjoin, 111000)
+{
+    mixedVoices(state, PlaybackMode::DriftPitch, true, true);
+}
+
 BENCH(engine_16_voices_2000_mixed, 111000)
 {
-    mixedVoices(state, false, false);
+    mixedVoices(state, PlaybackMode::Mpc, false);
 }
 
 BENCH(engine_16_voices_2000_mixed_int16, 111000)
 {
-    mixedVoices(state, false, true);
+    mixedVoices(state, PlaybackMode::Mpc, true);
 }
 
 BENCH(engine_16_voices_stock_mixed_int16, 350000)
 {
-    mixedVoices(state, true, true);
+    mixedVoices(state, PlaybackMode::Stock, true);
 }
 
 BENCH(engine_16_voices_stock_master_tempo, 350000)

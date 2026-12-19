@@ -1271,3 +1271,68 @@ TEST_CASE("tracks: a plug-in that replaces another starts with its own peak", "[
     h.run(1);
     CHECK(h.side.slots.peakNs(14) > 1'500'000);
 }
+
+TEST_CASE("tracks: settled silence and the first note match rendering every strip", "[engine][forkjoin][idle]")
+{
+    voicetest::TestBuffer buf(noise(1024, 7u), noise(1024, 13u));
+    Side reference(buf), fast(buf);
+    constexpr int t = 15;
+    constexpr unsigned bit = 1u << t;
+    int shortcuts = 0;
+    for (int i = 0; i < 42; ++i)
+    {
+        for (auto* side : {&reference, &fast})
+        {
+            auto& rig = *side->rig;
+            auto& mixer = rig.mixer;
+            auto& b = *side->b;
+            if (i == 4 || i == 6)
+            {
+                auto params = mixer.strip(0, t);
+                params.mute = i == 4;
+                params.volume = 100;
+                mixer.setStrip(0, t, params, 33);
+            }
+            if (i == 8)
+                mixer.hardMute(t);
+            mixer.setMainExcluded(i == 11 ? bit : 0);
+            side->slots.setKeepAlive(i == 9 ? bit : 0);
+            if (i == 12 || i == 37)
+                rig.router.push(Rig::event(t, engine::notes::NoteKind::On, 47));
+            rig.router.process();
+            const bool idle = side == &fast && rig.sources.renderIdle();
+            if (side == &fast && (i == 12 || i == 37))
+                CHECK_FALSE(idle);
+            shortcuts += idle ? 1 : 0;
+            side->slots.process(b, side->hooks, idle);
+            mixer.processSend(b, side->hooks);
+            mixer.processMaster(b, side->hooks);
+        }
+        CAPTURE(i);
+        CHECK(reference.b->activeTracks == fast.b->activeTracks);
+        CHECK(reference.rig->mixer.stripOutputMask() == fast.rig->mixer.stripOutputMask());
+        CHECK(same(&reference.b->master, &fast.b->master, sizeof(fast.b->master)));
+        CHECK(same(&reference.rig->mixer.meters(), &fast.rig->mixer.meters(), sizeof(engine::mix::MeterBlock)));
+        if (i == 9)
+            CHECK((fast.b->activeTracks & bit) != 0);
+        if (i == 13)
+            CHECK(fast.rig->mixer.meters().peak[t][0] > 0.0f);
+    }
+    CHECK(shortcuts > 10);
+}
+
+TEST_CASE("tracks: THRU wakes before its first nonzero sample and stays awake through its fade", "[engine][idle]")
+{
+    auto rig = notetest::makeRig();
+    auto& thru = rig->sources.thru(14);
+    REQUIRE(rig->sources.renderIdle());
+    thru.setActive(true);
+    CHECK_FALSE(rig->sources.renderIdle());
+    const auto input = notetest::dc(engine::kBlockFrames);
+    rig->block(input.data());
+    thru.setActive(false);
+    CHECK_FALSE(rig->sources.renderIdle());
+    for (int i = 0; i < 4; ++i)
+        rig->block(input.data());
+    CHECK(rig->sources.renderIdle());
+}

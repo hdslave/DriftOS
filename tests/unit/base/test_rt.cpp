@@ -9,6 +9,7 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <array>
 #include <atomic>
 #include <limits>
 #include <thread>
@@ -224,4 +225,16 @@ TEST_CASE("MpscQueue: neighboring sequence numbers across both counter boundarie
     STATIC_REQUIRE(sequenceDistance(lastPositive + 1, lastPositive) == 1);
     STATIC_REQUIRE(sequenceDistance(last, 0) == -1);
     STATIC_REQUIRE(sequenceDistance(0, last) == 1);
+}
+
+TEST_CASE("SeqLock: publishing a prefix retains the last complete suffix", "[base][seqlock]")
+{
+    using Value = std::array<std::uintptr_t, 5>;
+    const Value initial {1, 2, 3, 4, 5}, next {6, 7, 8, 9, 10};
+    SeqLock<Value> lock(initial);
+    lock.storePrefix<2 * sizeof(std::uintptr_t)>(next);
+    const Value expected {6, 7, 3, 4, 5};
+    CHECK(lock.load() == expected);
+    lock.store(next);
+    CHECK(lock.load() == next);
 }

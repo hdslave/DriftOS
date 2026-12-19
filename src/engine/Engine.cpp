@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstring>
 
 namespace engine
@@ -622,9 +623,10 @@ void Engine::process(const AudioIO& io) noexcept
 void Engine::accumulateFeed() noexcept
 {
     const auto& m = mixer_.meters();
-    for (int k = 0; k < mix::kMeters; ++k)
-        for (int c = 0; c < 2; ++c)
-            feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
+    if (! mixer_.silentMeters())
+        for (int k = 0; k < mix::kMeters; ++k)
+            for (int c = 0; c < 2; ++c)
+                feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
     feedAcc_.clip |= m.clip;
     constexpr auto phones = 2 * static_cast<std::size_t>(OutPort::Phones);
     feedAcc_.phones = outputs_.hasPhones();
@@ -652,15 +654,22 @@ void Engine::accumulateFeed() noexcept
 
 void Engine::publishFeed() noexcept
 {
+    bool marksChanged = false;
     for (int t = 0; t < kTracks; ++t)
     {
         const auto& v = sources_.sample(t).voice();
         feedAcc_.position[static_cast<std::size_t>(t)] = sources_.sample(t).playPosition();
         auto& marks = feedAcc_.resynth[static_cast<std::size_t>(t)];
         if ((v.playMode() == voice::StretchMode::Grain || v.playMode() == voice::StretchMode::Wave) && v.mainActive())
+        {
             v.resynth().marks(marks, v.sample() != nullptr ? v.sample()->frames : 0);
+            marksChanged = true;
+        }
         else if (marks.head >= 0.0f || marks.count != 0)
+        {
             marks = {};
+            marksChanged = true; // publish the final clear before omitting the unchanged marks
+        }
     }
     feedAcc_.ppq = transport_.ppq();
     feedAcc_.patternStartPpq = b_->timing.patternStartPpq;
@@ -772,7 +781,10 @@ void Engine::publishFeed() noexcept
     for (int k = 0; k < mix::kMeters; ++k)
         for (int c = 0; c < 2; ++c)
             feedAcc_.peakHold[k][c] = peakHold_.value(k, c);
-    feed_.store(feedAcc_);
+    if (marksChanged)
+        feed_.store(feedAcc_);
+    else
+        feed_.storePrefix<offsetof(UiFeed, resynth)>(feedAcc_);
     feedAcc_.clip = 0;
     feedAcc_.xyPeak = {};
     feedAcc_.phonesPeak = {};
@@ -1220,7 +1232,9 @@ void Engine::stepTracks() noexcept
     const bool scratchContact = ribbon_.scratchContact();
     const bool scratchHold = ribbon_.scratchHold();
     const bool scratchDirect = ribbon_.scratchDirect();
-    for (int t = 0; t < kTracks; ++t)
+    // Tempo and prime grants are consumed by rendering. Refresh both before the first block that can use them.
+    const bool idle = scratchTargets == 0 && sources_.renderIdle();
+    for (int t = 0; ! idle && t < kTracks; ++t)
     {
         auto& src = sources_.sample(t);
         // SCRATCH leaves a frozen track's print, which follows the transport, as it leaves the PLUGIN track it stands
@@ -1254,7 +1268,7 @@ void Engine::stepTracks() noexcept
     hooks_.xyFx = master ? &xyFx_ : nullptr;
     mixer_.setXyTracks(master && xyFx_.routedTracks() > 0 ? static_cast<std::uint16_t>(xyFx_.routedTracks()) : 0);
     slots_.setKeepAlive(afs_.keepAliveMask());
-    slots_.process(b, hooks_);
+    slots_.process(b, hooks_, idle && activeInserts == 0);
 }
 
 void Engine::stepSend() noexcept { mixer_.processSend(*b_, hooks_); }
