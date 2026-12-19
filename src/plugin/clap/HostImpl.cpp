@@ -47,8 +47,13 @@ struct HostCallbacks
     static Instance* main(const clap_host_t* h, const char* what) noexcept
     {
         Instance* i = self(h);
-        if (i != nullptr && ! i->onMainThread())
+        if (i == nullptr)
+            return nullptr;
+        if (! i->onMainThread())
+        {
             wrongThread(*i, what);
+            return nullptr;
+        }
         return i;
     }
 
