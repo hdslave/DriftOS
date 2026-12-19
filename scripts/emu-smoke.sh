@@ -21,6 +21,11 @@
 # The emulator checkout is mounted read-only; only its shim/djsdev.c is compiled (against the sysroot's glibc 2.13).
 # No firmware is needed. The log is build/emu-smoke/run.log.
 set -euo pipefail
+job_hook="${SP16_JOB_HOOK:-${HOME:-}/Library/Application Support/hdslave-development/test-job.sh}"
+if [ -r "$job_hook" ]; then
+    . "$job_hook"
+    sp16_test_job "$(cd "$(dirname "$0")/.." && pwd -P)" --colima shared -- "$(cd "$(dirname "$0")" && pwd -P)/${0##*/}" "$@"
+fi
 emu=$(cd "${1:?usage: scripts/emu-smoke.sh <djs1000-emulator checkout> [seconds] [image]}" && pwd)
 secs=${2:-30}
 image=${3:-sp16-toolchain:v2-gcc13}

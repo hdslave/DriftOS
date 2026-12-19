@@ -7,8 +7,17 @@
 #
 #   scripts/unit-build.sh [toolchain image] [-jN]      defaults: sp16-toolchain:v2-gcc13, -j4
 set -euo pipefail
+case ${2:-} in
+    ""|-j[123]) job_slots=shared ;;
+    *) job_slots=exclusive ;;
+esac
+job_hook="${SP16_JOB_HOOK:-${HOME:-}/Library/Application Support/hdslave-development/test-job.sh}"
+if [ -r "$job_hook" ]; then
+    . "$job_hook"
+    sp16_test_job "$(cd "$(dirname "$0")/.." && pwd -P)" --colima "$job_slots" -- "$(cd "$(dirname "$0")" && pwd -P)/${0##*/}" "$@"
+fi
 image=${1:-sp16-toolchain:v2-gcc13}
-jobs=${2:--j4}
+jobs=${2:--j${SP16_JOB_BUILD_JOBS:-4}}
 root=$(cd "$(dirname "$0")/.." && pwd)
 docker run --rm -v "$root":/w -w /w -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e JOBS="$jobs" \
   -e SP16_RELEASE_SUFFIX "$image" sh -ec '
