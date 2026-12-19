@@ -381,6 +381,18 @@ int run(hal::PlatformSettings settings)
         if (maxActive > 0.0 && maxActive <= 1024.0)
             o.maxActive = static_cast<int>(maxActive);
         o.audioLoad = [&audio] { return audio ? audio->stats().load : 0.0f; };
+        // Optional paced loading opens binaries on a worker, then spreads current-scene mounts across UI frames.
+        o.threads = &map;
+        o.pacedLoading = get(settings, "plugin_load_pacing", "0") == "1";
+        const double loadRate = getNumber(settings, "plugin_load_rate", 8192.0);
+        const double loadMaxMs = getNumber(settings, "plugin_load_max_ms", 2000.0);
+        if (loadRate >= 0.0 && loadRate <= 1048576.0)
+            o.pace.bytesPerSecond = static_cast<std::uint64_t>(loadRate * 1024.0);
+        if (loadMaxMs >= 0.0 && loadMaxMs <= 60000.0)
+            o.pace.maxMs = static_cast<std::uint32_t>(loadMaxMs);
+        const double warmUp = getNumber(settings, "plugin_warmup_blocks", 0.0);
+        if (warmUp >= 0.0 && warmUp <= 64.0)
+            o.warmUpBlocks = static_cast<int>(warmUp);
         o.scan.workDir = paths.temp;
         o.scan.probeExe = base::os::executablePath(); // Main.cpp answers the probe flag
         o.scan.abi.unit = unit;

@@ -16,6 +16,7 @@
 #include "plugin/clap/Presets.h"
 #include "plugin/clap/StateFiles.h"
 #include "plugin/host/PluginRef.h"
+#include "plugin/lv2/Metadata.h"
 
 #include <algorithm>
 #include <cmath>
@@ -59,6 +60,11 @@ PluginHost::PluginHost(plugin::clap::DsoRegistry& registry, engine::bridge::Engi
       tracks_(registry, bridge, sampleRate), presets_(opt_.presetsFolder), fx_(registry, bridge, sampleRate),
       project_(bus.generation())
 {
+    const plugin::host::BringUp bringUp {opt_.warmUpBlocks};
+    tracks_.setBringUp(bringUp);
+    fx_.setBringUp(bringUp);
+    if (opt_.pacedLoading)
+        loader_ = std::make_unique<plugin::clap::LibraryLoader>(registry_, opt_.pace, opt_.threads);
     if (opt_.sessionFolder.empty()) // tools and tests without one: a folder of this process in the temp directory
         opt_.sessionFolder = (std::filesystem::path(base::os::tempDirectory()) /
                               ("driftos-plugin-session-" + std::to_string(base::os::processId())))
@@ -284,8 +290,33 @@ void PluginHost::rescan()
     requestScan();
 }
 
+bool PluginHost::readyToMount(const plugin::host::PluginRef& ref, int scene)
+{
+    if (! loader_)
+        return true;
+    if (! ref.pluginId.starts_with(plugin::lv2::kIdPrefix) && scanner_ != nullptr)
+        if (auto path = plugin::host::resolveBinary(ref, *scanner_); path) // (else the mount reports why)
+        {
+            using State = plugin::clap::LibraryLoader::State;
+            const auto state = loader_->request(path.value(), scene == currentScene_ || scene == queuedScene_);
+            if (state != State::Ready && state != State::Failed)
+                return false; // being read and opened in the background: the slot waits for it
+        }
+    // A queued scene can switch at the next boundary. Mount its ready plug-ins in this frame even when the current
+    // scene has used its budget.
+    if (scene == currentScene_ && scene != queuedScene_)
+    {
+        if (mountsLeft_ <= 0)
+            return false;
+        --mountsLeft_;
+    }
+    return true;
+}
+
 void PluginHost::reconcile()
 {
+    mountsLeft_ =
+        opt_.mountsPerFrame > 0 ? opt_.mountsPerFrame : base::kScenes * (base::kTracks + engine::fxbank::kFxSlots);
     const auto& project = bus_.project();
     const auto store = this->store();
     for (int s = 0; s < base::kScenes; ++s)
@@ -337,6 +368,8 @@ void PluginHost::reconcile()
             ref.stateFile = track.plugin.state;
             ref.presetRef = track.plugin.preset;
             ref.bypass = track.plugin.bypass;
+            if (! readyToMount(ref, s))
+                continue; // paced loading: a later frame
             const auto* held = heldFor(track.plugin.state, store);
             auto r = tracks_.mount(s, t, ref, *scanner_, store, held);
             m = {track.plugin.id, track.plugin.state, ! r, scanGeneration_, track.plugin.bypass, track.plugin.preset};
@@ -408,6 +441,8 @@ void PluginHost::reconcileFx(const plugin::clap::StateStore& store)
             ref.pathHint = fx.plugin.path;
             ref.stateFile = fx.plugin.state;
             ref.presetRef = fx.plugin.preset;
+            if (! readyToMount(ref, s))
+                continue; // paced loading: a later frame
             auto r = fx_.mount(s, e, ref, *scanner_, store, heldFor(fx.plugin.state, store));
             // An FX slot's BYPASS is the slot's own (the engine's), not the mount's.
             m = {fx.plugin.id, fx.plugin.state, ! r, scanGeneration_, false, fx.plugin.preset};

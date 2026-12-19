@@ -84,11 +84,18 @@ base::Result<void> PluginTracks::place(int scene, int track, const std::string& 
 {
     if (! valid(scene, track))
         return base::Result<void>::failure("No such track", std::to_string(scene) + "/" + std::to_string(track));
-    // Check the plug-in can be created before the slot changes (the binary stays loaded in the registry).
-    auto probe = clap::Instance::create(registry_, path, pluginId, clap::Role::Instrument, info_);
-    if (! probe)
-        return probe.error();
-    probe.value().reset();
+    // Check the plug-in can be created before the slot changes (the binary stays loaded in the registry). In the scene
+    // window the check's instance is the one that comes up (below), so a mount creates and inits the plug-in once, not
+    // twice. Outside it, a plug-in created here before is not created again only to be checked.
+    std::unique_ptr<clap::Instance> probe;
+    if (wanted(scene) || ! created_.contains({path, pluginId}))
+    {
+        auto made = clap::Instance::create(registry_, path, pluginId, clap::Role::Instrument, info_);
+        if (! made)
+            return made.error();
+        created_.insert({path, pluginId});
+        probe = std::move(made.value());
+    }
     unmount(scene, track);
     Slot& s = at(scene, track);
     if (s.phase == Phase::Detaching)
@@ -102,6 +109,12 @@ base::Result<void> PluginTracks::place(int scene, int track, const std::string& 
     s.stateFile.clear();
     s.presetRef = presetRef;
     s.waiting.reset();
+    s.waitingFresh = false;
+    if (wanted(scene) && probe != nullptr)
+    {
+        s.waiting = std::move(probe); // comes up now, or once the one before it is down
+        s.waitingFresh = true;
+    }
     s.bypass = bypass; // before the bring-up: the engine never renders it un-bypassed
     s.stateUnsaved = ! s.state.empty();
     if (s.phase == Phase::Empty)
@@ -176,6 +189,7 @@ base::Result<void> PluginTracks::replace(int scene, int track, std::unique_ptr<c
     s.bypass = bypass;
     s.stateUnsaved = stateFile.empty() && ! s.state.empty();
     s.waiting = wanted(scene) ? std::move(fresh) : nullptr;
+    s.waitingFresh = false;
     if (s.phase == Phase::Empty)
         s.phase = Phase::Stored;
     if (s.phase == Phase::Stored && wanted(scene))
@@ -322,9 +336,12 @@ void PluginTracks::setScenes(int current, int queued)
 void PluginTracks::bringUp(int scene, int track)
 {
     Slot& s = at(scene, track);
-    const bool adopted = s.waiting != nullptr; // replace(): an inited instance that holds s.state already
-    auto made = adopted ? base::Result<std::unique_ptr<clap::Instance>>(std::move(s.waiting))
-                        : clap::Instance::create(registry_, s.path, s.pluginId, clap::Role::Instrument, info_);
+    // replace(): an inited instance that holds s.state already; place(): its check's instance, which does not yet
+    const bool adopted = s.waiting != nullptr && ! s.waitingFresh;
+    const bool hadWaiting = s.waiting != nullptr;
+    s.waitingFresh = false;
+    auto made = hadWaiting ? base::Result<std::unique_ptr<clap::Instance>>(std::move(s.waiting))
+                           : clap::Instance::create(registry_, s.path, s.pluginId, clap::Role::Instrument, info_);
     if (! made)
     {
         lastError_ = made.error().message;
@@ -357,6 +374,7 @@ void PluginTracks::bringUp(int scene, int track)
         return;
     }
     inst.clearDirty();
+    inst.warmUp(bringUp_.warmUpBlocks); // before the engine has it: its first blocks' work off the audio thread
     auto* node = new adapters::PluginInstrument(std::move(made.value()));
     node->setBypass(s.bypass);
     if (! node->installInto(bridge_, scene, track))

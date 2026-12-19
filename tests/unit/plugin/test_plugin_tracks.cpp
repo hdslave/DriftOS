@@ -606,3 +606,134 @@ TEST_CASE("plugin tracks: TRACK SETTING VELOCITY OFF plays every note at full ve
         rig.block();
     rig.bridge->collect();
 }
+
+TEST_CASE("plugin tracks: a mount creates and inits its plug-in once; one created before is not created to check it",
+          "[plugin][engine][bringup]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    auto probe = Instance::create(reg, synth, "test.synth.clap", Role::Instrument);
+    REQUIRE(probe);
+    FixtureIntrospect& fx = plugintest::introspect(*probe.value());
+    fx.reset();
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        tracks.setScenes(0, -1);
+        REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap", stateWithGain(reg, 0.5)));
+        const int stateInit = 1; // stateWithGain's own instance
+        CHECK(tracks.live(0, kTrack));
+        CHECK(fx.inits.load() == stateInit + 1); // the check's instance is the live one
+        CHECK(tracks.node(0, kTrack)->instance().value(1) == Catch::Approx(0.5)); // and it got the slot's state
+
+        // The same plug-in in three scenes outside the window: no instance at all.
+        for (int sc = 2; sc <= 4; ++sc)
+            REQUIRE(tracks.mount(sc, kTrack, synth, "test.synth.clap"));
+        CHECK(fx.inits.load() == stateInit + 1);
+        CHECK_FALSE(tracks.mount(5, kTrack, synth, "no.such.plugin")); // an unknown one is still refused
+        tracks.setScenes(3, -1); // scene 3 comes up: one instance, created now
+        CHECK(tracks.live(3, kTrack));
+        CHECK(fx.inits.load() == stateInit + 2);
+
+        // In the window a mount is still checked by creating the plug-in: one that cannot be created now (created
+        // before) is refused before the slot changes, so the running one stays and the caller hears why.
+        auto* running = tracks.node(3, kTrack);
+        const auto otherState = stateWithGain(reg, 0.25); // (made before init is refused)
+        struct Refuse
+        {
+            FixtureIntrospect& fx;
+            explicit Refuse(FixtureIntrospect& f) : fx(f) { fx.refuseInit = true; }
+            ~Refuse() { fx.refuseInit = false; }
+        };
+        base::Result<void> again;
+        {
+            const Refuse refuse(fx);
+            again = tracks.mount(3, kTrack, synth, "test.synth.clap", otherState);
+        }
+        CHECK_FALSE(again);
+        CHECK(tracks.live(3, kTrack));
+        CHECK(tracks.node(3, kTrack) == running);
+        for (std::uint32_t k = 0; k < 200 && tracks.busy(); ++k) // scene 0's instance rings out and comes down
+        {
+            rig.block();
+            tracks.idle(k * 16);
+        }
+    }
+    probe.value().reset();
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
+TEST_CASE("plugin tracks: a plug-in is warmed up before the engine gets it", "[plugin][engine][bringup][warmup]")
+{
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    auto probe = Instance::create(reg, synth, "test.synth.clap", Role::Instrument);
+    REQUIRE(probe);
+    FixtureIntrospect& fx = plugintest::introspect(*probe.value());
+    fx.reset();
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        tracks.setScenes(0, -1);
+        SECTION("warm-up enabled")
+        {
+            tracks.setBringUp({4});
+            REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+            CHECK(fx.starts.load() == 1); // before a single engine block
+            CHECK(fx.processes.load() == 4);
+            CHECK(fx.stops.load() == 1);
+        }
+        SECTION("default settings leave warm-up off")
+        {
+            REQUIRE(tracks.mount(0, kTrack, synth, "test.synth.clap"));
+            CHECK(fx.starts.load() == 0);
+            CHECK(fx.processes.load() == 0);
+        }
+        CHECK(fx.wrongThread.load() == 0);
+        const int starts = fx.starts.load();
+        rig.note(100);
+        rig.block();
+        CHECK(fx.starts.load() == starts + 1); // the audio thread starts it on its first note, as before
+        CHECK(fx.noteOns.load() == 1);
+        CHECK(fx.wrongThread.load() == 0);
+    }
+    probe.value().reset();
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
+
+TEST_CASE("plugin tracks: a queued scene's plug-ins all come up in the frame it is queued",
+          "[plugin][engine][bringup][scene]")
+{
+    // Its plug-ins must be live before the switch, which may come a few frames later: none waits for a later frame.
+    DsoRegistry reg;
+    EngineRig rig;
+    const std::string synth = plugintest::behaviourFixture();
+    constexpr int kOther = kTrack + 1;
+    {
+        PluginTracks tracks(reg, *rig.bridge, 44100.0);
+        tracks.setScenes(0, -1);
+        for (int sc : {1, 2})
+        {
+            REQUIRE(tracks.mount(sc, kTrack, synth, "test.synth.clap"));
+            REQUIRE(tracks.mount(sc, kOther, synth, "test.synth.clap"));
+        }
+        tracks.setScenes(0, 1);
+        CHECK(tracks.live(1, kTrack));
+        CHECK(tracks.live(1, kOther));
+        tracks.setScenes(2, -1);
+        CHECK(tracks.live(2, kTrack));
+        CHECK(tracks.live(2, kOther));
+        for (std::uint32_t k = 0; k < 200 && tracks.busy(); ++k)
+        {
+            rig.block();
+            tracks.idle(k * 16);
+        }
+    }
+    for (int k = 0; k < 4; ++k)
+        rig.block();
+    rig.bridge->collect();
+}
