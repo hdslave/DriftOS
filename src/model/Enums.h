@@ -58,6 +58,7 @@ enum class EffectType : std::uint8_t
     PingPong, // App extension, appended to preserve released effect IDs.
     ReverseReverb,
     TranceGate,
+    DynamicEq,
 };
 enum class LfoShape : std::uint8_t { Sine, Triangle, SawUp, SawDown, Square, Random, Pulse25, Pulse12 };
 enum class LfoTriggerMode : std::uint8_t { Free, Retrigger, OneShot };

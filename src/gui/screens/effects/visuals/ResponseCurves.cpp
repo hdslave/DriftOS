@@ -4,6 +4,7 @@
 //     numbered handles ① ② … (Ø 24) at each band's frequency / gain.
 //   filterCurve (FILTER, AUTO WAH): TYPE / SLOPE / RESONANCE / GAIN / MIX response, a 1 lpx text-2 cut-off line.
 // The responses are the effects' own (EffectLaws.h).
+#include "base/DynamicEq.h"
 #include "gui/screens/effects/visuals/EffectLaws.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "gui/screens/effects/visuals/VisualDraw.h"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <limits>
 
 namespace gui::screens::fxvis
 {
@@ -54,6 +56,39 @@ protected:
     std::array<float, kPoints> xs_{}, ys_{};
 };
 
+// Squared magnitude of the same prewarped bell / shelf prototypes as the audio
+// path. Multiply the four powers before converting the sum to dB once per column.
+struct DynamicBand
+{
+    float centre = 1, damping = 1, a2 = 1, a = 1;
+    int type = 2;
+
+    DynamicBand(const VisualModel::EqBand& b, float db)
+    {
+        centre = warp(b.freqHz);
+        damping = 1 / (b.q * b.q);
+        type = b.type;
+        a = std::pow(10.0f, db / 40);
+        a2 = a * a;
+    }
+    static float warp(float hz)
+    {
+        const float cycles = hz / static_cast<float>(base::kEngineRate);
+        return std::tan(3.14159265f * std::min(cycles, static_cast<float>(base::deq::kMaxCycles)));
+    }
+    float power(float f) const
+    {
+        if (a == 1)
+            return 1;
+        const float r = type == 1 ? centre / f : f / centre;
+        const float u = type == 2 ? r * r : r * r * a;
+        const float loss = u * damping;
+        const float p = (1 - u) * (1 - u);
+        return type == 2 ? (p + loss * a2) / (p + loss / a2)
+                         : ((a2 - u) * (a2 - u) + loss * a2) / (p + loss);
+    }
+};
+
 class EqCurve final : public ResponseBase
 {
 public:
@@ -65,7 +100,9 @@ public:
 
     bool setModel(const VisualModel& m) override
     {
-        bool changed = ! built_ || bands(m) != bands(model_) || m.outputGainDb != model_.outputGainDb;
+        bool changed = ! built_ || bands(m) != bands(model_) || m.outputGainDb != model_.outputGainDb ||
+                       (m.dynamicBand < 0) != (model_.dynamicBand < 0) || m.rangeDb != model_.rangeDb;
+        const bool moving = m.changeDb != model_.changeDb;
         for (int b = 0; b < bands(m); ++b)
         {
             const auto &n = m.band[static_cast<std::size_t>(b)], &o = model_.band[static_cast<std::size_t>(b)];
@@ -73,9 +110,14 @@ public:
                        n.enabled != o.enabled || n.passDb != o.passDb;
         }
         model_ = m;
-        if (! changed)
+        if (! changed && ! moving)
             return false;
         built_ = true;
+        if (m.dynamicBand >= 0)
+        {
+            buildDynamic(changed);
+            return true;
+        }
         std::array<EqLaw, VisualModel::kMaxBands> laws {};
         int count = 0;
         for (int b = 0; b < bands(model_); ++b)
@@ -94,7 +136,7 @@ public:
                 power *= laws[static_cast<std::size_t>(b)].power(w);
             const float db = model_.outputGainDb + 10 * std::log10(std::max(power, 1e-12f));
             xs_[static_cast<std::size_t>(i)] = logX(f, x0(), x1());
-            ys_[static_cast<std::size_t>(i)] = zeroY() - clampDb(db) * kEqDbScale;
+            ys_[static_cast<std::size_t>(i)] = zeroY() - clampDb(db) * eqDbScale(zone_);
         }
         curve_.build(xs_.data(), ys_.data(), kPoints, 2, zeroY());
         return true;
@@ -108,7 +150,25 @@ public:
         const int drag = model_.dragBand >= 0 && model_.dragBand < nb ? model_.dragBand : -1;
 
         zoneBox(dl, p, zone_);
+        if (model_.dynamicBand >= 0)
+        {
+            const float width = (x1() - x0()) / base::deq::kBins;
+            for (int i = 0; i < base::deq::kBins; ++i)
+            {
+                const float h = model_.spectrum[i] * (zone_.h - 10);
+                if (h > 0)
+                    dl.fill({x0() + i * width, zone_.bottom() - 4 - h, width - 1, h},
+                            theme::withOpacity(p.text2, 0.24f * model_.opacity));
+            }
+        }
         freqGrid(dl, p, x0(), x1(), zone_.y, zone_.bottom());
+        if (model_.dynamicBand >= 0 && zone_.h > kZone.h)
+            for (float db : {-12.0f, 12.0f})
+            {
+                const float y = zeroY() - db * eqDbScale(zone_);
+                hline(dl, x0(), x1(), y, p.border);
+                dl.text(x0() - 2, CapMid{y}, Align::Right, TextStyleId::Caption, p.text3, db > 0 ? "+12" : "-12");
+            }
         hline(dl, x0(), x1(), zeroY(), p.borderStrong);
         dl.text(x0() - 4, CapMid{zeroY()}, Align::Right, TextStyleId::Caption, p.text3, "0");
 
@@ -120,7 +180,27 @@ public:
                 hline(dl, x0(), x1(), hy[d], ink(model_, p, 0.30f));
         }
 
-        curve_.emit(dl, ink(model_, p), ink(model_, p, 0.12f));
+        if (model_.dynamicBand >= 0)
+        {
+            for (int b = 0; b < base::deq::kBands; ++b)
+            {
+                if (model_.rangeDb[b] == 0)
+                    continue;
+                const auto c = theme::trackIndicator(p, kBandColours[b]);
+                const auto colour = theme::withOpacity(c, (model_.dynamicBand == b ? 0.34f : 0.17f) * model_.opacity);
+                for (int i = 0; i < kPoints - 1; ++i)
+                {
+                    const float y = rest_[i], limit = limits_[b][i];
+                    if (std::abs(limit - y) > 0.65f)
+                        dl.fill({xs_[i], std::min(y, limit), xs_[i + 1] - xs_[i], std::abs(limit - y)}, colour);
+                }
+            }
+            for (int i = 0; i < kPoints - 2; i += 2)
+                dl.fill({xs_[i], rest_[i], 5, 1.6f}, theme::withOpacity(p.text2, 0.7f * model_.opacity));
+            curve_.emit(dl, theme::withOpacity(p.text1, model_.opacity), 0);
+        }
+        else
+            curve_.emit(dl, ink(model_, p), ink(model_, p, 0.12f));
 
         static constexpr std::string_view numbers[VisualModel::kMaxBands] = {"1", "2", "3", "4", "5"};
         auto drawHandle = [&](int b, bool hot)
@@ -132,7 +212,10 @@ public:
             const bool lit = hot || band.active;
             const float fillAlpha = (hot ? 0.96f : (lit ? 0.92f : 0.80f)) * model_.opacity;
             dl.fill({cx - r, cy - r, 2 * r, 2 * r}, theme::withOpacity(lit ? p.surface3 : p.surface2, fillAlpha), r);
-            dl.stroke({cx - r, cy - r, 2 * r, 2 * r}, ink(model_, p, lit ? 1.0f : 0.55f), 2, r);
+            const auto edge = model_.dynamicBand >= 0
+                ? theme::withOpacity(theme::trackIndicator(p, kBandColours[b]), (band.enabled ? 1.0f : 0.35f) * model_.opacity)
+                : ink(model_, p, lit ? 1.0f : 0.55f);
+            dl.stroke({cx - r, cy - r, 2 * r, 2 * r}, edge, model_.dynamicBand == b ? 4 : 2, r);
             if (hot)
             {
                 const float hr = kEqHotRadius;
@@ -171,7 +254,70 @@ public:
     }
 
 private:
-    bool built_ = false;
+    float yFor(float power) const noexcept
+    {
+        return zeroY() - clampDb(10.0f * std::log10(power)) * eqDbScale(zone_);
+    }
+    using Row = std::array<float, kPoints>;
+    void buildDynamic(bool rebuildStatic)
+    {
+        if (! ready_)
+        {
+            for (int i = 0; i < kPoints; ++i)
+            {
+                xs_[i] = x0() + (x1() - x0()) * i / (kPoints - 1);
+                warped_[i] = DynamicBand::warp(frequencyAt(i));
+            }
+            ready_ = true;
+        }
+        // Only the live curve changes with the envelope. Keep the resting
+        // curve and all four range boundaries between parameter edits.
+        if (rebuildStatic)
+        {
+            Row basePower{};
+            basePower.fill(1);
+            for (int b = 0; b < base::deq::kBands; ++b)
+            {
+                const auto& band = model_.band[b];
+                if (! band.enabled)
+                    continue;
+                const DynamicBand rest(band, band.gainDb), limit(band, band.gainDb + model_.rangeDb[b]);
+                for (int i = 0; i < kPoints; ++i)
+                {
+                    const float f = warped_[i], p = rest.power(f);
+                    basePower[i] *= p;
+                    if (model_.rangeDb[b] != 0)
+                        limits_[b][i] = limit.power(f) / p;
+                }
+            }
+            for (int i = 0; i < kPoints; ++i)
+            {
+                rest_[i] = yFor(basePower[i]);
+                for (int b = 0; b < base::deq::kBands; ++b)
+                    if (model_.rangeDb[b] != 0)
+                        limits_[b][i] = yFor(basePower[i] * limits_[b][i]);
+            }
+        }
+        Row livePower{};
+        livePower.fill(1);
+        for (int b = 0; b < base::deq::kBands; ++b)
+        {
+            const auto& band = model_.band[b];
+            const float db = band.gainDb + model_.changeDb[b];
+            if (! band.enabled || db == 0)
+                continue;
+            const DynamicBand live(band, db);
+            for (int i = 0; i < kPoints; ++i)
+                livePower[i] *= live.power(warped_[i]);
+        }
+        for (int i = 0; i < kPoints; ++i)
+            ys_[i] = yFor(livePower[i]);
+        curve_.build(xs_.data(), ys_.data(), kPoints, 2.8f, std::numeric_limits<float>::quiet_NaN());
+    }
+
+    bool built_ = false, ready_ = false;
+    Row rest_{}, warped_{};
+    std::array<Row, base::deq::kBands> limits_{};
 };
 
 class FilterCurve final : public ResponseBase

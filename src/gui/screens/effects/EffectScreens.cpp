@@ -300,7 +300,10 @@ public:
         }
         paintOptions(dl, ctx);
         paintVisual(dl, ctx);
-        paintKnobs(dl, ctx);
+        if (key_.effect != "dynamiceq")
+            paintKnobs(dl, ctx);
+        if (liveShown_)
+            paintedLive_ = liveSerialShown();
     }
     bool dirty(double nowMs) const override
     {
@@ -308,6 +311,25 @@ public:
             return false;
         if (visual_ && visual_->dirty(nowMs)) // animating: the LFO scroll, live meters, the splice clock
             return true;
+        // Poll at the analyser rate, but don't rebuild the whole panel for identical frames.
+        if (visual_ && key_.effect == "dynamiceq" && nowMs - eqPollMs_ >= 40)
+        {
+            const auto* live = host_->viewAs<FxLiveView>("fx.live");
+            const bool valid = live && live->valid;
+            if (valid != eqMetered_)
+                return true;
+            if (valid)
+            {
+                const auto& drawn = visual_->model();
+                if (live->spectrum != drawn.spectrum)
+                    return true;
+                for (int b = 0; b < base::deq::kBands; ++b)
+                    if (live->telemetry[b + base::deq::kBands] != drawn.detectorDb[b] ||
+                        (drawn.band[b].enabled && live->telemetry[b] != drawn.changeDb[b]))
+                        return true;
+            }
+            eqPollMs_ = nowMs;
+        }
         const auto* pv = pluginView();
         if (pv != nullptr && pv->slots[static_cast<std::size_t>(slot_)].editor && pv->serial != paintedSerial_)
             return true;
@@ -364,13 +386,27 @@ public:
             return false;
         }
         if (touch::isTouch(e) && e.value == touch::kDown)
+        {
             gateDrag_ = {};
+            if (qDrag_.gesture)
+                endEqDrag();
+        }
         if (rack_ && touch::isTouch(e) && sendFaderTouch(e))
             return true;
         if (rack_ && touch::isTouch(e) && isPlugin() && plugin().editor && fxActive(slot_, mode()) && editorInput(e))
             return true;
+        // Start the selector on the active band. Turning onto another band binds both
+        // encoder pages immediately, while the rack keys remain reachable to the left.
+        const bool bandTurn = e.control == hal::Control::Selector && e.kind == Kind::Turn &&
+                              key_.effect == "dynamiceq" && fxActive(slot_, mode());
+        if (bandTurn && rackFocus_ < 0 && focus_ < 0)
+            focus_ = headerCount() + slot().eqBand;
         if (rack_ && rackInput(e))
+        {
+            if (bandTurn && focus_ >= kRackBodyStart)
+                selectBand(focus_ - kRackBodyStart);
             return true;
+        }
         if (! rack_ && isPlugin() && touch::isTouch(e) && e.value == touch::kDown)
         {
             const float x = touch::x(e), y = touch::y(e);
@@ -381,6 +417,8 @@ public:
         {
             const int n = focusCount();
             focus_ = std::clamp(focus_ < 0 ? (e.value > 0 ? e.value - 1 : 0) : focus_ + e.value, 0, std::max(0, n - 1));
+            if (bandTurn && focus_ >= headerCount())
+                selectBand(focus_ - headerCount());
             return true;
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
@@ -400,17 +438,15 @@ public:
         }
         if (e.value == touch::kUp)
         {
-            if (! eqDrag_.active())
-                return false;
+            const bool handled = eqDrag_.active() || qDrag_.gesture != 0;
             endEqDrag();
-            return true;
+            return handled;
         }
         if (e.value == touch::kDrag)
-            return eqDrag_.active() && eqDragMove(x, y);
+            return qDrag_.gesture ? moveQ(x) : eqDrag_.active() && eqDragMove(x, y);
         if (e.value != touch::kDown)
             return false;
-        if (eqDrag_.active())
-            endEqDrag();
+        endEqDrag();
         const bool bus = ! fxIsInsert(slot_);
         if (! rack_ && contains(hitArea(kSelectFx), x, y))
             return activate(0), true;
@@ -457,6 +493,23 @@ public:
                     return true;
                 }
             return false;
+        }
+        if (key_.effect == "dynamiceq")
+        {
+            for (int b = 0; b < base::deq::kBands; ++b)
+                if (contains(bandRect(b), x, y))
+                {
+                    activate(headerCount() + b);
+                    const auto& st = host_->state();
+                    const auto rail = qRail(bandRect(b));
+                    if (st.stepHeld == 0 && x <= rail.right() + 14)
+                    {
+                        const float v = value(columnKey(base::deq::index(b, base::deq::Q)));
+                        qDrag_ = {ParamSource::nextGesture(), st.popupSerial, st.pattern, b, x, v};
+                    }
+                    return true;
+                }
+            return eqGrab(x, y, ctx); // the graph also owns the former knob row
         }
         int index = headerCount();
         for (int c = 0; c < kKnobs; ++c)
@@ -548,9 +601,13 @@ public:
     // usable two-handed. Always returns false so Shell applies the turn normally.
     bool stripTurn(int column0, const ColumnSpec&, int detents, bool) override
     {
+        if (host_ == nullptr || detents == 0 || column0 < 0 || column0 >= kKnobs)
+            return false;
         if (gateDrag_.gesture != 0 && shiftPage() && column0 < base::trance::kGroups)
             gateDrag_ = {};
-        if (host_ == nullptr || ! eqDrag_.active() || detents == 0 || column0 < 0 || column0 >= kKnobs)
+        if (qDrag_.gesture && column0 == (shiftPage() ? 3 : 2))
+            endEqDrag();
+        if (! eqDrag_.active())
             return false;
         refresh();
         const auto& sv = slot();
@@ -735,11 +792,21 @@ private:
         const bool hasShift = std::any_of(shiftColumns_.begin(), shiftColumns_.end(), [](auto* spec) { return spec != nullptr; });
         strip.shiftTab = hasShift ? (rack_ ? std::string_view{"DEVICE · SHIFT"} : fxShiftTab(slot_)) : std::string_view {};
         strip.shiftFine = hasShift ? s.shiftFine : std::uint8_t {0};
+        auto area = lowered(fxvis::kZone);
+        if (s.effect == "dynamiceq")
+        {
+            constexpr std::string_view mainTabs[] = {"BAND 1", "BAND 2", "BAND 3", "BAND 4"};
+            constexpr std::string_view shiftTabs[] = {"BAND 1 · SHIFT", "BAND 2 · SHIFT", "BAND 3 · SHIFT", "BAND 4 · SHIFT"};
+            const int band = std::clamp(s.eqBand, 0, base::deq::kBands - 1);
+            strip.tab = mainTabs[band];
+            strip.shiftTab = shiftTabs[band];
+            area.h = bounds().bottom() - 16 - area.y;
+        }
         host_->bindStrip(&strip);
-        // Visual: keep the renderer while the kind is unchanged (CHORUS → PHASER keeps the lfoCurve).
+        // Dynamic and static EQs share a renderer kind but have different graph heights.
         const std::string_view kind = fxIsNone(s.effect) || s.effect == "plugin" ? std::string_view{} : s.visual;
-        if (! visual_ || visual_->kind() != kind)
-            visual_ = fxvis::makeFxVisual(kind, zone());
+        if (! visual_ || visual_->kind() != kind || visual_->bounds().h != area.h)
+            visual_ = fxvis::makeFxVisual(kind, area);
         adapter_ = fxvis::visualAdapter(kind, s.effect);
         if (visual_) // the engine meters this slot for the live parts (one slot at a time)
             host_->command({"fx.meter", static_cast<int>(slot_), k.scene - 1, k.track - 1});
@@ -771,6 +838,8 @@ private:
         int n = headerCount();
         if (! fxIsNone(slot().effect) && ! fxActive(slot_, mode()))
             return n + 1; // the banner's USE … button
+        if (slot().effect == "dynamiceq")
+            return n + base::deq::kBands;
         for (const auto c : cellOption_)
             n += c >= 0 ? 1 : 0;
         return n;
@@ -809,7 +878,7 @@ private:
     static constexpr float kRackDrop = kRackBodyY - kOptionY;
     float drop() const noexcept { return rack_ ? kRackDrop : 0.0f; }
     RectF lowered(RectF r) const noexcept { return {r.x, r.y + drop(), r.w, r.h}; }
-    RectF zone() const noexcept { return lowered(fxvis::kZone); } // the visual, its EQ handles and drags
+    RectF zone() const noexcept { return visual_ ? visual_->bounds() : lowered(fxvis::kZone); }
     RectF pluginCard(int column) const noexcept
     {
         if (rack_)
@@ -1371,6 +1440,9 @@ private:
             paintInactiveBus(dl, ctx);
             return;
         }
+        // The device row already names Dynamic EQ. Its four bands share the full row below.
+        if (sv.effect == "dynamiceq")
+            return;
         if (rack_)
             paintRackTitle(dl, ctx, sv);
         int focusIndex = headerCount();
@@ -1446,6 +1518,93 @@ private:
                ((live->triggerMask >> source) & 1u) != 0;
     }
 
+    RectF bandRect(int b) const noexcept
+    {
+        constexpr float gap = 8;
+        constexpr float pitch = (kRackRight - kRackLeft + gap) / base::deq::kBands;
+        return {kRackLeft + b * pitch, kOptionY + drop(), pitch - gap, kOptionH};
+    }
+    // One full-height touch target. Only the narrow detector meter at the right is read-only.
+    static RectF qRail(RectF r) noexcept { return {r.x + 16, r.y + 51, r.w - 58, 6}; }
+
+    // A tap selects without editing. Drag relative to the first touch, using the encoder's 0.1 Q grid.
+    bool moveQ(float x)
+    {
+        namespace d = base::deq;
+        const auto& st = host_->state();
+        const auto& sv = slot();
+        if (st.stepHeld || host_->popupOpen() || st.popupSerial != qDrag_.popup || st.pattern != qDrag_.pattern ||
+            ! fxActive(slot_, mode()) || sv.effect != "dynamiceq" || sv.eqBand != qDrag_.band)
+        {
+            endEqDrag();
+            return false;
+        }
+        const float dx = x - qDrag_.x;
+        constexpr float tapSlop = 6.0f; // canvas pixels
+        if (! qDrag_.moved && std::abs(dx) < tapSlop)
+            return true;
+        qDrag_.moved = true;
+        const auto shape = d::choice(value(columnKey(d::index(sv.eqBand, d::Shape))));
+        const float steps = shape == d::Bell ? d::kQSteps : d::kShelfQSteps;
+        const float start = std::min(qDrag_.initial * d::kQSteps, steps);
+        const float step = std::clamp(std::round(start + dx * steps / qRail(bandRect(sv.eqBand)).w), 0.0f, steps);
+        const auto key = columnKey(d::index(sv.eqBand, d::Q));
+        const float next = step == std::round(start) ? qDrag_.initial : step / d::kQSteps;
+        if (next != value(key))
+        {
+            const ParamSource::ParamEdit edit{key, next};
+            host_->values().setParams(st.trackScope(), {&edit, 1}, qDrag_.gesture);
+        }
+        return true;
+    }
+    void selectBand(int b)
+    {
+        if (slot().eqBand == b)
+            return;
+        if (host_->command({"fx.eqBand", static_cast<int>(slot_), b}))
+        {
+            forgetViews();
+            refresh();
+        }
+    }
+    void paintBands(DrawList& dl, const UiContext& ctx, const fxvis::VisualModel& m) const
+    {
+        const auto& p = ctx.palette;
+        for (int b = 0; b < base::deq::kBands; ++b)
+        {
+            const auto r = bandRect(b);
+            const auto& band = m.band[b];
+            const auto colour = theme::trackIndicator(p, fxvis::kBandColours[b]);
+            const bool selected = b == m.dynamicBand;
+            dl.fill(r, selected ? theme::mix(p.bg, colour, 0.16f) : p.bg, tk::radiusM);
+            dl.stroke(r, focus_ == headerCount() + b ? p.text1 : selected ? colour : p.borderStrong,
+                      selected ? 2 : 1, tk::radiusM);
+            const auto shape = band.type == 2 ? "BELL" : band.type == 0 ? "LOW" : "HIGH";
+            FixedText<32> caption, db, q;
+            caption.format("%d  %s", b + 1, band.enabled ? shape : "OFF");
+            db.format("%+.1f dB", static_cast<double>(m.changeDb[b]));
+            q.format("Q %.1f", static_cast<double>(band.q));
+            dl.text(r.x + 12, r.y + 22, Align::Left, TextStyleId::Label, colour, caption.view());
+            dl.text(r.x + 130, r.y + 22, Align::Centre, TextStyleId::Label, p.text1, q.view());
+            dl.text(r.right() - 36, r.y + 22, Align::Right, TextStyleId::Label, p.text2, db.view());
+            const auto rail = qRail(r);
+            const float pos = rail.w * (band.q - 0.3f) / (band.type == 2 ? 11.7f : 1.7f);
+            dl.fill(rail, p.surface3, 2);
+            if (pos > 0)
+                dl.fill({rail.x, rail.y, pos, rail.h}, colour, 2);
+            dl.fill({rail.x + pos - 11, rail.y - 8, 22, 22}, colour, 11);
+
+            // Detector level rises beside the slider. The threshold is a fixed tick, outside its touch area.
+            const RectF meter{r.right() - 20, r.y + 12, 8, r.h - 24};
+            const auto height = [meter](float v) { return meter.h * std::clamp(1.0f + v / 72.0f, 0.0f, 1.0f); };
+            dl.fill(meter, p.surface3, 1);
+            const float level = height(m.detectorDb[b]);
+            if (level > 0)
+                dl.fill({meter.x, meter.bottom() - level, meter.w, level}, colour, 1);
+            dl.fill({meter.x - 4, meter.bottom() - height(m.bandThreshold[b]) - 1, meter.w + 8, 2}, p.text1);
+        }
+    }
+
     void paintVisual(DrawList& dl, const UiContext& ctx) const
     {
         const auto& sv = slot();
@@ -1484,20 +1643,29 @@ private:
                 eqDrag_.hasGain != hg)
                 endEqDrag();
         }
-        fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, eqDrag_.active());
+        const auto* live = host_->viewAs<FxLiveView>("fx.live");
+        if (sv.effect == "dynamiceq")
+        {
+            eqPollMs_ = ctx.nowMs;
+            eqMetered_ = live && live->valid;
+        }
+        fxvis::VisualModel m = buildVisualModel(ctx.nowMs, ctx.palette, eqDrag_.active(), live);
         if (eqDrag_.active())
             fillDragReadout(m);
         paintedFlash_ = m.sourceFlash;
+        if (m.dynamicBand >= 0 && fxActive(slot_, mode()))
+            paintBands(dl, ctx, m);
         visual_->setModel(m);
         visual_->build(dl, ctx);
     }
 
-    fxvis::VisualModel buildVisualModel(double nowMs, const tk::Palette& pal, bool suppressLive) const
+    fxvis::VisualModel buildVisualModel(double nowMs, const tk::Palette& pal, bool suppressLive,
+                                        const FxLiveView* meters) const
     {
         const auto& sv = slot();
         const auto& st = host_->state();
         fxvis::VisualInputs in;
-        for (std::size_t n = 0; n < columns_.size(); ++n)
+        for (std::size_t n = 0; sv.allKnobs.empty() && n < columns_.size(); ++n)
         {
             if (const auto* s = columns_[n])
             {
@@ -1515,6 +1683,23 @@ private:
                 in.knob01[n + base::kKnobs] = spec->normalised(value(sv.shiftColumns[n]));
         }
         in.options = currentOptions();
+        if (sv.effect == "dynamiceq")
+        {
+            in.options[0] = sv.eqBand;
+            for (std::size_t i = 0; i < sv.allKnobs.size(); ++i)
+            {
+                const auto key = sv.allKnobs[i];
+                float v = value(key);
+                if (i < base::kKnobs)
+                    if (const auto* spec = host_->values().spec(key))
+                    {
+                        float live = 0;
+                        if (! lockedValue(*spec, key, v) && liveValue(key, live))
+                            v = live;
+                    }
+                in.knob01[i] = v;
+            }
+        }
         in.sync = sv.sync;
         in.bus = sv.effect != "delay" && ! fxIsInsert(slot_);
         in.shiftHeld = shiftPage();
@@ -1525,11 +1710,13 @@ private:
         in.skin = st.skin;
         if (sv.visual == "duckEnvelope") // the SOURCE chip in that track's PAD COLOR (option 2: track 1–16 → 0–15)
             in.sourcePadColour = padColour(*host_, (in.options[1] >= 0 ? in.options[1] : 0) + 1);
-        if (const auto* live = host_->viewAs<FxLiveView>("fx.live"); live != nullptr && live->valid)
+        if (const auto* live = meters; live != nullptr && live->valid)
         {
             in.in = live->in;
             in.out = live->out;
             in.telemetry = live->telemetry;
+            in.metered = true;
+            in.spectrum = live->spectrum;
             in.sourceFlash = sourceLit(live, in.options[1]);
         }
         if (st.playing && ! wasPlaying_)
@@ -1615,16 +1802,21 @@ private:
             if (float live = 0; ! locked && ! draggingKey && liveValue(key, live))
                 liveDot(dl, p, dial, s->normalised(v), s->normalised(live));
         }
-        if (liveShown_)
-            paintedLive_ = liveSerialShown();
     }
 
     // --- input ---
-    void endEqDrag() const noexcept { eqDrag_.end(); }
+    void endEqDrag() const noexcept
+    {
+        eqDrag_.end();
+        qDrag_ = {};
+    }
 
     std::string_view columnKey(int idx) const noexcept
     {
-        if (idx < 0 || idx >= base::kEffectKnobs)
+        const auto keys = slot().allKnobs;
+        if (idx >= 0 && static_cast<std::size_t>(idx) < keys.size())
+            return keys[static_cast<std::size_t>(idx)];
+        if (idx < 0 || idx >= base::kEffectPage)
             return {};
         return idx < kKnobs ? slot().columns[static_cast<std::size_t>(idx)]
                             : slot().shiftColumns[static_cast<std::size_t>(idx - kKnobs)];
@@ -1632,7 +1824,9 @@ private:
 
     const ColumnSpec* columnSpec(int idx) const noexcept
     {
-        if (idx < 0 || idx >= base::kEffectKnobs)
+        if (! slot().allKnobs.empty())
+            return idx < 0 ? nullptr : host_->values().spec(columnKey(idx));
+        if (idx < 0 || idx >= base::kEffectPage)
             return nullptr;
         return idx < kKnobs ? columns_[static_cast<std::size_t>(idx)]
                             : shiftColumns_[static_cast<std::size_t>(idx - kKnobs)];
@@ -1735,10 +1929,15 @@ private:
         if (isPlugin() || fxIsNone(sv.effect) || ! fxActive(slot_, mode()) || ! visual_ ||
             visual_->kind() != "eqCurve" || ! fxvis::eqSupportsTouch(sv.effect))
             return false;
-        const auto hitModel = buildVisualModel(ctx.nowMs, ctx.palette, false);
+        const auto hitModel = buildVisualModel(ctx.nowMs, ctx.palette, false, host_->viewAs<FxLiveView>("fx.live"));
         const int b = fxvis::eqHitHandle(zone(), hitModel, x, y);
         if (b < 0)
             return false;
+        if (sv.effect == "dynamiceq")
+        {
+            focus_ = -1;
+            selectBand(b);
+        }
         const auto cols = fxvis::eqBandColumns(sv.effect, b);
         const auto fKey = columnKey(cols.freq);
         const auto gKey = columnKey(cols.gain);
@@ -2024,6 +2223,11 @@ private:
         case Target::OptionCell:
         {
             int k = focus_ - headerCount();
+            if (slot().effect == "dynamiceq")
+            {
+                selectBand(k);
+                return;
+            }
             for (int c = 0; c < kKnobs; ++c)
             {
                 const int oi = cellOption_[static_cast<std::size_t>(c)];
@@ -2070,9 +2274,20 @@ private:
     mutable std::array<char, 128> titleText_{};
     mutable std::uint64_t paintedSerial_ = 0;
     mutable bool liveShown_ = false;      // a knob of this page has a live value (the engine reports it)
+    mutable double eqPollMs_ = 0;
+    mutable bool eqMetered_ = false;
     mutable std::uint32_t paintedLive_ = 0; // the live serial the knobs were painted at
     mutable bool editorTouch_ = false;
     mutable fxvis::EqDrag eqDrag_{};
+    struct QDrag
+    {
+        std::uint64_t gesture = 0;
+        std::uint32_t popup = 0;
+        int pattern = 0, band = 0;
+        float x = 0, initial = 0;
+        bool moved = false;
+    };
+    mutable QDrag qDrag_{};
     mutable FixedText<64> bannerText_;
     mutable std::array<std::array<char, 24>, kMaxSegments> segmentText_{};
     mutable std::array<std::string_view, kMaxSegments> segmentItems_{};

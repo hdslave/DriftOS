@@ -71,6 +71,9 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   lets go over 50 ms, and below that level it changes nothing. Turn it OFF to hear the effect unlimited.
 - **PING PONG DELAY** is available in any rack device, SEND and MASTER. Its repeats alternate stereo sides in
   PING PONG or CROSS mode. It includes tempo sync, feedback, hi and lo cuts, width, mix and four factory presets.
+- **[DYNAMIC EQ](docs/dynamic-eq.md)** has four stereo-linked bands in any track, SEND or MASTER rack.
+  Tap a band, drag its handle for frequency and gain, then turn RANGE to cut or lift it above or below a threshold.
+  The graph shows the input spectrum and the changing EQ response. Five presets include De-ess and Tame Kick.
 - **REVERSE REVERB** is available in any rack device, SEND and MASTER. Its reflections grow louder up to the set TIME,
   80 to 1200 ms after the sound, and then stop, like a reverb played backwards. Its knobs are TIME, SHAPE, TONE,
   WIDTH and MIX RATIO.

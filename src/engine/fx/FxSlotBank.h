@@ -33,6 +33,7 @@
 // running, HPF) ≤ 31 k cycles per block on the unit.
 #pragma once
 
+#include "base/rt/CaptureHub.h"
 #include "engine/BlockBuffers.h"
 #include "engine/fx/FxSlotState.h"
 #include "engine/mix/Mixer.h"
@@ -171,9 +172,14 @@ public:
     {
         for (const int unit : insertOrder_[static_cast<std::size_t>(track)])
         {
-            auto& processor = slot(insertSlot(track, unit));
+            const int s = insertSlot(track, unit);
+            auto& processor = slot(s);
             if (insertProcessesAudio(processor))
+            {
+                if (s == metered_)
+                    captureEq(processor, l, r);
                 processor.process(l, r, ctx_);
+            }
         }
     }
     bool processSend(float* l, float* r) noexcept
@@ -184,6 +190,8 @@ public:
     {
         processBus(base::kMasterFxSlots, l, r);
     }
+    // Only the metered dynamic EQ writes this ring. Readers take a short window on the UI thread.
+    const base::capture::CaptureRing& eqInput() const noexcept { return eqInput_; }
     void publish(FxMeterFeed&) noexcept;
     // Track `track`'s inserts as heard (FxInsertLive): once per period for the GUI's knob markers; −1 = none.
     void publishInserts(int track, FxInsertLive&) const noexcept;
@@ -224,7 +232,7 @@ public:
 private:
     struct SlotParams
     {
-        std::vector<float> stored;         // [type][kEffectKnobs]
+        std::vector<float> stored;         // [type][kEffectPage], further pages stay in the shell
         float effective[base::kEffectKnobs]{};   // of the pending type
         float amount[base::kKnobs]{};      // LFO
         std::uint8_t lockMask = 0, modMask = 0;
@@ -279,9 +287,14 @@ private:
         bool active = false;
         for (const auto address : addresses)
         {
-            auto& p = slot(busSlot(address));
+            const int s = busSlot(address);
+            auto& p = slot(s);
             if (! p.idle())
+            {
+                if (s == metered_)
+                    captureEq(p, l, r);
                 active |= p.process(l, r, ctx_);
+            }
         }
         return active;
     }
@@ -316,6 +329,13 @@ private:
     std::uint64_t flashBlocks_ = 0;
     std::uint64_t blockIndex_ = 0;
     int metered_ = -1;
+    base::capture::CaptureRing eqInput_;
+    void captureEq(const ::fx::FxProcessor& p, const float* l, const float* r) noexcept
+    {
+        const auto* d = p.descriptor(p.pending());
+        if (d && d->id == "dynamiceq")
+            eqInput_.write(l, r, base::kBlockFrames);
+    }
     bool restartLfos_ = true;
 };
 } // namespace engine::fxbank

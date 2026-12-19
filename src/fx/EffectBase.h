@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 
 namespace fx
 {
@@ -31,7 +32,7 @@ public:
     virtual ~EffectBase() = default;
     virtual void prepare(double sampleRate, int maxBlock) = 0;   // allocate everything here (delay lines at max)
     virtual void reset() noexcept = 0;                            // FX-032: activation / type change
-    virtual void setParam(int index, float value01) noexcept = 0; // 0..5, stored step fraction (FX-060)
+    virtual void setParam(int index, float value01) noexcept = 0; // descriptor index, stored step fraction (FX-060)
     virtual void setOption(int which, int value) noexcept { (void) which; (void) value; } // type1/type2 enums, sync, lookAhead
     // Exactly 64 frames, planar stereo, in place, wet only (the shell does dry/wet, gate, 10 Hz HPF).
     virtual void process(float* left, float* right, const ProcessContext&) noexcept = 0;
@@ -52,6 +53,14 @@ public:
     virtual void setQuirkProfile(std::uint32_t mask) noexcept { (void) mask; } // FX-052…055: reference quirks on/off (parity mode)
     virtual float telemetry(int which) const noexcept { (void) which; return 0; } // UID-834: gain reduction, duck envelope (UI reads
                                                                     // via the meter feed, never directly)
+    // FX-056. Replay normalized shell values in index order. Multi-page effects
+    // can avoid a virtual call for each saved parameter during activation.
+    virtual void restoreParams(std::span<const float> values) noexcept
+    {
+        int k = 0;
+        for (float v : values)
+            setParam(k++, v);
+    }
 };
 // setOption codes: 0…99 = the effect's own type1/type2/sync/lookAhead options; reserved ≥ 100:
 enum ReservedOption : int { kQuirkMask = 100, kDuckTriggerOffset = 101, kClearState = 102, kRetrigger = 103 };

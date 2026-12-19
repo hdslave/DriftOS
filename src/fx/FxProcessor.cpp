@@ -65,8 +65,18 @@ EffectBase* FxProcessor::adopt(int type, EffectBase* e) noexcept
     auto& slot = effects_[static_cast<std::size_t>(type)];
     slot.reset(e); // was null: nothing is destroyed here
     shells_[static_cast<std::size_t>(type)].attach(e);
-    keep_ = type;
     idle_ = false; // a waiting type activates at the next block
+    // An empty on-demand slot receiving its selected type has no previous
+    // instance to retire or prefetch to keep. Publish the same state as
+    // trim() without walking the entire insert catalog on its first block.
+    if (mode_ == Instances::OnDemand && type == cur_ && type == pend_ && presentMask() == 0)
+    {
+        keep_ = -1;
+        present_.store(std::uint64_t{1} << type, std::memory_order_relaxed);
+        missing_.store(-1, std::memory_order_relaxed);
+        return nullptr;
+    }
+    keep_ = type;
     trim();
     return nullptr;
 }

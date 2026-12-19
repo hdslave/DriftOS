@@ -87,7 +87,11 @@ constexpr IconPart kAutowah[] = {{K::Path, "M 2 20 C 6 20 7.5 5 10 5 C 12.5 5 14
 constexpr IconPart kChanneleq[] = {
     {K::Path, "M 2 20 C 4 14 5 12 7.5 12 C 10 12 10.5 7 12.5 7 C 14.5 7 15 12 17 12 C 19 12 19.5 9.5 22 9.5"},
     {K::Path, "M 2 15.5 H 22", {}, 0, 0, 0, 0, 0.4f}};
-// transient: a drum hit: a sharp onset and its decaying body
+// A bell and the direction of its gain change.
+constexpr IconPart kDynamicEq[] = {
+    {K::Path, "M 2 12 C 8 12 8 20 12 20 C 16 20 16 12 22 12"},
+    {K::Path, "M 2 12 H 22", {}, 0, 0, 0, 0, 0.45f},
+    {K::Path, "M 12 3 V 13 M 8.5 9.5 L 12 13 L 15.5 9.5"}};
 constexpr IconPart kParamEq[] = {
     {K::Path, "M 2 15 C 5 15 6 12 8 12 C 10 12 10.5 7 12 7 C 13.5 7 14 16 16 16 C 18 16 19 10 22 10"},
     {K::Path, "M 2 13 H 22", {}, 0, 0, 0, 0, 0.4f}};
@@ -163,6 +167,7 @@ constexpr IconDef kIcons[] = {{"none", kNone},
                               {"autowah", kAutowah},
                               {"channeleq", kChanneleq},
                               {"parameq", kParamEq},
+                              {"dynamiceq", kDynamicEq},
                               {"transient", kTransient},
                               {"tapeecho", kTapeecho},
                               {"platereverb", kPlatereverb},

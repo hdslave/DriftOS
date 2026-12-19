@@ -6,6 +6,7 @@
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
+#include "base/DynamicEq.h"
 #include "base/rt/RealtimeContract.h"
 #include "domain/FxEdits.h"
 #include "dsp/SampleBuffer.h"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <memory>
 #include <vector>
 
@@ -379,4 +381,59 @@ TEST_CASE("fx live: an FX knob's motion lane moves its live value while it plays
             r.run(4);
         CHECK(moved() == 0);
     }
+}
+
+TEST_CASE("fx live: dynamic EQ meters the selected slot and retains anti-phase input in the spectrum",
+          "[app][fx][dynamiceq]")
+{
+    Rig r;
+    const auto* sel = static_cast<const gui::popups::FxSelectView*>(r.router.view("fx.select"));
+    REQUIRE(sel != nullptr);
+    const int choice = choiceOf(*sel, "dynamiceq");
+    REQUIRE(choice > 0);
+    REQUIRE(r.cmd("fx.select", 0, 0, choice));
+    REQUIRE(r.cmd("fx.meter", 0, 0, 0));
+    // A cut in band one must stay negative through the frame's peak carry.
+    REQUIRE(domain::setFxKnob(r.bus, 0, 0, 0, 0, 0.25));
+    REQUIRE(domain::setFxKnob(r.bus, 0, 0, 0, base::deq::index(0, base::deq::Frequency), 2.0 / 3.0));
+    REQUIRE(domain::setFxKnob(r.bus, 0, 0, 0, 2, 0.25));
+    const auto shape = base::deq::index(3, base::deq::Shape);
+    REQUIRE(domain::setFxKnob(r.bus, 0, 0, 0, shape, 1));
+    r.run(10);
+    auto& bank = r.host.engine().fx();
+    const int type = fx::typeIndexOf(bank.types(fx::SlotKind::Insert), "dynamiceq");
+    REQUIRE(type >= 0);
+    REQUIRE(bank.slot(0).pending() == type);
+    CHECK(bank.stored(0, type, shape) == 1);
+    CHECK(bank.effective(0, shape) == 1);
+    const auto first = bank.eqInput().head();
+    for (int b = 0; b < 96; ++b)
+    {
+        alignas(16) float l[engine::kBlockFrames], right[engine::kBlockFrames];
+        for (int i = 0; i < engine::kBlockFrames; ++i)
+        {
+            l[i] = 0.5f * static_cast<float>(std::sin(2 * std::numbers::pi * 2000 * (b * engine::kBlockFrames + i) / 44100));
+            right[i] = -l[i];
+        }
+        base::rt::ScopedRealtimeThread rt;
+        bank.processInsert(0, l, right);
+    }
+    CHECK(bank.eqInput().head() == first + 96 * engine::kBlockFrames);
+    r.run(1);
+    const auto* live = r.live();
+    REQUIRE(live != nullptr);
+    REQUIRE(live->valid);
+    CHECK(live->telemetry[0] < -8.5f);
+    CHECK(live->telemetry[2] < -8.5f);
+    CHECK(live->in[0] > 0.49f);
+    CHECK(live->in[1] > 0.49f);
+    const auto& spectrum = live->spectrum;
+    const auto peak = std::max_element(spectrum.begin(), spectrum.end());
+    CHECK(*peak > 0.85f);
+    CHECK(peak - spectrum.begin() == Catch::Approx(85).margin(2));
+    REQUIRE(r.cmd("fx.meter", 1, 0, 0));
+    r.run(4);
+    const auto end = bank.eqInput().head();
+    r.run(4);
+    CHECK(end == bank.eqInput().head());
 }

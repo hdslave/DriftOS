@@ -95,12 +95,13 @@ void SmoothFloat::block(float* g, int n) noexcept
     int k = 0;
     if (state_ != 0)
     {
+        const float step = step_;
         if (n < rem)
         {
             for (; k < n; ++k)
             {
                 g[k] = c;
-                c += step_;
+                c += step;
             }
             cur_ = c;
             rem_ = rem - n;
@@ -109,7 +110,7 @@ void SmoothFloat::block(float* g, int n) noexcept
         for (int j = 0; j < rem; ++j)
         {
             g[k++] = c;
-            c += step_;
+            c += step;
         }
         state_ = 0;
         c = target_;

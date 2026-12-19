@@ -126,6 +126,7 @@ struct EffectSettings
     PresetMark preset {};   // the type's preset in this slot, kept with its settings
     Unknown unknown {};
     std::optional<std::array<double, base::kKnobs>> shiftParams {}; // absent uses the effect's defaults
+    std::vector<double> extraParams {}; // kEffectPage onward, allocated only for effects with additional pages
     friend bool operator== (const EffectSettings&, const EffectSettings&) = default;
 };
 
@@ -164,6 +165,18 @@ struct EffectSlot // InsertFx0/1, SendFx, MasterFx
     PresetMark preset {};                  // the built-in effect's preset (a PLUGIN slot's: plugin.mark)
     Unknown unknown {};
     std::optional<std::array<double, base::kKnobs>> shiftParams {}; // absent uses the effect's defaults
+    std::vector<double> extraParams {}; // kEffectPage onward, allocated only for effects with additional pages
+    double knob(int k, double fallback) const noexcept
+    {
+        if (k < 0 || k >= base::kEffectKnobs)
+            return fallback;
+        if (k < base::kKnobs)
+            return params[static_cast<std::size_t>(k)];
+        if (k < base::kEffectPage)
+            return shiftParams ? (*shiftParams)[static_cast<std::size_t>(k - base::kKnobs)] : fallback;
+        const auto i = static_cast<std::size_t>(k - base::kEffectPage);
+        return i < extraParams.size() ? extraParams[i] : fallback;
+    }
     friend bool operator== (const EffectSlot&, const EffectSlot&) = default;
 };
 

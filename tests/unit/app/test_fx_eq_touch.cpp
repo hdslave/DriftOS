@@ -1,18 +1,28 @@
 // End-to-end tests for touch-draggable EQ handles across 2 BAND EQ, PARAMETRIC EQ, and CHANNEL EQ
 // through the real CommandBus, GuiHost, Shell, FxKeys, and EffectPanel across FX1-FX3, SEND, and MASTER.
+#include "app/EngineHost.h"
 #include "app/GuiHost.h"
+#include "base/DynamicEq.h"
 #include "base/FxSlot.h"
+#include "domain/FxPresets.h"
+#include "engine/fx/FxModel.h"
+#include "fx/EffectRegistryOrder.h"
+#include "services/store/ModelCodec.h"
 #include "domain/FxEdits.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Touch.h"
 #include "gui/render/OffscreenRenderer.h"
+#include "gui/screens/effects/FxView.h"
 #include "gui/screens/effects/visuals/EqTouch.h"
 #include "model/Project.h"
+#include "platform/shared/display/MemorySurface.h"
 
 #include <catch_amalgamated.hpp>
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <numbers>
 #include <string>
 #include <string_view>
 
@@ -23,7 +33,8 @@ namespace fxvis = gui::screens::fxvis;
 struct Bench
 {
     edit::CommandBus bus;
-    app::GuiHost host{bus, nullptr, ""};
+    app::GuiHost host;
+    explicit Bench(app::EngineHost* engine = nullptr) : host{bus, engine, APP_SOURCE_DIR "/resources/atlas"} {}
     gui::DrawList dl;
     double now = 1000.0;
 
@@ -728,7 +739,9 @@ TEST_CASE("fx eq touch: inactive bus ignores grabs; track switch, bus page switc
     b3.up(x1 + 180.0f, y1 - 36.0f);
 }
 
-TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-gallery]")
+namespace
+{
+void renderGallery(bool dynamic)
 {
     gui::render::OffscreenRenderer r;
     std::string err;
@@ -756,6 +769,106 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
         b.host.router().values().set("ui.theme", 0, pref);
         b.shell().state().skin = skin;
     };
+
+    if (dynamic)
+    {
+        app::EngineHost engine{2, 0, base::kEngineRate};
+        Bench b(&engine);
+        setSkin(b, gui::theme::Skin::Classic);
+        // Initialise the shell's font metrics at the panel resolution before laying out the breadcrumb.
+        platform::shared::MemorySurface surface({800, 480});
+        REQUIRE(b.host.frame(surface, b.now));
+        REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::DynamicEq));
+        b.shell().selectTrack(1);
+        b.shell().state().rackSlot = base::FxSlot::Fx1;
+        REQUIRE(b.shell().open("track.rack"));
+        b.render();
+        constexpr float ranges[] = {0.29f, 0.24f, 0.66f, 0.31f};
+        constexpr float gains[] = {0.61f, 0.43f, 0.54f, 0.57f};
+        constexpr int qSteps[] = {12, 24, 40, 5};
+        for (int band = 0; band < base::deq::kBands; ++band)
+        {
+            domain::setFxKnob(b.bus, 0, 0, 0, band, ranges[band]);
+            domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(band, base::deq::Q), qSteps[band] / 117.0);
+            domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(band, base::deq::Gain), gains[band]);
+        }
+        domain::setFxKnob(b.bus, 0, 0, 0, base::deq::index(3, base::deq::Shape), 1);
+        b.host.router().command({"fx.eqBand", 0, 1});
+        engine.sync().installProject(b.bus.project());
+        constexpr int n = base::kBlockFrames;
+        alignas(16) float left[n]{}, right[n]{};
+        float* outputs[] = {left, right};
+        for (int i = 0; i < 8; ++i)
+            engine.process({{}, outputs, n});
+        // Excite the actual band detectors and spectrum with a short harmonic stack.
+        for (int block = 0; block < 96; ++block)
+        {
+            for (int j = 0; j < n; ++j)
+            {
+                const double t = 2 * std::numbers::pi * (block * n + j) / base::kEngineRate;
+                left[j] = static_cast<float>(0.26 * std::sin(97 * t) + 0.22 * std::sin(411 * t) +
+                                             0.14 * std::cos(1840 * t) + 0.13 * std::sin(9010 * t));
+                right[j] = static_cast<float>(0.83 * static_cast<double>(left[j]) + 0.09 * std::cos(3900 * t));
+            }
+            engine.engine().fx().processInsert(0, left, right);
+        }
+        engine.process({{}, outputs, n});
+        REQUIRE(engine.takeFeed().fx.dynamicEq[1] < -1.0f);
+        b.now += 1000; // let the slide into the panel finish
+        const auto capture = [&](std::string_view name) {
+            b.host.router().frame(b.now);
+            const auto& dl = b.render();
+            save(dl, name);
+            CHECK(b.shell().current().id == "track.rack");
+            int sliders = 0, meters = 0, plots = 0, dials = 0;
+            for (const auto& cmd : dl.commands())
+            {
+                if (cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.y == 376 && cmd.rect.w == fxvis::kZone.w &&
+                    cmd.rect.h == 240)
+                    ++plots;
+                if (cmd.op == gui::DrawCmd::Op::Stroke && cmd.radius == 33 && cmd.rect.y > 530)
+                    ++dials;
+                if (cmd.rect.y < 280 || cmd.rect.y >= 360)
+                    continue;
+                if (cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.w == 8 && cmd.rect.h == 56)
+                    ++meters;
+                if (cmd.op != gui::DrawCmd::Op::Text)
+                    continue;
+                CHECK(dl.textOf(cmd) != "DYNAMIC EQ");
+                if (dl.textOf(cmd).starts_with("Q "))
+                {
+                    // One Q control in each quarter, including the former title.
+                    CHECK(cmd.rect.x == Catch::Approx(158 + 308 * sliders).margin(1));
+                    ++sliders;
+                }
+            }
+            CHECK(sliders == base::deq::kBands);
+            CHECK(meters == base::deq::kBands);
+            CHECK(plots == 1);
+            CHECK(dials == 0);
+            const auto measure = r.measure();
+            float previousEnd = 0;
+            for (std::string_view label : {"HOME", "TRACK MENU", "DEVICE CHAIN"})
+            {
+                CAPTURE(label);
+                bool found = false;
+                for (const auto& cmd : dl.commands())
+                    if (cmd.op == gui::DrawCmd::Op::Text && cmd.rect.y < 40 && dl.textOf(cmd) == label)
+                    {
+                        CHECK(cmd.rect.x > previousEnd);
+                        previousEnd = cmd.rect.x + measure(cmd.style, label);
+                        found = true;
+                        break;
+                    }
+                CHECK(found);
+            }
+        };
+        capture("eq-classic-dynamic");
+        b.host.control({hal::ControlEvent::Kind::Press, hal::Control::Shift, 127}, ++b.now);
+        capture("eq-classic-dynamic-shift");
+        b.host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift, 0}, ++b.now);
+        return;
+    }
 
     // 1. SP-16 CLASSIC: 2 BAND EQ active drag on B1 (readout pill top-right)
     {
@@ -824,6 +937,17 @@ TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-galler
         save(b.render(), "eq-driftos-channeleq-drag");
         b.up(xm - 90.0f, ym - 22.0f);
     }
+}
+} // namespace
+
+TEST_CASE("fx eq touch: render gallery frames for visual review", "[.][eq-gallery]")
+{
+    renderGallery(false);
+}
+
+TEST_CASE("Dynamic EQ Classic panel", "[.][dynamic-eq-gallery]")
+{
+    renderGallery(true);
 }
 
 TEST_CASE("undo quality: lock no-op guards, Motion/AmpEnv/EQ drags, and per-pattern MIDI program coalescing",
@@ -985,4 +1109,341 @@ TEST_CASE("fx touch: TRANCE GATE paints whole strokes on inserts and buses, with
         REQUIRE(slot.shiftParams);
         CHECK((*slot.shiftParams)[0] == Catch::Approx(0b11100100 / 255.0));
     }
+}
+
+TEST_CASE("fx eq touch: dynamic EQ selects a band, drags, and rebinds both knob pages", "[app][fx][eq-touch][dynamiceq]")
+{
+    namespace d = base::deq;
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    for (const auto slot : kAllSlots)
+    {
+        CAPTURE(static_cast<int>(slot));
+        Bench b;
+        REQUIRE(b.openSlot(slot, model::EffectType::DynamicEq));
+        const auto& s = domain::fxSlotOf(b.bus.project(), static_cast<int>(slot), 0, 0);
+        float x = 0, y = 0;
+        REQUIRE(b.findZoneText("4", x, y));
+        const auto initial = b.bus.history().undoDepth();
+        b.down(x, y);
+        b.move(x - 95, y - 21);
+        b.up(x - 95, y - 21);
+        b.render();
+        CHECK(s.knob(d::index(3, d::Frequency), 1) < 0.81);
+        CHECK(s.knob(d::index(3, d::Gain), 0) > 0.6);
+        CHECK(s.knob(d::index(0, d::Gain), 0.5) == 0.5);
+        CHECK(b.bus.history().undoDepth() == initial + 1);
+        b.host.control({Turn, Knob5, -8}, ++b.now);
+        CHECK(s.params[3] < 0.5);
+        CHECK(s.params[0] == 0.5);
+        b.host.control({Press, Shift, 127}, ++b.now);
+        b.render();
+        b.host.control({Turn, Knob4, 1}, ++b.now);
+        b.host.control({Release, Shift, 0}, ++b.now);
+        CHECK(s.knob(d::index(3, d::Shape), 0) == 1);
+        b.render();
+        const auto depth = b.bus.history().undoDepth();
+        bool found = false;
+        for (const auto& cmd : b.dl.commands())
+            if (cmd.op == gui::DrawCmd::Op::Text && b.dl.textOf(cmd) == "2  BELL")
+            {
+                found = true;
+                x = cmd.rect.x + 30;
+                y = cmd.rect.y;
+                break;
+            }
+        REQUIRE(found);
+        b.down(x, y);
+        b.up(x, y);
+        b.render();
+        CHECK(b.bus.history().undoDepth() == depth);
+        b.host.control({Turn, Knob5, 3}, ++b.now);
+        CHECK(s.params[1] > 0.5);
+        CHECK(s.params[3] < 0.5);
+        if (slot == base::FxSlot::Fx1)
+        {
+            const auto range = s.params[1];
+            b.host.control({Press, Step3}, ++b.now);
+            b.render();
+            b.host.control({Turn, Knob5, -6}, ++b.now);
+            b.host.control({Release, Step3}, ++b.now);
+            const auto& pattern = b.bus.project().scenes[0].patterns[0];
+            const auto* lock = pattern.lock(2, 0, model::LockSlot::Fx1P2);
+            REQUIRE(lock != nullptr);
+            CHECK(lock->value < range);
+            CHECK(s.params[1] == range);
+            CHECK(pattern.lock(2, 0, model::LockSlot::Fx1P5) == nullptr);
+        }
+    }
+}
+
+TEST_CASE("fx eq touch: Dynamic EQ tap and selector bind every control on both band pages",
+          "[app][fx][eq-touch][dynamiceq]")
+{
+    namespace d = base::deq;
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    Bench b;
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::DynamicEq));
+    b.shell().state().rackSlot = base::FxSlot::Fx1;
+    REQUIRE(b.shell().open("track.rack"));
+    const auto page = [&](int band, bool shift) {
+        CAPTURE(band, shift);
+        b.render();
+        const auto& strip = b.shell().strip().model();
+        const std::string title = "BAND " + std::to_string(band + 1) + (shift ? " · SHIFT" : "");
+        CHECK(strip.tab == title);
+        const auto* view = static_cast<const gui::screens::FxSlotsView*>(b.host.router().view("fx.slots"));
+        REQUIRE(view != nullptr);
+        const auto& v = view->slots[0];
+        REQUIRE(v.eqBand == band);
+        REQUIRE(v.allKnobs.size() == base::kEffectKnobs);
+        const int mainKeys[] = {d::index(band, d::Frequency), d::index(band, d::Gain), d::index(band, d::Q),
+                                d::index(band, d::Threshold), band, d::index(band, d::Ratio)};
+        const int shiftKeys[] = {d::index(band, d::Attack), d::index(band, d::Release), d::index(band, d::Mode),
+                                 d::index(band, d::Shape), d::kOutput, d::kMix};
+        for (int n = 0; n < base::kKnobs; ++n)
+        {
+            const auto& column = strip.columns[n];
+            REQUIRE(column.spec != nullptr);
+            CHECK(column.spec == b.shell().values().spec(v.allKnobs[shift ? shiftKeys[n] : mainKeys[n]]));
+        }
+    };
+    const auto depth = b.bus.history().undoDepth();
+    page(0, false);
+    b.host.control({Turn, Selector, 1}, ++b.now);
+    page(1, false);
+    for (int band = 0; band < d::kBands; ++band)
+    {
+        const float x = 158.0f + 308.0f * band;
+        b.down(x, 303);
+        b.up(x, 303);
+        page(band, false);
+        b.host.control({Press, Shift, 127}, ++b.now);
+        page(band, true);
+        b.host.control({Release, Shift, 0}, ++b.now);
+    }
+    b.host.control({Press, Shift, 127}, ++b.now);
+    for (int band = 2; band >= 0; --band)
+    {
+        b.host.control({Turn, Selector, -1}, ++b.now);
+        page(band, true);
+    }
+    b.host.control({Release, Shift, 0}, ++b.now);
+    CHECK(b.bus.history().undoDepth() == depth);
+    // Turning an encoder immediately after the selector must edit the new band, even before a redraw.
+    b.host.control({Turn, Selector, 2}, ++b.now);
+    b.host.control({Turn, Knob2, 5}, ++b.now);
+    const auto& s = domain::fxSlotOf(b.bus.project(), 0, 0, 0);
+    CHECK(s.knob(d::index(2, d::Gain), 0.5) > 0.5);
+    CHECK(s.knob(d::index(0, d::Gain), 0.5) == 0.5);
+}
+
+TEST_CASE("fx eq touch: Dynamic EQ graph takes the former knob row and restores the static EQ layout",
+          "[app][fx][eq-touch][dynamiceq]")
+{
+    namespace d = base::deq;
+    Bench b;
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::DynamicEq));
+    b.shell().state().rackSlot = base::FxSlot::Fx1;
+    REQUIRE(b.shell().open("track.rack"));
+    REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, d::index(0, d::Frequency), 0.406));
+    REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, d::index(0, d::Gain), 0));
+    b.render();
+    // At -15 dB, handle 1 sits over the old third dial. A drag up by 32.4 canvas pixels adds 6 dB.
+    b.down(530, 577);
+    b.move(530, 545);
+    b.up(530, 545);
+    b.render();
+    const auto& s = domain::fxSlotOf(b.bus.project(), 0, 0, 0);
+    CHECK(s.knob(d::index(0, d::Gain), 0) == Catch::Approx(0.2).margin(0.01));
+    const auto height = [&] {
+        for (const auto& cmd : b.render().commands())
+            if (cmd.op == gui::DrawCmd::Op::Fill && cmd.rect.w == fxvis::kZone.w && cmd.rect.y == 376)
+                return cmd.rect.h;
+        return 0.0f;
+    };
+    CHECK(height() == 240);
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::ParametricEqFour));
+    CHECK(height() == fxvis::kZone.h);
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::DynamicEq));
+    CHECK(height() == 240);
+}
+
+TEST_CASE("fx eq touch: Dynamic EQ rack Q sliders select, drag and release without editing other bands",
+          "[app][fx][eq-touch][dynamiceq]")
+{
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    namespace d = base::deq;
+    for (const auto slot : {base::FxSlot::Fx1, base::FxSlot::Send, base::FxSlot::Master})
+    {
+        CAPTURE(static_cast<int>(slot));
+        Bench b;
+        REQUIRE(b.openSlot(slot, model::EffectType::DynamicEq));
+        if (slot == base::FxSlot::Fx1)
+        {
+            b.shell().home();
+            b.shell().state().rackSlot = slot;
+            REQUIRE(b.shell().open("track.rack"));
+            b.render();
+        }
+        const int address = static_cast<int>(slot);
+        const auto q = [&](int band) {
+            const auto& s = domain::fxSlotOf(b.bus.project(), address, 0, 0);
+            return s.knob(d::index(band, d::Q), 7.0 / 117);
+        };
+        const auto depth = b.bus.history().undoDepth();
+        const double initial = q(0);
+        // The first slider sits in the former title. Selecting it, including touch jitter, is edit-free.
+        b.down(122, 322);
+        b.move(125, 323);
+        b.up(125, 323);
+        CHECK(b.bus.history().undoDepth() == depth);
+        // The thin vertical meter at the right is read-only, even if a drag crosses the slider.
+        b.down(312, 334);
+        b.move(120, 334);
+        b.up(120, 334);
+        CHECK(q(0) == initial);
+        // Use the full height, from the band caption down to the bottom edge.
+        b.down(60, 288);
+        b.move(175, 349);
+        CHECK(q(0) > 0.4);
+        b.render();
+        b.move(330, 349);
+        b.up(330, 349);
+        CHECK(q(0) == 1);
+        CHECK(q(1) == initial);
+        CHECK(b.bus.history().undoDepth() == depth + 1);
+        REQUIRE(b.bus.undo());
+        CHECK(q(0) == initial);
+
+        REQUIRE(domain::setFxKnob(b.bus, address, 0, 0, d::index(1, d::Shape), 1));
+        b.host.control({Press, Shift, 127}, ++b.now);
+        b.render();
+        b.down(500, 322);
+        b.move(740, 322);
+        b.up(740, 322);
+        b.host.control({Release, Shift, 0}, ++b.now);
+        CHECK(q(1) == Catch::Approx(17.0 / 117).margin(1e-6));
+        CHECK(q(0) == initial);
+        b.render();
+        b.down(122, 322);
+        b.render();
+        b.host.control({Turn, Knob3, 1}, ++b.now);
+        const double turned = q(0);
+        CHECK(turned > initial);
+        b.move(300, 322);
+        b.up(300, 322);
+        CHECK(q(0) == turned);
+    }
+}
+
+TEST_CASE("fx eq touch: Dynamic EQ shelf Q responds on the first detent after a narrow bell",
+          "[app][fx][eq-touch][dynamiceq]")
+{
+    using enum hal::ControlEvent::Kind;
+    using enum hal::Control;
+    namespace d = base::deq;
+    Bench b;
+    REQUIRE(b.openSlot(base::FxSlot::Fx1, model::EffectType::DynamicEq));
+    CHECK(d::choice(-1) == d::LowShelf);
+    CHECK(d::choice(std::numeric_limits<float>::quiet_NaN()) == d::LowShelf);
+    CHECK(d::choice(1000) == d::HighShelf);
+    const auto readQ = [&] { return d::q(b.shell().values().get("fx1.dynamiceq.b1q", 0)); };
+    REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, d::index(0, d::Q), 1));
+    REQUIRE(readQ() == Catch::Approx(12));
+    for (double shape : {0.0, 1.0})
+    {
+        REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, d::index(0, d::Shape), shape));
+        b.render();
+        CHECK(readQ() == Catch::Approx(2));
+        b.host.control({Turn, Knob3, 1}, ++b.now);
+        CHECK(readQ() == Catch::Approx(2));
+        REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, d::index(0, d::Shape), 0.5));
+        CHECK(readQ() == Catch::Approx(12));
+    }
+    REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, d::index(0, d::Shape), 1));
+    b.render();
+    b.host.control({Turn, Knob3, -1}, ++b.now);
+    CHECK(readQ() == Catch::Approx(1.9));
+    CHECK(domain::fxSlotOf(b.bus.project(), 0, 0, 0).knob(d::index(0, d::Q), 0) == Catch::Approx(16.0 / 117));
+}
+
+TEST_CASE("fx eq touch: Dynamic EQ stops metering outside the Device Chain and resumes on return",
+          "[app][fx][eq-touch][dynamiceq]")
+{
+    app::EngineHost engine{2, 0, base::kEngineRate};
+    Bench b(&engine);
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::DynamicEq));
+    engine.sync().installProject(b.bus.project());
+    b.shell().state().rackSlot = base::FxSlot::Fx1;
+    const auto metered = [&] {
+        b.host.router().frame(++b.now);
+        b.render();
+        alignas(16) float left[base::kBlockFrames]{}, right[base::kBlockFrames]{};
+        float* outputs[] = {left, right};
+        for (int i = 0; i < 8; ++i)
+            engine.process({{}, outputs, base::kBlockFrames});
+        return engine.takeFeed().fx.meteredSlot;
+    };
+    REQUIRE(b.shell().open("track.rack"));
+    REQUIRE(metered() == 0);
+    b.host.router().frame(b.now + 50);
+    b.render();
+    REQUIRE(b.shell().body() != nullptr);
+    CHECK_FALSE(b.shell().body()->dirty(b.now + 50));
+    // The first new detector value after silence must still wake the page.
+    alignas(16) float left[base::kBlockFrames]{0.5f}, right[base::kBlockFrames]{};
+    engine.engine().fx().processInsert(0, left, right);
+    float* outputs[] = {left, right};
+    engine.process({{}, outputs, base::kBlockFrames});
+    engine.takeFeed(); // GuiHost snapshots the feed before routing and checking for a repaint.
+    b.host.router().frame(b.now + 110);
+    CHECK(b.shell().body()->dirty(b.now + 110));
+    b.shell().home();
+    CHECK(metered() == -1);
+    REQUIRE(b.shell().open("track.rack"));
+    CHECK(metered() == 0);
+    b.shell().state().rackSlot = base::FxSlot::Fx2;
+    CHECK(metered() == -1);
+}
+
+TEST_CASE("fx eq touch: extended controls survive presets, engine translation and project recall", "[app][fx][dynamiceq]")
+{
+    using namespace services::store;
+    constexpr auto type = model::EffectType::DynamicEq;
+    const auto init = domain::withFxType({}, type, 0, 0);
+    const auto presets = domain::fxFactoryPresets(domain::fxPresetFamily(type));
+    REQUIRE_FALSE(presets.empty());
+    for (const auto& p : presets)
+    {
+        CAPTURE(p.name);
+        auto applied = domain::withFxPreset(init, p.payload, 0, 0, true);
+        REQUIRE(applied.ok());
+        CHECK_FALSE(domain::fxAtDefaults(applied.value(), 0, 0));
+        const auto payload = domain::fxPresetPayload(applied.value(), 0);
+        const auto recalled = domain::withFxPreset(init, payload, 0, 0, false);
+        REQUIRE(recalled.ok());
+        CHECK(domain::fxPresetPayload(recalled.value(), 0) == payload);
+    }
+    Bench b;
+    REQUIRE(b.openSlot(base::FxSlot::Fx1, type));
+    const int shape = base::deq::index(3, base::deq::Shape);
+    REQUIRE(domain::setFxKnob(b.bus, 0, 0, 0, shape, 1));
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, model::EffectType::ChannelEq));
+    REQUIRE(domain::selectFxType(b.bus, 0, 0, 0, type));
+    const auto& s = domain::fxSlotOf(b.bus.project(), 0, 0, 0);
+    const auto bytes = cbor::encode(toCbor(s));
+    model::EffectSlot saved;
+    DecodeReport report;
+    fromCbor(cbor::decode(bytes).value(), saved, report);
+    CHECK(report.warnings.empty());
+    CHECK(s == saved);
+    const auto list = fx::engineTypes(fx::EffectRegistry::builtin(), fx::SlotKind::Insert);
+    const auto settings = engine::fxbank::settingsOf(saved, fx::SlotKind::Insert, list);
+    REQUIRE(settings.type >= 0);
+    CHECK(settings.params[shape] == 1);
+    CHECK(settings.params[base::deq::index(2, base::deq::Gain)] == 0.5f);
+    CHECK(settings.params[base::deq::index(0, base::deq::Frequency)] == Catch::Approx(0.233));
 }
