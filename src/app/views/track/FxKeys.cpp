@@ -120,6 +120,7 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.spec.kind = gui::ColumnSpec::Kind::Continuous;
                     e.spec.minValue = 0;
                     e.spec.maxValue = 1;
+                    e.spec.defaultValue = e.defaultValue;
                     e.spec.lockable = bit == fx::kSlotInsert && d.k >= 0 && d.k < base::kKnobs; // FX-078 / FX-094
                     e.spec.bipolar = d.bipolar && ! e.div;
                     e.spec.fineStep = 1.0f / span;
@@ -145,6 +146,7 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                 e.spec.kind = o.enumLabels.empty() ? gui::ColumnSpec::Kind::Bool : gui::ColumnSpec::Kind::Enum;
                 e.spec.minValue = 0;
                 e.spec.maxValue = o.enumLabels.empty() ? 1.0f : static_cast<float>(o.enumLabels.size() - 1);
+                e.spec.defaultValue = e.defaultValue;
                 e.spec.format = &formatOption;
                 auto [it, fresh] = entries_.emplace(head + std::string(o.key), e);
                 if (fresh)

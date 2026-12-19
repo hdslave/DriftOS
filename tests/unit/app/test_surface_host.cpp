@@ -19,6 +19,7 @@
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/Progress.h"
+#include "gui/widgets/PianoKeyboard.h"
 #include "gui/widgets/ScaleMap.h"
 #include "model/BarMode.h"
 #include "model/Project.h"
@@ -1241,6 +1242,95 @@ TEST_CASE("surface in the app: MIDI SCALE AREA moves by four degrees and keeps t
     CHECK(performer.scaleRoot(0, 0, 8));
     REQUIRE(r.bus.undo());
     CHECK(scale.degreeOffset == 0);
+}
+
+TEST_CASE("NOTE overview drags independently and the next Pot 1 edit follows its note", "[note-touch]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.note"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+
+    constexpr auto overview = gui::PianoKeyboard::kOverview;
+    const float centre = overview.x + 5 * gui::PianoKeyboard::kOverviewOctave;
+    const float left = centre - 3 * gui::PianoKeyboard::kOverviewOctave;
+    r.screenTouch(centre, overview.y + 24, gui::touch::kDown);
+    r.screenTouch(left, overview.y + 24, gui::touch::kDrag);
+    shell.frame(dl, r.now);
+    r.screenTouch(left, overview.y + 24, gui::touch::kUp);
+    CHECK(r.bus.project().scenes[0].tracks[0].midi.notes[0] == 60);
+    r.touch(gui::PianoKeyboard::whiteX(0) + 30, 440);
+    CHECK(r.bus.project().scenes[0].tracks[0].midi.notes[0] == 12);
+
+    r.tap(Control::SelectorPush); // the selector can browse without changing the stored note
+    r.ev(Kind::Turn, Control::Selector, 4);
+    shell.frame(dl, r.now);
+    r.ev(Kind::Turn, Control::Knob1, 1);
+    CHECK(r.bus.project().scenes[0].tracks[0].midi.notes[0] == 13);
+    r.touch(gui::PianoKeyboard::whiteX(0) + 30, 440);
+    CHECK(r.bus.project().scenes[0].tracks[0].midi.notes[0] == 0);
+}
+
+TEST_CASE("SHIFT tapping a knob resets its value and a SHIFT drag still edits it", "[shift-tap]")
+{
+    Rig r;
+    auto p = model::newProject();
+    p->scenes[0].tracks[0].type = model::TrackType::Midi;
+    p->scenes[0].tracks[0].midi.notes[0] = 67;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open("track.note"));
+    const auto knob = gui::layout::column(0);
+    const float x = knob.x + knob.w / 2, y = knob.y + knob.h / 2;
+    r.touch(x, y);
+    const auto& note = r.bus.project().scenes[0].tracks[0].midi.notes[0];
+    CHECK(note == 67);
+    r.ev(Kind::Press, Control::Shift);
+    r.touch(x, y);
+    CHECK(note == 60);
+    REQUIRE(r.bus.undo());
+    CHECK(note == 67);
+    r.screenTouch(x, y, gui::touch::kDown);
+    r.screenTouch(x, y - 26, gui::touch::kDrag);
+    r.screenTouch(x, y - 26, gui::touch::kUp);
+    r.ev(Kind::Release, Control::Shift, 0);
+    CHECK(note > 67);
+}
+
+TEST_CASE("SET SCALE accepts touch selection and drags AREA as a single edit", "[scale-selector]")
+{
+    Rig r;
+    const bool midi = GENERATE(false, true);
+    auto p = model::newProject();
+    if (midi)
+        p->scenes[0].tracks[0].type = model::TrackType::Plugin;
+    r.bus.replaceProject(std::move(p));
+    auto& shell = r.gui.shell();
+    REQUIRE(shell.open(midi ? "track.setScaleMidi" : "track.playback.setScale"));
+    gui::DrawList dl;
+    shell.frame(dl, r.now);
+    const float x = gui::ScaleMap::kX + 20, y = gui::ScaleMap::kY + 350;
+    const float step = midi ? gui::ScaleMap::kPitch : 4 * gui::ScaleMap::kPitch;
+    r.screenTouch(x, y, gui::touch::kDown);
+    r.screenTouch(x, y - step, gui::touch::kDrag);
+    r.screenTouch(x, y - 2 * step, gui::touch::kDrag);
+    r.screenTouch(x, y - 2 * step, gui::touch::kUp);
+    const auto& track = r.bus.project().scenes[0].tracks[0];
+    CHECK((midi ? track.midiScale.degreeOffset : track.padScale.windowOffset) == (midi ? 8 : 2));
+    REQUIRE(r.bus.undo());
+    CHECK((midi ? track.midiScale.degreeOffset : track.padScale.windowOffset) == 0);
+
+    r.touch(96, gui::layout::contentTop + 45);
+    REQUIRE(shell.topPopup() != nullptr);
+    const auto list = shell.topPopup()->bounds();
+    const float row = list.y + gui::layout::popupTitleH + 1.5f * gui::layout::rowH;
+    r.touch(list.x + 100, row); // focus Ionian
+    r.touch(list.x + 100, row); // confirm it
+    CHECK((midi ? track.midiScale.type : track.padScale.type) == 1);
 }
 
 TEST_CASE("surface in the app: SET SCALE selector moves the note and confirms the SCALE list", "[scale-selector]")

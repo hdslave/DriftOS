@@ -249,6 +249,8 @@ struct Page
         }
         if (node == nullptr)
             return false; // nothing runs on the selected track
+        if (c.id == "plugin.reset")
+            return controls->reset(c.a, c.c != 0, true);
         if (c.id == "plugin.turn")
         {
             const int knob = c.a;
@@ -311,7 +313,7 @@ void registerPluginPage(UiRouter& r, Shared& sh)
     r.addView("plugin.page", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double nowMs) { part->frame(nowMs); });
     for (const char* id :
-         {"plugin.screen", "plugin.turn", "plugin.page", "plugin.touch", "plugin.selector", "plugin.push"})
+         {"plugin.screen", "plugin.turn", "plugin.reset", "plugin.page", "plugin.touch", "plugin.selector", "plugin.push"})
         r.addCommand(id, [part](const gui::UiCommand& c) { return part->command(c); });
 }
 } // namespace app::track
