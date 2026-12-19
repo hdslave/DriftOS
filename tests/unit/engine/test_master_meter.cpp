@@ -1000,3 +1000,37 @@ TEST_CASE("scope: silent channels replace old samples after queue wrap", "[engin
     for (float v : chunk.b)
         CHECK(v == 0.5f);
 }
+
+TEST_CASE("meter: dual mono keeps stereo filter tails and counts both channels", "[engine][meter]")
+{
+    // Inverting one channel preserves squared levels and absolute peaks, while forcing independent filters.
+    Rig direct, inverted;
+    std::uint32_t seed = 9u, overs = 0;
+    for (int block = 0; block < 360; ++block)
+    {
+        const int frames = block % 7 == 0 ? 1 + block % kBlockFrames : kBlockFrames;
+        for (int i = 0; i < frames; ++i)
+        {
+            const auto at = static_cast<std::size_t>(i);
+            seed = seed * 1664525u + 1013904223u;
+            const float v = block % 41 == 0 && i == 0 ? 1.25f : static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+            // Identical peak and sum of squares, but a different last sample and filter history.
+            const float r = block % 79 == 78 && i == frames - 1 ? -v : v;
+            direct.l[at] = inverted.l[at] = v;
+            direct.r[at] = r;
+            inverted.r[at] = -r;
+            if (std::abs(v) >= 1.0f)
+                overs += 2;
+        }
+        for (auto* rig : {&direct, &inverted})
+            rig->m.output(rig->l.data(), rig->r.data(), frames, true);
+        const auto a = direct.feed(), b = inverted.feed();
+        CHECK(a.overs == overs);
+        CHECK(a.truePeak[0] == b.truePeak[0]);
+        CHECK(a.truePeak[1] == b.truePeak[1]);
+        CHECK(a.truePeakMax == b.truePeakMax);
+        CHECK(a.momentary == b.momentary);
+        CHECK(a.integrated == b.integrated);
+    }
+    CHECK(direct.feed().integrated > -100.0f);
+}

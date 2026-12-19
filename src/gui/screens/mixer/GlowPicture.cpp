@@ -48,7 +48,8 @@ void GlowPicture::settle(bool light, std::uint32_t face, std::uint32_t beam)
     {
         face_ = face;
         beam_ = beam;
-        for (std::uint32_t g = 0; g < palette_.size(); ++g)
+        palette_[0] = face_;
+        for (std::uint32_t g = 1; g < palette_.size(); ++g)
             palette_[g] = shade(face_, beam_, light ? 0xFF000000u : 0xFFFFFFFFu, g);
     }
     const auto side = static_cast<std::uint16_t>(side_);
@@ -97,15 +98,12 @@ void GlowPicture::render() noexcept
                 {
                     any |= glow_[i];
                     const std::uint32_t g = glow_[i] >> 8;
-                    if (g == 0)
-                    {
+                    if (ink_.empty() && ground_[i] == face_)
+                        pixels_[i] = palette_[g];
+                    else if (g == 0)
                         pixels_[i] = ground_[i];
-                        continue;
-                    }
-                    if (ink_.empty())
-                        pixels_[i] = ground_[i] == face_ ? palette_[g] : shade(ground_[i], beam_, core, g);
                     else
-                        pixels_[i] = shade(ground_[i], ink_[i], core, g);
+                        pixels_[i] = shade(ground_[i], ink_.empty() ? beam_ : ink_[i], core, g);
                 }
             glowing_ = glowing_ || any > 255;
             lit = any != 0 ? 1 : 0;

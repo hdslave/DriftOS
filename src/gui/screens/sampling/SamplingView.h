@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string_view>
 
 namespace gui::screens
 {
@@ -55,6 +56,8 @@ struct SamplingView
     int finishingTrack = -1; // capture complete, awaiting the next frame to build the take
     int liveTrack = -1;
     bool liveUnsaved = false, otherLiveUnsaved = false; // another live take, in any scene
+    std::string_view liveName {};
+    bool liveCanRename = false;
     bool liveCanNormalize = false;
     bool liveCanOverdub = false, overdubActive = false, overdubBuilding = false, liveCanUndoLayer = false;
     double bpm = 120, ppq = 0;

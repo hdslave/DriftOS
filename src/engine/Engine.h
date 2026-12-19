@@ -153,7 +153,6 @@ struct UiFeed
     std::uint32_t clip = 0;
     std::array<float, kTracks> position {}; // play position 0–1 of each track's sample voice, −1 idle
     std::int64_t auditionFrame = -1;        // the frame the wave screens' audition plays, −1 none
-    std::array<voice::ResynthMarks, kTracks> resynth {}; // each track's TIME STRETCH GRAIN / WAVE marks (the waveform's)
     double ppq = 0.0;                       // the transport's position (the render's)
     double heardPpq = 0.0;                  // the position being heard (ppq less the output latency): the playhead
     double patternStartPpq = 0.0;           // where the current pattern's pass started (its step 1)
@@ -217,6 +216,8 @@ struct UiFeed
     std::uint16_t ribbonTargets = 0;        // bit t = the strip's PITCH / USER act on track t (MOTION RECORD records it)
     std::uint8_t scratchStripLeds = 0;      // the audible SCRATCH touch or HOLD position, after ownership changes
     mix::MasterMeterFeed meter {};          // MASTER METER (mix::MasterMeter; all zero while it does not run)
+    // Keep these last so a period without changed marks can publish just the preceding fields.
+    alignas(std::uintptr_t) std::array<voice::ResynthMarks, kTracks> resynth {};
 };
 static_assert(std::is_trivially_copyable_v<UiFeed>);
 

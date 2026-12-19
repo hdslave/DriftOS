@@ -78,7 +78,7 @@ private:
     // Two bands' left and right in one vector, two biquads in a row (transposed direct form II).
     struct Stage
     {
-        base::simd::F32x4 b0, b1, b2, a1, a2, s1, s2;
+        base::simd::F32x4 b0, b1, a1, a2, s1, s2; // b2 equals b0 in both Butterworth stages
     };
     struct Sums
     {

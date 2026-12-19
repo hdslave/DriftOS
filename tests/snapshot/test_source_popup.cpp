@@ -538,3 +538,16 @@ TEST_CASE("SAMPLING/EDIT keeps a running take's track selected; with no take the
     CHECK(fx.shell->state().selectedTrack == 6);
     fx.sampling.hub = nullptr;
 }
+
+TEST_CASE("Live rename is a direct touch target after a take", "[file-workflows]")
+{
+    SamplingFixture fx;
+    fx.sampling.liveTrack = 0;
+    fx.sampling.liveName = "After midnight";
+    fx.sampling.liveCanRename = true;
+    REQUIRE(fx.shell->open("sampling.live"));
+    fx.settle();
+    CHECK(fx.drewText("RENAME"));
+    fx.tap(1080, 560);
+    CHECK(fx.sentCommand("live.rename 0 0 0"));
+}

@@ -1,5 +1,6 @@
 #include "gui/screens/project/ProjectSource.h"
 
+#include "base/FileOrder.h"
 #include "gui/core/ScreenHost.h"
 
 #include <cctype>
@@ -54,6 +55,27 @@ ProjectSource& projectSource(const ScreenHost* host)
     static UnavailableProjectSource unavailable; // rt-ok: message thread
     const auto* v = host != nullptr ? host->viewAs<ProjectView>("project") : nullptr;
     return v != nullptr && v->source != nullptr ? *v->source : unavailable;
+}
+
+void sortProjects(std::vector<ProjectEntry>& rows, ProjectSort sort, bool reverse)
+{
+    const auto location = [](const ProjectEntry& entry) -> std::string_view {
+        if (! entry.external && ! entry.v1)
+            return "Internal";
+        return entry.location.empty() ? std::string_view("USB") : std::string_view(entry.location);
+    };
+    std::sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
+        if (sort == ProjectSort::Modified && a.modifiedKey != b.modifiedKey)
+            return reverse ? a.modifiedKey < b.modifiedKey : a.modifiedKey > b.modifiedKey;
+        if (sort == ProjectSort::Scenes && a.scenes != b.scenes)
+            return reverse ? a.scenes < b.scenes : a.scenes > b.scenes;
+        if (sort == ProjectSort::Location)
+            if (const int order = base::compareNatural(location(a), location(b)))
+                return reverse ? order > 0 : order < 0;
+        if (const int order = base::compareNatural(a.name, b.name))
+            return sort == ProjectSort::Name && reverse ? order > 0 : order < 0;
+        return a.path < b.path;
+    });
 }
 
 std::string nextName(std::string_view name)

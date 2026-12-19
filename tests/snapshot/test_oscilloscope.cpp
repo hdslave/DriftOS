@@ -14,6 +14,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -764,4 +765,34 @@ TEST_CASE("snapshot.oscilloscope.glow: uniform beam matches per-pixel ink throug
             REQUIRE(std::equal(beam.image().pixels, beam.image().pixels + side * side, reference.image().pixels));
         }
     }
+}
+
+TEST_CASE("snapshot.oscilloscope.ring: peaks stop at the last fresh sample across a wrap", "[snapshot][scope]")
+{
+    constexpr int capacity = 32;
+    std::array<float, capacity> x {}, y {};
+    ScopeView view;
+    view.capacity = capacity;
+    view.traces[0].samples = x.data();
+    view.traces[1].samples = y.data();
+    for (int start = 0; start < capacity; ++start)
+        for (int n = 1; n <= 13; ++n)
+        {
+            ScopeRing ring;
+            view.first = (std::uint64_t {1} << 32) + static_cast<std::uint64_t>(start) - 1;
+            view.total = view.first + static_cast<std::uint64_t>(n) + 3;
+            x.fill(2.0f); // interpolation neighbours and old samples must not affect AUTO
+            y.fill(2.0f);
+            for (int i = 0; i < n; ++i)
+            {
+                const auto at = static_cast<std::size_t>((start + i) % capacity);
+                x[at] = i == 0 ? -0.5f : 0.0f;
+                y[at] = i == n - 1 ? 0.75f : 0.0f;
+            }
+            if (n >= 8)
+                x[static_cast<std::size_t>((start + 4) % capacity)] = std::numeric_limits<float>::quiet_NaN();
+            const auto peaks = ring.take(view);
+            CHECK(peaks.x == 0.5f);
+            CHECK(peaks.y == 0.75f);
+        }
 }

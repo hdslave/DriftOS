@@ -6,6 +6,7 @@
 #pragma once
 
 #include "gui/core/Popup.h"
+#include "gui/widgets/LoadingWave.h"
 
 #include <string>
 
@@ -15,6 +16,10 @@ class Progress final : public PopupWidget
 {
 public:
     explicit Progress(ProgressRequest request);
+    bool dirty(double nowMs) const override
+    {
+        return closed || (visibleAt(nowMs) && (changed_ || wave_.dirty(nowMs)));
+    }
     RectF bounds() const noexcept override;
     void build(DrawList&, const UiContext&) const override;
     bool handle(const hal::ControlEvent&, UiContext&) override;
@@ -24,7 +29,7 @@ public:
     void cancel() override; // only when cancellable
 
     void set(float fraction, std::string_view detail = {});
-    void setIndeterminate() noexcept { indeterminate_ = true; }
+    void setIndeterminate() noexcept { indeterminate_ = changed_ = true; }
     void done() noexcept { closed = true; }
     float fraction() const noexcept { return fraction_; }
 
@@ -32,7 +37,9 @@ public:
 
 private:
     ProgressRequest req_;
+    LoadingWave wave_ {108, 52};
     float fraction_ = 0;
     bool indeterminate_ = false;
+    mutable bool changed_ = true;
 };
 } // namespace gui
