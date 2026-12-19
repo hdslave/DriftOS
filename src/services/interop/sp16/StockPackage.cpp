@@ -145,6 +145,15 @@ bool sameContents(const StockPackage& package, const fs::path& folder)
         if (! tree || tree.value() != *package.scenePack)
             return false;
     }
+    // An extra file could silently satisfy a missing reference in a different package with the same name.
+    std::error_code scanError;
+    std::size_t entries = 0;
+    const auto expected = package.files.size() + (package.scenePack ? 1u : 0u);
+    for (fs::directory_iterator it(folder, scanError), end; ! scanError && it != end; it.increment(scanError))
+        if (++entries > expected || it->is_symlink(scanError))
+            return false;
+    if (scanError || entries != expected)
+        return false;
     std::set<std::string> sidecars;
     for (const auto& f : package.files)
         if (endsWithNoCase(f.name, kSidecarSuffix))
@@ -244,6 +253,15 @@ Result<StockPackage> readPackage(std::span<const std::byte> bytes)
     }
     if (auto checked = checkSampleNames(out); ! checked)
         return checked.error();
+    // A case-sensitive host needs the exact audio filename followed by ".dat" to find its tempo.
+    std::map<std::string, std::string> adjuncts;
+    for (const auto& file : out.files)
+        if (! endsWithNoCase(file.name, kSidecarSuffix))
+            adjuncts.emplace(lower(file.name) + ".dat", file.name + ".dat");
+    for (auto& file : out.files)
+        if (endsWithNoCase(file.name, kSidecarSuffix))
+            if (const auto found = adjuncts.find(lower(file.name)); found != adjuncts.end())
+                file.name = found->second;
     return out;
 }
 
@@ -415,16 +433,19 @@ Result<void> writeSamples(const StockPackage& package, const fs::path& folder)
 
 Node linkedTree(const StockPackage& package, const fs::path& folder)
 {
-    std::set<std::string_view> present;
+    std::map<std::string, std::string_view> present;
     for (const auto& f : package.files)
-        present.insert(f.name);
+        if (! endsWithNoCase(f.name, kSidecarSuffix))
+            present.emplace(lower(f.name), f.name);
     Node tree = package.project;
     const std::string prefix = "$Int0/%Smp/" + std::string(kImportedFolder) + "/" + folder.filename().string() + "/";
     auto visit = [&](Node& n, int) {
         if (Var* url = urlOf(n); url != nullptr && ! url->s.empty())
         {
             const auto file = fileNameOf(url->s);
-            url->s = present.count(file) != 0 ? prefix + file : std::string();
+            const auto found = present.find(lower(file));
+            // Keep missing samples scoped to the package. Never substitute a file from the main Samples folder.
+            url->s = prefix + (found != present.end() ? std::string(found->second) : file);
             url->unterminated = false;
         }
     };
@@ -511,6 +532,8 @@ Result<ImportedScene> importScenePackageFile(const fs::path& scn, const fs::path
     out.project = std::move(im.value().project);
     out.report = std::move(im.value().report);
     out.project->scenes[0].name = out.folder; // the unit names the scene after its folder
+    if (! out.project->scenes[0].bpm)
+        out.project->scenes[0].bpm = out.project->settings.tempo;
     return out;
 }
 } // namespace services::interop::sp16

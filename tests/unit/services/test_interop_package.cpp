@@ -249,6 +249,40 @@ TEST_CASE("package: opening a .tpkg puts its samples in Samples/[Imported]/<name
     CHECK(fs::is_regular_file(disk / "Samples" / "[Imported]" / "Song (1)" / "kick.wav"));
 }
 
+TEST_CASE("package: sample names match case-insensitively and missing tracks keep their references", "[interop]")
+{
+    const auto disk = interop_test::runDir() / "pkg-filenames";
+    fs::create_directories(disk / "Samples");
+    REQUIRE(base::os::writeFileSynced((disk / "Samples" / "missing.wav").string(), bytes("another sample")));
+    StockPackage package;
+    package.projectEntry = "Names.prj";
+    package.project = tree({{{0, 0}, "$Int0/%Tmp/KICK.WAV"}, {{0, 1}, "$Int0/%Smp/missing.wav"}});
+    package.files.push_back({"kick.wav", noise(4000, 4), kSampleLevel});
+    package.files.push_back({"KICK.WAV.DAT", bytes("tempo"), kSidecarLevel});
+    auto zip = writePackage(package);
+    REQUIRE(zip);
+    const auto file = disk / "Names.tpkg";
+    REQUIRE(base::os::writeFileSynced(file.string(), zip.value()));
+    auto imported = openPackageFile(file, disk, disk / "bundle");
+    REQUIRE(imported);
+    const auto& project = *imported->project;
+    const auto& tracks = project.scenes[0].tracks;
+    const auto* kick = project.sample(tracks[0].playback.sample);
+    const auto* missing = project.sample(tracks[1].playback.sample);
+    REQUIRE(kick);
+    REQUIRE(missing);
+    CHECK(fs::equivalent(kick->path, disk / "Samples" / "[Imported]" / "Names" / "kick.wav"));
+    CHECK(fs::is_regular_file(kick->path + ".dat"));
+    CHECK(missing->name == "missing.wav");
+    CHECK(missing->path == "$Int0/%Smp/[Imported]/Names/missing.wav");
+    CHECK(imported->report.counts.samplesMissing == 1);
+    REQUIRE(base::os::writeFileSynced((disk / "Samples" / "[Imported]" / "Names" / "missing.wav").string(),
+                                      bytes("stale audio")));
+    auto again = openPackageFile(file, disk, disk / "second");
+    REQUIRE(again);
+    CHECK(again->report.counts.samplesMissing == 1);
+}
+
 TEST_CASE("package: IMPORT SCENE names the scene after its folder and reuses a folder with the same uid.spid")
 {
     const fs::path disk = interop_test::runDir() / "pkg-scene";

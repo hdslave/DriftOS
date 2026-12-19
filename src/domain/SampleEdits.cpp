@@ -21,6 +21,8 @@ const model::Track& trackOf(const model::Project& p, int scene, int track) noexc
 model::Playback loadedPlayback(const model::Track& now, const SampleLoad& load)
 {
     model::Playback next = now.playback;
+    if (next.sample != load.ref.id && ! load.keepRegion)
+        next.sourceBpm = 0.0;
     next.sample = load.ref.id;
     if (load.loop)
         next.loop = *load.loop;
@@ -196,6 +198,35 @@ bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const Samp
     return bus.execute(std::move(group));
 }
 
+bool sendRegions(edit::CommandBus& bus, int scene, int from, std::span<const RegionSend> sends, std::string_view label)
+{
+    if (scene < 0 || scene >= base::kScenes || from < 0 || from >= base::kTracks)
+        return false;
+    const auto& source = trackOf(bus.project(), scene, from);
+    if (source.type != model::TrackType::Sample || source.playback.sample.empty())
+        return false;
+    auto group = std::make_unique<edit::CommandGroup>(std::string(label));
+    for (const auto& send : sends)
+    {
+        if (send.track < 0 || send.track >= base::kTracks || send.track == from || send.start < 0 || send.length < 1)
+            return false;
+        const auto& now = trackOf(bus.project(), scene, send.track);
+        if (now.type != model::TrackType::Sample)
+            return false;
+        auto next = source.playback;
+        next.start = next.loopStart = send.start;
+        next.length = send.length;
+        next.loop = false;
+        next.bypass = now.playback.bypass;
+        next.unknown = now.playback.unknown;
+        if (now.slices != model::SliceSettings {})
+            group->add(edit::makeSetValue(label, sliceValue(scene, send.track), model::SliceSettings {}, edit::Coalesce::No));
+        if (next != now.playback)
+            group->add(edit::makeSetValue(label, playbackValue(scene, send.track), std::move(next), edit::Coalesce::No));
+    }
+    return ! group->empty() && bus.execute(std::move(group));
+}
+
 bool unloadSample(edit::CommandBus& bus, int scene, int track)
 {
     const auto& now = trackOf(bus.project(), scene, track).playback;
@@ -203,8 +234,34 @@ bool unloadSample(edit::CommandBus& bus, int scene, int track)
         return false;
     model::Playback next = now;
     next.sample.clear();
+    next.sourceBpm = 0.0;
     bus.execute(edit::makeSetValue("UNLOAD SAMPLE", playbackValue(scene, track), std::move(next), edit::Coalesce::No));
     return true;
+}
+
+bool setSampleBpm(edit::CommandBus& bus, int scene, int track, double bpm)
+{
+    if (scene < 0 || scene >= base::kScenes || track < 0 || track >= base::kTracks || ! std::isfinite(bpm) ||
+        (bpm != 0.0 && (bpm < 20.0 || bpm > 300.0)))
+        return false;
+    const auto& current = trackOf(bus.project(), scene, track);
+    if (current.type != model::TrackType::Sample || current.playback.sample.empty())
+        return false;
+    using params::ParamId;
+    const auto scope = base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track});
+    const auto stretch = current.playback.stretch;
+    if (bpm == 0.0 || stretch == model::StretchMode::Resample || model::usesMasterTempo(stretch))
+    {
+        const auto coalesce = bpm == 0.0 ? edit::Coalesce::No : edit::Coalesce::Yes;
+        return bpm != current.playback.sourceBpm &&
+               bus.execute(std::make_unique<edit::SetParam>(ParamId::PlaybackSourceBpm, scope, bpm, coalesce));
+    }
+    auto group = std::make_unique<edit::CommandGroup>("SOURCE BPM", edit::Coalesce::Yes);
+    if (bpm != current.playback.sourceBpm)
+        group->add(std::make_unique<edit::SetParam>(ParamId::PlaybackSourceBpm, scope, bpm));
+    group->add(std::make_unique<edit::SetParam>(ParamId::PlaybackStretch, scope,
+                                                static_cast<int>(model::StretchMode::MasterTempo)));
+    return bus.execute(std::move(group));
 }
 
 bool restoreSample(edit::CommandBus& bus, int scene, int track, const model::Playback& playback,

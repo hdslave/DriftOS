@@ -380,19 +380,20 @@ void WaveformEditor::flag(DrawList& dl, const UiContext& ctx, float x, float y, 
                           std::uint32_t fill, std::uint32_t ink, bool pointRight, bool outlineOnly)
 {
     if (outlineOnly)
-        dl.stroke({x, y, 24, 28}, fill, 1.5f, tk::radiusXs);
+        dl.stroke({x, y, kFlagW, kFlagH}, fill, 1.5f, tk::radiusXs);
     else
     {
-        dl.fill({x, y, 24, 28}, fill, tk::radiusXs);
-        for (int k = 0; k < 8; ++k) // pointer: 6 wide, 16 tall, from the flag's side
+        dl.fill({x, y, kFlagW, kFlagH}, fill, tk::radiusXs);
+        constexpr int kRows = 11; // the pointer: 10 wide, 22 tall, from the flag's side
+        for (int k = 0; k < kRows; ++k)
         {
-            const float w = 6.0f * static_cast<float>(8 - k) / 8.0f;
-            const float px = pointRight ? x + 24 : x - w;
-            dl.fill({px, y + 6 + static_cast<float>(k), w, 1}, fill);
-            dl.fill({px, y + 21 - static_cast<float>(k), w, 1}, fill);
+            const float w = 10.0f * static_cast<float>(kRows - k) / static_cast<float>(kRows);
+            const float px = pointRight ? x + kFlagW : x - w;
+            dl.fill({px, y + kFlagH / 2 + static_cast<float>(k), w, 1}, fill);
+            dl.fill({px, y + kFlagH / 2 - 1 - static_cast<float>(k), w, 1}, fill);
         }
     }
-    dl.text(x + 12, CapMid{y + 14}, Align::Centre, TextStyleId::Label, ink, letter);
+    dl.text(x + kFlagW / 2, CapMid{y + kFlagH / 2}, Align::Centre, TextStyleId::ValueS, ink, letter);
     (void)ctx;
 }
 
@@ -480,6 +481,12 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             dl.fill({sx + 2, r.bottom() - 26, 24, 20}, cur ? p.accent : col, tk::radiusXs);
             dl.text(sx + 14, CapMid{r.bottom() - 16}, Align::Centre, TextStyleId::Caption, p.onAccent, num);
         }
+        if (m.positionBar >= 0)
+            if (const float px = xOf(m, plot, m.positionBar); px >= plot.x - 1 && px <= plot.right() + 1)
+            {
+                vline(dl, px, y0, y1, 3, p.play);
+                dl.fill({px - 8, y1 - 12, 16, 12}, p.play, tk::radiusXs); // its foot: a cut has none
+            }
         if (m.play >= 0)
         {
             const float px = xOf(m, plot, m.play);
@@ -513,18 +520,21 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
     }
     const float xs = xOf(m, plot, m.start), xe = xOf(m, plot, m.end), xl = xOf(m, plot, m.loopStart);
     auto inPlot = [&](float x) { return x >= plot.x - 1 && x <= plot.right() + 1; };
+    const auto chosen = [&m](int k) { return m.activeCursor == k; };
+    const float low = r.bottom() - 4 - kFlagH; // LOOP START's and END's flags stand at the bottom
     if (inPlot(xs))
         vline(dl, xs, y0, y1, 1, p.text1);
     if (inPlot(xe))
         vline(dl, xe, y0, y1, 1, p.text1);
     if (inPlot(xs))
-        flag(dl, ctx, xs, y0, m.reverse ? "S\xE2\x86\xA4" : "S", p.surface3, p.text1, true);
+        flag(dl, ctx, xs, y0, m.reverse ? "S\xE2\x86\xA4" : "S", chosen(0) ? p.text1 : p.surface3,
+             chosen(0) ? p.surface1 : p.text1, true);
     if (inPlot(xe))
-        flag(dl, ctx, xe - 24, r.bottom() - 32, "E", p.surface3, p.text1, false);
+        flag(dl, ctx, xe - kFlagW, low, "E", chosen(2) ? p.text1 : p.surface3, chosen(2) ? p.surface1 : p.text1, false);
     if (m.loop && inPlot(xl))
     {
         vline(dl, xl, y0, y1, 1, p.accent);
-        flag(dl, ctx, xl, r.bottom() - 32, "L", p.accent, p.onAccent, true);
+        flag(dl, ctx, xl, low, "L", chosen(1) ? p.text1 : p.accent, chosen(1) ? p.surface1 : p.onAccent, true);
     }
     // Step-hold ghosts: the locked positions as mod-outlined flags beside the base flags (playback.md "Step held").
     static constexpr std::string_view letters[] = {"S", "L", "E"};
@@ -535,7 +545,7 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
             if (! inPlot(gx))
                 continue;
             vline(dl, gx, y0, y1, 1, theme::withOpacity(p.mod, 0.8f));
-            flag(dl, ctx, k == 2 ? gx - 24 : gx, k == 0 ? y0 : r.bottom() - 32, letters[k], p.mod, p.mod, k != 2, true);
+            flag(dl, ctx, k == 2 ? gx - kFlagW : gx, k == 0 ? y0 : low, letters[k], p.mod, p.mod, k != 2, true);
         }
     if (m.waveFrom >= 0 && m.waveTo > m.waveFrom) // WAVE: the frame being played, shaded
     {
@@ -563,15 +573,6 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
         if (inPlot(px))
             vline(dl, px, y0, y1, 2, p.playhead);
     }
-    float ax = -1, ay = 0;
-    if (m.activeCursor == 0 && inPlot(xs))
-        ax = xs, ay = y0;
-    else if (m.activeCursor == 1 && m.loop && inPlot(xl))
-        ax = xl, ay = r.bottom() - 32;
-    else if (m.activeCursor == 2 && inPlot(xe))
-        ax = xe - 24, ay = r.bottom() - 32;
-    if (ax >= 0)
-        dl.stroke({ax - 4, ay - 4, 32, 36}, p.accent, tk::borderFocus, tk::radiusS);
 }
 
 void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, const WaveformModel& m)
@@ -591,9 +592,11 @@ void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, c
         if (b > a)
             dl.fill({a, r.y + 4, b - a, r.h - 8}, theme::withOpacity(m.colour, 0.12f));
     }
+    const bool part = m.slices == 0 && m.end > m.start; // outside START … END is dimmed, as in the editor
     const int columns = static_cast<int>(iw / 2);
     drawColumns(dl, *m.overview, 0, frames, columns, ix, 2, p.driftos ? 2.0f : 1.2f, r.y + r.h / 2,
-                (r.h - 12) / 2 * 0.85f, 0, m.frames, p.classic ? p.accent : m.colour, WaveLook::of(ctx, 0.03f));
+                (r.h - 12) / 2 * 0.85f, part ? m.start : 0, part ? m.end : m.frames,
+                p.classic ? p.accent : m.colour, WaveLook::of(ctx, 0.03f));
     draw::hline(dl, ix, ix + iw, r.y + r.h / 2, p.border);
     if (m.slices > 0 && ! m.slicePoints.empty()) // a tick per slice start at its frame
         for (int k = 0; k < m.slices && k + 1 < static_cast<int>(m.slicePoints.size()); ++k)
@@ -607,6 +610,9 @@ void WaveformEditor::drawOverview(DrawList& dl, const UiContext& ctx, RectF r, c
     const double ws = windowStart(m) / frames, we = (windowStart(m) + windowLength(m)) / frames;
     const float a = ix + iw * static_cast<float>(ws), b = ix + iw * static_cast<float>(we);
     dl.stroke({a, r.y + 2, b - a, r.h - 4}, p.text1, 2, tk::radiusXs);
+    const float grip = std::min(6.0f, (b - a) / 3); // the ends a finger drags to zoom (WaveTouch.h OverviewTouch)
+    dl.fill({a, r.y + r.h / 4, grip, r.h / 2}, p.text1, tk::radiusXs);
+    dl.fill({b - grip, r.y + r.h / 4, grip, r.h / 2}, p.text1, tk::radiusXs);
 }
 
 void WaveformEditor::drawZoomGauge(DrawList& dl, const UiContext& ctx, float x, float y, float level)

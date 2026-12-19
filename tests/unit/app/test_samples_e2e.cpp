@@ -7,7 +7,9 @@
 
 #include "base/threads/ThreadMap.h"
 #include "dsp/SampleBuffer.h"
+#include "domain/SampleEdits.h"
 #include "edit/CommandBus.h"
+#include "edit/Commands.h"
 #include "model/Project.h"
 #include "services/interop/sp16/ValueTreeCodec.h"
 #include "services/store/Bundle.h"
@@ -229,4 +231,81 @@ TEST_CASE("app: TIME STRETCH follows each file's tempo even when decoded audio i
     tracks.clear(scene, track);
     rig.run(4);
     CHECK(bank.sampleTempo(0, 0) == 0.0f);
+}
+
+TEST_CASE("app: a manual source BPM follows project tempo on the original loop", "[app][stretch][source-bpm]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "source-bpm";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeTone(lib / "Samples" / "one.wav", 88200);
+    writeTone(lib / "Samples" / "two.wav", 44100);
+    auto project = model::newProject();
+    project->samples.push_back({"one", "$Lib/Samples/one.wav", "one", {}});
+    project->samples.push_back({"two", "$Lib/Samples/two.wav", "two", {}});
+    project->scenes[0].tracks[0].playback.sample = "one";
+    project->scenes[0].tracks[0].playback.loop = true;
+    project->scenes[0].tracks[1].playback.sample = "one";
+    Rig rig(lib);
+    rig.bus.replaceProject(std::move(project));
+    REQUIRE(rig.waitLoaded());
+
+    const auto playback = [&]() -> const auto& { return rig.bus.project().scenes[0].tracks[0].playback; };
+    auto& engine = rig.engine.engine();
+    const auto* buffer = engine.sources().sample(0).voice().sample();
+    REQUIRE(buffer != nullptr);
+    const auto& running = engine.sources().sample(0).voice();
+    REQUIRE(rig.engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127}));
+    rig.run(4);
+    REQUIRE(running.mainActive());
+    const auto before = running.position();
+    REQUIRE(domain::setSampleBpm(rig.bus, 0, 0, 80.0));
+    rig.run(1);
+    CHECK(running.stretching());
+    CHECK(running.position() - before == 384); // in place, 120 / 80, no new pad hit
+    REQUIRE(rig.bus.undo());
+    rig.run(1);
+    CHECK(running.playMode() == model::StretchMode::Off);
+    REQUIRE(rig.bus.redo());
+    rig.run(1);
+    CHECK(running.stretching());
+    CHECK(engine.playback(0, 0).stretch == model::StretchMode::MasterTempo);
+    CHECK(engine.playback(0, 1).sourceBpm == 0.0f); // same audio, independent correction
+    CHECK(engine.playback(0, 0).sourceBpm == 80.0f);
+    CHECK(engine.sources().sample(0).voice().sample() == buffer);
+
+    const auto track = base::Scope::ofTrack(base::SceneIndex {0}, base::TrackIndex {0});
+    REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::PlaybackStretch, track,
+                                                           static_cast<int>(model::StretchMode::Resample))));
+    rig.engine.bridge().postNote({.pad = 0, .track = 0, .velocity = 127});
+    rig.run(2);
+    const auto& voice = engine.sources().sample(0).voice();
+    auto position = voice.position();
+    rig.run(1);
+    CHECK(voice.position() - position == 384); // 256 frames at 120 / 80
+    REQUIRE(rig.bus.execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo, base::Scope::project(), 160)));
+    rig.run(1);
+    position = voice.position();
+    rig.run(1);
+    CHECK(voice.position() - position == 512); // same running voice at 160 / 80
+
+    const auto bundle = lib / "Manual.sixteen";
+    REQUIRE(services::store::saveBundle(rig.bus.project(), bundle));
+    auto reopened = services::store::openBundle(bundle);
+    REQUIRE(reopened);
+    CHECK(reopened->project->scenes[0].tracks[0].playback.sourceBpm == 80.0);
+    rig.bus.replaceProject(std::move(reopened->project));
+    REQUIRE(rig.waitLoaded());
+    CHECK(engine.playback(0, 0).sourceBpm == 80.0f);
+    REQUIRE(domain::setSampleBpm(rig.bus, 0, 0, 0.0));
+    CHECK(playback().stretch == model::StretchMode::Resample);
+    rig.run(1);
+    CHECK(engine.playback(0, 0).sourceBpm == 0.0f);
+    REQUIRE(rig.bus.undo());
+    rig.run(1);
+    CHECK(engine.playback(0, 0).sourceBpm == 80.0f);
+    REQUIRE(domain::assignSample(rig.bus, 0, 0, {rig.bus.project().samples[1], 44100, {}}));
+    REQUIRE(rig.waitLoaded());
+    CHECK(playback().sourceBpm == 0.0);
+    CHECK(engine.playback(0, 0).sourceBpm == 0.0f);
 }

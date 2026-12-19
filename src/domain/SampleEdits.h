@@ -50,7 +50,18 @@ bool assignTrackSamples(edit::CommandBus&, int scene, std::span<const TrackSampl
 // Replace a sample with a copy of [start, start + load.frames), rebasing its slices and region locks in one undo.
 bool assignTrimmedSample(edit::CommandBus&, int scene, int track, const SampleLoad&, std::int64_t start,
                          std::int64_t sourceFrames);
+// Frames [start, start + length) of track `from`'s sample on other tracks, without a copy: each plays the same pool
+// sample through its own region, with `from`'s pitch, direction and TIME STRETCH, as a one-shot on its own effects and
+// envelope. Tracks that are not SAMPLE tracks, and `from` itself, are refused. One undo step for them all.
+struct RegionSend
+{
+    int track = 0;
+    std::int64_t start = 0, length = 0;
+};
+bool sendRegions(edit::CommandBus&, int scene, int from, std::span<const RegionSend>, std::string_view label);
 bool unloadSample(edit::CommandBus&, int scene, int track);
+// Set a track's source tempo and enable tempo-following if needed. Zero restores automatic BPM.
+bool setSampleBpm(edit::CommandBus&, int scene, int track, double bpm);
 // DISCARD of an unsaved take (SMP-010): the track's playback and slices back to what they were before the take
 // (one undo step, `label`). False when they already are.
 bool restoreSample(edit::CommandBus&, int scene, int track, const model::Playback&, const model::SliceSettings&,

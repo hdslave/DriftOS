@@ -161,6 +161,24 @@ bool EngineBridge::installPreview(const dsp::SampleBuffer* buffer) noexcept
     return installRaw(InstallKind::Preview, 0, 0, buffer, nullptr);
 }
 
+namespace
+{
+struct HeldAudition
+{
+    explicit HeldAudition(const voice::Audition& a) noexcept : audition(a) { dsp::retain(audition.buffer); }
+    ~HeldAudition() { dsp::release(audition.buffer); }
+    HeldAudition(const HeldAudition&) = delete;
+    HeldAudition& operator= (const HeldAudition&) = delete;
+    voice::Audition audition;
+};
+} // namespace
+
+bool EngineBridge::installAudition(const voice::Audition& audition) // rt-ok: message thread
+{
+    return audition.buffer != nullptr &&
+           install(InstallKind::Audition, 0, 0, std::make_unique<HeldAudition>(audition)); // rt-ok: message thread
+}
+
 std::size_t EngineBridge::collect() // rt-ok: message thread
 {
     serviceFx();
@@ -480,6 +498,10 @@ bool EngineBridge::applyInstall(Engine& e, const InstallMsg& m) noexcept
                 dsp::release(buf); // the poster's (RT-safe: the pool frees at refs 0 off the audio thread)
             return true;
         }
+        case InstallKind::Audition:
+            e.preview().audition(static_cast<const HeldAudition*>(m.object)->audition);
+            retired_.retire(m.object, m.destroy, block_.load(std::memory_order_relaxed));
+            return true;
         case InstallKind::SliceMap:
         {
             if (! validScene(s) || i < 0 || i >= kTracks)

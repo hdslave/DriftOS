@@ -11,6 +11,7 @@
 #include "model/Project.h"
 #include "services/interop/sp16/Exporter.h"
 #include "services/interop/sp16/StockPackage.h"
+#include "services/library/AudioFile.h"
 #include "services/store/Bundle.h"
 #include "services/universal/RawTree.h"
 #include "services/universal/Universal.h"
@@ -40,8 +41,8 @@ namespace
 class StickPlatform final : public hal::Platform
 {
 public:
-    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<fs::path> sticks, bool readOnly)
-        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly)
+    StickPlatform(std::unique_ptr<hal::Platform> base, std::vector<fs::path> sticks, bool readOnly, fs::path internal = {})
+        : base_(std::move(base)), storage_(base_->storage(), std::move(sticks), readOnly, std::move(internal))
     {
     }
     std::string_view id() const noexcept override { return base_->id(); }
@@ -61,14 +62,16 @@ private:
     class Storage final : public hal::Storage
     {
     public:
-        Storage(hal::Storage& base, std::vector<fs::path> sticks, bool readOnly)
-            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly)
+        Storage(hal::Storage& base, std::vector<fs::path> sticks, bool readOnly, fs::path internal)
+            : base_(base), sticks_(std::move(sticks)), readOnly_(readOnly), internal_(std::move(internal))
         {
         }
         hal::StoragePaths paths() const override { return base_.paths(); }
         std::vector<hal::Volume> volumes() override
         {
             std::vector<hal::Volume> out;
+            if (! internal_.empty())
+                out.push_back({"internal", "INTERNAL", internal_.string(), "ext4", false, true});
             for (std::size_t i = 0; i < sticks_.size(); ++i)
             {
                 hal::Volume v;
@@ -87,6 +90,7 @@ private:
         hal::Storage& base_;
         std::vector<fs::path> sticks_;
         bool readOnly_;
+        fs::path internal_;
     };
     std::unique_ptr<hal::Platform> base_;
     Storage storage_;
@@ -256,6 +260,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(ok);
     CHECK(text == "Imported Intro into SCENE 1");
     CHECK(doc.bus().project().scenes[0].name == "Intro");
+    CHECK(doc.bus().project().scenes[0].bpm == 120.0);
     CHECK(doc.bus().canUndo());
     CHECK(fs::is_regular_file(dir / "Samples" / "[Imported]" / "Intro" / "uid.spid"));
 
@@ -421,11 +426,12 @@ struct UsbRig
     app::AppContext context;
     app::UiRouter router;
     gui::screens::ProjectSource* src = nullptr;
-    UsbRig(const std::string& name, std::vector<fs::path> sticks, bool readOnly = false) : dir(scratch(name))
+    UsbRig(const std::string& name, std::vector<fs::path> sticks, bool readOnly = false, fs::path internal = {})
+        : dir(scratch(name))
     {
         auto created = hal::createPlatform({{"data_root", (dir / "root").string()}});
         REQUIRE(created.ok());
-        platform = std::make_unique<StickPlatform>(std::move(created.value()), std::move(sticks), readOnly);
+        platform = std::make_unique<StickPlatform>(std::move(created.value()), std::move(sticks), readOnly, std::move(internal));
         app::Document::Config dc;
         dc.dataDir = dir / "data";
         dc.autosave = false;
@@ -447,6 +453,100 @@ struct UsbRig
     }
 };
 } // namespace
+
+TEST_CASE("Frame area: OPEN resolves stock sample URLs to the matching internal or USB volume", "[stock-project]")
+{
+    namespace sp = services::interop::sp16;
+    const auto mounts = scratch("stock-mounts");
+    const auto internal = mounts / "internal", usb = mounts / "usb";
+    const auto intDisk = internal / "PIONEER DJ SAMPLER", extDisk = usb / "TORAIZ";
+    for (const auto& disk : {intDisk, extDisk})
+    {
+        fs::create_directories(disk / "Projects");
+        fs::create_directories(disk / "Samples");
+        std::ofstream(disk / "Samples" / "loop.wav") << "RIFF";
+    }
+    auto project = model::newProject();
+    project->samples = {{"internal", {}, "loop", {}}, {"external", {}, "loop", {}}};
+    project->scenes[0].tracks[0].playback.sample = "internal";
+    project->scenes[0].tracks[1].playback.sample = "external";
+    sp::ExportOptions options;
+    options.sampleUrl = [](const model::SampleRef& ref) -> std::optional<std::string> {
+        return ref.id == "internal" ? "$Int0/%Smp/loop.wav" : "$Ext0/%Smp/loop.wav";
+    };
+    const auto bytes = sp::exportPrj(*project, {}, options);
+    REQUIRE(bytes);
+    UsbRig rig("stock-volumes", {usb}, true, internal);
+    for (const auto& disk : {intDisk, extDisk})
+    {
+        const auto source = disk / "Projects" / "Mixed.prj";
+        REQUIRE(base::os::writeFileSynced(source.string(), bytes.value()));
+        const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
+        const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == source; });
+        REQUIRE(row != rows.end());
+        bool opened = false;
+        rig.src->open(*row, {}, [&](bool ok, std::string, std::vector<std::string>) { opened = ok; });
+        REQUIRE(opened);
+        const auto& imported = rig.doc->bus().project();
+        const auto& tracks = imported.scenes[0].tracks;
+        const auto* fromInt = imported.sample(tracks[0].playback.sample);
+        const auto* fromUsb = imported.sample(tracks[1].playback.sample);
+        REQUIRE(fromInt);
+        REQUIRE(fromUsb);
+        CHECK(fs::equivalent(fromInt->path, intDisk / "Samples" / "loop.wav"));
+        CHECK(fs::equivalent(fromUsb->path, extDisk / "Samples" / "loop.wav"));
+    }
+    fs::create_directories(extDisk / "Scenes");
+    auto scene = sp::packTree(sp::exportTree(*model::newProject(), nullptr)->tree, "Clip", {}, 0);
+    REQUIRE(scene);
+    auto archive = sp::writePackage(scene.value());
+    REQUIRE(archive);
+    REQUIRE(base::os::writeFileSynced((extDisk / "Scenes" / "Clip.SCN").string(), archive.value()));
+    const auto scenes = rig.src->scenePacks();
+    REQUIRE(scenes.size() == 1);
+    CHECK(scenes[0].name == "Clip");
+    CHECK(scenes[0].location == "STICK 1");
+    bool importedScene = false;
+    rig.src->importScene(scenes[0], [&](bool ok, std::string) { importedScene = ok; }, 3);
+    REQUIRE(importedScene);
+    CHECK(rig.doc->bus().project().scenes[3].name == "Clip");
+}
+
+TEST_CASE("Frame area: OPEN loads a vendor stock sound pack with all referenced audio", "[.stock-pack]")
+{
+    const char* package = std::getenv("DRIFTOS_STOCK_PACKAGE");
+    if (package == nullptr)
+        SKIP("set DRIFTOS_STOCK_PACKAGE to a stock .tpkg with audio");
+    UsbRig rig("vendor-pack", {});
+    const auto copy = rig.doc->projectsDir() / "Vendor.tpkg";
+    std::ifstream source(package, std::ios::binary);
+    REQUIRE(source);
+    {
+        std::ofstream dest(copy, std::ios::binary);
+        dest << source.rdbuf();
+        REQUIRE(dest);
+    }
+    const auto stamp = fs::last_write_time(copy);
+    const auto rows = rig.src->list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    bool opened = false;
+    std::string why;
+    std::vector<std::string> missing;
+    rig.src->open(rows.front(), {}, [&](bool ok, std::string message, std::vector<std::string> names) {
+        opened = ok;
+        why = std::move(message);
+        missing = std::move(names);
+    });
+    INFO(why);
+    REQUIRE(opened);
+    CHECK(missing.empty());
+    const auto& project = rig.doc->bus().project();
+    REQUIRE_FALSE(project.samples.empty());
+    for (const auto& sample : project.samples)
+        CHECK(services::library::probeAudioFile(sample.path));
+    CHECK(fs::last_write_time(copy) == stamp);
+    UNSCOPED_INFO("Referenced samples: " << project.samples.size());
+}
 
 TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists with its badge")
 {

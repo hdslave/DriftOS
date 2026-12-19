@@ -44,6 +44,10 @@ public:
     void setEnabled(bool);                         // browse.preview (default ON)
     bool enabled() const noexcept { return enabled_; }
     void playClip(const std::filesystem::path&, SampleBufferPtr); // explicit audition of an edited file region
+    // Frames [from, to) of a sample in memory, once or looped; restart = false moves the edges of the one sounding now.
+    // No copy: `onAudition`'s receiver holds the buffer. False: it could not be taken.
+    bool audition(const std::filesystem::path&, const dsp::SampleBuffer*, std::int64_t from, std::int64_t to, bool loop,
+                  bool restart = true);
     void stop(); // silence now (leaving BROWSE, loading the file)
     void tick(); // frame loop: debounce, frees spent buffers
 
@@ -53,6 +57,7 @@ public:
     bool loadingFrom(std::string_view root) const noexcept;
 
     std::function<bool(const dsp::SampleBuffer*)> onPlay; // nullptr = stop the preview
+    std::function<bool(const dsp::SampleBuffer*, std::int64_t from, std::int64_t to, bool loop, bool restart)> onAudition;
     std::function<void(const base::Error&)> onError;      // a file that cannot be previewed
 
 private:

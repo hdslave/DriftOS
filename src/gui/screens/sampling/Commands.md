@@ -8,14 +8,16 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | id | a | b | c | what |
 |---|---|---|---|---|
 | `sampling.screen` | 1 open / 0 closed | | | SAMPLING/EDIT opened or closed: `sampling.screenOpen` (SMP-008: scene switching blocked, MIDI remote selection ignored) and the input monitor (`routing.monitor`, MIX-050) follow it |
-| `sampling.record` | track | scene | | REC, or a pad hit: standby on that track (the ring is allocated on first use) |
+| `sampling.record` | track | scene | | REC: standby on that track (the ring is allocated on first use) |
 | `sampling.stop` | track | scene | | REC again: stop the take and keep it, or leave standby. Also sent when the screen closes during a take |
-| `sampling.drop` | track | scene | | the take's own pad again: the take is thrown away (standby or recording) and its part file deleted |
+| `sampling.drop` | track | scene | | the take is thrown away (standby or recording) and its part file deleted. DROP THE TAKE sends it |
 | `sampling.discard` | track | scene | | sent by the `sampling.discard` popup's DISCARD: the unsaved take is thrown away and the replaced sample comes back (SMP-010) |
 | `sampling.keep` | track | scene | | sent by the `sampling.discard` popup's SAVE…: the take (already written to `Recordings/`) stays on the track and is no longer unsaved |
-| `sampling.normalize` / `sampling.fadeIn` / `sampling.fadeOut` | track | scene | | EDIT: the selection (START … START + LENGTH) brought to full scale / faded in / out; the whole sample is written to `Recordings/` as a new file and the track plays it with its region kept (undoable) |
+| `sampling.normalize` / `sampling.fadeIn` / `sampling.fadeOut` | track | scene | | EDIT: the selection brought to full scale / faded in / out; the whole sample is written to `Recordings/` as a new file and the track plays it with its PLAYBACK region kept (undoable) |
 | `sampling.normalizeWhole` | track | scene | | Normalize every frame to a new copy and keep the track's region. |
-| `sampling.zeroSnap` | track | scene | | Move START, LOOP START and the selection end to nearby zero crossings. |
+| `sampling.zeroSnap` | track | scene | | SNAP ENDS TO ZERO: the selection's ends on the zero crossings nearest to them |
+| `sampling.silence` | track | scene | | EDIT: the selection at zero, its edges blended over up to 2 ms; a new file like `sampling.fadeIn` |
+| `sampling.toPad` | track | scene | pad | SELECTION TO PAD: the selection on track `pad`, sharing this sample (as `slice.toPad`) |
 | `sampling.trim` | track | scene | | Copy the selection to `Recordings/`, then assign it with rebased slice points and region locks as one undo step. |
 | `sampling.saveSelection.<name>` | track | scene | 1 = SAVE & REPLACE | SAVE SELECTION: the selection written to `Recordings/<name>.wav` (the name rides on the id: UiCommand carries no text); SAVE & REPLACE also loads it onto the track |
 | `sampling.set` | setting (`SamplingSetting`) | value | | a session value changed (SOURCE, REC THRESHOLD, REC LENGTH, REC QUANTIZE, live TRACK, REC LENGTH, LOOP AFTER REC, NUDGE, RETRO). These have no catalogue row; the session keeps them and mirrors them in `SamplingView::settings` |
@@ -28,13 +30,24 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `live.saveAll` | | | | LAST TAKE → SAVE ALL LIVE TAKES keeps every decoded unsaved live take still assigned to its track across all scenes. OPEN and CREATE NEW wait until every live take has been resolved. SAMPLING/EDIT keeps its own save and discard controls. |
 | `live.normalize` | | | | LAST TAKE → NORMALIZE writes a peak-normalized copy on a worker and assigns it to the take’s track, preserving its playback region. |
 
-SELECTION START and SELECTION END are written straight to the track's `playback.start`, `playback.loopStart` and
-`playback.length` through the ParamSource, as v1 did.
+`sampling.select` (a = track, b = start, c = end, frames) sets SELECTION START and SELECTION END. The selection is the
+screen's own state (`SamplingView::selection`), as on the stock unit: the whole sample when the screen opens or another
+sound is loaded, kept by an edit that keeps the length, not saved, and no edit of the project. What the pads play stays
+PLAYBACK's. It refuses frames outside the sample.
+
+`sampling.usePlayback` (a = track, b = scene): PAD PLAYS SELECTION, the track's `playback.start`, `playback.loopStart` and
+`playback.length` from the selection, one undo step.
+
+`sampling.bars` (a = track, b = thousandths) and `sampling.bpm` (a = track, b = hundredths): the selection's BAR and BPM. The
+one set last is held and the other follows the length. A file without a tempo starts with the guess TIME STRETCH makes,
+BAR held. Setting either writes the resulting source tempo (20–300 BPM) to this track in the project and enables
+tempo following. Moving START or END alone does not change playback. `sampling.autoBpm` (a = track) clears the override.
+File edits keep writing known tempo to the new file's `.dat` sidecar.
 
 ## Popups (by id; another lane draws them)
 
-- `sampling.editList`: the EDIT list (UID-781). BAR and BPM follow each other (REN-021); then SAVE SELECTION ›,
-  NORMALIZE ›, FADE IN › and FADE OUT ›, applied to the selected track's selection.
+- `sampling.editList`: the EDIT panel (UID-781, popups/SampleEditPanel): BAR and BPM, then the edits above, CHOP, SELECTION
+  TO PAD and SAVE SELECTION as keys. One tap runs an edit and closes the panel.
 - `sampling.saveSelection`: SAVE SELECTION (UID-780, SMP-009): `Save selection as:` with the proposed name, then
   CANCEL · SAVE & REPLACE (primary) · SAVE.
 - `sampling.discard`: `Unsaved recording`, `Discard the recording?`, CANCEL / DISCARD / SAVE… (UID-784). The screen's

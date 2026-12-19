@@ -69,6 +69,8 @@ TEST_CASE("stock disk: a mapped volume is tried first; a link off the disk is re
 
     StockDisk disk({g.diskRoot, {{"$Ext0", usb}}, true, 20000, 8});
     MigrationReport r;
+    StockDisk noUsb({g.diskRoot, {{"$Int0", g.diskRoot}}, true, 20000, 8});
+    CHECK_FALSE(noUsb.locate("$Ext0/%Smp/kick.wav", r));
     const auto k = disk.locate("$Ext0/%Smp/kick.wav", r);
     REQUIRE(k);
     CHECK(k->file == usb / "Samples" / "kick.wav");
@@ -77,6 +79,8 @@ TEST_CASE("stock disk: a mapped volume is tried first; a link off the disk is re
     REQUIRE(internal);
     CHECK(internal->file == g.diskRoot / "Samples" / "kick.wav");
 
+    std::filesystem::remove(usb / "Samples" / "kick.wav");
+    CHECK_FALSE(disk.locate("$Ext0/%Smp/kick.wav", r)); // missing on USB, never substitute the internal kick
     CHECK_FALSE(disk.locate("$Ext0/%Smp/link.wav", r));
     CHECK(reported(r, "link.wav", "a link that leaves the disk"));
     CHECK_FALSE(disk.locate("$Ext0/%Smp/nowhere/secret.wav", r)); // the name search does not follow links
@@ -112,6 +116,7 @@ TEST_CASE("stock disk: the disk root of a project file; sidecars that are not on
     CHECK(inferDiskRoot("/media/u/PIONEER DJ SAMPLER/Projects/a.prj") == fs::path("/media/u/PIONEER DJ SAMPLER"));
     CHECK(inferDiskRoot("/media/u/toraiz/Projects/sub/a.prj") == fs::path("/media/u/toraiz"));
     CHECK(inferDiskRoot("/home/u/backup/Projects/a.prj") == fs::path("/home/u/backup"));
+    CHECK(inferDiskRoot("/home/u/backup/Projects/set/A/a.prj") == fs::path("/home/u/backup"));
     CHECK(inferDiskRoot("/home/u/backup/System/data.rsm") == fs::path("/home/u/backup"));
     CHECK(inferDiskRoot("/home/u/a.prj") == fs::path("/home/u"));
 

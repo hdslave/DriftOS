@@ -138,6 +138,7 @@ void supplyFeeds(gui::EngineFeeds& feeds, const engine::UiFeed& feed) noexcept
     }
     gui::PlayheadSnapshot ph;
     ph.trackPosition = feed.position;
+    ph.auditionFrame = feed.auditionFrame;
     static_assert(gui::GrainMarks::kGrains == engine::voice::ResynthMarks::kGrains);
     for (std::size_t t = 0; t < ph.grains.size(); ++t)
     {

@@ -7,16 +7,15 @@
 //              must be held that long before its mode changes; a shorter press does nothing (own choice, PAD-007).
 //   PLAY       pad n plays track n; the selected track stays (stock: only TRACK mode's pads select; the selection
 //              also moves by the rotary, a tap on HOME, TRACK + pad at SILENT, and screens with pads of their own, such
-//              as SAMPLING/EDIT recording into the pad's track)
+//              as SCENE MANAGER's tabs)
 //   TRACK      pad n plays track n and selects it (the engine routes TRACK's notes as PLAY's)
 //   TRACK MODE (UTILITY › PADS, `pads.trackMode`, own; setSilentTrack) STANDARD: as above, TRACK is a mode key like
 //              the others and there is no TRACK + pad. SILENT, the three below:
-//   TRACK      (SILENT) pad n selects track n with no sound and no pad flash; the screen and the mode stay. A screen
-//              that takes the pads still gets them (SAMPLING/EDIT records: hold TRACK there to select). SHIFT + pad
-//              still pauses that track
-//   TRACK held (SILENT) pad n selects track n the same way from any mode, also on a screen that takes the pads; the
-//              screen stays (it follows the selection, as for any selection; a running take and a track device's XY
-//              PAD keep their track, and a plug-in page moves only to another PLUGIN track) and so does the pad mode.
+//   TRACK      (SILENT) pad n selects track n with no sound and no pad flash; the screen and the mode stay. A popup
+//              that takes the pads still gets them (TO PAD). SHIFT + pad still pauses that track
+//   TRACK held (SILENT) pad n selects track n the same way from any mode, also while a popup takes the pads; the
+//              screen stays (it follows the selection, as for any selection; a track device's XY PAD keeps its
+//              track, and a plug-in page moves only to another PLUGIN track) and so does the pad mode.
 //              SCENE MANAGER, which follows the pads, gets the press too (the shell notes the hit time there). A TRACK
 //              press with no other press during it is the mode key, on its release (IMMEDIATELY) or after the hold
 //              time (OVER 1sec); a pad later in that hold puts back the mode the press found, unless another mode key
@@ -25,6 +24,9 @@
 //   return     (SILENT) a temporary mode (MUTE, SLICE, SCALE) turned off, by its lit key or by SLICE ending on a note
 //              track, returns to the TRACK or PLAY it was entered from (the base), not always to PLAY; switching from
 //              one temporary mode to another keeps the base. The base lasts for the session only
+//   no TRACK   a screen without TRACK mode (kNoTrackMode: SAMPLING/EDIT, as on the stock unit) ends TRACK mode and a
+//              TRACK hold, and the TRACK key does nothing there: no TRACK mode, TRACK + pad or mute latch. PLAY, MUTE,
+//              SLICE and SCALE work as on any screen. TRACK mode stays off when the screen closes
 //   MUTE       pad n toggles track n's mute (the MIXER's track.mute, undoable)
 //   SLICE      the pads play the selected track's slices   SCALE  the selected track at the pad's degree
 //              (the engine's NoteRouter maps them: the surface only posts the pad and its velocity)
@@ -75,6 +77,9 @@ public:
     // pad also puts back the mode the TRACK press found when OVER 1sec has already switched it.
     void padWhileTrackHeld();
     void keyWhileTrackHeld() noexcept;
+    // The screen has no TRACK mode (kNoTrackMode: SAMPLING/EDIT): TRACK mode or a TRACK hold ends, and neither MUTE,
+    // SLICE or SCALE turned off later nor a solo gesture's end brings it back. The other modes stay.
+    void leaveTrack();
     void usedWhileHeld() noexcept { soloUsed_ = true; } // a chord used a pad while MUTE was held
     // Once per UI frame: the held mode key's hold time; the selection made elsewhere (rotary, HOME) to the engine.
     void tick(double nowMs);

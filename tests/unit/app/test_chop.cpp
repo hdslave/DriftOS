@@ -286,43 +286,115 @@ TEST_CASE("CHOP edits frame boundaries, exports processed marked slices and dete
     CHECK_FALSE(app::chop::exportSlices(recording.input, dest, options, progress));
 }
 
-TEST_CASE("CHOP waveform touch selects, splits, marks and nudges the same boundaries used for export", "[chop]")
+namespace
 {
-    Recording recording;
-    app::chop::Options options;
-    options.parts = 2;
-    app::chop::Progress progress;
-    auto generated = app::chop::planSlices(recording.input, options, progress, true);
-    REQUIRE(generated);
-    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
-    REQUIRE(plan->high.size() == 4000);
-    CHECK(plan->low.front() == 0.25f);
-    CHECK(plan->high.back() == 0.25f);
-    int details = -1;
-    auto view = app::chop::waveformPopup(plan, [] {}, [&](std::size_t i) { details = static_cast<int>(i); });
+// The waveform editor over a plan, driven by touch in canvas lpx (the plot: x 32 … 1248, its middle at y 270).
+struct Editor
+{
+    std::shared_ptr<app::chop::SlicePlan> plan;
+    std::unique_ptr<gui::PopupWidget> view;
+    gui::UiState ui;
     gui::FocusState focus;
-    const gui::TextMeasure measure;
-    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
-    gui::DrawList draw;
-    view->build(draw, ctx);
-    const auto touch = [&](int x, int y) {
-        return view->handle({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0,
-                             static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)}, ctx);
-    };
-    REQUIRE(touch(625, 200)); // select the second half on the 800-pixel display
-    REQUIRE(touch(350, 365)); // SPLIT
-    REQUIRE(touch(590, 200));
-    REQUIRE(plan->slices.size() == 3);
-    const auto inserted = plan->boundary(2);
-    CHECK(inserted > 4000);
-    REQUIRE(touch(450, 365)); // MARK the new right-hand slice
-    CHECK(plan->slices[2].marked);
-    REQUIRE(touch(172, 365)); // START
-    REQUIRE(view->handle({hal::ControlEvent::Kind::Turn, hal::Control::Selector, -1}, ctx));
-    CHECK(plan->boundary(2) == inserted - 1);
-    REQUIRE(touch(705, 365)); // EDIT that slice
-    CHECK(view->closed);
-    CHECK(details == 2);
+    gui::TextMeasure measure;
+    double now = 0;
+
+    Editor(const fs::path& file, int parts, app::chop::WaveformActions actions)
+    {
+        app::chop::Options options;
+        options.parts = parts;
+        app::chop::Progress progress;
+        auto generated = app::chop::planSlices(file, options, progress, true);
+        REQUIRE(generated);
+        plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
+        if (! actions.back)
+            actions.back = [] {};
+        view = app::chop::waveformPopup(plan, std::move(actions));
+        view->state = &ui;
+        draw();
+    }
+    gui::UiContext context() { return {gui::theme::palette(), measure, now, focus}; }
+    void draw()
+    {
+        gui::DrawList list;
+        auto ctx = context();
+        view->build(list, ctx);
+    }
+    void touch(std::int16_t phase, float x, float y = 270)
+    {
+        auto ctx = context();
+        REQUIRE(view->handle({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0,
+                              static_cast<std::int16_t>(std::lround(x / gui::touch::kToCanvas)),
+                              static_cast<std::int16_t>(std::lround(y / gui::touch::kToCanvas))}, ctx));
+    }
+    void tap(float x, float y = 270)
+    {
+        touch(gui::touch::kDown, x, y);
+        now += 50;
+        touch(gui::touch::kUp, x, y);
+        now += 1000; // never a double tap
+    }
+    void tool(int n) { tap(90 + 137.5f * static_cast<float>(n), 590); }
+    void turn(hal::Control knob, int detents)
+    {
+        auto ctx = context();
+        REQUIRE(view->handle({hal::ControlEvent::Kind::Turn, knob, static_cast<std::int16_t>(detents)}, ctx));
+    }
+    float xOf(std::int64_t frame) const
+    {
+        return 32.0f + static_cast<float>(static_cast<double>(frame) / static_cast<double>(plan->frames)) * 1216.0f;
+    }
+};
+enum EditorTool { kCut, kSplit, kMerge, kMark, kZero, kListen, kStop, kToPad, kEdit };
+} // namespace
+
+TEST_CASE("CHOP waveform touch selects, cuts, marks, merges and drags the boundaries used for export", "[chop]")
+{
+    Recording recording; // 8000 frames
+    int details = -1;
+    std::vector<std::size_t> heard, snapped;
+    app::chop::WaveformActions actions;
+    actions.edit = [&](std::size_t i) { details = static_cast<int>(i); };
+    actions.audition = [&](std::size_t i) { heard.push_back(i); };
+    Editor e(recording.input, 2, std::move(actions));
+    REQUIRE(e.plan->high.size() == 4000);
+    CHECK(e.plan->low.front() == 0.25f);
+    CHECK(e.plan->high.back() == 0.25f);
+    e.tap(e.xOf(6000)); // the second half
+    CHECK(heard == std::vector<std::size_t> {1});
+    e.tool(kCut);
+    e.tap(e.xOf(6000));
+    REQUIRE(e.plan->slices.size() == 3);
+    CHECK(std::abs(e.plan->boundary(2) - 6000) <= 10);
+    e.tap(e.xOf(2000)); // CUT stays lit: each tap cuts the slice under it
+    REQUIRE(e.plan->slices.size() == 4);
+    CHECK(std::abs(e.plan->boundary(1) - 2000) <= 10);
+    e.tool(kCut);
+    e.tool(kMark); // the new slice, right of the cut
+    CHECK(e.plan->slices[1].marked);
+    e.tool(kMerge);
+    REQUIRE(e.plan->slices.size() == 3);
+    CHECK(e.plan->boundary(1) == 4000);
+
+    // A tap on a line, drifting as the panel does, moves nothing; a drag moves the line with the finger.
+    e.touch(gui::touch::kDown, e.xOf(4000) + 8);
+    e.now += 30;
+    e.touch(gui::touch::kDrag, e.xOf(4000) + 30);
+    e.now += 30;
+    e.touch(gui::touch::kUp, e.xOf(4000) + 30);
+    CHECK(e.plan->boundary(1) == 4000);
+    e.now += 1000;
+    e.touch(gui::touch::kDown, e.xOf(4000));
+    e.touch(gui::touch::kDrag, e.xOf(4500));
+    e.touch(gui::touch::kUp, e.xOf(4500));
+    CHECK(std::abs(e.plan->boundary(1) - 4500) <= 15);
+    e.touch(gui::touch::kDown, e.xOf(8000)); // the end is a line too
+    e.touch(gui::touch::kDrag, e.xOf(7000));
+    e.touch(gui::touch::kUp, e.xOf(7000));
+    CHECK(std::abs(e.plan->end - 7000) <= 15);
+    e.tap(e.xOf(5000));
+    e.tool(kEdit);
+    CHECK(e.view->closed);
+    CHECK(details == 1);
 }
 
 TEST_CASE("CHOP mono normalization measures the stereo fold-down", "[chop]")
@@ -399,14 +471,13 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     REQUIRE(wait([&] { return displayed("WAVEFORM"); }));
     REQUIRE(shell.textKey(gui::TextKey::Return));
     REQUIRE(displayed("CHOP WAVEFORM"));
-    REQUIRE(displayed("AUDITION"));
-    const auto audition = [&] {
-        shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 613, 333}, ++now);
+    const auto audition = [&] { // LISTEN
+        shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 486, 369}, ++now);
     };
     audition();
     REQUIRE(wait([&] { host.router().frame(++now); return auditions == 1; }));
     CHECK(heardFrames == 500);
-    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 707, 333}, ++now);
+    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 572, 369}, ++now); // STOP
     CHECK(heardFrames == 0);
     const int originalTrack = shell.state().selectedTrack;
     host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad2, 100}, ++now);
@@ -421,7 +492,7 @@ TEST_CASE("CHOP opens the waveform from the browser and exports the marked slice
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Pad2}, ++now);
     CHECK(shell.state().selectedTrack == originalTrack);
     REQUIRE(displayed("EXPORT MARKED"));
-    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 2}, ++now);
+    shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 3}, ++now);
     REQUIRE(shell.textKey(gui::TextKey::Return));
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
     // The WAV can already be published while the UI still owns the cancellable progress popup.
@@ -553,7 +624,9 @@ TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past
     for (int i = 0; i < 21; ++i)
         plan->slices.push_back({i});
     std::vector<std::size_t> heard;
-    auto view = app::chop::waveformPopup(plan, [] {}, [](std::size_t) {}, [&](std::size_t n) { heard.push_back(n); });
+    app::chop::WaveformActions actions;
+    actions.audition = [&](std::size_t n) { heard.push_back(n); };
+    auto view = app::chop::waveformPopup(plan, actions);
     gui::FocusState focus;
     gui::TextMeasure measure;
     gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
@@ -562,7 +635,7 @@ TEST_CASE("CHOP pad area reaches the last window and cannot address a slice past
     REQUIRE(view->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad1, 95}, ctx));
     CHECK(heard == std::vector<std::size_t> {20, 5});
     plan->slices.resize(2);
-    auto shortView = app::chop::waveformPopup(plan, [] {}, [](std::size_t) {}, [&](std::size_t n) { heard.push_back(n); });
+    auto shortView = app::chop::waveformPopup(plan, actions);
     CHECK(shortView->handle({hal::ControlEvent::Kind::Press, hal::Control::Pad3, 95}, ctx));
     CHECK(heard.size() == 2);
 }
@@ -609,7 +682,7 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     turn(1); push(); turn(-30); push(); // source is 30 BPM slower than the project
     turn(8); push();
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
-    turn(3); push(); // first slice (after WAVEFORM, EXPORT ALL, AUTO SLICE)
+    turn(4); push(); // first slice (after WAVEFORM, CHOP IN PLACE, EXPORT ALL, AUTO SLICE)
     REQUIRE(visible("EDIT SLICE"));
     turn(4); push(); // PROCESS TARGET: THIS SLICE -> ALL (nothing marked)
     turn(6); push(); // REVERSE
@@ -622,11 +695,12 @@ TEST_CASE("CHOP applies reverse, pitch and project tempo to all slices from the 
     turn(12); // the refreshed editor opens at its first row
     REQUIRE(visible("TRIM SILENCE   ON"));
     back();
-    turn(1); push(); // EXPORT ALL
+    turn(2); push(); // EXPORT ALL
     const auto dir = document.projectsDir().parent_path() / "Samples" / "Take chops";
     REQUIRE(wait([&] { host.router().frame(++now); return fs::exists(dir / "Take 002.wav"); }));
     app::chop::Options options;
     options.parts = 2;
+    options.zeroSnap = true; // ZERO SNAP starts ON
     app::chop::Progress progress;
     auto plan = app::chop::planSlices(recording.input, options, progress);
     REQUIRE(plan);
@@ -950,14 +1024,14 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     turn(10); push(); turn(1); push();  // AFTER EXPORT: LOAD TO TRACK
     turn(-1); push();                   // EDIT SLICES
     REQUIRE(wait([&] { return visible("WAVEFORM"); }));
-    turn(3); push();                    // first slice (after WAVEFORM, EXPORT ALL, AUTO SLICE)
+    turn(4); push();                    // first slice (after WAVEFORM, CHOP IN PLACE, EXPORT ALL, AUTO SLICE)
     REQUIRE(visible("EDIT SLICE"));
     turn(4); push();                    // PROCESS TARGET: ALL
     turn(12); push();                   // TRIM SILENCE for every slice
     turn(12);
     REQUIRE(visible("TRIM SILENCE   ON"));
     back();
-    turn(1); push();                    // EXPORT ALL
+    turn(2); push();                    // EXPORT ALL
     REQUIRE(visible("LOAD TO TRACK"));
     turn(1); push();                    // confirm
     REQUIRE(wait([&] { return ! document.bus().project().samples.empty(); }));
@@ -974,83 +1048,179 @@ TEST_CASE("CHOP loads a 48 kHz chain whose trimmed silent slices are shorter tha
     CHECK(document.bus().project().scenes[0].tracks[3].playback.sample.empty());
 }
 
-TEST_CASE("CHOP waveform knobs move slice 1's start and a touch on a line holds it without moving it", "[chop]")
+TEST_CASE("CHOP waveform knobs move slice 1's start, which the export keeps", "[chop]")
 {
     Recording recording; // 8000 frames at 8000 Hz
-    app::chop::Options options;
-    options.parts = 4;
-    app::chop::Progress progress;
-    auto generated = app::chop::planSlices(recording.input, options, progress, true);
-    REQUIRE(generated);
-    auto plan = std::make_shared<app::chop::SlicePlan>(std::move(generated.value()));
-    REQUIRE(plan->boundary(1) == 2000);
-    auto view = app::chop::waveformPopup(plan, [] {}, [](std::size_t) {});
-    gui::UiState ui;
-    view->state = &ui;
-    gui::FocusState focus;
-    const gui::TextMeasure measure;
-    gui::UiContext ctx {gui::theme::palette(), measure, 0, focus};
-    gui::DrawList draw;
-    view->build(draw, ctx);
-    const auto turn = [&](hal::Control knob, int detents) {
-        return view->handle({hal::ControlEvent::Kind::Turn, knob, static_cast<std::int16_t>(detents)}, ctx);
-    };
+    Editor e(recording.input, 4, {});
+    auto& plan = *e.plan;
+    REQUIRE(plan.boundary(1) == 2000);
     // Knob 3 START / 4 END move the selected slice's lines: a detent is the visible span / 128 (8000 / 128 = 62
     // frames at 1x), SHIFT one frame, and a line stops at the file start or a frame short of its neighbour.
-    REQUIRE(turn(hal::Control::Knob3, 2));
-    CHECK(plan->boundary(0) == 124);
-    ui.shift = true;
-    REQUIRE(turn(hal::Control::Knob3, -7));
-    CHECK(plan->boundary(0) == 117);
-    ui.shift = false;
-    REQUIRE(turn(hal::Control::Knob3, -9));
-    CHECK(plan->boundary(0) == 0);
-    REQUIRE(turn(hal::Control::Knob3, 99));
-    CHECK(plan->boundary(0) == 1999);
-    REQUIRE(turn(hal::Control::Knob3, -99));
-    CHECK(plan->boundary(0) == 0);
-    REQUIRE(turn(hal::Control::Knob4, -3));
-    CHECK(plan->boundary(1) == 2000 - 3 * 62);
-    REQUIRE(turn(hal::Control::Knob1, 1)); // the second slice
-    REQUIRE(turn(hal::Control::Knob3, 1));
-    CHECK(plan->boundary(1) == 2000 - 2 * 62);
+    e.turn(hal::Control::Knob3, 2);
+    CHECK(plan.boundary(0) == 124);
+    e.ui.shift = true;
+    e.turn(hal::Control::Knob3, -7);
+    CHECK(plan.boundary(0) == 117);
+    e.ui.shift = false;
+    e.turn(hal::Control::Knob3, -9);
+    CHECK(plan.boundary(0) == 0);
+    e.turn(hal::Control::Knob3, 99);
+    CHECK(plan.boundary(0) == 1999);
+    e.turn(hal::Control::Knob3, -99);
+    CHECK(plan.boundary(0) == 0);
+    e.turn(hal::Control::Knob4, -3);
+    CHECK(plan.boundary(1) == 2000 - 3 * 62);
+    e.turn(hal::Control::Knob1, 1); // the second slice
+    e.turn(hal::Control::Knob3, 1);
+    CHECK(plan.boundary(1) == 2000 - 2 * 62);
     // The frames before a moved slice 1 start are in no slice: slice 1 exports from it.
-    ui.shift = true;
-    REQUIRE(turn(hal::Control::Knob1, -1));
-    REQUIRE(turn(hal::Control::Knob3, 300));
-    ui.shift = false;
-    REQUIRE(plan->boundary(0) == 300);
-    options.edited = plan;
+    e.turn(hal::Control::Knob1, -1);
+    e.ui.shift = true;
+    e.turn(hal::Control::Knob3, 300);
+    e.ui.shift = false;
+    REQUIRE(plan.boundary(0) == 300);
+    app::chop::Options options;
+    app::chop::Progress progress;
+    options.edited = e.plan;
     options.onlySlice = 0;
     auto written = app::chop::exportSlices(recording.input, recording.directory / "Samples", options, progress);
     REQUIRE(written);
     services::library::DecodeReport report;
     REQUIRE(services::library::Decoder::decode(written->folder / "Take 001.wav", 8000, report));
-    CHECK(report.source.frames == plan->boundary(1) - 300);
+    CHECK(report.source.frames == plan.boundary(1) - 300);
+}
 
-    // START: a touch within reach of the selected slice's start takes hold of the line where it is; only the drag
-    // moves it, by the finger's travel. A touch away from the line still places it there.
-    const auto touch = [&](std::int16_t phase, int x, int y = 200) {
-        return view->handle({hal::ControlEvent::Kind::Touch, hal::Control::Screen, phase, 0, 0,
-                             static_cast<std::int16_t>(x), static_cast<std::int16_t>(y)}, ctx);
+TEST_CASE("CHOP finds the zero crossing beside a line in the file, for PCM and compressed audio", "[chop][zero]")
+{
+    Recording recording;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 8000, 2, platform::shared::WavSampleFormat::Pcm24));
+    std::vector<float> input(16000);
+    for (std::size_t i = 0; i < 8000; ++i)
+        input[2 * i] = input[2 * i + 1] = i / 50 % 2 == 0 ? 0.4f : -0.4f; // a crossing at every multiple of 50
+    REQUIRE(wav.write(input));
+    REQUIRE(wav.close());
+    app::chop::Options options;
+    options.parts = 2;
+    app::chop::Progress progress;
+    auto plan = app::chop::planSlices(recording.input, options, progress);
+    REQUIRE(plan);
+    const auto source = plan->sourceOnly();
+    CHECK(source.slices.empty());
+    const auto at = [&](std::int64_t frame, std::int64_t lo, std::int64_t hi, int direction = 0) {
+        auto found = app::chop::zeroFrame(source, frame, direction, lo, hi, progress);
+        REQUIRE(found);
+        return found.value();
     };
-    // The plot spans canvas x 88 … 1192 (the 800-pixel display × 1.6) over the whole file at 1x.
-    const auto displayX = [](std::int64_t frame) {
-        return static_cast<int>(std::lround((88.0 + static_cast<double>(frame) / 8000.0 * 1104.0) /
-                                            static_cast<double>(gui::touch::kToCanvas)));
+    CHECK(at(1010, 0, 8000) == 1000);
+    CHECK(at(1040, 0, 8000) == 1050);
+    CHECK(at(1050, 0, 8000) == 1050);
+    CHECK(at(1040, 0, 1045) == 1000); // between its neighbours
+    CHECK(at(1040, 1010, 1045) == 1040);
+    CHECK(at(8000, 1, 8000) == 8000); // the file's end stays
+    CHECK(at(1010, 0, 8000, 1) == 1050); // a turn goes on, not back
+    CHECK(at(1040, 0, 8000, -1) == 1000);
+    CHECK(at(1010, 0, 1040, 1) == 1010); // none before the neighbour
+    std::ofstream(recording.input, std::ios::binary | std::ios::app) << "more";
+    CHECK_FALSE(app::chop::zeroFrame(source, 1040, 0, 0, 8000, progress)); // another file by now
+}
+
+TEST_CASE("CHOP in place, ZERO SNAP and TO PAD put a file's cuts on tracks without leaving the editor", "[chop][place]")
+{
+    Recording recording;
+    platform::shared::WavWriter wav;
+    REQUIRE(wav.open(recording.input.string(), 44100, 1, platform::shared::WavSampleFormat::Pcm16));
+    std::vector<float> input(44100);
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = i / 100 % 2 == 0 ? 0.4f : -0.4f; // a crossing at every multiple of 100
+    REQUIRE(wav.write(input));
+    REQUIRE(wav.close());
+    app::Document document({.dataDir = recording.directory, .resume = false, .autosave = false});
+    app::SampleHost samples(base::threads::ThreadMap {}, recording.directory, [&] { return document.bundle(); });
+    app::AppContext context;
+    context.document = &document;
+    context.samples = &samples;
+    app::GuiHost host(document.bus(), nullptr, "", {}, context);
+    auto& shell = host.shell();
+    shell.state().reduceMotion = true;
+    shell.state().selectedTrack = 3;
+    double now = 0;
+    const auto turn = [&](int n) {
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, static_cast<std::int16_t>(n)}, ++now);
     };
-    REQUIRE(turn(hal::Control::Knob1, 1)); // the second slice again
-    REQUIRE(touch(gui::touch::kDown, 172, 365)); // START
-    REQUIRE(touch(gui::touch::kUp, 172, 365));
-    const auto line = plan->boundary(1);
-    REQUIRE(touch(gui::touch::kDown, displayX(line) + 3)); // ≈ 35 frames beside the line
-    CHECK(plan->boundary(1) == line);
-    REQUIRE(touch(gui::touch::kDrag, displayX(line) + 13)); // 10 display px further
-    CHECK(std::abs(plan->boundary(1) - (line + 116)) <= 2);
-    REQUIRE(touch(gui::touch::kUp, displayX(line) + 13));
-    REQUIRE(touch(gui::touch::kDown, displayX(2840)));
-    CHECK(std::abs(plan->boundary(1) - 2840) <= 4);
-    REQUIRE(touch(gui::touch::kUp, displayX(2840)));
+    const auto push = [&] { shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::SelectorPush}, ++now); };
+    const auto visible = [&](std::string_view label) {
+        gui::DrawList draw;
+        host.router().frame(++now);
+        samples.frame();
+        shell.frame(draw, now);
+        return std::ranges::any_of(draw.commands(), [&](const auto& cmd) {
+            return cmd.op == gui::DrawCmd::Op::Text && draw.textOf(cmd) == label;
+        });
+    };
+    const auto wait = [&](auto ready) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (! ready() && std::chrono::steady_clock::now() < until)
+        {
+            host.router().frame(++now);
+            samples.frame();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return ready();
+    };
+    const auto& tracks = document.bus().project().scenes[0].tracks;
+    REQUIRE(host.context().openChopAt(recording.input, {0.0, 0.25, 0.5}));
+    REQUIRE(wait([&] { return visible("WAVEFORM"); }));
+    push();
+    REQUIRE(visible("CHOP WAVEFORM"));
+    // Knob 1 to slice 2 (11025 frames in), knob 3 one coarse detent up: 344 frames on, then the crossing beside it.
+    host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob1, 1}, ++now);
+    host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, ++now);
+    REQUIRE(wait([&] { return visible("SLICE 2 / 3     0.259 - 0.500 s     PADS 1-3"); })); // 11400 / 44100
+    // Zoomed in, a detent is finer than the crossings are apart (100 frames): every one still moves on to the next.
+    const auto label = [](std::int64_t start) {
+        char text[96];
+        std::snprintf(text, sizeof text, "SLICE 2 / 3     %.3f - 0.500 s     PADS 1-3", static_cast<double>(start) / 44100.0);
+        return std::string(text);
+    };
+    for (int i = 0; i < 6; ++i)
+        shell.dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Selector, 1}, ++now); // × 8: 43 frames a detent
+    for (int i = 1; i <= 3; ++i)
+    {
+        host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, 1}, ++now);
+        REQUIRE(wait([&] { return visible(label(11400 + 100 * i)); }));
+    }
+    host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, -1}, ++now);
+    REQUIRE(wait([&] { return visible(label(11600)); }));
+    for (int i = 0; i < 2; ++i)
+    {
+        host.control({hal::ControlEvent::Kind::Turn, hal::Control::Knob3, -1}, ++now);
+        REQUIRE(wait([&] { return visible(label(11500 - 100 * i)); }));
+    }
+    // TO PAD, then hit pad 7: the slice is a file of its own there, the editor still open.
+    shell.dispatch({hal::ControlEvent::Kind::Touch, hal::Control::Screen, gui::touch::kDown, 0, 0, 658, 369}, ++now);
+    REQUIRE(visible("SLICE 2 TO PAD"));
+    host.control({hal::ControlEvent::Kind::Press, hal::Control::Pad7, 100}, ++now);
+    REQUIRE(wait([&] { return ! tracks[6].playback.sample.empty(); }));
+    CHECK(tracks[6].playback.length == 22050 - 11400);
+    CHECK(visible("CHOP WAVEFORM"));
+    shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
+    REQUIRE(visible("CHOP IN PLACE ON TRACK 3"));
+    turn(1); push();
+    turn(1); push(); // confirm
+    REQUIRE(wait([&] { return ! tracks[2].playback.sample.empty(); }));
+    CHECK(tracks[2].playback.length == 44100); // the file itself, no chain
+    const auto* ref = document.bus().project().sample(tracks[2].playback.sample);
+    REQUIRE(ref != nullptr);
+    CHECK(ref->path.ends_with("Take.wav"));
+    const auto grid = domain::slice::slicePoints(tracks[2].slices, 44100);
+    REQUIRE(grid.count == 3);
+    CHECK(grid.start(0) == 0);
+    CHECK(grid.start(1) == 11400);
+    CHECK(grid.start(2) == 22050);
+    REQUIRE(document.bus().undo());
+    CHECK(tracks[2].playback.sample.empty());
+    CHECK_FALSE(tracks[6].playback.sample.empty());
 }
 
 TEST_CASE("CHOP AUTO SLICE cuts only between a kept first start and end", "[chop]")
@@ -1130,7 +1300,7 @@ TEST_CASE("CHOP AUTO SLICE in the slice editor keeps a moved slice 1 start", "[c
     host.control({hal::ControlEvent::Kind::Release, hal::Control::Shift}, ++now);
     shell.dispatch({hal::ControlEvent::Kind::Press, hal::Control::Back}, ++now);
     REQUIRE(visible(first(37, 2000)));
-    turn(2); push(); // AUTO SLICE (after WAVEFORM, EXPORT ALL)
+    turn(3); push(); // AUTO SLICE (after WAVEFORM, CHOP IN PLACE, EXPORT ALL)
     REQUIRE(visible("AUTO SLICE"));
     turn(1); push(); // confirm
     // EQUAL 4 again over [37, 8000): 7963 frames, the first cut at 37 + 1990.

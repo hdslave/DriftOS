@@ -1,6 +1,7 @@
 #include "app/views/system/Chop.h"
 
 #include "app/views/system/ChopStretch.h"
+#include "base/ZeroCrossing.h"
 #include "base/os/File.h"
 #include "model/SliceTable.h"
 #include "platform/shared/audio/WavWriter.h"
@@ -221,7 +222,7 @@ base::Result<void> snapCuts(lib::ByteSource& source, const lib::AudioFileInfo& i
     Reader reader(source, info);
     if (auto opened = reader.open(); ! opened)
         return opened.error();
-    const auto window = static_cast<Frame>(std::llround(info.sampleRate * 0.005));
+    const auto window = base::zero::frames(base::zero::kNearMs, info.sampleRate);
     // Non-overlapping search windows let compressed audio use the same single sequential pass as PCM.
     Frame previous = cuts.front();
     for (std::size_t i = 1; i + 1 < cuts.size(); ++i)
@@ -524,6 +525,26 @@ bool SlicePlan::mergePrevious(std::size_t i)
     return true;
 }
 
+SlicePlan SlicePlan::sourceOnly() const
+{
+    SlicePlan out;
+    out.source = source;
+    out.modified = modified;
+    out.bytes = bytes;
+    out.rate = rate;
+    out.frames = frames;
+    out.end = end;
+    return out;
+}
+
+bool SlicePlan::processed() const
+{
+    return std::any_of(slices.begin(), slices.end(), [](const Slice& s) {
+        return s.mono || s.reverse || s.trimSilence || s.semitones != 0 || s.durationRatio != 1.0 || s.gainDb != 0 ||
+               s.fadeInMs != 0 || s.fadeOutMs != 0;
+    });
+}
+
 base::Result<SlicePlan> planSlices(const fs::path& input, const Options& opts, Progress& progress, bool overview)
 {
     if (progress.cancelled.load(std::memory_order_relaxed))
@@ -786,6 +807,41 @@ base::Result<lib::SampleBufferPtr> auditionSlice(const SlicePlan& plan, std::siz
     if (! matchesSource(plan, plan.source, *source.value(), info.value()))
         return Result::failure("The source changed during audition. Reopen CHOP.");
     return buffer;
+}
+
+base::Result<Frame> zeroFrame(const SlicePlan& plan, Frame frame, int direction, Frame lo, Frame hi, Progress& progress)
+{
+    using Result = base::Result<Frame>;
+    auto source = lib::FileSource::open(plan.source);
+    if (! source)
+        return source.error();
+    auto info = audioInfo(*source.value());
+    if (! info)
+        return info.error();
+    if (! matchesSource(plan, plan.source, *source.value(), info.value()))
+        return Result::failure("The source changed. Reopen CHOP.");
+    const Frame window = base::zero::frames(direction == 0 ? base::zero::kNearMs : base::zero::kNextMs, info->sampleRate);
+    lo = std::max({lo, direction > 0 ? frame : frame - window, Frame {0}});
+    hi = std::min({hi, direction < 0 ? frame : frame + window, info->frames - 1});
+    if (hi <= lo || frame < lo || frame > hi)
+        return frame;
+    const Frame from = std::max<Frame>(0, lo - 1); // the frame before tells whether `lo` is a crossing
+    std::vector<float> sum(static_cast<std::size_t>(hi + 1 - from));
+    Reader reader(*source.value(), info.value());
+    if (auto opened = reader.open(); ! opened)
+        return opened.error();
+    auto read = reader.visit(from, hi + 1, progress, [&](Frame at, int n, const float* l, const float* r) {
+        for (int j = 0; j < n; ++j)
+            sum[static_cast<std::size_t>(at + j - from)] = l[j] + (info->channels == 2 ? r[j] : 0.0f);
+        return true;
+    });
+    if (! read)
+        return read.error();
+    const auto valueAt = [&](std::int64_t i) { return sum[static_cast<std::size_t>(i)]; };
+    const auto count = static_cast<Frame>(sum.size());
+    const Frame found = from + (direction == 0 ? base::zero::nearest(count, frame - from, window, valueAt)
+                                               : base::zero::next(count, frame - from, direction > 0, window, valueAt));
+    return found >= lo && found <= hi ? found : frame;
 }
 
 base::Result<fs::path> normalizeCopy(const fs::path& input, Progress& progress)

@@ -115,11 +115,14 @@ TEST_CASE("projects: the stock files of a USB stick are its .prj and its .tpkg p
                           disk / "System" / "data.rsm", disk / "Projects" / "Set.tpkg", disk / "Projects" / "._Set.tpkg",
                           disk / "Projects" / "notes.txt", disk / "Samples" / "stray.prj"})
         REQUIRE(base::os::writeFileSynced(p.string(), none));
+    const auto backup = root / "TORAIZ" / "Projects" / "Sets";
+    std::filesystem::create_directories(backup);
+    REQUIRE(base::os::writeFileSynced((backup / "Solo.TPKG").string(), none));
     const auto files = domain::projects::stockFiles(root);
     std::vector<std::string> names;
     for (const auto& f : files)
         names.push_back(f.name + (f.package ? " (package)" : ""));
-    CHECK(names == std::vector<std::string> {"A", "B", "Set (package)"});
+    CHECK(names == std::vector<std::string> {"A", "B", "Set (package)", "Solo (package)"});
     std::filesystem::remove_all(root);
 }
 

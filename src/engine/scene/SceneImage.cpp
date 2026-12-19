@@ -85,6 +85,7 @@ TrackImage trackImageOf(const model::Track& t, bool stockEnvelopeTiming, double 
     p.pitchCents = static_cast<float>(t.playback.pitchCents);
     p.bypass = t.playback.bypass;
     p.stretch = t.playback.stretch;
+    voice::setField(p, voice::PlaybackField::SourceBpm, static_cast<float>(t.playback.sourceBpm));
     for (int k = 0; k < voice::kGrainKnobs; ++k) // through setField: the knob's range
         voice::setField(p, static_cast<voice::PlaybackField>(static_cast<int>(voice::PlaybackField::GrainJitter) + k),
                         static_cast<float>(t.playback.grain[static_cast<std::size_t>(k)]));

@@ -49,6 +49,7 @@ struct PlaybackParams // [scene][track] block, ParamChange target
 {
     Region region {};
     float pitchCents = 0.0f;
+    float sourceBpm = 0.0f;
     bool bypass = false;                       // PLY-044: silent, settings kept
     StretchMode stretch = StretchMode::Off;    // TIME STRETCH: OFF / RESAMPLE / MASTER TEMPO / GRAIN / WAVE
     std::array<float, kGrainKnobs> grain {0.0f, 32.0f, 40.0f, 80.0f, 0.0f, 0.0f}; // GRAIN knobs (model::Playback)
@@ -79,6 +80,7 @@ enum class PlaybackField : std::uint8_t
     WaveMorph,
     WaveDetune,
     WaveTone,
+    SourceBpm,
     Count // not a playback parameter
 };
 

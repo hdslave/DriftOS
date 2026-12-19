@@ -26,10 +26,11 @@ enum class Destination : std::uint8_t
 enum Capture : std::uint32_t
 {
     kCaptureNone = 0,
-    kCapturePads = 1u << 0,  // pads: the screen's (SAMPLING/EDIT; a popup's, CHOP WAVEFORM)
+    kCapturePads = 1u << 0,  // pads: the popup's (CHOP on a file, TO PAD)
     kCaptureSteps = 1u << 1, // step keys: the screen's step editor (SEQUENCE)
     kCaptureRec = 1u << 3,   // REC: the sampler's (SAMPLING/EDIT, LIVE SAMPLING)
     kSharePads = 1u << 4,    // the screen sees the pads too; the surface still plays them (SCENE MANAGER's track tab)
+    kNoTrackMode = 1u << 5,  // TRACK mode ends here and the TRACK key does nothing (SAMPLING/EDIT, as on the stock unit)
 };
 
 class ShellPort

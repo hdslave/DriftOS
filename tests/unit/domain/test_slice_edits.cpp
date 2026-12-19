@@ -75,8 +75,6 @@ TEST_CASE("domain: slice points of a grid with moved and added points", "[domain
     CHECK(sl::areaCount(16) == 1);
     CHECK(sl::areaCount(33) == 3);
     CHECK(sl::clampArea(5, 33) == 2);
-    CHECK(sl::addFrame(s, 0, 100, 1000) == 100); // the playhead inside slice 1
-    CHECK(sl::addFrame(s, 0, -1, 1000) == 150);  // else its mid-point
 }
 
 TEST_CASE("domain: SET SLICE edits are undoable and keep slices non-empty", "[domain][slice]")
@@ -91,7 +89,8 @@ TEST_CASE("domain: SET SLICE edits are undoable and keep slices non-empty", "[do
     REQUIRE(pts.count == 17);
     CHECK(pts.start(1) == 500);
     CHECK(sl::canDelete(slices(bus, 1, 3), 1, kFrames));
-    CHECK_FALSE(sl::canDelete(slices(bus, 1, 3), 2, kFrames)); // a grid point
+    CHECK(sl::canDelete(slices(bus, 1, 3), 2, kFrames)); // a grid point too
+    CHECK_FALSE(sl::canDelete(slices(bus, 1, 3), 0, kFrames));
 
     // Moving grid point 2 (at 1000) past its neighbour clamps it just before slice 3's start.
     CHECK(sl::movePoint(bus, 1, 3, 2, 99999, kFrames));
@@ -156,7 +155,7 @@ TEST_CASE("domain: an imported slice area positions the pads one slice at a time
     CHECK(slices(bus, 0, 0).padOffset == 1);
 }
 
-TEST_CASE("domain: a coarse slice move lands on the nearest zero crossing within the window", "[domain][slice]")
+TEST_CASE("domain: the zero crossing nearest to a frame within the window", "[domain][slice]")
 {
     constexpr std::int64_t kFrames = 2000;
     std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> buf(dsp::allocateSampleBuffer(kFrames, 1, 48000.0));
@@ -167,11 +166,6 @@ TEST_CASE("domain: a coarse slice move lands on the nearest zero crossing within
     CHECK(sl::windowFrames(*buf) == 240);
     CHECK(sl::nearestZeroCrossing(*buf, 1000, 240) == 1010);
     CHECK(sl::nearestZeroCrossing(*buf, 1000, 5) == 1000); // none in the window
-
-    edit::CommandBus bus;
-    slices(bus, 0, 0).gridCount = 2; // points 0 and 1000
-    CHECK(sl::movePoint(bus, 0, 0, 1, 990, kFrames, buf.get()));
-    CHECK(sl::slicePoints(slices(bus, 0, 0), kFrames).start(1) == 1010);
 }
 
 TEST_CASE("domain: slice 1's start moves; the table plays slice 1 from it and GRID SLICE keeps it", "[domain][slice][slice1]")
@@ -255,4 +249,99 @@ TEST_CASE("domain: slice colours follow cuts through add, delete, undo and reset
     bus.setGuard([](const edit::Command&) { return true; });
     CHECK_FALSE(sl::setSliceColour(bus, 0, 0, 2, 7, frames));
     CHECK(s.colours.empty());
+}
+
+TEST_CASE("domain: cuts and merges keep the pattern's slice steps on the audio they played", "[domain][slice][chop]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 1600;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 4; // 0, 400, 800, 1200
+    const auto lockAt = [&](int step, double slice) {
+        const edit::StepAt at {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, step};
+        REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(at, model::LockSlot::Slice, edit::SetStepLock::Lock {slice})));
+    };
+    lockAt(0, 0);
+    lockAt(1, 1);
+    lockAt(2, 3);
+    const auto sliceOf = [&](int step) {
+        for (const auto& lock : bus.project().scenes[0].patterns[0].locks)
+            if (lock.step == step && lock.slot == model::LockSlot::Slice)
+                return lock.value;
+        return -1.0;
+    };
+    const auto before = s;
+    REQUIRE(sl::addPoint(bus, 0, 0, 500, frames)); // inside slice 2: 3 and 4 become 4 and 5
+    CHECK(sliceOf(0) == 0);
+    CHECK(sliceOf(1) == 1);
+    CHECK(sliceOf(2) == 4);
+    REQUIRE(bus.undo()); // one step for the cut and the locks
+    CHECK(s == before);
+    CHECK(sliceOf(2) == 3);
+
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 3, 7, frames));
+    REQUIRE(sl::deletePoint(bus, 0, 0, 1, frames)); // a grid point: slice 2 joins slice 1
+    const auto pts = sl::slicePoints(s, frames);
+    REQUIRE(pts.count == 3);
+    CHECK(pts.start(0) == 0);
+    CHECK(pts.start(1) == 800);
+    CHECK(pts.start(2) == 1200);
+    CHECK(sl::colourOverride(s, 2) == 7); // the colour stays on its cut
+    CHECK(sliceOf(1) == 0); // it played slice 2, now part of slice 1
+    CHECK(sliceOf(2) == 2);
+    REQUIRE(bus.undo());
+    CHECK(sl::slicePoints(s, frames).count == 4);
+    CHECK(sliceOf(1) == 1);
+    CHECK_FALSE(sl::deletePoint(bus, 0, 0, 0, frames));
+}
+
+TEST_CASE("domain: every cut snaps to its own zero crossing in one undo step", "[domain][slice][chop]")
+{
+    constexpr std::int64_t kFrames = 4000;
+    std::unique_ptr<dsp::SampleBuffer, dsp::SampleBufferDeleter> buf(dsp::allocateSampleBuffer(kFrames, 1, 48000.0));
+    REQUIRE(buf);
+    float* x = dsp::writableChannel(buf.get(), 0);
+    for (std::int64_t i = 0; i < kFrames; ++i)
+        x[i] = i / 130 % 2 == 0 ? 0.5f : -0.5f; // crossings at every multiple of 130
+    edit::CommandBus bus;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 4; // 0, 1000, 2000, 3000
+    REQUIRE(sl::addPoint(bus, 0, 0, 1040, kFrames)); // its crossing, 1040, is also the nearest one to 1000
+    REQUIRE(sl::movePoint(bus, 0, 0, 4, 3100, kFrames)); // snaps forward, to 3120
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 4, 9, kFrames));
+    const edit::StepAt step {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 3};
+    REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(step, model::LockSlot::Slice, edit::SetStepLock::Lock {4.0})));
+    REQUIRE(sl::snapToZero(bus, 0, 0, *buf));
+    CHECK(bus.project().scenes[0].patterns[0].locks[0].value == 4.0); // the same slice, its cut a little later
+    CHECK(sl::colourOverride(s, 4) == 9);
+    const auto pts = sl::slicePoints(s, kFrames);
+    REQUIRE(pts.count == 5);
+    CHECK(pts.start(0) == 0);
+    CHECK(pts.start(1) == 1000); // 1040 is taken: two cuts never meet
+    CHECK(pts.start(2) == 1040);
+    CHECK(pts.start(3) == 1950);
+    CHECK(pts.start(4) == 3120);
+    CHECK(sl::snapToZero(bus, 0, 0, *buf) == false);
+    REQUIRE(bus.undo());
+    CHECK(sl::slicePoints(s, kFrames).start(3) == 2000);
+}
+
+TEST_CASE("domain: AUTO SLICE finds a cut again on the zero crossing beside it", "[domain][slice][auto-slice]")
+{
+    edit::CommandBus bus;
+    constexpr std::int64_t frames = 4000;
+    auto& s = slices(bus, 0, 0);
+    s.gridCount = 4; // 0, 1000, 2000, 3000
+    REQUIRE(sl::setSliceColour(bus, 0, 0, 2, 5, frames));
+    const edit::StepAt step {base::SceneIndex {0}, base::PatternIndex {0}, base::TrackIndex {0}, 0};
+    REQUIRE(bus.execute(std::make_unique<edit::SetStepLock>(step, model::LockSlot::Slice, edit::SetStepLock::Lock {2.0})));
+    const auto lock = [&] { return bus.project().scenes[0].patterns[0].locks[0].value; };
+    const std::array<std::int64_t, 4> snapped {0, 990, 2030, 3000};
+    REQUIRE(sl::applyGrid(bus, 0, 0, snapped, frames, 441));
+    CHECK(lock() == 2.0);
+    CHECK(sl::colourOverride(s, 2) == 5);
+    REQUIRE(bus.undo());
+    REQUIRE(sl::applyGrid(bus, 0, 0, snapped, frames)); // without the reach: the slice its start falls in
+    CHECK(lock() == 1.0);
+    CHECK(sl::colourOverride(s, 2) == -1);
 }

@@ -91,6 +91,11 @@ public:
     }
     const std::string& error(base::SceneIndex s, base::TrackIndex t) const noexcept { return slot(s, t).error; }
 
+    // The file behind the buffer current() returns ({} = none): where the model path led when it was loaded.
+    std::filesystem::path file(base::SceneIndex s, base::TrackIndex t) const
+    {
+        return current(s, t) != nullptr ? slot(s, t).file : std::filesystem::path {};
+    }
     // The pool entry for a file just loaded with loadFile: id = LoadInfo::contentId, path = its alias under the roots
     // (absolute outside them), name = the file name without extension.
     model::SampleRef refFor(const std::filesystem::path& file, const LoadInfo& info) const;

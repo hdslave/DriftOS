@@ -187,6 +187,7 @@ enum class InstallKind : std::uint8_t
     LiveSample,    // Sample while the sounding take stays alive until its next loop retrigger
     RibbonBank,    // one complete USER bank and its performance controls
     FxSettings,    // one fxbank::FxSlotSettings of (scene, index = FX slot), copied and retired
+    Audition,      // one HeldAudition: a stretch of a loaded sample for the preview voice, its buffer reference inside
 };
 
 struct InstallMsg

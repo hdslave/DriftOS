@@ -155,9 +155,9 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
         pads_.pause(pad, e.value, nowMs);
         return true;
     case ChordAction::SelectTrack:
-        pads_.selectSilent(pad); // also on a screen that takes the pads: its pad would record (SAMPLING/EDIT)
+        pads_.selectSilent(pad); // also while a popup takes the pads
         trace("SURFACE chord track+pad%d -> select", pad + 1);
-        if (pads_.muteHeld()) // a screen that takes the pads: the MUTE and PATTERN rows stepped aside, but this pad
+        if (pads_.muteHeld()) // a popup that takes the pads: the MUTE and PATTERN rows stepped aside, but this pad
             pads_.usedWhileHeld(); // was their hold's too, so their release switches no mode
         if (steps_.patternHeld())
             steps_.padWhilePatternHeld();
@@ -204,6 +204,12 @@ void InputRouter::updateSilence()
                                     shiftPickPad || (shell_.captures() & kCapturePads) != 0));
 }
 
+void InputRouter::endTrackMode()
+{
+    if ((shell_.captures() & kNoTrackMode) != 0)
+        pads_.leaveTrack();
+}
+
 void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
 {
     nowMs_ = nowMs;
@@ -212,7 +218,8 @@ void InputRouter::handle(const hal::ControlEvent& e, double nowMs)
         perf_.setDirectPads(direct_ && e.source < hal::kSourceMidi); // the fast path played it already
     const PadStateHold hold(perf_);
     route(e, nowMs);
-    updateSilence(); // PATTERN went down / up, a screen opened that takes the pads
+    endTrackMode();  // the event opened a screen without TRACK mode
+    updateSilence(); // PATTERN went down / up, a popup opened that takes the pads
 }
 
 void InputRouter::finishBack(double nowMs)
@@ -276,7 +283,7 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
         ctx.captures = cap;
         for (const auto* ch = findChord(c, ctx); ch != nullptr; ch = findChord(c, ctx, ch))
             if (chord(*ch, e, nowMs))
-                return; // a row that refuses the press (a screen takes the pads) leaves it to the next
+                return; // a row that refuses the press (a popup takes the pads) leaves it to the next
     }
     if (hal::isPad(c))
     {
@@ -353,6 +360,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     case Control::PadModeMute:
     case Control::PadModeSlice:
     case Control::PadModeScale:
+        if (press && c == Control::PadModeTrack && (cap & kNoTrackMode) != 0)
+            return; // no TRACK mode, TRACK + pad or mute latch on this screen; a release still ends what began before it
         if (press || release)
             pads_.modeKey(c, press, nowMs);
         return;
@@ -528,8 +537,9 @@ void InputRouter::frame(double nowMs)
     checkStripMode(nowMs);
     {
         const PadStateHold hold(perf_); // a mode the hold time switched, with its silence
+        endTrackMode(); // the screen changed without a key; before the hold time can switch to TRACK
         pads_.tick(nowMs);
-        updateSilence(); // the screen changed without a key (touch)
+        updateSilence();
     }
     if (pendingBack_ && ! shell_.canHoldBackToExit())
         pendingBack_.reset();
