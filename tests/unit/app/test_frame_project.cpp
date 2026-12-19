@@ -337,6 +337,13 @@ TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refu
     samples.workers().drain();
     REQUIRE(entries.size() == 1);
     REQUIRE(entries.front().name == "Background");
+    src.open(entries.front(), {}, [](bool, std::string, std::vector<std::string>) {
+        FAIL("Cancelled project was applied");
+    });
+    src.cancel();
+    samples.workers().drain();
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 111.0);
     bool opened = false;
     src.open(entries.front(), {}, [&](bool success, std::string, std::vector<std::string>) { opened = success; });
     CHECK_FALSE(opened);

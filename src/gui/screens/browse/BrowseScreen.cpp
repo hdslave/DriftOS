@@ -20,6 +20,7 @@
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/LoadingWheel.h"
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/RailItem.h"
 
@@ -150,15 +151,21 @@ public:
         m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
         m.loadingRow = v != nullptr ? v->loadingRow : -1;
+        drawnProgress_ = m.loading;
         if (v != nullptr)
             m.folderCount = v->folderCount;
+        if (m.loadingRow >= 0)
+            m.freeSpace = "LOADING";
         ListTable::draw(dl, ctx, m);
+        if (m.loadingRow >= 0)
+            wheel_.draw(dl, ctx.nowMs, host_->state().reduceMotion, ListTable::kSort.x - 46, 176, 31);
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->loadingRow >= 0 || v->focusSerial != focusSerial_);
+        return v != nullptr && (v->focusSerial != focusSerial_ || (v->loadingRow >= 0 &&
+            (wheel_.dirty(nowMs) || v->loading != drawnProgress_)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -478,6 +485,8 @@ private:
 
     FileListTouch touch_;
     ScreenHost* host_;
+    LoadingWheel wheel_;
+    mutable float drawnProgress_ = -1;
     int focus_ = 0, first_ = 0, previewRow_ = -1;
     std::string previewKey_; // name, folder path (TEXT) and level of the previewed row
     std::uint32_t focusSerial_ = 0;

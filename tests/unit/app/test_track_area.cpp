@@ -1178,6 +1178,46 @@ TEST_CASE("track area: stock loops with identical audio keep their own tempo thr
     CHECK(*a.view<std::string>("sampling.saveName") == "RE000001");
 }
 
+TEST_CASE("track area: BROWSE cancels, retries and drops scans from another project", "[file-workflows][browse]")
+{
+    const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "browse-async";
+    fs::remove_all(lib);
+    fs::create_directories(lib / "Samples");
+    writeWav(lib / "Samples" / "kick.wav", 4410);
+    app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+    Area a(&samples);
+    app::GuiHost ui(a.bus, nullptr, "");
+    auto& shell = ui.shell();
+    a.ctx.host = &shell;
+    const auto browser = [&] { return a.view<gui::screens::BrowseView>("browse"); };
+    REQUIRE(a.cmd("browse.open", 0));
+    REQUIRE(browser()->rows.size() == 1);
+    REQUIRE(a.cmd("browse.toggle", 0));
+    REQUIRE(shell.topPopup());
+    CHECK(browser()->rows.size() == 1);
+    REQUIRE(shell.textKey(gui::TextKey::Escape));
+    CHECK_FALSE(shell.topPopup());
+    REQUIRE(a.cmd("browse.search.kick"));
+    REQUIRE(shell.topPopup());
+    samples.workers().drain();
+    REQUIRE_FALSE(shell.topPopup());
+    REQUIRE(browser()->rows.size() == 1);
+    CHECK(browser()->rows[0].name == "kick.wav");
+    REQUIRE(a.cmd("browse.search.missing"));
+    a.bus.replaceProject(model::newProject());
+    samples.workers().drain();
+    CHECK_FALSE(shell.topPopup());
+    CHECK(browser()->rows[0].name == "kick.wav");
+    a.router.values().set("browse.filterType", 0, 0);
+    samples.workers().drain();
+    REQUIRE(browser()->rows.size() == 1);
+    REQUIRE(a.cmd("browse.toggle", 0));
+    samples.workers().drain();
+    CHECK(browser()->rows.size() > 1);
+    CHECK_FALSE(shell.topPopup());
+    fs::remove_all(lib);
+}
+
 TEST_CASE("track area: BROWSE lists the library, loads a file onto a track and unloads it", "[app][track]")
 {
     const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-browse";

@@ -4,6 +4,8 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
+#include "gui/widgets/LoadingWheel.h"
+#include "gui/widgets/Progress.h"
 #include "gui/screens/project/ProjectSource.h"
 
 #include <catch_amalgamated.hpp>
@@ -328,5 +330,62 @@ TEST_CASE("Leaving an open project scan drops the late results", "[file-workflow
     source.pending({});
     fx.settle();
     CHECK(fx.shell->current().id == "home");
+    CHECK_FALSE(fx.shell->topPopup());
+}
+
+TEST_CASE("Pinwheel animates by elapsed time and respects reduced motion", "[pinwheel]")
+{
+    gui::LoadingWheel wheel;
+    gui::DrawList draw;
+    const auto sprite = [&](double time, bool reduced) {
+        draw.clear();
+        wheel.draw(draw, time, reduced, 50, 50, 40);
+        REQUIRE(draw.commands().size() == 1);
+        REQUIRE(draw.commands().front().image);
+        return draw.commands().front().image;
+    };
+    const auto* first = sprite(0, false);
+    CHECK_FALSE(wheel.dirty(39));
+    CHECK(wheel.dirty(40));
+    CHECK(sprite(40, false) != first);
+    CHECK(sprite(720, false) == first);
+    CHECK(sprite(120, true) == first);
+    CHECK_FALSE(wheel.dirty(260));
+
+    snapshot::ShellFixture fx;
+    bool cancelled = false;
+    auto* progress = fx.shell->showProgress({"READING FOLDER", "Drums", true, [&] { cancelled = true; }});
+    REQUIRE(progress);
+    progress->setIndeterminate();
+    CHECK_FALSE(progress->visibleAt(fx.now + 100));
+    fx.settle();
+    CHECK(progress->dirty(fx.now + 40));
+    const auto bounds = progress->bounds();
+    touch(fx, bounds.right() - 90, bounds.bottom() - 48, gui::touch::kDown);
+    CHECK(cancelled);
+    CHECK_FALSE(fx.shell->topPopup());
+}
+
+TEST_CASE("Pinwheel on project scans lets touch cancel and retry", "[pinwheel]")
+{
+    FakeSource source;
+    source.delay = true;
+    scr::ProjectView view {&source};
+    snapshot::ShellFixture fx;
+    fx.views["project"] = &view;
+    REQUIRE(fx.shell->open("project.open"));
+    fx.settle();
+    REQUIRE(source.pending);
+    auto abandoned = std::move(source.pending);
+    touch(fx, 640, 508, gui::touch::kDown);
+    touch(fx, 640, 508, gui::touch::kUp);
+    fx.settle();
+    touch(fx, 960, 174, gui::touch::kDown);
+    touch(fx, 960, 174, gui::touch::kUp);
+    REQUIRE(source.pending);
+    abandoned({});
+    source.pending({});
+    fx.settle();
+    CHECK(fx.shell->current().id == "project.open");
     CHECK_FALSE(fx.shell->topPopup());
 }

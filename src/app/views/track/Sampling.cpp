@@ -717,15 +717,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         // Copy the take's own selection into the async request. Another take may finish before decoding does.
         assignFile(scene, track, file, true, false, live != nullptr ? std::optional {*live} : std::nullopt);
         // Closing a WAV makes it readable immediately. Large media flushes must not stall taps or the next take.
-        sh.ctx.samples->workers().run([file, tempo = live != nullptr] {
+        sh.ctx.samples->workers().run([file] {
             std::error_code ec;
             const auto flush = [&](const fs::path& path) {
                 if (! base::os::syncFile(path.string()) && fs::exists(path, ec))
                     APP_LOG_WARN("sampling", "Could not sync %s", path.c_str());
             };
             flush(file);
-            if (tempo)
-                flush(file.string() + ".dat");
+            flush(file.string() + ".dat");
             if (! base::os::syncDirectory(file.parent_path().string()))
                 APP_LOG_WARN("sampling", "Could not sync the recordings folder");
         });
@@ -1896,7 +1895,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 if (const auto file = writeTake(scene, track, start, end - start, channels); ! file.empty())
                 {
                     if (bpm > 0.0)
-                        writeTempo(file, bpm, end - start, hub->sampleRate);
+                        writeTempo(file, bpm, end - start, hub->sampleRate, true);
                     loadTake(scene, track, file);
                 }
                 else

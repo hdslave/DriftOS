@@ -1,8 +1,8 @@
 // BROWSE (browse/Commands.md, LIB-001…018): the library tree of the app's SampleLibrary flattened into view "browse",
 // the preview through the SampleHost's PreviewService (installed into the engine's preview voice), loads through
-// TrackSamples::loadFile and domain/SampleEdits (one undo step), unload. Listings are read synchronously
-// (SampleLibrary::listNow): a folder opens in the frame it is asked for. FILTER TYPE = TEXT lists the hits of
-// SampleLibrary::searchNow over every location (LIB-014) for the command "browse.search.<text>" (the search dialog's
+// TrackSamples::loadFile and domain/SampleEdits (one undo step), unload.
+// Folder reads and searches use a snapshot of the locations. Only the message thread publishes a finished tree.
+// FILTER TYPE = TEXT lists matches across locations for "browse.search.<text>" (the search dialog's
 // GO). The browse.* preferences are a parameter layer (no catalogue rows), so the screen, its strip and the SETTING
 // popup read and write the same values.
 #include "app/SampleVolumes.h"
@@ -16,6 +16,7 @@
 #include "domain/SampleEdits.h"
 #include "edit/CommandBus.h"
 #include "gui/core/Popup.h"
+#include "gui/widgets/Progress.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/screens/browse/BrowseView.h"
 #include "model/Project.h"
@@ -25,6 +26,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -156,7 +158,11 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         ~LoadTicket()
         {
             if (auto part = owner.lock(); part && --part->pendingLoads == 0)
+            {
                 part->loadingRow = part->loadingScene = part->loadingTrack = -1;
+                if (part->sh.ctx.host)
+                    part->sh.ctx.host->requestRedraw();
+            }
         }
     };
     std::array<float, kSettings> values = kDefaults;
@@ -197,8 +203,6 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void orderListing(std::vector<Node>& entries) const
     {
-        for (auto& node : entries)
-            node.prepare(node.file, sort);
         std::sort(entries.begin(), entries.end(), [this](const Node& a, const Node& b) { return before(a, b); });
     }
 
@@ -214,8 +218,6 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             const auto start = i++;
             while (i < end && nodes[i].level > level)
                 ++i;
-            if (level > 0 && ! nodes[start].message)
-                nodes[start].prepare(nodes[start].file, sort);
             children.emplace_back(start, i);
         }
         if (level > 0) // location order is fixed
@@ -252,37 +254,139 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         ++view.focusSerial;
     }
 
-    // FILTER TYPE = TEXT: the hits as one flat list (or the one message row).
-    void search(std::string_view text)
+    struct Scan
     {
-        if (query.empty())
-            folderTree = treeState();
-        rowsDirty = true;
-        query = text;
-        nodes.clear();
-        focus = -1;
-        values[kFilterType] = 1;
-        for (const auto& e : library().searchNow(query))
-            if (! e.folder)
-                nodes.push_back(nodeOf(e, 0));
-        if (sort != base::FileOrder::AToZ)
-            orderListing(nodes);
-        if (nodes.empty())
+        std::vector<lib::Location> locations;
+        std::map<std::string, std::vector<Node>> listings;
+        std::stop_source stop;
+        gui::Progress* popup = nullptr; // message thread only
+        bool failed = false;
+
+        void read(const std::string& alias, bool search = false)
         {
-            Node none;
-            none.name = "No samples match \"" + query + "\"";
-            none.message = true;
-            nodes.push_back(std::move(none));
+            if (stop.stop_requested() || listings.contains(alias))
+                return;
+            const auto entries = search ?
+                lib::SampleLibrary::searchIn(locations, alias, lib::SampleLibrary::kMaxSearchResults, stop.get_token()) :
+                lib::SampleLibrary::listIn(locations, alias, lib::SortOrder::AToZ, stop.get_token());
+            auto& result = listings[alias];
+            result.reserve(entries.size());
+            for (const auto& entry : entries)
+            {
+                if (stop.stop_requested())
+                    return;
+                auto& n = result.emplace_back(nodeOf(entry, 0));
+                // Read once while on the worker. Switching to date order must never stat files on the UI.
+                n.prepare(n.file, base::FileOrder::Newest);
+            }
         }
-        title = "TEXT: \"" + query + "\"";
-        view.focusRow = 0;
-        ++view.focusSerial;
+    };
+    std::shared_ptr<Scan> active;
+
+    void cancelScan()
+    {
+        if (! active)
+            return;
+        active->stop.request_stop();
+        if (active->popup)
+            active->popup->done();
+        active.reset();
+        values[kFilterType] = query.empty() ? 0 : 1;
+    }
+
+    template<class Read, class Apply>
+    void scan(std::string label, std::string detail, Read read, Apply apply)
+    {
+        cancelScan();
+        const auto locations = library().locations();
+        auto task = active = std::make_shared<Scan>();
+        task->locations.assign(locations.begin(), locations.end());
+        auto work = [task, read = std::move(read)] {
+            try
+            {
+                read(*task);
+            }
+            catch (...)
+            {
+                task->failed = true;
+            }
+        };
+        auto complete = [weak = weak_from_this(), task, generation = sh.bus().generation(), apply = std::move(apply)] {
+            const auto self = weak.lock();
+            if (! self || self->active != task)
+                return;
+            self->cancelScan();
+            auto* ui = self->sh.ctx.host;
+            if (ui)
+                ui->requestRedraw();
+            const auto current = self->library().locations();
+            if (self->sh.bus().generation() != generation)
+                return;
+            if (task->failed || ! std::ranges::equal(task->locations, current, [](const auto& a, const auto& b) {
+                    return a.alias == b.alias && a.root == b.root && a.readOnly == b.readOnly;
+                }))
+            {
+                if (ui)
+                    ui->showToast("Could not read the library. Check storage and try again.");
+                return;
+            }
+            const auto loading = self->validRow(self->loadingRow) ?
+                self->nodes[static_cast<std::size_t>(self->loadingRow)].alias : std::string {};
+            apply(*task);
+            self->loadingRow = loading.empty() ? -1 : self->find(loading);
+        };
+        if (! sh.ctx.host) // command-only use without a frame loop
+        {
+            work();
+            return complete();
+        }
+        if (! host()->workers().threads())
+        {
+            cancelScan();
+            return sh.ctx.host->showToast("No library worker available");
+        }
+        task->popup = sh.ctx.host->showProgress({std::move(label), std::move(detail), true,
+            [weak = weak_from_this(), task] {
+                task->popup = nullptr;
+                if (auto self = weak.lock(); self && self->active == task)
+                    self->cancelScan();
+            }});
+        if (task->popup)
+            task->popup->setIndeterminate();
+        host()->workers().run(std::move(work), std::move(complete));
+    }
+
+    void search(std::string text, std::string selected = {})
+    {
+        scan("SEARCHING", text, [text](Scan& task) { task.read(text, true); },
+             [this, text, selected](Scan& task) {
+            if (query.empty())
+                folderTree = treeState();
+            rowsDirty = true;
+            query = text;
+            values[kFilterType] = 1;
+            nodes = std::move(task.listings[text]);
+            if (sort != base::FileOrder::AToZ)
+                orderListing(nodes);
+            if (nodes.empty())
+            {
+                Node none;
+                none.name = "No samples match \"" + query + "\"";
+                none.message = true;
+                nodes.push_back(std::move(none));
+            }
+            title = "TEXT: \"" + query + "\"";
+            view.focusRow = selected.empty() ? 0 : std::max(0, find(selected));
+            focusRow(view.focusRow);
+            ++view.focusSerial;
+        });
     }
 
     void roots()
     {
         rowsDirty = true;
         nodes.clear();
+        spaceRoot.clear();
         for (const auto& e : library().listNow("", lib::SortOrder::AToZ))
             nodes.push_back(nodeOf(e, 0));
         focus = -1;
@@ -290,16 +394,25 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     void expand(int i)
     {
+        const auto& n = nodes[static_cast<std::size_t>(i)];
+        if (! n.folder || n.open)
+            return;
+        const auto alias = n.alias;
+        scan("READING FOLDER", n.name, [alias](Scan& task) { task.read(alias); },
+             [this, alias](Scan& task) { insertChildren(find(alias), task); });
+    }
+
+    void insertChildren(int i, Scan& task)
+    {
         if (! validRow(i) || ! nodes[static_cast<std::size_t>(i)].folder || nodes[static_cast<std::size_t>(i)].open)
             return;
         auto& n = nodes[static_cast<std::size_t>(i)];
         rowsDirty = true;
         n.open = true;
-        std::vector<Node> children;
-        const auto names = sort == base::FileOrder::ZToA ? lib::SortOrder::ZToA : lib::SortOrder::AToZ;
-        for (const auto& e : library().listNow(n.alias, names))
-            children.push_back(nodeOf(e, n.level + 1));
-        if (sort >= base::FileOrder::Newest || n.alias == lib::kLibPrefix)
+        auto& children = task.listings[n.alias];
+        for (auto& child : children)
+            child.level = n.level + 1;
+        if (sort != base::FileOrder::AToZ || n.alias == lib::kLibPrefix)
             orderListing(children);
         n.count = std::make_shared<std::string>(std::to_string(children.size()));
         if (children.empty())
@@ -340,18 +453,48 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
 
     // The roots listed afresh, `t`'s folders reopened where they still exist; the focus on its row, else on `fallback`
     // (clamped). The screen is asked to focus it.
-    void restore(const TreeState& t, int fallback = 0)
+    void restore(TreeState t, int fallback = 0, std::string path = {})
     {
-        roots();
-        for (const auto& alias : t.open)
-            if (const int i = find(alias); i >= 0)
-                expand(i);
-        int f = t.focus.empty() ? -1 : find(t.focus);
-        if (f < 0)
-            f = std::clamp(fallback, 0, std::max(0, static_cast<int>(nodes.size()) - 1));
-        view.focusRow = f;
-        ++view.focusSerial;
-        focusRow(f);
+        // Resolve the assigned path first. Only read the previous tree if that sample has gone.
+        auto state = std::make_shared<TreeState>(std::move(t));
+        scan("READING LIBRARY", {}, [state, path](Scan& task) {
+            if (! path.empty())
+            {
+                std::vector<std::string> parents;
+                for (auto at = path.find('/'); at != std::string::npos; at = path.find('/', at + 1))
+                {
+                    auto alias = path.substr(0, at);
+                    task.read(alias);
+                    parents.push_back(std::move(alias));
+                    const auto next = path.substr(0, path.find('/', at + 1));
+                    if (task.stop.stop_requested())
+                        return;
+                    const auto& children = task.listings.at(parents.back());
+                    if (std::ranges::none_of(children, [&](const Node& n) { return n.alias == next; }))
+                        break;
+                    if (next == path)
+                    {
+                        *state = {std::move(parents), path};
+                        return;
+                    }
+                }
+            }
+            for (const auto& alias : state->open)
+                task.read(alias);
+        }, [this, state, fallback](Scan& task) {
+            query.clear();
+            title.clear();
+            values[kFilterType] = 0;
+            roots();
+            for (const auto& alias : state->open)
+                insertChildren(find(alias), task);
+            int f = state->focus.empty() ? -1 : find(state->focus);
+            if (f < 0)
+                f = std::clamp(fallback, 0, std::max(0, static_cast<int>(nodes.size()) - 1));
+            view.focusRow = f;
+            ++view.focusSerial;
+            focusRow(f);
+        });
     }
 
     // browse.resume, every entry to BROWSE: opens at the track's sample (its folder open, the file focused), else the
@@ -397,69 +540,62 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         auto sampleRoots = library().roots();
         sampleRoots.bundle = host()->tracks().roots().bundle;
         const auto file = lib::resolveSamplePath(model, sampleRoots);
-        std::error_code ec;
-        if (! file || ! fs::is_regular_file(*file, ec))
+        if (! file)
             return {};
         return library().aliasPathOf(*file).value_or(std::string {});
     }
 
-    // The roots, then down to `path`'s row and focus it (LIB-018); false when a folder or the file is not in the tree.
-    bool openTo(const std::string& path)
-    {
-        roots();
-        for (std::size_t at = path.find('/');; at = path.find('/', at + 1))
-        {
-            const int i = find(std::string_view(path).substr(0, at));
-            if (i < 0)
-                return false;
-            if (at == std::string::npos)
-            {
-                view.focusRow = i;
-                ++view.focusSerial;
-                focusRow(i);
-                return true;
-            }
-            expand(i);
-        }
-    }
-
-    // browse.open (ASSIGNED SAMPLE, and every entry through resume): the track's file, else the tree as it was left
-    // (the last folder browsed), else the roots on the first entry.
     void open(int track)
     {
-        const bool first = ! visited;
+        const auto path = assignedRow(sh.scene(), track & (base::kTracks - 1));
+        auto left = visited ? treeState() : TreeState {};
         visited = true;
-        const TreeState left = first ? TreeState {} : treeState();
-        const int leftFocus = focus;
-        if (const auto path = assignedRow(sh.scene(), track & (base::kTracks - 1)); ! path.empty() && openTo(path))
+        if (path.empty() && left.open.empty())
+        {
+            cancelScan();
+            roots(); // synthetic location rows, no file access
+            view.focusRow = left.focus.empty() ? 0 : std::max(0, find(left.focus));
+            ++view.focusSerial;
+            focusRow(view.focusRow);
             return;
-        if (first)
-            roots();
-        else
-            restore(left, leftFocus);
+        }
+        restore(std::move(left), focus, path);
     }
 
+    fs::path spaceRoot;
     void focusRow(int i)
     {
         focus = i;
+        const auto alias = validRow(i) ? std::string_view(nodes[static_cast<std::size_t>(i)].alias) : std::string_view {};
+        const auto* loc = library().findLocation(alias.substr(0, alias.find('/')));
+        const fs::path root = loc ? loc->root : fs::path {};
+        if (root == spaceRoot)
+            return;
+        spaceRoot = root;
         freeSpace.clear();
-        if (! validRow(i))
+        if (root.empty() || ! host()->workers().threads())
             return;
-        const auto& alias = nodes[static_cast<std::size_t>(i)].alias;
-        const auto* loc = library().findLocation(std::string_view(alias).substr(0, alias.find('/')));
-        if (loc == nullptr)
-            return;
-        std::error_code ec;
-        const auto space = fs::space(loc->root, ec);
-        if (ec)
-            return;
-        char buf[32];
-        const double gb = static_cast<double>(space.available) / (1024.0 * 1024.0 * 1024.0);
-        if (gb >= 1.0)
-            std::snprintf(buf, sizeof buf, "%.1f GB FREE", gb);
-        else
-            std::snprintf(buf, sizeof buf, "%d MB FREE", static_cast<int>(gb * 1024.0));
-        freeSpace = buf;
+        auto space = std::make_shared<std::string>();
+        host()->workers().run([root, space] {
+            std::error_code ec;
+            const auto available = fs::space(root, ec).available;
+            if (ec)
+                return;
+            char buf[32];
+            const double gb = static_cast<double>(available) / (1024.0 * 1024.0 * 1024.0);
+            if (gb >= 1.0)
+                std::snprintf(buf, sizeof buf, "%.1f GB FREE", gb);
+            else
+                std::snprintf(buf, sizeof buf, "%d MB FREE", static_cast<int>(gb * 1024.0));
+            *space = buf;
+        }, [weak = weak_from_this(), root, space] {
+            if (auto self = weak.lock(); self && self->spaceRoot == root)
+            {
+                self->freeSpace = std::move(*space);
+                if (self->sh.ctx.host)
+                    self->sh.ctx.host->requestRedraw();
+            }
+        });
     }
 
     void preview(int i)
@@ -483,8 +619,6 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
         case kFilterType:
             if (v == 0 && ! query.empty()) // back to FOLDER: the tree again
             {
-                query.clear();
-                title.clear();
                 restore(folderTree);
             }
             break;
@@ -626,18 +760,14 @@ struct BrowsePart : std::enable_shared_from_this<BrowsePart>
             {
                 if (! query.empty())
                 {
-                    const auto text = query;
-                    search(text);
-                    if (alias)
-                        view.focusRow = std::max(0, find(*alias));
-                    focus = view.focusRow;
+                    search(query, alias.value_or(""));
                 }
                 else if (alias && source.parent_path() == target.parent_path())
                 {
                     node.file = target;
                     node.alias = *alias;
                     node.name = target.filename().string();
-                    node.modified.reset();
+                    // Renaming a file in place preserves its modification time.
                     reorder();
                 }
                 else
@@ -854,7 +984,7 @@ void registerBrowse(UiRouter& r, Shared& sh)
             p.setting(kFilterType, 0);
             return true;
         }
-        p.search(text);
+        p.search(std::string(text));
         return true;
     });
 }

@@ -493,6 +493,7 @@ class ProjectTable final : public Widget
 public:
     static constexpr int kVisible = 8;
     static constexpr RectF kActions {1080, 152, 184, 48};
+    static constexpr RectF kCancelScan {528, 482, 224, 64};
     static constexpr RectF kRefresh {896, 152, 176, 48};
     // `importing`: IMPORT SCENE's chooser of scene files (.scn) instead of the projects.
     ProjectTable(const BodyArgs& a, bool deleting, bool importing = false)
@@ -501,6 +502,8 @@ public:
         refresh();
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
+
+    bool dirty(double nowMs) const override { return listing_ && wheel_.dirty(nowMs); }
 
     void refresh(std::string previous = {})
     {
@@ -546,7 +549,9 @@ public:
         if (listing_)
         {
             panelTitle(dl, ctx, title, {});
-            dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text2,
+            wheel_.draw(dl, ctx.nowMs, shell_ && shell_->state().reduceMotion, 640, 326, 94);
+            Button::draw(dl, ctx, kCancelScan, {.label = "CANCEL"});
+            dl.text(640, 438, Align::Centre, TextStyleId::Body, p.text2,
                     importing_ ? "Looking for scene files…" : "Looking for projects…");
             return;
         }
@@ -645,7 +650,16 @@ public:
         if (projectSource(shell_).revision() != seen_)
             refresh();
         if (listing_)
+        {
+            if ((touch::isTouch(e) && e.value == touch::kDown && contains(kCancelScan, touch::x(e), touch::y(e))) ||
+                (e.control == hal::Control::SelectorPush && e.kind == Kind::Press))
+            {
+                listing_.reset();
+                shell_->requestRedraw();
+                return true;
+            }
             return touch::isTouch(e) || e.control == hal::Control::Selector || e.control == hal::Control::SelectorPush;
+        }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             move(e.value);
@@ -818,13 +832,21 @@ private:
                     ProgressRequest pr;
                     pr.title = "LOADING";
                     pr.detail = entry.name;
+                    auto cancelled = std::make_shared<bool>(false);
+                    pr.cancellable = true;
+                    pr.onCancel = [&shell, cancelled] {
+                        *cancelled = true;
+                        projectSource(&shell).cancel();
+                    };
                     auto* loading = shell.showProgress(std::move(pr));
                     if (loading != nullptr)
                         loading->setIndeterminate();
                     projectSource(&shell).open(
                         entry, {},
-                        [&shell, loading](bool ok, std::string why, std::vector<std::string> missing)
+                        [&shell, loading, cancelled](bool ok, std::string why, std::vector<std::string> missing)
                         {
+                            if (*cancelled)
+                                return;
                             if (loading != nullptr)
                                 loading->done();
                             if (! ok)
@@ -933,6 +955,7 @@ private:
     std::string current_;
     int focus_ = 0, first_ = 0;
     std::uint32_t seen_ = 0;
+    LoadingWheel wheel_;
     std::shared_ptr<bool> listing_;
     mutable FixedText<64> summary_;
     mutable FixedText<8> scenes_;

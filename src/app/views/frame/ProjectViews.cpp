@@ -210,6 +210,8 @@ public:
         done(r.ok(), r ? std::string() : r.error().message);
     }
 
+    void cancel() override { openCancelled_ = true; }
+
     void open(const ProjectEntry& entry, std::function<void(float)> progress,
               std::function<void(bool, std::string, std::vector<std::string>)> done) override
     {
@@ -221,6 +223,8 @@ public:
         const auto projectsDir = doc_.projectsDir();
         if (auto why = unavailable(entry, false); ! why.empty())
             return done(false, std::move(why), {});
+        if (samples_ && ! samples_->workers().threads())
+            return done(false, "No project worker available", {});
         const bool needsVolumes = entry.v1 || (entry.foreign && pj::extensionIs(entry.path, ".prj"));
         auto load = [entry, projectsDir, volumes = needsVolumes ? stockVolumes() : std::vector<hal::Volume> {},
                      roots = sampleRoots()]() mutable
@@ -262,6 +266,7 @@ public:
             return finish(*this, load());
 
         doc_.setFileEditInProgress(true);
+        openCancelled_ = false;
         auto loaded = std::make_shared<std::optional<base::Result<LoadedProject>>>();
         samples_->workers().run([load = std::move(load), loaded]() mutable {
             try
@@ -276,7 +281,10 @@ public:
             if (auto self = weak.lock())
             {
                 self->doc_.setFileEditInProgress(false);
-                finish(*self, std::move(loaded->value()));
+                // An import can still be finishing a write. Keep the edit lock until the worker returns,
+                // but never install its project or navigate away after the user cancelled.
+                if (! self->openCancelled_)
+                    finish(*self, std::move(loaded->value()));
             }
         });
     }
@@ -882,6 +890,7 @@ private:
     Document& doc_;
     SampleHost* samples_;
     AppContext& context_;
+    bool openCancelled_ = false;
     std::uint32_t revision_ = 1;
     std::vector<UsbProjects> usbChoices_;
     std::optional<UsbProjects> usbChoice_;

@@ -365,7 +365,53 @@ private:
             ctx_.samples->preview().focus(file);
     }
 
+    struct FileRow : FileOrderKey
+    {
+        bool protectedItem = false;
+    };
+    struct FolderListing
+    {
+        libfiles::Protection guard;
+        std::vector<FileRow> files;
+    };
+
     void folder(const fs::path& path, const fs::path& root, bool readOnly)
+    {
+        job<FolderListing>("READING FOLDER",
+            [path, root, kind = driveKind(root), order = order_](chop::Progress& progress) -> base::Result<FolderListing> {
+                FolderListing listing;
+                listing.guard = libfiles::driveProtection(root, kind, path);
+                std::error_code ec;
+                for (auto it = fs::directory_iterator(path, ec); ! ec && it != fs::directory_iterator(); it.increment(ec))
+                {
+                    if (progress.cancelled.load(std::memory_order_relaxed))
+                        return base::Result<FolderListing>::failure("Cancelled");
+                    if (! visibleFilesEntry(*it))
+                        continue;
+                    std::error_code typeError;
+                    FileRow key;
+                    key.name = it->path().filename().string();
+                    key.folder = it->is_directory(typeError);
+                    if (typeError)
+                        continue;
+                    key.prepare(it->path(), order);
+                    key.protectedItem = libfiles::driveProtection(root, kind, it->path()).lock != libfiles::WriteLock::None;
+                    listing.files.push_back(std::move(key));
+                }
+                if (ec)
+                    return base::Result<FolderListing>::failure("Could not read the folder. Check storage.");
+                std::sort(listing.files.begin(), listing.files.end(),
+                          [order](const auto& a, const auto& b) { return a.before(b, order); });
+                return listing;
+            },
+            [this, path, root, readOnly](const base::Result<FolderListing>& result) {
+                if (! result)
+                    return ctx_.host->showToast(result.error().message);
+                showFolder(path, root, readOnly, result.value());
+            });
+    }
+
+    void showFolder(const fs::path& path, const fs::path& root, bool readOnly, const FolderListing& listing)
     {
         std::vector<Entry> actions;
         const auto back = [this, path, root, readOnly] {
@@ -389,8 +435,7 @@ private:
                 sort.onBack = [this, path, root, readOnly] { folder(path, root, readOnly); };
                 ctx_.host->showList(std::move(sort));
             }});
-        const auto kind = driveKind(root);
-        const auto guard = libfiles::driveProtection(root, kind, path);
+        const auto guard = listing.guard;
         addProtection(actions, guard, readOnly);
         if (ctx_.samples != nullptr)
         {
@@ -426,30 +471,10 @@ private:
             actions.push_back({"TRASH", [this, root] { showTrash(root); }});
         }
         actions.push_back({"FIND UNUSED SAMPLES", [this, path] { scanUnused(path); }});
-        std::error_code ec;
-        std::vector<FileOrderKey> files;
-        for (auto it = fs::directory_iterator(path, fs::directory_options::skip_permission_denied, ec);
-             ! ec && it != fs::directory_iterator(); it.increment(ec))
-        {
-            if (! visibleFilesEntry(*it))
-                continue;
-            std::error_code typeError;
-            FileOrderKey key;
-            key.name = it->path().filename().string();
-            key.folder = it->is_directory(typeError);
-            if (typeError)
-                continue;
-            key.prepare(it->path(), order_);
-            files.push_back(std::move(key));
-        }
-        if (ec)
-            ctx_.host->showToast("Could not read the folder");
-        std::sort(files.begin(), files.end(), [this](const auto& a, const auto& b) { return a.before(b, order_); });
-        for (const auto& entry : files)
+        for (const auto& entry : listing.files)
         {
             auto child = path / entry.name;
-            const auto guardChild = libfiles::driveProtection(root, kind, child);
-            const auto detail = guardChild.lock == libfiles::WriteLock::None ? "" : "SYSTEM";
+            const auto detail = entry.protectedItem ? "SYSTEM" : "";
             if (entry.folder)
                 actions.push_back({child.filename().string() + "/", [this, child, root, readOnly] {
                     folder(child, root, readOnly);
@@ -1384,7 +1409,7 @@ private:
     void job(std::string title, Work work, Done done, bool editsFiles = false)
     {
         if (busy_)
-            return;
+            return ctx_.host->showToast("A file operation is still in progress");
         if (! workers().threads())
             return ctx_.host->showToast("No file worker available");
         busy_ = true;
@@ -1395,11 +1420,21 @@ private:
         auto run = std::make_shared<FileProgress>();
         gui::ProgressRequest request {std::move(title), {}, cancellable, {}};
         if constexpr (cancellable)
-            request.onCancel = [run] {
+            request.onCancel = [weak = weak_from_this(), run] {
                 run->popup = nullptr;
                 run->progress.cancelled.store(true, std::memory_order_relaxed);
+                // A folder scan owns no edits. Let the user retry immediately, even during slow USB I/O.
+                if constexpr (std::is_same_v<T, FolderListing>)
+                    if (const auto self = weak.lock(); self && self->progress_ == run)
+                    {
+                        self->busy_ = false;
+                        self->progress_.reset();
+                    }
             };
         run->popup = ctx_.host->showProgress(std::move(request));
+        if constexpr (! cancellable || std::is_same_v<T, FolderListing>)
+            if (run->popup)
+                run->popup->setIndeterminate();
         progress_ = run;
         workers().run([result, run, work = std::move(work)] {
             try
@@ -1415,7 +1450,7 @@ private:
                 result->emplace(base::Result<T>::failure("File operation failed"));
             }
         }, [weak = weak_from_this(), result, run, done = std::move(done), editsFiles] {
-            if (const auto self = weak.lock())
+            if (const auto self = weak.lock(); self && self->progress_ == run)
             {
                 if (editsFiles)
                     self->ctx_.document->setFileEditInProgress(false);
