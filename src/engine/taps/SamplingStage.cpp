@@ -177,9 +177,11 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
     // The tempo a take starting at this block's switch, or at the queued one, lasts its bars at (0 = the block's).
     const double here = timing.boundary.has ? timing.boundary.barBpm : 0.0;
     const bool atQueued = ! timing.boundary.has && boundary >= timing.nextSwitchPpq - 1e-9;
-    live_.schedule(ctx, frame, head, latency, router, &hub_->status, boundary, here);
+    const auto validFrom = std::max(hub_->ring.oldest(), hub_->status.sourceStart.load(rx));
+    const auto rolling = live_.rollingRetro(ctx, head, validFrom);
+    live_.schedule(ctx, frame, head, latency, router, &hub_->status, boundary, here, rolling);
     live_.publishNext(ctx, boundary, head, latency, &hub_->status, frame,
-                      timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0));
+                      timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)

@@ -11,7 +11,8 @@
 //   Play(bars)  Stopped/Paused → from PPQ 0; bars 1–2 (clamped) first run a pre-count from −4·bars to 0 (PreCount:
 //               ctx.playing false, BlockBuffers::timing.preCount true, the metronome clicks); playing / pre-count:
 //               no-op
-//   Continue    Stopped/Paused → Playing from the current position (a pause or a Locate); otherwise no-op
+//   Continue    Stopped/Paused → Playing from the current position (a pause or a Locate); otherwise no-op. Its start
+//               edge is ctx.continuedThisBlock: the song position goes on, not Play's new run from step 1
 //   Stop(0)     pause: Playing → Paused, the position is kept; PreCount → Stopped at 0; otherwise no-op
 //   Pause(v)    Stop(0); v ≥ 0.5 (the PLAY key's pause) from Playing also fades the looping voices, as on the stock
 //               unit (StopAction::PauseLoops, whatever FIRST PRESS CUTS LOOPS says; REPEAT is left alone): they stay
@@ -25,11 +26,13 @@
 //   startAt     (not a command: the MIDI stage under external sync, plan §9.3) Playing from `ppq` on frame `frame` of
 //               the next block at the followed tempo — a MIDI Start (0) / Continue (the master's position) on the
 //               frame of the clock tick that follows it. Started while playing it is a restart: the block is a start
-//               edge (ctx.startedThisBlock) and restartedThisBlock() (MIDI clock out sends Stop, then Start)
+//               edge (ctx.startedThisBlock) and restartedThisBlock() (MIDI clock out sends Stop, then Start). `resume`
+//               marks a MIDI Continue: its start edge is ctx.continuedThisBlock, as Continue's
 //
 // Per block (advance): ctx.ppqStart/ppqEnd = [p0, p1) of this block (equal while stopped or paused), ctx.bpm = the
 // effective tempo (nudge applied), ctx.barBpm = barBpm(), ctx.playing, ctx.startedThisBlock / stoppedThisBlock
-// (Playing entered / left), ctx.hardStopThisBlock (= hardStopThisBlock()).
+// (Playing entered / left), ctx.continuedThisBlock (that start is a Continue's), ctx.hardStopThisBlock
+// (= hardStopThisBlock()).
 // The block in which a pre-count reaches 0 is a Playing block with ppqStart < 0 < ppqEnd: playback starts on frame
 // startFrame() = frameOf(0, p0, ppqPerFrame) (176,400 frames after a 2-bar pre-count at 120 BPM, 44.1 kHz).
 #pragma once
@@ -80,7 +83,7 @@ public:
         syncTempo_ = 0.0;
         updateRate();
     }
-    void startAt(double ppq, double frame, double bpm) noexcept; // above; bpm ≤ 0 keeps the rate
+    void startAt(double ppq, double frame, double bpm, bool resume = false) noexcept; // above; bpm ≤ 0 keeps the rate
     void advance(BlockContext&) noexcept;                  // fills ctx (ppqStart, ppqEnd, bpm, playing, edges)
 
     State state() const noexcept { return state_; }
@@ -133,6 +136,7 @@ private:
     int startFrame_ = 0;
     double startTarget_ = 0.0, startPpq_ = 0.0; // where a PreCount / startAt begins playing; the last start's position
     bool restartPending_ = false, restartedEdge_ = false, armed_ = false;
+    bool continuePending_ = false; // a Continue (or startAt's resume) since the last advance: its start edge resumes
     CorrectionFn correction_ = nullptr;
     void* correctionUser_ = nullptr;
 };

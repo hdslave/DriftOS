@@ -899,12 +899,12 @@ void Engine::stepInputs() noexcept
 
 void Engine::stepMidiIn() noexcept { midi_.processIn(ctx_); }
 
-void Engine::fadeLoops() noexcept
+void Engine::fadeLoops(bool paused) noexcept
 {
     for (int t = 0; t < kTracks; ++t)
         if (sources_.sample(t).stopPlayback(true))
             router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
-    sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next boundary once playing
+    sampling_.live().stopPlayback(paused);
 }
 
 void Engine::stepTransport() noexcept
@@ -943,7 +943,7 @@ void Engine::stepTransport() noexcept
     }
     else if (! ctx_.playing && ! midi_.startPending() &&
              transport_.transport().stopAction() == transport::StopAction::PauseLoops)
-        fadeLoops(); // the PLAY key's pause, as on the stock unit: CONTINUE leaves them silent until a new hit
+        fadeLoops(true); // the PLAY key's pause fades loops while the transport position is held
     if (follow_.process(ctx_, b.timing, switcher_, chain_, arranger_.engaged(), sequencer_)) // FOLLOW ACTIONS: STOP
         transport_.command(TransportCmd {TransportCmd::Stop, 1.0});
     chain_.setSuspended(arranger_.suspendsChain());
