@@ -670,7 +670,7 @@ void MidiStage::keyboardOut(const notes::NoteEvent& e, int scene, std::uint32_t 
         return;
     const int t = e.track;
     const auto& s = tracks_[static_cast<std::size_t>(scene)][static_cast<std::size_t>(t)];
-    const int note = s.notes[0] + e.semitones;
+    const int note = e.absoluteNote >= 0 ? e.absoluteNote : s.notes[0] + e.semitones;
     if (note < 0 || note > 127) // lint-ok: the MIDI note range
         return;
     // Not sent when its Off could not be kept (the router's pairing limit rules a full table out): never a hung note.

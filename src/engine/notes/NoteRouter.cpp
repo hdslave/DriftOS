@@ -95,20 +95,22 @@ bool NoteRouter::pushLiveNote(NoteEvent e, int pad) noexcept
     auto& latch = latch_[static_cast<std::size_t>(t)];
     // A keyboard note (MIDI in on a note track) is held while its key is: gated, never latched, and refused when its
     // Off could not be paired (a note track sends it until that Off).
-    if (pad < 0 && isNoteTrack(settings_[scene_][t].type))
+    const auto& settings = settings_[scene_][t];
+    const bool noteTrack = isNoteTrack(settings.type);
+    if (pad < 0 && (noteTrack || e.port == LiveNote::kAuditionPort))
     {
         const auto slot =
             std::find_if(heldMidi_.begin(), heldMidi_.end(), [](const HeldMidi& h) { return h.noteId == kNoNote; });
         if (slot == heldMidi_.end())
-            return false;
+            return e.port == LiveNote::kAuditionPort; // consume the preview; a deferred press could block note-offs
         e.noteId = newNoteId();
-        e.gate = true;
+        e.gate = noteTrack || settings.triggerMode != TriggerMode::OneShot;
         if (! push(e))
             return false;
         *slot = HeldMidi {e.noteId, e.port, e.channel, e.key, e.track, e.semitones};
         return true;
     }
-    if (settings_[scene_][t].triggerMode == TriggerMode::Toggle)
+    if (settings.triggerMode == TriggerMode::Toggle)
     {
         if (pad >= 0)
             heldPads_[static_cast<std::size_t>(pad)] = HeldPad {}; // a TOGGLE lift does nothing
@@ -256,12 +258,23 @@ bool NoteRouter::pushLive(const LiveNote& t) noexcept
         e.semitones = clampSemis(semis);
         return pushLiveNote(e, pad);
     }
-    // MIDI note (pad −1): the MIDI-in stage mapped it to a track; note 60 = no transpose.
+    // Keyboard note (pad −1): MIDI in is relative to NOTE, the touchscreen sends an absolute pitch on note tracks.
     e.source = NoteSource::Midi;
     e.track = static_cast<std::uint8_t>(t.track & (kTracks - 1));
     e.semitones = clampSemis(static_cast<int>(t.key) - 60);
     if (t.velocity > 0)
+    {
+        if (t.port == LiveNote::kAuditionPort)
+        {
+            if (t.auditionScene != scene_)
+                return true;
+            if (isNoteTrack(settings_[scene_][e.track].type))
+                e.absoluteNote = static_cast<std::int8_t>(t.key);
+            else
+                e.semitones = t.auditionSemitones;
+        }
         return pushLiveNote(e, -1);
+    }
     for (auto& h : heldMidi_) // note off: the note of the same port / channel / key (a TOGGLE note has none)
         if (h.noteId != kNoNote && h.port == t.port && h.channel == t.channel && h.key == t.key)
         {
@@ -673,7 +686,8 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         const int t = e.track & (kTracks - 1); // push() refused larger tracks
         const TrackSettings& ts = settings_[scene_][t];
         const bool step = e.source == NoteSource::Sequencer || e.source == NoteSource::Retrigger;
-        const bool captured = arp && arp->capture(e);
+        const bool audition = e.port == LiveNote::kAuditionPort;
+        const bool captured = arp && ! audition && arp->capture(e);
         if (arp && e.kind == NoteKind::On && e.scalePad && t == arp->track() && arp->padScale())
         {
             const int key = arp->padKey(e.pad);
@@ -794,12 +808,12 @@ void NoteRouter::process(TouchArp* arp, double bpm) noexcept
         if (hit && attacks_ && isNoteTrack(ts.type))
             strum_.begin(output, attacks_->attack(e, scene_, ts.type, bpm), rate_);
         send(output);
-        if (liveHits_ != nullptr && e.kind == NoteKind::On
+        if (liveHits_ != nullptr && ! audition && e.kind == NoteKind::On
             && (e.source == NoteSource::Pad || e.source == NoteSource::Midi || e.source == NoteSource::Repeat))
             liveHits_->onLiveHit(e, e.source == NoteSource::Midi || e.scalePad
                                         || ((e.source == NoteSource::Pad || e.source == NoteSource::Repeat)
                                             && pads_.mode == PadMode::Scale));
-        else if (liveHits_ != nullptr && e.kind == NoteKind::Off &&
+        else if (liveHits_ != nullptr && ! audition && e.kind == NoteKind::Off &&
                  (e.source == NoteSource::Midi || e.source == NoteSource::Pad)) // a held key's or pad's length
             liveHits_->onLiveRelease(e);
     }

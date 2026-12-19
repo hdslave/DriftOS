@@ -1,6 +1,6 @@
 # MIDI NOTE / CC1 / CC2 commands
 
-The legacy keyboard and CC pages use the parameter source. Each edit is a parameter value of the selected track (midi.note…, midi.cc1.p3…, midi.cc2.p1….active / .cc), written through the ParamSource.
+NOTE and CC edits write the selected track's parameters through the ParamSource. Pressing a NOTE key also sends `note.audition` with a = packed track scope, b = MIDI pitch, c = velocity. A zero velocity releases the touchscreen voice. The overview can be dragged to browse pitches before choosing one.
 
 Popup ids opened: the CC NUMBER list over the card's number parameter — `midi.cc1.p3.cc` … `midi.cc1.p6.cc`, `midi.cc2.p1.cc` … `midi.cc2.p6.cc` (title CC NUMBER, rows "CC #n <name>" 0–127 with the names of `CcCard::nameOf`, current ✓). Pitch Bend and After Touch have no number and open nothing.
 

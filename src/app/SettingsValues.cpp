@@ -58,6 +58,15 @@ float SettingsValues::get(std::string_view key, std::uint16_t scope) const
     return s->defaultAt(scope);
 }
 
+bool SettingsValues::reset(std::string_view key, std::uint16_t scope)
+{
+    const auto* s = utility::findSetting(key);
+    if (s == nullptr)
+        return false;
+    set(key, scope, s->defaultAt(scope));
+    return true;
+}
+
 void SettingsValues::set(std::string_view key, std::uint16_t scope, float value)
 {
     const auto* s = utility::findSetting(key);
