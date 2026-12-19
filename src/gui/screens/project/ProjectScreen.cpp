@@ -1,7 +1,7 @@
 // PROJECT, OPEN PROJECT, DELETE PROJECT, the name dialogs and RENDER AUDIO (07-ui-design/screens/project.md;
 // UI-316…319, UID-850…862). PROJECT is a full-width list under a title band (the open project's name and `· edited`
 // while dirty, UID-862) in the order CREATE NEW, OPEN, SAVE, SAVE AS, DELETE, SAVE AS PACKAGE, RENDER AUDIO, then the
-// Sixteen rows EXPORT SCENE, IMPORT SCENE (UID-850); slot A shows BACK on every page under PROJECT (the shell does it
+// scene rows EXPORT SCENE, IMPORT SCENE and COPY CURRENT SCENE TO. Slot A shows BACK under PROJECT (the shell does it
 // for the path through `project`, UID-851).
 //   - Rotary turn moves the focus, push runs the row; a tap focuses and a tap on the focused row runs it (UI-341).
 //     Default focus: the last row used in this session.
@@ -18,11 +18,13 @@
 // The lifecycle calls go through ProjectSource (ProjectSource.h), which the app hands over in the "project" view; the
 // snapshot tests have none (the unavailable source: the untitled project, empty lists).
 #include "gui/screens/project/ProjectSource.h"
+#include "base/Limits.h"
 #include "gui/core/Layout.h"
 #include "gui/core/Touch.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
 #include "gui/core/UiState.h"
+#include "gui/screens/scenemanager/SceneManagerView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
 #include "gui/widgets/ListRow.h"
@@ -47,10 +49,11 @@ namespace L = layout;
 using Kind = hal::ControlEvent::Kind;
 
 constexpr RectF kTitle{16, 152, 1248, 48};
-constexpr float kRowH = 44;
+constexpr float kRowH = 43;
 constexpr std::string_view kRows[] = {"CREATE NEW",      "OPEN",         "SAVE",         "SAVE AS",     "DELETE",
-                                      "SAVE AS PACKAGE", "RENDER AUDIO", "EXPORT SCENE", "IMPORT SCENE"};
-constexpr int kRowCount = 9;
+                                      "SAVE AS PACKAGE", "RENDER AUDIO", "EXPORT SCENE", "IMPORT SCENE",
+                                      "COPY CURRENT SCENE TO"};
+constexpr int kRowCount = static_cast<int>(std::size(kRows));
 constexpr std::size_t kMissingShown = 6; // MISSING SAMPLES lists six names, then "and N more" (≤ 6 body lines)
 constexpr const char* kHint = "1\xE2\x80\x93"
                               "64 characters; not / \\ : * ? \" < > |";
@@ -277,6 +280,42 @@ void notYet(ScreenHost& shell, std::string_view what)
     toast(shell, std::string(what) + " is not available yet");
 }
 
+void copyCurrentScene(ScreenHost& shell)
+{
+    const int from = std::clamp(shell.state().scene - 1, 0, base::kScenes - 1);
+    const auto* view = shell.viewAs<SceneManagerView>("sceneManager");
+    auto labels = std::make_shared<std::array<std::string, base::kScenes>>();
+    ListRequest request;
+    request.title = "COPY CURRENT SCENE TO";
+    for (int scene = 0; scene < base::kScenes; ++scene)
+    {
+        if (scene == from)
+            continue;
+        const auto index = static_cast<std::size_t>(scene);
+        auto& label = (*labels)[index];
+        label = "SCENE " + std::to_string(scene + 1);
+        if (view != nullptr && index < view->scenes.size() && ! view->scenes[index].name.empty())
+            label += "  " + std::string(view->scenes[index].name);
+        request.items.push_back({.label = label, .value = scene});
+    }
+    request.current = 0;
+    request.onChoose = [&shell, from, labels](int, const ListItem& item) {
+        const int to = item.value;
+        message(shell, glyph::Kind::Caution, "COPY SCENE",
+                {"Replace " + (*labels)[static_cast<std::size_t>(to)] + " with SCENE " + std::to_string(from + 1) + "?"},
+                {{"CANCEL", ButtonStyle::Plain}, {"COPY", ButtonStyle::Primary}}, 0,
+                [&shell, from, to](int button) {
+                    if (button != 1)
+                        return;
+                    if (shell.command({"scene.copyTo", from, to}))
+                        toast(shell, "Scene copied");
+                    else
+                        toast(shell, "The scene was not changed");
+                });
+    };
+    shell.showList(std::move(request));
+}
+
 // --- PROJECT ------------------------------------------------------------------------------------------------------
 class ProjectList final : public Widget
 {
@@ -390,6 +429,9 @@ public:
             break;
         case 8:
             shell.open("project.importScene");
+            break;
+        case 9:
+            copyCurrentScene(shell);
             break;
         default: // every row has its case above
             break;

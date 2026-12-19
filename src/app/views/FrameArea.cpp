@@ -606,6 +606,10 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
         return true;
     });
     r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pasteScene(s->project(), c.a)); });
+    r.addCommand("scene.copyTo", [s](const UiCommand& c) {
+        sc::Clipboard copy;
+        return c.a != c.b && copy.copyScene(s->project(), c.a) && s->run(copy.pasteScene(s->project(), c.b));
+    });
     r.addCommand("scene.swap", [s](const UiCommand& c) { return s->run(sc::swapScenes(s->project(), c.a, c.b)); });
     r.addCommand("scene.delete", [s](const UiCommand& c) { return s->run(sc::resetScene(s->project(), c.a)); });
     r.addCommand("pattern.copy", [s](const UiCommand& c) {
