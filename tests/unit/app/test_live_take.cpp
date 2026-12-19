@@ -1387,6 +1387,17 @@ TEST_CASE("live take: a source change silences only the unavailable history and 
     }
 }
 
+TEST_CASE("live take: a nudge chosen while armed follows the margin when the take lands")
+{
+    Rig r(scratch("armed-nudge"));
+    r.arm(0, 3);
+    REQUIRE(r.cmd("live.nudge", 700));
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == 700.0f);
+    r.finishLive();
+    CHECK(r.track(0, 3).playback.start == 1000);
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == 500.0f);
+}
+
 TEST_CASE("live take: the stored region, engine and reopened project play just the nudged window")
 {
     const auto dir = scratch("window");
@@ -1443,7 +1454,9 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
     playPad(500);
     REQUIRE(r.cmd("live.nudge", -700));
     check(0);
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == -500.0f);
     REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 100));
+    check(600);
     REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 125)); // one knob gesture after the direct nudge
     check(625);
     REQUIRE(r.bus().undo());

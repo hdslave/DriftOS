@@ -585,9 +585,13 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     // A live loop uses note locks, but pads and a reopened project use the track's stored playback region.
     void nudgeLive(int nudge, edit::Coalesce coalesce)
     {
+        const bool onLiveTake = liveTrack >= 0 && ! liveSample.empty() && ownsLiveWindow() &&
+                                plays(liveScene, liveTrack, liveSample);
+        if (onLiveTake)
+            nudge = static_cast<int>(std::clamp<std::int64_t>(nudge, -liveMargin, liveMargin));
         settings[gui::screens::kLiveNudge] = static_cast<float>(nudge);
         send(gui::screens::kLiveNudge);
-        if (liveTrack < 0 || liveSample.empty() || ! ownsLiveWindow() || ! plays(liveScene, liveTrack, liveSample))
+        if (! onLiveTake)
             return;
         const auto r = liveRegion(liveMargin, liveLength, nudge);
         const auto& p = sh.project().scenes[static_cast<std::size_t>(liveScene)]
@@ -1692,14 +1696,14 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                                          as.liveScene.load(std::memory_order_relaxed) == armScene &&
                                          as.liveTrack.load(std::memory_order_relaxed) == armTrack));
         }
-        // Undo and redo of NUDGE change the model without a knob command. Keep the current loop's locks
-        // aligned, without touching a new arm or a manually edited region of a different length.
+        // Undo/redo and the first completed take can both change the effective nudge. Compare the actual offset
+        // with the raw setting, since an armed take may have requested more than its eventual margin.
         if (liveTrack >= 0 && ! liveSample.empty() && ownsLiveWindow())
         {
             const auto& p = sh.project().scenes[static_cast<std::size_t>(liveScene)]
                                 .tracks[static_cast<std::size_t>(liveTrack)].playback;
             if (p.start == p.loopStart && p.length == liveLength && p.start >= 0 && p.start <= 2 * liveMargin &&
-                p.start != liveRegion(liveMargin, liveLength, setting(gui::screens::kLiveNudge)).start)
+                p.start - liveMargin != setting(gui::screens::kLiveNudge))
             {
                 settings[gui::screens::kLiveNudge] = static_cast<float>(p.start - liveMargin);
                 send(gui::screens::kLiveNudge);
