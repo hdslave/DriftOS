@@ -762,7 +762,8 @@ public:
         const auto* v = view();
         // DISK SPACE arrives from a worker; the interface's LATENCY / DRIFT / DROPS change while it runs.
         return v != nullptr &&
-               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_ || (connectionShown_ && connectionWave_.dirty(nowMs)));
+               (v->diskBytes != drawnDisk_ || liveText(*v) != drawnLive_ || v->noteTracks != drawnNoteTracks_ ||
+                (waitShown_ && waitWave_.dirty(nowMs)));
     }
     std::string liveText(const UtilityView& v) const
     {
@@ -775,7 +776,7 @@ public:
     void build(DrawList& dl, const UiContext& ctx) const override
     {
         const auto& p = ctx.palette;
-        connectionShown_ = false;
+        waitShown_ = false;
         const auto* live = view();
         if (const auto* v = live)
         {
@@ -854,11 +855,13 @@ public:
                 ListRow::drawValue(dl, ctx, kValueX, r.right() - (m.opens ? 48 : 24) - m.trailingValueWidth, y + h / 2,
                                    TextStyleId::Value,
                                    m.disabled ? p.text3 : (m.focused ? p.text1 : p.text2), value, m.focused);
-            if (row.info == "audio.usb.state" && live && live->interfaceConnecting)
+            const bool waiting = live && ((row.info == "audio.usb.state" && live->interfaceBusy) ||
+                                          (row.info == "clock.status" && live->clockSyncing));
+            if (waiting)
             {
-                connectionShown_ = true;
-                connectionWave_.draw(dl, p, ctx.nowMs, host_->state().reduceMotion,
-                                     {r.right() - 144, y + (h - 28) / 2, 108, 28});
+                waitShown_ = true;
+                waitWave_.draw(dl, p, ctx.nowMs, host_->state().reduceMotion,
+                               {r.right() - 144, y + (h - 28) / 2, 108, 28});
             }
             if (! warning.empty())
                 dl.text(r.right() - (editingHere ? 44 : 24), CapMid{y + h / 2}, Align::Right, TextStyleId::Caption,
@@ -1609,8 +1612,8 @@ private:
     int settings_ = 0, focus_ = -1, first_ = 0;
     bool editing_ = false;
     float editValue_ = 0, savedValue_ = 0;
-    LoadingWave connectionWave_ {52, 24};
-    mutable bool connectionShown_ = false;
+    LoadingWave waitWave_ {52, 24};
+    mutable bool waitShown_ = false;
     mutable double drawnDisk_ = -1;
     mutable std::string drawnLive_;
     mutable std::uint16_t drawnNoteTracks_ = 0;

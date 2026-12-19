@@ -218,6 +218,7 @@ public:
         {
             v.currentTime = clock_.dateTime();
             v.clockStatus = clock_.status();
+            v.clockSyncing = clock_.syncing();
         }
         v.bootmenu = static_cast<bool>(ctx_.exitToBootmenu);
         v.files = ctx_.document != nullptr;
@@ -659,7 +660,7 @@ private:
         v.filter.clear();
         v.interfaces.clear();
         v.interfaceKey.clear();
-        v.interfaceConnecting = false;
+        v.interfaceBusy = false;
         v.interfaceState.clear();
         v.interfaceLatency.clear();
         v.interfaceDrift.clear();
@@ -688,7 +689,8 @@ private:
             return;
         }
         v.interfaceState = stateText(*st);
-        v.interfaceConnecting = st->state == audio::DeviceState::Opening;
+        v.interfaceBusy = st->state == audio::DeviceState::Present || st->state == audio::DeviceState::Opening ||
+                          st->state == audio::DeviceState::Retiring;
         if (st->state != audio::DeviceState::Running)
             return;
         const auto& b = st->bridge;

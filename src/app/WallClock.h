@@ -36,6 +36,7 @@ public:
     ~WallClock();
     void frame(gui::UiState& state);
     bool canSet() const noexcept;
+    bool syncing() const noexcept;
     std::string status() const;
     std::string dateTime() const;
     void syncNow(gui::ScreenHost& host);
