@@ -40,8 +40,9 @@ function openQuestRhythmPicker(trigger, {cells, selected, onSelect, autoKit = fa
   const back = head.querySelector("button");
   back.addEventListener("click", () => dialog.close());
   if (autoKit) head.insertBefore(choice({name: "AUTO KIT"}, 0), back);
-  const choices = [{name: "EUCLID"}, ...cells, {name: "RANDOM"}];
-  choices.forEach((cell, index) => grid.append(choice(cell, autoKit ? index + 1 : index)));
+  grid.append(choice({name: "EUCLID"}, autoKit ? cells.length + 1 : 0));
+  cells.forEach((cell, index) => grid.append(choice(cell, index + 1)));
+  grid.append(choice({name: "RANDOM"}, cells.length + (autoKit ? 2 : 1)));
   dialog.addEventListener("close", () => {
     dialog.remove();
     if (trigger.isConnected) trigger.focus({preventScroll: true});
