@@ -134,6 +134,8 @@ public:
     bool replaceMidi(const NoteEvent& e) noexcept;
     std::int32_t newNoteId() noexcept;       // for producers that pair their own On / Off
 
+    bool muted(int track) const noexcept;
+    bool stepAudible(int track, const LockSet* locks) const noexcept;
     void setChoke(int scene, int track, int group) noexcept; // 0 = none, 1–8 (TRK-020)
     // Parameter changes of the [scene][track] settings; type and input changes of the current scene reach the sinks.
     void setTrackParam(int scene, int track, TrackField, float value) noexcept;
@@ -214,7 +216,6 @@ private:
     void releaseMidiNote(HeldMidi&, int frame, std::uint8_t velocity) noexcept;
     bool pushLiveNote(NoteEvent e, int pad) noexcept; // TOGGLE latching, then push
     void releaseLatch(int track, int frame) noexcept;
-    bool muted(int track) const noexcept;
 
     TrackSinks* sinks_ = nullptr;
     mix::Mixer* mixer_ = nullptr;

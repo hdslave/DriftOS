@@ -1,6 +1,7 @@
 // The effects DSP kit (dsp/): every vector kernel (base::simd: NEON, SSE2 or scalar) against a plain scalar loop (bit
 // for bit, every length 0…67, aligned and unaligned), the shell's high-pass coefficients (FX-028), ramps (N_shell, N_mute, accumulated
 // steps), the delay ring (reads, wrap, O(1) logical clear), filters and the oscillator.
+#include "base/os/Fpu.h"
 #include "dsp/DelayLine.h"
 #include "dsp/Filters.h"
 #include "dsp/Interp.h"
@@ -240,6 +241,60 @@ TEST_CASE("fx.dsp: SmoothFloat ramps are accumulated, first sample = start (refe
     CHECK_FALSE(s.ramping());
     s.setTarget(1.0f + 1e-8f); // near the target: ignored
     CHECK_FALSE(s.ramping());
+}
+
+TEST_CASE("fx.dsp: paired dry and wet ramps match separate accumulated gains", "[fx][dsp][ramp]")
+{
+    const base::os::ScopedDenormalsOff flush;
+    for (const int length : {64, 65, 128, 147, 320})
+    {
+        SmoothFloat dry, wet;
+        dry.prepareSamples(44100, length);
+        wet.prepareSamples(44100, length + 13);
+        dry.snap(1);
+        wet.snap(0);
+        dry.setTarget(0.37123f);
+        wet.setTarget(0.76251f);
+        auto d = dry, w = wet;
+        auto left = noise(64, 31), right = noise(64, 37), cl = noise(64, 41), cr = noise(64, 43);
+        auto l = left, r = right;
+        for (int remaining = length; remaining > 0; remaining -= 64)
+        {
+            const bool mixed = SmoothFloat::tryMixBlock(dry, wet, left.data(), right.data(), cl.data(), cr.data());
+            REQUIRE(mixed == (remaining > 64));
+            if (mixed)
+            {
+                float gd[64], gw[64];
+                d.block(gd, 64);
+                w.block(gw, 64);
+                vec::mixv(l.data(), cl.data(), gd, gw, 64);
+                vec::mixv(r.data(), cr.data(), gd, gw, 64);
+            }
+            CHECK(sameBits(left.data(), l.data(), 64));
+            CHECK(sameBits(right.data(), r.data(), 64));
+            CHECK(dry.current() == d.current());
+            CHECK(wet.current() == w.current());
+            CHECK(dry.remaining() == d.remaining());
+            CHECK(wet.remaining() == w.remaining());
+        }
+    }
+}
+
+TEST_CASE("fx.dsp: a shared mix ramp advances once and leaves its last sample for the tail", "[fx][dsp][ramp]")
+{
+    const base::os::ScopedDenormalsOff flush;
+    SmoothFloat gain;
+    gain.prepareSamples(44100, kMaxBlock + 1);
+    gain.snap(0);
+    gain.setTarget(1);
+    float l[kMaxBlock]{}, r[kMaxBlock]{}, cl[kMaxBlock]{}, cr[kMaxBlock]{};
+    REQUIRE(SmoothFloat::tryMixBlock(gain, gain, l, r, cl, cr));
+    REQUIRE(gain.remaining() == 1);
+    float tail[2];
+    gain.block(tail, 2);
+    CHECK(tail[0] < 1);
+    CHECK(tail[1] == 1);
+    CHECK_FALSE(gain.ramping());
 }
 
 TEST_CASE("fx.dsp: MuteSmoother mute, unmute and the bypass crossfade (N_mute)", "[fx][dsp][ramp]")

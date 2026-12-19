@@ -76,7 +76,7 @@ TEST_CASE("STEP keeps early notes and long retriggers in the panel and reports o
         {
             const auto text = dl.textOf(cmd);
             selected |= text == "2 SELECTED \xC2\xB7 1 HERE";
-            modulation |= text.find("WOGGLE 50%") != text.npos && text.find("BURST 100%") != text.npos;
+            modulation |= text.find("WOGGLE 50%") != text.npos && text.find("ROLL 100%") != text.npos;
         }
         else if (cmd.rect.y >= gui::StepRuler::kTop - 6 && cmd.rect.y < gui::StepRuler::kBase)
         {

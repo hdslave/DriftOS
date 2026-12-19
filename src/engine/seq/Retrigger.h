@@ -104,6 +104,7 @@ public:
     // when nothing was scheduled.
     std::int64_t onStep(const notes::NoteEvent& step, RetrigSpec spec, double stepSamples, std::int64_t gateFrames) noexcept;
 
+    bool shaped(int track) const noexcept { return pending_[static_cast<std::size_t>(track & kTrackMask)].rollShape != 0; }
     void cancel(int track) noexcept { active_ = static_cast<std::uint16_t>(active_ & ~(1u << (track & kTrackMask))); }
     void cancelAll() noexcept { active_ = 0; }
     // A switch to another pattern at `frame` of the current block: the repeats due from there on, of the steps before
@@ -140,6 +141,11 @@ public:
             notes::NoteEvent e {};
             e.track = static_cast<std::uint8_t>(t);
             e.velocity = p.velocity;
+            if (p.rollShape != 0)
+            {
+                const int gain = base::retrig::stroke(p.rollShape, p.next).velocity;
+                e.velocity = static_cast<std::uint8_t>(std::max(1, (p.velocity * gain + 50) / 100));
+            }
             e.semitones = p.semitones;
             e.key = p.key;
             e.kind = p.kind;
@@ -214,7 +220,7 @@ private:
         std::int64_t origin = 0, nextAt = 0; // absolute frames: the step, the next repeat
         double step = 0.0, divisor = 1.0;    // repeat k at origin + round(k · step / divisor)
         std::uint8_t next = 0, count = 0;    // index of the next repeat (1 …), the step's count
-        std::uint8_t velocity = 0;
+        std::uint8_t velocity = 0, rollShape = 0;
         std::int8_t semitones = 0;
         std::uint8_t key = 60;
         notes::NoteKind kind = notes::NoteKind::On;
@@ -232,6 +238,11 @@ private:
 
     static std::int64_t offsetOf(const Pending& p, int k) noexcept
     {
+        if (p.rollShape != 0)
+        {
+            const int time = base::retrig::stroke(p.rollShape, k).time;
+            return static_cast<std::int64_t>(time * p.step / (100.0 * p.divisor) + 0.5);
+        }
         return static_cast<std::int64_t>(static_cast<double>(k) * p.step / p.divisor + 0.5);
     }
 

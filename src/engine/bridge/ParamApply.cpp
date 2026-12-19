@@ -186,6 +186,24 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenSmooth:
         case ParamId::SeqGenDisturb:
         case ParamId::SeqGenBurst:
+        case ParamId::SeqGenKit:
+        case ParamId::SeqGenKitCell:
+        case ParamId::SeqGenFixed:
+        case ParamId::SeqGenActivity:
+        case ParamId::SeqGenPocket:
+        case ParamId::SeqGenMaxCount:
+        case ParamId::SeqGenResponse:
+        case ParamId::SeqGenListen:
+        case ParamId::SeqGenRelation:
+        case ParamId::SeqGenPhrase:
+        case ParamId::SeqGenBalance:
+        case ParamId::SeqGenPins:
+        case ParamId::SeqGenRests:
+        case ParamId::SeqGenHitDepth:
+        case ParamId::SeqGenTurnDepth:
+        case ParamId::SeqGenSlideDepth:
+        case ParamId::SeqGenAccentDepth:
+        case ParamId::SeqGenRoll:
         case ParamId::SeqGenRoute:
         case ParamId::SeqGenSeed:
         case ParamId::SeqGenCell:
@@ -196,6 +214,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
         case ParamId::SeqGenSlide:
         case ParamId::SeqGenDrift:
         case ParamId::SeqGenClock:
+        case ParamId::SeqGenGroove:
         case ParamId::SeqGenFreeRate:
         {
             if (! t.ok)
@@ -211,6 +230,40 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenRate) g.rate = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSmooth) g.smooth = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenDisturb) g.disturb = static_cast<std::uint8_t>(n);
+            else if (id == ParamId::SeqGenKit) g.role = model::kit::checked(n);
+            else if (id == ParamId::SeqGenKitCell)
+                g.kitCell = on(v);
+            else if (id == ParamId::SeqGenFixed)
+                g.fixed = on(v);
+            else if (id == ParamId::SeqGenActivity)
+                g.activity = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenPocket)
+                g.pocket = static_cast<std::int8_t>(std::clamp(n, -24, 24));
+            else if (id == ParamId::SeqGenMaxCount)
+                g.maxCount = static_cast<std::uint8_t>(std::clamp(n, 1, 4));
+            else if (id == ParamId::SeqGenResponse)
+                g.response = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenListen)
+                g.listen = static_cast<std::uint8_t>(std::clamp(n, 0, 16));
+            else if (id == ParamId::SeqGenRelation)
+                g.relation = static_cast<std::uint8_t>(std::clamp(n, 0, 3));
+            else if (id == ParamId::SeqGenPhrase)
+                g.phrase = static_cast<std::uint8_t>(std::clamp(n, 0, 255));
+            else if (id == ParamId::SeqGenBalance)
+                g.balance = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenPins)
+                g.pins = static_cast<std::uint16_t>(std::clamp(n, 0, 65535));
+            else if (id == ParamId::SeqGenRests)
+                g.rests = static_cast<std::uint16_t>(std::clamp(n, 0, 65535));
+            else if (id == ParamId::SeqGenHitDepth)
+                g.hitDepth = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenTurnDepth)
+                g.turnDepth = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenSlideDepth)
+                g.slideDepth = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenAccentDepth)
+                g.accentDepth = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
+            else if (id == ParamId::SeqGenRoll) g.roll = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenBurst) g.burst = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenRoute) g.route = static_cast<std::uint8_t>(n);
             else if (id == ParamId::SeqGenSeed) g.seed = static_cast<std::uint8_t>(n);
@@ -219,6 +272,7 @@ bool applyParam(Engine& e, ParamId id, base::Scope scope, float v) noexcept
             else if (id == ParamId::SeqGenSlide) g.slide = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
             else if (id == ParamId::SeqGenDrift) g.drift = static_cast<std::uint8_t>(std::clamp(n, 0, 100));
             else if (id == ParamId::SeqGenClock) g.clock = static_cast<std::uint8_t>(std::clamp(n, 0, 1));
+            else if (id == ParamId::SeqGenGroove) g.groove = on(v);
             else if (id == ParamId::SeqGenFreeRate)
                 g.freeRate = static_cast<std::uint8_t>(
                     std::clamp(n, 0, static_cast<int>(model::kGenFreeHz.size()) - 1));

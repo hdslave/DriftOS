@@ -11,6 +11,38 @@ namespace fx
 {
 namespace
 {
+// Keep the two peak chains independent. Reduce adjacent pairs first,
+// preserving peakAbs's operand order even for non-finite inputs.
+void meterBlock(float (&peaks)[2], const float* l, const float* r) noexcept
+{
+#if APP_SIMD_NEON && ! APP_SIMD_NEON_64
+    using namespace base::simd;
+    static_assert(base::kBlockFrames % 4 == 0);
+    auto left = F32x4::zero(), right = left;
+    for (int i = 0; i < base::kBlockFrames; i += 4)
+    {
+        left = max(left, abs(F32x4::load(l + i)));
+        right = max(right, abs(F32x4::load(r + i)));
+    }
+    const auto reduce = [](F32x4 v) {
+        const auto larger = [](F32x4 a, F32x4 b) {
+            // Absolute peaks are nonnegative. Ordered comparisons with a
+            // NaN must choose b, just like the scalar horizontalMax.
+            const auto x = bitsOf(a);
+            const auto mask = greaterThan(x, bitsOf(b)) & lessThan(x, I32x4::splat(0x7f800001));
+            return select(mask, a, b);
+        };
+        v = larger(v, swapPairs(v));
+        return larger(v, swapHalves(v)).lane(0);
+    };
+    peaks[0] = std::max(peaks[0], reduce(left));
+    peaks[1] = std::max(peaks[1], reduce(right));
+#else
+    peaks[0] = std::max(peaks[0], dsp::vec::peakAbs(l, base::kBlockFrames));
+    peaks[1] = std::max(peaks[1], dsp::vec::peakAbs(r, base::kBlockFrames));
+#endif
+}
+
 // A block below the sleep threshold for the output (−120 dBFS) on both sides.
 bool quietBlock(const float* l, const float* r) noexcept
 {
@@ -400,10 +432,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
         wake();
     }
     if (metered_)
-    {
-        meters_.in[0] = std::max(meters_.in[0], dsp::vec::peakAbs(l, base::kBlockFrames));
-        meters_.in[1] = std::max(meters_.in[1], dsp::vec::peakAbs(r, base::kBlockFrames));
-    }
+        meterBlock(meters_.in, l, r);
     ProcessContext c = ctx;
     c.bpm = clampTempo(ctx.bpm);   // FX-049
     // Bypassed (or crossfading) the slot's output is the dry signal, so the effect's own output is measured here: a
@@ -479,8 +508,7 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     }
     if (metered_)
     {
-        meters_.out[0] = std::max(meters_.out[0], dsp::vec::peakAbs(l, base::kBlockFrames));
-        meters_.out[1] = std::max(meters_.out[1], dsp::vec::peakAbs(r, base::kBlockFrames));
+        meterBlock(meters_.out, l, r);
         meters_.telemetry[0] = std::max(meters_.telemetry[0], telemetry(0));
         meters_.telemetry[1] = telemetry(1);
     }

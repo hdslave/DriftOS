@@ -102,6 +102,7 @@ public:
     {
         double value = 0.0;
         model::LockChange change = model::LockChange::Revert;
+        std::uint8_t rollShape = 0;
         friend bool operator== (const Lock&, const Lock&) = default;
     };
     SetStepLock(StepAt at, model::LockSlot slot, std::optional<Lock> lock, Coalesce coalesce = Coalesce::Yes) noexcept

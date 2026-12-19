@@ -678,6 +678,14 @@ void Engine::publishFeed() noexcept
     feedAcc_.patternPass = sequencer_.patternPass();
     feedAcc_.runStartPpq = sequencer_.runStart();
     feedAcc_.genSeed = sequencer_.chanceSeed();
+    feedAcc_.genPerformance = sequencer_.performanceStatus();
+    const auto* bar = sequencer_.lastGenBar();
+    feedAcc_.genBarReady = bar != nullptr;
+    if (bar)
+    {
+        feedAcc_.genPlayed = bar->played;
+        feedAcc_.genRolls = bar->rolls;
+    }
     feedAcc_.genStarts = sequencer_.chanceStarts();
     {
         // The playhead is what is heard: the render's position less the output latency (the MIDI clock's lead).
