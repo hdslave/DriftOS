@@ -132,14 +132,15 @@ enum class ControlId : std::uint8_t
     PreviewPhones,        // flag = PREVIEW MONITOR HEADPHONES (the preview plays only in the headphones)
     // Live sampling (engine/taps/LiveSampler, SMP-020…027)
     SamplingNewProject,   // invalidate capture history at the next audio block
-    LiveMode,             // flag = LIVE SAMPLING open (off disarms an armed track)
-    LiveArm,              // a = scene, b = track, value = the arm's id (1 … 2^24 − 1, exact in a float)
-    LiveDisarm,           // Armed → Idle, Recording → stops now
+    LiveMode,             // flag = LIVE SAMPLING open (off disarms armed tracks)
+    LiveArm,              // a = scene, b = track, value = the arm's id (1 … 2^24 − 1, exact in a float), flag = now
+    LiveDisarm,           // a = track (flag = every track): Armed → Idle, Recording → stops now
     LiveOverdub,          // flag = arm/cancel, a = scene, b = track
     LiveLength,           // value = LiveSampler length index (kLiveBeats, kLiveManual)
     LiveLoopAfterRec,     // flag
     LiveRetro,            // flag = RETRO: a take is the REC LENGTH that ends at the boundary
-    LiveNudge,            // value = frames
+    LiveNudge,            // a = track, value = frames
+    LiveInput,            // a = track, value = its input code for its next take (model/InputCodes.h; 3 = RESAMPLE)
     LiveTakeReady,        // a = track, value = the take's liveSeq: its buffer is installed in the track's slot
     LiveUnload,           // a = track: the take left the track (no more loop triggers)
     Xy,                   // XY FX (freesp16): a = fxbank::XyField, value (Option: b = effect × 8 + option)

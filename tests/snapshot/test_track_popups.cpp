@@ -11,6 +11,7 @@
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/sampling/SamplingView.h"
 #include "gui/screens/setslice/SliceView.h"
+#include "gui/widgets/Dialog.h"
 #include "gui/widgets/ListPopup.h"
 
 #include <catch_amalgamated.hpp>
@@ -209,6 +210,36 @@ TEST_CASE("track popups: SCALE writes its parameter, the leave question sends DI
     fx.selector(hal::ControlEvent::Kind::Press);
     REQUIRE(fx.sent.size() == 1);
     CHECK(fx.sent[0] == "sampling.discard 0 0 0");
+}
+
+TEST_CASE("track popups: the leave question's SAVE… asks for the recording's name, the take's own proposed",
+          "[popups][sampling]")
+{
+    PopupFixture fx;
+    const int t = (fx.shell->state().selectedTrack - 1) & (base::kTracks - 1);
+    const std::string recording = "REC S01 T01 001", selection = "RE000000";
+    fx.views["sampling.recordingName"] = &recording;
+    fx.views["sampling.saveName"] = &selection;
+
+    REQUIRE(fx.shell->open("sampling.discard"));
+    fx.settle();
+    fx.selector(hal::ControlEvent::Kind::Turn, 1); // CANCEL → DISCARD (a turn moves one button)
+    fx.selector(hal::ControlEvent::Kind::Turn, 1); // → SAVE…
+    fx.selector(hal::ControlEvent::Kind::Press);
+    CHECK(fx.sent.empty()); // nothing saved yet: a name first
+    auto* dialog = dynamic_cast<gui::Dialog*>(fx.shell->topPopup());
+    REQUIRE(dialog != nullptr);
+    CHECK(dialog->field().text() == "REC S01 T01 001");
+    fx.selector(hal::ControlEvent::Kind::Press); // the primary: SAVE & REPLACE
+    REQUIRE(fx.sent.size() == 1);
+    CHECK(fx.sent[0] == "sampling.saveRecording.REC S01 T01 001 " + std::to_string(t) + " 0 1");
+
+    // The edit panel's SAVE SELECTION still proposes the stock selection name.
+    REQUIRE(fx.shell->open("sampling.saveSelection"));
+    fx.settle();
+    dialog = dynamic_cast<gui::Dialog*>(fx.shell->topPopup());
+    REQUIRE(dialog != nullptr);
+    CHECK(dialog->field().text() == selection);
 }
 
 TEST_CASE("LFO SHIFT binds the second destination and depth while retaining fine speed", "[popups][lfo2]")

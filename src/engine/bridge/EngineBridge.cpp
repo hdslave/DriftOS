@@ -818,16 +818,17 @@ void EngineBridge::applyControl(Engine& e, const ControlMsg& m) noexcept
         case ControlId::PreviewGain: e.preview().setGain(m.value); break;
         case ControlId::PreviewPhones: e.setPreviewPhonesOnly(m.flag); break;
         case ControlId::SamplingNewProject: smp.newProject(); break;
-        case ControlId::LiveMode: smp.live().setMode(m.flag); break;
-        case ControlId::LiveArm: smp.live().arm(m.a, m.b, static_cast<std::uint32_t>(m.value)); break;
-        case ControlId::LiveDisarm: smp.live().disarm(); break;
+        case ControlId::LiveMode: smp.setLiveMode(m.flag); break;
+        case ControlId::LiveInput: smp.setLiveInput(m.a, v); break;
+        case ControlId::LiveArm: smp.liveArm(m.a, m.b, static_cast<std::uint32_t>(m.value), m.flag); break;
+        case ControlId::LiveDisarm: smp.liveDisarm(m.a, m.flag); break;
         case ControlId::LiveOverdub: smp.overdub(m.flag, m.a, m.b); break;
-        case ControlId::LiveLength: smp.live().setLengthIndex(v); break;
-        case ControlId::LiveLoopAfterRec: smp.live().setLoopAfterRec(m.flag); break;
-        case ControlId::LiveRetro: smp.live().setRetro(m.flag); break;
-        case ControlId::LiveNudge: smp.live().setNudge(v); break;
-        case ControlId::LiveTakeReady: smp.live().takeReady(m.a, static_cast<std::uint32_t>(m.value), m.flag); break;
-        case ControlId::LiveUnload: smp.live().unload(m.a); break;
+        case ControlId::LiveLength: smp.setLiveLength(v); break;
+        case ControlId::LiveLoopAfterRec: smp.setLiveLoopAfterRec(m.flag); break;
+        case ControlId::LiveRetro: smp.setLiveRetro(m.flag); break;
+        case ControlId::LiveNudge: smp.liveNudge(m.a, v); break;
+        case ControlId::LiveTakeReady: smp.lane(m.a).takeReady(m.a, static_cast<std::uint32_t>(m.value), m.flag); break;
+        case ControlId::LiveUnload: smp.lane(m.a).unload(m.a); break;
         case ControlId::Xy:
             if (m.a < static_cast<int>(fxbank::XyField::Count))
                 e.xyFx().onField(static_cast<fxbank::XyField>(m.a), m.value, m.b);

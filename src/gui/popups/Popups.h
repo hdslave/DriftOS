@@ -12,7 +12,7 @@ void registerFxSelect(PopupRegistry&);    // fx.select, fx.pluginSelect
 void registerPitchRange(PopupRegistry&);  // utility.touchStrip.pitchRange
 void registerSourcePopup(PopupRegistry&); // track.source (THRU SOURCE), sampling.source (SAMPLING SOURCE)
 // scale.type, midi.scale.type, lfo.shape / setting / destination, env.setting, slice.grid, motion.addParameter,
-// browse.filterType / setting, sampling.discard / editList / saveSelection
+// browse.filterType / setting, sampling.discard / editList / saveSelection / saveRecording
 void registerTrackScreenPopups(PopupRegistry&);
 void registerUtilityPopups(PopupRegistry&); // utility.channelMapReset.*, utility.library.*, utility.touchStrip.*
 } // namespace gui::popups

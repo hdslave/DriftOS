@@ -332,18 +332,24 @@ TEST_CASE("source popup: SAMPLING/EDIT's SOURCE chip opens SAMPLING SOURCE, RESA
     CHECK(fx.drewText("Scarlett 8i6 USB"));
 }
 
-TEST_CASE("live retro: LAST TAKE can save earlier live takes after the last one leaves the track", "[gui][live]")
+TEST_CASE("live retro: the waveform view's SAVE ALL LIVE TAKES saves earlier live takes after the last one leaves "
+          "the track",
+          "[gui][live]")
 {
     SamplingFixture fx;
     fx.sampling.otherLiveUnsaved = true;
     REQUIRE(fx.shell->open("sampling.live"));
     fx.settle();
+    CHECK_FALSE(fx.drewText("SAVE ALL LIVE TAKES")); // the tracks view
+    fx.push();                                       // the waveform view, its tools under the waveform
+    CHECK(fx.drewText("SAVE ALL LIVE TAKES"));
+    fx.tap(976 + 104, 576 + 28);
+    CHECK(fx.sentCommand("live.saveAll 0 0 0"));
+    // The rail's SAVE is the screen's track's own take: there is none, so it does nothing.
     const auto r = gui::layout::railItem(4, true);
     fx.tap(r.x + r.w / 2, r.y + r.h / 2);
-    REQUIRE(fx.shell->popupDepth() == 1);
-    CHECK(fx.drewText("SAVE ALL LIVE TAKES"));
-    fx.push();
-    CHECK(fx.sentCommand("live.saveAll 0 0 0"));
+    CHECK(fx.shell->popupDepth() == 0);
+    CHECK_FALSE(fx.sentCommand("live.saveTrack 0 0 0"));
 }
 
 TEST_CASE("source popup: a USB connection completes without reopening the picker", "[snapshot][source]")
@@ -363,13 +369,15 @@ TEST_CASE("source popup: a USB connection completes without reopening the picker
     CHECK_FALSE(fx.shell->topPopup()->dirty(fx.now + 40));
 }
 
-TEST_CASE("source popup: LIVE SAMPLING's SOURCE rail button marks an unplugged interface's source and opens the "
-          "picker", "[gui][popup][source]")
+TEST_CASE("source popup: LIVE SAMPLING's SOURCE rail button is the screen's track's input, marks an unplugged "
+          "interface's source and opens the picker", "[gui][popup][source]")
 {
     SamplingFixture fx;
     fx.inputs.interfaceName = "Scarlett 8i6 USB";
     fx.inputs.state = pp::InputSourcesView::State::NotConnected;
-    fx.sampling.settings[gui::screens::kSmpSource] = static_cast<float>(pp::usbMonoCode(3));
+    const int t = (fx.shell->state().selectedTrack - 1) & 15; // the screen's track on entry
+    fx.sampling.liveSources[static_cast<std::size_t>(t)] = static_cast<std::uint8_t>(pp::usbMonoCode(3));
+    fx.sampling.settings[gui::screens::kSmpSource] = static_cast<float>(model::input::kCodeLine); // SAMPLING/EDIT's
     REQUIRE(fx.shell->open("sampling.live"));
     fx.settle();
     CHECK(fx.drewText("SOURCE")); // the rail button: its caption and the short source
@@ -378,15 +386,18 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE rail button marks an unplugged i
     const auto r = gui::layout::railItem(1, true);
     fx.tap(r.x + r.w / 2, r.y + r.h / 2);
     REQUIRE(fx.shell->popupDepth() == 1);
-    CHECK(fx.drewText("LIVE SAMPLING SOURCE"));
+    CHECK(fx.drewText("TRACK " + std::to_string(t + 1) + " SOURCE"));
     CHECK(fx.drewText("NOT CONNECTED"));
     fx.turn(-1); // IN 3 → IN 2
     fx.push();
-    CHECK(fx.sentCommand("sampling.set 0 " + std::to_string(pp::usbMonoCode(2)) + " 0"));
+    CHECK(fx.sentCommand("live.source " + std::to_string(t) + " " + std::to_string(pp::usbMonoCode(2)) + " 0"));
+    CHECK_FALSE(std::any_of(fx.sent.begin(), fx.sent.end(), [](const std::string& m) {
+        return m.starts_with("sampling.set " + std::to_string(gui::screens::kSmpSource) + " ");
+    })); // SAMPLING/EDIT's SOURCE stays
 }
 
-TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is armed, any take records, or an "
-          "overdub is armed or recording", "[gui][popup][source]")
+TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while the screen's track's take is armed or records, or "
+          "its overdub is armed or recording; another track's take leaves it open", "[gui][popup][source]")
 {
     using base::capture::LiveState;
     SamplingFixture fx;
@@ -394,11 +405,13 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is
     fx.sampling.hub = &hub;
     REQUIRE(fx.shell->open("sampling.live"));
     fx.settle();
+    const int t = (fx.shell->state().selectedTrack - 1) & 15; // the screen's track
+    const int other = (t + 5) & 15;
+    auto& lane = hub.status.lane(t);
     const auto r = gui::layout::railItem(1, true);
-    const auto opens = [&](LiveState state, bool retro)
+    const auto opens = [&](LiveState state)
     {
-        hub.status.liveState.store(static_cast<std::int32_t>(state));
-        fx.sampling.settings[gui::screens::kLiveRetro] = retro ? 1.0f : 0.0f;
+        lane.liveState.store(static_cast<std::int32_t>(state));
         fx.settle();
         fx.tap(r.x + r.w / 2, r.y + r.h / 2);
         const bool open = fx.shell->popupDepth() == 1;
@@ -407,42 +420,42 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is
         REQUIRE(fx.shell->popupDepth() == 0);
         return open;
     };
-    CHECK(opens(LiveState::Armed, false));    // a forward take's window is still ahead
-    CHECK_FALSE(opens(LiveState::Armed, true)); // a RETRO window is filling
-    CHECK_FALSE(opens(LiveState::Recording, false));
-    CHECK(opens(LiveState::Idle, true));
-    CHECK(opens(LiveState::Done, true));
-    // An overdub armed or recording holds the ring's source in the engine: shut too; done, open again.
+    CHECK_FALSE(opens(LiveState::Armed)); // the arm took the track's input
+    CHECK_FALSE(opens(LiveState::Recording));
+    CHECK(opens(LiveState::Idle));
+    CHECK(opens(LiveState::Done));
+    // Another track's take: this track's SOURCE stays its own to set.
+    hub.status.lane(other).liveState.store(static_cast<std::int32_t>(LiveState::Recording));
+    CHECK(opens(LiveState::Idle));
+    hub.status.lane(other).liveState.store(static_cast<std::int32_t>(LiveState::Idle));
+    // An overdub of the track armed or recording: shut too; done, open again.
     using base::capture::OverdubState;
     for (const auto od : {OverdubState::Armed, OverdubState::Recording})
     {
-        hub.status.overdubState.store(static_cast<std::int32_t>(od));
-        CHECK_FALSE(opens(LiveState::Done, false));
+        lane.overdubState.store(static_cast<std::int32_t>(od));
+        CHECK_FALSE(opens(LiveState::Looping));
     }
-    hub.status.overdubState.store(static_cast<std::int32_t>(OverdubState::Idle));
-    CHECK(opens(LiveState::Done, false));
-    // SHIFT + knob 1 turns the same SOURCE: the same lock.
-    const auto turns = [&](LiveState state, bool retro)
+    lane.overdubState.store(static_cast<std::int32_t>(OverdubState::Idle));
+    CHECK(opens(LiveState::Looping));
+    // SHIFT + knob 1 turns the same SOURCE (live.source): the same lock.
+    const auto prefix = "live.source " + std::to_string(t) + " ";
+    const auto turns = [&](LiveState state)
     {
-        hub.status.liveState.store(static_cast<std::int32_t>(state));
-        fx.sampling.settings[gui::screens::kLiveRetro] = retro ? 1.0f : 0.0f;
+        lane.liveState.store(static_cast<std::int32_t>(state));
         fx.settle();
         fx.sent.clear();
         fx.shell->state().shift = true;
         fx.send({Kind::Turn, Control::Knob1, 1});
         fx.shell->state().shift = false;
-        const auto prefix = "sampling.set " + std::to_string(gui::screens::kSmpSource) + " ";
         return std::any_of(fx.sent.begin(), fx.sent.end(), [&](const std::string& m) { return m.starts_with(prefix); });
     };
-    CHECK(turns(LiveState::Armed, false));
-    CHECK_FALSE(turns(LiveState::Armed, true));
-    CHECK_FALSE(turns(LiveState::Recording, false));
-    CHECK(turns(LiveState::Idle, true));
+    CHECK_FALSE(turns(LiveState::Armed));
+    CHECK_FALSE(turns(LiveState::Recording));
+    CHECK(turns(LiveState::Idle));
     // The rail button looks shut whenever it is: its caption dims.
-    const auto caption = [&](LiveState state, bool retro)
+    const auto caption = [&](LiveState state)
     {
-        hub.status.liveState.store(static_cast<std::int32_t>(state));
-        fx.sampling.settings[gui::screens::kLiveRetro] = retro ? 1.0f : 0.0f;
+        lane.liveState.store(static_cast<std::int32_t>(state));
         fx.settle();
         std::uint32_t argb = 0;
         int found = 0;
@@ -456,16 +469,14 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is
         REQUIRE(found == 1);
         return argb;
     };
-    const auto open = caption(LiveState::Idle, true);
-    CHECK(caption(LiveState::Armed, false) == open);
-    CHECK(caption(LiveState::Armed, true) != open);
-    CHECK(caption(LiveState::Recording, false) != open);
-    // A picker already open when REC lands (REC passes popups, the RETRO take arms): its choice is refused, so the
-    // window keeps the SOURCE it fills with. Before REC, or with RETRO off, it is taken.
-    const auto chooses = [&](bool retro, bool rec)
+    const auto open = caption(LiveState::Idle);
+    CHECK(caption(LiveState::Armed) != open);
+    CHECK(caption(LiveState::Recording) != open);
+    // A picker already open when REC lands (REC passes popups, the take arms): its choice is refused, so the take keeps
+    // the input it armed with. Before REC it is taken.
+    const auto chooses = [&](bool rec)
     {
-        hub.status.liveState.store(static_cast<std::int32_t>(LiveState::Idle));
-        fx.sampling.settings[gui::screens::kLiveRetro] = retro ? 1.0f : 0.0f;
+        lane.liveState.store(static_cast<std::int32_t>(LiveState::Idle));
         fx.settle();
         fx.tap(r.x + r.w / 2, r.y + r.h / 2);
         REQUIRE(fx.shell->popupDepth() == 1);
@@ -476,7 +487,7 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is
             CHECK(std::any_of(fx.sent.begin(), fx.sent.end(),
                               [](const std::string& m) { return m.starts_with("live.arm"); }));
             REQUIRE(fx.shell->popupDepth() == 1);
-            hub.status.liveState.store(static_cast<std::int32_t>(LiveState::Armed)); // the engine has it
+            lane.liveState.store(static_cast<std::int32_t>(LiveState::Armed)); // the engine has it
             fx.settle();
         }
         fx.turn(1);
@@ -484,12 +495,10 @@ TEST_CASE("source popup: LIVE SAMPLING's SOURCE stays shut while a RETRO take is
         if (fx.shell->popupDepth() != 0)
             fx.send({Kind::Press, Control::Back, 100});
         REQUIRE(fx.shell->popupDepth() == 0);
-        const auto prefix = "sampling.set " + std::to_string(gui::screens::kSmpSource) + " ";
         return std::any_of(fx.sent.begin(), fx.sent.end(), [&](const std::string& m) { return m.starts_with(prefix); });
     };
-    CHECK(chooses(true, false));
-    CHECK_FALSE(chooses(true, true));
-    CHECK(chooses(false, true));
+    CHECK(chooses(false));
+    CHECK_FALSE(chooses(true));
     fx.sampling.hub = nullptr;
     fx.settle();
 }
@@ -559,12 +568,13 @@ TEST_CASE("SAMPLING/EDIT keeps a running take's track selected; with no take the
 TEST_CASE("Live rename is a direct touch target after a take", "[file-workflows]")
 {
     SamplingFixture fx;
-    fx.sampling.liveTrack = 0;
-    fx.sampling.liveName = "After midnight";
-    fx.sampling.liveCanRename = true;
+    fx.sampling.liveTrack = 1;
+    fx.sampling.liveTakes = 3;
+    fx.sampling.renameTracks = 1;
     REQUIRE(fx.shell->open("sampling.live"));
     fx.settle();
+    fx.push();
     CHECK(fx.drewText("RENAME"));
-    fx.tap(1080, 560);
-    CHECK(fx.sentCommand("live.rename 0 0 0"));
+    fx.tap(884, 172);
+    CHECK(fx.sentCommand("live.rename 1 0 0"));
 }

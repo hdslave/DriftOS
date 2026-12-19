@@ -157,6 +157,40 @@ bool finishedTake(const base::capture::CaptureStatus& st, std::uint32_t seq, bas
 }
 } // namespace
 
+namespace
+{
+// LIVE SAMPLING as the bridge drives it (SamplingStage: one LiveSampler lane a track). The checks read `track`'s lane,
+// the last one armed (its status: status.lane(track)).
+struct Live
+{
+    SamplingStage& stage;
+    int track = 0;
+    LiveSampler& lane() const { return stage.lane(track); }
+    void setMode(bool on) { stage.setLiveMode(on); }
+    void setLengthIndex(int i) { stage.setLiveLength(i); }
+    void setRetro(bool on) { stage.setLiveRetro(on); }
+    void setLoopAfterRec(bool on) { stage.setLiveLoopAfterRec(on); }
+    void arm(int scene, int t, std::uint32_t id = 0, bool now = false)
+    {
+        track = t & (base::kTracks - 1);
+        stage.liveArm(scene, track, id, now);
+    }
+    void disarm() { stage.liveDisarm(track, false); }
+    void setNudge(std::int32_t frames) { stage.liveNudge(track, frames); }
+    void stopPlayback() { stage.stopLivePlayback(); }
+    void setOverdub(bool on, int scene, int t) { stage.overdub(on, scene, t); }
+    void takeReady(int t, std::uint32_t seq, bool atLoopWrap = false) { stage.lane(t).takeReady(t, seq, atLoopWrap); }
+    void unload(int t) { stage.lane(t).unload(t); }
+    LiveState state() const { return lane().state(); }
+    const auto& take() const { return lane().take(); }
+    std::uint32_t seq() const { return lane().seq(); }
+    std::int32_t margin() const { return lane().margin(); }
+    std::int64_t lastLoopFrame() const { return lane().lastLoopFrame(); }
+    bool startsNow() const { return lane().startsNow(); }
+    bool capturingOverdub() const { return lane().capturingOverdub(); }
+};
+} // namespace
+
 TEST_CASE("taps.sampling: REC LENGTH n bars is exactly n × 4 × 60 / BPM × fs frames", "[engine][taps]")
 {
     Rig rig;
@@ -400,7 +434,7 @@ TEST_CASE("taps.sampling: drop throws the take away; another track's drop is ign
 TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after rec with its locks", "[engine][taps]")
 {
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
@@ -413,7 +447,7 @@ TEST_CASE("taps.live: a 1-beat take starts at the pattern boundary, loops after 
     CHECK(live.take().start == 3 * kBlockFrames + kBlockFrames); // head + frame 0 + LINE IN latency
     CHECK(live.take().length == kBeat);
     CHECK(live.margin() == kBeat);
-    CHECK(rig.hub->status.liveState.load() == static_cast<int>(LiveState::Recording));
+    CHECK(rig.hub->status.lane(live.track).liveState.load() == static_cast<int>(LiveState::Recording));
     while (live.state() == LiveState::Recording)
         rig.step();
     CHECK(live.state() == LiveState::Done);
@@ -468,7 +502,7 @@ TEST_CASE("taps.live: a STOP that cut the loop (stopPlayback) starts it again on
           "[engine][taps][stop-tails]")
 {
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
@@ -515,7 +549,7 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
 {
     namespace ls = engine::voice::lockslot;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
@@ -563,7 +597,7 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     live.stopPlayback();
     rig.step();
     CHECK(live.state() == LiveState::LoopPending);
-    CHECK(rig.hub->status.liveState.load() == static_cast<int>(LiveState::LoopPending));
+    CHECK(rig.hub->status.lane(live.track).liveState.load() == static_cast<int>(LiveState::LoopPending));
     rig.run(20); // stopped: no loop note
     CHECK(rig.notes->router.pendingEvents().empty());
     CHECK(live.state() == LiveState::LoopPending);
@@ -585,7 +619,7 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     rig.notes->router.process();
     rig.run(2);
     using base::capture::OverdubState;
-    const auto overdubState = [&] { return static_cast<OverdubState>(rig.hub->status.overdubState.load()); };
+    const auto overdubState = [&] { return static_cast<OverdubState>(rig.hub->status.lane(live.track).overdubState.load()); };
     live.setOverdub(true, 0, 6); // one loop from its next wrap, then Done: STOP leaves that for the app to build
     for (int b = 0; b < 1000 && overdubState() != OverdubState::Done; ++b)
         rig.step();
@@ -603,10 +637,10 @@ TEST_CASE("taps.live: a loop that played on through a STOP that cut no loops sta
     live.setOverdub(true, 0, 6); // armed (capturing): STOP cancels it
     rig.step(); // published
     REQUIRE(live.capturingOverdub());
-    REQUIRE(rig.hub->status.overdubState.load() != static_cast<int>(base::capture::OverdubState::Idle));
+    REQUIRE(rig.hub->status.lane(live.track).overdubState.load() != static_cast<int>(base::capture::OverdubState::Idle));
     rig.playing = false; // a STOP that cuts no loops: the loop plays on, the overdub ends
     rig.step();
-    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
+    CHECK(rig.hub->status.lane(live.track).overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
     CHECK(live.state() == LiveState::Looping);
 }
 
@@ -647,7 +681,7 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
 {
     namespace ls = engine::voice::lockslot;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.setLoopAfterRec(true);
@@ -668,7 +702,7 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
     CHECK(v == 0.0f);
     rig.notes->router.process();
     rig.step(); // published
-    CHECK(rig.hub->status.liveStretched.load() == 0);
+    CHECK(rig.hub->status.lane(live.track).liveStretched.load() == 0);
 
     // Half a beat on, the bars' tempo moves (TAP TEMPO, the TEMPO knob): no note until the loop's next pass.
     rig.run(kBeat / 2 / kBlockFrames);
@@ -680,7 +714,7 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
     CHECK_FALSE(e.locks->get(ls::TimeStretch, v)); // the track's TIME STRETCH plays it
     rig.notes->router.process();
     rig.step();
-    CHECK(rig.hub->status.liveStretched.load() == 1);
+    CHECK(rig.hub->status.lane(live.track).liveStretched.load() == 1);
     live.setOverdub(true, 0, 6);
     CHECK_FALSE(live.capturingOverdub()); // the take buffer's frames are not what plays
 
@@ -698,7 +732,7 @@ TEST_CASE("taps.live: a loop plays as recorded at the take's tempo; at another b
     CHECK(v == 0.0f);
     rig.notes->router.process();
     rig.step();
-    CHECK(rig.hub->status.liveStretched.load() == 0);
+    CHECK(rig.hub->status.lane(live.track).liveStretched.load() == 0);
     live.setOverdub(true, 0, 6);
     CHECK(live.capturingOverdub());
 
@@ -717,7 +751,7 @@ TEST_CASE("taps.live: a loop of two bars in one-bar patterns starts again for a 
 {
     namespace ls = engine::voice::lockslot;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(5); // 8 beats: two passes of the 16-step pattern
     live.setLoopAfterRec(true);
@@ -750,7 +784,7 @@ TEST_CASE("taps.live: a loop of two bars in one-bar patterns starts again for a 
     float v = -1.0f;
     CHECK_FALSE(e.locks->get(ls::TimeStretch, v));
     CHECK_FALSE(live.capturingOverdub()); // timed to the loop it ended
-    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
+    CHECK(rig.hub->status.lane(live.track).overdubState.load() == static_cast<int>(base::capture::OverdubState::Idle));
 
     // NORMALIZE's copy at the wrap: the loop's next pass in the bars (8 beats at 90), not the next pattern and not the
     // take's 8 beats at 120.
@@ -783,9 +817,8 @@ void playTo(Rig& rig, std::int64_t until)
 }
 // A pause (PLAY while playing, SEQ-006; a MIDI Stop) where the transport is, 40 blocks of it (the loop plays on), then
 // PLAY again: a Continue. The Continue block's one loop note; `paused` = the transport frame the position stopped at.
-engine::notes::NoteEvent pauseAndContinue(Rig& rig, std::int64_t& paused)
+engine::notes::NoteEvent pauseAndContinue(Rig& rig, Live& live, std::int64_t& paused)
 {
-    auto& live = rig.st->live();
     paused = rig.playFrames;
     rig.playing = false;
     for (int b = 0; b < 40; ++b)
@@ -814,7 +847,7 @@ TEST_CASE("taps.live: a Continue rejoins a loop that played on through a pause a
     namespace ls = engine::voice::lockslot;
     using base::capture::OverdubState;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(5); // 8 beats: two passes of the 16-step pattern
     live.setLoopAfterRec(true);
@@ -857,7 +890,7 @@ TEST_CASE("taps.live: a Continue rejoins a loop that played on through a pause a
 
     // Three beats and a bit into the loop.
     playTo(rig, first + 3 * kBeat + 1000);
-    e = pauseAndContinue(rig, paused);
+    e = pauseAndContinue(rig, live, paused);
     std::int64_t skip = paused - first;
     REQUIRE(skip > 3 * kBeat);
     rest(e, skip);
@@ -866,7 +899,7 @@ TEST_CASE("taps.live: a Continue rejoins a loop that played on through a pause a
     // OVERDUB armed in the rest: from the loop's next pass, where the rest ends and the whole loop starts, to the
     // frame: eight beats from where the loop started, not the next pattern's four. The whole loop's start does not end
     // it.
-    rig.st->setSource(model::input::kCodeLineL);
+    rig.st->setLiveInput(live.track, model::input::kCodeLineL);
     rig.notes->router.process();
     rig.step();
     rig.st->overdub(true, 0, 6);
@@ -875,19 +908,19 @@ TEST_CASE("taps.live: a Continue rejoins a loop that played on through a pause a
     CHECK(ringOf(e) == rest1 + length - skip);
     whole(e);
     CHECK(live.capturingOverdub());
-    CHECK(rig.hub->status.overdubStart.load() == ringOf(e) + kBlockFrames);
+    CHECK(rig.hub->status.lane(live.track).overdubStart.load() == ringOf(e) + kBlockFrames);
     for (std::int64_t b = 0;
-         b < length / kBlockFrames + 4 && rig.hub->status.overdubState.load() != static_cast<int>(OverdubState::Done);
+         b < length / kBlockFrames + 4 && rig.hub->status.lane(live.track).overdubState.load() != static_cast<int>(OverdubState::Done);
          ++b)
     {
         rig.notes->router.process();
         rig.step();
     }
-    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(OverdubState::Done));
+    CHECK(rig.hub->status.lane(live.track).overdubState.load() == static_cast<int>(OverdubState::Done));
 
     // Another pause, five beats and a bit into a later pass (past the pattern's pass in the loop): its own grid still.
     playTo(rig, first + 2 * length + 5 * kBeat + 300);
-    e = pauseAndContinue(rig, paused);
+    e = pauseAndContinue(rig, live, paused);
     skip = paused - first - 2 * length;
     REQUIRE(skip > 5 * kBeat);
     rest(e, skip);
@@ -967,7 +1000,7 @@ TEST_CASE("taps.live: a Continue whose block holds the loop's next pass starts i
 {
     namespace ls = engine::voice::lockslot;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(3); // 2 beats
     live.setLoopAfterRec(true);
@@ -985,7 +1018,7 @@ TEST_CASE("taps.live: a Continue whose block holds the loop's next pass starts i
     playTo(rig, pass / kBlockFrames * kBlockFrames);
     REQUIRE(rig.playFrames <= pass);
     REQUIRE(rig.playFrames + kBlockFrames > pass);
-    e = pauseAndContinue(rig, paused);
+    e = pauseAndContinue(rig, live, paused);
     CHECK(e.frame == pass - paused);
     CHECK(lockOf(e, ls::Start) == static_cast<float>(live.margin() + live.take().nudge));
     CHECK(lockOf(e, ls::Length) == static_cast<float>(length));
@@ -1000,7 +1033,7 @@ TEST_CASE("taps.live: a stretched loop rejoins after a pause with the rest of it
 {
     namespace ls = engine::voice::lockslot;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(5); // 8 beats
     live.setLoopAfterRec(true);
@@ -1044,11 +1077,11 @@ TEST_CASE("taps.live: a stretched loop rejoins after a pause with the rest of it
     };
 
     playTo(rig, pass + 2 * kBeat90 + kBeat90 / 2 + 77);
-    e = pauseAndContinue(rig, paused);
+    e = pauseAndContinue(rig, live, paused);
     rest(e);
     rig.notes->router.process();
     rig.step();
-    CHECK(rig.hub->status.liveStretched.load() == 1);
+    CHECK(rig.hub->status.lane(live.track).liveStretched.load() == 1);
     rig.setBpm(100.0); // in the rest: its pass comes sooner in frames, the same in the bars
     rig.barBpm = 100.0;
     constexpr std::int64_t kBeat100 = 26460;
@@ -1061,7 +1094,7 @@ TEST_CASE("taps.live: a stretched loop rejoins after a pause with the rest of it
     // Again, then a STOP that cuts no loops in the rest: whole where the bars, at their tempo, would have reached the
     // pass (they stand still now).
     playTo(rig, at + 6 * kBeat100 + 1234);
-    e = pauseAndContinue(rig, paused);
+    e = pauseAndContinue(rig, live, paused);
     rest(e);
     const auto restRing = ringOf(e);
     // Transport frames from the pause to the pass at 100 BPM.
@@ -1090,7 +1123,7 @@ TEST_CASE("taps.live: a stretched loop rejoins after a pause with the rest of it
 TEST_CASE("taps.live: RETRO takes the latest completed beat; MANUAL runs until disarm", "[engine][taps]")
 {
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(1); // 1/2 beat
     live.setRetro(true);
@@ -1119,15 +1152,17 @@ TEST_CASE("taps.live: RETRO takes the latest completed beat; MANUAL runs until d
     REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
     CHECK(f.length == 101 * kBlockFrames);
     CHECK(f.track == 2);
-    CHECK(static_cast<double>(rig.hub->status.liveBars.load()) ==
+    CHECK(f.beats == 0.0f); // MANUAL: no REC LENGTH in its name
+    CHECK(static_cast<double>(rig.hub->status.lane(live.track).liveBars.load()) ==
           Catch::Approx(101.0 * kBlockFrames / kBeat / 4.0).margin(1e-4));
 }
 
-TEST_CASE("taps.live: a RETRO take keeps the SOURCE its window started in; every arm's id is echoed, also a refused "
-          "one's", "[engine][taps]")
+TEST_CASE("taps.live: a RETRO take keeps the ring's input pair its window started in; a SOURCE of another pair waits "
+          "for it, one of the pair moves the monitor at once; every arm's id is echoed, also a refused one's",
+          "[engine][taps]")
 {
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     auto& st = rig.hub->status;
     live.setMode(true);
     live.setLengthIndex(1); // 1/2 beat
@@ -1137,11 +1172,15 @@ TEST_CASE("taps.live: a RETRO take keeps the SOURCE its window started in; every
     live.arm(0, 1, 7);
     rig.step();
     REQUIRE(live.state() == LiveState::Armed);
-    CHECK(st.liveArmAck.load() == 7);
-    // SOURCE set while the window fills (a picker still open when REC landed): the ring keeps LINE IN until the take
-    // is done, then takes it.
-    rig.st->setSource(model::input::kCodeLineL);
+    CHECK(st.lane(1).liveArmAck.load() == 7);
+    // A SOURCE of the ring's pair (LINE IN R) moves the monitor at once; RESAMPLE, another pair, waits for the take.
+    rig.st->setSource(model::input::kCodeLineR);
+    rig.step();
+    CHECK(rig.st->source() == model::input::kCodeLineR);
+    rig.st->setSource(kSourceResample);
     rig.run(4);
+    CHECK(rig.st->source() == model::input::kCodeLineR);
+    CHECK(rig.st->ringSource() == kSourceLineIn);
     CHECK(st.ringChannels.load() == 2);
     rig.playing = true;
     rig.run(kBeat / kBlockFrames + 3); // no completed section until the first beat after PLAY
@@ -1149,43 +1188,148 @@ TEST_CASE("taps.live: a RETRO take keeps the SOURCE its window started in; every
     base::capture::FinishedTake f;
     REQUIRE(finishedTake(st, live.seq(), f));
     CHECK(f.track == 1);
-    CHECK(f.channels == 2); // the window, recorded in stereo
+    CHECK(f.channels == 2); // the track's input: LINE IN, stereo
+    CHECK(f.side == 0);
     rig.step();
-    CHECK(st.ringChannels.load() == 1); // LINE IN L from the take's end
-    // A plain arm leaves SOURCE free: its take begins at the boundary, in the SOURCE then.
-    live.setRetro(false);
-    live.arm(0, 3, 8);
+    CHECK(rig.st->source() == kSourceResample); // taken once the take is done
+    CHECK(rig.st->ringSource() == kSourceResample);
+    // An arm of another pair than a take in flight is refused, and still echoed.
     rig.st->setSource(kSourceLineIn);
     rig.step();
+    live.setRetro(false);
+    live.arm(0, 3, 8); // LINE IN: the ring's pair again from this arm on
+    rig.step();
     REQUIRE(live.state() == LiveState::Armed);
-    CHECK(st.liveArmAck.load() == 8);
-    CHECK(st.ringChannels.load() == 2);
-    // REC while that take records: refused (one take at a time), and the echo still goes out.
+    CHECK(st.lane(3).liveArmAck.load() == 8);
+    rig.st->setLiveInput(2, kSourceResample);
+    live.arm(0, 2, 9);
+    rig.step();
+    CHECK(st.lane(2).liveArmAck.load() == 9);
+    CHECK(live.state() == LiveState::Idle); // track 2's: refused
+    CHECK(rig.st->lane(3).state() == LiveState::Armed);
+    // The same pair: armed beside it (LINE IN L alone on track 2), and both record from the same boundary.
+    rig.st->setLiveInput(2, model::input::kCodeLineL);
+    live.arm(0, 2, 10);
+    rig.step();
+    CHECK(st.lane(2).liveArmAck.load() == 10);
+    REQUIRE(live.state() == LiveState::Armed);
     while (live.state() == LiveState::Armed)
         rig.step();
     REQUIRE(live.state() == LiveState::Recording);
-    live.arm(0, 2, 9);
-    rig.step();
-    CHECK(st.liveArmAck.load() == 9);
-    CHECK(live.state() == LiveState::Recording);
-    CHECK(st.liveTrack.load() == 3);
-    // SOURCE sent while that take records (SMP-001): held until it ends, then taken, the last one sent; not lost.
+    CHECK(rig.st->lane(3).state() == LiveState::Recording);
+    CHECK(rig.st->lane(3).take().start == live.take().start);
+    // A SOURCE of another pair sent while they record (SMP-001): held until both end, then taken; not lost.
     rig.st->setSource(kSourceResample);
-    rig.st->setSource(model::input::kCodeLineL);
     rig.step();
-    CHECK(rig.st->source() == kSourceLineIn);
+    CHECK(rig.st->ringSource() == kSourceLineIn);
     CHECK(st.ringChannels.load() == 2);
-    while (live.state() == LiveState::Recording)
+    while (live.state() == LiveState::Recording || rig.st->lane(3).state() == LiveState::Recording)
         rig.step();
     rig.step();
-    CHECK(rig.st->source() == model::input::kCodeLineL);
-    CHECK(st.ringChannels.load() == 1);
+    CHECK(rig.st->source() == kSourceResample);
+    REQUIRE(finishedTake(st, live.seq(), f));
+    CHECK(f.track == 2);
+    CHECK(f.channels == 1);
+    CHECK(f.side == 0);
+    REQUIRE(finishedTake(st, rig.st->lane(3).seq(), f));
+    CHECK(f.track == 3);
+    CHECK(f.channels == 2);
+}
+
+TEST_CASE("taps.live: LINE IN L on one track and LINE IN R on another record at once, each its own channel",
+          "[engine][taps]")
+{
+    Rig rig;
+    auto& st = rig.hub->status;
+    rig.input = [](std::int64_t, float& l, float& r) {
+        l = 0.5f;
+        r = -0.25f;
+    };
+    rig.st->setLiveMode(true);
+    rig.st->setLiveLength(2); // 1 beat
+    rig.st->setLiveInput(11, model::input::kCodeLineL);
+    rig.st->setLiveInput(12, model::input::kCodeLineR);
+    rig.run(2);
+    rig.st->liveArm(0, 11, 1, true); // both pads, stopped: both start at once
+    rig.st->liveArm(0, 12, 2, true);
+    rig.step();
+    auto& a = rig.st->lane(11);
+    auto& b = rig.st->lane(12);
+    REQUIRE(a.state() == LiveState::Recording);
+    REQUIRE(b.state() == LiveState::Recording);
+    CHECK(a.take().start == b.take().start);
+    CHECK(st.lane(11).liveInput.load() == model::input::kCodeLineL);
+    CHECK(st.lane(12).liveInput.load() == model::input::kCodeLineR);
+    while (a.state() == LiveState::Recording || b.state() == LiveState::Recording)
+        rig.step();
+    REQUIRE(a.state() == LiveState::Done);
+    REQUIRE(b.state() == LiveState::Done);
+    CHECK(b.seq() == a.seq() + 1); // one counter, in arm order
+    CHECK(st.lastLiveSeq.load() == b.seq());
+    base::capture::FinishedTake fa, fb;
+    REQUIRE(finishedTake(st, a.seq(), fa));
+    REQUIRE(finishedTake(st, b.seq(), fb));
+    CHECK(fa.track == 11);
+    CHECK(fb.track == 12);
+    CHECK(fa.channels == 1);
+    CHECK(fb.channels == 1);
+    CHECK(fa.side == 0);
+    CHECK(fb.side == 1);
+    CHECK(fa.start == fb.start);
+    CHECK(fa.length == kBeat);
+    // The ring holds the pair: L and R apart, so each take reads its own.
+    REQUIRE(st.ringChannels.load() == 2);
+    std::array<float, kBlockFrames> l {}, r {};
+    REQUIRE(rig.hub->ring.read(fa.start, kBlockFrames, l.data(), r.data()));
+    CHECK(l[0] == 0.5f);
+    CHECK(r[0] == -0.25f);
+    // A disarm is per track: one take ends, the other runs on.
+    rig.st->liveArm(0, 11, 3, true);
+    rig.st->liveArm(0, 12, 4, true);
+    rig.step();
+    REQUIRE(a.state() == LiveState::Recording);
+    rig.st->liveDisarm(11, false);
+    rig.step();
+    CHECK(a.state() == LiveState::Done);
+    CHECK(b.state() == LiveState::Recording);
+}
+
+TEST_CASE("taps.live: an arm from another input pair than a take on its way is refused and echoed; the same pair, or "
+          "another once the take is done, is taken",
+          "[engine][taps]")
+{
+    Rig rig;
+    auto& st = rig.hub->status;
+    rig.st->setLiveMode(true);
+    rig.st->setLiveLength(2); // 1 beat
+    rig.st->setLiveInput(3, model::input::kCodeLine);
+    rig.st->setLiveInput(4, model::input::kCodeUsbFirst); // USB 1/2
+    rig.st->setLiveInput(5, model::input::kCodeLineR);
+    rig.run(2);
+    rig.st->liveArm(0, 3, 1, true);
+    rig.step();
+    auto& a = rig.st->lane(3);
+    REQUIRE(a.state() == LiveState::Recording);
+    rig.st->liveArm(0, 4, 2, true); // USB while LINE IN records: refused, its id echoed
+    rig.st->liveArm(0, 5, 3, true); // LINE IN R: the same pair, taken
+    rig.step();
+    CHECK(rig.st->lane(4).state() == LiveState::Idle);
+    CHECK(st.lane(4).liveArmAck.load() == 2);
+    CHECK(rig.st->lane(5).state() == LiveState::Recording);
+    CHECK(st.lane(5).liveArmAck.load() == 3);
+    while (a.state() == LiveState::Recording || rig.st->lane(5).state() == LiveState::Recording)
+        rig.step();
+    rig.st->liveArm(0, 4, 4, true); // nothing on its way now: USB is taken, and the ring follows it
+    rig.step();
+    CHECK(rig.st->lane(4).state() == LiveState::Recording);
+    CHECK(st.lane(4).liveArmAck.load() == 4);
+    CHECK(st.lane(4).liveInput.load() == model::input::kCodeUsbFirst);
 }
 
 TEST_CASE("taps.live: a finished take's record outlives the next arm and the next take", "[engine][taps]")
 {
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(2); // 1 beat
     live.arm(0, 6);
@@ -1206,7 +1350,7 @@ TEST_CASE("taps.live: a finished take's record outlives the next arm and the nex
     live.arm(1, 2);
     rig.step();
     CHECK(live.state() == LiveState::Armed);
-    CHECK(st.liveTrack.load() == 2);
+    CHECK(st.lane(live.track).liveTrack.load() == 2);
     REQUIRE(finishedTake(st, first.seq, f));
     CHECK(f.start == first.start);
     CHECK(f.length == first.length);
@@ -1358,7 +1502,8 @@ TEST_CASE("taps.live: RESAMPLE and 8-bar RETRO end or start exactly at the seque
     seq->clock.play();
     Rig rig;
     rig.st->setSource(kSourceResample);
-    auto& live = rig.st->live();
+    rig.st->setLiveInput(3, kSourceResample); // track 4's input, as the session sends it before the arm
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(retro);
     live.setLengthIndex(retro ? kLiveManual - 1 : 0);
@@ -1402,7 +1547,7 @@ TEST_CASE("taps.live: the selected tap and its latency apply on the first record
     rig.input = [](auto, float& l, float& r) { l = r = 0.25f; };
     rig.tapL.fill(0.75f);
     rig.tap = rig.tapL.data();
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(retro);
     live.setLengthIndex(2);
@@ -1412,6 +1557,7 @@ TEST_CASE("taps.live: the selected tap and its latency apply on the first record
         rig.run(400); // old LINE IN history, now between beats
     const auto change = rig.head();
     rig.st->setSource(kSourceResample);
+    rig.st->setLiveInput(3, kSourceResample); // track 4's input, as the session sends it before the arm
     live.arm(0, 3);
     rig.step();
     REQUIRE(rig.hub->status.latency.load() == 0);
@@ -1428,9 +1574,9 @@ TEST_CASE("taps.live: the selected tap and its latency apply on the first record
     CHECK(x == 0.75f);
     REQUIRE(rig.hub->ring.read(f.start + f.length - 1, 1, &x, nullptr));
     CHECK(x == 0.75f);
-    if (retro)
+    if (retro) // LINE IN L taken once the take is done: the ring holds its pair (LIVE SAMPLING's ring)
     {
-        CHECK(rig.hub->status.ringChannels.load() == 1);
+        CHECK(rig.hub->status.ringChannels.load() == 2);
         CHECK(rig.hub->status.validUntil(f) == rig.hub->status.sourceStart.load());
     }
 }
@@ -1438,7 +1584,7 @@ TEST_CASE("taps.live: the selected tap and its latency apply on the first record
 TEST_CASE("taps.live: a delayed loop trigger cannot fire in a different scene", "[engine][taps]")
 {
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(true);
     live.setLengthIndex(kLiveManual - 1);
@@ -1471,7 +1617,7 @@ TEST_CASE("taps.live: the published next window is where the take records, under
     rig.bpm = bpm;
     rig.sw.setPatternLength(0, 0, 128); // 8 bars
     rig.sw.setUnit(unit);
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(retro ? kLiveManual - 1 : 4);
     live.setRetro(retro);
@@ -1532,7 +1678,7 @@ TEST_CASE("taps.live: a take lasts its bars at the bars' tempo, a followed clock
     rig.bpm = 122.4; // the block's tempo: 120 steered 2 % ahead
     rig.barBpm = kBpm;
     rig.sw.setUnit(engine::seq::SwitchUnit::Beat);
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(4); // 1 bar
     live.setRetro(retro);
@@ -1560,8 +1706,8 @@ TEST_CASE("taps.live: a take lasts its bars at the bars' tempo, a followed clock
     CHECK((retro ? live.take().start + live.take().length : live.take().start) == boundary);
     REQUIRE_FALSE(predictedLength.empty());
     CHECK(std::ranges::all_of(predictedLength, [&](std::int64_t n) { return n == bar; }));
-    CHECK(st.liveMargin.load() == kBeat);
-    CHECK(st.liveBpm.load() == 120.0f);
+    CHECK(st.lane(live.track).liveMargin.load() == kBeat);
+    CHECK(st.lane(live.track).liveBpm.load() == 120.0f);
 }
 
 TEST_CASE("taps.live: a forward take that starts at a switch setting a tempo (SCENE BPM) lasts its bars at that tempo, "
@@ -1588,7 +1734,7 @@ TEST_CASE("taps.live: a forward take that starts at a switch setting a tempo (SC
     };
     Rig rig(20.0);
     rig.switchHook = hook(rig);
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(4); // 1 bar
     live.setRetro(retro);
@@ -1608,8 +1754,8 @@ TEST_CASE("taps.live: a forward take that starts at a switch setting a tempo (SC
     CHECK((retro ? live.take().start + live.take().length : live.take().start) == at);
     REQUIRE_FALSE(predicted.empty());
     CHECK(std::ranges::all_of(predicted, [&](std::int64_t n) { return n == length; }));
-    CHECK(rig.hub->status.liveBpm.load() == (retro ? 120.0f : 90.0f));
-    CHECK(rig.hub->status.liveMargin.load() == (retro ? kBeat : 29400));
+    CHECK(rig.hub->status.lane(live.track).liveBpm.load() == (retro ? 120.0f : 90.0f));
+    CHECK(rig.hub->status.lane(live.track).liveMargin.load() == (retro ? kBeat : 29400));
 
     if (! retro)
     {
@@ -1670,8 +1816,8 @@ TEST_CASE("taps.live: 8 BARS is 32 beats; a take that would pass 64 s is halved 
         live.schedule(ctx, 0, 1000, 0, nullptr, &hub.status);
         REQUIRE(live.state() == LiveState::Recording);
         CHECK(live.take().length == lengthAt(bpm, false));
-        CHECK(hub.status.liveBars.load() == (bpm < 30.0 ? 4.0f : 8.0f));
-        CHECK(hub.status.liveNextBars.load() == hub.status.liveBars.load()); // the window's caption, the same
+        CHECK(hub.status.lane(2).liveBars.load() == (bpm < 30.0 ? 4.0f : 8.0f));
+        CHECK(hub.status.liveNextBars.load() == hub.status.lane(2).liveBars.load()); // the window's caption, the same
     }
 }
 
@@ -1679,7 +1825,7 @@ TEST_CASE("live overdub records exactly one loop from its own boundary and compe
 {
     using base::capture::OverdubState;
     Rig rig;
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setLengthIndex(2);
     live.setLoopAfterRec(true);
@@ -1695,19 +1841,19 @@ TEST_CASE("live overdub records exactly one loop from its own boundary and compe
     }
     REQUIRE(live.state() == LiveState::Looping);
     const auto loop = live.lastLoopFrame();
-    rig.st->setSource(model::input::kCodeLineL);
+    rig.st->setLiveInput(6, model::input::kCodeLineR); // the track's input for its OVERDUB: LINE IN R alone
     rig.st->overdub(true, 0, 6);
     do { rig.step(); }
-    while (rig.hub->status.overdubState.load() != static_cast<int>(OverdubState::Done) &&
+    while (rig.hub->status.lane(live.track).overdubState.load() != static_cast<int>(OverdubState::Done) &&
            rig.head() < loop + 3 * kBeat);
-    REQUIRE(rig.hub->status.overdubState.load() == static_cast<int>(OverdubState::Done));
-    CHECK(rig.hub->status.overdubStart.load() == loop + kBeat + kBlockFrames);
+    REQUIRE(rig.hub->status.lane(live.track).overdubState.load() == static_cast<int>(OverdubState::Done));
+    CHECK(rig.hub->status.lane(live.track).overdubStart.load() == loop + kBeat + kBlockFrames);
     CHECK(rig.head() >= loop + 2 * kBeat + kBlockFrames);
     CHECK(live.state() == LiveState::Looping);
-    rig.st->setSource(model::input::kCodeLine);
     rig.step();
-    CHECK(rig.hub->status.ringChannels.load() == 2);
-    CHECK(rig.hub->status.overdubChannels.load() == 1);
+    CHECK(rig.hub->status.ringChannels.load() == 2); // the ring: LINE IN's pair
+    CHECK(rig.hub->status.lane(live.track).overdubChannels.load() == 1);
+    CHECK(rig.hub->status.lane(live.track).overdubSide.load() == 1); // its ring channel: R
 
     live.takeReady(6, live.seq(), true);
     while (live.state() == LiveState::LoopPending && rig.head() < loop + 4 * kBeat)
@@ -1722,14 +1868,15 @@ TEST_CASE("live overdub records exactly one loop from its own boundary and compe
     rig.step();
     rig.playing = false;
     rig.step();
-    CHECK(rig.hub->status.overdubState.load() == static_cast<int>(OverdubState::Idle));
+    CHECK(rig.hub->status.lane(live.track).overdubState.load() == static_cast<int>(OverdubState::Idle));
 }
 
 TEST_CASE("taps.sampling: the per-block calls do not allocate", "[engine][taps][rt]")
 {
     Rig rig;
-    rig.st->live().setMode(true);
-    rig.st->live().arm(0, 0);
+    Live live {*rig.st};
+    live.setMode(true);
+    live.arm(0, 0);
     rig.st->setThreshold(21);
     rig.st->rec(true, 0, 0);
     rig.input = [](std::int64_t f, float& l, float& r) { l = r = f > 3000 ? 0.5f : 0.0f; };
@@ -1746,13 +1893,13 @@ TEST_CASE("taps.sampling: the per-block calls do not allocate", "[engine][taps][
     }
     CHECK(rig.hub->status.blocks.load() == 201);
     // The live take to its end, its finished record written, under the same guard.
-    rig.st->live().setLengthIndex(0); // 1/4 beat
+    live.setLengthIndex(0); // 1/4 beat
     {
         base::rt::ScopedRealtimeThread rt;
-        for (int i = 0; i < 2 * kPassFrames / kBlockFrames && rig.st->live().state() != LiveState::Done; ++i)
+        for (int i = 0; i < 2 * kPassFrames / kBlockFrames && live.state() != LiveState::Done; ++i)
             rig.step();
     }
-    REQUIRE(rig.st->live().state() == LiveState::Done);
+    REQUIRE(live.state() == LiveState::Done);
     CHECK(rig.hub->status.finishedCount.load() == 1);
 }
 
@@ -1765,7 +1912,7 @@ TEST_CASE("taps.live: short RETRO rolls by bar or beat inside an eight-bar patte
     Rig rig(20.0);
     rig.sw.setPatternLength(0, 0, 128);
     rig.sw.setUnit(engine::seq::SwitchUnit::Pattern);
-    auto& live = rig.st->live();
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(true);
     live.setLengthIndex(index);
@@ -1804,7 +1951,8 @@ TEST_CASE("taps.live: a rolling bar completes on the REC block's first frame", "
     rig.bpm = 60.0 * kFs / (kBlocksPerBeat * kBlockFrames);
     rig.sw.setPatternLength(0, 0, 128);
     rig.st->setSource(kSourceResample);
-    auto& live = rig.st->live();
+    rig.st->setLiveInput(1, kSourceResample);
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(true);
     rig.playing = true;
@@ -1828,7 +1976,8 @@ TEST_CASE("taps.live: RETRO keeps the previous downbeat through fractional bars 
     seq->clock.play();
     Rig rig;
     rig.st->setSource(kSourceResample);
-    auto& live = rig.st->live();
+    rig.st->setLiveInput(3, kSourceResample); // track 4's input, as the session sends it before the arm
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(true);
     live.setLengthIndex(4);
@@ -1908,7 +2057,8 @@ TEST_CASE("taps.live: sequencer starts, own-grid hits and RETRO agree after coun
         tr.command({engine::TransportCmd::Play, static_cast<double>(bars)});
     Rig rig;
     rig.st->setSource(kSourceResample);
-    auto& live = rig.st->live();
+    rig.st->setLiveInput(3, kSourceResample); // track 4's input, as the session sends it before the arm
+    Live live {*rig.st};
     live.setMode(true);
     live.setRetro(true);
     live.setLengthIndex(kLiveManual - 1);
@@ -1990,4 +2140,66 @@ TEST_CASE("taps.live: the 64 second limit measures the recorded phrase across te
     CHECK(live.take().start == (slowEnd ? 0 : 480) * kBlockFrames);
     CHECK(hub.status.liveNextLength.load() == live.take().length);
     CHECK(hub.status.liveNextBars.load() == (slowEnd ? 8.0f : 4.0f));
+}
+
+TEST_CASE("taps.live: a pad's take starts at once while stopped; REC's waits for PLAY; playing or counting in, a pad's "
+          "waits for the boundary; the record carries the tempo and REC LENGTH its name is made of",
+          "[engine][taps]")
+{
+    Rig rig;
+    Live live {*rig.st};
+    live.setMode(true);
+    live.setLengthIndex(2); // 1 beat
+    live.arm(0, 3);         // REC: stopped, it starts with PLAY
+    CHECK_FALSE(live.startsNow());
+    rig.run(3);
+    CHECK(live.state() == LiveState::Armed);
+    live.disarm();
+    rig.step();
+    REQUIRE(live.state() == LiveState::Idle);
+    live.arm(0, 3, 0, true); // a pad
+    CHECK(live.startsNow());
+    rig.step();
+    REQUIRE(live.state() == LiveState::Recording);
+    CHECK(live.take().start == 4 * kBlockFrames + kBlockFrames); // head + frame 0 + LINE IN latency
+    CHECK(live.take().length == kBeat);
+    CHECK(rig.playFrames == 0); // the transport stays stopped
+    while (live.state() == LiveState::Recording)
+        rig.step();
+    REQUIRE(live.state() == LiveState::Done);
+    base::capture::FinishedTake f;
+    REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+    CHECK(f.track == 3);
+    CHECK(f.bpm == Catch::Approx(120.0f));
+    CHECK(f.beats == 1.0f);
+
+    // Counting in (stopped, the pre-count running): a pad's take waits for PPQ 0 like REC's.
+    rig.timing.preCount = true;
+    live.arm(0, 4, 0, true);
+    rig.run(2);
+    CHECK(live.state() == LiveState::Armed);
+    live.disarm();
+    rig.step();
+    rig.timing.preCount = false;
+
+    // Playing: a pad's take waits for the PATTERN QUANTIZE boundary (the pass start), as REC's does.
+    rig.playing = true;
+    rig.run(4);
+    live.arm(0, 5, 0, true);
+    rig.step();
+    CHECK(live.state() == LiveState::Armed);
+    while (live.state() == LiveState::Armed)
+        rig.step();
+    REQUIRE(live.state() == LiveState::Recording);
+    const std::int64_t blockStart = rig.playFrames - kBlockFrames;
+    CHECK(blockStart <= kPassFrames);
+    CHECK(rig.playFrames > kPassFrames);
+
+    // Ended early (disarm while recording): the record's REC LENGTH is none, so its name has no beat tag.
+    live.disarm();
+    rig.step();
+    REQUIRE(live.state() == LiveState::Done);
+    REQUIRE(finishedTake(rig.hub->status, live.seq(), f));
+    CHECK(f.track == 5);
+    CHECK(f.beats == 0.0f);
 }

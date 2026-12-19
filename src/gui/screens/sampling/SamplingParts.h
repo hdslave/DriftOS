@@ -125,7 +125,7 @@ inline float thresholdDb(float value) noexcept
 
 inline constexpr std::array<std::string_view, kSamplingSettings> kSettingKeys = {
     {"sampling.source", "sampling.threshold", "sampling.length", "sampling.quantize", "live.track", "live.length",
-     "live.loopAfterRec", "live.nudge", "live.retro"}};
+     "live.loopAfterRec", "live.nudge", "live.retro", "live.monitor"}};
 
 // SOURCE (SMP-001; v1 core/audio/InputChannels.h): LINE IN stereo, L, R, RESAMPLE, then a USB interface's pairs and
 // channels — code 4 + 3j = USB a/b, 5 + 3j = USB a, 6 + 3j = USB b (a = 2j + 1, b = 2j + 2), j = 0 … 15
@@ -229,9 +229,11 @@ inline int formatTrack(const void*, float v, char* buf, int n) noexcept
 {
     return std::snprintf(buf, static_cast<std::size_t>(n > 0 ? n : 0), "%d", static_cast<int>(v + 0.5f) + 1);
 }
-inline int formatLiveLength(const void*, float v, char* buf, int n) noexcept // SMP-021 (LIVE SAMPLING's strip text)
+// SMP-021 (LIVE SAMPLING's strip text): the stock unit's REC LENGTH, in beats (engine::taps::kLiveBeats, kLiveManual).
+inline int formatLiveLength(const void*, float v, char* buf, int n) noexcept
 {
-    static constexpr std::string_view kLabels[] = {"1/4 BAR", "1/2 BAR", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
+    static constexpr std::string_view kLabels[] = {"1/4 BEAT", "1/2 BEAT", "1 BEAT",   "2 BEATS", "4 BEATS",
+                                                   "8 BEATS",  "16 BEATS", "32 BEATS", "MANUAL"};
     return formatLabel(kLabels, v, buf, n);
 }
 inline int formatOffOn(const void*, float v, char* buf, int n) noexcept
@@ -268,10 +270,11 @@ inline const std::array<ColumnSpec, kSamplingSettings>& settingColumns()
         makeColumn("REC LENGTH", K::Enum, 0, 8, &formatRecLength),
         makeColumn("REC QUANTIZE", K::Enum, 0, 5, &formatQuantize),
         makeColumn("TRACK", K::Integer, 0, base::kTracks - 1, &formatTrack),
-        makeColumn("REC LENGTH", K::Enum, 0, 5, &formatLiveLength),
+        makeColumn("REC LENGTH", K::Enum, 0, 8, &formatLiveLength),
         makeColumn("LOOP AFTER REC", K::Bool, 0, 1, &formatOffOn),
         makeColumn("NUDGE", K::Integer, -200000, 200000, &formatFrames, 64, true),
         makeColumn("RETRO", K::Bool, 0, 1, &formatOffOn),
+        makeColumn("INPUT MONITOR", K::Bool, 0, 1, &formatOffOn),
     }};
     return columns;
 }

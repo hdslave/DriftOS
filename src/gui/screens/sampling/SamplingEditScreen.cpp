@@ -12,6 +12,7 @@
 //     last frame are folded into the column buckets), a 2 lpx `rec` write head, the elapsed chip; standby — the
 //     chip WAITING FOR THRESHOLD / WAITING FOR PLAY / STARTS IN n BEATS; afterwards the track's take with the S / E
 //     flags (SELECTION START / END); empty — `Press REC to record` (UID-783). Under it WaveNav's row: overview, − / +, UNDO.
+//     The overview follows the growing take and its write head while recording.
 //   - The selection is the stretch the edits act on. It is the screen's own, as on the stock unit: the whole sample when
 //     the screen opens, and no pad plays it until PAD PLAYS SELECTION, TRIM or SAVE & REPLACE makes it so.
 //   - Actions under the overview: PLAY (STOP) · LOOP · CHOP · TO PAD · TRIM · PAD PLAYS SELECTION; while a take runs
@@ -140,6 +141,8 @@ public:
             grow(rs);
             drawRecording(dl, ctx, rs);
             nav_.draw(dl, ctx, WaveformModel {}, kPlotW, st.shift, false);
+            if (rs == RecState::Recording)
+                drawTakeOverview(dl, ctx);
             sourceChip(dl, ctx);
             if (rs == RecState::Recording)
             {
@@ -274,9 +277,13 @@ public:
             if (! recording() && hasSample())
                 host_->open("sampling.editList");
             return true;
-        case kRailSave: // SAVE SELECTION: CANCEL · SAVE & REPLACE · SAVE (UID-780)
+        case kRailSave: // SAVE RECORDING for a temporary take, SAVE SELECTION for a saved sample (UID-780)
             if (! recording() && hasSample())
-                host_->open("sampling.saveSelection");
+            {
+                const auto* view = settings_.view();
+                const bool temporary = view != nullptr && (view->unsaved & (1u << track())) != 0;
+                host_->open(temporary ? "sampling.saveRecording" : "sampling.saveSelection");
+            }
             return true;
         default:
             return false; // SOFT LIMITER: the shell's toggle of project.softLimiter
@@ -662,6 +669,39 @@ private:
         }
         folded_ = from;
         filled_ = std::clamp(static_cast<int>(static_cast<double>(from - start) / fpc), 0, kColumns);
+    }
+    // The overview while a take records: the take so far over the editor's span (REC LENGTH, else the span that
+    // doubles as the take grows), the recorded part tinted and the write head — how far the recording time has run.
+    void drawTakeOverview(DrawList& dl, const UiContext& ctx) const
+    {
+        const auto* hb = hub();
+        if (hb == nullptr || span_ <= 0)
+            return;
+        const auto& p = ctx.palette;
+        const RectF r = nav_.overview();
+        const float ix = r.x + 24, iw = r.w - 48, cy = r.y + r.h / 2, half = (r.h - 12) / 2 * 0.85f;
+        const auto start = hb->status.takeStart.load(std::memory_order_relaxed);
+        const auto end = hb->status.takeEnd.load(std::memory_order_relaxed);
+        auto head = hb->ring.head();
+        if (end >= 0)
+            head = std::min(head, end);
+        const double done = std::clamp(static_cast<double>(head - start) / span_, 0.0, 1.0);
+        const float hx = ix + iw * static_cast<float>(done);
+        const auto colour = padInk(*host_, track() + 1);
+        if (hx > ix)
+            dl.fill({ix, r.y + 4, hx - ix, r.h - 8}, theme::withOpacity(colour, 0.12f));
+        const float pitch = iw / static_cast<float>(kColumns);
+        const auto ink = p.classic ? p.accent : colour;
+        for (int i = 0; i < filled_; ++i)
+        {
+            const auto k = static_cast<std::size_t>(i);
+            const float top = cy - std::min(1.0f, hi_[k]) * half;
+            const float bottom = cy - std::max(-1.0f, lo_[k]) * half;
+            const float x = ix + pitch * static_cast<float>(i);
+            dl.fill({x, top, std::max(1.0f, pitch - 1), std::max(1.0f, bottom - top)}, ink);
+        }
+        draw::hline(dl, ix, ix + iw, cy, p.border);
+        dl.fill({hx - 1, r.y + 4, 2, r.h - 8}, p.rec); // the write head
     }
     void drawRecording(DrawList& dl, const UiContext& ctx, RecState rs) const
     {

@@ -82,7 +82,28 @@ constexpr int synthInputCode(int mode) noexcept
     }
 }
 
+// The stereo pair a code's channels belong to, as its code: LINE IN for LINE IN, L and R; a USB pair for its pair and
+// either of its channels; 3 (MONO / RESAMPLE) is its own. Takes of one pair can record together (LIVE SAMPLING).
+constexpr int pairOf(int code) noexcept
+{
+    code = clampCode(code);
+    if (code <= kCodeLineR)
+        return kCodeLine;
+    if (code == kCodeSpecial)
+        return code;
+    return kCodeUsbFirst + (code - kCodeUsbFirst) / 3 * 3;
+}
+// A mono code's channel in its pair: 0 = the left (LINE IN L, USB a), 1 = the right (LINE IN R, USB b); 0 otherwise.
+constexpr int sideOf(int code) noexcept
+{
+    code = clampCode(code);
+    if (code == kCodeLineR)
+        return 1;
+    return code >= kCodeUsbFirst && (code - kCodeUsbFirst) % 3 == 2 ? 1 : 0;
+}
 static_assert(decode(kCodeLine).left == kInLineL && decode(kCodeLine).right == kInLineR);
+static_assert(pairOf(kCodeLineR) == kCodeLine && pairOf(kCodeUsbFirst + 5) == kCodeUsbFirst + 3);
+static_assert(sideOf(kCodeLineR) == 1 && sideOf(kCodeLineL) == 0 && sideOf(kCodeUsbFirst + 5) == 1);
 static_assert(decode(kCodeUsbFirst).left == kInUsbFirst && decode(kCodeUsbFirst).right == kInUsbFirst + 1);
 static_assert(decode(kCodeMax).usbFirst == kMaxUsbInputs && decode(kCodeMax).left == kMaxInputs - 1);
 } // namespace model::input

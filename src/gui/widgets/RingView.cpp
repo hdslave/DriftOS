@@ -2,7 +2,6 @@
 
 #include "gui/theme/Draw.h"
 #include "gui/widgets/WaveformEditor.h"
-#include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,9 +13,19 @@ namespace
 {
 namespace tk = ::gui::tokens;
 using base::capture::LiveState;
-constexpr float kPlotX = 336, kPlotW = 840, kNowX = kPlotX + 630, kPitch = 3, kTop = 160, kBottom = 504;
-constexpr float kWaveCy = 332, kWaveHalf = 140 * 0.92f; // the mockup's waveform(): h − 80, scale 0.92
-constexpr float kRegionY = 188, kRegionH = 288;
+constexpr float kPlotX = 336, kPlotW = 840, kNowX = kPlotX + 630, kPitch = 3;
+// The vertical places, from the view's rect (kRect: plot 160 … 504, waveform about 332 ± 128.8 — the mockup's
+// waveform(): h − 80, scale 0.92 —, take region 188 … 476, bar labels at 172, RETRO tag at 480, chip 440 … 468).
+struct Rows
+{
+    float top, bottom, labels, waveCy, waveHalf, regionY, regionH, tagY, chipY;
+    explicit Rows(RectF r) noexcept
+        : top(r.y + 8), bottom(r.bottom() - 8), labels(r.y + 20), waveCy(r.y + r.h / 2),
+          waveHalf((r.h - 80) / 2 * 0.92f), regionY(r.y + 36), regionH(r.h - 72), tagY(r.bottom() - 32),
+          chipY(r.bottom() - 72)
+    {
+    }
+};
 
 // A dashed rectangle outline (6 on, 4 off) of `w` lpx: DrawList has no dash, so short fills.
 void dashedRect(DrawList& dl, RectF r, float w, std::uint32_t c)
@@ -140,9 +149,10 @@ void RingView::update() noexcept
 void RingView::build(DrawList& dl, const UiContext& ctx) const
 {
     const auto& p = ctx.palette;
-    draw::plotPanel(dl, p, kRect, tk::radiusM);
+    draw::plotPanel(dl, p, rect_, tk::radiusM);
     if (feed_.ring == nullptr || fpc_ <= 0)
         return;
+    const Rows rows(rect_);
     const double bar = fpc_ * kColumns / 8.0;
     // Bar lines (play 35 %) at the transport's bar starts, labelled by their distance from NOW.
     const double barPos = feed_.ppq / 4.0, frac = barPos - std::floor(barPos);
@@ -154,18 +164,18 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         const float x = xOf(lastBar + static_cast<std::int64_t>(std::llround(b * bar)));
         if (x < kPlotX - 0.5f || x > kPlotX + kPlotW + 0.5f)
             continue;
-        dl.fill({x - 0.5f, kTop, 1, kBottom - kTop}, lineInk);
+        dl.fill({x - 0.5f, rows.top, 1, rows.bottom - rows.top}, lineInk);
         const bool atNow = std::fabs(x - kNowX) < 1.0f;
         const float barPx = static_cast<float>(bar / fpc_) * kPitch, d = (x - kNowX) / barPx;
         const int rel = d < 0 ? -static_cast<int>(std::ceil(-d - 0.01f)) : static_cast<int>(std::ceil(d - 0.01f));
         if (atNow || x + 30 > kPlotX + kPlotW)
             continue;
         std::snprintf(label, sizeof label, "%+d", rel);
-        dl.text(x + 6, 172, Align::Left, TextStyleId::Caption, p.text3, label);
+        dl.text(x + 6, rows.labels, Align::Left, TextStyleId::Caption, p.text3, label);
     }
-    dl.text(kNowX + 6, 172, Align::Left, TextStyleId::Caption, p.text1, "NOW");
+    dl.text(kNowX + 6, rows.labels, Align::Left, TextStyleId::Caption, p.text1, "NOW");
     // The input up to NOW: text-2 columns, the take's own columns in the track colour while it records.
-    draw::hline(dl, kPlotX, kNowX, kWaveCy, p.border);
+    draw::hline(dl, kPlotX, kNowX, rows.waveCy, p.border);
     const auto nowIndex = static_cast<std::int64_t>(std::floor(static_cast<double>(now_) / fpc_));
     const bool taking = feed_.state == static_cast<int>(LiveState::Recording) && feed_.takeLength > 0;
     const std::int64_t t0 = feed_.takeStart, t1 = feed_.takeStart + feed_.takeLength;
@@ -193,16 +203,16 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
             std::uint32_t muted = 0, strong = 0;
             waveTones(ink, look.lightPlot, muted, strong);
             const float rms = c->frames > 0 ? std::sqrt(c->power / static_cast<float>(c->frames)) * fade : 0.0f;
-            const float top = kWaveCy - hi * kWaveHalf, bottom = kWaveCy - lo * kWaveHalf;
-            const float cTop = std::max(top, kWaveCy - rms * kWaveHalf);
-            const float cBottom = std::min(bottom, kWaveCy + rms * kWaveHalf);
+            const float top = rows.waveCy - hi * rows.waveHalf, bottom = rows.waveCy - lo * rows.waveHalf;
+            const float cTop = std::max(top, rows.waveCy - rms * rows.waveHalf);
+            const float cBottom = std::min(bottom, rows.waveCy + rms * rows.waveHalf);
             if (cTop > top || cBottom < bottom)
                 dl.fill({x - kPitch / 2, top, kPitch, bottom - top}, muted);
             if (cBottom > cTop)
                 dl.fill({x - kPitch / 2, cTop, kPitch, cBottom - cTop}, strong);
             continue;
         }
-        const float top = kWaveCy - hi * kWaveHalf, bottom = kWaveCy - lo * kWaveHalf;
+        const float top = rows.waveCy - hi * rows.waveHalf, bottom = rows.waveCy - lo * rows.waveHalf;
         dl.fill({x - 0.9f, top, 1.8f, std::max(1.0f, bottom - top)}, ink);
     }
     // Show what REC can grab, what is recording, or the loop. Both ends come from the engine's window.
@@ -228,24 +238,31 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
         const float x0 = std::max(kPlotX, xOf(r0)), x1 = std::min(kPlotX + kPlotW, xOf(r1));
         if (x1 > x0)
         {
-            const RectF region {x0, kRegionY, x1 - x0, kRegionH};
+            const RectF region {x0, rows.regionY, x1 - x0, rows.regionH};
             const bool looping = ! showNext && (state == LiveState::Looping || state == LiveState::LoopPending);
             dl.fill(region, theme::withOpacity(looping ? feed_.colour : p.rec, 0.12f));
             if (! looping)
                 dashedRect(dl, region, 1.5f, p.rec);
             if (showNext)
             {
+                // Under a bar in beats, as REC LENGTH reads (1/4 BEAT … 2 BEATS), else in bars.
                 char cap[24];
                 const auto bars = static_cast<double>(feed_.nextBars);
-                std::snprintf(cap, sizeof cap, bars < 1 ? "%.2g BAR" : (bars == 1 ? "%.0f BAR" : "%.0f BARS"), bars);
-                dl.text(x0 + (x1 - x0) / 2, kWaveCy, Align::Centre, TextStyleId::Label, p.text2, cap);
+                const double beats = bars * 4.0;
+                if (bars >= 1)
+                    std::snprintf(cap, sizeof cap, bars == 1 ? "%.0f BAR" : "%.0f BARS", bars);
+                else if (beats < 1)
+                    std::snprintf(cap, sizeof cap, "1/%.0f BEAT", 1.0 / std::max(beats, 1.0 / 64.0));
+                else
+                    std::snprintf(cap, sizeof cap, beats == 1 ? "%.0f BEAT" : "%.3g BEATS", beats);
+                dl.text(x0 + (x1 - x0) / 2, rows.waveCy, Align::Centre, TextStyleId::Label, p.text2, cap);
             }
         }
     }
-    dl.fill({kNowX - 1, kTop, 2, kBottom - kTop}, p.playhead);
+    dl.fill({kNowX - 1, rows.top, 2, rows.bottom - rows.top}, p.playhead);
     if (feed_.retro) // the mode, while it is on (bottom left, clear of the bar labels and the take region)
     {
-        constexpr RectF tag {kPlotX + 8, kRegionY + kRegionH + 4, 64, 22};
+        const RectF tag {kPlotX + 8, rows.tagY, 64, 22};
         dl.fill(tag, p.accentWeak, tk::radiusXs); // the source tags' look (gui/popups/SourceButton.h)
         dl.text(tag.x + tag.w / 2, CapMid {tag.y + tag.h / 2}, Align::Centre, TextStyleId::Caption, p.accent, "RETRO");
     }
@@ -281,35 +298,8 @@ void RingView::build(DrawList& dl, const UiContext& ctx) const
     }
     if (chip[0] != 0)
     {
-        dl.fill({kNowX + 12, 440, 184, 28}, p.surface3, tk::radiusS);
-        dl.text(kNowX + 24, 454, Align::Left, TextStyleId::Label, p.rec, chip);
+        dl.fill({kNowX + 12, rows.chipY, 184, 28}, p.surface3, tk::radiusS);
+        dl.text(kNowX + 24, rows.chipY + 14, Align::Left, TextStyleId::Label, p.rec, chip);
     }
-}
-
-void TakeStrip::draw(DrawList& dl, const UiContext& ctx, const TakeStripModel& m)
-{
-    const auto& p = ctx.palette;
-    auto r = kRect;
-    if (! m.name.empty())
-        r.w = kRename.x - r.x - 8;
-    draw::plotPanel(dl, p, r, tk::radiusS);
-    dl.text(r.x + 16, r.y + 18, Align::Left, TextStyleId::Caption, p.text3, "LAST TAKE");
-    if (! m.name.empty())
-    {
-        char fit[256];
-        const auto name = TrackTile::middleTruncate(m.name, r.w - 300, TextStyleId::Label, ctx.measure, fit, sizeof fit);
-        dl.text(r.x + 136, r.y + 18, Align::Left, TextStyleId::Label, p.text1, name);
-        dl.text(r.right() - 16, r.y + 18, Align::Right, TextStyleId::Caption, p.text2, m.caption);
-    }
-    if (! m.hasTake)
-        return;
-    const float x0 = r.x + 24, w = r.w - 48;
-    const float tx = x0 + w * static_cast<float>(std::clamp(m.take0, 0.0, 1.0));
-    const float tw = std::max(4.0f, w * static_cast<float>(std::clamp(m.take1, 0.0, 1.0) - std::clamp(m.take0, 0.0, 1.0)));
-    dl.fill({tx, r.y + 28, tw, 28}, theme::withOpacity(m.colour, 0.35f), tk::radiusXs);
-    const float nx = tx + w * static_cast<float>(m.nudge);
-    dl.stroke({nx, r.y + 28, tw, 28}, p.text1, 2, tk::radiusXs);
-    if (m.name.empty())
-        dl.text(tx + tw + 20, r.y + 42, Align::Left, TextStyleId::Caption, p.text2, m.caption);
 }
 } // namespace gui

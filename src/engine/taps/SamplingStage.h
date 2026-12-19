@@ -29,6 +29,12 @@
 //                any take ends at kMaxTakeSeconds (64 s)
 //   rec(false)   Standby → Cancelled; Recording → Done (end = now)
 //   drop(s, t)   (ours) Standby or Recording of that take → Cancelled: the take is thrown away
+// Live sampling (SMP-020…027): one LiveSampler lane per track, so pads on several tracks record at the same time, each
+// from its own input (setLiveInput: LINE IN L on one track, LINE IN R on another). In live mode the ring records the
+// SOURCE's whole pair (LINE IN, a USB pair, or RESAMPLE's master) and a mono take reads its channel of it, so tracks
+// on one pair record together; an arm from another pair while a take is armed, recording or overdubbing is refused
+// (only its echo). While nothing is in flight the ring follows the SOURCE (the screen's track's input; an arm takes
+// its own). The ring's pair is fixed while a take is armed, records or overdubs.
 // Latency (SMP-027): an input lags the transport by the engine's input block (kBlockFrames) + the device's input
 // latency (setInputLatency); synced starts (PLAY, QUANTIZE, live boundaries) add it. RESAMPLE lags only by the master
 // path's own delay (setResampleLatency, every block: the MASTER FX's look-ahead, the analog filter's loop on MASTER),
@@ -89,6 +95,20 @@ public:
     void setLimiter(bool on) noexcept { input_.setLimiter(on); }
     void rec(bool on, int scene, int track) noexcept;
     void overdub(bool on, int scene, int track) noexcept;
+    // Live sampling, every lane: LIVE SAMPLING open (off disarms armed tracks), REC LENGTH, LOOP AFTER REC, RETRO.
+    void setLiveMode(bool on) noexcept;
+    void setLiveLength(int index) noexcept;
+    void setLiveLoopAfterRec(bool on) noexcept;
+    void setLiveRetro(bool on) noexcept;
+    // One track's: its input (model/InputCodes.h; RESAMPLE = kCodeSpecial) for its next take; an arm (refused, with
+    // its echo, when another track's take is in flight on another input pair); a disarm (all: every track); NUDGE.
+    void setLiveInput(int track, int code) noexcept;
+    void liveArm(int scene, int track, std::uint32_t id, bool now) noexcept;
+    void liveDisarm(int track, bool all) noexcept;
+    void liveNudge(int track, std::int32_t frames) noexcept;
+    void stopLivePlayback(bool paused = false) noexcept; // every lane's (LiveSampler::stopPlayback)
+    // The track's take loops in scene `scene` (LOOP AFTER REC): its voice is kept when its buffer is replaced.
+    bool liveLooping(int scene, int track) const noexcept;
     void drop(int scene, int track) noexcept;
     // The hub the services installed (null = none); a new hub resets the state machines. Block start.
     void install(CaptureHub* hub) noexcept;
@@ -111,8 +131,12 @@ public:
     int latency() const noexcept { return latencyFor(source_); }
     bool screenOpen() const noexcept { return screenOpen_; }
     const InputStage& inputStage() const noexcept { return input_; }
-    LiveSampler& live() noexcept { return live_; }
-    const LiveSampler& live() const noexcept { return live_; }
+    LiveSampler& lane(int track) noexcept { return lanes_[static_cast<std::size_t>(track & (base::kTracks - 1))]; }
+    const LiveSampler& lane(int track) const noexcept
+    {
+        return lanes_[static_cast<std::size_t>(track & (base::kTracks - 1))];
+    }
+    Source ringSource() const noexcept { return ringSource_; }
     CaptureHub* hub() const noexcept { return hub_; }
 
 private:
@@ -122,14 +146,26 @@ private:
     void publishTake() noexcept;
     void takeSentSource() noexcept;
     void selectRingSource() noexcept;
+    // The ring's source is fixed: a SAMPLING take waits or records, or a live take is armed, records or overdubs.
+    bool ringLocked() const noexcept;
+    // A lane other than `except` has a take in flight on a pair other than `code`'s.
+    bool otherPairInFlight(int code, int except) const noexcept;
+    // The ring's source for SOURCE `s`: in live mode its whole pair (model::input::pairOf), else itself.
+    Source ringFor(Source s) const noexcept;
+    void switchRing(Source want) noexcept;            // the ring's source (a SOURCE change from the next frame on)
+    void takeInputOf(const LiveSampler& l) noexcept; // the first take in flight: SOURCE and the ring take its input
 
     InputStage input_;
-    LiveSampler live_;
+    std::array<LiveSampler, base::kTracks> lanes_ {};
+    TempoHistory tempo_ {};       // the lanes' (remembered once a block in schedule())
+    std::uint32_t liveSeq_ = 0;   // the lanes' take counter
+    bool liveMode_ = false;
     CaptureHub* hub_ = nullptr; // the swapped object the audio thread writes into (ring + status), by design
     double sampleRate_ = base::kEngineRate;
 
     Source source_ = kSourceLineIn;
     Source sentSource_ = kSourceLineIn; // the last SOURCE sent; source_ takes it once no take holds SOURCE
+    bool sourceTaken_ = false;          // source_ moved since the ring last followed it (a REC may lock it after)
     int threshold_ = kThresholdOff;
     int lengthBars_ = 0; // 0 OFF
     int preRollMs_ = 0;

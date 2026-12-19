@@ -131,7 +131,7 @@ Result resampleTake(Start mode, int period, Path path = Path::Plain)
     smp.install(hub);
     smp.setSource(kSourceResample);
     smp.setLengthBars(1);
-    auto& live = smp.live();
+    auto& live = smp.lane(1);
     if (mode == Start::Quantize)
         smp.setQuantize(3); // 4 BEATS = 1 BAR
     if (mode == Start::Play)
@@ -146,9 +146,10 @@ Result resampleTake(Start mode, int period, Path path = Path::Plain)
         smp.rec(true, 0, 1);
     if (mode == Start::Live)
     {
-        live.setMode(true);
-        live.setLengthIndex(2); // 1 BAR
-        live.arm(0, 1);
+        smp.setLiveMode(true);
+        smp.setLiveLength(2); // 1 BAR
+        smp.setLiveInput(1, kSourceResample); // the track's input
+        smp.liveArm(0, 1, 0, false);
     }
     run(3 * kBarFrames);
 

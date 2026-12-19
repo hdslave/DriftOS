@@ -176,6 +176,11 @@ RectF TrackTile::motionBadge(RectF b, const tokens::Palette& p, const TrackSumma
     return MotionBadge::at(right, b.y + (b.h + 40) / 2 - MotionBadge::kH / 2);
 }
 
+void TrackTile::drawPlaybackGlyph(DrawList& dl, RectF r, std::uint32_t ink, std::string_view glyph)
+{
+    playbackBadge(dl, r, 0, ink, glyph);
+}
+
 int TrackTile::levelSegments(float db) noexcept
 {
     return db <= -48 ? 0 : std::min(kLevelSegments, 1 + static_cast<int>((db + 48.0f) / 5.0f));

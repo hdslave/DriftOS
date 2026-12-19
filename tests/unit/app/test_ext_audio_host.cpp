@@ -237,6 +237,21 @@ TEST_CASE("ExtAudioHost: the sampler's SOURCE is routed without a THRU track (SA
     router.frame(r.nowMs);
     r.step();
     CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 OUT 3-4 3/4");
+
+    // LIVE SAMPLING: each track's own live input, while the screen is open.
+    REQUIRE(router.command({"live.source", 5, model::input::kCodeUsbFirst + 1})); // USB 1
+    REQUIRE(router.command({"live.source", 6, model::input::kCodeUsbFirst + 5})); // USB 4
+    router.frame(r.nowMs);
+    r.step();
+    CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 OUT 3-4 3/4"); // closed: none
+    REQUIRE(router.command({"live.screen", 1}));
+    router.frame(r.nowMs);
+    r.step();
+    CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 OUT 3-4 3/4 \xC2\xB7 IN 1, 4");
+    REQUIRE(router.command({"live.screen", 0}));
+    router.frame(r.nowMs);
+    r.step();
+    CHECK(r.host->routingText() == "MAIN 1/2 \xC2\xB7 OUT 3-4 3/4");
 }
 
 TEST_CASE("ExtAudioHost: the app always starts on INTERNAL; the interface is chosen again by hand")
