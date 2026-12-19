@@ -157,7 +157,7 @@ HeaderType headerType(const tk::Palette& p, const TextMeasure& m, const HeaderLa
 }
 
 void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitText& text, HeaderType type,
-               bool selected, bool dim, bool pressed)
+               bool selected, bool dim, bool pressed, std::array<noir::Number, 2>& numbers, bool animate)
 {
     const auto& p = ctx.palette;
     if (p.noir)
@@ -178,7 +178,8 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
         const auto style = p.noir ? TextStyleId::Label : type.caption;
         dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, style, cap, caption,
                 noir::tracking(ctx, style, caption, r.w / 2 - 12));
-        dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
+        numbers[static_cast<std::size_t>(i)].centred(dl, ctx, cx, CapMid{r.y + rows.valueMid}, type.value, val,
+                                                      i == 0 ? text.valA : text.valB, animate);
     }
 }
 
@@ -309,9 +310,10 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
 
     const SplitText tempo{"BPM", m.bpm, "QUANTIZE", m.quantize}, scene{"SCENE", m.scene, "PATTERN", m.pattern};
     const auto type = headerType(p, ctx.measure, slots, tempo, scene);
-    splitItem(dl, ctx, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize);
+    splitItem(dl, ctx, slots.tempo, tempo, type, false, false, m.pressed == Bpm || m.pressed == Quantize, tempo_,
+              m.animateNumbers);
     splitItem(dl, ctx, slots.scene, scene, type, m.sceneSelected, m.sceneDimmed,
-              m.pressed == Scene || m.pressed == Pattern);
+              m.pressed == Scene || m.pressed == Pattern, scene_, m.animateNumbers);
     // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs.
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
     const auto positionCaption = p.noir ? TextStyleId::Label
@@ -322,8 +324,11 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     const auto positionStyle =
         smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},
                                      m.position, readoutW));
-    dl.text(readoutCx, CapMid{slots.position.y + rows.valueMid}, Align::Centre, positionStyle,
-            m.playing ? p.play : p.text1, m.position);
+    position_.centred(dl, ctx, readoutCx, CapMid{slots.position.y + rows.valueMid}, positionStyle,
+                      m.playing ? p.play : p.text1, m.position, m.animateNumbers && m.playing, noir::Glide::Position);
+
+    if (m.kind != ContextBarKind::TrackContext || m.preset)
+        track_.reset();
 
     if (m.preset)
     {
@@ -367,8 +372,8 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             dl.fill({r.x + 16, mid - 20, 40, 40}, colour, tk::radiusXs);
         char number[4];
         std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", m.track);
-        dl.text(r.x + 36, CapMid{mid}, Align::Centre, p.noir ? TextStyleId::ValueL : TextStyleId::Title,
-                p.noir ? p.text1 : theme::trackLabelInk(p), number);
+        track_.centred(dl, ctx, r.x + 36, CapMid{mid}, p.noir ? TextStyleId::ValueL : TextStyleId::Title,
+                       p.noir ? p.text1 : theme::trackLabelInk(p), number, m.animateNumbers);
         float nameX = r.x + 72;
         if (m.missing) // ⚠ before the name (popups-and-feedback.md "Missing-sample warning")
         {
@@ -408,6 +413,12 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     case ContextBarKind::None:
         break;
     }
+}
+
+bool ContextBar::dirty(double) const
+{
+    return model_.animateNumbers && (tempo_[0].dirty() || tempo_[1].dirty() || scene_[0].dirty() ||
+                                     scene_[1].dirty() || position_.dirty() || track_.dirty());
 }
 
 ContextBar::Item ContextBar::hit(float x, float y) const noexcept

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "gui/core/Widget.h"
+#include "gui/widgets/NoirNumber.h"
 
 #include <string_view>
 
@@ -29,7 +30,17 @@ public:
     BigValueModel& model() noexcept { return model_; }
     RectF bounds() const noexcept override { return rect_; }
     void build(DrawList& dl, const UiContext& ctx) const override { draw(dl, ctx, rect_, model_); }
-    static void draw(DrawList&, const UiContext&, RectF, const BigValueModel&);
+    struct Motion
+    {
+        noir::Number whole, fraction;
+        void reset() noexcept
+        {
+            whole.reset();
+            fraction.reset();
+        }
+        bool dirty() const noexcept { return whole.dirty() || fraction.dirty(); }
+    };
+    static void draw(DrawList&, const UiContext&, RectF, const BigValueModel&, Motion* = nullptr);
     // +1 / −1 for a tap on the stepper's upper / lower half, 0 elsewhere (or when the stepper is hidden).
     static int stepAt(RectF r, const BigValueModel&, float x, float y) noexcept;
 

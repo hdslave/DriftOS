@@ -10,6 +10,7 @@ app_module(platform
         audio/Imx6AudioSystem.cpp
         display/Imx6Display.cpp
         midi/Imx6MidiSystem.cpp
+        system/Imx6Clock.cpp
         system/Imx6Power.cpp
         system/Imx6Storage.cpp
         system/Imx6Tuning.cpp

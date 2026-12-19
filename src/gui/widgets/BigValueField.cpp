@@ -17,7 +17,7 @@ bool stepperShown(const BigValueModel& m) noexcept
 }
 } // namespace
 
-void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigValueModel& m)
+void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigValueModel& m, Motion* motion)
 {
     const auto& p = ctx.palette;
     draw::plotPanel(dl, p, r, tk::radiusM);
@@ -33,9 +33,18 @@ void BigValueField::draw(DrawList& dl, const UiContext& ctx, RectF r, const BigV
         const float room = r.w - (m.editable && ! m.disabled ? kStepperWidth : 0.0f);
         right = r.x + (room + wholeW - fractionW) / 2;
     }
-    dl.text(right, cy, Align::Right, TextStyleId::Display, m.disabled ? p.text2 : p.text1, m.whole);
-    if (! m.fraction.empty())
-        dl.text(right + gap, cy + m.fractionDy, Align::Left, TextStyleId::ValueL, p.text2, m.fraction);
+    if (motion && ! m.disabled)
+    {
+        const auto carry = motion->whole.draw(dl, ctx, right, cy, Align::Right, TextStyleId::Display, p.text1, m.whole);
+        motion->fraction.draw(dl, ctx, right + gap, cy + m.fractionDy, Align::Left, TextStyleId::ValueL, p.text2,
+                              m.fraction, carry);
+    }
+    else
+    {
+        dl.text(right, cy, Align::Right, TextStyleId::Display, m.disabled ? p.text2 : p.text1, m.whole);
+        if (! m.fraction.empty())
+            dl.text(right + gap, cy + m.fractionDy, Align::Left, TextStyleId::ValueL, p.text2, m.fraction);
+    }
     if (m.disabled && ! m.badge.empty())
     {
         const float w = (ctx.measure ? ctx.measure(TextStyleId::Caption, m.badge) : 32.0f) + 16;
