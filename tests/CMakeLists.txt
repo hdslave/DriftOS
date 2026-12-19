@@ -207,6 +207,7 @@ function(app_bench name)
 endfunction()
 
 app_bench(bench_project DEPS app::services)
+app_bench(bench_driftnet DEPS app::app)
 
 # BENCH-harness executables (tests/bench/harness/Bench.h): <bench> [mode] [folder] [filter]; mode 0 is the ctest smoke.
 function(app_harness_bench name)

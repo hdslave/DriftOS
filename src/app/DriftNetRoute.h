@@ -28,6 +28,7 @@ private:
     base::threads::ThreadMap map_;
     std::string nic_, tai_;
     bool unit_;
+    Transport transport_ = Transport::DriftNet, requestedTransport_ = Transport::DriftNet;
     int mode_ = -2, buses_ = 0, stereo_ = 0;
     std::optional<std::string> launch_;
     std::uint64_t revision_ = ~std::uint64_t{0};

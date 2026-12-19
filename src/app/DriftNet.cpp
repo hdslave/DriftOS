@@ -61,6 +61,7 @@ void header(Packet& pkt, unsigned type, std::uint16_t seq, std::uint32_t timesta
 }
 
 // `frames` (a multiple of four) of `channels` rows as interleaved L24.
+template <bool LittleEndian = false>
 void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows, int channels, int frames) noexcept
 {
     using namespace base::simd;
@@ -89,16 +90,15 @@ void encodeRows(std::byte* out, const std::array<const float*, kChannels>& rows,
                 const auto magnitude = bitsOf(abs(safe) + one) - bitsOf(one);
                 cols[k] = select(lessThan(bitsOf(safe), zero), zero - magnitude, magnitude);
             }
-            storeS24BETransposed(out + (i * channels + c) * 3, channels * 3, cols);
+            storeS24Transposed<LittleEndian>(out + (i * channels + c) * 3, channels * 3, cols);
         }
 }
 } // namespace
 
-Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first, Layout layout) noexcept
+void encode(Packet& pkt, const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+            std::uint32_t ssrc, bool first, Layout layout) noexcept
 {
     const bool stereo = layout != Layout::Mono;
-    Packet pkt;
     header(pkt, payloadType(layout), seq, timestamp, ssrc, first);
     const int channels = width(flow, stereo);
     std::array<const float*, kChannels> rows {};
@@ -107,16 +107,12 @@ Packet encode(const Audio& audio, unsigned flow, std::uint16_t seq, std::uint32_
     encodeRows(pkt.data() + 12, rows, channels, kFrames);
     if (channels < kChannels)
         std::fill(pkt.begin() + packetBytes(flow, stereo), pkt.end(), std::byte{});
-    return pkt;
 }
 
-Packet encode(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp, std::uint32_t ssrc,
-              bool first) noexcept
+template <bool LittleEndian>
+static void encodeSlices(std::byte* out, const Slices& audio, unsigned flow) noexcept
 {
-    Packet pkt;
-    header(pkt, payloadType(Layout::Native), seq, timestamp, ssrc, first);
     const int row = firstChannel(flow);
-    auto* out = pkt.data() + 12;
     for (const auto& part : audio)
     {
         if (part.frames == 0)
@@ -130,38 +126,91 @@ Packet encode(const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32
             std::array<const float*, kChannels> rows;
             for (int c = 0; c < kChannels; ++c)
                 rows[static_cast<std::size_t>(c)] = part.block->row(row + c) + part.offset;
-            encodeRows(out, rows, kChannels, part.frames);
+            encodeRows<LittleEndian>(out, rows, kChannels, part.frames);
         }
         out += bytes;
     }
-    return pkt;
 }
 
-RepairPacket repairPacket(std::span<const Packet> tick, const SendOrder& order) noexcept
+void encode(Packet& pkt, const Slices& audio, unsigned flow, std::uint16_t seq, std::uint32_t timestamp,
+            std::uint32_t ssrc, bool first) noexcept
 {
-    constexpr std::size_t kWords = (std::tuple_size_v<RepairPacket> - kRepairHeader) / sizeof(std::uint32_t);
-    static_assert(std::tuple_size_v<Packet> == 12 + kWords * sizeof(std::uint32_t));
-    RepairPacket out {};
-    std::array<std::uint32_t, kWords> sum {};
-    unsigned covers = 0;
-    for (std::size_t p = 0; p < tick.size(); ++p)
-    {
-        const auto* from = tick[p].data() + 12;
-        for (std::size_t w = 0; w < kWords; ++w)
+    header(pkt, payloadType(Layout::Native), seq, timestamp, ssrc, first);
+    encodeSlices<false>(pkt.data() + 12, audio, flow);
+}
+
+// Emberline TRACKS profile. One shared frame counter per set of six streams.
+// Keep the sender's stream order. Receivers can assign channel numbers
+// in order of first arrival, even when all names and counters match.
+void encodeVban(VbanTick& packets, std::array<base::os::Outgoing, kVbanStreams>& batch,
+                const Slices& audio, std::uint32_t frame) noexcept
+{
+    static_assert(kFrames == 48 && kChannels == 8 && base::kEngineRate == 44100);
+    static constexpr std::array<std::uint8_t, kVbanStreams> widths {2, 8, 8, 8, 8, 6};
+    static constexpr auto headers = [] {
+        constexpr std::array<std::string_view, kVbanStreams> names {
+            "SP16-MASTER", "SP16-T01-04", "SP16-T05-08", "SP16-T09-12", "SP16-T13-16", "SP16-BUSES"};
+        std::array<std::array<std::uint8_t, kVbanHeader - 4>, kVbanStreams> result {};
+        for (std::size_t i = 0; i < result.size(); ++i)
         {
-            std::uint32_t word;
-            std::memcpy(&word, from + w * sizeof word, sizeof word);
-            sum[w] ^= word;
+            // 44.1 kHz, sample count and channel count minus one, signed PCM24.
+            const auto count = static_cast<std::uint8_t>(widths[i] - 1);
+            result[i] = {'V', 'B', 'A', 'N', 16, kFrames - 1, count, 2};
+            std::copy(names[i].begin(), names[i].end(), result[i].begin() + 8);
         }
-        covers |= 1u << order.flow[p];
-        if (order.flow[p] == 0) // its marker, sequence number, timestamp and SSRC
-            std::copy_n(tick[p].begin(), 12, out.begin());
+        return result;
+    }();
+    constexpr unsigned tracks[] {0, 1, 3, 4};
+    for (std::size_t i = 0; i < packets.size(); ++i)
+    {
+        auto* p = packets[i].data();
+        std::memcpy(p, headers[i].data(), headers[i].size());
+        for (unsigned b = 0; b < 4; ++b)
+            p[24 + b] = static_cast<std::byte>(frame >> (8 * b));
+        if (i > 0 && i <= std::size(tracks))
+            encodeSlices<true>(p + kVbanHeader, audio, tracks[i - 1]);
+        const auto channels = widths[i];
+        batch[i] = {kVbanPort, std::span(p, kVbanHeader + kFrames * channels * 3)};
     }
+
+    // The master packet has room for all eight buses. Split off the six
+    // others before compacting each row in place. Row zero is already final.
+    auto* master = packets.front().data() + kVbanHeader;
+    auto* buses = packets.back().data() + kVbanHeader;
+    encodeSlices<true>(master, audio, kBusFlow);
+    for (std::size_t i = 0; i < kFrames; ++i)
+    {
+        std::memcpy(buses + 18 * i, master + 24 * i + 6, 18);
+        if (i != 0)
+            std::memcpy(master + 6 * i, master + 24 * i, 6);
+    }
+}
+
+void repairPacket(RepairPacket& out, const std::array<Packet, kFlows>& tick, bool buses) noexcept
+{
+    // Native send order puts the lower track packet second to last with or without buses.
+    constexpr std::size_t kHeader = 12;
+    static_assert(kFlows == 5 && std::tuple_size_v<RepairPacket> - kRepairHeader == std::tuple_size_v<Packet> - kHeader);
+    constexpr auto tracks = sendOrder(false, true), all = sendOrder(true, true);
+    static_assert(tracks.count == 4 && all.count == 5);
+    static_assert(tracks.flow[tracks.count - 2] == 0 && all.flow[all.count - 2] == 0);
+    const auto count = buses ? all.count : tracks.count;
+    std::memcpy(out.data(), tick[count - 2].data(), kHeader);
     out[1] = (out[1] & std::byte {0x80}) | static_cast<std::byte>(kRepairPayloadType);
     out[8] ^= static_cast<std::byte>(kRepairSsrcTag >> 24);
-    out[12] = static_cast<std::byte>(covers);
-    std::memcpy(out.data() + kRepairHeader, sum.data(), sizeof sum);
-    return out;
+    constexpr unsigned kAll = (1u << kFlows) - 1;
+    out[12] = static_cast<std::byte>(buses ? kAll : kAll & ~(1u << kBusFlow));
+    out[13] = out[14] = out[15] = std::byte {};
+
+    // A single pass over the payloads. Keep the XOR in registers and write
+    // each byte once, directly into the packet handed to the socket.
+    for (std::size_t i = kHeader; i < tick[0].size(); ++i)
+    {
+        auto x = tick[0][i] ^ tick[1][i] ^ tick[2][i] ^ tick[3][i];
+        if (buses)
+            x ^= tick[4][i];
+        out[kRepairHeader + i - kHeader] = x;
+    }
 }
 
 Converter::Converter(int period, bool buses, bool stereo)
@@ -396,13 +445,20 @@ base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::strin
     if (! socket)
         return socket.error();
     if (! socket->configureAudio(dest_, local))
-        return base::Error{"Could not configure the RTP socket"};
+        return base::Error{"Could not configure the audio socket"};
     socket_ = std::move(socket.value());
     // Trim the tap only after the route is usable, before the sole
     // consumer starts. Failed address/port checks cost no audio copies.
     tap.activate(buses_, layout_ != Layout::Mono);
     auto thread = base::threads::spawn(
-        map, base::threads::Role::DriftNet, [this] { layout_ == Layout::Native ? runNative() : run(); }, "driftnet",
+        map, base::threads::Role::DriftNet, [this] {
+            if (transport_ == Transport::Vban)
+                runNative<true>();
+            else if (layout_ == Layout::Native)
+                runNative<false>();
+            else
+                run();
+        }, "driftnet",
         [this](const base::os::Applied& applied) { applied_ = applied; });
     if (! thread)
     {
@@ -410,6 +466,11 @@ base::Result<void> Sender::start(const base::threads::ThreadMap& map, std::strin
         return thread.error();
     }
     thread_ = std::move(thread.value());
+    if (transport_ == Transport::Vban)
+    {
+        APP_LOG_INFO("driftnet", "VBAN %s:6980, 40 channels, PCM24/44100, engine clock", dest_.text().c_str());
+        return {};
+    }
     const bool stereo = layout_ != Layout::Mono, native = layout_ == Layout::Native;
     APP_LOG_INFO("driftnet", "%s:5004/5006%s%s, L24/%d, %s tracks (PT %u), %s", dest_.text().c_str(),
                  stereo ? "/5010/5012" : "", buses_ ? "/5008" : "", native ? static_cast<int>(base::kEngineRate) : kRate,
@@ -433,8 +494,9 @@ Sender::~Sender()
                  static_cast<unsigned long long>(lateness_.percentileUs(990)),
                  static_cast<unsigned long long>(lateness_.percentileUs(999)),
                  static_cast<unsigned long long>(lateness_.maxUs()));
-    APP_LOG_INFO("driftnet", "payload type=%u buses=%s repair=%s ticks=%llu packets=%llu sends=%llu send errors=%llu",
-                 payloadType(layout_), buses_ ? "on" : "off", repair_.load(std::memory_order_relaxed) ? "on" : "off", static_cast<unsigned long long>(pairs_),
+    APP_LOG_INFO("driftnet", "wire=%s payload type=%u buses=%s repair=%s ticks=%llu packets=%llu sends=%llu send errors=%llu",
+                 transport_ == Transport::Vban ? "VBAN" : "RTP", transport_ == Transport::Vban ? 0u : payloadType(layout_),
+                 buses_ ? "on" : "off", repair_.load(std::memory_order_relaxed) ? "on" : "off", static_cast<unsigned long long>(pairs_),
                  static_cast<unsigned long long>(packets_), static_cast<unsigned long long>(batches_),
                  static_cast<unsigned long long>(errors_));
     APP_LOG_INFO("driftnet", "dropped blocks=%u resets=%u trimmed=%llu rebases=%llu",
@@ -461,8 +523,11 @@ unsigned Sender::send(std::span<const base::os::Outgoing> batch) noexcept
 }
 
 // No clock of its own: a block leaves as soon as it is seen.
+template <bool Vban>
 void Sender::runNative() noexcept
 {
+    static_assert(kVbanStreams == kFlows + 1 && kVbanStreams <= base::os::UdpSocket::kMaxBatch);
+    std::uint32_t vbanFrame = 0;
     const auto order = sendOrder(buses_, true);
     auto ssrc = static_cast<std::uint32_t>(base::os::monotonicNs()) ^ (socket_.localPort() * 65537u);
     auto seq = static_cast<std::uint16_t>(ssrc);
@@ -494,30 +559,44 @@ void Sender::runNative() noexcept
         const auto handBack = [&]
         {
             const auto done = packer_->release();
-            held -= done;
-            tap.release(done);
+            if (done != 0)
+            {
+                held -= done;
+                tap.release(done);
+            }
         };
         Slices audio;
         while (packer_->next(audio, now))
         {
-            std::array<Packet, kFlows> packets;
-            RepairPacket repair;
-            std::array<base::os::Outgoing, kFlows + 1> batch;
-            for (unsigned i = 0; i < order.count; ++i)
+            if constexpr (Vban)
             {
-                const auto f = order.flow[i];
-                packets[i] = encode(audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
-                batch[i] = {static_cast<std::uint16_t>(kPort + 2 * f),
-                            std::span<const std::byte>(packets[i]).first(packetBytes(f, true))};
+                VbanTick packets;
+                std::array<base::os::Outgoing, kVbanStreams> batch;
+                encodeVban(packets, batch, audio, vbanFrame++);
+                handBack();
+                send(batch);
             }
-            handBack(); // before the network: the engine may need the slot
-            const bool covered = repair_.load(std::memory_order_relaxed);
-            if (covered)
+            else
             {
-                repair = repairPacket(std::span(packets).first(order.count), order);
-                batch[order.count] = {static_cast<std::uint16_t>(kPort + 2 * kRepairFlow), repair};
+                std::array<Packet, kFlows> packets;
+                RepairPacket repair;
+                std::array<base::os::Outgoing, kFlows + 1> batch;
+                for (unsigned i = 0; i < order.count; ++i)
+                {
+                    const auto f = order.flow[i];
+                    encode(packets[i], audio, f, seq, timestamp, ssrc ^ kSsrcTag[f], first);
+                    batch[i] = {static_cast<std::uint16_t>(kPort + 2 * f),
+                                std::span<const std::byte>(packets[i]).first(packetBytes(f, true))};
+                }
+                handBack(); // before the network: the engine may need the slot
+                const bool covered = repair_.load(std::memory_order_relaxed);
+                if (covered)
+                {
+                    repairPacket(repair, packets, buses_);
+                    batch[order.count] = {static_cast<std::uint16_t>(kPort + 2 * kRepairFlow), repair};
+                }
+                send(std::span(batch).first(order.count + (covered ? 1 : 0)));
             }
-            send(std::span(batch).first(order.count + (covered ? 1 : 0)));
             const auto sent = base::os::monotonicNs();
             lateness_.add(sent - now); // from seeing the block to handing its packet over
             first = false;
@@ -648,7 +727,7 @@ void Sender::run() noexcept
         for (unsigned i = 0; i < order.count; ++i)
         {
             const auto f = order.flow[i];
-            packets[f] = encode(audio, f, seq, ts, ssrc ^ kSsrcTag[f], first, layout_);
+            encode(packets[f], audio, f, seq, ts, ssrc ^ kSsrcTag[f], first, layout_);
         }
         // The Mac needs both halves. Everything that shares a slot leaves in
         // one batch, with one clock reading for its stall check and lateness.

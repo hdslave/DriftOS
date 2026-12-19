@@ -500,7 +500,7 @@ Once slices are on the steps, one button deals them again.
 - **A desktop build.** On Linux x86-64 the app opens in an 800 × 480 or 1280 × 768 window, the larger one when it fits the screen. Your keyboard is the panel and your mouse is the touch screen.
 - **Yours to read and change.** The app is AGPL-3.0-only. DriftOS's SP-16 CLAP SDK is MIT.
 - **Web Display.** UTILITY › DISPLAY › WEB DISPLAY shows the live screen in a browser on the same trusted network, at the BROWSER ADDRESS below it, after you enter the eight-digit code from the sampler. Click to tap, drag to touch, use the wheel to turn the selector and right-click to press it. It starts off at every launch, and it works while DriftNet sends all 16 tracks.
-- **DriftNet.** Send 16 post-fader mono tracks over Ethernet to a Mac running DriftNet for Mac, as separate DAW inputs. UTILITY › AUDIO › NETWORK AUDIO › DriftNet 16 TRACKS starts at AUTO. See the [README](../../README.md#driftnet-network-audio-to-a-mac).
+- **DriftNet.** In UTILITY › AUDIO › NETWORK AUDIO, choose DriftNet or VBAN / EMBERLINE under PROTOCOL and match it on the Mac. SEND 16 TRACKS starts at AUTO. See the [README](../../README.md#driftnet-network-audio-to-a-mac).
 - **Link over a cable.** Ableton Link works over the SP-16's Ethernet port, through a switch or straight to the computer. With `log_file=1` the log lists Link's peers and interfaces.
 
 <img src="img/divider.svg" alt="" width="100%">
