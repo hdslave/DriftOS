@@ -295,7 +295,10 @@ TEST_CASE("surface in the app: on SAMPLING/EDIT the pads never record or select,
     const auto sampling = [&r] {
         return static_cast<const gui::screens::SamplingView*>(r.gui.router().view("sampling"));
     };
-    const auto recorded = [&] { return sampling() != nullptr && sampling()->hub != nullptr; }; // the first REC's ring
+    const auto recorded = [&] {
+        const auto* v = sampling();
+        return v != nullptr && v->hub != nullptr && v->hub->ring.capacity() > 0; // the first REC's ring
+    };
     const auto selected = [&r] { return r.gui.shell().state().selectedTrack; };
     r.gui.shell().values().set("pads.trackMode", 0, silent ? 1 : 0);
     r.now += 1000; // the settings are read every 250 ms

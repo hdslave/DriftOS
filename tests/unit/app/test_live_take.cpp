@@ -637,16 +637,16 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
 namespace
 {
 // One engine block on the test's thread (the bridge's messages are applied at its start).
-void runBlock(app::EngineHost& host)
+void runBlock(app::EngineHost& host, float level = 0.0f)
 {
-    std::vector<float> silence(engine::kBlockFrames);
+    std::vector<float> input(engine::kBlockFrames, level);
     std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
     std::array<float*, engine::Engine::kOutputs> out {};
     std::array<const float*, engine::Engine::kInputs> in {};
     for (std::size_t c = 0; c < out.size(); ++c)
         out[c] = bufs[c].data();
     for (auto& i : in)
-        i = silence.data();
+        i = input.data();
     engine::AudioIO io;
     io.in = in.data();
     io.numIn = engine::Engine::kInputs;
@@ -667,9 +667,14 @@ TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAM
     rig.ctx.engine = &host;
     CHECK(rig.view().settings[kLiveRetro] == 0.0f); // OFF by default
 
-    // RETRO off: LIVE SAMPLING allocates no ring (it comes with the first REC).
+    // RETRO off: LIVE SAMPLING meters input without allocating the capture ring.
     REQUIRE(rig.cmd("live.screen", 1));
-    CHECK(rig.view().hub == nullptr);
+    REQUIRE(rig.view().hub != nullptr);
+    CHECK(rig.view().hub->ring.capacity() == 0);
+    runBlock(host, 0.5f); // the engine reads the preceding block's device input
+    runBlock(host, 0.5f);
+    CHECK(rig.status().peakL == Catch::Approx(0.5f));
+    CHECK(rig.status().peakR == Catch::Approx(0.5f));
 
     // RETRO on: the ring at once, in the engine and filling, so the bars before REC are in it; the sampler is told.
     REQUIRE(rig.cmd("sampling.set", kLiveRetro, 1));
@@ -686,6 +691,25 @@ TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAM
     CHECK_FALSE(host.engine().sampling().live().retro());
     CHECK(rig.view().hub != nullptr);
     REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: Sampling/Edit meters before recording and upgrades the ring when REC starts")
+{
+    Rig rig(scratch("meter-before-recording"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.cmd("sampling.screen", 1));
+    REQUIRE(rig.view().hub != nullptr);
+    CHECK(rig.view().hub->ring.capacity() == 0);
+    runBlock(host, 0.25f); // the engine reads the preceding block's device input
+    runBlock(host, 0.25f);
+    CHECK(rig.status().peakL == Catch::Approx(0.25f));
+    CHECK(rig.status().peakR == Catch::Approx(0.25f));
+
+    REQUIRE(rig.cmd("sampling.record", 0, 0));
+    runBlock(host, 0.25f);
+    CHECK(rig.view().hub->ring.head() == engine::kBlockFrames);
+    CHECK(rig.status().state == static_cast<std::int32_t>(cap::RecState::Recording));
 }
 
 TEST_CASE("live take: RETRO set with LIVE SAMPLING closed starts the capture ring when it opens")
