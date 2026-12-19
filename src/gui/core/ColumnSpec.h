@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace gui
@@ -35,6 +36,7 @@ struct ColumnSpec
     float unsetOrigin = -1.0f;
     // Optional mapping for a control whose displayed steps and stored indices differ.
     float (*stepFor)(float v, int detents) noexcept = nullptr;
+    std::optional<float> defaultValue {}; // absent for controls with no reset
     float clamp(float v) const noexcept { return v < minValue ? minValue : (v > maxValue ? maxValue : v); }
     float normalised(float v) const noexcept
     {
