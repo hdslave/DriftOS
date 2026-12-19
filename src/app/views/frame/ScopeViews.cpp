@@ -217,9 +217,7 @@ struct ScopePart
     // A chunk of both into the stereo meter; its picture's points are not used here.
     void compare(const float* a, const float* b)
     {
-        store->image.process(a, b, ScopeChunk::kFrames, false);
-        for (StereoImage::Point p; store->image.points().pop(p);)
-            ;
+        store->image.process(a, b, ScopeChunk::kFrames, false, false);
     }
     // PHASE on a held picture: the last second of it.
     void replay()
@@ -272,16 +270,18 @@ struct ScopePart
             return;
         relatedAt = now;
         const auto from = static_cast<std::size_t>((view.total - n) % kSamples);
-        for (std::size_t t = 0; t < View::kTraces; ++t)
-        {
+        const auto recent = [&](std::size_t t) {
+            using Recent = dsp::RelationFinder::Span;
             const auto& ring = store->samples[t];
-            const std::size_t run = std::min<std::size_t>(n, kSamples - from);
-            std::copy_n(ring.data() + from, run, store->recent[t].data());
-            std::copy_n(ring.data(), n - run, store->recent[t].data() + run);
-        }
-        using Recent = dsp::RelationFinder::Span;
-        const auto r = store->relation.find(Recent(store->recent[0].data(), n), Recent(store->recent[1].data(), n),
-                                            view.rate);
+            if (from + n <= kSamples)
+                return Recent(ring.data() + from, n);
+            const std::size_t run = kSamples - from;
+            auto& contiguous = store->recent[t];
+            std::copy_n(ring.data() + from, run, contiguous.data());
+            std::copy_n(ring.data(), n - run, contiguous.data() + run);
+            return Recent(contiguous.data(), n);
+        };
+        const auto r = store->relation.find(recent(0), recent(1), view.rate);
         view.offsetValid = r.offset.valid;
         view.inverted = r.offset.inverted;
         view.offsetMs = static_cast<float>(1000.0 * r.offset.samples / view.rate);

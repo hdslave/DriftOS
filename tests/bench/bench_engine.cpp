@@ -55,7 +55,9 @@
 //                              MAIN OUT's K-weighting, 4× true peak, correlation and the 100 ms loudness steps
 //   master_meter_block         the meter alone over one block of a stereo signal (budget estimated, not yet measured
 //                              on a unit)
-//   scope_capture_block       two stereo inputs folded to mono and delivered as one scope chunk
+//   master_meter_silence       the same after digital silence has settled
+//   master_meter_image         the same signal with STEREO IMAGE, including point delivery (estimated budget)
+//   scope_capture_block        two stereo inputs folded to mono and delivered as one scope chunk
 //   engine_mute_latch          the transport running, every track armed each block, a latch at every pass end
 //   engine_xyfx_reverb         engine_empty with XY FX played (REVERB): one Master-slot effect + the crossfade
 //   engine_xyfx_looper         engine_empty with XY FX's LOOPER played (interpolated read, the wrap crossfade)
@@ -1443,13 +1445,16 @@ BENCH(engine_master_meter, 40000)
     });
 }
 
-BENCH(master_meter_block, 25000)
+namespace
+{
+void meterBlock(bench::State& state, bool silent, bool image)
 {
     engine::mix::MasterMeter m;
     m.prepare(base::kEngineRate);
     m.setField(engine::mix::MasterMeterField::Active, 1.0f);
+    m.setField(engine::mix::MasterMeterField::Image, image ? 1.0f : 0.0f);
     std::array<float, engine::kBlockFrames> l {}, r {};
-    for (int i = 0; i < engine::kBlockFrames; ++i)
+    for (int i = 0; ! silent && i < engine::kBlockFrames; ++i)
     {
         l[static_cast<std::size_t>(i)] = 0.5f * std::sin(0.07f * static_cast<float>(i));
         r[static_cast<std::size_t>(i)] = 0.4f * std::sin(0.11f * static_cast<float>(i));
@@ -1458,9 +1463,17 @@ BENCH(master_meter_block, 25000)
         m.tap(engine::mix::MeterTap::PreFilter, l.data(), r.data(), engine::kBlockFrames);
         m.tap(engine::mix::MeterTap::PostFilter, l.data(), r.data(), engine::kBlockFrames);
         m.output(l.data(), r.data(), engine::kBlockFrames, true);
+        if (image)
+            for (engine::mix::StereoImage::Point p; m.image().points().pop(p);)
+                bench::doNotOptimize(p.l);
         bench::clobberMemory();
     });
 }
+} // namespace
+
+BENCH(master_meter_block, 25000) { meterBlock(state, false, false); }
+BENCH(master_meter_silence, 25000) { meterBlock(state, true, false); }
+BENCH(master_meter_image, 50000) { meterBlock(state, false, true); }
 
 // Budget for the capture alone. The UI runs the trace and phase analysis on its own thread.
 BENCH(scope_capture_block, 2500)

@@ -119,13 +119,19 @@ void StereoField::step(const StereoImageView& v, double nowMs, float holdSeconds
     if (seconds <= 0.0)
         return;
     const auto fall = static_cast<float>(kFallDbPerSecond * seconds);
+    // Extend both ends of the circle once so every bell reads a contiguous neighbourhood.
+    std::array<float, kDirections + 2 * kBell> padded;
+    std::copy_n(energy_.end() - kBell, kBell, padded.begin());
+    std::copy(energy_.begin(), energy_.end(), padded.begin() + kBell);
+    std::copy_n(energy_.begin(), kBell, padded.end() - kBell);
     moving_ = false;
     for (int i = 0; i < kDirections; ++i)
     {
         const auto at = static_cast<std::size_t>(i);
-        float e = energy_[at];
+        const auto* centre = padded.data() + i + kBell;
+        float e = *centre;
         for (int d = 1; d <= kBell; ++d)
-            e += kWeights[static_cast<std::size_t>(d)] * (energy_[wrapped(i - d)] + energy_[wrapped(i + d)]);
+            e += kWeights[static_cast<std::size_t>(d)] * (centre[-d] + centre[d]);
         const float db = e > 1e-12f ? decibels(e) : kFloorDb;
         level_[at] = db;
         if (db >= held_[at])

@@ -180,6 +180,39 @@ TEST_CASE("MASTER METER views: the engine measures while the page is open; MEASU
     CHECK_FALSE(r.view().live);
 }
 
+TEST_CASE("MASTER METER views: cached levels follow the feed through holds, silence and reset", "[meter]")
+{
+    using View = gui::screens::MasterMeterView;
+    Rig r;
+    r.right = 0.25f;
+    const auto check = [&r](float level) {
+        r.level = level;
+        r.run(5, true);
+        const auto& v = r.view();
+        const auto m = r.host.feed().meter;
+        const auto db = [](float x) { return x > 1e-6f ? 20.0f * std::log10(x) : View::kNone; };
+        for (std::size_t t = 0; t < v.taps.size(); ++t)
+            for (int c = 0; c < 2; ++c)
+            {
+                CHECK(v.taps[t].peakDb[c] == db(m.peak[t][c]));
+                CHECK(v.taps[t].holdDb[c] == db(m.hold[t][c]));
+                CHECK(v.taps[t].rmsDb[c] == db(m.rms[t][c]));
+                CHECK(v.taps[t].maxDb[c] == db(m.max[t][c]));
+            }
+        CHECK(v.truePeakMaxDb == db(m.truePeakMax));
+    };
+    check(0.0f);
+    check(0.5f);
+    REQUIRE(r.view().truePeakMaxDb > View::kNone);
+    check(0.5f);
+    check(0.1f);
+    check(0.0f);
+    r.router.command({"meter.reset", 0, 0, 0});
+    check(0.0f);
+    CHECK(r.view().truePeakMaxDb == View::kNone);
+    check(0.25f);
+}
+
 TEST_CASE("MASTER METER views: the distribution counts SHORT TERM once it covers 3 s", "[meter]")
 {
     Rig r;

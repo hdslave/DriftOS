@@ -68,7 +68,7 @@ public:
     int tap() const noexcept { return tap_; }
     void restart() noexcept; // the tap carries another signal: from silence, the values since RESET too
     // One block of the tap; `counts`: the program values accumulate.
-    void process(const float* l, const float* r, int frames, bool counts) noexcept;
+    void process(const float* l, const float* r, int frames, bool counts, bool emitPoints = true) noexcept;
     void clearProgram() noexcept;
     void publish(StereoImageFeed& f) const noexcept;
     Points& points() noexcept { return points_; }
