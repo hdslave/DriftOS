@@ -156,7 +156,8 @@ private:
 };
 
 // Encodes the render as RIFF WAVE (16 / 24-bit PCM or 32-bit float; stereo) after normalising it when asked; `peakDb`
-// is the written file's peak. Pure.
+// is the peak of what was to be written, after normalising: over 0 dBFS an integer file is clipped by that much (32-bit
+// float keeps it). Pure.
 std::vector<std::byte> encodeWav(std::span<const float> left, std::span<const float> right, double sampleRate,
                                  int bitDepth, bool normalize, double& peakDb); // right empty: mono
 std::vector<std::byte> encodeWav(const Rendered&, int bitDepth, bool normalize, double& peakDb);

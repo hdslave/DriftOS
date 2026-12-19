@@ -24,13 +24,10 @@ constexpr double kPeak = 0.9885530946569389; // -0.1 dBFS
 
 Format formatOf(const SampleRender& render)
 {
-    if (render.trim() || render.op == Edit::Reverse || render.op == Edit::Paul)
-    {
-        if (render.sample->format == dsp::SampleFormat::Float32)
-            return Format::Float32;
-        if (render.sample->format == dsp::SampleFormat::Int24)
-            return Format::Pcm24;
-    }
+    if (render.sample->format == dsp::SampleFormat::Float32)
+        return Format::Float32;
+    if (render.sample->format == dsp::SampleFormat::Int24)
+        return Format::Pcm24;
     return Format::Pcm16;
 }
 

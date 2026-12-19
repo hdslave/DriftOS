@@ -301,12 +301,12 @@ struct EffectsPart
         live = {};
         if (sh.ctx.engine == nullptr || metered < 0)
             return nullptr;
-        const auto feed = sh.ctx.engine->feed();
+        const auto& feed = sh.ctx.engine->shownFeed(); // the one whose peaks the frame took
         if (feed.fx.meteredSlot != metered)
             return &live; // the engine has not switched yet
         live.valid = true;
-        live.in = {feed.fx.inPeak, feed.fx.inPeak};
-        live.out = {feed.fx.outPeak, feed.fx.outPeak};
+        live.in = {feed.fx.inPeak[0], feed.fx.inPeak[1]};
+        live.out = {feed.fx.outPeak[0], feed.fx.outPeak[1]};
         live.telemetry = {feed.fx.telemetry[0], feed.fx.telemetry[1]};
         live.triggerMask = feed.fx.triggerFlash;
         return &live;

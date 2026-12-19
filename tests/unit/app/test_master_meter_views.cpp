@@ -9,14 +9,19 @@
 #include "base/rt/RealtimeContract.h"
 #include "edit/CommandBus.h"
 #include "engine/Engine.h"
+#include "engine/mix/SignalScope.h"
 #include "gui/screens/mixer/MasterMeterView.h"
+#include "gui/screens/mixer/ScopeView.h"
 #include "gui/screens/mixer/StereoImageView.h"
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -249,4 +254,235 @@ TEST_CASE("MASTER METER views: the stereo image is measured while its page is op
     const auto kept = r.image().pointTotal;
     r.run(10, true);
     CHECK(r.image().pointTotal == kept);
+}
+
+TEST_CASE("MASTER METER views: METER picks the signal, starts over with it and is not kept", "[meter]")
+{
+    using gui::screens::MeterSignal;
+    using engine::mix::MeterSource;
+    Rig r;
+    auto& values = r.router.values();
+    CHECK(text(r.router, "meter.output") == "MAIN OUT");
+    r.run(60, true);
+    CHECK(r.view().output == MeterSignal::MainOut);
+    const auto steps = r.view().historyTotal;
+    CHECK(steps > 5);
+    const struct
+    {
+        float index;
+        std::string name;
+        MeterSignal signal;
+        int track;
+        int source;
+    } picks[] = {{1, "DRIFTNET", MeterSignal::DriftNet, 0, static_cast<int>(MeterSource::DriftNetPost)},
+                 {2, "TRACK 1", MeterSignal::Track, 1, static_cast<int>(MeterSource::Track1)},
+                 {17, "TRACK 16", MeterSignal::Track, 16, static_cast<int>(MeterSource::Track1) + 15},
+                 {18, "EXT IN 1-2", MeterSignal::ExtIn, 0, static_cast<int>(MeterSource::ExtIn)}};
+    for (const auto& pick : picks)
+    {
+        CAPTURE(pick.name);
+        values.set("meter.output", 0, pick.index);
+        CHECK(text(r.router, "meter.output") == pick.name);
+        r.run(4, true);
+        CHECK(static_cast<int>(r.host.engine().masterMeter().source()) == pick.source);
+        CHECK(r.view().output == pick.signal);
+        CHECK(r.view().outputTrack == pick.track);
+        CHECK_FALSE(r.view().outputPre);
+        CHECK(r.view().historyTotal < steps); // another signal's history
+        CHECK(r.image().output == pick.signal); // STEREO IMAGE's SOURCE at OUTPUT is the same signal
+        CHECK(r.image().outputTrack == pick.track);
+        r.run(20, true);
+    }
+    values.set("meter.output", 0, 99.0f); // past the end
+    CHECK(text(r.router, "meter.output") == "EXT IN 1-2");
+    CHECK(r.settings.text("meter.output").empty()); // a start measures MAIN OUT
+}
+
+namespace
+{
+// OSCILLOSCOPE's page open, with signals of the test's own in place of the engine's.
+struct ScopeRig : Rig
+{
+    std::function<float(double)> a = [](double n) { return static_cast<float>(0.5 * std::sin(0.03 * n)); };
+    std::function<float(double)> b = a;
+    double at = 0.0;
+
+    void play(int frames, bool open = true)
+    {
+        for (int f = 0; f < frames; ++f)
+        {
+            if (open)
+                router.command({"meter.keepScope", 0, 0, 0});
+            {
+                engine::AudioIO io; // a block of the engine's own, for its messages; its silence is dropped
+                io.in = in.data();
+                io.numIn = engine::Engine::kInputs;
+                io.out = out.data();
+                io.numOut = engine::Engine::kOutputs;
+                io.frames = engine::kBlockFrames;
+                base::rt::ScopedRealtimeThread rt;
+                host.engine().process(io);
+            }
+            auto& scope = host.engine().signalScope();
+            for (engine::mix::ScopeChunk c; scope.chunks().pop(c);)
+                ;
+            for (int k = 0; k < 11 && scope.active(); ++k)
+            {
+                std::array<float, engine::kBlockFrames> x {}, y {};
+                for (std::size_t i = 0; i < x.size(); ++i, ++at)
+                {
+                    x[i] = a(at);
+                    y[i] = b(at);
+                }
+                scope.process({x.data(), scope.paired() ? x.data() : y.data()}, {y.data(), y.data()});
+            }
+            host.collect();
+            bus.flush();
+            router.frame(now += 16);
+        }
+    }
+    const gui::screens::ScopeView& scope()
+    {
+        const auto* v = static_cast<const gui::screens::ScopeView*>(router.view(gui::screens::kScopeView));
+        REQUIRE(v != nullptr);
+        return *v;
+    }
+    float sample(int trace, std::uint64_t n)
+    {
+        const auto& v = scope();
+        return v.traces[static_cast<std::size_t>(trace)].samples[n % static_cast<std::uint64_t>(v.capacity)];
+    }
+};
+} // namespace
+
+TEST_CASE("OSCILLOSCOPE views: INPUT 1 is METER's own choice, INPUT 2 its own; the others are kept", "[meter][scope]")
+{
+    Rig r;
+    auto& v = r.router.values();
+    CHECK(text(r.router, "meter.scope1") == "MAIN OUT");
+    CHECK(text(r.router, "meter.scope2") == "OFF");
+    CHECK(text(r.router, "meter.scopeView") == "WAVE");
+    CHECK(text(r.router, "meter.scopeTime") == "20 MS");
+    CHECK(text(r.router, "meter.scopeGain") == "AUTO");
+    CHECK(text(r.router, "meter.scopeTrigger") == "INPUT 1");
+    CHECK(text(r.router, "meter.scopeChannel") == "L + R");
+    v.set("meter.output", 0, 4.0f);
+    CHECK(text(r.router, "meter.scope1") == "TRACK 3");
+    v.set("meter.scope1", 0, 18.0f);
+    CHECK(text(r.router, "meter.output") == "EXT IN 1-2");
+    for (const auto& [value, name] : {std::pair {1.0f, "MAIN OUT"}, {2.0f, "DRIFTNET"}, {3.0f, "TRACK 1"},
+                                      {18.0f, "TRACK 16"}, {19.0f, "EXT IN 1-2"}, {99.0f, "EXT IN 1-2"}})
+    {
+        v.set("meter.scope2", 0, value);
+        CHECK(text(r.router, "meter.scope2") == name);
+    }
+    v.set("meter.scopeView", 0, 2.0f);
+    v.set("meter.scopeTime", 0, 99.0f);
+    CHECK(text(r.router, "meter.scopeTime") == "1 S");
+    CHECK(r.settings.text("meter.scopeView") == "2");
+    CHECK(r.settings.text("meter.scopeTime") == "7");
+    CHECK(r.settings.text("meter.scope1").empty()); // a session's, as METER
+    CHECK(r.settings.text("meter.scope2").empty());
+}
+
+TEST_CASE("OSCILLOSCOPE views: every sample once and in order, while the page is open", "[meter][scope]")
+{
+    ScopeRig r;
+    r.a = [](double n) { return static_cast<float>(std::fmod(n, 4096.0) / 8192.0); };
+    r.b = [](double n) { return static_cast<float>(-std::fmod(n, 4096.0) / 8192.0); };
+    r.play(5, false);
+    CHECK_FALSE(r.host.engine().signalScope().active());
+    CHECK(r.scope().traces[0].samples == nullptr); // no memory while it is closed
+    r.play(150);
+    const auto& v = r.scope();
+    REQUIRE(v.live);
+    CHECK_FALSE(v.paired);
+    CHECK(v.total - v.first > 64000);
+    bool whole = true;
+    for (auto n = v.total - 60000; n < v.total; ++n)
+    {
+        const float step = r.sample(0, n) - r.sample(0, n - 1);
+        whole = whole && (std::abs(step - 1.0f / 8192.0f) < 1e-6f || std::abs(step + 4095.0f / 8192.0f) < 1e-6f) &&
+                r.sample(1, n) == -r.sample(0, n);
+    }
+    CHECK(whole);
+    CHECK(v.traces[0].peakDb == Catch::Approx(-6.02).margin(0.02));
+    // Held: the samples stand, and run on afterwards.
+    r.router.command({"meter.holdScope", 0, 0, 0});
+    const auto total = v.total;
+    r.play(10);
+    CHECK(v.held);
+    CHECK(v.total == total);
+    r.router.command({"meter.holdScope", 0, 0, 0});
+    r.play(10);
+    CHECK_FALSE(v.held);
+    CHECK(v.total > total);
+    CHECK(v.first == total); // let go, it starts anew: nothing joins what comes to what was held
+    // Another input while held lets it run: the picture asked for is another.
+    r.router.command({"meter.holdScope", 0, 0, 0});
+    r.play(2);
+    REQUIRE(v.held);
+    r.router.values().set("meter.scope2", 0, 5.0f); // TRACK 3
+    r.play(4);
+    CHECK_FALSE(v.held);
+    CHECK(v.paired);
+    CHECK(v.traces[1].signal == gui::screens::MeterSignal::Track);
+    CHECK(v.traces[1].track == 3);
+    CHECK(v.first > total); // nothing of the input before
+    // Closed: the engine stops and the memory goes.
+    r.play(80, false);
+    CHECK_FALSE(r.host.engine().signalScope().active());
+    CHECK(r.scope().traces[0].samples == nullptr);
+}
+
+TEST_CASE("OSCILLOSCOPE views: PHASE measures the pair, a held picture too", "[meter][scope]")
+{
+    const auto chord = [](double n)
+    {
+        double x = 0.0;
+        for (const double hz : {61.0, 147.3, 338.1, 911.7, 1733.9})
+            x += 0.12 * std::sin(6.283185307179586 * hz * n / 44100.0 + hz);
+        return static_cast<float>(x);
+    };
+    ScopeRig r;
+    auto& values = r.router.values();
+    values.set("meter.scope2", 0, 1.0f);
+    r.a = chord;
+    r.b = [&](double n) { return chord(n - 60.0); };
+    r.play(60);
+    const auto& v = r.scope();
+    CHECK_FALSE(v.correlated[0]); // not measured unless it is looked at
+    values.set("meter.scopeView", 0, 2.0f);
+    r.play(150);
+    REQUIRE(v.offsetValid);
+    CHECK_FALSE(v.inverted);
+    CHECK(v.offsetMs == Catch::Approx(1000.0 * 60.0 / 44100.0).margin(0.005));
+    REQUIRE(v.phaseValid);
+    CHECK(v.phaseHz > 20.0f);
+    const double turn = 360.0 * static_cast<double>(v.phaseHz) * 60.0 / 44100.0; // 60 samples at that frequency
+    CHECK(v.phaseDegrees == Catch::Approx(std::remainder(turn, 360.0)).margin(3.0));
+    // The same signal twice: in step, and twice as high: +3 dB over the two powers.
+    r.b = chord;
+    r.play(150);
+    CHECK(v.correlation[0] > 0.99f);
+    REQUIRE(v.sumValid);
+    CHECK(v.sumDb == Catch::Approx(3.01).margin(0.05));
+    CHECK(v.offsetMs == Catch::Approx(0.0).margin(0.005));
+    r.b = [&](double n) { return -chord(n); };
+    r.play(150);
+    CHECK(v.correlation[0] < -0.99f);
+    CHECK(v.sumDb < -20.0f);
+    CHECK(v.inverted);
+    // Held in WAVE, then PHASE: what is held is measured.
+    values.set("meter.scopeView", 0, 0.0f);
+    r.b = [&](double n) { return chord(n - 100.0); };
+    r.play(150);
+    r.router.command({"meter.holdScope", 0, 0, 0});
+    r.play(2);
+    values.set("meter.scopeView", 0, 2.0f);
+    r.play(2);
+    REQUIRE(v.held);
+    REQUIRE(v.offsetValid);
+    CHECK(v.offsetMs == Catch::Approx(1000.0 * 100.0 / 44100.0).margin(0.005));
+    CHECK(v.correlated[0]);
 }

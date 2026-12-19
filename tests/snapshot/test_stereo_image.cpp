@@ -1,6 +1,7 @@
 // STEREO IMAGE (mixer.image), MASTER METER's second page: the way between the two, the stereo field's levels and
 // directions, the vectorscope, and the page in every skin (written as <artifacts>/stereo-image-<skin>.ppm for a person
 // to look at).
+#include "gui/screens/mixer/MasterMeterParts.h"
 #include "gui/screens/mixer/StereoField.h"
 #include "gui/screens/mixer/StereoPainter.h"
 #include "snapshot/MasterMeterRig.h"
@@ -42,7 +43,8 @@ TEST_CASE("snapshot.stereo_image: the page in every skin, measured and empty", "
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
+        {Skin::Noir, "noir"}};
     for (const auto& [skin, name] : skins)
     {
         CAPTURE(name);
@@ -95,6 +97,18 @@ TEST_CASE("snapshot.stereo_image: LEVELS | STEREO and PHASE lead from page to pa
     rig.shell->back();
     rig.settle();
     CHECK(rig.shell->current().id == "mixer");
+}
+
+TEST_CASE("snapshot.stereo_image: a correlation of nothing is 0.00, on either side of it", "[snapshot][meter][image]")
+{
+    for (const float c : {0.0f, 0.004f, -0.004f, -0.0f})
+    {
+        char t[24];
+        gui::screens::metering::correlationText(t, sizeof t, c);
+        CHECK(std::string(t) == "0.00");
+        gui::screens::metering::number(t, sizeof t, 10 * c, true);
+        CHECK(std::string(t) == "0.0");
+    }
 }
 
 TEST_CASE("snapshot.stereo_image: the headline says what was measured", "[snapshot][meter][image]")

@@ -135,7 +135,7 @@ TEST_CASE("fx.limiter: the gain releases after a peak; zero in gives exactly zer
     CHECK(block(0.0f)); // fresh
     block(0.9f);
     CHECK(lim.lastReductionDb() < -10.0f); // 0.9 · 12 dB ≈ +11 dBFS into a −1 dB ceiling
-    CHECK(lim.telemetry(Limiter::kTelGainReduction) > 0.4f);
+    CHECK(lim.telemetry(Limiter::kTelGainReduction) == Catch::Approx(-lim.lastReductionDb() / 52.0f)); // the bar's dB
     CHECK_FALSE(block(0.0f)); // the look-ahead (66 samples, more than a block) still holds the burst
     CHECK_FALSE(block(0.0f)); // its last 2 samples
     CHECK(block(0.0f));       // then only zeros come out, while the gain still recovers

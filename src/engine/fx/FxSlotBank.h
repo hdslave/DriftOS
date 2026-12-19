@@ -184,7 +184,7 @@ public:
     {
         processBus(base::kMasterFxSlots, l, r);
     }
-    void publish(FxMeterFeed&) const noexcept;
+    void publish(FxMeterFeed&) noexcept;
     // Track `track`'s inserts as heard (FxInsertLive): once per period for the GUI's knob markers; −1 = none.
     void publishInserts(int track, FxInsertLive&) const noexcept;
     AnalogFilterControls analogFilterControls() const noexcept;

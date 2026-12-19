@@ -35,6 +35,7 @@ void registerAll(ScreenRegistry& screens, BodyRegistry& bodies)
     registerAfs(screens, bodies);
     registerMasterMeter(screens, bodies);
     registerStereoImage(screens, bodies);
+    registerOscilloscope(screens, bodies);
     registerArranger(screens, bodies);
     registerProject(screens, bodies);
     registerRender(screens, bodies);

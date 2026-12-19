@@ -1,6 +1,6 @@
 // STEREO IMAGE (screen `mixer.image`, parent MIXER): MASTER METER's second page, one key away (LEVELS | STEREO in the
 // footer, or a touch on MASTER METER's PHASE). Template Full, context bar menu. Knob strip STEREO IMAGE: SOURCE, RANGE,
-// PEAK HOLD, ZOOM, TRAIL, MEASURE (MasterMeterParams.h); SHIFT page MASTER · FILTER, as MASTER METER's. Reads view
+// PEAK HOLD, ZOOM, TRAIL, MEASURE (MasterMeterParams.h); SHIFT page MASTER · METER, as MASTER METER's. Reads view
 // "meter.stereo" (StereoImageView.h); while it is open it sends `meter.keepImage`.
 //
 // Body (canvas lpx; content y 152–632):
@@ -9,7 +9,8 @@
 //                        under MID) and IN MONO (what the level loses when summed)
 //   FIELD    x 16–676    the stereo field: how loud the signal is in every direction, half a disc from −10 dBFS at its
 //                        edge to RANGE below it in its middle, the held level as a line; under it the balance
-//   SCOPE    x 688–980   the vectorscope: MID up, SIDE across, LEFT and RIGHT on its diagonals, at ZOOM
+//   SCOPE    x 688–980   the vectorscope: MID up, SIDE across, LEFT and RIGHT on its diagonals, at ZOOM; a touch on it
+//                        opens OSCILLOSCOPE (`mixer.scope`)
 //   PHASE    x 990–1264  the correlation of the whole signal and of four bands, +1 at the top
 //   the footer it shares with MASTER METER
 // The accent is sound whose left and right agree; it turns to the warning's ink and red beyond LEFT and RIGHT, where a
@@ -101,8 +102,13 @@ public:
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
     {
-        return host_ != nullptr && touch::isTouch(e) && e.value == touch::kDown &&
-               footerTouch(*host_, Page::Stereo, touch::x(e), touch::y(e));
+        if (host_ == nullptr || ! touch::isTouch(e) || e.value != touch::kDown)
+            return false;
+        const float x = touch::x(e), y = touch::y(e);
+        if (! contains(kScope, x, y))
+            return footerTouch(*host_, Page::Stereo, x, y);
+        host_->open("mixer.scope");
+        return true;
     }
 
 private:
@@ -132,7 +138,7 @@ private:
         const bool snap = elapsed < 0.0 || elapsed > MasterMeterMotion::kStallMs;
         const auto seconds = static_cast<float>(std::clamp(elapsed, 0.0, MasterMeterMotion::kStallMs) * 0.001);
         steppedMs_ = ctx.nowMs;
-        if (v.programSeconds < programSeconds_ || v.tap != read_.tap) // RESET, or another SOURCE
+        if (v.programSeconds < programSeconds_ || other(v)) // RESET, or another signal
             field_.clear();
         programSeconds_ = v.programSeconds;
         field_.step(v, ctx.nowMs, s.holdSeconds);
@@ -158,15 +164,20 @@ private:
         for (std::size_t i = 0; i < bands_.size(); ++i)
             glide(bands_[i], v.valid[i] ? v.correlation[i] : 0.0f);
         glide(balance_, v.levelValid ? std::clamp(v.balanceDb / kBalanceDb, -1.0f, 1.0f) : 0.0f);
-        if (snap || ctx.nowMs - readMs_ >= kReadoutMs || v.live != read_.live || v.tap != read_.tap)
+        if (snap || ctx.nowMs - readMs_ >= kReadoutMs || v.live != read_.live || other(v))
         {
             read_ = v;
             readMs_ = ctx.nowMs;
         }
     }
 
+    bool other(const View& v) const noexcept
+    {
+        return v.tap != read_.tap || v.output != read_.output || v.outputTrack != read_.outputTrack;
+    }
+
     // ---- HEADLINE ----------------------------------------------------------------------------------------------
-    static void headline(DrawList& dl, const UiContext& ctx, const View& v)
+    void headline(DrawList& dl, const UiContext& ctx, const View& v) const
     {
         const auto& p = ctx.palette;
         char value[24], status[64], a[24], b[24];
@@ -188,9 +199,11 @@ private:
                 std::snprintf(status, sizeof status, "%s", words);
         }
         const auto ink = valid ? phaseInk(p, c) : p.text3;
+        const bool named = v.tap == 2 && v.output != MeterSignal::MainOut; // the METER knob's signal
         tile(dl, ctx, 0,
-             {"CORRELATION", "", value, "", valid && c < kPhaseCaution ? p.rec : valid ? p.text1 : ink,
-              status, ink, valid ? ink : 0u});
+             {"CORRELATION", named ? meterSourceName(2, v.output, v.outputTrack) : "", value, "",
+              valid && c < kPhaseCaution ? p.rec : valid ? p.text1 : ink, status, ink, valid ? ink : 0u,
+              named ? signalInk(host_, p, v.output, v.outputTrack) : 0u});
         const auto number1 = [&](float x, bool plus) {
             if (v.levelValid)
                 number(value, sizeof value, x, plus);
@@ -247,7 +260,7 @@ private:
         dl.text(kField.x + 12 + ctx.measure(TextStyleId::Label, "STEREO FIELD") + 10, CapMid {kHeadY}, Align::Left,
                 TextStyleId::Label, p.text3, "dBFS");
         dl.text(kField.right() - 10, CapMid {kHeadY}, Align::Right, TextStyleId::Label, p.text2,
-                meterSourceName(v.tap));
+                meterSourceName(v.tap, v.output, v.outputTrack));
         dl.image(kDisc, painter_.fieldImage(), opacityOf(p));
         // The directions: LEFT and RIGHT where only they sound, OUT OF PHASE beyond them.
         const float at = (kRadius + 14) * 0.70710678f;
@@ -287,6 +300,12 @@ private:
         const auto& p = ctx.palette;
         draw::plotPanel(dl, p, kScope, tokens::radiusM);
         dl.text(kScope.x + 14, CapMid {kHeadY}, Align::Left, TextStyleId::Label, p.text2, "VECTORSCOPE");
+        // It opens: two corners pulled apart.
+        const float px = pixelOf(ctx), side = 5 * px, right = snapped(kScope.right() - 14, px);
+        const float top = snapped(kHeadY - 7, px), bottom = top + 9 * px, left = right - 9 * px;
+        for (const RectF r : {RectF {right - side, top, side, px}, RectF {right - px, top, px, side},
+                              RectF {left, bottom - px, side, px}, RectF {left, bottom - side, px, side}})
+            dl.fill(r, p.text3);
         dl.image(kDiamond, painter_.scopeImage(), opacityOf(p));
         dl.text(kDiamond.x + 44, CapMid {kDiamond.y + 44}, Align::Centre, TextStyleId::BodyStrong, p.text1, "L");
         dl.text(kDiamond.right() - 44, CapMid {kDiamond.y + 44}, Align::Centre, TextStyleId::BodyStrong, p.text1, "R");
@@ -352,8 +371,8 @@ std::unique_ptr<Widget> makeStereoImagePage(const ScreenSpec&, const BodyArgs& a
 constexpr StripSpec kStereoStrip {
     .tab = "STEREO IMAGE",
     .columns = {"meter.source", "meter.field", "meter.hold", "meter.zoom", "meter.trail", "meter.measure"},
-    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff"},
-    .shiftTab = "MASTER \xC2\xB7 FILTER"};
+    .shiftColumns = {"project.masterVolume", "afs.active", "afs.drive", "afs.hpCutoff", "meter.output"},
+    .shiftTab = "MASTER \xC2\xB7 METER"};
 } // namespace
 
 void registerStereoImage(ScreenRegistry& screens, BodyRegistry& bodies)

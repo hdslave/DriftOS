@@ -38,6 +38,8 @@ struct MeterSnapshot
     bool playing = false;
     std::array<float, 2> masterPeak {}, sendPeak {};
     std::array<float, 2> xyPeak {};
+    std::array<float, 2> phonesPeak {}; // the headphones as they leave the unit
+    bool phones = false;                // it has them
     std::uint16_t xyOutputs = 1;
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
@@ -102,6 +104,8 @@ public:
     const MidiMeter& midi(int track1Based) const noexcept { return midi_[static_cast<std::size_t>(track1Based - 1)]; }
     const Level& master() const noexcept { return master_; }
     const Level& send() const noexcept { return send_; }
+    bool phonesAvailable() const noexcept { return live_ && supplied_.phones; }
+    const Level& phones() const noexcept { return phonesAvailable() ? phones_ : master_; } // none: the master's
     const Level& xy() const noexcept { return supplied_.xyOutput == 0 && xyAvailable(0) ? master_ : xy_; }
     std::uint8_t xyOutput() const noexcept { return supplied_.xyOutput; }
     bool xyAvailable(int output) const noexcept
@@ -139,6 +143,6 @@ private:
     std::array<double, base::kTracks> velocityAt_ {}, stoppedSince_ {};
     bool wasPlaying_ = false;
     double nextMidiPoll_ = -1;
-    Level master_ {}, send_ {}, xy_ {};
+    Level master_ {}, send_ {}, xy_ {}, phones_ {};
 };
 } // namespace gui

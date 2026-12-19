@@ -344,7 +344,7 @@ bool GuiHost::frame(hal::RenderSurface& surface, double nowMs)
     if (live)
     {
         engine_->collect();
-        feed = engine_->feed();
+        feed = engine_->takeFeed();
         supplyFeeds(shell_->feeds(), feed);
         shell_->feeds().pollMidi(nowMs);
     }

@@ -44,6 +44,8 @@
 #include "services/interop/sp16/StockDisk.h"
 #include "services/store/Bundle.h"
 
+#include "platform/shared/audio/WavWriter.h"
+
 #include <catch_amalgamated.hpp>
 
 #include <algorithm>
@@ -1907,6 +1909,102 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK_FALSE(a.cmd("sampling.normalize", 5, 0));         // no sample there
 }
 
+
+TEST_CASE("track area: SAMPLING's EDIT keeps a sample's own format", "[app][track]")
+{
+    using platform::shared::WavSampleFormat;
+    constexpr int frames = 4000, start = 500, length = 3000;
+    const struct
+    {
+        WavSampleFormat file;
+        dsp::SampleFormat format;
+        double full;    // steps in full scale (float: none)
+        float loudest;  // a float sample may go over 0 dBFS
+        const char* name;
+    } kinds[] = {{WavSampleFormat::Pcm16, dsp::SampleFormat::Int16, 32768.0, 0.5f, "sixteen"},
+                 {WavSampleFormat::Pcm24, dsp::SampleFormat::Int24, 8388608.0, 0.5f, "twentyfour"},
+                 {WavSampleFormat::Float32, dsp::SampleFormat::Float32, 0.0, 1.5f, "floating"}};
+    for (const auto& kind : kinds)
+        for (const std::string_view op : {"sampling.saveSelection.kept", "sampling.normalize", "sampling.fadeIn",
+                                          "sampling.fadeOut"})
+        {
+            CAPTURE(kind.name, std::string(op));
+            const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-sampling-format";
+            fs::remove_all(lib);
+            fs::create_directories(lib / "Samples");
+            // Detail that 16 bits cannot hold on a slow wave, left and right apart (interleaved).
+            std::vector<float> samples2;
+            for (int i = 0; i < frames; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const double wave = 0.999 * std::sin(0.01 * i + c), detail = 1e-6 * (i % 97);
+                    const double x = static_cast<double>(kind.loudest) * wave + detail;
+                    samples2.push_back(static_cast<float>(kind.full > 0 ? std::round(x * kind.full) / kind.full : x));
+                }
+            platform::shared::WavWriter writer;
+            REQUIRE(writer.open((lib / "Samples" / "tone.wav").string(), 44100, 2, kind.file));
+            REQUIRE(writer.write(std::span<const float>(samples2)));
+            REQUIRE(writer.close());
+
+            app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+            Area a(&samples);
+            const auto rowOf = [&](std::string_view name)
+            {
+                const auto* b = a.view<gui::screens::BrowseView>("browse");
+                for (std::size_t i = 0; i < b->rows.size(); ++i)
+                    if (b->rows[i].name == name)
+                        return static_cast<int>(i);
+                return -1;
+            };
+            REQUIRE(a.cmd("browse.open", 0));
+            REQUIRE(a.cmd("browse.toggle", 0, 0));
+            REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+            REQUIRE(a.cmd("browse.load", 1, rowOf("tone.wav"), 0));
+            const auto current = [&]
+            {
+                samples.workers().drain();
+                samples.frame();
+                return samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+            };
+            const auto* loaded = current();
+            REQUIRE(loaded != nullptr);
+            REQUIRE(loaded->format == kind.format);
+            REQUIRE(a.cmd("sampling.select", 1, start, start + length));
+            const bool save = op == "sampling.saveSelection.kept";
+            REQUIRE(a.cmd(std::string(op), 1, 0, save ? 1 : 0));
+            samples.edits().drain();
+            const auto* edited = current();
+            REQUIRE(edited != nullptr);
+            CHECK(edited->format == kind.format);
+            REQUIRE(edited->frames == (save ? length : frames));
+
+            float peak = 0;
+            for (int i = start; i < start + length; ++i)
+                for (int c = 0; c < 2; ++c)
+                    peak = std::max(peak, std::abs(samples2[static_cast<std::size_t>(2 * i + c)]));
+            const double step = kind.full > 0 ? 0.501 / kind.full + 1e-7 : 1e-6;
+            double worst = 0;
+            for (int i = 0; i < edited->frames; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int from = save ? i + start : i, at = from - start;
+                    double gain = 1.0;
+                    if (! save && at >= 0 && at < length)
+                    {
+                        const double way = static_cast<double>(at) / (length - 1);
+                        const double edge = std::min(1.0, std::min(at, length - 1 - at) / 88.0); // 2 ms
+                        const double normal = 0.9885530946569389 / static_cast<double>(peak); // to -0.1 dBFS
+                        gain = op == "sampling.fadeIn"    ? way
+                               : op == "sampling.fadeOut" ? 1.0 - way
+                                                          : 1.0 + (normal - 1.0) * edge;
+                    }
+                    const auto source = static_cast<double>(samples2[static_cast<std::size_t>(2 * from + c)]);
+                    const double expected = source * gain;
+                    worst = std::max(worst, std::abs(static_cast<double>(dsp::sampleAt(*edited, c, i)) - expected));
+                }
+            CHECK(worst <= (save ? 0.0 : step));
+        }
+}
 
 TEST_CASE("track area: SHIFT pages turn immediately and preserve ordinary fine adjust", "[app][track][fx-shift]")
 {

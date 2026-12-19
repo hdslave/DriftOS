@@ -133,8 +133,8 @@ struct MasterFxView
 struct FxLiveView
 {
     bool valid = false;
-    std::array<float, 2> in{}, out{}; // IN / OUT peaks, linear (the engine measures the slot's sum: L = R)
-    std::array<float, 2> telemetry{}; // the effect's telemetry(0), (1): Compressor GR, Ducker envelope, A/D LIMIT
+    std::array<float, 2> in{}, out{}; // IN / OUT peaks since the frame before, linear, left and right
+    std::array<float, 2> telemetry{}; // telemetry(0), the most since then, and (1): GR, the duck, A/D LIMIT
     std::uint32_t triggerMask = 0;    // bit t = track t + 1's SOURCE lamp is lit
 };
 

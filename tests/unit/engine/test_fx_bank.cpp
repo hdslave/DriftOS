@@ -776,13 +776,32 @@ TEST_CASE("fx.bank: second STOP fades out, clears the effects and fades back in 
     FxMeterFeed feed;
     bank.setMeteredSlot(kMasterSlot);
     b = in;
+    for (float& x : b.r) // each channel has its own bar
+        x *= 0.5f;
     bank.processMaster(b.l, b.r);
     bank.publish(feed);
     CHECK(feed.meteredSlot == kMasterSlot);
-    CHECK(feed.outPeak > feed.inPeak);
+    const auto near = [](float x, float y) { return std::fabs(x - y) < 1e-3f; }; // the fade is landing still
+    CHECK(near(feed.inPeak[0], 0.5f));
+    CHECK(near(feed.inPeak[1], 0.25f));
+    CHECK(near(feed.outPeak[0], 1.0f));
+    CHECK(near(feed.outPeak[1], 0.5f));
     CHECK(feed.running[kMasterSlot]);
     CHECK(feed.current[kMasterSlot] == 0);
     CHECK(feed.current[kSendSlot] == -1);
+    // A period of several blocks shows the highest of them, and one in which the slot did not run nothing.
+    for (const float level : {0.1f, 0.4f, 0.2f})
+    {
+        b.fill(level, 0.5f * level);
+        bank.processMaster(b.l, b.r);
+    }
+    bank.publish(feed);
+    CHECK(near(feed.inPeak[0], 0.4f));
+    CHECK(near(feed.inPeak[1], 0.2f));
+    CHECK(near(feed.outPeak[0], 0.8f));
+    bank.publish(feed);
+    CHECK(feed.inPeak[0] == 0.0f);
+    CHECK(feed.outPeak[0] == 0.0f);
 }
 
 TEST_CASE("fx.bank: FX3, SEND and MASTER run the new effects on their own signals", "[fx][bank]")

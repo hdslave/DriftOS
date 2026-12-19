@@ -60,25 +60,31 @@ inline void drawRecItem(DrawList& dl, const UiContext& ctx, RectF r, RecLed led,
 struct InputLevel
 {
     float db[2] = {-120.0f, -120.0f};
-    double clipAtMs = -1e12, lastMs = 0;
+    double clipAtMs = -1e12, lastMs = -1e12;
     std::uint32_t clips = 0;
     void update(const base::capture::CaptureHub* hub, double nowMs) noexcept
     {
+        constexpr double kForgetMs = 250; // nobody looked (the page opens, the screen was dark): only what comes now
         const double dt = std::clamp(nowMs - lastMs, 0.0, 200.0);
+        const bool anew = nowMs - lastMs > kForgetMs;
+        std::array<float, 2> peak {};
+        if (hub != nullptr)
+            peak = hub->status.takePeaks();
+        if (anew)
+            peak = {};
         lastMs = nowMs;
-        const float peak[2] = {hub != nullptr ? hub->status.peakL.load(std::memory_order_relaxed) : 0.0f,
-                               hub != nullptr ? hub->status.peakR.load(std::memory_order_relaxed) : 0.0f};
         for (int ch = 0; ch < 2; ++ch)
         {
-            const float now = peak[ch] > 1e-6f ? 20.0f * std::log10(peak[ch]) : -120.0f;
-            db[ch] = std::max(now, db[ch] - static_cast<float>(dt) * 0.02f);
+            const float linear = peak[static_cast<std::size_t>(ch)];
+            const float now = linear > 1e-6f ? 20.0f * std::log10(linear) : -120.0f;
+            db[ch] = anew ? now : std::max(now, db[ch] - static_cast<float>(dt) * 0.02f);
             if (db[ch] < -119.0f)
                 db[ch] = -120.0f;
         }
         if (hub != nullptr)
         {
             const auto c = hub->status.clips.load(std::memory_order_relaxed);
-            if (c != clips)
+            if (c != clips && ! anew)
                 clipAtMs = nowMs;
             clips = c;
         }
@@ -101,7 +107,7 @@ inline void drawInputMeter(DrawList& dl, const UiContext& ctx, const InputLevel&
     Meter::drawColumn(dl, ctx, 224, m);
     if (thresholdDb > -120.0f)
     {
-        const float y = meterY(std::max(thresholdDb, -50.0f), 184, 600);
+        const float y = meterY(thresholdDb, 184, 600);
         dl.fill({224 + Meter::kColCentre - 12, y - 0.5f, 24, 1}, ctx.palette.warn);
     }
     if (clip)

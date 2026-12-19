@@ -1,8 +1,8 @@
 // HOME (07-ui-design/screens/home.md; 03-ui/screens.md UI-210…217; UID-500…504; v1 ui/screens/home/HomeScreen.cpp):
-// template content+meter, context bar menu, the TrackTile grid and the MASTER meter, knob strip VOLUME, PAN, PITCH,
-// TIME STRETCH, LOOP, TRIGGER MODE of the selected sample track. THRU has no playback columns. MIDI and AS-1 show
-// note, velocity and length, with the chord intervals available on MIDI tracks. A PLUGIN track shows VOLUME, PAN and
-// TRANSPOSE, then VELOCITY (the track's ON/OFF switch). The last two knobs stay empty.
+// template content+meter, context bar menu, the TrackTile grid and the MASTER meter (a touch on it opens MASTER METER),
+// knob strip VOLUME, PAN, PITCH, TIME STRETCH, LOOP, TRIGGER MODE of the selected sample track. THRU has no playback
+// columns. MIDI and AS-1 show note, velocity and length, with the chord intervals available on MIDI tracks. A PLUGIN
+// track shows VOLUME, PAN and TRANSPOSE, then VELOCITY (the track's ON/OFF switch). The last two knobs stay empty.
 #include "gui/screens/home/TrackGrid.h"
 
 #include "gui/core/Feeds.h"
@@ -214,6 +214,13 @@ bool TrackGrid::handle(const hal::ControlEvent& e, UiContext& ctx)
                     host_->selectTrack(t);
                 return true;
             }
+    // HOME's MASTER meter opens MASTER METER, as MIXER's does; its back arrow comes back here.
+    if (home && touch::isTouch(e) && e.value == touch::kDown &&
+        contains(L::bodyRects(BodyTemplate::ContentMeter).meter, touch::x(e), touch::y(e)))
+    {
+        host_->open("mixer.meter");
+        return true;
+    }
     return false;
 }
 

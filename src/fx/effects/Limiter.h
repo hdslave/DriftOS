@@ -11,7 +11,7 @@
 //   wet       the limited signal; WetOnly (no MIX)
 //
 // Knobs k: 0 GAIN, 1 CEILING, 2 RELEASE, 3 to 5 unused. No options. telemetry(kTelGainReduction) = the block's deepest
-// gain reduction, 0 = none … 1 = 24 dB (the meters visual's GR bar, as the Compressor's). Ours: the release lands on
+// gain reduction, 0 = none … 1 = 52 dB (the meters visual's GR bar, as the Compressor's). Ours: the release lands on
 // its target once a step can no longer move the gain (the original stalled about 3e-5 below unity, −0.0002 dB), so
 // a signal below the ceiling is bit-transparent again after a peak. Idle: once more than the look-ahead of zero input
 // has passed and the gain rests at 1, a zero block is left as it is (exact zeros) without touching the line; the
@@ -32,7 +32,7 @@ public:
     {
         kTelGainReduction = 0
     };
-    static constexpr float kGrFullScaleDb = 24.0f;
+    static constexpr float kGrFullScaleDb = 52.0f;
 
     void prepare(double sampleRate, int maxBlock) override; // the look-ahead line
     void reset() noexcept override;

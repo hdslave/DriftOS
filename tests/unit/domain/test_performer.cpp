@@ -46,6 +46,7 @@ void runBlocks(Engine& e, int blocks)
         io.frames = engine::kBlockFrames;
         base::rt::ScopedRealtimeThread rt;
         e.process(io);
+        e.peaksTaken(e.uiFeed()); // a look after every block, so that a peak is the last block's alone
     }
 }
 
