@@ -18,6 +18,7 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `sampling.zeroSnap` | track | scene | | SNAP ENDS TO ZERO: the selection's ends on the zero crossings nearest to them |
 | `sampling.silence` | track | scene | | EDIT: the selection at zero, its edges blended over up to 2 ms; a new file like `sampling.fadeIn` |
 | `sampling.toPad` | track | scene | pad | SELECTION TO PAD: the selection on track `pad`, sharing this sample (as `slice.toPad`) |
+| `sampling.paulStretch` | track | scene | | Stretch the selection into a new named WAV at 1–16× duration. RENDER shows the length and size before saving. The track loads the whole copy with its loop, slice points and region locks scaled in one undo step. Playback stretch switches off. The known source tempo scales down so the bar count stays the same. |
 | `sampling.trim` | track | scene | | Copy the selection to `Recordings/`, then assign it with rebased slice points and region locks as one undo step. |
 | `sampling.saveSelection.<name>` | track | scene | 1 = SAVE & REPLACE | SAVE SELECTION: the selection written to `Samples/Saved/<project>/<name>.wav` in the library (the name rides on the id: UiCommand carries no text); SAVE & REPLACE also loads it onto the track |
 | `sampling.set` | setting (`SamplingSetting`) | value | | a session value changed (SOURCE, REC THRESHOLD, REC LENGTH, REC QUANTIZE, live TRACK, REC LENGTH, LOOP AFTER REC, NUDGE, RETRO). These have no catalogue row; the session keeps them and mirrors them in `SamplingView::settings` |
@@ -48,6 +49,9 @@ File edits keep writing known tempo to the new file's `.dat` sidecar.
 
 - `sampling.editList`: the EDIT panel (UID-781, popups/SampleEditPanel): BAR and BPM, then the edits above, CHOP, SELECTION
   TO PAD and SAVE SELECTION as keys. One tap runs an edit and closes the panel.
+  File edits propose a name before the job starts.
+  In AUTO TRIM set the threshold, choose SCAN, then confirm the range and name the copy.
+  CANCEL stops a render before publication. The original stays available. Rename saved files later in FILES.
 - `sampling.saveSelection`: SAVE SELECTION (UID-780, SMP-009): `Save selection as:` with the next recording name from `sampling.saveName` (queried on open), then
   CANCEL · SAVE & REPLACE (primary) · SAVE.
 - `sampling.discard`: `Unsaved recording`, `Discard the recording?`, CANCEL / DISCARD / SAVE… (UID-784). The screen's

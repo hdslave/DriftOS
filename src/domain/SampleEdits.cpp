@@ -102,63 +102,95 @@ bool assignSample(edit::CommandBus& bus, int scene, int track, const SampleLoad&
     return assignTrackSamples(bus, scene & (base::kScenes - 1), {&item, 1}, "LOAD SAMPLE");
 }
 
-bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,
-                         std::int64_t sourceFrames)
+static bool assignRegion(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,
+                         std::int64_t sourceFrames, std::int64_t length, bool stretch)
 {
     if (load.ref.id.empty() || start < 0 || sourceFrames <= start || load.frames <= 0 ||
-        load.frames > sourceFrames - start)
+        length <= 0 || length > sourceFrames - start || load.frames < length)
         return false;
     scene &= base::kScenes - 1;
     track &= base::kTracks - 1;
     const auto& p = bus.project();
     const auto& now = trackOf(p, scene, track);
-    const auto end = start + load.frames;
-    auto group = std::make_unique<edit::CommandGroup>("TRIM SAMPLE");
+    const auto end = start + length;
+    const char* label = stretch ? "PAUL STRETCH SAMPLE" : "TRIM SAMPLE";
+    const double ratio = static_cast<double>(load.frames) / static_cast<double>(length);
+    const auto scaled = [&](std::int64_t frame) {
+        const auto relative = std::clamp(frame, start, end - 1) - start;
+        return static_cast<std::int64_t>(std::llround(static_cast<double>(relative) * ratio));
+    };
+    auto group = std::make_unique<edit::CommandGroup>(label);
     if (p.sample(load.ref.id) == nullptr)
     {
         auto pool = p.samples;
         pool.push_back(load.ref);
-        group->add(edit::makeSetValue("TRIM SAMPLE", samplePoolValue(), std::move(pool), edit::Coalesce::No));
+        group->add(edit::makeSetValue(label, samplePoolValue(), std::move(pool), edit::Coalesce::No));
     }
     auto playback = now.playback;
     playback.sample = load.ref.id;
     playback.start = 0;
     playback.length = load.frames;
-    playback.loopStart = std::clamp<std::int64_t>(now.playback.loopStart - start, 0, load.frames - 1);
-    group->add(edit::makeSetValue("TRIM SAMPLE", playbackValue(scene, track), std::move(playback), edit::Coalesce::No));
+    playback.loopStart = scaled(now.playback.loopStart);
+    if (stretch)
+    {
+        playback.stretch = model::StretchMode::Off;
+        playback.sourceBpm = 0; // use the new file's own tempo when sync is enabled again
+    }
+    group->add(edit::makeSetValue(label, playbackValue(scene, track), std::move(playback), edit::Coalesce::No));
 
     auto slices = now.slices;
     const auto points = slice::slicePoints(slices, sourceFrames);
-    slices.gridCount = 1;
-    slices.gridStart = 0;
-    slices.grids.clear();
-    slices.colours.clear();
     int first = -1, count = 0;
-    for (int i = 0; i < points.count; ++i)
+    if (stretch && start == 0 && length == sourceFrames)
     {
-        if (points.end(i) <= start || points.start(i) >= end)
-            continue;
-        const auto offset = std::max<std::int64_t>(points.start(i) - start, 0);
-        if (count++ == 0)
+        // The entire grid survives. Keep the grid IDs of moved points and the tags of added ones.
+        slices.gridStart = scaled(slices.gridStart);
+        const int grid = slice::gridCountOf(slices);
+        slices.grids.clear();
+        for (int i = 0; i < points.count; ++i)
         {
-            first = i;
-            slices.gridStart = offset;
+            const auto& point = points.point[static_cast<std::size_t>(i)];
+            if (point.grid >= 0 && ! point.moved)
+                continue;
+            const auto frame = scaled(point.frame);
+            if (point.grid < 0 || frame != slices.gridStart + slice::gridFrame(point.grid, grid, load.frames - slices.gridStart))
+                slices.grids.insert(slices.grids.end(), {point.grid < 0 ? slice::kAddedTag : point.grid, frame});
         }
-        else
-            slices.grids.insert(slices.grids.end(), {slice::kAddedTag, offset});
-        if (const int colour = slice::colourOverride(now.slices, i); colour >= 0)
-        {
-            slices.colours.resize(static_cast<std::size_t>(count), -1);
-            slices.colours.back() = colour;
-        }
+        first = 0;
+        count = points.count;
     }
-    if (slices.padOffset)
-        *slices.padOffset = std::clamp(*slices.padOffset - std::max(first, 0), 0, std::max(count - base::kPads, 0));
-    else if (count > 0)
-        slices.windowOffset = slice::clampArea(std::max(slices.windowOffset * base::kPads - first, 0) / base::kPads, count);
     else
-        slices.windowOffset = 0;
-    group->add(edit::makeSetValue("TRIM SAMPLE", sliceValue(scene, track), std::move(slices), edit::Coalesce::No));
+    {
+        slices.gridCount = 1;
+        slices.gridStart = 0;
+        slices.grids.clear();
+        slices.colours.clear();
+        for (int i = 0; i < points.count; ++i)
+        {
+            if (points.end(i) <= start || points.start(i) >= end)
+                continue;
+            const auto offset = scaled(points.start(i));
+            if (count++ == 0)
+            {
+                first = i;
+                slices.gridStart = offset;
+            }
+            else
+                slices.grids.insert(slices.grids.end(), {slice::kAddedTag, offset});
+            if (const int colour = slice::colourOverride(now.slices, i); colour >= 0)
+            {
+                slices.colours.resize(static_cast<std::size_t>(count), -1);
+                slices.colours.back() = colour;
+            }
+        }
+        if (slices.padOffset)
+            *slices.padOffset = std::clamp(*slices.padOffset - std::max(first, 0), 0, std::max(count - base::kPads, 0));
+        else if (count > 0)
+            slices.windowOffset = slice::clampArea(std::max(slices.windowOffset * base::kPads - first, 0) / base::kPads, count);
+        else
+            slices.windowOffset = 0;
+    }
+    group->add(edit::makeSetValue(label, sliceValue(scene, track), std::move(slices), edit::Coalesce::No));
 
     const auto& patterns = p.scenes[static_cast<std::size_t>(scene)].patterns;
     for (int pattern = 0; pattern < base::kPatterns; ++pattern)
@@ -174,13 +206,14 @@ bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const Samp
                 case model::LockSlot::Start:
                 case model::LockSlot::LoopStart:
                     remove = value >= static_cast<double>(end);
-                    value = std::max(value - static_cast<double>(start), 0.0);
+                    value = std::max(value - static_cast<double>(start), 0.0) * ratio;
                     break;
                 case model::LockSlot::Length:
-                    value = std::clamp(value, 0.0, static_cast<double>(load.frames));
+                    if (! stretch || value < static_cast<double>(model::playback::kWholeSample))
+                        value = std::clamp(value * ratio, 0.0, static_cast<double>(load.frames));
                     break;
                 case model::LockSlot::Slice:
-                    if (first >= 0 && value >= 0.0)
+                    if (first >= 0 && count > 0 && value >= 0.0)
                         value = std::clamp(value - first, 0.0, static_cast<double>(count - 1));
                     break;
                 default: continue;
@@ -225,6 +258,18 @@ bool sendRegions(edit::CommandBus& bus, int scene, int from, std::span<const Reg
             group->add(edit::makeSetValue(label, playbackValue(scene, send.track), std::move(next), edit::Coalesce::No));
     }
     return ! group->empty() && bus.execute(std::move(group));
+}
+
+bool assignTrimmedSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,
+                         std::int64_t sourceFrames)
+{
+    return assignRegion(bus, scene, track, load, start, sourceFrames, load.frames, false);
+}
+
+bool assignStretchedSample(edit::CommandBus& bus, int scene, int track, const SampleLoad& load, std::int64_t start,
+                           std::int64_t length, std::int64_t sourceFrames)
+{
+    return assignRegion(bus, scene, track, load, start, sourceFrames, length, true);
 }
 
 bool unloadSample(edit::CommandBus& bus, int scene, int track)

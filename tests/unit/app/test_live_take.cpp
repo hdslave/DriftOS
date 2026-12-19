@@ -597,9 +597,10 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
     r.finishLive(true);
     const auto original = r.track(0, 3).playback;
     REQUIRE(r.view().liveCanNormalize);
+    CHECK_FALSE(r.cmd("sampling.paulStretch", 3, 0)); // the unsaved take stays protected
     REQUIRE(r.cmd("live.normalize"));
     CHECK_FALSE(r.cmd("live.normalize"));
-    r.settle(); // write the copy
+    r.samples.edits().drain(); // write the copy
     r.settle(); // decode and install
     r.settle();
     const auto& normalized = r.track(0, 3).playback;

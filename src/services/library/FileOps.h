@@ -43,6 +43,8 @@ public:
 
     // A non-existing name in `folder`: "name.ext", then "name 2.ext", …
     static std::filesystem::path uniqueChild(const std::filesystem::path& folder, const std::string& fileName);
+    // A new sample must not inherit an existing tempo sidecar, including a stock uppercase .DAT.
+    static std::filesystem::path uniqueSample(const std::filesystem::path& folder, const std::string& fileName);
 
 private:
     base::Result<std::filesystem::path> copyTo(const std::filesystem::path& source,
