@@ -25,6 +25,19 @@ Bug reports, ideas and pull requests for DriftOS are welcome. Open an issue in t
   the MPC2000XL firmware's envelope timing ([docs/2000-mode.md](docs/2000-mode.md), [THIRD_PARTY.md](THIRD_PARTY.md)).
   It covers that envelope only.
 
+## Updating a bundled plug-in
+
+1. Check the published SP-16 release and the commit its tag points to. Download the exact ZIP.
+2. Verify the ZIP and the single ARM `.clap` inside it. Record both SHA-256 digests, the version, tag,
+   asset name and documentation folder in [the bundle manifest](tools/bundled-plugins.tsv).
+   Verify the license file too. A separate notices file needs its own digest in the final column.
+3. Update the [release table](README.md#install-clap-plug-ins) and any affected license references.
+   For roster changes, update chapter 05 in [Quest](docs/quest/README.md) and the
+   [web manual](docs/quest/index.html). Keep the release and development lists distinct.
+4. Run `python3 tests/unit/app/test_stick_package.py` and package a matching unit executable with
+   `scripts/stick-package.sh`. Check `driftos-data/driftos-docs/PLUGINS.txt` inside the stick ZIP
+   against the downloaded binaries and notices.
+
 ## Before tagging a release
 
 1. Record the candidate commit SHA. In GitHub Actions, run the **ci** workflow manually on its branch.

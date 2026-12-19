@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check reproducibility, contents, and input validation of the stick package."""
 import hashlib
+import importlib.util
 import io
 import os
 import pathlib
@@ -8,11 +9,17 @@ import re
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 import zipfile
 
 ROOT = pathlib.Path(os.environ.get("APP_SOURCE_DIR", pathlib.Path(__file__).resolve().parents[3]))
+spec = importlib.util.spec_from_file_location("stick_package", ROOT / "tools/stick-package.py")
+packager = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packager)
 CMAKE = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 NAME, VERSION = re.search(r"^project\((\S+) VERSION (\S+)", CMAKE, re.M).groups()
 DISPLAY = re.search(r'^set\(APP_DISPLAY_NAME "([^"]+)"\)$', CMAKE, re.M)[1]
@@ -99,8 +106,78 @@ class PackageTest(unittest.TestCase):
 
     def package(self, app):
         self.app.write_bytes(app)
-        return subprocess.run(["bash", str(ROOT / "scripts/stick-package.sh"), str(self.app)],
+        # These offline fixtures have private inputs and outputs. CTest can drop the parent job's
+        # lock descriptors, so invoking the worktree-reserving shell wrapper here can deadlock.
+        return subprocess.run([sys.executable, str(ROOT / "tools/stick-package.py"), str(self.app)],
                               env=self.env, capture_output=True, text=True)
+
+    def test_repository_bundle_matches_documented_releases(self):
+        pins = packager.read_pins(ROOT / "tools/bundled-plugins.tsv")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        table = readme.split("## Install CLAP plug-ins", 1)[1].split("### Install LV2", 1)[0]
+        rows = re.findall(r"^\| ([^|]+) \| \[([^\]]+)\]\(([^)]+)\) \|", table, re.M)
+        expected = [(pin["plugin"], pin["version"],
+                     f"https://github.com/{pin['repository']}/releases/tag/{pin['tag']}") for pin in pins]
+        self.assertCountEqual(rows, expected)
+        names = [pin["plugin"] for pin in pins]
+        quest = ROOT / "docs/quest"
+        manual = (quest / "README.md").read_text(encoding="utf-8")
+        web = (quest / "index.html").read_text(encoding="utf-8")
+        chapter = manual.split("## Chapter 05:", 1)[1].split("## Chapter 06:", 1)[0]
+        section = web.split('id="ch-05"', 1)[1].split("</section>", 1)[0]
+        plug = section.split('<table class="plug">', 1)[1].split("</table>", 1)[0]
+        self.assertCountEqual(re.findall(r"^\| \*\*([^*]+)\*\* \|", chapter, re.M), names)
+        self.assertCountEqual(re.findall(r"<tr><td><b>([^<]+)</b>", plug), names)
+
+    @patch("sys.stderr", new_callable=io.StringIO)
+    @patch.dict(os.environ, OFFLINE="0")
+    @patch.object(packager.time, "sleep")
+    @patch.object(packager, "urlopen")
+    def test_interrupted_download_restarts_before_caching(self, open_url, sleep, stderr):
+        pin, = packager.read_pins(self.pins)
+        data = self.asset.read_bytes()
+        cache = self.root / "downloads"
+        for error in (TimeoutError("read timed out"), URLError(ConnectionResetError("reset")),
+                      HTTPError("test", 503, "unavailable", {}, None)):
+            with self.subTest(error=error):
+                partial, complete = io.BytesIO(data[:10]), io.BytesIO(data)
+                partial.length, complete.length = len(data) - 10, 0
+                open_url.side_effect = [error, partial, complete]
+                self.assertEqual(packager.fetch_release(pin, None, cache), data)
+                self.assertEqual(packager.fetch_release(pin, None, cache), data)
+                self.assertEqual(open_url.call_count, 3)
+                self.assertEqual(sleep.call_count, 2)
+                self.assertIn(self.asset.name, stderr.getvalue())
+                cached, = cache.iterdir()
+                self.assertEqual(cached.read_bytes(), data)
+                cached.unlink()
+                open_url.reset_mock()
+                sleep.reset_mock()
+
+    @patch("sys.stderr", new_callable=io.StringIO)
+    @patch.dict(os.environ, OFFLINE="0")
+    @patch.object(packager.time, "sleep")
+    @patch.object(packager, "urlopen")
+    def test_failed_download_is_bounded_and_never_cached(self, open_url, sleep, stderr):
+        pin, = packager.read_pins(self.pins)
+        cache = self.root / "downloads"
+        wrong = io.BytesIO(b"wrong content")
+        wrong.length = 0
+        for replies, message in [([TimeoutError("read timed out")] * 3, "test-release.zip: download failed"),
+                                 ([HTTPError("test", 404, "missing", {}, None)], "404"),
+                                 ([wrong], "SHA-256")]:
+            with self.subTest(message=message):
+                open_url.side_effect = replies
+                with self.assertRaisesRegex(packager.Refused, message):
+                    packager.fetch_release(pin, None, cache)
+                self.assertEqual(open_url.call_count, len(replies))
+                self.assertFalse(cache.exists())
+                self.assertEqual(sleep.call_count, len(replies) - 1)
+                self.assertEqual(stderr.getvalue().count("retrying"), len(replies) - 1)
+                sleep.reset_mock()
+                stderr.seek(0)
+                stderr.truncate()
+                open_url.reset_mock()
 
     def test_contents_and_reproducibility(self):
         app = app_elf()
