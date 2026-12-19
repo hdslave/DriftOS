@@ -171,29 +171,59 @@ void saveChecked(ScreenHost& shell, SaveTarget target, const std::string& name)
     runSave(shell, target, name);
 }
 
+void savePackage(ScreenHost& shell, const std::string& name, PackageTarget target)
+{
+    auto& source = projectSource(&shell);
+    if (const auto why = source.validateName(name); ! why.empty())
+        return error(shell, why);
+    auto* progress = shell.showProgress({"SAVING PACKAGE", name, false, {}});
+    if (progress != nullptr)
+        progress->setIndeterminate();
+    source.savePackage(name, [&shell, progress](bool ok, std::string text) {
+        if (progress != nullptr)
+            progress->done();
+        if (ok)
+            toast(shell, text);
+        else
+            error(shell, std::move(text));
+    }, target);
+}
+
+void savePackageToChosenUsb(ScreenHost& shell, const std::string& name)
+{
+    if (! projectSource(&shell).wouldReplaceUsbPackage(name))
+        return savePackage(shell, name, PackageTarget::Usb);
+    message(shell, glyph::Kind::Caution, "SAVE AS PACKAGE", {"Replace the existing package " + name + "?"},
+            {{"CANCEL", ButtonStyle::Plain}, {"REPLACE", ButtonStyle::Destructive}}, 0,
+            [&shell, name](int b) {
+                if (b == 1)
+                    savePackage(shell, name, PackageTarget::ReplaceUsb);
+            });
+}
+
 // SAVE TO USB: no stick says why, one stick saves there, several ask which one first.
-void saveToUsb(ScreenHost& shell, const std::string& name)
+void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
 {
     auto& src = projectSource(&shell);
     std::string why;
-    auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why));
+    auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why, package));
     if (places->empty())
         return error(shell, why);
+    const auto choose = [&shell, name, package](int index) {
+        projectSource(&shell).chooseUsbTarget(index);
+        if (package)
+            savePackageToChosenUsb(shell, name);
+        else
+            saveChecked(shell, SaveTarget::SaveTo, name);
+    };
     if (places->size() == 1)
-    {
-        src.chooseUsbTarget(0);
-        return saveChecked(shell, SaveTarget::SaveTo, name);
-    }
+        return choose(0);
     ListRequest r;
     r.title = "SAVE TO";
     for (std::size_t i = 0; i < places->size(); ++i)
         r.items.push_back({.label = (*places)[i], .value = static_cast<int>(i)});
     r.current = 0;
-    r.onChoose = [&shell, name, places](int index, const ListItem&) // `places` keeps the labels alive
-    {
-        projectSource(&shell).chooseUsbTarget(index);
-        saveChecked(shell, SaveTarget::SaveTo, name);
-    };
+    r.onChoose = [choose, places](int index, const ListItem&) { choose(index); }; // keep the labels alive
     shell.showList(std::move(r));
 }
 
@@ -358,27 +388,15 @@ public:
             shell.open("project.delete");
             break;
         case 5:
-            nameDialog(shell, "SAVE AS PACKAGE",
-                       "Save current PROJECT as a package:", projectSource(shell_).currentName(),
-                       {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary}},
-                       [&shell](int b, std::string name)
-                       {
-                           if (b != 1)
-                               return;
-                           auto& source = projectSource(&shell);
-                           if (auto why = source.validateName(name); ! why.empty())
-                               return toast(shell, why);
-                           auto* progress = shell.showProgress({"SAVING PACKAGE", name, false, {}});
-                           if (progress != nullptr)
-                               progress->setIndeterminate();
-                           source.savePackage(name, [&shell, progress](bool ok, std::string text) {
-                               if (progress != nullptr)
-                                   progress->done();
-                               if (ok)
-                                   toast(shell, text);
-                               else
-                                   error(shell, std::move(text));
-                           });
+            nameDialog(shell, "SAVE AS PACKAGE", "Save current PROJECT as a package:",
+                       projectSource(shell_).currentName(),
+                       {{"CANCEL", ButtonStyle::Plain}, {"SAVE PACKAGE", ButtonStyle::Primary},
+                        {"SAVE TO USB", ButtonStyle::Plain}},
+                       [&shell](int button, std::string name) {
+                           if (button == 2)
+                               saveToUsb(shell, name, true);
+                           else if (button == 1)
+                               savePackage(shell, name, PackageTarget::Projects);
                        });
             break;
         case 6:

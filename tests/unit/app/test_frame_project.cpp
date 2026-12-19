@@ -601,6 +601,36 @@ TEST_CASE("Frame area: OPEN loads a vendor stock sound pack with all referenced 
     UNSCOPED_INFO("Referenced samples: " << project.samples.size());
 }
 
+TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserves the open project")
+{
+    using gui::screens::PackageTarget;
+    const auto stick = scratch("usb-stock-package");
+    UsbRig rig("save-stock-package", {stick});
+    REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Open.sixteen"));
+    const auto current = rig.doc->bundle();
+    std::string why;
+    CHECK(rig.src->usbTargets(why, true) == std::vector<std::string>{"STICK 1"});
+    rig.src->chooseUsbTarget(0);
+
+    bool ok = false;
+    const auto done = [&](bool saved, std::string message) {
+        ok = saved;
+        why = std::move(message);
+    };
+    rig.src->savePackage("My Set", done, PackageTarget::Usb);
+    INFO(why);
+    REQUIRE(ok);
+    CHECK(rig.doc->bundle() == current);
+    CHECK(fs::is_regular_file(stick / "My Set.tpkg"));
+    CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
+    CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
+
+    rig.src->savePackage("My Set", done, PackageTarget::Usb);
+    CHECK_FALSE(ok);
+    rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
+    CHECK(ok);
+}
+
 TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists with its badge")
 {
     const auto projects = scratch("save-to-usb-devices");
