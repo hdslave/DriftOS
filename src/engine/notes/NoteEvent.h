@@ -88,6 +88,7 @@ struct NoteEvent
     bool scalePad = false;           // physical pad pressed in SCALE mode
     bool pluginScalePad = false;    // a physical SCALE press routed to a plug-in, even at zero transpose
     bool loopRestart = false;       // a live loop starting (again) at its pass (LiveSampler): 2000 MODE keeps its level
+    std::int32_t gateFrames = 0;    // a sequenced note's scheduled duration, also used by retriggers and MIDI FX
 };
 
 // A consumer of one track's routed notes (plan §5.3): SampleInstrument, the MIDI-out and AS-1 sinks, a plugin.

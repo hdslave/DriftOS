@@ -142,6 +142,7 @@ void Engine::installScene(const scene::SceneImage& im) noexcept
 {
     const int s = im.scene & (kScenes - 1);
     const base::Scope sceneScope = base::Scope::ofScene(base::SceneIndex {s});
+    sequencer_.setStockMidiGateTiming(s, im.stockMidiGateTiming);
     for (int t = 0; t < kTracks; ++t)
     {
         const auto& tr = im.tracks[static_cast<std::size_t>(t)];

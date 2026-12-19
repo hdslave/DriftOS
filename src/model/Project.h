@@ -146,8 +146,8 @@ struct ProjectOrigin
     Unknown unknown {};
     friend bool operator== (const ProjectOrigin&, const ProjectOrigin&) = default;
     bool imported() const noexcept { return ! format.empty(); }
-    // Stock 1.60 writes project format version 3. Its HOLD and RELEASE are stock knob indices.
-    bool stockEnvelopeTiming() const noexcept
+    // Stock 1.60 writes project format version 3. A DriftOS package can restore its native timing.
+    bool usesStockTiming() const noexcept
     {
         return format == "sp16-prj" && sourceVersion == 3 && ! nativeEnvelopeTiming;
     }
@@ -170,7 +170,7 @@ struct Project
     bool stockEnvelopeTiming(int scene) const noexcept
     {
         return scenes[static_cast<std::size_t>(scene & (base::kScenes - 1))].stockEnvelopeTiming.value_or(
-            origin.stockEnvelopeTiming());
+            origin.usesStockTiming());
     }
 };
 
