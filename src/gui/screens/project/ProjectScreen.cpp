@@ -11,7 +11,7 @@
 //   - SAVE of a saved project asks OVERWRITE?, then a blocking Progress and a Toast; the list stays (UID-857). SAVE AS
 //     onto an existing name asks REPLACE (destructive).
 //   - OPEN PROJECT / DELETE PROJECT: a table NAME · MODIFIED · SCENES · LOCATION (USB badge for external projects, the
-//     open project in accent with `✓ open`; a tap on NAME or MODIFIED sorts, UID-853); push asks first (OPEN:
+//     open project in accent with `✓ open`; tap a column heading to sort or reverse, UID-853); push asks first (OPEN:
 //     "Open …?" + unsaved warning; DELETE: destructive, the open project disabled); SHIFT + push opens the project
 //     actions list OPEN · RENAME… · DUPLICATE · DELETE… (UID-861; SHOW IN FINDER is host-only, not listed here).
 //   - RENDER AUDIO (UID-858…860) is ui/screens/render/ (wired to the offline render service).
@@ -27,6 +27,7 @@
 #include "gui/screens/scenemanager/SceneManagerView.h"
 #include "gui/theme/Draw.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/FileListTouch.h"
 #include "gui/widgets/ListRow.h"
 #include "gui/widgets/Progress.h"
 #include "gui/widgets/TrackTile.h"
@@ -62,6 +63,7 @@ struct Memory
 {
     int lastRow = 0;
     ProjectSort sort = ProjectSort::Modified;
+    bool reverse = false;
 };
 Memory& memory()
 {
@@ -133,6 +135,8 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
     pr.title = "SAVING";
     pr.detail = name;
     auto* progress = shell.showProgress(std::move(pr));
+    if (progress != nullptr)
+        progress->setIndeterminate(); // the writer currently only reports start and finish
     auto live = std::make_shared<Progress*>(progress);
     projectSource(&shell).save(
         target, name,
@@ -152,7 +156,7 @@ void runSave(ScreenHost& shell, SaveTarget target, const std::string& name)
                 message(shell, glyph::Kind::Caution, "SAVE", {"Saved.", std::move(text)},
                         {{"OK", ButtonStyle::Primary}}, -1, {});
             else
-                toast(shell, "Saved");
+                toast(shell, "Saved " + projectSource(&shell).currentName());
         });
 }
 
@@ -210,6 +214,8 @@ void savePackageToChosenUsb(ScreenHost& shell, const std::string& name)
 void saveToUsb(ScreenHost& shell, const std::string& name, bool package = false)
 {
     auto& src = projectSource(&shell);
+    if (auto why = src.validateName(name); ! why.empty())
+        return error(shell, why);
     std::string why;
     auto places = std::make_shared<std::vector<std::string>>(src.usbTargets(why));
     if (places->empty())
@@ -289,10 +295,12 @@ void save(ScreenHost& shell)
     if (! src.hasFile())
     {
         nameDialog(shell, "SAVE", "Save current PROJECT as:", src.currentName(),
-                   {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}},
+                   {{"CANCEL", ButtonStyle::Plain}, {"SAVE", ButtonStyle::Primary}, {"SAVE TO USB", ButtonStyle::Plain}},
                    [&shell](int button, std::string name)
                    {
-                       if (button == 1)
+                       if (button == 2)
+                           saveToUsb(shell, name);
+                       else if (button == 1)
                            saveChecked(shell, SaveTarget::Save, name);
                    });
         return;
@@ -423,8 +431,14 @@ public:
             save(shell);
             break;
         case 3:
-            saveAs(shell, nextName(projectSource(shell_).currentName()));
+        {
+            auto& src = projectSource(shell_);
+            auto proposal = nextName(src.currentName());
+            for (int i = 0; i < 999 && src.exists(proposal); ++i)
+                proposal = nextName(proposal);
+            saveAs(shell, std::move(proposal));
             break;
+        }
         case 4:
             shell.open("project.delete");
             break;
@@ -478,6 +492,9 @@ class ProjectTable final : public Widget
 {
 public:
     static constexpr int kVisible = 8;
+    static constexpr RectF kActions {1080, 152, 184, 48};
+    static constexpr RectF kCancelScan {528, 482, 224, 64};
+    static constexpr RectF kRefresh {896, 152, 176, 48};
     // `importing`: IMPORT SCENE's chooser of scene files (.scn) instead of the projects.
     ProjectTable(const BodyArgs& a, bool deleting, bool importing = false)
         : shell_(a.host), deleting_(deleting), importing_(importing)
@@ -486,17 +503,32 @@ public:
     }
     RectF bounds() const noexcept override { return {16, L::contentTop, 1248, L::contentH}; }
 
-    void refresh()
+    bool dirty(double nowMs) const override { return listing_ && wave_.dirty(nowMs); }
+
+    void refresh(std::string previous = {})
     {
-        rows_ = importing_ ? projectSource(shell_).scenePacks() : projectSource(shell_).list(memory().sort);
-        if (deleting_) // reference projects (INTERNAL / USB .prj) are read-only: never offered for deletion
-            rows_.erase(std::remove_if(rows_.begin(), rows_.end(), [](const ProjectEntry& r) { return r.foreign; }),
-                        rows_.end());
-        current_ = projectSource(shell_).currentPath();
-        focus_ = std::clamp(focus_, 0, std::max(0, static_cast<int>(rows_.size()) - 1));
-        if (deleting_)
-            skipDisabled(1);
-        seen_ = projectSource(shell_).revision();
+        if (previous.empty())
+            previous = selectedPath();
+        touch_.cancel();
+        auto& src = projectSource(shell_);
+        seen_ = src.revision();
+        scanCancelled_ = false;
+        listing_ = std::make_shared<bool>(true);
+        src.requestList(memory().sort, importing_,
+                        [this, ticket = std::weak_ptr<bool>(listing_), previous = std::move(previous)](auto rows) {
+            if (ticket.expired())
+                return; // closed or superseded
+            listing_.reset();
+            rows_ = std::move(rows);
+            if (deleting_)
+                std::erase_if(rows_, [](const ProjectEntry& row) { return row.foreign; });
+            current_ = projectSource(shell_).currentPath();
+            if (importing_ || memory().reverse)
+                sortProjects(rows_, memory().sort, memory().reverse);
+            restoreFocus(previous);
+            if (shell_)
+                shell_->requestRedraw();
+        });
     }
     int focus() const noexcept { return focus_; }
     const std::vector<ProjectEntry>& rows() const noexcept { return rows_; }
@@ -506,22 +538,54 @@ public:
         const auto& p = ctx.palette;
         projectSource(shell_).poll(); // a running load's progress → its Progress popup
         const bool byName = memory().sort == ProjectSort::Name;
-        summary_.format("%d %s%s \xC2\xB7 sorted by %s \xE2\x8C\x84", static_cast<int>(rows_.size()),
-                        importing_ ? "scene file" : "project", rows_.size() == 1 ? "" : "s", byName ? "name" : "date");
-        panelTitle(dl, ctx, importing_ ? "IMPORT SCENE" : (deleting_ ? "DELETE PROJECT" : "OPEN PROJECT"),
-                   summary_.view());
+        const auto order = memory().sort;
+        const bool reverse = memory().reverse;
+        const char* direction = order == ProjectSort::Modified ? (reverse ? "oldest first" : "newest first")
+                              : order == ProjectSort::Scenes ? (reverse ? "fewest scenes" : "most scenes")
+                              : order == ProjectSort::Location ? (reverse ? "location Z-A" : "location A-Z")
+                              : reverse ? "name Z-A" : "name A-Z";
+        summary_.format("%d %s%s · %s", static_cast<int>(rows_.size()), importing_ ? "scene file" : "project",
+                        rows_.size() == 1 ? "" : "s", direction);
+        const auto title = importing_ ? "IMPORT SCENE" : deleting_ ? "DELETE PROJECT" : "OPEN PROJECT";
+        if (listing_)
+        {
+            panelTitle(dl, ctx, title, {});
+            wave_.draw(dl, p, ctx.nowMs, shell_ && shell_->state().reduceMotion, {416, 246, 448, 154});
+            Button::draw(dl, ctx, kCancelScan, {.label = "CANCEL"});
+            dl.text(640, 438, Align::Centre, TextStyleId::Body, p.text2,
+                    importing_ ? "Looking for scene files…" : "Looking for projects…");
+            return;
+        }
+        if (! shell_ || ! shell_->viewAs<ProjectView>("project"))
+            panelTitle(dl, ctx, title, importing_ ? "0 scene files" : "0 projects · sorted by date ⌄");
+        else
+        {
+            panelTitle(dl, ctx, title, {});
+            dl.text(kRefresh.x - 24, CapMid{176}, Align::Right, TextStyleId::Body, p.text2, summary_.view());
+            Button::draw(dl, ctx, kRefresh, {.label = "REFRESH"});
+            if (! importing_ && ! deleting_)
+                Button::draw(dl, ctx, kActions, {.label = "ACTIONS", .style = ButtonStyle::Primary,
+                                                .disabled = ! selectionVisible()});
+        }
         dl.fill({16, 200, 1248, 48}, p.surface3);
         const auto caption = p.driftos ? TextStyleId::BodyStrong : TextStyleId::Caption;
         dl.text(56, CapMid{224}, Align::Left, caption, byName ? p.text1 : p.text2,
-                byName ? "NAME \xE2\x8C\x84" : "NAME");
-        dl.text(716, CapMid{224}, Align::Left, caption, byName ? p.text2 : p.text1,
-                byName ? "MODIFIED" : "MODIFIED \xE2\x8C\x84");
+                byName ? (reverse ? "NAME ⌄" : "NAME ⌃") : "NAME");
+        dl.text(716, CapMid{224}, Align::Left, caption, order == ProjectSort::Modified ? p.text1 : p.text2,
+                order != ProjectSort::Modified ? "MODIFIED" : reverse ? "MODIFIED ⌃" : "MODIFIED ⌄");
         dl.text(956, CapMid{224}, Align::Left, caption, p.text2, "SCENES");
         dl.text(1116, CapMid{224}, Align::Left, caption, p.text2, "LOCATION");
+        if (! rows_.empty())
+        {
+            const float left = byName ? 16 : order == ProjectSort::Modified ? 700 : order == ProjectSort::Scenes ? 940 : 1100;
+            const float right = byName ? 700 : order == ProjectSort::Modified ? 940 : order == ProjectSort::Scenes ? 1100 : 1264;
+            dl.fill({left, 244, right - left, 4}, p.accent);
+        }
         if (rows_.empty())
         {
             dl.text(640, 400, Align::Centre, TextStyleId::Body, p.text3,
-                    importing_ ? "No scene files yet. EXPORT SCENE makes one."
+                    scanCancelled_ ? "Scan cancelled. Tap REFRESH to try again."
+                    : importing_ ? "No scene files yet. EXPORT SCENE makes one."
                     : deleting_ ? "No projects yet. CREATE NEW makes one."
                                 : "No projects here, on the internal disk or a USB stick. CREATE NEW makes one.");
             return;
@@ -546,7 +610,7 @@ public:
             constexpr std::string_view openLabel = "\xE2\x9C\x93 open";
             char fit[512];
             std::string_view name = r.name;
-            if (p.driftos && ctx.measure)
+            if (ctx.measure)
             {
                 const float openWidth = open ? ctx.measure(TextStyleId::Body, openLabel) + 16 : 0;
                 name = TrackTile::middleTruncate(name, 716 - 56 - 16 - openWidth, style, ctx.measure, fit, sizeof fit);
@@ -565,9 +629,10 @@ public:
             {
                 const std::string_view badge =
                     r.location.empty() ? std::string_view("USB") : std::string_view(r.location);
-                const float w = std::max(48.0f, (ctx.measure ? ctx.measure(TextStyleId::Caption, badge) : 24.0f) + 16);
+                const auto label = TrackTile::middleTruncate(badge, 120, TextStyleId::Caption, ctx.measure, fit, sizeof fit);
+                const float w = std::max(48.0f, (ctx.measure ? ctx.measure(TextStyleId::Caption, label) : 24.0f) + 16);
                 dl.fill({1116, y + 11, w, 22}, p.surface3, tk::radiusXs);
-                dl.text(1116 + w / 2, CapMid{y + 22}, Align::Centre, TextStyleId::Caption, p.text1, badge);
+                dl.text(1116 + w / 2, CapMid{y + 22}, Align::Centre, TextStyleId::Caption, p.text1, label);
             }
             else
                 dl.text(1116, CapMid{cy}, Align::Left, TextStyleId::Body, p.text3, "Internal");
@@ -586,6 +651,18 @@ public:
             return false;
         if (projectSource(shell_).revision() != seen_)
             refresh();
+        if (listing_)
+        {
+            if ((touch::isTouch(e) && e.value == touch::kDown && contains(kCancelScan, touch::x(e), touch::y(e))) ||
+                (e.control == hal::Control::SelectorPush && e.kind == Kind::Press))
+            {
+                listing_.reset();
+                scanCancelled_ = true;
+                shell_->requestRedraw();
+                return true;
+            }
+            return touch::isTouch(e) || e.control == hal::Control::Selector || e.control == hal::Control::SelectorPush;
+        }
         if (e.control == hal::Control::Selector && e.kind == Kind::Turn)
         {
             move(e.value);
@@ -593,37 +670,82 @@ public:
         }
         if (e.control == hal::Control::SelectorPush && e.kind == Kind::Press)
         {
-            if (shell_->state().shift && ! importing_)
+            if (! rows_.empty() && ! selectionVisible())
+                move(0);
+            else if (shell_->state().shift && ! importing_)
                 actions(focus_);
             else
                 run(focus_);
             return true;
         }
-        if (touch::isTouch(e) && e.value == touch::kDown)
+        if (! touch::isTouch(e))
+            return false;
+        const float x = touch::x(e), y = touch::y(e);
+        if (e.value == touch::kDown)
         {
-            const float x = touch::x(e), y = touch::y(e);
-            if (y >= 200 && y < 248) // header: NAME / MODIFIED sort (PRJ-005)
+            touch_.cancel();
+            if (contains(kRefresh, x, y))
             {
-                if (x < 700)
-                    memory().sort = ProjectSort::Name;
-                else if (x < 940)
-                    memory().sort = ProjectSort::Modified;
                 refresh();
                 return true;
             }
-            const int i = first_ + static_cast<int>(std::floor((y - 248) / kRowH));
-            if (y < 248 || i < first_ || i >= static_cast<int>(rows_.size()) || i >= first_ + kVisible)
-                return false;
+            if (! importing_ && ! deleting_ && selectionVisible() && contains(kActions, x, y))
+            {
+                actions(focus_);
+                return true;
+            }
+            if (! rows_.empty() && contains({16, 200, 1248, 48}, x, y))
+            {
+                const auto key = x < 700 ? ProjectSort::Name : x < 940 ? ProjectSort::Modified
+                                 : x < 1100 ? ProjectSort::Scenes : ProjectSort::Location;
+                const auto previous = selectedPath();
+                auto& m = memory();
+                m.reverse = m.sort == key && ! m.reverse;
+                m.sort = key;
+                sortProjects(rows_, key, m.reverse);
+                restoreFocus(previous);
+                return true;
+            }
+        }
+        return touch_.handle(e, {16, 248, 1248, kRowH * kVisible}, kRowH, kVisible,
+                             static_cast<int>(rows_.size()), first_, [this](int i) {
+            if (disabled(i))
+                return;
             if (i == focus_)
                 run(i);
             else
                 focus_ = i;
-            return true;
-        }
-        return false;
+        });
     }
 
 private:
+    bool selectionVisible() const
+    {
+        return ! rows_.empty() && focus_ >= first_ && focus_ < first_ + kVisible;
+    }
+
+    std::string selectedPath() const
+    {
+        return rows_.empty() ? std::string() : rows_[static_cast<std::size_t>(focus_)].path;
+    }
+
+    void restoreFocus(const std::string& path)
+    {
+        touch_.cancel();
+        if (! path.empty())
+            for (std::size_t i = 0; i < rows_.size(); ++i)
+                if (rows_[i].path == path)
+                {
+                    focus_ = static_cast<int>(i);
+                    break;
+                }
+        first_ = std::clamp(first_, 0, std::max(0, static_cast<int>(rows_.size()) - kVisible));
+        if (rows_.empty())
+            focus_ = 0;
+        else
+            move(0);
+    }
+
     bool isOpen(const ProjectEntry& entry) const
     {
         return ! current_.empty() && entry.path == current_ && ! entry.foreign;
@@ -662,6 +784,8 @@ private:
     {
         if (rows_.empty()) // a push on an empty list says so (it did nothing before)
         {
+            if (scanCancelled_)
+                return refresh();
             toast(*shell_, importing_ ? "No scene file to import"
                            : deleting_ ? "No project to delete" : "No project to open");
             return;
@@ -713,13 +837,21 @@ private:
                     ProgressRequest pr;
                     pr.title = "LOADING";
                     pr.detail = entry.name;
+                    auto cancelled = std::make_shared<bool>(false);
+                    pr.cancellable = true;
+                    pr.onCancel = [&shell, cancelled] {
+                        *cancelled = true;
+                        projectSource(&shell).cancel();
+                    };
                     auto* loading = shell.showProgress(std::move(pr));
                     if (loading != nullptr)
                         loading->setIndeterminate();
                     projectSource(&shell).open(
                         entry, {},
-                        [&shell, loading](bool ok, std::string why, std::vector<std::string> missing)
+                        [&shell, loading, cancelled](bool ok, std::string why, std::vector<std::string> missing)
                         {
+                            if (*cancelled)
+                                return;
                             if (loading != nullptr)
                                 loading->done();
                             if (! ok)
@@ -796,9 +928,15 @@ private:
                            [this, entry](int b, std::string name)
                            {
                                std::string e;
-                               if (b == 1 && ! projectSource(shell_).rename(entry, name, e))
-                                   error(*shell_, e);
-                               refresh();
+                               if (b != 1 || name == entry.name)
+                                   return;
+                               if (! projectSource(shell_).rename(entry, name, e))
+                                   return error(*shell_, e);
+                               auto path = entry.path;
+                               const auto start = path.find_last_of("/\\") + 1;
+                               path.replace(start, entry.name.size(), name);
+                               refresh(std::move(path));
+                               toast(*shell_, "Renamed to " + name);
                            });
                 break;
             case 2:
@@ -817,10 +955,14 @@ private:
     ScreenHost* shell_;
     bool deleting_;
     bool importing_;
+    FileListTouch touch_;
     std::vector<ProjectEntry> rows_;
     std::string current_;
     int focus_ = 0, first_ = 0;
     std::uint32_t seen_ = 0;
+    LoadingWave wave_ {280, 96};
+    bool scanCancelled_ = false;
+    std::shared_ptr<bool> listing_;
     mutable FixedText<64> summary_;
     mutable FixedText<8> scenes_;
 };

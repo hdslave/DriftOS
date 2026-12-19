@@ -103,6 +103,16 @@ struct AppContext
     std::uint64_t stripGeneration = 0;
     void rememberStrip(std::string key);
     std::function<bool(const std::filesystem::path&, std::function<void()>)> trashSample;
+    // FILES owns the reference scan and move. A take must still be current when the user confirms it.
+    struct SampleNameRequest
+    {
+        std::filesystem::path file;
+        bool save = false;
+        std::function<bool()> current;
+        std::function<void()> kept;
+    };
+    std::function<bool(SampleNameRequest)> nameSample;
+    std::function<void(const std::filesystem::path&, const std::filesystem::path&)> sampleMoved;
     std::function<bool(const std::filesystem::path&)> openChop;
     // CHOP's slice editor on a file already cut, each slice starting at a fraction (0 … 1) of its length.
     std::function<bool(const std::filesystem::path&, std::vector<double>)> openChopAt;

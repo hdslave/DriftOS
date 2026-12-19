@@ -12,12 +12,15 @@
 // row: screen-local columns, read through the ParamSource when it knows the key, else kept here with v1's defaults.
 #include "gui/screens/browse/BrowseView.h"
 
+#include "base/FileOrder.h"
 #include "gui/core/Layout.h"
+#include "gui/widgets/FileListTouch.h"
 #include "gui/core/Owners.h"
 #include "gui/core/Touch.h"
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/widgets/Button.h"
+#include "gui/widgets/LoadingWave.h"
 #include "gui/widgets/ParamColumn.h"
 #include "gui/widgets/RailItem.h"
 
@@ -51,8 +54,6 @@ constexpr std::array<std::string_view, kSettings> kSettingKeys = {
 constexpr std::array<float, kSettings> kSettingDefaults = {{0, 0, 1, 50, 0, 0}};
 
 constexpr std::string_view kFilterLabels[] = {"FOLDER", "TEXT"};
-constexpr std::string_view kSortLabels[] = {"A\xE2\x86\x92Z", "Z\xE2\x86\x92"
-                                                              "A"};
 constexpr std::string_view kOffOnLabels[] = {"OFF", "ON"};
 constexpr std::string_view kLoadToLabels[] = {"TRACK", "SLICES", "FOLDER \xE2\x86\x92 TRACKS"};
 
@@ -68,7 +69,7 @@ int formatFilter(const void*, float v, char* buf, int n) noexcept
 }
 int formatSort(const void*, float v, char* buf, int n) noexcept
 {
-    return formatLabel(kSortLabels, v, buf, n);
+    return formatLabel(base::kFileOrderLabels, v, buf, n);
 }
 int formatOffOn(const void*, float v, char* buf, int n) noexcept
 {
@@ -107,7 +108,7 @@ ColumnSpec column(std::string_view label, ColumnSpec::Kind kind, float maxValue,
 }
 const std::array<ColumnSpec, kSettings> kColumns = {{
     column("FILTER TYPE", ColumnSpec::Kind::Enum, 1, &formatFilter),
-    column("SORT", ColumnSpec::Kind::Enum, 1, &formatSort),
+    column("SORT", ColumnSpec::Kind::Enum, static_cast<float>(base::FileOrder::Oldest), &formatSort),
     column("PREVIEW", ColumnSpec::Kind::Enum, 1, &formatOffOn),
     column("PREVIEW VOLUME", ColumnSpec::Kind::Integer, 127, &formatInteger),
     column("LOAD TO", ColumnSpec::Kind::Enum, 2, &formatLoadTo),
@@ -140,7 +141,9 @@ public:
         const auto* v = view();
         ListTableModel m;
         m.title = v != nullptr && ! v->title.empty() ? v->title : std::string_view("FOLDER");
-        m.sort = kSortLabels[setting(kSort) >= 0.5f ? 1 : 0];
+        const auto sort = base::fileOrder(static_cast<int>(std::lround(setting(kSort))));
+        m.sortable = v != nullptr;
+        m.sort = base::kFileOrderLabels[static_cast<std::size_t>(sort)];
         m.freeSpace = v != nullptr ? v->freeSpace : std::string_view {};
         m.rows = v != nullptr ? v->rows : std::span<const TreeRowModel>(&kUnavailable, 1);
         m.first = first_;
@@ -148,15 +151,21 @@ public:
         m.previewing = v != nullptr && v->previewing;
         m.loading = v != nullptr ? v->loading : -1.0f;
         m.loadingRow = v != nullptr ? v->loadingRow : -1;
+        drawnProgress_ = m.loading;
         if (v != nullptr)
             m.folderCount = v->folderCount;
+        if (m.loading >= 0)
+            m.freeSpace = "LOADING";
         ListTable::draw(dl, ctx, m);
+        if (m.loading >= 0)
+            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion, {ListTable::kSort.x - 100, 157, 84, 38});
     }
 
-    bool dirty(double) const override
+    bool dirty(double nowMs) const override
     {
         const auto* v = view();
-        return v != nullptr && (v->loadingRow >= 0 || v->focusSerial != focusSerial_);
+        return v != nullptr && (v->focusSerial != focusSerial_ || v->loading != drawnProgress_ ||
+                                (v->loading >= 0 && wave_.dirty(nowMs)));
     }
 
     bool handle(const hal::ControlEvent& e, UiContext&) override
@@ -189,22 +198,33 @@ public:
             activate(focus_);
             return true;
         }
-        if (! touch::isTouch(e) || e.value != touch::kDown)
+        if (! touch::isTouch(e))
             return false;
         const float x = touch::x(e), y = touch::y(e);
-        if (contains({ListTable::kPanel.x, ListTable::kRowY0, ListTable::kPanel.w,
-                      ListTable::kRowH * static_cast<float>(ListTable::kVisible)},
-                     x, y))
+        if (e.value == touch::kDown && view() && contains(ListTable::kSort, x, y))
         {
-            const int row = first_ + static_cast<int>((y - ListTable::kRowY0) / ListTable::kRowH);
-            if (row >= rowCount())
-                return true;
-            if (row == focus_)
-                activate(row); // click the focused row = load / expand (UI-341)
-            else
-                setFocus(row);
+            touch_.cancel();
+            ListRequest request;
+            request.title = "SORT SAMPLES";
+            request.current = static_cast<int>(std::lround(setting(kSort)));
+            for (const auto label : base::kFileOrderChoices)
+                request.items.push_back({label, {}, {}, static_cast<int>(request.items.size())});
+            request.onChoose = [this](int index, const ListItem&) {
+                setSetting(kSort, static_cast<float>(index));
+                sync();
+            };
+            host_->showList(std::move(request));
             return true;
         }
+        if (touch_.handle(e, {ListTable::kPanel.x, ListTable::kRowY0, ListTable::kPanel.w,
+                              ListTable::kRowH * ListTable::kVisible},
+                          ListTable::kRowH, ListTable::kVisible, rowCount(), first_, [this](int row) {
+                if (row == focus_)
+                    activate(row);
+                else
+                    setFocus(row);
+            }))
+            return true;
         return contains(bounds(), x, y);
     }
 
@@ -234,7 +254,7 @@ public:
             st.disabled = empty || filterText();
             break;
         case kRailUnload:
-            st.disabled = empty && ! canTrash(v);
+            st.disabled = empty && ! canTrash(v) && ! canRename(v);
             break;
         default:
             break;
@@ -298,9 +318,16 @@ private:
     static constexpr TreeRowModel kUnavailable {0, TreeRowModel::Kind::Message, "Library not available", {}, {},
                                                 false, false, true};
 
+    bool selectionVisible() const { return focus_ >= first_ && focus_ < first_ + ListTable::kVisible; }
+
+    bool canRename(const BrowseView* v) const
+    {
+        return v && v->canRename && selectionVisible() && loadable(focus_);
+    }
+
     bool canTrash(const BrowseView* v) const
     {
-        return v != nullptr && v->canTrash && focus_ >= 0 && static_cast<std::size_t>(focus_) < v->rows.size() &&
+        return v != nullptr && v->canTrash && selectionVisible() && static_cast<std::size_t>(focus_) < v->rows.size() &&
                v->rows[static_cast<std::size_t>(focus_)].kind == TreeRowModel::Kind::File;
     }
 
@@ -355,6 +382,7 @@ private:
             return;
         if (v->focusSerial != focusSerial_)
         {
+            touch_.cancel();
             focusSerial_ = v->focusSerial;
             if (v->focusRow >= 0)
                 setFocus(v->focusRow);
@@ -431,8 +459,9 @@ private:
             ListRequest request;
             request.title = "SAMPLE ACTIONS";
             request.items = {{"UNLOAD TRACK", {}, {}, 0, v != nullptr && ! v->assignedEmpty},
+                             {"RENAME FILE", {}, {}, 3, canRename(v)},
                              {"MOVE TO TRASH", {}, {}, 1, canTrash(v)},
-                             {"OPEN IN CHOP", {}, {}, 2, v != nullptr && focus_ >= 0 &&
+                             {"OPEN IN CHOP", {}, {}, 2, v != nullptr && selectionVisible() &&
                                   focus_ < static_cast<int>(v->info.size()) && v->info[static_cast<std::size_t>(focus_)].loadable}};
             auto* host = host_;
             const int selected = focus_;
@@ -441,6 +470,8 @@ private:
                     host->command({"browse.trash", selected, 0, 0});
                 else if (item.value == 2)
                     host->command({"browse.chop", selected, 0, 0});
+                else if (item.value == 3)
+                    host->command({"browse.rename", selected, 0, 0});
                 else if (host->command({"browse.unload", t0, 0, 0}))
                     host->showToast("Unloaded");
             };
@@ -452,7 +483,10 @@ private:
         }
     }
 
+    FileListTouch touch_;
     ScreenHost* host_;
+    LoadingWave wave_ {52, 24};
+    mutable float drawnProgress_ = -1;
     int focus_ = 0, first_ = 0, previewRow_ = -1;
     std::string previewKey_; // name, folder path (TEXT) and level of the previewed row
     std::uint32_t focusSerial_ = 0;

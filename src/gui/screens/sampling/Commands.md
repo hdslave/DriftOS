@@ -11,8 +11,8 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `sampling.record` | track | scene | | REC: standby on that track (the ring is allocated on first use) |
 | `sampling.stop` | track | scene | | REC again: stop the take and keep it, or leave standby. Also sent when the screen closes during a take |
 | `sampling.drop` | track | scene | | the take is thrown away (standby or recording) and its part file deleted. DROP THE TAKE sends it |
-| `sampling.discard` | track | scene | | sent by the `sampling.discard` popup's DISCARD: the unsaved take is thrown away and the replaced sample comes back (SMP-010) |
-| `sampling.keep` | track | scene | | sent by the `sampling.discard` popup's SAVE…: the take (already written to `Recordings/`) stays on the track and is no longer unsaved |
+| `sampling.discard` | track | scene | | DISCARD restores the previous sample and slices. It keeps a recording that changed on disk, is used on another pad, or may have been included in a save or recovery copy (SMP-010). |
+| `sampling.keep` | track | scene | | SAVE… asks for a name for the full recording in `Recordings/`. Keeping the suggestion saves immediately. A new name goes through the FILES reference check. Cancel leaves the take unsaved |
 | `sampling.normalize` / `sampling.fadeIn` / `sampling.fadeOut` | track | scene | | EDIT: the selection brought to full scale / faded in / out; the whole sample is written to `Recordings/` as a new file and the track plays it with its PLAYBACK region kept (undoable) |
 | `sampling.normalizeWhole` | track | scene | | Normalize every frame to a new copy and keep the track's region. |
 | `sampling.zeroSnap` | track | scene | | SNAP ENDS TO ZERO: the selection's ends on the zero crossings nearest to them |
@@ -28,6 +28,7 @@ session refuses a REC or an arm (for example, no memory for the capture ring), i
 | `live.nudge` | frames | | | NUDGE moves the loop and the saved pad region together (SMP-024). Each direct position is one undo step. Knob ticks use `sampling.set` and coalesce during a turn. The WAV retains one beat of edit margin on each side. LOOP AFTER REC is canceled outside the take’s scene |
 | `live.unload` | scene | track | | UNLOAD: the live take leaves the track (undoable, SMP-025) |
 | `live.save` | | | | SAVE: the live take is already in `<library>/Recordings` (every take is written there); SAVE clears UNSAVED TAKE. The session toasts `Saved to Recordings/` or the failure |
+| `live.rename` | | | | RENAME beside the last take or in LAST TAKE keeps and names the current version. SAVE and SAVE ALL LIVE TAKES never open a keyboard. |
 | `live.saveAll` | | | | LAST TAKE → SAVE ALL LIVE TAKES keeps every decoded unsaved live take still assigned to its track across all scenes. OPEN and CREATE NEW wait until every live take has been resolved. SAMPLING/EDIT keeps its own save and discard controls. |
 | `live.normalize` | | | | LAST TAKE → NORMALIZE writes a peak-normalized copy on a worker and assigns it to the take’s track, preserving its playback region. |
 
@@ -55,6 +56,6 @@ File edits keep writing known tempo to the new file's `.dat` sidecar.
 - `sampling.saveSelection`: SAVE SELECTION (UID-780, SMP-009): `Save selection as:` with the next recording name from `sampling.saveName` (queried on open), then
   CANCEL · SAVE & REPLACE (primary) · SAVE.
 - `sampling.discard`: `Unsaved recording`, `Discard the recording?`, CANCEL / DISCARD / SAVE… (UID-784). The screen's
-  LeaveGuard opens it when the selected track plays an unsaved take. DISCARD discards the take and SAVE… opens
-  `sampling.saveSelection`. Unlike v1, the popup does not navigate on: once the take is gone, the next BACK or HOME
+  LeaveGuard opens it when the selected track plays an unsaved take. SAVE… runs `sampling.keep` for the full
+  recording. SAVE SELECTION remains available separately in EDIT. After SAVE or DISCARD, the next BACK or HOME
   leaves the screen.
