@@ -40,6 +40,14 @@ constexpr FxFactoryPreset kEq2[] = {
     {"Mid Scoop", "type1=2;b1freq=564;b1gain=-6;b1q=15;type2=3;b2freq=864;b2gain=2;b2q=7"},
     {"Telephone", "type1=0;b1freq=432;b1q=10;b1gain=0;type2=1;b2freq=723;b2q=10;b2gain=0"},
 };
+constexpr FxFactoryPreset kDynamicEq[] = {
+    {"Tame Kick", "b1freq=181;b1q=13;b1range=-60;b1thresh=-210;b1attack=45;b1release=51"},
+    {"Clear Low Mids", "b2freq=389;b2q=15;b2range=-45;b2thresh=-270;b2ratio=22;b2release=57"},
+    {"De-ess", "b4freq=842;b4q=25;b4range=-80;b4thresh=-300;b4ratio=50;b4attack=14;b4release=31"},
+    {"Quiet Detail", "b3freq=712;b3mode=2;b3range=32;b3thresh=-300;b3attack=62;b3release=38;output=-32"},
+    {"Drum Bus", "b1shape=0;b1q=7;b1range=-30;b1attack=67;b2range=-25;b2thresh=-300;"
+                 "b3range=18;b3thresh=-250;b4shape=2;b4q=7;b4range=-30;b4thresh=-320;output=-18"},
+};
 constexpr FxFactoryPreset kFilter[] = {
     {"Dark Low Pass", "type1=0;type2=1;cutoff=591;q=12;mix=100"},
     {"Resonant Sweep", "type1=0;type2=1;cutoff=500;q=60;glide=40;mix=100"},
@@ -162,6 +170,7 @@ constexpr Family kFamilies[] = {
     {"distortion", kDistortion}, {"compressor", kCompressor}, {"ducker", kDucker},       {"vpitch", kVpitch},
     {"imager", kImager},         {"freqshift", kFreqShift},   {"resonator", kResonator},     {"pingpong", kPingpong},
     {"trancegate", kTranceGate},
+    {"dynamiceq", kDynamicEq},
 };
 
 // The options the model keeps (FxEdits fxOptionValue's keys).
@@ -266,10 +275,7 @@ std::string fxPresetPayload(const model::EffectSlot& s, int slot)
     for (const auto& d : set->params)
         if (d.k >= 0 && d.k < base::kEffectKnobs)
         {
-            const float value =
-                d.k < base::kKnobs ? static_cast<float>(s.params[static_cast<std::size_t>(d.k)])
-                : s.shiftParams ? static_cast<float>((*s.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)])
-                                : fx::defaultFor(d, fxSlotBit(slot));
+            const float value = static_cast<float>(s.knob(d.k, fx::defaultFor(d, fxSlotBit(slot))));
             out += ";" + std::string(d.key) + "=" + std::to_string(fx::stepIndex(value, gridOf(d, s.sync)));
         }
     return out;
@@ -332,20 +338,7 @@ base::Result<model::EffectSlot> withFxPreset(const model::EffectSlot& now, std::
                 const auto g = gridOf(d, s.sync);
                 const int step = std::clamp(*v, g.lo, g.hi - 1);
                 const double value = static_cast<double>(fx::valueOfStep(step, g));
-                if (d.k < base::kKnobs)
-                {
-                    s.params[static_cast<std::size_t>(d.k)] = value;
-                    continue;
-                }
-                if (! s.shiftParams)
-                {
-                    s.shiftParams.emplace();
-                    for (const auto& shifted : set->params)
-                        if (shifted.k >= base::kKnobs && shifted.k < base::kEffectKnobs)
-                            (*s.shiftParams)[static_cast<std::size_t>(shifted.k - base::kKnobs)] =
-                                static_cast<double>(fx::defaultFor(shifted, fxSlotBit(slot)));
-                }
-                (*s.shiftParams)[static_cast<std::size_t>(d.k - base::kKnobs)] = value;
+                writeFxKnob(s, set, fxSlotBit(slot), d.k, value);
             }
     (void)track; // the slot's track: a DUCKER's own SOURCE is already in `now`
     return s;

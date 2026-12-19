@@ -13,7 +13,9 @@ namespace engine::fxbank
 {
 namespace
 {
-constexpr int kK = base::kEffectKnobs;
+// Additional pages have no lock/glide/modulation overlay. The shell already
+// remembers them per type, so keep the bank's second copy to one page.
+constexpr int kK = base::kEffectPage;
 
 float clamp01(float v) noexcept
 {
@@ -37,6 +39,7 @@ FxSlotBank::FxSlotBank()
         h.which = i < base::kTracks ? i : buses[i - base::kTracks];
     }
     ctx_.triggerOffset.fill(-1);
+    eqInput_.allocate(2 * base::capture::CaptureRing::kMaxWrite); // optional display, never required for audio
 }
 
 FxSlotBank::~FxSlotBank() = default;
@@ -229,8 +232,13 @@ bool FxSlotBank::prepare(double sampleRate, int maxBlock)
 
 float FxSlotBank::stored(int s, int type, int k) const noexcept
 {
-    if (! validSlot(s) || type < 0 || k < 0 || k >= kK)
+    if (! validSlot(s) || type < 0 || k < 0 || k >= base::kEffectKnobs)
         return 0.0f;
+    if (k >= kK)
+    {
+        const auto* shell = slot(s).shell(type);
+        return shell ? shell->param(k) : 0.0f;
+    }
     const auto& st = state_[static_cast<std::size_t>(s)];
     const auto i = static_cast<std::size_t>(type * kK + k);
     return i < st.stored.size() ? st.stored[i] : 0.0f;
@@ -326,6 +334,9 @@ void FxSlotBank::retype(int s, int type) noexcept
         st.effective[k] = st.stored[static_cast<std::size_t>(type * kK + k)];
         push(s, type, k);
     }
+    if (const auto* shell = slot(s).shell(type))
+        for (int k = kK; k < shell->paramCount(); ++k)
+            st.effective[k] = shell->param(k);
 }
 
 void FxSlotBank::setType(int s, int type) noexcept
@@ -354,12 +365,13 @@ void FxSlotBank::setBypass(int s, bool on) noexcept
 
 void FxSlotBank::setKnob(int s, int type, int k, float v01) noexcept
 {
-    if (! validSlot(s) || type < 0 || type >= slot(s).typeCount() || k < 0 || k >= kK)
+    if (! validSlot(s) || type < 0 || type >= slot(s).typeCount() || k < 0 || k >= base::kEffectKnobs)
         return;
     auto& proc = slot(s);
     auto& st = state_[static_cast<std::size_t>(s)];
     const float v = clamp01(v01);
-    st.stored[static_cast<std::size_t>(type * kK + k)] = v;
+    if (k < kK)
+        st.stored[static_cast<std::size_t>(type * kK + k)] = v;
     if (type != proc.pending())
         proc.setParam(type, k, v);           // the type's own instance keeps its last value (FX-006)
     else if (k >= base::kKnobs || ((st.lockMask >> k) & 1u) == 0) // FX-081: an edit during a lock changes only the stored value
@@ -394,6 +406,9 @@ void FxSlotBank::applyScene(const FxSlotState& scene) noexcept
         }
         for (int k = 0; k < kK; ++k)
             st.stored[static_cast<std::size_t>(t * kK + k)] = clamp01(in.params[k]);
+        if (auto* shell = proc.shell(t))
+            for (int k = kK; k < shell->paramCount(); ++k)
+                shell->setParam(k, in.params[k]);
         for (int i = 0; i < kSlotOptions; ++i)
             if (((in.optionMask >> i) & 1u) != 0)
                 proc.setOption(t, i, in.options[i]);
@@ -618,9 +633,15 @@ void FxSlotBank::publish(FxMeterFeed& f) noexcept
         f.current[static_cast<std::size_t>(s)] = static_cast<std::int8_t>(p.current());
         f.running[static_cast<std::size_t>(s)] = ! p.idle();
     }
+    f.dynamicEq = {};
     if (metered_ >= 0)
     {
-        const auto m = slot(metered_).takeMeters();
+        auto& p = slot(metered_);
+        const auto m = p.takeMeters();
+        const auto* d = p.descriptor(p.current());
+        if (d && d->id == "dynamiceq")
+            for (std::size_t i = 0; i < f.dynamicEq.size(); ++i)
+                f.dynamicEq[i] = p.telemetry(static_cast<int>(i));
         for (int c = 0; c < 2; ++c)
         {
             f.inPeak[c] = m.in[c];

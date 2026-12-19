@@ -17,12 +17,14 @@ TEST_CASE("gui.eqTouch: plot coordinate round-trip across frequency and dB bound
 {
     const float freqs[] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
     const float gains[] = {-30.0f, -15.0f, 0.0f, 7.5f, 15.0f};
+    auto zone = fxvis::kZone;
+    zone.h = GENERATE(152.0f, 240.0f, 256.0f);
     for (const float f : freqs)
         for (const float g : gains)
         {
             float x = 0.0f, y = 0.0f, rf = 0.0f, rg = 0.0f;
-            fxvis::eqPos(fxvis::kZone, f, g, x, y);
-            fxvis::eqFromPos(fxvis::kZone, x, y, rf, rg);
+            fxvis::eqPos(zone, f, g, x, y);
+            fxvis::eqFromPos(zone, x, y, rf, rg);
             CHECK(rf == Catch::Approx(f).margin(1e-5f));
             CHECK(rg == Catch::Approx(g).margin(1e-4f));
         }

@@ -5,6 +5,7 @@
 // only when the model changes and append cached rectangles afterwards; live parts (meters, the duck dot) are cheap.
 #pragma once
 
+#include "base/DynamicEq.h"
 #include "base/TranceGatePattern.h"
 #include "gui/core/Widget.h"
 #include "gui/theme/Skin.h"
@@ -44,6 +45,10 @@ struct VisualModel
     static constexpr int kMaxBands = 5;
     std::array<EqBand, kMaxBands> band {{{0, 120, -4.5f, 0.7f, 0.259384f}, {1, 5000, 6, 0.7f, 0.799313f}}};
     int bandCount = 2;
+    int dynamicBand = -1; // selected band, -1 for static EQs
+    std::array<float, kMaxBands> rangeDb{}, changeDb{};
+    std::array<float, kMaxBands> detectorDb{}, bandThreshold{};
+    std::array<float, base::deq::kBins> spectrum{};
     float outputGainDb = 0;            // CHANNEL EQ OUTPUT GAIN offset in dB (shifts curve & handles vertically)
     int dragBand = -1;                 // active dragged EQ band (0..bandCount-1), -1 = none
     std::array<char, 32> dragReadout{}; // opposite-corner live readout pill while dragging
@@ -99,8 +104,11 @@ struct VisualInputs
     theme::Skin skin = theme::Skin::Dark; // the THEME (a track marker's ink: theme::trackIndicator)
     int sourcePadColour = 0;              // DUCKER: its SOURCE track's PAD COLOR 1–16 (0 = the track's own number)
     // Live (FxLiveView; all 0 when the slot is not metered).
-    std::array<float, 2> in {}, out {}, telemetry {};
+    std::array<float, 2> in {}, out {};
+    std::array<float, base::kEffectTelemetry> telemetry {};
     bool sourceFlash = false;
+    bool metered = false;
+    std::array<float, base::deq::kBins> spectrum{};
 };
 using VisualAdapter = void (*)(const VisualInputs&, VisualModel& out) noexcept; // 0–1 → units, per kind
 

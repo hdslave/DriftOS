@@ -16,6 +16,7 @@
 
 namespace gui::screens::fxvis
 {
+inline constexpr int kBandColours[] = {4, 8, 11, 15}; // track palette indices, shared by tabs and graph
 inline constexpr float kEqHandleRadius = 14.0f; // Ø 28 lpx circular handle badge
 inline constexpr float kEqHotRadius = 17.0f;    // Ø 34 lpx outer ring while dragged
 inline constexpr float kEqHitRadius = 34.0f;    // ≈ 21.25 physical px on 800×480
@@ -26,6 +27,13 @@ inline constexpr float kEqPadY = 18.0f;         // top/bottom inner padding so h
 inline constexpr float eqPlotX0(RectF zone) noexcept { return zone.x + 24.0f; }
 inline constexpr float eqPlotX1(RectF zone) noexcept { return zone.x + zone.w - 24.0f; }
 inline constexpr float eqZeroY(RectF zone) noexcept { return zone.y + zone.h * 0.5f; }
+
+// The extended graph uses the available height for ±20 dB with a 12 lpx margin at both ends.
+// Keep the same transform for the curves, the handles and the inverse touch coordinates.
+inline constexpr float eqDbScale(RectF zone) noexcept
+{
+    return zone.h > kZone.h ? (zone.h - 24.0f) / 40.0f : kEqDbScale;
+}
 
 // Unclamped curve-coordinate mapping between (freqNorm [0..1] over 20 Hz–20 kHz log, totalDb) and canvas (x, y).
 void eqPos(RectF zone, float freqNorm, float totalDb, float& x, float& y) noexcept;
@@ -39,7 +47,7 @@ void eqLayoutHandles(RectF zone, const VisualModel& m, std::array<float, VisualM
 // Nearest handle index within kEqHitRadius of canvas point (x, y), or -1 on miss / outside zone margin.
 int eqHitHandle(RectF zone, const VisualModel& m, float x, float y) noexcept;
 
-// Indices into FxSlotView's 12 knob columns (0..5 = main columns, 6..11 = shiftColumns, -1 = none).
+// Indices into the normal/SHIFT rows, or allKnobs for a paged EQ. -1 means absent.
 struct EqBandColumns
 {
     int freq = -1;

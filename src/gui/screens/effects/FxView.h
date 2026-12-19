@@ -2,6 +2,7 @@
 // parameter keys and presets. The track order gives their positions in the serial signal path.
 #pragma once
 
+#include "base/DynamicEq.h"
 #include "base/FxSlot.h"
 
 #include "base/Limits.h"
@@ -90,6 +91,8 @@ struct FxSlotView
     bool bypass = false;
     // The strip's six knob keys (the synced forms while the effect's SYNC is on); empty = an empty column.
     std::array<std::string_view, base::kKnobs> columns {}, shiftColumns {};
+    int eqBand = 0;
+    std::span<const std::string_view> allKnobs {}; // paged effects in internal parameter order
     std::uint8_t shiftFine = 0; // StripSpec::shiftFine: SHIFT columns that repeat their column, turned finely
     std::array<FxOptionView, base::kKnobs> options {}; // descriptor option order (≤ 6)
     int bracketOption = -1;         // UID-828: the option bracketed to knobs (LO-FI PRE | POST), -1 = none
@@ -134,7 +137,8 @@ struct FxLiveView
 {
     bool valid = false;
     std::array<float, 2> in{}, out{}; // IN / OUT peaks since the frame before, linear, left and right
-    std::array<float, 2> telemetry{}; // telemetry(0), the most since then, and (1): GR, the duck, A/D LIMIT
+    std::array<float, base::kEffectTelemetry> telemetry{}; // standard meter pair or four EQ changes and levels
+    std::array<float, base::deq::kBins> spectrum{};
     std::uint32_t triggerMask = 0;    // bit t = track t + 1's SOURCE lamp is lit
 };
 

@@ -102,6 +102,9 @@ struct FxMeterFeed
     std::int8_t meteredSlot = -1; // the slot whose IN/OUT peaks are measured (one panel at a time), −1 = none
     float inPeak[2] {}, outPeak[2] {}; // left and right, as UiFeed::peak
     float telemetry[2]{};                        // its effect's telemetry(0), the most, and telemetry(1) (as the peaks)
+    // Signed gain changes and detector dB are instantaneous. Keep them
+    // separate from the nonnegative peak carry on telemetry[0].
+    std::array<float, base::kEffectTelemetry> dynamicEq{};
     std::array<bool, kFxSlots> running {};       // effect running (not Off, not settled-disabled)
     std::uint32_t triggerFlash = 0;              // Ducker SOURCE lamps held for 80 ms, one bit per track
     std::array<std::int8_t, kFxSlots> current{}; // current type index per slot, −1 = Off

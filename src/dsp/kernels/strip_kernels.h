@@ -97,62 +97,118 @@ struct Svf
         r1 = std::fabs(d1) < kTiny ? 0.0f : d1;
         r2 = std::fabs(d2) < kTiny ? 0.0f : d2;
     }
+    // Ramp modes process exactly kSub frames. Keep the stable pole
+    // design fixed over kSub frames and ramp only the feed-forward mix.
+    struct Mix { float m0 = 1, m1 = 0, m2 = 0; };
+    enum class Ramp { None, Bell, Full };
+
+    // Both layouts feed the same arithmetic. Interleaved keeps a block in
+    // L/R pairs across multiple passes without reassembling each sample.
+    struct Planar
+    {
+        float* left;
+        float* right;
+        base::simd::F32x2 load(int i) const noexcept { return base::simd::F32x2::set(left[i], right[i]); }
+        void store(int i, base::simd::F32x2 x) const noexcept
+        {
+            left[i] = x.lo();
+            right[i] = x.hi();
+        }
+    };
+    struct Interleaved
+    {
+        float* data;
+        base::simd::F32x2 load(int i) const noexcept { return base::simd::F32x2::load(data + 2 * i); }
+        void store(int i, base::simd::F32x2 x) const noexcept { x.store(data + 2 * i); }
+    };
+
     // Left and right in one F32x2.
-    void process(float* left, float* right, int n) noexcept
+    template <Ramp R = Ramp::None>
+    void process(float* left, float* right, int n, Mix start = {1, 0, 0}) noexcept
+    {
+        process<R>(Planar{left, right}, n, start);
+    }
+    template <Ramp R, class Stereo>
+    void process(Stereo block, int n, Mix start) noexcept
     {
         using base::simd::F32x2;
-        const Coefs<F32x2> k {F32x2::splat(a1), F32x2::splat(a2), F32x2::splat(a3), F32x2::splat(m0),
-                              F32x2::splat(m1), F32x2::splat(m2), F32x2::splat(2.0f)};
+        Coefs<F32x2> k {F32x2::splat(a1), F32x2::splat(a2), F32x2::splat(a3), F32x2::splat(m0),
+                        F32x2::splat(m1), F32x2::splat(m2)};
+        Delta<F32x2> delta{};
+        if constexpr (R != Ramp::None)
+            delta = beginRamp(k, F32x2::splat(start.m0), F32x2::splat(start.m1), F32x2::splat(start.m2));
         F32x2 c1 = F32x2::set(l1, r1), c2 = F32x2::set(l2, r2);
         for (int i = 0; i < n; ++i)
         {
-            const F32x2 y = step(k, c1, c2, F32x2::set(left[i], right[i]));
-            left[i] = y.lo();
-            right[i] = y.hi();
+            if constexpr (R != Ramp::None)
+                delta.advance<R>(k);
+            block.store(i, step<R>(k, c1, c2, block.load(i)));
         }
         keep(c1, c2);
     }
     // first, then second, over the same n frames: lanes 0 and 1 are first's left and right, lanes 2 and 3 second's,
     // which runs one frame behind (frame t − 1 of second takes frame t − 1 of first's output, made the step before).
-    static void processPair(Svf& first, Svf& second, float* left, float* right, int n) noexcept
+    template <Ramp R = Ramp::None>
+    static void processPair(Svf& first, Svf& second, float* left, float* right, int n,
+                            Mix start1 = {1, 0, 0}, Mix start2 = {1, 0, 0}) noexcept
+    {
+        processPair<R>(first, second, Planar{left, right}, n, start1, start2);
+    }
+    template <Ramp R, class Stereo>
+    static void processPair(Svf& first, Svf& second, Stereo block, int n, Mix start1, Mix start2) noexcept
     {
         using base::simd::F32x2;
         using base::simd::F32x4;
         if (n <= 0) // nothing to filter: the states are still flushed, as each one's own call does
         {
-            first.process(left, right, 0);
-            second.process(left, right, 0);
+            first.process<Ramp::None>(block, 0, {});
+            second.process<Ramp::None>(block, 0, {});
             return;
         }
         const auto both = [&](float Svf::* m) noexcept
         {
-            return F32x4::set(first.*m, first.*m, second.*m, second.*m);
+            return join(F32x2::splat(first.*m), F32x2::splat(second.*m));
         };
-        const Coefs<F32x4> k {both(&Svf::a1), both(&Svf::a2), both(&Svf::a3), both(&Svf::m0),
-                              both(&Svf::m1), both(&Svf::m2), F32x4::splat(2.0f)};
+        Coefs<F32x4> k {both(&Svf::a1), both(&Svf::a2), both(&Svf::a3), both(&Svf::m0),
+                        both(&Svf::m1), both(&Svf::m2)};
+        Delta<F32x4> delta{};
+        if constexpr (R != Ramp::None)
+        {
+            const auto starts = [&](float Mix::* m) { return join(F32x2::splat(start1.*m), F32x2::splat(start2.*m)); };
+            delta = beginRamp(k, starts(&Mix::m0), starts(&Mix::m1), starts(&Mix::m2));
+            // The pipelined second filter is one sample behind the first.
+            k.m1 = join(lowHalf(k.m1 + delta.m1), highHalf(k.m1));
+            if constexpr (R == Ramp::Full)
+            {
+                k.m0 = join(lowHalf(k.m0 + delta.m0), highHalf(k.m0));
+                k.m2 = join(lowHalf(k.m2 + delta.m2), highHalf(k.m2));
+            }
+        }
         const Coefs<F32x2> k1 {lowHalf(k.a1), lowHalf(k.a2), lowHalf(k.a3), lowHalf(k.m0),
-                               lowHalf(k.m1), lowHalf(k.m2), lowHalf(k.two)};
-        const Coefs<F32x2> k2 {highHalf(k.a1), highHalf(k.a2), highHalf(k.a3), highHalf(k.m0),
-                               highHalf(k.m1), highHalf(k.m2), highHalf(k.two)};
+                               lowHalf(k.m1), lowHalf(k.m2)};
+
         F32x2 p1 = F32x2::set(first.l1, first.r1), p2 = F32x2::set(first.l2, first.r2);
         F32x2 q1 = F32x2::set(second.l1, second.r1), q2 = F32x2::set(second.l2, second.r2);
-        F32x2 between = step(k1, p1, p2, F32x2::set(left[0], right[0])); // first's frame 0
+        F32x2 between = step<R>(k1, p1, p2, block.load(0)); // first's frame 0
         F32x4 c1 = join(p1, q1), c2 = join(p2, q2);
         for (int t = 1; t < n; ++t)
         {
-            const F32x4 y = step(k, c1, c2, join(F32x2::set(left[t], right[t]), between));
+            if constexpr (R != Ramp::None)
+                delta.advance<R>(k);
+            const F32x4 y = step<R>(k, c1, c2, join(block.load(t), between));
             between = lowHalf(y);
-            const F32x2 out = highHalf(y);
-            left[t - 1] = out.lo();
-            right[t - 1] = out.hi();
+            block.store(t - 1, highHalf(y));
         }
         p1 = lowHalf(c1);
         p2 = lowHalf(c2);
         q1 = highHalf(c1);
         q2 = highHalf(c2);
-        const F32x2 out = step(k2, q1, q2, between); // second's last frame
-        left[n - 1] = out.lo();
-        right[n - 1] = out.hi();
+        if constexpr (R != Ramp::None)
+            delta.advance<R>(k);
+        const Coefs<F32x2> k2 {highHalf(k.a1), highHalf(k.a2), highHalf(k.a3), highHalf(k.m0),
+                               highHalf(k.m1), highHalf(k.m2)};
+        const F32x2 out = step<R>(k2, q1, q2, between); // second's last frame
+        block.store(n - 1, out);
         first.keep(p1, p2);
         second.keep(q1, q2);
     }
@@ -174,7 +230,18 @@ struct Svf
     {
         f = std::min(std::max(f, 10.0), 0.45 * fs);
         const double a = std::pow(10.0, gainDb / 40.0), t = std::tan(3.14159265358979323846 * f / fs);
-        double g = t, k = 1.0 / q, mm0 = 1.0, mm1 = 0.0, mm2 = 0.0;
+        designWarped(s, t, q, a);
+    }
+    // A moving-gain EQ can reuse the prewarped frequency while gain changes.
+    void designWarped(Shape s, double t, double q, double a) noexcept
+    {
+        designDamped(s, t, q, a, 1.0 / q);
+    }
+    // Shelves can reuse damping (1/Q) through gain changes. A bell
+    // recalculates it below because its damping also depends on gain.
+    void designDamped(Shape s, double t, double q, double a, double k) noexcept
+    {
+        double g = t, mm0 = 1.0, mm1 = 0.0, mm2 = 0.0;
         switch (s)
         {
         case Bell:
@@ -212,24 +279,52 @@ struct Svf
 private:
     template <typename V> struct Coefs
     {
-        V a1, a2, a3, m0, m1, m2, two;
+        V a1, a2, a3, m0, m1, m2;
     };
+    template <typename V> struct Delta
+    {
+        V m0, m1, m2;
+        template <Ramp R> APP_ALWAYS_INLINE void advance(Coefs<V>& k) const noexcept
+        {
+            k.m1 = k.m1 + m1;
+            if constexpr (R == Ramp::Full)
+            {
+                k.m0 = k.m0 + m0;
+                k.m2 = k.m2 + m2;
+            }
+        }
+    };
+    template <typename V>
+    static APP_ALWAYS_INLINE Delta<V> beginRamp(Coefs<V>& k, V m0, V m1, V m2) noexcept
+    {
+        constexpr float scale = 1.0f / kSub;
+        Delta<V> delta{(k.m0 - m0) * scale, (k.m1 - m1) * scale, (k.m2 - m2) * scale};
+        k.m0 = m0;
+        k.m1 = m1;
+        k.m2 = m2;
+        return delta;
+    }
     // One frame, lane by lane the reference's operations in its order; c1 and c2 are the states.
-    template <typename V> static APP_ALWAYS_INLINE V step(const Coefs<V>& k, V& c1, V& c2, V x) noexcept
+    template <Ramp R, typename V> static APP_ALWAYS_INLINE V step(const Coefs<V>& k, V& c1, V& c2, V x) noexcept
     {
         const V v3 = x - c2;
         const V v1 = k.a1 * c1 + k.a2 * v3;
         const V v2 = c2 + k.a2 * c1 + k.a3 * v3;
-        c1 = k.two * v1 - c1;
-        c2 = k.two * v2 - c2;
+        c1 = (v1 + v1) - c1;
+        c2 = (v2 + v2) - c2;
+        if constexpr (R == Ramp::Bell)
+            return x + k.m1 * v1;
         return k.m0 * x + k.m1 * v1 + k.m2 * v2;
     }
     void keep(base::simd::F32x2 c1, base::simd::F32x2 c2) noexcept // the states back, flushed as the reference does
     {
-        l1 = std::fabs(c1.lo()) < kTiny ? 0.0f : c1.lo();
-        l2 = std::fabs(c2.lo()) < kTiny ? 0.0f : c2.lo();
-        r1 = std::fabs(c1.hi()) < kTiny ? 0.0f : c1.hi();
-        r2 = std::fabs(c2.hi()) < kTiny ? 0.0f : c2.hi();
+        const auto tiny = base::simd::F32x2::splat(kTiny);
+        c1 = zeroBelow(c1, tiny);
+        c2 = zeroBelow(c2, tiny);
+        l1 = c1.lo();
+        r1 = c1.hi();
+        l2 = c2.lo();
+        r2 = c2.hi();
     }
 };
 
