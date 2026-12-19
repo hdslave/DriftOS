@@ -1,3 +1,4 @@
+#include "base/os/Fpu.h"
 #include "base/simd/F32x4.h"
 
 #include <catch_amalgamated.hpp>
@@ -49,6 +50,56 @@ TEST_CASE("F32x4: horizontal sum has a fixed order")
 {
     const float v[4] = {1e8f, 1.0f, -1e8f, 1.0f};
     REQUIRE(horizontalSum(F32x4::load(v)) == (1e8f + 1.0f) + (-1e8f + 1.0f));
+}
+
+TEST_CASE("F32x4: storeSum stores horizontalSum's bits")
+{
+    // Lanes whose sum depends on the order, signed zeros (+0 + −0 = +0, −0 + −0 = −0) and random magnitudes.
+    const float cases[][4] = {{1e8f, 1.0f, -1e8f, 1.0f}, {1.0f, 1e8f, 1.0f, -1e8f}, {-0.0f, -0.0f, -0.0f, -0.0f},
+                              {-0.0f, 0.0f, -0.0f, -0.0f}, {0.1f, 0.2f, 0.3f, -0.6f}};
+    int bad = 0;
+    const auto check = [&bad](const float* v) {
+        float got = 1.0f;
+        storeSum(&got, F32x4::load(v));
+        bad += std::bit_cast<std::uint32_t>(got) != std::bit_cast<std::uint32_t>(horizontalSum(F32x4::load(v)));
+    };
+    for (const auto& c : cases)
+        check(c);
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-1.0f, 1.0f);
+    for (int i = 0; i < 10000; ++i)
+    {
+        float v[4];
+        for (float& x : v)
+            x = std::ldexp(u(rng), static_cast<int>(rng() % 41) - 20);
+        check(v);
+    }
+    CHECK(bad == 0);
+}
+
+TEST_CASE("F32x4: with flush-to-zero set, storeSum stores horizontalSum's bits for denormals and writes one float")
+{
+    // ARMv7 NEON (storeSum) always flushes denormals; VFP (horizontalSum's scalar adds) only with FPSCR.FZ set, as on
+    // every DSP thread. Denormal lanes, and normal lanes whose sum is denormal; the float after dst stays untouched.
+    const base::os::ScopedDenormalsOff ftz;
+    const float tiny = std::ldexp(1.0f, -140), small = std::ldexp(1.0f, -125);
+    const float cases[][4] = {{tiny, tiny, tiny, tiny},         {-tiny, 0.0f, tiny, 1.0f},
+                              {small, -0.75f * small, 0.0f, 0.0f}, {1e-38f, -0.99e-38f, 0.0f, 0.0f},
+                              {-tiny, -tiny, -0.0f, -0.0f},     {small, small * 0.5f, -small, tiny}};
+    int bad = 0;
+    for (const auto& c : cases)
+    {
+        // Read at run time: the compiler would fold constant lanes in the default mode, without flushing.
+        float v[4];
+        const volatile float* cv = c;
+        for (int i = 0; i < 4; ++i)
+            v[i] = cv[i];
+        float dst[2] = {1.0f, 7.0f};
+        storeSum(dst, F32x4::load(v));
+        bad += std::bit_cast<std::uint32_t>(dst[0]) != std::bit_cast<std::uint32_t>(horizontalSum(F32x4::load(v)));
+        bad += std::bit_cast<std::uint32_t>(dst[1]) != std::bit_cast<std::uint32_t>(7.0f);
+    }
+    CHECK(bad == 0);
 }
 
 TEST_CASE("F32x4: clamp and splat")

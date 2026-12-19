@@ -171,6 +171,27 @@ TEST_CASE("device inputs reach the 44.1 kHz engine converted, and the FIFO never
     CHECK(conv.addedInputLatency() < 128);
 }
 
+TEST_CASE("the input converter never takes more device frames than the output converter gives back", "[audio][rate]")
+{
+    // Before: both steps were rounded to 32.32 on their own; at 96 and 192 kHz their product was 1 + 2·10⁻¹⁰, and the
+    // input FIFO ran dry after about 5.5 days (then a zero frame every 7–12 hours).
+    const double rate = GENERATE(32000.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0);
+    CAPTURE(rate);
+    SineEngine engine(1000.0);
+    audio::MasterRateConverter conv(engine);
+    hal::AudioFormat f;
+    f.rate = rate;
+    f.periodFrames = 256;
+    f.inputChannels = 2;
+    f.outputChannels = 2;
+    conv.prepare(f);
+    // inverseStep's own test checks the exact 32.32 product (asrc: inverseStep is the largest step …). outputStep() is
+    // the unrounded ratio, so the product of the two doubles may land on either side of 1 by up to 2⁻³³ (48 kHz:
+    // above).
+    CHECK(conv.inputStep() == dsp::Asrc::inverseStep(conv.outputStep()));
+    CHECK(std::fabs(conv.inputStep() * conv.outputStep() - 1.0) < 1e-9);
+}
+
 TEST_CASE("cheaper qualities still convert (LOW CPU, STANDARD)", "[audio][rate]")
 {
     const auto q = GENERATE(dsp::AsrcQuality::LowCpu, dsp::AsrcQuality::Standard);
@@ -183,4 +204,75 @@ TEST_CASE("cheaper qualities still convert (LOW CPU, STANDARD)", "[audio][rate]"
     const double db = thdn(r.out, 2.0 * kPi * 1000.0 / 48000.0, 480);
     CAPTURE(db);
     CHECK(db < (q == dsp::AsrcQuality::LowCpu ? -40.0 : -84.0));
+}
+
+TEST_CASE("the master queue and converter delay reach the clock in engine frames", "[audio][rate]")
+{
+    SineEngine engine(0.0);
+    audio::MasterRateConverter conv(engine);
+    const double rate = GENERATE(48000.0, 88200.0, 96000.0);
+    hal::AudioFormat f;
+    f.rate = rate;
+    conv.prepare(f);
+    CHECK(conv.engineOutputLatency(0) == 0);
+    CHECK(conv.engineOutputLatency(-1) == 0);
+    CHECK(conv.engineOutputLatency(768) == std::lround((768 + conv.addedOutputLatency()) * 44100.0 / rate));
+}
+
+TEST_CASE("a converted master timestamps split chunks and delivers each recovery exactly once", "[audio][rate]")
+{
+    struct ClockSink final : hal::AudioCallback
+    {
+        void prepare(const hal::AudioFormat&) override {}
+        void process(const hal::AudioIO& io) noexcept override
+        {
+            if (calls < 8)
+            {
+                wake[calls] = io.wakeNs;
+                reset[calls] = io.discontinuity;
+                healthy[calls] = io.filterTransportHealthy;
+            }
+            ++calls;
+        }
+        int calls = 0;
+        std::int64_t wake[8] {};
+        bool reset[8] {};
+        bool healthy[8] {};
+    } sink;
+    audio::MasterRateConverter::Options options;
+    options.maxChunkFrames = 48;
+    audio::MasterRateConverter conv(sink, options);
+    hal::AudioFormat f;
+    f.rate = 96000.0;
+    f.inputChannels = f.outputChannels = 0;
+    conv.prepare(f);
+    hal::AudioIO io;
+    io.frames = 143;
+    io.filterTransportHealthy = false;
+    io.wakeNs = 1'000'000'000;
+    io.discontinuity = true;
+    conv.process(io);
+    REQUIRE(sink.calls == 3);
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK(sink.wake[i] == io.wakeNs + 500'000 * i);
+        CHECK(sink.reset[i] == (i == 0));
+        CHECK_FALSE(sink.healthy[i]);
+    }
+    // The converter already holds enough look-ahead for this device frame.
+    io.frames = 1;
+    conv.process(io);
+    REQUIRE(sink.calls == 3);
+    io.frames = 96;
+    io.discontinuity = false;
+    io.filterTransportHealthy = true;
+    io.wakeNs = 0; // synthetic time
+    conv.process(io);
+    REQUIRE(sink.calls == 5);
+    CHECK(sink.reset[3]);
+    CHECK_FALSE(sink.reset[4]);
+    CHECK(sink.healthy[3]);
+    CHECK(sink.healthy[4]);
+    CHECK(sink.wake[3] == 0);
+    CHECK(sink.wake[4] == 0);
 }
