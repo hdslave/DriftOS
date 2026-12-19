@@ -321,6 +321,24 @@ TEST_CASE("popup stack: toasts never block input and hide after 2 s; progress sh
     CHECK_FALSE(cancelled);
 }
 
+TEST_CASE("popup stack: background project jobs block repeat input without a false percentage", "[gui][popup]")
+{
+    Harness h;
+    auto* progress = h.shell->showProgress({"SAVING PACKAGE", "Live Set", false, {}});
+    REQUIRE(progress != nullptr);
+    progress->setIndeterminate();
+    h.frame(400);
+    CHECK(h.drewText("SAVING PACKAGE"));
+    CHECK(h.drewText("Live Set"));
+    CHECK_FALSE(h.drewText("0 %"));
+    h.press(Control::Back);
+    h.press(Control::SelectorPush);
+    REQUIRE(h.shell->popupDepth() == 1);
+    progress->done();
+    h.frame();
+    CHECK_FALSE(h.shell->popupOpen());
+}
+
 TEST_CASE("popup stack: blocking progress holds navigation and step keys",
           "[gui][shell][popup]")
 {
