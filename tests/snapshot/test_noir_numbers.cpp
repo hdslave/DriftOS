@@ -168,10 +168,14 @@ TEST_CASE("NOIR numbers: a burst shares one glide and only new digits move", "[s
         // A new field must not inherit the timing of the value that previously occupied it.
         number.reset();
         REQUIRE(draw(500, "10").size() == 1);
-        REQUIRE(draw(510, "11").size() == 2);
+        const auto firstEntry = draw(510, "11");
+        REQUIRE(firstEntry.size() == 2);
+        const auto firstY = firstEntry[1].rect.y;
         number.reset();
         REQUIRE(draw(520, "20").size() == 1);
-        REQUIRE(draw(530, "21").size() == 2);
+        const auto newEntry = draw(530, "21");
+        REQUIRE(newEntry.size() == 2);
+        CHECK(newEntry[1].rect.y == firstY);
         CHECK(number.dirty());
     }
 }
