@@ -304,6 +304,7 @@ void Mixer::updateGates(int frame) noexcept
     // A track whose MUTE MODE is STOP STEPS keeps sounding when muted / unsoloed (its ringing notes, live hits) and the
     // router skips its sequencer steps instead (the track's own and the pattern's mutes, solo — not a step's MUTE lock,
     // which still silences its own step). The other tracks (STOP SOUND) are gated here.
+    stepAllowed_ = static_cast<std::uint16_t>(~patternMute_ & soloMask);
     stepMuted_ = static_cast<std::uint16_t>(steps & ~(~baseMute & soloMask));
     const auto audible = static_cast<std::uint16_t>((~mute & soloMask & ~steps) | (~lockMute & steps));
     std::uint32_t changed = static_cast<std::uint16_t>(audible ^ audible_);
@@ -384,8 +385,19 @@ void Mixer::exchangeTracks(int scene, int a, int b, bool live) noexcept
     patternMute_ = exchangeBits(patternMute_, a, b); // the new image's masks (the switcher sends them as they are)
     patternSolo_ = exchangeBits(patternSolo_, a, b);
     hardCut_ = exchangeBits(hardCut_, a, b);
+    stepAllowed_ = exchangeBits(stepAllowed_, a, b);
     stepMuted_ = exchangeBits(stepMuted_, a, b);
     stripOut_ = exchangeBits(stripOut_, a, b);
+}
+
+bool Mixer::stepAudible(int track, int muteLock) const noexcept
+{
+    if (track < 0 || track >= kTracks || !(stepAllowed_ & (1u << track)) || stepsMuted(track))
+        return false;
+    const auto& lock = locks_[static_cast<std::size_t>(track)];
+    if (muteLock >= 0)
+        return muteLock == 0;
+    return (lock.hold & 8u) ? ! lock.mute : ! strip(scene_, track).mute;
 }
 
 void Mixer::setPatternMuteSolo(std::uint16_t mute, std::uint16_t solo, int frame) noexcept

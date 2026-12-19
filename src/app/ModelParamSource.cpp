@@ -94,6 +94,8 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
     const auto& project = bus_.project();
     const auto target = scopeOf(*p, scope);
     const auto v = params::get(project, p->id, target).value_or(p->defaultValue);
+    if (p->id == params::ParamId::SeqGenRoll && v == 0.0)
+        return static_cast<float>(params::get(project, params::ParamId::SeqGenBurst, target).value_or(0.0));
     if (project.midi.output.programPerPattern || (scope >> 8) != 0)
         if (const auto member = programMember(p->id))
             if (const auto pattern = programPattern(scope, pattern_); pattern.valid())
@@ -132,6 +134,16 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         return;
     }
     const auto& project = bus_.project();
+    // Keep old projects sounding as saved up to the first edit of FUNKY ROLL.
+    if (p->id == params::ParamId::SeqGenRoll &&
+        params::get(project, params::ParamId::SeqGenBurst, s).value_or(0.0) > 0.0)
+    {
+        auto change = std::make_unique<edit::CommandGroup>("FUNKY ROLL");
+        change->add(std::make_unique<edit::SetParam>(params::ParamId::SeqGenBurst, s, 0.0, edit::Coalesce::No));
+        change->add(std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No));
+        bus_.execute(std::move(change));
+        return;
+    }
     const auto now = params::get(project, p->id, s);
     if (project.midi.output.programPerPattern || (scope >> 8) != 0)
         if (const auto member = programMember(p->id))
@@ -354,7 +366,8 @@ void ModelParamSource::setLockEnds(std::string_view key, std::uint16_t scope, ba
             continue;
         const edit::StepAt at {s.scene, base::PatternIndex {*pattern_ & (base::kPatterns - 1)}, s.track, step - 1};
         edits.push_back(std::make_unique<edit::SetStepLock>(
-            at, *p->lockSlot, edit::SetStepLock::Lock {l->value, model::lockend::change(mode)}, edit::Coalesce::No));
+            at, *p->lockSlot, edit::SetStepLock::Lock {l->value, model::lockend::change(mode), l->rollShape},
+            edit::Coalesce::No));
     }
     bus_.execute(edit::asOne(std::move(edits))); // one undo step for the tap
 }

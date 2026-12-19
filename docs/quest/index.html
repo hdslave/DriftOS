@@ -491,6 +491,18 @@ footer p + p{margin-top:8px}
 .live-water .sheet .pool{display:none}
 .water.gl{--pools:radial-gradient(92vw 90vh at 96% 76%,#000,transparent 76%),radial-gradient(70vw 64vh at -4% 102%,rgba(0,0,0,.9),transparent 72%),radial-gradient(62vw 50vh at 102% -2%,rgba(0,0,0,.75),transparent 72%),linear-gradient(rgba(0,0,0,.3),rgba(0,0,0,.3))}
 /* GENERATE, in depth: a live panel that runs the generator, then cards with small animated rows */
+.kit-lab{display:grid;grid-template-columns:minmax(0,.83fr) minmax(0,1.4fr);align-items:center;gap:24px;margin-top:22px;background:#10161a;border-radius:18px;padding:clamp(16px,2.5vw,30px);color:#eef3f5}
+.kit-intro>span{font-size:13px;letter-spacing:.14em;color:#80ceff;font-weight:700}
+.kit-intro h4{font-size:32px;margin:6px 0 10px;color:#fff}
+.kit-intro p,.kit-help p{line-height:1.5;font-size:17px;margin:10px 0}
+.kit-intro .note{color:#b7c8d3;font-size:15px}
+.kit-lab img,.kit-help img{display:block;width:100%;height:auto;border-radius:8px}
+.kit-lab a.kit-launch{display:inline-block;margin:8px 0;padding:11px 16px;border-radius:6px;background:#77dcd2;color:#081616;font-weight:700;text-decoration:none}
+.kit-launch:hover{filter:brightness(1.12)}
+.kit-help{margin:16px 0 28px;padding:12px 0}
+.kit-help summary{cursor:pointer;font-size:20px;font-weight:700}
+.kit-help img{max-width:800px;margin-top:20px}
+@media(max-width:760px){.kit-lab{grid-template-columns:1fr}}
 .genlab{margin-top:22px;padding:clamp(12px,2.2vw,22px);border-radius:clamp(16px,2.6vw,28px);border:1px solid transparent;
   background:linear-gradient(180deg,#082a35,#020d11) padding-box,var(--steel) border-box;box-shadow:0 30px 70px -40px rgba(70,200,240,.8)}
 .gl-top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
@@ -507,6 +519,8 @@ footer p + p{margin-top:8px}
 .gl-wheel canvas{display:block;width:100%;height:auto;aspect-ratio:1;touch-action:pan-y;cursor:grab}
 .gl-ctls{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;align-content:start}
 .gl-ctl{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 8px;min-width:0}
+#gl-variation{margin:12px 0 8px;padding:10px 14px;background:#03161c;border-left:4px solid currentColor;color:var(--lime);font-size:14px;line-height:1.5}
+#gl-variation[data-moving="true"]{color:#ffbc55}
 .gl-k{font:400 10px var(--label);letter-spacing:.14em;color:var(--muted);text-transform:uppercase}
 .gl-ctl output{font:400 11px var(--label);color:#fff;font-variant-numeric:tabular-nums}
 .gl-ctl input[type=range]{grid-column:1/-1;width:100%;margin:2px 0 0;accent-color:var(--aqua);height:22px}
@@ -517,12 +531,13 @@ footer p + p{margin-top:8px}
 .gl-seg > div{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;padding:4px;border-radius:12px;background:#03161c;border:1px solid var(--line)}
 .gl-seg button{all:unset;cursor:pointer;text-align:center;padding:8px 2px 7px;border-radius:8px;font:400 10px var(--label);letter-spacing:.1em;color:var(--muted);transition:background .2s,color .2s}
 .gl-seg button[aria-pressed="true"]{background:var(--aqua);color:#04161c}
+.gl-seg button:disabled{cursor:default;opacity:.4}
 .gl-seg button:focus-visible{outline:2px solid var(--lime);outline-offset:1px}
 .gl-seg.gl-half{grid-column:auto}
 .gl-jacks button[aria-pressed="true"],.gl-half button[aria-pressed="true"]{background:var(--iris)}
 .gl-sep{grid-column:1/-1;margin-top:6px;padding-top:8px;border-top:1px dashed var(--line)}
 .gl-sep .lab{font-size:10px;color:var(--iris)}
-#gl-woggle,#gl-smooth,#gl-disturb,#gl-burst,#gl-drift{accent-color:var(--iris)}
+#gl-woggle,#gl-smooth,#gl-disturb,#gl-roll,#gl-drift{accent-color:var(--iris)}
 .gl-scope{position:relative;margin-top:16px;border-radius:14px;border:1px solid var(--line);background:rgba(1,8,11,.75);overflow:hidden}
 .gl-scope canvas{display:block;width:100%;height:auto;aspect-ratio:1000/150}
 .gl-legend{position:absolute;left:12px;top:9px;display:flex;gap:14px;font:400 9.5px var(--label);letter-spacing:.12em}
@@ -889,6 +904,28 @@ footer p + p{margin-top:8px}
   </figure>
 
   <h3 class="sub" id="generate">GENERATE, in depth</h3>
+  <div class="kit-lab">
+    <div class="kit-intro">
+      <span>ON MAIN &nbsp; / &nbsp; GENERATE</span>
+      <h4>Play the kit</h4>
+      <p>Put BEMBE on a conga. Make it answer a rim, mute the rim and listen to what changes. Try all 14 Zularic rhythms, four parts and Funky Roll.</p>
+      <a class="kit-launch" href="generator.html">Open the eight-track lab &nbsp; ↗</a>
+      <p class="note">A browser instrument with synthesized drums. The sampler runs its own engine.</p>
+    </div>
+    <a href="generator.html" aria-label="Open the playable GENERATE lab"><img loading="lazy" src="img/generate-perform.png" width="800" height="480" alt="DriftOS Classic GENERATE screen with BEMBE on the wheel and the activity and pocket pad"></a>
+  </div>
+  <details class="kit-help"><summary>Using PERFORM on the SP-16</summary>
+    <p><b>Find every Zularic rhythm.</b> Tap <kbd>LIBRARY</kbd> beside the wheel, even with KIT or Woggle open. All fourteen named rhythms, EUCLID and RANDOM live here. Linking a named rhythm keeps your choice. Try a conga on BEMBE and switch from BODY to HALF. Seven hits become four. BEMBE and FUME-FUME use twelve pulses. On a 16-step loop the first four pulses play again before the loop resets. <kbd>USE ROLE BEAT</kbd> returns to the kit suggestion.</p>
+    <p><b>Play the knobs.</b> Tap <kbd>PERFORM</kbd>. The six knobs are CELL, FUNKY ROLL, ACTIVITY, POCKET, WOGGLE and RATE. SHIFT gives ROTATE, MAX COUNT, RESPONSE, DRIFT, SEED and CLOCK. <kbd>EDITOR</kbd> returns to the full wheel, patch, scope, PLAY, GATE and ADD.</p>
+    <p><b>Keep the pocket.</b> In PART, start at 50% activity and 0 ms. Drag left to push or right to lay back. Move up to add quieter hits and down to thin the pattern. Tap a bottom step to pin a hit, tap again for a rest, then tap to let the generator decide. These overrides repeat every 16 track steps. A written count still wins.</p>
+    <p><b>Know what moves.</b> <kbd>FIXED</kbd> repeats the generated figure and stops it reacting. <kbd>REACT</kbd> keeps the figure and lets linked parts listen. <kbd>EVOLVE</kbd> also runs the four-bar phrase and structural Woggle patch. Track chance, step locks and conditions still apply. Read HITS REPEAT or HITS CAN CHANGE above the wheel. Timing, velocity and roll counts can vary in all three modes.</p>
+    <p><b>Play call and response.</b> Leave GENERATE off on a programmed rim track. On the conga, tap <kbd>LISTEN</kbd>, pick that track and choose ANSWER. Mute the rim or lower its chance. WITH reinforces a hit, ANSWER uses the next clear subdivision, AVOID leaves its place empty and AUTO returns to the kit. Turn SHIFT + knob 3 to reduce the influence.</p>
+    <p><b>Read the kit.</b> In PERFORM, <kbd>KIT</kbd> has two banks of eight. SOURCE shows the first 16 steps before chance. LAST BAR marks positions the sequencer played, folded to 16 columns. Tap M to mute, a name to select, or the right edge to change track chance. A grid tap edits a programmed step or cycles a generator pin.</p>
+    <p><b>Shape a phrase.</b> In <kbd>PHRASE</kbd>, select a bar and choose BODY, ANSWER, BREAK or FILL. Try BODY, BODY, ANSWER, FILL. Editing a shape switches on EVOLVE. BALANCE changes density and roll intensity on the selected generator. In PATCH drag the HITS, ROTATE, SLIDE and ACCENT depths. Tap the first three labels to switch the connection.</p>
+    <p><b>Perform and return.</b> Start playback. In <kbd>JAM</kbd>, hold a pad or use LATCH. Strip Back thins the kit, Lay Back delays generated notes, Trade Hits answers programmed snare and kick parts, and Turnaround leans into beat one. The strip adds temporary rolls. <kbd>FILL</kbd> queues one bar. <kbd>CATCH BAR</kbd> loops the last completed bar of sequencer onsets, including chance results, timing and roll counts. Sounds, locks and mutes remain live. RELEASE returns to the running pattern. Stop or change pattern to clear the hold. This is temporary and does not sample the audio.</p>
+    <img loading="lazy" src="img/generate-library.png" width="800" height="480" alt="All fourteen named rhythms and both algorithmic generators available while KIT is linked">
+  </details>
+  <h4 class="sub">Single-track editor</h4>
   <p class="sub-lead">Stock has no rhythm generator. GENERATE builds a rhythm for one track from three layers: a cell that says where the hits fall, a part that picks a version of it, and a clock that keeps moving it. A route then decides how that rhythm meets the steps you programmed. It all plays live, so your pattern only changes when you tap WRITE STEPS.</p>
 
   <figure class="genlab" id="genlab" aria-labelledby="genlab-cap">
@@ -907,11 +944,13 @@ footer p + p{margin-top:8px}
         <div class="gl-seg" role="group" aria-label="PART" id="gl-part"><span class="gl-k">PART</span><div><button type="button" data-v="0" aria-pressed="true">BODY</button><button type="button" data-v="1" aria-pressed="false">ECHO</button><button type="button" data-v="2" aria-pressed="false">GHOST</button><button type="button" data-v="3" aria-pressed="false">HALF</button></div></div>
         <div class="gl-seg" role="group" aria-label="ROUTE" id="gl-route"><span class="gl-k">ROUTE</span><div><button type="button" data-v="0" aria-pressed="true">PLAY</button><button type="button" data-v="1" aria-pressed="false">GATE</button><button type="button" data-v="2" aria-pressed="false">ADD</button></div></div>
         <div class="gl-sep"><span class="lab">Woggle clock mod</span></div>
+        <div class="gl-seg gl-half" role="group" aria-label="Woggle mode" id="gl-mode"><span class="gl-k">MODE</span><div><button type="button" data-v="0" aria-pressed="true">PATCH</button><button type="button" data-v="1" aria-pressed="false">GROOVE</button></div></div>
+        <div class="gl-seg gl-half" role="group" aria-label="Clock" id="gl-clock"><span class="gl-k">CLOCK</span><div><button type="button" data-v="0" aria-pressed="true">SYNC</button><button type="button" data-v="1" aria-pressed="false">FREE</button></div></div>
         <label class="gl-ctl"><span class="gl-k">WOGGLE</span><output id="gl-woggle-v">0</output><input type="range" id="gl-woggle" min="0" max="100" value="0"></label>
-        <label class="gl-ctl gl-sel"><span class="gl-k">RATE</span><select id="gl-rate"><option value="0">1/16</option><option value="1">1/8</option><option value="2">1/4</option><option value="3" selected>1 BAR</option><option value="4">2 BARS</option><option value="5">4 BARS</option></select></label>
+        <div class="gl-ctl gl-sel"><label for="gl-rate" class="gl-k" id="gl-rate-label">RATE</label><select id="gl-rate"><option value="0">1/16</option><option value="1">1/8</option><option value="2">1/4</option><option value="3" selected>1 BAR</option><option value="4">2 BARS</option><option value="5">4 BARS</option></select><select id="gl-free" hidden></select></div>
         <label class="gl-ctl"><span class="gl-k">SMOOTH</span><output id="gl-smooth-v">35</output><input type="range" id="gl-smooth" min="0" max="100" value="35"></label>
         <label class="gl-ctl"><span class="gl-k">DISTURB</span><output id="gl-disturb-v">30</output><input type="range" id="gl-disturb" min="0" max="100" value="30"></label>
-        <label class="gl-ctl"><span class="gl-k">BURST</span><output id="gl-burst-v">0</output><input type="range" id="gl-burst" min="0" max="100" value="0"></label>
+        <label class="gl-ctl"><span class="gl-k">FUNKY ROLL</span><output id="gl-roll-v">0</output><input type="range" id="gl-roll" min="0" max="100" value="0"></label>
         <label class="gl-ctl"><span class="gl-k">DRIFT</span><output id="gl-drift-v">0</output><input type="range" id="gl-drift" min="0" max="100" value="0"></label>
         <label class="gl-ctl gl-sel"><span class="gl-k">SEED</span><select id="gl-seed"><option value="0">LINK</option><option value="1">01</option><option value="2">02</option><option value="3">03</option><option value="4">04</option><option value="5">05</option><option value="6">06</option><option value="7">07</option><option value="8">08</option><option value="9">09</option><option value="10">10</option><option value="11">11</option><option value="12">12</option><option value="13">13</option><option value="14">14</option><option value="15">15</option><option value="16">16</option></select></label>
         <div class="gl-seg gl-jacks" role="group" aria-label="WOGGLE patched to" id="gl-dest"><span class="gl-k">PATCH TO</span><div><button type="button" data-v="1" aria-pressed="true">HITS</button><button type="button" data-v="2" aria-pressed="true">ROTATE</button><button type="button" data-v="4" aria-pressed="false">SLIDE</button></div></div>
@@ -919,10 +958,11 @@ footer p + p{margin-top:8px}
         <div class="gl-seg gl-half" role="group" aria-label="SLIDE" id="gl-slide"><span class="gl-k">SLIDE</span><div><button type="button" data-v="0" aria-pressed="true">GRID</button><button type="button" data-v="1" aria-pressed="false">FREE</button></div></div>
       </div>
     </div>
+    <div class="gl-k" id="gl-variation" role="status"></div>
     <div class="gl-scope"><canvas id="gl-scope" width="1000" height="150" role="img" aria-label="The Woggle clock: the stepped random value and the smoothed value that moves the cell, over 32 steps."></canvas>
       <span class="gl-legend"><b class="st">STEPPED</b><b class="wg">WOGGLED</b></span></div>
     <div class="gl-strip" id="gl-strip" role="group" aria-label="Sixteen programmed steps. Tap a step to add or remove it."></div>
-    <figcaption id="genlab-cap"><span class="lab">Try it here</span>This panel runs DriftOS's own GENERATE arithmetic in your browser. With the same settings on a one-bar pattern and SEED 1 to 16, it lands the same hits, velocities, repeats and timing as DriftOS does from PLAY. It was checked step by step against DriftOS's C++ code. It makes no sound. The strip is one bar of programmed steps: tap a step to add or remove it; programmed steps play at velocity 100 here. Bars show what plays and their height shows velocity; a bar off its step plays early or late. The small ticks are BURST repeats.</figcaption>
+    <figcaption id="genlab-cap"><span class="lab">Try it here</span>This silent preview runs a one-bar pattern at 120 BPM. Use SEED 1–16 to repeat a take from PLAY. Try SON and GROOVE with WOGGLE at 45 and RATE at 1/4. The strip is one bar of programmed steps: tap a step to add or remove it; programmed steps play at velocity 100 here. Bars show what plays and their height shows velocity; a bar off its step plays early or late. The small ticks mark rolls.</figcaption>
   </figure>
 
   <div class="gen-grid">
@@ -934,7 +974,7 @@ footer p + p{margin-top:8px}
     <div class="gen-card">
       <span class="lab">2 · ZULARIC</span>
       <h4>Fourteen rhythms, or RANDOM</h4>
-      <p>Traditional timelines: SON, RUMBA, BOSSA, GAHU, SHIKO, SOUKOUS, and the 12-step bells BEMBE and FUME-FUME. Then dance figures: TRESILLO, CINQUILLO, FOUR FLOOR, BACKBEAT, OFFBEAT and 3-3-3-3-4. A rhythm keeps its own steps, so HITS and LENGTH leave it alone; ROTATE and Woggle only turn it. RANDOM gives every step a chance of HITS in LENGTH, drawn again on every pass, and its wheel shows those odds.</p>
+      <p>Traditional timelines: SON, RUMBA, BOSSA, GAHU, SHIKO, SOUKOUS, and the 12-step bells BEMBE and FUME-FUME. Then dance figures: TRESILLO, CINQUILLO, FOUR FLOOR, BACKBEAT, OFFBEAT and 3-3-3-3-4. A rhythm has a fixed hit count and length. Tap LIBRARY while Woggle is open to try another rhythm without removing Woggle. RANDOM gives every step a chance of HITS in LENGTH, drawn again on every pass, and its wheel shows those odds.</p>
     </div>
     <div class="gen-card wide">
       <span class="lab">3 · Four parts</span>
@@ -946,21 +986,25 @@ footer p + p{margin-top:8px}
     <div class="gen-card wide">
       <span class="lab">4 · Route</span>
       <h4>How the cell meets your steps</h4>
-      <p>PLAY makes the cell the rhythm, and a programmed step that lands on a hit lends that hit its sound and locks. GATE plays your steps only where the cell hits, so an empty pattern stays quiet. ADD keeps every step you programmed and lets the cell fill the gaps. Change it on screen or with <kbd>SHIFT</kbd> + knob 4.</p>
+      <p>PLAY makes the cell the rhythm, and a programmed step that lands on a hit lends that hit its sound and locks. GATE plays your steps only where the cell hits, so an empty pattern stays quiet. ADD keeps every step you programmed and lets the cell fill the gaps. Tap the route on screen.</p>
       <div class="gd" aria-hidden="true"><div class="gd-row stored"><span class="gd-lab">STEPS</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i class="on" style="--i:4"></i><i></i><i></i><i></i><i class="on" style="--i:8"></i><i></i><i></i><i></i><i class="on" style="--i:12"></i><i></i><i></i><i></i></span></div><div class="gd-row cell"><span class="gd-lab">CELL</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i class="on" style="--i:4"></i><i></i><i></i><i class="on" style="--i:7"></i><i></i><i></i><i class="on" style="--i:10"></i><i></i><i></i><i class="on" style="--i:13"></i><i></i><i></i></span></div><div class="gd-row out"><span class="gd-lab">PLAY</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i class="on" style="--i:4"></i><i></i><i></i><i class="on" style="--i:7"></i><i></i><i></i><i class="on" style="--i:10"></i><i></i><i></i><i class="on" style="--i:13"></i><i></i><i></i></span></div><div class="gd-row out"><span class="gd-lab">GATE</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i class="on" style="--i:4"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="gd-row out"><span class="gd-lab">ADD</span><span class="gd-cells"><i class="on" style="--i:0"></i><i></i><i></i><i></i><i class="on" style="--i:4"></i><i></i><i></i><i class="on" style="--i:7"></i><i class="on" style="--i:8"></i><i></i><i class="on" style="--i:10"></i><i></i><i class="on" style="--i:12"></i><i class="on" style="--i:13"></i><i></i><i></i></span></div><b class="gd-head"></b></div>
       <p class="gd-cap">Four programmed steps and the same cell, under each route.</p>
     </div>
     <div class="gen-card">
       <span class="lab">5 · WOGGLE CLOCK MOD</span>
-      <h4>A clocked random voltage moves the cell</h4>
-      <p>Every RATE, from 1/16 to 4 BARS, a new random value is drawn. SMOOTH glides from the last value to the new one (0 jumps straight there), and DISTURB mixes in a second random kick. WOGGLE sets how far the result reaches: at 100, the hit count moves by up to a quarter of the cell and the rotation by up to half of it, and the hits GENERATE adds swing in velocity from 40 to 127. At 0 the cell stands still and its added hits play at 100.</p>
-      <p>The jacks beside the scope patch WOGGLE to HITS, ROTATE and SLIDE, in any mix; a new GENERATE starts with HITS and ROTATE. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at, the one WRITE STEPS saves.</p>
-      <p>DRIFT, on <kbd>SHIFT</kbd> + knob 4 while Woggle is open, is its own depth beside WOGGLE. It moves every step that plays off its time by the same INPUT value, live, as the value changes: up to half a step early or late at 100. It never changes which steps play, it works with WOGGLE at 0, your programmed steps drift too, and BURST repeats move with their note. It adds to the step's OFF SET and to a FREE slide. On WOGGLED, SMOOTH makes the timing glide; on STEPPED it holds from clock to clock. Try it in the panel: set DRIFT, and the bars lean off their steps.</p>
+      <h4>Keep the rhythm or move the hits</h4>
+      <p><b>Will it repeat?</b> HITS REPEAT means the same steps play each pass. The line below tells you if timing, accents or rolls can vary. HITS CAN CHANGE tells you when the steps themselves can change and why. RANDOM can still redraw hits in GROOVE. A fixed seed repeats a whole take from PLAY, including its changes between loops.</p>
+      <p><b>GROOVE.</b> Open WOGGLE CLOCK MOD and tap GROOVE to keep the rhythm. Knob 5 fades in accents and timing together. The first step of each cell stays on time. The pulse moves slightly, and the notes between beats move by up to 1/8 of a track step. Twelve-step cells group the accents in threes. Other cells group them in fours. Programmed notes keep their velocity, and ADD keeps their timing. VEL shows the preview velocity range. EARLY and LATE show the largest moves the generator adds as percentages of one step.</p>
+      <p><b>Clock.</b> Knob 6 sets RATE from 1/16 to 4 BARS. SMOOTH softens changes between samples. DISTURB mixes in a second random value. Tap the clock line under SEED on the unit to switch to FREE, then turn knob 6 to set 0.05–20 Hz.</p>
+      <p><b>PATCH.</b> Tap PATCH to restore the saved connections. HITS and ROTATE start connected. At 100 they can change the hit count by a quarter of the cell and turn the rhythm by half its length. Fixed rhythms show PRESET COUNT. Any positive WOGGLE depth in PATCH gives generated notes the full 40–127 velocity range. At zero they play at 100.</p>
+      <p>Tap the jacks beside the scope to patch WOGGLE to HITS, ROTATE and SLIDE in any mix. ROTATE turns the whole cell. SLIDE moves each hit from its own step, up to a quarter of the cell: on GRID by whole steps, on FREE between steps, off the grid. The INPUT tile feeds them the WOGGLED value or the STEPPED one, and velocity follows it. Try it in the panel above: set WOGGLE, then PATCH TO SLIDE. On FREE the wheel and the bars show each hit off its step, and the readout gives the OFF SET it plays at, the one WRITE STEPS saves.</p>
+      <p><b>DRIFT.</b> With Woggle open, <kbd>SHIFT</kbd> + knob 4 moves every playing step by up to half a step at 100%, even a programmed note or the first step. This adds to GROOVE or FREE SLIDE and works at WOGGLE 0. DRIFT follows a separate wave that overshoots each new value and settles at a speed set by SMOOTH. Changing INPUT leaves it alone. Repeats follow the note.</p>
     </div>
     <div class="gen-card">
-      <span class="lab">6 · BURST</span>
-      <h4>Repeats when the clock runs hot</h4>
-      <p>When the stepped value runs high, BURST turns one of GENERATE's own hits into 2 to 8 repeats; a higher BURST bursts more often, with more repeats. It works even with WOGGLE at 0. Your programmed triggers keep their own repeats, and a step with a RETRIGGER CNT lock or a saved count keeps that count. To change a generated burst in STEP, hold the step and turn knob 2 (count) or knob 3 (speed).</p>
+      <span class="lab">6 · FUNKY ROLL</span>
+      <h4>Add a pickup before the beat</h4>
+      <p><b>Link a kit on the unit.</b> Enable GENERATE on the tracks you want. Tap KIT, then LINK ACTIVE GEN. AUTO reads the sample name and chooses a part. Try BD, SD, CH and OH for kick, snare, closed hat and open hat. Try BODY with GROOVE. Program a snare on another track and leave GENERATE off there. Lower its probability or mute it while playing. A linked clap can catch a missing backbeat. Closed hats cover missing open hats. When a programmed hit takes their place, percussion, shakers and toms can rest or play a quieter note nearby. HITS CAN CHANGE warns when another part can vary the rhythm. The preview shows one pass before live step modulation. In the editor, knob 1 selects KIT ROLE when the role supplies the beat. Choose a role for an unfamiliar name. OFF removes the role from this track. UNLINK ALL removes all roles in the scene in one undoable edit. The sandbox above demonstrates a single part.</p>
+      <p>Start at 25% for quiet doubles. From 40% listen for a soft middle stroke and a stronger pickup. From 75% a four-stroke run can lead into the next phrase. The first pulse stays clear on multi-step cells. Rolls follow a four-bar phrase in 4/4. A linked kit hears other tracks wherever their steps line up, even across different rates and loop lengths. Without a kit, rolls use tracks with the same rate and length. At each roll, the sequencer checks nearby generated and programmed hits against mutes, solos, step conditions and track or step probability. A skipped hit leaves space for the roll. Muting the rolling track cuts off pending roll taps. It leaves space around accents and shortens rolls on late swung steps. Tap the tile for 25% steps. It works even at WOGGLE 0. Only notes the generator adds can roll, so GATE adds none. Programmed counts and speed locks take priority. LEGACY keeps an older project's BURST sound until the first edit. Undo restores it.</p>
     </div>
     <div class="gen-card">
       <span class="lab">7 · SEED</span>
@@ -970,34 +1014,35 @@ footer p + p{margin-top:8px}
     <div class="gen-card">
       <span class="lab">8 · WRITE STEPS</span>
       <h4>Print a cycle into the pattern</h4>
-      <p>WRITE STEPS writes the current cycle into the played loop as one undo step, and shows the range and how many notes it adds (+) and clears (−) before you tap. New notes become FULL triggers, steps the route silences lose their locks, and a BURST becomes a RETRIGGER CNT lock where the step has no count. DRIFT is written into each step's OFF SET, to the nearest 1/48, and DRIFT goes back to 0 in the same undo step, so it isn't heard twice. GENERATE stays on afterwards: turn it off to hear the steps alone. With GENERATE off, the strip reads PREVIEW and WRITE STEPS stays unavailable until you turn it on.</p>
+      <p>WRITE STEPS writes the current cycle into the played loop as one undo step, and shows the range and how many notes it adds (+) and clears (−) before you tap. New notes become FULL triggers, steps the route silences lose their locks, and generated rolls save the count, speed and individual stroke accents in RETRIGGER locks where no manual setting takes priority. Editing the printed speed by hand returns the step to even repeats. GROOVE and DRIFT are written into OFFSET to the nearest 1/48 of a sixteenth within its range. DRIFT resets to zero. In GROOVE, WOGGLE also resets so the timing only applies once. GENERATE stays on afterwards: turn it off to hear the steps alone. With GENERATE off, the strip reads PREVIEW and WRITE STEPS stays unavailable until you turn it on.</p>
     </div>
   </div>
 
   <div class="try">
-    <span class="lab">Try it · A kick that wanders</span>
+    <span class="lab">Try it · Two parts that fit together</span>
     <ol>
       <li>Open TRACK MENU › SEQUENCE on a drum track and tap <kbd>GENERATE</kbd> on the STEP / GENERATE switch, or press <kbd>SHIFT</kbd> + strip <kbd>HOLD</kbd> from any screen.</li>
-      <li>Turn knob 1 to 5 HITS and leave knob 2 at 16. Tap the centre of the wheel, or GEN OFF, so it reads GEN ON. Press <kbd>PLAY</kbd>.</li>
-      <li>Tap <b>+ WOGGLE CLOCK MOD</b>. Turn knob 5 to about 40 and knob 6 to 1/4. The hits now drift every beat.</li>
-      <li>Hold <kbd>SHIFT</kbd> and turn knob 3 to 50 for bursts, and knob 5 to SEED 07 so the drift repeats from every PLAY.</li>
+      <li>Tap + ZULARIC and choose SON. Leave PART on BODY, tap GEN OFF to enable the track and press <kbd>PLAY</kbd>.</li>
+      <li>Open + WOGGLE and tap GROOVE. Set knob 5 to 45 and knob 6 to 1/4. Hold <kbd>SHIFT</kbd> and set knob 5 to SEED 01 to repeat the take.</li>
+      <li>On a second percussion track, choose SON and GHOST. Give it the same clock and seed. It answers in the gaps. Try FUNKY ROLL at 45% on knob 2 of the GHOST track.</li>
       <li>Like a bar? Tap WRITE STEPS, then tap GEN ON to turn GENERATE off and hear what you wrote. REMOVE in a panel header takes Woggle or Zularic back out in one undo step.</li>
     </ol>
   </div>
 
   <div class="gen-keys">
     <table class="plug">
-      <caption>GENERATE's knobs</caption>
+      <caption>Named rhythm with Woggle</caption>
       <thead><tr><th scope="col">Knob</th><th scope="col">Turn</th><th scope="col">With <kbd>SHIFT</kbd></th></tr></thead>
       <tbody>
-        <tr><th scope="row">1</th><td>HITS</td><td>SMOOTH <small>(Woggle open)</small></td></tr>
-        <tr><th scope="row">2</th><td>LENGTH</td><td>DISTURB <small>(Woggle open)</small></td></tr>
-        <tr><th scope="row">3</th><td>ROTATE</td><td>BURST <small>(Woggle open)</small></td></tr>
-        <tr><th scope="row">4</th><td>PART <small>(Zularic open)</small></td><td>DRIFT <small>(Woggle open)</small>, else ROUTE</td></tr>
-        <tr><th scope="row">5</th><td>WOGGLE <small>(Woggle open)</small></td><td>SEED <small>(Woggle open, or CELL at RANDOM)</small></td></tr>
-        <tr><th scope="row">6</th><td>RATE <small>(Woggle open)</small></td><td>CELL <small>(Zularic open)</small></td></tr>
+        <tr><th scope="row">1</th><td>CELL</td><td>SMOOTH</td></tr>
+        <tr><th scope="row">2</th><td>FUNKY ROLL</td><td>DISTURB</td></tr>
+        <tr><th scope="row">3</th><td>ROTATE</td><td>INPUT</td></tr>
+        <tr><th scope="row">4</th><td>PART</td><td>DRIFT</td></tr>
+        <tr><th scope="row">5</th><td>WOGGLE</td><td>SEED</td></tr>
+        <tr><th scope="row">6</th><td>RATE / FREE RATE</td><td>CLOCK</td></tr>
       </tbody>
     </table>
+    <p>With Woggle alone, knobs 1, 2 and 4 become HITS, LENGTH and FUNKY ROLL. With Zularic on EUCLID or RANDOM, knob 2 sets HITS, SHIFT + knob 3 sets FUNKY ROLL and SHIFT + knob 6 sets LENGTH. Tap INPUT and CLOCK on the Woggle panel. With both panels closed, start with HITS, LENGTH and ROTATE.</p>
   </div>
   <div class="also">
     <h3>Also new</h3>
@@ -1792,6 +1837,8 @@ var Gen = (function () {
   "use strict";
   var U = (1n << 64n) - 1n;
   var RATES = [1, 2, 4, 16, 32, 64];
+  var HZ = [0.05, 0.07, 0.1, 0.13, 0.17, 0.25, 0.33, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20];
+  function periodOf(s) { return s.clock ? Math.fround(8 / Math.fround(HZ[s.freeRate])) : RATES[s.rate]; }
   var R = function (name, steps, hits) { var m = 0; hits.forEach(function (s) { m |= 1 << s; }); return { name: name, steps: steps, hits: m >>> 0 }; };
   var RHYTHMS = [R("SON", 16, [0, 3, 6, 10, 12]), R("RUMBA", 16, [0, 3, 7, 10, 12]), R("BOSSA", 16, [0, 3, 6, 10, 13]),
     R("GAHU", 16, [0, 3, 6, 10, 14]), R("SHIKO", 16, [0, 4, 6, 10, 12]), R("SOUKOUS", 16, [0, 3, 6, 10, 11]),
@@ -1819,36 +1866,52 @@ var Gen = (function () {
   // WOGGLE's patch (dest bits): HITS 1, ROTATE 2, SLIDE 4. A spec without one has the starting patch, HITS and ROTATE.
   // INPUT 0 feeds them the woggled value, 1 the stepped one. SLIDE 0 moves hits by whole steps (GRID), 1 by 1/48 (FREE).
   var TO_HITS = 1, TO_ROTATE = 2, TO_SLIDE = 4, UNITS = 48;
-  // DRIFT times every step that plays by the same INPUT value, in 1/960 step: up to half a step either way at 100.
+  // DRIFT uses its own damped response to each clock edge, independently of INPUT.
   var DRIFT_UNITS = 960, DRIFT_REACH = DRIFT_UNITS / 2;
-  function destOf(s) { return s.dest === undefined ? TO_HITS | TO_ROTATE : s.dest; }
+  function destOf(s) { return s.groove ? 0 : s.dest === undefined ? TO_HITS | TO_ROTATE : s.dest; }
   function slideReach(steps) { return clamp(tr(steps / 4), 1, 8); }
   function slides(s) { return s.woggle !== 0 && (destOf(s) & TO_SLIDE) !== 0; }
 
+  function scaled(v, a, sw) { var num = v * a * sw; return num >= 0 ? tr((num + 50000) / 100000) : tr((num - 50000) / 100000); }
+  function driftWave(s, at, seed, starts) {
+    var period = periodOf(s), tau = period * (0.06 + 1.44 * s.smooth / 100), ring = Math.sqrt(1 - 0.4 * 0.4);
+    var omega = ring / (0.4 * tau), edges = clamp(Math.ceil(7 * tau / period) + 1, 2, 16), j = Math.floor(at / period);
+    var sb = BigInt(s.seed) << 48n;
+    function level(k) {
+      var v = bipolar(draw(s.seed, seed, starts, u64(k + 1) ^ sb));
+      if (s.disturb) v += tr((bipolar(draw(s.seed, seed, starts, u64(k) ^ sb ^ 0xD15B0Bn)) - v) * s.disturb / 100);
+      return v;
+    }
+    var upper = level(j), y = upper;
+    for (var i = 0; i < edges; ++i) {
+      var lower = level(j - i - 1), t = at - (j - i) * period;
+      y -= (upper - lower) * Math.exp(-t / tau) * (Math.cos(omega * t) + 0.4 / ring * Math.sin(omega * t));
+      upper = lower;
+    }
+    return clamp(Math.sign(y) * Math.round(Math.abs(y)), -1000, 1000);
+  }
   function woggleAt(s, steps, clk, seed, starts) {
-    var n = clamp(steps, 1, 128), period = RATES[s.rate < 6 ? s.rate : 5];
+    var n = clamp(steps, 1, 128), period = periodOf(s);
     var bucket = Math.floor(clk / period), pos = clk - bucket * period;
     var sb = BigInt(s.seed) << 48n;
     var sample = function (i, salt) { return bipolar(draw(s.seed, seed, starts, (u64(i) ^ sb ^ salt) & U)); };
     var next = sample(bucket + 1, 0n), w = next;
     if (period > 1 && s.smooth !== 0) {
       var prev = sample(bucket, 0n);
-      var slewed = prev + tr((next - prev) * pos / period);
+      var slewed = prev + (s.clock ? tr((next - prev) * (clk / period - bucket)) : tr((next - prev) * pos / period));
       w = slewed + tr((next - slewed) * (100 - s.smooth) / 100);
     }
     if (s.disturb !== 0) w += tr((sample(bucket, 0xD15B0Bn) - w) * s.disturb / 100);
     var hitSwing = Math.max(1, tr(n / 4)), rotSwing = Math.max(1, tr(n / 2));
-    var scaled = function (v, a, sw) { var num = v * a * sw; return num >= 0 ? tr((num + 50000) / 100000) : tr((num - 50000) / 100000); };
     var inp = s.input === 1 ? next : w, dest = destOf(s);
     var c = { stepped: next, woggled: w, hitDelta: dest & TO_HITS ? scaled(inp, s.woggle, hitSwing) : 0,
-      rotDelta: dest & TO_ROTATE ? scaled(inp, s.woggle, rotSwing) : 0, slide: 0, drift: 0, velocity: 100, burstRatchet: 0, clockEdge: pos === 0 };
+      rotDelta: dest & TO_ROTATE ? scaled(inp, s.woggle, rotSwing) : 0, slide: 0, drift: 0, velocity: 100, burstRatchet: 0, clockEdge: Math.floor((clk - 1) / period) !== bucket };
     if (dest & TO_SLIDE) {
       var reach = slideReach(n);
       c.slide = s.slide === 1 ? scaled(inp, s.woggle, reach * UNITS) : scaled(inp, s.woggle, reach) * UNITS;
     }
-    if (s.drift) c.drift = scaled(inp, s.drift, DRIFT_REACH); // its own depth, whatever WOGGLE is
-    if (s.woggle > 0) c.velocity = clamp(40 + tr(tr((inp + 1000) / 2) * 87 / 1000), 1, 127);
-    if (s.burst > 0) {
+    if (!s.groove && s.woggle > 0) c.velocity = clamp(40 + tr(tr((inp + 1000) / 2) * 87 / 1000), 1, 127);
+    if (s.burst > 0 && !s.roll) {
       var hot = tr((next + 1000) / 2);
       if (hot * 100 > (100 - s.burst) * 1000) c.burstRatchet = clamp(2 + tr((s.burst * hot * 6 + 50000) / 100000), 2, 8);
     }
@@ -1915,10 +1978,9 @@ var Gen = (function () {
     var hitFrom = function (w, at, from) {
       return cellHit(s, clamp(s.hits + w.hitDelta, 0, n), n, s.rotate + w.rotDelta, part, at, from, seed, starts, half);
     };
-    var l = { hit: false, offset: 0, drift: 0, chaos: CALM };
+    var l = { hit: false, from: 0, offset: 0, drift: 0, chaos: CALM };
     if (!slides(s)) {
-      if (s.woggle !== 0 || s.burst !== 0 || s.drift) l.chaos = woggleAt(s, n, sixteenth(c), seed, starts);
-      l.drift = l.chaos.drift;
+      if (s.woggle || s.burst || s.roll || s.drift) l.chaos = woggleAt(s, n, sixteenth(c), seed, starts);
       l.hit = hitFrom(l.chaos, phase, c);
       return l;
     }
@@ -1928,29 +1990,73 @@ var Gen = (function () {
       if (o === 0) here = w;
       var land = o * UNITS + w.slide; // where the hit from `o` steps away lands, from this step
       if (land < -nearest || land >= nearest || (l.hit && Math.abs(land) >= Math.abs(l.offset))) continue;
-      if (hitFrom(w, wrap(phase + o, loop), from)) l = { hit: true, offset: land, drift: 0, chaos: w };
+      if (hitFrom(w, wrap(phase + o, loop), from)) l = { hit: true, from: o, offset: land, drift: 0, chaos: w };
     }
     if (!l.hit) l.chaos = here;
-    l.drift = here.drift; // a slid hit drifts with the step it plays on
     return l;
   }
-  function decide(s, stored, phase, span, c, seed, starts, half) {
-    var d = { play: false, bare: false, hit: false, velocity: 100, ratchet: 0, burst: 0, offset: 0, drift: 0 };
+  // One visible track in this lab. The device also counts other parts on the same grid.
+  function funkyRoll(d, s, w, phase, span, c, seed, starts, programmed) {
+    var n = cellSteps(s, span), at = wrap(phase, n), stride = clamp(c.stride, 1, 96);
+    if (at === 0 && n > 1) return;
+    function sounds(delta) {
+      var pos = wrap(phase + delta, span), on = programmed && programmed[pos];
+      if (s.cell === RANDOM) return !!on;
+      return cellHit(s, s.hits, n, s.rotate, s.part, pos, clock(0), 0n, 0n) || (s.route === 2 && on);
+    }
+    var beat = n === 12 ? 3 : Math.max(2, tr(96 / stride)), slot = phase % beat, count = tr(phase / beat) % 4;
+    var last = phase + 1 === span || (n > 1 && at + 1 === n), pickup = slot + 1 === beat || last;
+    var middle = slot === tr(beat / 2), index = Math.floor(c.tick / (stride * beat)), bar = tr((index & 15) / 4);
+    var reply = bar === 1 || bar === 3, answer = (count === 1 || (count === 2 && reply)) && beat >= 3 && !last;
+    var anchor = slot === 0, after = !!sounds(1);
+    if (anchor && (after || count === 0)) return;
+    if ((pickup && answer && sounds(-1)) || (!pickup && !answer && after) || (!pickup && !middle && !anchor && after)) return;
+    var opening = [[28,66,92,48],[76,42,62,19],[31,92,55,72],[96,61,40,9]];
+    var sample = bipolar(draw(s.seed, seed, starts, u64(index) ^ (BigInt(s.seed) << 48n) ^ 0x524F4C4Cn));
+    var target = anchor ? 80 : pickup || middle ? opening[bar][count] : 87;
+    var threshold = clamp(target + tr(sample / 115) + tr(w.stepped / 220) - (after ? 4 : 0), 4, 100);
+    if (s.roll < threshold) return;
+    var shape = s.roll < threshold + 18 || anchor ? 1 : 2;
+    if (!anchor && s.roll >= Math.max(40, threshold + (reply ? 26 : 39))) shape = pickup ? 4 : 3;
+    if (pickup && (count === 3 || last) && reply && s.roll >= Math.max(bar === 3 ? 75 : 92, threshold + 36)) shape = 5;
+    var rate = [16,12,8,6,4,3,2], speed = [6,7,0,1,2,3,4], room = stride * (after ? 76 : 88);
+    for (;;) {
+      var strokes = shape <= 2 ? 2 : shape === 5 ? 4 : 3;
+      for (var i = 8 - strokes; i >= 0; --i) {
+        if ([0,108,105,211,203,287][shape] * 24 <= room * rate[i]) {
+          d.burst = strokes; d.rollSpeed = speed[i]; d.rollShape = shape;
+          return;
+        }
+      }
+      if (strokes === 2) return;
+      shape = strokes === 4 ? 4 : 2;
+    }
+  }
+  function decide(s, stored, phase, span, c, seed, starts, half, programmed) {
+    var d = { play: false, bare: false, hit: false, velocity: 100, ratchet: 0, burst: 0, rollSpeed: -1, rollShape: 0, offset: 0, drift: 0 };
     if (!s.enabled) { d.play = stored; return d; }
     var l = landAt(s, s.part, phase, span, c, seed, starts, half), w = l.chaos, hit = l.hit;
     d.hit = hit; d.velocity = w.velocity;
-    if (hit && w.burstRatchet >= 2) d.burst = w.burstRatchet;
+    if (hit && s.roll > 0 && s.route !== 1) funkyRoll(d, s, w, phase, span, c, seed, starts, programmed);
+    else if (hit && w.burstRatchet >= 2) d.burst = w.burstRatchet;
     if (s.route === 1) d.play = stored && hit;
     else if (s.route === 2) { d.play = stored || hit; d.bare = hit && !stored; }
     else { d.play = hit; d.bare = hit && !stored; }
-    if (d.bare && w.burstRatchet >= 2) d.ratchet = w.burstRatchet;
+    if (d.bare) d.ratchet = d.burst;
     // A FREE hit carries its timing (1/48 step) to the note it plays. Under ADD a programmed step keeps its own.
     if (hit && d.play && (s.route !== 2 || d.bare)) d.offset = l.offset;
     // DRIFT times every step that plays, programmed or generated, by the value where it plays.
-    if (d.play) d.drift = l.drift;
+    if (d.play && s.drift) d.drift = scaled(driftWave(s, c.tick / 24, seed, starts), s.drift, DRIFT_REACH);
+    if (s.groove && s.woggle && d.play && hit) {
+      var n = cellSteps(s, span), at = wrap(phase, n), beat = at % (n === 12 ? 3 : 4) === 0;
+      var middle = n !== 12 && at % 4 === 2, input = s.input === 1 ? w.stepped : w.woggled;
+      var accent = at === 0 ? 18 : beat ? 8 : middle ? -6 : -18;
+      d.velocity = 100 + scaled(accent * 1000 + input * 8, s.woggle, 1);
+      if (s.route !== 2 || d.bare) d.drift += scaled(input, s.woggle, at === 0 ? 0 : beat ? 30 : middle ? 60 : 120);
+    }
     return d;
   }
-  return { RATES: RATES, RHYTHMS: RHYTHMS, RANDOM: RANDOM, woggleAt: woggleAt, cellSteps: cellSteps, cellHit: cellHit,
+  return { HZ: HZ, RATES: RATES, RHYTHMS: RHYTHMS, RANDOM: RANDOM, woggleAt: woggleAt, cellSteps: cellSteps, cellHit: cellHit,
     landAt: landAt, decide: decide, clock: clock, sixteenth: sixteenth, rhythm: rhythm, slideReach: slideReach,
     slides: slides, UNITS: UNITS, DRIFT_UNITS: DRIFT_UNITS };
 })();
@@ -1962,8 +2068,8 @@ var Gen = (function () {
   var $ = function (id) { return document.getElementById(id); };
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var STEP_MS = 125, BAR = 16, HIST = 32;
-  var spec = { enabled: true, cell: 0, hits: 5, length: 16, rotate: 0, part: 0, woggle: 0, rate: 3, smooth: 35, disturb: 30, burst: 0, route: 0, seed: 1,
-    dest: 3, input: 0, slide: 0, drift: 0 };
+  var spec = { enabled: true, cell: 0, hits: 5, length: 16, rotate: 0, part: 0, woggle: 0, rate: 3, smooth: 35, disturb: 30, roll: 0, route: 0, seed: 1,
+    dest: 3, input: 0, slide: 0, drift: 0, groove: 0, clock: 0, freeRate: 10 };
   var stored = []; for (var i = 0; i < BAR; i++) stored.push(i % 4 === 0);
   var session = 0x1234567890ABCDEFn, starts = 3n, half = {};
   var k = -1, playing = false, wanted = !reduce, visible = false, last = 0, acc = 0, frac = 0;
@@ -1986,7 +2092,7 @@ var Gen = (function () {
     (function (n, el) { el.addEventListener("click", function () { stored[n] = !stored[n]; el.setAttribute("aria-pressed", String(stored[n])); refresh(); }); })(i, b);
     strip.appendChild(b); pads.push(b);
   }
-  // A programmed step keeps its own sound and velocity (100 here); only hits GENERATE adds take its velocity and BURST.
+  // A programmed step keeps its own sound and velocity (100 here); only hits GENERATE adds take its velocity and roll.
   function velOf(d) { return d.bare ? d.velocity : 100; }
   // Where a note plays, in steps from its own: a FREE slide plus DRIFT, kept within OFF SET's 47/48 of a step.
   function moveOf(d) { var m = (d.offset || 0) / Gen.UNITS + (d.drift || 0) / Gen.DRIFT_UNITS; return Math.max(-47 / 48, Math.min(47 / 48, m)); }
@@ -1994,7 +2100,7 @@ var Gen = (function () {
   function clockAt(step) { return Gen.clock(step * 24); }
   function woggleAt(step) { return Gen.woggleAt(spec, n(), step, session, starts); }
   function stepOnce(step, h) {
-    var w = woggleAt(step), d = Gen.decide(spec, stored[step % BAR], step % BAR, BAR, clockAt(step), session, starts, h);
+    var w = woggleAt(step), d = Gen.decide(spec, stored[step % BAR], step % BAR, BAR, clockAt(step), session, starts, h, stored);
     return { w: w, d: d, step: step };
   }
   // A fresh start: like pressing PLAY. At LINK the session draws anew; SEED 1-16 ignores it and repeats.
@@ -2015,7 +2121,19 @@ var Gen = (function () {
     fillBar(k < 0 ? 0 : k - k % BAR);
     ver++; dirty = true;
   }
-  function refresh() { ver++; dirty = true; if (playing) fillBar(k - k % BAR); else { preview(); draw(); } }
+  function variation() {
+    var n = Gen.cellSteps(spec, BAR), w = spec.woggle, r = spec.roll && spec.route !== 1;
+    var random = spec.cell === Gen.RANDOM && spec.hits > 0 && spec.hits < n;
+    var patch = !spec.groove && (((spec.dest & 1) && !Gen.rhythm(spec.cell) && w * Math.max(1, Math.floor(n / 4)) >= 50) ||
+      ((spec.dest & 2) && (Gen.rhythm(spec.cell) || (spec.hits > 0 && spec.hits < n)) && w * Math.max(1, Math.floor(n / 2)) >= 50) ||
+      ((spec.dest & 4) && (Gen.rhythm(spec.cell) || spec.hits > 0) && w * Gen.slideReach(n) >= 50));
+    var feel = w || spec.drift;
+    $("gl-variation").dataset.moving = String(!!(random || patch));
+    $("gl-variation").textContent = random ? "HITS CAN CHANGE · RANDOM redraws hits" : patch ? "HITS CAN CHANGE · PATCH moves hits" :
+      "HITS REPEAT" + (r && feel ? " · Rolls + feel vary" : r ? " · Rolls vary" : feel ? " · Feel varies" : "");
+  }
+  variation();
+  function refresh() { variation(); ver++; dirty = true; if (playing) fillBar(k - k % BAR); else { preview(); draw(); } }
   function advance() {
     k++;
     var r = stepOnce(k, half);
@@ -2030,8 +2148,8 @@ var Gen = (function () {
   function slideText(v) { return spec.slide === 1 ? (v > 0 ? "+" : v < 0 ? "−" : "±") + (Math.abs(v) / Gen.UNITS).toFixed(1) : sign(v / Gen.UNITS); }
   function say(r) {
     var w = "";
-    if (spec.woggle > 0) {
-      if (spec.dest & 1) w += " H" + sign(r.w.hitDelta);
+    if (spec.woggle > 0 && !spec.groove) {
+      if ((spec.dest & 1) && !Gen.rhythm(spec.cell)) w += " H" + sign(r.w.hitDelta);
       if (spec.dest & 2) w += " R" + sign(r.w.rotDelta);
       if (spec.dest & 4) w += " S" + slideText(r.w.slide);
       if (w) w = " ·" + w;
@@ -2039,7 +2157,7 @@ var Gen = (function () {
     var d = r.d, rep = d.ratchet || 0;
     readout.textContent = "STEP " + ("0" + (r.step % BAR + 1)).slice(-2) + w + (d.play ? " · VEL " + velOf(d) : " · REST") +
       (d.play && d.offset ? " · OFF SET " + sign(d.offset) : "") +
-      (d.play && d.drift ? " · DRIFT " + (d.drift > 0 ? "+" : "−") + (Math.abs(d.drift) / Gen.DRIFT_UNITS).toFixed(2) : "") + (rep ? " · ×" + rep : "");
+      (d.play && d.drift ? " · TIME " + (d.drift > 0 ? "+" : "−") + (Math.abs(d.drift) / Gen.DRIFT_UNITS).toFixed(2) : "") + (rep ? " · ×" + rep : "");
   }
   var padWas = [];
   function drawStrip() {
@@ -2072,7 +2190,7 @@ var Gen = (function () {
       }
       return { steps: steps, hits: count, out: out, shift: shift };
     }
-    var w = latest && (spec.woggle > 0 || spec.burst > 0) ? latest.w : { hitDelta: 0, rotDelta: 0 };
+    var w = latest && (spec.woggle > 0 || spec.roll > 0) ? latest.w : { hitDelta: 0, rotDelta: 0 };
     var hits = Math.max(0, Math.min(steps, spec.hits + w.hitDelta)), rot = spec.rotate + w.rotDelta, cells = [];
     for (i = 0; i < steps; i++) cells.push(spec.cell === Gen.RANDOM ? null : Gen.cellHit(spec, hits, steps, rot, spec.part, i, clockAt(0), session, starts, null));
     return { steps: steps, hits: hits, out: cells, shift: null };
@@ -2138,7 +2256,7 @@ var Gen = (function () {
     for (var b = 0; b <= HIST; b += 4) { x.globalAlpha = b % 16 ? 0.35 : 0.8; x.beginPath(); x.moveTo(pad + b * colW, top - 6); x.lineTo(pad + b * colW, bot + 4); x.stroke(); }
     x.globalAlpha = 1;
     if (!hist.length) return;
-    var faint = spec.woggle === 0 && spec.burst === 0 && spec.drift === 0;
+    var faint = spec.woggle === 0 && spec.roll === 0 && spec.drift === 0;
     x.strokeStyle = faint ? "rgba(111,138,147,.45)" : "#6f8a93"; x.lineWidth = 1.5; x.beginPath();
     hist.forEach(function (r, i) { var y = yOf(r.w.stepped); x[i ? "lineTo" : "moveTo"](pad + i * colW, y); x.lineTo(pad + (i + 1) * colW, y); }); x.stroke();
     x.strokeStyle = faint ? "rgba(168,146,255,.4)" : C.iris; x.lineWidth = 2.5; x.beginPath();
@@ -2184,9 +2302,11 @@ var Gen = (function () {
     el.addEventListener("input", function () { spec[key] = +el.value; show(); refresh(); }); show();
   }
   bindRange("gl-hits", "hits"); bindRange("gl-length", "length"); bindRange("gl-rotate", "rotate");
-  bindRange("gl-woggle", "woggle"); bindRange("gl-smooth", "smooth"); bindRange("gl-disturb", "disturb"); bindRange("gl-burst", "burst");
+  bindRange("gl-woggle", "woggle"); bindRange("gl-smooth", "smooth"); bindRange("gl-disturb", "disturb"); bindRange("gl-roll", "roll");
   bindRange("gl-drift", "drift");
-  [["gl-cell", "cell"], ["gl-rate", "rate"], ["gl-seed", "seed"]].forEach(function (p) {
+  Gen.HZ.forEach(function (hz, index) { $("gl-free").add(new Option(hz.toFixed(2) + " Hz", String(index))); });
+  $("gl-free").value = String(spec.freeRate);
+  [["gl-cell", "cell"], ["gl-rate", "rate"], ["gl-free", "freeRate"], ["gl-seed", "seed"]].forEach(function (p) {
     var el = $(p[0]); el.addEventListener("change", function () { spec[p[1]] = +el.value; if (p[1] === "seed") restart(); syncCell(); refresh(); });
   });
   // The lab starts on SEED 01 so the first look repeats exactly; LINK draws anew on every start.
@@ -2194,15 +2314,16 @@ var Gen = (function () {
   function syncCell() {
     var fixed = spec.cell >= 1 && spec.cell < Gen.RANDOM;
     $("gl-hits").disabled = $("gl-length").disabled = fixed;
+    syncPatch();
     $("gl-hits").closest(".gl-ctl").style.opacity = $("gl-length").closest(".gl-ctl").style.opacity = fixed ? ".45" : "";
   }
-  [["gl-part", "part"], ["gl-route", "route"], ["gl-input", "input"], ["gl-slide", "slide"]].forEach(function (p) {
+  [["gl-mode", "groove"], ["gl-clock", "clock"], ["gl-part", "part"], ["gl-route", "route"], ["gl-input", "input"], ["gl-slide", "slide"]].forEach(function (p) {
     var g = $(p[0]), key = p[1];
     g.addEventListener("click", function (e) {
       var b = e.target.closest("button"); if (!b) return;
       spec[key] = +b.getAttribute("data-v");
       g.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
-      refresh();
+      syncPatch(); refresh();
     });
   });
   // WOGGLE's patch: each jack on its own, in any mix. GRID / FREE only matters with SLIDE patched.
@@ -2212,7 +2333,18 @@ var Gen = (function () {
     spec.dest ^= bit; b.setAttribute("aria-pressed", String((spec.dest & bit) !== 0));
     syncPatch(); refresh();
   });
-  function syncPatch() { $("gl-slide").style.opacity = spec.dest & 4 ? "" : ".45"; }
+  function syncPatch() {
+    $("gl-rate").hidden = !!spec.clock;
+    $("gl-free").hidden = !spec.clock;
+    $("gl-rate-label").htmlFor = spec.clock ? "gl-free" : "gl-rate";
+    $("gl-rate-label").textContent = spec.clock ? "FREE RATE" : "RATE";
+    $("gl-dest").querySelectorAll("button").forEach(function (b) {
+      var fixed = +b.getAttribute("data-v") === 1 && !!Gen.rhythm(spec.cell);
+      b.disabled = !!spec.groove || fixed;
+      if (+b.getAttribute("data-v") === 1) b.textContent = fixed ? "PRESET COUNT" : "HITS";
+    });
+    $("gl-slide").querySelectorAll("button").forEach(function (b) { b.disabled = !!spec.groove || !(spec.dest & 4); });
+  }
   syncPatch();
   // The ring: tap to turn the cell one step, drag to turn it by hand, as on the SP-16.
   var drag = null;

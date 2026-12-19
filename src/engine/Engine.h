@@ -159,6 +159,9 @@ struct UiFeed
     double phaseOriginPpq = 0.0;            // POLYMETER: where the current pattern's run began (own-grid tracks' phase)
     long long patternPass = 0;              // zero-based pass since the pattern began to play
     double runStartPpq = 0.0;               // where the current pattern's run began to play (a switch's boundary, a start)
+    std::array<std::uint16_t, base::kTracks> genPlayed{}, genRolls{};
+    bool genBarReady = false;
+    int genPerformance = 0; // 1 queued, 2 fill playing, 3 caught
     std::uint64_t genSeed = 0, genStarts = 0; // GENERATE's chaos: the session seed and the transport starts since prepare
     float bpm = 0.0f;                       // the stored tempo
     bool playing = false;
