@@ -438,8 +438,10 @@ public:
         const bool speed = key == "seq.retriggerSpeed";
         const auto turn = [&](float value) {
             if (speed)
-                return static_cast<float>(
-                    params::spec(params::ParamId::SeqRetriggerSpeed).step(static_cast<double>(value), detents, fine));
+            {
+                const auto& rate = params::spec(params::ParamId::SeqRetriggerSpeed);
+                return static_cast<float>(rate.step(static_cast<double>(value), detents, fine));
+            }
             return spec.step(value, detents, fine);
         };
         if (steps.none())
