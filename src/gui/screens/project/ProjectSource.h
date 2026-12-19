@@ -30,7 +30,7 @@ struct ProjectEntry
     bool foreign = false;         // a reference project (.prj) in a read-only location: OPEN imports it as a copy
     bool v1 = false;              // saved by freesp16 v1 (V1 badge): OPEN imports its stock project again
     std::array<std::uint64_t, 3> volumeId {}; // USB volume identity at scan time
-    std::string sceneMount; // set for removable scene packages, including nested stock folders
+    std::string sceneMount {}; // set for removable scene packages, including nested stock folders
 };
 
 enum class ProjectSort : std::uint8_t
