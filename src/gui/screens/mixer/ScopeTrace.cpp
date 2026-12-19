@@ -1,5 +1,7 @@
 #include "gui/screens/mixer/ScopeTrace.h"
 
+#include "gui/screens/mixer/ScopePeak.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -28,9 +30,9 @@ struct Reader
         const int n = floored(at);
         return between(n, static_cast<float>(at - n));
     }
-    float between(int n, float t) const noexcept
+    float between(int n, float t, bool held = false) const noexcept
     {
-        const bool inside = n - 1 >= -have && n + 2 < 0;
+        const bool inside = held || (n - 1 >= -have && n + 2 < 0);
         const float a = inside ? known(n - 1) : (*this)[n - 1], b = inside ? known(n) : (*this)[n];
         const float c = inside ? known(n + 1) : (*this)[n + 1], d = inside ? known(n + 2) : (*this)[n + 2];
         return b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
@@ -153,10 +155,10 @@ double ScopeTrace::findTrigger(const ScopeView& v, double latest, double frames)
     const int to = static_cast<int>(std::floor(latest));
     const int from = std::max(static_cast<int>(std::ceil(latest - std::max(frames, 0.05 * v.rate))),
                               static_cast<int>(std::ceil(lead)) + 2 - samplesHeld(v));
-    float most = 0.0f;
-    for (int n = from; n <= to; ++n)
-        most = std::max(most, std::abs(x.known(n)));
-    if (from >= to || most < 1e-5f) // −100 dBFS: silence
+    if (from >= to)
+        return 0.0;
+    const float most = scopePeak(x.x, x.mask, x.end + static_cast<std::uint32_t>(from), to - from + 1);
+    if (most < 1e-5f) // −100 dBFS: silence
         return 0.0;
     const float below = -0.08f * most; // it has to have been this far under zero since the last one
     rises_.clear();
@@ -193,7 +195,10 @@ double ScopeTrace::findTrigger(const ScopeView& v, double latest, double frames)
         float error = 0.0f;
         for (int m = 0; m < kMarks; ++m)
         {
-            error += std::abs(x.between(left + (m + 0.5) * step) - marks_[static_cast<std::size_t>(m)]);
+            // The search bounds reserve the neighbours on both sides of every mark.
+            const double pos = left + (m + 0.5) * step;
+            const int at = floored(pos);
+            error += std::abs(x.between(at, static_cast<float>(pos - at), true) - marks_[static_cast<std::size_t>(m)]);
             if (error > enough)
                 break;
         }
