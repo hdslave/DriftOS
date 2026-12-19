@@ -243,6 +243,25 @@ bool RemoteControls::turn(int knob, bool shift, int detents, std::uint32_t nowMs
     return inst_.edit(p->id, v);
 }
 
+bool RemoteControls::reset(int knob, bool shift, bool fallBackToNormal)
+{
+    syncScreenBank();
+    followSuggestion();
+    const auto* p = paramFor(knob, shift);
+    if (p == nullptr && shift && fallBackToNormal)
+        p = paramFor(knob, false);
+    if (p == nullptr || p->readOnly() || ! flushPad())
+        return false;
+    for (auto& g : gestures_)
+        if (g.id == p->id && ! endGesture(g))
+            return false;
+    if (inst_.value(p->id) == p->defaultValue)
+        return true;
+    if (std::ranges::find(pad_.open, p->id) != pad_.open.end())
+        return inst_.edit(p->id, p->defaultValue);
+    return inst_.setValue(p->id, p->defaultValue);
+}
+
 void RemoteControls::movePad(const std::array<clap_id, 2>& ids, const std::array<double, 2>& values)
 {
     if (pad_.released && pad_.pending)

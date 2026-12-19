@@ -186,6 +186,10 @@ public:
     {
         return knobs_.stripTurn(column0, detents, fine);
     }
+    bool stripReset(int column0, std::string_view) override
+    {
+        return host_->command({"plugin.reset", column0, 0, host_->state().shift ? 1 : 0});
+    }
 
 private:
     const PluginPageView* view() const { return host_->viewAs<PluginPageView>("plugin.page"); }

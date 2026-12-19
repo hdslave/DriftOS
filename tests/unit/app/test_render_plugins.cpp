@@ -8,6 +8,7 @@
 // which; RENDER AUDIO through the router hosts them.
 #if defined(CLAP_FIXTURE_DIR) && defined(CLAP_PROBE_TOOL)
 #include "app/EngineHost.h"
+#include "app/GuiHost.h"
 #include "app/PluginHost.h"
 #include "app/SampleHost.h"
 #include "app/SettingsValues.h"
@@ -27,8 +28,11 @@
 #include "edit/Commands.h"
 #include "engine/bridge/EngineBridge.h"
 #include "engine/fx/FxSlotState.h"
+#include "gui/core/Shell.h"
+#include "gui/core/Touch.h"
 #include "gui/screens/plugin/PluginFreezeView.h"
 #include "gui/screens/render/RenderHost.h"
+#include "gui/widgets/ScaleMap.h"
 #include "model/Project.h"
 #include "params/MidiFx.h"
 #include "plugin/clap/Presets.h"
@@ -613,6 +617,57 @@ TEST_CASE("Render with plug-ins: RENDER AUDIO through the router hosts the PLUGI
     REQUIRE_FALSE(host.status().failed);
     CHECK(host.status().written == 1);
     CHECK(host.status().peakDb > -30.0); // the synth (a silent file: −120)
+}
+
+TEST_CASE("NOTE and SET SCALE touchscreen presses audition the selected CLAP instrument", "[note-touch]")
+{
+    Rig rig;
+    rig.open(song("test.synth.clap", "", ""));
+    for (int i = 0; i < 24; ++i)
+        rig.block();
+    REQUIRE(rig.host->tracks().live(0, kSynth));
+    app::AppContext context;
+    context.plugins = rig.host.get();
+    app::GuiHost gui(rig.bus, &rig.engine, "", {}, context);
+    auto& shell = gui.shell();
+    shell.selectTrack(kSynth + 1);
+    const bool scale = GENERATE(false, true);
+    REQUIRE(shell.open(scale ? "track.setScaleMidi" : "track.note"));
+    gui::DrawList dl;
+    shell.frame(dl, rig.now);
+    const auto& audio = rig.bufs[2 * static_cast<int>(engine::OutPort::Main)];
+    CHECK(peak(audio) == 0);
+    const auto pad = gui::PadMap::cell(2);
+    const auto touch = [&](hal::TouchEvent::Kind kind, float x, float y) {
+        const auto point = [](float v) { return static_cast<int>(v / gui::touch::kToCanvas); };
+        gui.touch({kind, point(x), point(y)}, rig.now);
+        rig.block();
+    };
+    const auto event = [&](engine::notes::NoteKind kind) {
+        for (const auto& e : rig.engine.engine().router().blockEvents())
+            if (e.track == kSynth && e.kind == kind)
+                return e;
+        FAIL("Missing routed note event");
+        return engine::notes::NoteEvent {};
+    };
+    touch(hal::TouchEvent::Kind::Down, scale ? pad.x + 30 : 106, scale ? pad.y + 30 : 220);
+    const auto on = event(engine::notes::NoteKind::On);
+    CHECK(on.absoluteNote == (scale ? 62 : 49));
+    CHECK(on.gate);
+    CHECK(rig.bus.project().scenes[0].tracks[kSynth].midi.notes[0] == (scale ? 60 : 49));
+    CHECK(peak(audio) > 0.001f);
+
+    if (scale)
+        touch(hal::TouchEvent::Kind::Up, 100, 720); // lift outside the pads
+    else
+    {
+        shell.home(); // leaving the screen releases its key before the next touch
+        rig.block();
+    }
+    CHECK(event(engine::notes::NoteKind::Off).noteId == on.noteId);
+    for (int i = 0; i < 24; ++i)
+        rig.block();
+    CHECK(peak(audio) < 0.0001f);
 }
 
 TEST_CASE("Freeze uses the pattern transport clock in the selected scene", "[pluginfreeze][freeze-guard]")

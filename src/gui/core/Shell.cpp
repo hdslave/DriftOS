@@ -464,6 +464,26 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
         state_.stepHeld > 0 ? " lock" : "");
 }
 
+void Shell::resetColumn(int n0)
+{
+    if (values_ == nullptr || n0 < 0 || n0 >= base::kKnobs || state_.stepHeld > 0 ||
+        stripTouchScope_ != state_.trackScope())
+        return;
+    updateStripModel(nowMs_);
+    const auto n = static_cast<std::size_t>(n0);
+    const auto& col = strip_.model().columns[n];
+    if (col.spec == nullptr || col.disabled || col.readOnly)
+        return;
+    const auto key = boundKey_[n];
+    if ((stripOwner_ != nullptr && ! popupStrip_ && stripOwner_->stripReset(n0, key)) ||
+        values_->reset(key, stripTouchScope_))
+    {
+        touchedMs_[n] = nowMs_;
+        strip_.lastTouchMs = nowMs_;
+        changedSinceFrame_ = true;
+    }
+}
+
 bool Shell::tapLockEnd(int n0)
 {
     if (state_.stepHeld <= 0 || popupStrip_ || values_ == nullptr || n0 < 0 || n0 >= base::kKnobs)
@@ -1224,6 +1244,8 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         return;
     }
     swallowingTouch_ = false; // a new touch (its lift went to a popup)
+    if (e.value != touch::kDown && std::abs(x - touchX_) >= 8 * touch::kToCanvas)
+        stripShiftTap_ = false;
     if (e.value == touch::kDrag)
     {
         ++touchDrags_;
@@ -1250,8 +1272,13 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         if (touchDrags_ > 0)
             log("INPUT touch up %.0f,%.0f (%s, %d drags%s)", static_cast<double>(x), static_cast<double>(y),
                 owners[static_cast<int>(touchOwner_)], touchDrags_, dragColumn_ >= 0 ? ", column" : "");
-        if (touchOwner_ == TouchOwner::Strip && dragColumn_ >= 0 && ! stripTurned_)
-            tapLockEnd(dragColumn_);
+        if (dragColumn_ >= 0 && ! stripTurned_)
+        {
+            if (stripShiftTap_ && state_.shift && state_.stepHeld == 0)
+                resetColumn(dragColumn_);
+            else if (touchOwner_ == TouchOwner::Strip)
+                tapLockEnd(dragColumn_);
+        }
         touchDrags_ = 0;
         dragColumn_ = -1;
         touchOwner_ = TouchOwner::None;
@@ -1264,9 +1291,13 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
         return;
     heldButton_ = {};
     touchOwner_ = TouchOwner::Frame;
+    touchX_ = x;
     touchY_ = y;
     touchDrags_ = 0;
     dragColumn_ = -1;
+    stripTurned_ = false;
+    stripShiftTap_ = state_.shift;
+    stripTouchScope_ = state_.trackScope();
     if (y < L::statusH && cautionCount_ > 0 && x >= L::notifyX0 && x < L::notifyX1)
     {
         showCautions();
@@ -1280,7 +1311,6 @@ void Shell::handleTouch(const hal::ControlEvent& e, UiContext& ctx)
             return;
         dragColumn_ = strip_.columnAt(x, y);
         dragY_ = y;
-        stripTurned_ = false;
         // An M badge: RECORDED MOTION on its lane, SHIFT = clear it (the app asks). Every column's badge is tried, not
         // only the touched column's: the readouts stand nearer the strip's ends than the columns' centres, so the
         // badges of columns 5 and 6 reach a few pixels past their columns.

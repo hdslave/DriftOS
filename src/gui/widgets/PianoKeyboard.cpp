@@ -14,7 +14,7 @@ constexpr int kSemitoneOfWhite[7] = {0, 2, 4, 5, 7, 9, 11};
 constexpr const char* kWhiteNames[7] = {"C", "D", "E", "F", "G", "A", "B"};
 constexpr int kBlackAfter[5] = {0, 1, 3, 4, 5}; // white keys followed by a black key
 constexpr float kBandY = 152, kKeyY = 192, kWhiteW = 84, kWhiteH = 296, kBlackW = 52, kBlackH = 184;
-constexpr float kOvX = 80, kOvY = 524, kOvKey = 16;
+constexpr float kOvX = PianoKeyboard::kOverview.x, kOvY = 524, kOvKey = PianoKeyboard::kOverviewOctave / 7;
 
 // The MIDI note → octave with C0 = 0 (the manual's C0…B9, the catalogue's naming: 60 = C5).
 int octaveOf(int note) noexcept
@@ -79,7 +79,7 @@ void PianoKeyboard::draw(DrawList& dl, const UiContext& ctx, const PianoKeyboard
         }
     }
     // The overview keyboard C0–B9 with the shown octaves framed (‹ › move the window).
-    for (int o = 0; o < 10; ++o)
+    for (int o = 0; o < kOctaves; ++o)
     {
         std::snprintf(text, sizeof text, "C%d", o);
         dl.text(kOvX + static_cast<float>(o) * 7 * kOvKey + 2, 512, Align::Left, TextStyleId::Caption, p.text3, text);
@@ -87,9 +87,9 @@ void PianoKeyboard::draw(DrawList& dl, const UiContext& ctx, const PianoKeyboard
     const int note = m.notes[0];
     const int noteWhite = note >= 0 && kWhiteOf[note % 12] >= 0 ? octaveOf(note) * 7 + kWhiteOf[note % 12] : -1;
     const auto whiteInk = theme::withOpacity(p.text1, 0.85f);
-    for (int i = 0; i < 70; ++i)
+    for (int i = 0; i < kOctaves * 7; ++i)
         dl.fill({kOvX + static_cast<float>(i) * kOvKey, kOvY, kOvKey - 2, 44}, i == noteWhite ? m.colour : whiteInk, 2);
-    for (int i = 0; i < 70; ++i)
+    for (int i = 0; i < kOctaves * 7; ++i)
         if (const int w = i % 7; w == 0 || w == 1 || w == 3 || w == 4 || w == 5)
         {
             const bool current = note >= 0 && kWhiteOf[note % 12] < 0 && octaveOf(note) * 7 + kWhiteOf[(note - 1) % 12] == i;

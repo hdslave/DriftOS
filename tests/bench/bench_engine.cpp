@@ -635,6 +635,24 @@ BENCH(engine_lfo_sparse_routes, 12000)
     });
 }
 
+BENCH(note_touch_audition, 18000)
+{
+    using namespace engine::notes;
+    auto router = std::make_unique<NoteRouter>();
+    router->prepare();
+    router->setTrackParam(0, 0, TrackField::Type, static_cast<float>(TrackType::Plugin));
+    const LiveNote on {.velocity = 100, .key = 64, .port = LiveNote::kAuditionPort, .auditionScene = 0};
+    auto off = on;
+    off.velocity = 0;
+    base::rt::ScopedRealtimeThread rt;
+    state.run([&] {
+        router->pushLive(on);
+        router->pushLive(off);
+        router->process();
+        bench::doNotOptimize(router->blockEvents().size());
+    });
+}
+
 BENCH(plugin_scale_roll, 18000)
 {
     using namespace engine::notes;

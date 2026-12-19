@@ -110,6 +110,16 @@ bool ModelParamSource::stockEnvelopeTiming(std::uint16_t scope) const noexcept
     return (project.settings.stockPlayback && ! project.settings.mode2000) || project.stockEnvelopeTiming(scope >> 4);
 }
 
+bool ModelParamSource::reset(std::string_view key, std::uint16_t scope)
+{
+    if (const auto* p = params::find(key))
+    {
+        set(key, scope, static_cast<float>(p->defaultValue));
+        return true;
+    }
+    return fallback_ != nullptr && fallback_->reset(key, scope);
+}
+
 void ModelParamSource::set(std::string_view key, std::uint16_t scope, float value)
 {
     const auto* p = params::find(key);

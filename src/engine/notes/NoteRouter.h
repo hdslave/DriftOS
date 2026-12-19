@@ -56,11 +56,14 @@ namespace engine::notes
 // the engine fills it as it takes the note).
 struct LiveNote
 {
+    static constexpr std::uint8_t kAuditionPort = 255; // internal, outside the MIDI input port range
     std::int8_t pad = -1;
     std::uint8_t track = 0, velocity = 0, key = 60, channel = 0, port = 0;
     std::int32_t recordFrames = 0;
     std::int64_t timeNs = 0;
     bool pressure = false; // velocity holds the pad pressure, including zero
+    std::int8_t auditionScene = -1; // touchscreen audition: reject a press aimed at a different scene
+    std::int8_t auditionSemitones = 0; // sample SCALE pitch, relative to the sample
 };
 
 // The tracks' sinks as the router drives them (engine/sources/SourceBank, test rigs).
