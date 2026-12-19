@@ -53,7 +53,7 @@ TEST_CASE("snapshot.header: every header starts at the body's left edge", "[snap
 {
     using gui::theme::Skin;
     constexpr float keyMidY = 97;
-    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light})
+    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Noir})
     {
         CAPTURE(static_cast<int>(skin));
         for (const std::string_view stockPlaces : {"home", "trackSetting", "mixer"})
@@ -98,7 +98,7 @@ TEST_CASE("snapshot.header: the HOME and MIXER keys work on both press and relea
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
     for (const bool onRelease : {false, true})
     {
         fx.values.set("ui.touchRelease", 0, onRelease ? 1.0f : 0.0f);
@@ -146,12 +146,25 @@ TEST_CASE("snapshot.header: the menu and preset touch regions follow their visib
     CHECK(centre(Bar::presetNextRect()) == Bar::PresetNext);
 }
 
+TEST_CASE("snapshot.header: NOIR opens Scene from its left edge and keeps the gap inactive", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    fx.shell->state().skin = gui::theme::Skin::Noir;
+    fx.values.set("ui.touchRelease", 0, GENERATE(0.0f, 1.0f));
+    fx.settle();
+    // NOIR's menu tempo ends at 362 and Scene starts at 372. The other themes start Scene at 390.
+    tap(fx, 367, 97);
+    REQUIRE(fx.shell->current().id == "home");
+    tap(fx, 375, 97);
+    CHECK(fx.shell->current().id == "sceneManager");
+}
+
 TEST_CASE("snapshot.header: the tempo and swing steppers respond at their drawn marks in every theme",
           "[snapshot][theme]")
 {
     using gui::theme::Skin;
     snapshot::ShellFixture fx;
-    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark);
+    fx.shell->state().skin = GENERATE(Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir);
     REQUIRE(fx.shell->open("bpmQuantize"));
     const auto tapMark = [&](std::string_view mark)
     {

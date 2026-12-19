@@ -2,12 +2,14 @@
 // prefetched instance (fx/FxProcessor.h), a type without an instance plays as Off until it arrives, and the output
 // equals the pre-allocated (AllTypes) slot bit for bit whenever the instance is there before the type change. Then the
 // engine path: the bridge makes the instances a slot waits for (collect), prefetches, retires the released ones.
+#include "base/DynamicEq.h"
 #include "base/rt/RealtimeContract.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
 #include "fx/EffectRegistry.h"
 #include "fx/EffectRegistryOrder.h"
 #include "fx/FxProcessor.h"
+#include "fx/Knobs.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -125,6 +127,8 @@ TEST_CASE("fx.instances: an OnDemand slot starts empty and waits as Off", "[fx][
     give(p, dist);
     CHECK(p.missing() == -1);
     CHECK(p.instanceCount() == 1);
+    CHECK(p.presentMask() == (std::uint64_t{1} << dist));
+    CHECK_FALSE(p.hasReleased());
     CHECK_FALSE(p.idle());
     CHECK(p.shell(dist)->param(0) == 0.8f);
     bool changed = false;
@@ -373,6 +377,62 @@ TEST_CASE("fx.instances: the engine on demand, through the bridge", "[engine][br
     runBlocks(*e, 1);
     CHECK(e->fx().slot(send).hasInstance(rev));
     CHECK(totalInstances(*e) == 2);
+}
+
+TEST_CASE("fx.instances: the live EQ settings supersede a prefetched scene", "[engine][bridge][d7][dynamiceq]")
+{
+    namespace deq = base::deq;
+    auto e = std::make_unique<engine::Engine>();
+    engine::EngineConfig cfg;
+    cfg.fxInstances = Instances::OnDemand;
+    e->prepare(cfg);
+    engine::bridge::EngineBridge bridge(*e);
+    auto& live = e->fx().slot(0);
+    const int type = typeOf(live, "dynamiceq");
+    REQUIRE(type >= 0);
+
+    engine::fxbank::FxSlotState scene{};
+    auto& slot = scene.slot[0];
+    slot.type = static_cast<std::int8_t>(type);
+    for (const auto& p : ::fx::kDynamicEqParamSet.params)
+        slot.params[p.k] = p.defInsert;
+    slot.params[0] = 0.21f;
+    slot.params[deq::index(0, deq::Attack)] = 0.2765f;
+    slot.params[deq::index(0, deq::Shape)] = 0;
+    slot.params[deq::index(3, deq::Gain)] = 0.65f;
+    REQUIRE(bridge.prefetchFxScene(scene) == 1);
+    runBlocks(*e, 1);
+    REQUIRE(live.hasInstance(type));
+
+    // An edit and a step lock land after the snapshot. Compare with an
+    // unprimed insert that receives only the final version on activation.
+    FxProcessor fresh;
+    build(fresh, SlotKind::Insert, Instances::OnDemand);
+    const int reference = typeOf(fresh, "dynamiceq");
+    REQUIRE(reference >= 0);
+    slot.params[0] = 0.13f;
+    slot.params[deq::index(0, deq::Attack)] = 0.0734f;
+    slot.params[deq::index(3, deq::Shape)] = 1;
+    for (int k = 0; k < base::kEffectKnobs; ++k)
+    {
+        live.setParam(type, k, slot.params[k]);
+        fresh.setParam(reference, k, slot.params[k]);
+    }
+    give(fresh, reference);
+    live.requestType(type);
+    fresh.requestType(reference);
+    Noise a, b;
+    std::array<float, kN> l{}, r{}, refL{}, refR{};
+    for (int i = 0; i < 12; ++i)
+    {
+        block(live, a, l, r);
+        block(fresh, b, refL, refR);
+        CHECK(l == refL);
+        CHECK(r == refR);
+        for (int k = 0; k < 2 * deq::kBands; ++k)
+            CHECK(live.telemetry(k) == fresh.telemetry(k));
+    }
+    CHECK(live.telemetry(deq::kBands) > -120.0f);
 }
 
 TEST_CASE("fx.instances: a type released and chosen again within the resend time is sent again at once",

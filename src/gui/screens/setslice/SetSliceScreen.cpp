@@ -21,6 +21,7 @@
 //             slices the pads play) · PAD COLOR (AUTO or a palette override per slice)
 // A line in hand is moved here and committed when it is let go: one undo step a gesture, one slice table for the engine.
 // The slices come from the "slices" view, the edits are UiCommands (setslice/Commands.md).
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 
@@ -268,6 +269,8 @@ public:
             std::snprintf(text_[0].data(), text_[0].size(), "%d", v.selected + 1);
             c.value = static_cast<float>(v.selected + 1);
             c.valueText = text_[0].data();
+            if (v.selected < 64 && ((v.silent >> v.selected) & 1u) != 0)
+                c.subReadout = amp2000::kTooShortColumn;
             break;
         case 1:
             c.subReadout = timeText(positionOf(v), v.rate, sub_[2]);
@@ -403,6 +406,7 @@ public:
             m.slicePoints = {points_.data(), static_cast<std::size_t>(count + 1)};
         }
         m.slicesEdited = v.edited;
+        m.slicesSilent = v.silent;
         m.firstBox = v.area * v.areaStride;
         m.play = playFrame(v);
         m.positionBar = count > 0 && heldLine_ < 0 ? positionOf(v) : -1;
@@ -434,6 +438,7 @@ private:
         bool canAdd = false;
         int area = 0, lastArea = 0, areaStride = base::kPads, selected = 0;
         int colour = -1;
+        std::uint64_t silent = 0; // 2000 MODE: bit k = slice k plays nothing (the 30 ms rule)
     };
 
     // A coarse POSITION / START detent: 1/128 of the sample, zoomed 1/128 of the window shown (as SAMPLING EDIT).
@@ -488,6 +493,12 @@ private:
         v.selected = std::clamp(selected_, 0, std::max(0, count - 1));
         if (count > 0 && (sl->colourOverrides & (std::uint64_t {1} << v.selected)) != 0)
             v.colour = sl->colours[static_cast<std::size_t>(v.selected)];
+        if (count > 0 && amp2000::on(*host_, v.track + 1)) // 2000 MODE: the slices too short to sound
+        {
+            const auto get = [&](std::string_view id, float fallback)
+            { return trackParam(*host_, id, v.track + 1, fallback); };
+            v.silent = amp2000::silentSlices(get, v.sample, v.starts);
+        }
         return v;
     }
     std::int64_t playFrame(const View& v) const

@@ -80,8 +80,9 @@ public:
         for (int t = 1; t <= kTracks; ++t)
             ChannelStrip::draw(dl, ctx, strip(t));
         // HP (as in HP CUE): HEADPHONES / PHONES do not fit the compact pair's 48 lpx pitch.
-        Meter::drawBusPair(dl, ctx, "HP", bus(ctx, "project.headphoneVolume"), "MASTER",
-                           bus(ctx, "project.masterVolume"));
+        const auto phones = bus(ctx, "phones", phonesRedraw_, "project.headphoneVolume", 6.0206f);
+        Meter::drawBusPair(dl, ctx, "HP", phones, "MASTER",
+                           bus(ctx, "master", masterRedraw_, "project.masterVolume"));
         drawnUsbOutputs_ = popups::usbOutputCount(sources());
         drawnLiveSerial_ = liveStripSerial(host_->values());
     }
@@ -93,7 +94,7 @@ public:
         if (popups::usbOutputCount(sources()) != drawnUsbOutputs_)
             return true;
         const auto& f = host_->feeds();
-        if (masterRedraw_.dirty(f.master(), nowMs))
+        if (masterRedraw_.dirty(f.master(), nowMs) || phonesRedraw_.dirty(f.phones(), nowMs))
             return true;
         for (int t = 1; t <= kTracks; ++t)
             if (f.track(t).peakNeedsRedraw())
@@ -280,13 +281,15 @@ private:
             dl.text(28, 285 + 18.0f * static_cast<float>(i), Align::Left, TextStyleId::Caption, p.text2, lines[i]);
     }
 
-    // The HEADPHONES meter shows the master feed (no headphone level is published) with the headphone level's fader
-    // marker; MASTER the master feed with project.masterVolume's.
-    MeterModel bus(const UiContext& ctx, std::string_view level) const
+    // HP: the headphones after HP CUE and their level (the master's on a device without them), with the level's fader
+    // marker; MASTER the master with project.masterVolume's. The headphones' law is the faders' halved: 127 is 0 dB
+    // there (mix::HeadphoneRouter).
+    MeterModel bus(const UiContext& ctx, std::string_view binds, MeterRedraw& redraw, std::string_view level,
+                   float underDb = 0.0f) const
     {
-        auto m = Meter::bus("master", &host_->feeds(), &host_->state(), ctx.nowMs);
-        masterRedraw_.record(m);
-        m.faderDb = volumeDb(trackParam(*host_, level, 1, 100));
+        auto m = Meter::bus(binds, &host_->feeds(), &host_->state(), ctx.nowMs);
+        redraw.record(m);
+        m.faderDb = std::max(volumeDb(trackParam(*host_, level, 1, 100)) - underDb, EngineFeeds::kSilenceFloorDb);
         return m;
     }
 
@@ -426,6 +429,7 @@ private:
     mutable std::array<std::array<char, 16>, base::kTracks> outText_ {};
     mutable int drawnUsbOutputs_ = 0;
     mutable MeterRedraw masterRedraw_;
+    mutable MeterRedraw phonesRedraw_;
     mutable std::uint32_t drawnLiveSerial_ = 0; // the live serial the strips' marks were drawn at
 };
 

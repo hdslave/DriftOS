@@ -36,7 +36,8 @@ constexpr LockRule kSample[] = {
     {1, LockSlot::Start, LockCodec::Frames, 16, Doc, "START"},
     {2, LockSlot::LoopStart, LockCodec::Frames, 17, Doc, "LOOP START"},
     {3, LockSlot::Length, LockCodec::Frames, 18, Doc, "LENGTH"},
-    {4, LockSlot::Velocity, LockCodec::Raw, -1, As, "VELOCITY"},
+    // Stock 1.60 writes this raw 0–127 word when a step's AMP ENVELOPE VELOCITY is edited.
+    {4, LockSlot::Velocity, LockCodec::Raw, -1, Ob, "VELOCITY"},
     {5, LockSlot::Attack, LockCodec::Norm127, -1, Ob, "ATTACK"},
     {6, LockSlot::Hold, LockCodec::EnvHoldRelease, -1, Ob, "HOLD"},
     {7, LockSlot::Release, LockCodec::EnvHoldRelease, -1, Ob, "RELEASE"},
@@ -51,15 +52,15 @@ constexpr LockRule kSample[] = {
     {21, LockSlot::Reverse, LockCodec::Raw, -1, As, "REVERSE"},
     {22, LockSlot::Slice, LockCodec::Raw, -1, As, "SLICE"},
 };
-// FW fn_00354924 / fn_003533bc (plan §11.2): the slot meanings on MIDI/AS-1 tracks; value codecs of PB and LENGTH open.
+// MIDI/AS-1 locks. Stock 1.60 saves signed PITCH BEND and LENGTH in quarter steps on MIDI tracks.
 constexpr LockRule kMidi[] = {
     {0, LockSlot::MidiNote, LockCodec::Raw, -1, Fw, "NOTE"},
     {1, LockSlot::Note2, LockCodec::Raw, -1, Fw, "NOTE2"},
     {2, LockSlot::Note3, LockCodec::Raw, -1, Fw, "NOTE3"},
     {3, LockSlot::Note4, LockCodec::Raw, -1, Fw, "NOTE4"},
     {4, LockSlot::MidiVelocity, LockCodec::MidiVelocity, -1, Fw, "VELOCITY"},
-    {5, LockSlot::PitchBend, LockCodec::Raw, -1, As, "PITCH BEND"},
-    {6, LockSlot::MidiLength, LockCodec::QuarterSteps, -1, As, "LENGTH"},
+    {5, LockSlot::PitchBend, LockCodec::Raw, -1, Ob, "PITCH BEND"},
+    {6, LockSlot::MidiLength, LockCodec::QuarterSteps, -1, Ob, "LENGTH"},
     {7, LockSlot::Aftertouch, LockCodec::Raw, -1, Fw, "AFTER TOUCH"},
     {8, LockSlot::LfoSpeed, LockCodec::Norm127, -1, Ob, "LFO SPEED"},
     {9, LockSlot::LfoDepth, LockCodec::Raw, -1, Ob, "LFO DEPTH"},
@@ -379,6 +380,10 @@ void mapEffect(Ctx& c, const ir::Effect& in, model::EffectSlot& out, const std::
         {
             case EffectType::MultiModeFilter: v = which == 1 ? lookup(*s, kMmf1, {}) : lookup(*s, kMmf2, {}); break;
             case EffectType::LoFi: v = which == 1 ? lookup(*s, kLoFi1, {}) : lookup(*s, kLoFi2, {}); break;
+            case EffectType::Compressor:
+                if (! c.layout.legacyCompressorOptions)
+                    v = which == 1 ? lookup(*s, kCompressorKnee, {}) : lookup(*s, kCompressorDetector, {});
+                break;
             case EffectType::ParametricEq2: v = lookup(*s, kEqBand, {}); break;
             case EffectType::Ducker:
                 if (which == 1 && s->starts_with("SourceTrack"))

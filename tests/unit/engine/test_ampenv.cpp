@@ -108,6 +108,26 @@ TEST_CASE("ampenv: velocity gain follows stock with Drive at zero", "[ampenv]")
     }
 }
 
+TEST_CASE("ampenv: the SP16 profile uses the stock cubic curves and timing", "[ampenv][stock-playback]")
+{
+    const auto params = envParams(20, 128, 20, true, true);
+    engine::mod::AmpEnvelopeLanes<1> env;
+    env.prepare(kRate);
+    env.setParams(0, params, 120.0);
+    env.setStockPlayback(true);
+    const auto gainAfter = [&](int frames) {
+        alignas(16) float gain[kBlock] {};
+        for (int at = 0; at < frames; at += kBlock)
+            env.renderGain(0, gain);
+        return gain[(frames - 1) % kBlock];
+    };
+    env.trigger(hit(0), true);
+    CHECK(gainAfter(2756) == Catch::Approx(0.875f));
+    CHECK(gainAfter(4096) == 1.0f);
+    env.release(0, 0);
+    CHECK(gainAfter(2756) == Catch::Approx(0.125f));
+}
+
 TEST_CASE("ampenv.timing: attack 0 / 64 / 127 reach the peak at 0, 132.1 ms and 32 s (± 1 sample)", "[ampenv]")
 {
     const float peak = model::ampenv::velocityGain(127);

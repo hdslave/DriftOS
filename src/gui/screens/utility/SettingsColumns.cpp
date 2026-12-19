@@ -107,7 +107,7 @@ constexpr std::string_view kMutedBrightness[] = {"OFF", "FAINT", "LOW", "MEDIUM"
 constexpr std::string_view kSlicePadColour[] = {"PER SLICE", "TRACK COLOR"};                   // own: LampModel
 constexpr std::string_view kBpmPolicy[] = {"APPLY", "ASK", "IGNORE"};                           // SCN-005
 constexpr std::string_view kAutosave[] = {"OFF", "1 min", "5 min"};                             // PRJ-030
-constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSIC"};            // UID-051 (Skin.h)
+constexpr std::string_view kTheme[] = {"DARK", "LIGHT", "DRIFTOS", "SP-16 CLASSIC", "NOIR"};    // UID-051 (Skin.h)
 constexpr std::string_view kSwitchMode[] = {"RESTART", "CONTINUE"};                             // SCN-025
 constexpr std::string_view kSongEnd[] = {"STOP", "LOOP"};                                       // ARR-005
 constexpr std::string_view kApplyTo[] = {"HELD PADS", "SELECTED TRACK", "ALL TRACKS"};          // RIB-002
@@ -157,6 +157,8 @@ constexpr std::string_view kRepeatVelocity[] = {"PRESSURE", "FIXED"};
 APP_LABELS(lRepeatVelocity, kRepeatVelocity)
 constexpr std::string_view kScratchLaw[] = {"VELOCITY", "DIRECT"};
 APP_LABELS(lScratchLaw, kScratchLaw)
+constexpr std::string_view kNetTransport[] = {"DriftNet", "VBAN / EMBERLINE"};
+APP_LABELS(lNetTransport, kNetTransport)
 constexpr std::string_view kDriftNet[] = {"OFF", "MAC IP", "MULTICAST", "AUTO"};
 APP_LABELS(lDriftNet, kDriftNet)
 constexpr std::string_view kNetworkBuses[] = {"AUTO", "OFF", "ON"};
@@ -359,7 +361,8 @@ constexpr Setting kSettings[] = {
     choice("seq.barMode", "BAR MODE", lBarMode, 1),
     choice(base::BarSelection::kFollowSetting, "SEQUENCE FOLLOW", lSequenceFollow, 0),
     // ---- AUDIO DEVICE (v1 settings.cpp, sampling.cpp)
-    choice("driftnet.mode", "DriftNet 16 TRACKS", lDriftNet, 3),
+    choice("driftnet.transport", "PROTOCOL", lNetTransport, 0),
+    choice("driftnet.mode", "SEND 16 TRACKS", lDriftNet, 3),
     choice("driftnet.buses", "STEREO BUSES", lNetworkBuses, 0),
     choice("driftnet.stereo", "STEREO TRACKS", lNetworkBuses, 0),
     choice("driftnet.master", "NETWORK MASTER", lNetworkMaster, 0),

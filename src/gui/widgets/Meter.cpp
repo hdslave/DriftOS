@@ -57,7 +57,7 @@ float meterY(float db, float top, float bottom, float topDb) noexcept
 
 std::uint32_t Meter::trackLevelColour(const tk::Palette& p, float db) noexcept
 {
-    if (p.outlined) // LIGHT: the saturated meter inks must stay legible on white.
+    if (p.outlined || p.noir) // LIGHT and NOIR have their own meter inks at all three levels.
         return db >= kRedDb ? p.meterHigh : (db >= kOrangeDb ? p.meterMid : p.meterLow);
     if (db >= kRedDb)
         return theme::mix(0xffec6b65u, p.meterHigh, 0.25f);
@@ -171,12 +171,21 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
                                  std::uint32_t washedColour)
 {
     static const MeterRamp classicRamp(theme::classicMixer), driftosRamp(tk::driftos), lightRamp(tk::lightContrast),
-        darkRamp(tk::dark);
+        darkRamp(tk::dark), noirRamp(tk::noir);
     const auto& p = ctx.palette;
-    const auto& ramp = p.customTrackColours ? (p.driftos ? driftosRamp : classicRamp)
-                                           : (p.outlined ? lightRamp : darkRamp);
+    const auto& ramp = p.noir       ? noirRamp
+                       : p.driftos  ? driftosRamp
+                       : p.classic  ? classicRamp
+                       : p.outlined ? lightRamp
+                                    : darkRamp;
     constexpr float pixel = 1.6f; // one pixel on the 800-wide display
     constexpr float gap = 2 * pixel, pointerW = 4 * pixel;
+    if (p.noir && m.trackColours)
+    {
+        // Bring the stereo pair together on the strip axis. Keep the full fader hit area and travel.
+        bars.w = 8 * pixel;
+        bars.x = well.x + (well.w - bars.w) / 2;
+    }
     const float top = bars.y, bottom = bars.bottom();
     const float barW = (bars.w - gap) / 2;
     const auto rampRow = [&](float y)
@@ -187,9 +196,9 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     if (p.outlined)
         draw::controlFace(dl, p, well, mutedPanel ? p.bg : (m.dim ? p.surface1 : p.surface2), 2);
     else
-        dl.fill(well, mutedPanel ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
+        dl.fill(well, p.noir ? p.bg : (mutedPanel ? mutedFace : p.surface1), p.driftos ? tk::radiusS : 2);
     // The wide audio channels have space for a dB scale on the left, opposite the fader pointer.
-    if (bars.x - well.x >= 5 * pixel)
+    if (! (p.noir && m.trackColours) && bars.x - well.x >= 5 * pixel)
         for (const int db : {0, -10, -20, -30, -40, -50})
         {
             const float y = mixerLevelY(static_cast<float>(db), top, bottom);
@@ -244,6 +253,15 @@ void Meter::drawClassicMixerBars(DrawList& dl, const UiContext& ctx, RectF well,
     const float pointerX = std::max(bars.right() + pixel, well.right() - kClassicPadding - pointerW);
     // The armed fader (MIXER's selected strip, the one a touch and drag moves): an accent line across the bars at the
     // fader's level and an accent pointer, in every theme, so the strip that a second touch adjusts stands out.
+    if (p.noir && m.trackColours)
+    {
+        // A short floating fader cap, with a keyline so the mark stays visible over a high level.
+        const float width = (m.armed ? 24 : 14) * pixel;
+        const float x = well.x + (well.w - width) / 2;
+        dl.fill({x, y - 1.5f * pixel, width, 3 * pixel}, p.bg);
+        dl.fill({x, y - pixel / 2, width, pixel}, m.armed ? p.accent : (m.dim ? p.text3 : p.text2));
+        return;
+    }
     if (m.armed)
         dl.fill({bars.x, y - pixel / 2, pointerX - bars.x, pixel}, p.accent);
     const auto pointerInk = m.armed ? p.accent : (mutedPanel ? p.border : (m.dim ? p.text3 : p.text1));
@@ -321,6 +339,8 @@ void Meter::peakReadout(DrawList& dl, const UiContext& ctx, float cx, float cy, 
     std::uint32_t ink = dim ? p.text3 : p.text2;
     if (holdDb <= -60.0f)
     {
+        if (p.noir)
+            return; // A silent channel has no peak label.
         std::snprintf(text, sizeof text, "-\xE2\x88\x9E"); // -∞
         ink = p.text3;
     }
@@ -345,7 +365,7 @@ MeterModel Meter::bus(std::string_view binds, const EngineFeeds* feeds, const Ui
     const auto& f = feeds != nullptr ? *feeds : silent;
     const bool send = binds == "send";
     const bool xy = binds == "xy";
-    const auto& l = xy ? f.xy() : (send ? f.send() : f.master());
+    const auto& l = xy ? f.xy() : (send ? f.send() : (binds == "phones" ? f.phones() : f.master()));
     MeterModel m;
     m.caption = xy ? kXyOutputLabels[f.xyOutput()] : (send ? "SEND" : "MASTER");
     for (int ch = 0; ch < 2; ++ch)

@@ -6,6 +6,7 @@
 
 #include "model/AftertouchLaw.h"
 #include "model/EnvTime.h"
+#include "model/Mode2000.h"
 #include "model/LfoLaw.h"
 #include "model/Mode2000Envelope.h"
 #include "model/PlaybackGrid.h"
@@ -17,6 +18,7 @@ namespace params::display
 {
 namespace aftertouch = ::model::aftertouch;
 namespace ampenv = ::model::ampenv;
+namespace mode2000 = ::model::mode2000;
 namespace ampenv2000 = ::model::ampenv2000;
 namespace lfo = ::model::lfo;
 namespace playback = ::model::playback;

@@ -606,6 +606,9 @@ void registerSceneManager(UiRouter& r, const std::shared_ptr<FrameState>& s)
         return true;
     });
     r.addCommand("scene.paste", [s](const UiCommand& c) { return s->run(s->clipboard().pasteScene(s->project(), c.a)); });
+    r.addCommand("scene.copyTo", [s](const UiCommand& c) {
+        return s->run(sc::copySceneTo(s->project(), c.a, c.b));
+    });
     r.addCommand("scene.swap", [s](const UiCommand& c) { return s->run(sc::swapScenes(s->project(), c.a, c.b)); });
     r.addCommand("scene.delete", [s](const UiCommand& c) { return s->run(sc::resetScene(s->project(), c.a)); });
     r.addCommand("pattern.copy", [s](const UiCommand& c) {
@@ -759,5 +762,6 @@ void registerFrameArea(UiRouter& router, AppContext& context)
     registerTouchStrip(router);
     frame::registerXfaderViews(router, context);
     frame::registerMasterMeterViews(router, context);
+    frame::registerScopeViews(router, context);
 }
 } // namespace app

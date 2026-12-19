@@ -43,7 +43,9 @@
 #include "engine/mix/MasterMeter.h"
 #include "engine/mix/Mixer.h"
 #include "engine/mix/OutputRouterStage.h"
+#include "engine/mix/PeakCarry.h"
 #include "engine/mix/PeakHold.h"
+#include "engine/mix/SignalScope.h"
 #include "engine/mix/TrackLive.h"
 #include "engine/mix/TrackSlot.h"
 #include "engine/mix/Xfader.h"
@@ -139,10 +141,11 @@ struct EngineConfig
 
 // What the UI shows of the engine (meters, play positions, transport), published once per device period through a
 // SeqLock (wait-free for the audio thread; the UI's load() retries over a concurrent store). Peaks are the max |x|
-// over the period's blocks (tracks post-fader, the send return, the master after the limiter; mix::MeterBlock order),
-// clip bit m = meter m reached 1.0 in the period.
+// since the snapshot the UI took last (mix::PeakCarry, Engine::peaksTaken; tracks post-fader, the send return, the
+// master after the limiter; mix::MeterBlock order), clip bit m = meter m reached 1.0 in the period.
 struct UiFeed
 {
+    std::uint32_t publishes = 0; // this snapshot's number
     float peak[mix::kMeters][2] {};
     // MIXER's peak readouts (freesp16, mix::PeakHold): the recent peak per meter, linear — held 2 s, then falling
     // 20 dB/s.
@@ -175,7 +178,9 @@ struct UiFeed
     fxbank::AnalogFilterControls afsFx {};  // controller insert values, including modulation
     bool afsLooping = false;                // ACTIVE and the loop in use
     fxbank::FxMeterFeed fx {};              // the metered FX slot's peaks and telemetry (the effect panel's visual)
-    std::array<float, 2> xyPeak {};          // selected individual output, after device gain
+    std::array<float, 2> xyPeak {};          // selected individual output, after device gain (as `peak`)
+    std::array<float, 2> phonesPeak {};      // the headphones after HP CUE and their level (as `peak`)
+    bool phones = false;                     // the device has them
     std::uint16_t xyOutputs = 1;            // available OutputAssign indices for the scene and device
     std::uint8_t xyOutput = 0;
     bool xyActive = false;
@@ -284,6 +289,7 @@ public:
     fxbank::XyFx& xyFx() noexcept { return xyFx_; }
     mix::Xfader& xfader() noexcept { return xfader_; }
     mix::MasterMeter& masterMeter() noexcept { return masterMeter_; } // MASTER METER
+    mix::SignalScope& signalScope() noexcept { return signalScope_; } // OSCILLOSCOPE
     voice::stretch::StretcherBank& stretchBank() noexcept { return stretch_; }
     mix::Mixer& mixer() noexcept { return mixer_; }
     mix::TrackSlots& tracks() noexcept { return slots_; }
@@ -347,6 +353,8 @@ public:
     void setPlayback(int s, int t, const voice::PlaybackParams& p) noexcept;
     void setPlaybackField(int s, int t, voice::PlaybackField f, float value) noexcept;
     void setEnvelope(int s, int t, const mod::AmpEnvParams& p) noexcept;
+    void setMode2000(bool on) noexcept;
+    void setStockPlayback(bool on) noexcept;
     // The PLUGIN instrument of (scene s, track t) (null = none; owned by the bridge, which retires the one replaced).
     void setInstrument(int s, int t, sources::InstrumentSource* inst) noexcept;
     sources::InstrumentSource* instrument(int s, int t) const noexcept
@@ -419,6 +427,8 @@ public:
     // Independent of display refresh; the board's CV writer samples the latest block.
     int analogFxHighpass() const noexcept { return analogFxHighpass_.load(std::memory_order_relaxed); }
     UiFeed uiFeed() const noexcept { return feed_.load(); }
+    // The UI shows this snapshot's peaks: the next ones hold what comes after it (GuiHost, once a UI frame).
+    void peaksTaken(const UiFeed& f) noexcept { peaksTaken_.store(f.publishes, std::memory_order_relaxed); }
 
     // ---- the input tap (AUDIO INPUT BPM: domain/InputBpm; AUDIO IN sync: app/AudioBeatSync) ----
     // AUDIO IN SOURCE (an input code, model/InputCodes.h; UTILITY › SYNC, not the sampler's SOURCE; a mono code is
@@ -445,6 +455,10 @@ private:
     base::rt::SeqLock<UiFeed> feed_ {};
     UiFeed feedAcc_ {};
     mix::PeakHold peakHold_ {};
+    mix::PeakCarry<mix::kMeters> peakCarry_ {};
+    mix::PeakCarry<5> otherCarry_ {}; // the XY output, the headphones, the metered FX slot's IN, OUT and telemetry
+    std::atomic<std::uint32_t> peaksTaken_ {0};
+    int carriedXy_ = 0, carriedSlot_ = -1; // what otherCarry_ holds peaks of
     int feedFrames_ = 0; // frames accumulated into feedAcc_ since the last publish
     std::unique_ptr<base::capture::CaptureRing> inputTap_;
     std::atomic<int> inputTapUsers_ {0};
@@ -472,6 +486,7 @@ private:
     void stepMaster() noexcept;
     void stepOutputs() noexcept;
     void stepTaps() noexcept;
+    mix::SignalScope::Stereo meterSignal(mix::MeterSource source) noexcept; // a signal METER picks, at step 13
     ::fx::ProcessContext fxContext() const noexcept;
 
     EngineConfig config_ {};
@@ -481,6 +496,7 @@ private:
     std::array<const float*, 2> dryLineIn_ {}; // L, R (TrackTap::InputSources)
     StereoBlock preFilterMaster_ {};
     bool capturedPreFilter_ = false;
+    std::array<StereoBlock, 2> meterMuted_ {}; // network master after and before the filter during a mute-all fade
     DrainHook drain_ = nullptr;
     void* drainUser_ = nullptr;
 
@@ -494,6 +510,8 @@ private:
     seq::PerfStage perf_;
     seq::LiveQuant liveQuant_;
     sources::SourceBank sources_;
+    bool stockPlayback_ = false;
+    void refreshSoundModeOutput() noexcept;
     mix::Mixer mixer_;
     notes::NoteRouter router_;
     mod::ModMatrix matrix_;
@@ -510,6 +528,7 @@ private:
     fxbank::XyFx xyFx_; // XY FX (freesp16)
     mix::Xfader xfader_; // XFADER (freesp16)
     mix::MasterMeter masterMeter_; // MASTER METER: taps in steps 11 and 13 while its page is open
+    mix::SignalScope signalScope_; // OSCILLOSCOPE: the same signals, two at a time, while its page is open
     mix::Hooks hooks_ {};
     afs::AnalogFilterSlot afs_;
     std::atomic<int> analogFxHighpass_ {-1};

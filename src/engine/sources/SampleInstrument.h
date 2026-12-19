@@ -86,7 +86,7 @@ public:
     // STOP, another scene, plug-in or type: stop() as a frozen track's, then (once silent) what waited.
     void cancelCarry() noexcept;
     // Writes one block into l/r (overwritten). false = silent block (l/r untouched).
-    bool render(float* l, float* r) noexcept;
+    bool render(float* l, float* r, voice::LayerRead* layer = nullptr) noexcept;
 
     // ---- state ----
     bool hasSample() const noexcept { return voice_.sample() != nullptr; }
@@ -127,7 +127,8 @@ private:
         int frame = -1;
     };
     void queueStart(notes::NoteEvent, Start) noexcept;
-    mod::Mode2000Note mode2000Note(const Start&) const noexcept; // 2000 MODE: the note's length and pitch
+    void applyTune(voice::PlaybackParams&) const noexcept;
+    mod::Mode2000Note mode2000Note(const Start&) const noexcept; // 2000 MODE: the region length (pitch resolves at render)
     void startPendingThrough(int frame) noexcept;
     void releasePending(std::int32_t noteId) noexcept;
 

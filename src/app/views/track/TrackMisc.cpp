@@ -12,6 +12,7 @@
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
+#include "engine/voice/stretch/StretchMode.h"
 #include "gui/popups/MidiChannelsView.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/trackmenu/TrackNameView.h"
@@ -118,6 +119,20 @@ struct MiscPart
             v.overview = &w;
             v.frames = b->frames;
             v.sampleRate = b->sampleRate;
+            const auto& playback = scene.tracks[i].playback;
+            if (sh.project().settings.mode2000 && playback.stretch == model::StretchMode::Resample && b->sampleRate > 0)
+            {
+                namespace stretch = engine::voice::stretch;
+                const double bpm = sh.project().settings.tempo;
+                double source = playback.sourceBpm;
+                if (source <= 0)
+                {
+                    const auto sceneIndex = base::SceneIndex {sh.scene()};
+                    source = static_cast<double>(sh.ctx.samples->sourceBpm(sceneIndex, base::TrackIndex {t}));
+                }
+                const auto tempo = stretch::sampleTempo(source, 0.0, static_cast<double>(b->frames) / b->sampleRate, bpm);
+                v.resampleRate = stretch::planFor(playback.stretch, bpm, tempo.bpm, 0).rate;
+            }
             names[i].clear();
             if (const auto* ref = sh.project().sample(scene.tracks[i].playback.sample))
                 names[i] = ! ref->name.empty() ? ref->name : std::filesystem::path(ref->path).filename().string();

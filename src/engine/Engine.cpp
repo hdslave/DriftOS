@@ -74,8 +74,11 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
         for (int t = 0; t < kTracks; ++t)
             sources_.sample(t).voice().attachStretch(&stretch_, t);
     }
-    mixer_.prepare(fs, kBlockFrames);
+    // MeterFeed consumes peaks and clips. The master loudness meter runs separately.
+    mixer_.prepare(fs, kBlockFrames, mix::MeterDetail::Peaks);
     peakHold_.setSampleRate(fs); // MIXER's peak readouts: the 2 s hold and the 20 dB/s fall
+    peakCarry_.setSampleRate(fs); // the bars: no peak between two UI frames is lost
+    otherCarry_.setSampleRate(fs);
     feedFrames_ = 0;
     mixer_.setTrimInMaster(false); // the output stage trims every logical output (MIX-023)
     router_.attach(&sources_, &mixer_);
@@ -116,6 +119,7 @@ void Engine::prepareStages(const EngineConfig& config, bool dryPrint) // rt-ok: 
     directPresent_ = config.topology.direct;
     afs_.prepare(fs);
     masterMeter_.prepare(fs); // rt-ok: message thread (allocates its histograms once)
+    signalScope_.prepare();
     afs_.setInvertReturn(config.topology.invertAnalogReturn);
     afs_.setLoopLatencyFrames(config.topology.analogLoopLatencyFrames, config.topology.analogLoop);
     sampling_.prepare(fs);
@@ -315,7 +319,9 @@ void Engine::setFxSettings(int s, int slot, const fxbank::FxSlotSettings& next) 
         if (((next.optionMask >> i) & 1u) != 0 &&
             (changedType || ((old.optionMask >> i) & 1u) == 0 || old.options[i] != next.options[i]))
             setFxOption(s, slot, next.type, i, next.options[i]);
-    for (int k = 0; k < base::kEffectKnobs; ++k)
+    const auto* shell = fx_.slot(slot).shell(next.type);
+    const int count = shell ? std::max(base::kEffectPage, shell->paramCount()) : base::kEffectPage;
+    for (int k = 0; k < count; ++k)
         if (changedType || old.params[k] != next.params[k])
             setFxKnob(s, slot, next.type, k, next.params[k]);
     old.optionMask = next.optionMask;
@@ -333,8 +339,8 @@ void Engine::setFxType(int s, int slot, int type) noexcept
         st.optionMask = 0; // the old type's options do not apply to the new one
         for (auto& v : st.params)
             v = 0.0f;
-        if (type >= 0)
-            for (int k = 0; k < base::kEffectKnobs; ++k)
+        if (const auto* shell = fx_.slot(slot).shell(type))
+            for (int k = 0; k < std::max(base::kEffectPage, shell->paramCount()); ++k)
                 st.params[k] = fx_.stored(slot, type, k); // the bank's stored values of that type (FX-006)
     }
     if (s == currentScene())
@@ -488,6 +494,26 @@ void Engine::setEnvelope(int s, int t, const mod::AmpEnvParams& p) noexcept
         sources_.envelopes().setParams(t, p, ctx_.bpm > 0.0 ? ctx_.bpm : transport_.bpm());
 }
 
+void Engine::setMode2000(bool on) noexcept
+{
+    sources_.setMode2000(on);
+    refreshSoundModeOutput();
+}
+
+void Engine::setStockPlayback(bool on) noexcept
+{
+    stockPlayback_ = on;
+    sources_.setStockPlayback(on);
+    refreshSoundModeOutput();
+}
+
+void Engine::refreshSoundModeOutput() noexcept
+{
+    const bool stock = stockPlayback_ && ! sources_.envelopes().mode2000();
+    outputs_.setStockPlayback(stock);
+    mixer_.setStockPlayback(stock);
+}
+
 int Engine::heardOffset(std::int64_t timeNs) const noexcept
 {
     const auto& clock = midi_.clock();
@@ -600,6 +626,11 @@ void Engine::accumulateFeed() noexcept
         for (int c = 0; c < 2; ++c)
             feedAcc_.peak[k][c] = std::max(feedAcc_.peak[k][c], m.peak[k][c]);
     feedAcc_.clip |= m.clip;
+    constexpr auto phones = 2 * static_cast<std::size_t>(OutPort::Phones);
+    feedAcc_.phones = outputs_.hasPhones();
+    if (feedAcc_.phones && b_->port[phones] != nullptr) // null = silent
+        for (std::size_t c = 0; c < 2; ++c)
+            feedAcc_.phonesPeak[c] = std::max(feedAcc_.phonesPeak[c], dsp::peakAbs(b_->port[phones + c], kBlockFrames));
     const int xy = xyFx_.output();
     if (feedAcc_.xyOutput != xy)
         feedAcc_.xyPeak = {};
@@ -718,6 +749,25 @@ void Engine::publishFeed() noexcept
         feedAcc_.leadFrames = static_cast<std::int32_t>(std::lround(lead)); // the device's: AudioBeatSync adds the loop's
     }
     peakHold_.period(feedAcc_.peak, feedFrames_);
+    const bool taken = peaksTaken_.load(std::memory_order_relaxed) == feedAcc_.publishes;
+    peakCarry_.period(feedAcc_.peak, taken, feedFrames_);
+    if (carriedXy_ != feedAcc_.xyOutput || carriedSlot_ != feedAcc_.fx.meteredSlot) // another signal
+        otherCarry_.clear();
+    carriedXy_ = feedAcc_.xyOutput;
+    carriedSlot_ = feedAcc_.fx.meteredSlot;
+    auto& fx = feedAcc_.fx;
+    float other[5][2] {{feedAcc_.xyPeak[0], feedAcc_.xyPeak[1]}, {feedAcc_.phonesPeak[0], feedAcc_.phonesPeak[1]},
+                       {fx.inPeak[0], fx.inPeak[1]}, {fx.outPeak[0], fx.outPeak[1]}, {fx.telemetry[0], 0.0f}};
+    otherCarry_.period(other, taken, feedFrames_);
+    for (std::size_t c = 0; c < 2; ++c)
+    {
+        feedAcc_.xyPeak[c] = other[0][c];
+        feedAcc_.phonesPeak[c] = other[1][c];
+        fx.inPeak[c] = other[2][c];
+        fx.outPeak[c] = other[3][c];
+    }
+    fx.telemetry[0] = other[4][0];
+    ++feedAcc_.publishes;
     feedFrames_ = 0;
     for (int k = 0; k < mix::kMeters; ++k)
         for (int c = 0; c < 2; ++c)
@@ -725,6 +775,7 @@ void Engine::publishFeed() noexcept
     feed_.store(feedAcc_);
     feedAcc_.clip = 0;
     feedAcc_.xyPeak = {};
+    feedAcc_.phonesPeak = {};
     for (auto& k : feedAcc_.peak)
         k[0] = k[1] = 0.0f;
 }
@@ -967,9 +1018,12 @@ std::uint16_t Engine::stepProducers() noexcept
     ribbon_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     liveQuant_.setGrid(tm.patternStartPpq, switcher_.currentLength() * 0.25, tm.boundary.has, tm.boundary.ppq, tm.preCount);
     ribbon_.quantizePadHits(ctx_, router_); // REPEAT engaged: a pad press plays on the grid (before any stage sees it)
-    // RESAMPLE records the master as it leaves the master path: a bar synced take starts that path's delay later (the
-    // MASTER FX's look-ahead; the analog filter's loop on MASTER, not in 8CH, where it is on OUT 1-2 only).
-    sampling_.setResampleLatency(fx_.masterLatency() + (afsOnMain12_ ? 0 : afs_.masterLatencyFrames()));
+    // Bar-synced recordings compensate the delay of the bus they actually capture. The stock tap in 8CH takes
+    // OUT 1-2 through its analog loop and bypasses MASTER FX.
+    const bool stockOut12 = afsOnMain12_ && stockPlayback_ && ! sources_.envelopes().mode2000();
+    const int masterDelay = stockOut12 ? 0 : fx_.masterLatency();
+    const int filterDelay = ! afsOnMain12_ || stockOut12 ? afs_.masterLatencyFrames() : 0;
+    sampling_.setResampleLatency(masterDelay + filterDelay);
     liveQuant_.takePresses(ctx_, router_);  // LIVE QNT: the remaining live pad presses wait for their grid line
     sampling_.schedule(ctx_, b.timing, switcher_, &router_);
     if (ctx_.playing)
@@ -1229,12 +1283,15 @@ void Engine::stepMaster() noexcept
     // MASTER → ANALOG FILTER → MAIN OUT (OVER watches the master with ACTIVE off). In 8CH OUT 1-2 is not the master:
     // the point is OUT 1-2 itself, in step 12 (the filter is wired to those jacks; stock 1.60 filters them in 8CH).
     afsOnMain12_ = outputs_.router().mode() == mix::AssignMode::EightChannel;
-    // Snapshot before the in-place analog insert only when the network needs it. In 8CH the master is never filtered.
+    // Keep one copy for the network tap and any open meter that reads before the in-place analog insert.
     capturedPreFilter_ = ! afsOnMain12_ && trackTap_ && trackTap_->wantsPreFilter();
-    if (capturedPreFilter_)
-        preFilterMaster_ = b.master;
     if (! afsOnMain12_)
+    {
+        if (capturedPreFilter_ || signalScope_.reads(mix::MeterSource::DriftNetPre) ||
+            (masterMeter_.active() && masterMeter_.source() == mix::MeterSource::DriftNetPre))
+            preFilterMaster_ = b.master;
         afs_.processMaster(b);
+    }
     masterMeter_.tap(mix::MeterTap::PostFilter, b.master.l, b.master.r, kBlockFrames);
 }
 
@@ -1248,11 +1305,57 @@ void Engine::stepOutputs() noexcept
         xyFx_.skipOutputBlock();
 }
 
+mix::SignalScope::Stereo Engine::meterSignal(mix::MeterSource source) noexcept
+{
+    const auto& b = *b_;
+    switch (source)
+    {
+    case mix::MeterSource::MainOut: // as the device gets it
+        return {b.port[0], b.port[1]};
+    case mix::MeterSource::DriftNetPost:
+    case mix::MeterSource::DriftNetPre:
+    {
+        // In 8CH the filter sits on OUT 1-2, so both are the same mix.
+        const bool pre = source == mix::MeterSource::DriftNetPre;
+        const auto& master = pre && ! afsOnMain12_ ? preFilterMaster_ : b.master;
+        bool silent = false;
+        const float* gain = outputs_.router().muteAllGains(silent);
+        if (silent)
+            return {};
+        if (gain == nullptr)
+            return {master.l, master.r};
+        auto& muted = meterMuted_[pre ? 1 : 0];
+        for (int i = 0; i < kBlockFrames; ++i)
+        {
+            muted.l[i] = master.l[i] * gain[i];
+            muted.r[i] = master.r[i] * gain[i];
+        }
+        return {muted.l, muted.r};
+    }
+    case mix::MeterSource::ExtIn: return {dryLineIn_[0], dryLineIn_[1]};
+    default: break;
+    }
+    // A track; one that did not play this block still holds an older one.
+    const int t = static_cast<int>(source) - static_cast<int>(mix::MeterSource::Track1);
+    if ((mixer_.stripOutputMask() >> t & 1u) == 0)
+        return {};
+    const auto& track = b.track[static_cast<std::size_t>(t)];
+    return {track.l, track.r};
+}
+
 void Engine::stepTaps() noexcept
 {
     auto& b = *b_;
     outputs_.output(b);
-    masterMeter_.output(b.port[0], b.port[1], kBlockFrames, transport_.playing()); // MAIN OUT as the device gets it
+    if (masterMeter_.active())
+    {
+        const auto s = meterSignal(masterMeter_.source());
+        masterMeter_.output(s.l, s.r, kBlockFrames, transport_.playing());
+    }
+    if (signalScope_.active())
+        signalScope_.process(meterSignal(signalScope_.first()), signalScope_.paired()
+                                                                    ? meterSignal(signalScope_.second())
+                                                                    : mix::SignalScope::Stereo {});
     if (trackTap_ != nullptr)
     {
         bool silent = false;

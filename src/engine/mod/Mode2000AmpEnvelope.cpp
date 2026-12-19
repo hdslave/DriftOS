@@ -2,7 +2,7 @@
 // A port of VMPC2000XL's Mpc2000XlAmpEnvelope (izzyreal/mpc e1cb01f1, src/main/engine/Mpc2000XlAmpEnvelope.cpp;
 // Copyright Izmar and the VMPC2000XL contributors; GPL-3.0). What it models and what DriftOS changed:
 // Mode2000AmpEnvelope.h. Integer divisions truncate toward zero, as VMPC's truncDiv does.
-// Modified for DriftOS, 2026-12-15 to 2026-12-16 (ported to C++ real-time code; the changes are listed in
+// Modified for DriftOS, 2026-12-15 to 2026-12-19 (ported to C++ real-time code; the changes are listed in
 // engine/mod/Mode2000AmpEnvelope.h).
 #include "engine/mod/Mode2000AmpEnvelope.h"
 
@@ -45,6 +45,7 @@ void Mode2000AmpEnvelope::configure(const Parameters& in, double outputRate) noe
     setup.decayMs = in.decayMs;
     setup.holdMs = in.holdMs;
     setup.velocity = in.velocity;
+    setup.velocityToAttack = in.velocityToAttack;
     setup.velocityToLevel = in.velocityToLevel;
     setup.soundLevel = in.soundLevel;
     setup.note = in.note;
@@ -54,6 +55,7 @@ void Mode2000AmpEnvelope::configure(const Parameters& in, double outputRate) noe
     p_.decayMs = plan.in.decayMs;
     p_.holdMs = plan.in.holdMs;
     p_.velocity = plan.in.velocity;
+    p_.velocityToAttack = plan.in.velocityToAttack;
     p_.velocityToLevel = plan.in.velocityToLevel;
     p_.soundLevel = plan.in.soundLevel;
     p_.note = plan.in.note;

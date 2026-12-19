@@ -101,6 +101,12 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
     case model::EffectType::Resonator:
         freesp16Effect = "RESONATOR";
         break;
+    case model::EffectType::TranceGate:
+        freesp16Effect = "TRANCE GATE";
+        break;
+    case model::EffectType::DynamicEq:
+        freesp16Effect = "DYNAMIC EQ";
+        break;
     case model::EffectType::ReverseReverb:
         freesp16Effect = "REVERSE REVERB";
         break;
@@ -182,6 +188,9 @@ void effectToIr(Ctx& c, const model::EffectSlot& in, ir::Effect& out, const std:
         {
             case model::EffectType::MultiModeFilter: s = which == 1 ? spelling(v, kMmf1) : spelling(v, kMmf2); break;
             case model::EffectType::LoFi: s = which == 1 ? spelling(v, kLoFi1) : spelling(v, kLoFi2); break;
+            case model::EffectType::Compressor:
+                s = which == 1 ? spelling(v, kCompressorKnee) : spelling(v, kCompressorDetector);
+                break;
             case model::EffectType::ParametricEq2: s = spelling(v, kEqBand); break;
             case model::EffectType::Ducker:
                 if (which == 1)
@@ -326,6 +335,8 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     e.attackCurve = std::string(*spelling(in.ampEnv.attackCurve, kCurves));
     e.releaseCurve = std::string(*spelling(in.ampEnv.releaseCurve, kCurves));
     e.bypass = in.ampEnv.bypass;
+    if (in.ampEnv.velocityToAttack != 0 || in.ampEnv.velocityToLevel != 100)
+        c.lost(ep + "VELOCITY", "2000 velocity settings", "", "velocity depth uses the native project format", As);
     if (in.ampEnv.decay != 0 || in.ampEnv.sustain != 0)
         c.lost(ep + "DECAY/SUSTAIN", "amp decay settings", "", "amp decay uses the native project format", As);
 
@@ -1064,6 +1075,8 @@ Result<Exported> exportTree(const model::Project& project, const Node* original,
         auto reimport = options.reimport;
         if (project.origin.format == "sp16-prj" && project.origin.importer < kStockTransportImporterVersion)
             reimport.layout.transport = StockTransportLayout::Legacy;
+        if (project.origin.format == "sp16-prj" && project.origin.importer < kStockCompressorOptionsImporterVersion)
+            reimport.layout.legacyCompressorOptions = true;
         auto again = importTree(*original, reimport);
         if (! again)
             return again.error();

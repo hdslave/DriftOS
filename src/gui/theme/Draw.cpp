@@ -16,8 +16,11 @@ void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill
         return;
     }
     constexpr float px = 1.6f; // one panel pixel
-    const float corner = std::min({std::max(radius, static_cast<float>(tk::radiusS)), r.w / 2, r.h / 2});
+    const float corner =
+        p.noir ? 0.0f : std::min({std::max(radius, static_cast<float>(tk::radiusS)), r.w / 2, r.h / 2});
     dl.fill(r, fill, corner);
+    if (p.noir)
+        return; // The fill is the entire key. Only focus gets an outline.
     const bool flat = flatFaces(p);
     if (p.driftos && selected)
         theme::drawSelectionInk(dl, r, p.bg);
@@ -37,7 +40,7 @@ void controlFace(DrawList& dl, const tk::Palette& p, RectF r, std::uint32_t fill
     }
     dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, p.border, px, std::max(0.0f, corner - px / 2));
     if (flat)
-        return; // DARK keeps the edge without the raised lips.
+        return; // DARK keeps just the hairline.
     dl.fill({r.x + corner, r.y, r.w - 2 * corner, px}, selected ? p.accent : p.borderStrong, px / 2);
     dl.fill({r.x + corner, r.bottom() - px, r.w - 2 * corner, px}, p.outlined ? p.border : p.surface1, px / 2);
 }
@@ -76,12 +79,14 @@ void plotPanel(DrawList& dl, const tk::Palette& p, RectF r, float radius)
     if (p.outlined)
         controlFace(dl, p, r, fill, radius);
     else
-        dl.fill(r, fill, radius);
+        dl.fill(r, fill, p.noir ? 0 : radius);
 }
 
 void selectedRow(DrawList& dl, const tk::Palette& p, RectF r)
 {
     dl.fill(r, p.accentWeak);
+    if (p.noir)
+        dl.fill({r.x, r.y, 3.2f, r.h}, p.accent);
     if (p.driftos)
     {
         theme::drawSelectionInk(dl, r, p.bg);
@@ -134,7 +139,7 @@ void panel(DrawList& dl, const tk::Palette& p, RectF r)
         dl.stroke(r, p.borderStrong, 2, tk::radiusL);
         return;
     }
-    if (p.classic)
+    if (p.classic || p.noir)
     {
         controlFace(dl, p, r, p.surface1, 2);
         return;
@@ -150,7 +155,7 @@ void titleBand(DrawList& dl, const tk::Palette& p, RectF r, float bandH, std::st
                bool close, bool hairline)
 {
     const auto band = p.classic ? p.accentWeak : p.surface2;
-    dl.fill({r.x, r.y, r.w, bandH}, band, p.classic && ! p.driftos ? 2 : tk::radiusL);
+    dl.fill({r.x, r.y, r.w, bandH}, band, p.noir ? 0 : (p.classic && ! p.driftos ? 2 : tk::radiusL));
     dl.fill({r.x, r.y + bandH - tk::radiusL, r.w, static_cast<float>(tk::radiusL)}, band);
     if (hairline)
         hline(dl, r.x, r.x + r.w, r.y + bandH, p.border);

@@ -78,9 +78,11 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
     tap.setPreFilter(prefs.get("driftnet.master", 0) >= 0.5f);
     const int buses = static_cast<int>(prefs.get("driftnet.buses", 0));
     const int stereo = static_cast<int>(prefs.get("driftnet.stereo", 0));
-    if (mode_ == mode && buses_ == buses && stereo_ == stereo && launch == launch_)
+    const auto transport = prefs.get("driftnet.transport", 0) >= 0.5f ? Transport::Vban : Transport::DriftNet;
+    if (transport_ == transport && mode_ == mode && buses_ == buses && stereo_ == stereo && launch == launch_)
         return;
     const bool settle = mode_ != -2 && (mode == 1 || mode == 2);
+    transport_ = transport;
     mode_ = mode;
     buses_ = buses;
     stereo_ = stereo;
@@ -111,6 +113,7 @@ void Route::frame(const SettingsValues& prefs, const std::optional<std::string>&
     {
         const std::lock_guard lock(mutex_);
         request_ = std::move(target);
+        requestedTransport_ = transport;
         requestedBuses_ = buses;
         requestedStereo_ = stereo;
         // Do not briefly stream to an intermediate destination when the
@@ -176,6 +179,7 @@ void Route::run()
     };
     std::int64_t next = 0, retry = 0, blocked = 0;
     bool watching = false, activeBuses = false;
+    Transport transport = Transport::DriftNet;
     Layout activeLayout = Layout::Mono;
     int busMode = 0, stereoMode = 0;
     while (! quit_.load(std::memory_order_acquire))
@@ -186,7 +190,8 @@ void Route::run()
             bool moved = false;
             {
                 const std::lock_guard lock(mutex_);
-                moved = mode != request_;
+                moved = mode != request_ || transport != requestedTransport_;
+                transport = requestedTransport_;
                 mode = request_;
                 busMode = requestedBuses_;
                 stereoMode = requestedStereo_;
@@ -231,7 +236,7 @@ void Route::run()
                     if (bound && ! id.empty() && poll.add(bound->nativeHandle(), kReadable, 2))
                     {
                         socket = std::move(bound.value());
-                        subscription.emplace(id);
+                        subscription.emplace(id, transport);
                         watching = true;
                     }
                 }
@@ -239,9 +244,10 @@ void Route::run()
                     report(local.address == Ipv4::any() ? "WAITING FOR IP" : "CHECK NETWORK");
                 else if (! subscription->target())
                 {
-                    bool sent = true; // in both words, for current and earlier Macs
+                    bool sent = true; // only native routes also advertise to earlier Macs
                     for (const auto& hello : subscription->hellos())
-                        sent = send(socket, local.broadcastAddress, hello) && sent;
+                        if (! hello.empty())
+                            sent = send(socket, local.broadcastAddress, hello) && sent;
                     report(sent ? "DISCOVERABLE" : "CHECK LINK");
                 }
             }
@@ -280,11 +286,13 @@ void Route::run()
         // requested them. Manual IP and multicast require an explicit ON. A
         // layout never changes inside a session: a request that arrives on a
         // renewal restarts the sender, so the Mac sees new SSRCs and markers.
-        const bool buses = optionalFlow(busMode, subscription && subscription->buses());
-        const auto layout = trackLayout(stereoMode, subscription && subscription->stereo(),
-                                        subscription && subscription->native(), ! tai_.empty());
+        const bool vban = transport == Transport::Vban;
+        const bool buses = vban || optionalFlow(busMode, subscription && subscription->buses());
+        const auto layout = vban ? Layout::Native
+                                 : trackLayout(stereoMode, subscription && subscription->stereo(),
+                                               subscription && subscription->native(), ! tai_.empty());
         // Repair packets change nothing for the other flows. Add them in place.
-        const bool repair = repairFlow(layout, subscription && subscription->repair());
+        const bool repair = ! vban && repairFlow(layout, subscription && subscription->repair());
         if (sender && target == active)
             sender->setRepair(repair);
         if (sender && target == active && (buses != activeBuses || layout != activeLayout))
@@ -305,7 +313,7 @@ void Route::run()
                 report("CHECK IP");
             else
             {
-                auto candidate = std::make_unique<Sender>(period_, tap, buses, layout, repair);
+                auto candidate = std::make_unique<Sender>(period_, tap, buses, layout, repair, transport);
                 const auto nic = automatic ? local.name : unit_ && ip->octets[0] == 239 ? wiredName : nic_;
                 if (auto result = candidate->start(map_, target, nic, tai_))
                 {

@@ -175,6 +175,28 @@ TEST_CASE("routing.chain: the MAIN pot follows the measured PHONES taper", "[rou
     }
 }
 
+TEST_CASE("routing.chain: the SP16 resample level follows the selected MAIN pair", "[routing][stock-playback]")
+{
+    ChainRig c;
+    c.stage->setStockPlayback(true);
+    c.dc(1);
+    CHECK(c.stage->resampleTap(0)[0] == 0.25f);
+    CHECK(c.port(OutPort::Main, 0)[0] == 0.5f);
+    c.stage->set(RoutingParam::AssignMode, routingtest::sceneScope(0), 1.0f);
+    assign(c, 1, 1); // the second track reaches OUT 1-2 in 8CH
+    for (int i = 0; i < 6; ++i)
+        c.dc(2);
+    REQUIRE(c.port(OutPort::Main, 0) != nullptr);
+    CHECK(c.stage->resampleTap(0)[0] == 0.5f * c.port(OutPort::Main, 0)[0]);
+    c.stage->set(RoutingParam::MainKnob, base::Scope::project(), 0.0f);
+    for (int i = 0; i < 3; ++i)
+        c.dc(2);
+    CHECK(c.stage->resampleTap(0)[0] == 0.0f);
+    c.stage->setStockPlayback(false);
+    c.dc(2);
+    CHECK(c.stage->resampleTap(0) == c.b->master.l);
+}
+
 TEST_CASE("routing.chain: absent ports are not rendered; the headphones skip their work without the port", "[routing]")
 {
     ChainRig c;

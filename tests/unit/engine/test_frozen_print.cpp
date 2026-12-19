@@ -450,3 +450,32 @@ TEST_CASE("frozen print: a STOP STEPS mute or a choke fades the print out; the n
         check([](auto& s) { s.push(Rig::event(kTrack, NoteKind::Choke, 10)); }, 6, 40, NoteSource::Retrigger);
     }
 }
+
+TEST_CASE("frozen transport prints bypass sample sound modes at recorded and changed tempos",
+          "[frozen][stock-playback][mode2000]")
+{
+    const voicetest::TestBuffer buf(voicetest::sine(4096, 5312));
+    const auto play = [&](bool stock, bool mpc, double tempo)
+    {
+        auto r = notetest::makeRig();
+        r->sources.setMode2000(mpc);
+        r->sources.setStockPlayback(stock);
+        auto& s = r->src(0);
+        s.setSample(buf.get());
+        engine::voice::PlaybackParams p;
+        p.printed = true;
+        s.setPlayback(p);
+        s.voice().setTempo(tempo, 120.0f);
+        s.startPrint(0, 4096, 0, 0, false, 120.0f, tempo, false);
+        r->blocks(8);
+        return r->history[0];
+    };
+    for (double tempo : {120.0, 100.0})
+    {
+        CAPTURE(tempo);
+        const auto drift = play(false, false, tempo);
+        REQUIRE(std::any_of(drift.begin(), drift.end(), [](float s) { return std::abs(s) > 0.1f; }));
+        CHECK(play(true, false, tempo) == drift);
+        CHECK(play(false, true, tempo) == drift);
+    }
+}

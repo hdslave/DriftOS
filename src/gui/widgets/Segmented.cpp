@@ -1,6 +1,7 @@
 #include "gui/widgets/Segmented.h"
 
 #include "gui/theme/Draw.h"
+#include "gui/theme/Noir.h"
 #include "gui/widgets/Button.h"
 
 namespace gui
@@ -18,23 +19,28 @@ void Segmented::draw(DrawList& dl, const UiContext& ctx, RectF r, const Segmente
                           ctx.measure ? ctx.measure(TextStyleId::Caption, m.caption) : 0,
                           m.captionBackground != 0 ? m.captionBackground : p.bg);
     const float sw = r.w / static_cast<float>(n);
-    dl.fill(r, p.surface2, tk::radiusM);
+    dl.fill(r, p.surface2, p.noir ? 0 : tk::radiusM);
     for (int i = 0; i < n; ++i)
     {
         const float sx = r.x + sw * static_cast<float>(i);
         if (i > 0)
             draw::vline(dl, sx, r.y + 8, r.y + r.h - 8, p.border);
-        if (i == m.selected)
+        const bool disabled = (m.disabledMask >> i) & 1u;
+        const bool reverse = p.noir && i == m.selected && ! disabled;
+        if (reverse)
+            dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.text1);
+        else if (i == m.selected)
         {
             dl.fill({sx + 2, r.y + 2, sw - 4, r.h - 4}, p.accentWeak, tk::radiusS);
             if (p.driftos)
                 theme::drawSelectionInk(dl, {sx + 2, r.y + 2, sw - 4, r.h - 4}, p.bg);
             dl.fill({sx + 12, r.y + 2, sw - 24, 3}, p.accent, 1);
         }
-        const bool disabled = (m.disabledMask >> i) & 1u;
         const auto legend = m.items[static_cast<std::size_t>(i)];
-        dl.text(sx + sw / 2, r.y + r.h / 2 + 2, Align::Centre, controlLabelStyle(ctx, legend, sw),
-                disabled ? p.text3 : (i == m.selected ? p.text1 : p.text2), legend);
+        const auto style = controlLabelStyle(ctx, legend, sw);
+        const auto ink = disabled ? p.text3 : (i == m.selected ? p.text1 : p.text2);
+        dl.text(sx + sw / 2, r.y + r.h / 2 + 2, Align::Centre, style, reverse ? p.bg : ink, legend,
+                noir::tracking(ctx, style, legend, sw - 2 * tk::space[3]));
     }
     if (m.focused)
         draw::focusRing(dl, p, r, tk::radiusM);

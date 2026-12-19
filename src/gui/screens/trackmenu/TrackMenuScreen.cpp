@@ -379,7 +379,7 @@ public:
         bindFocused();
         ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
-        const float corner = p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM);
+        const float corner = p.noir ? 0 : (p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM));
         dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, corner);
         dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, corner);
         draw::hline(dl, 32, 1248, 256, p.border);
@@ -1400,12 +1400,14 @@ private:
                 namespace m2k = amp2000::m2k;
                 const auto get = [&](std::string_view id, float fallback)
                 { return trackParam(*host_, id, t, fallback); };
-                const auto plan = m2k::plan(amp2000::setupOf(get, sync, bpm, stockTiming));
+                const auto plan = m2k::plan(amp2000::setupOf(get));
+                e.silent2000 = m2k::tooShort(amp2000::noteOf(get, sampleOf(*host_, t))); // the 30 ms rule
+                const auto times = amp2000::timesOf(plan);
                 e.attackS = static_cast<float>(plan.attackMs) / 1000.0f;
                 e.releaseS = static_cast<float>(plan.decayMs) / 1000.0f;
                 e.releaseInf = false;
-                if (! e.holdInf)
-                    e.holdS = static_cast<float>(m2k::holdTickMs(plan.in.holdMs)) / 1000.0f;
+                if (! e.holdInf) // START: the decay from the attack's end on the 10 ms timers (from the trigger)
+                    e.holdS = std::max(times.attackS, times.decayStartS);
             }
         }
         m.bypassed = bypassedCard(kCard0 + s);
@@ -1429,7 +1431,7 @@ private:
         };
         dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
-        std::snprintf(number, sizeof number, "%d", t);
+        std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", t);
         dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
         float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, theme::trackLabelInk(p), 0);
         if (mode_ == 0 && s.hasContent)
@@ -1717,7 +1719,7 @@ private:
         if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
         {
             const RectF badge {r.right() - 78, r.y + 5, 62, 18};
-            dl.fill(badge, theme::trackColour(state().selectedTrack), tk::radiusXs);
+            dl.fill(badge, p.noir ? p.text2 : theme::trackColour(state().selectedTrack), tk::radiusXs);
             dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
                     theme::trackLabelInk(p), "GEN ON");
         }
@@ -1876,6 +1878,12 @@ private:
             const auto* spec = key.empty() ? nullptr : values.spec(key);
             return spec == nullptr ? 0.0f : spec->normalised(values.get(key, scope));
         };
+        if (v.effect == "dynamiceq") // icon brightness follows the track level alone
+        {
+            FxIconDrive d{};
+            d.level = std::clamp((st.selected().levelDb + 60) / 60, 0.0f, 1.0f);
+            return d;
+        }
         fxvis::VisualInputs in;
         for (std::size_t n = 0; n < v.columns.size(); ++n)
         {

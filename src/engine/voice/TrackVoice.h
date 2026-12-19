@@ -96,11 +96,15 @@ public:
     void setWaveTable(const wave::WaveTable* table) noexcept { resynth_.setTable(table); }
     const mod::ModValue& pitchModulation() const noexcept { return pitchModulation_; } // the UI's heard PITCH
     float modCents(int source) const noexcept;
+    float pitchForNote(float base, float transposition, bool printed) const noexcept;
+    double resampleRate() noexcept { return stretch_.plan(StretchMode::Resample, 0.0f, sample_).rate; }
     // The track's current parameters for the sounding note: pitch, region and loop apply at once (position kept),
     // a live direction change keeps the read position except on the Master Tempo path. Bypass fades the note out.
     void update(const PlaybackParams&, bool changeDirection = false) noexcept;
     void setQuality(InterpolatorKind) noexcept; // hermite4 (default), sinc16 (render mode) or linear (2000 MODE);
                                                 // from the next note
+    void setStockPlayback(bool on) noexcept { stockPlayback_ = on; }
+    bool stockProfile() const noexcept { return stockPlayback_ && quality_ != InterpolatorKind::Linear; }
     InterpolatorKind quality() const noexcept { return quality_; }
     // The engine's stretcher bank and this voice's lane (message thread, before the device starts),
     // and every block the transport tempo and the sample's BPM (0 = unknown, PLY-031 estimate).
@@ -113,7 +117,7 @@ public:
     bool hasSampleForStarts() const noexcept { return ! bypass_ && sample_ != nullptr; } // a start can sound
 
     // Writes 64 frames of the main voice (pre-envelope) to dst, adds the faded tails into tail.
-    void render(float* dstL, float* dstR, float* tailL, float* tailR) noexcept;
+    void render(float* dstL, float* dstR, float* tailL, float* tailR, LayerRead* layer = nullptr) noexcept;
     bool scratchEngaged() const noexcept { return scratchInput_.active; }
     void setScratch(bool active, float pos01, bool contact, bool hold, bool direct) noexcept;
 
@@ -149,16 +153,21 @@ private:
     void queue(const Event& e) noexcept;
     void apply(const Event& e) noexcept;
     void handOffToTail(float gainScale) noexcept;
-    void renderRange(float* const dst[2], float* const tail[2], int from, int to) noexcept;
+    void renderRange(float* const dst[2], float* const tail[2], int from, int to, LayerRead* layer) noexcept;
     Fixed stepFor(float noteCents) const noexcept;
     Fixed stepForRate(double rate) const noexcept; // rate × bufferRate / engineRate
+    bool usesStockPlayback(StretchMode mode) const noexcept;
+    bool usesStockTempo(StretchMode mode) const noexcept;
+    void setHeadStep(Fixed step) noexcept;
     void updateRate() noexcept;                    // block start: the main note's step / stretcher ratios
-    float matrixPitchOffset() const noexcept;
+    float matrixPitchOffset(float base, bool printed) const noexcept;
     float totalCents() const noexcept;
 
     double engineRate_ = 44100.0;
     int fadeFrames_ = 88;
     InterpolatorKind quality_ = InterpolatorKind::Hermite4;
+    bool stockPlayback_ = false;
+    StockPlayback stockCarry_ {};
     const SampleBuffer* sample_ = nullptr; // the track's buffer (one reference)
 
     struct ScratchFade
@@ -196,6 +205,7 @@ private:
     std::array<float, 2> lastMainSample_ {};
     ScratchFade scratchFade_;
     bool resumeStretch_ = false;
+    bool stockTempo_ = false;                 // the MASTER TEMPO backend latched for this note
     void updateScratch() noexcept;
     StretchMode playMode_ = StretchMode::Off;  // the main note's effective mode
     double appliedRate_ = 0.0;                 // RESAMPLE: the rate of main_.step

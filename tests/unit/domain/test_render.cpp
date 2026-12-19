@@ -236,6 +236,17 @@ TEST_CASE("render: WAV encoding and file names")
     CHECK(s16(46) == 0);
     CHECK(s16(50) == 32767);  // 1.0
     CHECK(peakDb == Catch::Approx(0.0).margin(1e-6));
+    // A 16-bit sample that plays at unity is written as it was.
+    Rendered codes;
+    for (int v = -32768; v < 32768; ++v)
+        codes.left.push_back(static_cast<float>(v) / 32768.0f);
+    codes.right = codes.left;
+    double ignored = 0;
+    wav = encodeWav(codes, 16, false, ignored);
+    int changed = 0;
+    for (int v = -32768; v < 32768; ++v)
+        changed += s16(44 + 4 * static_cast<std::size_t>(v + 32768)) == v ? 0 : 1;
+    CHECK(changed == 0);
     CHECK(encodeWav(r, 24, false, peakDb).size() == 44 + 2 * 2 * 3);
     CHECK(encodeWav(r, 32, false, peakDb).size() == 44 + 2 * 2 * 4);
     encodeWav(r, 24, true, peakDb);
@@ -330,4 +341,17 @@ TEST_CASE("render: TWO BAND uses the source tempo with the sample", "[stretch]")
     const auto shorter = run(*p, Job {}, b, 90.0f);
     CHECK(peak(longer.left, 24000, 30000) > 0.05f);
     CHECK(peak(shorter.left, 24000, 30000) < 0.001f);
+}
+
+TEST_CASE("render: SP-16 STOCK uses the stock playback gain in the offline engine", "[render][stock-playback]")
+{
+    Burst b(2000);
+    auto p = project();
+    p->scenes[0].tracks[0].playback.pitchCents = -1200;
+    Job job;
+    const float normal = peak(run(*p, job, b).left, 512, 1024);
+    REQUIRE(normal > 0.05f);
+    p->settings.stockPlayback = true;
+    const float stock = peak(run(*p, job, b).left, 512, 1024);
+    CHECK(stock / normal == Catch::Approx(0.867f).margin(0.002f));
 }

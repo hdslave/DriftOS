@@ -53,19 +53,21 @@ TEST_CASE("theme.skins: a saved THEME value names its skin and palette; an unkno
     CHECK(skinFromPreference(2) == Skin::DriftOS);
     CHECK(skinFromPreference(1.6f) == Skin::DriftOS); // the nearest option
     CHECK(skinFromPreference(3) == Skin::Classic);
+    CHECK(skinFromPreference(4) == Skin::Noir);
     CHECK(skinFromPreference(9) == Skin::Dark);
     CHECK(skinFromPreference(-1) == Skin::Dark);
     CHECK(&palette(Skin::Dark) == &tk::dark);
     CHECK(&palette(Skin::Light) == &tk::lightContrast);
     CHECK(&palette(Skin::DriftOS) == &tk::driftos);
     CHECK(&palette(Skin::Classic) == &tk::classic);
+    CHECK(&palette(Skin::Noir) == &tk::noir);
     CHECK(&palette(true) == &tk::dark);
     CHECK(&palette(false) == &tk::lightContrast);
     CHECK_FALSE(tk::dark.classic);
     CHECK_FALSE(tk::dark.driftos);
     CHECK_FALSE(tk::lightContrast.classic);
     CHECK_FALSE(tk::lightContrast.driftos);
-    for (const auto skin : {Skin::Light, Skin::Dark, Skin::DriftOS})
+    for (const auto skin : {Skin::Light, Skin::Dark, Skin::DriftOS, Skin::Noir})
         for (const std::string_view screen : {"home", "mixer", "mixer.output"})
             CHECK(&gui::theme::screenPalette(skin, screen) == &palette(skin));
     CHECK_FALSE(tk::dark.customTrackColours);
@@ -113,7 +115,26 @@ TEST_CASE("theme.skins: DRIFTOS and SP-16 CLASSIC have their own track inks; the
     CHECK(trackIndicator(tk::classic, 1) == trackColour(1));
 }
 
-TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the pads' LEDs show it", "[ui][theme]")
+TEST_CASE("theme.skins: NOIR uses silver and graphite at every track index and preserves fades", "[ui][theme]")
+{
+    const auto& p = tk::noir;
+    CHECK(p.noir);
+    CHECK(p.customTrackColours);
+    CHECK_FALSE(p.classic);
+    CHECK_FALSE(p.outlined);
+    const auto faded = gui::theme::faded(p, 0.5f);
+    for (int t = 1; t <= base::kTracks; ++t)
+        for (const bool dim : {false, true})
+        {
+            const auto ink = dim ? p.border : p.text2;
+            CHECK(gui::theme::trackColour(p, t, dim) == ink);
+            CHECK(gui::theme::trackIndicator(p, t, dim) == ink);
+            CHECK(gui::theme::trackIndicator(faded, t, dim) == gui::theme::withOpacity(ink, 0.5f));
+            CHECK(gui::theme::trackLabelInk(p, dim) == (dim ? p.text1 : p.onAccent));
+        }
+}
+
+TEST_CASE("theme.skins: colour skins draw PAD COLOR n in colour n's hue, as the pads' LEDs show it", "[ui][theme]")
 {
     // PAD COLOR's names (RED, VERMILION, ORANGE … ROSE) and the LEDs keep one order; a skin changes only the shade.
     // Colour n's hue is the tokens' (tokens.json color.track.n.hue). The token colours' own hexes sit within 3° of it,
@@ -139,30 +160,38 @@ TEST_CASE("theme.skins: every skin draws PAD COLOR n in colour n's hue, as the p
         }
 }
 
-TEST_CASE("theme.skins: only DARK has flat keys, small legends and no readout well", "[ui][theme]")
+TEST_CASE("theme.skins: DARK and NOIR have flat keys, small legends and no readout well", "[ui][theme]")
 {
     using Style = gui::TextStyleId;
-    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Classic, Skin::DriftOS);
+    const auto skin = GENERATE(Skin::Dark, Skin::Light, Skin::Classic, Skin::DriftOS, Skin::Noir);
+    const bool flat = skin == Skin::Dark || skin == Skin::Noir;
     const auto& p = gui::theme::palette(skin);
     gui::FocusState focus;
     const gui::TextMeasure measure = [](Style, std::string_view) { return 60.0f; };
     const gui::UiContext ctx {p, measure, 0, focus};
-    const auto expected = skin == Skin::Dark ? Style::Label : skin == Skin::DriftOS ? Style::ValueS : Style::BodyStrong;
+    const auto expected = flat ? Style::Label : skin == Skin::DriftOS ? Style::ValueS : Style::BodyStrong;
     CHECK(gui::controlLabelStyle(ctx, "BROWSE", 120) == expected);
     CHECK(gui::controlLabelStyle(ctx, "BROWSE", 72) == Style::Caption);
 
     gui::DrawList dl;
     constexpr gui::RectF key {20, 20, 120, 48};
     gui::draw::readoutWell(dl, p, key);
-    CHECK(dl.commands().empty() == (skin == Skin::Dark));
+    CHECK(dl.commands().empty() == flat);
     dl.clear();
     gui::draw::controlFace(dl, p, key, p.surface2, tk::radiusM);
-    if (skin == Skin::Dark)
+    if (p.noir)
+    {
+        REQUIRE(dl.commands().size() == 1);
+        CHECK(dl.commands()[0].op == gui::DrawCmd::Op::Fill);
+        CHECK(dl.commands()[0].radius == 0);
+    }
+    else if (flat)
     {
         REQUIRE(dl.commands().size() == 2);
         CHECK(dl.commands()[0].op == gui::DrawCmd::Op::Fill);
         CHECK(dl.commands()[1].op == gui::DrawCmd::Op::Stroke);
         CHECK(dl.commands()[1].argb == p.border);
+        CHECK(dl.commands()[0].radius == tk::radiusM);
     }
     else if (skin != Skin::Classic)
         CHECK(dl.commands().size() > 2);

@@ -77,6 +77,17 @@ public:
     // Finishes a save in flight here (its completion runs).
     void waitForSave();
     base::Result<void> open(const std::filesystem::path& bundle);
+    // Read on a worker, then apply on the UI thread. The existing project stays open until both steps succeed.
+    struct PreparedOpen
+    {
+        std::filesystem::path bundle;
+        services::store::OpenedProject opened;
+        std::optional<UsbVolume> volume;
+        std::string manifest;
+    };
+    static base::Result<PreparedOpen> readProject(const std::filesystem::path& bundle,
+                                                 const std::filesystem::path& projectsDir);
+    base::Result<void> applyOpen(PreparedOpen prepared);
     void newProject();
     // Writes every chunk to `bundle` and makes it the document's file (SAVE AS; SAVE of a never-saved project).
     base::Result<void> saveAs(const std::filesystem::path& bundle);
@@ -95,6 +106,7 @@ public:
     base::Result<void> prepareStandby();
     // File moves and Trash check recovery copies before changing paths or saved references.
     void setFileEditInProgress(bool active);
+    bool fileEditInProgress() const noexcept { return fileEditInProgress_; }
     // A file move already rewrote project.cbor and reported its replacements in the review.
     void sampleLinksUpdated(const std::filesystem::path& bundle, const std::string& before, const std::string& after);
     // The companions hook (empty: none): what lives in a folder of the bundle beside the chunks (app/PluginHost:

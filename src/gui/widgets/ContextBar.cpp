@@ -3,6 +3,7 @@
 #include "gui/core/Layout.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/theme/Noir.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <cstdio>
@@ -24,9 +25,16 @@ struct HeaderLayout
 constexpr HeaderLayout headerLayout(const ContextBarModel& model) noexcept
 {
     const auto project = model.alignToPads ? L::padSlotA : L::slotA;
-    if (model.kind == ContextBarKind::Menu && ! model.preset)
-        return {project, L::menuTempo, L::menuScene, L::menuPosition};
-    return {project, L::slotB, L::slotC, L::slotD};
+    if (model.kind != ContextBarKind::Menu || model.preset)
+        return {project, L::slotB, L::slotC, L::slotD};
+    HeaderLayout slots{project, L::menuTempo, L::menuScene, L::menuPosition};
+    if (model.evenMenuKeys)
+    {
+        const float width = (slots.tempo.w + slots.scene.w) / 2;
+        slots.scene.x = slots.scene.right() - width;
+        slots.tempo.w = slots.scene.w = width;
+    }
+    return slots;
 }
 
 bool in(const RectF& r, float x, float y) noexcept
@@ -37,6 +45,59 @@ bool in(const RectF& r, float x, float y) noexcept
 std::uint32_t itemFill(const tk::Palette& p, bool selected, bool pressed)
 {
     return pressed ? p.surface3 : (selected ? p.accentWeak : p.surface2);
+}
+
+// The NOIR navigation strip uses an open field with a single inverted symbol for the current page.
+void noirSymbol(DrawList& dl, const tk::Palette& p, RectF r, glyph::Kind icon, bool selected, bool pressed)
+{
+    const float x = r.x + r.w / 2, y = r.y + r.h / 2;
+    const auto paper = selected ? (pressed ? p.text2 : p.text1) : (pressed ? p.surface3 : p.bg);
+    const auto ink = selected ? p.bg : p.text1;
+    dl.fill(r, paper);
+    switch (icon)
+    {
+    case glyph::Kind::Project: // record in a sleeve
+        dl.stroke({x - 18, y - 18, 36, 36}, ink, 2);
+        dl.fill({x - 13, y - 13, 26, 26}, ink, 13);
+        dl.fill({x - 4, y - 4, 8, 8}, paper, 4);
+        break;
+    case glyph::Kind::Tracks:
+        for (int row : {-1, 0, 1})
+            for (int col : {-1, 0, 1})
+                dl.fill({x + col * 12 - 3, y + row * 12 - 3, 6, 6}, ink);
+        break;
+    case glyph::Kind::Mixer:
+        for (int n : {-1, 0, 1})
+        {
+            const float axis = x + n * 12;
+            dl.fill({axis - 1, y - 16, 2, 32}, ink);
+            dl.fill({axis - 5, y + (n == 0 ? -8 : 5) - 3, 10, 6}, ink);
+        }
+        break;
+    case glyph::Kind::XyPad:
+        dl.stroke({x - 15, y - 15, 30, 30}, ink, 2);
+        dl.fill({x + 4, y - 15, 2, 30}, ink);
+        dl.fill({x - 15, y - 6, 30, 2}, ink);
+        dl.fill({x + 0.5f, y - 9.5f, 9, 9}, ink, 4.5f);
+        break;
+    case glyph::Kind::Score: // staggered arrangement clips
+        dl.fill({x - 16, y - 14, 22, 6}, ink);
+        dl.fill({x - 4, y - 3, 20, 6}, ink);
+        dl.fill({x - 16, y + 8, 12, 6}, ink);
+        dl.fill({x, y + 8, 16, 6}, ink);
+        break;
+    case glyph::Kind::Gear:
+        for (int d : {-1, 1})
+            glyph::line(dl, x - 12, y - d * 12, x + 12, y + d * 12, 3, ink);
+        dl.fill({x - 1.6f, y - 17, 3.2f, 34}, ink);
+        dl.fill({x - 17, y - 1.6f, 34, 3.2f}, ink);
+        dl.fill({x - 9, y - 9, 18, 18}, ink, 9);
+        dl.fill({x - 5, y - 5, 10, 10}, paper, 5);
+        break;
+    default:
+        glyph::draw(dl, icon, x - 17, y - 17, 34, ink);
+        break;
+    }
 }
 
 void selectedBar(DrawList& dl, const tk::Palette& p, const RectF& r)
@@ -99,10 +160,14 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
                bool selected, bool dim, bool pressed)
 {
     const auto& p = ctx.palette;
-    draw::controlFace(dl, p, r, itemFill(p, selected, pressed), tk::radiusM, selected);
+    if (p.noir)
+        dl.fill(r, pressed || selected ? p.surface3 : p.bg);
+    else
+        draw::controlFace(dl, p, r, itemFill(p, selected, pressed), tk::radiusM, selected);
     if (selected)
         selectedBar(dl, p, r);
-    draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.driftos ? p.border : p.borderStrong);
+    if (! p.noir)
+        draw::vline(dl, r.x + r.w / 2, r.y + 12, r.y + 60, p.driftos ? p.border : p.borderStrong);
     const auto cap = dim ? p.text3 : p.text2, val = dim ? p.text3 : p.text1;
     for (int i = 0; i < 2; ++i)
     {
@@ -110,7 +175,9 @@ void splitItem(DrawList& dl, const UiContext& ctx, const RectF& r, const SplitTe
         draw::readoutWell(
             dl, p, {cx - r.w / 4 + rows.wellInset, r.y + rows.wellTop, r.w / 2 - 2 * rows.wellInset, rows.wellH});
         const auto caption = i == 0 ? text.capA : text.capB;
-        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, type.caption, cap, caption);
+        const auto style = p.noir ? TextStyleId::Label : type.caption;
+        dl.text(cx, CapMid{r.y + rows.captionMid}, Align::Centre, style, cap, caption,
+                noir::tracking(ctx, style, caption, r.w / 2 - 12));
         dl.text(cx, CapMid{r.y + rows.valueMid}, Align::Centre, type.value, val, i == 0 ? text.valA : text.valB);
     }
 }
@@ -142,12 +209,12 @@ void presetCard(DrawList& dl, const UiContext& ctx, const ContextBarModel& c)
     const float mid = r.y + r.h / 2; // the chip stands centred; the caption and the name about the middle
     const bool trackChip = c.presetChip.empty();
     const auto colour = trackChip ? theme::trackIndicator(p, c.trackColour) : p.borderStrong;
-    dl.fill(r, c.pressed == ContextBar::PresetCard ? p.surface3 : p.surface2, tk::radiusM);
-    dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
+    dl.fill(r, c.pressed == ContextBar::PresetCard ? p.surface3 : p.surface2, p.noir ? 0 : tk::radiusM);
+    dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, p.noir ? 0 : tk::radiusM);
     // The chip 40 × 40 at x + 16: the track's, or the bus's (neutral).
     dl.fill({r.x + 16, mid - 20, 40, 40}, trackChip ? colour : p.surface3, tk::radiusXs);
     char number[8];
-    std::snprintf(number, sizeof number, "%d", c.track);
+    std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", c.track);
     if (trackChip)
         dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
     else
@@ -230,10 +297,15 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
     if (! p.driftos)
         dl.fill(L::contextBar, p.bg);
 
-    draw::controlFace(dl, p, slots.project, m.pressed == SlotA ? p.surface3 : p.surface2, tk::radiusM);
-    glyph::draw(dl, m.back ? glyph::Kind::Back : glyph::Kind::Project,
-                slots.project.x + (slots.project.w - tk::sizeIcon) / 2,
-                slots.project.y + (slots.project.h - tk::sizeIcon) / 2, tk::sizeIcon, p.text1);
+    const auto projectIcon = m.back ? glyph::Kind::Back : glyph::Kind::Project;
+    if (p.noir)
+        noirSymbol(dl, p, slots.project, projectIcon, false, m.pressed == SlotA);
+    else
+    {
+        draw::controlFace(dl, p, slots.project, m.pressed == SlotA ? p.surface3 : p.surface2, tk::radiusM);
+        glyph::draw(dl, projectIcon, slots.project.x + (slots.project.w - tk::sizeIcon) / 2,
+                    slots.project.y + (slots.project.h - tk::sizeIcon) / 2, tk::sizeIcon, p.text1);
+    }
 
     const SplitText tempo{"BPM", m.bpm, "QUANTIZE", m.quantize}, scene{"SCENE", m.scene, "PATTERN", m.pattern};
     const auto type = headerType(p, ctx.measure, slots, tempo, scene);
@@ -242,10 +314,11 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
               m.pressed == Scene || m.pressed == Pattern);
     // BAR:BEAT:STEP: no key, its two lines on the keys' rows and one axis, the readout no larger than theirs.
     const float readoutCx = slots.position.x + slots.position.w / 2, readoutW = slots.position.w;
-    dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre,
-            fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption}, "BAR:BEAT:STEP",
-                     readoutW),
-            p.text2, "BAR:BEAT:STEP");
+    const auto positionCaption = p.noir ? TextStyleId::Label
+                                        : fitStyle(ctx.measure, {TextStyleId::Body, TextStyleId::Label,
+                                                                 TextStyleId::Caption}, "BAR:BEAT:STEP", readoutW);
+    dl.text(readoutCx, CapMid{slots.position.y + rows.captionMid}, Align::Centre, positionCaption,
+            p.text2, p.noir ? "POSITION" : "BAR:BEAT:STEP", p.noir ? 1.6f : 0);
     const auto positionStyle =
         smaller(type.value, fitStyle(ctx.measure, {TextStyleId::ValueL, TextStyleId::Value, TextStyleId::ValueS},
                                      m.position, readoutW));
@@ -268,6 +341,11 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         {
             const auto r = L::menuButton(i);
             const bool sel = m.menuSelected == i;
+            if (p.noir)
+            {
+                noirSymbol(dl, p, r, icons[i], sel, m.pressed == Menu0 + i);
+                continue;
+            }
             draw::controlFace(dl, p, r, itemFill(p, sel, m.pressed == Menu0 + i), tk::radiusM, sel);
             if (sel)
                 draw::focusRing(dl, p, r, tk::radiusM);
@@ -281,13 +359,16 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
         const auto r = L::slotE;
         const float mid = r.y + r.h / 2;
         const auto colour = theme::trackIndicator(p, m.trackColour);
-        dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, tk::radiusM);
-        dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
+        dl.fill(r, m.pressed == TrackBox ? p.surface3 : p.surface2, p.noir ? 0 : tk::radiusM);
+        if (! p.noir)
+            dl.stroke(r, p.outlined ? p.borderStrong : colour, tk::borderTrackFrame, tk::radiusM);
         // TrackChip 40 × 40 at x + 16.
-        dl.fill({r.x + 16, mid - 20, 40, 40}, colour, tk::radiusXs);
+        if (! p.noir)
+            dl.fill({r.x + 16, mid - 20, 40, 40}, colour, tk::radiusXs);
         char number[4];
-        std::snprintf(number, sizeof number, "%d", m.track);
-        dl.text(r.x + 36, CapMid{mid}, Align::Centre, TextStyleId::Title, theme::trackLabelInk(p), number);
+        std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", m.track);
+        dl.text(r.x + 36, CapMid{mid}, Align::Centre, p.noir ? TextStyleId::ValueL : TextStyleId::Title,
+                p.noir ? p.text1 : theme::trackLabelInk(p), number);
         float nameX = r.x + 72;
         if (m.missing) // ⚠ before the name (popups-and-feedback.md "Missing-sample warning")
         {
@@ -295,11 +376,11 @@ void ContextBar::build(DrawList& dl, const UiContext& ctx) const
             nameX += 24;
         }
         float right = r.x + r.w - 16;
-        if (! m.loopGlyph.empty())
+        if (! m.loopGlyph.empty() && (! p.noir || m.loopGlyph != "→"))
             right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.loopGlyph, colour, true) - 6;
-        if (! m.stretchBadge.empty())
+        if (! m.stretchBadge.empty() && (! p.noir || m.stretchBadge != "OFF"))
             right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.stretchBadge, p.text2, false) - 6;
-        if (! m.typeBadge.empty())
+        if (! m.typeBadge.empty() && (! p.noir || m.typeBadge != "SMPL"))
             right = badgeLeft(dl, p, ctx.measure, right, mid - 13, m.typeBadge, p.text2, false) - 6;
         const auto name = m.trackName.empty() ? std::string_view("No sample") : m.trackName;
         TrackTile::drawName(dl, ctx, nameX, mid, right - 8 - nameX, TextStyleId::Title,

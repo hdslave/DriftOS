@@ -65,8 +65,18 @@ EffectBase* FxProcessor::adopt(int type, EffectBase* e) noexcept
     auto& slot = effects_[static_cast<std::size_t>(type)];
     slot.reset(e); // was null: nothing is destroyed here
     shells_[static_cast<std::size_t>(type)].attach(e);
-    keep_ = type;
     idle_ = false; // a waiting type activates at the next block
+    // An empty on-demand slot receiving its selected type has no previous
+    // instance to retire or prefetch to keep. Publish the same state as
+    // trim() without walking the entire insert catalog on its first block.
+    if (mode_ == Instances::OnDemand && type == cur_ && type == pend_ && presentMask() == 0)
+    {
+        keep_ = -1;
+        present_.store(std::uint64_t{1} << type, std::memory_order_relaxed);
+        missing_.store(-1, std::memory_order_relaxed);
+        return nullptr;
+    }
+    keep_ = type;
     trim();
     return nullptr;
 }
@@ -133,7 +143,7 @@ bool FxProcessor::prepare(double sampleRate, int maxBlock)
     killPhase_ = 0;
     cur_ = pend_ = keep_ = -1;
     bypass_ = disabled_ = false;
-    inPeak_ = outPeak_ = 0.0f;
+    meters_ = {};
     spare_.reset(); // rt-ok: message thread, prepare() (RING instances prepared at the old rate)
     tailFx_.reset(); // rt-ok: message thread, prepare()
     spareType_ = tailType_ = -1;
@@ -391,8 +401,8 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     }
     if (metered_)
     {
-        const float a = dsp::vec::peakAbs(l, base::kBlockFrames), b = dsp::vec::peakAbs(r, base::kBlockFrames);
-        inPeak_ = a > b ? a : b;
+        meters_.in[0] = std::max(meters_.in[0], dsp::vec::peakAbs(l, base::kBlockFrames));
+        meters_.in[1] = std::max(meters_.in[1], dsp::vec::peakAbs(r, base::kBlockFrames));
     }
     ProcessContext c = ctx;
     c.bpm = clampTempo(ctx.bpm);   // FX-049
@@ -469,8 +479,10 @@ bool FxProcessor::process(float* l, float* r, const ProcessContext& ctx) noexcep
     }
     if (metered_)
     {
-        const float a = dsp::vec::peakAbs(l, base::kBlockFrames), b = dsp::vec::peakAbs(r, base::kBlockFrames);
-        outPeak_ = a > b ? a : b;
+        meters_.out[0] = std::max(meters_.out[0], dsp::vec::peakAbs(l, base::kBlockFrames));
+        meters_.out[1] = std::max(meters_.out[1], dsp::vec::peakAbs(r, base::kBlockFrames));
+        meters_.telemetry[0] = std::max(meters_.telemetry[0], telemetry(0));
+        meters_.telemetry[1] = telemetry(1);
     }
     updateIdle();
     if (quietIn)

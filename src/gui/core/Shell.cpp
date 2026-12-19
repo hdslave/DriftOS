@@ -156,8 +156,12 @@ Shell::Shell(ShellConfig cfg)
       views_(std::move(cfg.views)), nav_(screens_)
 {
     if (measure_)
+    {
         classicMeasure_ = [this](TextStyleId style, std::string_view text)
         { return measure_(classicTextStyle(style), text); };
+        noirMeasure_ = [this](TextStyleId style, std::string_view text)
+        { return measure_(faceTextStyle(TextFace::Noir, style), text); };
+    }
     nav_.setPresenter(this);
     rail_.reserve(L::railCompactMax);
     slideList_.reserve(2048, 16384);
@@ -192,9 +196,9 @@ void Shell::log(const char* fmt, ...) const
 
 UiContext Shell::context(const tokens::Palette& p, double nowMs)
 {
-    const bool classic = p.classic && ! p.driftos;
+    const auto face = textFace(p);
     return UiContext{p,
-                     classic ? classicMeasure_ : measure_,
+                     face == TextFace::Noir ? noirMeasure_ : (face == TextFace::Classic ? classicMeasure_ : measure_),
                      nowMs,
                      focus_,
                      trackTextStep_,
@@ -318,7 +322,8 @@ void Shell::home()
 {
     if (blocksNavigation())
         return; // a blocking progress ignores HOME until done
-    if (! popupOpen() && leaveGuard_ != nullptr && nav_.hasCurrent() && nav_.current().id != Navigator::kRoot &&
+    // HOME leaves the screen even with a popup open. An outstanding save/discard question still applies.
+    if (leaveGuard_ != nullptr && nav_.hasCurrent() && nav_.current().id != Navigator::kRoot &&
         ! leaveGuard_->mayLeave(Navigator::kRoot))
         return;
     nav_.rememberFocus(focus_.focused);
@@ -425,6 +430,8 @@ void Shell::turnEncoder(int n0, int detents, double nowMs)
     const auto& col = strip_.model().columns[n];
     if (spec == nullptr || col.disabled || col.readOnly || detents == 0)
         return; // an empty or disabled column ignores its encoder (UI-002/003)
+    if (screens::amp2000::on(*this, state_.selectedTrack))
+        spec = screens::amp2000::column(key, spec);
     const auto scope = state_.trackScope();
     const bool fine = state_.shift && (! boundShiftPage_ || ((boundShiftFine_ >> n0) & 1u) != 0);
     if (state_.stepHeld > 0 && spec->lockable)
@@ -498,6 +505,7 @@ void Shell::updateStripModel(double nowMs)
         m.tab = t;
     const auto scope = state_.trackScope();
     const bool homeReadout = state_.skin == theme::Skin::Classic && focus_.screen == "home" && ! popupStrip_;
+    const bool mode2000 = values_ != nullptr && screens::amp2000::on(*this, state_.selectedTrack);
     bool live = false;
     for (std::size_t n = 0; n < m.columns.size(); ++n)
     {
@@ -507,7 +515,7 @@ void Shell::updateStripModel(double nowMs)
         if (spec == nullptr)
             continue;
         const auto key = boundKey_[n];
-        c.spec = spec;
+        c.spec = mode2000 ? screens::amp2000::column(key, spec) : spec;
         c.compactReadout = homeReadout;
         c.value = values_->get(key, scope);
         if (state_.stepHeld > 0)
@@ -531,15 +539,14 @@ void Shell::updateStripModel(double nowMs)
         }
         // The column formatter shows free-running times. With SYNC on, the length in musical units (a stock-timing
         // project in 1/16 steps, as stock does); a stock-timing project's times come from its own table. 2000 MODE on a
-        // SAMPLE track: the 2000's times of the value (full velocity, unity pitch; HOLD INFINITY is END, a finite
-        // HOLD on the 2000's 10 ms timers).
+        // SAMPLE track: the 2000's own parameters, ATTACK and RELEASE its 0–100 value and the time its ramp takes
+        // (full velocity, unity pitch), HOLD its DECAY MODE, END or START.
         if (key == "env.attack" || key == "env.hold" || key == "env.release")
         {
             namespace env = params::display::ampenv;
             namespace m2k = params::display::ampenv2000;
             const bool stock = values_->stockEnvelopeTiming(scope);
             const bool sync = values_->get("env.sync", scope) >= 0.5f;
-            const bool mode2000 = screens::amp2000::on(*this, state_.selectedTrack);
             if (stock || sync || mode2000)
             {
                 const auto stage = key == "env.attack" ? env::EnvStage::Attack
@@ -552,17 +559,18 @@ void Shell::updateStripModel(double nowMs)
                 if (! mode2000)
                     len = env::formatEnvTime(stage, env::clampIndex(stage, c.value), sync, text.data(), size, stock,
                                              bpm);
-                else if (const int ms = screens::amp2000::stageMs(stage, c.value, sync, bpm, stock);
-                         stage == env::EnvStage::Hold)
-                    len = ms < 0 ? std::snprintf(text.data(), text.size(), "END")
-                                 : m2k::formatMs(m2k::holdTickMs(ms), text.data(), size);
+                else if (const int ms = screens::amp2000::stageMs(stage, c.value); stage == env::EnvStage::Hold)
+                    len = std::snprintf(text.data(), text.size(), ms < 0 ? "END" : "START");
                 else
                 {
                     m2k::Setup setup;
                     (stage == env::EnvStage::Attack ? setup.attackMs : setup.decayMs) = ms;
                     const auto plan = m2k::plan(setup);
-                    len = m2k::formatMs(stage == env::EnvStage::Attack ? plan.attackMs : plan.decayMs, text.data(),
-                                        size);
+                    len = std::snprintf(text.data(), text.size(), "%d \xC2\xB7 ",
+                                        m2k::knobValue(stage, env::clampIndex(stage, c.value)));
+                    len = std::clamp(len, 0, size - 1);
+                    len += m2k::formatMs(stage == env::EnvStage::Attack ? plan.attackMs : plan.decayMs,
+                                         text.data() + len, size - len);
                 }
                 c.valueText = {text.data(), static_cast<std::size_t>(std::clamp(len, 0, size - 1))};
             }
@@ -573,6 +581,16 @@ void Shell::updateStripModel(double nowMs)
             c.valueText = lfo::divisions(lfo::SyncTable::Steps)[static_cast<std::size_t>(lfo::syncDivisionIndex(c.value))]
                               .label;
         }
+        if (mode2000 && key == "playback.pitch" && std::lround(values_->get("playback.stretch", scope)) == 1)
+        {
+            c.disabled = true;
+            c.valueText = "AUTO";
+        }
+        if (mode2000 && screens::amp2000::inactive(key))
+        {
+            c.disabled = true;
+            c.valueText = "OFF";
+        }
         if (values_->columnDisabled(key, scope))
             c.disabled = true;
         c.touched = nowMs - touchedMs_[n] < timing::recentlyTouchedMs;
@@ -582,6 +600,12 @@ void Shell::updateStripModel(double nowMs)
             c.motion = static_cast<std::uint8_t>(mark), c.motionLane = lane;
         if (stripOwner_ != nullptr && ! popupStrip_)
             stripOwner_->stripColumn(static_cast<int>(n), c);
+        // The DECAY MODE indicator has only two positions, even for a saved finite HOLD near 128.
+        if (c.spec == &screens::amp2000::kDecayMode)
+        {
+            c.value = std::round(c.value) >= 128 ? 128.0f : 0.0f;
+            c.live = std::round(c.live) >= 128 ? 128.0f : 0.0f;
+        }
     }
     stripLive_ = live;
     if (live)
@@ -679,6 +703,7 @@ void Shell::updateFrameModels(double nowMs)
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
     cb.alignToPads = s.alignToPads;
+    cb.evenMenuKeys = state_.skin == theme::Skin::Noir;
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
@@ -790,7 +815,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                       values_->get("ui.touchRelease", 0) >= 0.5f;
 
     const auto& base = theme::screenPalette(state_.skin, current().id);
-    const bool classic = base.classic && ! base.driftos;
+    const auto face = textFace(base);
     // A modal owns the display while it is visible or fading. Background names sit still until it closes.
     const bool modal = std::any_of(stack_.begin(), stack_.end(),
                                    [nowMs](const auto& p) { return p->modal() && p->visibleAt(nowMs); }) ||
@@ -811,7 +836,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     animateTrackText_ = animate;
     trackTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
-    dl.setClassicText(classic);
+    dl.setTextFace(face);
     dl.fill(L::canvas, base.bg);
     if (base.driftos) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
@@ -829,7 +854,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     if (slide != 0)
     {
         slideList_.clear();
-        slideList_.setClassicText(classic);
+        slideList_.setTextFace(face);
     }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {
@@ -1720,6 +1745,8 @@ void Shell::presentEnum(std::string_view key, std::uint16_t scope)
     const auto* p = values_ != nullptr ? values_->spec(key) : nullptr;
     if (p == nullptr || p->kind != ColumnSpec::Kind::Enum)
         return;
+    if (screens::amp2000::on(*this, state_.selectedTrack))
+        p = screens::amp2000::column(key, p);
     // The labels are the column's display text; the strings live in the choose callback (the popup's lifetime).
     auto labels = std::make_shared<std::vector<std::string>>();
     char buf[48];

@@ -142,10 +142,24 @@ public:
     float telemetry(int which) const noexcept; // the current effect's (0 when Off)
     double sampleRate() const noexcept { return fs_; }
 
-    // Peak meters of the last block (only computed while enabled: one panel shows them at a time).
-    void setMetered(bool on) noexcept { metered_ = on; }
-    float inPeak() const noexcept { return inPeak_; }
-    float outPeak() const noexcept { return outPeak_; }
+    // The panel's meters (only computed while enabled: one panel shows them at a time): the slot's peaks before and
+    // after it, the highest telemetry(0) and the last telemetry(1) over the blocks since they were taken last. A slot
+    // that did not run (asleep, off, its track muted) reads 0.
+    struct Meters
+    {
+        float in[2] {}, out[2] {}, telemetry[2] {};
+    };
+    void setMetered(bool on) noexcept
+    {
+        metered_ = on;
+        meters_ = {};
+    }
+    Meters takeMeters() noexcept // audio thread, once a period
+    {
+        const auto m = meters_;
+        meters_ = {};
+        return m;
+    }
 
     static double clampTempo(double bpm) noexcept; // f32(bpm) clamped to [1, 999] (FX-049; NaN passes)
 
@@ -218,7 +232,7 @@ private:
     int outCount_ = 0;
     std::atomic<int> missing_{-1};
     std::atomic<std::uint64_t> present_{0};
-    float inPeak_ = 0.0f, outPeak_ = 0.0f;
+    Meters meters_ {};
     // RING: the spare (an idle instance of spareType_) and the tail (tailFx_ run by its own shell copy tail_).
     std::unique_ptr<EffectBase> spare_, tailFx_;
     int spareType_ = -1, tailType_ = -1;

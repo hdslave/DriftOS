@@ -4,3 +4,5 @@
 - `transport.metronome` — a = 1 on, 0 off (UID-634).
 - `transport.nudge` — a = −1 slower / +1 faster while held, 0 on release (SYN-005).
 - `seq.liveQuantize` — a = 1 on, 0 off (LIVE QNT: live pad hits play on the QUANTIZE grid while the transport runs).
+
+COUNT IN reads and writes the existing `transport.preCount` setting. Its values are OFF, 1 BAR, and 2 BARS.

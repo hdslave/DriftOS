@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/core/Timing.h"
+#include "gui/theme/Noir.h"
 
 namespace gui
 {
@@ -66,37 +67,48 @@ int StatusRow::layout(std::span<const std::string_view> crumbs, const TextMeasur
 
 void StatusRow::build(DrawList& dl, const UiContext& ctx) const
 {
-    const auto& p = ctx.palette;
+    auto p = ctx.palette.noir ? noir::paper(ctx.palette) : ctx.palette;
+    if (p.noir)
+        p.text3 = ctx.palette.borderStrong; // leave contrast for live MIDI activity
     // Capitals stand centred on cy (CapMid); the chevrons and the ▶ ● signs are drawn about their own middle.
     const float cy = layout::statusCentreY;
     std::array<int, kMaxSegments> idx{};
     const int n = layout(model_.breadcrumb, ctx.measure, idx);
-    dl.fill(layout::statusRow, p.surface1);
-    float x = model_.alignToPads ? layout::padSlotA.x : layout::breadcrumbX;
-    dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
-    dl.fill({0, layout::statusH - 1.6f, layout::canvasW, 1.6f}, p.border);
+    dl.fill(layout::statusRow, p.noir ? p.surface2 : p.surface1);
+    const float margin = model_.alignToPads ? layout::padSlotA.x : layout::breadcrumbX;
+    float x = margin;
+    if (! p.noir)
+    {
+        dl.fill({x - 12, cy - 9, 4, 18}, p.accent, 2);
+        dl.fill({0, layout::statusH - 1.6f, layout::canvasW, 1.6f}, p.border);
+    }
     for (int i = 0; i < n; ++i)
     {
         const bool last = i == n - 1;
         const auto text = idx[static_cast<std::size_t>(i)] < 0
                               ? kEllipsis
                               : model_.breadcrumb[static_cast<std::size_t>(idx[static_cast<std::size_t>(i)])];
-        dl.text(x, CapMid{cy}, Align::Left, kCrumb, last ? p.text1 : p.text2, text);
+        const float room = layout::breadcrumbX + layout::breadcrumbMaxW - x;
+        const auto style = p.noir && ! last ? TextStyleId::Body : kCrumb;
+        dl.text(x, CapMid{cy}, Align::Left, style, last ? p.text1 : p.text2, text,
+                last ? noir::tracking(ctx, style, text, room, 5.6f) : 0.0f);
         if (last)
             break;
-        x += (ctx.measure ? ctx.measure(kCrumb, text) : 0) + kGap;
-        dl.text(x, cy, Align::Left, kCrumb, p.text3, kChevron);
-        x += chevronW(ctx.measure) + kGap;
+        const auto divider = p.noir ? std::string_view("/") : kChevron;
+        x += (ctx.measure ? ctx.measure(style, text) : 0) + kGap;
+        dl.text(x, cy, Align::Left, kCrumb, p.text3, divider);
+        x += (ctx.measure ? ctx.measure(kCrumb, divider) : 5.0f) + kGap;
     }
 
     // Indicators, right to left: PLAY, REC, OUT, IN, then SYNC.
-    float ix = layout::indicatorsRight;
+    float ix = p.noir ? layout::canvasW - margin : layout::indicatorsRight;
+    const auto idle = p.noir ? p.border : p.text3;
     const double now = ctx.nowMs;
-    dl.text(ix, cy, Align::Right, TextStyleId::Label, model_.playing ? p.play : p.text3, "\xE2\x96\xB6"); // ▶
+    dl.text(ix, cy, Align::Right, TextStyleId::Label, model_.playing ? p.play : idle, "\xE2\x96\xB6"); // ▶
     ix -= layout::indicatorPitch;
     // REC: rec while armed; pulsing 1 Hz while armed and stopped (blink-slow).
     const bool recLit = model_.recArmed && (model_.playing || theme::blinkOn(now, tk::motionBlinkSlowMs));
-    dl.text(ix, cy, Align::Right, TextStyleId::Label, recLit ? p.rec : p.text3, "\xE2\x97\x8F"); // ●
+    dl.text(ix, cy, Align::Right, TextStyleId::Label, recLit ? p.rec : idle, "\xE2\x97\x8F"); // ●
     ix -= layout::indicatorPitch;
     dl.text(ix, CapMid{cy}, Align::Right, TextStyleId::Label,
             now - model_.midiOutAtMs < timing::midiActivityMs ? p.accent : p.text3, "OUT");

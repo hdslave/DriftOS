@@ -18,6 +18,7 @@
 #include "engine/mod/MotionPlayer.h"
 #include "gui/core/Popup.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/screens/ampenvelope/Mode2000Controls.h"
 #include "gui/screens/motion/MotionLanesView.h"
 #include "gui/screens/motion/MotionView.h"
 #include "model/Project.h"
@@ -259,7 +260,9 @@ struct MotionPart
         const auto& scene = p.scenes[static_cast<std::size_t>(sceneIx)];
         const int length = std::clamp(sh.playedSteps(scene.patterns[static_cast<std::size_t>(patternIx)].length),
                                       base::kMinPatternSteps, base::kStepsPerPattern);
-        const auto& lanes = scene.tracks[static_cast<std::size_t>(t)].motion;
+        const auto& track = scene.tracks[static_cast<std::size_t>(t)];
+        const auto& lanes = track.motion;
+        const bool mode2000 = p.settings.mode2000 && track.type == model::TrackType::Sample;
         const std::size_t samples = static_cast<std::size_t>(length * kBuckets + 1);
         laneRows.clear();
         laneNames.resize(lanes.size());
@@ -272,7 +275,8 @@ struct MotionPart
             laneName(lane.param, laneNames[i]);
             gui::screens::MotionLaneRow row;
             row.lane = static_cast<int>(i);
-            row.name = laneNames[i].data();
+            const auto* column = mode2000 ? gui::screens::amp2000::column(lane.param, nullptr) : nullptr;
+            row.name = column ? column->label : std::string_view(laneNames[i].data());
             row.on = lane.enabled;
             row.recording = sh.ctx.motionMoving && sh.ctx.motionMoving(sceneIx, patternIx, t, lane.param);
             row.points = static_cast<int>(lane.points.size());
@@ -293,6 +297,15 @@ struct MotionPart
                 float* curve = curves.data() + i * samples;
                 for (std::size_t k = 0; k < samples; ++k)
                     curve[k] = engine::mod::motionValueAt(data, static_cast<double>(k) / kBuckets);
+                // Recorded motion is normalised to the original catalogue range. Map the display
+                // after interpolation, just as the voice reads the value at the current position.
+                if (column == &gui::screens::amp2000::kDecayMode || column == &gui::screens::amp2000::kTune)
+                    for (std::size_t k = 0; k < samples; ++k)
+                    {
+                        const float v = static_cast<float>(spec->fromNormalised(static_cast<double>(curve[k])));
+                        curve[k] = column == &gui::screens::amp2000::kDecayMode
+                            ? (std::round(v) >= 128 ? 1.0f : 0.0f) : column->normalised(column->step(v, 0, false));
+                    }
                 row.curve = {curve, samples};
             }
             laneRows.push_back(row);

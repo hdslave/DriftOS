@@ -55,7 +55,7 @@ inline void classicTrackNumber(DrawList& dl, RectF chip, std::uint32_t ink, std:
             Align::Centre, TextStyleId::ValueS, ink, number, tracking);
 }
 
-// DARK uses a single hairline edge. Classic and DRIFTOS share geometry, and LIGHT has outlined keys.
+// DARK and NOIR use a single hairline edge. Classic and DRIFTOS share geometry, and LIGHT has outlined keys.
 inline bool flatFaces(const tk::Palette& p) noexcept
 {
     return ! p.classic && ! p.outlined;
@@ -90,7 +90,7 @@ inline void focusRing(DrawList& dl, const tk::Palette& p, RectF r, float itemRad
     }
     constexpr float inset = 1.6f;
     dl.stroke({r.x + inset, r.y + inset, r.w - 2 * inset, r.h - 2 * inset}, p.accent, 2 * inset,
-              std::max(0.0f, itemRadius - inset));
+              p.noir ? 0.0f : std::max(0.0f, itemRadius - inset));
 }
 
 inline void hline(DrawList& dl, float x0, float x1, float y, std::uint32_t c)

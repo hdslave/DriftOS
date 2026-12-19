@@ -4,7 +4,11 @@
 
 #include <catch_amalgamated.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <iterator>
+#include <cstdint>
 #include <vector>
 
 namespace L = dsp::loudness;
@@ -170,6 +174,135 @@ TEST_CASE("loudness: true peak finds the peak between the samples", "[loudness][
     tp.reset();
     const std::vector<float> silence(256, 0.0f);
     CHECK(tp.process(silence.data(), 256) == 0.0f);
+}
+
+namespace
+{
+// Annex 2 as it is written: a phase's twelve taps over the last twelve samples.
+struct PlainTruePeak
+{
+    std::array<float, 12> last {}; // the newest first
+    float process(const float* x, int n)
+    {
+        float peak = 0.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            std::rotate(last.rbegin(), last.rbegin() + 1, last.rend());
+            last[0] = x[i];
+            for (const auto& phase : L::kTruePeakFir)
+            {
+                float y = last[0] * phase[0];
+                for (std::size_t k = 1; k < phase.size(); ++k)
+                    y += last[k] * phase[k];
+                peak = std::max(peak, std::abs(y));
+            }
+        }
+        return peak;
+    }
+};
+} // namespace
+
+TEST_CASE("loudness: the true-peak filter gives the plain one's bits, whatever the block", "[loudness][truepeak]")
+{
+    L::TruePeak tp;
+    PlainTruePeak plain;
+    std::uint32_t seed = 7u;
+    for (int n = 0; n < 3000; ++n)
+    {
+        std::array<float, 200> x {};
+        for (auto& v : x)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            v = static_cast<float>(seed >> 8) / 8388608.0f - 1.0f;
+        }
+        constexpr int sizes[] = {64, 64, 1, 3, 4, 5, 11, 12, 63, 65, 67, 128, 200};
+        const int frames = sizes[static_cast<std::size_t>(n) % std::size(sizes)];
+        CAPTURE(n, frames);
+        REQUIRE(tp.process(x.data(), frames) == plain.process(x.data(), frames));
+    }
+}
+
+TEST_CASE("loudness: the bound that skips the filter holds for the signal that rings it most", "[loudness][truepeak]")
+{
+    // Full-scale samples with the signs of a phase's own taps give the filter's largest value. A block is never
+    // skipped whose true peak passes the floor, even where half of the pattern lies in the block before.
+    for (std::size_t phase = 0; phase < L::kTruePeakFir.size(); ++phase)
+        for (int end = 0; end < 64; ++end) // where the pattern ends in the second block
+            for (const float before : {1.0f, 0.4f})
+            {
+                std::array<float, 128> x {};
+                for (std::size_t k = 0; k < 12; ++k)
+                {
+                    const int at = 64 + end - static_cast<int>(k);
+                    x[static_cast<std::size_t>(at)] =
+                        (L::kTruePeakFir[phase][k] < 0.0f ? -1.0f : 1.0f) * (at < 64 ? before : 1.0f);
+                }
+                const auto peakOf = [&x](int from)
+                {
+                    float p = 0.0f;
+                    for (int i = from; i < from + 64; ++i)
+                        p = std::max(p, std::abs(x[static_cast<std::size_t>(i)]));
+                    return p;
+                };
+                PlainTruePeak plain;
+                plain.process(x.data(), 64);
+                const float is = plain.process(x.data() + 64, 64);
+                L::TruePeak tp;
+                tp.processAbove(x.data(), 64, peakOf(0), 10.0f); // skipped
+                CAPTURE(phase, end, before);
+                REQUIRE(tp.processAbove(x.data() + 64, 64, peakOf(64), 0.999f * is) == is);
+            }
+}
+
+TEST_CASE("loudness: after a short call the bound still holds what the filter remembers", "[loudness][truepeak]")
+{
+    // A loud block, a short quiet one (the loud samples are still in the filter), then a quiet one.
+    std::array<float, 64> loud {}, quiet {};
+    for (std::size_t i = 0; i < loud.size(); ++i)
+        loud[i] = i % 2 == 0 ? 0.9f : -0.9f;
+    for (std::size_t i = 0; i < quiet.size(); ++i)
+        quiet[i] = 0.01f;
+    L::TruePeak always, spare;
+    always.process(loud.data(), 64);
+    spare.processAbove(loud.data(), 64, 0.9f, 0.0f);
+    always.process(quiet.data(), 4);
+    spare.processAbove(quiet.data(), 4, 0.01f, 0.5f);
+    const float is = always.process(quiet.data(), 64);
+    REQUIRE(is > 0.5f); // the loud samples ring on into this block
+    CHECK(spare.processAbove(quiet.data(), 64, 0.01f, 0.5f) == is);
+}
+
+TEST_CASE("loudness: a true peak that cannot count is not filtered, and nothing else changes", "[loudness][truepeak]")
+{
+    L::TruePeak always, spare;
+    std::uint32_t seed = 99u;
+    float shownA = 0.0f, shownB = 0.0f, maxA = 0.0f, maxB = 0.0f;
+    int skipped = 0;
+    for (int n = 0; n < 4000; ++n)
+    {
+        std::array<float, 64> x {};
+        const float level = n % 50 < 3 ? 0.9f : 0.15f + 0.25f * static_cast<float>(n % 7) / 7.0f;
+        float peak = 0.0f;
+        for (auto& v : x)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            v = level * (static_cast<float>(seed >> 8) / 8388608.0f - 1.0f);
+            peak = std::max(peak, std::abs(v));
+        }
+        shownA *= 0.997f;
+        shownB *= 0.997f;
+        const float a = std::max(always.process(x.data(), 64), peak);
+        const float b = spare.processAbove(x.data(), 64, peak, std::min(shownB, maxB));
+        skipped += b == 0.0f ? 1 : 0;
+        shownA = std::max(shownA, a);
+        shownB = std::max({shownB, b, peak});
+        maxA = std::max(maxA, a);
+        maxB = std::max({maxB, b, peak});
+        REQUIRE(shownA == shownB);
+        REQUIRE(maxA == maxB);
+    }
+    CHECK(skipped > 400);
+    CHECK(skipped < 3900);
 }
 
 TEST_CASE("loudness: the K-filter state does not decay into denormals", "[loudness]")

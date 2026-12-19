@@ -25,7 +25,8 @@ TEST_CASE("snapshot.text audit: where every text stands on its panel", "[.][text
     std::string error;
     REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", snapshot::textaudit::kScale, error));
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
+        {Skin::Noir, "noir"}};
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::PopupRegistry popups;
@@ -76,7 +77,7 @@ TEST_CASE("snapshot.text: no two texts share pixels on any screen or popup", "[s
     gui::screens::registerAll(screens, bodies);
     gui::screens::registerPopups(popups);
     int frames = 0;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
     {
         const auto check = [&](std::string_view id, bool popup)
         {
@@ -111,14 +112,14 @@ TEST_CASE("snapshot.text: adjacent locked encoders fit their captions, badges an
                                  .subReadout = "USB · External performance controller",
                                  .valueText = "ONE SHOT", .motion = 1};
     for (const auto skin : {gui::theme::Skin::Dark, gui::theme::Skin::Light, gui::theme::Skin::DriftOS,
-                            gui::theme::Skin::Classic})
+                            gui::theme::Skin::Classic, gui::theme::Skin::Noir})
     {
         CAPTURE(static_cast<int>(skin));
         gui::DrawList dl;
-        const bool classic = skin == gui::theme::Skin::Classic;
-        dl.setClassicText(classic);
+        const auto face = gui::textFace(gui::theme::palette(skin));
+        dl.setTextFace(face);
         const gui::TextMeasure measure = [&](gui::TextStyleId s, std::string_view text) {
-            return atlas.measure(classic ? gui::classicTextStyle(s) : s, text) / audit::kScale;
+            return atlas.measure(gui::faceTextStyle(face, s), text) / audit::kScale;
         };
         gui::FocusState focus;
         const gui::UiContext ctx{gui::theme::palette(skin), measure, 0, focus};
@@ -151,17 +152,17 @@ TEST_CASE("snapshot.text: long labels and details fit in their list columns", "[
     gui::GlyphAtlas atlas;
     std::string error;
     REQUIRE(atlas.loadFrom(std::string(APP_SOURCE_DIR) + "/resources/atlas", audit::kScale, error));
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
     {
         CAPTURE(static_cast<int>(skin));
-        const bool classic = skin == Skin::Classic;
+        const auto face = gui::textFace(gui::theme::palette(skin));
         const gui::TextMeasure measure = [&](gui::TextStyleId style, std::string_view text) {
-            return atlas.measure(classic ? gui::classicTextStyle(style) : style, text) / audit::kScale;
+            return atlas.measure(gui::faceTextStyle(face, style), text) / audit::kScale;
         };
         gui::FocusState focus;
         gui::UiContext ctx {gui::theme::palette(skin), measure, 0, focus};
         gui::DrawList dl;
-        dl.setClassicText(classic);
+        dl.setTextFace(face);
         const gui::ListRowModel row {.label = "Édition Montréal — External Performance Controller",
                                     .value = "External USB Audio Interface, Channels 15 and 16",
                                     .valueX = 292, .focused = true, .current = true};

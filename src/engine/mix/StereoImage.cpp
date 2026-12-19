@@ -101,6 +101,11 @@ void StereoImage::setTap(int tap) noexcept
     if (tap == tap_)
         return;
     tap_ = tap;
+    restart();
+}
+
+void StereoImage::restart() noexcept
+{
     start();
     clearProgram();
 }

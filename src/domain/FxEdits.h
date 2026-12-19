@@ -31,6 +31,11 @@
 #include <string>
 #include <string_view>
 
+namespace fx
+{
+struct EffectParamSet;
+}
+
 namespace edit
 {
 class CommandBus;
@@ -53,6 +58,8 @@ const model::EffectSlot& fxSlotOf(const model::Project&, int slot, int scene, in
 // The slot kind may hold this type (Off always).
 bool fxTypeAllowed(int slot, model::EffectType) noexcept;
 
+// Allocate a secondary page only on the first edit, filling untouched controls from the catalogue.
+bool writeFxKnob(model::EffectSlot&, const fx::EffectParamSet*, std::uint8_t bit, int k, double value);
 // The slot kind's defaults of `type` (FX-092) into the slot's knobs and options (its type, plug-in and memory stay).
 void applyFxDefaults(model::EffectSlot&, model::EffectType, int slot);
 // `next` in place of the slot as one undo step labelled `label` (a literal); false when unchanged. The slot's plug-in

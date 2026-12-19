@@ -249,3 +249,365 @@ TEST_CASE("voice.2000: a frozen print reads as without 2000 MODE", "[voice][mode
     CHECK(render(InterpolatorKind::Linear, true) == render(InterpolatorKind::Hermite4, true));
     CHECK(render(InterpolatorKind::Linear, false) != render(InterpolatorKind::Hermite4, false)); // a SAMPLE note's
 }
+
+TEST_CASE("voice.stock: whole-frame octave-up OFF and RESAMPLE reads decimate the input", "[voice][stock-playback]")
+{
+    using engine::voice::StretchMode;
+    const TestBuffer b(ramp(1024, 0.0f, 1.0f / 1024.0f), ramp(1024, 0.5f, -1.0f / 2048.0f));
+    for (const auto mode : {StretchMode::Off, StretchMode::Resample})
+        for (const int stride : {2, 4})
+        {
+            TrackVoice v;
+            v.prepare(kRate, kBlockFrames);
+            v.setStockPlayback(true);
+            v.setSample(b.get());
+            v.setTempo(240.0, stride == 2 ? 120.0f : 60.0f);
+            auto p = playback();
+            p.stretch = mode;
+            p.pitchCents = mode == StretchMode::Off ? (stride == 2 ? 1200.0f : 2400.0f) : -700.0f;
+            const auto out = run(v, 1, [&](int) { v.start(p, 0.0f, 0, 1.0f); });
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                CHECK(out.mainL[i] == b.at(0, (i + 1) * stride));
+                CHECK(out.mainR[i] == b.at(1, (i + 1) * stride));
+            }
+        }
+}
+
+TEST_CASE("voice.stock: a finished RESAMPLE hit carries half a frame into octave-up OFF", "[voice][stock-playback]")
+{
+    using engine::voice::StretchMode;
+    const TestBuffer b(ramp(1024, 0.0f, 1.0f / 1024.0f));
+    TrackVoice v;
+    v.prepare(kRate, kBlockFrames);
+    v.setStockPlayback(true);
+    v.setSample(b.get());
+    v.setTempo(180.0, 120.0f);
+    auto first = playback(24, 2);
+    first.stretch = StretchMode::Resample;
+    const auto shortHit = run(v, 1, [&](int) { v.start(first, 0.0f, 0, 1.0f); });
+    CHECK_THAT(shortHit.mainL[0], WithinAbs(25.5 / 1024.0, 1e-6));
+    CHECK_FALSE(v.mainActive());
+
+    const auto octave = playback(24, 128, false, 0, false, 1200.0f);
+    const auto carried = run(v, 1, [&](int) { v.start(octave, 0.0f, 0, 1.0f); });
+    CHECK_THAT(carried.mainL[0], WithinAbs(26.5 / 1024.0, 1e-6));
+
+    v.prepare(kRate, kBlockFrames);
+    const auto fresh = run(v, 1, [&](int) { v.start(octave, 0.0f, 0, 1.0f); });
+    CHECK(fresh.mainL[0] == b.at(0, 26));
+}
+
+TEST_CASE("voice.stock: half-speed OFF and RESAMPLE share loss and roll-off, with gain carried into the next hit",
+          "[voice][stock-playback]")
+{
+    using engine::voice::StretchMode;
+    const TestBuffer b(std::vector<float>(4096, 0.5f), sine(4096, 16000.0, kRate, 0.5f));
+    const auto render = [&](StretchMode mode, bool stock, engine::voice::InterpolatorKind kind) {
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setStockPlayback(stock);
+        v.setQuality(kind);
+        v.setSample(b.get());
+        v.setTempo(60.0, 120.0f);
+        auto p = playback(24, 4096, false, 0, false, -1200.0f);
+        p.stretch = mode;
+        return run(v, 20, [&](int block) {
+            if (block == 0)
+                v.start(p, 0.0f, 0, 1.0f);
+            if (block == 16)
+                v.start(playback(24, 4096, false, 0, false, 1200.0f), 0.0f, 0, 1.0f);
+        });
+    };
+    using engine::voice::InterpolatorKind;
+    const auto off = render(StretchMode::Off, true, InterpolatorKind::Hermite4);
+    const auto resample = render(StretchMode::Resample, true, InterpolatorKind::Hermite4);
+    CHECK(off.mainL == resample.mainL);
+    CHECK(off.mainR == resample.mainR);
+    const auto drift = render(StretchMode::Off, false, InterpolatorKind::Hermite4);
+    CHECK_THAT(off.mainL[1000], WithinAbs(0.5 * 0.867, 1e-5));
+    CHECK(drift.mainL[1000] == 0.5f);
+    double stockEnergy = 0.0, driftEnergy = 0.0;
+    for (int i = 512; i < 1024; ++i)
+    {
+        const double stock = static_cast<double>(off.mainR[i]), normal = static_cast<double>(drift.mainR[i]);
+        stockEnergy += stock * stock;
+        driftEnergy += normal * normal;
+    }
+    CHECK(stockEnergy < driftEnergy * 0.65);
+    CHECK_THAT(off.mainL[1024], WithinAbs(0.5 * (0.867 + (1.0 - 0.867) / 16.0), 1e-5));
+    const auto mode2000 = render(StretchMode::Off, true, InterpolatorKind::Linear);
+    const auto linear = render(StretchMode::Off, false, InterpolatorKind::Linear);
+    CHECK(mode2000.mainL == linear.mainL);
+    CHECK(mode2000.mainR == linear.mainR);
+}
+
+TEST_CASE("voice.stock: RESAMPLE clamps both tempo extremes and estimates untagged loops", "[voice][stock-playback]")
+{
+    using engine::voice::StretchMode;
+    const TestBuffer b(ramp(88200, 0.0f, 1.0f / 131072.0f));
+    auto p = playback(24);
+    p.stretch = StretchMode::Resample;
+    const auto render = [&](double tempo, float sourceBpm) {
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setStockPlayback(true);
+        v.setSample(b.get());
+        v.setTempo(tempo, sourceBpm);
+        return run(v, 1, [&](int) { v.start(p, 0.0f, 0, 1.0f); });
+    };
+    const auto fast = render(220.0, 40.0f);
+    CHECK(fast.mainL[0] == b.at(0, 28));
+    CHECK(fast.mainL[1] == b.at(0, 32));
+    CHECK(render(60.0, 300.0f).mainL == render(75.0, 300.0f).mainL);
+    // An untagged two-second loop has four beats at 120 BPM, even when the project starts at 180.
+    CHECK(render(180.0, 0.0f).mainL == render(180.0, 120.0f).mainL);
+}
+
+TEST_CASE("voice.stock: a held hit hands its phase to a retrigger, and forward unity settles it",
+          "[voice][stock-playback]")
+{
+    using engine::voice::StretchMode;
+    const TestBuffer b(ramp(1024, 0.0f, 1.0f / 1024.0f));
+    TrackVoice v;
+    v.prepare(kRate, kBlockFrames);
+    v.setStockPlayback(true);
+    v.setSample(b.get());
+    v.setTempo(180.0, 120.0f);
+    auto first = playback(24);
+    first.stretch = StretchMode::Resample;
+    const auto out = run(v, 4, [&](int block) {
+        if (block == 0)
+            v.start(first, 0.0f, 0, 1.0f);
+        if (block == 1)
+            v.start(playback(24), 0.0f, 1, 1.0f);
+    });
+    // 65 frames at 3/2 end on a half frame. The first unity read still uses that half frame.
+    CHECK_THAT(out.mainL[65], WithinAbs(25.5 / 1024.0, 1e-6));
+    CHECK(out.mainL[240] == b.at(0, 200));
+}
+
+TEST_CASE("voice.stock: MASTER TEMPO starts directly and leaves 2000 on its own backend", "[voice][stock-playback]")
+{
+    const TestBuffer b(ramp(1024, 0.0f, 1.0f / 1024.0f));
+    const auto render = [&](bool stock, engine::voice::InterpolatorKind kind) {
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setQuality(kind);
+        v.setStockPlayback(stock);
+        v.setSample(b.get());
+        v.setTempo(180.0, 120.0f);
+        auto p = playback();
+        p.stretch = engine::voice::StretchMode::MasterTempo;
+        return run(v, 2, [&](int block) {
+            if (block == 0)
+                v.start(p, 0.0f, 0, 1.0f);
+        });
+    };
+    using engine::voice::InterpolatorKind;
+    const auto stock = render(true, InterpolatorKind::Hermite4);
+    CHECK(stock.mainL[11] == b.at(0, 11)); // native pitch before the first splice, with no bank attached
+    CHECK(render(false, InterpolatorKind::Hermite4).mainL[11] != stock.mainL[11]);
+    CHECK(render(false, InterpolatorKind::Linear).mainL == render(true, InterpolatorKind::Linear).mainL);
+}
+
+TEST_CASE("voice.stock: MASTER TEMPO separates pitch, duration and the stereo splice", "[voice][stock-playback]")
+{
+    auto left = sine(16384, 1200.0, kRate, 0.5f);
+    auto right = left;
+    for (float& x : right)
+        x *= -0.5f;
+    const TestBuffer b(left, right);
+    for (bool slow : {false, true})
+    {
+        CAPTURE(slow);
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setStockPlayback(true);
+        v.setSample(b.get());
+        v.setTempo(slow ? 30.0 : 300.0, 120.0f); // clamp to half and double speed
+        auto p = playback(0, 16384, false, 0, false, -1200.0f);
+        p.stretch = engine::voice::StretchMode::MasterTempo;
+        const int duration = slow ? 32768 : 8192;
+        const auto out = run(v, duration / kBlockFrames + 1, [&](int block) {
+            if (block == 0)
+                v.start(p, 0.0f, 0, 1.0f);
+        });
+        CHECK_THAT(frequency(out.mainL, 0, 300), WithinAbs(600.0, 0.5));
+        CHECK(*std::max_element(out.mainL.begin() + duration - 1024, out.mainL.begin() + duration - 64) > 0.25f);
+        CHECK(out.mainL[duration] == 0.0f);
+        CHECK_FALSE(v.mainActive());
+        for (int i : {300, 850, 1850, 4790, duration - 80})
+            CHECK_THAT(out.mainR[i], WithinAbs(-0.5 * static_cast<double>(out.mainL[i]), 1.0e-6));
+    }
+}
+
+TEST_CASE("voice.stock: OFF loops wrap without a seam and short loop regions end", "[voice][stock-playback]")
+{
+    const TestBuffer b(ramp(640, 0.0f, 1.0f / 1024.0f));
+    TrackVoice v;
+    v.prepare(kRate, kBlockFrames);
+    v.setStockPlayback(true);
+    v.setSample(b.get());
+    const auto p = playback(0, 384, true, 192);
+    const auto out = run(v, 8, [&](int block) {
+        if (block == 0)
+            v.start(p, 0.0f, 0, 1.0f);
+    });
+    CHECK(out.mainL[382] == b.at(0, 383));
+    CHECK(out.mainL[383] == b.at(0, 192));
+    v.prepare(kRate, kBlockFrames);
+    const auto shortLoop = playback(0, 384, true, 320);
+    run(v, 8, [&](int block) {
+        if (block == 0)
+            v.start(shortLoop, 0.0f, 0, 1.0f);
+    });
+    CHECK_FALSE(v.mainActive());
+}
+
+TEST_CASE("voice.stock: switching out of MASTER TEMPO restores OFF looping or RESAMPLE tone",
+          "[voice][stock-playback]")
+{
+    using engine::voice::StretchMode;
+    for (const auto next : {StretchMode::Off, StretchMode::Resample})
+    {
+        const bool off = next == StretchMode::Off;
+        const TestBuffer b(off ? ramp(4096, 0.0f, 1.0f / 4096.0f) : std::vector<float>(4096, 0.5f));
+        TrackVoice v;
+        v.prepare(kRate, kBlockFrames);
+        v.setStockPlayback(true);
+        v.setSample(b.get());
+        v.setTempo(off ? 120.0 : 60.0, 120.0f);
+        auto p = playback(0, off ? 384 : 4096, true, 192);
+        p.sourceBpm = 120.0f;
+        p.stretch = StretchMode::MasterTempo;
+        const auto out = run(v, 12, [&](int block) {
+            if (block == 0)
+                v.start(p, 0.0f, 0, 1.0f);
+            if (block == 2)
+            {
+                p.stretch = next;
+                v.update(p);
+            }
+        });
+        if (off)
+        {
+            CHECK(out.mainL[383] == b.at(0, 383));
+            CHECK(out.mainL[384] == b.at(0, 192));
+        }
+        else
+            CHECK_THAT(out.mainL[700], WithinAbs(0.5 * 0.867, 1e-5));
+    }
+}
+
+TEST_CASE("voice.stock: contiguous pitch-down reads match the bounded reader", "[voice][stock-playback]")
+{
+    using namespace engine::voice::kernels;
+    const TestBuffer b(sine(256, 7101), sine(256, 19003));
+    for (const auto rate : {0.25, 0.5, 0.59460356, 0.99999})
+        for (const auto start : {0.0, 0.75, 30.0, 31.25, 192.75})
+        {
+            CAPTURE(rate, start);
+            const auto pos = toFixed(start), step = toFixed(rate);
+            const auto last = pos + step * (kBlockFrames - 1);
+            float a[2][kBlockFrames], r[2][kBlockFrames];
+            float* forward[] = {a[0], a[1]};
+            float* reverse[] = {r[0], r[1]};
+            CHECK(engine::voice::readStockFrames(*b.get(), pos, step, forward, kBlockFrames) == last + step);
+            CHECK(engine::voice::readStockFrames(*b.get(), last, -step, reverse, kBlockFrames) == pos - step);
+            for (int c = 0; c < 2; ++c)
+                CHECK(std::equal(a[c], a[c] + kBlockFrames, std::rbegin(r[c])));
+        }
+}
+
+TEST_CASE("voice.stock: a settled gain carries its exact value through pitch changes", "[voice][stock-playback]")
+{
+    engine::voice::StockPlayback state;
+    float gain = 1.0f;
+    // Constant input is exact after two frames at half speed. The next rate
+    // keeps the two sections at DC, so only the gain recurrence is audible.
+    for (const float rate : {0.5f, 0.75f, 0.5f})
+    {
+        const float target = rate == 0.5f ? 0.867f : 1.0f - (1.0f - 0.867f) * 0.125f;
+        for (int b = 0; b < 12; ++b)
+        {
+            float l[kBlockFrames], r[kBlockFrames];
+            std::fill_n(l, kBlockFrames, 1.0f);
+            std::fill_n(r, kBlockFrames, -0.5f);
+            float* out[] = {l, r};
+            state.tone(out, kBlockFrames, 2, engine::voice::kernels::toFixed(static_cast<double>(rate)));
+            for (int i = 0; i < kBlockFrames; ++i)
+            {
+                gain += (target - gain) * (1.0f / 16.0f);
+                if (b != 0 || i >= 2)
+                {
+                    CHECK(l[i] == gain);
+                    CHECK(r[i] == -0.5f * gain);
+                }
+            }
+        }
+        CHECK(gain != target);
+    }
+}
+
+TEST_CASE("voice.stock: returning to unity finishes the gain ramp exactly", "[voice][stock-playback]")
+{
+    engine::voice::StockPlayback state;
+    float samples[kBlockFrames];
+    float* mono[] = {samples, nullptr};
+    for (int block = 0; block < 24; ++block)
+    {
+        std::fill_n(samples, kBlockFrames, 0.5f);
+        state.tone(mono, kBlockFrames, 1, engine::voice::kernels::toFixed(block < 12 ? 0.5 : 1.0));
+        if (block == 11)
+            CHECK_THAT(samples[63], WithinAbs(0.5 * 0.867, 1e-5));
+    }
+    CHECK(std::all_of(std::begin(samples), std::end(samples), [](float x) { return x == 0.5f; }));
+}
+
+TEST_CASE("voice.stock: a MASTER TEMPO one-shot keeps playing to its clock end at higher pitch",
+          "[voice][stock-playback]")
+{
+    const TestBuffer b(std::vector<float>(4096, 0.5f));
+    for (bool reverse : {false, true})
+        for (float cents : {0.0f, 1200.0f})
+        {
+            CAPTURE(reverse, cents);
+            TrackVoice v;
+            v.prepare(kRate, kBlockFrames);
+            v.setStockPlayback(true);
+            v.setSample(b.get());
+            v.setTempo(60.0, 120.0f);
+            auto p = playback(0, 4096, false, 0, reverse, cents);
+            p.stretch = engine::voice::StretchMode::MasterTempo;
+            const auto out = run(v, 129, [&](int block) {
+                if (block == 0)
+                    v.start(p, 0.0f, 0, 1.0f);
+            });
+            CHECK(*std::min_element(out.mainL.begin() + 8, out.mainL.begin() + 8191) > 0.4f);
+            CHECK(out.mainL[8192] == 0.0f);
+            CHECK_FALSE(v.mainActive());
+        }
+}
+
+TEST_CASE("voice.stock: MASTER TEMPO preserves bass notes across splices", "[voice][stock-playback]")
+{
+    for (double hz : {55.0, 110.0})
+        for (double bpm : {60.0, 90.0, 180.0, 240.0})
+        {
+            CAPTURE(hz, bpm);
+            const TestBuffer b(sine(100000, hz));
+            TrackVoice v;
+            v.prepare(kRate, kBlockFrames);
+            v.setStockPlayback(true);
+            v.setSample(b.get());
+            v.setTempo(bpm, 120.0f);
+            auto p = playback();
+            p.stretch = engine::voice::StretchMode::MasterTempo;
+            const auto out = run(v, 690, [&](int block) {
+                if (block == 0)
+                    v.start(p, 0.0f, 0, 1.0f);
+            });
+            CHECK_THAT(frequency(out.mainL, 0, 44100), WithinAbs(hz, 0.5));
+        }
+}

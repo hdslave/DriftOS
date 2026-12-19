@@ -18,11 +18,11 @@ constexpr int kKeysPerTrack = 1 + sources::SourceBank::kFading + fxbank::kInsert
 }
 
 // The track's source into its block; true = the block holds audio for the strip.
-bool TrackSlots::renderSource(std::size_t t) noexcept
+bool TrackSlots::renderSource(std::size_t t, voice::LayerRead* layer) noexcept
 {
     auto& blk = b_->track[t];
-    bool on = sources_ != nullptr &&
-              sources_->render(static_cast<int>(t), b_->inputs.data(), static_cast<int>(b_->inputs.size()), blk.l, blk.r);
+    bool on = sources_ != nullptr && sources_->render(static_cast<int>(t), b_->inputs.data(),
+                                                     static_cast<int>(b_->inputs.size()), blk.l, blk.r, layer);
     if (! on)
     {
         // fillHooks has already visited all six slots. A null hook rules out a tail for this block.
@@ -39,13 +39,13 @@ bool TrackSlots::renderSource(std::size_t t) noexcept
     return on;
 }
 
-void TrackSlots::renderTrack(int track) noexcept
+void TrackSlots::renderTrack(int track, voice::LayerRead* layer) noexcept
 {
     const auto t = static_cast<std::size_t>(track & (kTracks - 1));
     const auto bit = 1u << t;
     const bool timed = (measured_ & bit) != 0;
     const auto start = timed ? base::os::monotonicNs() : 0;
-    const bool on = renderSource(t);
+    const bool on = renderSource(t, layer);
     if (mixer_ != nullptr)
         mixer_->stripTrack(static_cast<int>(t), *b_, *hooks_, on);
     if (timed)
@@ -96,8 +96,23 @@ void TrackSlots::job(void* self, std::uint32_t mask) noexcept
         s->renderPaired(mask);
         return;
     }
+    // Only look ahead inside our own mask. Adjacent layers can share a read
+    // without writing a scratch block for unrelated samples or sharing state
+    // between workers. A one-track job never needs the scratch.
+    voice::LayerRead layer;
     for (std::uint32_t m = mask; m != 0; m &= m - 1)
-        s->renderTrack(__builtin_ctz(m));
+    {
+        const int t = __builtin_ctz(m);
+        const auto rest = m & (m - 1);
+        bool shared = false;
+        if (s->sources_ != nullptr && (rest != 0 || layer.buffer != nullptr))
+        {
+            const auto* buf = s->sources_->sample(t).voice().sample();
+            shared = buf != nullptr && (buf == layer.buffer ||
+                                        (rest != 0 && buf == s->sources_->sample(__builtin_ctz(rest)).voice().sample()));
+        }
+        s->renderTrack(t, shared ? &layer : nullptr);
+    }
 }
 
 void TrackSlots::itemJob(void* self, std::uint32_t items) noexcept
@@ -130,7 +145,7 @@ void TrackSlots::renderPaired(std::uint32_t mask) noexcept
             continue;
         }
         const auto t = static_cast<std::size_t>(track);
-        if (! mixer_->beginStrip(track, *b_, *hooks_, renderSource(t), pass))
+        if (! mixer_->beginStrip(track, *b_, *hooks_, renderSource(t, nullptr), pass))
             continue;
         if (held < 0)
         {

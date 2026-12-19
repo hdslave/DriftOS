@@ -465,11 +465,16 @@ TEST_CASE("packages: 2000 MODE is saved with the project and read back", "[packa
     const auto disk = scratch("mode2000");
     auto project = model::newProject();
     project->settings.mode2000 = true;
+    auto& amp = project->scenes[0].tracks[0].ampEnv;
+    amp.velocityToAttack = 23;
+    amp.velocityToLevel = 77;
     auto saved = domain::packages::savePackage(*project, "Mode2000", disk, {});
     REQUIRE(saved);
     auto reopened = sp::openPackageFile(saved->file, disk, disk / "Reopened.sixteen");
     REQUIRE(reopened);
     CHECK(reopened->project->settings.mode2000);
+    CHECK(reopened->project->scenes[0].tracks[0].ampEnv.velocityToAttack == 23);
+    CHECK(reopened->project->scenes[0].tracks[0].ampEnv.velocityToLevel == 77);
 
     project->settings.mode2000 = false; // and OFF stays OFF
     saved = domain::packages::savePackage(*project, "Mode2000Off", disk, {});
@@ -477,4 +482,21 @@ TEST_CASE("packages: 2000 MODE is saved with the project and read back", "[packa
     reopened = sp::openPackageFile(saved->file, disk, disk / "ReopenedOff.sixteen");
     REQUIRE(reopened);
     CHECK_FALSE(reopened->project->settings.mode2000);
+    CHECK(reopened->project->scenes[0].tracks[0].ampEnv.velocityToAttack == 23);
+    CHECK(reopened->project->scenes[0].tracks[0].ampEnv.velocityToLevel == 77);
+}
+
+TEST_CASE("packages: SP-16 STOCK round-trips through the project sidecar", "[packages][stock-playback]")
+{
+    const auto disk = scratch("stock-playback");
+    auto project = model::newProject();
+    project->settings.stockPlayback = true;
+    auto saved = domain::packages::savePackage(*project, "StockPlayback", disk, {});
+    REQUIRE(saved);
+    auto reopened = sp::openPackageFile(saved->file, disk, disk / "Reopened.sixteen");
+    REQUIRE(reopened);
+    CHECK(reopened->project->settings.stockPlayback);
+    CHECK_FALSE(reopened->project->settings.mode2000);
+    CHECK(reopened->project->scenes[0].tracks[0].ampEnv.velocityToAttack == 0);
+    CHECK(reopened->project->scenes[0].tracks[0].ampEnv.velocityToLevel == 100);
 }

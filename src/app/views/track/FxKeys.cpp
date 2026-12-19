@@ -1,5 +1,6 @@
 #include "app/views/track/FxKeys.h"
 
+#include "base/DynamicEq.h"
 #include "base/FxSlot.h"
 
 #include "app/EngineHost.h"
@@ -15,6 +16,7 @@
 #include "model/LockEnds.h"
 #include "model/Project.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -27,6 +29,21 @@ namespace app::track
 namespace
 {
 using Entry = FxKeys::Entry;
+
+// A bell can be narrower than a shelf. Start the encoder at the audible Q and
+// preserve the stored bell width until the user actually changes the shelf.
+float eqValue(const model::EffectSlot& slot, int k, float value) noexcept
+{
+    namespace d = base::deq;
+    const float v = d::normalized(value);
+    if (k >= base::kKnobs && (k - base::kKnobs) % d::Count == d::Q)
+    {
+        const int band = (k - base::kKnobs) / d::Count;
+        if (d::choice(static_cast<float>(slot.knob(d::index(band, d::Shape), 0.5))) != d::Bell)
+            return std::min(v, d::kShelfQSteps / d::kQSteps);
+    }
+    return v;
+}
 
 int formatKnob(const void* ctx, float v, char* buf, int size) noexcept
 {
@@ -105,11 +122,11 @@ FxKeys::FxKeys(Shared& shared) : shared_(shared)
                     e.spec.maxValue = 1;
                     e.spec.lockable = bit == fx::kSlotInsert && d.k >= 0 && d.k < base::kKnobs; // FX-078 / FX-094
                     e.spec.bipolar = d.bipolar && ! e.div;
-                    e.spec.coarseStep =
-                        static_cast<float>(fx::coarseMultiplier(g, d.family, e.defaultValue, e.div, false)) / span;
-                    if (! e.div && fx::coarseIsLive(d.family))
-                        e.spec.coarseFor = &liveCoarse; // time knobs re-size the step from the current value
                     e.spec.fineStep = 1.0f / span;
+                    e.spec.coarseStep = d.discrete ? e.spec.fineStep :
+                        static_cast<float>(fx::coarseMultiplier(g, d.family, e.defaultValue, e.div, false)) / span;
+                    if (! d.discrete && ! e.div && fx::coarseIsLive(d.family))
+                        e.spec.coarseFor = &liveCoarse; // time knobs re-size the step from the current value
                     e.spec.format = &formatKnob;
                     auto [it, fresh] = entries_.emplace(head + std::string(d.key) + (div ? ".div" : ""), e);
                     if (fresh)
@@ -184,13 +201,8 @@ float FxKeys::get(std::string_view key, std::uint16_t scope) const
         return e->defaultValue; // another effect holds the slot
     if (e->def != nullptr)
     {
-        // k is 0–5: kKnobs is not a power of two, so it cannot be a mask (k & 5 read knob 4 as knob 2, 3 as 1).
-        const int k = e->def->k;
-        if (k >= 0 && k < base::kKnobs)
-            return static_cast<float>(s.params[static_cast<std::size_t>(k)]);
-        if (k >= base::kKnobs && k < base::kEffectKnobs && s.shiftParams)
-            return static_cast<float>((*s.shiftParams)[static_cast<std::size_t>(k - base::kKnobs)]);
-        return e->defaultValue;
+        const float v = static_cast<float>(s.knob(e->def->k, static_cast<double>(e->defaultValue)));
+        return s.type == model::EffectType::DynamicEq ? eqValue(s, e->def->k, v) : v;
     }
     return static_cast<float>(domain::fxOptionValue(s, e->opt->key));
 }
@@ -206,12 +218,20 @@ void FxKeys::set(std::string_view key, std::uint16_t scope, float value)
         return;
     if (e->def != nullptr)
     {
-        const double target = static_cast<double>(e->spec.clamp(value));
+        float target = e->spec.clamp(value);
+        if (s.type == model::EffectType::DynamicEq)
+        {
+            target = eqValue(s, e->def->k, value);
+            const float current = static_cast<float>(s.knob(e->def->k, static_cast<double>(e->defaultValue)));
+            if (target == eqValue(s, e->def->k, current))
+                return;
+        }
+        const double knobValue = static_cast<double>(target);
         const int unit = base::insertFxUnit(static_cast<base::FxSlot>(e->slot));
         if (e->spec.lockable && unit >= 0 && shared_.ctx.motionGesture)
             shared_.ctx.motionGesture(params::spec(params::fxParamId(unit, e->def->k)).key,
-                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
-        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, target);
+                                      base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), knobValue);
+        domain::setFxKnob(shared_.bus(), e->slot, scene, track, e->def->k, knobValue);
     }
     else
         domain::setFxOption(shared_.bus(), e->slot, scene, track, e->opt->key,
@@ -261,8 +281,10 @@ void FxKeys::setParams(std::uint16_t scope, std::span<const ParamEdit> edits, st
                                       base::Scope::ofTrack(base::SceneIndex {scene}, base::TrackIndex {track}), target);
         knobEdits[i] = {e->def->k, target};
     }
+    if (gesture != 0)
+        firstLabel = matched[0]->effect == "trancegate" ? "TRANCE GATE" : "EQ";
     domain::setFxKnobs(shared_.bus(), slot, scene, track, {knobEdits.data(), edits.size()}, gesture,
-                       gesture != 0 ? std::string_view("EQ") : (firstLabel.empty() ? std::string_view("FX") : firstLabel));
+                       firstLabel.empty() ? std::string_view("FX") : firstLabel);
 }
 
 const model::StepLock* FxKeys::lockAt(const Entry& e, std::uint16_t scope, int step) const

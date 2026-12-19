@@ -125,6 +125,7 @@ public:
     // Exactly 64 frames, in place. Returns false when it returned at once (not running, or a whole-block skip).
     bool process(float* left, float* right, const ProcessContext& ctx) noexcept;
 
+    int paramCount() const noexcept { return paramCount_; }
     float param(int k) const noexcept { return params_[k]; }
     float dry() const noexcept { return dry_; }
     float wet() const noexcept { return wet_; }
@@ -175,7 +176,8 @@ private:
     int paramCount_ = base::kKnobs;
     float params_[base::kEffectKnobs]{};
     int options_[kMaxOptions]{};
-    std::uint32_t paramSet_ = 0, optionSet_ = 0;
+    std::uint64_t paramSet_ = 0;
+    std::uint32_t optionSet_ = 0;
     std::uint32_t pendingQuirks_ = kQuirkProfileSixteen;
     bool clearPending_ = false, everActivated_ = false;
 

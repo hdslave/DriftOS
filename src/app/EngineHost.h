@@ -58,6 +58,15 @@ public:
     int outputPairs() const noexcept { return static_cast<int>(pairs_.size()); } // device channel pairs with an engine port
     int inputChannels() const noexcept { return inputs_; }
     engine::UiFeed feed() const noexcept { return engine_->uiFeed(); }
+    // Message thread. Once a UI frame: the snapshot the frame shows; the engine's peaks start anew after it, so every
+    // bar and lamp reads them from this one (shownFeed), never from a newer feed().
+    const engine::UiFeed& takeFeed() noexcept
+    {
+        shown_ = engine_->uiFeed();
+        engine_->peaksTaken(shown_);
+        return shown_;
+    }
+    const engine::UiFeed& shownFeed() const noexcept { return shown_; }
     // Message thread, once per UI frame: frees what the engine retired, services the FX instances.
     void collect() { bridge_->collect(); }
     // The secondary devices' bridges around the engine (app/ExtAudioHost; null = none). The set must outlive the
@@ -86,6 +95,7 @@ public:
 
 private:
     std::unique_ptr<engine::Engine> engine_;
+    engine::UiFeed shown_ {}; // takeFeed(): the UI frame's snapshot
     std::unique_ptr<engine::bridge::EngineBridge> bridge_;
     std::unique_ptr<domain::EngineSync> sync_;
     std::unique_ptr<domain::PadTriggers> triggers_;

@@ -70,6 +70,12 @@ TEST_CASE("render atlas: every shipped scale loads with the charset and sane met
             CHECK(a.measure(style, "AV") == Catch::Approx(plain + kern));
             CHECK(rendertest::atlas(scale, rendertest::v1AtlasDir()).kerning(style, U'A', U'V') == 0);
         }
+        CHECK(a.measure(gui::TextStyleId::NoirLabel, "III") == a.measure(gui::TextStyleId::NoirLabel, "WWW"));
+        CHECK(a.measure(gui::TextStyleId::NoirTitle, "III") < a.measure(gui::TextStyleId::NoirTitle, "WWW"));
+        CHECK(a.measure(gui::TextStyleId::NoirDisplay, "11") == a.measure(gui::TextStyleId::NoirDisplay, "88"));
+        const auto legacyDir = rendertest::v1AtlasDir();
+        const auto& legacy = rendertest::atlas(scale, legacyDir);
+        CHECK(legacy.find(gui::TextStyleId::NoirDisplay, U'2') == legacy.find(gui::TextStyleId::Display, U'2'));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") < a.measure(gui::TextStyleId::Value, "100"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "100") == a.measure(gui::TextStyleId::ClassicValue, "119"));
         CHECK(a.measure(gui::TextStyleId::ClassicValue, "11:11") == a.measure(gui::TextStyleId::ClassicValue, "99:99"));

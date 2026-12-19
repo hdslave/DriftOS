@@ -95,7 +95,11 @@ public:
     InputMonitor& input() noexcept { return monitor_; }
     const OutputBuffers& outputs() const noexcept { return outputs_; }
     const float* phonesTap(int ch) const noexcept { return hasPhones() ? (ch == 0 ? phones_l_ : phones_r_) : nullptr; }
-    const float* resampleTap(int ch) const noexcept { return router_.resampleTap(ch); }
+    void setStockPlayback(bool on) noexcept { stockResample_ = on; }
+    const float* resampleTap(int ch) const noexcept
+    {
+        return stockResample_ ? stockTap_[ch & 1] : router_.resampleTap(ch);
+    }
     int scene() const noexcept { return scene_; }
     std::uint16_t xyOutputs(AssignMode mode) const noexcept
     {
@@ -126,6 +130,8 @@ private:
 
     MonitorBuses buses_ {};
     OutputBuffers outputs_ {};
+    bool stockResample_ = false;
+    alignas(16) float stockTap_[2][kBlockFrames] {};
     GainRamp trim_;
     // The MAIN OUT pot (routing.mainKnob): PHONES and OUT3-8 × the trim law of the pot, MAIN × 0/1 (F113). Unity at
     // the default 1023, so the device-stage goldens are unchanged.

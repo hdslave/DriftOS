@@ -17,12 +17,18 @@ namespace lib = services::library;
 
 SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem::path library,
                        std::function<std::filesystem::path()> bundle)
-    : library_(std::move(library)), bundle_(std::move(bundle)),
+    : library_(std::move(library)), bundle_(std::move(bundle)), threadMap_(threads),
       sliceSettings_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesSent_(static_cast<std::size_t>(base::kScenes * base::kTracks)),
       slicesValid_(static_cast<std::size_t>(base::kScenes * base::kTracks), false)
 {
-    workers_ = std::make_unique<lib::Workers>(threads);
+    // Stock package conversion keeps large interchange structures on the stack. Reserve the usual desktop
+    // thread stack for this pool so export can run here without consuming the UI thread's stack.
+    auto libraryThreads = threads;
+    auto& worker = libraryThreads[base::threads::Role::Worker];
+    constexpr std::size_t projectStackBytes = 8U * 1024U * 1024U;
+    worker.stackBytes = std::max(worker.stackBytes, projectStackBytes);
+    workers_ = std::make_unique<lib::Workers>(libraryThreads);
     pool_ = std::make_unique<lib::SamplePool>(*workers_);
     lib::SampleRoots roots;
     roots.library = library_;
@@ -39,6 +45,7 @@ SampleHost::SampleHost(const base::threads::ThreadMap& threads, std::filesystem:
 SampleHost::~SampleHost()
 {
     detach();
+    edits_.reset(); // join renders before releasing retained sample buffers
     preview_.reset(); // its own buffers, before the pool
     tracks_.reset(); // the slots' references back to the pool, then the pool frees what nobody holds
     pool_.reset();
@@ -177,8 +184,17 @@ bool SampleHost::setVolumes(std::vector<lib::Location> volumes, const model::Pro
     return true;
 }
 
+lib::Workers& SampleHost::edits()
+{
+    if (! edits_)
+        edits_ = std::make_unique<lib::Workers>(threadMap_, 1);
+    return *edits_;
+}
+
 void SampleHost::frame()
 {
+    if (edits_)
+        edits_->pump();
     workers_->pump();
     preview_->tick();
     pool_->collect();

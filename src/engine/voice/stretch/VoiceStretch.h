@@ -19,6 +19,7 @@
 
 #include "base/NearMath.h"
 #include "engine/voice/VoiceHead.h"
+#include "engine/voice/stretch/StockTempo.h"
 #include "engine/voice/stretch/StretchMode.h"
 
 #include <cstdint>
@@ -66,13 +67,13 @@ public:
         sampleBpm_ = sampleBpm;
     }
     double projectBpm() const noexcept { return projectBpm_; }
-    double sampleBpm(const SampleBuffer* b) noexcept; // the known or estimated BPM of `b` (0 without a buffer)
-    StretchPlan plan(StretchMode mode, float cents, const SampleBuffer* b) noexcept;
+    double sampleBpm(const SampleBuffer* b, bool stock = false) noexcept; // known or estimated (0 without a buffer)
+    StretchPlan plan(StretchMode mode, float cents, const SampleBuffer* b, bool stock = false) noexcept;
 
     enum class Start : std::uint8_t { Stretched, Resample, Deferred };
     // Resample: no lane ("none" backend, no bank) or the governor holds new MASTER TEMPO notes; Deferred: this
     // block's priming budget is spent (try again at the next block).
-    Start begin(const StretchPlan& p) noexcept;
+    Start begin(const StretchPlan& p, bool stock = false) noexcept;
     // Every block of a stretched note: the ratios (tempo, pitch), the governor's player count; a backend swap
     // since begin() resets the new lane (the note continues from the head's position).
     void blockStart(const StretchPlan& p) noexcept;
@@ -99,14 +100,17 @@ private:
         StretchMode mode = StretchMode::Off;
         double projectBpm = 0.0, sampleBpm = 0.0;
         float cents = 0.0f;
+        bool stock = false;
         friend bool operator== (const PlanKey&, const PlanKey&) = default;
     };
     base::Memo<PlanKey, StretchPlan> plan_;
     float sampleBpm_ = 0.0f;
     const SampleBuffer* estimatedFor_ = nullptr;
     double estimatedBpm_ = 0.0;
+    bool estimatedStock_ = false;
 
-    bool active_ = false, feeding_ = false, twoBand_ = false;
+    StockTempo stockTempo_;
+    bool active_ = false, feeding_ = false, twoBand_ = false, stock_ = false;
     int fadeIn_ = kFadeIn; // frames of the fade-in played
     std::uint32_t generation_ = 0;
     double timeRatio_ = 1.0, pitch_ = 1.0;

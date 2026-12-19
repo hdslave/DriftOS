@@ -3,6 +3,7 @@
 // happens at run time: the atlases are built offline (resources/atlas/README.md) and layout is a table lookup per code
 // point.
 //
+// Format 6 adds NOIR after the base and Classic styles. Missing faces fall back to the base style.
 // Format 5 adds per-style kerning after the glyph tables. Formats 3 and 4 remain readable without kerning.
 // Glyphs land on whole pixels, so letters stay crisp; layout() picks those pixels for a whole run of letters at once so
 // the gaps between them stay even (formats 3 and 4 round each letter on its own, as v1 did).
@@ -139,7 +140,8 @@ private:
 
     std::size_t styleIndex(TextStyleId style) const noexcept
     {
-        return static_cast<std::size_t>(hasClassicStyles_ ? style : baseTextStyle(style));
+        const auto index = static_cast<std::size_t>(style);
+        return index < styleCount_ ? index : static_cast<std::size_t>(baseTextStyle(style));
     }
 
     struct StyleGlyphs
@@ -153,7 +155,7 @@ private:
     std::array<StyleMetrics, static_cast<std::size_t>(TextStyleId::Count)> metrics_{};
     std::vector<std::uint8_t> pixels_;
     int width_ = 0, height_ = 0;
-    bool hasClassicStyles_ = false;
+    std::size_t styleCount_ = kBaseTextStyles;
     bool fitted_ = false; // format 5 on: layout() fits runs of glyphs (v1's formats draw as v1 did)
     float scale_ = 1;
     std::uint64_t key_ = 0;

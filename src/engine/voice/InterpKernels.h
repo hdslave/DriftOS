@@ -9,7 +9,7 @@
 //              taps are readable (SampleBuffer::pad). Vector: weights of 4 frames at once (Horner, structure of
 //              arrays), one unaligned load per frame and channel, a 4 × 4 transpose, 4 multiplies and 3 adds.
 //   copy       the fast path rate == ±1, fraction 0 (unpitched one-shots): a plain (or reversed) copy
-//   linear     2-point linear (reference for tests)
+//   linear     2-point linear (2000 mode)
 //   sinc16     16-tap Kaiser-windowed sinc (render / quality mode, PLY-021 P2): 256 phases, linear between phases,
 //              cutoff lowered with the rate (5 tables up to 4×) so transposing up does not alias; always checked
 //   *Checked   any position: taps outside [−pad, srcFrames + pad) read as zero (generic Interpolator::render)
@@ -61,6 +61,7 @@ void linear(const float* const* src, int channels, Fixed pos, Fixed step, float*
 namespace vector
 {
 void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept;
+void linear(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst, int frames) noexcept;
 } // namespace vector
 
 inline void hermite4(const float* const* src, int channels, Fixed pos, Fixed step, float* const* dst,

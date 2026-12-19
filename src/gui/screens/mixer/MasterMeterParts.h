@@ -67,6 +67,11 @@ inline constexpr float kPhaseCaution = -0.2f;
 // The lit part of a column from `y` down to the lane's bottom. An image covers whole pixels, so it starts at the next
 // one and the part pixel above it is a fill: the edge moves by fractions of a pixel.
 void litColumn(DrawList& dl, float px, RectF lane, float y, const MasterMeterRamp& ramp, float fade);
+// A line's way across one column of `column` lpx at `x`, from the height `l` to `r`, `thick` however steep it runs and
+// clipped to top … bottom. Where the stretch is taller than a pixel its two slanted ends are laid at half strength,
+// which is what they cover.
+void lineColumn(DrawList& dl, float px, float x, float column, float l, float r, float thick, float top, float bottom,
+                std::uint32_t ink);
 // A correlation as a column, +1 at the top, from 0 to its mark in the gradient's ink where it stands; `valid` false:
 // the empty lane.
 void phaseColumn(DrawList& dl, const tokens::Palette& p, float px, RectF lane, float value, bool valid,
@@ -79,6 +84,9 @@ void level(char* buf, std::size_t n, float v, bool live);
 // "+0.72", "−0.10", "0.00".
 void correlationText(char* buf, std::size_t n, float v);
 
+// The METER knob's signal where it is not MAIN OUT: the track's colour, else the accent (MAIN OUT: text-1).
+std::uint32_t signalInk(ScreenHost* host, const tokens::Palette& p, MeterSignal signal, int track);
+
 struct Tile
 {
     std::string_view caption, aside;
@@ -88,6 +96,7 @@ struct Tile
     const char* status;
     std::uint32_t statusInk;
     std::uint32_t rail = 0; // the reading's zone, a bar down the tile's left edge (0: none)
+    std::uint32_t asideInk = 0; // 0: text-3
 };
 void tile(DrawList& dl, const UiContext& ctx, int index, const Tile& t); // 0 = the wide one
 

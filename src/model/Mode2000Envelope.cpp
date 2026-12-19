@@ -3,9 +3,10 @@
 // src/main/engine/Mpc2000XlAmpEnvelope.cpp; Copyright Izmar and the VMPC2000XL contributors; GPL-3.0), and DriftOS's
 // readings of it for the screens. See Mode2000Envelope.h. Integer divisions truncate toward zero, as VMPC's truncDiv
 // does.
-// Modified for DriftOS, 2026-12-15 to 2026-12-16 (ported to C++ real-time code; the changes are listed in
+// Modified for DriftOS, 2026-12-15 to 2026-12-19 (ported to C++ real-time code; the changes are listed in
 // engine/mod/Mode2000AmpEnvelope.h).
 #include "model/Mode2000Envelope.h"
+#include "model/Mode2000.h"
 
 #include "base/Limits.h"
 
@@ -41,6 +42,14 @@ std::int64_t rampLevel(const Plan& p, std::int64_t n, std::int64_t t) noexcept
     }
     return level;
 }
+
+// A one-shot's time to play at its pitch, in ms: its length less the 30 ms the 2000 keeps back (VMPC's configure()).
+int playableMs(const Note& n) noexcept
+{
+    const std::int64_t rawMs = std::int64_t {n.frames44} * 10 / 441 - 30; // − VELO>START's offset (0)
+    const std::int64_t playable = rawMs * 4096 / std::clamp<std::int32_t>(n.pitchStep, 1, 0xffff); // fits in 64 bits
+    return playable > INT_MAX ? INT_MAX : static_cast<int>(playable);
+}
 } // namespace
 
 int userCurveMs(int value) noexcept
@@ -70,6 +79,7 @@ Plan plan(const Setup& raw) noexcept
     p.decayMs = std::clamp(raw.decayMs, 0, kMaxMs);
     p.holdMs = raw.holdMs < 0 ? -1 : std::min(raw.holdMs, 1000000);
     p.velocity = std::clamp(raw.velocity, 1, 127);
+    p.velocityToAttack = std::clamp(raw.velocityToAttack, 0, 100);
     p.velocityToLevel = std::clamp(raw.velocityToLevel, 0, 100);
     p.soundLevel = std::clamp(raw.soundLevel, 0, 200);
     p.note.pitchStep = std::clamp(raw.note.pitchStep, 1, 0xffff);
@@ -80,7 +90,8 @@ Plan plan(const Setup& raw) noexcept
         return out;
 
     const int target = out.target, pitch = p.note.pitchStep;
-    const int attackBasis = p.attackMs; // + VELO>ATTACK's user curve (0: DriftOS has none)
+    // VELO > ATTACK adds a second time from the same curve. Full velocity adds zero.
+    const int attackBasis = p.attackMs + userCurveMs((128 - p.velocity) * p.velocityToAttack / 127);
     out.attackRate = attackBasis == 0 ? target : std::max(1, rateForMs(target, pitch, attackBasis));
     out.attackRate = std::min(out.attackRate, target);
     out.decayRate = p.decayMs == 0 ? 0x7fff : std::max(1, rateForMs(target, pitch, p.decayMs));
@@ -92,10 +103,7 @@ Plan plan(const Setup& raw) noexcept
         out.playableMs = INT_MAX;
     else
     {
-        const std::int64_t remaining = p.note.frames44; // − VELO>START's offset (0)
-        const std::int64_t rawMs = remaining * 10 / 441 - 30;
-        const std::int64_t playable = rawMs * 4096 / pitch; // ≤ 2^31 frames · 10 / 441 · 4096: fits
-        out.playableMs = playable > INT_MAX ? INT_MAX : static_cast<int>(playable);
+        out.playableMs = playableMs(p.note);
         if (out.playableMs <= 0)
             return out; // nothing of the sample is left to play: the note is silent
         if (out.decayMs > out.playableMs)
@@ -138,8 +146,17 @@ Plan plan(const Setup& raw) noexcept
 std::int32_t pitchStep(float cents) noexcept
 {
     // VMPC's Voice::initializeSamplerateDependents (its tune in tenths of a semitone): lround(2^(tune / 120) · 0x1000)
-    const long step = std::lround(std::exp2(static_cast<double>(cents) / 1200.0) * 4096.0);
-    return static_cast<std::int32_t>(std::clamp(step, 1L, 0xffffL));
+    return pitchStepForRate(std::exp2(static_cast<double>(cents) / 1200.0));
+}
+
+std::int32_t pitchStepForRate(double rate) noexcept
+{
+    return static_cast<std::int32_t>(std::lround(std::clamp(rate * kUnityPitch, 1.0, 65535.0)));
+}
+
+bool tooShort(const Note& n) noexcept
+{
+    return n.frames44 >= 0 && playableMs(n) <= 0;
 }
 
 std::int32_t frames44(std::int64_t frames, double sampleRate) noexcept
@@ -149,15 +166,18 @@ std::int32_t frames44(std::int64_t frames, double sampleRate) noexcept
     return static_cast<std::int32_t>(std::min(f, 2147483647.0));
 }
 
-int stageMs(ampenv::EnvStage stage, std::uint8_t index, bool sync, double bpm, bool stockTiming) noexcept
+int knobValue(ampenv::EnvStage stage, std::uint8_t index) noexcept
 {
-    using ampenv::EnvStage;
-    if (ampenv::isInfinite(stage, index))
-        return stage == EnvStage::Hold ? -1 : kMaxMs;
-    if (stage == EnvStage::Attack)
-        index = std::min(index, ampenv::kMaxFiniteIndex);
-    const double ms = std::floor(ampenv::envSecondsExact(stage, index, sync, bpm, stockTiming) * 1000.0 + 0.5);
-    return static_cast<int>(std::min(ms, stage == EnvStage::Hold ? 1000000.0 : static_cast<double>(kMaxMs)));
+    if (stage == ampenv::EnvStage::Hold)
+        return 0;
+    return mode2000::value(index);
+}
+
+int stageMs(ampenv::EnvStage stage, std::uint8_t index) noexcept
+{
+    if (stage == ampenv::EnvStage::Hold)
+        return ampenv::isInfinite(stage, index) ? -1 : 0;
+    return userCurveMs(knobValue(stage, index));
 }
 
 double shutdownGain(double frames) noexcept
@@ -231,11 +251,6 @@ std::int64_t sampleEndFrames(const Plan& p) noexcept
     if (p.in.note.frames44 < 0)
         return -1;
     return static_cast<std::int64_t>(p.in.note.frames44) * kUnityPitch / std::max(1, p.in.note.pitchStep);
-}
-
-int holdTickMs(int holdMs) noexcept
-{
-    return std::max(2, (std::max(holdMs, 0) + 5) / 10) * 10;
 }
 
 int formatMs(int ms, char* buf, int bufSize) noexcept

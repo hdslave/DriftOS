@@ -4,6 +4,7 @@
 #include "engine/voice/stretch/StretcherBank.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace engine::voice::stretch
@@ -30,33 +31,50 @@ dsp::stretch::TimeStretcher* VoiceStretch::stretcher() const noexcept
     return bank_ != nullptr ? bank_->lane(lane_, twoBand_) : nullptr;
 }
 
-double VoiceStretch::sampleBpm(const SampleBuffer* b) noexcept
+double VoiceStretch::sampleBpm(const SampleBuffer* b, bool stock) noexcept
 {
     if (sampleBpm_ > 0.0f)
         return static_cast<double>(sampleBpm_);
     if (b == nullptr || b->frames <= 0 || b->sampleRate <= 0.0)
         return 0.0;
-    if (b != estimatedFor_) // PLY-031 estimate, once per buffer (it then follows tempo changes like a known BPM)
+    if (b != estimatedFor_ || stock != estimatedStock_) // cache the estimate across changes in project tempo
     {
         estimatedFor_ = b;
-        estimatedBpm_ = sampleTempo(0.0, 0.0, static_cast<double>(b->frames) / b->sampleRate, projectBpm_).bpm;
+        estimatedStock_ = stock;
+        const double seconds = static_cast<double>(b->frames) / b->sampleRate;
+        // SP-16 STOCK chooses the largest power-of-two beat count that stays at or below 180 BPM.
+        estimatedBpm_ = stock ? 60.0 * std::exp2(std::floor(std::log2(seconds * 3.0))) / seconds
+                              : sampleTempo(0.0, 0.0, seconds, projectBpm_).bpm;
     }
     return estimatedBpm_;
 }
 
-StretchPlan VoiceStretch::plan(StretchMode mode, float cents, const SampleBuffer* b) noexcept
+StretchPlan VoiceStretch::plan(StretchMode mode, float cents, const SampleBuffer* b, bool stock) noexcept
 {
-    const double bpm = mode == StretchMode::Off ? 0.0 : sampleBpm(b);
+    const double bpm = mode == StretchMode::Off ? 0.0 : sampleBpm(b, stock);
     // planFor() takes an exp2 for the pitch: once per change of what it is given, not once per block.
-    return plan_.get(PlanKey {mode, projectBpm_, bpm, cents}, [](const PlanKey& k) noexcept {
-        return planFor(k.mode, k.projectBpm, k.sampleBpm, k.cents);
+    return plan_.get(PlanKey {mode, projectBpm_, bpm, cents, stock}, [](const PlanKey& k) noexcept {
+        auto plan = planFor(k.mode, k.projectBpm, k.sampleBpm, k.cents);
+        if (k.stock && k.mode == StretchMode::Resample)
+            plan.rate = static_cast<double>(std::clamp(static_cast<float>(plan.rate), 0.25f, 4.0f));
+        if (k.stock && k.mode == StretchMode::MasterTempo)
+            plan.timeRatio = std::clamp(plan.timeRatio, 0.5, 2.0);
+        return plan;
     });
 }
 
-VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p) noexcept
+VoiceStretch::Start VoiceStretch::begin(const StretchPlan& p, bool stock) noexcept
 {
     active_ = false;
     twoBand_ = p.mode == StretchMode::TwoBand;
+    stock_ = stock;
+    if (stock_)
+    {
+        stockTempo_.reset();
+        stockTempo_.setRatios(p.timeRatio, p.pitchScale);
+        active_ = true;
+        return Start::Stretched;
+    }
     TimeStretcher* s = stretcher();
     if (s == nullptr || bank_->scratchFrames() == 0 || bank_->holdNew())
         return Start::Resample;
@@ -80,6 +98,11 @@ void VoiceStretch::blockStart(const StretchPlan& p) noexcept
 {
     if (! active_)
         return;
+    if (stock_)
+    {
+        stockTempo_.setRatios(p.timeRatio, p.pitchScale);
+        return;
+    }
     TimeStretcher* s = stretcher();
     if (s == nullptr)
     {
@@ -104,6 +127,8 @@ void VoiceStretch::blockStart(const StretchPlan& p) noexcept
 
 bool VoiceStretch::render(Head& h, float* const out[2], int n, float* const scratch[2]) noexcept
 {
+    if (stock_)
+        return stockTempo_.render(h, out, n, scratch);
     TimeStretcher* s = stretcher();
     if (s == nullptr || n <= 0)
     {

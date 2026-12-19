@@ -42,6 +42,13 @@ enum class SaveTarget : std::uint8_t
     SaveTo  // `name` on an external location (SAVE TO USB, PRJ-060)
 };
 
+enum class PackageTarget : std::uint8_t
+{
+    Projects,
+    Usb,
+    ReplaceUsb
+};
+
 class ProjectSource
 {
 public:
@@ -78,9 +85,12 @@ public:
     virtual bool duplicate(const ProjectEntry&, std::string& error) = 0;
     // SAVE AS PACKAGE (PRJ-007, manual A p.74): the project with its samples as one stock .tpkg named `name`. `done`
     // gets the message to show (what was written, or why not).
-    virtual void savePackage(const std::string& name, std::function<void(bool ok, std::string message)> done)
+    virtual bool wouldReplaceUsbPackage(std::string_view) { return false; }
+    virtual void savePackage(const std::string& name, std::function<void(bool ok, std::string message)> done,
+                             PackageTarget target = PackageTarget::Projects)
     {
         (void) name;
+        (void) target;
         done(false, "SAVE AS PACKAGE is not available yet");
     }
     // Export or import a stock .scn. PROJECT defaults to the current scene. SCENE MANAGER passes its focused slot.

@@ -559,6 +559,11 @@ TEST_CASE("bridge: 2000 MODE switches every SAMPLE track to linear interpolation
     REQUIRE(engine::bridge::applyParam(*e, ParamId::ProjectMode2000, base::Scope::project(), 1.0f));
     CHECK(all(InterpolatorKind::Linear));
     CHECK(e->sources().envelopes().mode2000()); // and the 2000 amp envelope
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::EnvVelocityToAttack, trackScope(0, 3), 46.0f));
+    REQUIRE(engine::bridge::applyParam(*e, ParamId::EnvVelocityToLevel, trackScope(0, 3), 78.0f));
+    CHECK(e->sources().envelopes().params(3).velocityToAttack == 46);
+    CHECK(e->sources().envelopes().params(3).velocityToLevel == 78);
+    CHECK(e->sources().envelopes().params(2).velocityToLevel == 100);
     REQUIRE(engine::bridge::applyParam(*e, ParamId::ProjectMode2000, base::Scope::project(), 0.0f));
     CHECK(all(InterpolatorKind::Hermite4));
     CHECK_FALSE(e->sources().envelopes().mode2000());

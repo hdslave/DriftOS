@@ -121,6 +121,8 @@ void copyTrackExtras(const model::Track& from, model::Track& to, const Parts& pa
     {
         to.ampEnv.decay = from.ampEnv.decay;
         to.ampEnv.sustain = from.ampEnv.sustain;
+        to.ampEnv.velocityToAttack = from.ampEnv.velocityToAttack;
+        to.ampEnv.velocityToLevel = from.ampEnv.velocityToLevel;
         to.lfo.useAftertouchMappings = from.lfo.useAftertouchMappings;
     }
     if (! from.midi.synthPreset.empty())
@@ -400,6 +402,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
         if (project.settings.swing > model::musictime::kStockMaxSwing)
             extras->settings.swing = project.settings.swing;
         extras->settings.mode2000 = project.settings.mode2000;
+        extras->settings.stockPlayback = project.settings.stockPlayback;
         extras->midi.output.programPerPattern = project.midi.output.programPerPattern;
         for (std::size_t i = 0; i < project.scenes.size(); ++i)
         {
@@ -438,6 +441,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("plateReverb", cbor::Value(true));
     value.set("loopVelocity", cbor::Value(true));
     value.set("allRetrigRates", cbor::Value(true));
+    value.set("compressorOptions", cbor::Value(! layout.legacyCompressorOptions));
     if (layout.lfo == StockLfoLayout::Stock)
         value.set("stockLfoLayout", cbor::Value(true));
     if (layout.sequencer == StockSequencerLayout::Stock)
@@ -502,6 +506,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     // The older default is only for checking an unmarked file's hash, never for playback.
     auto verification = layout;
     verification.legacyRetrig = ! flag("allRetrigRates");
+    verification.legacyCompressorOptions = ! flag("compressorOptions");
     auto read = importTree(stock, {.layout = verification});
     if (! read)
         return read.error();
@@ -565,7 +570,8 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
         project.settings.swing = std::min(extras->settings.swing, model::musictime::kMaxSwing);
     if (extras->settings.sendIntoMaster)
         project.settings.sendIntoMaster = true;
-    project.settings.mode2000 = extras->settings.mode2000; // a sidecar from before 2000 MODE leaves it OFF
+    project.settings.mode2000 = extras->settings.mode2000; // missing sound settings default to OFF
+    project.settings.stockPlayback = extras->settings.stockPlayback;
     project.midi.output.programPerPattern = extras->midi.output.programPerPattern;
     // Sidecars written before the port do not override newly readable Tristan fields.
     if (flag("stripBanks"))

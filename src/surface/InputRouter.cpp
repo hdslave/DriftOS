@@ -117,6 +117,8 @@ bool InputRouter::chord(const Chord& ch, const hal::ControlEvent& e, double nowM
                                                    : steps_.mode() == KeyMode::TrackLength ? "track length mode"
                                                                                            : "off");
         return true;
+    case ChordAction::CopyPasteStep:
+        return ! steps_.ownsStepKeys() && steps_.stepKey(hal::indexOf(e.control), true, true);
     case ChordAction::ClearTriggers:
     {
         if (padsCaptured)
@@ -317,7 +319,8 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
     if (hal::isStep(c) && (press || release))
     {
         const int step = hal::indexOf(c);
-        const auto key = std::uint32_t {1} << (step - 1);
+        const auto key = static_cast<std::uint16_t>(1u << (step - 1));
+        auto& shellKeys = shellStepKeys_[e.source];
         if (press)
         {
             if (steps_.ownsStepKeys())
@@ -327,17 +330,17 @@ void InputRouter::route(const hal::ControlEvent& e, double nowMs)
             }
             if ((cap & kCaptureSteps) == 0)
                 steps_.stepKey(step, true);
-            shellStepKeys_ |= key;
+            shellKeys |= key;
         }
         else
         {
-            if ((shellStepKeys_ & key) == 0)
+            if ((shellKeys & key) == 0)
             {
                 if (steps_.ownsStepKeys())
                     steps_.stepKey(step, false); // a mode's own key (TRACK LENGTH's held step)
                 return;
             }
-            shellStepKeys_ &= ~key;
+            shellKeys = static_cast<std::uint16_t>(shellKeys & ~key);
             steps_.stepKey(step, false);
         }
         shell_.forward(e, nowMs);

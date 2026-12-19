@@ -1,6 +1,7 @@
 // MASTER METER (mixer.meter): a touch on MIXER's MASTER meter opens it; the page draws a measured view in every skin
 // (written as <artifacts>/master-meter-<skin>.ppm for a person to look at), keeps the engine measuring with
 // meter.keepAlive, and its keys send their commands.
+#include "gui/popups/InputSourcesView.h"
 #include "gui/screens/mixer/MasterMeterGraph.h"
 #include "gui/screens/mixer/MasterMeterMotion.h"
 #include "gui/screens/mixer/MasterMeterRamp.h"
@@ -125,7 +126,7 @@ TEST_CASE("snapshot.master_meter: the bars run green, yellow, red, red from TP C
 TEST_CASE("snapshot.master_meter: a bar is one gradient, the scale see-through over it", "[snapshot][meter]")
 {
     using gui::theme::Skin;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
     {
         Rig rig;
         rig.shell->state().skin = skin;
@@ -442,11 +443,159 @@ TEST_CASE("snapshot.master_meter.motion: the graph scrolls evenly while steps ar
     CHECK(m.scroll() == 0.0);
 }
 
+TEST_CASE("snapshot.master_meter: the pairs and arrows stand as the measured signal runs", "[snapshot][meter]")
+{
+    using gui::screens::MeterSignal;
+    Rig rig;
+    rig.shell->state().skin = gui::theme::Skin::Classic;
+    REQUIRE(rig.shell->open("mixer.meter"));
+    const auto x = [&rig](std::string_view text) // where a text stands (its centre), −1 = nowhere
+    {
+        for (const auto& c : rig.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && rig.dl.textOf(c) == text && c.rect.y > 250)
+                return c.rect.x;
+        return -1.0f;
+    };
+    const auto named = [&rig](std::string_view text)
+    {
+        int n = 0;
+        for (const auto& c : rig.dl.commands())
+            n += c.op == gui::DrawCmd::Op::Text && rig.dl.textOf(c) == text && c.align != gui::Align::Left &&
+                         (c.rect.y < 200 || std::abs(c.rect.y - 289) < 6)
+                     ? 1
+                     : 0;
+        return n;
+    };
+    const auto show = [&rig](MeterSignal signal, int track, bool pre)
+    {
+        rig.view.output = signal;
+        rig.view.outputTrack = track;
+        rig.view.outputPre = pre;
+        ++rig.view.serial;
+        rig.settle();
+    };
+    // Every choice draws its three pairs, the left one's bars beside the scale.
+    const auto bars = [&rig](int left)
+    {
+        const auto im = snapshot::render(rig.dl);
+        return green(pixel(im, left, barY(-22)));
+    };
+    show(MeterSignal::MainOut, 0, false);
+    CHECK(x("PRE FILTER") < x("ANALOG"));
+    CHECK(x("ANALOG") < x("POST FILTER"));
+    CHECK(x("POST FILTER") < x("MAIN OUT"));
+    CHECK(x("MAIN OUT") < x("OUTPUT"));
+    CHECK(rig.drewText("TARGET \xE2\x88\x92" "14"));
+    show(MeterSignal::DriftNet, 0, false);
+    CHECK(x("OUTPUT") == -1.0f);
+    CHECK(x("POST FILTER") < x("POST DSI"));
+    CHECK(named("DRIFTNET") == 2); // the headline, and its pair
+    CHECK(bars(100));
+    // PRE DSI: it leaves the master before the filter, which stands on the other side.
+    show(MeterSignal::DriftNet, 0, true);
+    CHECK(x("POST FILTER") < x("ANALOG"));
+    CHECK(x("ANALOG") < x("PRE FILTER"));
+    CHECK(x("PRE FILTER") < x("PRE DSI"));
+    CHECK(bars(100));
+    // A track runs into the master.
+    show(MeterSignal::Track, 3, false);
+    CHECK(x("TRACK 3") < x("TO"));
+    CHECK(x("TO") < x("PRE FILTER"));
+    CHECK(x("PRE FILTER") < x("ANALOG"));
+    CHECK(x("ANALOG") < x("POST FILTER"));
+    CHECK(named("TRACK 3") == 2);
+    CHECK(bars(100));
+    snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-track.ppm");
+    // Where it plays: in M + 6CH in the master, whatever output it has besides; in 8CH and on USB OUT there only.
+    const auto routed = [&](float assign, float output, float usb)
+    {
+        rig.values.set("routing.assign", rig.shell->state().trackScope(3), assign);
+        rig.values.set("track.output", rig.shell->state().trackScope(3), output);
+        rig.values.set("track.directOut", rig.shell->state().trackScope(3), usb);
+        show(MeterSignal::Track, 3, false);
+    };
+    const auto level = [&rig] // the level against the master stands between the pairs
+    {
+        for (const auto& c : rig.dl.commands())
+            if (c.op == gui::DrawCmd::Op::Text && std::abs(c.rect.y - 454) < 3 && c.rect.x > 196 && c.rect.x < 276)
+                return rig.dl.textOf(c) != "--";
+        return false;
+    };
+    routed(0, 0, 0);
+    CHECK(x("TO") > 0);
+    CHECK(x("MASTER") > 0);
+    CHECK(level());
+    routed(0, 1, 0); // OUT1-2 is the master
+    CHECK(x("MASTER") > 0);
+    routed(0, 2, 0);
+    CHECK(x("MASTER +") > 0);
+    CHECK(x("OUT3-4") > 0);
+    CHECK(level());
+    routed(0, 11, 0);
+    CHECK(x("OUT7") > 0);
+    CHECK(level());
+    routed(1, 0, 0);
+    CHECK(x("TO") > 0);
+    CHECK(x("OUT1-2") > 0);
+    CHECK_FALSE(level());
+    routed(1, 3, 0);
+    CHECK(x("OUT5-6") > 0);
+    CHECK_FALSE(level());
+    // USB OUT, where the interface plays those channels; with none, or too few, the track plays on its OUT ASSIGN.
+    routed(0, 2, 2);
+    CHECK(x("USB3-4") == -1.0f);
+    CHECK(x("MASTER +") > 0);
+    CHECK(x("OUT3-4") > 0);
+    CHECK(level());
+    gui::popups::InputSourcesView usb;
+    usb.state = gui::popups::InputSourcesView::State::Running;
+    usb.usbOutputs = 2;
+    rig.views[std::string(gui::popups::kInputSourcesView)] = &usb;
+    routed(0, 2, 2);
+    CHECK(x("USB3-4") == -1.0f); // 3-4 of two channels
+    usb.usbOutputs = 8;
+    routed(0, 2, 2);
+    CHECK(x("TO") > 0);
+    CHECK(x("USB3-4") > 0);
+    CHECK(x("OUT3-4") == -1.0f);
+    CHECK_FALSE(level());
+    routed(0, 0, 0);
+    show(MeterSignal::ExtIn, 0, false);
+    CHECK(x("EXT IN") < x("INPUT"));
+    CHECK(rig.drewText("DRY"));
+    CHECK(named("EXT IN") == 2);
+    snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-extin.ppm");
+    show(MeterSignal::DriftNet, 0, true);
+    snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-driftnet-pre.ppm");
+    show(MeterSignal::DriftNet, 0, false);
+    snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-driftnet.ppm");
+}
+
+TEST_CASE("snapshot.master_meter: METER is the fifth knob of both pages' SHIFT strip", "[snapshot][meter]")
+{
+    for (const char* page : {"mixer.meter", "mixer.image"})
+    {
+        CAPTURE(page);
+        Rig rig;
+        REQUIRE(rig.shell->open(page));
+        rig.shell->state().shift = true;
+        rig.settle();
+        CHECK(rig.drewText("METER"));
+        CHECK(rig.drewText("MAIN OUT"));
+        rig.shell->dispatch({hal::ControlEvent::Kind::Turn, hal::Control::Knob5, 1}, rig.now += 10);
+        rig.settle();
+        CHECK(rig.values.get("meter.output", 0) == 1.0f);
+        CHECK(rig.drewText("DRIFTNET"));
+        snapshot::writePpm(snapshot::render(rig.dl), std::string(APP_ARTIFACT_DIR) + "/master-meter-shift.ppm");
+    }
+}
+
 TEST_CASE("snapshot.master_meter: the page in every skin, measured and empty", "[snapshot][meter]")
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
+        {Skin::Noir, "noir"}};
     for (const auto& [skin, name] : skins)
     {
         CAPTURE(name);

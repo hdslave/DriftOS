@@ -165,7 +165,12 @@ TEST_CASE("document: a sample move and the next save each report only what they 
     doc.sampleLinksUpdated(bundle, change.before, change.after);
     CHECK(doc.isCurrentBundle(bundle));
     auto pool = doc.bus().project().samples;
+    auto names = pool;
+    names.front().name = "a";
+    REQUIRE(files::rebind(names, catalog.roots, {&move, 1}));
+    CHECK(names.front().name == "b");
     REQUIRE(files::rebind(pool, catalog.roots, {&move, 1}));
+    CHECK(pool.front().name == "b.wav");
     REQUIRE(doc.bus().execute(edit::makeSetValue("RELINK MOVED FILES", domain::samplePoolValue(), std::move(pool),
                                                  edit::Coalesce::No)));
     setTempo(doc, 137);

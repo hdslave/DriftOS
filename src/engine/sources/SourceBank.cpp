@@ -602,6 +602,13 @@ void SourceBank::setMode2000(bool on) noexcept
     envelopes_.setMode2000(on); // the SAMPLE tracks' notes from the next one on (AmpEnvelopeBank.h)
 }
 
+void SourceBank::setStockPlayback(bool on) noexcept
+{
+    for (auto& s : sample_)
+        s.voice().setStockPlayback(on);
+    envelopes_.setStockPlayback(on);
+}
+
 void SourceBank::setInstrument(int track, InstrumentSource* inst, bool fade) noexcept
 {
     auto& cur = instruments_[idx(track)];
@@ -750,10 +757,11 @@ bool SourceBank::renderHandover(int track, InstrumentSource& inst, const BlockCo
     return true;
 }
 
-bool SourceBank::render(int track, const float* const* in, int numIn, float* l, float* r) noexcept
+bool SourceBank::render(int track, const float* const* in, int numIn, float* l, float* r,
+                        voice::LayerRead* layer) noexcept
 {
     const auto t = idx(track);
-    bool wrote = sample_[t].render(l, r); // a SAMPLE note keeps fading after a type change
+    bool wrote = sample_[t].render(l, r, layer); // a SAMPLE note keeps fading after a type change
     if (thru_[t].render(in, numIn, l, r, wrote))
         wrote = true;
     static const BlockContext kIdle {};

@@ -7,12 +7,14 @@ app_module(dsp
         DelayLine.cpp
         Filters.cpp
         Loudness.cpp
+        SignalRelation.cpp
         Oscillator.cpp
         Ramps.cpp
         SampleBuffer.cpp
         stretch/Backends.cpp
         stretch/GrainStretcher.cpp
         stretch/NoneStretcher.cpp
+        stretch/PaulStretcher.cpp
         stretch/PvocStretcher.cpp
         stretch/ScratchScrubber.cpp
         stretch/StretchFft.cpp

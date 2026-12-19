@@ -14,6 +14,7 @@ bool targets(const Chord& ch, hal::Control c) noexcept
     {
     case Target::Control: return ch.control == c;
     case Target::AnyPad: return hal::isPad(c);
+    case Target::AnyStep: return hal::isStep(c);
     case Target::AnyKnob: return hal::isKnob(c);
     }
     return false;

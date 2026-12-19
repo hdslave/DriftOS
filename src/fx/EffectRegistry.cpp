@@ -41,6 +41,8 @@ EffectRegistry& EffectRegistry::builtin()
         r.add(effects::kFreqShifterEffect);
         r.add(effects::kResonatorEffect);
         r.add(effects::kReverseReverbEffect);
+        r.add(effects::kTranceGateEffect);
+        r.add(effects::kDynamicEqEffect);
         return r;
     }();
     return registry;

@@ -42,6 +42,7 @@ struct ContextBarModel
     std::string_view presetKey{};  // a key in the origin badge's place, left of ‹ › ("" = none; PresetOwner::presetKey)
     // The screen's ScreenSpec::alignToPads: slot A starts at the body's left edge.
     bool alignToPads = false;
+    bool evenMenuKeys = false; // NOIR gives the four menu readouts equal width, including their touch regions.
 };
 
 class ContextBar final : public Widget

@@ -16,9 +16,11 @@
 #pragma once
 
 #include "dsp/SampleBuffer.h"
+#include "engine/Block.h"
 #include "engine/voice/InterpKernels.h"
 #include "engine/voice/Interpolators.h"
 #include "engine/voice/PlaybackParams.h"
+#include "engine/voice/StockPlayback.h"
 
 namespace engine::voice
 {
@@ -33,6 +35,7 @@ struct Head
     Fixed d = 0;              // direction-normalised position
     Fixed step = kernels::kOne; // |rate| > 0
     int dir = 1;              // +1 forward, −1 reverse
+    Fixed startD = 0;         // start boundary in direction-normalised frames
     Fixed stopD = 0;          // non-looping end (exclusive)
     Fixed loopEndD = 0;       // looping: wrap boundary
     Fixed loopLen = 0;        // loop length (Q32.32)
@@ -41,6 +44,9 @@ struct Head
     bool padLastFrame = false;
     bool active = false;
     bool finished = false;    // a non-looping region reached its end
+    bool stock = false;
+    bool stockLoop = false;
+    StockPlayback stockState {};
     InterpolatorKind interp = InterpolatorKind::Hermite4;
     // Voice-internal gain: while fadeLeft > 0, frame j of the next ones plays at (fadeLeft − 1 − j)·delta (a linear
     // fade that reaches exactly 0); `gain` is always the current gain (fadeLeft·delta while fading).
@@ -59,7 +65,8 @@ void readFrames(const SampleBuffer* buf, Fixed pos, Fixed step, InterpolatorKind
                 int m) noexcept;
 
 // Starts `h` on `buf` (retained) at the beginning of `region` (clamped here) with |rate| `step`.
-void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp) noexcept;
+void beginHead(Head& h, const SampleBuffer* buf, const Region& region, Fixed step, InterpolatorKind interp,
+               const StockPlayback* carried = nullptr, bool stockLoop = false) noexcept;
 // Update a playing head’s region and direction without moving its source position.
 void setHeadRegion(Head& h, const Region& region) noexcept;
 // Ends `h` and drops its buffer reference.
@@ -72,9 +79,22 @@ void fadeHead(Head& h, int frames) noexcept;
 // On failure leave the cursor unchanged for normal block rendering.
 bool readHeadSpan(const Head& h, Fixed& cursor, const float* out[2], int n, float* const converted[2]) noexcept;
 
+// One immutable sample read shared by layered tracks within a single render job.
+// Only full, contiguous reads qualify. The tone history, gain, envelopes and
+// fades always belong to the individual voice. Never retain this across jobs.
+struct LayerRead
+{
+    const SampleBuffer* buffer = nullptr;
+    Fixed pos = 0, step = 0;
+    bool stock = false;
+    InterpolatorKind interp = InterpolatorKind::Hermite4;
+    StereoBlock raw;
+};
+
 // Renders n ≤ 64 frames of `h` (pre-gain) into out[0], out[1] (mono buffers are copied to out[1]); frames after the
 // region end are zero. `scratch` (2 × 64 floats) holds the seam's second read. Does not apply the gain.
-void renderHead(Head& h, float* const out[2], int n, float* const scratch[2]) noexcept;
+void renderHead(Head& h, float* const out[2], int n, float* const scratch[2],
+                LayerRead* layer = nullptr) noexcept;
 
 // Moves `h` n frames on without reading (the GRAIN note's play position: loop wrap, region end): the frames played
 // before a non-looping region's end (n while it loops); `finished` as renderHead sets it.

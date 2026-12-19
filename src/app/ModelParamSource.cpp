@@ -108,7 +108,8 @@ float ModelParamSource::get(std::string_view key, std::uint16_t scope) const
 
 bool ModelParamSource::stockEnvelopeTiming(std::uint16_t scope) const noexcept
 {
-    return bus_.project().stockEnvelopeTiming(scope >> 4);
+    const auto& project = bus_.project();
+    return (project.settings.stockPlayback && ! project.settings.mode2000) || project.stockEnvelopeTiming(scope >> 4);
 }
 
 void ModelParamSource::set(std::string_view key, std::uint16_t scope, float value)
@@ -174,6 +175,19 @@ void ModelParamSource::set(std::string_view key, std::uint16_t scope, float valu
         if (edit)
             bus_.execute(std::move(edit));
         return;
+    }
+    if (v >= 0.5 && (p->id == params::ParamId::ProjectMode2000 || p->id == params::ParamId::ProjectStockPlayback))
+    {
+        const auto other = p->id == params::ParamId::ProjectMode2000 ? params::ParamId::ProjectStockPlayback
+                                                                  : params::ParamId::ProjectMode2000;
+        if (params::get(bus_.project(), other, s).value_or(0.0) >= 0.5)
+        {
+            auto change = std::make_unique<edit::CommandGroup>("Sound Mode");
+            change->add(std::make_unique<edit::SetParam>(other, s, 0.0, edit::Coalesce::No));
+            change->add(std::make_unique<edit::SetParam>(p->id, s, v, edit::Coalesce::No));
+            bus_.execute(std::move(change));
+            return;
+        }
     }
     if (motionGesture && s.isTrack())
         motionGesture(key, s, v);

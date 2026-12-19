@@ -11,6 +11,7 @@
 #include "gui/core/UiState.h"
 #include "gui/popups/SampleEditPanel.h"
 #include "gui/popups/Popups.h"
+#include "gui/popups/SampleName.h"
 #include "gui/screens/TrackInfo.h"
 #include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/lfo/LfoView.h"
@@ -133,6 +134,8 @@ std::unique_ptr<PopupWidget> settingOf(ScreenHost& h, std::string_view title, st
 
 constexpr SettingKey kEnvSetting[] = {
     {"ATTACK CURVE", "env.attackCurve"}, {"RELEASE CURVE", "env.releaseCurve"}, {"RETRIGGER", "env.retrigger"}};
+constexpr SettingKey kEnvSetting2000[] = {
+    {"VELO > ATTACK", "env.velocityToAttack"}, {"VELO > LEVEL", "env.velocityToLevel"}, {"RETRIGGER", "env.retrigger"}};
 constexpr SettingKey kLfoMode {"MODE", "lfo.triggerMode"};
 constexpr SettingKey kLfoTrigger {"TRIGGER ON", "lfo.triggerOn"};
 constexpr SettingKey kLfoRandom {"RANDOM START", "lfo.randomSeeds"};
@@ -149,7 +152,7 @@ std::unique_ptr<PopupWidget> makeEnvSetting(const PopupSpec& s, ScreenHost& h)
     // 2000 MODE on a SAMPLE track: its attack and decay are straight lines, so ATTACK CURVE and RELEASE CURVE do not
     // apply (docs/2000-mode.md).
     const bool mode2000 = screens::amp2000::on(h, h.state().selectedTrack);
-    return settingOf(h, s.title, kEnvSetting, mode2000 ? 0b011u : 0u);
+    return mode2000 ? settingOf(h, s.title, kEnvSetting2000) : settingOf(h, s.title, kEnvSetting);
 }
 std::unique_ptr<PopupWidget> makeLfoSetting(const PopupSpec& s, ScreenHost& h)
 {
@@ -264,12 +267,17 @@ std::unique_ptr<PopupWidget> makeAddParameter(const PopupSpec& s, ScreenHost& h)
     ListRequest req;
     req.title = s.title;
     req.grouped = true;
+    const bool mode2000 = screens::amp2000::on(h, h.state().selectedTrack);
     for (const auto& slot : v->slots)
     {
+        if (mode2000 && screens::amp2000::inactive(slot.key))
+            continue;
         if (v->lane(slot.slot) || v->isAdded(slot.slot) || v->isRecorded(slot.slot))
             continue;
         std::string_view label = slot.key;
-        if (const auto* p = params::find(slot.key))
+        if (const auto* spec = mode2000 ? screens::amp2000::column(slot.key, nullptr) : nullptr)
+            label = spec->label;
+        else if (const auto* p = params::find(slot.key))
             label = p->label;
         else if (const auto* c = h.values().spec(slot.key))
             label = c->label;
@@ -378,24 +386,14 @@ int scene0(const ScreenHost& h) noexcept
 
 std::unique_ptr<PopupWidget> makeSaveSelection(const PopupSpec& s, ScreenHost& h)
 {
-    DialogRequest d;
-    d.title.assign(s.title);
-    d.prompt = "Save selection as:";
     const auto* name = h.viewAs<std::string>("sampling.saveName");
-    d.text = name != nullptr ? *name : "SELECTION";
+    auto d = sampleName(std::string(s.title), name != nullptr ? *name : "SELECTION");
+    d.prompt = "Save selection as";
     d.buttons = {{"CANCEL", ButtonStyle::Plain}, {"SAVE & REPLACE", ButtonStyle::Primary}, {"SAVE", ButtonStyle::Plain}};
-    d.validate = [](std::string_view text) -> std::string
-    {
-        if (text.empty())
-            return "Enter a name";
-        if (text.find_first_of("/\\:") != std::string_view::npos)
-            return "A name cannot contain / \\ or :";
-        return {};
-    };
     const int t = track0(h), sc = scene0(h);
     d.onResult = [&h, t, sc](int button, std::string_view text)
     {
-        if ((button != 1 && button != 2) || text.empty())
+        if ((button != 1 && button != 2) || ! sampleNameError(text).empty())
             return;
         const std::string id = "sampling.saveSelection." + std::string(text); // the name rides on the id
         h.command({id, t, sc, button == 1 ? 1 : 0});

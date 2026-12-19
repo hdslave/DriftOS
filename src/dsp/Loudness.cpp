@@ -1,5 +1,7 @@
 #include "dsp/Loudness.h"
 
+#include "base/simd/F32x4.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -81,7 +83,7 @@ double KFilter::sumSquares(const float* x, int n) noexcept
 }
 
 // ITU-R BS.1770-5 Annex 2, the coefficient table ("order 48, 4-phase, FIR interpolating"), by phase.
-const std::array<std::array<float, 12>, 4> kTruePeakFir = {{
+constexpr std::array<std::array<float, 12>, 4> kTruePeakFir = {{
     {0.0017089843750f, 0.0109863281250f, -0.0196533203125f, 0.0332031250000f, -0.0594482421875f, 0.1373291015625f,
      0.9721679687500f, -0.1022949218750f, 0.0476074218750f, -0.0266113281250f, 0.0148925781250f, -0.0083007812500f},
     {-0.0291748046875f, 0.0292968750000f, -0.0517578125000f, 0.0891113281250f, -0.1665039062500f, 0.4650878906250f,
@@ -94,23 +96,53 @@ const std::array<std::array<float, 12>, 4> kTruePeakFir = {{
 
 float TruePeak::process(const float* x, int n) noexcept
 {
-    float peak = 0.0f;
-    for (int i = 0; i < n; ++i)
+    using base::simd::F32x4;
+    constexpr int kChunk = 64, kPast = kTaps - 1; // the engine's block
+    std::array<float, kPast + kChunk> w;          // the last 11 inputs and this chunk's
+    auto peak = F32x4::zero();
+    float rest = 0.0f;
+    for (int at = 0; at < n; at += kChunk)
     {
-        pos_ = pos_ == 0 ? kTaps - 1 : pos_ - 1;
-        hist_[static_cast<std::size_t>(pos_)] = x[i];
-        hist_[static_cast<std::size_t>(pos_ + kTaps)] = x[i];
-        const float* w = hist_.data() + pos_;
+        const int m = std::min(n - at, kChunk);
+        std::copy_n(past_.data(), kPast, w.data());
+        std::copy_n(x + at, m, w.data() + kPast);
+        std::copy_n(w.data() + m, kPast, past_.data());
+        const float* now = w.data() + kPast;
+        // Four samples at a time, a phase after the other; every value adds its twelve products in the order of the
+        // taps. What is left over of a chunk is done with the samples before it again.
         for (const auto& phase : kTruePeakFir)
         {
-            float y = 0.0f;
-            for (int k = 0; k < kTaps; ++k)
-                y += phase[static_cast<std::size_t>(k)] * w[k];
-            const float a = y < 0.0f ? -y : y;
-            peak = a > peak ? a : peak;
+            std::array<F32x4, kTaps> c;
+            for (std::size_t k = 0; k < c.size(); ++k)
+                c[k] = F32x4::splat(phase[k]);
+            for (int i = 0; m >= 4 && i < m; i += 4)
+            {
+                const float* s = now + std::min(i, m - 4);
+                auto y = F32x4::load(s) * c[0];
+                for (int k = 1; k < kTaps; ++k)
+                    y = y + F32x4::load(s - k) * c[static_cast<std::size_t>(k)];
+                peak = max(peak, abs(y));
+            }
+            for (int i = 0; m < 4 && i < m; ++i)
+            {
+                float y = now[i] * phase[0];
+                for (int k = 1; k < kTaps; ++k)
+                    y += now[i - k] * phase[static_cast<std::size_t>(k)];
+                rest = std::max(rest, std::abs(y));
+            }
         }
     }
-    return peak;
+    return std::max(horizontalMax(peak), rest);
+}
+
+float TruePeak::processAbove(const float* x, int n, float samplePeak, float floor) noexcept
+{
+    const float most = kMostGain * std::max(samplePeak, before_);
+    before_ = n >= kTaps - 1 ? samplePeak : std::max(before_, samplePeak); // a short call: the ones before are still held
+    if (most > floor || n < kTaps)
+        return process(x, n);
+    std::copy_n(x + n - past_.size(), past_.size(), past_.data());
+    return 0.0f;
 }
 
 void LoudnessHistogram::allocate() // rt-ok: message thread (prepare)

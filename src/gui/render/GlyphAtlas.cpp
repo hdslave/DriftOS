@@ -12,7 +12,8 @@ namespace
 {
 constexpr std::uint32_t kLegacyFormat = 3;
 constexpr std::uint32_t kClassicFormat = 4;
-constexpr std::uint32_t kFormat = 5;
+constexpr std::uint32_t kKerningFormat = 5;
+constexpr std::uint32_t kFormat = 6;
 constexpr char kMagic[8] = {'S', 'X', 'A', 'T', 'L', 'A', 'S', '\0'};
 constexpr std::size_t kStyles = static_cast<std::size_t>(TextStyleId::Count);
 static_assert(std::is_trivially_copyable_v<GlyphAtlas::Glyph> && sizeof(GlyphAtlas::Glyph) == 20);
@@ -103,8 +104,9 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         return error = "atlas " + path + ": written for another scale", false;
     std::array<StyleMetrics, kStyles> metrics{};
     std::array<StyleGlyphs, kStyles> styles{};
-    const bool classicStyles = format >= kClassicFormat;
-    const std::size_t styleCount = classicStyles ? kStyles : kBaseTextStyles;
+    const std::size_t styleCount = format >= kFormat ? kStyles
+                                  : format >= kClassicFormat ? 2 * kBaseTextStyles
+                                                             : kBaseTextStyles;
     if (! get(&w, 4) || ! get(&h, 4) || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
         ! get(metrics.data(), styleCount * sizeof(StyleMetrics)))
         return error = "atlas " + path + ": truncated", false;
@@ -125,7 +127,7 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
         if (! std::is_sorted(st.symbols.begin(), st.symbols.end(),
                              [](const auto& a, const auto& b) { return a.first < b.first; }))
             return error = "atlas " + path + ": symbols not sorted", false;
-        if (format >= kFormat)
+        if (format >= kKerningFormat)
         {
             constexpr auto kPairCount = kKernLetters * kKernLetters;
             std::uint32_t pairs = 0;
@@ -160,8 +162,8 @@ bool GlyphAtlas::loadBytes(std::span<const unsigned char> in, float scale, const
     metrics_ = metrics;
     width_ = w;
     height_ = h;
-    hasClassicStyles_ = classicStyles;
-    fitted_ = format >= kFormat;
+    styleCount_ = styleCount;
+    fitted_ = format >= kKerningFormat;
     scale_ = fileScale;
     key_ = key;
     path_ = path;
@@ -241,8 +243,7 @@ float GlyphAtlas::measure(TextStyleId style, std::string_view utf8, float tracki
 std::size_t GlyphAtlas::glyphCount() const noexcept
 {
     std::size_t n = 0;
-    const std::size_t styleCount = hasClassicStyles_ ? kStyles : kBaseTextStyles;
-    for (std::size_t i = 0; i < styleCount; ++i)
+    for (std::size_t i = 0; i < styleCount_; ++i)
         n += styles_[i].direct.size() + styles_[i].symbols.size();
     return n;
 }

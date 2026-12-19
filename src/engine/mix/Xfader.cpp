@@ -196,7 +196,7 @@ Xfader::Pass Xfader::begin(std::size_t t) noexcept
 {
     auto& tr = tracks_[t];
     tr.processed = true; // per track: the parallel render writes its own tracks only
-    if (! active() && tr.gain == 1.0f)
+    if (bypassed(t))
         return {}; // untouched (gain stays 1: the first engaged block ramps from there)
     const int g = ((groupB_ >> t) & 1u) != 0 ? 1 : 0;
     if (active() && hpHz_[g] > 0.0f)

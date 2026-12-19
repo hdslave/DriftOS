@@ -110,3 +110,26 @@ TEST_CASE("snapshot.track_motion: four lanes and the wide MOTION RECORD control 
                            std::string(APP_ARTIFACT_DIR) + "/motion-theme-" + name + "-menu.ppm");
     }
 }
+
+TEST_CASE("2000 AUTOMATION shows the same DECAY, DECAY MODE and TUNE as the strip", "[snapshot][mode2000]")
+{
+    snapshot::ShellFixture fx;
+    const auto scope = fx.shell->state().trackScope();
+    fx.values.set("project.mode2000", scope, 1);
+    fx.values.set("env.release", scope, 57);
+    fx.values.set("env.hold", scope, 127);
+    fx.values.set("playback.pitch", scope, 7.14f);
+    const gui::screens::MotionSlot slots[] = {{1, "env.release"}, {2, "env.hold"}, {3, "playback.pitch"},
+                                             {4, "env.decay"}};
+    gui::screens::MotionView automation;
+    automation.slots = slots;
+    automation.lanes = 0b11110;
+    fx.views["motion"] = &automation;
+    REQUIRE(fx.shell->open("track.motion"));
+    const auto& dl = fx.settle();
+    for (const auto* text : {"DECAY", "1: 45", "DECAY MODE", "1: START", "TUNE", "1: +71", "DRIFT DECAY", "OFF IN 2000"})
+    {
+        INFO(text);
+        CHECK(textFits(dl, text, 32, 264));
+    }
+}

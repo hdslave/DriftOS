@@ -77,6 +77,7 @@ struct Scenario
     float cents;
     bool reverse, loop;
     std::int64_t start, length, loopStart;
+    bool stock = false;
 };
 
 Rendered play(const dsp::SampleBuffer* b, const Scenario& s, int blocks)
@@ -85,6 +86,7 @@ Rendered play(const dsp::SampleBuffer* b, const Scenario& s, int blocks)
     v.prepare(kRate, kBlockFrames);
     v.setSample(b);
     v.setQuality(s.quality);
+    v.setStockPlayback(s.stock);
     auto out = run(v, blocks, [&](int block) {
         const auto p = playback(s.start, s.length, s.loop, s.loopStart, s.reverse, s.cents);
         if (block == 0 || block == blocks / 2) // the retrigger hands the first note to the tail
@@ -99,7 +101,6 @@ Rendered play(const dsp::SampleBuffer* b, const Scenario& s, int blocks)
 
 TEST_CASE("voice.int16: a 16- or 24-bit sample plays bit for bit as its float copy", "[voice][int16][int24]")
 {
-    const auto format = GENERATE(dsp::SampleFormat::Int16, dsp::SampleFormat::Int24);
     const std::vector<Scenario> scenarios {
         {InterpolatorKind::Hermite4, 0.0f, false, false, 0, engine::voice::kWholeSample, 0},     // the copy path
         {InterpolatorKind::Hermite4, 0.0f, true, false, 0, engine::voice::kWholeSample, 0},      // reverse copy
@@ -114,26 +115,30 @@ TEST_CASE("voice.int16: a 16- or 24-bit sample plays bit for bit as its float co
         {InterpolatorKind::Sinc16, 3600.0f, true, false, 0, engine::voice::kWholeSample, 0},
         {InterpolatorKind::Linear, 450.0f, false, true, 0, 12000, 6000},
         {InterpolatorKind::Linear, -450.0f, true, false, 2, 12000, 0},
+        {InterpolatorKind::Hermite4, -900.0f, false, true, 0, 40000, 0, true},
+        {InterpolatorKind::Hermite4, -1200.0f, false, true, 39000, 1000, 39000, true},
+        {InterpolatorKind::Hermite4, -900.0f, true, true, 0, 40000, 0, true},
     };
-    for (const int channels : {1, 2})
-    {
-        const Pair pair(40000, channels, static_cast<std::uint32_t>(channels), format);
-        for (std::size_t k = 0; k < scenarios.size(); ++k)
+    for (const auto format : {dsp::SampleFormat::Int16, dsp::SampleFormat::Int24})
+        for (const int channels : {1, 2})
         {
-            INFO("format " << static_cast<int>(format) << ", " << channels << " channel(s), scenario " << k);
-            const auto a = play(pair.packed.get(), scenarios[k], 300);
-            const auto b = play(pair.float32.get(), scenarios[k], 300);
-            float peak = 0.0f;
-            for (const float x : b.mainL)
-                peak = std::max(peak, std::abs(x));
-            CHECK(peak > 0.1f); // it played
-            CHECK(sameBits(a.mainL, b.mainL));
-            CHECK(sameBits(a.mainR, b.mainR));
-            CHECK(sameBits(a.tailL, b.tailL));
-            CHECK(sameBits(a.tailR, b.tailR));
+            const Pair pair(40000, channels, static_cast<std::uint32_t>(channels), format);
+            for (std::size_t k = 0; k < scenarios.size(); ++k)
+            {
+                INFO("format " << static_cast<int>(format) << ", " << channels << " channel(s), scenario " << k);
+                const auto a = play(pair.packed.get(), scenarios[k], 300);
+                const auto b = play(pair.float32.get(), scenarios[k], 300);
+                float peak = 0.0f;
+                for (const float x : b.mainL)
+                    peak = std::max(peak, std::abs(x));
+                CHECK(peak > 0.1f); // it played
+                CHECK(sameBits(a.mainL, b.mainL));
+                CHECK(sameBits(a.mainR, b.mainR));
+                CHECK(sameBits(a.tailL, b.tailL));
+                CHECK(sameBits(a.tailR, b.tailR));
+            }
+            CHECK(pair.packed->refs.load() == 0); // every head released its reference
         }
-        CHECK(pair.packed->refs.load() == 0); // every head released its reference
-    }
 }
 
 TEST_CASE("stretch voice: float and packed pulls match the block reader through loops and retriggers",

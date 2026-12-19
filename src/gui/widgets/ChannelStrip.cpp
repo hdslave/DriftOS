@@ -2,6 +2,7 @@
 
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/theme/Noir.h"
 #include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/Meter.h"
 #include "gui/widgets/MotionBadge.h"
@@ -104,7 +105,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
     {
         constexpr float px = 1.6f; // one panel pixel
         const auto ink = p.outlined ? theme::withOpacity(p.accent, 0.5f) : theme::withOpacity(p.text1, 0.3f);
-        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, ink, px, tk::radiusS);
+        dl.stroke({r.x + px / 2, r.y + px / 2, r.w - px, r.h - px}, ink, px, p.noir ? 0 : tk::radiusS);
     }
     if (! m.midi || m.showMidiSend)
     {
@@ -115,7 +116,10 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         const float pos = (0.75f + 1.5f * std::clamp(m.send01, 0.0f, 1.0f)) * kPi;
         if (pos - start > 0.02f)
             ChannelStrip::arc(dl, cx, cy, radius, start, pos, 3.2f, dialInk);
-        dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::ValueS, label, "S");
+        if (p.noir)
+            dl.fill({cx - 2.4f, cy - 2.4f, 4.8f, 4.8f}, dialInk, 2.4f);
+        else
+            dl.text(cx, CapMid{cy}, Align::Centre, TextStyleId::ValueS, label, "S");
     }
 
     // PAN grows left or right from centre. Keep the centre reference visible when panned.
@@ -145,7 +149,7 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
         if (p.outlined)
             draw::controlFace(dl, p, well, m.mute ? p.bg : (m.otherSolo ? p.surface1 : p.surface2), 2);
         else
-            dl.fill(well, m.mute ? mutedFace : p.surface1, p.driftos ? tk::radiusS : 2);
+            dl.fill(well, p.noir ? p.bg : (m.mute ? mutedFace : p.surface1), p.driftos ? tk::radiusS : 2);
         Meter::drawMidiActivity(dl, ctx, bars, m.activity, true);
         const float inset = Meter::kClassicFaderInset;
         // The selected MIDI strip's fader line in the accent, like an audio strip's armed fader (Meter::armed).
@@ -163,13 +167,22 @@ void ChannelStrip::drawClassic(DrawList& dl, const UiContext& ctx, const Channel
 
     // A 32 × 24 panel-pixel face on the full 35 × 33 touch target.
     const RectF chip{well.x, layout.mute.y + 4.8f, well.w, 38.4f};
-    dl.fill(chip, pad, p.driftos ? tk::radiusS : 3);
+    if (p.noir)
+    {
+        const bool lit = (m.selected && ! m.otherSolo) || m.solo;
+        pad = lit ? p.text1 : p.bg;
+        numberInk = lit ? p.bg : (m.mute || m.otherSolo || ! m.hasContent ? p.text3 : p.text1);
+    }
+    dl.fill(chip, pad, p.noir ? 0 : (p.driftos ? tk::radiusS : 3));
     if (m.otherSolo && ! m.mute)
         dl.stroke({chip.x + 0.8f, chip.y + 0.8f, chip.w - 1.6f, chip.h - 1.6f}, p.playhead, 1.6f,
-                  p.driftos ? tk::radiusS - 0.8f : 2);
+                  p.noir ? 0 : (p.driftos ? tk::radiusS - 0.8f : 2));
     char number[4];
-    std::snprintf(number, sizeof number, "%d", m.track);
-    draw::classicTrackNumber(dl, chip, numberInk, number);
+    std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", m.track);
+    if (p.noir)
+        noir::trackNumber(dl, cx, chip.y + chip.h / 2, number, numberInk, m.mute);
+    else
+        draw::classicTrackNumber(dl, chip, numberInk, number);
     live::channelStrip(dl, ctx, m, true);
     if (m.motion != 0)
         MotionBadge::draw(dl, ctx, motionBadge(m.track, true, m.showHold), static_cast<MotionMark>(m.motion));

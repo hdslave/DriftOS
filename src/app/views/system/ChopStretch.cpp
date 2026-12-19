@@ -2,6 +2,7 @@
 
 #include "app/views/system/Chop.h"
 #include "dsp/stretch/TimeStretcher.h"
+#include "base/os/Fpu.h"
 
 #include <algorithm>
 #include <array>
@@ -66,6 +67,42 @@ private:
     std::unique_ptr<dsp::stretch::TimeStretcher> dsp_;
     std::array<std::vector<float>, 2> scratch_;
 };
+}
+
+base::Result<void> renderPaulStretch(dsp::stretch::PaulStretcher& dsp, dsp::stretch::PaulSettings settings,
+                                     int channels, Frame sourceFrames, Frame outputFrames, const ReadAudio& read,
+                                     const EmitAudio& emit, Progress& progress)
+{
+    const base::os::ScopedDenormalsOff ftz;
+    if (outputFrames <= 0 || outputFrames > settings.frames(sourceFrames) || ! dsp.prepare(settings, channels))
+        return base::Result<void>::failure("Invalid Paul Stretch settings");
+    Frame remaining = sourceFrames;
+    const int hop = dsp.hop();
+    for (Frame at = -3 * hop; at < outputFrames; at += hop)
+    {
+        if (progress.cancelled.load(std::memory_order_relaxed))
+            return base::Result<void>::failure("Cancelled");
+        float* planes[2] {};
+        const int need = dsp.advance(planes);
+        const int available = static_cast<int>(std::min<Frame>(need, remaining));
+        for (int ch = 0; ch < channels; ++ch)
+            std::fill(planes[ch] + available, planes[ch] + need, 0.0f);
+        for (int pos = 0; pos < available;)
+        {
+            const int count = std::min(4096, available - pos);
+            if (auto result = read(count, planes); ! result)
+                return result;
+            for (int ch = 0; ch < channels; ++ch)
+                planes[ch] += count;
+            pos += count;
+        }
+        remaining -= available;
+        dsp.synthesise();
+        if (at >= 0 && ! emit(at, static_cast<int>(std::min<Frame>(hop, outputFrames - at)),
+                              dsp.output(0), channels == 2 ? dsp.output(1) : nullptr))
+            return base::Result<void>::failure("Could not write the audio file");
+    }
+    return {};
 }
 
 base::Result<void> renderAudio(double rate, int channels, Frame sourceFrames, double durationRatio,

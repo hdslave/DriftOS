@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace fakegles
@@ -29,6 +30,15 @@ struct Record
     std::vector<unsigned> imageAtDraw;       // the texture bound on unit 1 (the image unit) at each batch draw
     std::vector<unsigned> framebufferAtDraw; // the framebuffer bound at each batch draw (0: the window)
     int copies = 0;                          // drawArrays calls: the stored copy drawn to the window
+    std::vector<std::pair<unsigned, unsigned>> reads; // format and type of each readPixels
+    struct Read
+    {
+        unsigned framebuffer = 0; // bound when it read (0: the window)
+        int y = 0, height = 0;    // GL rows, from the bottom
+        int presents = 0;         // frames presented since the last reset() when it read
+    };
+    std::vector<Read> readAt; // where each readPixels read
+    int presents = 0;
     void reset() { *this = {}; }
 };
 
@@ -84,6 +94,11 @@ inline hal::Gles2Api api()
     table.bindTexture = [](unsigned, unsigned texture) { bindings().bound[bindings().unit] = texture; };
     table.bindFramebuffer = [](unsigned, unsigned framebuffer) { bindings().framebuffer = framebuffer; };
     table.drawArrays = [](unsigned, int, int) { ++record().copies; };
+    table.readPixels = [](int, int y, int, int height, unsigned format, unsigned type, void*)
+    {
+        record().reads.emplace_back(format, type);
+        record().readAt.push_back({bindings().framebuffer, y, height, record().presents});
+    };
     table.drawElements = [](unsigned, int, unsigned, const void*)
     {
         record().imageAtDraw.push_back(bindings().bound[1]);
@@ -133,7 +148,11 @@ public:
     bool makeCurrent() noexcept override { return true; }
     const hal::Gles2Api* gles() const noexcept override { return &api_; }
     hal::Gles2Api& table() noexcept { return api_; } // to swap a stub before a renderer is made
-    void present(std::span<const hal::Rect>) override { ++presents_; }
+    void present(std::span<const hal::Rect>) override
+    {
+        ++presents_;
+        ++record().presents;
+    }
     int presents() const noexcept { return presents_; }
 
 private:

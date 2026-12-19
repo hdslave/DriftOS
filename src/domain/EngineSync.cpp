@@ -184,7 +184,7 @@ void EngineSync::installFxSlot(const model::Project& project, int scene, int slo
     const auto kind = engine::fxbank::FxSlotBank::kindOf(slot);
     const auto settings = engine::fxbank::settingsOf(fxSlotOf(project, address, scene, track), kind, fx_.types(kind));
     if (settings.type >= 0)
-        bridge_.prefetchFx(slot, settings.type); // a new type is still prepared off the audio thread
+        bridge_.prefetchFx(slot, settings.type, settings.params); // a new type is still prepared off the audio thread
     if (bridge_.install(InstallKind::FxSettings, scene, slot, std::make_unique<engine::fxbank::FxSlotSettings>(settings)))
         ++stats_.fxSlots;
     else

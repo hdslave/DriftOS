@@ -597,9 +597,10 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
     r.finishLive(true);
     const auto original = r.track(0, 3).playback;
     REQUIRE(r.view().liveCanNormalize);
+    CHECK_FALSE(r.cmd("sampling.paulStretch", 3, 0)); // the unsaved take stays protected
     REQUIRE(r.cmd("live.normalize"));
     CHECK_FALSE(r.cmd("live.normalize"));
-    r.settle(); // write the copy
+    r.samples.edits().drain(); // write the copy
     r.settle(); // decode and install
     r.settle();
     const auto& normalized = r.track(0, 3).playback;
@@ -636,16 +637,16 @@ TEST_CASE("live take: NORMALIZE keeps the original and the selection and can be 
 namespace
 {
 // One engine block on the test's thread (the bridge's messages are applied at its start).
-void runBlock(app::EngineHost& host)
+void runBlock(app::EngineHost& host, float level = 0.0f)
 {
-    std::vector<float> silence(engine::kBlockFrames);
+    std::vector<float> input(engine::kBlockFrames, level);
     std::vector<std::vector<float>> bufs(engine::Engine::kOutputs, std::vector<float>(engine::kBlockFrames));
     std::array<float*, engine::Engine::kOutputs> out {};
     std::array<const float*, engine::Engine::kInputs> in {};
     for (std::size_t c = 0; c < out.size(); ++c)
         out[c] = bufs[c].data();
     for (auto& i : in)
-        i = silence.data();
+        i = input.data();
     engine::AudioIO io;
     io.in = in.data();
     io.numIn = engine::Engine::kInputs;
@@ -666,9 +667,14 @@ TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAM
     rig.ctx.engine = &host;
     CHECK(rig.view().settings[kLiveRetro] == 0.0f); // OFF by default
 
-    // RETRO off: LIVE SAMPLING allocates no ring (it comes with the first REC).
+    // RETRO off: LIVE SAMPLING meters input without allocating the capture ring.
     REQUIRE(rig.cmd("live.screen", 1));
-    CHECK(rig.view().hub == nullptr);
+    REQUIRE(rig.view().hub != nullptr);
+    CHECK(rig.view().hub->ring.capacity() == 0);
+    runBlock(host, 0.5f); // the engine reads the preceding block's device input
+    runBlock(host, 0.5f);
+    CHECK(rig.status().peakL == Catch::Approx(0.5f));
+    CHECK(rig.status().peakR == Catch::Approx(0.5f));
 
     // RETRO on: the ring at once, in the engine and filling, so the bars before REC are in it; the sampler is told.
     REQUIRE(rig.cmd("sampling.set", kLiveRetro, 1));
@@ -685,6 +691,25 @@ TEST_CASE("live take: RETRO (knob 5) reaches the live sampler and, with LIVE SAM
     CHECK_FALSE(host.engine().sampling().live().retro());
     CHECK(rig.view().hub != nullptr);
     REQUIRE(rig.cmd("live.screen", 0));
+}
+
+TEST_CASE("live take: Sampling/Edit meters before recording and upgrades the ring when REC starts")
+{
+    Rig rig(scratch("meter-before-recording"));
+    app::EngineHost host {2, 0, 44100.0};
+    rig.ctx.engine = &host;
+    REQUIRE(rig.cmd("sampling.screen", 1));
+    REQUIRE(rig.view().hub != nullptr);
+    CHECK(rig.view().hub->ring.capacity() == 0);
+    runBlock(host, 0.25f); // the engine reads the preceding block's device input
+    runBlock(host, 0.25f);
+    CHECK(rig.status().peakL == Catch::Approx(0.25f));
+    CHECK(rig.status().peakR == Catch::Approx(0.25f));
+
+    REQUIRE(rig.cmd("sampling.record", 0, 0));
+    runBlock(host, 0.25f);
+    CHECK(rig.view().hub->ring.head() == engine::kBlockFrames);
+    CHECK(rig.status().state == static_cast<std::int32_t>(cap::RecState::Recording));
 }
 
 TEST_CASE("live take: RETRO set with LIVE SAMPLING closed starts the capture ring when it opens")
@@ -1386,6 +1411,17 @@ TEST_CASE("live take: a source change silences only the unavailable history and 
     }
 }
 
+TEST_CASE("live take: a nudge chosen while armed follows the margin when the take lands")
+{
+    Rig r(scratch("armed-nudge"));
+    r.arm(0, 3);
+    REQUIRE(r.cmd("live.nudge", 700));
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == 700.0f);
+    r.finishLive();
+    CHECK(r.track(0, 3).playback.start == 1000);
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == 500.0f);
+}
+
 TEST_CASE("live take: the stored region, engine and reopened project play just the nudged window")
 {
     const auto dir = scratch("window");
@@ -1442,7 +1478,9 @@ TEST_CASE("live take: the stored region, engine and reopened project play just t
     playPad(500);
     REQUIRE(r.cmd("live.nudge", -700));
     check(0);
+    CHECK(r.view().settings[gui::screens::kLiveNudge] == -500.0f);
     REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 100));
+    check(600);
     REQUIRE(r.cmd("sampling.set", gui::screens::kLiveNudge, 125)); // one knob gesture after the direct nudge
     check(625);
     REQUIRE(r.bus().undo());

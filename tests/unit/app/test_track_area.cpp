@@ -13,6 +13,7 @@
 #include "base/os/File.h"
 #include "base/threads/ThreadMap.h"
 #include "domain/FxEdits.h"
+#include "domain/FxPresets.h"
 #include "dsp/SampleBuffer.h"
 #include "edit/CommandBus.h"
 #include "fx/EffectRegistryOrder.h"
@@ -43,6 +44,8 @@
 #include "params/Params.h"
 #include "services/interop/sp16/StockDisk.h"
 #include "services/store/Bundle.h"
+
+#include "platform/shared/audio/WavWriter.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -1162,6 +1165,7 @@ TEST_CASE("track area: stock loops with identical audio keep their own tempo thr
     REQUIRE(a.cmd("sampling.bars", 0, 1000));
     REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
     REQUIRE(a.cmd("sampling.saveSelection.RE000000", 0, 0, 0));
+    samples.edits().drain();
     CHECK(tracks[0].playback.sample == first);
     const auto saved = lib / "Samples" / "Saved" / "Loops" / "RE000000.wav";
     REQUIRE(fs::is_regular_file(saved));
@@ -1614,19 +1618,21 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
     Area a(&samples);
     CHECK(a.cmd("sampling.screen", 1));
-    CHECK(a.cmd("sampling.set", gui::screens::kSmpLength, 2));
+    CHECK(a.cmd("sampling.set", gui::screens::kSmpLength, 1));
     const auto* v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v != nullptr);
-    CHECK(v->hub == nullptr); // allocated on the first REC
-    CHECK(v->settings[gui::screens::kSmpLength] == 2.0f);
+    REQUIRE(v->hub != nullptr); // status is available for metering
+    CHECK(v->hub->ring.capacity() == 0);
+    CHECK(v->settings[gui::screens::kSmpLength] == 1.0f);
 
     REQUIRE(a.cmd("sampling.record", 1, 0));
     v = a.view<gui::screens::SamplingView>("sampling");
     REQUIRE(v->hub != nullptr);
+    REQUIRE(v->hub->ring.capacity() > 0);
     // What the engine's SamplingStage would do (no engine here): fill the ring, publish a finished take on track 2.
     auto* hub = const_cast<base::capture::CaptureHub*>(v->hub); // test only: the stage's side
     std::vector<float> block(4096);
-    for (int b = 0; b < 3; ++b)
+    for (int b = 0; b < 18; ++b)
     {
         for (std::size_t i = 0; i < block.size(); ++i)
             block[i] = 0.25f * static_cast<float>(std::sin(0.01 * static_cast<double>(b * 4096 + static_cast<int>(i))));
@@ -1634,20 +1640,33 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     }
     auto& st = hub->status;
     st.takeStart = 100;
-    st.takeEnd = 10100;
+    st.takeEnd = 72100; // one bar at 147 BPM and 44.1 kHz
     st.takeTrack = 1;
     st.takeScene = 0;
     st.takeChannels = 1;
+    st.takeBars = 1;
+    st.takeBpm = 147.0f;
     st.takeSeq = 1;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
+    CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == 1);
     a.router.frame(0);
+    CHECK(a.view<gui::screens::SamplingView>("sampling")->finishingTrack == -1);
     const auto file = lib / "Recordings" / "REC S01 T02 001.wav";
     REQUIRE(fs::exists(file));
+    const auto sidecar = file.string() + ".dat";
+    const auto bytes = base::os::readFile(sidecar, 65536);
+    REQUIRE(bytes);
+    const auto tempo = services::interop::sp16::parseWavDat(bytes.value());
+    REQUIRE(tempo);
+    CHECK(tempo.value().bpm == Catch::Approx(147.0));
+    CHECK(tempo.value().bar == Catch::Approx(1.0));
+    CHECK(tempo.value().sampleNum == 72000);
     samples.workers().drain();
     samples.frame();
     const auto& tr = a.bus.project().scenes[0].tracks[1];
     REQUIRE_FALSE(tr.playback.sample.empty());
-    CHECK(tr.playback.length == 10000);
+    CHECK(tr.playback.length == 72000);
+    CHECK(samples.sourceBpm(base::SceneIndex {0}, base::TrackIndex {1}) == Catch::Approx(147.0f));
     CHECK((a.view<gui::screens::SamplingView>("sampling")->unsaved >> 1 & 1u) == 1u);
     a.router.frame(0); // the same take is built once
     CHECK_FALSE(fs::exists(lib / "Recordings" / "REC S01 T02 002.wav"));
@@ -1655,6 +1674,7 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     CHECK(a.cmd("sampling.discard", 1, 0));
     CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
     CHECK_FALSE(fs::exists(file));
+    CHECK_FALSE(fs::exists(sidecar));
     CHECK(a.view<gui::screens::SamplingView>("sampling")->unsaved == 0);
     CHECK_FALSE(a.cmd("sampling.discard", 1, 0));
 
@@ -1663,12 +1683,14 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     a.router.frame(0);
     st.takeStart = 200;
     st.takeEnd = 8200;
+    st.takeBars = 0; // REC LENGTH OFF has no known source tempo
     st.takeSeq = 2;
     st.state = static_cast<std::int32_t>(base::capture::RecState::Done);
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();
     REQUIRE(fs::exists(file)); // the freed name again
+    CHECK_FALSE(fs::exists(sidecar));
     REQUIRE(a.cmd("sampling.toPad", 1, 0, 6));
     REQUIRE(a.cmd("sampling.discard", 1, 0));
     CHECK(a.bus.project().scenes[0].tracks[1].playback.sample.empty());
@@ -1862,6 +1884,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     const float first = dsp::sampleAt(*original, 0, 1000), last = dsp::sampleAt(*original, 0, 2999);
 
     REQUIRE(a.cmd("sampling.normalize", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "tone NORM.wav"));
@@ -1882,6 +1905,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 3100)) < 0.3f); // outside the selection: untouched (tone peak 8000 / 32768)
 
     REQUIRE(a.cmd("sampling.fadeIn", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     buf = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
@@ -1889,6 +1913,7 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK(std::abs(dsp::sampleAt(*buf, 0, 1000)) < 1e-3f);
 
     REQUIRE(a.cmd("sampling.saveSelection.my take", 0, 0, 1)); // SAVE & REPLACE
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(fs::exists(lib / "Recordings" / "my take.wav"));
@@ -1899,6 +1924,102 @@ TEST_CASE("track area: SAMPLING's EDIT normalizes / fades the selection and save
     CHECK_FALSE(a.cmd("sampling.normalize", 5, 0));         // no sample there
 }
 
+
+TEST_CASE("track area: SAMPLING's EDIT keeps a sample's own format", "[app][track]")
+{
+    using platform::shared::WavSampleFormat;
+    constexpr int frames = 4000, start = 500, length = 3000;
+    const struct
+    {
+        WavSampleFormat file;
+        dsp::SampleFormat format;
+        double full;    // steps in full scale (float: none)
+        float loudest;  // a float sample may go over 0 dBFS
+        const char* name;
+    } kinds[] = {{WavSampleFormat::Pcm16, dsp::SampleFormat::Int16, 32768.0, 0.5f, "sixteen"},
+                 {WavSampleFormat::Pcm24, dsp::SampleFormat::Int24, 8388608.0, 0.5f, "twentyfour"},
+                 {WavSampleFormat::Float32, dsp::SampleFormat::Float32, 0.0, 1.5f, "floating"}};
+    for (const auto& kind : kinds)
+        for (const std::string_view op : {"sampling.saveSelection.kept", "sampling.normalize", "sampling.fadeIn",
+                                          "sampling.fadeOut"})
+        {
+            CAPTURE(kind.name, std::string(op));
+            const auto lib = fs::path(APP_ARTIFACT_DIR) / "app" / "track-sampling-format";
+            fs::remove_all(lib);
+            fs::create_directories(lib / "Samples");
+            // Detail that 16 bits cannot hold on a slow wave, left and right apart (interleaved).
+            std::vector<float> samples2;
+            for (int i = 0; i < frames; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const double wave = 0.999 * std::sin(0.01 * i + c), detail = 1e-6 * (i % 97);
+                    const double x = static_cast<double>(kind.loudest) * wave + detail;
+                    samples2.push_back(static_cast<float>(kind.full > 0 ? std::round(x * kind.full) / kind.full : x));
+                }
+            platform::shared::WavWriter writer;
+            REQUIRE(writer.open((lib / "Samples" / "tone.wav").string(), 44100, 2, kind.file));
+            REQUIRE(writer.write(std::span<const float>(samples2)));
+            REQUIRE(writer.close());
+
+            app::SampleHost samples(base::threads::ThreadMap {}, lib, [] { return fs::path {}; });
+            Area a(&samples);
+            const auto rowOf = [&](std::string_view name)
+            {
+                const auto* b = a.view<gui::screens::BrowseView>("browse");
+                for (std::size_t i = 0; i < b->rows.size(); ++i)
+                    if (b->rows[i].name == name)
+                        return static_cast<int>(i);
+                return -1;
+            };
+            REQUIRE(a.cmd("browse.open", 0));
+            REQUIRE(a.cmd("browse.toggle", 0, 0));
+            REQUIRE(a.cmd("browse.toggle", rowOf("Samples"), 0));
+            REQUIRE(a.cmd("browse.load", 1, rowOf("tone.wav"), 0));
+            const auto current = [&]
+            {
+                samples.workers().drain();
+                samples.frame();
+                return samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {1});
+            };
+            const auto* loaded = current();
+            REQUIRE(loaded != nullptr);
+            REQUIRE(loaded->format == kind.format);
+            REQUIRE(a.cmd("sampling.select", 1, start, start + length));
+            const bool save = op == "sampling.saveSelection.kept";
+            REQUIRE(a.cmd(std::string(op), 1, 0, save ? 1 : 0));
+            samples.edits().drain();
+            const auto* edited = current();
+            REQUIRE(edited != nullptr);
+            CHECK(edited->format == kind.format);
+            REQUIRE(edited->frames == (save ? length : frames));
+
+            float peak = 0;
+            for (int i = start; i < start + length; ++i)
+                for (int c = 0; c < 2; ++c)
+                    peak = std::max(peak, std::abs(samples2[static_cast<std::size_t>(2 * i + c)]));
+            const double step = kind.full > 0 ? 0.501 / kind.full + 1e-7 : 1e-6;
+            double worst = 0;
+            for (int i = 0; i < edited->frames; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int from = save ? i + start : i, at = from - start;
+                    double gain = 1.0;
+                    if (! save && at >= 0 && at < length)
+                    {
+                        const double way = static_cast<double>(at) / (length - 1);
+                        const double edge = std::min(1.0, std::min(at, length - 1 - at) / 88.0); // 2 ms
+                        const double normal = 0.9885530946569389 / static_cast<double>(peak); // to -0.1 dBFS
+                        gain = op == "sampling.fadeIn"    ? way
+                               : op == "sampling.fadeOut" ? 1.0 - way
+                                                          : 1.0 + (normal - 1.0) * edge;
+                    }
+                    const auto source = static_cast<double>(samples2[static_cast<std::size_t>(2 * from + c)]);
+                    const double expected = source * gain;
+                    worst = std::max(worst, std::abs(static_cast<double>(dsp::sampleAt(*edited, c, i)) - expected));
+                }
+            CHECK(worst <= (save ? 0.0 : step));
+        }
+}
 
 TEST_CASE("track area: SHIFT pages turn immediately and preserve ordinary fine adjust", "[app][track][fx-shift]")
 {
@@ -2687,6 +2808,7 @@ TEST_CASE("track area: SAMPLING/EDIT silences the selection and sends it to a pa
     CHECK_FALSE(a.cmd("sampling.toPad", 0, 0, 0));
     const auto kept = tracks[4].playback.sample;
     REQUIRE(a.cmd("sampling.silence", 0, 0));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     const auto* b = samples.tracks().current(base::SceneIndex {0}, base::TrackIndex {0});
@@ -2799,6 +2921,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(sel().bars == Catch::Approx(1.0));
     CHECK(sel().bpm == Catch::Approx(240.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0)); // … and a guess is not written as if it were known
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(dat("loop FADE OUT.wav") == services::interop::sp16::WavDat {});
@@ -2825,6 +2948,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     CHECK(playback.sourceBpm == Catch::Approx(120.0));
     REQUIRE(a.cmd("sampling.fadeOut", 0, 0));
     CHECK_FALSE(a.cmd("sampling.fadeIn", 0, 0)); // refused while that one loads: it would start from the audio before it
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     const auto faded = a.bus.project().scenes[0].tracks[0].playback.sample;
@@ -2846,6 +2970,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     // SAVE & REPLACE keeps it beside the file, as the stock unit does, and the engine's host reads it back.
     REQUIRE(a.cmd("sampling.select", 0, 0, 44100));
     REQUIRE(a.cmd("sampling.saveSelection.cut", 0, 0, 1));
+    samples.edits().drain();
     samples.workers().drain();
     samples.frame();
     CHECK(dat("cut.wav").bpm == Catch::Approx(100.0));
@@ -2858,6 +2983,7 @@ TEST_CASE("track area: SAMPLING/EDIT's BAR and BPM follow the selection and are 
     // Every edit that writes a new file carries it on: TRIM to half keeps the tempo.
     REQUIRE(a.cmd("sampling.select", 0, 0, 22050));
     REQUIRE(a.cmd("sampling.trim", 0, 0));
+    samples.edits().drain();
     for (int i = 0; i < 4; ++i)
     {
         samples.workers().drain();
@@ -2919,4 +3045,60 @@ TEST_CASE("track area: SEQUENCE's SHIFT page sets POLYMETER's RESET, RATE and LE
     shell.frame(draw, 1008);
     CHECK(shell.strip().model().tab == "SEQUENCE");
     CHECK(loops.rate[1] == model::TrackRate::Sixteenth); // only the selected track
+}
+
+TEST_CASE("track area: TRANCE GATE exposes two pages and factory patterns across the rack", "[app][fx][trancegate]")
+{
+    Area a;
+    const auto* menu = a.view<gui::popups::FxSelectView>("fx.select");
+    REQUIRE(menu != nullptr);
+    const auto gate = [](const auto& entry) { return entry.label == "TRANCE GATE" && entry.icon == "trancegate"; };
+    const auto item = std::find_if(menu->insert.begin(), menu->insert.end(), gate);
+    REQUIRE(item != menu->insert.end());
+    CHECK(item->stock < 0);
+    CHECK(std::any_of(menu->send.begin(), menu->send.end(), gate));
+    CHECK(std::any_of(menu->master.begin(), menu->master.end(), gate));
+    REQUIRE(a.cmd("fx.select", 0, 0, static_cast<int>(item - menu->insert.begin())));
+    const auto* slots = a.view<gui::screens::FxSlotsView>("fx.slots");
+    REQUIRE(slots != nullptr);
+    const auto& device = slots->slots[0];
+    CHECK(device.visual == "gateGrid");
+    CHECK(device.columns[0] == "fx1.trancegate.division");
+    CHECK(device.shiftColumns[5] == "fx1.trancegate.rotate");
+    for (const auto key : device.columns)
+    {
+        const auto* spec = a.router.values().spec(key);
+        REQUIRE(spec != nullptr);
+        CHECK(spec->lockable);
+    }
+    for (const auto key : device.shiftColumns)
+    {
+        const auto* spec = a.router.values().spec(key);
+        REQUIRE(spec != nullptr);
+        CHECK_FALSE(spec->lockable);
+    }
+    auto& values = a.router.values();
+    for (const auto key : {device.columns[0], device.columns[1], device.shiftColumns[0], device.shiftColumns[5]})
+        CHECK(values.spec(key)->fineStep == values.spec(key)->coarseStep);
+    values.set(device.shiftColumns[0], 0, 1);
+    values.set(device.options[0].key, 0, 4);
+    values.set(device.options[1].key, 0, 5);
+    const auto& slot = domain::fxSlotOf(a.bus.project(), 0, 0, 0);
+    REQUIRE(slot.shiftParams);
+    CHECK((*slot.shiftParams)[0] == 1);
+    CHECK(slot.type1 == 4);
+    CHECK(slot.type2 == 5);
+    const auto saved = domain::fxPresetPayload(slot, 0);
+    const auto presets = domain::fxFactoryPresets("trancegate");
+    REQUIRE(presets.size() == 16);
+    for (const auto& preset : presets)
+    {
+        INFO(preset.name);
+        const auto fx = domain::withFxPreset(slot, preset.payload, 0, 0, true);
+        REQUIRE(fx);
+        CHECK(fx.value().shiftParams.has_value());
+        const auto restored = domain::withFxPreset(fx.value(), saved, 0, 0, false);
+        REQUIRE(restored);
+        CHECK(domain::fxPresetPayload(restored.value(), 0) == saved);
+    }
 }

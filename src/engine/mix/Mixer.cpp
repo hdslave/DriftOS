@@ -180,8 +180,9 @@ Mixer::Mixer() noexcept
     prepare(44100.0, kN);
 }
 
-void Mixer::prepare(double, int)
+void Mixer::prepare(double, int, MeterDetail meters)
 {
+    sumSquares_ = meters == MeterDetail::Full;
     // Every ramp lands on its target: the mixer starts settled at its parameters (our choice: no start-up ramps —
     // the research model's smoothers start at 1.0 and its mute fades in over the first 128 samples).
     for (int t = 0; t < kTracks; ++t)
@@ -546,12 +547,16 @@ bool Mixer::beginStrip(int t, BlockBuffers& b, const Hooks& h, bool active, Stri
         }
         return false;
     }
-    guardTrack(t, blk.l, blk.r); // protect recursive inserts and the pre-FX analog send from a bad source
     if (h.insert[ti] != nullptr)
     {
+        guardTrack(t, blk.l, blk.r); // protect recursive inserts and the pre-FX analog send from a bad source
         h.insert[ti]->process(blk.l, blk.r);
-        guardTrack(t, blk.l, blk.r); // before the crossfader, send taps, meters and direct outputs
     }
+    // The guard already visits every sample. Reuse its peaks only if the crossfader
+    // leaves this block untouched and endStrip finds the strip at unity.
+    pass.metered = ! sumSquares_ && ! busy && mk == MuteRamp::Kind::Open &&
+                   (h.xfader == nullptr || h.xfader->bypassed(ti));
+    guardTrack(t, blk.l, blk.r, pass.metered ? &res.meter : nullptr);
     return true;
 }
 
@@ -570,6 +575,7 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
     alignas(16) float acc[kernels::kLanes];
 
     kernels::StripArgs a;
+    a.sumSquares = sumSquares_;
     a.l = blk.l;
     a.r = blk.r; // the main bus is summed by endTracks (track order)
     a.mute = mk == MuteRamp::Kind::Buffer ? muteGain : nullptr;
@@ -601,7 +607,10 @@ void Mixer::endStrip(int t, BlockBuffers& b, const StripPass& pass) noexcept
         a.gains = constant;
         if (a.mute == nullptr && ! sendOn && constant[kernels::PanL] == 1.0f && constant[kernels::PanR] == 1.0f &&
             constant[kernels::Fader] == 1.0f)
-            res.meter = kernels::meter(blk.l, blk.r, kN); // NFR-030: bit-transparent
+        {
+            if (! pass.metered)
+                res.meter = kernels::meter(blk.l, blk.r, kN, sumSquares_); // NFR-030: bit-transparent
+        }
         else
             res.meter = kernels::strip(a, kN);
     }
@@ -692,7 +701,7 @@ void Mixer::processSend(BlockBuffers& b, const Hooks& h) noexcept
     applyGain(returnRamp_, busGain_, return_.l, return_.r, b.sendBus.l, b.sendBus.r);
     returnActive_ = true;
     b.sendActive = true;
-    storeMeter(meters_, kMeterSend, kernels::meter(return_.l, return_.r, kN));
+    storeMeter(meters_, kMeterSend, kernels::meter(return_.l, return_.r, kN, sumSquares_));
 }
 
 void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
@@ -751,9 +760,9 @@ void Mixer::processMaster(BlockBuffers& b, const Hooks& h) noexcept
         dsp::add(m.l, b.aux.l, kN);
         dsp::add(m.r, b.aux.r, kN);
     }
-    if (globals_[static_cast<std::size_t>(GlobalParam::MasterLimiter)] != 0)
+    if (! stockPlayback_ && globals_[static_cast<std::size_t>(GlobalParam::MasterLimiter)] != 0)
         limiter_.process(m.l, m.r, kN);
-    storeMeter(meters_, kMeterMaster, kernels::meter(m.l, m.r, kN));
+    storeMeter(meters_, kMeterMaster, kernels::meter(m.l, m.r, kN, sumSquares_));
     if (trimInMaster_) // MIX-060 output trim (main); otherwise the output stage trims every output
         applyGain(trimRamp_, busGain2_, m.l, m.r, m.l, m.r);
     else

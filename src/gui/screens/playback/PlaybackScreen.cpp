@@ -23,6 +23,7 @@
 // v2: the sample comes from the "samples" view, the slice grid from "slices" (gui/screens/setslice/SliceView.h).
 // GRID SNAP ("playback.gridSnap") is a per scene × track session value of the app's track area
 // (app/views/track/TrackMisc.cpp), OFF at start and not saved, as in v1.
+#include "gui/screens/ampenvelope/Mode2000View.h"
 #include "gui/screens/playback/SampleView.h"
 #include "gui/screens/setslice/SliceView.h"
 
@@ -191,6 +192,12 @@ public:
         if (m.end <= m.start)
             m.end = m.frames;
         m.loopStart = std::min(m.loopStart, std::max<std::int64_t>(m.start, m.end - 1));
+        if (amp2000::on(h, t)) // 2000 MODE: a region too short to sound (the 30 ms rule, at the track's PITCH)
+        {
+            const auto get = [&](std::string_view id, float fallback) { return trackParam(h, id, t, fallback); };
+            m.regionSilent = amp2000::m2k::tooShort(amp2000::noteOf(get, view_));
+            m.silentText = amp2000::kTooShort;
+        }
         const float pos = h.feeds().position(t);
         m.play = pos >= 0 && m.frames > 0 ? static_cast<std::int64_t>(pos * static_cast<float>(m.frames)) : auditionFrame(h, t);
         if (const auto& g = h.feeds().grains(t); g.head >= 0 && m.frames > 0) // the GRAIN note's cloud

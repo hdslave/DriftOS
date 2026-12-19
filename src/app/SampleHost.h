@@ -52,6 +52,8 @@ public:
 
     services::library::TrackSamples& tracks() noexcept { return *tracks_; }
     services::library::SamplePool& pool() noexcept { return *pool_; }
+    // A long offline render must leave the decode and preview workers available.
+    services::library::Workers& edits();
     services::library::Workers& workers() noexcept { return *workers_; }
     // BROWSE: the library tree ($Lib = the data root) and the preview feed (installed into the attached engine's
     // preview voice).
@@ -70,7 +72,8 @@ private:
 
     std::filesystem::path library_;
     std::function<std::filesystem::path()> bundle_;
-    std::unique_ptr<services::library::Workers> workers_;
+    base::threads::ThreadMap threadMap_;
+    std::unique_ptr<services::library::Workers> workers_, edits_;
     std::unique_ptr<services::library::SamplePool> pool_;
     std::unique_ptr<services::library::TrackSamples> tracks_;
     std::unique_ptr<services::library::SampleLibrary> browser_;

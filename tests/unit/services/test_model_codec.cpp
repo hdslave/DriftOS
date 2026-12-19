@@ -493,7 +493,7 @@ TEST_CASE("model enums: every named value is accepted, and no other number", "[s
     check(model::GenPart::Half, "GenPart");
     check(model::GenRoute::Add, "GenRoute");
     check(model::EnvelopeCurve::Curve, "EnvelopeCurve");
-    check(model::EffectType::ReverseReverb, "EffectType");
+    check(model::EffectType::TranceGate, "EffectType");
     check(model::LfoShape::Pulse12, "LfoShape");
     check(model::LfoTriggerMode::OneShot, "LfoTriggerMode");
     check(model::LfoTriggerOn::Both, "LfoTriggerOn");
@@ -771,6 +771,28 @@ TEST_CASE("model codec: an entry is left out at the depth of the value that says
     CHECK(report.damaged == 0);
 }
 
+TEST_CASE("model codec: SP-16 STOCK stays separate from 2000 MODE", "[services][codec][stock-playback]")
+{
+    model::ProjectSettings stock;
+    stock.stockPlayback = true;
+    const auto value = toCbor(stock);
+    REQUIRE(value.find(21) != nullptr);
+    CHECK(value.find(21)->asBool());
+    CHECK(value.find(19) == nullptr);
+    DecodeReport report;
+    model::ProjectSettings restored;
+    fromCbor(value, restored, report);
+    CHECK(restored == stock);
+    CHECK(report.warnings.empty());
+
+    model::ProjectSettings legacy;
+    legacy.mode2000 = true;
+    model::ProjectSettings older;
+    fromCbor(toCbor(legacy), older, report);
+    CHECK(older.mode2000);
+    CHECK_FALSE(older.stockPlayback);
+}
+
 TEST_CASE("model codec: a PLUGIN track's BYPASS is written as plugin field 4 and read back; older files read OFF",
           "[services][codec][plugin]")
 {
@@ -1016,4 +1038,21 @@ TEST_CASE("model codec: MIDI FX slots and per-pattern MIDI FX OFF round trip; em
     auto fromOld = roundTrip(*old, report);
     CHECK(fromOld->scenes[2].tracks[5].midiFx == std::array<model::MidiFxSlot, model::kMidiFxSlots> {});
     CHECK(cbor::encode(toCbor(*old)).size() == newSize);
+}
+
+TEST_CASE("model codec: 2000 velocity depths survive recall, old projects keep the defaults", "[codec][mode2000]")
+{
+    model::Track t;
+    const auto old = toCbor(t);
+    t.ampEnv.velocityToAttack = 38;
+    t.ampEnv.velocityToLevel = 0;
+    DecodeReport report;
+    model::Track back;
+    fromCbor(toCbor(t), back, report);
+    CHECK(back == t);
+    model::Track legacy;
+    fromCbor(old, legacy, report);
+    CHECK(legacy.ampEnv.velocityToAttack == 0);
+    CHECK(legacy.ampEnv.velocityToLevel == 100);
+    CHECK(report.warnings.empty());
 }

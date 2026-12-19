@@ -79,6 +79,7 @@ public:
     // instead of Hermite, from its next note (a sounding note keeps the reader it started with), and its notes play
     // the 2000 amp envelope (AmpEnvelopeBank.h) from the next one on.
     void setMode2000(bool on) noexcept;
+    void setStockPlayback(bool on) noexcept;
     void setNoteSink(int track, notes::NoteSink* sink) noexcept { noteSinks_[idx(track)] = sink; }
     // The PLUGIN track's instrument (null = none). fade: the old one fades out (scene switch); else it is dropped
     // at once (it is being retired). The engine calls forget() for an object it no longer holds anywhere.
@@ -96,7 +97,8 @@ public:
         return fading_[idx(track)][static_cast<std::size_t>(i)].source;
     }
     // One block of track t into l/r (overwritten); in[0 … numIn) the engine's input channels. false = silent.
-    bool render(int track, const float* const* in, int numIn, float* l, float* r) noexcept;
+    bool render(int track, const float* const* in, int numIn, float* l, float* r,
+                voice::LayerRead* layer = nullptr) noexcept;
 
     notes::TrackType type(int track) const noexcept { return types_[idx(track)]; }
     bool sounding(int track) const noexcept;

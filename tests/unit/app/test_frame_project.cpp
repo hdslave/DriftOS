@@ -1,6 +1,7 @@
 // PROJECT / OPEN / DELETE through the router's "project" view over a real app::Document: create, save, save as,
 // list, open, rename (the open project follows), duplicate, delete (not the open one), name validation.
 #include "app/Document.h"
+#include "app/SampleHost.h"
 #include "app/UiRouter.h"
 #include "app/views/Areas.h"
 
@@ -272,6 +273,136 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     REQUIRE(doc.bus().undo());
     CHECK(doc.bus().project().scenes[2].name.empty());
     CHECK(doc.bus().project().scenes[0].name == "Intro");
+}
+
+TEST_CASE("Frame area: SAVE AS PACKAGE exports a snapshot on the worker and refuses a second save")
+{
+    const auto dir = scratch("package-background");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir / "Samples", [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+
+    auto project = model::newProject();
+    project->settings.tempo = 99.0;
+    doc.bus().replaceProject(std::move(project));
+    const auto revision = src.revision();
+    bool finished = false, ok = false;
+    src.savePackage("Background", [&](bool success, std::string) {
+        finished = true;
+        ok = success;
+    });
+    CHECK_FALSE(finished);
+    CHECK(doc.fileEditInProgress());
+    std::string duplicateError;
+    src.savePackage("Background", [&](bool success, std::string message) {
+        CHECK_FALSE(success);
+        duplicateError = std::move(message);
+    });
+    CHECK(duplicateError == "A file operation is still in progress");
+
+    gui::screens::ProjectEntry other;
+    other.name = "Other";
+    std::string why;
+    CHECK_FALSE(src.rename(other, "Moved", why));
+    CHECK(why == duplicateError);
+    why.clear();
+    CHECK_FALSE(src.duplicate(other, why));
+    CHECK(why == duplicateError);
+    why.clear();
+    CHECK_FALSE(src.remove(other, why));
+    CHECK(why == duplicateError);
+
+    project = model::newProject();
+    project->settings.tempo = 111.0;
+    doc.bus().replaceProject(std::move(project));
+    samples.workers().drain();
+    REQUIRE(finished);
+    REQUIRE(ok);
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(src.revision() > revision);
+    const auto entries = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(entries.size() == 1);
+    REQUIRE(entries.front().name == "Background");
+    bool opened = false;
+    src.open(entries.front(), {}, [&](bool success, std::string, std::vector<std::string>) { opened = success; });
+    CHECK_FALSE(opened);
+    CHECK(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 111.0);
+    samples.workers().drain();
+    REQUIRE(opened);
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 99.0);
+
+    auto missingEntry = entries.front();
+    missingEntry.path = (dir / "Projects" / "missing.tpkg").string();
+    std::string error;
+    src.open(missingEntry, {}, [&](bool success, std::string message, std::vector<std::string>) {
+        CHECK_FALSE(success);
+        error = std::move(message);
+    });
+    CHECK(error.empty());
+    samples.workers().drain();
+    CHECK_FALSE(error.empty());
+    CHECK_FALSE(doc.fileEditInProgress());
+    CHECK(doc.bus().project().settings.tempo == 99.0);
+}
+
+TEST_CASE("Frame area: OPEN preserves new edits and recording guards while the worker reads")
+{
+    const auto dir = scratch("open-concurrent-edit");
+    app::Document::Config config;
+    config.dataDir = dir;
+    config.autosave = false;
+    app::Document doc(config);
+    (void) doc.start(0);
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
+    app::AppContext context;
+    context.bus = &doc.bus();
+    context.document = &doc;
+    context.samples = &samples;
+    app::UiRouter router;
+    app::registerFrameArea(router, context);
+    auto& src = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
+    REQUIRE(doc.create(doc.projectsDir() / "Next.sixteen"));
+    const auto rows = src.list(gui::screens::ProjectSort::Name);
+    REQUIRE(rows.size() == 1);
+    doc.newProject();
+    std::string message;
+    bool called = false;
+    src.open(rows.front(), {}, [&](bool ok, std::string why, std::vector<std::string>) {
+        called = true;
+        CHECK_FALSE(ok);
+        message = std::move(why);
+    });
+    REQUIRE_FALSE(called);
+    SECTION("an edit after confirmation")
+    {
+        REQUIRE(doc.bus().execute(std::make_unique<edit::SetParam>(params::ParamId::ProjectTempo,
+                                                                   base::Scope::project(), 89.0)));
+        samples.workers().drain();
+        CHECK(message.find("changed while loading") != std::string::npos);
+        CHECK(doc.bus().dirty());
+        CHECK(doc.bus().project().settings.tempo == 89.0);
+    }
+    SECTION("a recording started after confirmation")
+    {
+        context.projectChangeBlocked = [] { return std::string("Recording"); };
+        samples.workers().drain();
+        CHECK(message == "Recording");
+    }
+    CHECK(called);
+    CHECK(doc.bundle().empty());
+    CHECK_FALSE(doc.fileEditInProgress());
 }
 
 TEST_CASE("Frame area: stock export warns about extended bars in the exported scenes")
@@ -548,6 +679,70 @@ TEST_CASE("Frame area: OPEN loads a vendor stock sound pack with all referenced 
     UNSCOPED_INFO("Referenced samples: " << project.samples.size());
 }
 
+TEST_CASE("Frame area: SAVE AS PACKAGE to USB can use the boot stick and preserves the open project")
+{
+    using gui::screens::PackageTarget;
+    const auto stick = scratch("usb-stock-package");
+    UsbRig rig("save-stock-package", {stick});
+    REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Open.sixteen"));
+    const auto current = rig.doc->bundle();
+    std::string why;
+    CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
+    rig.src->chooseUsbTarget(0);
+
+    bool ok = false;
+    const auto done = [&](bool saved, std::string message) {
+        ok = saved;
+        why = std::move(message);
+    };
+    rig.src->savePackage("My Set", done, PackageTarget::Usb);
+    INFO(why);
+    REQUIRE(ok);
+    CHECK(rig.doc->bundle() == current);
+    CHECK(fs::is_regular_file(stick / "My Set.tpkg"));
+    CHECK_FALSE(fs::exists(rig.doc->projectsDir() / "My Set.tpkg"));
+    CHECK(rig.src->wouldReplaceUsbPackage("My Set"));
+
+    rig.src->savePackage("My Set", done, PackageTarget::Usb);
+    CHECK_FALSE(ok);
+    rig.src->savePackage("My Set", done, PackageTarget::ReplaceUsb);
+    CHECK(ok);
+}
+
+TEST_CASE("Frame area: SAVE AS PACKAGE refuses a replaced or read-only USB destination")
+{
+    using gui::screens::PackageTarget;
+    const auto root = scratch("package-mounts");
+    const auto stick = root / "stick";
+    fs::create_directories(stick);
+    std::string why;
+    const auto save = [&](UsbRig& rig) {
+        rig.src->savePackage("Show", [&](bool ok, std::string message) {
+            CHECK_FALSE(ok);
+            why = std::move(message);
+        }, PackageTarget::ReplaceUsb);
+        CHECK_FALSE(fs::exists(stick / "Show.tpkg"));
+    };
+    SECTION("a different stick was mounted at the same path after confirmation")
+    {
+        UsbRig rig("package-swapped", {stick});
+        REQUIRE(rig.src->usbTargets(why).size() == 1);
+        rig.src->chooseUsbTarget(0);
+        fs::rename(stick, root / "first");
+        fs::create_directories(stick);
+        save(rig);
+        CHECK(why == "The selected USB stick is no longer available");
+    }
+    SECTION("read only")
+    {
+        UsbRig rig("package-locked", {stick}, true);
+        REQUIRE(rig.src->usbTargets(why).size() == 1);
+        rig.src->chooseUsbTarget(0);
+        save(rig);
+        CHECK(why == "The USB stick is read-only");
+    }
+}
+
 TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists with its badge")
 {
     const auto projects = scratch("save-to-usb-devices");
@@ -587,7 +782,7 @@ TEST_CASE("Frame area: SAVE TO USB saves on the stick chosen, which OPEN lists w
         fs::remove_all(s);
 }
 
-TEST_CASE("Frame area: SAVE TO USB refuses a read-only stick, and the stick the projects are on")
+TEST_CASE("Frame area: SAVE TO USB supports the boot stick and refuses unavailable destinations")
 {
     std::string error;
     SECTION("read-only")
@@ -602,15 +797,17 @@ TEST_CASE("Frame area: SAVE TO USB refuses a read-only stick, and the stick the 
         CHECK_FALSE(fs::exists(sticks[0] / "driftos-projects"));
         fs::remove_all(sticks[0]);
     }
-    SECTION("the projects' own stick (the boot menu's): SAVE already writes there")
+    SECTION("the boot stick can hold a standalone copy beside the app data")
     {
         const auto dir = scratch("save-to-usb-same");
         UsbRig rig("save-to-usb-same", {dir}); // the same file system as the data folder
         std::string why;
-        CHECK(rig.src->usbTargets(why).empty());
-        CHECK(why == "Projects are already saved on this USB stick. Insert another stick to save a copy.");
-        CHECK_FALSE(rig.save("Live Set", error));
-        CHECK(error == why);
+        CHECK(rig.src->usbTargets(why) == std::vector<std::string>{"STICK 1"});
+        REQUIRE(rig.doc->create(rig.doc->projectsDir() / "Internal.sixteen"));
+        REQUIRE(rig.save("Live Set", error));
+        CHECK(rig.doc->bundle() == dir / "driftos-projects" / "Live Set.sixteen");
+        CHECK(fs::is_regular_file(rig.doc->bundle() / "manifest.cbor"));
+        CHECK(fs::is_regular_file(rig.doc->projectsDir() / "Internal.sixteen" / "manifest.cbor"));
     }
     SECTION("no stick")
     {
@@ -857,7 +1054,7 @@ TEST_CASE("Frame area: OPEN keeps USB export visible if that stick is used to bo
     app::registerFrameArea(router, context);
     auto& source = *static_cast<const gui::screens::ProjectView*>(router.view("project"))->source;
     std::string why;
-    CHECK(source.usbTargets(why).empty());
+    CHECK(source.usbTargets(why) == std::vector<std::string>{"STICK 1"});
     const auto rows = source.list(gui::screens::ProjectSort::Name);
     const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto& e) { return fs::path(e.path) == exported; });
     REQUIRE(row != rows.end());
