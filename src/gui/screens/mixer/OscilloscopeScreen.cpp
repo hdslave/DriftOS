@@ -216,11 +216,11 @@ private:
     }
     static void gainText(char* buf, std::size_t n, float db)
     {
-        const long gain = std::lround(db);
+        const int gain = static_cast<int>(std::lround(db));
         if (gain < 0)
-            std::snprintf(buf, n, "\xE2\x88\x92%ld dB", -gain);
+            std::snprintf(buf, n, "\xE2\x88\x92%d dB", -gain);
         else
-            std::snprintf(buf, n, gain > 0 ? "+%ld dB" : "0 dB", gain);
+            std::snprintf(buf, n, "%s%d dB", gain > 0 ? "+" : "", gain);
     }
 
     // ---- WAVE, OVERLAY -----------------------------------------------------------------------------------------
