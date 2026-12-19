@@ -255,8 +255,8 @@ void registerChords(ScreenRegistry& screens, BodyRegistry& bodies)
 {
     bodies.add("ChordEditor", &makeChords);
     screens.add(ScreenSpec{.id = "track.chords",
-                           .title = "NOTE",
-                           .parent = "track.note",
+                           .title = "CHORD MODE",
+                           .parent = "track.menu",
                            .body = BodyTemplate::Full,
                            .contextBar = ContextBarKind::TrackContext,
                            .rail = {},
