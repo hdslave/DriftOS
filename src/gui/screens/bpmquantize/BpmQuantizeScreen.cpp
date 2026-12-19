@@ -90,10 +90,15 @@ public:
         BigValueModel b {whole_.view(), fraction_.view(),
                          ! external,    focus_ == 0,
                          external,      host_ != nullptr ? host_->state().syncBadge : std::string_view {}};
-        BigValueField::draw(dl, ctx, kBpm, b);
+        const bool animate = p.noir && host_ && ! host_->state().reduceMotion;
+        if (! animate || external)
+            bpmMotion_.reset();
+        if (! animate)
+            swingMotion_.reset();
+        BigValueField::draw(dl, ctx, kBpm, b, animate && ! external ? &bpmMotion_ : nullptr);
         swingText_.format("%ld", std::lround(value(kSwingKey, 0.0f)));
         BigValueModel sw {swingText_.view(), "%", true, focus_ == 1, false, {}, 176}; // % on the number's baseline
-        BigValueField::draw(dl, ctx, kSwing, sw);
+        BigValueField::draw(dl, ctx, kSwing, sw, animate ? &swingMotion_ : nullptr);
 
         caption(dl, ctx, 120, 356, kAudio.w, "AUDIO INPUT BPM");
         caption(dl, ctx, 472, 356, 568, "NUDGE");
@@ -153,7 +158,8 @@ public:
     // The AUDIO INPUT BPM reading refreshes four times per second (domain/InputBpm polls as the view is read).
     bool dirty(double nowMs) const override
     {
-        return nowMs - tapAtMs_ < tk::motionFastMs + 20 || held_ != 0 || nowMs - builtAt_ >= kAudioRefreshMs;
+        return bpmMotion_.dirty() || swingMotion_.dirty() || nowMs - tapAtMs_ < tk::motionFastMs + 20 ||
+               held_ != 0 || nowMs - builtAt_ >= kAudioRefreshMs;
     }
 
     bool handle(const hal::ControlEvent& e, UiContext& ctx) override
@@ -387,6 +393,7 @@ private:
     double tapAtMs_ = -1e9;
     TapTempo tapTempo_;
     mutable FixedText<32> masterKeyText_;
+    mutable BigValueField::Motion bpmMotion_, swingMotion_;
     mutable FixedText<8> whole_, fraction_, swingText_, audioText_;
     mutable double builtAt_ = -1e9; // the last build (the AUDIO INPUT BPM refresh)
 };

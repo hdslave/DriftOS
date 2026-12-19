@@ -13,6 +13,7 @@
 #include "gui/render/DrawList.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -92,6 +93,9 @@ public:
                 draw(*run[k].glyph, run[k].x);
             n = 0;
         };
+        // NOIR can draw a moving figure separately from the rest of the value. Give each tabular digit
+        // the same pixel in either case, independent of how its neighbours are fitted.
+        const bool fixedFigures = style >= TextStyleId::NoirValueS && style <= TextStyleId::NoirDisplay;
         char32_t previous = 0;
         for (std::size_t i = 0; i < utf8.size();)
         {
@@ -101,7 +105,13 @@ public:
             const auto* g = find(style, cp);
             if (g == nullptr)
                 continue;
-            if (g->w != 0)
+            if (fixedFigures && cp >= U'0' && cp <= U'9' && g->w != 0)
+            {
+                if (n != 0)
+                    flush();
+                draw(*g, static_cast<int>(std::lround(pen + g->left)));
+            }
+            else if (g->w != 0)
             {
                 if (n == run.size())
                     flush();
@@ -109,7 +119,8 @@ public:
             }
             pen += g->advance + trackingPx;
         }
-        flush();
+        if (n != 0)
+            flush();
     }
     // Sets run[k].x for k < n. Unfitted: the nearest pixel to each edge. Fitted: each edge goes to the pixel at or just
     // after it, whichever keeps the gaps to its neighbours nearest the font's (least squared gap error over the run,

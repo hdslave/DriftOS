@@ -6,6 +6,7 @@
 #include "gui/theme/Theme.h"
 #include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/MotionBadge.h"
+#include "gui/widgets/NoirNumber.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -55,8 +56,14 @@ RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
     return MotionBadge::at(cx + readoutHalf(cx) - 6, L::columnValueY - MotionBadge::kH / 2);
 }
 
-void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const ParamColumnModel& c)
+void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const ParamColumnModel& c, noir::Number* number)
 {
+    if (number && (! c.spec || c.disabled || c.inactive || c.readOnly || c.spec->kind == ColumnSpec::Kind::Bool ||
+                   c.spec->kind == ColumnSpec::Kind::Enum))
+    {
+        number->reset();
+        number = nullptr;
+    }
     if (c.spec == nullptr)
         return; // empty: nothing drawn (UID-003 keeps the column's place, UID-311 keeps the strip)
     const auto& p = ctx.palette;
@@ -111,6 +118,8 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const auto valueInk = c.locked ? p.mod : (grey ? p.text3 : p.text1);
     if (ctx.scrollNames && ctx.measure && ctx.measure(valueStyle, value) > room)
     {
+        if (number)
+            number->reset();
         constexpr auto scrollStyle = TextStyleId::Value;
         TrackTile::drawName(dl, ctx, cx - room / 2, L::columnValueY + capMidAboveCentre(scrollStyle), room,
                             scrollStyle, valueInk, value);
@@ -121,7 +130,10 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         const auto readout = ctx.scrollNames ? value
                                              : TrackTile::middleTruncate(value, room, valueStyle, ctx.measure, valueBuf,
                                                                          sizeof valueBuf);
-        dl.text(cx, CapMid{L::columnValueY}, Align::Centre, valueStyle, valueInk, readout);
+        if (number)
+            number->centred(dl, ctx, cx, CapMid{L::columnValueY}, valueStyle, valueInk, readout, readout == value);
+        else
+            dl.text(cx, CapMid{L::columnValueY}, Align::Centre, valueStyle, valueInk, readout);
     }
     if (c.motion != 0)
         MotionBadge::draw(dl, ctx, motionBadge(index0, p), static_cast<MotionMark>(c.motion));

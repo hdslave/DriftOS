@@ -100,15 +100,16 @@ void EngineSync::sendParam(const model::Project& project, const edit::ParamChang
     const auto v = params::get(project, c.id, c.scope);
     if (! v)
         return; // a scope that does not fit the parameter
-    if (c.scope.isTrack() && engine::scene::frozenImageSets(c.id) &&
-        project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
-            .tracks[static_cast<std::size_t>(c.scope.track.value())]
-            .isFrozen())
-        return; // the track's scene image plays its print with its own value; the model keeps this one for a thaw
-    const auto value = c.id == params::ParamId::SeqGenKit ?
-        static_cast<float>(model::kit::resolve(project, project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
-                                                              .tracks[static_cast<std::size_t>(c.scope.track.value())]))
-        : static_cast<float>(*v);
+    auto value = static_cast<float>(*v);
+    if (c.scope.isTrack())
+    {
+        const auto& track = project.scenes[static_cast<std::size_t>(c.scope.scene.value())]
+                                .tracks[static_cast<std::size_t>(c.scope.track.value())];
+        if (engine::scene::frozenImageSets(c.id) && track.isFrozen())
+            return; // the scene image supplies the printed track's value
+        if (c.id == params::ParamId::SeqGenKit)
+            value = static_cast<float>(model::kit::resolve(project, track));
+    }
     if (bridge_.setParam(c.id, c.scope, value))
         ++stats_.params;
     else

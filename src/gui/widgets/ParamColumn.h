@@ -15,6 +15,11 @@
 
 namespace gui
 {
+namespace noir
+{
+class Number;
+}
+
 struct ParamColumnModel
 {
     const ColumnSpec* spec = nullptr; // null = empty column
@@ -49,7 +54,7 @@ public:
     // Whether turning encoder n should change this column.
     bool editable() const noexcept { return model_.spec != nullptr && ! model_.disabled && ! model_.readOnly; }
 
-    static void draw(DrawList&, const UiContext&, int index0, const ParamColumnModel&);
+    static void draw(DrawList&, const UiContext&, int index0, const ParamColumnModel&, noir::Number* = nullptr);
     // Where column index0's M badge is (the right end of its value row): drawn there and tapped there.
     static RectF motionBadge(int index0, const tokens::Palette&) noexcept;
     // The centre x of column index0's readout, the same in every theme: the six are spread toward the first and last
