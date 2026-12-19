@@ -237,7 +237,7 @@ TEST_CASE("Frame area: EXPORT SCENE writes Scenes/<name>.scn, IMPORT SCENE lists
     dc.autosave = false;
     app::Document doc(dc);
     (void) doc.start(0);
-    app::SampleHost samples(base::threads::ThreadMap {}, dir / "Samples", [&] { return doc.bundle(); });
+    app::SampleHost samples(base::threads::ThreadMap {}, dir, [&] { return doc.bundle(); });
     app::AppContext context;
     context.bus = &doc.bus();
     context.document = &doc;
