@@ -4,6 +4,7 @@
 // b = channel 1–16) over the model's MIDI OUT channel mapping (one undo step). Also the per-track session values the
 // screens bind that have no catalogue row: PLAYBACK's GRID SNAP ("playback.gridSnap", v1 kept it unsaved too) and the
 // wave screens' ZERO SNAP ("wave.zeroSnap", one switch for every track and screen, ON at start, not saved).
+#include "app/EngineHost.h"
 #include "app/SampleHost.h"
 #include "app/views/track/TrackShared.h"
 
@@ -44,8 +45,10 @@ public:
         gridSnap_.label = "GRID SNAP";
         gridSnap_.kind = gui::ColumnSpec::Kind::Bool;
         gridSnap_.format = &formatOffOn;
+        gridSnap_.defaultValue = 0;
         zeroSnap_ = gridSnap_;
         zeroSnap_.label = "ZERO SNAP";
+        zeroSnap_.defaultValue = 1;
     }
     const gui::ColumnSpec* spec(std::string_view key) const override
     {
@@ -88,6 +91,58 @@ struct MiscPart
     gui::popups::MidiChannelsView channels;
     gui::screens::TrackNameView trackName;
     TrackUiKeys keys;
+    engine::notes::LiveNote audition;
+    std::uint32_t auditionPopup = 0;
+    bool releasePending = false;
+
+    void stopAudition()
+    {
+        if (audition.velocity == 0)
+            return;
+        auto off = audition;
+        off.velocity = 0;
+        releasePending = ! sh.ctx.engine->bridge().postNote(off);
+        if (! releasePending)
+            audition = {};
+    }
+
+    bool playAudition(const gui::UiCommand& c)
+    {
+        stopAudition();
+        if (c.c == 0)
+            return true; // a full queue is retried on the next UI frame
+        const auto* state = sh.ctx.state();
+        if (releasePending || state == nullptr || sh.ctx.engine == nullptr || c.a != state->trackScope() ||
+            c.c < 1 || c.c > 127)
+            return false;
+        const auto& track = sh.project().scenes[static_cast<std::size_t>(sh.scene())]
+                                          .tracks[static_cast<std::size_t>(sh.track())];
+        const bool sample = track.type == model::TrackType::Sample;
+        if (! sample && (c.b < 0 || c.b > 127))
+            return false;
+        const engine::notes::LiveNote note {.track = static_cast<std::uint8_t>(sh.track()),
+                                            .velocity = static_cast<std::uint8_t>(c.c),
+                                            .key = static_cast<std::uint8_t>(sample ? 60 : c.b),
+                                            .port = engine::notes::LiveNote::kAuditionPort,
+                                            .auditionScene = static_cast<std::int8_t>(sh.scene()),
+                                            .auditionSemitones = static_cast<std::int8_t>(sample ?
+                                                std::clamp(c.b, -127, 127) : 0)};
+        if (! sh.ctx.engine->bridge().postNote(note))
+            return false;
+        audition = note;
+        auditionPopup = state->popupSerial;
+        return true;
+    }
+
+    void updateAudition()
+    {
+        if (audition.velocity == 0)
+            return;
+        const auto* state = sh.ctx.state();
+        if (releasePending || state == nullptr || state->popupSerial != auditionPopup ||
+            sh.scene() != audition.auditionScene || sh.track() != audition.track)
+            stopAudition();
+    }
 
     const gui::screens::SampleViews* fillSamples()
     {
@@ -150,6 +205,8 @@ void registerTrackMisc(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<MiscPart>(sh);
     r.addValues(&part->keys);
+    r.addCommand("note.audition", [part](const gui::UiCommand& c) { return part->playAudition(c); });
+    r.addFrame([part](double) { part->updateAudition(); });
     r.addView("samples", [part] { return static_cast<const void*>(part->fillSamples()); });
     // TRACK NAME (freesp16): TRACK MENU's name row.
     part->trackName.setName = [p = part.get()](int scene, int track, std::string_view name) {

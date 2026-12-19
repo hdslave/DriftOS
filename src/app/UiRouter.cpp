@@ -88,6 +88,12 @@ void UiRouter::Values::set(std::string_view key, std::uint16_t scope, float valu
         s->set(key, scope, value);
 }
 
+bool UiRouter::Values::reset(std::string_view key, std::uint16_t scope)
+{
+    auto* s = find(key);
+    return s != nullptr && s->reset(key, scope);
+}
+
 bool UiRouter::Values::lockOf(std::string_view key, std::uint16_t scope, int step, float& value) const
 {
     const auto* s = find(key);
