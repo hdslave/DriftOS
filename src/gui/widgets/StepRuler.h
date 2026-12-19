@@ -15,8 +15,6 @@ class StepRuler final : public Widget
 {
 public:
     static constexpr float kX0 = 64, kW = 1152, kBase = 440, kTop = 376;
-    // RETRIGGER SPD values as a fraction of a step (enumerations.md: 1/8, 1/6, 1/4, 1/3, 1/2, 1 step).
-    static constexpr float kRetrigSteps[] = {1.0f / 8, 1.0f / 6, 1.0f / 4, 1.0f / 3, 1.0f / 2, 1.0f};
     // x of a trigger mark of step n (1–16) at `offset48`.
     static constexpr float markX(int n1, int offset48) noexcept
     {

@@ -1,6 +1,7 @@
 #include "params/Params.h"
 #include "params/MasterKey.h"
 
+#include "base/RetriggerRates.h"
 #include "model/LfoLaw.h"
 #include "model/Project.h"
 #include "model/Reflect.h"
@@ -37,7 +38,8 @@ constexpr std::string_view kStretchLabels[] = {"OFF", "RESAMPLE", "MASTER TEMPO"
 constexpr std::string_view kWaveFrameLabels[] = {"AUTO", "256", "512", "1024", "2048", "4096"};
 constexpr double kStretchCcModes = 2.0; // the last TIME STRETCH mode CC 14 reaches (MASTER TEMPO)
 constexpr std::string_view kCurveLabels[] = {"LINEAR", "CURVE"};
-constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16"};
+constexpr double kRetrigCcMax = 5.0; // CC 56's original last value, one step
+constexpr std::string_view kRetrigSpeedLabels[] = {"1/128", "1/96", "1/64", "1/48", "1/32", "1/16", "1/256", "1/192", "1/24"};
 constexpr std::string_view kGenPartLabels[] = {"BODY", "ECHO", "GHOST", "HALF"};
 constexpr std::string_view kGenRateLabels[] = {"1/16", "1/8", "1/4", "1 BAR", "2 BARS", "4 BARS"};
 constexpr std::string_view kGenRouteLabels[] = {"PLAY", "GATE", "ADD"};
@@ -400,6 +402,11 @@ double ParamSpec::clamp(double v) const noexcept
 
 double ParamSpec::step(double v, int detents, bool fine) const noexcept
 {
+    if (id == ParamId::SeqRetriggerSpeed)
+    {
+        const int pos = base::retrig::kPosition[static_cast<int>(clamp(v))];
+        return base::retrig::kByDuration[static_cast<int>(clamp(static_cast<double>(pos) + detents))];
+    }
     return clamp(clamp(v) + static_cast<double>(detents) * (fine ? fineStep : coarseStep));
 }
 
@@ -415,6 +422,8 @@ double ParamSpec::fromMidi(int cc) const noexcept
     const double c = std::clamp(cc, 0, 127);
     if (id == ParamId::LfoSpeed)
         return c;
+    if (id == ParamId::SeqRetriggerSpeed) // Keep existing CC 56 automation on the original six rates.
+        return clamp(c / 127.0 * kRetrigCcMax);
     if (id == ParamId::PlaybackStretch) // CC 14 keeps its three modes (OFF, RESAMPLE, MASTER TEMPO); GRAIN has no CC
         return clamp(c / 127.0 * kStretchCcModes);
     if (has(kBipolar) && minValue < 0 && maxValue > 0)
@@ -428,7 +437,13 @@ int ParamSpec::toMidi(double v) const noexcept
     if (id == ParamId::LfoSpeed)
         return static_cast<int>(std::lround(model::lfo::extendedSpeed(v) ? 0.0 : v));
     double c;
-    if (id == ParamId::PlaybackStretch)
+    if (id == ParamId::SeqRetriggerSpeed)
+    {
+        // As with TIME STRETCH, send the nearest available legacy setting.
+        const double legacy = v == 8 ? 4 : (v > kRetrigCcMax ? 0 : v);
+        c = legacy / kRetrigCcMax * 127;
+    }
+    else if (id == ParamId::PlaybackStretch)
         c = std::min(v, kStretchCcModes) / kStretchCcModes * 127;
     else if (has(kBipolar) && minValue < 0 && maxValue > 0)
         c = v >= 0 ? 64 + v / maxValue * 63 : 64 - v / minValue * 64;

@@ -7,6 +7,7 @@
 // MIDI + DRUM MAP), I5 (bank/program 0 = off), I6 (ranges; one bad channel resetting all 16), I7 (older StepData).
 #pragma once
 
+#include "base/RetriggerRates.h"
 #include "model/Project.h"
 #include "services/interop/sp16/MigrationReport.h"
 #include "services/interop/sp16/StockIR.h"
@@ -33,7 +34,7 @@ inline constexpr int kStockOffsetImporterVersion = 13;
 // PATTERN QUANTIZE as packed hi/lo ratios of a beat. Earlier importers read SWING as this app's unit and the ratios as
 // fractions of a whole note, as earlier releases' exports wrote them (StockTransportLayout::Legacy).
 inline constexpr int kStockTransportImporterVersion = 14;
-inline constexpr int kImporterVersion = kStockTransportImporterVersion;
+inline constexpr int kImporterVersion = 15; // all nine stock retrigger rates on tracks and steps
 
 // One stock sample URL ("$Int0/%Smp/Kicks/k1.wav") → the pool entry, or nullopt when the file cannot be found (the
 // track keeps a reference marked missing: id "sp16:<url>"). Called once per distinct URL; what it guessed (a path
@@ -55,6 +56,7 @@ struct StockProjectLayout
     StockMixerLockLayout mixer = StockMixerLockLayout::Stock;
     StockOffsetLayout offsets = StockOffsetLayout::Stock;
     StockTransportLayout transport = StockTransportLayout::Stock;
+    bool legacyRetrig = false; // six rates, only to verify older project sidecars
 };
 
 struct ImportOptions
@@ -87,14 +89,14 @@ enum class LockCodec : std::uint8_t
     Fx,             // value22 / 2^21−1, 0–1
     QuarterSteps,   // value22 / 4 steps (MIDI LENGTH, as MidiNoteData.length)
     Offset,         // 1/48 step, as the unit and the native model count it
-    RetrigSpeed,    // stock 0–8 rate → native 0–5 rate
+    RetrigSpeed,    // stock 0–8 rate → native index
     MidiVelocity,   // MIDI VELOCITY lock, 0 (OFF) to 127
 };
 
 // Stock rates: 1/16, 1/12, 1/8, 1/6, 1/4, 1/3, 1/2, 2/3 and 1 step.
-// Native rates: 1/8, 1/6, 1/4, 1/3, 1/2 and 1 step.
-inline constexpr int kRetrigFromStock[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
-inline constexpr int kRetrigToStock[] = {2, 3, 4, 5, 6, 8};
+inline constexpr auto& kRetrigFromStock = base::retrig::kByDuration;
+inline constexpr auto& kRetrigToStock = base::retrig::kPosition;
+inline constexpr int kLegacyRetrigFromStock[] = {0, 0, 0, 1, 2, 3, 4, 4, 5};
 
 struct LockRule
 {

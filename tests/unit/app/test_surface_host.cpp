@@ -1050,6 +1050,28 @@ TEST_CASE("surface in the app: SEQUENCE selects overlapping taps and holds steps
     CHECK(values.get(count, 0) == 2); // locking did not select either step as a target
 }
 
+TEST_CASE("surface in the app: SEQUENCE turns through stock retrigger intervals on tracks and steps", "[retrig]")
+{
+    Rig r;
+    REQUIRE(r.gui.shell().open("track.sequence"));
+    auto& values = r.gui.shell().values();
+    constexpr std::string_view speed = "seq.retriggerSpeed";
+    r.ev(Kind::Turn, Control::Knob3, -4); // 1/4 step to 1/16 step
+    CHECK(values.get(speed, 0) == 6);
+    r.tap(Control::Step2);
+    r.ev(Kind::Turn, Control::Knob3, 1); // 1/12 step on the target
+    float value = 0;
+    REQUIRE(values.lockOf(speed, 0, 2, value));
+    CHECK(value == 7);
+    r.tap(Control::Step2);
+    r.ev(Kind::Press, Control::Step2);
+    r.ev(Kind::Turn, Control::Knob3, 6); // 2/3 step, from the held lock
+    r.ev(Kind::Release, Control::Step2, 0);
+    REQUIRE(values.lockOf(speed, 0, 2, value));
+    CHECK(value == 8);
+    CHECK(values.get(speed, 0) == 6);
+}
+
 TEST_CASE("surface in the app: SEQUENCE's SHIFT page turns PROBABILITY: the track's, a target's, a held step's",
           "[chance]")
 {

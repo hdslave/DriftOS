@@ -437,6 +437,7 @@ Result<Bytes> makeProjectSidecar(const model::Project& project, const Node& stoc
     value.set("grainWave", cbor::Value(true));
     value.set("plateReverb", cbor::Value(true));
     value.set("loopVelocity", cbor::Value(true));
+    value.set("allRetrigRates", cbor::Value(true));
     if (layout.lfo == StockLfoLayout::Stock)
         value.set("stockLfoLayout", cbor::Value(true));
     if (layout.sequencer == StockSequencerLayout::Stock)
@@ -499,7 +500,9 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     };
     // Some writers already followed LOOP before they marked that convention. Try the current reading first.
     // The older default is only for checking an unmarked file's hash, never for playback.
-    auto read = importTree(stock, {.layout = layout});
+    auto verification = layout;
+    verification.legacyRetrig = ! flag("allRetrigRates");
+    auto read = importTree(stock, {.layout = verification});
     if (! read)
         return read.error();
     auto fingerprint = stockFingerprint(stock, *read.value().project);
@@ -509,7 +512,7 @@ Result<StockProjectLayout> restoreSettings(std::span<const std::byte> bytes, con
     {
         if (! decoded->find("loopVelocity"))
         {
-            read = importTree(stock, {.layout = layout, .legacyLoopVelocity = true});
+            read = importTree(stock, {.layout = verification, .legacyLoopVelocity = true});
             if (! read)
                 return read.error();
             fingerprint = stockFingerprint(stock, *read->project);

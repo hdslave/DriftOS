@@ -1,4 +1,5 @@
 #include "gui/widgets/StepRuler.h"
+#include "base/RetriggerRates.h"
 
 #include <algorithm>
 
@@ -49,8 +50,7 @@ void StepRuler::draw(DrawList& dl, const UiContext& ctx, const StepGridModel& m)
             dl.stroke(mark, m.colour, 1);
         else
             dl.fill(mark, c.kind == StepKind::Full ? m.colour : theme::withOpacity(m.colour, 0.5f));
-        const float spacing = StepGrid::kPitch *
-                              kRetrigSteps[std::clamp(c.retrigSpeed, 0, static_cast<int>(std::size(kRetrigSteps)) - 1)];
+        const float spacing = StepGrid::kPitch / static_cast<float>(base::retrig::divisor(c.retrigSpeed));
         const int repeats =
             c.kind == StepKind::Param ? 1 : std::clamp(c.retrigCount, 1, kStepsPerBar); // RETRIGGER CNT 1–16
         float last = x;

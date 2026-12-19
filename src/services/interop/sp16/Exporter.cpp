@@ -332,11 +332,12 @@ void trackToIr(Ctx& c, const model::Track& in, const model::Track* baseline, ir:
     auto& sq = out.seq ? *out.seq : out.seq.emplace();
     sq.retriggerCount = in.seq.retriggerCount;
     {
-        constexpr int kDenominators[] = {8, 6, 4, 3, 2, 1};
-        const int idx = std::clamp(in.seq.retriggerSpeed, 0, 5);
+        const int idx = std::clamp(in.seq.retriggerSpeed, 0, base::retrig::kCount - 1);
+        const auto rate = base::retrig::rate(idx);
         const auto o = orig.seq && orig.seq->retriggerSpeed ? asInt(*orig.seq->retriggerSpeed) : std::nullopt;
-        sq.retriggerSpeed = o && *o >= 0 && *o <= 5 ? Var::ofInt(idx)
-                                                    : Var::ofInt(static_cast<std::int32_t>(packed(1, kDenominators[idx])));
+        sq.retriggerSpeed = o && *o >= 0 && *o <= 5 && idx <= 5
+                                ? Var::ofInt(idx)
+                                : Var::ofInt(static_cast<std::int32_t>(packed(rate.numerator, rate.denominator)));
     }
     // 1/48 step, as the unit counts it. An OFF SET that still holds an earlier import's halved reading keeps the
     // original's value, odd ones included (as the exporters before 13 kept it).
@@ -668,7 +669,7 @@ Var patternSteps(const model::Pattern& in, const model::Pattern* baseline, const
                     }
                     case LockCodec::RetrigSpeed:
                     {
-                        const int rate = std::clamp(static_cast<int>(std::lround(v)), 0, 5);
+                        const int rate = std::clamp(static_cast<int>(std::lround(v)), 0, base::retrig::kCount - 1);
                         if (w.empty || w.value22 < 0 || w.value22 > 8 || kRetrigFromStock[w.value22] != rate)
                             setWord(w, kRetrigToStock[rate], tally);
                         break;

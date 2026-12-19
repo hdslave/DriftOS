@@ -70,6 +70,7 @@
 #include "engine/scene/SceneImage.h"
 #include "engine/mix/TrackSlot.h"
 #include "engine/seq/PatternData.h"
+#include "engine/seq/Retrigger.h"
 #include "engine/voice/wave/WaveTable.h"
 #include "engine/mix/MasterMeter.h"
 #include "engine/mix/Ramps.h"
@@ -93,6 +94,31 @@
 
 using engine::Engine;
 using params::ParamId;
+
+// A dense synthetic burst across all stock rates, including the 2/3-step interval.
+BENCH(stock_retrigger_rates, 30000)
+{
+    struct Sink
+    {
+        bool push(const engine::notes::NoteEvent& e) noexcept
+        {
+            bench::doNotOptimize(e.frame);
+            return true;
+        }
+        std::int32_t newNoteId() noexcept { return 1; }
+        void scheduleOff(int, std::int32_t, std::int64_t, bool) noexcept {}
+    } sink;
+    auto scheduler = std::make_unique<engine::seq::RetriggerScheduler>();
+    state.run([&] {
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto index = static_cast<std::uint8_t>(t % engine::seq::kRetrigSpeeds);
+            scheduler->onStep(t, 0, 100, {16, index}, 32.0);
+        }
+        bench::doNotOptimize(scheduler->emitBlock(sink));
+        scheduler->endBlock();
+    });
+}
 
 BENCH(stock_sample_onsets, 120000)
 {
