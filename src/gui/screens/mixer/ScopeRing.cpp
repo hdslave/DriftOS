@@ -27,7 +27,7 @@ void ScopeRing::setup(const Inks& inks, float scale)
     if (scale == scale_ && inks == inks_)
         return;
     if (scale != scale_)
-        glow_.resize(static_cast<int>(std::lround(kSide * scale)));
+        glow_.resize(static_cast<int>(std::lround(kSide * scale)), true);
     scale_ = scale;
     inks_ = inks;
     const int side = glow_.side();
@@ -40,9 +40,8 @@ void ScopeRing::setup(const Inks& inks, float scale)
             const float axis = std::min(std::abs(dx), std::abs(dy)), circle = std::sqrt(dx * dx + dy * dy) - radius;
             const float grid = std::max({0.55f * cover(out - (c - 0.5f)), 0.45f * cover(axis), 0.45f * cover(circle)});
             glow_.ground(x, y) = blendedPixel(inks_.face | 0xFF000000u, inks_.grid, part(grid));
-            glow_.ink(x, y) = inks_.beam | 0xFF000000u;
         }
-    glow_.settle(inks_.light);
+    glow_.settle(inks_.light, inks_.face | 0xFF000000u, inks_.beam | 0xFF000000u);
 }
 
 ScopeRing::Peaks ScopeRing::take(const ScopeView& v) noexcept

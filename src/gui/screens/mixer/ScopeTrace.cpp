@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace gui::screens
 {
@@ -25,7 +26,10 @@ struct Reader
     float between(double at) const noexcept
     {
         const int n = floored(at);
-        const auto t = static_cast<float>(at - n);
+        return between(n, static_cast<float>(at - n));
+    }
+    float between(int n, float t) const noexcept
+    {
         const bool inside = n - 1 >= -have && n + 2 < 0;
         const float a = inside ? known(n - 1) : (*this)[n - 1], b = inside ? known(n) : (*this)[n];
         const float c = inside ? known(n + 1) : (*this)[n + 1], d = inside ? known(n + 2) : (*this)[n + 2];
@@ -62,13 +66,10 @@ void ScopeTrace::step(const ScopeView& v, const Ask& ask)
         roll(v, ask);
     else
     {
+        peak_ = 0.0f;
         perColumn_ = 0.0; // a later roll starts over
         stand(v, ask);
     }
-    peak_ = 0.0f;
-    for (int t = 0; t < ScopeView::kTraces; ++t)
-        for (int c = begin_; c < columns_; ++c)
-            peak_ = std::max({peak_, at(t, c).high, -at(t, c).low});
 }
 
 void ScopeTrace::roll(const ScopeView& v, const Ask& ask)
@@ -90,14 +91,37 @@ void ScopeTrace::roll(const ScopeView& v, const Ask& ask)
         const auto oldest = static_cast<double>(v.total) - samplesHeld(v);
         rolledFrom_ = static_cast<std::int64_t>(std::ceil(oldest / per));
         rolledTo_ = rolledFrom_ - 1;
+        peak_ = 0.0f;
+        peakColumn_ = -1;
     }
     rolledFrom_ = std::max(rolledFrom_, left);
     const auto size = static_cast<std::int64_t>(rollSize_);
     const auto place = [size](std::int64_t k) { return static_cast<std::size_t>((k % size + size) % size); };
-    for (auto k = std::max(rolledTo_ + 1, rolledFrom_); k <= last; ++k)
+    const auto start = std::max(rolledTo_ + 1, rolledFrom_);
+    // A retained peak is still the maximum of the retained columns. Rescan only when it scrolls out.
+    const auto consider = [this](const Column& c, std::int64_t k) {
+        if (c.high >= peak_ || -c.low >= peak_)
+        {
+            peak_ = std::max({peak_, c.high, -c.low});
+            peakColumn_ = k;
+        }
+    };
+    if (peakColumn_ < rolledFrom_)
+    {
+        peak_ = 0.0f;
+        auto slot = place(rolledFrom_);
+        for (auto k = rolledFrom_; k < start; ++k)
+        {
+            for (const auto& line : lines_)
+                consider(line[slot], k);
+            if (++slot == rollSize_)
+                slot = 0;
+        }
+    }
+    auto slot = place(start);
+    for (auto k = start; k <= last; ++k)
     {
         const int a = edge(k), b = edge(k + 1);
-        const auto at = place(k);
         for (int t = 0; t < ScopeView::kTraces; ++t)
         {
             const auto x = readerOf(v, t);
@@ -108,8 +132,12 @@ void ScopeTrace::roll(const ScopeView& v, const Ask& ask)
                 low = s < low ? s : low;
                 high = s > high ? s : high;
             }
-            lines_[static_cast<std::size_t>(t)][at] = {x[a], x[b], low, high};
+            auto& column = lines_[static_cast<std::size_t>(t)][slot];
+            column = {x[a], x[b], low, high};
+            consider(column, k);
         }
+        if (++slot == rollSize_)
+            slot = 0;
     }
     rolledTo_ = std::max(rolledTo_, last);
     begin_ = static_cast<int>(std::clamp<std::int64_t>(rolledFrom_ - left, 0, columns_));
@@ -132,7 +160,7 @@ double ScopeTrace::findTrigger(const ScopeView& v, double latest, double frames)
         return 0.0;
     const float below = -0.08f * most; // it has to have been this far under zero since the last one
     rises_.clear();
-    float nearest = 0.0f;
+    double newest = 0.0;
     bool armed = false;
     const double step = frames / kMarks;
     for (int n = from; n <= to; ++n)
@@ -148,14 +176,33 @@ double ScopeTrace::findTrigger(const ScopeView& v, double latest, double frames)
         const double at = n - 1 + static_cast<double>(-before / (s - before));
         if (at > latest)
             break;
+        newest = at;
+        if (marked_)
+            rises_.emplace_back(at, 0.0f);
+    }
+    if (! marked_ || rises_.empty())
+        return newest;
+
+    // Every error term is nonnegative. A partial sum above the best tolerance can never win, even
+    // if a later candidate tightens it. Start at the newest, which wins all ties.
+    const auto tolerance = [this](float error) { return error * 1.05f + 0.02f * markSize_ + 1e-6f; };
+    float enough = std::numeric_limits<float>::infinity();
+    for (auto it = rises_.rbegin(); it != rises_.rend(); ++it)
+    {
+        const double left = it->first - lead;
         float error = 0.0f;
-        for (int m = 0; marked_ && m < kMarks; ++m)
-            error += std::abs(x.between(at - lead + (m + 0.5) * step) - marks_[static_cast<std::size_t>(m)]);
-        nearest = rises_.empty() ? error : std::min(nearest, error);
-        rises_.emplace_back(at, error);
+        for (int m = 0; m < kMarks; ++m)
+        {
+            error += std::abs(x.between(left + (m + 0.5) * step) - marks_[static_cast<std::size_t>(m)]);
+            if (error > enough)
+                break;
+        }
+        it->second = error;
+        if (it == rises_.rbegin() && error <= tolerance(0.0f))
+            return newest;
+        enough = std::min(enough, tolerance(error));
     }
     // The newest of those as near as the nearest.
-    const float enough = nearest * 1.05f + 0.02f * markSize_ + 1e-6f;
     for (auto it = rises_.rbegin(); it != rises_.rend(); ++it)
         if (it->second <= enough)
             return it->first;
@@ -182,26 +229,33 @@ void ScopeTrace::stand(const ScopeView& v, const Ask& ask)
         }
     const double left = at_ - lead;
     begin_ = std::clamp(static_cast<int>(std::ceil((-samplesHeld(v) - left) / per)), 0, columns_);
-    for (int t = 0; t < ScopeView::kTraces; ++t)
+    // Both traces use exactly the same sub-sample position and column boundaries.
+    static_assert(ScopeView::kTraces == 2);
+    const Reader readers[] {readerOf(v, 0), readerOf(v, 1)};
+    const double start = left + begin_ * per;
+    float from[] {readers[0].between(start), readers[1].between(start)};
+    int next = floored(start) + 1;
+    for (int c = begin_; c < columns_; ++c)
     {
-        const auto x = readerOf(v, t);
-        auto& line = lines_[static_cast<std::size_t>(t)];
-        float from = x.between(left + begin_ * per);
-        int next = floored(left + begin_ * per) + 1; // the first sample after the column's edge
-        for (int c = begin_; c < columns_; ++c)
+        const double b = left + (c + 1) * per;
+        const int n = floored(b), until = n + (n < b ? 1 : 0);
+        const auto fraction = static_cast<float>(b - n);
+        for (std::size_t t = 0; t < ScopeView::kTraces; ++t)
         {
-            const double b = left + (c + 1) * per;
-            const float to = x.between(b);
-            Column k {from, to, std::min(from, to), std::max(from, to)};
-            for (const int until = floored(b) + (floored(b) < b ? 1 : 0); next < until; ++next)
+            const auto& x = readers[t];
+            const float to = x.between(n, fraction);
+            Column k {from[t], to, std::min(from[t], to), std::max(from[t], to)};
+            for (int i = next; i < until; ++i)
             {
-                const float s = x[next];
+                const float s = x[i];
                 k.low = std::min(k.low, s);
                 k.high = std::max(k.high, s);
             }
-            line[static_cast<std::size_t>(c)] = k;
-            from = to;
+            lines_[t][static_cast<std::size_t>(c)] = k;
+            peak_ = std::max({peak_, k.high, -k.low});
+            from[t] = to;
         }
+        next = std::max(next, until);
     }
     at_ += static_cast<double>(v.total);
     marked_ = trace >= 0;

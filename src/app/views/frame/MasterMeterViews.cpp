@@ -187,10 +187,10 @@ struct MeterPart
         }
         const auto f = ctx.engine->feed();
         const auto& m = f.meter;
-        last = m;
         follow(m);
         fill(m);
         fill(m, m.image);
+        last = m;
     }
 
     // The stereo image's points as they arrive; those left from before the page opened are dropped.
@@ -261,16 +261,22 @@ struct MeterPart
             auto& tap = view.taps[static_cast<std::size_t>(t)];
             for (int c = 0; c < 2; ++c)
             {
-                tap.peakDb[c] = db(m.peak[t][c]);
-                tap.holdDb[c] = db(m.hold[t][c]);
-                tap.rmsDb[c] = db(m.rms[t][c]);
-                tap.maxDb[c] = db(m.max[t][c]);
+                // Held levels and program maxima often stay put for many frames. Reuse the exact conversion.
+                if (m.peak[t][c] != last.peak[t][c])
+                    tap.peakDb[c] = db(m.peak[t][c]);
+                if (m.hold[t][c] != last.hold[t][c])
+                    tap.holdDb[c] = db(m.hold[t][c]);
+                if (m.rms[t][c] != last.rms[t][c])
+                    tap.rmsDb[c] = db(m.rms[t][c]);
+                if (m.max[t][c] != last.max[t][c])
+                    tap.maxDb[c] = db(m.max[t][c]);
                 tap.clip[c] = (m.clip >> (2 * t + c) & 1u) != 0;
             }
         }
         view.truePeakDb[0] = db(m.truePeak[0]);
         view.truePeakDb[1] = db(m.truePeak[1]);
-        view.truePeakMaxDb = db(m.truePeakMax);
+        if (m.truePeakMax != last.truePeakMax)
+            view.truePeakMaxDb = db(m.truePeakMax);
         view.overs = m.overs;
         view.correlation = m.correlation;
         view.correlationValid = m.correlationValid;

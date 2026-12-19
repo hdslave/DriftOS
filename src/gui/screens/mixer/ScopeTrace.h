@@ -69,7 +69,7 @@ private:
     double at_ = 0.0;
     // Rolling: column k of the signal holds the samples [k · perColumn, (k + 1) · perColumn] and lies at k % rollSize_.
     std::size_t rollSize_ = 1, rollHead_ = 0;
-    std::int64_t rolledFrom_ = 0, rolledTo_ = -1; // the columns worked out
+    std::int64_t rolledFrom_ = 0, rolledTo_ = -1, peakColumn_ = -1; // the columns worked out
     double perColumn_ = 0.0;
     std::uint64_t take_ = ~0ull; // the first sample of the take they are of
     // Standing: the last picture's trigger trace.
