@@ -662,6 +662,8 @@ TEST_CASE("snapshot.oscilloscope: the page in every skin, in every view, and emp
             s.view.traces[1].track = 11;
             s.view.traces[0].side = s.view.traces[1].side = ScopeView::Side::Sum;
             REQUIRE(rig.shell->open("mixer.scope"));
+            rig.values.set("meter.scope1", 0, 3.0f); // TRACK 2
+            rig.values.set("meter.scope2", 0, 13.0f); // TRACK 11; this menu starts with OFF
             rig.values.set("meter.scopeView", 0, static_cast<float>(mode));
             rig.values.set("meter.scopeTime", 0, mode == 1 ? 6.0f : 3.0f);
             s.view.sumValid = s.view.offsetValid = true;
@@ -675,6 +677,7 @@ TEST_CASE("snapshot.oscilloscope: the page in every skin, in every view, and emp
                 s.a = sine(55.0, 0.5, 0.0);
                 s.b = [=](double n) { return 0.2f * (sine(55.0, 1.0, 75.0)(n) + sine(110.0, 0.12, 0.0)(n)); };
                 s.view.phaseDegrees = 75.0f;
+                s.view.offsetMs = 1000.0f * 75.0f / (360.0f * 55.0f);
             }
             for (int f = 0; f < 90; ++f)
             {
