@@ -5,6 +5,7 @@
 #include "dsp/SampleBuffer.h"
 #include "engine/Engine.h"
 #include "engine/bridge/EngineBridge.h"
+#include "model/InputCodes.h"
 
 #include <catch_amalgamated.hpp>
 
@@ -322,29 +323,41 @@ TEST_CASE("engine: PREVIEW MONITOR HEADPHONES: the headphones go silent when the
     dsp::freeSampleBuffer(buf);
 }
 
-TEST_CASE("engine: the live sampling controls reach the LiveSampler through the bridge", "[engine][live]")
+TEST_CASE("engine: the live sampling controls reach the LiveSamplers through the bridge, a lane a track",
+          "[engine][live]")
 {
     auto e = std::make_unique<Engine>();
     e->prepare(engine::EngineConfig {});
     auto bridge = std::make_unique<engine::bridge::EngineBridge>(*e);
     using engine::bridge::ControlId;
     REQUIRE(bridge->control(ControlId::LiveMode, 0, true));
+    REQUIRE(bridge->control(ControlId::LiveInput, static_cast<float>(model::input::kCodeLineR), false, 2));
     REQUIRE(bridge->control(ControlId::LiveArm, 0, false, 0, 2));
+    REQUIRE(bridge->control(ControlId::LiveArm, 0, false, 0, 5));
     run(*e, 1);
-    CHECK(e->sampling().live().mode());
-    CHECK(e->sampling().live().state() == base::capture::LiveState::Armed);
-    REQUIRE(bridge->control(ControlId::LiveDisarm, 0));
+    const auto& two = e->sampling().lane(2);
+    const auto& five = e->sampling().lane(5);
+    CHECK(two.mode());
+    CHECK(two.input() == model::input::kCodeLineR);
+    CHECK(two.state() == base::capture::LiveState::Armed);
+    CHECK(five.state() == base::capture::LiveState::Armed);
+    REQUIRE(bridge->control(ControlId::LiveDisarm, 0, false, 2)); // track 2's alone
     run(*e, 1);
-    CHECK(e->sampling().live().state() == base::capture::LiveState::Idle);
+    CHECK(two.state() == base::capture::LiveState::Idle);
+    CHECK(five.state() == base::capture::LiveState::Armed);
+    REQUIRE(bridge->control(ControlId::LiveDisarm, 0, true)); // flag: every track's
+    run(*e, 1);
+    CHECK(five.state() == base::capture::LiveState::Idle);
     REQUIRE(bridge->control(ControlId::LiveRetro, 0, true));
     run(*e, 1);
-    CHECK(e->sampling().live().retro());
+    CHECK(two.retro());
+    CHECK(five.retro());
     REQUIRE(bridge->control(ControlId::LiveRetro, 0, false));
     run(*e, 1);
-    CHECK_FALSE(e->sampling().live().retro());
+    CHECK_FALSE(two.retro());
     REQUIRE(bridge->control(ControlId::LiveMode, 0, false));
     run(*e, 1);
-    CHECK_FALSE(e->sampling().live().mode());
+    CHECK_FALSE(two.mode());
 }
 
 TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLAY (FIRST PRESS CUTS LOOPS); off, it "
@@ -363,7 +376,7 @@ TEST_CASE("engine: the first STOP restarts a LOOP AFTER REC take at the next PLA
     auto* hub = new base::capture::CaptureHub();
     REQUIRE(hub->ring.allocate(10 * 48000));
     e->sampling().install(hub);
-    auto& live = e->sampling().live();
+    auto& live = e->sampling().lane(6);
     // Runs blocks until the take is in `s` (at most ~10 s of blocks).
     auto runUntil = [&](LiveState s)
     {

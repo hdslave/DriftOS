@@ -922,6 +922,34 @@ TEST_CASE("a screen without TRACK mode: the fast path's pads sound there, once, 
     r.ev(Kind::Release, Control::Pad5, 0, hal::kSourcePanel);
 }
 
+TEST_CASE("pads: LIVE SAMPLING sees a pad only while it is a track's (PLAY, TRACK), not in MUTE, SLICE or SCALE",
+          "[live]")
+{
+    Rig r;
+    r.shell.capture = surface::kCaptureRec | surface::kShareTrackPads;
+    const auto pads = [&] {
+        int n = 0;
+        for (const auto& e : r.shell.forwarded)
+            n += hal::isPad(e.control) ? 1 : 0;
+        r.shell.forwarded.clear();
+        return n;
+    };
+    r.tap(Control::Pad3); // PLAY: the screen sees the press and the release, and the pad still sounds
+    CHECK(pads() == 2);
+    CHECK(padEvents(r) > 0);
+    for (const auto mode : {Control::PadModeMute, Control::PadModeSlice, Control::PadModeScale})
+    {
+        CAPTURE(static_cast<int>(mode));
+        r.tap(mode);
+        r.shell.forwarded.clear();
+        r.tap(Control::Pad3);
+        CHECK(pads() == 0);
+        r.tap(mode); // off: PLAY again
+    }
+    r.tap(Control::Pad3);
+    CHECK(pads() == 2);
+}
+
 TEST_CASE("direct pads: TRACK held silences the fast path's pads; its release lets them sound", "[track-select]")
 {
     Rig r;

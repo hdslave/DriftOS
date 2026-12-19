@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -186,6 +187,66 @@ TEST_CASE("lib.pool: the same file on every track is resident once and installed
     f.workers.drain();
     CHECK(shared);
     CHECK(f.pool.bufferCount() == 1);
+}
+
+TEST_CASE("lib.pool: a stereo sample's channels are overviewed apart on a worker at the first ask; a mono one's are "
+          "not",
+          "[library][pool]")
+{
+    Fixture f;
+    std::vector<SampleHandle> held;
+    for (const int channels : {2, 1})
+    {
+        CAPTURE(channels);
+        const auto file = writeSample(f.samples() / (channels == 2 ? "stereo.wav" : "mono.wav"), 44100, 440, channels);
+        f.pool.request({file, 44100}, [&](base::Result<SampleHandle> r, const LoadInfo&) {
+            REQUIRE(r.ok());
+            held.push_back(std::move(r.value()));
+        });
+        f.workers.drain();
+        REQUIRE_FALSE(held.empty());
+        const auto* b = held.back().get();
+        REQUIRE(b != nullptr);
+        REQUIRE(b->channels == channels);
+        CHECK(f.pool.channelOverview(b, 0) == nullptr); // asked: building (mono: never)
+        CHECK(f.pool.channelOverview(b, 1) == nullptr);
+        f.workers.drain();
+        const auto* l = f.pool.channelOverview(b, 0);
+        const auto* r = f.pool.channelOverview(b, 1);
+        if (channels == 1)
+        {
+            CHECK(l == nullptr);
+            CHECK(r == nullptr);
+            continue;
+        }
+        REQUIRE(l != nullptr);
+        REQUIRE(r != nullptr);
+        CHECK(f.pool.channelOverview(b, 2) == nullptr);
+        // Each is its own channel's, at full scale: the finest bins' peaks are that channel's samples' (L 440 Hz, R
+        // 880 Hz).
+        for (const auto& [o, c] : {std::pair {l, 0}, std::pair {r, 1}})
+        {
+            CAPTURE(c);
+            REQUIRE_FALSE(o->levels.empty());
+            const auto& fine = o->levels.front();
+            REQUIRE_FALSE(fine.max.empty());
+            const auto per = static_cast<std::int64_t>(fine.framesPerBin);
+            REQUIRE(per > 1);
+            int wrong = 0;
+            for (std::size_t bin = 0; bin < std::min<std::size_t>(fine.max.size(), 32); ++bin)
+            {
+                float lo = 1.0f, hi = -1.0f;
+                for (std::int64_t i = static_cast<std::int64_t>(bin) * per;
+                     i < static_cast<std::int64_t>(bin + 1) * per && i < b->frames; ++i)
+                {
+                    lo = std::min(lo, dsp::sampleAt(*b, c, i));
+                    hi = std::max(hi, dsp::sampleAt(*b, c, i));
+                }
+                wrong += std::abs(fine.max[bin] - hi) > 1e-4f || std::abs(fine.min[bin] - lo) > 1e-4f ? 1 : 0;
+            }
+            CHECK(wrong == 0);
+        }
+    }
 }
 
 TEST_CASE("lib.pool: requests for one file while it decodes are served by one decode", "[library][pool]")

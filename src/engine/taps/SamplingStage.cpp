@@ -19,7 +19,13 @@ constexpr double kMsPerSecond = 1000.0;
 void SamplingStage::prepare(double sampleRate) noexcept
 {
     sampleRate_ = sampleRate > 0.0 ? sampleRate : base::kEngineRate;
-    live_.prepare(sampleRate_);
+    tempo_.clear();
+    for (int t = 0; t < base::kTracks; ++t)
+    {
+        auto& l = lanes_[static_cast<std::size_t>(t)];
+        l.prepare(sampleRate_);
+        l.bind(t, &liveSeq_, &tempo_);
+    }
     state_ = RecState::Idle;
     start_ = end_ = cap_ = -1;
     stopRequested_ = false;
@@ -31,24 +37,135 @@ void SamplingStage::setSource(int code) noexcept
     takeSentSource();
 }
 
-// Lock SOURCE as soon as RETRO is armed. Forward recording can still change it up to the boundary.
+bool SamplingStage::ringLocked() const noexcept
+{
+    if (busy())
+        return true;
+    for (const auto& l : lanes_)
+        if (l.inFlight())
+            return true;
+    return false;
+}
+
+bool SamplingStage::otherPairInFlight(int code, int except) const noexcept
+{
+    const int pair = model::input::pairOf(code);
+    for (const auto& l : lanes_)
+        if (l.track() != except && l.inFlight() && model::input::pairOf(l.takeInput()) != pair)
+            return true;
+    return false;
+}
+
+Source SamplingStage::ringFor(Source s) const noexcept
+{
+    return liveMode_ ? static_cast<Source>(model::input::pairOf(s)) : s;
+}
+
+// SOURCE is fixed while the ring's is (a take waits, records or overdubs, a live take is armed); in live mode a SOURCE
+// of the ring's pair still moves the monitor (another track's input, LINE IN R beside LINE IN L).
 void SamplingStage::takeSentSource() noexcept
 {
-    const bool retroArmed = live_.state() == LiveState::Armed && live_.retro();
-    if (! busy() && live_.state() != LiveState::Recording && ! live_.capturingOverdub() && ! retroArmed)
+    if (sentSource_ != source_ && (! ringLocked() || (liveMode_ && ! busy() && ringFor(sentSource_) == ringSource_)))
+    {
         source_ = sentSource_;
+        sourceTaken_ = true;
+    }
 }
 
 // Select the tap and mark the first valid history frame together, before computing any latency. Several source
-// messages drained before the same block are one transition. Nothing has been recorded between them.
+// messages drained before the same block are one transition. Nothing has been recorded between them. A SOURCE taken
+// before a REC of the same drain moves the ring too; a take on its way keeps its ring through a LIVE mode change.
 void SamplingStage::selectRingSource() noexcept
 {
     takeSentSource();
-    if (hub_ != nullptr && ringSource_ != source_)
-    {
-        ringSource_ = source_;
+    if (hub_ == nullptr)
+        return;
+    if (sourceTaken_ || ! ringLocked())
+        switchRing(ringFor(source_));
+    sourceTaken_ = false;
+}
+
+void SamplingStage::switchRing(Source want) noexcept
+{
+    if (ringSource_ == want)
+        return;
+    ringSource_ = want;
+    if (hub_ != nullptr)
         hub_->status.changeSource(hub_->ring.head());
+}
+
+// The first take in flight sets the input: SOURCE (the monitor) and the ring take it now, before its boundary.
+void SamplingStage::takeInputOf(const LiveSampler& l) noexcept
+{
+    sentSource_ = source_ = static_cast<Source>(model::input::clampCode(l.input()));
+    switchRing(ringFor(source_));
+}
+
+void SamplingStage::setLiveMode(bool on) noexcept
+{
+    liveMode_ = on;
+    for (auto& l : lanes_)
+        l.setMode(on);
+}
+
+void SamplingStage::setLiveLength(int index) noexcept
+{
+    for (auto& l : lanes_)
+        l.setLengthIndex(index);
+}
+
+void SamplingStage::setLiveLoopAfterRec(bool on) noexcept
+{
+    for (auto& l : lanes_)
+        l.setLoopAfterRec(on);
+}
+
+void SamplingStage::setLiveRetro(bool on) noexcept
+{
+    for (auto& l : lanes_)
+        l.setRetro(on);
+}
+
+void SamplingStage::setLiveInput(int track, int code) noexcept { lane(track).setInput(code); }
+
+void SamplingStage::liveArm(int scene, int track, std::uint32_t id, bool now) noexcept
+{
+    auto& l = lane(track);
+    if (otherPairInFlight(l.input(), l.track()) || (busy() && ringFor(static_cast<Source>(l.input())) != ringSource_))
+    {
+        l.refuseArm(id);
+        return;
     }
+    const bool alone = ! ringLocked();
+    l.arm(scene, track, id, now);
+    if (alone && l.state() == LiveState::Armed)
+        takeInputOf(l);
+}
+
+void SamplingStage::liveDisarm(int track, bool all) noexcept
+{
+    if (! all)
+    {
+        lane(track).disarm();
+        return;
+    }
+    for (auto& l : lanes_)
+        if (l.state() == LiveState::Armed || l.state() == LiveState::Recording)
+            l.disarm();
+}
+
+void SamplingStage::liveNudge(int track, std::int32_t frames) noexcept { lane(track).setNudge(frames); }
+
+void SamplingStage::stopLivePlayback(bool paused) noexcept
+{
+    for (auto& l : lanes_)
+        l.stopPlayback(paused);
+}
+
+bool SamplingStage::liveLooping(int scene, int track) const noexcept
+{
+    const auto& l = lane(track);
+    return l.scene() == scene && l.state() == LiveState::Looping;
 }
 
 void SamplingStage::install(CaptureHub* hub) noexcept
@@ -64,7 +181,9 @@ void SamplingStage::install(CaptureHub* hub) noexcept
         state_ = busy() ? RecState::Cancelled : state_;
         start_ = end_ = cap_ = -1;
         stopRequested_ = false;
-        live_.reset();
+        tempo_.clear();
+        for (auto& l : lanes_)
+            l.reset();
     }
     statusDirty_ = true;
 }
@@ -81,14 +200,18 @@ void SamplingStage::newProject() noexcept
     start_ = end_ = cap_ = -1;
     stopRequested_ = false;
     statusDirty_ = true;
-    live_.reset();
+    for (auto& l : lanes_)
+        l.reset();
 }
 
 void SamplingStage::rec(bool on, int scene, int track) noexcept
 {
     if (on)
     {
-        if (busy() || live_.capturingOverdub())
+        bool overdubbing = false;
+        for (const auto& l : lanes_)
+            overdubbing |= l.capturingOverdub();
+        if (busy() || overdubbing)
             return; // (without a hub the take waits in standby: the services post the hub first, same drain)
         ++seq_;
         takeSentSource();
@@ -115,8 +238,24 @@ void SamplingStage::rec(bool on, int scene, int track) noexcept
 
 void SamplingStage::overdub(bool on, int scene, int track) noexcept
 {
-    if (! on || (! busy() && ! isResample(source_)))
-        live_.setOverdub(on, scene, track);
+    auto& l = lane(track);
+    if (! on)
+    {
+        l.setOverdub(false, scene, track);
+        return;
+    }
+    // Not of RESAMPLE (it would record the playing loop again), one at a time, and from the ring's pair: the ring takes
+    // the track's input when nothing else is in flight.
+    const auto input = static_cast<Source>(model::input::clampCode(l.input()));
+    bool other = false;
+    for (const auto& o : lanes_)
+        other |= &o != &l && o.capturingOverdub();
+    if (busy() || isResample(input) || other || otherPairInFlight(input, track))
+        return;
+    const bool alone = ! ringLocked();
+    l.setOverdub(true, scene, track);
+    if (alone && l.capturingOverdub())
+        takeInputOf(l);
 }
 
 void SamplingStage::drop(int scene, int track) noexcept
@@ -136,6 +275,7 @@ void SamplingStage::publishTake() noexcept
     s.takeStart.store(start_, rx);
     s.takeEnd.store(end_, rx);
     s.takeChannels.store(isMonoSource(takeSource_) ? 1 : 2, rx);
+    s.takeSide.store(model::input::sideOf(takeSource_), rx);
     s.takeTrack.store(takeTrack_, rx);
     s.takeScene.store(takeScene_, rx);
     s.takeBars.store(takeBars_, rx);
@@ -164,24 +304,35 @@ void SamplingStage::schedule(const BlockContext& ctx, const BlockBuffers::Timing
 {
     if (hub_ == nullptr || hub_->ring.capacity() == 0)
         return;
-    if (live_.capturingOverdub() && (timing.scene != live_.scene() || timing.sceneChanged))
-        live_.setOverdub(false, live_.scene(), live_.take().track);
+    for (auto& l : lanes_)
+        if (l.capturingOverdub() && (timing.scene != l.scene() || timing.sceneChanged))
+            l.setOverdub(false, l.scene(), l.track());
     const auto unit = switcher.unit();
     const int steps = switcher.currentLength();
     const auto head = hub_->ring.head();
     selectRingSource();
     const int latency = latencyFor(ringSource_);
+    tempo_.remember(ctx, head, sampleRate_, static_cast<std::int64_t>(kMaxLiveSeconds * sampleRate_));
     const int frame = boundaryFrame(ctx, timing, unit, steps);
     const double boundary = unit == seq::SwitchUnit::Off && ! timing.boundary.has && frame >= 0
                                 ? -1.0 : nextBoundaryPpq(ctx, timing, unit, steps);
+    // A pad's arm while stopped: that track's take starts now (LiveSampler::arm), its length at this tempo.
+    const bool now = frame < 0 && ! ctx.playing && ! timing.preCount;
+    bool startedNow = false;
     // The tempo a take starting at this block's switch, or at the queued one, lasts its bars at (0 = the block's).
     const double here = timing.boundary.has ? timing.boundary.barBpm : 0.0;
     const bool atQueued = ! timing.boundary.has && boundary >= timing.nextSwitchPpq - 1e-9;
     const auto validFrom = std::max(hub_->ring.oldest(), hub_->status.sourceStart.load(rx));
-    const auto rolling = live_.rollingRetro(ctx, head, validFrom);
-    live_.schedule(ctx, frame, head, latency, router, &hub_->status, boundary, here, rolling);
-    live_.publishNext(ctx, boundary, head, latency, &hub_->status, frame,
-                      timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
+    // The grid, REC LENGTH and ring history are shared by all lanes.
+    const auto rolling = lanes_.front().rollingRetro(ctx, head, validFrom);
+    for (auto& l : lanes_)
+    {
+        const bool starts = now && ! l.retro() && l.startsNow();
+        startedNow |= starts;
+        l.schedule(ctx, starts ? 0 : frame, head, latency, router, &hub_->status, starts ? -1.0 : boundary, here, rolling);
+    }
+    lanes_.front().publishNext(ctx, startedNow ? -1.0 : boundary, head, latency, &hub_->status, startedNow ? 0 : frame,
+                          timing.boundary.has ? here : (atQueued ? timing.nextSwitchBarBpm : 0.0), rolling);
     // REC QUANTIZE: the take's boundary in this block (capture() starts it there) and the countdown for the UI.
     gridFrame_ = -1;
     if (state_ == RecState::Standby && takeBeats_ > 0)
@@ -265,6 +416,8 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
 
     if (state_ == RecState::Standby)
     {
+        // A mono SOURCE's channel of the ring (0 L, 1 R; −1 stereo): the threshold listens to it alone.
+        const int mono = isMonoSource(takeSource_) ? model::input::sideOf(takeSource_) : -1;
         std::int64_t start = -1;
         if (takeBeats_ > 0)
         {
@@ -278,7 +431,9 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
             if (ctx.startedThisBlock && ctx.playing)
                 start = head + startFrame + latencyFor(takeSource_);
         }
-        else if (const int f = firstAbove(l, r, kBlockFrames, thresholdGain(takeThreshold_)); f >= 0)
+        else if (const int f = firstAbove(mono == 1 ? r : l, mono == 0 ? l : r, kBlockFrames,
+                                          thresholdGain(takeThreshold_));
+                 f >= 0)
         {
             const auto pre = static_cast<std::int64_t>(preRollMs_ * sampleRate_ / kMsPerSecond + 0.5);
             start = head + f - pre;
@@ -328,7 +483,8 @@ void SamplingStage::capture(const BlockContext& ctx, const BlockBuffers& b, cons
     if (statusDirty_)
         publishTake();
     const int channels = isMonoSource(ringSource_) ? 1 : 2;
-    live_.afterWrite(after, channels, &hub_->status);
+    for (auto& lane : lanes_)
+        lane.afterWrite(after, &hub_->status);
     takeSentSource(); // a deferred change must be available even if the next drain immediately arms RETRO
 
     status.latency.store(latencyFor(ringSource_), rx);

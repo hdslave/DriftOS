@@ -1,9 +1,11 @@
 // The Track area's small views (playback/SampleView.h, popups/MidiChannelsView.h): view "samples" — per track of the
 // current scene the buffer it plays with the pool's overview pyramid (PLAYBACK, SET SLICE, the thumbnails), its
-// length, rate and name — and SELECT CH: view "midi.outChannels" with the command midi.outChannel (a = track 0–15,
-// b = channel 1–16) over the model's MIDI OUT channel mapping (one undo step). Also the per-track session values the
-// screens bind that have no catalogue row: PLAYBACK's GRID SNAP ("playback.gridSnap", v1 kept it unsaved too) and the
-// wave screens' ZERO SNAP ("wave.zeroSnap", one switch for every track and screen, ON at start, not saved).
+// length, rate and name, and for one track asked by samples.channels (a = track + 1, 0 = none: LIVE SAMPLING's
+// waveform) a stereo sample's channels apart (SamplePool::channelOverview, built on a worker) — and SELECT CH: view
+// "midi.outChannels" with the command midi.outChannel (a = track 0–15, b = channel 1–16) over the model's MIDI OUT
+// channel mapping (one undo step). Also the per-track session values the screens bind that have no catalogue row:
+// PLAYBACK's GRID SNAP ("playback.gridSnap", v1 kept it unsaved too).
+// The wave screens share ZERO SNAP ("wave.zeroSnap", ON at start, unsaved).
 #include "app/SampleHost.h"
 #include "app/views/track/TrackShared.h"
 
@@ -84,6 +86,9 @@ struct MiscPart
     gui::screens::SampleViews samples;
     std::array<gui::WaveOverview, base::kTracks> overviews {};
     std::array<std::vector<gui::WaveOverview::Level>, base::kTracks> levels {};
+    int channelsTrack = -1; // samples.channels
+    std::array<gui::WaveOverview, 2> channelViews {};
+    std::array<std::vector<gui::WaveOverview::Level>, 2> channelLevels {};
     std::array<std::string, base::kTracks> names {};
     gui::popups::MidiChannelsView channels;
     gui::screens::TrackNameView trackName;
@@ -100,23 +105,17 @@ struct MiscPart
             const auto* b = sh.buffer(t);
             if (b == nullptr || b->frames <= 0 || sh.ctx.samples == nullptr)
                 continue;
-            const auto& o = sh.ctx.samples->pool().overview(b);
-            auto& lv = levels[i];
-            lv.clear();
-            for (const auto& l : o.levels)
-            {
-                const auto bins = std::min(l.min.size(), l.max.size());
-                lv.push_back({l.min.data(), l.max.data(), static_cast<std::int64_t>(bins),
-                              static_cast<double>(l.framesPerBin), l.power.size() >= bins ? l.power.data() : nullptr});
-            }
-            auto& w = overviews[i];
-            w.levels = lv;
-            w.frames = b->frames;
-            w.data = b->data;
-            w.int16 = b->format == dsp::SampleFormat::Int16;
-            w.int24 = b->format == dsp::SampleFormat::Int24;
-            w.channels = b->channels;
-            v.overview = &w;
+            auto& pool = sh.ctx.samples->pool();
+            adapt(pool.overview(b), *b, -1, levels[i], overviews[i]);
+            v.overview = &overviews[i];
+            if (t == channelsTrack && b->channels == 2)
+                for (int c = 0; c < 2; ++c)
+                    if (const auto* o = pool.channelOverview(b, c))
+                    {
+                        const auto k = static_cast<std::size_t>(c);
+                        adapt(*o, *b, c, channelLevels[k], channelViews[k]);
+                        v.channels[k] = &channelViews[k];
+                    }
             v.frames = b->frames;
             v.sampleRate = b->sampleRate;
             const auto& playback = scene.tracks[i].playback;
@@ -143,6 +142,24 @@ struct MiscPart
         samples.auditionLoop = sh.auditionLoop;
         return &samples;
     }
+    // The widgets' view of a pyramid of b (channel c alone, −1 = every channel).
+    static void adapt(const services::library::Overview& o, const dsp::SampleBuffer& b, int c,
+                      std::vector<gui::WaveOverview::Level>& lv, gui::WaveOverview& w)
+    {
+        lv.clear();
+        for (const auto& l : o.levels)
+        {
+            const auto bins = std::min(l.min.size(), l.max.size());
+            lv.push_back({l.min.data(), l.max.data(), static_cast<std::int64_t>(bins),
+                          static_cast<double>(l.framesPerBin), l.power.size() >= bins ? l.power.data() : nullptr});
+        }
+        w.levels = lv;
+        w.frames = b.frames;
+        w.data = c >= 0 ? b.data + c : b.data;
+        w.int16 = b.format == dsp::SampleFormat::Int16;
+        w.int24 = b.format == dsp::SampleFormat::Int24;
+        w.channels = c >= 0 ? 1 : b.channels;
+    }
 };
 } // namespace
 
@@ -151,6 +168,10 @@ void registerTrackMisc(UiRouter& r, Shared& sh)
     auto part = std::make_shared<MiscPart>(sh);
     r.addValues(&part->keys);
     r.addView("samples", [part] { return static_cast<const void*>(part->fillSamples()); });
+    r.addCommand("samples.channels", [part](const gui::UiCommand& c) {
+        part->channelsTrack = c.a > 0 ? (c.a - 1) & (base::kTracks - 1) : -1;
+        return true;
+    });
     // TRACK NAME (freesp16): TRACK MENU's name row.
     part->trackName.setName = [p = part.get()](int scene, int track, std::string_view name) {
         if (auto c = domain::scenes::renameTrack(p->sh.project(), scene, track, name))

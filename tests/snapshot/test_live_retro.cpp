@@ -2,12 +2,12 @@
 // engine's next boundary (CaptureStatus liveNextAt / liveNextLength: PATTERN QUANTIZE's, not simply the next bar),
 // behind NOW, with a RETRO tag while it is on; off, the take starts there, ahead of NOW, and there is no tag. Its
 // caption and the REC IN countdown follow the same window, 8 BARS included. A RETRO take whose window began before the
-// ring (start < 0) still draws its region, and LAST TAKE shows it; armed while the transport is stopped at the top, the
-// chip says the window ENDS WITH PLAY, paused or counting in it counts down, and the pending take stays put while the
-// ring moves on; counting in, it never says WITH PLAY. Lengths are the engine's bars (BAR up to one, BARS above), a bar
-// is the tempo the screen passes (the view's: a followed source's as the BPM readout shows it). The screen passes the
-// status on to the view. Knob 5's RETRO / OFF in the screen itself is in its reference frame
-// (test_sampling_live.cpp); its SOURCE lock while a RETRO take is armed is in test_source_popup.cpp.
+// ring (start < 0) still draws its region; armed while the transport is stopped at the top, the chip says the window
+// ENDS WITH PLAY, paused or counting in it counts down, and the pending take stays put while the ring moves on;
+// counting in, it never says WITH PLAY. Lengths are the engine's bars (BAR up to one, BARS above), a bar is the tempo
+// the screen passes (the view's: a followed source's as the BPM readout shows it). The screen passes the status on to
+// the view, in its strip under the track tiles. Knob 5's RETRO / OFF in the screen itself is in its reference frame
+// (test_sampling_live.cpp); the SOURCE lock while the track's take is armed is in test_source_popup.cpp.
 #include "snapshot/Fixture.h"
 
 #include "gui/screens/sampling/SamplingView.h"
@@ -346,7 +346,7 @@ TEST_CASE("live retro: LIVE SAMPLING draws the pending take from the capture sta
     struct Seen
     {
         int regions = 0;
-        float x0 = 0, x1 = 0;
+        float x0 = 0, x1 = 0, y0 = 0, y1 = 0;
         std::vector<std::string> texts;
         bool drew(std::string_view t) const { return std::find(texts.begin(), texts.end(), t) != texts.end(); }
     };
@@ -360,31 +360,35 @@ TEST_CASE("live retro: LIVE SAMPLING draws the pending take from the capture sta
                 ++s.regions;
                 s.x0 = c.rect.x;
                 s.x1 = c.rect.x + c.rect.w;
+                s.y0 = c.rect.y;
+                s.y1 = c.rect.y + c.rect.h;
             }
             if (c.op == DrawCmd::Op::Text)
                 s.texts.emplace_back(dl.textOf(c));
         }
         return s;
     };
-    hub.status.liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Idle));
+    hub.status.lane(0).liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Idle));
     hub.status.liveNextAt.store(kHead + 26460); // a beat away at 100 (PATTERN QUANTIZE BEAT), not the next bar
     hub.status.liveNextLength.store(105840);
     hub.status.liveNextBars.store(0.5f); // the engine's figure, whatever the frames come to
     REQUIRE(fx.shell->open("sampling.live"));
     // The view's tempo sizes the bar (not the ring view's own 120).
     const auto first = seen();
-    CHECK(first.drew("0.5 BAR")); // the engine's bars (liveNextBars), not the frames at the view's tempo (1 BAR)
+    CHECK(first.drew("2 BEATS")); // the engine's 0.5 bar (liveNextBars), not the frames at the view's tempo (1 BAR)
     REQUIRE(first.regions == 1);
     CHECK(first.x0 == Catch::Approx(kNowX + kBarPx / 4).margin(0.5));
     CHECK(first.x1 - first.x0 == Catch::Approx(kBarPx).margin(0.5));
-    CHECK_FALSE(first.drew("NUDGE +0 ms")); // no take yet: LAST TAKE is empty
+    // The ring is the strip under the track tiles (y 456 … 632): the region inside it, below the top row's tiles.
+    CHECK(first.y0 >= 456);
+    CHECK(first.y1 <= 632);
     // Following a 60 BPM clock (the view's tempo, as the BPM readout shows it): a bar is 176,400 frames. The region,
     // its distance and the countdown are in those bars (100's would put it 5/3 as far, 5/3 as long).
     sampling.bpm = 60;
     hub.status.liveNextAt.store(kHead + 52920);
     hub.status.liveNextLength.store(176400);
     hub.status.liveNextBars.store(1.0f);
-    hub.status.liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Armed));
+    hub.status.lane(0).liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Armed));
     const auto clock = seen();
     REQUIRE(clock.regions == 1);
     CHECK(clock.x0 == Catch::Approx(kNowX + 0.3f * kBarPx).margin(0.5));
@@ -393,16 +397,11 @@ TEST_CASE("live retro: LIVE SAMPLING draws the pending take from the capture sta
     CHECK(clock.drew("1 BAR"));
     // Recording under a nudge that has since ended: the chip counts the take's own bars (liveBars), half of them done.
     const std::int64_t length = 8 * 171262; // 8 bars at 61.8 BPM
-    hub.status.liveStart.store(kHead - length / 2);
-    hub.status.liveLength.store(length);
-    hub.status.liveBars.store(8.0f);
-    hub.status.liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Recording));
+    hub.status.lane(0).liveStart.store(kHead - length / 2);
+    hub.status.lane(0).liveLength.store(length);
+    hub.status.lane(0).liveBars.store(8.0f);
+    hub.status.lane(0).liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Recording));
     CHECK(seen().drew("\xE2\x97\x8F REC 4.0 / 8 BARS"));
-    // A RETRO take whose window began before the ring: LAST TAKE shows it, with its NUDGE caption.
-    hub.status.liveStart.store(-20000);
-    hub.status.liveLength.store(88200);
-    hub.status.liveState.store(static_cast<std::int32_t>(base::capture::LiveState::Done));
-    CHECK(seen().drew("NUDGE +0 ms"));
 }
 
 TEST_CASE("live retro: a source change clears the old waveform even while stopped", "[gui][sampling]")

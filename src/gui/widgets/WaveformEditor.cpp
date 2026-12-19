@@ -449,9 +449,26 @@ void WaveformEditor::drawEditor(DrawList& dl, const UiContext& ctx, RectF r, con
     const int columns = static_cast<int>(plot.w / 3);
     const double ws = windowStart(m), wl = windowLength(m);
     const std::int64_t in0 = m.slices > 0 ? 0 : m.start, in1 = m.slices > 0 ? m.frames : m.end;
-    drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, p.driftos ? 3.0f : 1.8f, cy,
-                bandH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col, WaveLook::of(ctx, 0.012f));
-    draw::hline(dl, plot.x, plot.right(), cy, p.border);
+    const float width = p.driftos ? 3.0f : 1.8f;
+    if (m.channels[0] != nullptr && m.channels[1] != nullptr) // L over R, each lane half the band
+    {
+        const float laneH = bandH / 2;
+        for (std::size_t c = 0; c < 2; ++c)
+        {
+            const float lcy = bandTop + laneH * (static_cast<float>(c) + 0.5f);
+            drawColumns(dl, *m.channels[c], ws, ws + wl, columns, plot.x, 3, width, lcy,
+                        laneH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col, WaveLook::of(ctx, 0.012f));
+            draw::hline(dl, plot.x, plot.right(), lcy, p.border);
+            dl.text(plot.x + 4, CapMid{lcy - laneH / 2 + 8}, Align::Left, TextStyleId::Caption, p.text3,
+                    c == 0 ? "L" : "R");
+        }
+    }
+    else
+    {
+        drawColumns(dl, *m.overview, ws, ws + wl, columns, plot.x, 3, width, cy,
+                    bandH / 2 * 0.92f * static_cast<float>(m.zoomY), in0, in1, col, WaveLook::of(ctx, 0.012f));
+        draw::hline(dl, plot.x, plot.right(), cy, p.border);
+    }
 
     if (m.slices > 0 && points) // SET SLICE: lines at every slice start, boxes for the AREA's 16
     {

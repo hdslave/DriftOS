@@ -5,7 +5,14 @@
 //              view. Null until the first REC / arm, or RETRO on with LIVE SAMPLING open, allocated the ring.
 //   unsaved    bit t = track t (0-based) of the current scene plays an unsaved take (RECORDED TEMP., SMP-010): the
 //              leave question (UID-784)
-//   liveTrack  the live take's track (0-based), −1 = none; liveUnsaved = it is not saved yet (UNSAVED TAKE, UID-789)
+//   liveTrack  the newest live take's track (0-based; LIVE SAMPLING's header), −1 = none; liveUnsaved = it is not
+//              saved yet (UNSAVED TAKE, UID-789); otherLiveUnsaved = another live take, in any scene, is not
+//   liveTakes  bit t = track t of the current scene holds a live take (one per track: several record at once);
+//              renameTracks / normalizeTracks / overdubTracks / undoLayerTracks = the available take tools
+//   overdubTrack  the track an OVERDUB is armed, recording or mixing on (−1 = none; one at a time): overdubActive =
+//              armed or recording, overdubBuilding = its pass being mixed into the take
+//   liveSources  each track's input for its live takes (live.source; model/InputCodes.h, 3 = RESAMPLE): LIVE
+//              SAMPLING's SOURCE shows its track's
 //   bpm / ppq / playing   the transport (the ring view's bar lines; stopped = frozen); bpm = the tempo the bars run
 //              at: a followed source's as the BPM readout shows it, else the stored tempo
 //   settings   the session values the screens' columns show (sampling.* / live.*: no catalogue row, v1 session
@@ -16,7 +23,6 @@
 
 #include <array>
 #include <cstdint>
-#include <string_view>
 
 namespace gui::screens
 {
@@ -27,14 +33,16 @@ enum SamplingSetting : int
     kSmpLength,       // sampling.length     0 OFF, 1 … 8 BAR
     kSmpQuantize,     // sampling.quantize   0 OFF, 1 / 2 / 4 / 8 / 16 BEATS
     kLiveTrack,       // live.track          0–15
-    kLiveLength,      // live.length         1/4, 1/2, 1, 2, 4, 8 BAR
+    kLiveLength,      // live.length         0 … 7 = 1/4, 1/2, 1, 2, 4, 8, 16, 32 beats, 8 MANUAL (the engine's index)
     kLiveLoopAfterRec, // live.loopAfterRec  0 / 1
     kLiveNudge,       // live.nudge          frames
     kLiveRetro,       // live.retro          0 OFF, 1 ON: REC keeps the window of buffered audio shown on screen
+    kLiveMonitor,     // live.monitor        INPUT MONITOR 0 OFF, 1 ON: the input is heard while LIVE SAMPLING is open
     kSamplingSettings
 };
-// v1's defaults (core/params/catalogue/sampling.cpp, samplingui.cpp).
-inline constexpr std::array<float, kSamplingSettings> kSamplingDefaults = {{0, 0, 0, 0, 0, 2, 0, 0, 0}};
+// v1's defaults (core/params/catalogue/sampling.cpp, samplingui.cpp); LIVE SAMPLING's are the stock unit's: REC LENGTH
+// 4 BEATS, LOOP AFTER REC ON, INPUT MONITOR OFF.
+inline constexpr std::array<float, kSamplingSettings> kSamplingDefaults = {{0, 0, 0, 0, 0, 4, 1, 0, 0, 0}};
 
 // SAMPLING/EDIT's selection: the stretch of the selected track's sample its edits act on, apart from what PLAYBACK
 // plays (as on the stock unit). It is the whole sample when the screen opens, and it is not saved. BAR and BPM describe
@@ -56,10 +64,10 @@ struct SamplingView
     int finishingTrack = -1; // capture complete, awaiting the next frame to build the take
     int liveTrack = -1;
     bool liveUnsaved = false, otherLiveUnsaved = false; // another live take, in any scene
-    std::string_view liveName {};
-    bool liveCanRename = false;
-    bool liveCanNormalize = false;
-    bool liveCanOverdub = false, overdubActive = false, overdubBuilding = false, liveCanUndoLayer = false;
+    std::uint32_t liveTakes = 0, renameTracks = 0, normalizeTracks = 0, overdubTracks = 0, undoLayerTracks = 0;
+    int overdubTrack = -1;
+    bool overdubActive = false, overdubBuilding = false;
+    std::array<std::uint8_t, 16> liveSources {};
     double bpm = 120, ppq = 0;
     bool playing = false;
     std::array<float, kSamplingSettings> settings = kSamplingDefaults;

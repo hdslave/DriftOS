@@ -38,7 +38,7 @@ struct ScreenCapture
 };
 constexpr ScreenCapture kCaptures[] = {
     {"sampling.edit", surface::kCaptureRec | surface::kNoTrackMode}, // REC records; the pads play, as anywhere
-    {"sampling.live", surface::kCaptureRec},
+    {"sampling.live", surface::kCaptureRec | surface::kShareTrackPads}, // a track pad arms its empty track, still plays
     {"track.sequence", surface::kCaptureSteps},                       // its step editor
     {"track.chords", surface::kCaptureSteps},
     {"sceneManager", surface::kSharePads},                             // the track tab follows the pads

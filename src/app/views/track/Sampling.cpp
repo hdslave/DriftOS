@@ -4,12 +4,19 @@
 // ControlIds, and watches the hub's status once per frame: a finished take (sampling: Done; live: the status's
 // FinishedTake records, noted the frame they appear and built once the ring holds the trailing beat, so REC again in
 // that beat cannot lose one) is copied out of the ring, written to <library>/Recordings/ as a 16-bit WAV, decoded onto
-// its track and assigned through domain/SampleEdits (one undo step). A live take is then reported to the LiveSampler
-// (LiveTakeReady) so LOOP AFTER REC starts at the next boundary.
+// its track and assigned through domain/SampleEdits (one undo step). A live take is named as the stock unit names it
+// (bpm<tempo>_<n>beat_<k>, liveName) and then reported to the LiveSampler (LiveTakeReady) so LOOP AFTER REC starts at
+// the next boundary. The input monitor is on while SAMPLING/EDIT is open, or LIVE SAMPLING with INPUT MONITOR ON.
+//
+// LIVE SAMPLING is per track, as the engine's lanes (SamplingStage): each track has its input (live.source, sent as
+// LiveInput before each arm), its arm in flight (its id, echoed by its lane), its NUDGE and its live take (LiveSlot:
+// versions, OVERDUB layers, the track before the take), so takes on several tracks record and loop at once. A mono
+// input's take is its ring channel (FinishedTake::side). While LIVE SAMPLING is open the engine's SOURCE (the monitor)
+// is the screen's track's input; SAMPLING/EDIT's otherwise.
 //
 // A take stays "unsaved" (RECORDED TEMP., SMP-010) until it is saved or discarded: DISCARD puts the track's previous
 // sample and slices back and removes an unchanged take only when no other pad or snapshot needs it.
-// A take is already in Recordings/ before live.save marks it saved.
+// A take is already in Recordings/ before live.save, live.saveTrack or sampling.keep marks it saved.
 //
 // Takes own their slot (scene, track) — a take is the track's only while the track plays it:
 //   - An unsaved take whose track no longer plays it (another sample loaded, the assignment undone) is not unsaved:
@@ -19,7 +26,8 @@
 //     slot's track or scene whole (a swap, a paste, a delete, an import, the undo or redo of one): the take would land
 //     on, or be discarded over, another track. The UI's UNSAVED TAKE flags (HOME's swap guard) follow the unsaved ones.
 //   - UNLOAD (LIVE SAMPLING) takes the live take off its own slot: the track's sample before the take comes back (the
-//     take's file stays in Recordings/); a sample that has replaced the take since stays where it is.
+//     take's file stays in Recordings/); a sample that has replaced the take since stays where it is. On another track
+//     (live.unloadTrack) the track's sample leaves it, with any unsaved take there.
 //   - OPEN / CREATE NEW wait for all unsaved live takes and pending recordings;
 //     a new project forgets the other takes (they are in Recordings/ already) and the live take.
 #include "app/views/track/TrackShared.h"
@@ -83,13 +91,13 @@ using engine::bridge::ControlId;
 using gui::screens::SamplingSetting;
 
 constexpr int kChunk = 4096;
+// The toast of an arm or OVERDUB refused because another track records from another input pair.
+constexpr const char* kOnePair = "Tracks recording at once must share one input pair";
 // Take sequence numbers only grow: a is newer than b (wrap-safe).
 bool newer(std::uint32_t a, std::uint32_t b) noexcept { return static_cast<std::int32_t>(a - b) > 0; }
 // Ring length: the longest take plus room for PRE-ROLL, the input latency, a live take's margins (a beat either side:
 // 2 × 4 s for a 64 s take at 15 BPM, the longest window with them) and the frames that come in until it is built.
 constexpr double kRingSeconds = engine::taps::kMaxTakeSeconds + 16.0;
-// LIVE SAMPLING's REC LENGTH (bars, live.length: 1/4 BAR … 8 BARS) → the LiveSampler's length index (1 … 32 beats).
-constexpr std::array<int, 6> kLiveLengthIndex {2, 3, 4, 5, 6, 7};
 
 struct Take
 {
@@ -129,6 +137,24 @@ struct OverdubLayer
     std::string previous, result;
 };
 
+// A track's live take as the session keeps it, from its build until it leaves the track (UNLOAD, another sample there,
+// a newer take on the track, a new project): one per track, as the engine has a LiveSampler lane per track, so takes
+// on several tracks are each live (NUDGE, NORMALIZE, OVERDUB, UNDO LAYER, their loop) at the same time.
+struct LiveSlot
+{
+    int scene = -1; // −1 = none
+    bool unsaved = false;
+    std::string sample; // its sample id once on its track ("" = not yet)
+    std::vector<LiveVersion> versions;
+    std::vector<OverdubLayer> layers;
+    std::uint32_t seq = 0; // the take's liveSeq (its lane's)
+    std::int64_t length = 0, margin = 0;
+    double bpm = 0.0;           // its tempo (its sidecar's, and its versions')
+    model::Playback playback;   // its track before the take (UNLOAD)
+    model::SliceSettings slices;
+    bool refreshLoop = false;
+};
+
 struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 {
     explicit SamplingPart(Shared& s) : sh(s) {}
@@ -146,32 +172,38 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     cap::CaptureHub* hub = nullptr; // our reference (the engine's slot holds its own)
     bool installed = false, projectResetPending = false;
     std::bitset<gui::screens::kSamplingSettings> pendingSettings;
-    bool disarmPending = false, closePending = false, openPending = false;
+    bool closePending = false, openPending = false;
     bool screenPending = false, monitorPending = false;
     std::array<float, gui::screens::kSamplingSettings> settings = gui::screens::kSamplingDefaults;
-    std::uint32_t builtSeq = 0, builtLiveSeq = 0;
-    std::uint32_t seenLiveSeq = 0;            // the newest finished live take noted (or forgotten: a new project)
+    std::uint32_t builtSeq = 0;
+    // Finished live takes, each noted once by its seq: takes on several tracks finish in any order (a short one on
+    // track 13 before a long one armed earlier on track 12), so a high-water mark would skip one. The last
+    // 2 × kFinishedSlots noted are remembered (the slots hold kFinishedSlots records); takes up to forgotLiveSeq were
+    // forgotten (a new project).
+    std::uint32_t forgotLiveSeq = 0;
+    std::array<std::uint32_t, 2 * cap::kFinishedSlots> notedLive {};
+    std::size_t notedNext = 0;
     std::vector<cap::FinishedTake> finishedLive; // noted, waiting for their trailing beat, oldest first
     std::vector<Take> takes; // unsaved, one per (scene, track) at most
-    int liveTrack = -1, liveScene = 0;
-    bool liveUnsaved = false;
-    bool namingLive = false, normalizing = false, refreshLiveLoop = false;
+    std::array<LiveSlot, base::kTracks> liveSlots {};
+    int newest = -1; // the newest live take's track (the last built): live.save, live.unload, the view's liveTrack
+    bool namingLive = false, normalizing = false;
     bool editing = false;
-    std::string liveSample;       // the live take's sample id once on its track ("" = not yet)
-    std::vector<LiveVersion> liveVersions;
-    std::vector<OverdubLayer> overdubLayers;
-    std::uint32_t builtOverdubSeq = 0;
+    std::array<std::uint32_t, base::kTracks> builtOverdubSeq {}; // each lane's last OVERDUB pass mixed
     std::uint64_t overdubTicket = 0;
     bool overdubBuilding = false;
-    std::int64_t liveLength = 0, liveMargin = 0;
-    double liveBpm = 0.0; // the live take's tempo (its sidecar's, and its versions')
-    model::Playback livePlayback; // its track before the take (UNLOAD)
-    model::SliceSettings liveSlices;
-    bool armRequested = false; // LIVE ARM sent, not yet echoed by the engine nor shown in its state
-    int armScene = 0, armTrack = 0;
-    // The request's id (1 … 2^24 − 1, exact in the message's float). The engine echoes it (liveArmAck) once it has
-    // the arm, also when it refuses it (a take recording, an overdub armed) or the take ran between two frames.
-    std::uint32_t armId = 0;
+    int overdubTrack = -1; // the take the OVERDUB being mixed belongs to
+    // LIVE ARM sent and not yet echoed by the engine nor shown in its lane: the request's id (1 … 2^24 − 1, exact in
+    // the message's float; 0 = none) and scene, per track. The engine echoes the id (the lane's liveArmAck) once it
+    // has the arm, also when it refuses it (a take recording there, another input pair in flight) or the take ran
+    // between two frames.
+    std::array<std::uint32_t, base::kTracks> armIds {};
+    std::array<int, base::kTracks> armScenes {};
+    std::uint32_t armId = 0; // the last request's id
+    std::uint32_t disarmPending = 0; // bit t: track t's LIVE DISARM, not sent yet (a full queue)
+    // Each track's input for its live takes (live.source; model/InputCodes.h, 3 = RESAMPLE) and its NUDGE as sent.
+    std::array<int, base::kTracks> liveSources {};
+    std::array<int, base::kTracks> liveNudges {};
     bool samplingOpen = false, liveOpen = false;
     gui::screens::SamplingView view;
     gui::screens::SamplingSelection selection; // SAMPLING/EDIT's, for (selectionScene, selection.track)
@@ -198,6 +230,52 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     int setting(SamplingSetting s) const noexcept
     {
         return static_cast<int>(std::lround(settings[static_cast<std::size_t>(s)]));
+    }
+    // LIVE SAMPLING's track (live.track, 0-based): its SOURCE, NUDGE and tools.
+    int screenTrack() const noexcept { return setting(gui::screens::kLiveTrack) & (base::kTracks - 1); }
+    // A live command's track: a = track + 1, 0 = the newest live take (else the screen's track).
+    int targetOf(int a) const noexcept
+    {
+        return a > 0 ? (a - 1) & (base::kTracks - 1) : (newest >= 0 ? newest : screenTrack());
+    }
+    // The sampler's SOURCE as the engine follows it: LIVE SAMPLING's track's input while it is open, else
+    // SAMPLING/EDIT's.
+    int currentSource() const noexcept
+    {
+        return liveOpen ? liveSources[static_cast<std::size_t>(screenTrack())] : setting(gui::screens::kSmpSource);
+    }
+    const cap::LiveLaneStatus* lane(int track) const noexcept
+    {
+        return hub != nullptr ? &hub->status.lane(track) : nullptr;
+    }
+    // Track t's lane: a take armed or recording there (in any scene).
+    bool laneBusy(int track) const noexcept
+    {
+        const auto* l = lane(track);
+        if (l == nullptr)
+            return false;
+        const auto state = static_cast<cap::LiveState>(l->liveState.load(std::memory_order_acquire));
+        return state == cap::LiveState::Armed || state == cap::LiveState::Recording;
+    }
+    // Another track's take is on its way (an arm sent, armed, recording, an OVERDUB) from an input of another pair than
+    // `code`'s: tracks record at the same time from one pair (the engine refuses the arm too).
+    bool otherPairBusy(int track, int code) const
+    {
+        const int pair = model::input::pairOf(code);
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            if (t == track)
+                continue;
+            const auto i = static_cast<std::size_t>(t);
+            int input = -1;
+            if (laneBusy(t))
+                input = lane(t)->liveInput.load(std::memory_order_relaxed);
+            else if (armIds[i] != 0 || overdubActive(t))
+                input = liveSources[i];
+            if (input >= 0 && model::input::pairOf(input) != pair)
+                return true;
+        }
+        return false;
     }
 
     // Metering needs the status but no audio history. Allocate the full ring only for recording or RETRO.
@@ -266,17 +344,17 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         const int v = setting(s);
         switch (s)
         {
-        case gui::screens::kSmpSource: return control(ControlId::SamplingSource, static_cast<float>(v));
+        case gui::screens::kSmpSource: return control(ControlId::SamplingSource, static_cast<float>(currentSource()));
         case gui::screens::kSmpThreshold: return control(ControlId::SamplingThreshold, static_cast<float>(v));
         case gui::screens::kSmpLength: return control(ControlId::SamplingLength, static_cast<float>(v));
         case gui::screens::kSmpQuantize: return control(ControlId::SamplingQuantize, static_cast<float>(v));
-        case gui::screens::kLiveLength:
-            return control(ControlId::LiveLength,
-                           static_cast<float>(kLiveLengthIndex[static_cast<std::size_t>(std::clamp(v, 0, 5))]));
+        case gui::screens::kLiveLength: // live.length is the LiveSampler's index (1/4 beat … 32 beats, MANUAL)
+            return control(ControlId::LiveLength, static_cast<float>(std::clamp(v, 0, engine::taps::kLiveManual)));
         case gui::screens::kLiveLoopAfterRec: return control(ControlId::LiveLoopAfterRec, 0, v != 0);
-        case gui::screens::kLiveNudge: return control(ControlId::LiveNudge, static_cast<float>(v));
+        case gui::screens::kLiveNudge: // the screen's track's
+            return control(ControlId::LiveNudge, static_cast<float>(v), false, screenTrack());
         case gui::screens::kLiveRetro: return control(ControlId::LiveRetro, 0, v != 0);
-        default: return true; // live.track: the session's own
+        default: return true; // live.track, live.monitor (flushControls' Monitor): the session's own
         }
     }
     void send(SamplingSetting s)
@@ -294,10 +372,18 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 pending = ! control(id, 0, on);
             return ! pending;
         };
-        if (! post(disarmPending, ControlId::LiveDisarm, false) || ! post(closePending, ControlId::LiveMode, false) ||
+        for (int t = 0; t < base::kTracks; ++t)
+            if (((disarmPending >> t) & 1u) != 0)
+            {
+                if (! control(ControlId::LiveDisarm, 0, false, t))
+                    return false;
+                disarmPending &= ~(1u << t);
+            }
+        if (! post(closePending, ControlId::LiveMode, false) ||
             ! post(openPending, ControlId::LiveMode, true) ||
             ! post(screenPending, ControlId::SamplingScreen, samplingOpen) ||
-            ! post(monitorPending, ControlId::Monitor, samplingOpen || liveOpen))
+            ! post(monitorPending, ControlId::Monitor,
+                   samplingOpen || (liveOpen && setting(gui::screens::kLiveMonitor) != 0)))
             return false;
         if (pendingSettings.any())
             for (std::size_t i = 0; i < pendingSettings.size(); ++i)
@@ -365,10 +451,16 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     bool pendingAt(int scene, int track) const
     {
         const auto matches = [scene, track](int s, int t) { return scene < 0 || (s == scene && t == track); };
-        if (matches(liveScene, liveTrack) && (overdubBuilding || overdubActive()))
-            return true;
-        if (armRequested && matches(armScene, armTrack))
-            return true;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            const auto i = static_cast<std::size_t>(t);
+            if ((overdubActive(t) || (overdubBuilding && overdubTrack == t)) && matches(liveSlots[i].scene, t))
+                return true;
+            if (armIds[i] != 0 && matches(armScenes[i], t))
+                return true;
+            if (laneBusy(t) && matches(lane(t)->liveScene.load(std::memory_order_relaxed), t))
+                return true;
+        }
         if (hub == nullptr)
             return false;
         const auto& st = hub->status;
@@ -376,10 +468,6 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if ((rec == cap::RecState::Standby || rec == cap::RecState::Recording ||
              (rec == cap::RecState::Done && st.takeSeq.load(std::memory_order_relaxed) != builtSeq)) &&
             matches(st.takeScene.load(std::memory_order_relaxed), st.takeTrack.load(std::memory_order_relaxed)))
-            return true;
-        const auto live = static_cast<cap::LiveState>(st.liveState.load(std::memory_order_acquire));
-        if ((live == cap::LiveState::Armed || live == cap::LiveState::Recording) &&
-            matches(st.liveScene.load(std::memory_order_relaxed), st.liveTrack.load(std::memory_order_relaxed)))
             return true;
         for (const auto& f : finishedLive)
             if (matches(f.scene, f.track))
@@ -389,10 +477,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             cap::FinishedTake f;
             if (! readFinishedSlot(st, k, f))
                 return true; // being written at this moment, again and again: hold every slot for now
-            if (newer(f.seq, seenLiveSeq) && f.length > 0 && matches(f.scene, f.track))
+            if (fresh(f.seq) && f.length > 0 && matches(f.scene, f.track))
                 return true;
         }
         return false;
+    }
+    // A finished take's record not noted yet, nor forgotten.
+    bool fresh(std::uint32_t seq) const noexcept
+    {
+        return newer(seq, forgotLiveSeq) && std::find(notedLive.begin(), notedLive.end(), seq) == notedLive.end();
     }
     // A finished-take slot, read again while the audio thread is writing it (a write is a few stores).
     static bool readFinishedSlot(const cap::CaptureStatus& st, int slot, cap::FinishedTake& f) noexcept
@@ -445,27 +538,28 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         takes.clear();
         projectResetPending = installed;
         resetProjectIfNeeded();
-        forgetLive();
-        armRequested = false;
+        for (int t = 0; t < base::kTracks; ++t)
+            forgetLive(t);
+        armIds = {};
         finishedLive.clear();
         if (hub != nullptr)
         {
             builtSeq = hub->status.takeSeq.load(std::memory_order_acquire);
-            builtLiveSeq = seenLiveSeq = hub->status.liveSeq.load(std::memory_order_acquire); // a running take too
+            forgotLiveSeq = hub->status.lastLiveSeq.load(std::memory_order_acquire); // running takes too
+            notedLive = {};
         }
     }
-    void forgetLive()
+    void forgetLive(int track)
     {
-        ++overdubTicket;
-        overdubBuilding = false;
-        overdubLayers.clear();
-        liveTrack = -1;
-        liveUnsaved = false;
-        liveSample.clear();
-        liveVersions.clear();
-        liveLength = liveMargin = 0;
-        liveBpm = 0.0;
-        refreshLiveLoop = false;
+        if (overdubTrack == track)
+        {
+            ++overdubTicket;
+            overdubBuilding = false;
+            overdubTrack = -1;
+        }
+        liveSlots[static_cast<std::size_t>(track)] = {};
+        if (newest == track)
+            newest = -1;
     }
 
     fs::path recordings() const
@@ -474,6 +568,39 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             return {};
         const auto& lib = sh.ctx.samples->tracks().roots().library;
         return lib.empty() ? fs::path {} : lib / "Recordings";
+    }
+
+    // A live take's file, named as the stock unit's LIVE SAMPLING names its takes: bpm<tempo>_<length>_<n>.wav, the
+    // tempo rounded to a whole BPM (120.3 → 120, 121.5 → 122), the length Qbeat (1/4 beat), Hbeat (1/2 beat), 1beat …
+    // 32beat; a MANUAL take, or one ended early, has no length: bpm<tempo>_<n>.wav. n = the first number from 0 that
+    // Recordings/ does not have (every take is written there at once, so the name is the one SAVE keeps). No tempo
+    // recorded (0): 120.
+    static std::string liveStem(float bpm, float beats)
+    {
+        char stem[40];
+        const long tempo = bpm > 0.0f ? std::lround(std::clamp(static_cast<double>(bpm), 1.0, 999.0)) : 120;
+        if (beats == 0.25f)
+            std::snprintf(stem, sizeof stem, "bpm%ld_Qbeat_", tempo);
+        else if (beats == 0.5f)
+            std::snprintf(stem, sizeof stem, "bpm%ld_Hbeat_", tempo);
+        else if (beats >= 1.0f)
+            std::snprintf(stem, sizeof stem, "bpm%ld_%ldbeat_", tempo, std::lround(static_cast<double>(beats)));
+        else
+            std::snprintf(stem, sizeof stem, "bpm%ld_", tempo);
+        return stem;
+    }
+    static fs::path liveName(const fs::path& dir, const cap::FinishedTake& take)
+    {
+        const auto stem = liveStem(take.bpm, take.beats);
+        for (int n = 0;; ++n)
+        {
+            const auto file = dir / (stem + std::to_string(n) + ".wav");
+            const auto free = domain::libraryFiles::recordingNameFree(file);
+            if (! free)
+                return {};
+            if (free.value())
+                return file;
+        }
     }
 
     // Repeated takes on a slot need only check its last number and newer candidates.
@@ -612,16 +739,17 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return true;
     }
 
-    // Preserve the exact window and both edit margins, padding unavailable SOURCE history with silence.
+    // Preserve the exact window and both edit margins, padding unavailable SOURCE history with silence. A mono take
+    // (channels 1) is its ring channel `side` (0 left, 1 right: LIVE SAMPLING's ring holds the input's whole pair).
     fs::path writeTake(int scene, int track, std::int64_t from, std::int64_t frames, int channels,
-                       const cap::FinishedTake* live = nullptr)
+                       const cap::FinishedTake* live = nullptr, int side = 0)
     {
         const auto dir = recordings();
         if (dir.empty() || frames <= 0)
             return {};
         std::error_code ec;
         fs::create_directories(dir, ec);
-        const auto file = freeName(dir, scene, track);
+        const auto file = live != nullptr ? liveName(dir, *live) : freeName(dir, scene, track);
         if (file.empty())
             return {};
         const auto first = live != nullptr ? live->sourceStart : from;
@@ -635,7 +763,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 std::fill_n(channel, begin, 0.0f);
                 std::fill(channel + end, channel + n, 0.0f);
             }
-            return begin == end || hub->ring.read(pos + begin, end - begin, l + begin, r + begin);
+            if (begin != end && ! hub->ring.read(pos + begin, end - begin, l + begin, r + begin))
+                return false;
+            if (channels == 1 && side == 1)
+                std::copy(r + begin, r + end, l + begin);
+            return true;
         });
         if (ok && live != nullptr && ! writeTempo(file, static_cast<double>(live->bpm), frames, hub->sampleRate, true))
             sh.toast("Take recorded without tempo data");
@@ -648,31 +780,43 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         return {start, start, length};
     }
 
-    bool ownsLiveWindow() const
+    // The track's lane still holds its slot's take (no newer arm or take there): its NUDGE is the slot's.
+    bool ownsLiveWindow(int track) const
     {
-        if (hub == nullptr || armRequested || hub->status.liveSeq.load() != builtLiveSeq)
+        const auto* l = lane(track);
+        if (l == nullptr || armIds[static_cast<std::size_t>(track)] != 0 ||
+            l->liveSeq.load() != liveSlots[static_cast<std::size_t>(track)].seq)
             return false;
-        const auto state = static_cast<cap::LiveState>(hub->status.liveState.load());
+        const auto state = static_cast<cap::LiveState>(l->liveState.load());
         return state != cap::LiveState::Armed && state != cap::LiveState::Recording;
     }
 
-    // A live loop uses note locks, but pads and a reopened project use the track's stored playback region.
-    void nudgeLive(int nudge, edit::Coalesce coalesce)
+    // NUDGE of track t's take (and its next one). A live loop uses note locks, but pads and a reopened project use the
+    // track's stored playback region.
+    void nudgeLive(int track, int nudge, edit::Coalesce coalesce)
     {
-        const bool onLiveTake = liveTrack >= 0 && ! liveSample.empty() && ownsLiveWindow() &&
-                                plays(liveScene, liveTrack, liveSample);
+        const auto i = static_cast<std::size_t>(track);
+        const auto& slot = liveSlots[i];
+        const bool onLiveTake = slot.scene >= 0 && ! slot.sample.empty() && ownsLiveWindow(track) &&
+                                plays(slot.scene, track, slot.sample);
         if (onLiveTake)
-            nudge = static_cast<int>(std::clamp<std::int64_t>(nudge, -liveMargin, liveMargin));
-        settings[gui::screens::kLiveNudge] = static_cast<float>(nudge);
-        send(gui::screens::kLiveNudge);
+            nudge = static_cast<int>(std::clamp<std::int64_t>(nudge, -slot.margin, slot.margin));
+        liveNudges[i] = nudge;
+        if (track == screenTrack())
+        {
+            settings[gui::screens::kLiveNudge] = static_cast<float>(nudge);
+            send(gui::screens::kLiveNudge);
+        }
+        else
+            control(ControlId::LiveNudge, static_cast<float>(nudge), false, track);
         if (! onLiveTake)
             return;
-        const auto r = liveRegion(liveMargin, liveLength, nudge);
-        const auto& p = sh.project().scenes[static_cast<std::size_t>(liveScene)]
-                            .tracks[static_cast<std::size_t>(liveTrack)].playback;
+        const auto r = liveRegion(slot.margin, slot.length, nudge);
+        const auto& p = sh.project().scenes[static_cast<std::size_t>(slot.scene)]
+                            .tracks[static_cast<std::size_t>(track)].playback;
         if (p.start == r.start && p.loopStart == r.loopStart && p.length == r.length)
             return;
-        const auto scope = base::Scope::ofTrack(base::SceneIndex {liveScene}, base::TrackIndex {liveTrack});
+        const auto scope = base::Scope::ofTrack(base::SceneIndex {slot.scene}, base::TrackIndex {track});
         auto group = std::make_unique<edit::CommandGroup>("NUDGE LIVE TAKE", coalesce);
         using Id = params::ParamId;
         group->add(std::make_unique<edit::SetParam>(Id::PlaybackStart, scope, static_cast<double>(r.start)));
@@ -707,11 +851,12 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         std::erase_if(takes, [&](const Take& o) { return o.scene == scene && o.track == track; });
         if (live != nullptr)
         {
-            liveVersions.clear();
-            overdubLayers.clear();
-            refreshLiveLoop = false;
-            livePlayback = t.playback;
-            liveSlices = t.slices;
+            auto& slot = liveSlots[static_cast<std::size_t>(track)];
+            slot.versions.clear();
+            slot.layers.clear();
+            slot.refreshLoop = false;
+            slot.playback = t.playback;
+            slot.slices = t.slices;
         }
         takes.push_back(t);
         // Copy the take's own selection into the async request. Another take may finish before decoding does.
@@ -869,8 +1014,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 auto* take = part->takeOf(s.value(), tr2.value());
                 if (take != nullptr && take->file != file)
                     take = nullptr; // a later take of the slot
-                const bool ours = live && part->builtLiveSeq == live->seq && part->liveTrack == tr2.value() &&
-                                  part->liveScene == s.value();
+                auto& slot = part->liveSlots[static_cast<std::size_t>(tr2.value())];
+                const bool ours = live && slot.seq == live->seq && slot.scene == s.value();
                 if (live && ! ours && take == nullptr)
                     return; // unloaded, superseded or from a previous project
                 if (! r)
@@ -881,7 +1026,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                             return o.scene == s.value() && o.track == tr2.value() && o.file == file;
                         });
                     if (ours)
-                        part->forgetLive();
+                        part->forgetLive(tr2.value());
                     return;
                 }
                 domain::SampleLoad load;
@@ -891,8 +1036,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 load.keepRegion = keepRegion;
                 if (live)
                 {
-                    const auto nudge = ours && part->ownsLiveWindow() ? part->setting(gui::screens::kLiveNudge)
-                                                                    : live->nudge;
+                    const auto nudge = ours && part->ownsLiveWindow(tr2.value())
+                                           ? part->liveNudges[static_cast<std::size_t>(tr2.value())]
+                                           : live->nudge;
                     load.region = liveRegion(live->margin, live->length, nudge);
                     // A looped sample on its track (LOOP AFTER REC, pads, steps), with TIME STRETCH on: the track's
                     // own, else MASTER TEMPO. It plays as recorded at the take's tempo and stretched at another. Only
@@ -915,11 +1061,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     take->sample = load.ref.id;
                 if (ours)
                 {
-                    part->liveSample = load.ref.id;
-                    part->liveVersions.push_back({load.ref.id, file});
-                }
-                if (ours)
+                    slot.sample = load.ref.id;
+                    slot.versions.push_back({load.ref.id, file});
                     part->control(ControlId::LiveTakeReady, static_cast<float>(live->seq), false, tr2.value());
+                }
             });
     }
 
@@ -945,6 +1090,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     }
 
     std::string proposedName;
+    const std::string* recordingName()
+    {
+        const auto* take = takeOf(sh.scene(), sh.track());
+        if (take == nullptr || ! unsaved(*take))
+            return nullptr;
+        proposedName = take->file.stem().string();
+        return &proposedName;
+    }
+
     const std::string* selectionName()
     {
         const auto folder = savedSelections();
@@ -989,6 +1143,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         model::Playback playback;
         fs::path dir;
         bool replace = true;
+        bool saveRecording = false;
         double bpm = 0;
         std::int64_t selectionStart = 0, selectionEnd = 0;
         chop::Progress progress {};
@@ -1004,8 +1159,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     void kept(int scene, int track, const std::string& id)
     {
         std::erase_if(takes, [&](const Take& t) { return t.scene == scene && t.track == track && t.sample == id; });
-        if (liveScene == scene && liveTrack == track && liveSample == id)
-            liveUnsaved = false;
+        auto& slot = liveSlots[static_cast<std::size_t>(track)];
+        if (slot.scene == scene && slot.sample == id)
+            slot.unsaved = false;
     }
 
     // FILES, BROWSE and both recording screens share the same move. Explicitly naming or moving
@@ -1014,68 +1170,81 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     {
         if (from.parent_path() == recordings())
             lastNumber.fill(0);
-        for (auto& version : liveVersions)
-            if (version.file == from)
-            {
-                version.file = to;
-                if (version.sample == liveSample)
-                    liveUnsaved = false;
-            }
+        for (auto& slot : liveSlots)
+            for (auto& version : slot.versions)
+                if (version.file == from)
+                {
+                    version.file = to;
+                    if (version.sample == slot.sample)
+                        slot.unsaved = false;
+                }
         std::erase_if(takes, [&](const Take& take) { return take.file == from; });
     }
 
-    bool nameTake(int scene, int track, bool lastLive)
+    bool nameTake(int scene, int track, bool live)
     {
         const auto* take = takeOf(scene, track);
-        const auto id = lastLive ? liveSample : take ? take->sample : std::string();
-        const auto* ref = id.empty() ? nullptr : sh.project().sample(id);
-        if (! ref || ! sh.ctx.samples || ! sh.ctx.nameSample || ! plays(scene, track, id) ||
-            pendingAt(scene, track) || editing || normalizing || namingLive || overdubBuilding || overdubActive())
+        const auto& slot = liveSlots[static_cast<std::size_t>(track)];
+        const auto* id = live ? &slot.sample : (take != nullptr ? &take->sample : nullptr);
+        const auto* ref = id == nullptr || id->empty() || (live && slot.scene != scene) ? nullptr : sh.project().sample(*id);
+        if (! ref || ! sh.ctx.samples || ! sh.ctx.nameSample || ! plays(scene, track, *id) ||
+            pendingAt(scene, track) || editing || normalizing || namingLive || overdubBuilding || overdubbing() >= 0)
         {
             sh.toast("Wait for the recording to finish");
             return false;
         }
         const auto file = lib::resolveSamplePath(ref->path, sh.ctx.samples->tracks().roots());
-        if (! file || (! lastLive && take->file != *file))
+        if (! file || (! live && take->file != *file))
             return false;
         const auto weak = weak_from_this();
-        auto current = [weak, scene, track, id, lastLive, generation = sh.bus().generation(), path = ref->path] {
+        auto current = [weak, scene, track, id = *id, live, generation = sh.bus().generation(), path = ref->path] {
             auto owner = weak.lock();
             if (! owner || owner->sh.bus().generation() != generation || ! owner->plays(scene, track, id) ||
                 owner->pendingAt(scene, track) || owner->editing || owner->normalizing ||
-                owner->overdubBuilding || owner->overdubActive())
+                owner->overdubBuilding || owner->overdubbing() >= 0)
                 return false;
             const auto* sample = owner->sh.project().sample(id);
             if (! sample || sample->path != path)
                 return false;
-            if (lastLive)
-                return owner->liveScene == scene && owner->liveTrack == track && owner->liveSample == id;
-            const auto* slot = owner->takeOf(scene, track);
-            return slot && slot->sample == id;
+            if (live)
+            {
+                const auto& candidate = owner->liveSlots[static_cast<std::size_t>(track)];
+                return candidate.scene == scene && candidate.sample == id;
+            }
+            const auto* candidate = owner->takeOf(scene, track);
+            return candidate && candidate->sample == id;
         };
-        return sh.ctx.nameSample({*file, ! lastLive, current, [weak, scene, track, id] {
+        return sh.ctx.nameSample({*file, ! live, current, [weak, scene, track, id = *id] {
             if (auto owner = weak.lock())
                 owner->kept(scene, track, id);
         }});
     }
 
-    bool normalizeLive(std::string name = {})
+    // Track t's live take can be normalized, overdubbed, its layer undone (the view's masks).
+    bool canNormalize(int t) const
     {
-        if (namingLive || normalizing || editing || overdubBuilding || overdubActive() || liveTrack < 0 || liveSample.empty() || sh.ctx.samples == nullptr ||
-            ! plays(liveScene, liveTrack, liveSample))
+        const auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        return slot.scene >= 0 && ! slot.sample.empty() && ! namingLive && ! editing && ! normalizing &&
+               ! overdubBuilding && overdubbing() < 0;
+    }
+
+    bool normalizeLive(int t, std::string name = {})
+    {
+        const auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        if (! canNormalize(t) || sh.ctx.samples == nullptr || ! plays(slot.scene, t, slot.sample))
             return false;
 
-        const base::SceneIndex scene {liveScene};
-        const base::TrackIndex track {liveTrack};
+        const base::SceneIndex scene {slot.scene};
+        const base::TrackIndex track {t};
         auto& samples = *sh.ctx.samples;
         auto buffer = lib::SampleHandle::retain(samples.tracks().current(scene, track));
         const auto dir = recordings();
-        if (! buffer || dir.empty() || liveLength <= 0 || samples.tracks().loading(scene, track))
+        if (! buffer || dir.empty() || slot.length <= 0 || samples.tracks().loading(scene, track))
             return false;
-        const auto nudge = std::clamp<std::int64_t>(setting(gui::screens::kLiveNudge), -liveMargin, liveMargin);
-        const auto start = std::min(liveMargin + nudge, buffer->frames);
-        const auto end = start + std::min(liveLength, buffer->frames - start);
-        const auto original = liveSample;
+        const auto nudge = std::clamp<std::int64_t>(liveNudges[static_cast<std::size_t>(t)], -slot.margin, slot.margin);
+        const auto start = std::min(slot.margin + nudge, buffer->frames);
+        const auto end = start + std::min(slot.length, buffer->frames - start);
+        const auto original = slot.sample;
         const auto* ref = sh.project().sample(original);
         if (name.empty())
         {
@@ -1089,9 +1258,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     if (! owner)
                         return;
                     owner->namingLive = false;
-                    if (button == 1 && (owner->sh.bus().generation() != generation ||
-                        owner->liveScene != scene.value() || owner->liveTrack != track.value() ||
-                        owner->liveSample != original || ! owner->normalizeLive(std::string(stem))))
+                    const auto& current = owner->liveSlots[static_cast<std::size_t>(track.value())];
+                    if (button == 1 && (owner->sh.bus().generation() != generation || current.scene != scene.value() ||
+                        current.sample != original || ! owner->normalizeLive(track.value(), std::string(stem))))
                         owner->sh.toast("Cannot normalize this take");
                 };
                 sh.ctx.host->showDialog(std::move(request));
@@ -1099,11 +1268,11 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             }
             name = request.text;
         }
-        const auto& playback = sh.project().scenes[static_cast<std::size_t>(liveScene)]
-                                    .tracks[static_cast<std::size_t>(liveTrack)].playback;
+        const auto& playback = sh.project().scenes[static_cast<std::size_t>(slot.scene)]
+                                    .tracks[static_cast<std::size_t>(t)].playback;
         auto job = std::make_shared<EditJob>(SampleRender {Edit::NormalizeTake, buffer, start, end - start},
-                                             liveScene, liveTrack, sh.bus().generation(), playback, dir);
-        job->bpm = liveBpm;
+                                             slot.scene, t, sh.bus().generation(), playback, dir);
+        job->bpm = slot.bpm;
         return startEdit(job, std::move(name));
     }
 
@@ -1121,8 +1290,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     return;
                 owner->activeEdit.reset();
                 owner->editing = owner->normalizing = false;
-                if (loaded && owner->current(*job) && owner->liveScene == scene.value() && owner->liveTrack == track.value() &&
-                    owner->liveSample == original && owner->plays(scene.value(), track.value(), original))
+                auto& slot = owner->liveSlots[static_cast<std::size_t>(track.value())];
+                if (loaded && owner->current(*job) && slot.scene == scene.value() && slot.sample == original)
                 {
                     auto& tracks = owner->sh.ctx.samples->tracks();
                     domain::SampleLoad load;
@@ -1133,18 +1302,18 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     if (domain::assignSample(owner->sh.bus(), scene.value(), track.value(), load))
                     {
                         tracks.sync(owner->sh.project(), scene, track, base::kEngineRate);
-                        auto version = owner->liveVersion(load.ref.id);
-                        if (version == owner->liveVersions.end())
+                        auto version = owner->liveVersion(track.value(), load.ref.id);
+                        if (version == slot.versions.end())
                         {
-                            owner->liveVersions.push_back({load.ref.id, file});
-                            version = std::prev(owner->liveVersions.end());
+                            slot.versions.push_back({load.ref.id, file});
+                            version = std::prev(slot.versions.end());
                         }
                         else
                         {
                             // A repeated edit after Undo can produce the same version again.
                             removeTake(file);
                         }
-                        owner->selectLiveVersion(*version);
+                        owner->selectLiveVersion(track.value(), *version);
                         owner->sh.toast("Take normalized");
                         return;
                     }
@@ -1153,6 +1322,33 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 if (! loaded)
                     owner->sh.toast("The normalized take could not be loaded");
             });
+    }
+
+    bool saveRecording(int scene, int track, std::string_view name, bool replace)
+    {
+        scene &= base::kScenes - 1;
+        track &= base::kTracks - 1;
+        const auto* take = takeOf(scene, track);
+        if (sh.ctx.samples == nullptr || take == nullptr || ! unsaved(*take) || editing || namingLive || pendingAt(scene, track) ||
+            ! gui::popups::sampleNameError(name).empty())
+            return false;
+        if (take->file.stem().string() == name)
+            return keep(scene, track);
+
+        const base::SceneIndex s {scene};
+        const base::TrackIndex t {track};
+        auto& tracks = sh.ctx.samples->tracks();
+        auto buffer = lib::SampleHandle::retain(tracks.current(s, t));
+        if (! buffer || tracks.loading(s, t))
+            return false;
+        const auto& playback = sh.project().scenes[static_cast<std::size_t>(scene)]
+                                   .tracks[static_cast<std::size_t>(track)].playback;
+        auto job = std::make_shared<EditJob>(SampleRender {Edit::Save, buffer, 0, buffer->frames},
+                                             scene, track, sh.bus().generation(), playback, take->file.parent_path());
+        job->saveRecording = true;
+        job->replace = replace;
+        job->bpm = playback.sourceBpm > 0 ? playback.sourceBpm : tracks.tempo(s, t).bpm;
+        return startEdit(job, std::string(name));
     }
 
     bool edit(int scene, int track, Edit op, std::string_view name = {}, bool replace = false)
@@ -1414,7 +1610,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         if (job->render.op == Edit::NormalizeTake)
             return loadLiveEdit(job);
         const auto& file = job->result.value();
-        if (! job->render.trim() && job->render.op != Edit::Reverse)
+        if ((! job->render.trim() && job->render.op != Edit::Reverse && ! job->saveRecording) || ! job->replace)
             keepEditedTake(*job);
         if (! job->replace)
         {
@@ -1439,6 +1635,12 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                     if (part->applyEdit(*job, load))
                     {
                         part->keepEditedTake(*job);
+                        auto& slot = part->liveSlots[static_cast<std::size_t>(job->track)];
+                        if (job->saveRecording && slot.scene == job->scene && slot.sample == job->playback.sample)
+                        {
+                            slot.versions.push_back({load.ref.id, job->result.value()});
+                            part->selectLiveVersion(job->track, slot.versions.back());
+                        }
                         tracks.sync(part->sh.project(), base::SceneIndex {job->scene}, base::TrackIndex {job->track},
                                     base::kEngineRate);
                         part->sh.toast("Saved " + job->result->filename().string());
@@ -1451,6 +1653,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 
     void keepEditedTake(const EditJob& job)
     {
+        auto& slot = liveSlots[static_cast<std::size_t>(job.track)];
+        if (job.saveRecording && slot.scene == job.scene && slot.sample == job.playback.sample)
+            slot.unsaved = false;
         std::erase_if(takes, [&](const Take& t) {
             return t.scene == job.scene && t.track == job.track && t.sample == job.playback.sample;
         });
@@ -1459,6 +1664,16 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     bool applyEdit(const EditJob& job, domain::SampleLoad& load)
     {
         const auto& r = job.render;
+        if (job.saveRecording)
+        {
+            load.keepRegion = true;
+            load.resetSlices = false;
+            const domain::TrackSampleLoad item {job.track, load, {}};
+            if (! domain::assignTrackSamples(sh.bus(), job.scene, {&item, 1}, "SAVE RECORDING"))
+                return false;
+            editedInto(job.scene, job.track, load.ref.id);
+            return true;
+        }
         if (r.op == Edit::Paul || r.trim() || r.op == Edit::Save)
         {
             if (selectionScene == job.scene && selection.track == job.track)
@@ -1581,17 +1796,19 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                current.type == model::TrackType::Sample;
     }
 
-    std::vector<LiveVersion>::iterator liveVersion(const std::string& id)
+    std::vector<LiveVersion>::iterator liveVersion(int track, const std::string& id)
     {
-        return std::find_if(liveVersions.begin(), liveVersions.end(),
+        auto& versions = liveSlots[static_cast<std::size_t>(track)].versions;
+        return std::find_if(versions.begin(), versions.end(),
                             [&](const LiveVersion& version) { return version.sample == id; });
     }
 
-    void selectLiveVersion(const LiveVersion& version)
+    void selectLiveVersion(int track, const LiveVersion& version)
     {
-        liveSample = version.sample;
-        refreshLiveLoop = true;
-        if (auto* take = takeOf(liveScene, liveTrack))
+        auto& slot = liveSlots[static_cast<std::size_t>(track)];
+        slot.sample = version.sample;
+        slot.refreshLoop = true;
+        if (auto* take = takeOf(slot.scene, track))
         {
             take->file = version.file;
             take->rememberFile();
@@ -1599,104 +1816,130 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
     }
 
-    bool overdubActive() const noexcept
+    bool overdubActive(int track) const noexcept
     {
-        if (hub == nullptr)
+        const auto* l = lane(track);
+        if (l == nullptr)
             return false;
-        const auto state = static_cast<cap::OverdubState>(hub->status.overdubState.load(std::memory_order_acquire));
+        const auto state = static_cast<cap::OverdubState>(l->overdubState.load(std::memory_order_acquire));
         return state == cap::OverdubState::Armed || state == cap::OverdubState::Recording;
     }
-
-    bool canOverdub() const
+    int overdubbing() const noexcept // the track an OVERDUB is armed or recording on, −1 = none
     {
-        return hub != nullptr && liveOpen && sh.ctx.engine != nullptr && sh.ctx.engine->feed().playing &&
-               liveTrack >= 0 && sh.scene() == liveScene && ! liveSample.empty() && ! namingLive && ! normalizing && ! editing &&
-               ! overdubBuilding && plays(liveScene, liveTrack, liveSample) &&
-               static_cast<cap::LiveState>(hub->status.liveState.load(std::memory_order_acquire)) ==
-                   cap::LiveState::Looping &&
-               hub->status.liveStretched.load(std::memory_order_relaxed) == 0; // the loop as recorded (take frames)
+        for (int t = 0; t < base::kTracks; ++t)
+            if (overdubActive(t))
+                return t;
+        return -1;
     }
 
-    bool toggleOverdub()
+    bool canOverdub(int t) const
     {
-        if (overdubActive())
+        const auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        const auto* l = lane(t);
+        return l != nullptr && liveOpen && sh.ctx.engine != nullptr && sh.ctx.engine->feed().playing &&
+               slot.scene >= 0 && sh.scene() == slot.scene && ! slot.sample.empty() && ! namingLive && ! normalizing && ! editing &&
+               ! overdubBuilding && overdubbing() < 0 && plays(slot.scene, t, slot.sample) &&
+               static_cast<cap::LiveState>(l->liveState.load(std::memory_order_acquire)) == cap::LiveState::Looping &&
+               l->liveStretched.load(std::memory_order_relaxed) == 0; // the loop as recorded (take frames)
+    }
+
+    bool toggleOverdub(int t)
+    {
+        const auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        if (overdubActive(t))
         {
-            control(ControlId::LiveOverdub, 0, false, liveScene, liveTrack);
+            control(ControlId::LiveOverdub, 0, false, slot.scene, t);
             return true;
         }
-        if (! canOverdub())
+        if (! canOverdub(t))
             return false;
-        if (engine::taps::isResample(static_cast<engine::taps::Source>(setting(gui::screens::kSmpSource))))
+        if (engine::taps::isResample(static_cast<engine::taps::Source>(liveSources[static_cast<std::size_t>(t)])))
         {
             sh.toast("Select an input for OVERDUB. Resampling would record the playing take again.");
             return false;
         }
-        return bridge() != nullptr && bridge()->control(ControlId::LiveOverdub, 0, true, liveScene, liveTrack);
-    }
-
-    auto previousLayer()
-    {
-        return std::find_if(overdubLayers.rbegin(), overdubLayers.rend(),
-                            [&](const OverdubLayer& layer) { return layer.result == liveSample; });
-    }
-
-    bool undoLayer()
-    {
-        if (liveTrack < 0 || overdubBuilding || overdubActive() || normalizing || ! plays(liveScene, liveTrack, liveSample))
+        if (otherPairBusy(t, liveSources[static_cast<std::size_t>(t)]))
+        {
+            sh.toast(kOnePair);
             return false;
-        const auto layer = previousLayer();
-        if (layer == overdubLayers.rend())
+        }
+        control(ControlId::LiveInput, static_cast<float>(liveSources[static_cast<std::size_t>(t)]), false, t);
+        return bridge() != nullptr && bridge()->control(ControlId::LiveOverdub, 0, true, slot.scene, t);
+    }
+
+    auto previousLayer(int t)
+    {
+        auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        return std::find_if(slot.layers.rbegin(), slot.layers.rend(),
+                            [&](const OverdubLayer& layer) { return layer.result == slot.sample; });
+    }
+    bool canUndoLayer(int t)
+    {
+        return ! overdubBuilding && ! overdubActive(t) && previousLayer(t) != liveSlots[static_cast<std::size_t>(t)].layers.rend();
+    }
+
+    bool undoLayer(int t)
+    {
+        auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        if (slot.scene < 0 || overdubBuilding || overdubActive(t) || normalizing || ! plays(slot.scene, t, slot.sample))
+            return false;
+        const auto layer = previousLayer(t);
+        if (layer == slot.layers.rend())
             return false;
         const auto* ref = sh.project().sample(layer->previous);
-        const auto version = liveVersion(layer->previous);
-        if (ref == nullptr || version == liveVersions.end() || sh.ctx.samples == nullptr)
+        const auto version = liveVersion(t, layer->previous);
+        if (ref == nullptr || version == slot.versions.end() || sh.ctx.samples == nullptr)
             return false;
         const auto& tracks = sh.ctx.samples->tracks();
-        const auto* sample = tracks.current(base::SceneIndex{liveScene}, base::TrackIndex{liveTrack});
+        const auto* sample = tracks.current(base::SceneIndex{slot.scene}, base::TrackIndex{t});
         if (sample == nullptr)
             return false;
         domain::SampleLoad load;
         load.ref = *ref;
         load.frames = sample->frames;
         load.keepRegion = true;
-        const domain::TrackSampleLoad item {liveTrack, load, {}};
-        sh.ctx.samples->keepLiveVoiceFor(liveScene, liveTrack, load.ref.path);
-        if (! domain::assignTrackSamples(sh.bus(), liveScene, {&item, 1}, "UNDO OVERDUB LAYER"))
+        const domain::TrackSampleLoad item {t, load, {}};
+        sh.ctx.samples->keepLiveVoiceFor(slot.scene, t, load.ref.path);
+        if (! domain::assignTrackSamples(sh.bus(), slot.scene, {&item, 1}, "UNDO OVERDUB LAYER"))
         {
             sh.ctx.samples->keepLiveVoiceFor(-1, -1, {});
             return false;
         }
-        selectLiveVersion(*version);
+        selectLiveVersion(t, *version);
         return true;
     }
 
-    void buildOverdub(std::int64_t captureStart, std::int32_t nudge, int channels)
+    // Track t's OVERDUB pass, mixed into its take: `channels` / `side` as FinishedTake's (a mono input is one ring
+    // channel, on both sides of a stereo take).
+    void buildOverdub(int t, std::int64_t captureStart, std::int32_t nudge, int channels, int side)
     {
-        if (captureStart < 0 || liveTrack < 0 || liveLength <= 0 || sh.ctx.samples == nullptr ||
-            overdubBuilding || ! plays(liveScene, liveTrack, liveSample))
+        const auto& slot = liveSlots[static_cast<std::size_t>(t)];
+        if (captureStart < 0 || slot.scene < 0 || slot.length <= 0 || sh.ctx.samples == nullptr ||
+            overdubBuilding || ! plays(slot.scene, t, slot.sample))
             return;
         auto& samples = *sh.ctx.samples;
-        const base::SceneIndex scene {liveScene};
-        const base::TrackIndex track {liveTrack};
+        const base::SceneIndex scene {slot.scene};
+        const base::TrackIndex track {t};
         auto sample = lib::SampleHandle::retain(samples.tracks().current(scene, track));
         const auto dir = recordings();
-        const auto start = liveMargin + nudge;
-        if (! sample || start < 0 || liveLength > sample->frames - start || dir.empty())
+        const auto start = slot.margin + nudge;
+        if (! sample || start < 0 || slot.length > sample->frames - start || dir.empty())
             return;
-        const auto original = liveSample;
+        const auto original = slot.sample;
         const auto file = freeFile(dir, "LIVE OVERDUB");
         if (file.empty())
             return sh.toast("Could not choose an overdub name");
-        const auto length = liveLength;
+        const auto length = slot.length;
         const auto generation = sh.bus().generation();
         const auto ticket = ++overdubTicket;
         enum class Result { Failed, Silent, Written };
         auto result = std::make_shared<Result>(Result::Failed);
         overdubBuilding = true;
+        overdubTrack = t;
         hub->retain();
         std::shared_ptr<const cap::CaptureHub> capture(hub, [](const cap::CaptureHub* held) { held->release(); });
         samples.workers().run(
-            [capture, sample, file, result, captureStart, start, length, channels, bpm = liveBpm] {
+            [capture, sample, file, result, captureStart, start, length, channels, side, bpm = slot.bpm] {
                 const auto& base = *sample.get();
                 const auto outChannels = std::max(channels, static_cast<int>(base.channels));
                 bool audible = false;
@@ -1708,6 +1951,9 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                         if (first < last && ! capture->ring.read(captureStart + first - start, static_cast<int>(last - first),
                                                                  l + (first - at), r + (first - at)))
                             return false;
+                        if (first < last && channels == 1) // a mono input: its channel on both sides
+                            std::copy_n(side == 1 ? r + (first - at) : l + (first - at), last - first,
+                                        side == 1 ? l + (first - at) : r + (first - at));
                         for (int i = 0; i < n; ++i)
                         {
                             const auto frame = at + i;
@@ -1750,6 +1996,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 if (*result != Result::Written)
                 {
                     owner->overdubBuilding = false;
+                    owner->overdubTrack = -1;
                     owner->sh.toast(*result == Result::Silent ? "The overdub was silent" : "Overdub capture could not be saved");
                     return;
                 }
@@ -1760,9 +2007,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                         if (part && part->overdubTicket == ticket)
                         {
                             part->overdubBuilding = false;
-                            if (loaded && part->sh.bus().generation() == generation &&
-                                part->liveScene == scene.value() && part->liveTrack == track.value() &&
-                                part->liveSample == original && part->plays(scene.value(), track.value(), original))
+                            part->overdubTrack = -1;
+                            auto& now = part->liveSlots[static_cast<std::size_t>(track.value())];
+                            if (loaded && part->sh.bus().generation() == generation && now.scene == scene.value() &&
+                                now.sample == original && part->plays(scene.value(), track.value(), original))
                             {
                                 domain::SampleLoad load;
                                 load.ref = part->sh.ctx.samples->tracks().refFor(file, info, &part->sh.project());
@@ -1773,15 +2021,15 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                                 if (domain::assignTrackSamples(part->sh.bus(), scene.value(), {&item, 1}, "LIVE OVERDUB"))
                                 {
                                     constexpr std::size_t kLayers = 8;
-                                    if (part->overdubLayers.size() >= kLayers)
-                                        part->overdubLayers.erase(part->overdubLayers.begin());
-                                    part->overdubLayers.push_back({original, load.ref.id});
-                                    part->liveVersions.push_back({load.ref.id, file});
+                                    if (now.layers.size() >= kLayers)
+                                        now.layers.erase(now.layers.begin());
+                                    now.layers.push_back({original, load.ref.id});
+                                    now.versions.push_back({load.ref.id, file});
                                     if (part->takeOf(scene.value(), track.value()) == nullptr)
-                                        part->takes.push_back({scene.value(), track.value(), file, part->livePlayback,
-                                                               part->liveSlices, true, part->snapshotSerial(), load.ref.id});
-                                    part->liveUnsaved = true;
-                                    part->selectLiveVersion(part->liveVersions.back());
+                                        part->takes.push_back({scene.value(), track.value(), file, now.playback,
+                                                               now.slices, true, part->snapshotSerial(), load.ref.id});
+                                    now.unsaved = true;
+                                    part->selectLiveVersion(track.value(), now.versions.back());
                                     part->sh.toast("Overdub added");
                                     return;
                                 }
@@ -1801,34 +2049,48 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             installHub();
         flushControls();
         // The SOURCE's channels of the external interface are converted whatever THRU tracks use (the ring, the
-        // monitor and the meters read them, PRE-ROLL and LIVE SAMPLING need their past).
+        // monitor and the meters read them, PRE-ROLL and LIVE SAMPLING need their past): every track's live input
+        // while LIVE SAMPLING is open or a live take is on its way.
         if (auto* ext = sh.ctx.extAudio)
-            ext->setExtraInputs(ExtAudioHost::usbInputsOf(setting(gui::screens::kSmpSource)));
-        // The live take off its track (another sample there now): no more loop triggers of it.
-        if (liveTrack >= 0 && ! liveSample.empty() && ! plays(liveScene, liveTrack, liveSample))
         {
-            const auto& id = sh.project().scenes[static_cast<std::size_t>(liveScene)]
-                                 .tracks[static_cast<std::size_t>(liveTrack)].playback.sample;
-            if (const auto version = liveVersion(id); version != liveVersions.end())
-                selectLiveVersion(*version);
-            else
-            {
-                control(ControlId::LiveUnload, 0, false, liveTrack);
-                forgetLive();
-            }
+            std::uint64_t usb = ExtAudioHost::usbInputsOf(setting(gui::screens::kSmpSource));
+            bool live = liveOpen;
+            for (int t = 0; t < base::kTracks && ! live; ++t)
+                live = laneBusy(t) || overdubActive(t);
+            for (int t = 0; live && t < base::kTracks; ++t)
+                usb |= ExtAudioHost::usbInputsOf(liveSources[static_cast<std::size_t>(t)]);
+            ext->setExtraInputs(usb);
         }
-        if (refreshLiveLoop && liveTrack >= 0 && sh.ctx.samples != nullptr)
+        for (int t = 0; t < base::kTracks; ++t)
         {
-            const base::SceneIndex scene {liveScene};
-            const base::TrackIndex track {liveTrack};
-            const auto& tracks = sh.ctx.samples->tracks();
-            const auto* ref = sh.project().sample(liveSample);
-            // Installing another sample fades the playing head. Restart the live loop after its new buffer arrives.
-            if (ref != nullptr && ! tracks.loading(scene, track) && tracks.current(scene, track) != nullptr &&
-                tracks.path(scene, track) == ref->path)
+            auto& slot = liveSlots[static_cast<std::size_t>(t)];
+            // The live take off its track (another sample there now): no more loop triggers of it.
+            if (slot.scene >= 0 && ! slot.sample.empty() && ! plays(slot.scene, t, slot.sample))
             {
-                refreshLiveLoop = false;
-                control(ControlId::LiveTakeReady, static_cast<float>(builtLiveSeq), true, liveTrack);
+                const auto& id = sh.project().scenes[static_cast<std::size_t>(slot.scene)]
+                                     .tracks[static_cast<std::size_t>(t)].playback.sample;
+                if (const auto version = liveVersion(t, id); version != slot.versions.end())
+                    selectLiveVersion(t, *version);
+                else
+                {
+                    control(ControlId::LiveUnload, 0, false, t);
+                    forgetLive(t);
+                    continue;
+                }
+            }
+            if (slot.refreshLoop && slot.scene >= 0 && sh.ctx.samples != nullptr)
+            {
+                const base::SceneIndex scene {slot.scene};
+                const base::TrackIndex track {t};
+                const auto& tracks = sh.ctx.samples->tracks();
+                const auto* ref = sh.project().sample(slot.sample);
+                // Installing another sample fades the playing head. Restart the live loop after its new buffer arrives.
+                if (ref != nullptr && ! tracks.loading(scene, track) && tracks.current(scene, track) != nullptr &&
+                    tracks.path(scene, track) == ref->path)
+                {
+                    slot.refreshLoop = false;
+                    control(ControlId::LiveTakeReady, static_cast<float>(slot.seq), true, t);
+                }
             }
         }
         if (auto* host = sh.ctx.host) // the tiles' UNSAVED TAKE badge, HOME's swap guard
@@ -1840,43 +2102,45 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         }
         if (hub == nullptr)
             return;
-        if (armRequested)
-        {
-            // The engine has the arm once its status echoes the request (taken: the state names the slot from then
-            // on; refused: nothing is coming) or names the slot. The echo is stored after the state: read it first.
-            const auto& as = hub->status;
-            const bool echoed = as.liveArmAck.load(std::memory_order_acquire) == armId;
-            const auto live = static_cast<cap::LiveState>(as.liveState.load(std::memory_order_acquire));
-            armRequested = ! (echoed || ((live == cap::LiveState::Armed || live == cap::LiveState::Recording) &&
-                                         as.liveScene.load(std::memory_order_relaxed) == armScene &&
-                                         as.liveTrack.load(std::memory_order_relaxed) == armTrack));
-        }
-        // Undo/redo and the first completed take can both change the effective nudge. Compare the actual offset
-        // with the raw setting, since an armed take may have requested more than its eventual margin.
-        if (liveTrack >= 0 && ! liveSample.empty() && ownsLiveWindow())
-        {
-            const auto& p = sh.project().scenes[static_cast<std::size_t>(liveScene)]
-                                .tracks[static_cast<std::size_t>(liveTrack)].playback;
-            if (p.start == p.loopStart && p.length == liveLength && p.start >= 0 && p.start <= 2 * liveMargin &&
-                p.start - liveMargin != setting(gui::screens::kLiveNudge))
-            {
-                settings[gui::screens::kLiveNudge] = static_cast<float>(p.start - liveMargin);
-                send(gui::screens::kLiveNudge);
-            }
-        }
         const auto& st = hub->status;
         const std::int64_t head = hub->ring.head();
-        if (overdubActive() && sh.scene() != liveScene)
-            control(ControlId::LiveOverdub, 0, false, liveScene, liveTrack);
-        if (static_cast<cap::OverdubState>(st.overdubState.load(std::memory_order_acquire)) == cap::OverdubState::Done)
+        for (int t = 0; t < base::kTracks; ++t)
         {
-            const auto pass = st.overdubSeq.load(std::memory_order_relaxed);
-            if (pass != builtOverdubSeq)
+            const auto i = static_cast<std::size_t>(t);
+            const auto& l = st.lane(t);
+            if (armIds[i] != 0)
             {
-                builtOverdubSeq = pass;
-                buildOverdub(st.overdubStart.load(std::memory_order_relaxed),
-                             st.overdubNudge.load(std::memory_order_relaxed),
-                             st.overdubChannels.load(std::memory_order_relaxed));
+                // The engine has the arm once the lane echoes the request (taken: the state names the slot from then
+                // on; refused: nothing is coming) or names the slot. The echo is stored after the state: read it first.
+                const bool echoed = l.liveArmAck.load(std::memory_order_acquire) == armIds[i];
+                const auto state = static_cast<cap::LiveState>(l.liveState.load(std::memory_order_acquire));
+                if (echoed || ((state == cap::LiveState::Armed || state == cap::LiveState::Recording) &&
+                               l.liveScene.load(std::memory_order_relaxed) == armScenes[i]))
+                    armIds[i] = 0;
+            }
+            auto& slot = liveSlots[i];
+            // Undo and redo of NUDGE change the model without a knob command. Keep the loop's locks aligned, without
+            // touching a new arm or a manually edited region of a different length.
+            if (slot.scene >= 0 && ! slot.sample.empty() && ownsLiveWindow(t))
+            {
+                const auto& p = sh.project().scenes[static_cast<std::size_t>(slot.scene)].tracks[i].playback;
+                if (p.start == p.loopStart && p.length == slot.length && p.start >= 0 && p.start <= 2 * slot.margin &&
+                    p.start - slot.margin != liveNudges[i])
+                    nudgeLive(t, static_cast<int>(p.start - slot.margin), edit::Coalesce::No);
+            }
+            if (overdubActive(t) && sh.scene() != slot.scene)
+                control(ControlId::LiveOverdub, 0, false, slot.scene, t);
+            if (static_cast<cap::OverdubState>(l.overdubState.load(std::memory_order_acquire)) == cap::OverdubState::Done)
+            {
+                const auto pass = l.overdubSeq.load(std::memory_order_relaxed);
+                if (pass != builtOverdubSeq[i])
+                {
+                    builtOverdubSeq[i] = pass;
+                    buildOverdub(t, l.overdubStart.load(std::memory_order_relaxed),
+                                 l.overdubNudge.load(std::memory_order_relaxed),
+                                 l.overdubChannels.load(std::memory_order_relaxed),
+                                 l.overdubSide.load(std::memory_order_relaxed));
+                }
             }
         }
         // SAMPLING: a take whose end is known and written.
@@ -1892,7 +2156,8 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 const int channels = st.takeChannels.load(std::memory_order_relaxed) == 1 ? 1 : 2;
                 const double bpm = st.takeBars.load(std::memory_order_relaxed) > 0
                                        ? static_cast<double>(st.takeBpm.load(std::memory_order_relaxed)) : 0.0;
-                if (const auto file = writeTake(scene, track, start, end - start, channels); ! file.empty())
+                const auto side = st.takeSide.load(std::memory_order_relaxed);
+                if (const auto file = writeTake(scene, track, start, end - start, channels, nullptr, side); ! file.empty())
                 {
                     if (bpm > 0.0)
                         writeTempo(file, bpm, end - start, hub->sampleRate, true);
@@ -1908,25 +2173,26 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
         // margin) on each side (SMP-024), also where that beat or a RETRO window begins before the ring's first frame
         // (silence there, writeTake), so the loop's START = margin + nudge is the window's first frame.
         {
-            // Every slot whose take is newer than the last noted, oldest first. A slot being written now holds the
-            // newest take, so the next frame notes it after these.
+            // Every slot whose take is not noted yet, oldest first. A slot being written now is noted the next frame.
             std::array<cap::FinishedTake, cap::kFinishedSlots> found {};
             int n = 0;
             for (int k = 0; k < cap::kFinishedSlots; ++k)
-                if (cap::FinishedTake f; readFinishedSlot(st, k, f) && newer(f.seq, seenLiveSeq))
+                if (cap::FinishedTake f; readFinishedSlot(st, k, f) && fresh(f.seq))
                 {
-                    // Into place, oldest first: at most four records (std::sort's 16-element insertion pass trips
-                    // GCC 13's -Warray-bounds on this array in the release build).
+                    // Into place, oldest first: at most kFinishedSlots records (std::sort's insertion pass trips GCC
+                    // 13's -Warray-bounds on this array in the release build).
                     auto at = static_cast<std::size_t>(n++);
-                    for (; at > 0 && f.seq - seenLiveSeq < found[at - 1].seq - seenLiveSeq; --at)
+                    for (; at > 0 && f.seq - forgotLiveSeq < found[at - 1].seq - forgotLiveSeq; --at)
                         found[at] = found[at - 1];
                     found[at] = f;
                 }
             for (int k = 0; k < n; ++k)
-                if (found[static_cast<std::size_t>(k)].length > 0)
-                    finishedLive.push_back(found[static_cast<std::size_t>(k)]);
-            if (n > 0)
-                seenLiveSeq = found[static_cast<std::size_t>(n - 1)].seq;
+            {
+                const auto& f = found[static_cast<std::size_t>(k)];
+                notedLive[notedNext++ % notedLive.size()] = f.seq;
+                if (f.length > 0)
+                    finishedLive.push_back(f);
+            }
         }
         while (! finishedLive.empty() &&
                head >= finishedLive.front().start + finishedLive.front().length + finishedLive.front().margin)
@@ -1936,19 +2202,22 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
             const std::int64_t margin = f.margin;
             const auto from = f.start - margin;
             const auto to = f.start + f.length + margin;
-            builtLiveSeq = f.seq;
             const int scene = f.scene & (base::kScenes - 1);
             const int track = f.track & (base::kTracks - 1);
-            const int channels = f.channels == 1 ? 1 : 2; // the source when the take finished
-            if (const auto file = writeTake(scene, track, from, to - from, channels, &f); ! file.empty())
+            const int channels = f.channels == 1 ? 1 : 2; // the take's input: mono = one ring channel (f.side)
+            if (const auto file = writeTake(scene, track, from, to - from, channels, &f, f.side); ! file.empty())
             {
-                liveTrack = track;
-                liveScene = scene;
-                liveUnsaved = true;
-                liveLength = f.length;
-                liveMargin = margin;
-                liveBpm = static_cast<double>(f.bpm);
-                liveSample.clear();
+                if (overdubTrack == track) // a pass of the take this one replaces: not mixed into it
+                    forgetLive(track);
+                auto& slot = liveSlots[static_cast<std::size_t>(track)];
+                slot.scene = scene;
+                slot.seq = f.seq;
+                slot.unsaved = true;
+                slot.length = f.length;
+                slot.margin = margin;
+                slot.bpm = static_cast<double>(f.bpm);
+                slot.sample.clear();
+                newest = track;
                 loadTake(scene, track, file, &f);
             }
             else
@@ -1970,26 +2239,36 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 view.finishingTrack = st.takeTrack.load();
         }
         view.otherLiveUnsaved = false;
+        view.liveTrack = newest >= 0 && liveSlots[static_cast<std::size_t>(newest)].scene == scene ? newest : -1;
         for (const auto& t : takes)
         {
             if (t.scene == scene && unsaved(t))
                 view.unsaved |= 1u << t.track;
-            if (t.live && ! t.sample.empty() && (t.scene != scene || t.track != liveTrack || t.scene != liveScene) &&
-                unsaved(t))
+            if (t.live && ! t.sample.empty() && ! (t.scene == scene && t.track == view.liveTrack) && unsaved(t))
                 view.otherLiveUnsaved = true;
         }
-        view.liveTrack = liveScene == scene ? liveTrack : -1;
-        view.liveUnsaved = liveUnsaved && view.liveTrack >= 0;
-        view.liveCanNormalize = view.liveTrack >= 0 && ! liveSample.empty() && ! namingLive && ! normalizing && ! overdubBuilding &&
-                                ! overdubActive();
-        const auto* last = view.liveTrack >= 0 && ! liveSample.empty() ? sh.project().sample(liveSample) : nullptr;
-        view.liveName = last ? std::string_view(last->name) : std::string_view {};
-        view.liveCanRename = last && sh.ctx.nameSample && view.liveCanNormalize && ! editing &&
-                             ! pendingAt(liveScene, liveTrack) && plays(liveScene, liveTrack, liveSample);
-        view.liveCanOverdub = canOverdub();
-        view.overdubActive = overdubActive();
+        view.liveUnsaved = view.liveTrack >= 0 && liveSlots[static_cast<std::size_t>(newest)].unsaved;
+        view.liveTakes = view.renameTracks = view.normalizeTracks = view.overdubTracks = view.undoLayerTracks = 0;
+        for (int t = 0; t < base::kTracks; ++t)
+        {
+            if (liveSlots[static_cast<std::size_t>(t)].scene != scene)
+                continue;
+            const auto bit = 1u << t;
+            view.liveTakes |= bit;
+            const bool editable = canNormalize(t);
+            view.normalizeTracks |= editable ? bit : 0u;
+            const auto& slot = liveSlots[static_cast<std::size_t>(t)];
+            if (editable && sh.ctx.nameSample && ! pendingAt(scene, t) && plays(scene, t, slot.sample))
+                view.renameTracks |= bit;
+            view.overdubTracks |= canOverdub(t) ? bit : 0u;
+            view.undoLayerTracks |= canUndoLayer(t) ? bit : 0u;
+        }
+        const int recording = overdubbing();
+        view.overdubActive = recording >= 0;
         view.overdubBuilding = overdubBuilding;
-        view.liveCanUndoLayer = ! overdubBuilding && ! view.overdubActive && previousLayer() != overdubLayers.rend();
+        view.overdubTrack = recording >= 0 ? recording : (overdubBuilding ? overdubTrack : -1);
+        for (std::size_t t = 0; t < view.liveSources.size(); ++t)
+            view.liveSources[t] = static_cast<std::uint8_t>(liveSources[t]);
         view.settings = settings;
         view.selection = selected(scene, sh.track());
         if (sh.ctx.engine != nullptr)
@@ -2008,6 +2287,35 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
     std::uint64_t snapshotSerial() const
     {
         return sh.ctx.document ? sh.ctx.document->snapshotSerial() : 0;
+    }
+
+    // UNLOAD of track t's live take: its slot gets the track's sample from before the take back (the take stays in
+    // Recordings/), unless another sample has replaced the take since.
+    bool unloadLive(int track)
+    {
+        if (track < 0 || liveSlots[static_cast<std::size_t>(track)].scene < 0)
+            return false;
+        const auto slot = liveSlots[static_cast<std::size_t>(track)];
+        const int scene = slot.scene;
+        control(ControlId::LiveUnload, 0, false, track);
+        const bool onTrack = ! slot.sample.empty() && plays(scene, track, slot.sample);
+        std::erase_if(takes, [&](const Take& t) { return t.live && t.scene == scene && t.track == track; });
+        forgetLive(track);
+        if (onTrack)
+            domain::restoreSample(sh.bus(), scene, track, slot.playback, slot.slices, "UNLOAD TAKE");
+        return true;
+    }
+
+    // The unsaved take of (scene, track) stays on its track as recorded: it is in Recordings/ already.
+    bool keep(int scene, int track)
+    {
+        const auto* take = takeOf(scene, track);
+        if (take == nullptr || ! unsaved(*take))
+            return false;
+        const auto id = take->sample;
+        kept(scene, track, id);
+        sh.toast("Saved to Recordings/");
+        return true;
     }
 
     bool discard(int track, int scene)
@@ -2029,10 +2337,10 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
                 sh.ctx.samples->pool().moved(take.file, {});
             removeTake(take.file);
         }
-        if (take.live && liveTrack == take.track && liveScene == take.scene)
+        if (take.live && liveSlots[static_cast<std::size_t>(take.track)].scene == take.scene)
         {
             control(ControlId::LiveUnload, 0, false, take.track);
-            forgetLive();
+            forgetLive(take.track);
         }
         return true;
     }
@@ -2042,6 +2350,7 @@ struct SamplingPart : std::enable_shared_from_this<SamplingPart>
 void registerSampling(UiRouter& r, Shared& sh)
 {
     auto part = std::make_shared<SamplingPart>(sh);
+    r.addView("sampling.recordingName", [part] { return static_cast<const void*>(part->recordingName()); });
     r.addView("sampling.saveName", [part] { return static_cast<const void*>(part->selectionName()); });
     r.addView("sampling", [part] { return static_cast<const void*>(part->fill()); });
     r.addFrame([part](double) {
@@ -2157,6 +2466,10 @@ void registerSampling(UiRouter& r, Shared& sh)
         return part->edit(c.b, c.a, Edit::Silence);
     });
     r.addCommand("sampling.toPad", [part](const gui::UiCommand& c) { return part->toPad(c.b, c.a, c.c); });
+    r.addCommand("sampling.saveRecording.", [part](const gui::UiCommand& c) {
+        const auto name = c.id.substr(std::string_view("sampling.saveRecording.").size());
+        return part->saveRecording(c.b, c.a, name, c.c == 1);
+    });
     r.addCommand("sampling.saveSelection.", [part](const gui::UiCommand& c) {
         const auto name = c.id.substr(std::string_view("sampling.saveSelection.").size());
         return part->edit(c.b, c.a, Edit::Save, name, c.c == 1);
@@ -2164,15 +2477,27 @@ void registerSampling(UiRouter& r, Shared& sh)
     r.addCommand("sampling.set", [part](const gui::UiCommand& c) {
         if (c.a < 0 || c.a >= gui::screens::kSamplingSettings)
             return false;
-        if (c.a == gui::screens::kLiveNudge)
+        if (c.a == gui::screens::kLiveNudge) // the screen's track's
         {
-            part->nudgeLive(c.b, edit::Coalesce::Yes);
+            part->nudgeLive(part->screenTrack(), c.b, edit::Coalesce::Yes);
             return true;
         }
         part->settings[static_cast<std::size_t>(c.a)] = static_cast<float>(c.b);
         part->send(static_cast<SamplingSetting>(c.a));
         if (c.a == gui::screens::kLiveRetro)
             part->retroRing();
+        if (c.a == gui::screens::kLiveTrack) // its NUDGE on the knob; its input monitored, in the ring
+        {
+            part->settings[gui::screens::kLiveNudge] =
+                static_cast<float>(part->liveNudges[static_cast<std::size_t>(part->screenTrack())]);
+            if (part->liveOpen)
+                part->send(gui::screens::kSmpSource);
+        }
+        if (c.a == gui::screens::kLiveMonitor) // INPUT MONITOR: the monitor follows it while LIVE SAMPLING is open
+        {
+            part->monitorPending = true;
+            part->flushControls();
+        }
         return true;
     });
     r.addCommand("live.screen", [part](const gui::UiCommand& c) {
@@ -2183,80 +2508,125 @@ void registerSampling(UiRouter& r, Shared& sh)
             part->closePending = true;
             // Keep protecting an arm in flight until the engine acknowledges it. LIVE off leaves a running take alone.
             if (part->bridge() == nullptr)
-                part->armRequested = false;
+                part->armIds = {};
         }
         part->monitorPending = true;
+        part->send(gui::screens::kSmpSource); // the screen's track's input while open, SAMPLING/EDIT's after
         part->flushControls();
         part->retroRing();
         if (part->liveOpen)
             part->enableMeter();
         return true;
     });
+    // a = scene, b = track; c = 1: a pad's arm (the stock unit's LIVE SAMPLING): while stopped the take starts at once,
+    // not with PLAY. Several tracks record at the same time from one input pair (another pair: refused, a toast).
     r.addCommand("live.arm", [part](const gui::UiCommand& c) {
-        if (part->overdubActive() || part->overdubBuilding || ! part->ready())
+        const int scene = c.a & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
+        const auto t = static_cast<std::size_t>(track);
+        if (part->overdubActive(track) || (part->overdubBuilding && part->overdubTrack == track) || ! part->ready())
             return false;
+        const int input = part->liveSources[t];
+        if (part->otherPairBusy(track, input))
+        {
+            part->sh.toast(kOnePair);
+            return false;
+        }
         const std::uint32_t id = part->armId % 0xFFFFFFu + 1u;
-        if (! part->control(ControlId::LiveArm, static_cast<float>(id), false, c.a & (base::kScenes - 1),
-                            c.b & (base::kTracks - 1)))
+        if (! part->control(ControlId::LiveInput, static_cast<float>(input), false, track) ||
+            ! part->control(ControlId::LiveArm, static_cast<float>(id), c.c == 1, scene, track))
             return false; // the engine's queue is full: nothing armed, so no echo would ever free a held slot
         part->armId = id;
-        part->armRequested = true;
-        part->armScene = c.a & (base::kScenes - 1);
-        part->armTrack = c.b & (base::kTracks - 1);
+        part->armIds[t] = id;
+        part->armScenes[t] = scene;
         return true;
     });
-    r.addCommand("live.disarm", [part](const gui::UiCommand&) {
-        part->disarmPending = true;
+    // a = scene, b = track: its take disarmed, or ended now (the shorter take is kept).
+    r.addCommand("live.disarm", [part](const gui::UiCommand& c) {
+        const int track = c.b & (base::kTracks - 1);
+        part->disarmPending |= 1u << track;
         part->flushControls();
         if (part->bridge() == nullptr)
-            part->armRequested = false;
+            part->armIds[static_cast<std::size_t>(track)] = 0;
         return true;
     });
+    // a = frames; b = track + 1 (0: the newest live take).
     r.addCommand("live.nudge", [part](const gui::UiCommand& c) {
         // A direct position is a complete edit. Only successive knob ticks form a gesture.
-        part->nudgeLive(c.a, edit::Coalesce::No);
+        part->nudgeLive(part->targetOf(c.b), c.a, edit::Coalesce::No);
         return true;
     });
-    // UNLOAD: the live take off its own slot (the header), whatever scene and track the screen names.
-    r.addCommand("live.unload", [part](const gui::UiCommand&) {
-        if (part->liveTrack < 0)
+    // a = track, b = its input for its live takes (model/InputCodes.h; 3 = RESAMPLE): fixed while a take of the
+    // track is armed, records or overdubs.
+    r.addCommand("live.source", [part](const gui::UiCommand& c) {
+        const int track = c.a & (base::kTracks - 1);
+        const auto t = static_cast<std::size_t>(track);
+        if (part->laneBusy(track) || part->overdubActive(track) || part->armIds[t] != 0)
             return false;
-        const int scene = part->liveScene, track = part->liveTrack;
-        part->control(ControlId::LiveUnload, 0, false, track);
-        const bool onTrack = ! part->liveSample.empty() && part->plays(scene, track, part->liveSample);
-        std::erase_if(part->takes, [&](const Take& t) { return t.live && t.scene == scene && t.track == track; });
-        part->forgetLive();
-        if (onTrack)
-            domain::restoreSample(part->sh.bus(), scene, track, part->livePlayback, part->liveSlices,
-                                  "UNLOAD TAKE");
+        part->liveSources[t] = model::input::clampCode(c.b);
+        part->control(ControlId::LiveInput, static_cast<float>(part->liveSources[t]), false, track);
+        if (part->liveOpen && track == part->screenTrack())
+            part->send(gui::screens::kSmpSource);
         return true;
     });
-    r.addCommand("live.rename", [part](const gui::UiCommand&) {
-        return part->liveTrack >= 0 && part->liveScene == part->sh.scene() &&
-               part->nameTake(part->liveScene, part->liveTrack, true);
+    // UNLOAD: the newest live take off its own slot (the header), whatever scene and track the screen names.
+    r.addCommand("live.unload", [part](const gui::UiCommand&) { return part->unloadLive(part->newest); });
+    // LIVE SAMPLING's UNLOAD of the selected track (the stock unit's: at once, no question): the live take's own slot
+    // as live.unload; another track's sample leaves it as BROWSE's unload does (its playback settings stay), with any
+    // unsaved take there. Undoable. Refused while a take is on its way to the slot.
+    r.addCommand("live.unloadTrack", [part](const gui::UiCommand& c) {
+        const int scene = c.a & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
+        if (part->pendingAt(scene, track))
+            return false;
+        const auto& slot = part->liveSlots[static_cast<std::size_t>(track)];
+        if (slot.scene == scene && ! slot.sample.empty() && part->plays(scene, track, slot.sample))
+            return part->unloadLive(track);
+        if (part->sh.project().scenes[static_cast<std::size_t>(scene)].tracks[static_cast<std::size_t>(track)]
+                .playback.sample.empty())
+            return false;
+        std::erase_if(part->takes, [&](const Take& t) { return t.scene == scene && t.track == track; });
+        if (slot.scene == scene)
+        {
+            part->control(ControlId::LiveUnload, 0, false, track);
+            part->forgetLive(track);
+        }
+        return domain::unloadSample(part->sh.bus(), scene, track);
     });
-    r.addCommand("live.normalize", [part](const gui::UiCommand&) { return part->normalizeLive(); });
-    r.addCommand("live.overdub", [part](const gui::UiCommand&) { return part->toggleOverdub(); });
-    r.addCommand("live.undoLayer", [part](const gui::UiCommand&) { return part->undoLayer(); });
+    // a = track + 1 (0: the newest live take).
+    r.addCommand("live.rename", [part](const gui::UiCommand& c) {
+        const int track = c.a == 0 ? part->newest : part->targetOf(c.a);
+        return track >= 0 && part->nameTake(part->sh.scene(), track, true);
+    });
+    r.addCommand("live.normalize", [part](const gui::UiCommand& c) { return part->normalizeLive(part->targetOf(c.a)); });
+    r.addCommand("live.overdub", [part](const gui::UiCommand& c) { return part->toggleOverdub(part->targetOf(c.a)); });
+    r.addCommand("live.undoLayer", [part](const gui::UiCommand& c) { return part->undoLayer(part->targetOf(c.a)); });
     r.addCommand("live.saveAll", [part](const gui::UiCommand&) {
         const auto saved = std::erase_if(part->takes, [&](const Take& t) {
             return t.live && ! t.sample.empty() && part->unsaved(t);
         });
         if (saved == 0)
             return false;
-        if (part->takeOf(part->liveScene, part->liveTrack) == nullptr)
-            part->liveUnsaved = false;
+        for (int t = 0; t < base::kTracks; ++t)
+            if (auto& slot = part->liveSlots[static_cast<std::size_t>(t)]; part->takeOf(slot.scene, t) == nullptr)
+                slot.unsaved = false;
         part->sh.toast("Live takes saved to Recordings/");
         return true;
     });
+    // LIVE SAMPLING's SAVE of the selected track (the stock unit's: at once, no name asked): its unsaved take, live
+    // or SAMPLING/EDIT's, stays as it is in Recordings/ (sampling.keep).
+    r.addCommand("live.saveTrack", [part](const gui::UiCommand& c) {
+        const int scene = c.a & (base::kScenes - 1), track = c.b & (base::kTracks - 1);
+        return part->unsavedAt(scene, track) && part->keep(scene, track);
+    });
+    // The newest live take's.
     r.addCommand("live.save", [part](const gui::UiCommand&) {
-        if (part->liveTrack < 0 || part->liveSample.empty())
+        if (part->newest < 0 || part->liveSlots[static_cast<std::size_t>(part->newest)].sample.empty())
             return false;
         // The take is already in Recordings/ (every live take is written there): it is no longer unsaved.
+        auto& slot = part->liveSlots[static_cast<std::size_t>(part->newest)];
         std::erase_if(part->takes, [&](const Take& t) {
-            return t.live && t.scene == part->liveScene && t.track == part->liveTrack;
+            return t.live && t.scene == slot.scene && t.track == part->newest;
         });
-        part->liveUnsaved = false;
+        slot.unsaved = false;
         part->sh.toast("Saved to Recordings/");
         return true;
     });

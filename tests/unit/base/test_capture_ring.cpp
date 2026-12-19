@@ -160,18 +160,21 @@ TEST_CASE("capture.status: finished live takes take the slots in turn, each read
     CHECK(t.track == 3);
     CHECK(t.scene == 1);
     CHECK(t.channels == 1);
-    // Six takes in all: the slots hold the last four, one each, the oldest of them where the fifth went.
-    for (std::uint32_t q = 8; q <= 12; ++q)
+    // Two more takes than slots in all (7 … last): the slots hold the newest, one each, the oldest of them where the
+    // one after the slots' count went.
+    const auto last = static_cast<std::uint32_t>(7 + kFinishedSlots + 1);
+    for (std::uint32_t q = 8; q <= last; ++q)
         st.writeFinished({q, static_cast<std::int64_t>(q) * 100, 1000, 10, 0, 0});
-    CHECK(st.finishedCount.load() == 6);
-    std::vector<std::uint32_t> held;
+    CHECK(st.finishedCount.load() == static_cast<std::uint32_t>(kFinishedSlots + 2));
+    std::vector<std::uint32_t> held, want;
     for (int k = 0; k < kFinishedSlots; ++k)
     {
         REQUIRE(st.readFinished(k, t));
         held.push_back(t.seq);
         CHECK(t.start == static_cast<std::int64_t>(t.seq) * 100);
+        want.push_back(static_cast<std::uint32_t>(k < 2 ? 7 + kFinishedSlots + k : 7 + k)); // 7 went to slot 0
     }
-    CHECK(held == std::vector<std::uint32_t> {11, 12, 9, 10});
+    CHECK(held == want);
     st.finished[2].writes.fetch_add(1); // a write under way in slot 2: that slot is refused, the others are not
     CHECK_FALSE(st.readFinished(2, t));
     CHECK(st.readFinished(1, t));
@@ -184,7 +187,8 @@ TEST_CASE("capture.status: finished live takes take the slots in turn, each read
         for (std::uint32_t k = 1; k <= 200000; ++k)
         {
             const auto v = static_cast<std::int32_t>(k);
-            st.writeFinished({k, v, 2 * static_cast<std::int64_t>(v), v + 1, v + 2, v + 3, v + 4});
+            st.writeFinished({k, v, 2 * static_cast<std::int64_t>(v), v + 1, v + 2, v + 3, v + 4, 0, 0, 0.0f, 0.0f,
+                              v + 5});
         }
         done.store(true);
     });
@@ -192,12 +196,12 @@ TEST_CASE("capture.status: finished live takes take the slots in turn, each read
     while (! done.load())
         for (int k = 0; k < kFinishedSlots; ++k)
         {
-            if (! st.readFinished(k, t) || t.seq <= 12)
+            if (! st.readFinished(k, t) || t.seq <= last)
                 continue;
             ++accepted;
             const auto v = static_cast<std::int32_t>(t.seq);
             if (t.start != v || t.length != 2 * static_cast<std::int64_t>(v) || t.margin != v + 1 ||
-                t.track != v + 2 || t.scene != v + 3 || t.channels != v + 4)
+                t.track != v + 2 || t.scene != v + 3 || t.channels != v + 4 || t.side != v + 5)
                 ++torn;
         }
     writer.join();

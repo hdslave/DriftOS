@@ -105,7 +105,7 @@ struct SamplePool::Job
     }
 };
 
-Overview Overview::build(const dsp::SampleBuffer& b)
+Overview Overview::build(const dsp::SampleBuffer& b, int channel)
 {
     Overview o;
     if (b.frames <= 0)
@@ -124,6 +124,8 @@ Overview Overview::build(const dsp::SampleBuffer& b)
         dsp::visitChannels(b, [&](const auto* left, const auto* right) {
             for (int c = 0; c < b.channels; ++c)
             {
+                if (channel >= 0 && c != channel)
+                    continue;
                 const auto* x = c == 0 ? left : right;
                 for (std::int64_t i = begin; i < end; ++i)
                 {
@@ -135,8 +137,8 @@ Overview Overview::build(const dsp::SampleBuffer& b)
         });
         level.min[static_cast<std::size_t>(bin)] = lo;
         level.max[static_cast<std::size_t>(bin)] = hi;
-        level.power[static_cast<std::size_t>(bin)] =
-            static_cast<float>(sum / static_cast<double>((end - begin) * std::max(1, static_cast<int>(b.channels))));
+        const int counted = channel >= 0 ? 1 : std::max(1, static_cast<int>(b.channels));
+        level.power[static_cast<std::size_t>(bin)] = static_cast<float>(sum / static_cast<double>((end - begin) * counted));
     }
     o.levels.push_back(std::move(level));
     while (o.levels.back().min.size() > 1)
@@ -497,6 +499,42 @@ const Overview& SamplePool::overview(const dsp::SampleBuffer* h) const
     static const Overview empty;
     const auto it = buffers_.find(h);
     return it != buffers_.end() && it->second.overview ? *it->second.overview : empty;
+}
+
+const Overview* SamplePool::channelOverview(const dsp::SampleBuffer* h, int channel)
+{
+    const auto it = buffers_.find(h);
+    if (it == buffers_.end() || h == nullptr || h->channels < 2 || channel < 0 || channel > 1)
+        return nullptr;
+    auto& entry = it->second;
+    if (entry.channels)
+        return &(*entry.channels)[static_cast<std::size_t>(channel)];
+    if (entry.channelsBuilding)
+        return nullptr;
+    entry.channelsBuilding = true;
+    struct Build
+    {
+        SampleHandle held;
+        std::array<Overview, 2> result;
+    };
+    auto build = std::make_shared<Build>();
+    build->held = SampleHandle::retain(h);
+    std::weak_ptr<bool> alive = alive_;
+    workers_.run(
+        [build] {
+            build->result[0] = Overview::build(*build->held.get(), 0);
+            build->result[1] = Overview::build(*build->held.get(), 1);
+        },
+        [this, alive, build, h] {
+            if (! alive.expired())
+                if (const auto e = buffers_.find(h); e != buffers_.end())
+                {
+                    e->second.channels = std::make_shared<const std::array<Overview, 2>>(std::move(build->result));
+                    e->second.channelsBuilding = false;
+                }
+            build->held.reset(); // the buffer's reference goes on the message thread
+        });
+    return nullptr;
 }
 
 const dsp::SampleBuffer* SamplePool::find(const fs::path& file, double engineRate) const

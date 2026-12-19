@@ -191,9 +191,10 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **SORT** in BROWSE and FILES offers name or date in either direction, with folders first. Drag the BROWSE list
   to scroll. Changing the order keeps the selected sample in view and preserves expanded folders.
 - **Naming recordings**. When leaving SAMPLING/EDIT with an unsaved take, choose SAVE… to name the recording
-  or accept the suggested name. Cancel to keep editing. LIVE SAMPLING keeps recording without a name prompt.
-  SAVE and SAVE ALL LIVE TAKES keep their automatic names. Tap **RENAME** beside the last take when ready,
-  or rename an earlier take in BROWSE under Recordings. DISCARD restores the previous pad and keeps the
+  or accept the suggested name. The SAVE rail can write a named copy and lets you choose whether to load it.
+  LIVE SAMPLING keeps recording without a name prompt. SAVE and SAVE ALL LIVE TAKES keep their automatic
+  names. Select a track in the waveform view and tap **RENAME** to name its live take, or use BROWSE to name
+  any file in Recordings. DISCARD restores the previous pad and keeps the
   audio if another pad, a project save or a recovery copy might need it.
 - **BROWSE › SAMPLE ACTIONS › RENAME FILE** keeps the audio and its tempo file together. Connect any sticks
   containing projects that use the sample before renaming. Review the linked projects and tap APPLY to update
@@ -450,12 +451,22 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   to replace it and remap slice step locks as one undo. In SAMPLING/EDIT, **AUTO TRIM** removes quiet ends from the
   selection and **REVERSE SELECTION** renders it backwards to a new file. Every edit in EDIT keeps the sample's
   resolution: a 24-bit or float sample stays one.
-- **LIVE SAMPLING overdub** is in LAST TAKE after a take is looping. Select an input source, then arm OVERDUB. The
-  pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
-- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 8 BARS,
-  REC takes the latest completed window shown in the ring view. The window advances on each bar line for 1, 2 and
-  4 BARS, and on each beat for shorter lengths. With fresh input history, REC can arm for the first available
-  bar or beat. At 8 BARS, the window ends at the next PATTERN QUANTIZE boundary. LIVE SAMPLING buffers input from
+- **LIVE SAMPLING as on the stock unit.** The screen opens on the scene's 16 tracks. An empty SAMPLE track is framed
+  red with the REC LENGTH as a bar (RECORDABLE under a beat and at MANUAL), and an unsaved take's name is red. Hit an
+  empty track's pad to record there. Forward takes start at once while stopped and at the next PATTERN QUANTIZE
+  boundary while playing. Its
+  pad again ends a forward take early. For a forward take while stopped, REC arms the track and waits for PLAY. Each track has its own
+  SOURCE. For example, set track 12 to LINE IN L and track 13 to LINE IN R, then hit both pads to record two mono
+  takes from the same input pair. SAVE and UNLOAD act on the chosen track. Push the selector, or tap the framed
+  track, for one mono waveform or separate L and R waveforms on stereo takes, plus NORMALIZE, OVERDUB and SAVE ALL
+  LIVE TAKES. Takes are named as the stock unit names them (`bpm120_4beat_0.wav`). REC LENGTH runs 1/4 BEAT …
+  32 BEATS and MANUAL. INPUT MONITOR (knob 6; SHIFT + knob 6 for MONITOR LEVEL) starts OFF.
+- **LIVE SAMPLING overdub** is in the waveform view after a take is looping. Select an input source, then arm OVERDUB.
+  The pass starts at the next loop wrap. UNDO LAYER recalls the previous mix from up to eight saved layer versions.
+- **LIVE SAMPLING RETRO**. Turn knob 5 to RETRO ON to capture what just played. With REC LENGTH below 32 BEATS,
+  REC takes the latest completed window shown in the ring view. The window advances on each bar line for 4, 8 and
+  16 BEATS, and on each beat for shorter lengths. With fresh input history, REC can arm for the first available
+  bar or beat. At 32 BEATS, the window ends at the next PATTERN QUANTIZE boundary. LIVE SAMPLING buffers input from
   when RETRO goes on with the screen open (or the screen opens with RETRO on), or from the first REC. Any earlier
   part of the window is silent. Quantized RETRO follows both ends of the phrase across internal tempo changes.
   A take lands on its track as a looped sample with TIME STRETCH on (the track's own mode, else MASTER TEMPO),
@@ -466,12 +477,12 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   whole loop again from its next pass. A stretched loop follows later tempo changes through TIME STRETCH.
   OVERDUB waits until the tempo is the take's again. A followed clock's tempo moves all the time, so the loop
   plays stretched. With a steering clock or missing timing history, the length uses the tempo at the end of
-  the take. An 8-bar take with PATTERN QUANTIZE OFF uses that tempo too. A length over 64 seconds is halved until it fits.
-  Changing SOURCE, opening a project or creating one starts fresh history. Missing audio is silent and the take
+  the take. A 32-beat take with PATTERN QUANTIZE OFF uses that tempo too. A length over 64 seconds is halved until it fits.
+  Switching input pairs, opening a project or creating one starts fresh history. Missing audio is silent and the take
   still ends on the selected beat. The WAV in `Recordings/` keeps a beat on either side for NUDGE. Pads and saved
   projects use the selected window. LOOP AFTER REC is canceled if its track is in another scene.
-  Before changing projects, save or unload pending live takes. LAST TAKE › SAVE keeps the latest take.
-  LAST TAKE › SAVE ALL LIVE TAKES keeps outstanding live takes across scenes.
+  Before changing projects, save or unload pending live takes. SAVE keeps the chosen track's take, and SAVE ALL
+  LIVE TAKES in the waveform view keeps outstanding live takes across scenes.
 - **Touch-strip SCRATCH** from LiveSP16. Press SHIFT + touch-strip MODE to enter or leave SCRATCH. Start a sample and
   move along the strip to scrub its playback region. HOLD keeps the platter in place when you lift. Under
   UTILITY › PADS & STRIP › TOUCH STRIP, SCRATCH LAW switches between VELOCITY and DIRECT position, and STRIP ACTS ON

@@ -22,6 +22,7 @@
 #include "services/library/AudioFile.h"
 #include "services/library/Workers.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -87,7 +88,7 @@ struct LoadInfo
 
 // Min/max pyramid for waveform widgets: level 0 = kFinestBin frames per bin, each further level 4× coarser, down to one
 // bin; values are the min/max over all channels of the bin, and its power: the mean square of the bin's samples over
-// all channels (WAVEFORM STYLE TWO TONE's loudness band; ≈ 1/4 byte per frame in all).
+// all channels (WAVEFORM STYLE TWO TONE's loudness band; ≈ 1/4 byte per frame in all). build(b, c) is channel c's alone.
 struct Overview
 {
     static constexpr std::int64_t kFinestBin = 64;
@@ -98,7 +99,7 @@ struct Overview
         std::vector<float> power;
     };
     std::vector<Level> levels;
-    static Overview build(const dsp::SampleBuffer&);
+    static Overview build(const dsp::SampleBuffer&, int channel = -1); // −1 = every channel
 };
 
 class SamplePool
@@ -151,6 +152,10 @@ public:
     std::function<void(const dsp::SampleBuffer* oldBuffer, const dsp::SampleBuffer* newBuffer)> onReplaced;
 
     const Overview& overview(const dsp::SampleBuffer*) const;
+    // Channel c's own pyramid (0 left, 1 right) of a stereo buffer, for a view that draws the channels apart (LIVE
+    // SAMPLING's waveform): null until built. The first ask builds both on a worker (holding the buffer); they stay
+    // with the buffer. Null for a mono or unknown buffer.
+    const Overview* channelOverview(const dsp::SampleBuffer*, int channel);
     const dsp::SampleBuffer* find(const std::filesystem::path& file, double engineRate) const;
     SidecarTempo tempo(const std::filesystem::path& file, double engineRate) const;
     bool uses(const std::filesystem::path& file) const; // referenced at any rate (BROWSE refuses to move it)
@@ -181,6 +186,8 @@ private:
         std::uint64_t lastUse = 0;
         bool replaced = false;
         std::shared_ptr<const Overview> overview;
+        std::shared_ptr<const std::array<Overview, 2>> channels; // channelOverview's, once built
+        bool channelsBuilding = false;
     };
     struct Waiter
     {

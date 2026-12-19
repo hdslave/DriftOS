@@ -288,9 +288,7 @@ void Engine::setSample(int s, int t, const voice::SampleBuffer* buffer, bool kee
     slot = buffer;
     if (s == currentScene())
     {
-        sources_.sample(t).setSample(buffer, keepVoice && buffer != nullptr && sampling_.live().scene() == s &&
-                                                sampling_.live().take().track == t &&
-                                                sampling_.live().state() == taps::LiveState::Looping);
+        sources_.sample(t).setSample(buffer, keepVoice && buffer != nullptr && sampling_.liveLooping(s, t));
         if (old != buffer && buffer && transport_.playing())
             sequencer_.sampleArrived(s, t);
     }
@@ -916,7 +914,7 @@ void Engine::fadeLoops(bool paused) noexcept
     for (int t = 0; t < kTracks; ++t)
         if (sources_.sample(t).stopPlayback(true))
             router_.trackSilent(t); // a TOGGLE pad whose loop was cut starts it again on its next hit
-    sampling_.live().stopPlayback(paused);
+    sampling_.stopLivePlayback(paused);
 }
 
 void Engine::stepTransport() noexcept
@@ -939,7 +937,7 @@ void Engine::stepTransport() noexcept
             sources_.sample(t).stopPlayback(false);
             router_.trackSilent(t);
         }
-        sampling_.live().stopPlayback(); // a LOOP AFTER REC take plays again from the next PLAY's boundary
+        sampling_.stopLivePlayback(); // a LOOP AFTER REC take plays again from the next PLAY's boundary
         ribbon_.stopRepeats();
         preview_.stop();
         fx_.silenceAndClear();

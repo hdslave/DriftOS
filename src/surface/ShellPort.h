@@ -31,6 +31,9 @@ enum Capture : std::uint32_t
     kCaptureRec = 1u << 3,   // REC: the sampler's (SAMPLING/EDIT, LIVE SAMPLING)
     kSharePads = 1u << 4,    // the screen sees the pads too; the surface still plays them (SCENE MANAGER's track tab)
     kNoTrackMode = 1u << 5,  // TRACK mode ends here and the TRACK key does nothing (SAMPLING/EDIT, as on the stock unit)
+    // As kSharePads, but only while a pad is a track's (PLAY and TRACK modes): MUTE, SLICE and SCALE pads stay the
+    // surface's alone (LIVE SAMPLING, whose pads record onto their tracks).
+    kShareTrackPads = 1u << 6,
 };
 
 class ShellPort

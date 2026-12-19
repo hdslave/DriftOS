@@ -1771,16 +1771,18 @@ TEST_CASE("track area: SAMPLING turns a finished take into the track's sample; D
     // LIVE SAMPLING: a complete window (with its one-beat margins) becomes the live take of track 4.
     CHECK(a.cmd("live.screen", 1));
     REQUIRE(a.cmd("live.arm", 0, 3));
-    st.liveStart = 2000;
-    st.liveLength = 4000;
-    st.liveMargin = 500;
-    st.liveTrack = 3;
-    st.liveScene = 0;
+    auto& lane = st.lane(3);
+    lane.liveStart = 2000;
+    lane.liveLength = 4000;
+    lane.liveMargin = 500;
+    lane.liveTrack = 3;
+    lane.liveScene = 0;
     st.ringChannels = 1;
-    st.liveSeq = 1;
-    st.liveState = static_cast<std::int32_t>(base::capture::LiveState::Done);
+    st.lastLiveSeq = 1;
+    lane.liveSeq = 1;
+    lane.liveState = static_cast<std::int32_t>(base::capture::LiveState::Done);
     st.writeFinished({1, 2000, 4000, 500, 3, 0, 1}); // the record the take is built from (mono)
-    st.liveArmAck = 1; // the engine had the arm (its echo): the take ran between two frames, never seen armed
+    lane.liveArmAck = 1; // the engine had the arm (its echo): the take ran between two frames, never seen armed
     a.router.frame(0);
     samples.workers().drain();
     samples.frame();
