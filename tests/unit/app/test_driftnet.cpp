@@ -1589,25 +1589,40 @@ TEST_CASE("VBAN sends all 40 Emberline channels in six aligned PCM24 streams", "
     }
 }
 
-TEST_CASE("VBAN discovery cannot pair with an RTP-only peer", "[driftnet]")
+TEST_CASE("DriftNet Auto accepts the Mac's protocol for each connection", "[driftnet]")
 {
     const std::string id = "0123456789abcdef";
-    Subscription vban(id, Transport::Vban), rtp(id);
+    Subscription sub(id);
     const auto ip = base::os::Ipv4::loopback();
-    const auto word = std::string(kVbanWord);
-    CHECK(vban.hellos()[0] == word + " SP16 " + id);
-    CHECK(vban.hellos()[1].empty());
-    CHECK(vban.handle(ip, "DRIFTNET1 SELECT " + id, 0).empty());
-    CHECK(rtp.handle(ip, word + " SELECT " + id, 0).empty());
-    const auto reply = vban.handle(ip, word + " SELECT " + id, 0);
-    REQUIRE(reply.starts_with(word + " OFFER " + id + " "));
-    const auto key = reply.substr(reply.size() - 16);
-    vban.handle(ip, "DRIFTNET1 PLAY " + key, 1);
-    CHECK_FALSE(vban.target());
-    vban.handle(ip, word + " PLAY " + key, 2);
-    CHECK(vban.target() == ip);
-    vban.handle(ip, word + " STOP " + key, 3);
-    CHECK_FALSE(vban.target());
+    const auto other = Ipv4 {{127, 0, 0, 2}};
+    const std::string vban(kVbanWord), native(kWord), older(kOlderWord);
+    CHECK(sub.hellos() == std::array {native + " SP16 " + id, older + " SP16 " + id, vban + " SP16 " + id});
+
+    const auto reply = sub.handle(ip, vban + " SELECT " + id, 0);
+    REQUIRE(reply.starts_with(vban + " OFFER " + id + " "));
+    const auto vbanKey = reply.substr(reply.size() - 16);
+    CHECK(sub.handle(ip, native + " SELECT " + id, 1) == native + " BUSY " + id);
+    sub.handle(ip, native + " PLAY " + vbanKey, 2);
+    CHECK_FALSE(sub.target());
+    sub.handle(ip, vban + " PLAY " + vbanKey, 3);
+    REQUIRE(sub.target() == ip);
+    CHECK(sub.transport() == Transport::Vban);
+    CHECK(sub.handle(other, native + " SELECT " + id, 4) == native + " BUSY " + id);
+    sub.handle(ip, native + " STOP " + vbanKey, 5);
+    CHECK(sub.target() == ip);
+    sub.handle(ip, vban + " STOP " + vbanKey, 6);
+    CHECK_FALSE(sub.target());
+
+    const auto nativeReply = sub.handle(ip, older + " SELECT " + id, 7);
+    REQUIRE(nativeReply.starts_with(older + " OFFER " + id + " "));
+    const auto nativeKey = nativeReply.substr(nativeReply.size() - 16);
+    CHECK(nativeKey != vbanKey);
+    sub.handle(ip, native + " PLAY " + nativeKey, 8);
+    CHECK(sub.target() == ip);
+    CHECK(sub.transport() == Transport::DriftNet);
+    sub.handle(ip, older + " STOP " + nativeKey, 9);
+    CHECK(sub.handle(ip, vban + " SELECT " + id, 10).starts_with(vban + " OFFER " + id + " "));
+    CHECK_FALSE(sub.target());
 }
 
 TEST_CASE("A DriftNet repair packet rebuilds any one lost packet of its tick", "[driftnet]")
