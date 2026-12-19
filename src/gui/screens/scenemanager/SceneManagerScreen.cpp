@@ -36,6 +36,7 @@
 #include "gui/core/UiState.h"
 #include "gui/screens/Screens.h"
 #include "gui/screens/project/ProjectSource.h"
+#include "gui/widgets/Progress.h"
 #include "gui/theme/Draw.h"
 #include "gui/theme/Glyphs.h"
 #include "gui/widgets/Button.h"
@@ -934,7 +935,7 @@ private:
                     std::snprintf(line, sizeof line, "Replace all tracks of scene %d?", scene + 1);
                 else
                     std::snprintf(line, sizeof line, "Replace track %d of scene %d?", track + 1, scene + 1);
-                confirm("PASTE TRACK", line, "REPLACE", go);
+                confirm(*shell_, "PASTE TRACK", line, "REPLACE", go);
             }
             else
                 go();
@@ -956,7 +957,7 @@ private:
                 char line[64];
                 std::snprintf(line, sizeof line, "Delete scene %d and its %d patterns?", focusScene_,
                               base::kPatterns);
-                confirm("DELETE SCENE", line, "DELETE",
+                confirm(*shell_, "DELETE SCENE", line, "DELETE",
                         [this, scene]
                         {
                             char t[48];
@@ -977,7 +978,7 @@ private:
                 {
                     char line[64];
                     std::snprintf(line, sizeof line, "Delete pattern %d? It is playing.", focusPattern_);
-                    confirm("DELETE PATTERN", line, "DELETE", go); // UI-287
+                    confirm(*shell_, "DELETE PATTERN", line, "DELETE", go); // UI-287
                 }
                 else
                     go(); // undoable at once (UID-605)
@@ -1000,7 +1001,7 @@ private:
                 std::snprintf(line, sizeof line, "Reset all tracks of scene %d?", scene + 1);
             else
                 std::snprintf(line, sizeof line, "Reset track %d of scene %d to defaults?", track + 1, scene + 1);
-            confirm("DELETE TRACK", line, "RESET",
+            confirm(*shell_, "DELETE TRACK", line, "RESET",
                     [this, scene, track, withSequence]
                     {
                         apply({"track.delete", scene, track, withSequence ? 1 : 0},
@@ -1011,7 +1012,8 @@ private:
         }
     }
 
-    void confirm(std::string_view title, std::string_view line, std::string_view action, std::function<void()> run)
+    static void confirm(ScreenHost& host, std::string_view title, std::string_view line, std::string_view action,
+                        std::function<void()> run)
     {
         MessageRequest r;
         r.icon = glyph::Kind::Caution;
@@ -1024,7 +1026,7 @@ private:
             if (button == 1)
                 run();
         };
-        shell_->showMessage(std::move(r));
+        host.showMessage(std::move(r));
     }
 
     void sceneBpm()
@@ -1104,20 +1106,34 @@ private:
         r.text = source.sceneExportName(scene);
         r.buttons = {{"CANCEL", ButtonStyle::Plain}, {"EXPORT", ButtonStyle::Primary}};
         r.validate = [&source](std::string_view name) { return source.validateName(name); };
-        r.onResult = [host = shell_, &source, scene](int button, std::string_view name)
+        r.onResult = [host = shell_, scene](int button, std::string_view name)
         {
             if (button == 1)
-                source.exportScene(std::string(name), [host](bool, std::string message) { toast(*host, message); }, scene);
+                exportSceneWithProgress(*host, std::string(name), scene);
         };
         shell_->showDialog(std::move(r));
     }
 
     void importScene(ProjectSource& source, int scene)
     {
-        auto entries = source.scenePacks();
+        auto cancelled = std::make_shared<bool>(false);
+        auto* progress = shell_->showProgress({"FINDING SCENES", {}, true, [cancelled] { *cancelled = true; }});
+        if (progress)
+            progress->setIndeterminate();
+        source.requestList(ProjectSort::Modified, true, [host = shell_, scene, progress, cancelled](auto rows) {
+            if (*cancelled)
+                return;
+            if (progress)
+                progress->done();
+            chooseScene(*host, scene, std::move(rows));
+        });
+    }
+
+    static void chooseScene(ScreenHost& host, int scene, std::vector<ProjectEntry> entries)
+    {
         if (entries.empty())
         {
-            toast(*shell_, "No scene file to import");
+            toast(host, "No scene file to import");
             return;
         }
         ListRequest r;
@@ -1127,17 +1143,14 @@ private:
             const auto& entry = entries[static_cast<std::size_t>(i)];
             r.items.push_back({.label = entry.name, .value = i, .detail = entry.location});
         }
-        r.onChoose = [this, &source, scene, entries = std::move(entries)](int, const ListItem& item)
+        r.onChoose = [&host, scene, entries = std::move(entries)](int, const ListItem& item)
         {
             const auto entry = entries[static_cast<std::size_t>(item.value)];
             const std::string prompt = "Replace scene " + std::to_string(scene + 1) + " with " + entry.name + "?";
-            confirm("IMPORT SCENE", prompt, "IMPORT",
-                    [host = shell_, &source, scene, entry]
-                    {
-                        source.importScene(entry, [host](bool, std::string message) { toast(*host, message); }, scene);
-                    });
+            confirm(host, "IMPORT SCENE", prompt, "IMPORT",
+                    [&host, scene, entry] { importSceneWithProgress(host, entry, scene); });
         };
-        shell_->showList(std::move(r));
+        host.showList(std::move(r));
     }
 
     void askName()

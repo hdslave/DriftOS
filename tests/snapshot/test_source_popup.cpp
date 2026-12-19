@@ -346,6 +346,23 @@ TEST_CASE("live retro: LAST TAKE can save earlier live takes after the last one 
     CHECK(fx.sentCommand("live.saveAll 0 0 0"));
 }
 
+TEST_CASE("source popup: a USB connection completes without reopening the picker", "[snapshot][source]")
+{
+    SourceFixture fx;
+    fx.inputs.interfaceName = "USB interface";
+    fx.inputs.state = pp::InputSourcesView::State::Connecting;
+    REQUIRE(fx.shell->open("track.source"));
+    fx.settle();
+    REQUIRE(fx.shell->topPopup());
+    CHECK(fx.drewText("CONNECTING\xE2\x80\xA6"));
+    CHECK(fx.shell->topPopup()->dirty(fx.now + 40));
+    fx.inputs.state = pp::InputSourcesView::State::Running;
+    fx.inputs.usbInputs = 2;
+    fx.settle();
+    CHECK(fx.drewText("CONNECTED \xC2\xB7 2 INPUTS"));
+    CHECK_FALSE(fx.shell->topPopup()->dirty(fx.now + 40));
+}
+
 TEST_CASE("source popup: LIVE SAMPLING's SOURCE rail button marks an unplugged interface's source and opens the "
           "picker", "[gui][popup][source]")
 {

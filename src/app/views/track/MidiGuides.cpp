@@ -8,6 +8,7 @@
 #include "edit/CommandBus.h"
 #include "edit/SetValue.h"
 #include "gui/core/ScreenHost.h"
+#include "gui/widgets/Progress.h"
 #include "gui/widgets/ScaleMap.h"
 #include "hal/Platform.h"
 #include "midi/Guides.h"
@@ -36,13 +37,29 @@ struct GuideFile
 };
 using Apply = std::function<void(const midi::GuideControl&)>;
 
-void controls(gui::ScreenHost& host, const fs::path& file, bool extended, const Apply& apply)
+// These reads have no partial result to show. Back/Cancel discards a late result without joining the worker.
+template<class Work, class Finish>
+void readInBackground(Shared& sh, std::string title, std::string detail, Work work, Finish finish)
 {
-    auto bytes = base::os::readFile(file.string(), kMaxGuideBytes);
-    if (! bytes)
-        return host.showToast(bytes.error().message);
-    const auto csv = std::string_view(reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size());
-    auto parsed = midi::readGuide(csv);
+    auto* host = sh.ctx.host;
+    if (! sh.ctx.samples || ! sh.ctx.samples->workers().threads())
+        return host->showToast("No MIDI guide worker available");
+    auto cancelled = std::make_shared<bool>(false);
+    auto* popup = host->showProgress({std::move(title), std::move(detail), true, [cancelled] { *cancelled = true; }});
+    if (popup)
+        popup->setIndeterminate();
+    sh.ctx.samples->workers().run(std::move(work), [popup, cancelled, finish = std::move(finish)]() mutable {
+        if (*cancelled)
+            return;
+        if (popup)
+            popup->done();
+        finish();
+    });
+}
+
+void controls(gui::ScreenHost& host, base::Result<std::vector<midi::GuideControl>> parsed,
+              bool extended, const Apply& apply)
+{
     if (! parsed)
         return host.showToast(parsed.error().message);
     auto list = std::make_shared<std::vector<midi::GuideControl>>(std::move(parsed.value()));
@@ -168,7 +185,7 @@ struct DrumMaps : std::enable_shared_from_this<DrumMaps>
         if (! current(scene, track, generation))
             return false;
         auto files = std::make_shared<std::vector<GuideFile>>();
-        sh.ctx.samples->workers().run([files, roots = guideRoots(sh.ctx)] { *files = guideFiles(roots, true); },
+        readInBackground(sh, "FINDING DRUM MAPS", {}, [files, roots = guideRoots(sh.ctx)] { *files = guideFiles(roots, true); },
             [weak = weak_from_this(), files, scene, track, generation] {
                 const auto part = weak.lock();
                 if (! part || ! part->current(scene, track, generation))
@@ -199,9 +216,10 @@ struct DrumMaps : std::enable_shared_from_this<DrumMaps>
     void read(GuideFile file, int scene, int track, std::uint64_t generation)
     {
         const auto path = file.path;
+        const auto name = file.name;
         auto result = std::make_shared<base::Result<std::vector<midi::DrumTrigger>>>(
             base::Result<std::vector<midi::DrumTrigger>>::failure("Could not read the drum map"));
-        sh.ctx.samples->workers().run([result, path] {
+        readInBackground(sh, "READING DRUM MAP", name, [result, path] {
             if (auto bytes = base::os::readFile(path.string(), kMaxGuideBytes))
                 *result = midi::readTriggers({reinterpret_cast<const char*>(bytes.value().data()), bytes.value().size()});
         }, [weak = weak_from_this(), result, file = std::move(file), scene, track, generation] {
@@ -234,17 +252,7 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
             command.b < 0 || command.b >= base::kKnobs || (command.a == 1 && command.b < 2))
             return false;
 
-        auto guides = std::make_shared<std::vector<GuideFile>>(guideFiles(guideRoots(sh.ctx), false));
-        if (guides->empty())
-        {
-            host->showToast("Add a MIDI guide CSV to MIDI/Guides");
-            return true;
-        }
-        gui::ListRequest request;
-        request.title = "LIBRARY / USB GUIDES";
-        request.grouped = true;
-        for (std::size_t i = 0; i < guides->size(); ++i)
-            request.items.push_back({(*guides)[i].name, (*guides)[i].maker, {}, static_cast<int>(i)});
+        auto guides = std::make_shared<std::vector<GuideFile>>();
         const auto scope = host->state().trackScope();
         const auto generation = sh.bus().generation();
         const auto type = target(sh, sh.scene(), sh.track()).type;
@@ -253,17 +261,42 @@ void registerMidiGuides(UiRouter& router, Shared& sh)
                    target(sh, sh.scene(), sh.track()).type == type;
         };
         const int page = command.a, column = command.b;
-        request.onChoose = [&sh, host, guides, current, page, column](int, const gui::ListItem& item) {
+        readInBackground(sh, "FINDING MIDI GUIDES", {},
+                         [guides, roots = guideRoots(sh.ctx)] { *guides = guideFiles(roots, false); },
+                         [&sh, host, guides, current, page, column] {
             if (! current())
                 return;
-            controls(*host, (*guides)[static_cast<std::size_t>(item.value)].path, page >= 3,
-                     [&sh, current, page, column](const auto& control) {
-                if (current())
-                    assignMidiControl(sh, page, column, static_cast<model::MidiControlMode>(control.type),
-                                      control.number, control.name);
-            });
-        };
-        host->showList(std::move(request));
+            if (guides->empty())
+                return host->showToast("Add a MIDI guide CSV to MIDI/Guides");
+            gui::ListRequest request;
+            request.title = "LIBRARY / USB GUIDES";
+            request.grouped = true;
+            for (std::size_t i = 0; i < guides->size(); ++i)
+                request.items.push_back({(*guides)[i].name, (*guides)[i].maker, {}, static_cast<int>(i)});
+            request.onChoose = [&sh, host, guides, current, page, column](int, const gui::ListItem& item) {
+                if (! current())
+                    return;
+                using Result = base::Result<std::vector<midi::GuideControl>>;
+                auto parsed = std::make_shared<Result>(Result::failure("Could not read the MIDI guide"));
+                const auto& file = (*guides)[static_cast<std::size_t>(item.value)];
+                readInBackground(sh, "READING MIDI GUIDE", file.name, [parsed, path = file.path] {
+                    auto bytes = base::os::readFile(path.string(), kMaxGuideBytes);
+                    if (! bytes)
+                        *parsed = bytes.error();
+                    else
+                        *parsed = midi::readGuide({reinterpret_cast<const char*>(bytes->data()), bytes->size()});
+                }, [&sh, host, parsed, current, page, column] {
+                    if (! current())
+                        return;
+                    controls(*host, std::move(*parsed), page >= 3, [&sh, current, page, column](const auto& control) {
+                        if (current())
+                            assignMidiControl(sh, page, column, static_cast<model::MidiControlMode>(control.type),
+                                              control.number, control.name);
+                    });
+                });
+            };
+            host->showList(std::move(request));
+        });
         return true;
     });
 }

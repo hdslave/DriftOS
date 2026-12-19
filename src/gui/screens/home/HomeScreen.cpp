@@ -117,7 +117,14 @@ void TrackGrid::build(DrawList& dl, const UiContext& ctx) const
 {
     readTrigFlash(ctx.nowMs);
     for (int t = 1; t <= kTracks; ++t)
-        TrackTile::draw(dl, ctx, L::trackTile(t), model(t, ctx));
+    {
+        const auto bounds = L::trackTile(t);
+        const auto tile = model(t, ctx);
+        TrackTile::draw(dl, ctx, bounds, tile);
+        if (tile.loading >= 0)
+            wave_.draw(dl, ctx.palette, ctx.nowMs, host_->state().reduceMotion,
+                       {bounds.x + 16, bounds.y + 43, 92, 24});
+    }
 }
 
 bool TrackGrid::dirty(double nowMs) const

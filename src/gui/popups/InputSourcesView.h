@@ -80,6 +80,7 @@ struct InputSourcesView
     std::string interfaceName; // the chosen interface ("" with State::None)
     State state = State::None;
     int usbInputs = 0;  // the running interface's capture channels (0 unless Running)
+    bool operator==(const InputSourcesView&) const = default;
     int usbOutputs = 0; // its playback channels (0 unless Running): the tracks' USB OUT channels 1–8
 };
 

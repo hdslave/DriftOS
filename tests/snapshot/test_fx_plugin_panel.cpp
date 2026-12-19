@@ -982,6 +982,7 @@ TEST_CASE("fx plugin panel: SELECT EFFECT PLUGIN opened while the scan runs list
     p.settle();
     CHECK(p.drew("SCANNING FOR PLUG-INS\xE2\x80\xA6"));
     CHECK_FALSE(p.drew("Mono gain \xC2\xB7 test"));
+    CHECK(p.shell->topPopup()->dirty(p.now + 40));
     // The scan finishes: the open list shows what it found.
     list.plugins = kPlugins;
     list.scanning = false;
