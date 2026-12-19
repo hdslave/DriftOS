@@ -56,10 +56,10 @@ TEST_CASE("perf.stage: RETRIGGER values per scene and track, clamped; a step's l
     seq::PerfStage s;
     CHECK(s.trackRetrig(0, 0).count == 1);
     CHECK(s.trackRetrig(0, 0).speedIndex == seq::kDefaultRetrigSpeed);
-    s.setRetrig(2, 5, 9, 7);  // speed clamped to 5
+    s.setRetrig(2, 5, 9, seq::kRetrigSpeeds); // one past the highest supported rate
     s.setRetrig(3, 5, 0, -1); // count clamped to 1, speed to 0
     CHECK(s.trackRetrig(2, 5).count == 9);
-    CHECK(s.trackRetrig(2, 5).speedIndex == 5);
+    CHECK(s.trackRetrig(2, 5).speedIndex == seq::kRetrigSpeeds - 1);
     CHECK(s.trackRetrig(3, 5).count == 1);
     CHECK(s.trackRetrig(3, 5).speedIndex == 0);
     CHECK(s.trackRetrig(0, 5).count == 1);

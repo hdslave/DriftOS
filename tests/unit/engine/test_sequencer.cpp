@@ -554,6 +554,116 @@ TEST_CASE("seq.gate: a step's LENGTH lock overrides the track's; overlapping not
     CHECK(offAt[ons[2].e.noteId] == ons[2].frame + std::llround(8 * 0.25 / ppf));
 }
 
+TEST_CASE("seq.gate: the imported 135 BPM groove keeps MIDI note-offs on the straight grid",
+          "[seq][gate][stock-midi-gate]")
+{
+    constexpr double tempo = 135.0, length = 2.0, swing = 52.0 / 300.0;
+    constexpr int bars = 4;
+    constexpr std::array steps {0, 3, 6, 9, 12};
+    model::Pattern p;
+    p.length = bars * base::kStepsPerBar;
+    const auto type = GENERATE(model::TrackType::Midi, model::TrackType::As1, model::TrackType::Plugin);
+    const bool stock = GENERATE(false, true);
+    const bool straightGate = stock && type != model::TrackType::Plugin;
+    CAPTURE(stock, type);
+    for (int bar = 0; bar < bars; ++bar)
+        for (int s : steps)
+        {
+            const int step = bar * base::kStepsPerBar + s;
+            p.cells[0][static_cast<std::size_t>(step)].trig = model::Trig::Full;
+            p.setLock({.step = static_cast<std::uint8_t>(step), .track = 0, .slot = model::LockSlot::MidiLength,
+                       .value = length});
+        }
+
+    Rig r;
+    r.setPattern(0, 0, p);
+    r.clock.bpm = tempo;
+    r.router.setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(type));
+    r.seq.setStockMidiGateTiming(0, stock);
+    r.seq.setSwing(52);
+    r.seq.setGateSteps(0, 0, 1.0f); // the imported LENGTH lock overrides this
+    r.clock.play();
+    constexpr double beatPerStep = model::musictime::kQuartersPerStep;
+    r.runUntilPpq((p.length - 1) * beatPerStep);
+    const auto ons = r.of(NoteKind::On, 0);
+    const auto offs = r.of(NoteKind::Off, 0);
+    REQUIRE(ons.size() == bars * steps.size());
+    REQUIRE(offs.size() == ons.size());
+    for (std::size_t i = 0; i < ons.size(); ++i)
+    {
+        const int step = static_cast<int>(i / steps.size()) * base::kStepsPerBar + steps[i % steps.size()];
+        const double onDelay = step % 2 == 0 ? 0.0 : swing;
+        const double offDelay = straightGate ? 0.0 : onDelay;
+        CAPTURE(step);
+        CHECK(ons[i].frame == frameOf((step + onDelay) * beatPerStep, tempo));
+        CHECK(std::abs(offs[i].frame - frameOf((step + length + offDelay) * beatPerStep, tempo)) <= 1);
+        CHECK(offs[i].e.noteId == ons[i].e.noteId);
+        CHECK(offs[i].frame - ons[i].frame == ons[i].e.gateFrames);
+    }
+}
+
+TEST_CASE("seq.gate: a short imported note still releases when swing passes its straight end",
+          "[seq][gate][stock-midi-gate]")
+{
+    Rig r;
+    r.setPattern(0, 0, pattern(base::kStepsPerBar, 0, {1}));
+    r.router.setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    r.seq.setStockMidiGateTiming(0, true);
+    r.seq.setSwing(100);
+    r.seq.setGateSteps(0, 0, 0.25f);
+    r.clock.play();
+    r.runUntilPpq(1.0);
+    const auto ons = r.of(NoteKind::On, 0);
+    const auto offs = r.of(NoteKind::Off, 0);
+    REQUIRE(ons.size() == 1);
+    REQUIRE(offs.size() == 1);
+    CHECK(offs[0].e.noteId == ons[0].e.noteId);
+    CHECK(offs[0].frame - ons[0].frame == frameOf(0.25 * model::musictime::kQuartersPerStep));
+}
+
+TEST_CASE("seq.gate: stock MIDI releases include the step's offset",
+          "[seq][gate][stock-midi-gate]")
+{
+    constexpr double beatPerStep = model::musictime::kQuartersPerStep;
+    constexpr double length = 2.0;
+    constexpr int quarterStep = model::musictime::kOffsetsPerStep / 4;
+    struct Case { int step, offset; };
+    constexpr std::array cases {
+        Case {2, quarterStep},
+        Case {5, quarterStep},
+        Case {8, -quarterStep},
+        Case {11, -quarterStep},
+    };
+    model::Pattern p;
+    p.length = base::kStepsPerBar;
+    for (const auto& c : cases)
+    {
+        p.cells[0][static_cast<std::size_t>(c.step)].trig = model::Trig::Full;
+        p.setLock({.step = static_cast<std::uint8_t>(c.step), .track = 0, .slot = model::LockSlot::Offset,
+                   .value = static_cast<double>(c.offset)});
+    }
+    Rig r;
+    r.setPattern(0, 0, p);
+    r.router.setTrackParam(0, 0, engine::notes::TrackField::Type, static_cast<float>(model::TrackType::Midi));
+    r.seq.setStockMidiGateTiming(0, true);
+    r.seq.setSwing(100);
+    r.seq.setGateSteps(0, 0, static_cast<float>(length));
+    r.clock.play();
+    r.runUntilPpq(3.75);
+    const auto ons = r.of(NoteKind::On, 0);
+    const auto offs = r.of(NoteKind::Off, 0);
+    REQUIRE(ons.size() == cases.size());
+    REQUIRE(offs.size() == cases.size());
+    for (std::size_t i = 0; i < cases.size(); ++i)
+    {
+        const auto& c = cases[i];
+        const double offset = static_cast<double>(c.offset) / model::musictime::kOffsetsPerStep;
+        CAPTURE(c.step, c.offset);
+        CHECK(std::abs(offs[i].frame - frameOf((c.step + length + offset) * beatPerStep)) <= 1);
+        CHECK(offs[i].e.noteId == ons[i].e.noteId);
+    }
+}
+
 TEST_CASE("seq.gate: STOP and pause send every pending Off at once; a lone PARAM step gets none", "[seq][gate]")
 {
     Rig r;
