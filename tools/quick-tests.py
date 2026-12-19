@@ -473,6 +473,21 @@ def with_env(base, extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def reserve_local_worktree() -> None:
+    runner = pathlib.Path(os.environ.get("SP16_JOB_RUNNER") or
+                          pathlib.Path.home() / "Library/Application Support/hdslave-development/sp16_job.py")
+    if not runner.is_file():
+        return
+    reservation = [sys.executable, "-B", str(runner)]
+    if os.environ.get("SP16_JOB_LEASES") and subprocess.run(
+        [*reservation, "held", "--worktree", str(ROOT)], check=False
+    ).returncode == 0:
+        return
+    os.environ.setdefault("JOBS", "2")
+    os.execv(sys.executable, [*reservation, "run", "--worktree", str(ROOT), "--wait", "--keep-cwd", "--",
+                             sys.executable, "-B", __file__, *sys.argv[1:]])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help="treat these paths as the change")
@@ -484,6 +499,8 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="only print the selection")
     ap.add_argument("--wide", action="store_true", help=f"keep every test file a change reaches (no cap of {CAP})")
     args = ap.parse_args()
+    if not args.list and sys.platform == "darwin":
+        reserve_local_worktree()
     sys.stdout.reconfigure(line_buffering=True)  # keep our lines in order with cmake's and ctest's
 
     platform = check_preset(args.preset)
