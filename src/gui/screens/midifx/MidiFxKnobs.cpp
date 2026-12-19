@@ -248,4 +248,16 @@ bool MidiFxKnobs::stripTurn(const ColumnSpec& spec, int detents, bool fine)
         host_->command({"midiFx.setValue", slot, k, next});
     return true;
 }
+
+bool MidiFxKnobs::stripReset(std::string_view key)
+{
+    int slot = 0, k = 0;
+    const auto* v = view();
+    if (v == nullptr || ! parseKey(key, slot, k))
+        return false;
+    const auto* d = fxp::def(v->slots[static_cast<std::size_t>(slot)].type);
+    if (d == nullptr || k >= d->count)
+        return false;
+    return host_->command({"midiFx.setValue", slot, k, d->values[static_cast<std::size_t>(k)].def});
+}
 } // namespace gui::screens

@@ -224,6 +224,7 @@ ColumnSpec make(const params::ParamSpec& s) noexcept
     }
     c.minValue = static_cast<float>(s.minValue);
     c.maxValue = static_cast<float>(s.maxValue);
+    c.defaultValue = static_cast<float>(s.defaultValue);
     c.lockable = s.has(params::kLockable);
     c.bipolar = s.has(params::kBipolar);
     c.coarseStep = static_cast<float>(s.coarseStep);

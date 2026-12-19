@@ -37,6 +37,14 @@ public:
     virtual float get(std::string_view key, std::uint16_t scope) const = 0;
     virtual bool stockEnvelopeTiming(std::uint16_t) const noexcept { return false; }
     virtual void set(std::string_view key, std::uint16_t scope, float value) = 0;
+    virtual bool reset(std::string_view key, std::uint16_t scope)
+    {
+        const auto* column = spec(key);
+        if (column == nullptr || ! column->defaultValue)
+            return false;
+        set(key, scope, *column->defaultValue);
+        return true;
+    }
     // Shared monotonic nonzero gesture ID namespace for multi-axis continuous touch drags.
     static std::uint64_t nextGesture() noexcept
     {

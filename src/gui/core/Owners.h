@@ -80,6 +80,11 @@ public:
         (void)column0, (void)spec, (void)detents, (void)fine;
         return false;
     }
+    virtual bool stripReset(int column0, std::string_view key)
+    {
+        (void)column0, (void)key;
+        return false;
+    }
     // The steps the column's turn spans (encoder acceleration cap), −1 = the spec's.
     virtual long long stripSteps(int column0, const ColumnSpec& spec, bool fine) const
     {

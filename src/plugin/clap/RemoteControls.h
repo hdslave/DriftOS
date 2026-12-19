@@ -67,6 +67,7 @@ public:
     // Turns encoder `knob` by `detents` (one step of a stepped parameter, 1/kDetentsPerRange of a continuous one,
     // 1/kFineFactor of that when fine). False when the encoder has no parameter or the edit was refused.
     bool turn(int knob, bool shift, int detents, std::uint32_t nowMs, bool fine = false);
+    bool reset(int knob, bool shift, bool fallBackToNormal = false);
     void endGestures();
     // The device XY surface edits both axes as one contact, independent of the encoder page.
     void movePad(const std::array<clap_id, 2>& ids, const std::array<double, 2>& values);
