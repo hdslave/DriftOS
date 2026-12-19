@@ -4,7 +4,7 @@
   tools/gen/gen_theme.py <tokens.json> <out.h> [<app-tokens.json> ...]
       (the build runs it: src/gui/CMakeLists.txt → <build>/generated/gui/ThemeTokens.h)
 
-tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the DRIFTOS and SP-16 Classic
+tokens.json is the pinned spec copy. Each app-tokens file adds colour palettes (the DRIFTOS, NOIR and SP-16 Classic
 skins and the contrast-refined LIGHT, resources/design/app-tokens.json); it may not redefine a spec palette,
 so the pinned tokens stay intact. An app palette is complete (every colour key) and sets the flags of APP_PALETTES.
 
@@ -29,10 +29,11 @@ GROUPS = ["meta", "color", "font", "space", "radius", "border", "elevation", "mo
 COLOUR_GROUPS = ["dark", "light", "track", "scene"]
 # The palette flags select the finish on a shared layout. Classic and DRIFTOS share the base panel style,
 # driftos selects its artwork and inks, and outlined selects LIGHT's high-contrast edges.
-# customTrackColours selects the palette's own track colours.
+# NOIR uses square keys and monochrome track inks. customTrackColours selects a skin's own track colours.
 APP_PALETTES = {"driftos": ["classic", "driftos", "customTrackColours"],
-                "classic": ["classic", "customTrackColours"], "light-contrast": ["outlined"]}
-FLAGS = ["classic", "driftos", "outlined", "customTrackColours"]
+                "classic": ["classic", "customTrackColours"], "light-contrast": ["outlined"],
+                "noir": ["noir", "customTrackColours"]}
+FLAGS = ["classic", "driftos", "outlined", "customTrackColours", "noir"]
 FONT_GROUPS = ["family", "feature", "style"]
 ELEVATIONS = ["0", "1", "2"]
 SHADOW = re.compile(r"(-?\d+)(?:px)?\s+(-?\d+)(?:px)?\s+(\d+)(?:px)?\s+(?:(\d+)(?:px)?\s+)?(#[0-9A-Fa-f]{6,8})")

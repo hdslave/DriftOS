@@ -36,10 +36,11 @@ ok = run(tokens)
 if ok.returncode != 0 or "elevation2Shadow" not in ok.header or "motionEase" not in ok.header or "light" not in ok.header \
         or "Palette driftos" not in ok.header or "Palette classic" not in ok.header \
         or "Palette lightContrast" not in ok.header or "bool outlined = false;" not in ok.header \
+        or "Palette noir" not in ok.header or "bool noir = false;" not in ok.header \
         or "bool customTrackColours = false;" not in ok.header \
         or "bool driftos = false;" not in ok.header:
     failures.append(f"pinned tokens must generate: {ok.stderr}")
-if {"driftos", "classic", "light-contrast"} & set(tokens["color"]):
+if {"driftos", "classic", "light-contrast", "noir"} & set(tokens["color"]):
     failures.append("tokens.json has an app palette: the app's palettes belong in app-tokens.json")
 if run(tokens, {}).returncode == 0:
     failures.append("spec tokens without the app palettes: generator accepted it")
@@ -78,6 +79,15 @@ for n in range(1, 17):
     track = tokens["color"]["track"][str(n)]
     if contrast(light["text-1"], track["$value"]) < 4.5 or contrast(light["on-accent"], track["dim"]) < 4.5:
         failures.append(f"LIGHT: insufficient track {n} number contrast")
+
+noir = {k: v["$value"] for k, v in app_tokens["color"]["noir"].items()}
+for surface in ("bg", "surface-1", "surface-2", "surface-3", "accent-weak"):
+    for ink in ("text-1", "text-2", "text-3"):
+        if contrast(noir[ink], noir[surface]) < 4.5:
+            failures.append(f"NOIR: insufficient {ink} contrast on {surface}")
+for surface, ink in (("accent", "on-accent"), ("text-1", "border"), ("text-2", "on-accent")):
+    if contrast(noir[ink], noir[surface]) < 4.5:
+        failures.append(f"NOIR: insufficient {ink} contrast on {surface}")
 
 cases = []
 t = copy.deepcopy(tokens); t["color"]["dark"]["surface-9"] = {"$value": "#000000"}; cases.append(("unknown colour", t))

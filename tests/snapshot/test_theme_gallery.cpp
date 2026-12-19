@@ -11,7 +11,8 @@ TEST_CASE("snapshot.theme gallery: every screen in every skin at the unit's reso
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
+        {Skin::Noir, "noir"}};
     gui::ScreenRegistry screens;
     gui::BodyRegistry bodies;
     gui::screens::registerAll(screens, bodies);
@@ -20,6 +21,7 @@ TEST_CASE("snapshot.theme gallery: every screen in every skin at the unit's reso
         {
             CAPTURE(name, spec.id);
             snapshot::ShellFixture fx;
+            fx.values.set("ui.theme", 0, static_cast<float>(skin)); // DISPLAY should name the skin being shown.
             fx.shell->state().skin = skin;
             snapshot::selectFixtureTrack(fx, spec.id);
             if (spec.id != "home" && ! fx.shell->open(spec.id))

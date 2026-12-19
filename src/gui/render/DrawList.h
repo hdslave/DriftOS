@@ -63,22 +63,50 @@ enum class TextStyleId : std::uint8_t
     ClassicValue,
     ClassicValueL,
     ClassicDisplay,
+    NoirCaption,
+    NoirLabel,
+    NoirBody,
+    NoirBodyStrong,
+    NoirTitle,
+    NoirValueS,
+    NoirValue,
+    NoirValueL,
+    NoirDisplay,
     Count
 };
 
 inline constexpr auto kBaseTextStyles = static_cast<std::uint8_t>(TextStyleId::ClassicCaption);
-static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 2 * kBaseTextStyles);
+static_assert(static_cast<std::uint8_t>(TextStyleId::NoirCaption) == 2 * kBaseTextStyles);
+static_assert(static_cast<std::uint8_t>(TextStyleId::Count) == 3 * kBaseTextStyles);
+
+enum class TextFace : std::uint8_t
+{
+    Base,
+    Classic,
+    Noir,
+};
+
+constexpr TextFace textFace(const tokens::Palette& p) noexcept
+{
+    return p.noir ? TextFace::Noir : (p.classic && ! p.driftos ? TextFace::Classic : TextFace::Base);
+}
+
+// A slide replays already styled commands. Only remap a base style.
+constexpr TextStyleId faceTextStyle(TextFace face, TextStyleId s) noexcept
+{
+    const auto i = static_cast<std::uint8_t>(s);
+    return i < kBaseTextStyles ? static_cast<TextStyleId>(i + static_cast<int>(face) * kBaseTextStyles) : s;
+}
 
 constexpr TextStyleId classicTextStyle(TextStyleId s) noexcept
 {
-    const auto i = static_cast<std::uint8_t>(s);
-    return i < kBaseTextStyles ? static_cast<TextStyleId>(i + kBaseTextStyles) : s;
+    return faceTextStyle(TextFace::Classic, s);
 }
 
 constexpr TextStyleId baseTextStyle(TextStyleId s) noexcept
 {
     const auto i = static_cast<std::uint8_t>(s);
-    return i >= kBaseTextStyles ? static_cast<TextStyleId>(i - kBaseTextStyles) : s;
+    return static_cast<TextStyleId>(i % kBaseTextStyles);
 }
 
 // A text's y given as the middle of its capitals and figures (DrawList::text). Use it for a label or a readout
@@ -204,7 +232,7 @@ public:
     bool invalidatedAll() const noexcept { return damageAll_; }
 
     // Kept across clear(): the shell sets it at the start of every frame.
-    void setClassicText(bool classic) noexcept { classicText_ = classic; }
+    void setTextFace(TextFace face) noexcept { face_ = face; }
     bool scrollingText() const noexcept { return scrollingText_; }
     int maxTextScrollTravel() const noexcept { return maxTextScrollTravel_; }
     void setSharedTextScrollOffset(int pixels) noexcept
@@ -246,7 +274,7 @@ public:
         text_.insert(text_.end(), utf8.begin(), utf8.end());
         cmds_.push_back({DrawCmd::Op::Text,
                          align,
-                         classicText_ ? classicTextStyle(style) : style,
+                         faceTextStyle(face_, style),
                          marquee,
                          {x, yCentre, 0, 0},
                          0,
@@ -276,7 +304,7 @@ private:
     std::vector<char> text_;
     std::vector<RectF> damage_;
     bool damageAll_ = false;
-    bool classicText_ = false;
+    TextFace face_ = TextFace::Base;
     bool scrollingText_ = false;
     int maxTextScrollTravel_ = 0;
 };

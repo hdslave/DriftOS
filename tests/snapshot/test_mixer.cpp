@@ -1,4 +1,4 @@
-// MIXER: the shared wide layout in all four themes (the original narrow v1 mixer reference stays in
+// MIXER: the shared wide layout in all themes (the original narrow v1 mixer reference stays in
 // tests/snapshot/v1/mixer.dl). Sixteen ChannelStrips, the SEND / MASTER bus pair, rail, touch faders and solo states.
 #include "snapshot/Fixture.h"
 
@@ -98,7 +98,7 @@ TEST_CASE("snapshot.mixer: one thin outline follows the selected strip in every 
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
     state.skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS,
-                          gui::theme::Skin::Light, gui::theme::Skin::Dark);
+                          gui::theme::Skin::Light, gui::theme::Skin::Dark, gui::theme::Skin::Noir);
     REQUIRE(fx.shell->open("mixer"));
     fx.values.set("track.mute", state.trackScope(6), 1);
     for (int t = 1; t <= base::kTracks; ++t)
@@ -128,7 +128,7 @@ TEST_CASE("snapshot.mixer: horizontal pan spans left to right above each meter",
 {
     snapshot::ShellFixture fx;
     fx.shell->state().skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS,
-                                      gui::theme::Skin::Light, gui::theme::Skin::Dark);
+                                      gui::theme::Skin::Light, gui::theme::Skin::Dark, gui::theme::Skin::Noir);
     REQUIRE(fx.shell->open("mixer"));
     const auto& state = fx.shell->state();
     fx.values.set("track.pan", state.trackScope(1), -64);
@@ -237,7 +237,8 @@ TEST_CASE("snapshot.mixer.busFx: the mixer's DEVICE CHAIN on SEND", "[snapshot]"
 
 TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light, gui::theme::Skin::Dark})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
+                            gui::theme::Skin::Dark, gui::theme::Skin::Noir})
     {
         snapshot::ShellFixture fx;
         fx.shell->state().skin = skin;
@@ -291,7 +292,8 @@ TEST_CASE("snapshot.mixer: wide mixer pad gestures, faders and bus rows", "[snap
 
 TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light, gui::theme::Skin::Dark})
+    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
+                            gui::theme::Skin::Dark, gui::theme::Skin::Noir})
     {
         snapshot::ShellFixture fx;
         auto& state = fx.shell->state();
@@ -374,6 +376,13 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
             CHECK(rings == 1);
             CHECK(outlines == (solo ? 13 : 0));
             CHECK(soloTab == solo);
+            if (skin == gui::theme::Skin::Noir)
+            {
+                CHECK(filled(dl, wideChip(2), palette.text1)); // selected
+                CHECK(filled(dl, wideChip(6), palette.bg)); // muted
+                CHECK(filled(dl, wideChip(11), solo ? palette.text1 : palette.bg));
+                CHECK(filled(dl, wideChip(1), palette.bg));
+            }
             if (skin == gui::theme::Skin::Light)
             {
                 // The new layout must retain LIGHT's clear white meter wells, and distinguish the three
@@ -420,7 +429,8 @@ TEST_CASE("snapshot.mixer: wide mixer meters and solo chip outlines", "[snapshot
                 }
             }
             const auto frame = snapshot::render(dl, 800, 480);
-            const char* theme = skin == gui::theme::Skin::Light ? "light" :
+            const char* theme = skin == gui::theme::Skin::Noir ? "noir" :
+                                skin == gui::theme::Skin::Light ? "light" :
                                 skin == gui::theme::Skin::Dark ? "dark" :
                                 skin == gui::theme::Skin::Classic ? "classic" : "driftos";
             snapshot::writePpm(frame, std::string(APP_ARTIFACT_DIR) + "/" + theme +
@@ -576,7 +586,7 @@ TEST_CASE("snapshot.mixer: only the selected strip's fader is drawn armed, in ev
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();
     state.skin = GENERATE(gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light,
-                          gui::theme::Skin::Dark);
+                          gui::theme::Skin::Dark, gui::theme::Skin::Noir);
     REQUIRE(fx.shell->open("mixer"));
     const auto& p = gui::theme::mixerPalette(state.skin);
     constexpr float px = gui::touch::kToCanvas;
@@ -603,7 +613,8 @@ TEST_CASE("snapshot.mixer: only the selected strip's fader is drawn armed, in ev
     }
     // A picture of each theme with a silent track (4) selected, for a person to look at.
     fx.shell->selectTrack(4);
-    const char* theme = state.skin == gui::theme::Skin::Light ? "light" :
+    const char* theme = state.skin == gui::theme::Skin::Noir ? "noir" :
+                        state.skin == gui::theme::Skin::Light ? "light" :
                         state.skin == gui::theme::Skin::Dark ? "dark" :
                         state.skin == gui::theme::Skin::Classic ? "classic" : "driftos";
     snapshot::writePpm(snapshot::render(fx.settle()),

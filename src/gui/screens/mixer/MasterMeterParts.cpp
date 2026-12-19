@@ -38,6 +38,8 @@ std::uint32_t laneInk(const tokens::Palette& p) noexcept
 }
 const tokens::Palette& meterInks(const tokens::Palette& p) noexcept
 {
+    if (p.noir)
+        return tokens::noir;
     return p.customTrackColours ? (p.driftos ? tokens::driftos : theme::classicMixer)
                                 : (p.outlined ? tokens::lightContrast : tokens::dark);
 }

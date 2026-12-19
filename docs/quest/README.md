@@ -115,13 +115,13 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `driftos-data/
 
 > Pick how your screen looks.
 
-<img src="img/home-themes.gif" alt="The DriftOS Home screen cycling through its four themes: DARK, LIGHT, DRIFTOS and SP-16 CLASSIC." width="100%">
+<img src="img/home-themes.gif" alt="DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR." width="100%">
 
-*Screenshots.* The DriftOS Home screen in DARK, LIGHT, DRIFTOS and SP-16 CLASSIC.
+*Screenshots.* In NOIR, the selected pad turns ivory and a line through a track number marks a mute.
 
 | Stock | DriftOS |
 | --- | --- |
-| One look. | Four themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
+| One look. | Five themes. DriftOS starts in SP-16 CLASSIC unless you've saved another theme. |
 
 **Try it.** <kbd>UTILITY</kbd> › <kbd>DISPLAY</kbd> › <kbd>THEME</kbd>
 
@@ -131,7 +131,7 @@ Add samples on a computer: copy WAV, AIFF, FLAC or MP3 files into `driftos-data/
 - **Mute and solo from the Mixer.** Tap a track number to mute it. Hold it, or tap it with SHIFT, to solo it.
 - **Icons that move.** ANIMATED FX ICONS makes a track's effect icons on TRACK MENU move with the effect while it plays.
 - **Names that scroll.** SCROLL NAMES scrolls a sample or plug-in name that is too long for its place.
-- **One colour, every theme.** Each PAD COLOR, RED to ROSE, is the same named colour in all four themes and on the pads. Only its shade changes.
+- **Pad colours.** NOIR keeps the pad LEDs in colour and shows the selected pad’s colour in TRACK SETTING. The other themes also show the pad colours on Home.
 
 <img src="img/divider.svg" alt="" width="100%">
 
@@ -605,7 +605,7 @@ The ten chapters and selected smaller changes in one table.
 | Step conditions, probability, polymeter, follow actions, MIDI FX, GENERATE | Not available | **Included** |
 | Recorded motion lanes | Not available | **Included** |
 | Sync | MIDI clock, PRO DJ LINK | Adds **Ableton Link** |
-| Screen themes | 1 | **4** |
+| Screen themes | 1 | **5** |
 | Runs on a computer | No | **Linux** desktop build |
 
 <img src="img/divider.svg" alt="" width="100%">

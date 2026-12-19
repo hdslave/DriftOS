@@ -3,9 +3,9 @@
 
     tools/gen/gen_atlas.py [--out resources/atlas] [--scale 0.625 --scale 1]
 
-Inputs: the text styles of resources/design/tokens.json (font.style.*: size, weight, tracking, tnum), the Inter
-subsets and the DejaVu symbol subset of resources/fonts and the code points of src/gui/render/Charset.h. Output:
-atlas format 5, with the base and Classic styles in the order GlyphAtlas::loadBytes reads.
+Reads text styles from resources/design/tokens.json, Inter, JetBrains Mono and DejaVu symbol subsets from
+resources/fonts and the code points in src/gui/render/Charset.h. Writes atlas format 6 with the base, Classic
+and NOIR styles in the order GlyphAtlas::loadBytes reads.
 
 Rasterisation follows v1's atlas builder: one face per weight (Light ≤ 350, Regular
 < 450, Medium < 550, SemiBold), the em at style.size × scale px, the symbol font for code points Inter lacks, unhinted
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STYLE_ORDER = ["caption", "label", "body", "body-strong", "title", "value-s", "value", "value-l", "display"]
 DIRECT_FIRST, DIRECT_LAST = 0x20, 0x17F
 SS = 8  # supersampling factor
-GENERATOR = b"gen_atlas.py 3"
+GENERATOR = b"gen_atlas.py 4"
 KERN_FIRST, KERN_LAST = 0x20, 0x7E
 KERN_COUNT = KERN_LAST - KERN_FIRST + 1
 KERN_UNITS = 256  # signed adjustments in fractions of an em
@@ -39,8 +39,20 @@ CLASSIC_STYLES = {
     "value-l": {"weight": 400, "width": 0.96},
     "display": {"weight": 400, "width": 0.96},
 }
-FACES = {"light": "Inter-Light.subset.ttf", "regular": "Inter-Regular.subset.ttf",
-         "medium": "Inter-Medium.subset.ttf", "semibold": "Inter-SemiBold.subset.ttf"}
+# NOIR pairs monospaced legends and figures with proportional Inter for words and names.
+# Keep Inter for units, punctuation and symbols so readouts fit the same narrow columns.
+NOIR_STYLES = {
+    "caption": {"face": "mono", "tracking": 0.01},
+    "label": {"face": "mono", "tracking": 0.01},
+    "title": {"weight": 400, "tracking": 0.012},
+    "value-s": {"mono_digits": True},
+    "value": {"mono_digits": True, "weight": 400},
+    "value-l": {"mono_digits": True, "weight": 400},
+    "display": {"mono_digits": True, "weight": 400},
+}
+FACES = {"mono": "JetBrainsMono-Regular.subset.ttf", "light": "Inter-Light.subset.ttf",
+         "regular": "Inter-Regular.subset.ttf", "medium": "Inter-Medium.subset.ttf",
+         "semibold": "Inter-SemiBold.subset.ttf"}
 SYMBOLS = "DejaVuSans-Symbols.subset.ttf"
 
 
@@ -182,7 +194,7 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
     metrics, kerning = [], []
     for s, st in enumerate(styles):
         px = st["size"] * scale
-        face = faces[face_for_weight(st["weight"])]
+        face = faces[st.get("face", face_for_weight(st["weight"]))]
         metrics.append((face.ascender * px / face.upm, -face.descender * px / face.upm, px, face.x_height(px)))
         tracking = st.get("tracking", 0.0) * px
         width = st.get("width", 1.0)
@@ -190,10 +202,13 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
         first = len(pending)
 
         def add(cp):
-            if cp in face.cmap:
-                pending.append([s, cp, *rasterise(face, chr(cp), px, tracking, width), True])
-            elif cp in symbols.cmap:
-                pending.append([s, cp, *rasterise(symbols, chr(cp), px, tracking, width), True])
+            source = faces["mono"] if st.get("mono_digits") and ord("0") <= cp <= ord("9") else face
+            if cp not in source.cmap and source is faces["mono"]:
+                source = faces["regular"]
+            if cp not in source.cmap:
+                source = symbols
+            if cp in source.cmap:
+                pending.append([s, cp, *rasterise(source, chr(cp), px, tracking, width), True])
             else:
                 pending.append([s, cp, None, 0.0, 0.0, 0.0, False])
 
@@ -216,15 +231,20 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
 
     width = 1024 if scale < 0.8 else 2048
     order = sorted(range(len(pending)), key=lambda i: -(pending[i][2].height if pending[i][2] else 0))
-    pos = {}
+    pos, packed = {}, {}
     pen_x, pen_y, shelf = 1, 1, 0
     for i in order:
         img = pending[i][2]
         if img is None:
             continue
+        # Shared glyphs need only one rectangle even when advances or bearings differ.
+        key = (img.size, img.tobytes())
+        if key in packed:
+            pos[i] = packed[key]
+            continue
         if pen_x + img.width + 1 > width:
             pen_x, pen_y, shelf = 1, pen_y + shelf + 1, 0
-        pos[i] = (pen_x, pen_y)
+        pos[i] = packed[key] = (pen_x, pen_y)
         pen_x += img.width + 1
         shelf = max(shelf, img.height)
     height = 1
@@ -257,7 +277,7 @@ def build(scale: float, styles: list, faces: dict, symbols: Face, ranges, syms) 
     key_src += json.dumps(styles, sort_keys=True).encode() + repr((ranges, syms)).encode()
 
     out = bytearray(b"SXATLAS\0")
-    out += struct.pack("<IIQfii", 5, 0x01020304, fnv(bytes(key_src)), scale, width, height)
+    out += struct.pack("<IIQfii", 6, 0x01020304, fnv(bytes(key_src)), scale, width, height)
     for m in metrics:
         out += struct.pack("<4f", *m)
     for s in range(len(styles)):
@@ -283,6 +303,7 @@ def main():
     tokens = json.loads(Path(a.tokens).read_text())
     styles = [tokens["font"]["style"][k] for k in STYLE_ORDER]
     styles += [{**tokens["font"]["style"][k], **CLASSIC_STYLES.get(k, {})} for k in STYLE_ORDER]
+    styles += [{**tokens["font"]["style"][k], **NOIR_STYLES.get(k, {})} for k in STYLE_ORDER]
     fonts = ROOT / "resources/fonts"
     faces = {k: Face(fonts / v) for k, v in FACES.items()}
     symbols = Face(fonts / SYMBOLS)

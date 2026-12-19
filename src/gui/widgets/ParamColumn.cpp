@@ -2,6 +2,7 @@
 
 #include "gui/core/Layout.h"
 #include "gui/theme/Glyphs.h"
+#include "gui/theme/Noir.h"
 #include "gui/theme/Theme.h"
 #include "gui/widgets/LiveMarks.h"
 #include "gui/widgets/MotionBadge.h"
@@ -31,8 +32,7 @@ void ParamColumn::build(DrawList& dl, const UiContext& ctx) const
 
 namespace
 {
-// The readouts are spread toward the first and last hardware encoders, in every theme (as SP-16 CLASSIC placed them
-// first). A column's touch area stays its 208 lpx slot (bounds()).
+// Most themes spread the readouts towards the outer encoders. NOIR centres each readout in its touch slot.
 constexpr float firstReadout = 92, readoutPitch = 219;
 constexpr float readoutX(int index0) noexcept
 {
@@ -44,14 +44,14 @@ float readoutHalf(float cx) noexcept
 }
 } // namespace
 
-float ParamColumn::readoutCentre(int index0, const tokens::Palette&) noexcept
+float ParamColumn::readoutCentre(int index0, const tokens::Palette& p) noexcept
 {
-    return readoutX(index0);
+    return p.noir ? L::columnX(index0) + L::columnW / 2 : readoutX(index0);
 }
 
-RectF ParamColumn::motionBadge(int index0, const tokens::Palette&) noexcept
+RectF ParamColumn::motionBadge(int index0, const tokens::Palette& p) noexcept
 {
-    const float cx = readoutX(index0);
+    const float cx = readoutCentre(index0, p);
     return MotionBadge::at(cx + readoutHalf(cx) - 6, L::columnValueY - MotionBadge::kH / 2);
 }
 
@@ -61,7 +61,7 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
         return; // empty: nothing drawn (UID-003 keeps the column's place, UID-311 keeps the strip)
     const auto& p = ctx.palette;
     const auto& s = *c.spec;
-    const float cx = readoutX(index0);
+    const float cx = readoutCentre(index0, p);
     const float halfRoom = readoutHalf(cx);
     const bool grey = c.disabled || c.inactive;
     if (c.locked) // 1.5 lpx mod outline inset 4 lpx
@@ -72,24 +72,27 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     const float captionInset = std::max(24.0f, 8 + fineWidth + (c.locked ? 24.0f : 0.0f));
     const float captionRoom = 2 * (halfRoom - captionInset);
     // The caption as large as its room allows, a size at a time before it is shortened (every theme).
-    const auto captionStyle = c.mappedName
-        ? TextStyleId::BodyStrong
-        : fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, s.label,
-                   captionRoom);
+    auto captionStyle = c.mappedName
+                            ? TextStyleId::BodyStrong
+                            : fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption},
+                                       s.label, captionRoom);
+    if (p.noir && ! c.mappedName && captionStyle == TextStyleId::BodyStrong)
+        captionStyle = TextStyleId::Label;
     const bool scrollCaption = c.mappedName && ctx.scrollNames &&
                                spacedTextWidth(ctx.measure, captionStyle, s.label) > captionRoom;
     char labelBuf[96];
     const auto label = scrollCaption ? s.label
         : TrackTile::middleTruncate(s.label, captionRoom, captionStyle, ctx.measure, labelBuf, sizeof labelBuf);
-    const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label);
-    constexpr float captionY = L::columnCaptionY;
+    const float spacing = c.mappedName ? 0 : noir::tracking(ctx, captionStyle, label, captionRoom);
+    const float labelWidth = scrollCaption ? captionRoom : spacedTextWidth(ctx.measure, captionStyle, label, spacing);
+    const float captionY = L::columnCaptionY + (p.noir ? 1.6f : 0.0f);
     const auto captionInk = s.lockable ? p.mod : (c.compactReadout ? p.text2 : p.text1);
     const auto labelInk = c.disabled || (c.inactive && ! c.mappedName) ? p.text3 : captionInk;
     if (scrollCaption)
         TrackTile::drawName(dl, ctx, cx - captionRoom / 2, captionY + capMidAboveCentre(captionStyle), captionRoom,
                             captionStyle, labelInk, label);
     else
-        dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, labelInk, label);
+        dl.text(cx, CapMid{captionY}, Align::Centre, captionStyle, labelInk, label, spacing);
     if (c.locked)
         glyph::draw(dl, glyph::Kind::Lock, cx + labelWidth / 2 + 6, captionY - 6, 12, p.mod);
     if (fineFlag)
@@ -140,12 +143,13 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     if (s.kind == ColumnSpec::Kind::Bool || s.kind == ColumnSpec::Kind::Enum || c.stepped)
         return; // Discrete choices show their value alone.
     // A calibrated scale and a round index distinguish the setting from the live mark's vertical line.
-    for (int i = 0; i <= 8; ++i)
-    {
-        const float x = tx + tw * static_cast<float>(i) / 8;
-        const float h = i % 4 == 0 ? 8.0f : 5.0f;
-        dl.fill({x - 0.8f, ty + 1 - h / 2, 1.6f, h}, p.borderStrong);
-    }
+    if (! p.noir)
+        for (int i = 0; i <= 8; ++i)
+        {
+            const float x = tx + tw * static_cast<float>(i) / 8;
+            const float h = i % 4 == 0 ? 8.0f : 5.0f;
+            dl.fill({x - 0.8f, ty + 1 - h / 2, 1.6f, h}, p.borderStrong);
+        }
     dl.fill({tx, ty, tw, 2}, p.border, 1);
     const float t = s.normalised(c.value);
     const auto ink = grey ? p.text3 : p.text2;
@@ -157,7 +161,10 @@ void ParamColumn::draw(DrawList& dl, const UiContext& ctx, int index0, const Par
     }
     else
         dl.fill({tx, ty, std::max(2.0f, tw * t), 2}, ink, 1);
-    dl.fill({tx + tw * t - 4, ty - 3, 8, 8}, grey ? p.text3 : p.text1, 4);
+    if (p.noir)
+        dl.fill({tx + tw * t - 2, ty - 4, 4, 10}, grey ? p.text3 : p.text1);
+    else
+        dl.fill({tx + tw * t - 4, ty - 3, 8, 8}, grey ? p.text3 : p.text1, 4);
     if (c.hasLive)
         live::trackMark(dl, p, tx, tw, ty, t, s.normalised(c.live), grey); // gui/widgets/LiveMarks.h
 }

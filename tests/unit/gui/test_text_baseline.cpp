@@ -314,7 +314,7 @@ TEST_CASE("text input keeps the caret and selection aligned with spaced UTF-8 te
         gui::UiContext ctx {palette, measure, 0, focus};
         ctx.textScale = scale;
         gui::DrawList dl;
-        dl.setClassicText(true);
+        dl.setTextFace(gui::TextFace::Classic);
         gui::TextField field {bounds};
 
         field.setText(name, false);

@@ -156,8 +156,12 @@ Shell::Shell(ShellConfig cfg)
       views_(std::move(cfg.views)), nav_(screens_)
 {
     if (measure_)
+    {
         classicMeasure_ = [this](TextStyleId style, std::string_view text)
         { return measure_(classicTextStyle(style), text); };
+        noirMeasure_ = [this](TextStyleId style, std::string_view text)
+        { return measure_(faceTextStyle(TextFace::Noir, style), text); };
+    }
     nav_.setPresenter(this);
     rail_.reserve(L::railCompactMax);
     slideList_.reserve(2048, 16384);
@@ -192,9 +196,9 @@ void Shell::log(const char* fmt, ...) const
 
 UiContext Shell::context(const tokens::Palette& p, double nowMs)
 {
-    const bool classic = p.classic && ! p.driftos;
+    const auto face = textFace(p);
     return UiContext{p,
-                     classic ? classicMeasure_ : measure_,
+                     face == TextFace::Noir ? noirMeasure_ : (face == TextFace::Classic ? classicMeasure_ : measure_),
                      nowMs,
                      focus_,
                      trackTextStep_,
@@ -680,6 +684,7 @@ void Shell::updateFrameModels(double nowMs)
     ContextBarModel cb = contextBar_.model();
     cb.kind = s.contextBar;
     cb.alignToPads = s.alignToPads;
+    cb.evenMenuKeys = state_.skin == theme::Skin::Noir;
     bool projectPage = false;
     for (const auto id : nav_.path())
         projectPage |= id == kProject;
@@ -791,7 +796,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
                       values_->get("ui.touchRelease", 0) >= 0.5f;
 
     const auto& base = theme::screenPalette(state_.skin, current().id);
-    const bool classic = base.classic && ! base.driftos;
+    const auto face = textFace(base);
     // A modal owns the display while it is visible or fading. Background names sit still until it closes.
     const bool modal = std::any_of(stack_.begin(), stack_.end(),
                                    [nowMs](const auto& p) { return p->modal() && p->visibleAt(nowMs); }) ||
@@ -812,7 +817,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     animateTrackText_ = animate;
     trackTextWakeStep_ = kNoTextWake;
     auto ctx = context(base, nowMs);
-    dl.setClassicText(classic);
+    dl.setTextFace(face);
     dl.fill(L::canvas, base.bg);
     if (base.driftos) // the panel-sized backdrop under everything, never faded
         theme::drawFlare(dl, L::canvas);
@@ -830,7 +835,7 @@ void Shell::frame(DrawList& dl, double nowMs, float textScale, std::optional<Tex
     if (slide != 0)
     {
         slideList_.clear();
-        slideList_.setClassicText(classic);
+        slideList_.setTextFace(face);
     }
     for (std::size_t i = 0; i < rail_.size(); ++i)
     {

@@ -314,13 +314,14 @@ TEST_CASE("snapshot.touchstrip: AFTERTOUCH SETTING lists each place's RELEASE; e
     CHECK(has(shown, "25 ms")); // the knob strip's AT RELEASE column
 }
 
-TEST_CASE("snapshot.touchstrip: STRIP QUICK MAP's toast over ASSIGN in all four themes", "[snapshot][ribbon]")
+TEST_CASE("snapshot.touchstrip: STRIP QUICK MAP's toast over ASSIGN in every theme", "[snapshot][ribbon][theme]")
 {
     namespace ts = gui::screens::touchstrip;
     using gui::theme::Skin;
     const std::string toast = "PLAYBACK \xE2\x80\xBA PITCH mapped to USER 1";
     for (const auto& [skin, value, name] : {std::tuple {Skin::DriftOS, 2, "driftos"}, {Skin::Dark, 0, "dark"},
-                                            {Skin::Classic, 3, "classic"}, {Skin::Light, 1, "light"}})
+                                            {Skin::Classic, 3, "classic"}, {Skin::Light, 1, "light"},
+                                            {Skin::Noir, 4, "noir"}})
     {
         CAPTURE(name);
         ts::TouchStripView v;

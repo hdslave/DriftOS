@@ -17,7 +17,7 @@ LiveSP16 and EMBER16 into one app. See [Contributors](#contributors).
 The i.MX6 build also has an experimental DJS-1000 profile. The boot menu selects it automatically. It uses
 stereo MAIN, PHONES and LINE IN, with the DJS-1000 panel and DJ controls. See the [Deck integration notes](UPSTREAM.md#deck-hardware-integration) for the supported controls.
 
-![Home screen cycling through every theme: DARK, LIGHT, DRIFTOS and SP-16 CLASSIC](.github/screenshots/home-themes.gif)
+![DriftOS Home in DRIFTOS, SP-16 CLASSIC, DARK, LIGHT and NOIR](.github/screenshots/home-themes.gif)
 
 | SP-16 Classic Mixer (normal playback) | SP-16 Classic Mixer (solo view) |
 | --- | --- |
@@ -43,7 +43,7 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
 - **LV2 hosting and plug-in DSP budget**: adapted from labestiaroot's
   [LiveSP16](https://github.com/labestiaroot/livesp16). LV2 instruments and effects appear in the existing PLUGIN
   selectors. On the SP-16, new assignments are checked against the audio load and active plug-in limit.
-- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK and LIGHT.
+- **[Themes](#themes)** include SP-16 CLASSIC (the default), DRIFTOS, DARK, LIGHT and NOIR.
 - **Nine more insert effects** from tristantinus's EMBER16: CHANNEL EQ,
   TRANSIENT, TAPE ECHO, LIMITER, RING MOD, TREMOLO, AUTO PAN, AUTO WAH and PARAM EQ. Find them under SELECT FX › NEW
   in any rack device, SEND, or MASTER. Hold SHIFT in CHANNEL EQ for HI CUT, LO FREQ, MID Q and HI FREQ, or in PARAM EQ
@@ -619,7 +619,8 @@ In the solo view, tracks **2** and **11** are soloed. Track **6** is muted, and 
   TRACK MENU thumbnail draw that envelope with its own times. The interpolation and the rest are estimates until a
   real unit is measured; a 2000-style filter, tune grid, timing and time stretch are planned.
   [Details](docs/2000-mode.md)
-- **Pad colors match the screen**: PAD COLOR n has one hue on the pads' LEDs and in all four themes. SP-16
+- **Pad colors** match the LEDs in CLASSIC, DRIFTOS, DARK and LIGHT. NOIR shows the assigned hue
+  on the selected swatch in TRACK SETTING and leaves the LEDs unchanged. SP-16
   CLASSIC's track strips and the LED colors are made from the shared palette by `tools/gen/gen_track_palette.py`,
   and the LEDs show CLASSIC's strip colors as light. Before, ORANGE to VIOLET lit 20° to 45° toward the next color
   on the pads.
@@ -674,12 +675,16 @@ and tempo controls stay in the same places. The slideshow above shows Home in ea
 - **DARK** uses flat charcoal keys with a fine edge on a black panel, blue highlights, and one small-caps size for
   key legends and card titles.
 - **LIGHT** uses white keys with defined edges and high-contrast labels.
+- **NOIR** pairs JetBrains Mono labels and numbers with Inter track names. An ivory status band sits above
+  a black 4 × 4 grid. Large numbers mark loaded pads and a small cross marks each empty pad. The ten bars beside
+  the number form a level meter. A loop arrow or stretch mode appears when active.
+  Selection turns the pad ivory, and a line through a track number marks a mute. Mixer levels rise from silver to white, with red for high levels.
 
 On Home in DRIFTOS, DARK and LIGHT, filled track numbers mark loaded pads and outlines mark empty pads.
 
 DriftOS keeps saved theme selections and displays the former HDSLAVE theme as DRIFTOS.
 
-In all four themes, tap a Mixer track number to mute it. Hold the number or tap it with
+In any theme, tap a Mixer track number to mute it. Hold the number or tap it with
 **SHIFT** to solo it. Soloed channels are highlighted; other unmuted channels dim and their number chips are outlined.
 
 A Mixer fader takes two touches. The first touch on a track's fader only selects the track. Once it is selected,

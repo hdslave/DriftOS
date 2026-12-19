@@ -1,6 +1,7 @@
 #include "gui/widgets/Button.h"
 
 #include "gui/theme/Draw.h"
+#include "gui/theme/Noir.h"
 #include "gui/widgets/TrackTile.h"
 
 #include <algorithm>
@@ -13,14 +14,14 @@ TextStyleId controlLabelStyle(const UiContext& ctx, std::string_view legend, flo
 {
     // A legend is set as large as its key allows and steps down a size at a time before it is shortened: from
     // body-strong in SP-16 CLASSIC and LIGHT (CLASSIC's key type), from value-s in DRIFTOS, which sets its keys larger,
-    // from label in DARK, whose flat keys keep one quiet legend size.
+    // from label in DARK and NOIR, whose flat keys keep one quiet legend size.
     const float room = keyWidth - 2 * tk::space[3];
     if (! ctx.measure)
         return TextStyleId::Label;
     if (ctx.palette.driftos)
         return fitStyle(ctx.measure, {TextStyleId::ValueS, TextStyleId::Body, TextStyleId::Label, TextStyleId::Caption},
                         legend, room);
-    if (draw::flatFaces(ctx.palette)) // DARK: every legend and card title in one small-caps size, from label down
+    if (draw::flatFaces(ctx.palette)) // DARK and NOIR use one small-caps size.
         return fitStyle(ctx.measure, {TextStyleId::Label, TextStyleId::Caption}, legend, room);
     return fitStyle(ctx.measure, {TextStyleId::BodyStrong, TextStyleId::Label, TextStyleId::Caption}, legend, room);
 }
@@ -50,7 +51,8 @@ void Button::draw(DrawList& dl, const UiContext& ctx, RectF r, const ButtonModel
     {
         char clipped[96];
         text = TrackTile::middleTruncate(text, room, style, ctx.measure, clipped, sizeof clipped);
-        dl.text(cx, CapMid{y}, Align::Centre, style, ink, text);
+        const float spacing = noir::tracking(ctx, style, text, room);
+        dl.text(cx, CapMid{y}, Align::Centre, style, ink, text, spacing);
     };
     const float lineHeight = std::clamp(theme::textStyle(style).line, 20.0f, std::max(20.0f, r.h - 20));
     const float offset = m.line2.empty() ? 0.0f : lineHeight / 2;

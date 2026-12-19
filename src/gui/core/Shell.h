@@ -165,7 +165,7 @@ private:
     const PopupRegistry* popups_;
     ParamSource* values_;
     TextMeasure measure_;
-    TextMeasure classicMeasure_;
+    TextMeasure classicMeasure_, noirMeasure_;
     std::function<void(const std::string&)> log_;
     std::function<bool(const UiCommand&)> commands_;
     std::function<const void*(std::string_view)> views_;

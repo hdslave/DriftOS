@@ -125,7 +125,7 @@ TEST_CASE("snapshot.master_meter: the bars run green, yellow, red, red from TP C
 TEST_CASE("snapshot.master_meter: a bar is one gradient, the scale see-through over it", "[snapshot][meter]")
 {
     using gui::theme::Skin;
-    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic})
+    for (const auto skin : {Skin::Dark, Skin::Light, Skin::DriftOS, Skin::Classic, Skin::Noir})
     {
         Rig rig;
         rig.shell->state().skin = skin;
@@ -446,7 +446,8 @@ TEST_CASE("snapshot.master_meter: the page in every skin, measured and empty", "
 {
     using gui::theme::Skin;
     const std::pair<Skin, std::string_view> skins[] = {
-        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"}};
+        {Skin::Dark, "dark"}, {Skin::Light, "light"}, {Skin::DriftOS, "driftos"}, {Skin::Classic, "classic"},
+        {Skin::Noir, "noir"}};
     for (const auto& [skin, name] : skins)
     {
         CAPTURE(name);

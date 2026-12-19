@@ -98,7 +98,8 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
         CHECK(imageAt(dl, L::canvas) == nullptr);
     }
     for (const auto& [saved, skin] :
-         {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS}})
+         {std::pair {0.0f, Skin::Dark}, std::pair {1.0f, Skin::Light}, std::pair {2.0f, Skin::DriftOS},
+          std::pair {4.0f, Skin::Noir}})
     {
         snapshot::ShellFixture fx(false);
         fx.values.set("ui.theme", 0, saved);
@@ -117,6 +118,93 @@ TEST_CASE("snapshot.theme: a fresh start is SP-16 CLASSIC; a saved THEME is kept
     snapshot::ShellFixture fx(false);
     REQUIRE(fx.shell->open("utility.display"));
     CHECK(textCmd(fx.settle(), "SP-16 CLASSIC") != nullptr);
+}
+
+TEST_CASE("snapshot.theme: NOIR follows the selector and reverses only the selected pad", "[snapshot][theme]")
+{
+    gui::screens::utility::forgetUtilityFocus();
+    snapshot::ShellFixture fx(false);
+    REQUIRE(fx.shell->open("utility.display"));
+    fx.settle();
+    push(fx);
+    send(fx, Kind::Turn, hal::Control::Selector, 1); // SP-16 CLASSIC to NOIR
+    REQUIRE(fx.shell->state().skin == Skin::Noir);
+    push(fx);
+    CHECK(fx.values.get("ui.theme", 0) == 4);
+    CHECK(textCmd(fx.settle(), "NOIR") != nullptr);
+
+    fx.shell->back();
+    REQUIRE(fx.shell->current().id == "home");
+    const auto& p = gui::tokens::noir;
+    fx.shell->selectTrack(1);
+    const auto& dl = fx.settle();
+    CHECK(images(dl) == 0);
+    CHECK(hasFill(dl, L::statusRow, p.text1));
+    const auto pad = L::trackTile(1);
+    CHECK(std::any_of(dl.commands().begin(), dl.commands().end(), [&](const auto& cmd) {
+        return cmd.op == DrawCmd::Op::Text && dl.textOf(cmd) == "01" && cmd.style == gui::TextStyleId::NoirDisplay &&
+               cmd.argb == p.bg && cmd.rect.x > pad.x && cmd.rect.x < pad.right() && cmd.rect.y > pad.y;
+    }));
+    CHECK(textCmd(dl, "SMPL") == nullptr);
+    CHECK(textCmd(dl, "M.TMP") != nullptr);
+    CHECK(hasFill(dl, L::trackTile(1), p.text1));
+    CHECK(hasFill(dl, L::trackTile(2), p.surface2));
+    CHECK(hasFill(dl, L::trackTile(16), p.bg));
+    const auto* kick = textCmd(dl, "Kick_01");
+    REQUIRE(kick);
+    CHECK(kick->style == gui::TextStyleId::NoirTitle);
+    CHECK(kick->argb == p.bg);
+    const auto* tempo = textCmd(dl, "BPM");
+    REQUIRE(tempo);
+    CHECK(tempo->style == gui::TextStyleId::NoirLabel);
+    CHECK(textCmd(dl, "16") != nullptr);
+    for (int t = 1; t <= base::kTracks; ++t)
+        CHECK_FALSE(hasFillColour(dl, gui::theme::trackColour(t)));
+
+    fx.shell->selectTrack(16);
+    const auto& next = fx.settle();
+    CHECK(hasFill(next, L::trackTile(16), p.text1));
+    CHECK(hasFill(next, L::trackTile(1), p.surface2));
+    kick = textCmd(next, "Kick_01");
+    REQUIRE(kick);
+    CHECK(kick->argb == p.text1);
+
+    fx.values.set("track.colour", fx.shell->state().trackScope(16), 2);
+    REQUIRE(fx.shell->open("trackSetting"));
+    const auto& settings = fx.settle();
+    CHECK(hasFillColour(settings, gui::theme::trackColour(3)));
+    CHECK_FALSE(hasFillColour(settings, gui::theme::trackColour(1)));
+}
+
+TEST_CASE("snapshot.theme: NOIR's ten strokes follow the track level on light and dark pads", "[snapshot][theme]")
+{
+    snapshot::ShellFixture fx;
+    auto& state = fx.shell->state();
+    state.skin = Skin::Noir;
+    const auto pad = L::trackTile(1);
+    const auto& p = gui::tokens::noir;
+    for (const int selected : {1, 2})
+    {
+        fx.shell->selectTrack(selected);
+        for (const float db : {-120.f, -25.f, 0.f})
+        {
+            CAPTURE(selected, db);
+            state.tracks[0].levelDb = db;
+            int bars = 0, lit = 0, peaks = 0;
+            for (const auto& c : fx.settle().commands())
+            {
+                if (c.op != DrawCmd::Op::Fill || c.rect.h != 24 || c.rect.y != pad.y + 24 ||
+                    c.rect.x < pad.right() - 92 || c.rect.right() > pad.right())
+                    continue;
+                ++bars;
+                lit += c.argb != (selected == 1 ? p.text3 : p.border);
+                peaks += c.argb == p.meterHigh;
+            }
+            CHECK(bars == 10);
+            CHECK(lit == (db < -48 ? 0 : db < 0 ? 5 : 10));
+            CHECK(peaks == (db == 0 ? 1 : 0));
+        }
+    }
 }
 
 TEST_CASE("snapshot.theme: THEME offers DRIFTOS, and the frame follows at once", "[snapshot][theme]")
@@ -811,7 +899,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
     REQUIRE(s != nullptr);
     CHECK(s->column.label == "SCROLL NAMES");
     CHECK(s->defaultValue == 1.0f);
-    for (const auto skin : {Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic})
+    for (const auto skin : {Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic, Skin::Noir})
     {
         CAPTURE(static_cast<int>(skin));
         snapshot::ShellFixture fx;
@@ -852,7 +940,7 @@ TEST_CASE("snapshot.theme: SCROLL NAMES is one DISPLAY setting for every theme; 
 TEST_CASE("snapshot.theme: HOME scrolls only the selected track name over the stored screen",
           "[snapshot][theme]")
 {
-    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic);
+    const auto skin = GENERATE(Skin::DriftOS, Skin::Dark, Skin::Light, Skin::Classic, Skin::Noir);
     CAPTURE(static_cast<int>(skin));
     snapshot::ShellFixture fx;
     auto& state = fx.shell->state();

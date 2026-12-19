@@ -379,7 +379,7 @@ public:
         bindFocused();
         ccNames_ = focusedCcPage() > 0 ? h.viewAs<SynthCcNames>(kSynthCcNamesView) : nullptr;
         const auto colour = padInk(h, t);
-        const float corner = p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM);
+        const float corner = p.noir ? 0 : (p.driftos ? tk::radiusL : (p.classic ? 2 : tk::radiusM));
         dl.fill({16, 152, 1248, 472}, p.classic ? p.bg : p.surface1, corner);
         dl.stroke({16, 152, 1248, 472}, colour, tk::borderTrackFrame, corner);
         draw::hline(dl, 32, 1248, 256, p.border);
@@ -1429,7 +1429,7 @@ private:
         };
         dl.fill({32, 172, 32, 24}, s.hasContent ? colour : padInk(*host_, t, true), tk::radiusXs);
         char number[4];
-        std::snprintf(number, sizeof number, "%d", t);
+        std::snprintf(number, sizeof number, p.noir ? "%02d" : "%d", t);
         dl.text(48, CapMid{184}, Align::Centre, TextStyleId::Label, theme::trackLabelInk(p, ! s.hasContent), number);
         float x = badge(72, kTypeBadges[modeIndex(mode_)], colour, theme::trackLabelInk(p), 0);
         if (mode_ == 0 && s.hasContent)
@@ -1717,7 +1717,7 @@ private:
         if (const auto* sv = host_->viewAs<SequenceView>("sequence"); ! held && sv != nullptr && sv->generative)
         {
             const RectF badge {r.right() - 78, r.y + 5, 62, 18};
-            dl.fill(badge, theme::trackColour(state().selectedTrack), tk::radiusXs);
+            dl.fill(badge, p.noir ? p.text2 : theme::trackColour(state().selectedTrack), tk::radiusXs);
             dl.text(badge.x + badge.w / 2, CapMid {badge.y + badge.h / 2}, Align::Centre, TextStyleId::Caption,
                     theme::trackLabelInk(p), "GEN ON");
         }

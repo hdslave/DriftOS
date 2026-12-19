@@ -1,7 +1,7 @@
 // The heard VOLUME, PAN, SEND and PITCH of a track (ParamSource::liveOf; in the app the engine's UiFeed::trackLive)
 // in the theme's accent beside the set values, which stay the readouts: the docks' value tracks (HOME, PLAYBACK,
 // TRACK MENU MIXER) get the tick ParamColumn draws, the MIXER and OUTPUT SETTING strips a cap across the meter at the
-// heard volume, a dot on rings and a tick on the horizontal PAN track, in the wide mixers of all four themes
+// heard volume, a dot on rings and a tick on the horizontal PAN track, in the wide mixers of every theme
 // and narrower OUTPUT SETTING strips. Nothing is drawn while a heard value equals its set one, nor on a MIDI strip (its midi.mix values);
 // a change of the live serial redraws. No reference frame changes: without live values nothing is added.
 #include "snapshot/Fixture.h"
@@ -223,7 +223,8 @@ TEST_CASE("track live marks: MIXER and OUTPUT SETTING redraw for each heard valu
 
 TEST_CASE("track live marks: the wide mixer's strips", "[snapshot][track-live][wide-mixer]")
 {
-    for (const auto skin : {gui::theme::Skin::Classic, gui::theme::Skin::DriftOS, gui::theme::Skin::Light, gui::theme::Skin::Dark})
+    using gui::theme::Skin;
+    for (const auto skin : {Skin::Classic, Skin::DriftOS, Skin::Light, Skin::Dark, Skin::Noir})
     {
         CAPTURE(skin);
         snapshot::ShellFixture fx;
